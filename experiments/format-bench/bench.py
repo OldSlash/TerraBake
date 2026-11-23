@@ -3,8 +3,8 @@
     python experiments/format-bench/bench.py --all             # every area, the whole grid
     python experiments/format-bench/bench.py tokyo --quick     # one cell, as a check
 
-Results go to docs/reports/M1-format-results.json (merged per area, so areas can be run
-one at a time); candidate files are written under data/bench/ and removed after each cell.
+Results go to data/format-bench/M1-format-results.json (merged per area, so areas can be
+run one at a time); candidate files are written under data/bench/ and removed after each cell.
 Not part of the product.
 """
 
@@ -34,7 +34,7 @@ from inputs import LayerInput, load_layers
 from layers import Block, LayerArrays
 
 REPO = Path(__file__).resolve().parents[2]
-RESULTS = REPO / "docs" / "reports" / "M1-format-results.json"
+RESULTS = REPO / "data" / "format-bench" / "M1-format-results.json"
 WORK = REPO / "data" / "bench"
 UNITS = (0.1, 0.2, 0.25)
 BLOCKS_M = (512, 1000, 2000, 0)  # 0: one block for the whole map

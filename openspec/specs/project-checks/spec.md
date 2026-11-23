@@ -101,8 +101,8 @@ library's licence is outside the allowed list or its record is missing.
 ### Requirement: Screenshot tool tested without a browser
 
 The screenshot tool's image checks (PNG decoding, blank check, credit-strip check,
-pixel comparison) SHALL be tested by `node --test "viewer/**/*.test.mjs"` on stored small PNG files,
-without starting a browser.
+pixel comparison) SHALL be tested by `node --test "viewer/**/*.test.mjs"` on small PNG files
+the tests build in memory, without starting a browser.
 
 #### Scenario: Blank image recognised
 

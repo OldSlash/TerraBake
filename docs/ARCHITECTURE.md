@@ -518,9 +518,9 @@ compares each connector's stated position `at` with the fraction of geodesic len
 - The licences of the libraries in `viewer/vendor/` are checked by a test like the Python
   ones.
 - The viewer's mesh building and address parsing, and the screenshot tool's options and
-  image checks, are tested under Node without a browser; the image checks read small
-  PNG files kept in `viewer/tools/testdata/` (one of them written with all five PNG row
-  filters by its own encoder). A pytest test checks that every view's target lies in its
+  image checks, are tested under Node without a browser; the image checks decode small
+  PNG files that `viewer/tools/testdata/make-pngs.mjs` builds in memory (one of them
+  written with all five PNG row filters by its own encoder). A pytest test checks that every view's target lies in its
   area's box and, with fetched data, that its landmark id is in the data with that name.
 - Tests that need fetched data are marked `realdata` and use the `raw_area` fixture, which
   skips them with a note naming the data when `data/raw/<area>/` is absent.

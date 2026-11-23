@@ -16,7 +16,7 @@ exact, and records sizes, times and memory.
 | `layers.py` | The arrays every candidate writes and reads back, and a block of them |
 | `candidate_b.py` | B: one Parquet file with our schema, one row group per block, in two variants |
 | `references.py` | The raw extract of the same features (size only) and the same arrays as flat buffers aligned to 8 bytes |
-| `bench.py` | Runs the grid and writes `docs/reports/M1-format-results.json` |
+| `bench.py` | Runs the grid and writes `data/format-bench/M1-format-results.json` |
 
 ```powershell
 .\.venv\Scripts\python.exe experiments\format-bench\bench.py --all
@@ -28,5 +28,5 @@ map; zstd level 3 and 19. Times are the best of five runs; memory is the peak of
 `tracemalloc` and of a proxy Arrow pool during one run; the Python share is from
 `cProfile`, an upper bound. Candidate files are written under `data/bench/` and removed.
 
-`docs/reports/M1-format-results.json` holds the measurement the choice rests on, with
-both candidates. Running `--all` again overwrites it with Parquet and the references only.
+The results file stays out of git. The numbers the choice rests on, with both candidates,
+are in the report; running `--all` again measures Parquet and the references only.

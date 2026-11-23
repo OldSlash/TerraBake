@@ -5,8 +5,8 @@ same real data and read back: **A**, a container of our own, and **B**, a Parque
 with our schema. Measured on 2026-11-23 on the development machine (Windows 11, Intel
 Core Ultra 9 275HX, 24 threads, 31 GB; Python 3.14.4, NumPy 2.5.5, pyarrow 26.0.1,
 zstandard 0.25.0, DuckDB 2.0.1), from Overture release 2026-11-18.0, with the prototypes
-in `experiments/format-bench/`. Every number below comes from
-`docs/reports/M1-format-results.json`, which that tool wrote.
+in `experiments/format-bench/`. Every number below was measured by that tool, which writes
+its raw results to `data/format-bench/`; they stay out of git.
 
 ## 1. What was measured
 
