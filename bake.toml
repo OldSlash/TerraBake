@@ -50,6 +50,15 @@ rail_classes = [
     "funicular",
 ]
 
+# Parks, grass and forest. Forest exists twice in the data: in `land` (from OpenStreetMap)
+# and in `land_cover` (from ESA WorldCover, at two levels of detail side by side; the
+# finer one has min_zoom 8). Source "land_cover", "land" or "both".
+[green]
+forest_source = "land_cover"
+land_cover_level = 8
+single_trees = false      # trees mapped one by one: a `trees` layer when true
+tree_spacing_m = 20.0     # grid of the template trees the viewer places in forest
+
 [tool]
 # Where the tool's source can be found; written into every notice file.
 source = "not published yet"

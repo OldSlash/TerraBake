@@ -34,6 +34,7 @@ from golden_cities import (
     buildings_bytes,
     full_bytes,
     full_city,
+    green_bytes,
     handmade_bytes,
     layer,
     segments_bytes,
@@ -42,7 +43,7 @@ from golden_cities import (
     water_bytes,
 )
 
-GOLDEN_NAMES = ["handmade", "full", "buildings", "segments", "water"]
+GOLDEN_NAMES = ["handmade", "full", "buildings", "segments", "water", "green"]
 
 
 def same_layer(a: LayerArrays, b: LayerArrays) -> bool:
@@ -136,6 +137,17 @@ def test_writer_bytes_for_the_golden_cities_do_not_change() -> None:
     assert buildings_bytes() == (GOLDEN / "buildings.city.parquet").read_bytes()
     assert segments_bytes() == (GOLDEN / "segments.city.parquet").read_bytes()
     assert water_bytes() == (GOLDEN / "water.city.parquet").read_bytes()
+    assert green_bytes() == (GOLDEN / "green.city.parquet").read_bytes()
+
+
+def test_green_clearing_trees_and_spacing_read_back() -> None:
+    city = read_city(GOLDEN / "green.city.parquet")
+    green = city.layers["green_areas"]
+    assert green.kind.tolist() == [3, 1, 2]
+    assert green.roles[green.part_offsets[0] : green.part_offsets[1]].tolist() == [0, 1]
+    assert city.layers["trees"].feature_count == 2
+    assert city.header["tree_spacing"] == 200
+    assert "trees" not in read_city(GOLDEN / "water.city.parquet").layers
 
 
 def test_water_island_and_line_kinds_read_back() -> None:

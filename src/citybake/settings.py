@@ -67,6 +67,21 @@ def _classes(
     return tuple(value)
 
 
+FOREST_SOURCES = ("land_cover", "land", "both")
+
+
+@dataclass(frozen=True)
+class GreenSettings:
+    """Where forest comes from, which land cover level is used (the `min_zoom` of the
+    level; 8 is the finer of the two levels in the release files), whether single mapped
+    trees become a layer, and the spacing of the template tree grid."""
+
+    forest_source: str = "land_cover"
+    land_cover_level: int = 8
+    single_trees: bool = False
+    tree_spacing_m: float = 20.0
+
+
 @dataclass(frozen=True)
 class BakeSettings:
     tolerances_m: Mapping[str, float]
@@ -75,6 +90,7 @@ class BakeSettings:
     zstd_level: int = 19
     buildings: BuildingSettings = field(default_factory=BuildingSettings)
     segments: SegmentSettings = field(default_factory=SegmentSettings)
+    green: GreenSettings = field(default_factory=GreenSettings)
     tool_source: str = ""
 
     def tolerance(self, layer: str) -> float:
@@ -96,6 +112,12 @@ class BakeSettings:
                 "floor_height_m": self.buildings.floor_height_m,
                 "fallback_height_m": self.buildings.fallback_height_m,
                 "class_height_m": dict(sorted(self.buildings.class_height_m.items())),
+            },
+            "green": {
+                "forest_source": self.green.forest_source,
+                "land_cover_level": self.green.land_cover_level,
+                "single_trees": self.green.single_trees,
+                "tree_spacing_m": self.green.tree_spacing_m,
             },
             "segments": {
                 "road_classes": "all"
@@ -157,8 +179,25 @@ class BakeSettings:
             road_classes=_classes(seg, "road_classes", ROAD_CLASSES),
             rail_classes=_classes(seg, "rail_classes", RAIL_CLASSES),
         )
+        g = data.get("green", {})
+        if not isinstance(g, Mapping):
+            raise CitybakeError("bake settings: [green] must be a table")
+        source = g.get("forest_source", "land_cover")
+        if source not in FOREST_SOURCES:
+            raise CitybakeError(
+                f"bake settings: green.forest_source must be one of {', '.join(FOREST_SOURCES)}, "
+                f"not {source!r}"
+            )
+        level = g.get("land_cover_level", 8)
+        if isinstance(level, bool) or not isinstance(level, int) or level < 0:
+            raise CitybakeError("bake settings: green.land_cover_level must be a whole number")
+        single = g.get("single_trees", False)
+        if not isinstance(single, bool):
+            raise CitybakeError("bake settings: green.single_trees must be true or false")
+        spacing = _number(g, "tree_spacing_m", "green", 1.0) if "tree_spacing_m" in g else 20.0
+        green = GreenSettings(str(source), level, single, spacing)
         tool = data.get("tool", {})
-        source = tool.get("source", "") if isinstance(tool, Mapping) else ""
+        tool_source = tool.get("source", "") if isinstance(tool, Mapping) else ""
         return cls(
             tolerances_m=tolerances,
             unit_m=unit,
@@ -166,5 +205,6 @@ class BakeSettings:
             zstd_level=level,
             buildings=buildings,
             segments=segments,
-            tool_source=str(source),
+            green=green,
+            tool_source=str(tool_source),
         )

@@ -1,14 +1,35 @@
-"""The registry of layers. A new layer is a new module here and one entry in `LAYERS`."""
+"""The registry of layers. A new layer is a new module here and one entry in `LAYERS`.
+
+A module may read several raw types (`RAW_TYPES`, with `COLUMNS_BY_TYPE`), and may be
+switched by the settings (`enabled(settings)`)."""
 
 from __future__ import annotations
 
 from types import ModuleType
 
-from citybake.layers import buildings, segments, water_areas, water_lines
+from citybake.layers import buildings, green_areas, segments, trees, water_areas, water_lines
 
 LAYERS: dict[str, ModuleType] = {
     buildings.NAME: buildings,
     segments.NAME: segments,
     water_areas.NAME: water_areas,
     water_lines.NAME: water_lines,
+    green_areas.NAME: green_areas,
+    trees.NAME: trees,
 }
+
+
+def raw_types(module: ModuleType) -> tuple[str, ...]:
+    """The raw types a layer module reads."""
+    return tuple(getattr(module, "RAW_TYPES", (module.RAW_TYPE,)))
+
+
+def columns_of(module: ModuleType, raw_type: str) -> tuple[str, ...]:
+    """The columns a layer module reads from one raw type."""
+    by_type = getattr(module, "COLUMNS_BY_TYPE", None)
+    return tuple(by_type[raw_type]) if by_type else tuple(module.COLUMNS)
+
+
+def is_enabled(module: ModuleType, settings: object) -> bool:
+    check = getattr(module, "enabled", None)
+    return True if check is None else bool(check(settings))

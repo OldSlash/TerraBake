@@ -3,7 +3,7 @@
 How 3DMap is built. Every change that changes what is described here updates this file in
 the same change. Status: the workspace skeleton, the fetch and the inspection of raw data,
 the bake's geometric steps, the city file format with its two readers, the bake of the
-building, segment and water layers, and the viewer with its screenshot tool.
+building, segment, water and green layers, and the viewer with its screenshot tool.
 
 ## Purpose and boundaries
 
@@ -82,7 +82,10 @@ checks by reading the imports of every module.
   `timing` (step times), `pipeline` (the bake: layers, blocks, order, attribution,
   header), `spans` (rules along a segment as spans: boundary placement, clipping with
   spans), `layers/` (one module per layer: `buildings`, `segments`, `water_areas` and
-  `water_lines`, the last two sharing their rules in `water`), `errors`.
+  `water_lines`, the last two sharing their rules in `water`; `green_areas`; `trees`),
+  `errors`. A layer module may read several raw types (`RAW_TYPES` with
+  `COLUMNS_BY_TYPE`; the command line concatenates them with a `raw_type` column) and may
+  be switched by the settings (`enabled(settings)`).
 
 ### `citybake_cli`: the command `citybake`
 
@@ -146,6 +149,16 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
 - `water.js`: water polygons triangulated with their holes (islands stay open), water
   lines as ribbons as wide as their kind (river 12 m, canal 6 m, stream 3 m, drain and
   ditch 1.5 m), one water colour.
+- `green.js`: park and grass in one colour, forest in a darker one, and the template
+  trees. Trees follow the format's rule, in 32-bit integers only, so every reader places
+  the same ones: for grid cell (i, j) of the spacing S, h = mix32(i·73856093 xor
+  j·19349663) (mix32 the MurmurHash3 finaliser), a candidate at i·S + ⌊(h mod 65536)·S /
+  65536⌋, j·S + ⌊⌊h / 65536⌋·S / 65536⌋, kept when it lies in a forest polygon by the
+  even-odd rule over its rings (edges bucketed by grid row), with a size of 0.8 +
+  0.4·(mix32(h) mod 1024) / 1024. The viewer also leaves out a tree on a drawn road, rail
+  or trail ribbon (its half width), on water or in a building (grids of edges and
+  polygons). Trees are one `InstancedMesh` of a cone on a trunk, 8 m tall at size 1. A
+  Python version of the rule lives in the tests and gives the viewer's positions.
 - `mesh.js`: the building meshes, pure functions tested under Node. Each building is its
   outline extruded from its lower height to its height: two triangles per ring edge for
   the walls (holes get inner walls) and a flat roof triangulated with its holes left
@@ -160,9 +173,8 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   off the screen for screenshots. An unknown view is an error that names the views that
   exist.
 - Drawing order: the ground is drawn first, without writing depth and with polygon
-  offset; then water polygons and water lines, then the ground-level ribbons by class
-  rank, minor first, all without writing depth (green areas will come between ground and
-  water); buildings, bridge decks and the ramps onto them use the depth buffer. A ray that
+  offset; then park and grass, forest, water polygons and water lines, then the
+  ground-level ribbons by class rank, minor first, all without writing depth; buildings, bridge decks and the ramps onto them use the depth buffer. A ray that
   meets the ground cannot meet anything behind it, so flat layers need only an order
   among themselves. The near plane is a thousandth of the camera's
   distance to its target (at least 1 m) and the far plane twenty times it (at least
@@ -239,7 +251,9 @@ layers.
   `row_groups` with each group's byte range and CRC-32). Written with zstd at level 19,
   PLAIN encoding, no dictionary; defaults unit 0.1 m and block edge 2 km.
 - Layers and their codes: 1 `buildings`, 2 `segments` (roads and rail), 3 `water_areas`,
-  4 `water_lines`, 5 `green_areas`. A layer column is an integer, a boolean, or a list of
+  4 `water_lines`, 5 `green_areas` (kind 1 park, 2 grass, 3 forest), 6 `trees` (trees
+  mapped one by one, one vertex each, only when the settings ask for it). The header
+  holds `tree_spacing`, the grid of the template trees in units. A layer column is an integer, a boolean, or a list of
   integers (the segments' `spans`); the dump prints a list as its values in order.
 - Baked files: `data/baked/` (ignored by git).
 
@@ -365,6 +379,15 @@ reads no file.
   with a kind from a table in the module (river, stream, canal, drain, ditch; fish pass
   and tidal channel as other; any other class 0). A polygon larger than a block goes
   into the whole-map block like any other feature.
+- **Green** (`citybake.layers.green_areas`, reading `land_use`, `land` and
+  `land_cover`): parks are `land_use` of subtype park; grass is `land_use` of class grass
+  and `land` of subtype grass; forest comes from `[green] forest_source`: `land_cover`
+  (subtype forest, only the level whose `min_zoom` is `land_cover_level`; the other level
+  is dropped as "coarser level"), `land` (subtype forest) or both. Other rows of those
+  types are skipped and not counted. Each kind goes through the water path (repair,
+  clip, merge, split) on its own; kinds are never merged with each other, so a forest in
+  a park is two features. Trees mapped as points are dropped and counted as "single
+  tree" unless `single_trees` is true, when `citybake.layers.trees` writes them.
 - **Attribution**: `citybake_cli/attribution.toml` mirrors Overture's attribution page
   (address and date read are in it), keyed by the dataset names found in `sources`. The
   credit line is Overture with its release, then each dataset found in the kept
@@ -379,7 +402,9 @@ reads no file.
   against the bound of one unit plus 0.1 m, vertices per segment); water figures (read by
   subtype and geometry type, inputs repaired, polygons into and out of the merge, failed
   merges, islands, the area of the inputs, after clipping and after merging against the
-  box, whether the areas are consistent, lines by kind); sizes (per layer and column,
+  box, whether the areas are consistent, lines by kind); green figures (read by type,
+  subtype and class, rows skipped, the forest source and level, per kind read, merged,
+  written and its area, failed merges, forest over park or grass, single trees); sizes (per layer and column,
   raw and stored, header bytes, bytes per building, vertex and km²); step times; peaks
   of tracemalloc and Arrow's allocator; settings, release, tool version; sources.
 - **Notice** (`<area>.NOTICE.txt`): the ODbL notice with its link, the credit line, each
@@ -441,7 +466,8 @@ compares each connector's stated position `at` with the fraction of geodesic len
 - `bake.toml`: the bake settings, written into every city file's header: `[format]`
   (unit 0.1 m, block edge 2 km, zstd level 19), `[tolerance_m]` per layer, `[buildings]`
   (minimum area and hole area, floor height, fallback height, `[buildings.class_height_m]`),
-  `[segments]` (the road and rail classes to bake) and `[tool].source`. Starting values, revisited from pictures. The library checks them.
+  `[segments]` (the road and rail classes to bake), `[green]` (forest source, land cover
+  level, single trees, tree spacing) and `[tool].source`. Starting values, revisited from pictures. The library checks them.
 - `src/citybake_cli/attribution.toml`: the credit of every source dataset.
 
 ## Platform and running
@@ -549,3 +575,5 @@ compares each connector's stated position `at` with the fraction of geodesic len
 | 2026-11-23 | The layers are named `segments`, `water_areas`, `water_lines` and `green_areas` | The names the layer changes use; the codes stay |
 | 2026-11-23 | Water polygons are clipped, then merged with `union_all`, then split | Clipping first keeps large sea pieces small and gives the same result; `coverage_union` would fail on overlapping water |
 | 2026-11-23 | Two registry entries for water, one module of rules | The registry maps one module to one layer; both layers read the same raw type |
+| 2026-11-23 | Forest from `land_cover` at its finer level (min_zoom 8), no single-tree layer | The comparison of the two sources on Kamikōchi; both are settings |
+| 2026-11-23 | Template trees are placed by an integer rule in the reader, never stored | Two readers in two languages place the same trees; the file stays small |

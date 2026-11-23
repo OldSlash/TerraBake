@@ -13,6 +13,8 @@ written by hand. No map data is in them.
   bridge, a two-part segment, a span kind no reader knows, and a segment without spans.
 - `water`: a moat (a square ring of water around an island) and a pond in the water
   polygon layer, and one water line of every kind in the line layer.
+- `green`: a forest with a clearing, a park and a grass area, two mapped trees in the
+  tree point layer, and the tree spacing in the header.
 """
 
 from __future__ import annotations
@@ -211,6 +213,25 @@ def water_bytes() -> bytes:
     return city_bytes(header, layers, zstd_level=19)
 
 
+def green_city() -> tuple[dict[str, Any], list[LayerArrays]]:
+    header = base_header()
+    header["tree_spacing"] = 200
+    forest = [
+        (0, [(0, 0), (2000, 0), (2000, 2000), (0, 2000)]),
+        (1, [(600, 600), (600, 1400), (1400, 1400), (1400, 600)]),
+    ]
+    park = [(0, [(2500, 0), (3500, 0), (3500, 800), (2500, 800)])]
+    grass = [(0, [(2500, 1000), (3000, 1000), (2750, 1400)])]
+    areas = layer(5, [(0, 3, forest), (0, 1, park), (0, 2, grass)])
+    trees = layer(6, [(0, 0, [(0, [(2600, 100)])]), (0, 0, [(0, [(2700, 150)])])])
+    return header, [areas, trees]
+
+
+def green_bytes() -> bytes:
+    header, layers = green_city()
+    return city_bytes(header, layers, zstd_level=19)
+
+
 def spans_outside_bytes() -> bytes:
     """The segments city with a span that ends past its feature's last vertex: the writer
     takes it, both readers refuse it."""
@@ -230,6 +251,7 @@ def write_golden_files() -> None:
     (GOLDEN / "buildings.city.parquet").write_bytes(buildings_bytes())
     (GOLDEN / "segments.city.parquet").write_bytes(segments_bytes())
     (GOLDEN / "water.city.parquet").write_bytes(water_bytes())
+    (GOLDEN / "green.city.parquet").write_bytes(green_bytes())
     DAMAGED.mkdir(parents=True, exist_ok=True)
     (DAMAGED / "spans-outside.city.parquet").write_bytes(spans_outside_bytes())
 

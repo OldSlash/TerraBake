@@ -1,0 +1,65 @@
+citymap-dump 0
+header attribution "© Example contributors"
+header block_m 2000
+header blocks_x 1
+header box.0 10
+header box.1 50
+header box.2 f64:4024333333333333
+header box.3 f64:40490ccccccccccd
+header format "citymap"
+header format_version 0
+header layers.green_areas 5
+header layers.trees 6
+header license "ODbL-1.0"
+header m_per_degree.0 f64:40f1814800000000
+header m_per_degree.1 f64:40fb260400000000
+header origin.0 10
+header origin.1 50
+header release "2099-01-01.0"
+header row_groups.0.block 0
+header row_groups.0.crc32 4136492943
+header row_groups.0.layer 5
+header row_groups.0.length 745
+header row_groups.0.rows 3
+header row_groups.0.start 4
+header row_groups.1.block 0
+header row_groups.1.crc32 1487802609
+header row_groups.1.layer 6
+header row_groups.1.length 632
+header row_groups.1.rows 2
+header row_groups.1.start 749
+header settings.zstd_level 19
+header tool.name "citybake"
+header tool.version "0.1.0"
+header tree_spacing 200
+header unit_m f64:3fb999999999999a
+layer green_areas 5 3
+feature 0 block 0 kind 3
+part outer 4
+vertex 0 0
+vertex 2000 0
+vertex 2000 2000
+vertex 0 2000
+part hole 4
+vertex 600 600
+vertex 600 1400
+vertex 1400 1400
+vertex 1400 600
+feature 1 block 0 kind 1
+part outer 4
+vertex 2500 0
+vertex 3500 0
+vertex 3500 800
+vertex 2500 800
+feature 2 block 0 kind 2
+part outer 3
+vertex 2500 1000
+vertex 3000 1000
+vertex 2750 1400
+layer trees 6 2
+feature 0 block 0 kind 0
+part outer 1
+vertex 2600 100
+feature 1 block 0 kind 0
+part outer 1
+vertex 2700 150

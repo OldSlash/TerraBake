@@ -12,6 +12,7 @@ simplified and stored with the kind of their class.
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -85,6 +86,76 @@ def merge(clipped: np.ndarray) -> tuple[np.ndarray, bool]:
     return parts, False
 
 
+@dataclass
+class Merged:
+    """Polygons of one set after clipping, repair and merging: the single polygons, the
+    input row standing for each, the input rows that went in, and the figures."""
+
+    polygons: np.ndarray
+    owner: np.ndarray
+    rows: np.ndarray
+    outside: int
+    repaired: int
+    pieces: int
+    failed: bool
+    area_in: float
+    area_clipped: float
+    area_merged: float
+
+
+def merge_in_box(
+    polygons: np.ndarray, rows: np.ndarray, projection: LocalProjection, timer: StepTimer
+) -> Merged:
+    """Projected polygons repaired when invalid, intersected with the map box, merged into
+    one set and split into single polygons. Each output polygon is credited to the inputs
+    inside it; the first of them (in row order) stands for it in ids and order."""
+    with timer.step("clip"):
+        valid = shapely.is_valid(polygons)
+        repaired = int((~valid).sum())
+        candidates = polygons.copy()
+        candidates[~valid] = shapely.make_valid(candidates[~valid])
+        area_in = float(shapely.area(candidates).sum()) if len(candidates) else 0.0
+        clipped = clip_to_box(candidates, projection)
+        # keep only the polygon parts of what clipping left
+        parts, part_row = simple_parts(clipped, POLYGON)
+        has_area = np.bincount(part_row, weights=shapely.area(parts), minlength=len(rows)) > 0
+        outside = int((~has_area).sum())
+        rows = rows[has_area]
+        pieces = np.array(
+            [shapely.multipolygons(parts[part_row == i]) for i in np.flatnonzero(has_area)],
+            dtype=object,
+        )
+        area_clipped = float(shapely.area(pieces).sum()) if len(pieces) else 0.0
+    with timer.step("merge"):
+        merged, failed = merge(pieces) if len(pieces) else (np.zeros(0, dtype=object), False)
+        area_merged = float(shapely.area(merged).sum()) if len(merged) else 0.0
+        owner = np.full(len(merged), -1, dtype=np.int64)
+        if len(merged):
+            tree = shapely.STRtree(merged)
+            hits = tree.query(shapely.point_on_surface(pieces), predicate="intersects")
+            for piece, polygon_index in zip(hits[0].tolist(), hits[1].tolist(), strict=True):
+                if owner[polygon_index] < 0 or rows[piece] < owner[polygon_index]:
+                    owner[polygon_index] = rows[piece]
+            # an output polygon no probe point fell in (possible when a merge fails over a
+            # piece that is split) takes the nearest input
+            lost = np.flatnonzero(owner < 0)
+            if len(lost):
+                nearest = shapely.STRtree(pieces).nearest(merged[lost])
+                owner[lost] = rows[nearest]
+    return Merged(
+        merged,
+        owner,
+        rows,
+        outside,
+        repaired,
+        len(pieces),
+        failed,
+        area_in,
+        area_clipped,
+        area_merged,
+    )
+
+
 def bake_areas(
     raw: RawLayer, projection: LocalProjection, settings: BakeSettings, timer: StepTimer
 ) -> LayerOutput:
@@ -103,41 +174,16 @@ def bake_areas(
         dropped[DROP_LINE] = int((~label & line).sum())
         dropped[DROP_WRONG_TYPE] = int((~label & ~polygon & ~line & ~point).sum())
         rows = np.flatnonzero(~label & polygon)
-    with timer.step("clip"):
-        valid = shapely.is_valid(projected[rows])
-        repaired = int((~valid).sum())
-        candidates = projected[rows].copy()
-        candidates[~valid] = shapely.make_valid(candidates[~valid])
-        area_in = float(shapely.area(candidates).sum())
-        clipped = clip_to_box(candidates, projection)
-        # keep only the polygon parts of what clipping left
-        parts, part_row = simple_parts(clipped, POLYGON)
-        has_area = np.bincount(part_row, weights=shapely.area(parts), minlength=len(rows)) > 0
-        dropped[DROP_OUTSIDE] = int((~has_area).sum())
-        rows = rows[has_area]
-        pieces = np.array(
-            [shapely.multipolygons(parts[part_row == i]) for i in np.flatnonzero(has_area)],
-            dtype=object,
-        )
-        area_clipped = float(shapely.area(pieces).sum()) if len(pieces) else 0.0
-    with timer.step("merge"):
-        merged, failed = merge(pieces) if len(pieces) else (np.zeros(0, dtype=object), False)
-        area_merged = float(shapely.area(merged).sum()) if len(merged) else 0.0
-        # each output polygon is credited to the inputs inside it; the first of them (in
-        # row order) stands for it in ids and order
-        tree = shapely.STRtree(merged)
-        probe = shapely.point_on_surface(pieces) if len(pieces) else pieces
-        hits = tree.query(probe, predicate="intersects") if len(merged) else np.zeros((2, 0), int)
-        owner = np.full(len(merged), -1, dtype=np.int64)
-        for piece, polygon_index in zip(hits[0].tolist(), hits[1].tolist(), strict=True):
-            if owner[polygon_index] < 0 or rows[piece] < owner[polygon_index]:
-                owner[polygon_index] = rows[piece]
-        # an output polygon no probe point fell in (possible when a merge fails over a
-        # piece that is split) takes the nearest input
-        lost = np.flatnonzero(owner < 0)
-        if len(lost):
-            nearest = shapely.STRtree(pieces).nearest(merged[lost])
-            owner[lost] = rows[nearest]
+    m = merge_in_box(projected[rows], rows, projection, timer)
+    dropped[DROP_OUTSIDE] = m.outside
+    rows, merged, owner, failed = m.rows, m.polygons, m.owner, m.failed
+    repaired, area_in, area_clipped, area_merged = (
+        m.repaired,
+        m.area_in,
+        m.area_clipped,
+        m.area_merged,
+    )
+    pieces_count = m.pieces
     geometry, kept, fallback = finish_polygons(
         merged,
         np.arange(len(merged), dtype=np.int64),
@@ -154,10 +200,10 @@ def bake_areas(
     figures: dict[str, Any] = {
         "read_by_subtype_and_type": _by_subtype_and_type(raw, types),
         "repaired_before_merge": repaired,
-        "polygons_into_merge": len(pieces),
+        "polygons_into_merge": pieces_count,
         "polygons_out_of_merge": len(merged),
         "failed_merges": int(failed),
-        "polygons_in_failed_merge": len(pieces) if failed else 0,
+        "polygons_in_failed_merge": pieces_count if failed else 0,
         "merged_polygons_dropped_no_area_or_invalid": invalid_out,
         "kept_unsimplified": geometry.fallbacks,
         "islands": int((geometry.roles == 1).sum()),

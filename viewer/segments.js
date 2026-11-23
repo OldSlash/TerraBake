@@ -295,3 +295,26 @@ export function pack (buffer) {
     triangles: buffer.index.length / 3
   }
 }
+
+/**
+ * The centre lines of the drawn ribbons, edge by edge, as [x1, y1, x2, y2, halfWidth] in
+ * file units: tunnel edges and hidden classes left out. Used to keep trees off roads.
+ */
+export function ribbonPieces (layer, features, unit, hidden = new Set()) {
+  const out = []
+  for (const f of features) {
+    const style = segmentStyle(layer.kind[f], layer.columns.class ? layer.columns.class[f] : 0)
+    if (hidden.has(style.name) || hidden.has(style.group)) continue
+    const edges = edgeStates(layer, f)
+    const v0 = layer.vertexOffsets[layer.partOffsets[f]]
+    for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
+      for (let v = layer.vertexOffsets[p]; v < layer.vertexOffsets[p + 1] - 1; v++) {
+        const s = edges[v - v0]
+        if (s.tunnel) continue
+        const half = (s.width > 0 ? s.width : style.width) / 2 / unit
+        out.push([layer.x[v], layer.y[v], layer.x[v + 1], layer.y[v + 1], half])
+      }
+    }
+  }
+  return out
+}
