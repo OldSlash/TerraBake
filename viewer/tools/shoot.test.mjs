@@ -1,0 +1,43 @@
+// Tests of the screenshot tool's options and plan, without a browser.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { parseArgs, plan, shotName, shotUrl } from './shoot.mjs'
+
+const views = {
+  tokyo: { file: '/data/baked/tokyo.city.parquet', views: { overview: {}, 'palace-moats': {} } },
+  boston: { file: '/data/baked/boston.city.parquet', views: { overview: {}, 'back-bay': {} } }
+}
+
+test('options are read and checked', () => {
+  const args = parseArgs(['--area', 'tokyo', '--view', 'palace-moats', '--colour', 'height-source', '--base', 'http://localhost:9000/', '--no-repeat'])
+  assert.equal(args.area, 'tokyo')
+  assert.equal(args.view, 'palace-moats')
+  assert.equal(args.base, 'http://localhost:9000')
+  assert.equal(args.repeat, false)
+  assert.throws(() => parseArgs([]), /--all or --area/)
+  assert.throws(() => parseArgs(['--all', '--wat']), /unknown option --wat/)
+  assert.throws(() => parseArgs(['--area']), /needs a value/)
+})
+
+test('the plan takes every view of every area with a baked file', () => {
+  const all = plan(views, parseArgs(['--all']), () => true)
+  assert.deepEqual(all.map(s => `${s.area}/${s.view}`), ['tokyo/overview', 'tokyo/palace-moats', 'boston/overview', 'boston/back-bay'])
+  const baked = plan(views, parseArgs(['--all']), file => file.includes('boston'))
+  assert.deepEqual(baked.map(s => s.area), ['boston', 'boston'])
+  const one = plan(views, parseArgs(['--area', 'tokyo', '--view', 'palace-moats']), () => true)
+  assert.equal(one.length, 1)
+})
+
+test('names and addresses of a shot', () => {
+  const shot = { area: 'tokyo', view: 'palace-moats', file: '/data/baked/tokyo.city.parquet' }
+  assert.equal(shotName(shot, parseArgs(['--all'])), 'tokyo-palace-moats.png')
+  const coloured = parseArgs(['--all', '--colour', 'height-source', '--layers', 'buildings'])
+  assert.equal(shotName(shot, coloured), 'tokyo-palace-moats-height-source.png')
+  const url = new URL(shotUrl(shot, coloured))
+  assert.equal(url.pathname, '/viewer/index.html')
+  assert.equal(url.searchParams.get('file'), '/data/baked/tokyo.city.parquet')
+  assert.equal(url.searchParams.get('view'), 'palace-moats')
+  assert.equal(url.searchParams.get('still'), '1')
+  assert.equal(url.searchParams.get('colour'), 'height-source')
+  assert.equal(url.searchParams.get('layers'), 'buildings')
+})

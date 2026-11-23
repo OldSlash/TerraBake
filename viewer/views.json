@@ -1,0 +1,567 @@
+{
+ "bangkok": {
+  "file": "/data/baked/bangkok.city.parquet",
+  "box": [
+   100.4738,
+   13.6998,
+   100.5662,
+   13.7902
+  ],
+  "views": {
+   "overview": {
+    "landmark": null,
+    "cam": {
+     "lon": 100.52,
+     "lat": 13.745,
+     "distance": 17669,
+     "heading": 315,
+     "tilt": 45
+    }
+   },
+   "river-bridges": {
+    "landmark": {
+     "type": "segment",
+     "searched": "Memorial Bridge",
+     "id": "12d74198-d692-4efa-9fc2-77c3fa671e48",
+     "name": "สะพานพระพุทธยอดฟ้า",
+     "name_en": "Memorial Bridge",
+     "lon": 100.49757136657624,
+     "lat": 13.73928282896415,
+     "target": "nearest point",
+     "metres_from_reference": 1
+    },
+    "cam": {
+     "lon": 100.497571,
+     "lat": 13.739283,
+     "distance": 900,
+     "heading": 20,
+     "tilt": 55
+    }
+   },
+   "rama8-bridge": {
+    "landmark": {
+     "type": "segment",
+     "searched": "Rama VIII Bridge",
+     "id": "0705740c-1ba1-4dba-880a-cc9e5baa4c11",
+     "name": "สะพานพระราม 8",
+     "name_en": "Rama VIII Bridge",
+     "lon": 100.4967694441251,
+     "lat": 13.769214776716439,
+     "target": "nearest point",
+     "metres_from_reference": 4
+    },
+    "cam": {
+     "lon": 100.496769,
+     "lat": 13.769215,
+     "distance": 1100,
+     "heading": 60,
+     "tilt": 55
+    }
+   },
+   "elevated-rail": {
+    "landmark": {
+     "type": "segment",
+     "searched": "BTS Sukhumvit Line",
+     "id": "98a60ef0-4142-439f-8c40-699021d6810f",
+     "name": "รถไฟฟ้าบีทีเอส สายสุขุมวิท",
+     "name_en": "BTS Sukhumvit Line",
+     "lon": 100.56025969414415,
+     "lat": 13.737142818681608,
+     "target": "nearest point",
+     "metres_from_reference": 2
+    },
+    "cam": {
+     "lon": 100.56026,
+     "lat": 13.737143,
+     "distance": 700,
+     "heading": 300,
+     "tilt": 60
+    }
+   },
+   "expressway": {
+    "landmark": {
+     "type": "segment",
+     "searched": "Chaloem Mahanakhon Expressway",
+     "id": "1c364119-845b-450d-b5b8-ebe417c807d3",
+     "name": "ทางพิเศษเฉลิมมหานคร",
+     "name_en": "Chaloem Mahanakhon Expressway",
+     "lon": 100.55167575569276,
+     "lat": 13.731849560380127,
+     "target": "nearest point",
+     "metres_from_reference": 0
+    },
+    "cam": {
+     "lon": 100.551676,
+     "lat": 13.73185,
+     "distance": 900,
+     "heading": 330,
+     "tilt": 55
+    }
+   },
+   "canals": {
+    "landmark": {
+     "type": "water",
+     "searched": "Khlong Saen Saep",
+     "id": "700b44c5-dc8a-3865-aefe-126ae48810c9",
+     "name": "คลองแสนแสบ",
+     "name_en": "Khlong Saen Saep",
+     "lon": 100.54084450681223,
+     "lat": 13.749423390563445,
+     "target": "nearest point",
+     "metres_from_reference": 176
+    },
+    "cam": {
+     "lon": 100.540845,
+     "lat": 13.749423,
+     "distance": 900,
+     "heading": 90,
+     "tilt": 55
+    }
+   },
+   "old-town": {
+    "landmark": {
+     "type": "land_use",
+     "searched": "Sanam Luang",
+     "id": "b6762f24-4229-34dc-8ce4-02496bd08ebb",
+     "name": "สนามหลวง",
+     "name_en": "Sanam Luang",
+     "lon": 100.4930693,
+     "lat": 13.755161600000001,
+     "target": "box centre",
+     "metres_from_reference": 686
+    },
+    "cam": {
+     "lon": 100.493069,
+     "lat": 13.755162,
+     "distance": 1400,
+     "heading": 20,
+     "tilt": 55
+    }
+   }
+  }
+ },
+ "tokyo": {
+  "file": "/data/baked/tokyo.city.parquet",
+  "box": [
+   139.6978,
+   35.6399,
+   139.8082,
+   35.7301
+  ],
+  "views": {
+   "overview": {
+    "landmark": null,
+    "cam": {
+     "lon": 139.753,
+     "lat": 35.685,
+     "distance": 17641,
+     "heading": 315,
+     "tilt": 45
+    }
+   },
+   "palace-moats": {
+    "landmark": {
+     "type": "land_use",
+     "searched": "Imperial Palace",
+     "id": "b368476f-d7e3-37b8-a49b-9d5276564fc3",
+     "name": "皇居",
+     "name_en": "Imperial Palace",
+     "lon": 139.75083210000003,
+     "lat": 35.6838556,
+     "target": "box centre",
+     "metres_from_reference": 0
+    },
+    "cam": {
+     "lon": 139.750832,
+     "lat": 35.683856,
+     "distance": 2600,
+     "heading": 0,
+     "tilt": 45
+    }
+   },
+   "tokyo-station": {
+    "landmark": {
+     "type": "building",
+     "searched": "Tokyo Station Marunouchu Building",
+     "id": "66b8f478-5030-449a-8f4d-227c4492fd29",
+     "name": "東京駅丸の内駅舎",
+     "name_en": "Tokyo Station Marunouchu Building",
+     "lon": 139.76598265,
+     "lat": 35.6811816,
+     "target": "box centre",
+     "metres_from_reference": 55
+    },
+    "cam": {
+     "lon": 139.765983,
+     "lat": 35.681182,
+     "distance": 900,
+     "heading": 300,
+     "tilt": 55
+    }
+   },
+   "shuto-expressway": {
+    "landmark": {
+     "type": "segment",
+     "searched": "Shuto Expressway Inner Circular Route",
+     "id": "26526acd-d251-4cc9-9ad9-0397f52cd382",
+     "name": "首都高速都心環状線",
+     "name_en": "Shuto Expressway Inner Circular Route",
+     "lon": 139.7773928763163,
+     "lat": 35.68229876075796,
+     "target": "nearest point",
+     "metres_from_reference": 0
+    },
+    "cam": {
+     "lon": 139.777393,
+     "lat": 35.682299,
+     "distance": 800,
+     "heading": 330,
+     "tilt": 55
+    }
+   },
+   "marunouchi-towers": {
+    "landmark": {
+     "type": "building",
+     "searched": "Marunouchi Building",
+     "id": "8fd87d4f-481f-4eb8-a01d-db453a9b4665",
+     "name": "丸の内ビルディング",
+     "name_en": "Marunouchi Building",
+     "lon": 139.7638078,
+     "lat": 35.68105425,
+     "target": "box centre",
+     "metres_from_reference": 0
+    },
+    "cam": {
+     "lon": 139.763808,
+     "lat": 35.681054,
+     "distance": 1200,
+     "heading": 330,
+     "tilt": 55
+    }
+   },
+   "dense-houses": {
+    "landmark": {
+     "type": "segment",
+     "searched": "月島駅",
+     "id": "1e9712f0-4f77-429c-9ae6-cc40845d9583",
+     "name": "月島駅",
+     "name_en": null,
+     "lon": 139.7839549,
+     "lat": 35.6638836,
+     "target": "nearest point",
+     "metres_from_reference": 170
+    },
+    "cam": {
+     "lon": 139.783955,
+     "lat": 35.663884,
+     "distance": 450,
+     "heading": 0,
+     "tilt": 50
+    }
+   }
+  }
+ },
+ "osaka": {
+  "file": "/data/baked/osaka.city.parquet",
+  "box": [
+   135.4504,
+   34.6409,
+   135.5596,
+   34.7311
+  ],
+  "views": {
+   "overview": {
+    "landmark": null,
+    "cam": {
+     "lon": 135.505,
+     "lat": 34.686,
+     "distance": 17653,
+     "heading": 315,
+     "tilt": 45
+    }
+   },
+   "nakanoshima": {
+    "landmark": {
+     "type": "land",
+     "searched": "Nakanoshima",
+     "id": "943f6f31-7538-3927-8251-c0a2933ef8a8",
+     "name": "中之島",
+     "name_en": "Nakanoshima",
+     "lon": 135.4971847,
+     "lat": 34.6930063,
+     "target": "nearest point",
+     "metres_from_reference": 350
+    },
+    "cam": {
+     "lon": 135.497185,
+     "lat": 34.693006,
+     "distance": 2200,
+     "heading": 0,
+     "tilt": 50
+    }
+   },
+   "castle-moats": {
+    "landmark": {
+     "type": "land_use",
+     "searched": "Osaka Castle Park",
+     "id": "731cd7b5-60d6-3874-96b1-3e9863d6e7d0",
+     "name": "大阪城公園",
+     "name_en": "Osaka Castle Park",
+     "lon": 135.5272524,
+     "lat": 34.68657615,
+     "target": "box centre",
+     "metres_from_reference": 0
+    },
+    "cam": {
+     "lon": 135.527252,
+     "lat": 34.686576,
+     "distance": 1600,
+     "heading": 0,
+     "tilt": 45
+    }
+   },
+   "dotonbori": {
+    "landmark": {
+     "type": "water",
+     "searched": "Dotonbori River",
+     "id": "a6817014-0c22-3699-9d21-d1defe80519d",
+     "name": "道頓堀川",
+     "name_en": "Dotonbori River",
+     "lon": 135.5015690071378,
+     "lat": 34.66906153988965,
+     "target": "nearest point",
+     "metres_from_reference": 4
+    },
+    "cam": {
+     "lon": 135.501569,
+     "lat": 34.669062,
+     "distance": 900,
+     "heading": 0,
+     "tilt": 55
+    }
+   },
+   "west-waterfront": {
+    "landmark": {
+     "type": "water",
+     "searched": "Ajigawa River",
+     "id": "721e6684-ecb2-35a3-8e66-ab22660cfec5",
+     "name": "安治川",
+     "name_en": "Ajigawa River",
+     "lon": 135.4583220590495,
+     "lat": 34.676248431259104,
+     "target": "nearest point",
+     "metres_from_reference": 917
+    },
+    "cam": {
+     "lon": 135.458322,
+     "lat": 34.676248,
+     "distance": 1800,
+     "heading": 270,
+     "tilt": 50
+    }
+   }
+  }
+ },
+ "kamikochi": {
+  "file": "/data/baked/kamikochi.city.parquet",
+  "box": [
+   137.5844,
+   36.2149,
+   137.6956,
+   36.3051
+  ],
+  "views": {
+   "overview": {
+    "landmark": null,
+    "cam": {
+     "lon": 137.64,
+     "lat": 36.26,
+     "distance": 17640,
+     "heading": 315,
+     "tilt": 45
+    }
+   },
+   "kappa-bridge": {
+    "landmark": {
+     "type": "segment",
+     "searched": "Kappa Bridge",
+     "id": "15d9e8eb-7aac-4dd8-83e3-962f904a8c05",
+     "name": "河童橋",
+     "name_en": "Kappa Bridge",
+     "lon": 137.63784105120504,
+     "lat": 36.24884134263794,
+     "target": "nearest point",
+     "metres_from_reference": 0
+    },
+    "cam": {
+     "lon": 137.637841,
+     "lat": 36.248841,
+     "distance": 600,
+     "heading": 30,
+     "tilt": 55
+    }
+   },
+   "taisho-pond": {
+    "landmark": {
+     "type": "water",
+     "searched": "Taisho Pond",
+     "id": "22f09531-980b-3f45-85bc-9528ad46e4ca",
+     "name": "大正池",
+     "name_en": "Taisho Pond",
+     "lon": 137.61865,
+     "lat": 36.22873,
+     "target": "nearest point",
+     "metres_from_reference": 0
+    },
+    "cam": {
+     "lon": 137.61865,
+     "lat": 36.22873,
+     "distance": 1100,
+     "heading": 330,
+     "tilt": 55
+    }
+   },
+   "forest-trails": {
+    "landmark": {
+     "type": "segment",
+     "searched": "自然研究路",
+     "id": "46f951c6-e30e-4bfa-bedb-dbae7dd450ac",
+     "name": "自然研究路",
+     "name_en": null,
+     "lon": 137.6598099,
+     "lat": 36.2522691,
+     "target": "nearest point",
+     "metres_from_reference": 1330
+    },
+    "cam": {
+     "lon": 137.65981,
+     "lat": 36.252269,
+     "distance": 900,
+     "heading": 60,
+     "tilt": 55
+    }
+   },
+   "streams": {
+    "landmark": {
+     "type": "water",
+     "searched": "六百沢",
+     "id": "2d640d8b-15ee-3fcc-9a9c-4d6cd96b92bb",
+     "name": "六百沢",
+     "name_en": null,
+     "lon": 137.65331394274332,
+     "lat": 36.251597472380844,
+     "target": "nearest point",
+     "metres_from_reference": 1
+    },
+    "cam": {
+     "lon": 137.653314,
+     "lat": 36.251597,
+     "distance": 1200,
+     "heading": 0,
+     "tilt": 55
+    }
+   }
+  }
+ },
+ "boston": {
+  "file": "/data/baked/boston.city.parquet",
+  "box": [
+   -71.1307,
+   42.31,
+   -71.0093,
+   42.4
+  ],
+  "views": {
+   "overview": {
+    "landmark": null,
+    "cam": {
+     "lon": -71.07,
+     "lat": 42.355,
+     "distance": 17625,
+     "heading": 315,
+     "tilt": 45
+    }
+   },
+   "financial-district": {
+    "landmark": {
+     "type": "building",
+     "searched": "One Financial Center",
+     "id": "1666f036-70fc-4ea9-bea6-92643639f024",
+     "name": "One Financial Center",
+     "name_en": null,
+     "lon": -71.05640930000001,
+     "lat": 42.3523435,
+     "target": "box centre",
+     "metres_from_reference": 0
+    },
+    "cam": {
+     "lon": -71.056409,
+     "lat": 42.352344,
+     "distance": 1200,
+     "heading": 300,
+     "tilt": 55
+    }
+   },
+   "boston-common": {
+    "landmark": {
+     "type": "land_use",
+     "searched": "Boston Common",
+     "id": "ef23d431-de5b-3fc8-88ff-3915047c1d6b",
+     "name": "Boston Common",
+     "name_en": null,
+     "lon": -71.0656548,
+     "lat": 42.35504225,
+     "target": "box centre",
+     "metres_from_reference": 0
+    },
+    "cam": {
+     "lon": -71.065655,
+     "lat": 42.355042,
+     "distance": 1500,
+     "heading": 330,
+     "tilt": 50
+    }
+   },
+   "charles-river": {
+    "landmark": {
+     "type": "segment",
+     "searched": "Longfellow Bridge",
+     "id": "a9766785-29ab-43ed-ab94-935b1e6b7a85",
+     "name": "Longfellow Bridge",
+     "name_en": null,
+     "lon": -71.07459232190104,
+     "lat": 42.36151480131246,
+     "target": "nearest point",
+     "metres_from_reference": 6
+    },
+    "cam": {
+     "lon": -71.074592,
+     "lat": 42.361515,
+     "distance": 1400,
+     "heading": 300,
+     "tilt": 55
+    }
+   },
+   "back-bay": {
+    "landmark": {
+     "type": "segment",
+     "searched": "Commonwealth Avenue",
+     "id": "bd2ca5d6-6b28-4149-b06b-9d32d954dd2b",
+     "name": "Commonwealth Avenue",
+     "name_en": null,
+     "lon": -71.08119164664838,
+     "lat": 42.35088647269634,
+     "target": "nearest point",
+     "metres_from_reference": 46
+    },
+    "cam": {
+     "lon": -71.081192,
+     "lat": 42.350886,
+     "distance": 900,
+     "heading": 300,
+     "tilt": 55
+    }
+   }
+  }
+ }
+}
