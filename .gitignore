@@ -1,0 +1,35 @@
+# AI agents: instructions, plans, skills and settings stay local
+AGENTS.md
+AI-REFERENCE.md
+AI-PLAN.md
+LOCAL-TESTING.md
+.agents/
+.claude/
+.codex/
+.opencode/
+
+# Reference notes on another product's file formats: local reading, not ours to publish
+map-format-reference.md
+
+# Proof-of-concept papers: the original design, its audit, the work plan and the format
+# notes. Local working papers; what is built is written into the tracked docs as it lands.
+/docs/poc/
+
+# Local tools: OpenSpec CLI, DuckDB CLI (the specs in openspec/ are tracked)
+.tools/
+
+# Python: virtual environment, caches, build output
+/.venv/
+__pycache__/
+*.egg-info/
+/build/
+/dist/
+.pytest_cache/
+.ruff_cache/
+
+# Rust build output, for a later rewrite
+/target/
+
+# Map data: raw Overture extracts and baked city files are never committed.
+# They are ODbL data, they are large, and they are rebuilt by the fetch and bake steps.
+/data/

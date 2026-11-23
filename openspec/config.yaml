@@ -1,0 +1,20 @@
+schema: spec-driven
+
+# General rules for every OpenSpec artifact. Project specifics live in AGENTS.md.
+context: |
+  Write every artifact in English.
+  Read AGENTS.md before proposing a change.
+  An artifact refers only to files that are in git and to AGENTS.md, and states every
+  decision it rests on in its own words.
+  One OpenSpec change is one branch and one commit. Do not plan a commit per task group.
+  A requirement that states a number names how it is measured.
+  Never raise a version in a proposal or a task list unless the user asked for it.
+
+rules:
+  proposal:
+    - State what is out of scope.
+    - State the problems the change solves.
+  design:
+    - For every choice between alternatives, say what was measured or read to decide it.
+  tasks:
+    - End with a verification group that runs the project's checks named in AGENTS.md, and a task that lists what was not tested.
