@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { readCity } from './reader.js'
-import { segmentGeometry, segmentStyle, edgeStates, bridgeTint, BRIDGE_STEP_M } from './segments.js'
+import { segmentGeometry, segmentStyle, edgeStates, bridgeTint, vertexHeights } from './segments.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -15,8 +15,8 @@ async function golden () {
   return city.layers.find(l => l.name === 'segments')
 }
 
-// A layer object as the reader returns it, from [kind, class, [[x, y], ...], spans] per
-// feature, one part each, coordinates in file units (0.1 m).
+// A layer object as the reader returns it, from [kind, class, [[x, y], ...], spans, zs] per
+// feature, one part each, coordinates in file units (0.1 m), heights in decimetres.
 function layerOf (features) {
   const x = []
   const y = []
@@ -34,7 +34,12 @@ function layerOf (features) {
     x,
     y,
     roles: features.map(() => 0),
-    columns: { class: features.map(f => f[1]), subclass: features.map(() => 0), spans: features.map(f => f[3]) }
+    columns: {
+      class: features.map(f => f[1]),
+      subclass: features.map(() => 0),
+      spans: features.map(f => f[3]),
+      zs: features.map(f => f[4] || [])
+    }
   }
 }
 
@@ -82,15 +87,15 @@ test('a tunnel stretch is left out and the rest drawn', async () => {
   assert.equal(result.byClass.get('subway').ground.triangles, 2 * 2) // edges 0 and 2
 })
 
-test('a rail bridge is one flat tinted deck, with ramps on the edges beside it', async () => {
-  const layer = await golden()
-  // feature 4: rail over vertices 0 to 6 (60 m), bridge over vertices 2 to 5
-  const { byClass, counts } = segmentGeometry(layer, [4], 0.1)
+test('a deck and the ramps onto it take the heights of the file', () => {
+  // rail along x, 0 to 60 m; bridge over vertices 2 to 5; ramps on edges 1 and 5
+  const line = [0, 100, 200, 300, 400, 500, 600].map(x => [x, 0])
+  const layer = layerOf([[2, 1, line, [1, 0, 2, 5], [0, 0, 35, 70, 70, 70, 0]]])
+  const { byClass, counts } = segmentGeometry(layer, all(layer), 0.1)
   const rail = byClass.get('standard_gauge')
   assert.equal(counts.raised, 3) // ramp, deck, ramp
   const heights = pairs(rail.raised).map(p => Math.round(p.centre[1] * 100) / 100)
-  const S = BRIDGE_STEP_M
-  assert.deepEqual(heights, [0, S, S, S, S, S, S, 0])
+  assert.deepEqual(heights, [0, 3.5, 3.5, 7, 7, 7, 7, 0])
   const style = segmentStyle(2, 1)
   // the ramps keep the class colour, the deck is tinted
   assert.deepEqual([...rail.raised.colours.subarray(0, 3)], style.colour)
@@ -99,45 +104,47 @@ test('a rail bridge is one flat tinted deck, with ramps on the edges beside it',
   assert.equal(rail.ground.triangles, 2) // edge 0 alone lies on the ground
 })
 
-test('roads leading onto a bridge rise to it; the deck stays flat', () => {
-  const layer = layerOf([
-    [1, 3, [[0, 0], [1000, 0]], []],
-    [1, 3, [[1000, 0], [2000, 0]], [1, 0, 0, 1]],
-    [1, 3, [[2000, 0], [3000, 0]], []]
+test('a ramp is as long as the file says, over several edges', () => {
+  const line = [0, 100, 200, 300, 400].map(x => [x, 0])
+  const layer = layerOf([[1, 3, line, [], [0, 20, 40, 65, 65]]])
+  const ps = pairs(segmentGeometry(layer, all(layer), 0.1).byClass.get('primary').raised)
+  assert.deepEqual(ps.map(p => [Math.round(p.centre[0]), Math.round(p.centre[1] * 10) / 10]), [
+    [0, 0], [10, 2], [20, 4], [30, 6.5], [40, 6.5]
   ])
-  const { byClass, counts } = segmentGeometry(layer, all(layer), 0.1)
-  assert.equal(counts.dangling, 0)
-  const ps = pairs(byClass.get('primary').raised)
-  assert.deepEqual(ps.map(p => [Math.round(p.centre[0]), p.centre[1]]), [
-    [0, 0], [100, BRIDGE_STEP_M], [100, BRIDGE_STEP_M], [200, BRIDGE_STEP_M], [200, BRIDGE_STEP_M], [300, 0]
-  ])
-  assert.equal(byClass.get('primary').ground.triangles, 0)
 })
 
-test('order 2 is drawn above order 1 where two bridges cross', () => {
+test('a deck that runs into a tunnel comes down and does not end in the air', () => {
+  // deck at 6.5 m, descending to the portal (-6.5 m) at vertex 4, tunnel over 4 to 6
+  const line = [0, 100, 200, 300, 400, 500, 600].map(x => [x, 0])
+  const zs = [65, 65, 30, 0, -65, -80, -80]
+  const layer = layerOf([[1, 1, line, [1, 0, 0, 3, 2, 0, 4, 6], zs]])
+  const { byClass, counts } = segmentGeometry(layer, all(layer), 0.1)
+  const motorway = byClass.get('motorway')
+  assert.equal(counts.tunnels, 1)
+  const raised = pairs(motorway.raised)
+  assert.equal(raised.at(-1).centre[1], 0) // the deck reaches the ground where it is drawn last
+  const ground = pairs(motorway.ground)
+  assert.ok(ground.every(p => p.centre[1] === 0)) // below the ground: flat on it
+  assert.ok(ground.some(p => near(p.centre[0], 40)))
+  assert.ok(!ground.some(p => p.centre[0] > 40 + 1e-6)) // the tunnel is not drawn
+})
+
+test('decks are drawn at the heights of the file where two cross', () => {
   const a = [[0, 500], [1000, 500]]
   const b = [[500, 0], [500, 1000]]
   const layer = layerOf([
-    [1, 1, a, [1, 0, 0, 1, 3, 1, 0, 1]],
-    [1, 1, b, [1, 0, 0, 1, 3, 2, 0, 1]]
+    [1, 1, a, [1, 0, 0, 1, 3, 1, 0, 1], [65, 65]],
+    [1, 1, b, [1, 0, 0, 1, 3, 2, 0, 1], [140, 140]]
   ])
-  const { byClass } = segmentGeometry(layer, all(layer), 0.1)
-  const tops = pairs(byClass.get('motorway').raised).map(p => p.centre[1])
-  assert.equal(Math.max(...tops.slice(0, 4)), BRIDGE_STEP_M)
-  assert.equal(Math.max(...tops.slice(4)), 2 * BRIDGE_STEP_M)
+  const tops = pairs(segmentGeometry(layer, all(layer), 0.1).byClass.get('motorway').raised).map(p => p.centre[1])
+  assert.deepEqual(tops, [6.5, 6.5, 14, 14])
 })
 
-test('a bridge made of two segments keeps its height where they meet', () => {
-  const layer = layerOf([
-    [1, 3, [[0, 0], [1000, 0]], [1, 0, 0, 1]],
-    [1, 3, [[1000, 0], [2000, 0]], [1, 0, 0, 1]]
-  ])
-  const { byClass } = segmentGeometry(layer, all(layer), 0.1)
-  const ps = pairs(byClass.get('primary').raised)
-  const at = x => ps.filter(p => near(p.centre[0], x)).map(p => p.centre[1])
-  assert.deepEqual(at(0), [0])
-  assert.deepEqual(at(100), [BRIDGE_STEP_M, BRIDGE_STEP_M])
-  assert.deepEqual(at(200), [0])
+test('heights of the wrong length or none mean the ground', () => {
+  const line = [[0, 0], [100, 0], [200, 0]]
+  const layer = layerOf([[1, 3, line, [], []], [1, 3, line, [], [10, 20]]])
+  assert.deepEqual(vertexHeights(layer, 0), [0, 0, 0])
+  assert.deepEqual(vertexHeights(layer, 1), [0, 0, 0])
 })
 
 test('hidden classes are not drawn', async () => {

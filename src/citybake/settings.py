@@ -83,6 +83,55 @@ class GreenSettings:
 
 
 @dataclass(frozen=True)
+class HeightSettings:
+    """The rules that give road and rail vertices their heights (`citybake.heights`):
+    heights and depths per level, deck thickness, clearances, and the highest grade of each
+    group of classes. Starting values, judged from pictures."""
+
+    height_per_level_m: float = 6.5
+    low_bridge_m: float = 3.0
+    tunnel_depth_per_level_m: float = 8.0
+    open_depth_per_level_m: float = 6.5
+    portal_depth_m: float = 6.5
+    deck_thickness_m: float = 1.5
+    light_deck_thickness_m: float = 0.6
+    clearance_road_m: float = 5.0
+    clearance_rail_m: float = 6.0
+    clearance_light_m: float = 2.5
+    grade_motorway: float = 0.05
+    grade_motorway_link: float = 0.07
+    grade_trunk_primary: float = 0.06
+    grade_road: float = 0.08
+    grade_rail: float = 0.035
+    grade_light: float = 0.08
+    grade_steps: float = 0.5
+
+    def as_dict(self) -> dict[str, float]:
+        return {name: getattr(self, name) for name in HEIGHT_KEYS}
+
+
+HEIGHT_KEYS = tuple(HeightSettings.__dataclass_fields__)
+
+
+def _heights(data: Mapping[str, Any]) -> HeightSettings:
+    table = data.get("heights", {})
+    if not isinstance(table, Mapping):
+        raise CitybakeError("bake settings: [heights] must be a table")
+    unknown = sorted(set(table) - set(HEIGHT_KEYS))
+    if unknown:
+        raise CitybakeError(f"bake settings: unknown keys in heights: {', '.join(unknown)}")
+    defaults = HeightSettings()
+    values = {
+        key: _number(table, key, "heights") if key in table else getattr(defaults, key)
+        for key in HEIGHT_KEYS
+    }
+    for key, value in values.items():
+        if key.startswith("grade_") and value <= 0:
+            raise CitybakeError(f"bake settings: heights.{key} must be above 0")
+    return HeightSettings(**values)
+
+
+@dataclass(frozen=True)
 class BakeSettings:
     tolerances_m: Mapping[str, float]
     unit_m: float = 0.1
@@ -91,6 +140,7 @@ class BakeSettings:
     buildings: BuildingSettings = field(default_factory=BuildingSettings)
     segments: SegmentSettings = field(default_factory=SegmentSettings)
     green: GreenSettings = field(default_factory=GreenSettings)
+    heights: HeightSettings = field(default_factory=HeightSettings)
     tool_source: str = ""
 
     def tolerance(self, layer: str) -> float:
@@ -119,6 +169,7 @@ class BakeSettings:
                 "single_trees": self.green.single_trees,
                 "tree_spacing_m": self.green.tree_spacing_m,
             },
+            "heights": self.heights.as_dict(),
             "segments": {
                 "road_classes": "all"
                 if self.segments.road_classes is None
@@ -206,5 +257,6 @@ class BakeSettings:
             buildings=buildings,
             segments=segments,
             green=green,
+            heights=_heights(data),
             tool_source=str(tool_source),
         )

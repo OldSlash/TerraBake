@@ -59,6 +59,28 @@ land_cover_level = 8
 single_trees = false      # trees mapped one by one: a `trees` layer when true
 tree_spacing_m = 20.0     # grid of the template trees the viewer places in forest
 
+# Heights of road and rail vertices. Overture has no elevation of decks or tunnels, only a
+# drawing level and bridge and tunnel flags; these rules turn them into heights. Starting
+# values from typical road and rail practice, not measured; revisited from pictures.
+[heights]
+height_per_level_m = 6.5        # a deck per level above 0: road clearance plus deck
+low_bridge_m = 3.0              # a bridge without a level that crosses nothing lower
+tunnel_depth_per_level_m = 8.0  # a tunnel below the ground per level below 0
+open_depth_per_level_m = 6.5    # an open approach (level below 0, no tunnel) per level
+portal_depth_m = 6.5            # the road where a tunnel starts: its roof meets the ground
+deck_thickness_m = 1.5          # roads and rail
+light_deck_thickness_m = 0.6    # footways, paths, cycleways, steps
+clearance_road_m = 5.0          # under a deck, over a road
+clearance_rail_m = 6.0          # over rail (overhead line)
+clearance_light_m = 2.5         # over footways, paths, cycleways, steps
+grade_motorway = 0.05           # the highest grade of each group of classes
+grade_motorway_link = 0.07
+grade_trunk_primary = 0.06
+grade_road = 0.08
+grade_rail = 0.035
+grade_light = 0.08              # footways, paths, cycleways
+grade_steps = 0.5
+
 [tool]
 # Where the tool's source can be found; written into every notice file.
 source = "not published yet"

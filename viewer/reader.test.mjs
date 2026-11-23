@@ -82,6 +82,20 @@ test('a span outside its feature is refused', async () => {
   await assert.rejects(readCity(buffer(new Uint8Array(data))), error => error instanceof CityFileError && error.message.includes("a span lies outside its feature's vertices"))
 })
 
+test('heights of the wrong length are refused', async () => {
+  const data = await readFile(join(here, '..', 'testdata', 'damaged', 'heights-wrong.city.parquet'))
+  await assert.rejects(readCity(buffer(new Uint8Array(data))), error => error instanceof CityFileError && error.message.includes("a feature's heights are neither empty nor one per vertex"))
+})
+
+test('heights and the one-way flag read back', async () => {
+  const data = await readFile(join(here, '..', 'testdata', 'golden', 'segments.city.parquet'))
+  const city = await readCity(buffer(new Uint8Array(data)))
+  const segments = city.layers.find(l => l.name === 'segments')
+  assert.deepEqual(segments.columns.zs[0], [0, 33, 65, 65, 65, 0])
+  assert.deepEqual(segments.columns.zs[2], [])
+  assert.deepEqual(segments.columns.oneway, [true, false, true, false, false])
+})
+
 test('random damage gives a value or the format error, never another error', async () => {
   for (const name of NAMES) {
     const bytes = await load(name)

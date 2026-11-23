@@ -171,20 +171,26 @@ def segments_city() -> tuple[dict[str, Any], list[LayerArrays]]:
     segments.columns = {
         "class": np.array([1, 3, 11, 0, 1], dtype=np.uint8),
         "subclass": np.array([1, 0, 2, 0, 0], dtype=np.uint8),
+        "oneway": np.array([True, False, True, False, False]),
     }
     spans = [
         [1, 0, 1, 3, 3, 1, 2, 5, 4, 75, 0, 5],  # bridge 1-3, order 1 over 2-5, width 7.5 m
-        [2, 0, 0, 3, 3, -2, 0, 3],  # tunnel, order -2
+        [2, 0, 0, 3, 3, -2, 0, 3, 6, 0, 0, 3],  # tunnel, order -2, covered
         [1, 0, 2, 4, 9, 7, 0, 1],  # bridge on the second part, a kind no reader knows
-        [],
+        [5, 0, 0, 1],  # indoor
         [1, 0, 2, 5],  # a rail bridge over vertices 2 to 5
     ]
-    segments.lists = {
-        "spans": ListValues(
-            offsets=np.concatenate([[0], np.cumsum([len(s) for s in spans])]).astype(np.int64),
-            values=np.array([v for s in spans for v in s], dtype=np.int64),
+    # heights in decimetres: a ramp and a deck, a tunnel below a portal, none (on the
+    # ground), none, a rail deck with its ramps
+    heights = [[0, 33, 65, 65, 65, 0], [-65, -80, -80, -65], [], [], [0, 0, 35, 70, 70, 70, 0]]
+
+    def listed(rows: list[list[int]]) -> ListValues:
+        return ListValues(
+            offsets=np.concatenate([[0], np.cumsum([len(r) for r in rows])]).astype(np.int64),
+            values=np.array([v for r in rows for v in r], dtype=np.int64),
         )
-    }
+
+    segments.lists = {"spans": listed(spans), "zs": listed(heights)}
     return header, [segments]
 
 
@@ -243,6 +249,17 @@ def spans_outside_bytes() -> bytes:
     return city_bytes(header, layers, zstd_level=19)
 
 
+def heights_wrong_bytes() -> bytes:
+    """The segments city with five heights for a feature of six vertices: the writer takes
+    it, both readers refuse it."""
+    header, layers = segments_city()
+    zs = layers[0].lists["zs"]
+    layers[0].lists["zs"] = ListValues(
+        np.array([0, 5, 9, 9, 9, 16]), np.concatenate([zs.values[:5], zs.values[6:]])
+    )
+    return city_bytes(header, layers, zstd_level=19)
+
+
 def write_golden_files() -> None:
     """Write the golden city files (their dumps are written by hand)."""
     GOLDEN.mkdir(parents=True, exist_ok=True)
@@ -254,6 +271,7 @@ def write_golden_files() -> None:
     (GOLDEN / "green.city.parquet").write_bytes(green_bytes())
     DAMAGED.mkdir(parents=True, exist_ok=True)
     (DAMAGED / "spans-outside.city.parquet").write_bytes(spans_outside_bytes())
+    (DAMAGED / "heights-wrong.city.parquet").write_bytes(heights_wrong_bytes())
 
 
 if __name__ == "__main__":

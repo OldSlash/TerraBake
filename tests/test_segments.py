@@ -22,6 +22,8 @@ from citybake.projection import LocalProjection
 from citybake.settings import BakeSettings, SegmentSettings
 from citybake.spans import (
     SPAN_BRIDGE,
+    SPAN_COVERED,
+    SPAN_INDOOR,
     SPAN_ORDER,
     SPAN_TUNNEL,
     SPAN_WIDTH,
@@ -164,7 +166,10 @@ def test_overlapping_rules_become_spans_bounded_by_marked_vertices() -> None:
     )
     spans = spans_of_feature(out, 0)
     xs = vertices_of(out, 0)[:, 0]
-    assert len(xs) == 6  # both ends and four boundaries; simplification kept them all
+    # both ends and four boundaries survive simplification; the heights add the start of
+    # the ramp onto the low bridge (3 m at 6 %, 50 m before it) and the point where the
+    # low bridge starts rising to the level-1 deck (3.5 m at 6 %, 58.3 m before it)
+    assert np.round(xs, 1).tolist() == [100, 250, 300, 441.7, 500, 700, 1000, 1100]
     by_kind = {s[0]: s for s in spans}
     assert by_kind[SPAN_BRIDGE][1] == 0 and by_kind[SPAN_ORDER][1] == 1
     expected = {SPAN_BRIDGE: (300, 700), SPAN_ORDER: (500, 1000)}  # a 1000 m line from 100 m
@@ -518,3 +523,150 @@ def test_fetch_and_bake_carry_rail_flags_through_json(tmp_path: Path) -> None:
     report = json.loads((data / "baked" / "one.report.json").read_text("utf-8"))
     assert report["layers"]["segments"]["dropped"]["ferry route"] == 1
     assert report["layers"]["segments"]["adds_up"]
+
+
+# ------------------------------------------------------------------ heights and one-way
+
+
+def test_indoor_footway_and_covered_rail() -> None:
+    out = bake(
+        [
+            seg(
+                1,
+                east_line(100, 100, 300),
+                cls="footway",
+                road_flags_json=flags((["is_indoor"], None)),
+            ),
+            seg(
+                2,
+                east_line(200, 100, 900),
+                subtype="rail",
+                cls="subway",
+                rail_flags_json=flags((["is_covered"], [0.1, 0.3])),
+            ),
+        ]
+    )
+    assert spans_of_feature(out, 0) == [(SPAN_INDOOR, 0, 0, len(vertices_of(out, 0)) - 1)]
+    (covered,) = spans_of_feature(out, 1)
+    xs = vertices_of(out, 1)[:, 0]
+    assert covered[0] == SPAN_COVERED
+    assert abs(xs[covered[2]] - 180) < 0.3 and abs(xs[covered[3]] - 340) < 0.3
+    assert out.figures["spans"]["indoor"] == 1 and out.figures["spans"]["covered"] == 1
+
+
+def test_one_way_flag_of_roads() -> None:
+    backward = '[{"access_type": "denied", "when": {"heading": "backward"}, "between": null}]'
+    bicycles = (
+        '[{"access_type": "denied", "when": {"heading": "backward", "mode": ["bicycle"]},'
+        ' "between": null}]'
+    )
+    out = bake(
+        [
+            seg(1, east_line(100, 100, 300), cls="motorway", access_restrictions_json=backward),
+            seg(2, east_line(200, 100, 300), access_restrictions_json=bicycles),
+            seg(
+                3,
+                east_line(300, 100, 300),
+                subtype="rail",
+                cls="tram",
+                access_restrictions_json=backward,
+            ),
+        ]
+    )
+    assert out.columns["oneway"].tolist() == [True, False, False]
+    assert out.figures["heights"]["one_way"] == {"road/motorway": 1}
+
+
+def test_heights_set_before_clipping() -> None:
+    # a bridge inside the box, its approach starting outside the west edge: the ramp is
+    # set on the whole segments, and the part inside keeps its heights
+    w = PROJECTION.width_m
+    rows = [
+        seg(1, east_line(500, -200, 40), connectors_json='[{"connector_id": "a", "at": 1.0}]'),
+        seg(
+            2,
+            east_line(500, 40, 400),
+            road_flags_json=flags((["is_bridge"], None)),
+            level_rules_json=values((1, None)),
+            connectors_json='[{"connector_id": "a", "at": 0.0}]',
+        ),
+    ]
+    out = bake(rows)
+    assert w > 400
+    zs = out.lists["zs"]
+    xs = vertices_of(out, 0)[:, 0]
+    heights = zs.of(0) / 10
+    assert xs[0] == 0  # cut at the box edge
+    # 6.5 m at 6 % starts 108.3 m before the bridge, at -68.3 m: at the edge 40 * 6 % lower
+    assert heights[0] == pytest.approx(6.5 - 40 * 0.06, abs=0.1)
+    assert heights[-1] == pytest.approx(6.5, abs=0.05)
+    assert zs.of(1).tolist() and set((zs.of(1) / 10).tolist()) == {6.5}
+
+
+def test_ramp_end_survives_simplification() -> None:
+    rows = [
+        seg(1, east_line(500, 100, 1000), connectors_json='[{"connector_id": "a", "at": 1.0}]'),
+        seg(
+            2,
+            east_line(500, 1000, 1300),
+            road_flags_json=flags((["is_bridge"], None)),
+            level_rules_json=values((1, None)),
+            connectors_json='[{"connector_id": "a", "at": 0.0}]',
+        ),
+    ]
+    out = bake(rows)
+    xs = vertices_of(out, 0)[:, 0]
+    assert np.round(xs, 1).tolist() == [100, round(1000 - 6.5 / 0.06, 1), 1000]
+    assert (out.lists["zs"].of(0) / 10).tolist() == [0, 0, 6.5]
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_simplified_heights_keep_their_grade(seed: int) -> None:
+    # random wiggly lines with a bridge, simplified at 1 m: between the vertices kept, the
+    # written heights stay within the class's grade (plus the rounding to decimetres)
+    rng = random.Random(seed)
+    n = rng.randint(5, 40)
+    xs = np.cumsum([100.0] + [rng.uniform(5, 40) for _ in range(n - 1)])
+    ys = 500 + np.cumsum([0.0] + [rng.uniform(-0.6, 0.6) for _ in range(n - 1)])
+    lon, lat = PROJECTION.inverse(xs, ys)
+    a = rng.uniform(0.2, 0.5)
+    rows = [
+        seg(
+            1,
+            LineString(np.column_stack([lon, lat])),
+            road_flags_json=flags((["is_bridge"], [a, a + 0.3])),
+            level_rules_json=values((rng.randint(1, 2), [a, a + 0.3])),
+        )
+    ]
+    out = bake(rows)
+    written = vertices_of(out, 0)
+    heights = out.lists["zs"].of(0) / 10
+    run = np.hypot(*np.diff(written, axis=0).T)
+    assert len(heights) == len(written)
+    assert np.all(np.abs(np.diff(heights)) <= 0.06 * run * 1.02 + 0.1 + 1e-9)
+
+
+def test_steep_ramps_are_listed() -> None:
+    # a road meets a junction of streets 20 m before it goes into a tunnel: the portal lies
+    # 6.5 m down, and the 20 m between them are steeper than 6 %, listed with the road's id
+    rows = [
+        seg(1, east_line(500, 100, 480), connectors_json='[{"connector_id": "j", "at": 1.0}]'),
+        seg(
+            2,
+            east_line(500, 480, 500),
+            connectors_json='[{"connector_id": "j", "at": 0.0}, {"connector_id": "t", "at": 1.0}]',
+        ),
+        seg(3, east_line(400, 480, 480.5), connectors_json='[{"connector_id": "j", "at": 1.0}]'),
+        seg(
+            4,
+            east_line(500, 500, 900),
+            road_flags_json=flags((["is_tunnel"], None)),
+            level_rules_json=values((-1, None)),
+            connectors_json='[{"connector_id": "t", "at": 0.0}]',
+        ),
+    ]
+    out = bake(rows)
+    h = out.figures["heights"]
+    steep = h["steeper_ramps"]
+    assert h["ramps_steeper_than_allowed"] == len(steep) == 1
+    assert steep[0]["id"] == "s002" and steep[0]["grade"] == pytest.approx(6.5 / 20, rel=0.01)

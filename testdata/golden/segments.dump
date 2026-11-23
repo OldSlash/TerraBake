@@ -16,9 +16,9 @@ header origin.0 10
 header origin.1 50
 header release "2099-01-01.0"
 header row_groups.0.block 0
-header row_groups.0.crc32 1699113500
+header row_groups.0.crc32 2253598101
 header row_groups.0.layer 2
-header row_groups.0.length 1033
+header row_groups.0.length 1210
 header row_groups.0.rows 5
 header row_groups.0.start 4
 header settings.zstd_level 19
@@ -28,8 +28,10 @@ header unit_m f64:3fb999999999999a
 layer segments 2 5
 feature 0 block 0 kind 1
 attr class 1
+attr oneway true
 attr spans 1 0 1 3 3 1 2 5 4 75 0 5
 attr subclass 1
+attr zs 0 33 65 65 65 0
 part outer 6
 vertex 0 0
 vertex 100 0
@@ -39,8 +41,10 @@ vertex 400 0
 vertex 500 0
 feature 1 block 0 kind 2
 attr class 3
-attr spans 2 0 0 3 3 -2 0 3
+attr oneway false
+attr spans 2 0 0 3 3 -2 0 3 6 0 0 3
 attr subclass 0
+attr zs -65 -80 -80 -65
 part outer 4
 vertex 0 100
 vertex 100 150
@@ -48,8 +52,10 @@ vertex 200 200
 vertex 300 250
 feature 2 block 0 kind 1
 attr class 11
+attr oneway true
 attr spans 1 0 2 4 9 7 0 1
 attr subclass 2
+attr zs
 part outer 2
 vertex 0 300
 vertex 50 300
@@ -59,15 +65,19 @@ vertex 250 320
 vertex 300 300
 feature 3 block 0 kind 1
 attr class 0
-attr spans
+attr oneway false
+attr spans 5 0 0 1
 attr subclass 0
+attr zs
 part outer 2
 vertex 0 400
 vertex 90 410
 feature 4 block 0 kind 2
 attr class 1
+attr oneway false
 attr spans 1 0 2 5
 attr subclass 0
+attr zs 0 0 35 70 70 70 0
 part outer 7
 vertex 0 600
 vertex 100 610
