@@ -299,6 +299,26 @@
      "tilt": 58
     }
    },
+   "aoyama": {
+    "landmark": {
+     "type": "land_use",
+     "searched": "Aoyama Cemetery",
+     "id": "b2238d14-944d-3045-bce6-0bc544b85610",
+     "name": "青山霊園",
+     "name_en": "Aoyama Cemetery",
+     "lon": 139.72154805,
+     "lat": 35.665759800000004,
+     "target": "box centre",
+     "metres_from_reference": 0
+    },
+    "cam": {
+     "lon": 139.721548,
+     "lat": 35.66576,
+     "distance": 1300,
+     "heading": 0,
+     "tilt": 50
+    }
+   },
    "dense-houses": {
     "landmark": {
      "type": "segment",

@@ -26,6 +26,7 @@ LAYER_NAMES: dict[int, str] = {
     5: "green_areas",
     6: "trees",
     7: "walls",
+    8: "land_use",
 }
 LAYER_CODES = {name: code for code, name in LAYER_NAMES.items()}
 
@@ -179,6 +180,31 @@ GREEN_KINDS = {0: "unknown", 1: "park", 2: "grass", 3: "forest"}
 
 # Code table of the wall layer (its heights use the height source codes above)
 WALL_KINDS = {0: "unknown", 1: "wall", 2: "retaining_wall", 3: "city_wall"}
+
+# Code table of the land use layer (it adds no column; the kind is the common column)
+LAND_USE_KINDS = {
+    0: "other",
+    1: "residential",
+    2: "commercial",
+    3: "industrial",
+    4: "education",
+    5: "medical",
+    6: "religious",
+    7: "cemetery",
+    8: "sport",
+    9: "playground",
+    10: "plaza",
+    11: "parking",
+    12: "construction",
+    13: "garden",
+    14: "transport",
+    15: "military",
+    16: "entertainment",
+    17: "agriculture",
+    18: "shrub",
+    19: "sand",
+    20: "wetland",
+}
 
 # Header fields the caller of the writer must give; the writer adds the rest.
 REQUIRED_HEADER = (

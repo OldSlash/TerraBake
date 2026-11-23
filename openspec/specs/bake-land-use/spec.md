@@ -1,0 +1,80 @@
+# bake-land-use Specification
+
+## Purpose
+
+Defines how Overture's land use, the open land of `land` and the parking polygons of
+`infrastructure` become the land use layer of a city file, one kind per use, so that the
+ground between buildings shows what it is used for.
+
+## Requirements
+
+### Requirement: Kinds from land use
+
+A land use feature SHALL get its kind by subtype, and where named by class:
+residential → residential; developed commercial, retail, institutional → commercial;
+developed industrial, resource_extraction → industrial; education → education; medical →
+medical; religious → religious; cemetery → cemetery; recreation playground → playground;
+other recreation, golf, winter_sports → sport; pedestrian → plaza.
+
+#### Scenario: Pitch in a school
+
+- **WHEN** a school ground and a pitch inside it are land use features
+- **THEN** the school is baked with kind education and the pitch with kind sport, as two
+  features
+
+### Requirement: More kinds from land use
+
+A land use feature SHALL further get: construction, landfill, developed brownfield →
+construction; horticulture → garden; transportation → transport; military → military;
+entertainment, campground → entertainment; agriculture, aquaculture → agriculture. Any
+other land use feature that the green layer does not take SHALL get kind 0 and be counted
+by subtype and class.
+
+#### Scenario: Unknown subtype
+
+- **WHEN** a land use feature has a subtype this table does not name
+- **THEN** it is baked with kind 0 and the report lists its subtype and class
+
+### Requirement: Green stays green
+
+Land use features of subtype park and of class grass SHALL be left to the green layer and
+skipped here without counting as drops.
+
+#### Scenario: Park skipped
+
+- **WHEN** a park is a land use feature
+- **THEN** it is in the green layer and not in the land use layer
+
+### Requirement: Open land and parking
+
+Features of `land` with subtype shrub SHALL get kind shrub, with subtype sand or rock kind
+sand, with subtype wetland kind wetland; other `land` features SHALL be skipped. Parking
+polygons of `infrastructure` (subtype transit, class parking) SHALL get kind parking; other
+infrastructure features SHALL be skipped. Points and lines SHALL be dropped and counted.
+
+#### Scenario: Parking lot
+
+- **WHEN** a parking polygon is in the infrastructure data
+- **THEN** it is baked with kind parking
+
+### Requirement: Merged per kind
+
+Polygons of each kind SHALL be repaired where invalid, intersected with the box, merged
+into one set per kind and split into one feature per connected polygon, keeping holes, and
+then simplified with the land use tolerance (2.0 m). Different kinds SHALL NOT be merged.
+A merged polygon SHALL be credited to every input inside it.
+
+#### Scenario: Two touching schools
+
+- **WHEN** two school grounds share an edge
+- **THEN** they are baked as one feature of kind education, and the notice credits the
+  sources of both
+
+### Requirement: Failed merge kept and counted
+
+If merging a kind fails, its polygons SHALL be baked unmerged and the failure counted.
+
+#### Scenario: Merge fails
+
+- **WHEN** merging the parking of an area raises a geometry error
+- **THEN** the unmerged parking polygons are baked and one failed merge is counted

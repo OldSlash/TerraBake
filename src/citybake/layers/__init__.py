@@ -10,6 +10,7 @@ from types import ModuleType
 from citybake.layers import (
     buildings,
     green_areas,
+    land_use,
     segments,
     trees,
     walls,
@@ -25,6 +26,7 @@ LAYERS: dict[str, ModuleType] = {
     green_areas.NAME: green_areas,
     trees.NAME: trees,
     walls.NAME: walls,
+    land_use.NAME: land_use,
 }
 
 

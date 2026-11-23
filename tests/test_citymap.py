@@ -27,7 +27,7 @@ from citymap import (
     read_city,
 )
 from citymap.dump import dump_value
-from citymap.schema import HEADER_KEY, HEIGHT_SOURCES, LAYER_NAMES, WALL_KINDS
+from citymap.schema import HEADER_KEY, HEIGHT_SOURCES, LAND_USE_KINDS, LAYER_NAMES, WALL_KINDS
 from golden_cities import (
     DAMAGED,
     GOLDEN,
@@ -37,6 +37,7 @@ from golden_cities import (
     green_bytes,
     handmade_bytes,
     heights_wrong_bytes,
+    land_use_bytes,
     layer,
     segments_bytes,
     segments_city,
@@ -45,7 +46,16 @@ from golden_cities import (
     water_bytes,
 )
 
-GOLDEN_NAMES = ["handmade", "full", "buildings", "segments", "water", "green", "walls"]
+GOLDEN_NAMES = [
+    "handmade",
+    "full",
+    "buildings",
+    "segments",
+    "water",
+    "green",
+    "walls",
+    "land_use",
+]
 
 
 def same_layer(a: LayerArrays, b: LayerArrays) -> bool:
@@ -141,6 +151,7 @@ def test_writer_bytes_for_the_golden_cities_do_not_change() -> None:
     assert water_bytes() == (GOLDEN / "water.city.parquet").read_bytes()
     assert green_bytes() == (GOLDEN / "green.city.parquet").read_bytes()
     assert walls_bytes() == (GOLDEN / "walls.city.parquet").read_bytes()
+    assert land_use_bytes() == (GOLDEN / "land_use.city.parquet").read_bytes()
 
 
 def test_green_clearing_trees_and_spacing_read_back() -> None:
@@ -178,6 +189,26 @@ def test_wall_in_the_dump() -> None:
     city_wall = text.split("feature 2 ")[1].split("feature 3 ")[0].splitlines()
     assert city_wall[0].endswith("kind 3")
     assert "attr height_dm 60" in city_wall and "attr height_source 3" in city_wall
+
+
+def test_cemetery_read_back() -> None:
+    city = read_city(GOLDEN / "land_use.city.parquet")
+    land_use = city.layers["land_use"]
+    assert LAYER_NAMES[8] == "land_use" and land_use.code == 8
+    assert not land_use.columns and not land_use.lists
+    cemetery = [LAND_USE_KINDS[k] for k in land_use.kind.tolist()].index("cemetery")
+    assert land_use.kind[cemetery] == 7
+    roles = land_use.roles[land_use.part_offsets[cemetery] : land_use.part_offsets[cemetery + 1]]
+    assert roles.tolist() == [0, 1]
+    assert land_use.kind.tolist() == [8, 9, 4, 7, 11, 0]
+
+
+def test_land_use_in_the_dump() -> None:
+    text = dump(read_city(GOLDEN / "land_use.city.parquet"))
+    body = text.split("layer land_use 8 6\n")[1]
+    parking = body.split("feature 4 ")[1].split("feature 5 ")[0].splitlines()
+    assert parking[0].endswith("kind 11")
+    assert not any(line.startswith("attr") for line in body.splitlines())
 
 
 def test_water_island_and_line_kinds_read_back() -> None:

@@ -15,6 +15,8 @@ from citybake.errors import CitybakeError
 from citymap.schema import RAIL_CLASSES, ROAD_CLASSES
 
 LAYERS = ("buildings", "segments", "water", "green")
+# tolerances a settings file may leave out, with their defaults
+OPTIONAL_TOLERANCES = {"land_use": 2.0}
 
 
 def _number(table: Mapping[str, Any], key: str, where: str, minimum: float = 0.0) -> float:
@@ -181,10 +183,11 @@ class BakeSettings:
     tool_source: str = ""
 
     def tolerance(self, layer: str) -> float:
-        try:
+        if layer in self.tolerances_m:
             return self.tolerances_m[layer]
-        except KeyError:
-            raise CitybakeError(f"bake settings: no tolerance for layer {layer!r}") from None
+        if layer in OPTIONAL_TOLERANCES:
+            return OPTIONAL_TOLERANCES[layer]
+        raise CitybakeError(f"bake settings: no tolerance for layer {layer!r}")
 
     def as_dict(self) -> dict[str, Any]:
         """The settings as written into a city file's header and the report."""
@@ -192,7 +195,7 @@ class BakeSettings:
             "unit_m": self.unit_m,
             "block_m": self.block_m,
             "zstd_level": self.zstd_level,
-            "tolerance_m": dict(self.tolerances_m),
+            "tolerance_m": {**OPTIONAL_TOLERANCES, **self.tolerances_m},
             "buildings": {
                 "min_area_m2": self.buildings.min_area_m2,
                 "min_hole_area_m2": self.buildings.min_hole_area_m2,
@@ -224,7 +227,12 @@ class BakeSettings:
         `[buildings]` and `[tool]` fall back to their defaults when absent."""
         raw = _table(data, "tolerance_m")
         tolerances = {layer: _number(raw, layer, "tolerance_m") for layer in LAYERS}
-        unknown = sorted(set(raw) - set(LAYERS))
+        tolerances |= {
+            layer: _number(raw, layer, "tolerance_m")
+            for layer in OPTIONAL_TOLERANCES
+            if layer in raw
+        }
+        unknown = sorted(set(raw) - set(LAYERS) - set(OPTIONAL_TOLERANCES))
         if unknown:
             raise CitybakeError(
                 f"bake settings: unknown layer in tolerance_m: {', '.join(unknown)}"
