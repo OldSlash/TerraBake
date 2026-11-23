@@ -2,7 +2,8 @@
 
 How 3DMap is built. Every change that changes what is described here updates this file in
 the same change. Status: the workspace skeleton, the fetch and the inspection of raw data,
-and the bake's geometric steps; no layer rule and no city file exist yet.
+the bake's geometric steps, and the city file format with its two readers; no layer
+rule exists yet.
 
 ## Purpose and boundaries
 
@@ -60,9 +61,12 @@ checks by reading the imports of every module.
 
 - Responsibility: the types of the format, the writer, the reader and the canonical dump.
 - Inputs and outputs: arrays in memory to bytes, and back.
-- Depends on: NumPy and `zstandard` (planned).
+- Depends on: NumPy and pyarrow (Parquet).
 - Must not depend on: `citybake`, `citybake_cli`, Shapely, DuckDB, the network.
-- Now: the package and its base exception `CitymapError`.
+- Modules: `schema` (names, layer codes, columns, limits, defaults), `types`
+  (`LayerArrays`, `CityFile`, `RowGroupInfo`), `writer` (`city_bytes`, `write_city`),
+  `footer` (the footer checked and rebuilt before pyarrow reads it), `reader`
+  (`read_city`), `dump` (the canonical dump), `errors` (`CitymapError`, `CityFileError`).
 
 ### `citybake`: the bake rules
 
@@ -99,10 +103,15 @@ checks by reading the imports of every module.
   types), `fetch`, `inspect_data`, `commands` (the subcommand list), `main`; the SQL of
   the fetch (one file per type) and of the inspection lives in `citybake_cli/sql/`.
 
-### The viewer (planned)
+### The viewer
 
-A static page in `viewer/` that imports nothing from `src/`, reads the city file with its
-own reader, and draws it with three.js. Not built yet.
+A separate part in `viewer/` that imports nothing from `src/`. Now: its reader,
+`viewer/reader.js`, an ES module that runs unchanged in a browser and under Node, written
+from the format spec; `viewer/tools/dump.mjs` prints the canonical dump with it; its tests
+run with `node --test "viewer/**/*.test.mjs"`. Libraries are copied into `viewer/vendor/`
+with their licence and a `source.json` (name, version, source, integrity, changes):
+hyparquet 1.33.1 (Parquet) and fzstd 0.1.1 (zstd), both MIT. The page that draws comes
+later.
 
 ## Data and formats
 
@@ -123,8 +132,17 @@ own reader, and draws it with three.js. Not built yet.
 - City file: two forms were measured on the five areas, a container of our own and a
   Parquet file with our schema (`docs/reports/M1-format.md`). By the rule fixed
   beforehand the result is Parquet: the container of our own was 20 to 40 % smaller in
-  the dense areas, never half the size. The format itself is specified with the next
-  change.
+  the dense areas, never half the size.
+- The city file format (`openspec/specs/city-file-format/spec.md`): one Parquet file
+  `<area>.city.parquet`, one row per feature of every layer, one row group per layer and
+  block. Common columns `layer`, `block` (-1 for the whole-map block), `kind`, `x0`,
+  `y0`, `part_sizes`, `part_roles`, `xs`, `ys` (lists relative to the first vertex);
+  each layer may add its own columns, null in other layers' rows. The header is one JSON
+  object under the key `citymap` in the file's key-value metadata: place and units
+  (`unit_m`, `block_m`, `origin`, `m_per_degree`, `box`, `blocks_x`), provenance
+  (`release`, `license`, `attribution`, `tool`, `settings`) and contents (`layers`,
+  `row_groups` with each group's byte range and CRC-32). Written with zstd at level 19,
+  PLAIN encoding, no dictionary; defaults unit 0.1 m and block edge 2 km.
 - Baked files: `data/baked/` (ignored by git).
 
 ## Library API
@@ -136,6 +154,13 @@ own reader, and draws it with three.js. Not built yet.
   code; `commands` replaces the list of subcommands, which tests use.
 - `citybake_cli.main.Command`: one subcommand, with its name, help, argument setup and run
   function.
+- `citymap.write_city(path, header, layers)` and `citymap.city_bytes(...)`: write a city
+  file from `LayerArrays` (features already in file order, grouped by block); the writer
+  adds `format`, `format_version`, `layers`, `row_groups` and `settings.zstd_level`.
+- `citymap.read_city(path or bytes) -> CityFile`: the header, each layer as flat arrays
+  (per feature its block, kind and offset into its parts; per part its role and offset
+  into its vertices; absolute x and y in units), and the row groups.
+- `citymap.dump(city) -> str`: the canonical dump. `citybake dump <file>` prints it.
 
 ## Geometry
 
@@ -248,7 +273,15 @@ compares each connector's stated position `at` with the fraction of geodesic len
 
 ## Errors and reports
 
-- Each library raises its own exceptions, derived from its base class.
+- Each library raises its own exceptions, derived from its base class. Any damage to a
+  city file raises `citymap.CityFileError` (a `CitymapError`), naming the row group by
+  layer and block where it can; nothing else leaves `read_city`. Before pyarrow sees a
+  file, the reader parses its footer with its own bounds-checked Thrift reader, checks
+  the schema and every column chunk, and hands pyarrow a rebuilt footer holding only the
+  checked fields: pyarrow 26 aborts the process on some damaged footers (measured). The
+  row group CRC-32s cover the data pages. The viewer's reader does the same checks on the
+  raw footer before hyparquet builds its metadata (hyparquet did not finish on a schema
+  with a negative child count) and reads one column at a time.
 - The command line catches those two base classes only and prints one line,
   `citybake: error: <message>`, to standard error with exit code 1. `--debug` adds the
   traceback. Any other exception is a bug and keeps its traceback.
@@ -258,8 +291,23 @@ compares each connector's stated position `at` with the fraction of geodesic len
 
 ## Testing
 
-- Four checks, run from the repository root before every commit: `ruff format --check`,
-  `ruff check`, `pyright` (standard mode, `src/` and `tests/`) and `pytest`.
+- Five checks, run from the repository root before every commit: `ruff format --check`,
+  `ruff check`, `pyright` (standard mode, `src/`, `tests/` and `experiments/`), `pytest`
+  and `node --test "viewer/**/*.test.mjs"`.
+- Golden files in `testdata/golden/`, each with its canonical dump written by hand:
+  `handmade.city.parquet`, assembled byte by byte from the spec by
+  `tests/handmade_parquet.py` without pyarrow or the writer, and `full.city.parquet`,
+  written by the writer, covering every header field, holes, several outer rings, the
+  whole-map block, an unknown code and an unknown layer. A test fails when the writer's
+  bytes for the golden city change: that is a format change and goes through the spec.
+- Damaged input: every truncation of the golden files, a changed byte in each row group,
+  absurd counts, an oversized header, seeded random damage and arbitrary bytes; both
+  readers must give a value or their format error, nothing else.
+- Conformance: `tests/test_conformance.py` dumps every golden file and every city file
+  in `data/baked/` with both readers and compares the bytes, naming the first differing
+  line.
+- The licences of the libraries in `viewer/vendor/` are checked by a test like the Python
+  ones.
 - Tests that need fetched data are marked `realdata` and use the `raw_area` fixture, which
   skips them with a note naming the data when `data/raw/<area>/` is absent.
 - A test reads the licence of every installed package and compares it with
@@ -296,3 +344,5 @@ compares each connector's stated position `at` with the fraction of geodesic len
 | 2026-11-23 | DuckDB's spill files and any extension stay in `data/duckdb/` | The tool writes nothing into the user's home folder |
 | 2026-11-23 | The bake's geometry in a fixed order: project, clip, simplify, round, clean, validate with an unsimplified fallback, wind | Placing anything after rounding or simplifying moves it; rounding can break rings, so validation comes after it |
 | 2026-11-23 | The city file form is Parquet with our schema | Measured: the container of our own was never half the size of Parquet on Tokyo and Osaka (smallest ratio 0.60), Parquet opened in DuckDB and read back in at most 0.06 s |
+| 2026-11-23 | The city file is Parquet with our schema; header in the key-value metadata with a CRC-32 per row group | The measurement's rule chose Parquet; the browser reader does not check Parquet's page checksums, so the format carries its own |
+| 2026-11-23 | The readers check and rebuild the Parquet footer themselves before the Parquet library reads it | pyarrow 26 aborted the process and hyparquet did not finish on some damaged footers in the randomized tests |

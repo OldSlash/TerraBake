@@ -1,0 +1,299 @@
+# Spec Delta
+
+## Purpose
+
+Defines the city file: one file per baked area that holds the map's layers as integer
+geometry in a local grid with their attributes, readable without the tool that wrote it.
+
+## ADDED Requirements
+
+### Requirement: Header facts
+
+Every city file SHALL state: the format name and format version, starting at 0; the
+coordinate unit in metres; the block edge in metres; the south-west corner of the map box
+in degrees; metres per degree of longitude and of latitude; the box; the Overture release;
+the data licence `ODbL-1.0`; the attribution line; the tool name and version; and the
+bake settings used.
+
+#### Scenario: Header read
+
+- **WHEN** any city file is read
+- **THEN** every fact listed above is present in its header with its value
+
+### Requirement: Units come from the file
+
+A reader SHALL take the coordinate unit, the block edge and the conversion to degrees from
+the file's header and SHALL NOT assume default values.
+
+#### Scenario: Unusual unit
+
+- **WHEN** a file written with a unit of 0.25 m is read
+- **THEN** coordinates convert to metres with 0.25 and to degrees with the stored metres
+  per degree
+
+### Requirement: Integer coordinates from the corner
+
+Geometry SHALL be stored as integer multiples of the coordinate unit, x east and y north,
+counted from the south-west corner of the map box.
+
+#### Scenario: Corner vertex
+
+- **WHEN** a vertex lies at the box's south-west corner
+- **THEN** it is stored as (0, 0)
+
+### Requirement: Whole features in blocks
+
+No feature SHALL be cut at a block border. Each feature SHALL belong to the block that
+holds the centre of its bounding box. A file MAY have one block that covers the whole map
+for features larger than a block.
+
+#### Scenario: Feature across a border
+
+- **WHEN** a building straddles the border of two blocks
+- **THEN** it is stored once, whole, in the block holding its bounding-box centre
+
+### Requirement: Rings with roles
+
+Polygon features SHALL store their rings with the outer ring counter-clockwise and holes
+clockwise in the x-east, y-north frame, the closing vertex not repeated, and each ring's
+role, outer or hole, stated explicitly. A feature MAY have several outer rings.
+
+#### Scenario: Reader without area arithmetic
+
+- **WHEN** a reader reads a polygon with a hole without computing signed areas
+- **THEN** it tells the hole from the outer ring by the stated role
+
+### Requirement: Code tables
+
+Every coded attribute SHALL use a code table defined in this specification, with 0
+meaning unknown. A reader SHALL accept a code it does not know and treat it as unknown.
+
+#### Scenario: Unknown code
+
+- **WHEN** a file holds a road class code that the reader's table lacks
+- **THEN** the reader returns the feature with that code and does not fail
+
+### Requirement: Forward compatibility
+
+A reader SHALL skip header fields, columns and layers it does not know and SHALL read the
+rest of the file.
+
+#### Scenario: Newer column
+
+- **WHEN** a file holds a column added by a later bake
+- **THEN** an older reader reads every column it knows and ignores the new one
+
+### Requirement: Integrity
+
+The content of every block SHALL be covered by a checksum that the reader verifies before
+using the block.
+
+#### Scenario: One byte changed
+
+- **WHEN** one byte inside a block is changed
+- **THEN** reading that block fails with an integrity error naming the block
+
+### Requirement: One kind of error on damaged input
+
+A reader SHALL check every count and size against the bytes that remain before allocating
+memory, SHALL refuse sizes above stated limits, and SHALL report any damage with one error
+type naming the block where it can. No other kind of error SHALL leave the reader.
+
+#### Scenario: Truncated file
+
+- **WHEN** a valid file is cut short at any byte
+- **THEN** reading it raises the format's error type and nothing else
+
+#### Scenario: Absurd count
+
+- **WHEN** a feature count in a block is set to four billion
+- **THEN** reading fails with the format's error type before memory for it is allocated
+
+### Requirement: Reader output as flat arrays
+
+The reader SHALL return each block's layers as one array per column, coordinates as
+absolute integers, with offset arrays marking where each feature and each ring begins.
+
+#### Scenario: Offsets
+
+- **WHEN** a block with three buildings is read
+- **THEN** the feature offset array has four entries and the last equals the number of
+  rings
+
+### Requirement: Canonical dump
+
+The canonical dump SHALL print every header field in name order, then every layer in
+file order with every feature, ring and vertex, in one fixed text notation: integers in
+decimal, floating-point values as the hexadecimal digits of their IEEE 754 binary64 bits,
+strings as JSON strings, one line per item, newline-terminated.
+
+#### Scenario: Same file, same dump
+
+- **WHEN** the same file is dumped twice
+- **THEN** the two dumps are byte-identical
+
+### Requirement: Layout is one Parquet file
+
+A city file SHALL be one Apache Parquet file, named `<area>.city.parquet`, holding one
+table with one row per feature of every layer. Its key-value metadata SHALL hold the
+header as one JSON object, UTF-8, under the key `citymap`. A reader SHALL find the header
+there and SHALL NOT rely on any other key-value entry.
+
+#### Scenario: Header found
+
+- **WHEN** the file's key-value metadata is read
+- **THEN** the entry `citymap` holds a JSON object whose `format` is `citymap` and whose
+  `format_version` is 0
+
+### Requirement: Header fields of place and units
+
+The header SHALL hold `format` (string, `citymap`), `format_version` (integer, 0),
+`unit_m` and `block_m` (numbers, metres), `origin` (longitude and latitude of the box's
+south-west corner, degrees), `m_per_degree` (metres per degree of longitude, then of
+latitude), `box` (west, south, east, north, degrees) and `blocks_x` (integer: the block
+of column c and row r has the index r × `blocks_x` + c).
+
+#### Scenario: Conversion to degrees
+
+- **WHEN** a vertex is stored as (x, y)
+- **THEN** its longitude is `origin[0] + x × unit_m / m_per_degree[0]` and its latitude is
+  `origin[1] + y × unit_m / m_per_degree[1]`
+
+### Requirement: Header fields of origin and contents
+
+The header SHALL hold `release`, `license` (`ODbL-1.0`) and `attribution` (strings),
+`tool` (object with `name` and `version`), `settings` (object: the bake settings),
+`layers` (object: the name and code of each layer present) and `row_groups` (one object
+per row group in file order, with the integers `layer`, `block`, `rows`, `start`,
+`length` and `crc32`). A reader SHALL ignore header fields it does not know.
+
+#### Scenario: Newer header field
+
+- **WHEN** a header holds a field `lod` that the reader does not know
+- **THEN** the reader reads the file and the dump lists the field like any other
+
+### Requirement: Layer codes
+
+The column `layer` SHALL hold the layer's code: 1 buildings, 2 roads and rail, 3 water
+polygons, 4 water lines, 5 green areas; 0 is unknown. A reader SHALL return rows of a
+layer code it does not know as a layer named `layer<code>`.
+
+#### Scenario: Unknown layer
+
+- **WHEN** a file holds rows with layer code 9
+- **THEN** the reader returns them as layer `layer9` and reads the rest of the file
+
+### Requirement: Common columns
+
+Every row SHALL have these required columns: `layer` (INT32, logical INT 8, the layer
+code), `block` (INT32, the block index, -1 for the whole-map block), `kind` (INT32,
+logical INT 16, the code from the layer's table, 0 unknown), `x0` and `y0` (INT32, the
+first vertex in units from the south-west corner), `part_sizes` (LIST of INT32, vertices
+per part), `part_roles` (LIST of INT32, logical INT 8: 0 outer ring or line part, 1 hole)
+and `xs`, `ys` (LIST of INT32, every vertex minus `x0`, `y0`).
+
+#### Scenario: Absolute coordinates
+
+- **WHEN** a feature has `x0` 1200 and `xs` [0, 35, 35]
+- **THEN** its vertices' x are 1200, 1235 and 1235
+
+### Requirement: Column consistency
+
+Lists SHALL be Parquet's three-level LIST with required elements. `part_sizes` and
+`part_roles` SHALL have the same length, the sum of `part_sizes` SHALL equal the length
+of `xs` and of `ys`, and the first element of `xs` and `ys` SHALL be 0. Columns a layer
+adds SHALL be optional and null in rows of other layers.
+
+#### Scenario: Sizes do not add up
+
+- **WHEN** a row's `part_sizes` add up to 7 and its `xs` has 6 values
+- **THEN** the reader fails with its format error naming the row group
+
+### Requirement: Row groups and order
+
+Each row group SHALL hold the rows of one layer and one block. Row groups SHALL follow
+the order of layer codes, and within a layer the blocks along the Morton curve of their
+column and row, the whole-map block last; rows within a block SHALL follow the Morton
+curve of the centre of their bounding box, ties broken by the Overture id. The header's
+`row_groups` SHALL list the row groups in file order with their layer, block and row
+count.
+
+#### Scenario: Row group listing agrees
+
+- **WHEN** a reader compares the header's `row_groups` with the file's row groups
+- **THEN** they agree in number, order and row counts, or the file is damaged
+
+### Requirement: Encoding and compression
+
+Every column chunk SHALL be compressed with ZSTD at the level stated in
+`settings.zstd_level` (at most 19), written without dictionary, with PLAIN encoding for
+values and RLE for repetition and definition levels. A reader SHALL accept any encoding
+and compression the Parquet format defines that its Parquet library supports.
+
+#### Scenario: Default settings
+
+- **WHEN** a file is written with the default settings
+- **THEN** its unit is 0.1 m, its block edge 2 000 m and its zstd level 19
+
+### Requirement: Row group checksum
+
+For each row group the header SHALL hold `start`, the file offset of its first column
+chunk, `length`, the total stored size of its column chunks, and `crc32`, the CRC-32
+(IEEE 802.3, as computed by zlib) of the file's bytes from `start` for `length` bytes. A
+reader SHALL check that `start` and `length` agree with the file's own column chunk
+metadata and that the checksum matches before decoding the row group.
+
+#### Scenario: Changed byte in a column chunk
+
+- **WHEN** one byte of a row group's column chunks is changed
+- **THEN** the reader fails with its format error naming that row group's layer and block
+
+### Requirement: Limits
+
+A reader SHALL refuse a header larger than 1 MiB, more than 1 000 000 row groups, more
+than 10 000 000 rows in a row group, more than 100 000 000 list values in one column of
+a row group, and a row group whose uncompressed size exceeds 1 GiB, before decoding it.
+
+#### Scenario: Oversized header
+
+- **WHEN** the `citymap` entry is 2 MiB long
+- **THEN** the reader fails with its format error before parsing it
+
+### Requirement: Dump header lines
+
+The canonical dump SHALL start with the line `citymap-dump 0`, followed by one line
+`header <path> <value>` for each leaf of the header, sorted by path. The path joins object
+keys and list indices with `.`; an empty object or list is a leaf written `{}` or `[]`.
+Every line of the dump ends with a newline.
+
+#### Scenario: Nested header field
+
+- **WHEN** the header's `tool` is `{"name": "citybake", "version": "0.1.0"}`
+- **THEN** the dump holds the lines `header tool.name "citybake"` and
+  `header tool.version "0.1.0"`
+
+### Requirement: Dump feature lines
+
+After the header the dump SHALL hold, for each layer in order of code,
+`layer <name> <code> <features>`; for each feature `feature <index> block <block> kind
+<kind>`, then `attr <column> <value>` per layer column the reader knows, sorted by name,
+then per part `part outer <n>` or `part hole <n>` followed by n lines `vertex <x> <y>` in
+absolute units.
+
+#### Scenario: One square
+
+- **WHEN** a file holds one building with one outer ring of four vertices
+- **THEN** its dump ends with `part outer 4` followed by four `vertex` lines
+
+### Requirement: Dump values
+
+In the dump a number that is an integer below 2^53 in absolute value SHALL be written in
+decimal; any other number as `f64:` and the 16 lower-case hexadecimal digits of its IEEE
+754 binary64 bits, most significant first; a string as a JSON string escaping only `"`,
+`\` and characters below U+0020 (`\b \f \n \r \t`, others `\u00xx`); and `true`,
+`false`, `null` as such.
+
+#### Scenario: Float in the header
+
+- **WHEN** the header holds `unit_m` 0.1
+- **THEN** the dump holds the line `header unit_m f64:3fb999999999999a`

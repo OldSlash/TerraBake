@@ -1,0 +1,108 @@
+citymap-dump 0
+header attribution "Line one\n\"quoted\" \\ tab\there"
+header block_m 2000
+header blocks_x 20
+header box.0 10
+header box.1 50
+header box.2 f64:4024333333333333
+header box.3 f64:40490ccccccccccd
+header format "citymap"
+header format_version 0
+header layers.buildings 1
+header layers.layer9 9
+header layers.roads_rail 2
+header license "ODbL-1.0"
+header lod.levels []
+header m_per_degree.0 f64:40f1814800000000
+header m_per_degree.1 f64:40fb260400000000
+header origin.0 10
+header origin.1 50
+header release "2099-01-01.0"
+header row_groups.0.block 0
+header row_groups.0.crc32 180787323
+header row_groups.0.layer 1
+header row_groups.0.length 698
+header row_groups.0.rows 2
+header row_groups.0.start 4
+header row_groups.1.block 1
+header row_groups.1.crc32 18044542
+header row_groups.1.layer 1
+header row_groups.1.length 658
+header row_groups.1.rows 1
+header row_groups.1.start 702
+header row_groups.2.block -1
+header row_groups.2.crc32 2909012398
+header row_groups.2.layer 1
+header row_groups.2.length 650
+header row_groups.2.rows 1
+header row_groups.2.start 1360
+header row_groups.3.block 0
+header row_groups.3.crc32 1738660580
+header row_groups.3.layer 2
+header row_groups.3.length 688
+header row_groups.3.rows 2
+header row_groups.3.start 2010
+header row_groups.4.block 0
+header row_groups.4.crc32 1906432357
+header row_groups.4.layer 9
+header row_groups.4.length 620
+header row_groups.4.rows 1
+header row_groups.4.start 2698
+header settings.tolerance_m {}
+header settings.zstd_level 19
+header tool.name "citybake"
+header tool.version "0.1.0"
+header unit_m f64:3fb999999999999a
+layer buildings 1 4
+feature 0 block 0 kind 1
+part outer 4
+vertex 0 0
+vertex 1000 0
+vertex 1000 1000
+vertex 0 1000
+part hole 4
+vertex 200 200
+vertex 200 800
+vertex 800 800
+vertex 800 200
+feature 1 block 0 kind 999
+part outer 4
+vertex 1200 0
+vertex 1300 0
+vertex 1300 100
+vertex 1200 100
+feature 2 block 1 kind 3
+part outer 4
+vertex 20500 0
+vertex 20600 0
+vertex 20600 100
+vertex 20500 100
+part outer 4
+vertex 20700 0
+vertex 20800 0
+vertex 20800 100
+vertex 20700 100
+feature 3 block -1 kind 4
+part outer 4
+vertex 0 0
+vertex 40000 0
+vertex 40000 30000
+vertex 0 30000
+layer roads_rail 2 2
+feature 0 block 0 kind 5
+part outer 3
+vertex 0 500
+vertex 500 500
+vertex 900 900
+feature 1 block 0 kind 6
+part outer 2
+vertex 100 0
+vertex 200 0
+part outer 2
+vertex 300 0
+vertex 400 -20
+layer layer9 9 1
+feature 0 block 0 kind 0
+part outer 2
+vertex 5 5
+vertex 6 6

@@ -1,0 +1,331 @@
+"""The city file format: writer, reader, dump, golden files and damaged input."""
+
+from __future__ import annotations
+
+import io
+import json
+import random
+import struct
+import sys
+import zlib
+from collections.abc import Callable
+from pathlib import Path
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+
+from citybake_cli.main import main
+from citymap import CityFileError, CitymapError, LayerArrays, city_bytes, dump, read_city
+from citymap.dump import dump_value
+from citymap.schema import HEADER_KEY
+from golden_cities import GOLDEN, full_bytes, full_city, handmade_bytes, layer
+
+GOLDEN_NAMES = ["handmade", "full"]
+
+
+def same_layer(a: LayerArrays, b: LayerArrays) -> bool:
+    return (
+        a.code == b.code
+        and np.array_equal(a.block, b.block)
+        and np.array_equal(a.kind, b.kind)
+        and np.array_equal(a.part_offsets, b.part_offsets)
+        and np.array_equal(a.vertex_offsets, b.vertex_offsets)
+        and np.array_equal(a.x, b.x)
+        and np.array_equal(a.y, b.y)
+        and np.array_equal(a.roles, b.roles)
+    )
+
+
+# ------------------------------------------------------------------------ writer, reader
+
+
+def test_hand_built_city_reads_back_with_every_header_fact() -> None:
+    header, layers = full_city()
+    city = read_city(city_bytes(header, layers))
+    for key in (
+        "unit_m",
+        "block_m",
+        "origin",
+        "m_per_degree",
+        "box",
+        "release",
+        "license",
+        "attribution",
+        "tool",
+        "settings",
+        "format",
+        "format_version",
+    ):
+        assert key in city.header
+    assert city.header["license"] == "ODbL-1.0"
+    assert list(city.layers) == ["buildings", "roads_rail", "layer9"]
+    for written in layers:
+        name = {1: "buildings", 2: "roads_rail", 9: "layer9"}[written.code]
+        assert same_layer(city.layers[name], written)
+
+
+def test_offsets_of_a_block() -> None:
+    header, layers = full_city()
+    city = read_city(city_bytes(header, layers))
+    buildings = city.layers["buildings"]
+    assert buildings.feature_count == 4
+    assert len(buildings.part_offsets) == 5 and buildings.part_offsets[-1] == 6
+
+
+def test_writer_refuses_a_block_split_in_two() -> None:
+    header, _ = full_city()
+    split = layer(
+        1,
+        [
+            (0, 1, [(0, [(0, 0), (1, 0), (0, 1)])]),
+            (1, 1, [(0, [(5, 0), (6, 0), (5, 1)])]),
+            (0, 1, [(0, [(9, 0), (10, 0), (9, 1)])]),
+        ],
+    )
+    with pytest.raises(CitymapError, match="one block"):
+        city_bytes(header, [split])
+
+
+# ----------------------------------------------------------------------- dump and golden
+
+
+def test_dump_values() -> None:
+    assert dump_value(0.1) == "f64:3fb999999999999a"
+    assert dump_value(2000.0) == "2000"
+    assert dump_value(-0.0) == "0"
+    assert dump_value(2**53) == "f64:4340000000000000"
+    assert dump_value(True) == "true" and dump_value(None) == "null"
+    assert dump_value('a"\\\n\x01é') == '"a\\"\\\\\\n\\u0001é"'
+
+
+@pytest.mark.parametrize("name", GOLDEN_NAMES)
+def test_golden_file_dumps_as_written_by_hand(name: str) -> None:
+    expected = (GOLDEN / f"{name}.dump").read_bytes().decode("utf-8")
+    assert dump(read_city(GOLDEN / f"{name}.city.parquet")) == expected
+
+
+def test_handmade_golden_file_is_assembled_from_the_spec() -> None:
+    assert handmade_bytes() == (GOLDEN / "handmade.city.parquet").read_bytes()
+
+
+def test_writer_bytes_for_the_golden_city_do_not_change() -> None:
+    # A change in these bytes is a change of the format: it goes through the spec.
+    assert full_bytes() == (GOLDEN / "full.city.parquet").read_bytes()
+
+
+def test_same_file_same_dump() -> None:
+    data = (GOLDEN / "full.city.parquet").read_bytes()
+    assert dump(read_city(data)) == dump(read_city(data))
+
+
+def test_citybake_dump_writes_the_dump(capsysbinary: pytest.CaptureFixture[bytes]) -> None:
+    assert main(["dump", str(GOLDEN / "full.city.parquet")]) == 0
+    assert capsysbinary.readouterr().out == (GOLDEN / "full.dump").read_bytes()
+
+
+def test_citybake_dump_of_a_damaged_file_exits_1(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data = bytearray((GOLDEN / "full.city.parquet").read_bytes())
+    data[710] ^= 0xFF  # inside the second row group
+    path = tmp_path / "bad.city.parquet"
+    path.write_bytes(bytes(data))
+    assert main(["dump", str(path)]) == 1
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1 and "row group 1 (layer buildings, block 1)" in err
+
+
+# ------------------------------------------------------------------------- damaged input
+
+
+def read_or_format_error(data: bytes) -> str:
+    """Read; return 'ok' or 'error'. Any exception other than CityFileError fails the test."""
+    try:
+        read_city(data)
+    except CityFileError:
+        return "error"
+    return "ok"
+
+
+@pytest.mark.parametrize("name", GOLDEN_NAMES)
+def test_truncated_at_every_byte(name: str) -> None:
+    data = (GOLDEN / f"{name}.city.parquet").read_bytes()
+    for cut in range(len(data)):
+        assert read_or_format_error(data[:cut]) == "error", cut
+
+
+@pytest.mark.parametrize("name", GOLDEN_NAMES)
+def test_one_changed_byte_per_row_group_names_it(name: str) -> None:
+    data = (GOLDEN / f"{name}.city.parquet").read_bytes()
+    city = read_city(data)
+    for index, group in enumerate(city.row_groups):
+        for offset in (
+            group.start,
+            group.start + group.length // 2,
+            group.start + group.length - 1,
+        ):
+            damaged = bytearray(data)
+            damaged[offset] ^= 0x01
+            with pytest.raises(CityFileError, match=f"row group {index} "):
+                read_city(bytes(damaged))
+
+
+def rewrite_header(data: bytes, change: Callable[[dict], None]) -> bytes:
+    """The same file with its header changed (the row groups are copied as they are)."""
+    parquet = pq.ParquetFile(pa.BufferReader(data))
+    header = json.loads(parquet.metadata.metadata[HEADER_KEY])
+    change(header)
+    table = parquet.read()
+    sink = io.BytesIO()
+    writer = pq.ParquetWriter(
+        sink,
+        table.schema,
+        compression="zstd",
+        compression_level=19,
+        use_dictionary=False,
+        write_page_checksum=True,
+    )
+    for index in range(parquet.metadata.num_row_groups):
+        writer.write_table(parquet.read_row_group(index))
+    writer.add_key_value_metadata({HEADER_KEY: json.dumps(header).encode()})
+    writer.close()
+    return sink.getvalue()
+
+
+def test_absurd_row_count_fails_before_reading() -> None:
+    data = (GOLDEN / "full.city.parquet").read_bytes()
+
+    def change(header: dict) -> None:
+        header["row_groups"][0]["rows"] = 4_000_000_000
+
+    with pytest.raises(CityFileError, match="row count"):
+        read_city(rewrite_header(data, change))
+
+
+def test_oversized_header_fails_before_parsing() -> None:
+    data = (GOLDEN / "full.city.parquet").read_bytes()
+
+    def change(header: dict) -> None:
+        header["padding"] = "x" * (2 << 20)
+
+    with pytest.raises(CityFileError, match="over the limit"):
+        read_city(rewrite_header(data, change))
+
+
+def test_other_format_version_is_refused() -> None:
+    data = (GOLDEN / "full.city.parquet").read_bytes()
+    with pytest.raises(CityFileError, match="version"):
+        read_city(rewrite_header(data, lambda h: h.update(format_version=1)))
+
+
+def test_sizes_that_do_not_add_up_are_refused() -> None:
+    header, layers = full_city()
+    data = city_bytes(header, layers)
+    parquet = pq.ParquetFile(pa.BufferReader(data))
+    table = parquet.read_row_group(0)
+    sizes = table.column("part_sizes").to_pylist()
+    sizes[0][0] += 1
+    broken = table.set_column(5, "part_sizes", pa.array(sizes, type=table.schema.field(5).type))
+    sink = io.BytesIO()
+    writer = pq.ParquetWriter(sink, broken.schema, compression="zstd")
+    writer.write_table(broken)
+    meta = json.loads(parquet.metadata.metadata[HEADER_KEY])
+    writer.close()
+    first = pq.ParquetFile(pa.BufferReader(sink.getvalue())).metadata.row_group(0)
+    from citymap.writer import chunk_range
+
+    start, length = chunk_range(first)
+    meta["row_groups"] = [
+        {
+            "layer": 1,
+            "block": 0,
+            "rows": 2,
+            "start": start,
+            "length": length,
+            "crc32": zlib.crc32(sink.getvalue()[start : start + length]),
+        }
+    ]
+    sink2 = io.BytesIO()
+    writer = pq.ParquetWriter(sink2, broken.schema, compression="zstd")
+    writer.write_table(broken)
+    writer.add_key_value_metadata({HEADER_KEY: json.dumps(meta).encode()})
+    writer.close()
+    with pytest.raises(CityFileError, match="do not add up"):
+        read_city(sink2.getvalue())
+
+
+# -------------------------------------------------------------------- randomized, seeded
+
+
+def random_city(rng: random.Random) -> tuple[dict, list[LayerArrays]]:
+    header, _ = full_city()
+    layers = []
+    for code in rng.sample([1, 2, 3, 4, 5, 7], rng.randint(1, 3)):
+        features = []
+        blocks = sorted(rng.sample(range(-1, 40), rng.randint(1, 4)), key=lambda b: (b < 0, b))
+        for block in blocks:
+            for _ in range(rng.randint(1, 6)):
+                parts = []
+                for p in range(rng.randint(1, 3)):
+                    n = rng.randint(1, 8)
+                    x0, y0 = rng.randint(-5000, 100_000), rng.randint(-5000, 100_000)
+                    parts.append(
+                        (
+                            0 if p == 0 else rng.randint(0, 1),
+                            [
+                                (x0 + rng.randint(-900, 900), y0 + rng.randint(-900, 900))
+                                for _ in range(n)
+                            ],
+                        )
+                    )
+                features.append((block, rng.randint(0, 2000), parts))
+        layers.append(layer(code, features))
+    return header, layers
+
+
+SEEDS = list(range(20))
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_random_city_reads_back(seed: int) -> None:
+    rng = random.Random(seed)
+    header, layers = random_city(rng)
+    try:
+        city = read_city(city_bytes(header, layers, zstd_level=rng.choice([1, 3, 19])))
+    except Exception:
+        print(f"failing seed: {seed}", file=sys.stderr)
+        raise
+    by_code = {lay.code: lay for lay in city.layers.values()}
+    for written in layers:
+        assert same_layer(by_code[written.code], written), f"seed {seed}"
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_random_damage_gives_a_value_or_the_format_error(seed: int) -> None:
+    rng = random.Random(1000 + seed)
+    header, layers = random_city(random.Random(seed))
+    data = city_bytes(header, layers)
+    for _ in range(40):
+        damaged = bytearray(data)
+        for _ in range(rng.randint(1, 4)):
+            damaged[rng.randrange(len(damaged))] = rng.randrange(256)
+        if rng.random() < 0.3:
+            damaged = damaged[: rng.randrange(len(damaged))]
+        try:
+            read_or_format_error(bytes(damaged))
+        except Exception:
+            print(f"failing seed: {seed}", file=sys.stderr)
+            raise
+
+
+@pytest.mark.parametrize("seed", SEEDS[:5])
+def test_arbitrary_bytes_give_the_format_error(seed: int) -> None:
+    rng = random.Random(seed)
+    for _ in range(50):
+        length = rng.randrange(0, 400)
+        blob = bytes(rng.randrange(256) for _ in range(length))
+        if rng.random() < 0.5:
+            blob = b"PAR1" + blob + struct.pack("<I", rng.randrange(1 << 32)) + b"PAR1"
+        assert read_or_format_error(blob) == "error"

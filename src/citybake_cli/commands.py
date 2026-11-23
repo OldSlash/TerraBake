@@ -82,6 +82,22 @@ def _run_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
+def _configure_dump(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("file", type=Path, help="a city file (.city.parquet)")
+
+
+def _run_dump(args: argparse.Namespace) -> int:
+    import sys
+
+    from citymap import dump, read_city
+
+    text = dump(read_city(args.file))
+    sys.stdout.flush()
+    sys.stdout.buffer.write(text.encode("utf-8"))
+    sys.stdout.buffer.flush()
+    return 0
+
+
 COMMANDS: tuple[Command, ...] = (
     Command(
         name="fetch",
@@ -94,5 +110,11 @@ COMMANDS: tuple[Command, ...] = (
         help="measure the fetched data of areas and write inspection.json",
         configure=_configure_inspect,
         run=_run_inspect,
+    ),
+    Command(
+        name="dump",
+        help="print the canonical dump of a city file",
+        configure=_configure_dump,
+        run=_run_dump,
     ),
 )
