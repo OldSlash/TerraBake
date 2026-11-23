@@ -112,13 +112,79 @@ checks by reading the imports of every module.
 
 ### The viewer
 
-A separate part in `viewer/` that imports nothing from `src/`. Now: its reader,
-`viewer/reader.js`, an ES module that runs unchanged in a browser and under Node, written
-from the format spec; `viewer/tools/dump.mjs` prints the canonical dump with it; its tests
-run with `node --test "viewer/**/*.test.mjs"`. Libraries are copied into `viewer/vendor/`
-with their licence and a `source.json` (name, version, source, integrity, changes):
-hyparquet 1.33.1 (Parquet) and fzstd 0.1.1 (zstd), both MIT. The page that draws comes
-later.
+A separate part in `viewer/` that imports nothing from `src/`, has no build step and no
+package installation, and runs from any static web server (`python -m http.server` at
+the repository root). Libraries are copied into `viewer/vendor/` with their licence and a
+`source.json` (name, version, source, integrity, changes): hyparquet 1.33.1 (Parquet),
+fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all MIT.
+
+- `reader.js`: the viewer's own reader, an ES module that runs unchanged in a browser
+  and under Node, written from the format spec; `tools/dump.mjs` prints the canonical
+  dump with it.
+- `index.html` and `main.js`: the page. It loads the file named by `?file=` or dropped
+  onto it, reads it with `reader.js`, and shows any read error on the page and in the
+  console. It draws a ground plane over the map box and the buildings, and lets the user
+  pan, zoom and tilt with the mouse (`MapControls`) and fly with W, A, S, D (forward,
+  left, back, right) and Q, E (down, up) at a speed that grows with the camera's height.
+  The strip at the bottom always shows the file's credit line, "Data: ODbL" with a link
+  to the licence, and the SHA-256 of the loaded file; the box at the top shows the frame
+  rate, draw calls, triangles and the bytes of geometry uploaded.
+- `mesh.js`: the building meshes, pure functions tested under Node. Each building is its
+  outline extruded from its lower height to its height: two triangles per ring edge for
+  the walls (holes get inner walls) and a flat roof triangulated with its holes left
+  open. One indexed geometry per block, flat shading, colours per vertex: a light grey
+  that brightens with height, or with `?colour=height-source` one colour per height
+  source, with a legend.
+- `params.js`: the address of a view, parsed without browser APIs. `?view=<name>` takes
+  a named view of the file's area from `views.json`; `?cam=lon,lat,distance,heading,tilt`
+  places the camera explicitly (target in degrees, distance in metres, heading the
+  direction the camera looks in degrees clockwise from north, tilt in degrees from
+  straight down); `?layers=a,b` limits the layers drawn; `?still=1` keeps changing numbers
+  off the screen for screenshots. An unknown view is an error that names the views that
+  exist.
+- Drawing order: the ground is drawn first, without writing depth and with polygon
+  offset; buildings use the depth buffer. The near plane is a thousandth of the camera's
+  distance to its target (at least 1 m) and the far plane twenty times it (at least
+  50 km).
+- The ready mark: `document.documentElement.dataset.state` (and `window.viewerState`)
+  is `loading` until the file is read, the meshes are built and the first frame with
+  them is drawn, then `ready`; on any error it is `failed`, with the message.
+  `window.viewerState` also holds the counters, the WebGL renderer, the camera and the
+  file's SHA-256.
+- `views.json`: the named views of every area, written by `tools/find_views.py` from the
+  fetched data. Each area has an `overview` (the whole box from the south-east at a 45°
+  tilt) and one view per landmark of its checklist. A landmark is found by its exact
+  primary or English name among the candidates of its view, the match nearest to a
+  reference point is taken, and the view records its name, type and Overture id. The
+  camera target is the centre of the feature's bounding box when that centre lies inside
+  the polygon, and otherwise the feature's point nearest to the reference point: a road
+  or rail segment can run for kilometres, and its box centre can lie far from it.
+
+### Screenshots and visual acceptance
+
+`node viewer/tools/shoot.mjs` takes the pictures by which a change that alters what is
+drawn is judged. It finds an installed Edge or Chrome (`--browser`, the environment
+variable `CITYMAP_BROWSER`, or the usual install paths), starts it without a window on a
+temporary profile, and talks to it over the DevTools protocol with Node's own WebSocket
+and fetch (`tools/cdp.mjs`); nothing is installed. For each view it sets a viewport of
+1600 × 1000 at scale 1, opens the page with `?still=1`, waits for the ready mark (60 s
+by default), takes a PNG, and records console errors, the counters, the time to ready
+and the WebGL renderer. If the page fails for lack of WebGL it starts the browser again
+with the software renderer. `tools/png.mjs` decodes the PNG with Node's zlib and runs
+three checks: not blank (at least 64 colours and no colour on more than 95 % of the
+pixels), a filled credit strip (the bottom 40 rows), and the same pixels after a reload.
+`--compare <folder>` also counts the pixels that differ from accepted images of the same
+names. Pictures go to `data/screens/<run>/` with a `shots.json`; the tool exits with 1
+when any view fails.
+
+The pictures are then looked at, each one, and judged against fifteen general checks
+(something drawn, credit legible, the right file's hash, no flicker, no seams, buildings
+standing right, plausible heights, holes open, clean box edges, layers lining up,
+continuous ribbons, drawing order, same picture twice, landmark in place, no errors) and
+the items of its area. Each such change writes `acceptance.md` in its change folder with
+one row per view. Pictures stay out of git; accepted ones are kept in
+`data/screens/accepted/<change>/` and compared with when a later change draws the same
+layers.
 
 ## Data and formats
 
@@ -342,8 +408,8 @@ compares each connector's stated position `at` with the fraction of geodesic len
 ## Testing
 
 - Five checks, run from the repository root before every commit: `ruff format --check`,
-  `ruff check`, `pyright` (standard mode, `src/`, `tests/` and `experiments/`), `pytest`
-  and `node --test "viewer/**/*.test.mjs"`.
+  `ruff check`, `pyright` (standard mode, `src/`, `tests/`, `experiments/` and
+  `tools/`), `pytest` and `node --test "viewer/**/*.test.mjs"`.
 - Golden files in `testdata/golden/`, each with its canonical dump written by hand:
   `handmade.city.parquet`, assembled byte by byte from the spec by
   `tests/handmade_parquet.py` without pyarrow or the writer, and `full.city.parquet`,
@@ -358,6 +424,11 @@ compares each connector's stated position `at` with the fraction of geodesic len
   line.
 - The licences of the libraries in `viewer/vendor/` are checked by a test like the Python
   ones.
+- The viewer's mesh building and address parsing, and the screenshot tool's options and
+  image checks, are tested under Node without a browser; the image checks read small
+  PNG files kept in `viewer/tools/testdata/` (one of them written with all five PNG row
+  filters by its own encoder). A pytest test checks that every view's target lies in its
+  area's box and, with fetched data, that its landmark id is in the data with that name.
 - Tests that need fetched data are marked `realdata` and use the `raw_area` fixture, which
   skips them with a note naming the data when `data/raw/<area>/` is absent.
 - A test reads the licence of every installed package and compares it with
@@ -403,3 +474,6 @@ compares each connector's stated position `at` with the fraction of geodesic len
 | 2026-11-23 | The readers check and rebuild the Parquet footer themselves before the Parquet library reads it | pyarrow 26 aborted the process and hyparquet did not finish on some damaged footers in the randomized tests |
 | 2026-11-23 | One module per layer behind a registry | The next layers add files, not edits to shared code |
 | 2026-11-23 | Credits from a table that mirrors Overture's attribution page; an unknown dataset stops the bake | The data's own licence fields do not give the credit wording; no credit line is typed by hand |
+| 2026-11-23 | The viewer is static files with vendored libraries and an import map, no bundler | Any static server runs it; nothing to install or build |
+| 2026-11-23 | The screenshot tool drives an installed browser over the DevTools protocol with Node's own WebSocket, and decodes PNG itself | No browser-automation package to install or licence-check |
+| 2026-11-23 | A view of a line landmark aims at the line's point nearest to a reference point | A long segment's bounding-box centre lay 2.4 km from the line it belongs to (Bangkok's elevated rail) |

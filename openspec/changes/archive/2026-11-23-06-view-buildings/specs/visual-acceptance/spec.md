@@ -1,0 +1,142 @@
+# Spec Delta
+
+## Purpose
+
+Makes "the city looks right" a repeatable check: fixed views of known landmarks,
+screenshots taken by a program, automatic image checks, written rules for judging each
+picture, and a record of the verdicts with every change that alters the picture.
+
+## ADDED Requirements
+
+### Requirement: Named views from the data
+
+Each area SHALL have named views in `viewer/views.json`: an `overview` of the whole box
+from the south-east at a 45° tilt, and one view per landmark of its checklist. A view
+SHALL record the landmark's name and Overture id as found in the fetched data, and its
+target SHALL lie inside the area's box.
+
+#### Scenario: Target inside the box
+
+- **WHEN** the views file is checked by its test
+- **THEN** every view's target lies inside its area's box and names a landmark found in
+  the data
+
+### Requirement: Screenshot tool
+
+`node viewer/tools/shoot.mjs` SHALL start an installed Chromium-based browser without a
+window, at a viewport of 1600 × 1000 and scale 1, open each requested view, wait for the
+ready mark up to a time limit, and save a PNG named after area and view. It SHALL record
+console errors, the on-screen counters, the time from navigation to the ready mark and
+the WebGL renderer used.
+
+#### Scenario: All views
+
+- **WHEN** `node viewer/tools/shoot.mjs --all` runs with the repository served
+- **THEN** one PNG per named view of every baked area is written under
+  `data/screens/<run>/`, with a `shots.json` listing each file, its SHA-256, the errors
+  and the counters
+
+#### Scenario: Page fails
+
+- **WHEN** a page sets its mark to failed or does not become ready in time
+- **THEN** the tool records the error for that view, continues with the next, and exits
+  with code 1 at the end
+
+### Requirement: Automatic image checks
+
+The tool SHALL fail a screenshot that is blank (too few distinct colours, or one colour
+over 95 % of the pixels), whose credit strip at the bottom is empty, or that differs from
+a second shot of the same view taken after a reload.
+
+#### Scenario: Blank frame
+
+- **WHEN** a view renders only the background colour
+- **THEN** the tool marks that screenshot as failing the blank check
+
+#### Scenario: Same picture twice
+
+- **WHEN** the same view is shot twice with a reload in between
+- **THEN** the two images are pixel-identical, or the view fails the repeat check
+
+### Requirement: Every screenshot is looked at
+
+Each screenshot SHALL be looked at by the reviewer and judged against the general checks
+and its area's items. A picture SHALL NOT be passed from counters, code or automatic
+checks alone.
+
+#### Scenario: Verdict per view
+
+- **WHEN** a change's visual acceptance is complete
+- **THEN** every view of every area has a verdict, pass, fail or known issue, written by
+  someone who looked at its screenshot
+
+### Requirement: General checks
+
+Every view SHALL be judged against these checks; a check that does not apply yet is
+marked "n/a": something drawn; credit and licence legible; the right file's hash; no
+flicker; no seams; buildings standing right; plausible heights; holes open; clean box
+edges; layers lining up; continuous ribbons; drawing order; same picture twice; landmark
+in place; no errors.
+
+#### Scenario: Floating building
+
+- **WHEN** a screenshot shows a building hovering above the ground or sunk into it
+- **THEN** the view fails "buildings standing right"
+
+#### Scenario: Filled courtyard
+
+- **WHEN** a screenshot shows a courtyard or island filled where the data has a hole
+- **THEN** the view fails "holes open"
+
+#### Scenario: Flicker
+
+- **WHEN** a screenshot shows striped or speckled patterns where two flat surfaces meet
+- **THEN** the view fails "no flicker"
+
+#### Scenario: Landmark off centre
+
+- **WHEN** a named view does not show its landmark in the middle third of the frame
+- **THEN** the view fails "landmark in place", which points at the projection or origin
+
+#### Scenario: Implausible heights
+
+- **WHEN** a needle rises far above the area's tallest known building, or a district
+  with measured heights shows uniform boxes
+- **THEN** the view fails "plausible heights"
+
+### Requirement: Building items per area
+
+With buildings drawn, the views SHALL show: in Tokyo, towers of varied height at
+Marunouchi and small houses kept apart in the dense district; in Boston, varied measured
+heights in the financial district and rows with their gaps in Back Bay; in Bangkok, the
+old town's low buildings coloured as fallback heights in the height-source colouring; in
+Kamikōchi, almost no buildings; in every overview, nothing outside the box.
+
+#### Scenario: Dense houses kept apart
+
+- **WHEN** the Tokyo `dense-houses` view is judged
+- **THEN** individual small houses are distinguishable and not merged into one block
+
+### Requirement: Regression against accepted views
+
+When a later change shoots views with `?layers=` limited to the layers an earlier change
+drew, the images SHALL be compared pixel by pixel with that change's accepted
+screenshots, and any difference SHALL be explained in the record or counted as a
+failure.
+
+#### Scenario: Unexplained difference
+
+- **WHEN** a buildings-only view differs from its accepted image and the change did not
+  touch buildings
+- **THEN** the view fails regression
+
+### Requirement: The record
+
+Each change with visual acceptance SHALL write `acceptance.md` in its change folder with
+one row per view of every area: area, view, layers, failed checks, area items, verdict,
+screenshot name and SHA-256, and a note. Screenshots stay out of git.
+
+#### Scenario: Record complete
+
+- **WHEN** a change's `acceptance.md` is read
+- **THEN** it has one row per named view of every area, each with a verdict

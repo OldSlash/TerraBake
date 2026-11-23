@@ -43,7 +43,7 @@ src = ["src", "tests", "experiments/format-bench"]
 select = ["E", "F", "I", "B", "UP"]
 
 [tool.pyright]
-include = ["src", "tests", "experiments"]
+include = ["src", "tests", "experiments", "tools"]
 extraPaths = ["experiments/format-bench"]
 typeCheckingMode = "standard"
 pythonVersion = "3.14"
