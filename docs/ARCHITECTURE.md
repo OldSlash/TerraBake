@@ -136,16 +136,34 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   The strip at the bottom always shows the file's credit line, "Data: ODbL" with a link
   to the licence, and the SHA-256 of the loaded file; the box at the top shows the frame
   rate, draw calls, triangles and the bytes of geometry uploaded.
-- `segments.js`: the road and rail ribbons, pure functions tested under Node. Each
-  segment is a flat strip along its line, as wide as its width span or its class's
-  width in a table of the viewer (motorway 20 m down to path 1.5 m, rail 3 to 4 m), with
-  mitred joins (mitre limited to 2.5 half widths). Stretches between span ends become
-  separate strips only where tunnel, width, bridge or raised state changes, so the strips
-  share their end vertices and leave no gap. Every vertex stands at the height the file
-  gives it (`zs`); a stretch with any vertex above the ground uses the depth buffer,
-  bridge stretches tinted. Tunnel stretches are not drawn; a stretch below the ground
-  outside a tunnel lies flat on it. Classes (and the groups road and rail) can be hidden with `?hide=` or the
-  switches of the "Roads and rail" panel.
+- `segments.js`: the road and rail geometry, pure functions tested under Node. Each
+  segment is a strip along its line, as wide as its width span or its class's width in a
+  table of the viewer (motorway 20 m down to path 1.5 m, rail 3 to 4 m), half that width
+  where the segment is one-way (two carriageways are two one-way segments), with mitred
+  joins (mitre limited to 2.5 half widths). Every vertex stands at the height the file
+  gives it (`zs`), and each edge is drawn one of three ways. On the ground: a flat strip,
+  all of them in one buffer whose triangles are sorted by level and then class rank, so
+  that one draw keeps the order separate meshes had. Above the ground: a body with its
+  top at the file's heights, sides, and for a bridge span an underside the deck thickness
+  of the file's height settings below the top (1.5 m, 0.6 m for footways) and, on roads
+  and footways, a parapet of 1 m on each edge (rail decks have none: the tracks of a
+  viaduct are separate lines side by side); a raised road or rail stretch without a
+  bridge span (a ramp) has sides down to the ground, while a raised footway, path,
+  cycleway or steps stretch is always a thin deck, open below. Below the ground outside a tunnel span: a trench, its floor at the file's
+  heights between two walls up to the ground, closed by a dark portal face where it
+  meets a tunnel span or ends below the ground, with a strip at height 0 over it that
+  opens the ground (see the drawing order). Bodies, trenches and portals share one buffer,
+  drawn flat-shaded like the buildings. Piers stand under each bridge span whose
+  underside is more than 3 m up, every 30 m along roads, 12 m along rail and 15 m along
+  footways from the span's first vertex, unless the position lies on a lower ribbon (the
+  test that keeps trees off roads); one instanced box, as tall as the underside and 40 %
+  of the deck wide (at least 2 m). The rule uses the file alone, so every load places the
+  same piers; it stays in the viewer, since a game builds its own structures from the
+  heights and widths. Tunnel stretches are hidden; with `?tunnels=1` or the switch they
+  show as translucent ribbons at height 0 that buildings still hide. Indoor and covered
+  stretches are left out unless `?indoor=1`. Classes (and the groups road and rail) can be
+  hidden with `?hide=` or the switches of the "Roads and rail" panel; a switch rebuilds the
+  index buffers from a class id per triangle, so the number of draws stays the same.
 - `water.js`: water polygons triangulated with their holes (islands stay open), water
   lines as ribbons as wide as their kind (river 12 m, canal 6 m, stream 3 m, drain and
   ditch 1.5 m), one water colour.
@@ -172,13 +190,17 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   straight down); `?layers=a,b` limits the layers drawn; `?still=1` keeps changing numbers
   off the screen for screenshots. An unknown view is an error that names the views that
   exist.
-- Drawing order: the ground is drawn first, without writing depth and with polygon
-  offset; then park and grass, forest, water polygons and water lines, then the
-  ground-level ribbons by class rank, minor first, all without writing depth; buildings, bridge decks and the ramps onto them use the depth buffer. A ray that
+- Drawing order: first the trench openings, without colour or depth, writing 1 into the
+  stencil buffer (the renderer is created with one); then the ground, with polygon offset,
+  writing depth wherever the stencil is not 1, so nothing below the ground shows except
+  in a trench; then park and grass, forest, water polygons and water lines, and the
+  ground ribbons, all without writing depth; then the ghost tunnels when shown; then
+  buildings, decks, ramps, trenches, portals and piers with the depth buffer. A ray that
   meets the ground cannot meet anything behind it, so flat layers need only an order
-  among themselves. The near plane is a thousandth of the camera's
-  distance to its target (at least 1 m) and the far plane twenty times it (at least
-  50 km).
+  among themselves. Roads and rail take four draws whatever the number of classes
+  (openings, ground ribbons, bodies, piers), five with the ghost tunnels. The near plane
+  is a thousandth of the camera's distance to its target (at least 1 m) and the far plane
+  twenty times it (at least 50 km).
 - The ready mark: `document.documentElement.dataset.state` (and `window.viewerState`)
   is `loading` until the file is read, the meshes are built and the first frame with
   them is drawn, then `ready`; on any error it is `failed`, with the message.
@@ -614,8 +636,13 @@ compares each connector's stated position `at` with the fraction of geodesic len
 | 2026-11-23 | A bridge deck is flat; the ramps lie on the lines that lead onto it | Ramps inside short footbridges drew them as peaks |
 | 2026-11-23 | Heights of road and rail vertices are computed by the bake and stored per vertex (`zs`), empty when a segment lies on the ground | The owner's decision: a game uses the same heights as the viewer; +51 KB for Tokyo on an emulation, against +62 KB for a height on every vertex |
 | 2026-11-23 | A tunnel without a negative level is a passage at grade; a deck running through a node keeps its height; footways on the ground do not ramp; steps are the way down | The owner's review: entrances and gates drawn as tunnels with trenches, saw teeth and spikes on footbridges (Tokyo: 400 spikes and dips over 1 m inside decks and footway ramps with the first rules, 208 after) |
+| 2026-11-23 | Rail decks have no parapets; raised footways and steps are thin decks | Parapets stood between and across tracks side by side (229 crossings of raised tracks at equal height in Tokyo); walls to the ground drew saw teeth under stairs |
 | 2026-11-23 | Ramps follow the data's connectors, not coordinates matched in file units | Coordinates see neither a side road joining mid-segment nor ends moved by clipping |
 | 2026-11-23 | Decks give way to a portal, a higher deck or a junction within their grade's reach; ramps lie on the approaches as far as they reach | Flat decks with ramps on approaches only left 1 410 road ramps in Tokyo steeper than their grade (bridges are mapped with their own descent, street corners lie 10 to 50 m past them); the two passes left 384 |
+| 2026-11-23 | The ground writes depth and is opened over trenches by a stencil mask | Only the ground writes depth before the trenches, so only it needs the stencil test; no merging or triangulating of holes |
+| 2026-11-23 | Roads and rail in one buffer per kind of draw, ground ribbons sorted by level and rank | Fragments of one draw are written in primitive order, so the sort keeps the drawing order; draw calls per view fell from 12–76 to 9–44 |
+| 2026-11-23 | Piers placed by a rule in the viewer, not stored | A game builds its own structures from the heights and widths; the rule uses the file alone |
+| 2026-11-23 | A one-way segment is drawn at half its class width | Two carriageways are two one-way segments; at full width they overlapped (336 of Tokyo's 339 motorway segments are one-way) |
 | 2026-11-23 | The layers are named `segments`, `water_areas`, `water_lines` and `green_areas` | The names the layer changes use; the codes stay |
 | 2026-11-23 | Water polygons are clipped, then merged with `union_all`, then split | Clipping first keeps large sea pieces small and gives the same result; `coverage_union` would fail on overlapping water |
 | 2026-11-23 | Two registry entries for water, one module of rules | The registry maps one module to one layer; both layers read the same raw type |
