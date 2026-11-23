@@ -28,6 +28,15 @@ def building(i: int, geometry: Any, **extra: Any) -> dict[str, Any]:
     return {"id": f"b{i}", "geometry": geometry, "sources": osm_source(f"w{i}@1"), **extra}
 
 
+MOAT = Polygon([(10.006, 20.001), (10.007, 20.001), (10.007, 20.002), (10.006, 20.002)])
+
+
+def wall_above_moat(metres: float) -> LineString:
+    """A wall along the moat's north edge, `metres` north of it."""
+    y = 20.002 + metres / LocalPlane(BOX).m_y
+    return LineString([(10.0062, y), (10.0068, y)])
+
+
 def corner_line() -> LineString:
     return LineString([(10.002, 20.002), (10.008, 20.002), (10.008, 20.008)])
 
@@ -88,6 +97,42 @@ def rows() -> dict[str, list[dict[str, Any]]]:
                 "subtype": "water",
                 "geometry": LineString([(10.001, 20.0095), (10.009, 20.0095)]),
             },
+            {
+                "id": "s-oneway",
+                "subtype": "road",
+                "class": "residential",
+                "geometry": LineString([(10.001, 20.0091), (10.002, 20.0091)]),
+                "access_restrictions": [
+                    {"access_type": "denied", "when": {"heading": "backward"}, "between": None}
+                ],
+            },
+            {
+                "id": "s-bicycles",
+                "subtype": "road",
+                "class": "residential",
+                "geometry": LineString([(10.001, 20.0092), (10.002, 20.0092)]),
+                "access_restrictions": [
+                    {
+                        "access_type": "denied",
+                        "when": {"heading": "backward", "mode": ["bicycle"]},
+                        "between": None,
+                    }
+                ],
+            },
+            {
+                "id": "s-indoor",
+                "subtype": "road",
+                "class": "footway",
+                "geometry": LineString([(10.001, 20.0093), (10.002, 20.0093)]),
+                "road_flags": [{"values": ["is_indoor"], "between": None}],
+            },
+            {
+                "id": "s-covered",
+                "subtype": "rail",
+                "class": "subway",
+                "geometry": LineString([(10.001, 20.0094), (10.002, 20.0094)]),
+                "rail_flags": [{"values": ["is_covered", "is_bridge"], "between": None}],
+            },
         ],
         "connector": [
             {"id": "c0", "geometry": Point(10.002, 20.002)},
@@ -96,6 +141,7 @@ def rows() -> dict[str, list[dict[str, Any]]]:
         ],
         "water": [
             {"id": "w1", "subtype": "lake", "geometry": square(10.001, 20.006, 0.002)},
+            {"id": "w-moat", "subtype": "canal", "class": "moat", "geometry": MOAT},
             {"id": "w2", "subtype": "physical", "geometry": square(10.002, 20.007, 0.002)},
             {
                 "id": "w3",
@@ -129,6 +175,47 @@ def rows() -> dict[str, list[dict[str, Any]]]:
         ],
         "land_use": [
             {"id": "u1", "subtype": "park", "class": "park", "geometry": square(10.0, 20.0, 0.002)},
+            {
+                "id": "u2",
+                "subtype": "residential",
+                "class": "residential",
+                "names": {"primary": "Castle grounds"},
+                "source_tags": {"historic": "castle"},
+                "geometry": square(10.006, 20.003, 0.001),
+            },
+        ],
+        "infrastructure": [
+            {
+                "id": "i-near",
+                "subtype": "barrier",
+                "class": "retaining_wall",
+                "height": 3.0,
+                "geometry": wall_above_moat(2.0),
+            },
+            {
+                "id": "i-far",
+                "subtype": "barrier",
+                "class": "wall",
+                "geometry": wall_above_moat(6.0),
+            },
+            {
+                "id": "i-gate",
+                "subtype": "barrier",
+                "class": "gate",
+                "geometry": Point(10.005, 20.004),
+            },
+            {
+                "id": "i-parking",
+                "subtype": "transit",
+                "class": "parking",
+                "geometry": square(10.003, 20.0005, 0.001),
+            },
+            {
+                "id": "i-bridge",
+                "subtype": "bridge",
+                "class": "bridge",
+                "geometry": square(10.008, 20.0005, 0.0005),
+            },
         ],
         "place": [
             {
@@ -187,15 +274,18 @@ def test_segment_counts(fetched: Path) -> None:
     result = inspect_folder(fetched)
     flags = {(r[0], r[1], r[2]): r[3] for r in result["queries"]["segment_flags_by_list"]}
     assert flags == {
-        ("rail", "rail_flags", "is_bridge"): 1,
+        ("rail", "rail_flags", "is_bridge"): 2,
+        ("rail", "rail_flags", "is_covered"): 1,
         ("rail", "rail_flags", "is_tunnel"): 1,
         ("road", "road_flags", "is_bridge"): 1,
+        ("road", "road_flags", "is_indoor"): 1,
     }
     rules = {(r[0], r[1]): r[2] for r in result["queries"]["segment_rules"]}
     assert rules == {
         ("level_rules", "range"): 1,
-        ("rail_flags", "whole"): 1,
+        ("rail_flags", "whole"): 2,
         ("road_flags", "range"): 1,
+        ("road_flags", "whole"): 1,
         ("width_rules", "whole"): 1,
     }
     segments = table(result, "segment_rule_segments")
@@ -220,6 +310,7 @@ def test_water_land_and_places(fetched: Path) -> None:
     result = inspect_folder(fetched)
     geometry = result["geometry"]
     assert geometry["water_subtype_geometry"] == [
+        ["canal", "Polygon", 1],
         ["lake", "Polygon", 1],
         ["physical", "Polygon", 1],
         ["river", "LineString", 1],
@@ -239,6 +330,58 @@ def test_water_land_and_places(fetched: Path) -> None:
         shapely.area(plane.project(square(10.0, 20.0, 0.002))) / 1e6, abs=1e-4
     )
     assert table(result, "place_category") == {"food_and_drink": 1}
+
+
+def test_one_way_and_indoor_counts(fetched: Path) -> None:
+    result = inspect_folder(fetched)
+    one_way = {r[0]: (r[1], r[2]) for r in result["queries"]["road_one_way_by_class"]}
+    # the backward restriction for bicycles only does not make a road one-way
+    assert one_way["residential"] == (1, 2)
+    assert one_way["primary"] == (0, 1)
+    indoor = {(r[0], r[1], r[2]): r[3] for r in result["queries"]["segment_indoor_covered"]}
+    assert indoor == {("road", "is_indoor", False): 1, ("rail", "is_covered", True): 1}
+
+
+def test_barriers_and_walls_along_moats(fetched: Path) -> None:
+    infrastructure = inspect_folder(fetched)["infrastructure"]
+    barriers = infrastructure["barriers"]
+    assert barriers["retaining_wall"]["geometry"] == {"LineString": 1}
+    assert barriers["retaining_wall"]["heights"] == {
+        "with_height": 1,
+        "p25": 3.0,
+        "median": 3.0,
+        "p75": 3.0,
+    }
+    assert barriers["wall"]["heights"] == {"with_height": 0}
+    assert barriers["gate"] == {
+        "count": 1,
+        "geometry": {"Point": 1},
+        "km_in_box": 0.0,
+        "heights": {"with_height": 0},
+    }
+    plane = LocalPlane(BOX)
+    length = shapely.length(plane.project(wall_above_moat(2.0))) / 1e3
+    assert barriers["retaining_wall"]["km_in_box"] == pytest.approx(length, abs=1e-3)
+    along = infrastructure["walls_along_moats"]
+    assert along["moat_polygons"] == 1
+    near = along["by_class"]["retaining_wall"]  # 2 m from the moat: counted
+    assert near["km_within_distance_of_a_moat"] == pytest.approx(near["km_in_box"], abs=1e-3)
+    far = along["by_class"]["wall"]  # 6 m from the moat: not counted
+    assert far["km_within_distance_of_a_moat"] == 0.0
+    assert far["km_in_box"] == pytest.approx(length, abs=1e-3)
+
+
+def test_parking_bridges_and_castle_areas(fetched: Path) -> None:
+    infrastructure = inspect_folder(fetched)["infrastructure"]
+    plane = LocalPlane(BOX)
+    parking = shapely.area(plane.project(square(10.003, 20.0005, 0.001))) / 1e6
+    assert infrastructure["parking"]["polygons"] == 1
+    assert infrastructure["parking"]["km2_in_box"] == pytest.approx(parking, abs=1e-4)
+    assert infrastructure["bridge_outlines"]["polygons"] == 1
+    (castle,) = infrastructure["castle_areas"]
+    assert castle["name"] == "Castle grounds"
+    assert (castle["subtype"], castle["class"]) == ("residential", "residential")
+    assert castle["km2_in_box"] > 0
 
 
 def test_inspect_writes_json_naming_the_release(tmp_path: Path, fetched: Path) -> None:

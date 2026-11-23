@@ -29,6 +29,8 @@ from citybake_cli.overture import TYPES
 
 RANGE_SAMPLE = 2000
 VERTEX_MATCH_DEG = 1e-7  # about 1 cm: a connector this close to a vertex sits on it
+MOAT_DISTANCE_M = 5.0  # a wall this close to a moat counts as running along it
+WALL_CLASSES = ("wall", "retaining_wall", "city_wall")
 
 _A = 6_378_137.0
 _F = 1 / 298.257223563
@@ -309,6 +311,110 @@ def geometry_figures(con: duckdb.DuckDBPyConnection, plane: LocalPlane) -> dict[
     return out
 
 
+def length_in_box_km(plane: LocalPlane, geometry: Any) -> float:
+    """Length inside the box, on the local plane, of a line or of a polygon's outline."""
+    if shapely.get_type_id(geometry) in (3, 6):
+        geometry = shapely.boundary(geometry)
+    return float(shapely.length(plane.project(shapely.intersection(geometry, plane.box)))) / 1e3
+
+
+def height_figures(heights: Sequence[float]) -> dict[str, Any]:
+    values = [h for h in heights if h is not None]
+    if not values:
+        return {"with_height": 0}
+    return {
+        "with_height": len(values),
+        "p25": round(percentile(values, 25), 3),
+        "median": round(percentile(values, 50), 3),
+        "p75": round(percentile(values, 75), 3),
+    }
+
+
+def infrastructure_figures(con: duckdb.DuckDBPyConnection, plane: LocalPlane) -> dict[str, Any]:
+    """Barriers by class and geometry type with lengths and heights, walls along moats,
+    parking and bridge outlines, and land use areas tagged as castles."""
+    out: dict[str, Any] = {}
+    keys, barriers = read_geometries(
+        con, "SELECT class, height, geometry_wkb FROM infrastructure WHERE subtype = 'barrier'"
+    )
+    by_class: dict[str, dict[str, Any]] = {}
+    heights: dict[str, list[float]] = {}
+    for (cls, height), geometry in zip(keys, barriers, strict=True):
+        name = cls or "(null)"
+        entry = by_class.setdefault(name, {"count": 0, "geometry": Counter(), "km_in_box": 0.0})
+        entry["count"] += 1
+        entry["geometry"][GEOMETRY_NAMES[int(shapely.get_type_id(geometry))]] += 1
+        if shapely.get_type_id(geometry) not in (0, 4):
+            entry["km_in_box"] += length_in_box_km(plane, geometry)
+        heights.setdefault(name, []).append(height)
+    out["barriers"] = {
+        name: {
+            "count": entry["count"],
+            "geometry": dict(sorted(entry["geometry"].items())),
+            "km_in_box": round(entry["km_in_box"], 3),
+            "heights": height_figures(heights[name]),
+        }
+        for name, entry in sorted(by_class.items())
+    }
+
+    _, moats = read_geometries(con, "SELECT id, geometry_wkb FROM water WHERE class = 'moat'")
+    moat_polygons = [g for g in moats if shapely.get_type_id(g) in (3, 6)]
+    near: Any = shapely.Polygon()
+    if moat_polygons:
+        union = shapely.union_all(plane.project(shapely.make_valid(np.asarray(moat_polygons))))
+        near = shapely.buffer(union, MOAT_DISTANCE_M)
+    box = plane.project(plane.box)
+    along: dict[str, dict[str, float]] = {}
+    for (cls, _), geometry in zip(keys, barriers, strict=True):
+        if cls not in WALL_CLASSES or shapely.get_type_id(geometry) in (0, 4):
+            continue
+        line = (
+            geometry if shapely.get_type_id(geometry) not in (3, 6) else shapely.boundary(geometry)
+        )
+        inside = shapely.intersection(plane.project(line), box)
+        entry = along.setdefault(cls, {"km_in_box": 0.0, "km_within_distance_of_a_moat": 0.0})
+        entry["km_in_box"] += float(shapely.length(inside)) / 1e3
+        entry["km_within_distance_of_a_moat"] += (
+            float(shapely.length(shapely.intersection(inside, near))) / 1e3
+        )
+    out["walls_along_moats"] = {
+        "distance_m": MOAT_DISTANCE_M,
+        "moat_polygons": len(moat_polygons),
+        "by_class": {
+            cls: {k: round(v, 3) for k, v in entry.items()} for cls, entry in sorted(along.items())
+        },
+    }
+
+    for name, sql in (
+        (
+            "parking",
+            "SELECT id, geometry_wkb FROM infrastructure "
+            "WHERE subtype = 'transit' AND class = 'parking'",
+        ),
+        ("bridge_outlines", "SELECT id, geometry_wkb FROM infrastructure WHERE subtype = 'bridge'"),
+    ):
+        _, geometries = read_geometries(con, sql)
+        polygons = [g for g in geometries if shapely.get_type_id(g) in (3, 6)]
+        area, _ = plane.clipped_area_km2(polygons)
+        out[name] = {"polygons": len(polygons), "km2_in_box": round(area, 4)}
+
+    keys, castles = read_geometries(
+        con,
+        "SELECT coalesce(names.primary, '(no name)'), subtype, class, geometry_wkb "
+        "FROM land_use WHERE source_tags['historic'] = 'castle' ORDER BY id",
+    )
+    out["castle_areas"] = [
+        {
+            "name": name,
+            "subtype": subtype,
+            "class": cls,
+            "km2_in_box": round(plane.clipped_area_km2([geometry])[0], 4),
+        }
+        for (name, subtype, cls), geometry in zip(keys, castles, strict=True)
+    ]
+    return out
+
+
 def inspect_folder(folder: Path) -> dict[str, Any]:
     """Run every inspection over one fetched release folder."""
     manifest_path = folder / "manifest.json"
@@ -342,6 +448,7 @@ def inspect_folder(folder: Path) -> dict[str, Any]:
         result["queries"][name] = [[plain(v) for v in row] for row in rows]
     plane = LocalPlane(manifest["box"])
     result["geometry"] = geometry_figures(con, plane)
+    result["infrastructure"] = infrastructure_figures(con, plane)
     result["range_measure"] = range_measure(con, plane)
     con.close()
     return result

@@ -258,3 +258,64 @@ Each has a default, which the following changes use until the owner says otherwi
 - The ocean's seams, which these boxes do not show.
 - The meaning of `level` beyond its values.
 - Linux; any connection other than this one.
+
+## 11. Infrastructure, one-way roads and indoor flags
+
+Added on 2026-11-23. The five areas were fetched again in one run with a tenth type,
+`infrastructure` (theme `base`), and JSON copies of the segments' `connectors` and
+`access_restrictions` and of the land use `source_tags`, then inspected again
+(`citybake fetch --all --force`, `citybake inspect --all`, tool 0.1.0, same machine as
+above). The release was still **2026-11-18.0**, and every type other than the new one
+kept the row counts of section 1.
+
+The run took **187 s and 1.75 GiB** for all ten types; the new type 9.6 s and 106 MiB.
+Raw data on disk per area is now 79.7 (Bangkok), 145.6 (Tokyo), 134.1 (Osaka), 27.7
+(Kamikōchi) and 82.7 MiB (Boston).
+
+**Infrastructure.** Every feature names OpenStreetMap as its source, under `ODbL-1.0`.
+Lengths are inside the box on the local plane; polygon walls count with their outline.
+
+| | Bangkok | Tokyo | Osaka | Kamikōchi | Boston |
+|---|---:|---:|---:|---:|---:|
+| infrastructure rows | 22 364 | 70 769 | 60 880 | 159 | 56 473 |
+| walls: count / km | 3 112 / 363.2 | 537 / 28.1 | 680 / 34.5 | 0 | 432 / 25.4 |
+| walls with a height: count / median m | 4 / 2.5 | 107 / 2.0 | 21 / 2.0 | – | 114 / 1.0 |
+| retaining walls: count / km | 0 | 352 / 22.3 | 388 / 29.0 | 0 | 245 / 24.5 |
+| retaining walls with a height: count / median m | – | 27 / 1.0 | 12 / 0.5 | – | 8 / 1.75 |
+| city walls: count / km | 9 / 3.3 | 15 / 1.3 | 0 | 0 | 0 |
+| moat polygons (water class moat) | 12 | 22 | 5 | 0 | 1 |
+| retaining walls within 5 m of a moat, km | 0 | 3.40 | 4.73 | 0 | 0 |
+| city walls within 5 m of a moat, km | 0 | 0.92 | 0 | 0 | 0 |
+| walls within 5 m of a moat, km | 0.67 | 0.00 | 0.00 | 0 | 0.07 |
+| fences / hedges | 448 / 268 | 964 / 1 029 | 2 019 / 883 | 2 / 0 | 1 229 / 90 |
+| parking polygons / km² | 820 / 1.25 | 4 412 / 1.52 | 7 548 / 2.81 | 1 / 0.00 | 2 101 / 3.78 |
+| bridge outlines / km² | 146 / 0.80 | 317 / 0.45 | 417 / 0.48 | 0 | 206 / 0.31 |
+
+The castle walls of Tokyo's palace and of Osaka Castle are mapped mostly as retaining
+walls; none of them carries a height. Bangkok's walls are mostly the walls of compounds.
+
+**Land use tagged as a castle** (`historic=castle` in `source_tags`): in Tokyo the palace
+grounds (0.79 km² inside the box) and the Akasaka imperial grounds (0.50 km²), both of
+subtype residential; in Bangkok a palace garden (0.08 km²) and a royal residence area
+(0.02 km²); none in Osaka, Kamikōchi or Boston.
+
+**One-way roads.** A road is counted as one-way when one of its access restrictions
+denies access heading backward with no condition of mode, vehicle, time, use,
+recognition or range.
+
+| | Bangkok | Tokyo | Osaka | Kamikōchi | Boston |
+|---|---:|---:|---:|---:|---:|
+| one-way road segments / all road segments | 7 037 / 42 729 | 18 322 / 71 412 | 15 878 / 66 531 | 0 / 382 | 8 668 / 54 159 |
+| one-way motorway segments / all motorway | 213 / 215 | 336 / 339 | 295 / 300 | – | 407 / 408 |
+
+**Indoor and covered flags** (from `road_flags` for roads, `rail_flags` for rail;
+segments without a bridge or tunnel flag, then with one):
+
+| | Bangkok | Tokyo | Osaka | Kamikōchi | Boston |
+|---|---:|---:|---:|---:|---:|
+| roads with `is_indoor` | 8 / 6 | 1 260 / 1 457 | 21 / 0 | 0 | 278 / 182 |
+| roads with `is_covered` | 278 / 98 | 230 / 410 | 446 / 73 | 0 | 393 / 98 |
+| rail with `is_covered` | 0 / 8 | 0 / 54 | 0 / 9 | 0 | 32 / 36 |
+
+Not checked here: whether the ids of infrastructure features are stable between
+releases; which side of a retaining wall is higher (the direction of its line).

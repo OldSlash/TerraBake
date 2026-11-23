@@ -5,6 +5,7 @@
 SELECT
     *,
     ST_AsWKB(geometry) AS geometry_wkb,
+    CAST(to_json(source_tags) AS VARCHAR) AS source_tags_json,
     CAST(to_json(sources) AS VARCHAR) AS sources_json
 FROM read_parquet(${files}, hive_partitioning = false)
 WHERE bbox.xmin <= ${east}

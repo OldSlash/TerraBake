@@ -1,6 +1,6 @@
 -- Inspection queries over the fetched files of one area. The inspection creates one view per
 -- type (building, building_part, segment, connector, water, place, land, land_cover,
--- land_use) over that area's Parquet files, then runs each query below. Each query starts
+-- land_use, infrastructure) over that area's Parquet files, then runs each query below. Each query starts
 -- with a line `-- name: <key>` and returns rows of (key, count) unless its comment says
 -- otherwise. Counts are over everything fetched, which includes features that cross the
 -- box edge.
@@ -71,6 +71,7 @@ FROM (
     UNION ALL SELECT 'land', unnest(sources) FROM land
     UNION ALL SELECT 'land_cover', unnest(sources) FROM land_cover
     UNION ALL SELECT 'land_use', unnest(sources) FROM land_use
+    UNION ALL SELECT 'infrastructure', unnest(sources) FROM infrastructure
     UNION ALL SELECT 'place', unnest(sources) FROM place
 )
 GROUP BY ALL
@@ -88,6 +89,7 @@ FROM (
     UNION ALL SELECT 'land', unnest(sources) FROM land
     UNION ALL SELECT 'land_cover', unnest(sources) FROM land_cover
     UNION ALL SELECT 'land_use', unnest(sources) FROM land_use
+    UNION ALL SELECT 'infrastructure', unnest(sources) FROM infrastructure
     UNION ALL SELECT 'place', unnest(sources) FROM place
 )
 GROUP BY ALL
@@ -178,3 +180,52 @@ ORDER BY ALL;
 -- name: place_category
 -- The first element of the category path, else the basic category.
 SELECT coalesce(taxonomy.hierarchy[1], basic_category, '(none)'), count(*) FROM place GROUP BY ALL ORDER BY 2 DESC;
+
+-- name: infrastructure_subtype_class
+-- (subtype, class, count)
+SELECT coalesce(subtype, '(null)'), coalesce(class, '(null)'), count(*)
+FROM infrastructure
+GROUP BY ALL
+ORDER BY ALL;
+
+-- name: road_one_way_by_class
+-- (class, one-way road segments, all road segments). One-way: access denied heading
+-- backward with no condition of mode, vehicle, time, use, recognition or range.
+SELECT
+    coalesce(class, '(null)'),
+    count(*) FILTER (
+        WHERE len(list_filter(
+            coalesce(access_restrictions, []),
+            lambda a: a.access_type = 'denied'
+                AND a."when".heading = 'backward'
+                AND a."when"."mode" IS NULL
+                AND a."when".vehicle IS NULL
+                AND a."when".during IS NULL
+                AND a."when"."using" IS NULL
+                AND a."when".recognized IS NULL
+                AND a."between" IS NULL
+        )) > 0
+    ),
+    count(*)
+FROM segment
+WHERE subtype = 'road'
+GROUP BY ALL
+ORDER BY ALL;
+
+-- name: segment_indoor_covered
+-- (subtype, flag, also a bridge or tunnel flag, segments). Flags of roads from road_flags,
+-- of rail from rail_flags.
+SELECT subtype, flag, list_has_any(all_flags, ['is_bridge', 'is_tunnel']), count(*)
+FROM (
+    SELECT
+        subtype,
+        unnest(['is_indoor', 'is_covered']) AS flag,
+        flatten(list_transform(
+            coalesce(CASE WHEN subtype = 'rail' THEN rail_flags ELSE road_flags END, []),
+            lambda r: r."values"
+        )) AS all_flags
+    FROM segment
+)
+WHERE list_contains(all_flags, flag)
+GROUP BY ALL
+ORDER BY ALL;

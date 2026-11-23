@@ -107,12 +107,13 @@ checks by reading the imports of every module.
   - `citybake stats <file>`: the size figures of a city file (the report's `sizes`).
   - `citybake dump <file>`: the canonical dump.
   - `citybake fetch <area>... | --all [--force] [--source DIR] [--catalog URL]`: reads the
-    current release id from Overture's STAC catalogue (`latest`), then fetches nine types
+    current release id from Overture's STAC catalogue (`latest`), then fetches ten types
     (building, building_part, segment, connector, water, place, land, land_cover,
-    land_use) for the areas, with DuckDB, into `data/raw/<area>/<release>/`.
+    land_use, infrastructure) for the areas, with DuckDB, into
+    `data/raw/<area>/<release>/`.
   - `citybake inspect <area>... | --all`: runs the inspection over the newest complete
     fetch of each area and writes `inspection.json` next to its manifest.
-- Modules: `areas` (area files and box checks), `overture` (catalogue, bucket, the nine
+- Modules: `areas` (area files and box checks), `overture` (catalogue, bucket, the ten
   types), `fetch`, `inspect_data`, `commands` (the subcommand list), `main`; the SQL of
   the fetch (one file per type) and of the inspection lives in `citybake_cli/sql/`.
 
@@ -230,8 +231,8 @@ layers.
 - Raw data: `data/raw/<area>/<release>/<type>.parquet`, one file per type, as fetched:
   every column of the release file, plus `geometry_wkb` (the geometry as plain WKB) and a
   JSON text copy `<column>_json` of each nested column the bake reads (`sources` for every
-  type; `road_flags`, `rail_flags`, `level_rules`, `subclass_rules` and `width_rules` for
-  segments). A feature is fetched when its bounding box overlaps the area's box, so
+  type; `road_flags`, `rail_flags`, `level_rules`, `subclass_rules`, `width_rules`,
+  `connectors` and `access_restrictions` for segments; `source_tags` for land use). A feature is fetched when its bounding box overlaps the area's box, so
   features crossing the edge are whole. Rows are sorted by id.
 - Next to them: `manifest.json` (area, box, release, catalogue, source, time of fetch,
   tool and DuckDB versions, per type the rows, SHA-256, file size, time and bytes read),
