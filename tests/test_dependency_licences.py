@@ -1,0 +1,212 @@
+"""Every installed package carries an allowed licence and is named in licences.toml."""
+
+from __future__ import annotations
+
+import re
+import tomllib
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from importlib.metadata import Distribution, distributions
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+@dataclass(frozen=True)
+class Installed:
+    """One installed distribution and its licence as its metadata states it."""
+
+    name: str
+    version: str
+    licence: str
+
+
+def canonical(name: str) -> str:
+    """The normalized form of a distribution name (PEP 503)."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def stated_licence(dist: Distribution) -> str:
+    """The licence as the metadata states it: expression first, then classifiers, then field."""
+    meta = dist.metadata
+    expression = meta.get("License-Expression")
+    if expression:
+        return f"expression: {expression.strip()}"
+    classifiers = [c for c in (meta.get_all("Classifier") or []) if c.startswith("License ::")]
+    if classifiers:
+        return "classifier: " + "; ".join(classifiers)
+    field = meta.get("License")
+    if field:
+        return f"field: {' '.join(field.split())}"
+    return "none"
+
+
+def installed_environment() -> list[Installed]:
+    found: dict[str, Installed] = {}
+    for dist in distributions():
+        name = canonical(dist.metadata["Name"])
+        found.setdefault(name, Installed(name, dist.version, stated_licence(dist)))
+    return sorted(found.values(), key=lambda item: item.name)
+
+
+def spdx_allowed(expression: str, allowed: set[str]) -> bool:
+    """Whether an SPDX expression is satisfied by allowed licences only.
+
+    `A AND B` needs both, `A OR B` needs one, `A WITH exception` counts as A.
+    """
+    tokens = re.findall(r"\(|\)|[^\s()]+", expression)
+    position = 0
+
+    def peek() -> str | None:
+        return tokens[position] if position < len(tokens) else None
+
+    def take() -> str:
+        nonlocal position
+        if position >= len(tokens):
+            raise ValueError(f"incomplete SPDX expression: {expression!r}")
+        position += 1
+        return tokens[position - 1]
+
+    def factor() -> bool:
+        token = take()
+        if token == "(":
+            value = either()
+            if take() != ")":
+                raise ValueError(f"unbalanced SPDX expression: {expression!r}")
+        else:
+            value = token in allowed
+        if peek() == "WITH":
+            take()
+            take()
+        return value
+
+    def both() -> bool:
+        value = factor()
+        while peek() == "AND":
+            take()
+            value = factor() and value
+        return value
+
+    def either() -> bool:
+        value = both()
+        while peek() == "OR":
+            take()
+            value = both() or value
+        return value
+
+    result = either()
+    if peek() is not None:
+        raise ValueError(f"unexpected {peek()!r} in SPDX expression: {expression!r}")
+    return result
+
+
+def check(installed: Iterable[Installed], recorded: Mapping[str, Any]) -> list[str]:
+    """Every problem with the installed licences, one line each naming the package."""
+    allowed = set(recorded["allowed"])
+    packages = {canonical(name): entry for name, entry in recorded.get("packages", {}).items()}
+    excluded = {canonical(name) for name in recorded.get("excluded", {})}
+    problems: list[str] = []
+    for item in installed:
+        if item.name in excluded:
+            continue
+        entry = packages.get(item.name)
+        if entry is None:
+            problems.append(
+                f"{item.name} {item.version}: not named in licences.toml "
+                f"(its licence: {item.licence})"
+            )
+            continue
+        if item.licence != entry["metadata"]:
+            problems.append(
+                f"{item.name} {item.version}: licence metadata is now {item.licence!r}, "
+                f"licences.toml records {entry['metadata']!r}"
+            )
+        if not spdx_allowed(entry["spdx"], allowed):
+            problems.append(f"{item.name} {item.version}: licence {entry['spdx']} is not allowed")
+        if item.licence.startswith("expression: "):
+            expression = item.licence.removeprefix("expression: ")
+            if not spdx_allowed(expression, allowed):
+                problems.append(f"{item.name} {item.version}: licence {expression} is not allowed")
+    return problems
+
+
+def load_recorded() -> dict[str, Any]:
+    return tomllib.loads((REPO_ROOT / "licences.toml").read_text(encoding="utf-8"))
+
+
+def test_installed_licences_are_allowed_and_recorded() -> None:
+    assert check(installed_environment(), load_recorded()) == []
+
+
+def test_every_frozen_package_is_recorded() -> None:
+    recorded = load_recorded()
+    named = {canonical(n) for n in recorded["packages"]} | {
+        canonical(n) for n in recorded["excluded"]
+    }
+    lock = (REPO_ROOT / "requirements-lock.txt").read_text(encoding="utf-8-sig").splitlines()
+    frozen = {canonical(line.split("==")[0]) for line in lock if "==" in line}
+    assert sorted(frozen - named) == []
+
+
+def test_bundled_components_are_listed() -> None:
+    bundled = load_recorded()["bundled"]
+    geos = [b for b in bundled if b["package"] == "shapely" and b["component"].startswith("GEOS")]
+    assert len(geos) == 1
+    assert geos[0]["licence"] == "LGPL-2.1-only"
+    assert "replace" in geos[0]["duties"]
+    for entry in bundled:
+        assert entry["licence"] and entry["reason"]
+
+
+RECORDED = {
+    "allowed": ["MIT", "BSD-3-Clause"],
+    "packages": {"good": {"metadata": "expression: MIT", "spdx": "MIT"}},
+    "excluded": {},
+}
+
+
+def test_an_mpl_package_fails_and_is_named() -> None:
+    recorded = {
+        **RECORDED,
+        "packages": {
+            **RECORDED["packages"],
+            "bad": {"metadata": "expression: MPL-2.0", "spdx": "MPL-2.0"},
+        },
+    }
+    problems = check([Installed("bad", "1.0", "expression: MPL-2.0")], recorded)
+    assert problems
+    assert all("bad 1.0" in p and "MPL-2.0" in p for p in problems)
+
+
+def test_an_unlisted_package_fails_and_is_named() -> None:
+    problems = check([Installed("stranger", "2.0", "expression: MPL-2.0")], RECORDED)
+    assert problems == [
+        "stranger 2.0: not named in licences.toml (its licence: expression: MPL-2.0)"
+    ]
+
+
+def test_changed_licence_text_fails() -> None:
+    problems = check([Installed("good", "1.0", "classifier: License :: Other")], RECORDED)
+    assert problems == [
+        "good 1.0: licence metadata is now 'classifier: License :: Other', "
+        "licences.toml records 'expression: MIT'"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        ("MIT", True),
+        ("MPL-2.0", False),
+        ("MIT AND BSD-3-Clause", True),
+        ("MIT AND MPL-2.0", False),
+        ("MIT OR MPL-2.0", True),
+        ("(MPL-2.0 OR GPL-3.0) AND MIT", False),
+        ("MIT WITH Some-exception", True),
+    ],
+)
+def test_spdx_expressions(expression: str, expected: bool) -> None:
+    assert spdx_allowed(expression, {"MIT", "BSD-3-Clause"}) is expected
