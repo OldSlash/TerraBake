@@ -1,0 +1,81 @@
+# Spec Delta
+
+## Purpose
+
+Measures the fetched raw data of an area and records the counts that confirm or correct
+the documented facts about Overture data, so that bake rules rest on measurements.
+
+## ADDED Requirements
+
+### Requirement: Inspection writes counts per area
+
+`citybake inspect <area>` SHALL run the inspection queries over the latest fetched
+release of the area and write `inspection.json` next to its manifest. It SHALL refuse an
+area that has no complete fetch.
+
+#### Scenario: Inspect after fetch
+
+- **WHEN** an area has been fetched and `citybake inspect <area>` is run
+- **THEN** `inspection.json` is written in the release folder and names the release
+
+#### Scenario: Inspect without fetch
+
+- **WHEN** the area has no manifest
+- **THEN** the command exits with code 1 and says that the area must be fetched first
+
+### Requirement: Building counts
+
+The inspection SHALL count buildings by geometry type, by height source (height, floors
+only, neither) and by data source; give vertices per building as median, mean and 95th
+percentile; and count buildings with parts, with holes, and by roof shape.
+
+#### Scenario: Height sources add up
+
+- **WHEN** the inspection of an area is read
+- **THEN** the three height-source counts add up to the number of buildings
+
+### Requirement: Segment counts
+
+The inspection SHALL count segments by subtype, class and subclass; count segments
+whose bridge or tunnel flags sit in `road_flags` and in `rail_flags`; count flag, level
+and width rules with and without a range; and count segments with a width.
+
+#### Scenario: Rail flags seen
+
+- **WHEN** the inspection of an area with rail bridges is read
+- **THEN** it shows how many rail segments carry bridge flags in `rail_flags` and how
+  many in `road_flags`
+
+### Requirement: Range measure checked
+
+The inspection SHALL test on a sample of segments whether the position of a connector
+given as a fraction along its segment matches the fraction of geodesic length or of
+planar length, and record the larger error of each measure.
+
+#### Scenario: Measure decided by data
+
+- **WHEN** the inspection of an area is read
+- **THEN** it states the median and largest difference between the stated fractions and
+  the geodesic fractions, and between the stated fractions and the planar ones
+
+### Requirement: Water, land and place counts
+
+The inspection SHALL count water features by subtype and geometry type, and the area of
+`physical` water overlapping other water; give the forest area from `land` and from
+`land_cover` and the finest `land_cover` level found; give park and grass area and its
+overlap with forest; count single trees; and count places by top-level category.
+
+#### Scenario: Two forest sources compared
+
+- **WHEN** the inspection of the mountain area is read
+- **THEN** it gives the forest area of each source and of their overlap within the box
+
+### Requirement: Fetch statistics carried over
+
+The inspection SHALL copy the fetch time and bytes from the manifest, so that one file
+holds every number the data report needs.
+
+#### Scenario: Numbers in one place
+
+- **WHEN** `inspection.json` is read
+- **THEN** it holds the fetch time and bytes as well as the counts

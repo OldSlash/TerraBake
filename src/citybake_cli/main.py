@@ -2,7 +2,8 @@
 
 Every subcommand is a `Command`: a name, a one-line help text, a function that adds its
 arguments and a function that runs it. Errors raised on purpose by the two libraries become
-one line on standard error and exit code 1; anything else is a bug and keeps its traceback.
+one line on standard error and exit code 1, as do the command line's own errors
+(`CliError`); anything else is a bug and keeps its traceback.
 """
 
 from __future__ import annotations
@@ -10,31 +11,26 @@ from __future__ import annotations
 import argparse
 import sys
 import traceback
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Sequence
 
 from citybake import CitybakeError
 from citybake_cli import __version__
+from citybake_cli.command import Command
+from citybake_cli.errors import CliError
 from citymap import CitymapError
+
+__all__ = ["Command", "build_parser", "default_commands", "main"]
 
 EXIT_OK = 0
 EXIT_ERROR = 1
 EXIT_USAGE = 2  # argparse's own exit code for usage errors
 
 
-@dataclass(frozen=True)
-class Command:
-    """One subcommand of `citybake`."""
-
-    name: str
-    help: str
-    configure: Callable[[argparse.ArgumentParser], None]
-    run: Callable[[argparse.Namespace], int | None]
-
-
 def default_commands() -> list[Command]:
     """The subcommands of this build, in the order `--help` lists them."""
-    return []
+    from citybake_cli.commands import COMMANDS
+
+    return list(COMMANDS)
 
 
 def build_parser(commands: Sequence[Command]) -> argparse.ArgumentParser:
@@ -65,7 +61,7 @@ def main(argv: Sequence[str] | None = None, commands: Sequence[Command] | None =
         return exit_.code if isinstance(exit_.code, int) else EXIT_USAGE
     try:
         result = args._run(args)
-    except (CitymapError, CitybakeError) as error:
+    except (CitymapError, CitybakeError, CliError) as error:
         if args.debug:
             traceback.print_exc(file=sys.stderr)
         print(f"citybake: error: {error}", file=sys.stderr)

@@ -1,0 +1,23 @@
+# Bangkok, centre: about 10 x 10 km around 13.745 N 100.52 E.
+# The box is 5 km to each side of the centre, measured with the WGS84 radii at the
+# centre latitude.
+#
+# Checked on openstreetmap.org (its search) on 2026-11-23: these landmarks of the
+# area's visual checklist lie inside the box.
+# - Memorial Bridge 13.73928 N 100.49758 E
+# - Phra Pok Klao Bridge 13.73898 N 100.49851 E
+# - Rama VIII Bridge 13.76918 N 100.49675 E
+# - Asok BTS station on Sukhumvit Road 13.73713 N 100.56025 E
+# - Nana BTS station 13.74054 N 100.55543 E
+# - Si Rat Expressway 13.71807 N 100.51920 E
+# - Chaloem Maha Nakhon Expressway 13.73185 N 100.55168 E
+# - Wat Pho 13.74635 N 100.49274 E
+# - Grand Palace 13.74935 N 100.49186 E
+# - Khlong Saen Saep: the search returns a point at its far eastern end
+#   (13.85512 N 100.82663 E); its western stretch through Pratunam lies inside the box,
+#   which the fetched water data confirms by name (see the data report).
+
+name = "Bangkok, centre"
+
+# west, south, east, north in WGS84 degrees
+box = [100.4738, 13.6998, 100.5662, 13.7902]

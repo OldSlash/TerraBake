@@ -1,7 +1,8 @@
 # Architecture
 
 How 3DMap is built. Every change that changes what is described here updates this file in
-the same change. Status: the workspace skeleton; no subcommand and no map logic exists yet.
+the same change. Status: the workspace skeleton, the fetch and the inspection of raw data; no bake rule
+and no city file exist yet.
 
 ## Purpose and boundaries
 
@@ -47,7 +48,7 @@ Overture release ──fetch──▶ raw Parquet per area ──bake──▶ c
    independent reader in the viewer.
 4. **View.** A static page draws the city file with three.js.
 
-Only the skeleton exists so far; the steps arrive change by change.
+The fetch exists; the other steps arrive change by change.
 
 ## Components
 
@@ -80,9 +81,19 @@ checks by reading the imports of every module.
 - Inputs: the command line, area and bake settings, raw Parquet files. Outputs: files in
   `data/`, messages and an exit code.
 - Depends on: `citybake`, `citymap`, DuckDB, pyarrow, the standard library (`argparse`,
-  `tomllib`).
+  `tomllib`, `urllib`); Shapely and `geographiclib` for the inspection's area and length
+  figures.
 - Must not depend on: anything that the libraries would need to import back.
-- Now: `--version`, `--help` and `--debug`, no subcommands.
+- Now: `--version`, `--help`, `--debug` and two subcommands:
+  - `citybake fetch <area>... | --all [--force] [--source DIR] [--catalog URL]`: reads the
+    current release id from Overture's STAC catalogue (`latest`), then fetches nine types
+    (building, building_part, segment, connector, water, place, land, land_cover,
+    land_use) for the areas, with DuckDB, into `data/raw/<area>/<release>/`.
+  - `citybake inspect <area>... | --all`: runs the inspection over the newest complete
+    fetch of each area and writes `inspection.json` next to its manifest.
+- Modules: `areas` (area files and box checks), `overture` (catalogue, bucket, the nine
+  types), `fetch`, `inspect_data`, `commands` (the subcommand list), `main`; the SQL of
+  the fetch (one file per type) and of the inspection lives in `citybake_cli/sql/`.
 
 ### The viewer (planned)
 
@@ -91,7 +102,20 @@ own reader, and draws it with three.js. Not built yet.
 
 ## Data and formats
 
-- Raw data: Overture GeoParquet, fetched per area, kept in `data/raw/` (ignored by git).
+- Areas: `areas/<name>.toml` with a `name` and a `box` (west, south, east, north in WGS84
+  degrees). A box that is empty, inverted, out of range or larger than 50 km on a side is
+  refused before any network access. Five areas of about 10 × 10 km: Bangkok, Tokyo,
+  Osaka, Kamikōchi, Boston.
+- Raw data: `data/raw/<area>/<release>/<type>.parquet`, one file per type, as fetched:
+  every column of the release file, plus `geometry_wkb` (the geometry as plain WKB) and a
+  JSON text copy `<column>_json` of each nested column the bake reads (`sources` for every
+  type; `road_flags`, `rail_flags`, `level_rules`, `subclass_rules` and `width_rules` for
+  segments). A feature is fetched when its bounding box overlaps the area's box, so
+  features crossing the edge are whole. Rows are sorted by id.
+- Next to them: `manifest.json` (area, box, release, catalogue, source, time of fetch,
+  tool and DuckDB versions, per type the rows, SHA-256, file size, time and bytes read),
+  `plans/<type>.txt` (the row groups fetched from each file, the total and the bytes read), and `inspection.json` once inspected. `data/` is ignored by
+  git.
 - City file: the format is chosen after a measurement of candidate layouts; not written
   yet.
 - Baked files: `data/baked/` (ignored by git).
@@ -105,6 +129,48 @@ own reader, and draws it with three.js. Not built yet.
   code; `commands` replaces the list of subcommands, which tests use.
 - `citybake_cli.main.Command`: one subcommand, with its name, help, argument setup and run
   function.
+
+## Fetch
+
+- **Two steps per type.** First the remote read, with pyarrow: the type's files are
+  opened as one dataset, their footers read in parallel, and only the row groups whose
+  `bbox` statistics overlap one of the run's boxes (the boxes joined by `OR`) are fetched,
+  with every column, into a local work file. Then DuckDB runs the type's SQL file
+  (`sql/fetch_<type>.sql`) over that work file once per area: the box filter, the
+  geometry as plain WKB (`ST_AsWKB`, in DuckDB's core; no spatial extension), the JSON
+  copies, rows sorted by id, written with `COPY`.
+- **Why pyarrow for the remote read.** Over the network DuckDB fetches the deeply nested
+  columns of segments in many small requests. Measured on Kamikōchi's six row groups of
+  segments: 413 s with DuckDB, 138 s with its `prefetch_all_parquet_files` setting, 21 s
+  with pyarrow; DuckDB reads the same rows from a local file in well under a second.
+  pyarrow also skips row groups under an `OR` of the boxes (segments: 57 of 16 384 row
+  groups for the five areas), which DuckDB does not (water: 4352 of 4352 row groups read
+  under `OR`).
+- **One release per run**, the catalogue's `latest`, recorded in every manifest.
+- **Anonymous access.** pyarrow's S3 filesystem with `anonymous=True` and region
+  `us-west-2`: no credentials are looked up or sent. `AWS_ACCESS_KEY_ID`,
+  `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` are also removed from the process.
+  DuckDB's spill files go to `data/duckdb/tmp/`, so the tool writes nothing outside the
+  project.
+- **Bytes read** are the compressed size of the row groups fetched plus the file footers,
+  from the files' own metadata; the stored plan (`plans/<type>.txt`) lists, per file, the
+  row groups fetched and the total.
+- **No partial result.** Each area is written into `data/raw/<area>/.<release>.partial/`
+  and renamed to `<release>/` when every type and the manifest are written; on any error
+  every partial folder of the run is removed. An existing release folder is kept unless
+  `--force` is given.
+- `--source` points the fetch at a local folder of the bucket's layout
+  (`<release>/theme=<theme>/type=<type>/*`); the tests use it with small synthetic
+  releases.
+
+## Inspection
+
+Counts are SQL over the fetched files (`citybake_cli/sql/inspect.sql`, one named query
+per topic). Vertex counts, holes, geometry types, water and green areas, and overlaps are
+computed with Shapely on a local plane with the WGS84 radii at the box centre, clipped to
+the box. The range-measure check takes up to 2000 segments with inner connectors and
+compares each connector's stated position `at` with the fraction of geodesic length
+(`geographiclib`), of planar length in degrees, and of length on the local plane.
 
 ## Configuration
 
@@ -129,7 +195,9 @@ own reader, and draws it with three.js. Not built yet.
 - The command line catches those two base classes only and prints one line,
   `citybake: error: <message>`, to standard error with exit code 1. `--debug` adds the
   traceback. Any other exception is a bug and keeps its traceback.
-- Exit codes: 0 success, 1 library error, 2 usage error (argparse's own).
+- The command line's own errors (a missing area file, a refused box, a failed fetch)
+  are `citybake_cli.errors.CliError` and are reported the same way.
+- Exit codes: 0 success, 1 library or command error, 2 usage error (argparse's own).
 
 ## Testing
 
@@ -140,11 +208,17 @@ own reader, and draws it with three.js. Not built yet.
 - A test reads the licence of every installed package and compares it with
   `licences.toml`; an unlisted package or a licence outside the allowed list fails it.
 - A test checks the import direction between the three packages.
+- Fetch and inspection are tested on small synthetic releases written by
+  `tests/overture_fixture.py` in the bucket's layout, with the column types of the real
+  schema for the columns the tool reads.
 - Randomized tests use the standard `random` module with fixed seeds.
 
 ## Extension points
 
-- **A subcommand:** a `Command` added to `default_commands()` in `citybake_cli.main`.
+- **A subcommand:** a `Command` added to `COMMANDS` in `citybake_cli.commands`.
+- **A fetched type:** an entry in `citybake_cli.overture.TYPES` and its
+  `sql/fetch_<type>.sql`. A type added later means fetching every type of the area again,
+  from the release current then, so that all layers come from one release.
 - **A layer, a field, an output:** described here once the bake and the format exist.
 
 ## Decisions
@@ -158,3 +232,5 @@ own reader, and draws it with three.js. Not built yet.
 | 2026-11-23 | pyright from npm, not mypy | mypy depends on an MPL-2.0 package; the PyPI wrapper of pyright downloads the npm package at run time anyway |
 | 2026-11-23 | Only licences that oblige nothing: MIT, Apache-2.0, BSD-2/3-Clause, 0BSD, ISC, Zlib, CC0-1.0, PSF-2.0; GEOS (LGPL-2.1) as the one exception | The owner's rule: nothing that could oblige the owner to open code; GEOS stays a separate, replaceable library |
 | 2026-11-23 | Randomized tests on fixed seeds, no property-testing library | The widely used library is MPL-2.0; fixed seeds make every run the same |
+| 2026-11-23 | The fetch reads each type once per run with pyarrow, then writes each area's file with DuckDB from a local work file | DuckDB's remote reads of nested columns are slow over a long network path (segments: 413 s against 21 s); pyarrow skips row groups under an `OR` of the boxes |
+| 2026-11-23 | DuckDB's spill files and any extension stay in `data/duckdb/` | The tool writes nothing into the user's home folder |

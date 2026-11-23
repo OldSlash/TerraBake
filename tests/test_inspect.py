@@ -1,0 +1,258 @@
+"""`citybake inspect` on a synthetic release with known counts."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+import shapely
+from geographiclib.geodesic import Geodesic
+from shapely.geometry import LineString, MultiPolygon, Point, Polygon
+
+from citybake_cli.fetch import fetch
+from citybake_cli.inspect_data import LocalPlane, inspect_folder
+from citybake_cli.main import main
+from overture_fixture import osm_source, write_release
+from test_fetch import RELEASE, write_areas, write_catalog
+
+BOX = (10.0, 20.0, 10.01, 20.01)  # area "one" of the fetch tests
+
+
+def square(x: float, y: float, d: float = 0.0005) -> Polygon:
+    return Polygon([(x, y), (x + d, y), (x + d, y + d), (x, y + d)])
+
+
+def building(i: int, geometry: Any, **extra: Any) -> dict[str, Any]:
+    return {"id": f"b{i}", "geometry": geometry, "sources": osm_source(f"w{i}@1"), **extra}
+
+
+def corner_line() -> LineString:
+    return LineString([(10.002, 20.002), (10.008, 20.002), (10.008, 20.008)])
+
+
+def geodesic_fraction_at_corner() -> float:
+    g = Geodesic.WGS84
+    first = g.Inverse(20.002, 10.002, 20.002, 10.008)["s12"]
+    second = g.Inverse(20.002, 10.008, 20.008, 10.008)["s12"]
+    return first / (first + second)
+
+
+def rows() -> dict[str, list[dict[str, Any]]]:
+    holed = Polygon(
+        [(10.001, 20.001), (10.002, 20.001), (10.002, 20.002), (10.001, 20.002)],
+        [[(10.0013, 20.0013), (10.0017, 20.0013), (10.0017, 20.0017), (10.0013, 20.0017)]],
+    )
+    multi = MultiPolygon([square(10.003, 20.003), square(10.004, 20.004)])
+    at = geodesic_fraction_at_corner()
+    return {
+        "building": [
+            building(1, holed, height=10.0, roof_shape="flat"),
+            building(2, multi, height=20.0, has_parts=True),
+            building(3, square(10.005, 20.005), height=5.0, num_floors=2),
+            building(4, square(10.006, 20.005), num_floors=3),
+            building(5, square(10.007, 20.005), num_floors=4, roof_shape="gabled"),
+            building(6, square(10.008, 20.005)),
+        ],
+        "building_part": [
+            {"id": "p1", "building_id": "b2", "geometry": square(10.003, 20.003)},
+            {"id": "p2", "building_id": "b2", "geometry": square(10.004, 20.004)},
+        ],
+        "segment": [
+            {
+                "id": "s-road",
+                "subtype": "road",
+                "class": "primary",
+                "geometry": corner_line(),
+                "road_flags": [{"values": ["is_bridge"], "between": [0.1, 0.3]}],
+                "level_rules": [{"value": 1, "between": [0.1, 0.3]}],
+                "width_rules": [{"value": 12.5, "between": None}],
+                "connectors": [
+                    {"connector_id": "c0", "at": 0.0},
+                    {"connector_id": "c1", "at": at},
+                    {"connector_id": "c2", "at": 1.0},
+                ],
+                "sources": osm_source(),
+            },
+            {
+                "id": "s-rail",
+                "subtype": "rail",
+                "class": "standard_gauge",
+                "geometry": LineString([(10.001, 20.009), (10.009, 20.009)]),
+                "rail_flags": [{"values": ["is_bridge", "is_tunnel"], "between": None}],
+                "sources": osm_source(),
+            },
+            {
+                "id": "s-ferry",
+                "subtype": "water",
+                "geometry": LineString([(10.001, 20.0095), (10.009, 20.0095)]),
+            },
+        ],
+        "connector": [
+            {"id": "c0", "geometry": Point(10.002, 20.002)},
+            {"id": "c1", "geometry": Point(10.008, 20.002)},
+            {"id": "c2", "geometry": Point(10.008, 20.008)},
+        ],
+        "water": [
+            {"id": "w1", "subtype": "lake", "geometry": square(10.001, 20.006, 0.002)},
+            {"id": "w2", "subtype": "physical", "geometry": square(10.002, 20.007, 0.002)},
+            {
+                "id": "w3",
+                "subtype": "river",
+                "geometry": LineString([(10.0, 20.0), (10.01, 20.01)]),
+            },
+        ],
+        "land": [
+            {
+                "id": "l1",
+                "subtype": "forest",
+                "class": "forest",
+                "geometry": square(10.0, 20.0, 0.004),
+            },
+            {"id": "l2", "subtype": "tree", "class": "tree", "geometry": Point(10.005, 20.005)},
+            {"id": "l3", "subtype": "tree", "class": "tree", "geometry": Point(10.006, 20.005)},
+        ],
+        "land_cover": [
+            {
+                "id": "c-fine",
+                "subtype": "forest",
+                "cartography": {"prominence": None, "min_zoom": 13, "max_zoom": 15, "sort_key": 1},
+                "geometry": square(10.002, 20.0, 0.004),
+            },
+            {
+                "id": "c-coarse",
+                "subtype": "forest",
+                "cartography": {"prominence": None, "min_zoom": 8, "max_zoom": 12, "sort_key": 1},
+                "geometry": square(10.0, 20.0, 0.01),
+            },
+        ],
+        "land_use": [
+            {"id": "u1", "subtype": "park", "class": "park", "geometry": square(10.0, 20.0, 0.002)},
+        ],
+        "place": [
+            {
+                "id": "pl1",
+                "geometry": Point(10.005, 20.005),
+                "taxonomy": {
+                    "primary": "cafe",
+                    "hierarchy": ["food_and_drink", "cafe"],
+                    "alternates": None,
+                },
+            },
+        ],
+    }
+
+
+@pytest.fixture
+def fetched(tmp_path: Path) -> Path:
+    source = write_release(tmp_path / "bucket", RELEASE, rows())
+    areas = write_areas(tmp_path / "areas")
+    from citybake_cli.areas import load_area
+
+    (folder,) = fetch(
+        [load_area(areas, "one")],
+        RELEASE,
+        data_dir=tmp_path / "data",
+        source=str(source),
+        log=lambda _: None,
+    )
+    return folder
+
+
+def table(result: dict[str, Any], name: str) -> dict[str, Any]:
+    return {row[0]: row[1] for row in result["queries"][name]}
+
+
+def test_building_counts(fetched: Path) -> None:
+    result = inspect_folder(fetched)
+    assert table(result, "building_total") == {"buildings": 6}
+    sources = table(result, "building_height_source")
+    assert sources == {"height": 3, "floors only": 2, "neither": 1}
+    assert sum(sources.values()) == 6
+    flags = table(result, "building_flags")
+    assert flags["has_parts"] == 1
+    assert flags["height and num_floors both set"] == 1
+    assert table(result, "building_roof_shape") == {"(none)": 4, "flat": 1, "gabled": 1}
+    assert table(result, "building_dataset") == {"OpenStreetMap": 6}
+    geometry = result["geometry"]
+    assert geometry["building_geometry_types"] == {"Polygon": 5, "MultiPolygon": 1}
+    assert geometry["buildings_with_holes"] == 1
+    assert geometry["building_vertices"]["max"] == 10  # two rings of five stored coordinates
+    parts = table(result, "building_part_counts")
+    assert parts == {"parts": 2, "distinct parent ids": 1, "parents fetched with this area": 1}
+
+
+def test_segment_counts(fetched: Path) -> None:
+    result = inspect_folder(fetched)
+    flags = {(r[0], r[1], r[2]): r[3] for r in result["queries"]["segment_flags_by_list"]}
+    assert flags == {
+        ("rail", "rail_flags", "is_bridge"): 1,
+        ("rail", "rail_flags", "is_tunnel"): 1,
+        ("road", "road_flags", "is_bridge"): 1,
+    }
+    rules = {(r[0], r[1]): r[2] for r in result["queries"]["segment_rules"]}
+    assert rules == {
+        ("level_rules", "range"): 1,
+        ("rail_flags", "whole"): 1,
+        ("road_flags", "range"): 1,
+        ("width_rules", "whole"): 1,
+    }
+    segments = table(result, "segment_rule_segments")
+    assert segments["with width_rules"] == 1
+    classes = {(r[0], r[1]): r[2] for r in result["queries"]["segment_subtype_class"]}
+    assert classes[("water", "(null)")] == 1
+
+
+def test_range_measure_on_a_known_segment(fetched: Path) -> None:
+    measure = inspect_folder(fetched)["range_measure"]
+    assert measure["connectors_compared"] == 1
+    assert measure["connectors_on_a_vertex"] == 1
+    assert measure["geodesic"]["max"] < 1e-9
+    # The corner sits at half the planar length in degrees, not at half the distance.
+    planar = abs(geodesic_fraction_at_corner() - 0.5)
+    assert measure["planar"]["max"] == pytest.approx(planar, rel=1e-6)
+    assert planar > 0.01
+    assert measure["local_plane"]["max"] < 1e-4
+
+
+def test_water_land_and_places(fetched: Path) -> None:
+    result = inspect_folder(fetched)
+    geometry = result["geometry"]
+    assert geometry["water_subtype_geometry"] == [
+        ["lake", "Polygon", 1],
+        ["physical", "Polygon", 1],
+        ["river", "LineString", 1],
+    ]
+    plane = LocalPlane(BOX)
+    lake = plane.project(square(10.001, 20.006, 0.002))
+    physical = plane.project(square(10.002, 20.007, 0.002))
+    overlap = shapely.area(shapely.intersection(lake, physical)) / 1e6
+    assert geometry["physical_overlapping_other_water_km2"] == pytest.approx(overlap, abs=1e-4)
+    assert geometry["single_trees"] == {"Point": 2}
+    assert geometry["land_cover_finest_level"] == [13, 15]
+    forest = shapely.area(plane.project(square(10.0, 20.0, 0.004))) / 1e6
+    assert geometry["forest_land_km2"] == pytest.approx(forest, abs=1e-4)
+    both = shapely.area(plane.project(shapely.box(10.002, 20.0, 10.004, 20.004))) / 1e6
+    assert geometry["forest_overlap_km2"] == pytest.approx(both, abs=1e-4)
+    assert geometry["park_km2"] == pytest.approx(
+        shapely.area(plane.project(square(10.0, 20.0, 0.002))) / 1e6, abs=1e-4
+    )
+    assert table(result, "place_category") == {"food_and_drink": 1}
+
+
+def test_inspect_writes_json_naming_the_release(tmp_path: Path, fetched: Path) -> None:
+    data = fetched.parents[2]
+    areas = write_areas(tmp_path / "areas2")
+    assert main(["inspect", "one", "--areas-dir", str(areas), "--data-dir", str(data)]) == 0
+    result = json.loads((fetched / "inspection.json").read_text(encoding="utf-8"))
+    assert result["release"] == RELEASE
+    assert result["fetch"]["file_bytes"] > 0
+
+
+def test_inspect_without_fetch_exits_1(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    areas = write_areas(tmp_path / "areas")
+    write_catalog(tmp_path / "catalog.json")
+    code = main(["inspect", "one", "--areas-dir", str(areas), "--data-dir", str(tmp_path / "d")])
+    assert code == 1
+    assert "fetch" in capsys.readouterr().err

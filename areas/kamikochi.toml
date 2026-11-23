@@ -1,0 +1,16 @@
+# Kamikochi and the Hotaka range: about 10 x 10 km around 36.26 N 137.64 E.
+# The box is 5 km to each side of the centre, measured with the WGS84 radii at the
+# centre latitude.
+#
+# Checked on openstreetmap.org (its search) on 2026-11-23: these landmarks of the
+# area's visual checklist lie inside the box.
+# - Kappa Bridge 36.24884 N 137.63784 E
+# - Taisho Pond 36.22873 N 137.61865 E
+# - Myojin Pond 36.25400 N 137.66401 E
+# - Azusa River 36.25964 N 137.68268 E
+# - Okuhotakadake 36.28921 N 137.64798 E
+
+name = "Kamikochi and the Hotaka range"
+
+# west, south, east, north in WGS84 degrees
+box = [137.5844, 36.2149, 137.6956, 36.3051]
