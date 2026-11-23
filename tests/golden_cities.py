@@ -11,6 +11,8 @@ written by hand. No map data is in them.
   height.
 - `segments`: roads and rail with overlapping spans, a negative order, a width, a rail
   bridge, a two-part segment, a span kind no reader knows, and a segment without spans.
+- `water`: a moat (a square ring of water around an island) and a pond in the water
+  polygon layer, and one water line of every kind in the line layer.
 """
 
 from __future__ import annotations
@@ -189,6 +191,26 @@ def segments_bytes() -> bytes:
     return city_bytes(header, layers, zstd_level=19)
 
 
+def water_city() -> tuple[dict[str, Any], list[LayerArrays]]:
+    header = base_header()
+    moat = [
+        (0, [(0, 0), (1000, 0), (1000, 1000), (0, 1000)]),
+        (1, [(200, 200), (200, 800), (800, 800), (800, 200)]),
+    ]
+    pond = [(0, [(1200, 0), (1400, 0), (1300, 150)])]
+    areas = layer(3, [(0, 0, moat), (0, 0, pond)])
+    lines = layer(
+        4,
+        [(0, kind, [(0, [(100 * kind, 2000), (100 * kind + 50, 2600)])]) for kind in range(7)],
+    )
+    return header, [areas, lines]
+
+
+def water_bytes() -> bytes:
+    header, layers = water_city()
+    return city_bytes(header, layers, zstd_level=19)
+
+
 def spans_outside_bytes() -> bytes:
     """The segments city with a span that ends past its feature's last vertex: the writer
     takes it, both readers refuse it."""
@@ -207,6 +229,7 @@ def write_golden_files() -> None:
     (GOLDEN / "full.city.parquet").write_bytes(full_bytes())
     (GOLDEN / "buildings.city.parquet").write_bytes(buildings_bytes())
     (GOLDEN / "segments.city.parquet").write_bytes(segments_bytes())
+    (GOLDEN / "water.city.parquet").write_bytes(water_bytes())
     DAMAGED.mkdir(parents=True, exist_ok=True)
     (DAMAGED / "spans-outside.city.parquet").write_bytes(spans_outside_bytes())
 

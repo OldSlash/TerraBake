@@ -173,8 +173,15 @@ function partHeights (edges, a, n, layer, v0, meet) {
   return h
 }
 
-function newBuffer () {
+export function newBuffer () {
   return { positions: [], colours: [], index: [], next: 0 }
+}
+
+/** A flat ribbon along one line (x, y in metres, y north) at a height, into a buffer. */
+export function lineRibbon (buffer, xs, ys, half, height, colour) {
+  const m = miters(xs, ys)
+  const points = xs.map((x, i) => ({ x, z: -ys[i], y: height, ox: m[i].x * half * m[i].scale, oz: -m[i].y * half * m[i].scale }))
+  strip(buffer, points, colour)
 }
 
 function strip (buffer, points, colour) {
@@ -280,7 +287,7 @@ function rampAt (points, i, step) {
   else points.splice(points.length - 1, 0, mid)
 }
 
-function pack (buffer) {
+export function pack (buffer) {
   return {
     positions: new Float32Array(buffer.positions),
     colours: new Uint8Array(buffer.colours),

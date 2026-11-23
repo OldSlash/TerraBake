@@ -9,6 +9,7 @@ import { MapControls } from './vendor/three/controls/MapControls.js'
 import { readCity } from './reader.js'
 import { buildingGeometry, featuresByBlock, SOURCE_COLOURS } from './mesh.js'
 import { segmentGeometry } from './segments.js'
+import { waterAreaGeometry, waterLineGeometry } from './water.js'
 import { parseParams, findView, cameraPose } from './params.js'
 import { HEIGHT_SOURCES } from './reader.js'
 
@@ -67,6 +68,11 @@ function ground (width, height) {
 }
 
 const ORDER = { ground: 0, green: 1, water: 2, ribbons: 10, raised: 100, buildings: 100 }
+
+// A flat layer on the ground: drawn in its order, without writing depth.
+function flatMaterial () {
+  return new THREE.MeshBasicMaterial({ vertexColors: true, depthWrite: false, side: THREE.DoubleSide })
+}
 
 function geometryOf (data) {
   const geometry = new THREE.BufferGeometry()
@@ -247,6 +253,16 @@ async function main () {
     for (const item of classes) for (const mesh of item.meshes) scene.add(mesh)
     geometryBytes += bytes
     if (!params.still) showClassSwitches(classes, () => {})
+  }
+  for (const [name, build, order] of [['water_areas', waterAreaGeometry, ORDER.water], ['water_lines', waterLineGeometry, ORDER.water + 1]]) {
+    const layer = city.layers.find(l => l.name === name)
+    if (!layer || (wanted && !wanted.includes(name) && !wanted.includes('water'))) continue
+    const data = build(layer, Array.from({ length: layer.featureCount }, (_, f) => f), unit)
+    if (!data.triangles) continue
+    const mesh = new THREE.Mesh(geometryOf(data), flatMaterial())
+    mesh.renderOrder = order
+    scene.add(mesh)
+    geometryBytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
   }
   if (params.colour === 'height-source') showLegend()
 

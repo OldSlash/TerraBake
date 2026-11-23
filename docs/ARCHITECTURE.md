@@ -3,7 +3,7 @@
 How 3DMap is built. Every change that changes what is described here updates this file in
 the same change. Status: the workspace skeleton, the fetch and the inspection of raw data,
 the bake's geometric steps, the city file format with its two readers, the bake of the
-building and segment layers, and the viewer with its screenshot tool.
+building, segment and water layers, and the viewer with its screenshot tool.
 
 ## Purpose and boundaries
 
@@ -81,7 +81,8 @@ checks by reading the imports of every module.
   whole-map block, Morton order), `settings` (the checked values of `bake.toml`),
   `timing` (step times), `pipeline` (the bake: layers, blocks, order, attribution,
   header), `spans` (rules along a segment as spans: boundary placement, clipping with
-  spans), `layers/` (one module per layer: `buildings`, `segments`), `errors`.
+  spans), `layers/` (one module per layer: `buildings`, `segments`, `water_areas` and
+  `water_lines`, the last two sharing their rules in `water`), `errors`.
 
 ### `citybake_cli`: the command `citybake`
 
@@ -142,6 +143,9 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   line meets comes down within the deck over at most 25 m. Tunnel stretches are not
   drawn. Classes (and the groups road and rail) can be hidden with `?hide=` or the
   switches of the "Roads and rail" panel.
+- `water.js`: water polygons triangulated with their holes (islands stay open), water
+  lines as ribbons as wide as their kind (river 12 m, canal 6 m, stream 3 m, drain and
+  ditch 1.5 m), one water colour.
 - `mesh.js`: the building meshes, pure functions tested under Node. Each building is its
   outline extruded from its lower height to its height: two triangles per ring edge for
   the walls (holes get inner walls) and a flat roof triangulated with its holes left
@@ -156,8 +160,9 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   off the screen for screenshots. An unknown view is an error that names the views that
   exist.
 - Drawing order: the ground is drawn first, without writing depth and with polygon
-  offset; then the ground-level ribbons by class rank, minor first, without writing
-  depth; buildings, bridge decks and the ramps onto them use the depth buffer. A ray that
+  offset; then water polygons and water lines, then the ground-level ribbons by class
+  rank, minor first, all without writing depth (green areas will come between ground and
+  water); buildings, bridge decks and the ramps onto them use the depth buffer. A ray that
   meets the ground cannot meet anything behind it, so flat layers need only an order
   among themselves. The near plane is a thousandth of the camera's
   distance to its target (at least 1 m) and the far plane twenty times it (at least
@@ -346,6 +351,20 @@ reads no file.
   to positions on the original line and trims the spans; a span with no length left is
   dropped and counted. Most segments have no rules and lie inside the box; they pass as
   whole arrays, the rest one by one.
+- **Water** (`citybake.layers.water`, registered as `water_areas` and `water_lines`, both
+  reading the raw `water` type): features of subtype `physical` (bays, seas, shoals,
+  waterfalls: they exist for labels and overlap the real water) and points are dropped;
+  each layer counts the other's geometry type as dropped to it, so each adds up on its
+  own. Polygons are projected, repaired with `make_valid` when invalid, intersected with
+  the box, merged with `shapely.union_all` (step "merge"), split into single polygons
+  and passed through the polygon steps; holes stay holes. A merged polygon is credited
+  to every input inside it (for the notice) and takes the id of the first of them (for
+  order and `.ids.tsv`); the report says how many inputs went into the written
+  polygons. A GEOS error in the merge keeps the clipped polygons unmerged and counts one
+  failed merge. Water polygons carry no kind. Lines are cut at the box and simplified,
+  with a kind from a table in the module (river, stream, canal, drain, ditch; fish pass
+  and tidal channel as other; any other class 0). A polygon larger than a block goes
+  into the whole-map block like any other feature.
 - **Attribution**: `citybake_cli/attribution.toml` mirrors Overture's attribution page
   (address and date read are in it), keyed by the dataset names found in `sources`. The
   credit line is Overture with its release, then each dataset found in the kept
@@ -357,7 +376,10 @@ reads no file.
   kind and class, spans by kind, boundaries on a vertex and inserted, spans dropped by
   reason, rules not used, segments with several parts, where subclasses came from, the
   distance of every fifth placed segment's boundaries from their exact geodesic position
-  against the bound of one unit plus 0.1 m, vertices per segment); sizes (per layer and column,
+  against the bound of one unit plus 0.1 m, vertices per segment); water figures (read by
+  subtype and geometry type, inputs repaired, polygons into and out of the merge, failed
+  merges, islands, the area of the inputs, after clipping and after merging against the
+  box, whether the areas are consistent, lines by kind); sizes (per layer and column,
   raw and stored, header bytes, bytes per building, vertex and km²); step times; peaks
   of tracemalloc and Arrow's allocator; settings, release, tool version; sources.
 - **Notice** (`<area>.NOTICE.txt`): the ODbL notice with its link, the credit line, each
@@ -525,3 +547,5 @@ compares each connector's stated position `at` with the fraction of geodesic len
 | 2026-11-23 | Edge lengths from the ellipsoid's radii of curvature, `geographiclib` as the reference | One inverse problem per edge in Python took 11 s of Tokyo's bake; the radii give the same length to within 1e-6 on these edges, on whole arrays |
 | 2026-11-23 | A bridge deck is flat; the ramps lie on the lines that lead onto it | Ramps inside short footbridges drew them as peaks |
 | 2026-11-23 | The layers are named `segments`, `water_areas`, `water_lines` and `green_areas` | The names the layer changes use; the codes stay |
+| 2026-11-23 | Water polygons are clipped, then merged with `union_all`, then split | Clipping first keeps large sea pieces small and gives the same result; `coverage_union` would fail on overlapping water |
+| 2026-11-23 | Two registry entries for water, one module of rules | The registry maps one module to one layer; both layers read the same raw type |

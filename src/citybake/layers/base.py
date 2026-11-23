@@ -80,3 +80,8 @@ class LayerOutput:
     dropped: dict[str, int]
     figures: dict[str, Any]
     lists: dict[str, ListValues] = field(default_factory=dict)
+    # input features that went into the written features, when that is not one each (a
+    # merge); the accounting checks accounted + dropped == read
+    accounted: int | None = None
+    # input rows whose sources are credited, when more than the features' own rows
+    source_rows: np.ndarray | None = None

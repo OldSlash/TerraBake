@@ -1,8 +1,9 @@
 """The bake: raw layers in, city file layers, header and report data out.
 
 Every feature passes the steps in one fixed order: decode, project, place span
-boundaries (layers with spans), clip, filter by metric rules, simplify, round, clean,
-validate, wind, assign to a block, sort; the command line encodes. The library reads no
+boundaries (layers with spans), clip, filter by metric rules, merge (water polygons),
+simplify, round, clean, validate, wind, assign to a block, sort; the command line
+encodes. The library reads no
 file: the command line passes the raw arrays, the settings and the attribution table.
 """
 
@@ -32,6 +33,7 @@ STEP_ORDER = (
     "spans",
     "clip",
     "filter",
+    "merge",
     "simplify",
     "round",
     "clean",
@@ -90,6 +92,8 @@ def _sources(
         first = Counter(str(d) for d in raw.first_dataset()[kept])
         mask = np.zeros(raw.rows, dtype=bool)
         mask[kept] = True
+        if out.source_rows is not None:
+            mask[out.source_rows] = True
         entries = mask[raw.source_rows] if len(raw.source_rows) else np.zeros(0, dtype=bool)
         named: Counter[str] = Counter()
         pairs = set(
@@ -183,12 +187,15 @@ def bake(
             )
         )
         written = geometry.feature_count
+        accounted = written if out.accounted is None else out.accounted
         accounting[name] = {
             "read": out.read,
             "written": written,
             "dropped": out.dropped,
-            "adds_up": written + sum(out.dropped.values()) == out.read,
+            "adds_up": accounted + sum(out.dropped.values()) == out.read,
         }
+        if out.accounted is not None:
+            accounting[name]["into_written"] = out.accounted
         figures[name] = out.figures
     sources = _sources(outputs, data.layers, table)
     credits = [table[d] for d in sources]
