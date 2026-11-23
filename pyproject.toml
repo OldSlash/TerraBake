@@ -37,13 +37,14 @@ citybake_cli = ["sql/*.sql"]
 [tool.ruff]
 line-length = 100
 target-version = "py314"
-src = ["src", "tests"]
+src = ["src", "tests", "experiments/format-bench"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
 
 [tool.pyright]
-include = ["src", "tests"]
+include = ["src", "tests", "experiments"]
+extraPaths = ["experiments/format-bench"]
 typeCheckingMode = "standard"
 pythonVersion = "3.14"
 venvPath = "."
@@ -51,6 +52,7 @@ venv = ".venv"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["experiments/format-bench"]
 addopts = ["-ra", "--strict-markers"]
 markers = [
     "realdata: needs fetched map data in data/raw/<area>/; skipped with a note when it is absent",

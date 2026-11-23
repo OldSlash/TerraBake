@@ -1,8 +1,8 @@
 # Architecture
 
 How 3DMap is built. Every change that changes what is described here updates this file in
-the same change. Status: the workspace skeleton, the fetch and the inspection of raw data; no bake rule
-and no city file exist yet.
+the same change. Status: the workspace skeleton, the fetch and the inspection of raw data,
+and the bake's geometric steps; no layer rule and no city file exist yet.
 
 ## Purpose and boundaries
 
@@ -72,7 +72,11 @@ checks by reading the imports of every module.
   access.
 - Depends on: `citymap`, NumPy, Shapely, `geographiclib` (planned).
 - Must not depend on: `citybake_cli`, DuckDB, pyarrow.
-- Now: the package and its base exception `CitybakeError`.
+- Now: the base exception `CitybakeError` and the geometric steps every layer goes
+  through (section "Geometry"): `projection` (the local plane), `geometry` (decode,
+  clip, simplify, round, clean, validate, wind, as flat arrays), `blocks` (block of each
+  feature and the Morton order inside a block), `settings` (the checked values of
+  `bake.toml`).
 
 ### `citybake_cli`: the command `citybake`
 
@@ -116,8 +120,11 @@ own reader, and draws it with three.js. Not built yet.
   tool and DuckDB versions, per type the rows, SHA-256, file size, time and bytes read),
   `plans/<type>.txt` (the row groups fetched from each file, the total and the bytes read), and `inspection.json` once inspected. `data/` is ignored by
   git.
-- City file: the format is chosen after a measurement of candidate layouts; not written
-  yet.
+- City file: two forms were measured on the five areas, a container of our own and a
+  Parquet file with our schema (`docs/reports/M1-format.md`). By the rule fixed
+  beforehand the result is Parquet: the container of our own was 20 to 40 % smaller in
+  the dense areas, never half the size. The format itself is specified with the next
+  change.
 - Baked files: `data/baked/` (ignored by git).
 
 ## Library API
@@ -129,6 +136,52 @@ own reader, and draws it with three.js. Not built yet.
   code; `commands` replaces the list of subcommands, which tests use.
 - `citybake_cli.main.Command`: one subcommand, with its name, help, argument setup and run
   function.
+
+## Geometry
+
+Every layer goes through the same steps, in this order, on whole arrays (`citybake.geometry`):
+
+1. **Decode** the WKB with Shapely.
+2. **Project** to a local plane in metres (`citybake.projection.LocalProjection`): the
+   WGS84 meridian radius M and prime-vertical radius N at the latitude φ₀ of the box
+   centre; x = (λ − λ_west) · m_x and y = (φ − φ_south) · m_y with m_x = N cos φ₀ · π/180
+   and m_y = M · π/180 metres per degree. The origin is the box's south-west corner.
+   Trigonometry runs only for these constants; each vertex takes a subtraction and a
+   multiplication per axis, so the result is the same on every platform. Measured: on
+   1000 random pairs in each of the five boxes the planar distance is within 0.1 % of the
+   geodesic distance (`geographiclib`); the round trip through m_x and m_y is exact to
+   1e-6°.
+3. **Clip.** A building is kept whole when the centre of its bounding box lies inside the
+   box, so it may reach past the edge (coordinates below zero are allowed). Other area
+   layers are intersected with the box; lines are cut at it, and a line that leaves and
+   comes back stays one feature with several parts.
+4. (Filters that need metres belong to each layer.)
+5. **Simplify** with the layer's tolerance from `bake.toml` (Douglas–Peucker through
+   Shapely, `preserve_topology=False`). Protected vertices (later: span boundaries) end
+   the stretches that are simplified, so they are never removed.
+6. **Round** to the coordinate unit, halves away from zero: the metres are multiplied by
+   1/unit (an exact integer for 0.1, 0.2 and 0.25 m) and rounded explicitly, since
+   NumPy's rounding takes halves to the even neighbour.
+7. **Clean**: drop repeated vertices and vertices on a straight line (on rings also
+   spikes), never protected ones and never the ends of a line; the closing vertex of a
+   ring is not kept.
+8. **Validate** each ring: at least three distinct vertices, a non-zero area (exact, in
+   integers) and no self-crossing (Shapely's `is_simple` on the rounded ring). A feature
+   whose simplified form fails is taken unsimplified, rounded and cleaned; if that fails
+   too it is dropped and counted under "invalid geometry".
+9. **Wind**: outer rings counter-clockwise, holes clockwise, in the x-east, y-north frame;
+   each ring also carries its role (0 outer, 1 hole). A MultiPolygon stays one feature
+   with several outer rings.
+10. **Blocks and order** (`citybake.blocks`): a feature belongs to the block holding the
+    centre of its bounding box (or to the one block of the whole map); inside a block
+    features follow the Morton curve of that centre, ties broken by the Overture id.
+
+The output is `FlatGeometry`: per feature an offset into its parts, per part an offset
+into its vertices, integer x and y in units from the south-west corner, the role of each
+part, the input row of each feature, and the drops by reason.
+
+Measured on Tokyo's 224 624 fetched buildings at 0.1 m with 0.3 m tolerance: 223 995
+kept, 626 outside the box, 3 invalid, 7 kept unsimplified; 1 115 741 vertices; 4 s.
 
 ## Fetch
 
@@ -179,6 +232,10 @@ compares each connector's stated position `at` with the fraction of geodesic len
 - `requirements-lock.txt`: every installed package with its exact version, written by
   `pip freeze --exclude-editable`.
 - `licences.toml`: the licence of every package and of the components bundled inside them.
+- `bake.toml`: the bake settings. Now the simplification tolerance per layer in metres
+  (`[tolerance_m]`: buildings 0.3, roads and rail 1.0, water 1.0, green 2.0; starting
+  values, revisited from pictures). The library checks the values: every layer present,
+  a number, zero or more.
 
 ## Platform and running
 
@@ -212,6 +269,9 @@ compares each connector's stated position `at` with the fraction of geodesic len
   `tests/overture_fixture.py` in the bucket's layout, with the column types of the real
   schema for the columns the tool reads.
 - Randomized tests use the standard `random` module with fixed seeds.
+- The measurement of the city file candidates lives in `experiments/format-bench/`,
+  outside the product packages but under the same checks; its tests run in `pytest`
+  (the folder is on pytest's and pyright's path).
 
 ## Extension points
 
@@ -234,3 +294,5 @@ compares each connector's stated position `at` with the fraction of geodesic len
 | 2026-11-23 | Randomized tests on fixed seeds, no property-testing library | The widely used library is MPL-2.0; fixed seeds make every run the same |
 | 2026-11-23 | The fetch reads each type once per run with pyarrow, then writes each area's file with DuckDB from a local work file | DuckDB's remote reads of nested columns are slow over a long network path (segments: 413 s against 21 s); pyarrow skips row groups under an `OR` of the boxes |
 | 2026-11-23 | DuckDB's spill files and any extension stay in `data/duckdb/` | The tool writes nothing into the user's home folder |
+| 2026-11-23 | The bake's geometry in a fixed order: project, clip, simplify, round, clean, validate with an unsimplified fallback, wind | Placing anything after rounding or simplifying moves it; rounding can break rings, so validation comes after it |
+| 2026-11-23 | The city file form is Parquet with our schema | Measured: the container of our own was never half the size of Parquet on Tokyo and Osaka (smallest ratio 0.60), Parquet opened in DuckDB and read back in at most 0.06 s |
