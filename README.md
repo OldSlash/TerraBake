@@ -22,8 +22,20 @@ format and the bake are libraries; the command `citybake` is a thin layer over t
 - `src/citybake/`: the bake rules, as a library with no file or network access.
 - `src/citybake_cli/`: the command `citybake`.
 
+- `viewer/`: a minimal browser viewer, static files with no build step, that reads a
+  city file with its own reader and draws it; `viewer/tools/shoot.mjs` takes the
+  screenshots by which changes are judged.
+
 How the parts fit is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The specs are in
 `openspec/specs/`.
+
+## Status
+
+The proof of concept is complete: five areas (Bangkok, Tokyo, Osaka, Kamikōchi, Boston)
+bake into city files with buildings, roads and rail with bridges and tunnels, water,
+parks, grass and forest; two readers agree on every file; the viewer draws them with
+template trees in forest. The result, with its numbers and the open decisions,
+is in [docs/reports/POC-result.md](docs/reports/POC-result.md).
 
 ## Install and check
 
@@ -42,6 +54,7 @@ npm install --prefix .tools/pyright pyright@1.1.414
 .\.venv\Scripts\ruff.exe check
 .\.tools\pyright\node_modules\.bin\pyright.cmd
 .\.venv\Scripts\python.exe -m pytest
+node --test "viewer/**/*.test.mjs"
 ```
 
 Third-party licences are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

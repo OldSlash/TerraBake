@@ -168,3 +168,12 @@ def test_land_cover_forest_carries_its_credit(raw_area: Callable[[str], Path]) -
     notice = (REPO / "data" / "baked" / "kamikochi.NOTICE.txt").read_text("utf-8")
     assert "ESA WorldCover" in notice
     assert "ESA WorldCover" in data["sources"]
+
+
+def test_green_settings_leave_the_format_settings_alone() -> None:
+    data = tomllib.loads((REPO / "bake.toml").read_text("utf-8"))
+    data["format"]["zstd_level"] = 19
+    data["green"]["land_cover_level"] = 8
+    settings = BakeSettings.from_mapping(data)
+    assert settings.zstd_level == 19
+    assert settings.green.land_cover_level == 8

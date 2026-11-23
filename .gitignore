@@ -30,6 +30,10 @@ __pycache__/
 # Rust build output, for a later rewrite
 /target/
 
+# Report pictures stay local: screenshots made for a report are kept on the owner's
+# machine, not in git; the reports themselves are text and numbers.
+/docs/reports/img/
+
 # Map data: raw Overture extracts and baked city files are never committed.
 # They are ODbL data, they are large, and they are rebuilt by the fetch and bake steps.
 /data/
