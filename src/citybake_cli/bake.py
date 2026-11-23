@@ -21,7 +21,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from citybake.layers import LAYERS
+from citybake.layers import LAYERS, columns_of, is_enabled, raw_types
 from citybake.layers.base import RawLayer
 from citybake.pipeline import STEP_ORDER, BakeInput, BakeResult, Credit, bake
 from citybake.settings import BakeSettings
@@ -65,11 +65,12 @@ def check_input(folder: Path, manifest: dict[str, Any], layers: list[str]) -> No
             raise CliError(f"release {release}: file {entry['file']} differs from its manifest")
     for layer in layers:
         module = LAYERS[layer]
-        path = folder / f"{module.RAW_TYPE}.parquet"
-        names = set(pq.read_schema(path).names)
-        for column in module.COLUMNS:
-            if column not in names:
-                raise CliError(f"release {release}: file {path.name} has no column {column}")
+        for raw_type in raw_types(module):
+            path = folder / f"{raw_type}.parquet"
+            names = set(pq.read_schema(path).names)
+            for column in columns_of(module, raw_type):
+                if column not in names:
+                    raise CliError(f"release {release}: file {path.name} has no column {column}")
 
 
 def read_raw(path: Path, columns: tuple[str, ...]) -> RawLayer:
@@ -91,6 +92,34 @@ def read_raw(path: Path, columns: tuple[str, ...]) -> RawLayer:
             source_rows = sources.value_parent_indices().to_numpy().astype(np.int64)
             source_datasets = flat.field("dataset").to_numpy(zero_copy_only=False).astype(object)
     return RawLayer(values=values, source_rows=source_rows, source_datasets=source_datasets)
+
+
+def read_layer_input(folder: Path, module: Any) -> RawLayer:
+    """The raw rows a layer module reads: one raw type as it is, several concatenated with
+    a column `raw_type` naming each row's type and None where a type lacks a column."""
+    types = raw_types(module)
+    if len(types) == 1:
+        return read_raw(folder / f"{types[0]}.parquet", columns_of(module, types[0]))
+    parts = [(t, read_raw(folder / f"{t}.parquet", columns_of(module, t))) for t in types]
+    names = sorted({n for _, part in parts for n in part.values})
+    values: dict[str, np.ndarray] = {}
+    for name in names:
+        chunks = []
+        for _, part in parts:
+            if name in part.values:
+                chunks.append(part.values[name].astype(object))
+            else:
+                chunks.append(np.full(part.rows, None, dtype=object))
+        values[name] = np.concatenate(chunks) if chunks else np.zeros(0, dtype=object)
+    values["raw_type"] = np.concatenate([np.full(part.rows, t, dtype=object) for t, part in parts])
+    offsets = np.cumsum([0] + [part.rows for _, part in parts])
+    return RawLayer(
+        values=values,
+        source_rows=np.concatenate(
+            [part.source_rows + offsets[k] for k, (_, part) in enumerate(parts)]
+        ).astype(np.int64),
+        source_datasets=np.concatenate([part.source_datasets for _, part in parts]),
+    )
 
 
 def size_figures(
@@ -208,7 +237,7 @@ def run_bake(
     folder = latest_fetch(data_dir, area_key)
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     settings = load_settings(settings_path)
-    wanted = list(LAYERS) if not layers else layers
+    wanted = [n for n in LAYERS if is_enabled(LAYERS[n], settings)] if not layers else layers
     unknown = [name for name in wanted if name not in LAYERS]
     if unknown:
         raise CliError(f"no layer named {', '.join(unknown)}; layers: {', '.join(LAYERS)}")
@@ -222,10 +251,7 @@ def run_bake(
     timer = StepTimer()
     try:
         with timer.step("read"):
-            raws = {
-                name: read_raw(folder / f"{LAYERS[name].RAW_TYPE}.parquet", LAYERS[name].COLUMNS)
-                for name in wanted
-            }
+            raws = {name: read_layer_input(folder, LAYERS[name]) for name in wanted}
         data = BakeInput(area_key, manifest["name"], manifest["box"], manifest["release"], raws)
         result = bake(
             data,

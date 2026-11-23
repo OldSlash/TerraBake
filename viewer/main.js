@@ -8,8 +8,10 @@ import * as THREE from 'three'
 import { MapControls } from './vendor/three/controls/MapControls.js'
 import { readCity } from './reader.js'
 import { buildingGeometry, featuresByBlock, SOURCE_COLOURS } from './mesh.js'
-import { segmentGeometry } from './segments.js'
-import { waterAreaGeometry, waterLineGeometry } from './water.js'
+import { segmentGeometry, ribbonPieces } from './segments.js'
+import { greenGeometry, placeTrees, ribbonClearance, polygonClearance, TREE_HEIGHT_M, TREE_COLOUR, TRUNK_COLOUR } from './green.js'
+import { waterAreaGeometry, waterLineGeometry, WATER_LINE_WIDTH } from './water.js'
+import { WATER_LINE_KINDS } from './reader.js'
 import { parseParams, findView, cameraPose } from './params.js'
 import { HEIGHT_SOURCES } from './reader.js'
 
@@ -67,11 +69,54 @@ function ground (width, height) {
   return mesh
 }
 
-const ORDER = { ground: 0, green: 1, water: 2, ribbons: 10, raised: 100, buildings: 100 }
+const ORDER = { ground: 0, green: 1, forest: 2, water: 3, ribbons: 10, raised: 100, buildings: 100 }
 
 // A flat layer on the ground: drawn in its order, without writing depth.
 function flatMaterial () {
   return new THREE.MeshBasicMaterial({ vertexColors: true, depthWrite: false, side: THREE.DoubleSide })
+}
+
+function waterLinePieces (layer, unit) {
+  const out = []
+  for (let f = 0; f < layer.featureCount; f++) {
+    const half = (WATER_LINE_WIDTH[WATER_LINE_KINDS[layer.kind[f]]] || WATER_LINE_WIDTH.unknown) / 2 / unit
+    for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
+      for (let v = layer.vertexOffsets[p]; v < layer.vertexOffsets[p + 1] - 1; v++) out.push([layer.x[v], layer.y[v], layer.x[v + 1], layer.y[v + 1], half])
+    }
+  }
+  return out
+}
+
+// One template tree, a cone on a short trunk, 8 m tall at size 1, drawn as instances.
+function treeMesh (trees, unit) {
+  const cone = new THREE.ConeGeometry(2.2, 6, 7).toNonIndexed()
+  cone.translate(0, 5, 0)
+  const trunk = new THREE.CylinderGeometry(0.35, 0.35, 2, 5).toNonIndexed()
+  trunk.translate(0, 1, 0)
+  const positions = new Float32Array([...cone.attributes.position.array, ...trunk.attributes.position.array])
+  const normals = new Float32Array([...cone.attributes.normal.array, ...trunk.attributes.normal.array])
+  const colours = new Float32Array(positions.length)
+  const coneVertices = cone.attributes.position.count
+  for (let v = 0; v < positions.length / 3; v++) {
+    const c = v < coneVertices ? TREE_COLOUR : TRUNK_COLOUR
+    colours.set([c[0] / 255, c[1] / 255, c[2] / 255], 3 * v)
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
+  geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3))
+  geometry.scale(TREE_HEIGHT_M / 8, TREE_HEIGHT_M / 8, TREE_HEIGHT_M / 8)
+  const mesh = new THREE.InstancedMesh(geometry, new THREE.MeshLambertMaterial({ vertexColors: true }), trees.length)
+  const matrix = new THREE.Matrix4()
+  trees.forEach((t, n) => {
+    matrix.makeScale(t.size, t.size, t.size)
+    matrix.setPosition(t.x * unit, 0, -t.y * unit)
+    mesh.setMatrixAt(n, matrix)
+  })
+  mesh.instanceMatrix.needsUpdate = true
+  mesh.renderOrder = ORDER.buildings
+  mesh.frustumCulled = false
+  return mesh
 }
 
 function geometryOf (data) {
@@ -254,7 +299,7 @@ async function main () {
     geometryBytes += bytes
     if (!params.still) showClassSwitches(classes, () => {})
   }
-  for (const [name, build, order] of [['water_areas', waterAreaGeometry, ORDER.water], ['water_lines', waterLineGeometry, ORDER.water + 1]]) {
+  for (const [name, build, order] of [['water_areas', waterAreaGeometry, ORDER.water], ['water_lines', waterLineGeometry, ORDER.water + 0.5]]) {
     const layer = city.layers.find(l => l.name === name)
     if (!layer || (wanted && !wanted.includes(name) && !wanted.includes('water'))) continue
     const data = build(layer, Array.from({ length: layer.featureCount }, (_, f) => f), unit)
@@ -263,6 +308,38 @@ async function main () {
     mesh.renderOrder = order
     scene.add(mesh)
     geometryBytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
+  }
+  const green = city.layers.find(l => l.name === 'green_areas')
+  if (green && (!wanted || wanted.includes('green_areas') || wanted.includes('green'))) {
+    const all = Array.from({ length: green.featureCount }, (_, f) => f)
+    for (const [forest, order] of [[false, ORDER.green], [true, ORDER.forest]]) {
+      const data = greenGeometry(green, all, unit, forest)
+      if (!data.triangles) continue
+      const mesh = new THREE.Mesh(geometryOf(data), flatMaterial())
+      mesh.renderOrder = order
+      scene.add(mesh)
+      geometryBytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
+    }
+    const spacing = header.tree_spacing
+    if (Number.isInteger(spacing) && spacing > 0) {
+      const tests = []
+      const drawn = name => !wanted || wanted.includes(name) || (name.startsWith('water') && wanted.includes('water'))
+      const layerOf = name => city.layers.find(l => l.name === name)
+      const every = layer => Array.from({ length: layer.featureCount }, (_, f) => f)
+      if (segments && drawn('segments')) tests.push(ribbonClearance(ribbonPieces(segments, every(segments), unit, new Set(params.hide))))
+      for (const name of ['water_areas', 'buildings']) {
+        const layer = layerOf(name)
+        if (layer && drawn(name)) tests.push(polygonClearance(layer, every(layer)))
+      }
+      const waterLines = layerOf('water_lines')
+      if (waterLines && drawn('water_lines')) tests.push(ribbonClearance(waterLinePieces(waterLines, unit)))
+      const trees = placeTrees(green, all, spacing, (x, y) => tests.some(t => t(x, y)))
+      if (trees.length) {
+        scene.add(treeMesh(trees, unit))
+        geometryBytes += trees.length * 16 * 4
+      }
+      state.trees = trees.length
+    }
   }
   if (params.colour === 'height-source') showLegend()
 

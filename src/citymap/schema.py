@@ -24,6 +24,7 @@ LAYER_NAMES: dict[int, str] = {
     3: "water_areas",
     4: "water_lines",
     5: "green_areas",
+    6: "trees",
 }
 LAYER_CODES = {name: code for code, name in LAYER_NAMES.items()}
 
@@ -162,6 +163,9 @@ WATER_LINE_KINDS = {
     6: "other",
 }
 SPAN_FIELDS = 4  # kind, value, first vertex, last vertex
+
+# Code table of the green layer
+GREEN_KINDS = {0: "unknown", 1: "park", 2: "grass", 3: "forest"}
 
 # Header fields the caller of the writer must give; the writer adds the rest.
 REQUIRED_HEADER = (
