@@ -39,9 +39,10 @@ from golden_cities import (
     segments_bytes,
     segments_city,
     spans_outside_bytes,
+    water_bytes,
 )
 
-GOLDEN_NAMES = ["handmade", "full", "buildings", "segments"]
+GOLDEN_NAMES = ["handmade", "full", "buildings", "segments", "water"]
 
 
 def same_layer(a: LayerArrays, b: LayerArrays) -> bool:
@@ -134,6 +135,14 @@ def test_writer_bytes_for_the_golden_cities_do_not_change() -> None:
     assert full_bytes() == (GOLDEN / "full.city.parquet").read_bytes()
     assert buildings_bytes() == (GOLDEN / "buildings.city.parquet").read_bytes()
     assert segments_bytes() == (GOLDEN / "segments.city.parquet").read_bytes()
+    assert water_bytes() == (GOLDEN / "water.city.parquet").read_bytes()
+
+
+def test_water_island_and_line_kinds_read_back() -> None:
+    city = read_city(GOLDEN / "water.city.parquet")
+    areas = city.layers["water_areas"]
+    assert areas.roles[areas.part_offsets[0] : areas.part_offsets[1]].tolist() == [0, 1]
+    assert city.layers["water_lines"].kind.tolist() == [0, 1, 2, 3, 4, 5, 6]
 
 
 def test_segment_read_back_with_spans() -> None:

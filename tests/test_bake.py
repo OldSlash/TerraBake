@@ -392,7 +392,10 @@ def test_baked_area_report_adds_up(raw_area: Callable[[str], Path], area: str) -
         pytest.skip(f"needs a bake in data/baked/ (run `citybake bake {area}`)")
     r = json.loads(path.read_text(encoding="utf-8"))
     for layer in r["layers"].values():
-        assert layer["written"] + sum(layer["dropped"].values()) == layer["read"]
+        # a merging layer states the inputs that went into its written features
+        into = layer.get("into_written", layer["written"])
+        assert into + sum(layer["dropped"].values()) == layer["read"]
+        assert layer["adds_up"]
     city = REPO / "data" / "baked" / f"{area}.city.parquet"
     assert hashlib.sha256(city.read_bytes()).hexdigest() == r["file"]["sha256"]
 

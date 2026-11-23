@@ -1,0 +1,80 @@
+citymap-dump 0
+header attribution "© Example contributors"
+header block_m 2000
+header blocks_x 1
+header box.0 10
+header box.1 50
+header box.2 f64:4024333333333333
+header box.3 f64:40490ccccccccccd
+header format "citymap"
+header format_version 0
+header layers.water_areas 3
+header layers.water_lines 4
+header license "ODbL-1.0"
+header m_per_degree.0 f64:40f1814800000000
+header m_per_degree.1 f64:40fb260400000000
+header origin.0 10
+header origin.1 50
+header release "2099-01-01.0"
+header row_groups.0.block 0
+header row_groups.0.crc32 3900347567
+header row_groups.0.layer 3
+header row_groups.0.length 691
+header row_groups.0.rows 2
+header row_groups.0.start 4
+header row_groups.1.block 0
+header row_groups.1.crc32 3467160190
+header row_groups.1.layer 4
+header row_groups.1.length 723
+header row_groups.1.rows 7
+header row_groups.1.start 695
+header settings.zstd_level 19
+header tool.name "citybake"
+header tool.version "0.1.0"
+header unit_m f64:3fb999999999999a
+layer water_areas 3 2
+feature 0 block 0 kind 0
+part outer 4
+vertex 0 0
+vertex 1000 0
+vertex 1000 1000
+vertex 0 1000
+part hole 4
+vertex 200 200
+vertex 200 800
+vertex 800 800
+vertex 800 200
+feature 1 block 0 kind 0
+part outer 3
+vertex 1200 0
+vertex 1400 0
+vertex 1300 150
+layer water_lines 4 7
+feature 0 block 0 kind 0
+part outer 2
+vertex 0 2000
+vertex 50 2600
+feature 1 block 0 kind 1
+part outer 2
+vertex 100 2000
+vertex 150 2600
+feature 2 block 0 kind 2
+part outer 2
+vertex 200 2000
+vertex 250 2600
+feature 3 block 0 kind 3
+part outer 2
+vertex 300 2000
+vertex 350 2600
+feature 4 block 0 kind 4
+part outer 2
+vertex 400 2000
+vertex 450 2600
+feature 5 block 0 kind 5
+part outer 2
+vertex 500 2000
+vertex 550 2600
+feature 6 block 0 kind 6
+part outer 2
+vertex 600 2000
+vertex 650 2600

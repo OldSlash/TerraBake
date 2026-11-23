@@ -8,7 +8,7 @@ import { readCity, dumpCity, dumpValue, crc32, CityFileError } from './reader.js
 
 const here = dirname(fileURLToPath(import.meta.url))
 const golden = join(here, '..', 'testdata', 'golden')
-const NAMES = ['handmade', 'full', 'buildings', 'segments']
+const NAMES = ['handmade', 'full', 'buildings', 'segments', 'water']
 
 async function load (name) {
   const data = await readFile(join(golden, `${name}.city.parquet`))

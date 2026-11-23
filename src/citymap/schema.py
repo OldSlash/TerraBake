@@ -150,6 +150,17 @@ SUBCLASSES = {
     7: "cycle_crossing",
 }
 SPAN_KINDS = {1: "bridge", 2: "tunnel", 3: "order", 4: "width"}
+
+# Code table of the water line layer (water polygons carry no kind)
+WATER_LINE_KINDS = {
+    0: "unknown",
+    1: "river",
+    2: "stream",
+    3: "canal",
+    4: "drain",
+    5: "ditch",
+    6: "other",
+}
 SPAN_FIELDS = 4  # kind, value, first vertex, last vertex
 
 # Header fields the caller of the writer must give; the writer adds the rest.
