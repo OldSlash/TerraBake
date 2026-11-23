@@ -32,7 +32,7 @@ citybake = "citybake_cli.main:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-citybake_cli = ["sql/*.sql"]
+citybake_cli = ["sql/*.sql", "*.toml"]
 
 [tool.ruff]
 line-length = 100

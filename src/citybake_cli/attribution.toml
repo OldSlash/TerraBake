@@ -1,0 +1,48 @@
+# How each source dataset of Overture data is credited, mirrored from Overture's
+# attribution page. The keys are the dataset names as they appear in the data's
+# `sources[].dataset`. A dataset that a bake finds and this table lacks stops the bake.
+# The order here is the order of the credits in a city file's attribution line.
+
+page = "https://docs.overturemaps.org/attribution/"
+read = "2026-11-23"
+overture = "© Overture Maps Foundation"
+
+[datasets."OpenStreetMap"]
+credit = "© OpenStreetMap contributors"
+licence = "ODbL-1.0"
+url = "https://www.openstreetmap.org/copyright"
+
+[datasets."Microsoft ML Buildings"]
+credit = "Global ML Building Footprints, licensed by Microsoft under the Open Database License"
+licence = "ODbL-1.0"
+url = "https://github.com/microsoft/GlobalMLBuildingFootprints"
+
+[datasets."Google Open Buildings"]
+credit = "Google Open Buildings (CC BY 4.0)"
+licence = "CC-BY-4.0"
+url = "https://sites.research.google/open-buildings/"
+
+[datasets."doi:10.5281/zenodo.8174931"]
+credit = "Qian Shi, et al., A First High-quality Vector Data of Buildings in East Asian Countries Based on a Comprehensive Large-scale Mapping Framework, Zenodo, 2023, doi:10.5281/zenodo.8174931 (CC BY 4.0)"
+licence = "CC-BY-4.0"
+url = "https://doi.org/10.5281/zenodo.8174931"
+
+[datasets."Esri Community Maps"]
+credit = "Esri Community Maps contributors (CC BY 4.0)"
+licence = "CC-BY-4.0"
+url = "https://www.esri.com/en-us/arcgis/products/arcgis-living-atlas/contribute"
+
+[datasets."USGS Lidar"]
+credit = "USGS 3D Elevation Program"
+licence = "LicenseRef-Public-Domain-US"
+url = "https://www.usgs.gov/3d-elevation-program"
+
+[datasets."TomTom"]
+credit = "Data from TomTom"
+licence = "ODbL-1.0"
+url = "https://www.tomtom.com/"
+
+[datasets."ESA WorldCover"]
+credit = "© ESA WorldCover project 2020 / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium (CC BY 4.0)"
+licence = "CC-BY-4.0"
+url = "https://esa-worldcover.org/"

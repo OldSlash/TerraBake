@@ -17,7 +17,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from citybake.blocks import block_order
+from citybake.blocks import block_order, box_extents, morton
 from citybake.geometry import FlatGeometry, bake_lines, bake_polygons, take_features
 from citybake.projection import LocalProjection
 from citybake.settings import BakeSettings
@@ -73,7 +73,26 @@ class LayerInput:
     _order: np.ndarray | None = None
 
     def ordered(self, block_units: int) -> tuple[FlatGeometry, np.ndarray, np.ndarray]:
-        order, bx, by = block_order(self.geometry, block_units, self.ids)
+        """Features in file order with each one's block column and row. The measurement
+        keeps every feature in a grid block (no whole-map block); block_units 0 means one
+        block for the whole map."""
+        units = block_units if block_units > 0 else 2**30
+        columns = 2**16
+        order, _ = block_order(self.geometry, 2**30, columns, self.ids)
+        if block_units > 0:
+            cx, cy, _, _ = box_extents(self.geometry)
+            bx = np.maximum(cx, 0) // units
+            by = np.maximum(cy, 0) // units
+            order = np.lexsort(
+                (
+                    self.ids,
+                    morton(np.maximum(cx - bx * units, 0), np.maximum(cy - by * units, 0)),
+                    morton(bx, by),
+                )
+            )
+            bx, by = bx[order], by[order]
+        else:
+            bx = by = np.zeros(len(order), dtype=np.int64)
         self._order = order
         return take_features(self.geometry, order), bx, by
 

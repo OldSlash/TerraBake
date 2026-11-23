@@ -1,9 +1,41 @@
-# Bake settings.
+# Bake settings. Starting values, revisited from pictures; they are settings, not part of the
+# format. The values used are written into every city file's header.
 
-# Simplification tolerance per layer, in metres. Starting values, to be revisited from
-# pictures; they are settings, not part of the format.
+[format]
+unit_m = 0.1        # coordinate unit
+block_m = 2000.0    # block edge
+zstd_level = 19     # at most 19, so that the browser's zstd reader can read every frame
+
+# Simplification tolerance per layer, in metres.
 [tolerance_m]
 buildings = 0.3
 roads_rail = 1.0
 water = 1.0
 green = 2.0
+
+[buildings]
+min_area_m2 = 10.0        # smaller footprints are dropped
+min_hole_area_m2 = 20.0   # smaller holes are closed
+floor_height_m = 3.0      # height from a floor count
+fallback_height_m = 6.0   # height when nothing else is known
+
+# Height by building class when the data has neither a height nor floors.
+[buildings.class_height_m]
+house = 6.0
+detached = 6.0
+residential = 9.0
+apartments = 15.0
+commercial = 12.0
+retail = 12.0
+office = 20.0
+industrial = 8.0
+warehouse = 8.0
+garage = 3.0
+shed = 3.0
+roof = 3.0
+church = 15.0
+school = 10.0
+
+[tool]
+# Where the tool's source can be found; written into every notice file.
+source = "not published yet"

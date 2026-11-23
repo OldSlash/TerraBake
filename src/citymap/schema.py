@@ -69,7 +69,31 @@ class LayerColumn:
 
 
 # The columns each layer adds, as the changes that bake the layers define them.
-LAYER_COLUMNS: dict[int, tuple[LayerColumn, ...]] = {}
+LAYER_COLUMNS: dict[int, tuple[LayerColumn, ...]] = {
+    # buildings: heights in decimetres, the height source code, the parts flag; the group
+    # code is the common column `kind`.
+    1: (
+        LayerColumn("height_dm", pa.uint16()),
+        LayerColumn("min_height_dm", pa.uint16()),
+        LayerColumn("height_source", pa.uint8()),
+        LayerColumn("has_parts", pa.bool_()),
+    ),
+}
+
+# Code tables of the building layer
+HEIGHT_SOURCES = {0: "unknown", 1: "measured", 2: "floors", 3: "class default", 4: "fallback"}
+BUILDING_GROUPS = {
+    0: "unknown",
+    1: "residential",
+    2: "commercial",
+    3: "industrial",
+    4: "civic and education",
+    5: "religious",
+    6: "transport",
+    7: "agricultural",
+    8: "outbuilding",
+    9: "other",
+}
 
 # Header fields the caller of the writer must give; the writer adds the rest.
 REQUIRED_HEADER = (

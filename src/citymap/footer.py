@@ -28,7 +28,7 @@ _INTEGERS = (_I16, _I32, _I64)
 _REQUIRED, _OPTIONAL, _REPEATED = 0, 1, 2
 _ENCODINGS = {0, 2, 3, 4, 5, 6, 7, 8, 9}
 _CODECS = {0, 1, 2, 3, 4, 5, 6, 7}
-_CONVERTED = {3, 15, 16, 17, 18}  # LIST, INT_8, INT_16, INT_32, INT_64
+_CONVERTED = {3, 11, 12, 13, 14, 15, 16, 17, 18}  # LIST, UINT_8..64, INT_8..64
 
 
 @dataclass

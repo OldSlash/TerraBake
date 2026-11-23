@@ -11,7 +11,10 @@ export const FORMAT = 'citymap'
 export const FORMAT_VERSION = 0
 export const LAYER_NAMES = { 1: 'buildings', 2: 'roads_rail', 3: 'water_polygons', 4: 'water_lines', 5: 'green' }
 // Columns each layer adds, by layer code: name -> 'int' or 'bool'. Filled by the layers.
-export const LAYER_COLUMNS = {}
+export const LAYER_COLUMNS = {
+  1: { height_dm: 'int', min_height_dm: 'int', height_source: 'int', has_parts: 'bool' }
+}
+export const HEIGHT_SOURCES = { 0: 'unknown', 1: 'measured', 2: 'floors', 3: 'class default', 4: 'fallback' }
 
 const MAX_HEADER_BYTES = 1 << 20
 const MAX_ROW_GROUPS = 1000000
