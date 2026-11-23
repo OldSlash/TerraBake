@@ -12,8 +12,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from citybake.errors import CitybakeError
+from citymap.schema import RAIL_CLASSES, ROAD_CLASSES
 
-LAYERS = ("buildings", "roads_rail", "water", "green")
+LAYERS = ("buildings", "segments", "water", "green")
 
 
 def _number(table: Mapping[str, Any], key: str, where: str, minimum: float = 0.0) -> float:
@@ -42,12 +43,38 @@ class BuildingSettings:
 
 
 @dataclass(frozen=True)
+class SegmentSettings:
+    """The road and rail classes to bake; None means every class."""
+
+    road_classes: tuple[str, ...] | None = None
+    rail_classes: tuple[str, ...] | None = None
+
+
+def _classes(
+    table: Mapping[str, Any], key: str, allowed: Mapping[int, str]
+) -> tuple[str, ...] | None:
+    if key not in table:
+        return None
+    value = table[key]
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise CitybakeError(f"bake settings: segments.{key} must be a list of class names")
+    names = set(allowed.values())
+    unknown = sorted(set(value) - names)
+    if unknown:
+        raise CitybakeError(
+            f"bake settings: segments.{key} names unknown classes: {', '.join(unknown)}"
+        )
+    return tuple(value)
+
+
+@dataclass(frozen=True)
 class BakeSettings:
     tolerances_m: Mapping[str, float]
     unit_m: float = 0.1
     block_m: float = 2000.0
     zstd_level: int = 19
     buildings: BuildingSettings = field(default_factory=BuildingSettings)
+    segments: SegmentSettings = field(default_factory=SegmentSettings)
     tool_source: str = ""
 
     def tolerance(self, layer: str) -> float:
@@ -69,6 +96,14 @@ class BakeSettings:
                 "floor_height_m": self.buildings.floor_height_m,
                 "fallback_height_m": self.buildings.fallback_height_m,
                 "class_height_m": dict(sorted(self.buildings.class_height_m.items())),
+            },
+            "segments": {
+                "road_classes": "all"
+                if self.segments.road_classes is None
+                else list(self.segments.road_classes),
+                "rail_classes": "all"
+                if self.segments.rail_classes is None
+                else list(self.segments.rail_classes),
             },
         }
 
@@ -115,6 +150,13 @@ class BakeSettings:
             else defaults.fallback_height_m,
             class_height_m=classes,
         )
+        seg = data.get("segments", {})
+        if not isinstance(seg, Mapping):
+            raise CitybakeError("bake settings: [segments] must be a table")
+        segments = SegmentSettings(
+            road_classes=_classes(seg, "road_classes", ROAD_CLASSES),
+            rail_classes=_classes(seg, "rail_classes", RAIL_CLASSES),
+        )
         tool = data.get("tool", {})
         source = tool.get("source", "") if isinstance(tool, Mapping) else ""
         return cls(
@@ -123,5 +165,6 @@ class BakeSettings:
             block_m=block,
             zstd_level=level,
             buildings=buildings,
+            segments=segments,
             tool_source=str(source),
         )

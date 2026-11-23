@@ -20,10 +20,10 @@ WHOLE_MAP_BLOCK = -1
 # Layer codes; 0 is unknown. A reader names a code it does not know "layer<code>".
 LAYER_NAMES: dict[int, str] = {
     1: "buildings",
-    2: "roads_rail",
-    3: "water_polygons",
+    2: "segments",
+    3: "water_areas",
     4: "water_lines",
-    5: "green",
+    5: "green_areas",
 }
 LAYER_CODES = {name: code for code, name in LAYER_NAMES.items()}
 
@@ -62,10 +62,15 @@ LIST_COLUMNS = ("part_sizes", "part_roles", "xs", "ys")
 
 @dataclass(frozen=True)
 class LayerColumn:
-    """A column a layer adds: its name and its Arrow type (an integer or a boolean)."""
+    """A column a layer adds: its name and its Arrow type (an integer, a boolean, or a list
+    of integers)."""
 
     name: str
     type: pa.DataType
+
+    @property
+    def is_list(self) -> bool:
+        return pa.types.is_list(self.type)
 
 
 # The columns each layer adds, as the changes that bake the layers define them.
@@ -77,6 +82,14 @@ LAYER_COLUMNS: dict[int, tuple[LayerColumn, ...]] = {
         LayerColumn("min_height_dm", pa.uint16()),
         LayerColumn("height_source", pa.uint8()),
         LayerColumn("has_parts", pa.bool_()),
+    ),
+    # segments: the class code (road or rail table by `kind`), the subclass code, and the
+    # spans as a flat list of (kind, value, first vertex, last vertex) per span; the kind
+    # code (road or rail) is the common column `kind`.
+    2: (
+        LayerColumn("class", pa.uint8()),
+        LayerColumn("subclass", pa.uint8()),
+        LayerColumn("spans", LIST_INT32),
     ),
 }
 
@@ -94,6 +107,50 @@ BUILDING_GROUPS = {
     8: "outbuilding",
     9: "other",
 }
+
+# Code tables of the segment layer
+SEGMENT_KINDS = {0: "unknown", 1: "road", 2: "rail"}
+ROAD_CLASSES = {
+    0: "unknown",
+    1: "motorway",
+    2: "trunk",
+    3: "primary",
+    4: "secondary",
+    5: "tertiary",
+    6: "residential",
+    7: "living_street",
+    8: "unclassified",
+    9: "service",
+    10: "pedestrian",
+    11: "footway",
+    12: "steps",
+    13: "path",
+    14: "track",
+    15: "cycleway",
+    16: "bridleway",
+}
+RAIL_CLASSES = {
+    0: "unknown",
+    1: "standard_gauge",
+    2: "narrow_gauge",
+    3: "subway",
+    4: "light_rail",
+    5: "monorail",
+    6: "tram",
+    7: "funicular",
+}
+SUBCLASSES = {
+    0: "none",
+    1: "link",
+    2: "sidewalk",
+    3: "crosswalk",
+    4: "parking_aisle",
+    5: "driveway",
+    6: "alley",
+    7: "cycle_crossing",
+}
+SPAN_KINDS = {1: "bridge", 2: "tunnel", 3: "order", 4: "width"}
+SPAN_FIELDS = 4  # kind, value, first vertex, last vertex
 
 # Header fields the caller of the writer must give; the writer adds the rest.
 REQUIRED_HEADER = (

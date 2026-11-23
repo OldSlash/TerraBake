@@ -1,8 +1,14 @@
-// The viewer page: load a city file, draw its buildings, move around. Nothing more.
+// The viewer page: load a city file, draw its layers, move around. Nothing more.
+//
+// Drawing order (renderOrder): the ground first, then flat layers by kind and rank, none
+// writing depth; then buildings and raised bridge stretches, which use the depth buffer.
+// A ray that meets the ground cannot meet a building behind it, so flat layers never need
+// depth against buildings, only an order among themselves.
 import * as THREE from 'three'
 import { MapControls } from './vendor/three/controls/MapControls.js'
 import { readCity } from './reader.js'
 import { buildingGeometry, featuresByBlock, SOURCE_COLOURS } from './mesh.js'
+import { segmentGeometry } from './segments.js'
 import { parseParams, findView, cameraPose } from './params.js'
 import { HEIGHT_SOURCES } from './reader.js'
 
@@ -56,8 +62,65 @@ function ground (width, height) {
     polygonOffsetUnits: 4
   })
   const mesh = new THREE.Mesh(geometry, material)
-  mesh.renderOrder = 0
+  mesh.renderOrder = ORDER.ground
   return mesh
+}
+
+const ORDER = { ground: 0, green: 1, water: 2, ribbons: 10, raised: 100, buildings: 100 }
+
+function geometryOf (data) {
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(data.positions, 3))
+  geometry.setAttribute('color', new THREE.BufferAttribute(data.colours, 3, true))
+  geometry.setIndex(new THREE.BufferAttribute(data.index, 1))
+  return geometry
+}
+
+// One ground mesh and one raised mesh per class, so that a class can be switched off.
+function segmentMeshes (layer, unit, hidden) {
+  const features = Array.from({ length: layer.featureCount }, (_, f) => f)
+  const { byClass, counts } = segmentGeometry(layer, features, unit, new Set())
+  const flat = new THREE.MeshBasicMaterial({ vertexColors: true, depthWrite: false, side: THREE.DoubleSide })
+  const raised = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })
+  const classes = []
+  let bytes = 0
+  for (const [name, data] of byClass) {
+    const meshes = []
+    if (data.ground.triangles) {
+      const mesh = new THREE.Mesh(geometryOf(data.ground), flat)
+      mesh.renderOrder = ORDER.ribbons + data.rank
+      meshes.push(mesh)
+    }
+    if (data.raised.triangles) {
+      const mesh = new THREE.Mesh(geometryOf(data.raised), raised)
+      mesh.renderOrder = ORDER.raised
+      meshes.push(mesh)
+    }
+    for (const part of [data.ground, data.raised]) bytes += part.positions.byteLength + part.colours.byteLength + part.index.byteLength
+    const visible = !hidden.has(name) && !hidden.has(data.group)
+    for (const mesh of meshes) mesh.visible = visible
+    classes.push({ name, group: data.group, rank: data.rank, meshes, visible })
+  }
+  classes.sort((a, b) => (a.group === b.group ? b.rank - a.rank : a.group.localeCompare(b.group)) || a.name.localeCompare(b.name))
+  return { classes, bytes, counts }
+}
+
+function showClassSwitches (classes, onChange) {
+  const panel = $('classes')
+  panel.innerHTML = '<summary>Roads and rail</summary>'
+  for (const item of classes) {
+    const label = document.createElement('label')
+    const box = document.createElement('input')
+    box.type = 'checkbox'
+    box.checked = item.visible
+    box.addEventListener('change', () => {
+      for (const mesh of item.meshes) mesh.visible = box.checked
+      onChange()
+    })
+    label.append(box, document.createTextNode(` ${item.group} ${item.name}`))
+    panel.append(label)
+  }
+  panel.hidden = false
 }
 
 function buildingMeshes (layer, unit, mode) {
@@ -72,7 +135,7 @@ function buildingMeshes (layer, unit, mode) {
     geometry.setIndex(new THREE.BufferAttribute(data.index, 1))
     bytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
     const mesh = new THREE.Mesh(geometry, material)
-    mesh.renderOrder = 10
+    mesh.renderOrder = ORDER.buildings
     meshes.push(mesh)
   }
   return { meshes, bytes }
@@ -177,6 +240,13 @@ async function main () {
     const { meshes, bytes } = buildingMeshes(buildings, unit, params.colour)
     for (const mesh of meshes) scene.add(mesh)
     geometryBytes += bytes
+  }
+  const segments = city.layers.find(l => l.name === 'segments')
+  if (segments && (!wanted || wanted.includes('segments'))) {
+    const { classes, bytes } = segmentMeshes(segments, unit, new Set(params.hide))
+    for (const item of classes) for (const mesh of item.meshes) scene.add(mesh)
+    geometryBytes += bytes
+    if (!params.still) showClassSwitches(classes, () => {})
   }
   if (params.colour === 'height-source') showLegend()
 

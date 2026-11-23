@@ -7,6 +7,10 @@ written by hand. No map data is in them.
   empty object and an empty list in the header, a building with a hole, one with two
   outer rings, one in the whole-map block, a code no table holds, two blocks, a lines
   layer with a two-part line, and a layer whose code no reader knows.
+- `buildings`: one building of each height source, with and without parts and a lower
+  height.
+- `segments`: roads and rail with overlapping spans, a negative order, a width, a rail
+  bridge, a two-part segment, a span kind no reader knows, and a segment without spans.
 """
 
 from __future__ import annotations
@@ -16,10 +20,11 @@ from typing import Any
 
 import numpy as np
 
-from citymap import LayerArrays, city_bytes
+from citymap import LayerArrays, ListValues, city_bytes
 from handmade_parquet import Column, assemble
 
 GOLDEN = Path(__file__).resolve().parents[1] / "testdata" / "golden"
+DAMAGED = Path(__file__).resolve().parents[1] / "testdata" / "damaged"
 
 
 def base_header() -> dict[str, Any]:
@@ -145,12 +150,65 @@ def buildings_bytes() -> bytes:
     return city_bytes(header, layers, zstd_level=19)
 
 
+def segments_city() -> tuple[dict[str, Any], list[LayerArrays]]:
+    header = base_header()
+    line = [(100 * i, 0) for i in range(6)]
+    rail = [(100 * i, 100 + 50 * i) for i in range(4)]
+    bridge = [(100 * i, 600 + 10 * (i % 2)) for i in range(7)]
+    features = [
+        # block, kind (1 road, 2 rail), parts; with class, subclass, spans
+        (0, 1, [(0, line)]),
+        (0, 2, [(0, rail)]),
+        (0, 1, [(0, [(0, 300), (50, 300)]), (0, [(150, 300), (250, 320), (300, 300)])]),
+        (0, 1, [(0, [(0, 400), (90, 410)])]),
+        (0, 2, [(0, bridge)]),
+    ]
+    segments = layer(2, features)
+    segments.columns = {
+        "class": np.array([1, 3, 11, 0, 1], dtype=np.uint8),
+        "subclass": np.array([1, 0, 2, 0, 0], dtype=np.uint8),
+    }
+    spans = [
+        [1, 0, 1, 3, 3, 1, 2, 5, 4, 75, 0, 5],  # bridge 1-3, order 1 over 2-5, width 7.5 m
+        [2, 0, 0, 3, 3, -2, 0, 3],  # tunnel, order -2
+        [1, 0, 2, 4, 9, 7, 0, 1],  # bridge on the second part, a kind no reader knows
+        [],
+        [1, 0, 2, 5],  # a rail bridge over vertices 2 to 5
+    ]
+    segments.lists = {
+        "spans": ListValues(
+            offsets=np.concatenate([[0], np.cumsum([len(s) for s in spans])]).astype(np.int64),
+            values=np.array([v for s in spans for v in s], dtype=np.int64),
+        )
+    }
+    return header, [segments]
+
+
+def segments_bytes() -> bytes:
+    header, layers = segments_city()
+    return city_bytes(header, layers, zstd_level=19)
+
+
+def spans_outside_bytes() -> bytes:
+    """The segments city with a span that ends past its feature's last vertex: the writer
+    takes it, both readers refuse it."""
+    header, layers = segments_city()
+    spans = layers[0].lists["spans"]
+    values = spans.values.copy()
+    values[3] = 6  # feature 0 has six vertices, 0 to 5
+    layers[0].lists["spans"] = ListValues(spans.offsets, values)
+    return city_bytes(header, layers, zstd_level=19)
+
+
 def write_golden_files() -> None:
     """Write the golden city files (their dumps are written by hand)."""
     GOLDEN.mkdir(parents=True, exist_ok=True)
     (GOLDEN / "handmade.city.parquet").write_bytes(handmade_bytes())
     (GOLDEN / "full.city.parquet").write_bytes(full_bytes())
     (GOLDEN / "buildings.city.parquet").write_bytes(buildings_bytes())
+    (GOLDEN / "segments.city.parquet").write_bytes(segments_bytes())
+    DAMAGED.mkdir(parents=True, exist_ok=True)
+    (DAMAGED / "spans-outside.city.parquet").write_bytes(spans_outside_bytes())
 
 
 if __name__ == "__main__":

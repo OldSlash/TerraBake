@@ -278,7 +278,7 @@ def test_steps_run_in_the_fixed_order(fetched: dict[str, Path]) -> None:
     assert steps[0] == "read"
     ran = [s for s in STEP_ORDER if s in steps]
     assert steps[1:] == ran
-    assert ran == [s for s in STEP_ORDER if s != "spans"]
+    assert ran == list(STEP_ORDER)  # the segment layer runs too, with no rows
 
 
 def test_equal_morton_codes_are_ordered_by_id() -> None:

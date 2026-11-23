@@ -17,12 +17,31 @@ import pyarrow.parquet as pq
 import pytest
 
 from citybake_cli.main import main
-from citymap import CityFileError, CitymapError, LayerArrays, city_bytes, dump, read_city
+from citymap import (
+    CityFileError,
+    CitymapError,
+    LayerArrays,
+    ListValues,
+    city_bytes,
+    dump,
+    read_city,
+)
 from citymap.dump import dump_value
 from citymap.schema import HEADER_KEY
-from golden_cities import GOLDEN, buildings_bytes, full_bytes, full_city, handmade_bytes, layer
+from golden_cities import (
+    DAMAGED,
+    GOLDEN,
+    buildings_bytes,
+    full_bytes,
+    full_city,
+    handmade_bytes,
+    layer,
+    segments_bytes,
+    segments_city,
+    spans_outside_bytes,
+)
 
-GOLDEN_NAMES = ["handmade", "full", "buildings"]
+GOLDEN_NAMES = ["handmade", "full", "buildings", "segments"]
 
 
 def same_layer(a: LayerArrays, b: LayerArrays) -> bool:
@@ -60,9 +79,9 @@ def test_hand_built_city_reads_back_with_every_header_fact() -> None:
     ):
         assert key in city.header
     assert city.header["license"] == "ODbL-1.0"
-    assert list(city.layers) == ["buildings", "roads_rail", "layer9"]
+    assert list(city.layers) == ["buildings", "segments", "layer9"]
     for written in layers:
-        name = {1: "buildings", 2: "roads_rail", 9: "layer9"}[written.code]
+        name = {1: "buildings", 2: "segments", 9: "layer9"}[written.code]
         assert same_layer(city.layers[name], written)
 
 
@@ -114,6 +133,58 @@ def test_writer_bytes_for_the_golden_cities_do_not_change() -> None:
     # A change in these bytes is a change of the format: it goes through the spec.
     assert full_bytes() == (GOLDEN / "full.city.parquet").read_bytes()
     assert buildings_bytes() == (GOLDEN / "buildings.city.parquet").read_bytes()
+    assert segments_bytes() == (GOLDEN / "segments.city.parquet").read_bytes()
+
+
+def test_segment_read_back_with_spans() -> None:
+    city = read_city(GOLDEN / "segments.city.parquet")
+    segments = city.layers["segments"]
+    rail = 4
+    assert segments.kind[rail] == 2
+    assert segments.columns["class"][rail] == 1
+    assert segments.lists["spans"].of(rail).tolist() == [1, 0, 2, 5]
+    # a negative order and a span kind no reader knows are kept as written
+    assert segments.lists["spans"].of(1).tolist() == [2, 0, 0, 3, 3, -2, 0, 3]
+    assert segments.lists["spans"].of(2).tolist()[4:] == [9, 7, 0, 1]
+    assert segments.lists["spans"].of(3).tolist() == []
+
+
+def spans_city(spans: list[list[int]]) -> bytes:
+    header, layers = segments_city()
+    layers[0].lists["spans"] = ListValues(
+        offsets=np.concatenate([[0], np.cumsum([len(s) for s in spans])]).astype(np.int64),
+        values=np.array([v for s in spans for v in s], dtype=np.int64),
+    )
+    return city_bytes(header, layers)
+
+
+def test_spans_outside_their_feature_are_refused() -> None:
+    good = [[], [], [], [], []]
+    assert read_city(spans_city(good)).layers["segments"].lists["spans"].values.size == 0
+    with pytest.raises(CityFileError, match="not whole"):
+        read_city(spans_city([[1, 0, 1], [], [], [], []]))
+    with pytest.raises(CityFileError, match="outside its feature"):
+        read_city(spans_city([[1, 0, 2, 6], [], [], [], []]))  # feature 0 has six vertices
+    with pytest.raises(CityFileError, match="outside its feature"):
+        read_city(spans_city([[1, 0, 3, 2], [], [], [], []]))
+
+
+def test_stored_file_with_a_span_outside_is_refused() -> None:
+    data = (DAMAGED / "spans-outside.city.parquet").read_bytes()
+    assert data == spans_outside_bytes()
+    with pytest.raises(CityFileError, match="a span lies outside its feature's vertices"):
+        read_city(data)
+
+
+def test_writer_refuses_inconsistent_list_columns() -> None:
+    header, layers = segments_city()
+    layers[0].lists["spans"] = ListValues(np.array([0, 4, 4, 4, 4]), np.zeros(4, np.int64))
+    with pytest.raises(CitymapError, match="inconsistent offsets"):
+        city_bytes(header, layers)
+    header, layers = segments_city()
+    layers[0].columns["spans"] = np.zeros(5, np.int64)
+    with pytest.raises(CitymapError, match="given as values"):
+        city_bytes(header, layers)
 
 
 def test_same_file_same_dump() -> None:

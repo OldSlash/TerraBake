@@ -176,7 +176,7 @@ def load_layers(repo: Path, area: str, unit: float) -> list[LayerInput]:
         segments.column("geometry_wkb").to_numpy(zero_copy_only=False),
         projection,
         unit,
-        settings.tolerance("roads_rail"),
+        settings.tolerance("segments"),
     )
     kept = segments.take(pa.array(lines.source_index))
     rail = np.array([s == "rail" for s in kept.column("subtype").to_pylist()])

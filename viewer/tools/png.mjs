@@ -125,11 +125,15 @@ export function creditStripFilled (image, rows = 40) {
   return 1 - backgroundShare > 0.01
 }
 
-/** Number of pixels whose RGBA differs between two images of the same size. */
-export function pixelDifference (a, b) {
+/**
+ * Number of pixels whose RGBA differs between two images of the same size, counting only
+ * the rows above `rows` (all rows by default).
+ */
+export function pixelDifference (a, b, rows = a.height) {
   if (a.width !== b.width || a.height !== b.height) return Math.max(a.width * a.height, b.width * b.height)
   let different = 0
-  for (let i = 0; i < a.rgba.length; i += 4) {
+  const end = Math.min(rows, a.height) * a.width * 4
+  for (let i = 0; i < end; i += 4) {
     if (a.rgba[i] !== b.rgba[i] || a.rgba[i + 1] !== b.rgba[i + 1] || a.rgba[i + 2] !== b.rgba[i + 2] || a.rgba[i + 3] !== b.rgba[i + 3]) different++
   }
   return different

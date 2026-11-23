@@ -2,8 +2,8 @@
 
 How 3DMap is built. Every change that changes what is described here updates this file in
 the same change. Status: the workspace skeleton, the fetch and the inspection of raw data,
-the bake's geometric steps, the city file format with its two readers, and the bake of
-the building layer.
+the bake's geometric steps, the city file format with its two readers, the bake of the
+building and segment layers, and the viewer with its screenshot tool.
 
 ## Purpose and boundaries
 
@@ -74,13 +74,14 @@ checks by reading the imports of every module.
   validation, chunk assignment and the bake report.
 - Inputs and outputs: arrays in memory, out as arrays for `citymap`. No file or network
   access.
-- Depends on: `citymap`, NumPy, Shapely, `geographiclib` (planned).
+- Depends on: `citymap`, NumPy, Shapely, `geographiclib`.
 - Must not depend on: `citybake_cli`, DuckDB, pyarrow.
 - Modules: `projection` (the local plane), `geometry` (decode, clip, simplify, round,
   clean, validate, wind, as flat arrays), `blocks` (block of each feature, the
   whole-map block, Morton order), `settings` (the checked values of `bake.toml`),
   `timing` (step times), `pipeline` (the bake: layers, blocks, order, attribution,
-  header), `layers/` (one module per layer: `buildings` now), `errors`.
+  header), `spans` (rules along a segment as spans: boundary placement, clipping with
+  spans), `layers/` (one module per layer: `buildings`, `segments`), `errors`.
 
 ### `citybake_cli`: the command `citybake`
 
@@ -129,6 +130,18 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   The strip at the bottom always shows the file's credit line, "Data: ODbL" with a link
   to the licence, and the SHA-256 of the loaded file; the box at the top shows the frame
   rate, draw calls, triangles and the bytes of geometry uploaded.
+- `segments.js`: the road and rail ribbons, pure functions tested under Node. Each
+  segment is a flat strip along its line, as wide as its width span or its class's
+  width in a table of the viewer (motorway 20 m down to path 1.5 m, rail 3 to 4 m), with
+  mitred joins (mitre limited to 2.5 half widths). Stretches between span ends become
+  separate strips only where tunnel, width or bridge state changes, so the strips share
+  their end vertices and leave no gap. A bridge edge's vertices stand at 6 m per drawing
+  order (at least one step): the deck is flat over the whole bridge, tinted. A line that
+  ends where a bridge ends (the same vertex in file units) rises to it over its own last
+  edge, so the ramps lie on the roads leading onto the bridge; a deck end that no other
+  line meets comes down within the deck over at most 25 m. Tunnel stretches are not
+  drawn. Classes (and the groups road and rail) can be hidden with `?hide=` or the
+  switches of the "Roads and rail" panel.
 - `mesh.js`: the building meshes, pure functions tested under Node. Each building is its
   outline extruded from its lower height to its height: two triangles per ring edge for
   the walls (holes get inner walls) and a flat roof triangulated with its holes left
@@ -143,7 +156,10 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   off the screen for screenshots. An unknown view is an error that names the views that
   exist.
 - Drawing order: the ground is drawn first, without writing depth and with polygon
-  offset; buildings use the depth buffer. The near plane is a thousandth of the camera's
+  offset; then the ground-level ribbons by class rank, minor first, without writing
+  depth; buildings, bridge decks and the ramps onto them use the depth buffer. A ray that
+  meets the ground cannot meet anything behind it, so flat layers need only an order
+  among themselves. The near plane is a thousandth of the camera's
   distance to its target (at least 1 m) and the far plane twenty times it (at least
   50 km).
 - The ready mark: `document.documentElement.dataset.state` (and `window.viewerState`)
@@ -174,7 +190,8 @@ with the software renderer. `tools/png.mjs` decodes the PNG with Node's zlib and
 three checks: not blank (at least 64 colours and no colour on more than 95 % of the
 pixels), a filled credit strip (the bottom 40 rows), and the same pixels after a reload.
 `--compare <folder>` also counts the pixels that differ from accepted images of the same
-names. Pictures go to `data/screens/<run>/` with a `shots.json`; the tool exits with 1
+names, in all and above the credit strip; the strip holds the file's hash and credit
+line, which change with every bake, so only a difference above it fails the view. Pictures go to `data/screens/<run>/` with a `shots.json`; the tool exits with 1
 when any view fails.
 
 The pictures are then looked at, each one, and judged against fifteen general checks
@@ -216,6 +233,9 @@ layers.
   (`release`, `license`, `attribution`, `tool`, `settings`) and contents (`layers`,
   `row_groups` with each group's byte range and CRC-32). Written with zstd at level 19,
   PLAIN encoding, no dictionary; defaults unit 0.1 m and block edge 2 km.
+- Layers and their codes: 1 `buildings`, 2 `segments` (roads and rail), 3 `water_areas`,
+  4 `water_lines`, 5 `green_areas`. A layer column is an integer, a boolean, or a list of
+  integers (the segments' `spans`); the dump prints a list as its values in order.
 - Baked files: `data/baked/` (ignored by git).
 
 ## Library API
@@ -306,6 +326,26 @@ reads no file.
   parts flag, and the group code (subtype first, then class; table in the module) as
   the layer's `kind`. Columns: `height_dm`, `min_height_dm` (decimetres),
   `height_source`, `has_parts`.
+- **Segments** (`citybake.layers.segments`): roads and rail of the classes listed in
+  `[segments]` of `bake.toml` (all by default) are kept, ferry routes (subtype water)
+  dropped. Each segment stays one feature, several parts when it leaves the box and comes
+  back. Its kind (1 road, 2 rail) is the layer's `kind`; `class` and `subclass` hold the
+  codes of the format's tables (a subclass missing but `is_link` in the road flags gives
+  the link subclass). What changes along it becomes spans (`citybake.spans`), four
+  integers each: kind (1 bridge, 2 tunnel, 3 order with the level as value, 4 width in
+  decimetres), value, first and last vertex. Bridge and tunnel come from `road_flags` for
+  roads and from `rail_flags` for rail; a rule without a range covers the whole segment;
+  rules overlap freely; a missing level adds nothing. A range boundary is placed at its
+  fraction of the segment's length on the WGS84 ellipsoid (each edge measured with the
+  ellipsoid's two radii of curvature at its middle latitude, which equals the geodesic
+  length to within 1e-6 of it on these edges; `geographiclib` is the reference in the
+  tests and in the report's check), on the projected line, before clipping: it takes an
+  existing vertex within one coordinate unit, otherwise a vertex is inserted. Every span
+  end is protected: simplification works between protected vertices (each vertex carries
+  its index through GEOS as Z) and cleaning keeps them. Clipping maps each kept piece back
+  to positions on the original line and trims the spans; a span with no length left is
+  dropped and counted. Most segments have no rules and lie inside the box; they pass as
+  whole arrays, the rest one by one.
 - **Attribution**: `citybake_cli/attribution.toml` mirrors Overture's attribution page
   (address and date read are in it), keyed by the dataset names found in `sources`. The
   credit line is Overture with its release, then each dataset found in the kept
@@ -313,7 +353,11 @@ reads no file.
   bake before anything is written.
 - **Report** (`<area>.report.json`): per layer read, written and dropped by reason (they
   add up); building figures (height sources, data sources, class defaults used, groups,
-  holes closed, vertices before and after simplification); sizes (per layer and column,
+  holes closed, vertices before and after simplification); segment figures (segments by
+  kind and class, spans by kind, boundaries on a vertex and inserted, spans dropped by
+  reason, rules not used, segments with several parts, where subclasses came from, the
+  distance of every fifth placed segment's boundaries from their exact geodesic position
+  against the bound of one unit plus 0.1 m, vertices per segment); sizes (per layer and column,
   raw and stored, header bytes, bytes per building, vertex and km²); step times; peaks
   of tracemalloc and Arrow's allocator; settings, release, tool version; sources.
 - **Notice** (`<area>.NOTICE.txt`): the ODbL notice with its link, the credit line, each
@@ -374,8 +418,8 @@ compares each connector's stated position `at` with the fraction of geodesic len
 - `licences.toml`: the licence of every package and of the components bundled inside them.
 - `bake.toml`: the bake settings, written into every city file's header: `[format]`
   (unit 0.1 m, block edge 2 km, zstd level 19), `[tolerance_m]` per layer, `[buildings]`
-  (minimum area and hole area, floor height, fallback height, `[buildings.class_height_m]`)
-  and `[tool].source`. Starting values, revisited from pictures. The library checks them.
+  (minimum area and hole area, floor height, fallback height, `[buildings.class_height_m]`),
+  `[segments]` (the road and rail classes to bake) and `[tool].source`. Starting values, revisited from pictures. The library checks them.
 - `src/citybake_cli/attribution.toml`: the credit of every source dataset.
 
 ## Platform and running
@@ -477,3 +521,7 @@ compares each connector's stated position `at` with the fraction of geodesic len
 | 2026-11-23 | The viewer is static files with vendored libraries and an import map, no bundler | Any static server runs it; nothing to install or build |
 | 2026-11-23 | The screenshot tool drives an installed browser over the DevTools protocol with Node's own WebSocket, and decodes PNG itself | No browser-automation package to install or licence-check |
 | 2026-11-23 | A view of a line landmark aims at the line's point nearest to a reference point | A long segment's bounding-box centre lay 2.4 km from the line it belongs to (Bangkok's elevated rail) |
+| 2026-11-23 | Segments stay whole; what changes along them is stored as spans between protected vertices | Cutting at boundaries multiplies features and breaks ribbons; vertex indices keep their meaning through clipping and simplification, fractions do not |
+| 2026-11-23 | Edge lengths from the ellipsoid's radii of curvature, `geographiclib` as the reference | One inverse problem per edge in Python took 11 s of Tokyo's bake; the radii give the same length to within 1e-6 on these edges, on whole arrays |
+| 2026-11-23 | A bridge deck is flat; the ramps lie on the lines that lead onto it | Ramps inside short footbridges drew them as peaks |
+| 2026-11-23 | The layers are named `segments`, `water_areas`, `water_lines` and `green_areas` | The names the layer changes use; the codes stay |

@@ -46,6 +46,9 @@ test('pixel differences are counted', () => {
   assert.equal(pixelDifference(a, load('frame.png')), 0)
   assert.equal(pixelDifference(a, load('frame-altered.png')), 7)
   assert.equal(pixelDifference(a, load('blank.png')), 120 * 80)
+  // frame-altered changes pixels 0, 13, 26, ... 78: all seven lie in row 0
+  assert.equal(pixelDifference(a, load('frame-altered.png'), 1), 7)
+  assert.equal(pixelDifference(a, load('frame-altered.png'), 0), 0)
 })
 
 test('encode then decode gives the same pixels', () => {

@@ -77,7 +77,11 @@ def dump_lines(city: CityFile) -> Iterator[str]:
     for path, value in sorted(_leaves(city.header, "")):
         yield f"header {path} {value}"
     for name, layer in sorted(city.layers.items(), key=lambda item: item[1].code):
-        known = sorted(c.name for c in LAYER_COLUMNS.get(layer.code, ()) if c.name in layer.columns)
+        known = sorted(
+            c.name
+            for c in LAYER_COLUMNS.get(layer.code, ())
+            if c.name in layer.columns or c.name in layer.lists
+        )
         yield f"layer {name} {layer.code} {layer.feature_count}"
         part_offsets = layer.part_offsets.tolist()
         vertex_offsets = layer.vertex_offsets.tolist()
@@ -86,11 +90,21 @@ def dump_lines(city: CityFile) -> Iterator[str]:
         roles = layer.roles.tolist()
         blocks = layer.block.tolist()
         kinds = layer.kind.tolist()
-        columns = {n: layer.columns[n].tolist() for n in known}
+        columns = {n: layer.columns[n].tolist() for n in known if n in layer.columns}
+        lists = {
+            n: (layer.lists[n].offsets.tolist(), layer.lists[n].values.tolist())
+            for n in known
+            if n in layer.lists
+        }
         for feature in range(layer.feature_count):
             yield f"feature {feature} block {blocks[feature]} kind {kinds[feature]}"
             for name in known:
-                yield f"attr {name} {dump_value(columns[name][feature])}"
+                if name in lists:
+                    offsets, values = lists[name]
+                    items = values[offsets[feature] : offsets[feature + 1]]
+                    yield " ".join(["attr", name, *(dump_value(v) for v in items)])
+                else:
+                    yield f"attr {name} {dump_value(columns[name][feature])}"
             for part in range(part_offsets[feature], part_offsets[feature + 1]):
                 first, last = vertex_offsets[part], vertex_offsets[part + 1]
                 yield f"part {'hole' if roles[part] == 1 else 'outer'} {last - first}"

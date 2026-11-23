@@ -16,6 +16,8 @@
   #hash { color: #555; font-family: ui-monospace, monospace; font-size: 11px; }
   #error { position: fixed; top: 30%; left: 10%; right: 10%; padding: 16px; background: #fff0f0; color: #900; border: 2px solid #c00; font-size: 15px; white-space: pre-wrap; }
   #hint { position: fixed; top: 40%; left: 0; right: 0; text-align: center; font-size: 16px; color: #333; }
+  #classes { position: fixed; top: 8px; right: 8px; max-height: 70vh; overflow: auto; padding: 4px 8px; background: rgba(255,255,255,.9); color: #222; border-radius: 4px; }
+  #classes label { display: block; white-space: nowrap; }
 </style>
 <script type="importmap">
 { "imports": { "three": "./vendor/three/three.module.js" } }
@@ -24,6 +26,7 @@
 <body>
 <div id="counters">loading…</div>
 <div id="legend" hidden></div>
+<details id="classes" hidden></details>
 <div id="hint" hidden>Open a city file with <code>?file=/data/baked/&lt;area&gt;.city.parquet</code>, or drop one here.</div>
 <div id="error" hidden></div>
 <div id="strip">

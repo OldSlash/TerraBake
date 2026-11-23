@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from types import ModuleType
 
-from citybake.layers import buildings
+from citybake.layers import buildings, segments
 
 LAYERS: dict[str, ModuleType] = {
     buildings.NAME: buildings,
+    segments.NAME: segments,
 }

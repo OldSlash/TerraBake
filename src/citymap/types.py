@@ -9,11 +9,34 @@ import numpy as np
 
 
 @dataclass
+class ListValues:
+    """A list column as flat arrays: per feature an offset into `values`, with one entry
+    more than the features."""
+
+    offsets: np.ndarray
+    values: np.ndarray
+
+    def of(self, feature: int) -> np.ndarray:
+        return self.values[int(self.offsets[feature]) : int(self.offsets[feature + 1])]
+
+    def take(self, order: np.ndarray) -> ListValues:
+        """The lists of the features at `order`, in that order."""
+        order = np.asarray(order, dtype=np.int64)
+        counts = np.diff(self.offsets)[order]
+        offsets = np.concatenate([[0], np.cumsum(counts, dtype=np.int64)]).astype(np.int64)
+        total = int(offsets[-1])
+        if total == 0:
+            return ListValues(offsets, self.values[:0])
+        step = np.arange(total, dtype=np.int64) - np.repeat(offsets[:-1], counts)
+        return ListValues(offsets, self.values[np.repeat(self.offsets[:-1][order], counts) + step])
+
+
+@dataclass
 class LayerArrays:
     """One layer as flat arrays. Each offset array has one entry more than its items.
 
     `x` and `y` are absolute, in units from the map's south-west corner. `columns` holds the
-    columns the layer adds, one value per feature.
+    columns the layer adds, one value per feature; `lists` its list columns.
     """
 
     code: int
@@ -25,6 +48,7 @@ class LayerArrays:
     y: np.ndarray
     roles: np.ndarray  # per part: 0 outer, 1 hole
     columns: dict[str, np.ndarray] = field(default_factory=dict)
+    lists: dict[str, ListValues] = field(default_factory=dict)
 
     @property
     def feature_count(self) -> int:

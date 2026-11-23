@@ -10,7 +10,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const views = JSON.parse(readFileSync(join(here, 'views.json'), 'utf8'))
 
 test('defaults when nothing is given', () => {
-  assert.deepEqual(parseParams(''), { file: null, view: null, cam: null, layers: null, colour: 'default', still: false })
+  assert.deepEqual(parseParams(''), { file: null, view: null, cam: null, layers: null, colour: 'default', hide: [], still: false })
 })
 
 test('file, view, layers, colour and still are read', () => {
@@ -20,6 +20,10 @@ test('file, view, layers, colour and still are read', () => {
   assert.deepEqual(p.layers, ['buildings', 'water'])
   assert.equal(p.colour, 'height-source')
   assert.equal(p.still, true)
+})
+
+test('hidden classes are read', () => {
+  assert.deepEqual(parseParams('?hide=footway,%20path').hide, ['footway', 'path'])
 })
 
 test('an empty layers list draws nothing', () => {

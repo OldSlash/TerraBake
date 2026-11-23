@@ -8,7 +8,7 @@ import { readCity, dumpCity, dumpValue, crc32, CityFileError } from './reader.js
 
 const here = dirname(fileURLToPath(import.meta.url))
 const golden = join(here, '..', 'testdata', 'golden')
-const NAMES = ['handmade', 'full', 'buildings']
+const NAMES = ['handmade', 'full', 'buildings', 'segments']
 
 async function load (name) {
   const data = await readFile(join(golden, `${name}.city.parquet`))
@@ -76,6 +76,11 @@ for (const name of NAMES) {
     }
   })
 }
+
+test('a span outside its feature is refused', async () => {
+  const data = await readFile(join(here, '..', 'testdata', 'damaged', 'spans-outside.city.parquet'))
+  await assert.rejects(readCity(buffer(new Uint8Array(data))), error => error instanceof CityFileError && error.message.includes("a span lies outside its feature's vertices"))
+})
 
 test('random damage gives a value or the format error, never another error', async () => {
   for (const name of NAMES) {

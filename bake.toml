@@ -9,7 +9,7 @@ zstd_level = 19     # at most 19, so that the browser's zstd reader can read eve
 # Simplification tolerance per layer, in metres.
 [tolerance_m]
 buildings = 0.3
-roads_rail = 1.0
+segments = 1.0
 water = 1.0
 green = 2.0
 
@@ -35,6 +35,20 @@ shed = 3.0
 roof = 3.0
 church = 15.0
 school = 10.0
+
+# Road and rail classes to bake (the format's class tables); leave a key out to bake every
+# class. A segment whose class the data does not give, or gives outside the table, has the
+# class "unknown".
+[segments]
+road_classes = [
+    "unknown", "motorway", "trunk", "primary", "secondary", "tertiary", "residential",
+    "living_street", "unclassified", "service", "pedestrian", "footway", "steps", "path",
+    "track", "cycleway", "bridleway",
+]
+rail_classes = [
+    "unknown", "standard_gauge", "narrow_gauge", "subway", "light_rail", "monorail", "tram",
+    "funicular",
+]
 
 [tool]
 # Where the tool's source can be found; written into every notice file.
