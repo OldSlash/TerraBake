@@ -1,0 +1,59 @@
+citymap-dump 0
+header attribution "© Example contributors"
+header block_m 2000
+header blocks_x 1
+header box.0 10
+header box.1 50
+header box.2 f64:4024333333333333
+header box.3 f64:40490ccccccccccd
+header format "citymap"
+header format_version 0
+header layers.walls 7
+header license "ODbL-1.0"
+header m_per_degree.0 f64:40f1814800000000
+header m_per_degree.1 f64:40fb260400000000
+header origin.0 10
+header origin.1 50
+header release "2099-01-01.0"
+header row_groups.0.block 0
+header row_groups.0.crc32 1790995076
+header row_groups.0.layer 7
+header row_groups.0.length 852
+header row_groups.0.rows 4
+header row_groups.0.start 4
+header settings.zstd_level 19
+header tool.name "citybake"
+header tool.version "0.1.0"
+header unit_m f64:3fb999999999999a
+layer walls 7 4
+feature 0 block 0 kind 1
+attr height_dm 18
+attr height_source 1
+part outer 3
+vertex 0 0
+vertex 100 0
+vertex 100 50
+feature 1 block 0 kind 2
+attr height_dm 10
+attr height_source 3
+part outer 2
+vertex 200 0
+vertex 300 0
+part outer 2
+vertex 200 100
+vertex 300 100
+feature 2 block 0 kind 3
+attr height_dm 60
+attr height_source 3
+part outer 5
+vertex 400 0
+vertex 500 0
+vertex 500 100
+vertex 400 100
+vertex 400 0
+feature 3 block 0 kind 2
+attr height_dm 25
+attr height_source 1
+part outer 2
+vertex 600 0
+vertex 650 80

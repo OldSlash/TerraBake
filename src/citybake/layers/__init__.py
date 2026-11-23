@@ -7,7 +7,15 @@ from __future__ import annotations
 
 from types import ModuleType
 
-from citybake.layers import buildings, green_areas, segments, trees, water_areas, water_lines
+from citybake.layers import (
+    buildings,
+    green_areas,
+    segments,
+    trees,
+    walls,
+    water_areas,
+    water_lines,
+)
 
 LAYERS: dict[str, ModuleType] = {
     buildings.NAME: buildings,
@@ -16,6 +24,7 @@ LAYERS: dict[str, ModuleType] = {
     water_lines.NAME: water_lines,
     green_areas.NAME: green_areas,
     trees.NAME: trees,
+    walls.NAME: walls,
 }
 
 

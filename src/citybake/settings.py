@@ -132,6 +132,42 @@ def _heights(data: Mapping[str, Any]) -> HeightSettings:
 
 
 @dataclass(frozen=True)
+class WallSettings:
+    """Walls (`citybake.layers.walls`): the simplification tolerance and the height of each
+    kind where the data gives none. Wall and retaining wall are the medians of the measured
+    walls in Tokyo and Osaka; the city wall height is an estimate."""
+
+    tolerance_m: float = 0.5
+    wall_m: float = 2.0
+    retaining_wall_m: float = 1.0
+    city_wall_m: float = 6.0
+
+    def as_dict(self) -> dict[str, float]:
+        return {name: getattr(self, name) for name in WALL_KEYS}
+
+
+WALL_KEYS = tuple(WallSettings.__dataclass_fields__)
+
+
+def _walls(data: Mapping[str, Any]) -> WallSettings:
+    table = data.get("walls", {})
+    if not isinstance(table, Mapping):
+        raise CitybakeError("bake settings: [walls] must be a table")
+    unknown = sorted(set(table) - set(WALL_KEYS))
+    if unknown:
+        raise CitybakeError(f"bake settings: unknown keys in walls: {', '.join(unknown)}")
+    defaults = WallSettings()
+    values = {
+        key: _number(table, key, "walls") if key in table else getattr(defaults, key)
+        for key in WALL_KEYS
+    }
+    for key, value in values.items():
+        if key != "tolerance_m" and value <= 0:
+            raise CitybakeError(f"bake settings: walls.{key} must be above 0")
+    return WallSettings(**values)
+
+
+@dataclass(frozen=True)
 class BakeSettings:
     tolerances_m: Mapping[str, float]
     unit_m: float = 0.1
@@ -141,6 +177,7 @@ class BakeSettings:
     segments: SegmentSettings = field(default_factory=SegmentSettings)
     green: GreenSettings = field(default_factory=GreenSettings)
     heights: HeightSettings = field(default_factory=HeightSettings)
+    walls: WallSettings = field(default_factory=WallSettings)
     tool_source: str = ""
 
     def tolerance(self, layer: str) -> float:
@@ -170,6 +207,7 @@ class BakeSettings:
                 "tree_spacing_m": self.green.tree_spacing_m,
             },
             "heights": self.heights.as_dict(),
+            "walls": self.walls.as_dict(),
             "segments": {
                 "road_classes": "all"
                 if self.segments.road_classes is None
@@ -258,5 +296,6 @@ class BakeSettings:
             segments=segments,
             green=green,
             heights=_heights(data),
+            walls=_walls(data),
             tool_source=str(tool_source),
         )

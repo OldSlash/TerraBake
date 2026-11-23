@@ -83,6 +83,14 @@ VIEWS: dict[
             [("segment", "首都高速都心環状線")],
             (520, 215, 62),
         ),
+        "palace-walls": (
+            (139.7575, 35.6868),
+            [
+                ("land_use", "The East Gardens of the Imperial Palace"),
+                ("land_use", "皇居東御苑"),
+            ],
+            (650, 20, 58),
+        ),
         "dense-houses": (
             (139.78226, 35.66323),
             [("segment", "月島駅"), ("segment", "Ueno-Tsukishima Line")],
@@ -96,6 +104,11 @@ VIEWS: dict[
             (135.50157, 34.66903),
             [("water", "Dotonbori River"), ("water", "道頓堀川")],
             (900, 0, 55),
+        ),
+        "castle-walls": (
+            (135.5259, 34.6873),
+            [("land_use", "Osaka Castle Park")],
+            (750, 0, 58),
         ),
         "minatomachi": ((135.4955, 34.6683), [("segment", "湊町出口")], (520, 0, 62)),
         "yodogawa-portal": (

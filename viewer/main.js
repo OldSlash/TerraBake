@@ -11,8 +11,9 @@ import { buildingGeometry, featuresByBlock, SOURCE_COLOURS } from './mesh.js'
 import { segmentGeometry, ribbonPieces, visibleIndex, hiddenIds, DECK_THICKNESS_M, LIGHT_DECK_THICKNESS_M } from './segments.js'
 import { greenGeometry, placeTrees, ribbonClearance, polygonClearance, TREE_HEIGHT_M, TREE_COLOUR, TRUNK_COLOUR } from './green.js'
 import { waterAreaGeometry, waterLineGeometry, WATER_LINE_WIDTH } from './water.js'
+import { wallGeometry } from './walls.js'
 import { WATER_LINE_KINDS } from './reader.js'
-import { parseParams, findView, cameraPose } from './params.js'
+import { parseParams, findView, cameraPose, layerDrawn } from './params.js'
 import { HEIGHT_SOURCES } from './reader.js'
 
 const root = document.documentElement
@@ -405,6 +406,18 @@ async function main () {
       }
       state.trees = trees.length
     }
+  }
+  const walls = city.layers.find(l => l.name === 'walls')
+  if (walls && layerDrawn(wanted, 'walls')) {
+    const data = wallGeometry(walls, Array.from({ length: walls.featureCount }, (_, f) => f), unit)
+    if (data.triangles) {
+      const material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide })
+      const mesh = new THREE.Mesh(geometryOf(data), material)
+      mesh.renderOrder = ORDER.buildings
+      scene.add(mesh)
+      geometryBytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
+    }
+    state.walls = data.walls
   }
   if (params.colour === 'height-source') showLegend()
 

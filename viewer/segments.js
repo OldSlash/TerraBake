@@ -124,7 +124,8 @@ export function halfWidth (style, state, oneway) {
 }
 
 // Unit miter direction and scale at each vertex of one part (x, y in metres, y north).
-function miters (xs, ys) {
+/** The miter of every vertex of a line: unit direction to the left edge and its scale. */
+export function miters (xs, ys) {
   const n = xs.length
   const dir = []
   for (let i = 0; i < n - 1; i++) {

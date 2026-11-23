@@ -1,0 +1,90 @@
+// Walls as thin bodies standing on the ground along their lines: a top at the wall's
+// height, two sides down to the ground and, at the ends of an open line, two end faces.
+// As wide as the kind's width in the table below; stone for city walls, concrete
+// otherwise. All walls go into one geometry. Pure functions over the reader's arrays, so
+// they are tested under Node.
+
+import { CONCRETE, miters, newBuffer, pack } from './segments.js'
+import { WALL_KINDS } from './reader.js'
+
+export const STONE = [168, 160, 144]
+// Width in metres per wall kind: starting values, judged from pictures
+export const WALL_WIDTH_M = { unknown: 0.4, wall: 0.4, retaining_wall: 0.8, city_wall: 2.5 }
+
+/** The width and colour of feature f of the wall layer. */
+export function wallStyle (layer, f) {
+  const kind = WALL_KINDS[layer.kind[f]] || 'unknown'
+  const width = WALL_WIDTH_M[kind] ?? WALL_WIDTH_M.unknown
+  return { width, colour: kind === 'city_wall' ? STONE : CONCRETE }
+}
+
+function push (buffer, x, y, z, colour) {
+  buffer.positions.push(x, y, z)
+  buffer.colours.push(colour[0], colour[1], colour[2])
+  return buffer.next++
+}
+
+function quad (buffer, a, b, c, d) {
+  buffer.index.push(a, b, c, b, d, c)
+}
+
+/** One part of a wall (x, y in metres, y north) as a body from 0 to `height`. */
+function body (buffer, xs, ys, half, height, colour) {
+  const n = xs.length
+  const closed = n > 2 && xs[0] === xs[n - 1] && ys[0] === ys[n - 1]
+  // a closed line joins its last edge to its first at the shared vertex
+  const m = closed
+    ? miters([xs[n - 2], ...xs, xs[1]], [ys[n - 2], ...ys, ys[1]]).slice(1, n + 1)
+    : miters(xs, ys)
+  const edge = side => xs.map((x, i) => [x + side * m[i].x * half * m[i].scale, ys[i] + side * m[i].y * half * m[i].scale])
+  const left = edge(1)
+  const right = edge(-1)
+  // three.js axes: x east, y up, z south
+  const top = buffer.next
+  for (let i = 0; i < n; i++) {
+    push(buffer, left[i][0], height, -left[i][1], colour)
+    push(buffer, right[i][0], height, -right[i][1], colour)
+  }
+  for (let i = 0; i < n - 1; i++) quad(buffer, top + 2 * i, top + 2 * i + 1, top + 2 * i + 2, top + 2 * i + 3)
+  for (const side of [left, right]) {
+    const base = buffer.next
+    for (let i = 0; i < n; i++) {
+      push(buffer, side[i][0], 0, -side[i][1], colour)
+      push(buffer, side[i][0], height, -side[i][1], colour)
+    }
+    for (let i = 0; i < n - 1; i++) quad(buffer, base + 2 * i, base + 2 * i + 1, base + 2 * i + 2, base + 2 * i + 3)
+  }
+  if (closed) return
+  for (const i of [0, n - 1]) {
+    const a = push(buffer, left[i][0], 0, -left[i][1], colour)
+    const b = push(buffer, left[i][0], height, -left[i][1], colour)
+    const c = push(buffer, right[i][0], 0, -right[i][1], colour)
+    const d = push(buffer, right[i][0], height, -right[i][1], colour)
+    quad(buffer, a, b, c, d)
+  }
+}
+
+/** The bodies of the given walls: { positions, colours, index, triangles, walls }. */
+export function wallGeometry (layer, features, unit) {
+  const buffer = newBuffer()
+  let walls = 0
+  for (const f of features) {
+    const height = layer.columns.height_dm ? layer.columns.height_dm[f] / 10 : 0
+    if (!(height > 0)) continue
+    const { width, colour } = wallStyle(layer, f)
+    for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
+      const xs = []
+      const ys = []
+      for (let v = layer.vertexOffsets[p]; v < layer.vertexOffsets[p + 1]; v++) {
+        const x = layer.x[v] * unit
+        const y = layer.y[v] * unit
+        if (xs.length && x === xs[xs.length - 1] && y === ys[ys.length - 1]) continue
+        xs.push(x)
+        ys.push(y)
+      }
+      if (xs.length >= 2) body(buffer, xs, ys, width / 2, height, colour)
+    }
+    walls++
+  }
+  return { ...pack(buffer), walls }
+}

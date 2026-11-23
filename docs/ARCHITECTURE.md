@@ -83,7 +83,8 @@ checks by reading the imports of every module.
   `timing` (step times), `pipeline` (the bake: layers, blocks, order, attribution,
   header), `spans` (rules along a segment as spans: boundary placement, clipping with
   spans), `layers/` (one module per layer: `buildings`, `segments`, `water_areas` and
-  `water_lines`, the last two sharing their rules in `water`; `green_areas`; `trees`),
+  `water_lines`, the last two sharing their rules in `water`; `green_areas`; `trees`;
+  `walls`),
   `errors`. A layer module may read several raw types (`RAW_TYPES` with
   `COLUMNS_BY_TYPE`; the command line concatenates them with a `raw_type` column) and may
   be switched by the settings (`enabled(settings)`).
@@ -177,6 +178,12 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   or trail ribbon (its half width), on water or in a building (grids of edges and
   polygons). Trees are one `InstancedMesh` of a cone on a trunk, 8 m tall at size 1. A
   Python version of the rule lives in the tests and gives the viewer's positions.
+- `walls.js`: walls as thin bodies standing on the ground along their lines: a top at
+  the wall's height, two sides to the ground, end faces on an open line, and a miter at
+  every vertex (a closed line joins its last edge to its first). As wide as the kind's
+  width in a table of the viewer (wall 0.4 m, retaining wall 0.8 m, city wall 2.5 m);
+  stone for city walls, concrete otherwise; flat-shaded like the buildings, all in one
+  draw.
 - `mesh.js`: the building meshes, pure functions tested under Node. Each building is its
   outline extruded from its lower height to its height: two triangles per ring edge for
   the walls (holes get inner walls) and a flat roof triangulated with its holes left
@@ -187,7 +194,8 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   a named view of the file's area from `views.json`; `?cam=lon,lat,distance,heading,tilt`
   places the camera explicitly (target in degrees, distance in metres, heading the
   direction the camera looks in degrees clockwise from north, tilt in degrees from
-  straight down); `?layers=a,b` limits the layers drawn; `?still=1` keeps changing numbers
+  straight down); `?layers=a,b` limits the layers drawn (`water` names both water
+  layers, `green` the green areas); `?still=1` keeps changing numbers
   off the screen for screenshots. An unknown view is an error that names the views that
   exist.
 - Drawing order: first the trench openings, without colour or depth, writing 1 into the
@@ -195,7 +203,7 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   writing depth wherever the stencil is not 1, so nothing below the ground shows except
   in a trench; then park and grass, forest, water polygons and water lines, and the
   ground ribbons, all without writing depth; then the ghost tunnels when shown; then
-  buildings, decks, ramps, trenches, portals and piers with the depth buffer. A ray that
+  buildings, walls, decks, ramps, trenches, portals and piers with the depth buffer. A ray that
   meets the ground cannot meet anything behind it, so flat layers need only an order
   among themselves. Roads and rail take four draws whatever the number of classes
   (openings, ground ribbons, bodies, piers), five with the ghost tunnels. The near plane
@@ -274,8 +282,12 @@ layers.
   PLAIN encoding, no dictionary; defaults unit 0.1 m and block edge 2 km.
 - Layers and their codes: 1 `buildings`, 2 `segments` (roads and rail), 3 `water_areas`,
   4 `water_lines`, 5 `green_areas` (kind 1 park, 2 grass, 3 forest), 6 `trees` (trees
-  mapped one by one, one vertex each, only when the settings ask for it). The header
-  holds `tree_spacing`, the grid of the template trees in units. A layer column is an
+  mapped one by one, one vertex each, only when the settings ask for it), 7 `walls`
+  (kind 1 wall, 2 retaining wall, 3 city wall; lines, a wall mapped as an area as its
+  rings' outlines; `height_dm` and `height_source` with the building layer's types). The
+  header holds `tree_spacing`, the grid of the template trees in units. Height source
+  codes, for buildings and walls: 0 unknown, 1 measured, 2 floors, 3 class default,
+  4 fallback. A layer column is an
   integer, a boolean, or a list of integers (the segments' `spans` and `zs`); the dump
   prints a list as its values in order. Segments carry, besides class, subclass and
   spans (kinds 1 bridge, 2 tunnel, 3 order, 4 width, 5 indoor, 6 covered), the height of
@@ -449,6 +461,13 @@ reads no file.
   clip, merge, split) on its own; kinds are never merged with each other, so a forest in
   a park is two features. Trees mapped as points are dropped and counted as "single
   tree" unless `single_trees` is true, when `citybake.layers.trees` writes them.
+- **Walls** (`citybake.layers.walls`, reading `infrastructure`): barriers of class wall,
+  retaining wall and city wall;
+  other infrastructure is skipped and not counted, points are dropped. A polygon becomes
+  its rings' outlines; lines are cut at the box and simplified with `[walls] tolerance_m`.
+  The height is the data's where it is above 0, otherwise the kind's height from
+  `[walls]`; where a wall stands never changes it, so the palace and castle walls, mapped
+  as retaining walls without a height, are as low as any retaining wall.
 - **Attribution**: `citybake_cli/attribution.toml` mirrors Overture's attribution page
   (address and date read are in it), keyed by the dataset names found in `sources`. The
   credit line is Overture with its release, then each dataset found in the kept
@@ -465,7 +484,9 @@ reads no file.
   merges, islands, the area of the inputs, after clipping and after merging against the
   box, whether the areas are consistent, lines by kind); green figures (read by type,
   subtype and class, rows skipped, the forest source and level, per kind read, merged,
-  written and its area, failed merges, forest over park or grass, single trees); sizes (per layer and column,
+  written and its area, failed merges, forest over park or grass, single trees); wall
+  figures (read by class and geometry type, written and length by kind, counts by kind
+  and height source); sizes (per layer and column,
   raw and stored, header bytes, bytes per building, vertex and km²); step times; peaks
   of tracemalloc and Arrow's allocator; settings, release, tool version; sources.
 - **Notice** (`<area>.NOTICE.txt`): the ODbL notice with its link, the credit line, each
@@ -529,7 +550,7 @@ compares each connector's stated position `at` with the fraction of geodesic len
   (unit 0.1 m, block edge 2 km, zstd level 19), `[tolerance_m]` per layer, `[buildings]`
   (minimum area and hole area, floor height, fallback height, `[buildings.class_height_m]`),
   `[segments]` (the road and rail classes to bake), `[green]` (forest source, land cover
-  level, single trees, tree spacing) and `[tool].source`. Starting values, revisited from pictures. The library checks them.
+  level, single trees, tree spacing), `[walls]` (tolerance and the height of each kind) and `[tool].source`. Starting values, revisited from pictures. The library checks them.
 - `src/citybake_cli/attribution.toml`: the credit of every source dataset.
 
 ## Platform and running
@@ -643,6 +664,8 @@ compares each connector's stated position `at` with the fraction of geodesic len
 | 2026-11-23 | Roads and rail in one buffer per kind of draw, ground ribbons sorted by level and rank | Fragments of one draw are written in primitive order, so the sort keeps the drawing order; draw calls per view fell from 12–76 to 9–44 |
 | 2026-11-23 | Piers placed by a rule in the viewer, not stored | A game builds its own structures from the heights and widths; the rule uses the file alone |
 | 2026-11-23 | A one-way segment is drawn at half its class width | Two carriageways are two one-way segments; at full width they overlapped (336 of Tokyo's 339 motorway segments are one-way) |
+| 2026-11-23 | Walls are a layer of their own (code 7), lines with a height and its source | No other layer's codes fit; measured on the bake: +81 KB for Tokyo (1.6 %) and +84 KB for Osaka, of which the layer's row groups store 47 and 49 KB and the footer the rest |
+| 2026-11-23 | A wall's height: the data's, else its kind's (wall 2.0 m, retaining wall 1.0 m, city wall 6.0 m), whatever stands next to it | The map's rules hold in any city; a rule for walls along moats or in castle grounds fitted two places of the test areas and was dropped before it was committed |
 | 2026-11-23 | The layers are named `segments`, `water_areas`, `water_lines` and `green_areas` | The names the layer changes use; the codes stay |
 | 2026-11-23 | Water polygons are clipped, then merged with `union_all`, then split | Clipping first keeps large sea pieces small and gives the same result; `coverage_union` would fail on overlapping water |
 | 2026-11-23 | Two registry entries for water, one module of rules | The registry maps one module to one layer; both layers read the same raw type |

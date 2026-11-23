@@ -15,6 +15,13 @@ export class ParamError extends Error {}
 
 export const COLOURS = ['default', 'height-source']
 
+/** Whether a layer is drawn under `?layers=` (null: every layer); `water` names both water
+ * layers and `green` the green areas. */
+export function layerDrawn (wanted, name) {
+  if (!wanted) return true
+  return wanted.includes(name) || (name.startsWith('water') && wanted.includes('water')) || (name === 'green_areas' && wanted.includes('green'))
+}
+
 export function parseCamera (text) {
   const parts = text.split(',').map(s => s.trim())
   if (parts.length !== 5 || parts.some(p => p === '' || !Number.isFinite(Number(p)))) {

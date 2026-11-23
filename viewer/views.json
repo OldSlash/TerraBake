@@ -279,6 +279,26 @@
      "tilt": 62
     }
    },
+   "palace-walls": {
+    "landmark": {
+     "type": "land_use",
+     "searched": "The East Gardens of the Imperial Palace",
+     "id": "de3f01a1-d8f3-3fda-87ce-c7b4dffc8f58",
+     "name": "皇居東御苑",
+     "name_en": "The East Gardens of the Imperial Palace",
+     "lon": 139.7571878,
+     "lat": 35.686472050000006,
+     "target": "box centre",
+     "metres_from_reference": 0
+    },
+    "cam": {
+     "lon": 139.757188,
+     "lat": 35.686472,
+     "distance": 650,
+     "heading": 20,
+     "tilt": 58
+    }
+   },
    "dense-houses": {
     "landmark": {
      "type": "segment",
@@ -378,6 +398,26 @@
      "distance": 900,
      "heading": 0,
      "tilt": 55
+    }
+   },
+   "castle-walls": {
+    "landmark": {
+     "type": "land_use",
+     "searched": "Osaka Castle Park",
+     "id": "731cd7b5-60d6-3874-96b1-3e9863d6e7d0",
+     "name": "大阪城公園",
+     "name_en": "Osaka Castle Park",
+     "lon": 135.5272524,
+     "lat": 34.68657615,
+     "target": "box centre",
+     "metres_from_reference": 0
+    },
+    "cam": {
+     "lon": 135.527252,
+     "lat": 34.686576,
+     "distance": 750,
+     "heading": 0,
+     "tilt": 58
     }
    },
    "minatomachi": {
