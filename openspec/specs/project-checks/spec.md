@@ -1,0 +1,77 @@
+# project-checks Specification
+
+## Purpose
+
+Defines the checks every change must pass, how the project is installed reproducibly,
+and how the licences of its dependencies are kept within the allowed list.
+
+## Requirements
+
+### Requirement: One set of checks
+
+The project SHALL provide four checks, run from the repository root after installation:
+format check, lint, type check and tests. All four SHALL pass before a change is
+committed.
+
+#### Scenario: Checks pass on a clean tree
+
+- **WHEN** the project is installed from the frozen list and `ruff format --check`,
+  `ruff check`, `pyright` and `pytest` are run from the repository root
+- **THEN** each of them exits with code 0
+
+#### Scenario: A formatting fault is reported
+
+- **WHEN** a Python file is changed so that it no longer matches the formatter's output
+- **THEN** `ruff format --check` exits with a non-zero code and names the file
+
+### Requirement: Tests that need real data are skipped without it
+
+Tests that read fetched map data SHALL be marked as such and SHALL be skipped, with a
+printed note, when the data is not present, so that the checks pass on a fresh clone.
+
+#### Scenario: Fresh clone without data
+
+- **WHEN** `pytest` runs and the `data/` folder holds no fetched area
+- **THEN** every test that needs real data is reported as skipped with a note saying
+  which data it needs, and the run passes
+
+### Requirement: Reproducible install
+
+The project SHALL keep a frozen list of every installed package with its exact version.
+Installing from that list SHALL give the same versions on every run. A version in it
+SHALL change only when the owner asks for it.
+
+#### Scenario: Re-install gives the same versions
+
+- **WHEN** a new virtual environment is created and the project is installed from the
+  frozen list
+- **THEN** the list of installed packages and versions equals the frozen list
+
+### Requirement: Dependency licences stay within the allowed list
+
+A test SHALL read the licence of every installed package and fail, naming the package and
+its licence, when the licence is not one of MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause,
+0BSD, ISC, Zlib, CC0-1.0 or PSF-2.0, or when a package is installed that the recorded
+dependency list does not name.
+
+#### Scenario: A copyleft package is caught
+
+- **WHEN** the licence check is given a package whose licence is MPL-2.0
+- **THEN** the check fails and names that package and its licence
+
+#### Scenario: An unlisted package is caught
+
+- **WHEN** a package that the recorded dependency list does not name is installed
+- **THEN** the check fails and names the package
+
+### Requirement: Components bundled inside packages are listed
+
+Licences of components bundled inside an installed package, which the package's own
+metadata does not show, SHALL be listed by hand next to the recorded dependency list,
+each with its licence and the reason it is accepted.
+
+#### Scenario: GEOS inside Shapely
+
+- **WHEN** the recorded list is read
+- **THEN** it names GEOS, bundled in Shapely, under LGPL-2.1, accepted as a separate
+  library file, and the duties that apply when it is handed on
