@@ -242,8 +242,8 @@ def test_multipolygon_stays_one_feature() -> None:
 def test_bake_toml_is_read_and_negative_tolerance_refused() -> None:
     settings = BakeSettings.from_mapping(tomllib.loads((REPO / "bake.toml").read_text("utf-8")))
     assert settings.tolerance("buildings") == 0.3
-    assert settings.tolerance("roads_rail") == 1.0
-    bad = {"tolerance_m": {"buildings": -0.1, "roads_rail": 1.0, "water": 1.0, "green": 2.0}}
+    assert settings.tolerance("segments") == 1.0
+    bad = {"tolerance_m": {"buildings": -0.1, "segments": 1.0, "water": 1.0, "green": 2.0}}
     with pytest.raises(CitybakeError, match="buildings"):
         BakeSettings.from_mapping(bad)
 

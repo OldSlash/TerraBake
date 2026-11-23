@@ -265,13 +265,31 @@ def clean(
     through is removed, never an end. A pass never removes two neighbours; passes repeat
     until nothing changes. Returns x, y, offsets and the protected mask.
     """
+    x, y, offsets, protected, _ = clean_with_index(x, y, offsets, closed, protected)
+    return x, y, offsets, protected
+
+
+def clean_with_index(
+    x: np.ndarray,
+    y: np.ndarray,
+    offsets: np.ndarray,
+    closed: bool,
+    protected: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """`clean`, also returning the input index of every vertex kept. On a line a vertex
+    equal to its next one is removed too, so that a repeated vertex next to a protected
+    end goes rather than staying as an edge of no length."""
     parts = len(offsets) - 1
     if protected is None:
         protected = np.zeros(len(x), dtype=bool)
+    kept_index = np.arange(len(x), dtype=np.int64)
     while True:
         prev, nxt, part = neighbours(offsets, closed)
         index = np.arange(len(x), dtype=np.int64)
         remove = (x == x[prev]) & (y == y[prev]) & (prev != index) & ~protected
+        if not closed:
+            remove |= (x == x[nxt]) & (y == y[nxt]) & (nxt != index) & ~protected
+            remove &= ~(remove[prev] & (prev != index))
         if not remove.any():
             ax, ay = x - x[prev], y - y[prev]
             bx, by = x[nxt] - x, y[nxt] - y
@@ -283,10 +301,10 @@ def clean(
             # of two marked neighbours keep the second for the next pass
             remove &= ~(remove[prev] & (prev != index))
         if not remove.any():
-            return x, y, offsets, protected
+            return x, y, offsets, protected, kept_index
         keep = ~remove
         offsets = offsets_from_counts(np.bincount(part[keep], minlength=parts))
-        x, y, protected = x[keep], y[keep], protected[keep]
+        x, y, protected, kept_index = x[keep], y[keep], protected[keep], kept_index[keep]
 
 
 # ---------------------------------------------------------------------------- validation

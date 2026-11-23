@@ -136,7 +136,7 @@ def size_figures(
         "layers": layers,
         "bytes_per_building": per("buildings", "features"),
         "bytes_per_building_vertex": per("buildings", "vertices"),
-        "bytes_per_line_vertex": per("roads_rail", "vertices"),
+        "bytes_per_line_vertex": per("segments", "vertices"),
         "bytes_per_km2": round(len(data) / km2, 1),
     }
 

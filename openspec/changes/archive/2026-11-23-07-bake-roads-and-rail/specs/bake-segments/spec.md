@@ -1,0 +1,91 @@
+# Spec Delta
+
+## Purpose
+
+Defines how Overture road and rail segments become the segment layer: which are kept,
+where their flags come from, and how what changes along a segment is kept as spans
+without cutting the segment.
+
+## ADDED Requirements
+
+### Requirement: What is kept
+
+Segments of subtype road and rail SHALL be kept when their class is in the list set in
+`bake.toml` (all classes by default). Segments of subtype water SHALL be dropped and
+counted as "ferry route".
+
+#### Scenario: Ferry route
+
+- **WHEN** a segment has subtype water
+- **THEN** it is dropped and counted under "ferry route"
+
+### Requirement: Flags by subtype
+
+Bridge and tunnel flags of a road SHALL be read from `road_flags`, and those of rail
+from `rail_flags`.
+
+#### Scenario: Rail bridge
+
+- **WHEN** a rail segment has `is_bridge` in `rail_flags` over part of its length
+- **THEN** the baked segment has a bridge span over that part
+
+### Requirement: Segments stay whole
+
+A segment SHALL be one feature in the layer. A segment that leaves and re-enters the map
+box SHALL be one feature with several parts.
+
+#### Scenario: Leaving and re-entering
+
+- **WHEN** a segment crosses the box edge twice
+- **THEN** it is one feature with two parts, and it is counted once as written
+
+### Requirement: Rules become spans
+
+Each flag, level and width rule SHALL become a span with a kind (bridge, tunnel, order,
+width), a value where the kind has one, and the first and last vertex of the stretch it
+covers. A rule without a range SHALL cover the whole segment. Spans MAY overlap. A
+missing level SHALL mean order 0 and add no span.
+
+#### Scenario: Overlapping rules
+
+- **WHEN** a segment has a bridge flag over 0.2–0.6 and level 1 over 0.4–0.9
+- **THEN** it has a bridge span and an order span with value 1, each bounded by marked
+  vertices at those positions
+
+### Requirement: Boundaries placed by the confirmed measure
+
+A range boundary SHALL be placed at its fraction of the segment's length measured as the
+data report of change 02 confirmed (geodesic on WGS84 unless the report corrected it),
+before clipping and simplification. A boundary within one coordinate unit of an existing
+vertex SHALL use that vertex; otherwise a vertex is inserted and marked.
+
+#### Scenario: Boundary near a vertex
+
+- **WHEN** a boundary falls 0.04 m from an existing vertex with a unit of 0.1 m
+- **THEN** that vertex becomes the boundary and no vertex is inserted
+
+#### Scenario: Placement checked
+
+- **WHEN** boundaries of a sample of real segments are compared with their exact
+  geodesic positions
+- **THEN** each lies within one coordinate unit plus 0.1 m of its exact position
+
+### Requirement: Spans survive clipping and simplification
+
+Marked boundary vertices SHALL never be removed by simplification or cleaning. Clipping
+SHALL trim spans with the line, and a span left with no length SHALL be dropped and
+counted.
+
+#### Scenario: Bridge cut by the box
+
+- **WHEN** a bridge span runs across the box edge
+- **THEN** the baked span ends at the edge vertex and still starts at its first vertex
+
+### Requirement: Width in decimetres
+
+A width rule SHALL become a width span with the edge-to-edge width in decimetres.
+
+#### Scenario: Width rule
+
+- **WHEN** a segment has a width of 7.5 m over its whole length
+- **THEN** it has one width span with value 75 over all its vertices

@@ -165,6 +165,7 @@ def bake(
         out.geometry = geometry
         out.kind = out.kind[order]
         out.columns = {k: v[order] for k, v in out.columns.items()}
+        out.lists = {k: v.take(order) for k, v in out.lists.items()}
         outputs.append(out)
         ids[name] = keys[order].tolist()
         arrays.append(
@@ -178,6 +179,7 @@ def bake(
                 y=geometry.y,
                 roles=geometry.roles,
                 columns=out.columns,
+                lists=out.lists,
             )
         )
         written = geometry.feature_count

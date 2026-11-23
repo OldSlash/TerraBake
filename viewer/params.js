@@ -6,6 +6,7 @@
 //   ?cam=lon,lat,distance,heading,tilt     an explicit camera: target, metres, degrees
 //   ?layers=buildings                      layers to draw (default: all)
 //   ?colour=height-source                  colour buildings by the source of their height
+//   ?hide=footway,path                     road and rail classes (or road, rail) not to draw
 //   ?still=1                               no changing counters on screen (screenshots)
 
 export class ParamError extends Error {}
@@ -31,12 +32,15 @@ export function parseParams (search) {
     cam: null,
     layers: null,
     colour: 'default',
+    hide: [],
     still: params.get('still') === '1'
   }
   const cam = params.get('cam')
   if (cam) result.cam = parseCamera(cam)
   const layers = params.get('layers')
   if (layers !== null) result.layers = layers.split(',').map(s => s.trim()).filter(Boolean)
+  const hide = params.get('hide')
+  if (hide !== null) result.hide = hide.split(',').map(s => s.trim()).filter(Boolean)
   const colour = params.get('colour')
   if (colour !== null) {
     if (!COLOURS.includes(colour)) throw new ParamError(`colour must be one of ${COLOURS.join(', ')} (got "${colour}")`)

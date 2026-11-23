@@ -33,7 +33,7 @@ def _schema(layers: Sequence[LayerArrays]) -> pa.Schema:
     extra: dict[str, pa.DataType] = {}
     for layer in layers:
         known = {c.name: c.type for c in LAYER_COLUMNS.get(layer.code, ())}
-        for name in layer.columns:
+        for name in [*layer.columns, *layer.lists]:
             if name not in known:
                 raise CitymapError(f"layer {layer_name(layer.code)} has no column {name!r}")
             if name in extra and extra[name] != known[name]:
@@ -60,6 +60,21 @@ def _check(layer: LayerArrays) -> None:
     for column, values in layer.columns.items():
         if len(values) != n:
             raise CitymapError(f"layer {name}: column {column} needs one value per feature")
+    lists = {c.name for c in LAYER_COLUMNS.get(layer.code, ()) if c.is_list}
+    for column, values in layer.lists.items():
+        if column not in lists:
+            raise CitymapError(f"layer {name}: column {column} is not a list column")
+        offsets = np.asarray(values.offsets)
+        if (
+            len(offsets) != n + 1
+            or offsets[0] != 0
+            or np.any(np.diff(offsets) < 0)
+            or int(offsets[-1]) != len(values.values)
+        ):
+            raise CitymapError(f"layer {name}: list column {column} has inconsistent offsets")
+    for column in layer.columns:
+        if column in lists:
+            raise CitymapError(f"layer {name}: list column {column} given as values")
 
 
 def _table(layer: LayerArrays, start: int, end: int, schema: pa.Schema) -> pa.Table:
@@ -96,6 +111,17 @@ def _table(layer: LayerArrays, start: int, end: int, schema: pa.Schema) -> pa.Ta
             arrays.append(data[field.name])
         elif field.name in layer.columns:
             arrays.append(pa.array(layer.columns[field.name][start:end], type=field.type))
+        elif field.name in layer.lists:
+            values = layer.lists[field.name]
+            bounds = np.asarray(values.offsets[start : end + 1], dtype=np.int64)
+            element = field.type.value_type.to_pandas_dtype()
+            arrays.append(
+                pa.ListArray.from_arrays(
+                    pa.array((bounds - bounds[0]).astype(np.int32)),
+                    pa.array(values.values[int(bounds[0]) : int(bounds[-1])].astype(element)),
+                    type=field.type,
+                )
+            )
         else:
             arrays.append(pa.nulls(rows, type=field.type))
     return pa.Table.from_arrays(arrays, schema=schema)
@@ -131,7 +157,10 @@ def city_bytes(
     for layer in ordered:
         _check(layer)
     schema = _schema(ordered)
-    leaf_paths = [f"{f.name}.list.element" if f.name in LIST_COLUMNS else f.name for f in schema]
+    leaf_paths = [
+        f"{f.name}.list.element" if f.name in LIST_COLUMNS or pa.types.is_list(f.type) else f.name
+        for f in schema
+    ]
     sink = io.BytesIO()
     writer = pq.ParquetWriter(
         sink,

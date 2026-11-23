@@ -10,7 +10,7 @@ header format "citymap"
 header format_version 0
 header layers.buildings 1
 header layers.layer9 9
-header layers.roads_rail 2
+header layers.segments 2
 header license "ODbL-1.0"
 header lod.levels []
 header m_per_degree.0 f64:40f1814800000000
@@ -88,7 +88,7 @@ vertex 0 0
 vertex 40000 0
 vertex 40000 30000
 vertex 0 30000
-layer roads_rail 2 2
+layer segments 2 2
 feature 0 block 0 kind 5
 part outer 3
 vertex 0 500

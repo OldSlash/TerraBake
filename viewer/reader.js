@@ -9,12 +9,21 @@ import { decompress } from './vendor/fzstd/index.mjs'
 
 export const FORMAT = 'citymap'
 export const FORMAT_VERSION = 0
-export const LAYER_NAMES = { 1: 'buildings', 2: 'roads_rail', 3: 'water_polygons', 4: 'water_lines', 5: 'green' }
-// Columns each layer adds, by layer code: name -> 'int' or 'bool'. Filled by the layers.
+export const LAYER_NAMES = { 1: 'buildings', 2: 'segments', 3: 'water_areas', 4: 'water_lines', 5: 'green_areas' }
+// Columns each layer adds, by layer code: name -> 'int', 'bool' or 'list' (of integers).
 export const LAYER_COLUMNS = {
-  1: { height_dm: 'int', min_height_dm: 'int', height_source: 'int', has_parts: 'bool' }
+  1: { height_dm: 'int', min_height_dm: 'int', height_source: 'int', has_parts: 'bool' },
+  2: { class: 'int', subclass: 'int', spans: 'list' }
 }
 export const HEIGHT_SOURCES = { 0: 'unknown', 1: 'measured', 2: 'floors', 3: 'class default', 4: 'fallback' }
+export const SEGMENT_KINDS = { 0: 'unknown', 1: 'road', 2: 'rail' }
+export const ROAD_CLASSES = {
+  0: 'unknown', 1: 'motorway', 2: 'trunk', 3: 'primary', 4: 'secondary', 5: 'tertiary', 6: 'residential', 7: 'living_street', 8: 'unclassified', 9: 'service', 10: 'pedestrian', 11: 'footway', 12: 'steps', 13: 'path', 14: 'track', 15: 'cycleway', 16: 'bridleway'
+}
+export const RAIL_CLASSES = { 0: 'unknown', 1: 'standard_gauge', 2: 'narrow_gauge', 3: 'subway', 4: 'light_rail', 5: 'monorail', 6: 'tram', 7: 'funicular' }
+export const SUBCLASSES = { 0: 'none', 1: 'link', 2: 'sidewalk', 3: 'crosswalk', 4: 'parking_aisle', 5: 'driveway', 6: 'alley', 7: 'cycle_crossing' }
+export const SPAN_KINDS = { 1: 'bridge', 2: 'tunnel', 3: 'order', 4: 'width' }
+export const SPAN_FIELDS = 4
 
 const MAX_HEADER_BYTES = 1 << 20
 const MAX_ROW_GROUPS = 1000000
@@ -218,6 +227,14 @@ function checkFooter (metadata) {
 function checkSchema (metadata) {
   const names = new Set(metadata.schema.map(element => element.name))
   for (const name of COMMON) if (!names.has(name)) throw new CityFileError(`column ${name} is missing`)
+  // a layer column is a list exactly when the format says so
+  const leaves = new Set(schemaLeaves(metadata.schema).map(leaf => leaf.path))
+  for (const columns of Object.values(LAYER_COLUMNS)) {
+    for (const [name, type] of Object.entries(columns)) {
+      if (!names.has(name)) continue
+      if ((type === 'list') !== leaves.has(`${name}.list.element`)) throw new CityFileError(`column ${name} has the wrong type`)
+    }
+  }
 }
 
 function newPieces () {
@@ -276,8 +293,26 @@ async function readGroup (buffer, metadata, info, known, pieces) {
     for (const name of known) {
       const value = row[name]
       if (value === null || value === undefined) throw new CityFileError(`column ${name} is null in its own layer`, where)
-      ;(pieces.columns[name] ||= []).push(typeof value === 'bigint' ? Number(value) : value)
+      if (LAYER_COLUMNS[info.layer][name] === 'list') {
+        if (!Array.isArray(value) || value.some(v => !isInt(num(v)))) throw new CityFileError(`column ${name} is not a list of integers`, where)
+        const list = value.map(num)
+        if (name === 'spans') checkSpans(list, xs.length, where)
+        ;(pieces.columns[name] ||= []).push(list)
+      } else {
+        ;(pieces.columns[name] ||= []).push(typeof value === 'bigint' ? Number(value) : value)
+      }
     }
+  }
+}
+
+// Spans come in fields of four (kind, value, first, last), with first and last vertex inside
+// the feature and first not after last.
+function checkSpans (list, vertices, where) {
+  if (list.length % SPAN_FIELDS) throw new CityFileError("a feature's spans are not whole (four values per span)", where)
+  for (let i = 0; i < list.length; i += SPAN_FIELDS) {
+    const first = list[i + 2]
+    const last = list[i + 3]
+    if (first < 0 || first > last || last >= vertices) throw new CityFileError("a span lies outside its feature's vertices", where)
   }
 }
 
@@ -412,7 +447,10 @@ export function dumpCity (city) {
     lines.push(`layer ${layer.name} ${layer.code} ${layer.featureCount}`)
     for (let f = 0; f < layer.featureCount; f++) {
       lines.push(`feature ${f} block ${layer.block[f]} kind ${layer.kind[f]}`)
-      for (const name of known) lines.push(`attr ${name} ${dumpValue(layer.columns[name][f])}`)
+      for (const name of known) {
+        const value = layer.columns[name][f]
+        lines.push(Array.isArray(value) ? ['attr', name, ...value.map(dumpValue)].join(' ') : `attr ${name} ${dumpValue(value)}`)
+      }
       for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
         const first = layer.vertexOffsets[p]
         const last = layer.vertexOffsets[p + 1]

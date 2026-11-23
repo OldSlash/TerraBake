@@ -32,9 +32,11 @@ from citymap.schema import (
     MAX_LIST_VALUES_PER_GROUP,
     MAX_ROW_GROUPS,
     MAX_ROWS_PER_GROUP,
+    SPAN_FIELDS,
+    LayerColumn,
     layer_name,
 )
-from citymap.types import CityFile, LayerArrays, RowGroupInfo
+from citymap.types import CityFile, LayerArrays, ListValues, RowGroupInfo
 from citymap.writer import chunk_range
 
 _GROUP_FIELDS = ("layer", "block", "rows", "start", "length", "crc32")
@@ -137,9 +139,14 @@ def _read_group(
     parquet: pq.ParquetFile, index: int, info: RowGroupInfo, schema: pa.Schema
 ) -> dict[str, Any]:
     where = f"row group {index} (layer {layer_name(info.layer)}, block {info.block})"
-    known = [
-        c.name for c in LAYER_COLUMNS.get(info.layer, ()) if schema.get_field_index(c.name) >= 0
+    present: list[LayerColumn] = [
+        c for c in LAYER_COLUMNS.get(info.layer, ()) if schema.get_field_index(c.name) >= 0
     ]
+    for column in present:
+        found = schema.field(schema.get_field_index(column.name)).type
+        if column.is_list != pa.types.is_list(found):
+            raise CityFileError(f"column {column.name} has type {found}", where)
+    known = [c.name for c in present]
     table = parquet.read_row_group(index, columns=[*COMMON_NAMES, *known])
     rows = table.num_rows
     layer = table.column("layer").to_numpy().astype(np.int64)
@@ -167,11 +174,19 @@ def _read_group(
     x = xs + np.repeat(table.column("x0").to_numpy().astype(np.int64), counts)
     y = ys + np.repeat(table.column("y0").to_numpy().astype(np.int64), counts)
     columns: dict[str, np.ndarray] = {}
-    for name in known:
+    lists: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    for column_info in present:
+        name = column_info.name
         column = table.column(name)
         if column.null_count:
             raise CityFileError(f"column {name} is null in its own layer", where)
-        columns[name] = column.to_numpy()
+        if column_info.is_list:
+            list_offsets, values = _list_parts(column, where, name)
+            lists[name] = (np.diff(list_offsets), values)
+        else:
+            columns[name] = column.to_numpy()
+    if "spans" in lists:
+        _check_spans(*lists["spans"], counts, where)
     return {
         "block": block,
         "kind": table.column("kind").to_numpy().astype(np.int64),
@@ -181,7 +196,20 @@ def _read_group(
         "x": x,
         "y": y,
         "columns": columns,
+        "lists": lists,
     }
+
+
+def _check_spans(counts: np.ndarray, values: np.ndarray, vertices: np.ndarray, where: str) -> None:
+    """Spans come in fields of four (kind, value, first, last), with first and last vertex
+    inside the feature and first not after last."""
+    if np.any(counts % SPAN_FIELDS):
+        raise CityFileError("a feature's spans are not whole (four values per span)", where)
+    spans = values.reshape(-1, SPAN_FIELDS)
+    feature = np.repeat(np.arange(len(counts)), counts // SPAN_FIELDS)
+    first, last = spans[:, 2], spans[:, 3]
+    if np.any(first < 0) or np.any(first > last) or np.any(last >= vertices[feature]):
+        raise CityFileError("a span lies outside its feature's vertices", where)
 
 
 def _assemble(code: int, pieces: list[dict[str, Any]]) -> LayerArrays:
@@ -190,6 +218,14 @@ def _assemble(code: int, pieces: list[dict[str, Any]]) -> LayerArrays:
         return np.concatenate(arrays) if arrays else np.zeros(0, np.int64)
 
     names = pieces[0]["columns"].keys() if pieces else []
+    list_names = pieces[0]["lists"].keys() if pieces else []
+    lists = {}
+    for n in list_names:
+        counts = np.concatenate([p["lists"][n][0] for p in pieces])
+        lists[n] = ListValues(
+            offsets=np.concatenate([[0], np.cumsum(counts)]).astype(np.int64),
+            values=np.concatenate([p["lists"][n][1] for p in pieces]).astype(np.int64),
+        )
     return LayerArrays(
         code=code,
         block=cat("block"),
@@ -200,6 +236,7 @@ def _assemble(code: int, pieces: list[dict[str, Any]]) -> LayerArrays:
         y=cat("y"),
         roles=cat("roles").astype(np.uint8),
         columns={n: np.concatenate([p["columns"][n] for p in pieces]) for n in names},
+        lists=lists,
     )
 
 
@@ -221,7 +258,10 @@ def _allowed_leaves() -> dict[str, tuple[int, ...]]:
         allowed[path] = _physical(element)
     for columns in LAYER_COLUMNS.values():
         for column in columns:
-            allowed[column.name] = _physical(column.type)
+            if column.is_list:
+                allowed[f"{column.name}.list.element"] = _physical(column.type.value_type)
+            else:
+                allowed[column.name] = _physical(column.type)
     return allowed
 
 

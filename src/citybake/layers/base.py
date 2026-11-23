@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 
 from citybake.geometry import FlatGeometry
+from citymap import ListValues
 
 
 @dataclass
@@ -78,3 +79,4 @@ class LayerOutput:
     read: int
     dropped: dict[str, int]
     figures: dict[str, Any]
+    lists: dict[str, ListValues] = field(default_factory=dict)

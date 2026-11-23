@@ -7,6 +7,11 @@
 //   node viewer/tools/shoot.mjs --area tokyo --view palace-moats
 //   options: --base http://localhost:8000  --browser <path>  --run <name>
 //            --timeout 60  --compare <folder of accepted images>  --no-repeat
+//            --hide footway,path
+//
+// --compare counts the pixels that differ from the accepted image of the same name, above
+// the credit strip (whose hash and credit line change with every bake); any difference
+// there fails the view.
 //
 // Serve the repository first: python -m http.server 8000 (from the repository root).
 // Writes data/screens/<run>/<area>-<view>[-<colour>].png and shots.json; exits 1 when a
@@ -26,7 +31,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 export const VIEWPORT = { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false }
 
 export function parseArgs (argv) {
-  const args = { all: false, area: null, view: null, colour: 'default', layers: null, base: 'http://localhost:8000', browser: null, run: null, timeout: 60, compare: null, repeat: true }
+  const args = { all: false, area: null, view: null, colour: 'default', layers: null, hide: null, base: 'http://localhost:8000', browser: null, run: null, timeout: 60, compare: null, repeat: true }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     const value = () => {
@@ -38,6 +43,7 @@ export function parseArgs (argv) {
     else if (a === '--view') args.view = value()
     else if (a === '--colour') args.colour = value()
     else if (a === '--layers') args.layers = value()
+    else if (a === '--hide') args.hide = value()
     else if (a === '--base') args.base = value().replace(/\/$/, '')
     else if (a === '--browser') args.browser = value()
     else if (a === '--run') args.run = value()
@@ -72,6 +78,7 @@ export function shotUrl (shot, args) {
   const params = new URLSearchParams({ file: shot.file, view: shot.view, still: '1' })
   if (args.colour !== 'default') params.set('colour', args.colour)
   if (args.layers) params.set('layers', args.layers)
+  if (args.hide) params.set('hide', args.hide)
   return `${args.base}/viewer/index.html?${params}`
 }
 
@@ -106,8 +113,9 @@ async function shootOnce (page, url, timeoutMs) {
   const ms = Date.now() - started
   if (state !== 'ready' && state !== 'failed') state = 'timeout'
   const viewer = JSON.parse(await evaluate(page, 'JSON.stringify(window.viewerState || null)') || 'null')
+  const stripTop = await evaluate(page, 'Math.floor(document.getElementById("strip").getBoundingClientRect().top)')
   const shot = await page.send('Page.captureScreenshot', { format: 'png' })
-  return { state, ms, viewer, png: Buffer.from(shot.data, 'base64') }
+  return { state, ms, viewer, stripTop, png: Buffer.from(shot.data, 'base64') }
 }
 
 async function main () {
@@ -158,19 +166,29 @@ async function main () {
         renderer: first.viewer?.renderer || null,
         software,
         counters: first.viewer?.counters || null,
+        stripTop: first.stripTop,
         error: first.viewer?.error || null,
         consoleErrors: errors,
         checks
       }
       if (args.compare) {
+        // the credit strip holds the file's hash and credit line, which change with every
+        // bake: the map above it is what must not change
         const accepted = join(args.compare, name)
-        record.regression = existsSync(accepted)
-          ? { accepted, differentPixels: pixelDifference(image, decodePng(readFileSync(accepted))) }
-          : { accepted, missing: true }
+        if (existsSync(accepted)) {
+          const before = decodePng(readFileSync(accepted))
+          record.regression = {
+            accepted,
+            differentPixels: pixelDifference(image, before),
+            differentAboveStrip: pixelDifference(image, before, first.stripTop)
+          }
+        } else {
+          record.regression = { accepted, missing: true }
+        }
       }
       const bad = first.state !== 'ready' || checks.blank || !checks.creditStrip ||
         (args.repeat && checks.repeatDifference > 0) || errors.length > 0 ||
-        (record.regression && (record.regression.missing || record.regression.differentPixels > 0))
+        (record.regression && (record.regression.missing || record.regression.differentAboveStrip > 0))
       record.passed = !bad
       if (bad) failed++
       records.push(record)
