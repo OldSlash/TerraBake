@@ -1,0 +1,10 @@
+{
+  "name": "fzstd",
+  "version": "0.1.1",
+  "license": "MIT",
+  "source": "https://registry.npmjs.org/fzstd/-/fzstd-0.1.1.tgz",
+  "integrity": "sha512-dkuVSOKKwh3eas5VkJy1AW1vFpet8TA/fGmVA5krThl8YcOVE/8ZIoEA1+U1vEn5ckxxhLirSdY837azmbaNHA==",
+  "files": "package/esm/index.mjs as index.mjs, package/LICENSE",
+  "copied": "2026-11-23",
+  "changes": "none"
+}

@@ -28,7 +28,6 @@ import duckdb
 import numpy as np
 import pyarrow as pa
 
-import candidate_a
 import candidate_b
 import references
 from inputs import LayerInput, load_layers
@@ -204,18 +203,6 @@ def measure_cell(
         )
         path.unlink()
 
-    for variant in candidate_a.VARIANTS:
-        path = WORK / f"{area}-{layer.name}-a.cmap"
-        record(
-            "A",
-            variant.name,
-            path,
-            lambda v=variant, p=path: candidate_a.write(p, header, blocks, v, level),
-            lambda v=variant, p=path: concatenate(
-                [b.arrays for b in candidate_a.read(p, names, v)[1]]
-            ),
-            {},
-        )
     for variant in candidate_b.VARIANTS:
         path = WORK / f"{area}-{layer.name}-b.parquet"
         write_b = lambda v=variant, p=path: candidate_b.write(p, header, blocks, v, level, names)  # noqa: E731
@@ -348,7 +335,7 @@ def main(argv: list[str] | None = None) -> int:
         }
         target = RESULTS if not args.quick else WORK / "quick-results.json"
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(results, indent=1) + "\n", encoding="utf-8")
+        target.write_text(json.dumps(results, indent=1) + "\n", encoding="utf-8", newline="\n")
     if not args.quick:
         shutil.rmtree(WORK, ignore_errors=True)
     return 0

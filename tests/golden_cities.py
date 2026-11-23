@@ -1,0 +1,136 @@
+"""The golden cities: small synthetic city files kept in testdata/golden/ with their dumps
+written by hand. No map data is in them.
+
+- `handmade`: assembled byte by byte from the spec by `handmade_parquet`, without the
+  writer: one layer, one row group, two buildings.
+- `full`: written by the writer: every header field and a field no reader knows, an
+  empty object and an empty list in the header, a building with a hole, one with two
+  outer rings, one in the whole-map block, a code no table holds, two blocks, a lines
+  layer with a two-part line, and a layer whose code no reader knows.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from citymap import LayerArrays, city_bytes
+from handmade_parquet import Column, assemble
+
+GOLDEN = Path(__file__).resolve().parents[1] / "testdata" / "golden"
+
+
+def base_header() -> dict[str, Any]:
+    return {
+        "unit_m": 0.1,
+        "block_m": 2000.0,
+        "origin": [10.0, 50.0],
+        "m_per_degree": [71700.5, 111200.25],
+        "box": [10.0, 50.0, 10.1, 50.1],
+        "blocks_x": 1,
+        "release": "2099-01-01.0",
+        "license": "ODbL-1.0",
+        "attribution": "© Example contributors",
+        "tool": {"name": "citybake", "version": "0.1.0"},
+        "settings": {"zstd_level": 19},
+    }
+
+
+def handmade_bytes() -> bytes:
+    header = {**base_header(), "format": "citymap", "format_version": 0, "layers": {"buildings": 1}}
+    columns = [
+        Column("layer", [1, 1], "int8"),
+        Column("block", [0, 0]),
+        Column("kind", [1, 2], "int16"),
+        Column("x0", [0, 200]),
+        Column("y0", [0, 0]),
+        Column("part_sizes", [[4], [3]]),
+        Column("part_roles", [[0], [0]], "int8"),
+        Column("xs", [[0, 100, 100, 0], [0, 100, 50]]),
+        Column("ys", [[0, 0, 100, 100], [0, 0, 80]]),
+    ]
+    return assemble(header, [(1, 0, columns)])
+
+
+def layer(
+    code: int, features: list[tuple[int, int, list[tuple[int, list[tuple[int, int]]]]]]
+) -> LayerArrays:
+    """A layer from (block, kind, [(role, [(x, y), ...]), ...]) per feature."""
+    part_counts, sizes, roles, xs, ys, blocks, kinds = [], [], [], [], [], [], []
+    for block, kind, parts in features:
+        blocks.append(block)
+        kinds.append(kind)
+        part_counts.append(len(parts))
+        for role, vertices in parts:
+            roles.append(role)
+            sizes.append(len(vertices))
+            xs += [v[0] for v in vertices]
+            ys += [v[1] for v in vertices]
+    return LayerArrays(
+        code=code,
+        block=np.array(blocks, dtype=np.int64),
+        kind=np.array(kinds, dtype=np.int64),
+        part_offsets=np.concatenate([[0], np.cumsum(part_counts)]).astype(np.int64),
+        vertex_offsets=np.concatenate([[0], np.cumsum(sizes)]).astype(np.int64),
+        x=np.array(xs, dtype=np.int64),
+        y=np.array(ys, dtype=np.int64),
+        roles=np.array(roles, dtype=np.uint8),
+    )
+
+
+def full_city() -> tuple[dict[str, Any], list[LayerArrays]]:
+    header = base_header()
+    header["blocks_x"] = 20
+    header["attribution"] = 'Line one\n"quoted" \\ tab\there'
+    header["settings"] = {"tolerance_m": {}, "zstd_level": 19}
+    header["lod"] = {"levels": []}
+    buildings = layer(
+        1,
+        [
+            (
+                0,
+                1,
+                [
+                    (0, [(0, 0), (1000, 0), (1000, 1000), (0, 1000)]),
+                    (1, [(200, 200), (200, 800), (800, 800), (800, 200)]),
+                ],
+            ),
+            (0, 999, [(0, [(1200, 0), (1300, 0), (1300, 100), (1200, 100)])]),
+            (
+                1,
+                3,
+                [
+                    (0, [(20500, 0), (20600, 0), (20600, 100), (20500, 100)]),
+                    (0, [(20700, 0), (20800, 0), (20800, 100), (20700, 100)]),
+                ],
+            ),
+            (-1, 4, [(0, [(0, 0), (40000, 0), (40000, 30000), (0, 30000)])]),
+        ],
+    )
+    roads = layer(
+        2,
+        [
+            (0, 5, [(0, [(0, 500), (500, 500), (900, 900)])]),
+            (0, 6, [(0, [(100, 0), (200, 0)]), (0, [(300, 0), (400, -20)])]),
+        ],
+    )
+    unknown = layer(9, [(0, 0, [(0, [(5, 5), (6, 6)])])])
+    return header, [buildings, roads, unknown]
+
+
+def full_bytes() -> bytes:
+    header, layers = full_city()
+    return city_bytes(header, layers, zstd_level=19)
+
+
+def write_golden_files() -> None:
+    """Write the golden city files (their dumps are written by hand)."""
+    GOLDEN.mkdir(parents=True, exist_ok=True)
+    (GOLDEN / "handmade.city.parquet").write_bytes(handmade_bytes())
+    (GOLDEN / "full.city.parquet").write_bytes(full_bytes())
+
+
+if __name__ == "__main__":
+    write_golden_files()

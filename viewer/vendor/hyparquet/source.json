@@ -1,0 +1,10 @@
+{
+  "name": "hyparquet",
+  "version": "1.33.1",
+  "license": "MIT",
+  "source": "https://registry.npmjs.org/hyparquet/-/hyparquet-1.33.1.tgz",
+  "integrity": "sha512-D623q+KpogNTsmb0sdWXKsi1zrgQTFf2A6MX0vKZChuG7kjA/O+ps7DDfSgGf0rs8SfFP7UqrsDYypxVmmgqZA==",
+  "files": "package/src/*, package/LICENSE",
+  "copied": "2026-11-23",
+  "changes": "src/node.js left out: it imports Node's file system and nothing else imports it"
+}

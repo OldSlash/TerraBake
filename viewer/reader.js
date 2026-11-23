@@ -1,0 +1,422 @@
+// The city file reader of the viewer: an ES module that runs unchanged in a browser and
+// under Node. Written from the city file format spec (openspec/specs/city-file-format);
+// it shares no code with the Python packages. Parquet is read with hyparquet, zstd pages
+// with fzstd. Any damage raises CityFileError, naming the row group where it can.
+
+import { parquetMetadata, parquetRead } from './vendor/hyparquet/src/index.js'
+import { deserializeTCompactProtocol } from './vendor/hyparquet/src/thrift.js'
+import { decompress } from './vendor/fzstd/index.mjs'
+
+export const FORMAT = 'citymap'
+export const FORMAT_VERSION = 0
+export const LAYER_NAMES = { 1: 'buildings', 2: 'roads_rail', 3: 'water_polygons', 4: 'water_lines', 5: 'green' }
+// Columns each layer adds, by layer code: name -> 'int' or 'bool'. Filled by the layers.
+export const LAYER_COLUMNS = {}
+
+const MAX_HEADER_BYTES = 1 << 20
+const MAX_ROW_GROUPS = 1000000
+const MAX_ROWS_PER_GROUP = 10000000
+const MAX_LIST_VALUES_PER_GROUP = 100000000
+const MAX_GROUP_BYTES = 2 ** 30
+const COMMON = ['layer', 'block', 'kind', 'x0', 'y0', 'part_sizes', 'part_roles', 'xs', 'ys']
+const LISTS = ['part_sizes', 'part_roles', 'xs', 'ys']
+const GROUP_FIELDS = ['layer', 'block', 'rows', 'start', 'length', 'crc32']
+
+export class CityFileError extends Error {
+  constructor (message, where) {
+    super(where ? `${where}: ${message}` : message)
+    this.name = 'CityFileError'
+    this.where = where || null
+  }
+}
+
+export function layerName (code) {
+  return LAYER_NAMES[code] || `layer${code}`
+}
+
+const compressors = {
+  ZSTD: (input, outputLength) => {
+    const out = decompress(input, new Uint8Array(outputLength))
+    if (out.length !== outputLength) throw new Error('zstd page has the wrong size')
+    return out
+  }
+}
+
+let crcTable = null
+export function crc32 (bytes) {
+  if (!crcTable) {
+    crcTable = new Uint32Array(256)
+    for (let n = 0; n < 256; n++) {
+      let c = n
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1
+      crcTable[n] = c >>> 0
+    }
+  }
+  let crc = 0xFFFFFFFF
+  for (let i = 0; i < bytes.length; i++) crc = crcTable[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8)
+  return (crc ^ 0xFFFFFFFF) >>> 0
+}
+
+const num = value => (typeof value === 'bigint' ? Number(value) : value)
+const isInt = value => typeof value === 'number' && Number.isInteger(value)
+
+function readHeader (metadata) {
+  const entry = (metadata.key_value_metadata || []).find(kv => kv.key === 'citymap')
+  if (!entry || typeof entry.value !== 'string') throw new CityFileError("no city file header (key 'citymap') in the file's metadata")
+  const size = new TextEncoder().encode(entry.value).length
+  if (size > MAX_HEADER_BYTES) throw new CityFileError(`header of ${size} bytes is over the limit of ${MAX_HEADER_BYTES}`)
+  let header
+  try {
+    header = JSON.parse(entry.value)
+  } catch (error) {
+    throw new CityFileError(`header is not valid JSON: ${error.message}`)
+  }
+  if (!header || typeof header !== 'object' || Array.isArray(header)) throw new CityFileError('header is not a JSON object')
+  if (header.format !== FORMAT) throw new CityFileError(`not a city file: format is ${JSON.stringify(header.format)}`)
+  if (header.format_version !== FORMAT_VERSION) throw new CityFileError(`format version ${JSON.stringify(header.format_version)} is not supported`)
+  return header
+}
+
+function chunkRange (rowGroup) {
+  let start = Infinity
+  let total = 0
+  for (const column of rowGroup.columns) {
+    const meta = column.meta_data
+    if (!meta) throw new CityFileError('column chunk without metadata')
+    let first = num(meta.data_page_offset)
+    if (meta.dictionary_page_offset !== undefined && meta.dictionary_page_offset !== null) {
+      first = Math.min(first, num(meta.dictionary_page_offset))
+    }
+    start = Math.min(start, first)
+    total += num(meta.total_compressed_size)
+  }
+  return [start, total]
+}
+
+function readGroups (header, metadata, bytes, footerStart) {
+  const groups = metadata.row_groups
+  if (groups.length > MAX_ROW_GROUPS) throw new CityFileError(`${groups.length} row groups are over the limit of ${MAX_ROW_GROUPS}`)
+  const listed = header.row_groups
+  if (!Array.isArray(listed) || listed.length !== groups.length) throw new CityFileError("the header's row group list does not match the file's row groups")
+  const out = []
+  const firstFeature = {}
+  let rowStart = 0
+  listed.forEach((entry, index) => {
+    if (!entry || typeof entry !== 'object' || !GROUP_FIELDS.every(k => isInt(entry[k]))) {
+      throw new CityFileError(`row group ${index}: header entry is incomplete`)
+    }
+    const where = `row group ${index} (layer ${layerName(entry.layer)}, block ${entry.block})`
+    const group = groups[index]
+    const rows = num(group.num_rows)
+    if (entry.rows !== rows) throw new CityFileError('row count differs from the header', where)
+    if (rows > MAX_ROWS_PER_GROUP) throw new CityFileError(`${rows} rows are over the limit`, where)
+    if (num(group.total_byte_size) > MAX_GROUP_BYTES) throw new CityFileError(`${num(group.total_byte_size)} bytes are over the limit`, where)
+    for (const column of group.columns) {
+      if (num(column.meta_data.num_values) > MAX_LIST_VALUES_PER_GROUP) throw new CityFileError('a column holds more values than the limit', where)
+    }
+    const [start, length] = chunkRange(group)
+    if (start !== entry.start || length !== entry.length) throw new CityFileError("byte range differs from the file's metadata", where)
+    if (start < 4 || start + length > footerStart) throw new CityFileError('byte range lies outside the data', where)
+    if (crc32(bytes.subarray(start, start + length)) !== entry.crc32) throw new CityFileError('checksum mismatch', where)
+    const previous = out[out.length - 1]
+    if (previous && previous.layer === entry.layer && previous.block === entry.block) throw new CityFileError('the same layer and block twice in a row', where)
+    if (previous && entry.layer < previous.layer) throw new CityFileError('layers out of order', where)
+    out.push({ layer: entry.layer, block: entry.block, rows, start, length, crc32: entry.crc32, firstFeature: firstFeature[entry.layer] || 0, rowStart, where })
+    firstFeature[entry.layer] = (firstFeature[entry.layer] || 0) + rows
+    rowStart += rows
+  })
+  return out
+}
+
+// The raw footer, parsed by hyparquet's Thrift reader alone, checked before hyparquet
+// builds its metadata from it: on some damaged schemas (a negative child count) that step
+// does not finish. The same rules as the Python reader: a consistent schema tree, leaves
+// with a known type, and as many column chunks per row group as leaves.
+function checkRawFooter (buffer, footerStart, size) {
+  const reader = { view: new DataView(buffer, 0, size - 8), offset: footerStart }
+  const raw = deserializeTCompactProtocol(reader)
+  if (reader.offset !== size - 8) throw new CityFileError('footer has bytes after its end')
+  const schema = raw.field_2
+  if (!Array.isArray(schema) || !schema.length) throw new CityFileError('footer holds no schema')
+  let position = 0
+  let leaves = 0
+  function element (depth) {
+    if (depth > 5) throw new CityFileError('schema nests too deep')
+    const item = schema[position++]
+    if (!item || typeof item !== 'object' || !(item.field_4 instanceof Uint8Array)) throw new CityFileError('schema is cut short')
+    const children = item.field_5
+    if (children !== undefined) {
+      if (!Number.isInteger(children) || children < 1 || children > schema.length) throw new CityFileError(`schema element ${position - 1}: bad number of children`)
+      for (let i = 0; i < children; i++) element(depth + 1)
+    } else {
+      if (!Number.isInteger(item.field_1) || item.field_1 < 0 || item.field_1 > 7) throw new CityFileError(`schema element ${position - 1}: leaf without a known type`)
+      leaves++
+    }
+    if (item.field_3 !== undefined && ![0, 1, 2].includes(item.field_3)) throw new CityFileError(`schema element ${position - 1}: unknown repetition`)
+  }
+  element(0)
+  if (position !== schema.length) throw new CityFileError('schema holds elements outside its tree')
+  const groups = raw.field_4
+  if (!Array.isArray(groups)) throw new CityFileError('footer holds no row groups')
+  groups.forEach((group, index) => {
+    if (!group || !Array.isArray(group.field_1) || group.field_1.length !== leaves) throw new CityFileError(`row group ${index}: wrong number of columns`)
+    for (const chunk of group.field_1) {
+      if (!chunk || typeof chunk.field_3 !== 'object' || !Array.isArray(chunk.field_3.field_3)) throw new CityFileError(`row group ${index}: column chunk without metadata`)
+    }
+  })
+}
+
+const CODECS = new Set(['UNCOMPRESSED', 'SNAPPY', 'GZIP', 'LZO', 'BROTLI', 'LZ4', 'ZSTD', 'LZ4_RAW'])
+
+// Leaf columns of the flat schema list, with their dotted paths (the root's name left out).
+function schemaLeaves (schema) {
+  const leaves = []
+  let position = 1
+  function walk (prefix, children, depth) {
+    if (depth > 4) throw new CityFileError('schema nests too deep')
+    for (let i = 0; i < children; i++) {
+      const element = schema[position++]
+      if (!element || typeof element.name !== 'string') throw new CityFileError('schema is cut short')
+      if (element.num_children > 0) walk([...prefix, element.name], element.num_children, depth + 1)
+      else leaves.push({ path: [...prefix, element.name].join('.'), type: element.type })
+    }
+  }
+  if (!schema.length || !(schema[0].num_children > 0)) throw new CityFileError('schema root has no columns')
+  walk([], schema[0].num_children, 0)
+  if (position !== schema.length) throw new CityFileError('schema holds elements outside its tree')
+  return leaves
+}
+
+// The footer's column chunk metadata checked against the schema before anything is read.
+function checkFooter (metadata) {
+  const leaves = schemaLeaves(metadata.schema)
+  let total = 0
+  metadata.row_groups.forEach((group, index) => {
+    const where = `row group ${index}`
+    if (!Array.isArray(group.columns) || group.columns.length !== leaves.length) throw new CityFileError(`${where}: wrong number of columns`)
+    const rows = num(group.num_rows)
+    if (!isInt(rows) || rows < 0) throw new CityFileError(`${where}: no row count`)
+    total += rows
+    group.columns.forEach((column, j) => {
+      const leaf = leaves[j]
+      const at = `${where}, column ${leaf.path}`
+      const meta = column.meta_data
+      if (!meta || column.file_path) throw new CityFileError(`${at}: column chunk without metadata or in another file`)
+      if (!Array.isArray(meta.path_in_schema) || meta.path_in_schema.join('.') !== leaf.path) throw new CityFileError(`${at}: path differs from the schema`)
+      if (meta.type !== leaf.type) throw new CityFileError(`${at}: type differs from the schema`)
+      if (!CODECS.has(meta.codec)) throw new CityFileError(`${at}: unknown compression`)
+      if (!Array.isArray(meta.encodings) || !meta.encodings.length || meta.encodings.some(e => e === undefined)) throw new CityFileError(`${at}: unknown encoding`)
+      if (!leaf.path.includes('.') && num(meta.num_values) !== rows) throw new CityFileError(`${at}: value count differs from the row count`)
+    })
+  })
+  if (total !== num(metadata.num_rows)) throw new CityFileError("row groups do not add up to the file's row count")
+}
+
+function checkSchema (metadata) {
+  const names = new Set(metadata.schema.map(element => element.name))
+  for (const name of COMMON) if (!names.has(name)) throw new CityFileError(`column ${name} is missing`)
+}
+
+function newPieces () {
+  return { block: [], kind: [], partCounts: [], sizes: [], roles: [], x: [], y: [], columns: {} }
+}
+
+async function readColumn (buffer, metadata, info, name) {
+  let values = null
+  await parquetRead({
+    file: buffer,
+    metadata,
+    compressors,
+    rowStart: info.rowStart,
+    rowEnd: info.rowStart + info.rows,
+    columns: [name],
+    rowFormat: 'array',
+    onComplete: rows => { values = rows.map(row => row[0]) }
+  })
+  if (!values || values.length !== info.rows) throw new CityFileError(`column ${name}: row count differs from the data`, info.where)
+  return values
+}
+
+async function readGroup (buffer, metadata, info, known, pieces) {
+  const { where } = info
+  // One column at a time, so that an error while decoding one cannot leave the reads of
+  // other columns pending.
+  const columns = {}
+  for (const name of [...COMMON, ...known]) columns[name] = await readColumn(buffer, metadata, info, name)
+  const rows = Array.from({ length: info.rows }, (_, i) => {
+    const row = {}
+    for (const name in columns) row[name] = columns[name][i]
+    return row
+  })
+  if (rows.length !== info.rows) throw new CityFileError('row count differs from the data', where)
+  for (const row of rows) {
+    if (row.layer !== info.layer || row.block !== info.block) throw new CityFileError('rows of another layer or block', where)
+    for (const name of LISTS) {
+      if (!Array.isArray(row[name])) throw new CityFileError(`column ${name} is not a list`, where)
+    }
+    const { part_sizes: sizes, part_roles: roles, xs, ys } = row
+    if (sizes.length !== roles.length) throw new CityFileError('part sizes and roles differ in length', where)
+    if (xs.length !== ys.length) throw new CityFileError('xs and ys differ in length', where)
+    if (sizes.length < 1 || sizes.some(s => !isInt(s) || s < 1)) throw new CityFileError('a feature without parts or a part without vertices', where)
+    if (roles.some(r => r !== 0 && r !== 1)) throw new CityFileError('a part role other than 0 or 1', where)
+    if (sizes.reduce((a, b) => a + b, 0) !== xs.length) throw new CityFileError('part sizes do not add up to the vertices', where)
+    if (xs[0] !== 0 || ys[0] !== 0) throw new CityFileError("a feature's first vertex is not at (x0, y0)", where)
+    pieces.block.push(row.block)
+    pieces.kind.push(row.kind)
+    pieces.partCounts.push(sizes.length)
+    for (const s of sizes) pieces.sizes.push(s)
+    for (const r of roles) pieces.roles.push(r)
+    for (let i = 0; i < xs.length; i++) {
+      pieces.x.push(xs[i] + row.x0)
+      pieces.y.push(ys[i] + row.y0)
+    }
+    for (const name of known) {
+      const value = row[name]
+      if (value === null || value === undefined) throw new CityFileError(`column ${name} is null in its own layer`, where)
+      ;(pieces.columns[name] ||= []).push(typeof value === 'bigint' ? Number(value) : value)
+    }
+  }
+}
+
+function offsets (counts) {
+  const out = new Float64Array(counts.length + 1)
+  for (let i = 0; i < counts.length; i++) out[i + 1] = out[i] + counts[i]
+  return out
+}
+
+function assemble (code, pieces) {
+  return {
+    code,
+    name: layerName(code),
+    featureCount: pieces.block.length,
+    block: Int32Array.from(pieces.block),
+    kind: Int32Array.from(pieces.kind),
+    partOffsets: offsets(pieces.partCounts),
+    vertexOffsets: offsets(pieces.sizes),
+    x: Float64Array.from(pieces.x),
+    y: Float64Array.from(pieces.y),
+    roles: Uint8Array.from(pieces.roles),
+    columns: pieces.columns
+  }
+}
+
+/**
+ * Read a whole city file from an ArrayBuffer. Returns { header, layers, rowGroups }, with
+ * layers in order of their code. Throws CityFileError for any damage.
+ */
+export async function readCity (buffer) {
+  try {
+    return await read(buffer)
+  } catch (error) {
+    if (error instanceof CityFileError) throw error
+    throw new CityFileError(`damaged file (${error && error.message ? error.message : error})`)
+  }
+}
+
+async function read (buffer) {
+  if (!(buffer instanceof ArrayBuffer)) throw new CityFileError('expected an ArrayBuffer')
+  const bytes = new Uint8Array(buffer)
+  const size = bytes.length
+  const magic = [0x50, 0x41, 0x52, 0x31]
+  if (size < 12 || magic.some((m, i) => bytes[i] !== m || bytes[size - 4 + i] !== m)) throw new CityFileError('not a Parquet file')
+  const footer = new DataView(buffer).getUint32(size - 8, true)
+  if (footer > size - 12) throw new CityFileError('footer length exceeds the file')
+  const footerStart = size - 8 - footer
+  checkRawFooter(buffer, footerStart, size)
+  const metadata = parquetMetadata(buffer)
+  checkFooter(metadata)
+  const header = readHeader(metadata)
+  const groups = readGroups(header, metadata, bytes, footerStart)
+  checkSchema(metadata)
+  const names = new Set(metadata.schema.map(element => element.name))
+  const byLayer = new Map()
+  for (const info of groups) {
+    const known = Object.keys(LAYER_COLUMNS[info.layer] || {}).filter(name => names.has(name))
+    if (!byLayer.has(info.layer)) byLayer.set(info.layer, { known, pieces: newPieces() })
+    await readGroup(buffer, metadata, info, known, byLayer.get(info.layer).pieces)
+  }
+  const layers = [...byLayer.keys()].sort((a, b) => a - b).map(code => assemble(code, byLayer.get(code).pieces))
+  return { header, layers, rowGroups: groups }
+}
+
+// ----------------------------------------------------------------------- canonical dump
+
+export function dumpString (text) {
+  let out = '"'
+  for (const char of text) {
+    const code = char.codePointAt(0)
+    if (char === '"') out += '\\"'
+    else if (char === '\\') out += '\\\\'
+    else if (char === '\b') out += '\\b'
+    else if (char === '\f') out += '\\f'
+    else if (char === '\n') out += '\\n'
+    else if (char === '\r') out += '\\r'
+    else if (char === '\t') out += '\\t'
+    else if (code < 0x20) out += '\\u' + code.toString(16).padStart(4, '0')
+    else out += char
+  }
+  return out + '"'
+}
+
+export function dumpValue (value) {
+  if (value === null || value === undefined) return 'null'
+  if (typeof value === 'boolean') return value ? 'true' : 'false'
+  if (typeof value === 'bigint') value = Number(value)
+  if (typeof value === 'number') {
+    if (Number.isInteger(value) && Math.abs(value) < 2 ** 53) return String(value === 0 ? 0 : value)
+    const view = new DataView(new ArrayBuffer(8))
+    view.setFloat64(0, value, false)
+    let hex = ''
+    for (let i = 0; i < 8; i++) hex += view.getUint8(i).toString(16).padStart(2, '0')
+    return 'f64:' + hex
+  }
+  if (typeof value === 'string') return dumpString(value)
+  throw new Error(`no dump notation for ${typeof value}`)
+}
+
+function leaves (value, path, out) {
+  if (Array.isArray(value)) {
+    if (value.length === 0) out.push([path, '[]'])
+    value.forEach((item, i) => leaves(item, path ? `${path}.${i}` : String(i), out))
+  } else if (value !== null && typeof value === 'object') {
+    const keys = Object.keys(value)
+    if (keys.length === 0) out.push([path, '{}'])
+    for (const key of keys) leaves(value[key], path ? `${path}.${key}` : key, out)
+  } else {
+    out.push([path, dumpValue(value)])
+  }
+  return out
+}
+
+const byCodePoint = (a, b) => {
+  const x = [...a]
+  const y = [...b]
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const d = x[i].codePointAt(0) - y[i].codePointAt(0)
+    if (d) return d
+  }
+  return x.length - y.length
+}
+
+/** The canonical dump of a city, as text with a newline after every line. */
+export function dumpCity (city) {
+  const lines = ['citymap-dump 0']
+  for (const [path, value] of leaves(city.header, '', []).sort((a, b) => byCodePoint(a[0], b[0]))) {
+    lines.push(`header ${path} ${value}`)
+  }
+  for (const layer of city.layers) {
+    const known = Object.keys(layer.columns).sort(byCodePoint)
+    lines.push(`layer ${layer.name} ${layer.code} ${layer.featureCount}`)
+    for (let f = 0; f < layer.featureCount; f++) {
+      lines.push(`feature ${f} block ${layer.block[f]} kind ${layer.kind[f]}`)
+      for (const name of known) lines.push(`attr ${name} ${dumpValue(layer.columns[name][f])}`)
+      for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
+        const first = layer.vertexOffsets[p]
+        const last = layer.vertexOffsets[p + 1]
+        lines.push(`part ${layer.roles[p] === 1 ? 'hole' : 'outer'} ${last - first}`)
+        for (let v = first; v < last; v++) lines.push(`vertex ${layer.x[v]} ${layer.y[v]}`)
+      }
+    }
+  }
+  return lines.join('\n') + '\n'
+}

@@ -1,0 +1,264 @@
+"""Reading a city file into flat arrays.
+
+Every check the format asks for runs before the data it guards is decoded: the header's
+size, the row group count, rows, list values and uncompressed size against the limits,
+the byte range and CRC-32 of each row group, the column types, and the consistency of the
+lists. Any damage raises `CityFileError`, naming the row group where it can; no other
+exception leaves `read_city`.
+"""
+
+from __future__ import annotations
+
+import json
+import zlib
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from citymap.errors import CityFileError
+from citymap.footer import rebuild_footer
+from citymap.schema import (
+    COMMON_FIELDS,
+    COMMON_NAMES,
+    FORMAT,
+    FORMAT_VERSION,
+    HEADER_KEY,
+    LAYER_COLUMNS,
+    MAX_GROUP_BYTES,
+    MAX_HEADER_BYTES,
+    MAX_LIST_VALUES_PER_GROUP,
+    MAX_ROW_GROUPS,
+    MAX_ROWS_PER_GROUP,
+    layer_name,
+)
+from citymap.types import CityFile, LayerArrays, RowGroupInfo
+from citymap.writer import chunk_range
+
+_GROUP_FIELDS = ("layer", "block", "rows", "start", "length", "crc32")
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _header(metadata: Any) -> dict[str, Any]:
+    entries = metadata.metadata or {}
+    raw = entries.get(HEADER_KEY)
+    if raw is None:
+        raise CityFileError("no city file header (key 'citymap') in the file's metadata")
+    if len(raw) > MAX_HEADER_BYTES:
+        raise CityFileError(f"header of {len(raw)} bytes is over the limit of {MAX_HEADER_BYTES}")
+    try:
+        header = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError) as error:
+        raise CityFileError(f"header is not valid JSON: {error}") from error
+    if not isinstance(header, dict):
+        raise CityFileError("header is not a JSON object")
+    if header.get("format") != FORMAT:
+        raise CityFileError(f"not a city file: format is {header.get('format')!r}")
+    if header.get("format_version") != FORMAT_VERSION:
+        raise CityFileError(f"format version {header.get('format_version')!r} is not supported")
+    return header
+
+
+def _groups(header: dict[str, Any], metadata: Any, size: int, data: bytes) -> list[RowGroupInfo]:
+    listed = header.get("row_groups")
+    count = metadata.num_row_groups
+    if count > MAX_ROW_GROUPS:
+        raise CityFileError(f"{count} row groups are over the limit of {MAX_ROW_GROUPS}")
+    if not isinstance(listed, list) or len(listed) != count:
+        raise CityFileError("the header's row group list does not match the file's row groups")
+    footer_start = size - 8 - int.from_bytes(data[-8:-4], "little")
+    groups: list[RowGroupInfo] = []
+    first_feature: dict[int, int] = {}
+    for index, entry in enumerate(listed):
+        if not isinstance(entry, dict) or not all(_is_int(entry.get(k)) for k in _GROUP_FIELDS):
+            raise CityFileError(f"row group {index}: header entry is incomplete")
+        layer, block = entry["layer"], entry["block"]
+        where = f"row group {index} (layer {layer_name(layer)}, block {block})"
+        row_group = metadata.row_group(index)
+        if entry["rows"] != row_group.num_rows:
+            raise CityFileError("row count differs from the header", where)
+        if row_group.num_rows > MAX_ROWS_PER_GROUP:
+            raise CityFileError(f"{row_group.num_rows} rows are over the limit", where)
+        if row_group.total_byte_size > MAX_GROUP_BYTES:
+            raise CityFileError(f"{row_group.total_byte_size} bytes are over the limit", where)
+        for column in range(row_group.num_columns):
+            if row_group.column(column).num_values > MAX_LIST_VALUES_PER_GROUP:
+                raise CityFileError("a column holds more values than the limit", where)
+        start, length = chunk_range(row_group)
+        if (start, length) != (entry["start"], entry["length"]):
+            raise CityFileError("byte range differs from the file's metadata", where)
+        if start < 4 or start + length > footer_start:
+            raise CityFileError("byte range lies outside the data", where)
+        if zlib.crc32(data[start : start + length]) != entry["crc32"]:
+            raise CityFileError("checksum mismatch", where)
+        if groups and (layer, block) == (groups[-1].layer, groups[-1].block):
+            raise CityFileError("the same layer and block twice in a row", where)
+        if groups and layer < groups[-1].layer:
+            raise CityFileError("layers out of order", where)
+        groups.append(
+            RowGroupInfo(
+                layer,
+                block,
+                row_group.num_rows,
+                start,
+                length,
+                entry["crc32"],
+                first_feature.get(layer, 0),
+            )
+        )
+        first_feature[layer] = first_feature.get(layer, 0) + row_group.num_rows
+    return groups
+
+
+def _check_schema(schema: pa.Schema) -> None:
+    for field in COMMON_FIELDS:
+        index = schema.get_field_index(field.name)
+        if index < 0:
+            raise CityFileError(f"column {field.name} is missing")
+        if not schema.field(index).type.equals(field.type, check_metadata=False):
+            raise CityFileError(f"column {field.name} has type {schema.field(index).type}")
+
+
+def _list_parts(column: pa.ChunkedArray, where: str, name: str) -> tuple[np.ndarray, np.ndarray]:
+    array = column.combine_chunks()
+    if not isinstance(array, pa.ListArray) or array.null_count:
+        raise CityFileError(f"column {name} is not a list without nulls", where)
+    offsets = array.offsets.to_numpy().astype(np.int64)
+    values = array.values.to_numpy(zero_copy_only=False).astype(np.int64)
+    return offsets - offsets[0], values[offsets[0] : offsets[-1]] if len(offsets) else values
+
+
+def _read_group(
+    parquet: pq.ParquetFile, index: int, info: RowGroupInfo, schema: pa.Schema
+) -> dict[str, Any]:
+    where = f"row group {index} (layer {layer_name(info.layer)}, block {info.block})"
+    known = [
+        c.name for c in LAYER_COLUMNS.get(info.layer, ()) if schema.get_field_index(c.name) >= 0
+    ]
+    table = parquet.read_row_group(index, columns=[*COMMON_NAMES, *known])
+    rows = table.num_rows
+    layer = table.column("layer").to_numpy().astype(np.int64)
+    block = table.column("block").to_numpy().astype(np.int64)
+    if rows and (np.any(layer != info.layer) or np.any(block != info.block)):
+        raise CityFileError("rows of another layer or block", where)
+    size_offsets, sizes = _list_parts(table.column("part_sizes"), where, "part_sizes")
+    role_offsets, roles = _list_parts(table.column("part_roles"), where, "part_roles")
+    x_offsets, xs = _list_parts(table.column("xs"), where, "xs")
+    y_offsets, ys = _list_parts(table.column("ys"), where, "ys")
+    if not np.array_equal(size_offsets, role_offsets):
+        raise CityFileError("part sizes and roles differ in length", where)
+    if not np.array_equal(x_offsets, y_offsets):
+        raise CityFileError("xs and ys differ in length", where)
+    if np.any(np.diff(size_offsets) < 1) or np.any(sizes < 1):
+        raise CityFileError("a feature without parts or a part without vertices", where)
+    if np.any(np.isin(roles, [0, 1], invert=True)):
+        raise CityFileError("a part role other than 0 or 1", where)
+    part_sum = np.add.reduceat(sizes, size_offsets[:-1]) if rows else np.zeros(0, np.int64)
+    if not np.array_equal(part_sum, np.diff(x_offsets)):
+        raise CityFileError("part sizes do not add up to the vertices", where)
+    if rows and (np.any(xs[x_offsets[:-1]] != 0) or np.any(ys[y_offsets[:-1]] != 0)):
+        raise CityFileError("a feature's first vertex is not at (x0, y0)", where)
+    counts = np.diff(x_offsets)
+    x = xs + np.repeat(table.column("x0").to_numpy().astype(np.int64), counts)
+    y = ys + np.repeat(table.column("y0").to_numpy().astype(np.int64), counts)
+    columns: dict[str, np.ndarray] = {}
+    for name in known:
+        column = table.column(name)
+        if column.null_count:
+            raise CityFileError(f"column {name} is null in its own layer", where)
+        columns[name] = column.to_numpy()
+    return {
+        "block": block,
+        "kind": table.column("kind").to_numpy().astype(np.int64),
+        "part_counts": np.diff(size_offsets),
+        "sizes": sizes,
+        "roles": roles,
+        "x": x,
+        "y": y,
+        "columns": columns,
+    }
+
+
+def _assemble(code: int, pieces: list[dict[str, Any]]) -> LayerArrays:
+    def cat(key: str) -> np.ndarray:
+        arrays = [p[key] for p in pieces]
+        return np.concatenate(arrays) if arrays else np.zeros(0, np.int64)
+
+    names = pieces[0]["columns"].keys() if pieces else []
+    return LayerArrays(
+        code=code,
+        block=cat("block"),
+        kind=cat("kind"),
+        part_offsets=np.concatenate([[0], np.cumsum(cat("part_counts"))]).astype(np.int64),
+        vertex_offsets=np.concatenate([[0], np.cumsum(cat("sizes"))]).astype(np.int64),
+        x=cat("x"),
+        y=cat("y"),
+        roles=cat("roles").astype(np.uint8),
+        columns={n: np.concatenate([p["columns"][n] for p in pieces]) for n in names},
+    )
+
+
+def _physical(type_: pa.DataType) -> tuple[int, ...]:
+    if pa.types.is_boolean(type_):
+        return (0,)
+    if pa.types.is_int64(type_) or pa.types.is_uint64(type_):
+        return (2,)
+    return (1,)
+
+
+def _allowed_leaves() -> dict[str, tuple[int, ...]]:
+    """The leaf columns a city file may hold that this reader reads, with their Parquet
+    physical types."""
+    allowed: dict[str, tuple[int, ...]] = {}
+    for field in COMMON_FIELDS:
+        path = f"{field.name}.list.element" if pa.types.is_list(field.type) else field.name
+        element = field.type.value_type if pa.types.is_list(field.type) else field.type
+        allowed[path] = _physical(element)
+    for columns in LAYER_COLUMNS.values():
+        for column in columns:
+            allowed[column.name] = _physical(column.type)
+    return allowed
+
+
+def read_city(source: Path | bytes) -> CityFile:
+    """Read a whole city file. Raises `CityFileError` for any damage."""
+    try:
+        data = source if isinstance(source, bytes) else Path(source).read_bytes()
+    except OSError as error:
+        raise CityFileError(f"cannot read {source}: {error}") from error
+    try:
+        return _read(data)
+    except CityFileError:
+        raise
+    except Exception as error:  # noqa: BLE001 - nothing but CityFileError may leave
+        raise CityFileError(f"damaged file ({type(error).__name__}: {error})") from error
+
+
+def _read(data: bytes) -> CityFile:
+    size = len(data)
+    if size < 12 or data[:4] != b"PAR1" or data[-4:] != b"PAR1":
+        raise CityFileError("not a Parquet file")
+    footer = int.from_bytes(data[-8:-4], "little")
+    if footer > size - 12:
+        raise CityFileError("footer length exceeds the file")
+    rebuilt, leaves = rebuild_footer(data)
+    allowed = _allowed_leaves()
+    for leaf in leaves:
+        if leaf.path in allowed and leaf.physical not in allowed[leaf.path]:
+            raise CityFileError(f"column {leaf.path} has physical type {leaf.physical}")
+    parquet = pq.ParquetFile(pa.BufferReader(rebuilt))
+    metadata = parquet.metadata
+    header = _header(metadata)
+    groups = _groups(header, metadata, size, data)
+    schema = parquet.schema_arrow
+    _check_schema(schema)
+    pieces: dict[int, list[dict[str, Any]]] = {}
+    for index, info in enumerate(groups):
+        pieces.setdefault(info.layer, []).append(_read_group(parquet, index, info, schema))
+    layers = {layer_name(code): _assemble(code, pieces[code]) for code in sorted(pieces)}
+    return CityFile(header=header, layers=layers, row_groups=groups)

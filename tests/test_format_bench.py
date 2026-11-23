@@ -1,5 +1,6 @@
-"""The measurement prototypes in experiments/format-bench: every candidate reads back
-exactly what it was given."""
+"""The measurement prototype in experiments/format-bench: the chosen form, Parquet with
+our schema, reads back exactly what it was given. (The prototype of the container of our
+own was deleted once the format was chosen; its numbers stay in docs/reports/M1-format.md.)"""
 
 from __future__ import annotations
 
@@ -11,12 +12,10 @@ import duckdb
 import numpy as np
 import pytest
 
-import candidate_a
 import candidate_b
 import references
 from bench import concatenate, duckdb_check
 from layers import Block, LayerArrays
-from varint import VarintError, varint_decode, varint_encode, zigzag_decode, zigzag_encode
 
 NAMES = ["height_dm"]
 
@@ -55,33 +54,6 @@ def synthetic_city(seed: int) -> list[Block]:
         )
         blocks.append(Block(1, b, 0, b * 20_000, 0, arrays))
     return blocks
-
-
-@pytest.mark.parametrize("seed", [1, 2, 3, 4, 5])
-@pytest.mark.parametrize("variant", candidate_a.VARIANTS, ids=lambda v: v.name)
-@pytest.mark.parametrize("level", [3, 19])
-def test_candidate_a_reads_back_exactly(
-    tmp_path: Path, seed: int, variant: candidate_a.Variant, level: int
-) -> None:
-    blocks = synthetic_city(seed)
-    path = tmp_path / "city.cmap"
-    candidate_a.write(path, {"block_units": 20_000}, blocks, variant, level)
-    _, back = candidate_a.read(path, NAMES, variant)
-    assert len(back) == len(blocks)
-    for written, read in zip(blocks, back, strict=True):
-        assert read.arrays.equals(written.arrays)
-
-
-def test_candidate_a_checksum_catches_a_changed_byte(tmp_path: Path) -> None:
-    blocks = synthetic_city(1)
-    path = tmp_path / "city.cmap"
-    variant = candidate_a.VARIANTS[0]
-    candidate_a.write(path, {"block_units": 20_000}, blocks, variant, 3)
-    data = bytearray(path.read_bytes())
-    data[-3] ^= 0xFF
-    path.write_bytes(bytes(data))
-    with pytest.raises(ValueError, match="checksum"):
-        candidate_a.read(path, NAMES, variant)
 
 
 @pytest.mark.parametrize("seed", [1, 2, 3, 4, 5])
@@ -126,17 +98,6 @@ def test_flat_reference_is_aligned_and_exact(tmp_path: Path) -> None:
     back, offsets = references.read_flat(path)
     assert all(o % 8 == 0 for o in offsets)
     assert back.equals(arrays)
-
-
-def test_varints_round_trip_and_refuse_bad_input() -> None:
-    rng = np.random.default_rng(5)
-    values = rng.integers(-(2**31), 2**31 - 1, 10_000)
-    encoded = varint_encode(zigzag_encode(values))
-    assert np.array_equal(zigzag_decode(varint_decode(encoded, len(values))), values)
-    with pytest.raises(VarintError):
-        varint_decode(b"\xff\xff\xff\xff\xff\x01", 1)  # six bytes
-    with pytest.raises(VarintError):
-        varint_decode(encoded[:-1], len(values))  # cut short
 
 
 @pytest.mark.realdata

@@ -64,3 +64,13 @@ the tool, for example inside a game or an installer:
 4. the terms given to the receiver allow changing the work for their own use and reverse
    engineering to debug such changes.
 
+
+## Viewer libraries
+
+Copied into `viewer/vendor/`, each folder with the library's own licence file and a
+`source.json` naming its version, source and integrity hash.
+
+| Library | Version | Licence | Used for |
+|---|---|---|---|
+| hyparquet | 1.33.1 | MIT | reading the city file (Parquet) in the browser and under Node |
+| fzstd | 0.1.1 | MIT | zstd pages of the city file |

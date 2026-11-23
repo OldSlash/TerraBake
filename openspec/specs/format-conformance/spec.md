@@ -1,0 +1,79 @@
+# format-conformance Specification
+
+## Purpose
+
+Proves that the city file format can be read from its description alone: a second reader
+in another language, golden files with hand-written dumps, and a check that both readers
+agree on every file.
+
+## Requirements
+
+### Requirement: Independent reader
+
+The repository SHALL hold a second reader of the city file in JavaScript, in the viewer's
+folder, written from the format specification and sharing no code with the Python
+packages. It SHALL run unchanged in a browser and under Node.
+
+#### Scenario: No shared code
+
+- **WHEN** the viewer's folder is searched for imports
+- **THEN** nothing in it imports from `src/`
+
+#### Scenario: Same module in both places
+
+- **WHEN** the reader is loaded by the viewer page and by the Node dump tool
+- **THEN** both load the same file without a build step
+
+### Requirement: Both readers print the canonical dump
+
+The Python side SHALL print the canonical dump with `citybake dump <file>`, and the
+JavaScript side with `node viewer/tools/dump.mjs <file>`.
+
+#### Scenario: Dump to standard output
+
+- **WHEN** either command is run on a city file
+- **THEN** it writes the canonical dump to standard output and exits with code 0
+
+#### Scenario: Damaged file
+
+- **WHEN** either command is run on a damaged file
+- **THEN** it prints one error line naming the block where it can and exits with code 1
+
+### Requirement: Golden files
+
+`testdata/` SHALL hold small synthetic city files, each with its expected dump written by
+hand, covering every header field, a polygon with a hole, a feature with several outer
+rings, a feature in the whole-map block and an unknown code. At least one golden file
+SHALL be assembled in a test directly from the specification, without the writer.
+
+#### Scenario: Golden file reads as written
+
+- **WHEN** each golden file is dumped by either reader
+- **THEN** the output equals its hand-written dump byte for byte
+
+#### Scenario: Bytes of a golden file change
+
+- **WHEN** a change to the writer alters the bytes it produces for a golden city
+- **THEN** a test fails, because a change of bytes is a change of the format
+
+### Requirement: Damaged variants
+
+For each golden file the tests SHALL derive damaged variants: truncated at every byte of
+the header and at sampled bytes beyond, one changed byte per block, and counts set out of
+range. Both readers SHALL reject each variant with their error and nothing else.
+
+#### Scenario: Both readers reject
+
+- **WHEN** a damaged variant is read by each reader
+- **THEN** each raises its format error, and no other error, crash or hang occurs
+
+### Requirement: Readers agree on every file
+
+A conformance test SHALL dump every golden file and every baked city file present with
+both readers and SHALL fail when the two dumps differ, naming the file and the first
+differing line.
+
+#### Scenario: Disagreement found
+
+- **WHEN** the two readers differ on one vertex of one file
+- **THEN** the test fails and shows the file name and the first line that differs
