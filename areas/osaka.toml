@@ -1,0 +1,17 @@
+# Osaka, centre: about 10 x 10 km around 34.686 N 135.505 E.
+# The box is 5 km to each side of the centre, measured with the WGS84 radii at the
+# centre latitude.
+#
+# Checked on openstreetmap.org (its search) on 2026-11-23: these landmarks of the
+# area's visual checklist lie inside the box.
+# - Nakanoshima 34.68991 N 135.48810 E
+# - Tosabori River 34.69279 N 135.49703 E
+# - Osaka Castle 34.68718 N 135.52540 E
+# - Dotonbori 34.66903 N 135.50157 E
+# - Kyocera Dome Osaka 34.66930 N 135.47609 E
+# - Bentencho Station, toward the port 34.66863 N 135.46213 E
+
+name = "Osaka, centre"
+
+# west, south, east, north in WGS84 degrees
+box = [135.4504, 34.6409, 135.5596, 34.7311]

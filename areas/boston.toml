@@ -1,0 +1,19 @@
+# Boston, centre: about 10 x 10 km around 42.355 N 71.07 W.
+# The box is 5 km to each side of the centre, measured with the WGS84 radii at the
+# centre latitude.
+#
+# Checked on openstreetmap.org (its search) on 2026-11-23: these landmarks of the
+# area's visual checklist lie inside the box.
+# - Boston Common 42.35504 N 71.06607 W
+# - Frog Pond 42.35609 N 71.06571 W
+# - Boston Public Garden 42.35409 N 71.07004 W
+# - Longfellow Bridge 42.36146 N 71.07460 W
+# - Harvard Bridge 42.35455 N 71.09130 W
+# - Charles River 42.36936 N 71.06157 W
+# - One Financial Center 42.35241 N 71.05639 W
+# - Commonwealth Avenue, Back Bay 42.34921 N 71.09908 W
+
+name = "Boston, centre"
+
+# west, south, east, north in WGS84 degrees
+box = [-71.1307, 42.31, -71.0093, 42.4]

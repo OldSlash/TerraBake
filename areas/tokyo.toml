@@ -1,0 +1,17 @@
+# Tokyo, around the Imperial Palace: about 10 x 10 km around 35.685 N 139.753 E.
+# The box is 5 km to each side of the centre, measured with the WGS84 radii at the
+# centre latitude.
+#
+# Checked on openstreetmap.org (its search) on 2026-11-23: these landmarks of the
+# area's visual checklist lie inside the box.
+# - Tokyo Imperial Palace 35.68385 N 139.75069 E
+# - Nijubashi 35.68022 N 139.75360 E
+# - Tokyo Station 35.68081 N 139.76479 E
+# - Edobashi Junction, Shuto Expressway 35.68230 N 139.77739 E
+# - Marunouchi Building 35.68119 N 139.76386 E
+# - Tsukishima, dense small houses 35.66323 N 139.78226 E
+
+name = "Tokyo, around the Imperial Palace"
+
+# west, south, east, north in WGS84 degrees
+box = [139.6978, 35.6399, 139.8082, 35.7301]
