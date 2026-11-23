@@ -1,0 +1,9 @@
+# Bake settings.
+
+# Simplification tolerance per layer, in metres. Starting values, to be revisited from
+# pictures; they are settings, not part of the format.
+[tolerance_m]
+buildings = 0.3
+roads_rail = 1.0
+water = 1.0
+green = 2.0
