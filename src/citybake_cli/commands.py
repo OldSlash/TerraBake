@@ -98,6 +98,44 @@ def _run_dump(args: argparse.Namespace) -> int:
     return 0
 
 
+def _configure_bake(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("areas", nargs="*", help="area names, as fetched")
+    parser.add_argument("--all", action="store_true", help="bake every area in the areas folder")
+    parser.add_argument("--layers", help="comma-separated layers to bake (default: all)")
+    parser.add_argument("--ids", action="store_true", help="also write the ids side file")
+    parser.add_argument(
+        "--settings", type=Path, default=Path("bake.toml"), help="bake settings (bake.toml)"
+    )
+    _add_dirs(parser)
+
+
+def _run_bake(args: argparse.Namespace) -> int:
+    from citybake_cli.bake import run_bake
+
+    layers = [n.strip() for n in args.layers.split(",") if n.strip()] if args.layers else None
+    for key in _area_keys(args):
+        run_bake(key, args.data_dir, args.settings, layers=layers, write_ids=args.ids)
+    return 0
+
+
+def _configure_stats(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("file", type=Path, help="a city file (.city.parquet)")
+
+
+def _run_stats(args: argparse.Namespace) -> int:
+    import json
+    import sys
+
+    from citybake_cli.bake import stats_of
+
+    try:
+        data = args.file.read_bytes()
+    except OSError as error:
+        raise CliError(f"cannot read {args.file}: {error}") from error
+    sys.stdout.write(json.dumps(stats_of(data), indent=1) + chr(10))
+    return 0
+
+
 COMMANDS: tuple[Command, ...] = (
     Command(
         name="fetch",
@@ -116,5 +154,17 @@ COMMANDS: tuple[Command, ...] = (
         help="print the canonical dump of a city file",
         configure=_configure_dump,
         run=_run_dump,
+    ),
+    Command(
+        name="bake",
+        help="bake fetched areas into city files with report and notice",
+        configure=_configure_bake,
+        run=_run_bake,
+    ),
+    Command(
+        name="stats",
+        help="print the size figures of a city file",
+        configure=_configure_stats,
+        run=_run_stats,
     ),
 )

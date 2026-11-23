@@ -20,9 +20,9 @@ from citybake_cli.main import main
 from citymap import CityFileError, CitymapError, LayerArrays, city_bytes, dump, read_city
 from citymap.dump import dump_value
 from citymap.schema import HEADER_KEY
-from golden_cities import GOLDEN, full_bytes, full_city, handmade_bytes, layer
+from golden_cities import GOLDEN, buildings_bytes, full_bytes, full_city, handmade_bytes, layer
 
-GOLDEN_NAMES = ["handmade", "full"]
+GOLDEN_NAMES = ["handmade", "full", "buildings"]
 
 
 def same_layer(a: LayerArrays, b: LayerArrays) -> bool:
@@ -110,9 +110,10 @@ def test_handmade_golden_file_is_assembled_from_the_spec() -> None:
     assert handmade_bytes() == (GOLDEN / "handmade.city.parquet").read_bytes()
 
 
-def test_writer_bytes_for_the_golden_city_do_not_change() -> None:
+def test_writer_bytes_for_the_golden_cities_do_not_change() -> None:
     # A change in these bytes is a change of the format: it goes through the spec.
     assert full_bytes() == (GOLDEN / "full.city.parquet").read_bytes()
+    assert buildings_bytes() == (GOLDEN / "buildings.city.parquet").read_bytes()
 
 
 def test_same_file_same_dump() -> None:

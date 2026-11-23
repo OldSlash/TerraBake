@@ -1,0 +1,78 @@
+citymap-dump 0
+header attribution "© Example contributors"
+header block_m 2000
+header blocks_x 1
+header box.0 10
+header box.1 50
+header box.2 f64:4024333333333333
+header box.3 f64:40490ccccccccccd
+header format "citymap"
+header format_version 0
+header layers.buildings 1
+header license "ODbL-1.0"
+header m_per_degree.0 f64:40f1814800000000
+header m_per_degree.1 f64:40fb260400000000
+header origin.0 10
+header origin.1 50
+header release "2099-01-01.0"
+header row_groups.0.block 0
+header row_groups.0.crc32 3380495956
+header row_groups.0.layer 1
+header row_groups.0.length 986
+header row_groups.0.rows 5
+header row_groups.0.start 4
+header settings.zstd_level 19
+header tool.name "citybake"
+header tool.version "0.1.0"
+header unit_m f64:3fb999999999999a
+layer buildings 1 5
+feature 0 block 0 kind 1
+attr has_parts true
+attr height_dm 125
+attr height_source 1
+attr min_height_dm 40
+part outer 4
+vertex 0 0
+vertex 100 0
+vertex 100 100
+vertex 0 100
+feature 1 block 0 kind 2
+attr has_parts false
+attr height_dm 120
+attr height_source 2
+attr min_height_dm 0
+part outer 4
+vertex 200 0
+vertex 300 0
+vertex 300 100
+vertex 200 100
+feature 2 block 0 kind 0
+attr has_parts false
+attr height_dm 200
+attr height_source 3
+attr min_height_dm 0
+part outer 4
+vertex 400 0
+vertex 500 0
+vertex 500 100
+vertex 400 100
+feature 3 block 0 kind 8
+attr has_parts false
+attr height_dm 60
+attr height_source 4
+attr min_height_dm 0
+part outer 4
+vertex 600 0
+vertex 700 0
+vertex 700 100
+vertex 600 100
+feature 4 block 0 kind 9
+attr has_parts false
+attr height_dm 30
+attr height_source 0
+attr min_height_dm 0
+part outer 4
+vertex 800 0
+vertex 900 0
+vertex 900 100
+vertex 800 100

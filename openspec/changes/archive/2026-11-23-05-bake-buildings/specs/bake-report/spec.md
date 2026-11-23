@@ -1,0 +1,59 @@
+# Spec Delta
+
+## Purpose
+
+Makes every bake accountable and measurable: each input feature is traced to the file or
+to a named reason for dropping it, and every size, time and memory figure of the project
+comes from this report.
+
+## ADDED Requirements
+
+### Requirement: Every input feature accounted for
+
+For each layer the report SHALL give the features read, the features written, and the
+features dropped by named reason; written plus dropped SHALL equal read.
+
+#### Scenario: Counts add up
+
+- **WHEN** a bake report is read
+- **THEN** for every layer, written plus the sum of all drop reasons equals read
+
+### Requirement: Building figures
+
+The report SHALL give buildings by height source and by data source, and vertices per
+building as median, mean and 95th percentile before and after simplification.
+
+#### Scenario: Height sources add up
+
+- **WHEN** the building section of a report is read
+- **THEN** the counts per height source add up to the buildings written
+
+### Requirement: Size figures
+
+The report SHALL give bytes per layer and per column, raw and stored, and bytes per
+building, per building vertex, per line vertex and per square kilometre.
+
+#### Scenario: Sizes add up
+
+- **WHEN** the size section is read
+- **THEN** the stored bytes of all layers plus the header equal the file size
+
+### Requirement: Run figures
+
+The report SHALL give the time of each step, the peak memory as seen by Python's and
+Arrow's allocators, the settings used, the release and the tool version.
+
+#### Scenario: Steps timed
+
+- **WHEN** the run section is read
+- **THEN** it has a time for each step of the fixed order that ran
+
+### Requirement: Sizes of an existing file
+
+`citybake stats <file>` SHALL print the size figures of an existing city file without
+its report.
+
+#### Scenario: Stats agree with the report
+
+- **WHEN** `citybake stats` is run on a freshly baked file
+- **THEN** its figures equal the size section of that bake's report

@@ -20,6 +20,7 @@ import shapely
 
 from citybake.errors import CitybakeError
 from citybake.projection import LocalProjection
+from citybake.timing import StepTimer
 
 ROLE_OUTER = 0
 ROLE_HOLE = 1
@@ -358,12 +359,18 @@ class _Form:
     part_ok: np.ndarray
 
 
-def _polygon_form(parts: np.ndarray, part_feature: np.ndarray, unit: float) -> _Form:
-    ring_feature, roles, offsets, coords = polygon_rings(parts, part_feature)
-    x = round_half_away(coords[:, 0], unit)
-    y = round_half_away(coords[:, 1], unit)
-    x, y, offsets, _ = clean(x, y, offsets, closed=True)
-    return _Form(ring_feature, roles, offsets, x, y, rings_valid(x, y, offsets))
+def _polygon_form(
+    parts: np.ndarray, part_feature: np.ndarray, unit: float, timer: StepTimer
+) -> _Form:
+    with timer.step("round"):
+        ring_feature, roles, offsets, coords = polygon_rings(parts, part_feature)
+        x = round_half_away(coords[:, 0], unit)
+        y = round_half_away(coords[:, 1], unit)
+    with timer.step("clean"):
+        x, y, offsets, _ = clean(x, y, offsets, closed=True)
+    with timer.step("validate"):
+        valid = rings_valid(x, y, offsets)
+    return _Form(ring_feature, roles, offsets, x, y, valid)
 
 
 def _line_form(parts: np.ndarray, part_feature: np.ndarray, unit: float) -> _Form:
@@ -433,56 +440,85 @@ def _assemble(
     )
 
 
+def finish_polygons(
+    parts: np.ndarray,
+    part_feature: np.ndarray,
+    features: int,
+    unit: float,
+    tolerance: float,
+    timer: StepTimer | None = None,
+) -> tuple[FlatGeometry, np.ndarray, np.ndarray]:
+    """Single polygons (in metres) of `features` features through simplify, round, clean,
+    validate (with the unsimplified fallback) and wind.
+
+    Returns the flat geometry, whose `source_index` is the feature number, the features
+    kept, and the features kept in their unsimplified form.
+    """
+    timer = timer or StepTimer()
+    with timer.step("simplify"):
+        simplified = (
+            shapely.simplify(parts, tolerance, preserve_topology=False) if tolerance > 0 else parts
+        )
+        kept_simplified = ~shapely.is_empty(simplified)
+    forms = [
+        _polygon_form(simplified[kept_simplified], part_feature[kept_simplified], unit, timer),
+        _polygon_form(parts, part_feature, unit, timer),
+    ]
+    with timer.step("validate"):
+        ok_s = _feature_ok(forms[0], features, polygons=True)
+        # a feature whose simplified form lost a part is not valid in that form
+        parts_s = np.bincount(part_feature[kept_simplified], minlength=features)
+        parts_o = np.bincount(part_feature, minlength=features)
+        ok_s &= parts_s == parts_o
+        ok_o = _feature_ok(forms[1], features, polygons=True)
+        choice = np.where(ok_s, 0, 1)
+        kept = ok_s | ok_o
+        result = _assemble(forms, choice, kept, np.arange(features, dtype=np.int64))
+    with timer.step("wind"):
+        result.x, result.y = set_winding(result.x, result.y, result.vertex_offsets, result.roles)
+    return result, kept, kept & ~ok_s
+
+
 def bake_polygons(
     wkb: np.ndarray | list[bytes],
     projection: LocalProjection,
     unit: float,
     tolerance: float,
     whole: bool,
+    timer: StepTimer | None = None,
 ) -> FlatGeometry:
     """Polygons through every step. `whole`: keep a feature whole when its bounding-box
     centre is inside the map box (buildings); otherwise intersect it with the box."""
+    timer = timer or StepTimer()
     dropped: Counter[str] = Counter()
-    geometries = decode_and_project(wkb, projection)
-    types = shapely.get_type_id(geometries)
-    right_type = np.isin(types, (POLYGON, MULTIPOLYGON))
-    dropped[DROP_WRONG_TYPE] += int((~right_type).sum())
-    if whole:
-        inside = right_type & inside_by_box_centre(geometries, projection)
-        dropped[DROP_OUTSIDE] += int((right_type & ~inside).sum())
-    else:
-        geometries = np.where(right_type, clip_to_box(geometries, projection), geometries)
-        inside = right_type & ~shapely.is_empty(geometries)
-        dropped[DROP_OUTSIDE] += int((right_type & ~inside).sum())
-    candidates = np.flatnonzero(inside)
-    parts, part_feature = simple_parts(geometries[candidates], POLYGON)
-    if whole is False:
-        # clipping can leave only lines or points of a feature
+    with timer.step("decode"):
+        decoded = shapely.from_wkb(np.asarray(wkb, dtype=object))
+    with timer.step("project"):
+        geometries = shapely.transform(decoded, projection.forward_coords)
+    with timer.step("clip"):
+        types = shapely.get_type_id(geometries)
+        right_type = np.isin(types, (POLYGON, MULTIPOLYGON))
+        dropped[DROP_WRONG_TYPE] += int((~right_type).sum())
+        if whole:
+            inside = right_type & inside_by_box_centre(geometries, projection)
+            dropped[DROP_OUTSIDE] += int((right_type & ~inside).sum())
+        else:
+            geometries = np.where(right_type, clip_to_box(geometries, projection), geometries)
+            inside = right_type & ~shapely.is_empty(geometries)
+            dropped[DROP_OUTSIDE] += int((right_type & ~inside).sum())
+        candidates = np.flatnonzero(inside)
+        parts, part_feature = simple_parts(geometries[candidates], POLYGON)
         has_parts = np.bincount(part_feature, minlength=len(candidates)) > 0
-        dropped[DROP_OUTSIDE] += int((~has_parts).sum())
-    features = len(candidates)
-    simplified = (
-        shapely.simplify(parts, tolerance, preserve_topology=False) if tolerance > 0 else parts
+        if whole is False:
+            # clipping can leave only lines or points of a feature
+            dropped[DROP_OUTSIDE] += int((~has_parts).sum())
+    result, kept, fallback = finish_polygons(
+        parts, part_feature, len(candidates), unit, tolerance, timer
     )
-    kept_simplified = ~shapely.is_empty(simplified)
-    forms = [
-        _polygon_form(simplified[kept_simplified], part_feature[kept_simplified], unit),
-        _polygon_form(parts, part_feature, unit),
-    ]
-    ok_s = _feature_ok(forms[0], features, polygons=True)
-    # a feature whose simplified form lost a part is not valid in that form
-    parts_s = np.bincount(part_feature[kept_simplified], minlength=features)
-    parts_o = np.bincount(part_feature, minlength=features)
-    ok_s &= parts_s == parts_o
-    ok_o = _feature_ok(forms[1], features, polygons=True)
-    choice = np.where(ok_s, 0, 1)
-    kept = ok_s | ok_o
-    has_any = parts_o > 0
-    dropped[DROP_INVALID] += int((has_any & ~kept).sum())
-    result = _assemble(forms, choice, kept, candidates)
-    result.x, result.y = set_winding(result.x, result.y, result.vertex_offsets, result.roles)
+    dropped[DROP_INVALID] += int((has_parts & ~kept).sum())
+    result.source_index = candidates[result.source_index]
     result.dropped = dropped
-    result.fallbacks = int((kept & ~ok_s).sum())
+    result.fallbacks = int(fallback.sum())
     return result
 
 

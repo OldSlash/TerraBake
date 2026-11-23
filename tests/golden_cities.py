@@ -125,11 +125,32 @@ def full_bytes() -> bytes:
     return city_bytes(header, layers, zstd_level=19)
 
 
+def buildings_city() -> tuple[dict[str, Any], list[LayerArrays]]:
+    """One building of each height source, with and without parts and a lower height."""
+    header = base_header()
+    square = [(0, 0), (100, 0), (100, 100), (0, 100)]
+    shifted = [[(x + 200 * i, y) for x, y in square] for i in range(5)]
+    buildings = layer(1, [(0, kind, [(0, shifted[i])]) for i, kind in enumerate((1, 2, 0, 8, 9))])
+    buildings.columns = {
+        "height_dm": np.array([125, 120, 200, 60, 30], dtype=np.uint16),
+        "min_height_dm": np.array([40, 0, 0, 0, 0], dtype=np.uint16),
+        "height_source": np.array([1, 2, 3, 4, 0], dtype=np.uint8),
+        "has_parts": np.array([True, False, False, False, False]),
+    }
+    return header, [buildings]
+
+
+def buildings_bytes() -> bytes:
+    header, layers = buildings_city()
+    return city_bytes(header, layers, zstd_level=19)
+
+
 def write_golden_files() -> None:
     """Write the golden city files (their dumps are written by hand)."""
     GOLDEN.mkdir(parents=True, exist_ok=True)
     (GOLDEN / "handmade.city.parquet").write_bytes(handmade_bytes())
     (GOLDEN / "full.city.parquet").write_bytes(full_bytes())
+    (GOLDEN / "buildings.city.parquet").write_bytes(buildings_bytes())
 
 
 if __name__ == "__main__":

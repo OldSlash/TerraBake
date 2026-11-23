@@ -2,8 +2,8 @@
 
 How 3DMap is built. Every change that changes what is described here updates this file in
 the same change. Status: the workspace skeleton, the fetch and the inspection of raw data,
-the bake's geometric steps, and the city file format with its two readers; no layer
-rule exists yet.
+the bake's geometric steps, the city file format with its two readers, and the bake of
+the building layer.
 
 ## Purpose and boundaries
 
@@ -76,11 +76,11 @@ checks by reading the imports of every module.
   access.
 - Depends on: `citymap`, NumPy, Shapely, `geographiclib` (planned).
 - Must not depend on: `citybake_cli`, DuckDB, pyarrow.
-- Now: the base exception `CitybakeError` and the geometric steps every layer goes
-  through (section "Geometry"): `projection` (the local plane), `geometry` (decode,
-  clip, simplify, round, clean, validate, wind, as flat arrays), `blocks` (block of each
-  feature and the Morton order inside a block), `settings` (the checked values of
-  `bake.toml`).
+- Modules: `projection` (the local plane), `geometry` (decode, clip, simplify, round,
+  clean, validate, wind, as flat arrays), `blocks` (block of each feature, the
+  whole-map block, Morton order), `settings` (the checked values of `bake.toml`),
+  `timing` (step times), `pipeline` (the bake: layers, blocks, order, attribution,
+  header), `layers/` (one module per layer: `buildings` now), `errors`.
 
 ### `citybake_cli`: the command `citybake`
 
@@ -92,7 +92,14 @@ checks by reading the imports of every module.
   `tomllib`, `urllib`); Shapely and `geographiclib` for the inspection's area and length
   figures.
 - Must not depend on: anything that the libraries would need to import back.
-- Now: `--version`, `--help`, `--debug` and two subcommands:
+- Now: `--version`, `--help`, `--debug` and these subcommands:
+  - `citybake bake <area>... | --all [--layers L,...] [--ids] [--settings bake.toml]`:
+    the area's newest fetch, checked against its manifest (every file's SHA-256, every
+    column the layers read), through the bake into `data/baked/<area>.city.parquet`,
+    `<area>.report.json`, `<area>.NOTICE.txt` and, with `--ids`, `<area>.ids.tsv` (the
+    Overture id of every feature in file order).
+  - `citybake stats <file>`: the size figures of a city file (the report's `sizes`).
+  - `citybake dump <file>`: the canonical dump.
   - `citybake fetch <area>... | --all [--force] [--source DIR] [--catalog URL]`: reads the
     current release id from Overture's STAC catalogue (`latest`), then fetches nine types
     (building, building_part, segment, connector, water, place, land, land_cover,
@@ -208,6 +215,48 @@ part, the input row of each feature, and the drops by reason.
 Measured on Tokyo's 224 624 fetched buildings at 0.1 m with 0.3 m tolerance: 223 995
 kept, 626 outside the box, 3 invalid, 7 kept unsimplified; 1 115 741 vertices; 4 s.
 
+## Bake
+
+`citybake bake` reads, `citybake.pipeline.bake` transforms, `citymap` encodes; the library
+reads no file.
+
+- **Layer registry** (`citybake.layers.LAYERS`). A layer module declares `NAME`, `CODE`,
+  `RAW_TYPE`, `COLUMNS` (the raw columns it reads), `DROP_REASONS` and
+  `bake(raw, projection, settings, timer) -> LayerOutput`. The pipeline, the input
+  checks, `--layers` and the report iterate over the registry: a new layer is a new
+  module and one entry there. Its columns in the city file are declared in
+  `citymap.schema.LAYER_COLUMNS` and in `viewer/reader.js`.
+- **Order of steps**, each timed: read, decode, project, place span boundaries (layers
+  with spans), clip, filter, simplify, round, clean, validate, wind, assign to a block,
+  sort, encode.
+- **Blocks**: block edge 2 km by default; a feature wider or taller than a block goes into
+  the whole-map block; the file's `blocks_x` gives the block grid's width.
+- **Buildings** (`citybake.layers.buildings`): dropped when underground, when the centre
+  of the bounding box lies outside the map box, or when the projected footprint is below
+  `buildings.min_area_m2` (10 m²); holes below `min_hole_area_m2` (20 m²) closed. Height:
+  `height`, else floors × `floor_height_m` (3 m), else the class default of
+  `[buildings.class_height_m]`, else `fallback_height_m` (6 m), with the source stored
+  (1 measured, 2 floors, 3 class default, 4 fallback). Lower height when above zero, the
+  parts flag, and the group code (subtype first, then class; table in the module) as
+  the layer's `kind`. Columns: `height_dm`, `min_height_dm` (decimetres),
+  `height_source`, `has_parts`.
+- **Attribution**: `citybake_cli/attribution.toml` mirrors Overture's attribution page
+  (address and date read are in it), keyed by the dataset names found in `sources`. The
+  credit line is Overture with its release, then each dataset found in the kept
+  features' sources, in the table's order. A dataset missing from the table stops the
+  bake before anything is written.
+- **Report** (`<area>.report.json`): per layer read, written and dropped by reason (they
+  add up); building figures (height sources, data sources, class defaults used, groups,
+  holes closed, vertices before and after simplification); sizes (per layer and column,
+  raw and stored, header bytes, bytes per building, vertex and km²); step times; peaks
+  of tracemalloc and Arrow's allocator; settings, release, tool version; sources.
+- **Notice** (`<area>.NOTICE.txt`): the ODbL notice with its link, the credit line, each
+  dataset with its licence and the features it is the first source of (they add up to
+  the file's features) and those that name it, the release, the box, how the file was
+  made and where the tool's source is (`[tool].source` in `bake.toml`).
+- **Reproducible**: the same fetch and settings give the same bytes (no time in the
+  file; order by Morton code and id; no parallel work).
+
 ## Fetch
 
 - **Two steps per type.** First the remote read, with pyarrow: the type's files are
@@ -257,10 +306,11 @@ compares each connector's stated position `at` with the fraction of geodesic len
 - `requirements-lock.txt`: every installed package with its exact version, written by
   `pip freeze --exclude-editable`.
 - `licences.toml`: the licence of every package and of the components bundled inside them.
-- `bake.toml`: the bake settings. Now the simplification tolerance per layer in metres
-  (`[tolerance_m]`: buildings 0.3, roads and rail 1.0, water 1.0, green 2.0; starting
-  values, revisited from pictures). The library checks the values: every layer present,
-  a number, zero or more.
+- `bake.toml`: the bake settings, written into every city file's header: `[format]`
+  (unit 0.1 m, block edge 2 km, zstd level 19), `[tolerance_m]` per layer, `[buildings]`
+  (minimum area and hole area, floor height, fallback height, `[buildings.class_height_m]`)
+  and `[tool].source`. Starting values, revisited from pictures. The library checks them.
+- `src/citybake_cli/attribution.toml`: the credit of every source dataset.
 
 ## Platform and running
 
@@ -324,10 +374,15 @@ compares each connector's stated position `at` with the fraction of geodesic len
 ## Extension points
 
 - **A subcommand:** a `Command` added to `COMMANDS` in `citybake_cli.commands`.
+- **A layer:** a module in `citybake/layers/` with the declarations above, one entry in
+  `LAYERS`, its columns in `citymap.schema.LAYER_COLUMNS` and `viewer/reader.js`, its
+  codes in the format spec, and a golden file with a hand-written dump.
+- **A field of a layer:** a column in its `LayerOutput.columns`, declared in both readers
+  and the spec; older readers skip it.
+- **An output:** written by `citybake_cli.bake.run_bake` next to the city file.
 - **A fetched type:** an entry in `citybake_cli.overture.TYPES` and its
   `sql/fetch_<type>.sql`. A type added later means fetching every type of the area again,
   from the release current then, so that all layers come from one release.
-- **A layer, a field, an output:** described here once the bake and the format exist.
 
 ## Decisions
 
@@ -346,3 +401,5 @@ compares each connector's stated position `at` with the fraction of geodesic len
 | 2026-11-23 | The city file form is Parquet with our schema | Measured: the container of our own was never half the size of Parquet on Tokyo and Osaka (smallest ratio 0.60), Parquet opened in DuckDB and read back in at most 0.06 s |
 | 2026-11-23 | The city file is Parquet with our schema; header in the key-value metadata with a CRC-32 per row group | The measurement's rule chose Parquet; the browser reader does not check Parquet's page checksums, so the format carries its own |
 | 2026-11-23 | The readers check and rebuild the Parquet footer themselves before the Parquet library reads it | pyarrow 26 aborted the process and hyparquet did not finish on some damaged footers in the randomized tests |
+| 2026-11-23 | One module per layer behind a registry | The next layers add files, not edits to shared code |
+| 2026-11-23 | Credits from a table that mirrors Overture's attribution page; an unknown dataset stops the bake | The data's own licence fields do not give the credit wording; no credit line is typed by hand |

@@ -1,14 +1,14 @@
-"""Bake settings from `bake.toml`: the simplification tolerance of each layer.
+"""Bake settings from `bake.toml`, checked.
 
 The library takes the parsed values; reading the file is the command line's job, but the
-check of the values lives here so that every caller gets it.
+checks live here so that every caller gets them.
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from citybake.errors import CitybakeError
@@ -16,9 +16,39 @@ from citybake.errors import CitybakeError
 LAYERS = ("buildings", "roads_rail", "water", "green")
 
 
+def _number(table: Mapping[str, Any], key: str, where: str, minimum: float = 0.0) -> float:
+    value = table.get(key)
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise CitybakeError(f"bake settings: {where}.{key} must be a number")
+    if not math.isfinite(value) or value < minimum:
+        raise CitybakeError(f"bake settings: {where}.{key} must be {minimum} or more, not {value}")
+    return float(value)
+
+
+def _table(data: Mapping[str, Any], key: str) -> Mapping[str, Any]:
+    value = data.get(key)
+    if not isinstance(value, Mapping):
+        raise CitybakeError(f"bake settings: a table [{key}] is required")
+    return value
+
+
+@dataclass(frozen=True)
+class BuildingSettings:
+    min_area_m2: float = 10.0
+    min_hole_area_m2: float = 20.0
+    floor_height_m: float = 3.0
+    fallback_height_m: float = 6.0
+    class_height_m: Mapping[str, float] = field(default_factory=dict)
+
+
 @dataclass(frozen=True)
 class BakeSettings:
     tolerances_m: Mapping[str, float]
+    unit_m: float = 0.1
+    block_m: float = 2000.0
+    zstd_level: int = 19
+    buildings: BuildingSettings = field(default_factory=BuildingSettings)
+    tool_source: str = ""
 
     def tolerance(self, layer: str) -> float:
         try:
@@ -26,26 +56,72 @@ class BakeSettings:
         except KeyError:
             raise CitybakeError(f"bake settings: no tolerance for layer {layer!r}") from None
 
+    def as_dict(self) -> dict[str, Any]:
+        """The settings as written into a city file's header and the report."""
+        return {
+            "unit_m": self.unit_m,
+            "block_m": self.block_m,
+            "zstd_level": self.zstd_level,
+            "tolerance_m": dict(self.tolerances_m),
+            "buildings": {
+                "min_area_m2": self.buildings.min_area_m2,
+                "min_hole_area_m2": self.buildings.min_hole_area_m2,
+                "floor_height_m": self.buildings.floor_height_m,
+                "fallback_height_m": self.buildings.fallback_height_m,
+                "class_height_m": dict(sorted(self.buildings.class_height_m.items())),
+            },
+        }
+
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any]) -> BakeSettings:
-        """Build from the parsed `bake.toml`: a table `[tolerance_m]` with one number per
-        layer, in metres, zero or more."""
-        raw = data.get("tolerance_m")
-        if not isinstance(raw, Mapping):
-            raise CitybakeError("bake settings: a table [tolerance_m] is required")
-        tolerances: dict[str, float] = {}
-        for layer in LAYERS:
-            value = raw.get(layer)
-            if isinstance(value, bool) or not isinstance(value, int | float):
-                raise CitybakeError(f"bake settings: tolerance_m.{layer} must be a number")
-            if not math.isfinite(value) or value < 0:
-                raise CitybakeError(
-                    f"bake settings: tolerance_m.{layer} must be zero or more, not {value}"
-                )
-            tolerances[layer] = float(value)
+        """Build from the parsed `bake.toml`. `[tolerance_m]` is required; `[format]`,
+        `[buildings]` and `[tool]` fall back to their defaults when absent."""
+        raw = _table(data, "tolerance_m")
+        tolerances = {layer: _number(raw, layer, "tolerance_m") for layer in LAYERS}
         unknown = sorted(set(raw) - set(LAYERS))
         if unknown:
             raise CitybakeError(
                 f"bake settings: unknown layer in tolerance_m: {', '.join(unknown)}"
             )
-        return cls(tolerances_m=tolerances)
+        fmt = data.get("format", {})
+        unit = _number(fmt, "unit_m", "format") if "unit_m" in fmt else 0.1
+        block = _number(fmt, "block_m", "format") if "block_m" in fmt else 2000.0
+        level = fmt.get("zstd_level", 19)
+        if unit <= 0 or block <= 0:
+            raise CitybakeError("bake settings: format.unit_m and format.block_m must be above 0")
+        if isinstance(level, bool) or not isinstance(level, int) or not 1 <= level <= 19:
+            raise CitybakeError("bake settings: format.zstd_level must be a whole number 1 to 19")
+        b = data.get("buildings", {})
+        classes_raw = b.get("class_height_m", {})
+        if not isinstance(classes_raw, Mapping):
+            raise CitybakeError("bake settings: buildings.class_height_m must be a table")
+        classes = {
+            str(name): _number(classes_raw, name, "buildings.class_height_m")
+            for name in classes_raw
+        }
+        defaults = BuildingSettings()
+        buildings = BuildingSettings(
+            min_area_m2=_number(b, "min_area_m2", "buildings")
+            if "min_area_m2" in b
+            else defaults.min_area_m2,
+            min_hole_area_m2=_number(b, "min_hole_area_m2", "buildings")
+            if "min_hole_area_m2" in b
+            else defaults.min_hole_area_m2,
+            floor_height_m=_number(b, "floor_height_m", "buildings")
+            if "floor_height_m" in b
+            else defaults.floor_height_m,
+            fallback_height_m=_number(b, "fallback_height_m", "buildings")
+            if "fallback_height_m" in b
+            else defaults.fallback_height_m,
+            class_height_m=classes,
+        )
+        tool = data.get("tool", {})
+        source = tool.get("source", "") if isinstance(tool, Mapping) else ""
+        return cls(
+            tolerances_m=tolerances,
+            unit_m=unit,
+            block_m=block,
+            zstd_level=level,
+            buildings=buildings,
+            tool_source=str(source),
+        )
