@@ -1,14 +1,11 @@
-// Tests of the screenshot checks on stored small PNG files: node --test "viewer/**/*.test.mjs"
+// Tests of the screenshot checks on small PNG files built in memory: node --test "viewer/**/*.test.mjs"
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { dirname, join } from 'node:path'
 import { decodePng, encodePng, isBlank, creditStripFilled, pixelDifference, colourStats, contactSheet, PngError } from './png.mjs'
-import { pattern } from './testdata/make-pngs.mjs'
+import { pattern, pngFixtures } from './testdata/make-pngs.mjs'
 
-const here = dirname(fileURLToPath(import.meta.url))
-const load = name => decodePng(readFileSync(join(here, 'testdata', name)))
+const files = pngFixtures()
+const load = name => decodePng(files[name])
 
 test('all five row filters of an RGB file are decoded', () => {
   const image = load('filters.png')
@@ -64,7 +61,7 @@ test('a contact sheet tiles scaled-down images', () => {
 })
 
 test('damaged files are refused', () => {
-  const bytes = readFileSync(join(here, 'testdata', 'frame.png'))
+  const bytes = files['frame.png']
   assert.throws(() => decodePng(bytes.subarray(1)), PngError)
   assert.throws(() => decodePng(bytes.subarray(0, 40)), PngError)
 })

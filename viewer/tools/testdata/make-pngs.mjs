@@ -1,16 +1,11 @@
-// Writes the small PNG files the image-check tests read. Run once; the files are kept.
-//   node viewer/tools/testdata/make-pngs.mjs
+// Builds, in memory, the small PNG files the image-check tests decode. No picture is kept
+// on disk.
 //
 // filters.png uses all five PNG row filters (row y uses filter y % 5) on 8-bit RGB, with
 // its own encoder, so the decoder is checked against something it did not write itself.
 
-import { writeFileSync } from 'node:fs'
 import { deflateSync } from 'node:zlib'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { encodePng } from '../png.mjs'
-
-const here = dirname(fileURLToPath(import.meta.url))
 
 export function pattern (x, y) {
   return [(x * 37 + y * 11) % 256, (x * 7 + y * 29) % 256, (x * x + y) % 256]
@@ -82,13 +77,15 @@ function filteredRgb (width, height) {
   return Buffer.concat([signature, chunk('IHDR', ihdr), chunk('IDAT', deflateSync(Buffer.from(raw))), chunk('IEND', Buffer.alloc(0))])
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+// The PNG files by name, as bytes.
+export function pngFixtures () {
   const blank = { width: 64, height: 40, rgba: new Uint8Array(64 * 40 * 4) }
   for (let i = 0; i < blank.rgba.length; i += 4) blank.rgba.set([201, 214, 227, 255], i)
-  writeFileSync(join(here, 'blank.png'), encodePng(blank))
-  writeFileSync(join(here, 'filters.png'), filteredRgb(37, 23))
-  writeFileSync(join(here, 'frame.png'), encodePng(frame(120, 80)))
-  writeFileSync(join(here, 'frame-nostrip.png'), encodePng(frame(120, 80, { strip: false })))
-  writeFileSync(join(here, 'frame-altered.png'), encodePng(frame(120, 80, { altered: 7 })))
-  console.log('written to', here)
+  return {
+    'blank.png': encodePng(blank),
+    'filters.png': filteredRgb(37, 23),
+    'frame.png': encodePng(frame(120, 80)),
+    'frame-nostrip.png': encodePng(frame(120, 80, { strip: false })),
+    'frame-altered.png': encodePng(frame(120, 80, { altered: 7 }))
+  }
 }
