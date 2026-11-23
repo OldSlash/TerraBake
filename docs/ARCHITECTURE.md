@@ -3,7 +3,8 @@
 How 3DMap is built. Every change that changes what is described here updates this file in
 the same change. Status: the workspace skeleton, the fetch and the inspection of raw data,
 the bake's geometric steps, the city file format with its two readers, the bake of the
-building, segment, water and green layers, and the viewer with its screenshot tool.
+building, segment, water and green layers, and the viewer with its screenshot tool: the
+proof of concept is complete, and its result is in `docs/reports/POC-result.md`.
 
 ## Purpose and boundaries
 

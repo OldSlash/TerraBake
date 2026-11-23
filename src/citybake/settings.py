@@ -188,14 +188,14 @@ class BakeSettings:
                 f"bake settings: green.forest_source must be one of {', '.join(FOREST_SOURCES)}, "
                 f"not {source!r}"
             )
-        level = g.get("land_cover_level", 8)
-        if isinstance(level, bool) or not isinstance(level, int) or level < 0:
+        cover_level = g.get("land_cover_level", 8)
+        if isinstance(cover_level, bool) or not isinstance(cover_level, int) or cover_level < 0:
             raise CitybakeError("bake settings: green.land_cover_level must be a whole number")
         single = g.get("single_trees", False)
         if not isinstance(single, bool):
             raise CitybakeError("bake settings: green.single_trees must be true or false")
         spacing = _number(g, "tree_spacing_m", "green", 1.0) if "tree_spacing_m" in g else 20.0
-        green = GreenSettings(str(source), level, single, spacing)
+        green = GreenSettings(str(source), cover_level, single, spacing)
         tool = data.get("tool", {})
         tool_source = tool.get("source", "") if isinstance(tool, Mapping) else ""
         return cls(
