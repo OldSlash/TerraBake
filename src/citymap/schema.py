@@ -25,6 +25,7 @@ LAYER_NAMES: dict[int, str] = {
     4: "water_lines",
     5: "green_areas",
     6: "trees",
+    7: "walls",
 }
 LAYER_CODES = {name: code for code, name in LAYER_NAMES.items()}
 
@@ -94,6 +95,12 @@ LAYER_COLUMNS: dict[int, tuple[LayerColumn, ...]] = {
         LayerColumn("spans", LIST_INT32),
         LayerColumn("zs", LIST_INT32),
         LayerColumn("oneway", pa.bool_()),
+    ),
+    # walls: the height in decimetres and its source code, with the building layer's
+    # types; the wall kind is the common column `kind`.
+    7: (
+        LayerColumn("height_dm", pa.uint16()),
+        LayerColumn("height_source", pa.uint8()),
     ),
 }
 
@@ -169,6 +176,9 @@ SPAN_FIELDS = 4  # kind, value, first vertex, last vertex
 
 # Code table of the green layer
 GREEN_KINDS = {0: "unknown", 1: "park", 2: "grass", 3: "forest"}
+
+# Code table of the wall layer (its heights use the height source codes above)
+WALL_KINDS = {0: "unknown", 1: "wall", 2: "retaining_wall", 3: "city_wall"}
 
 # Header fields the caller of the writer must give; the writer adds the rest.
 REQUIRED_HEADER = (

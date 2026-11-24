@@ -9,11 +9,12 @@ import { decompress } from './vendor/fzstd/index.mjs'
 
 export const FORMAT = 'citymap'
 export const FORMAT_VERSION = 0
-export const LAYER_NAMES = { 1: 'buildings', 2: 'segments', 3: 'water_areas', 4: 'water_lines', 5: 'green_areas', 6: 'trees' }
+export const LAYER_NAMES = { 1: 'buildings', 2: 'segments', 3: 'water_areas', 4: 'water_lines', 5: 'green_areas', 6: 'trees', 7: 'walls' }
 // Columns each layer adds, by layer code: name -> 'int', 'bool' or 'list' (of integers).
 export const LAYER_COLUMNS = {
   1: { height_dm: 'int', min_height_dm: 'int', height_source: 'int', has_parts: 'bool' },
-  2: { class: 'int', subclass: 'int', spans: 'list', zs: 'list', oneway: 'bool' }
+  2: { class: 'int', subclass: 'int', spans: 'list', zs: 'list', oneway: 'bool' },
+  7: { height_dm: 'int', height_source: 'int' }
 }
 export const HEIGHT_SOURCES = { 0: 'unknown', 1: 'measured', 2: 'floors', 3: 'class default', 4: 'fallback' }
 export const SEGMENT_KINDS = { 0: 'unknown', 1: 'road', 2: 'rail' }
@@ -24,6 +25,7 @@ export const RAIL_CLASSES = { 0: 'unknown', 1: 'standard_gauge', 2: 'narrow_gaug
 export const SUBCLASSES = { 0: 'none', 1: 'link', 2: 'sidewalk', 3: 'crosswalk', 4: 'parking_aisle', 5: 'driveway', 6: 'alley', 7: 'cycle_crossing' }
 export const SPAN_KINDS = { 1: 'bridge', 2: 'tunnel', 3: 'order', 4: 'width', 5: 'indoor', 6: 'covered' }
 export const GREEN_KINDS = { 0: 'unknown', 1: 'park', 2: 'grass', 3: 'forest' }
+export const WALL_KINDS = { 0: 'unknown', 1: 'wall', 2: 'retaining_wall', 3: 'city_wall' }
 export const WATER_LINE_KINDS = { 0: 'unknown', 1: 'river', 2: 'stream', 3: 'canal', 4: 'drain', 5: 'ditch', 6: 'other' }
 export const SPAN_FIELDS = 4
 

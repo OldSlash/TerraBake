@@ -4,11 +4,11 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { readCity, dumpCity, dumpValue, crc32, CityFileError } from './reader.js'
+import { readCity, dumpCity, dumpValue, crc32, CityFileError, WALL_KINDS, HEIGHT_SOURCES } from './reader.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const golden = join(here, '..', 'testdata', 'golden')
-const NAMES = ['handmade', 'full', 'buildings', 'segments', 'water', 'green']
+const NAMES = ['handmade', 'full', 'buildings', 'segments', 'water', 'green', 'walls']
 
 async function load (name) {
   const data = await readFile(join(golden, `${name}.city.parquet`))
@@ -94,6 +94,20 @@ test('heights and the one-way flag read back', async () => {
   assert.deepEqual(segments.columns.zs[0], [0, 33, 65, 65, 65, 0])
   assert.deepEqual(segments.columns.zs[2], [])
   assert.deepEqual(segments.columns.oneway, [true, false, true, false, false])
+})
+
+test('walls: kinds, heights and height sources read back', async () => {
+  const city = await readCity(buffer(await load('walls')))
+  const walls = city.layers.find(l => l.name === 'walls')
+  assert.equal(walls.code, 7)
+  assert.deepEqual(Array.from(walls.kind, k => WALL_KINDS[k]), ['wall', 'retaining_wall', 'city_wall', 'retaining_wall'])
+  // a retaining wall with its class default: 1.0 m, source 3
+  assert.equal(walls.columns.height_dm[1], 10)
+  assert.equal(HEIGHT_SOURCES[walls.columns.height_source[1]], 'class default')
+  assert.deepEqual(Object.keys(HEIGHT_SOURCES), ['0', '1', '2', '3', '4'])
+  const dump = dumpCity(city).split('feature 2 ')[1].split('feature 3 ')[0].split('\n')
+  assert.ok(dump[0].endsWith('kind 3'))
+  assert.ok(dump.includes('attr height_dm 60') && dump.includes('attr height_source 3'))
 })
 
 test('random damage gives a value or the format error, never another error', async () => {

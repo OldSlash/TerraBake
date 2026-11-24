@@ -15,6 +15,8 @@ written by hand. No map data is in them.
   polygon layer, and one water line of every kind in the line layer.
 - `green`: a forest with a clearing, a park and a grass area, two mapped trees in the
   tree point layer, and the tree spacing in the header.
+- `walls`: a garden wall with a measured height, a retaining wall in two parts and a
+  closed city wall with their class defaults, and a retaining wall with a measured height.
 """
 
 from __future__ import annotations
@@ -238,6 +240,28 @@ def green_bytes() -> bytes:
     return city_bytes(header, layers, zstd_level=19)
 
 
+def walls_city() -> tuple[dict[str, Any], list[LayerArrays]]:
+    header = base_header()
+    features = [
+        # block, kind (1 wall, 2 retaining wall, 3 city wall), parts
+        (0, 1, [(0, [(0, 0), (100, 0), (100, 50)])]),
+        (0, 2, [(0, [(200, 0), (300, 0)]), (0, [(200, 100), (300, 100)])]),
+        (0, 3, [(0, [(400, 0), (500, 0), (500, 100), (400, 100), (400, 0)])]),
+        (0, 2, [(0, [(600, 0), (650, 80)])]),
+    ]
+    walls = layer(7, features)
+    walls.columns = {
+        "height_dm": np.array([18, 10, 60, 25], dtype=np.uint16),
+        "height_source": np.array([1, 3, 3, 1], dtype=np.uint8),
+    }
+    return header, [walls]
+
+
+def walls_bytes() -> bytes:
+    header, layers = walls_city()
+    return city_bytes(header, layers, zstd_level=19)
+
+
 def spans_outside_bytes() -> bytes:
     """The segments city with a span that ends past its feature's last vertex: the writer
     takes it, both readers refuse it."""
@@ -269,6 +293,7 @@ def write_golden_files() -> None:
     (GOLDEN / "segments.city.parquet").write_bytes(segments_bytes())
     (GOLDEN / "water.city.parquet").write_bytes(water_bytes())
     (GOLDEN / "green.city.parquet").write_bytes(green_bytes())
+    (GOLDEN / "walls.city.parquet").write_bytes(walls_bytes())
     DAMAGED.mkdir(parents=True, exist_ok=True)
     (DAMAGED / "spans-outside.city.parquet").write_bytes(spans_outside_bytes())
     (DAMAGED / "heights-wrong.city.parquet").write_bytes(heights_wrong_bytes())

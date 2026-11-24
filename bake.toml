@@ -81,6 +81,15 @@ grade_rail = 0.035
 grade_light = 0.08              # footways, paths, cycleways
 grade_steps = 0.5
 
+# Walls, retaining walls and city walls. The data gives few heights; where it gives none,
+# a wall takes its kind's height. Wall and retaining wall from the medians of the measured
+# walls in Tokyo and Osaka; the city wall height is an estimate.
+[walls]
+tolerance_m = 0.5        # simplification of wall lines
+wall_m = 2.0
+retaining_wall_m = 1.0
+city_wall_m = 6.0
+
 [tool]
 # Where the tool's source can be found; written into every notice file.
 source = "not published yet"

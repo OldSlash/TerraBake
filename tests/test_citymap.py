@@ -27,7 +27,7 @@ from citymap import (
     read_city,
 )
 from citymap.dump import dump_value
-from citymap.schema import HEADER_KEY
+from citymap.schema import HEADER_KEY, HEIGHT_SOURCES, LAYER_NAMES, WALL_KINDS
 from golden_cities import (
     DAMAGED,
     GOLDEN,
@@ -41,10 +41,11 @@ from golden_cities import (
     segments_bytes,
     segments_city,
     spans_outside_bytes,
+    walls_bytes,
     water_bytes,
 )
 
-GOLDEN_NAMES = ["handmade", "full", "buildings", "segments", "water", "green"]
+GOLDEN_NAMES = ["handmade", "full", "buildings", "segments", "water", "green", "walls"]
 
 
 def same_layer(a: LayerArrays, b: LayerArrays) -> bool:
@@ -139,6 +140,7 @@ def test_writer_bytes_for_the_golden_cities_do_not_change() -> None:
     assert segments_bytes() == (GOLDEN / "segments.city.parquet").read_bytes()
     assert water_bytes() == (GOLDEN / "water.city.parquet").read_bytes()
     assert green_bytes() == (GOLDEN / "green.city.parquet").read_bytes()
+    assert walls_bytes() == (GOLDEN / "walls.city.parquet").read_bytes()
 
 
 def test_green_clearing_trees_and_spacing_read_back() -> None:
@@ -149,6 +151,33 @@ def test_green_clearing_trees_and_spacing_read_back() -> None:
     assert city.layers["trees"].feature_count == 2
     assert city.header["tree_spacing"] == 200
     assert "trees" not in read_city(GOLDEN / "water.city.parquet").layers
+
+
+def test_wall_kinds_heights_and_sources_read_back() -> None:
+    city = read_city(GOLDEN / "walls.city.parquet")
+    walls = city.layers["walls"]
+    assert LAYER_NAMES[7] == "walls" and walls.code == 7
+    assert [WALL_KINDS[k] for k in walls.kind.tolist()] == [
+        "wall",
+        "retaining_wall",
+        "city_wall",
+        "retaining_wall",
+    ]
+    # a retaining wall with its class default: kind 2, 1.0 m, source 3, two parts
+    assert (walls.kind[1], walls.columns["height_dm"][1], walls.columns["height_source"][1]) == (
+        2,
+        10,
+        3,
+    )
+    assert sorted(HEIGHT_SOURCES) == [0, 1, 2, 3, 4]
+    assert walls.part_offsets[2] - walls.part_offsets[1] == 2
+
+
+def test_wall_in_the_dump() -> None:
+    text = dump(read_city(GOLDEN / "walls.city.parquet"))
+    city_wall = text.split("feature 2 ")[1].split("feature 3 ")[0].splitlines()
+    assert city_wall[0].endswith("kind 3")
+    assert "attr height_dm 60" in city_wall and "attr height_source 3" in city_wall
 
 
 def test_water_island_and_line_kinds_read_back() -> None:
