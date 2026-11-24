@@ -10,7 +10,14 @@ const here = dirname(fileURLToPath(import.meta.url))
 const views = JSON.parse(readFileSync(join(here, 'views.json'), 'utf8'))
 
 test('defaults when nothing is given', () => {
-  assert.deepEqual(parseParams(''), { file: null, view: null, cam: null, layers: null, colour: 'default', hide: [], still: false })
+  assert.deepEqual(parseParams(''), { file: null, view: null, cam: null, layers: null, colour: 'default', hide: [], tunnels: false, indoor: false, still: false })
+})
+
+test('tunnels and indoor stretches are drawn on request', () => {
+  const p = parseParams('?tunnels=1&indoor=1')
+  assert.equal(p.tunnels, true)
+  assert.equal(p.indoor, true)
+  assert.equal(parseParams('?tunnels=0').tunnels, false)
 })
 
 test('file, view, layers, colour and still are read', () => {

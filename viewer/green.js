@@ -106,42 +106,8 @@ export function placeTrees (layer, features, spacing, clear = () => false) {
   return trees
 }
 
-/**
- * A test for tree positions against drawn ribbons: segments given as
- * [x1, y1, x2, y2, halfWidth] in units, bucketed on a grid. Returns clear(x, y), true when
- * the point lies within a ribbon's half width of its centre line.
- */
-export function ribbonClearance (pieces, cell = 500) {
-  const grid = new Map()
-  for (const p of pieces) {
-    const [x1, y1, x2, y2, half] = p
-    const gx0 = Math.floor((Math.min(x1, x2) - half) / cell)
-    const gx1 = Math.floor((Math.max(x1, x2) + half) / cell)
-    const gy0 = Math.floor((Math.min(y1, y2) - half) / cell)
-    const gy1 = Math.floor((Math.max(y1, y2) + half) / cell)
-    for (let gx = gx0; gx <= gx1; gx++) {
-      for (let gy = gy0; gy <= gy1; gy++) {
-        const k = gx * 1000003 + gy
-        if (!grid.has(k)) grid.set(k, [])
-        grid.get(k).push(p)
-      }
-    }
-  }
-  return (x, y) => {
-    const list = grid.get(Math.floor(x / cell) * 1000003 + Math.floor(y / cell))
-    if (!list) return false
-    for (const [x1, y1, x2, y2, half] of list) {
-      const dx = x2 - x1
-      const dy = y2 - y1
-      const len2 = dx * dx + dy * dy
-      const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - x1) * dx + (y - y1) * dy) / len2)) : 0
-      const ex = x1 + t * dx - x
-      const ey = y1 + t * dy - y
-      if (ex * ex + ey * ey <= half * half) return true
-    }
-    return false
-  }
-}
+// The test against drawn ribbons lives with the ribbons; it is offered here as well.
+export { ribbonClearance } from './segments.js'
 
 /**
  * A test for tree positions against polygons (water, buildings): returns clear(x, y), true

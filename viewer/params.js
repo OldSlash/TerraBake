@@ -7,6 +7,8 @@
 //   ?layers=buildings                      layers to draw (default: all)
 //   ?colour=height-source                  colour buildings by the source of their height
 //   ?hide=footway,path                     road and rail classes (or road, rail) not to draw
+//   ?tunnels=1                             tunnels drawn as translucent ribbons on the map
+//   ?indoor=1                              indoor and covered stretches drawn
 //   ?still=1                               no changing counters on screen (screenshots)
 
 export class ParamError extends Error {}
@@ -33,6 +35,8 @@ export function parseParams (search) {
     layers: null,
     colour: 'default',
     hide: [],
+    tunnels: params.get('tunnels') === '1',
+    indoor: params.get('indoor') === '1',
     still: params.get('still') === '1'
   }
   const cam = params.get('cam')

@@ -1,14 +1,14 @@
 // The viewer page: load a city file, draw its layers, move around. Nothing more.
 //
-// Drawing order (renderOrder): the ground first, then flat layers by kind and rank, none
-// writing depth; then buildings and raised bridge stretches, which use the depth buffer.
-// A ray that meets the ground cannot meet a building behind it, so flat layers never need
-// depth against buildings, only an order among themselves.
+// Drawing order (renderOrder): the openings of trenches into the stencil buffer; the
+// ground, writing depth (pushed back by polygon offset) except where a trench opens it, so
+// that nothing below it shows through; then the flat layers, none writing depth, in a
+// fixed order; then buildings, decks, trenches and piers with the depth buffer.
 import * as THREE from 'three'
 import { MapControls } from './vendor/three/controls/MapControls.js'
 import { readCity } from './reader.js'
 import { buildingGeometry, featuresByBlock, SOURCE_COLOURS } from './mesh.js'
-import { segmentGeometry, ribbonPieces } from './segments.js'
+import { segmentGeometry, ribbonPieces, visibleIndex, hiddenIds, DECK_THICKNESS_M, LIGHT_DECK_THICKNESS_M } from './segments.js'
 import { greenGeometry, placeTrees, ribbonClearance, polygonClearance, TREE_HEIGHT_M, TREE_COLOUR, TRUNK_COLOUR } from './green.js'
 import { waterAreaGeometry, waterLineGeometry, WATER_LINE_WIDTH } from './water.js'
 import { WATER_LINE_KINDS } from './reader.js'
@@ -43,7 +43,7 @@ async function loadViews () {
 }
 
 function makeRenderer () {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, stencil: true })
   renderer.setPixelRatio(1)
   renderer.setSize(window.innerWidth, window.innerHeight)
   document.body.appendChild(renderer.domElement)
@@ -57,19 +57,27 @@ function ground (width, height) {
   const geometry = new THREE.PlaneGeometry(width, height)
   geometry.rotateX(-Math.PI / 2)
   geometry.translate(width / 2, 0, -height / 2)
+  // depth is written except where a trench's opening marked the stencil buffer
   const material = new THREE.MeshBasicMaterial({
     color: 0xe9e6df,
-    depthWrite: false,
+    depthWrite: true,
     polygonOffset: true,
     polygonOffsetFactor: 4,
-    polygonOffsetUnits: 4
+    polygonOffsetUnits: 4,
+    stencilWrite: true,
+    stencilRef: 1,
+    stencilFunc: THREE.NotEqualStencilFunc,
+    stencilWriteMask: 0,
+    stencilFail: THREE.KeepStencilOp,
+    stencilZFail: THREE.KeepStencilOp,
+    stencilZPass: THREE.KeepStencilOp
   })
   const mesh = new THREE.Mesh(geometry, material)
   mesh.renderOrder = ORDER.ground
   return mesh
 }
 
-const ORDER = { ground: 0, green: 1, forest: 2, water: 3, ribbons: 10, raised: 100, buildings: 100 }
+const ORDER = { openings: -1, ground: 0, green: 1, forest: 2, water: 3, ribbons: 10, ghosts: 50, raised: 100, buildings: 100 }
 
 // A flat layer on the ground: drawn in its order, without writing depth.
 function flatMaterial () {
@@ -127,50 +135,106 @@ function geometryOf (data) {
   return geometry
 }
 
-// One ground mesh and one raised mesh per class, so that a class can be switched off.
-function segmentMeshes (layer, unit, hidden) {
-  const features = Array.from({ length: layer.featureCount }, (_, f) => f)
-  const { byClass, counts } = segmentGeometry(layer, features, unit, new Set())
+// Roads and rail in a fixed number of meshes: the ground ribbons (sorted by level and
+// class rank), the bodies (decks, ramps, trenches, portals), the piers, the openings of the
+// trenches, and the ghost tunnels. A class is switched off by rebuilding the indices.
+function segmentMeshes (layer, unit, header, params) {
+  const heights = (header.settings && header.settings.heights) || {}
+  const data = segmentGeometry(layer, Array.from({ length: layer.featureCount }, (_, f) => f), unit, {
+    showIndoor: params.indoor,
+    thickness: heights.deck_thickness_m ?? DECK_THICKNESS_M,
+    lightThickness: heights.light_deck_thickness_m ?? LIGHT_DECK_THICKNESS_M
+  })
   const flat = new THREE.MeshBasicMaterial({ vertexColors: true, depthWrite: false, side: THREE.DoubleSide })
-  const raised = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })
-  const classes = []
+  const solid = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide })
+  const ghost = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide })
+  const mask = new THREE.MeshBasicMaterial({
+    colorWrite: false,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    stencilWrite: true,
+    stencilRef: 1,
+    stencilFunc: THREE.AlwaysStencilFunc,
+    stencilZPass: THREE.ReplaceStencilOp
+  })
+  const meshes = {}
   let bytes = 0
-  for (const [name, data] of byClass) {
-    const meshes = []
-    if (data.ground.triangles) {
-      const mesh = new THREE.Mesh(geometryOf(data.ground), flat)
-      mesh.renderOrder = ORDER.ribbons + data.rank
-      meshes.push(mesh)
-    }
-    if (data.raised.triangles) {
-      const mesh = new THREE.Mesh(geometryOf(data.raised), raised)
-      mesh.renderOrder = ORDER.raised
-      meshes.push(mesh)
-    }
-    for (const part of [data.ground, data.raised]) bytes += part.positions.byteLength + part.colours.byteLength + part.index.byteLength
-    const visible = !hidden.has(name) && !hidden.has(data.group)
-    for (const mesh of meshes) mesh.visible = visible
-    classes.push({ name, group: data.group, rank: data.rank, meshes, visible })
+  for (const [name, packed, material, order] of [
+    ['ground', data.ground, flat, ORDER.ribbons],
+    ['bodies', data.bodies, solid, ORDER.raised],
+    ['ghosts', data.ghosts, ghost, ORDER.ghosts],
+    ['openings', data.openings, mask, ORDER.openings]
+  ]) {
+    if (!packed.triangles) continue
+    const mesh = new THREE.Mesh(geometryOf(packed), material)
+    mesh.renderOrder = order
+    mesh.userData.packed = packed
+    meshes[name] = mesh
+    bytes += packed.positions.byteLength + packed.colours.byteLength + packed.index.byteLength
   }
-  classes.sort((a, b) => (a.group === b.group ? b.rank - a.rank : a.group.localeCompare(b.group)) || a.name.localeCompare(b.name))
-  return { classes, bytes, counts }
+  if (meshes.ghosts) meshes.ghosts.visible = params.tunnels
+  const box = new THREE.BoxGeometry(1, 1, 1).toNonIndexed()
+  box.translate(0, 0.5, 0)
+  const colours = new Float32Array(box.attributes.position.count * 3).fill(0.69)
+  box.setAttribute('color', new THREE.BufferAttribute(colours, 3))
+  const piers = new THREE.InstancedMesh(box, solid, Math.max(data.piers.length, 1))
+  piers.renderOrder = ORDER.raised
+  piers.frustumCulled = false
+  bytes += data.piers.length * 16 * 4
+  const classes = data.classes
+    .map(c => ({ ...c, visible: true }))
+    .sort((a, b) => (a.group === b.group ? b.rank - a.rank : a.group.localeCompare(b.group)) || a.name.localeCompare(b.name))
+  const apply = hidden => {
+    for (const mesh of Object.values(meshes)) {
+      mesh.geometry.setIndex(new THREE.BufferAttribute(visibleIndex(mesh.userData.packed, hidden), 1))
+    }
+    const matrix = new THREE.Matrix4()
+    const rotation = new THREE.Quaternion()
+    const up = new THREE.Vector3(0, 1, 0)
+    let n = 0
+    for (const pier of data.piers) {
+      if (hidden.has(pier.cls)) continue
+      // the box's x along the deck, z across it; the deck runs at `angle` east of x, north up
+      rotation.setFromAxisAngle(up, pier.angle)
+      matrix.compose(new THREE.Vector3(pier.x, 0, -pier.y), rotation, new THREE.Vector3(pier.along, pier.height, pier.across))
+      piers.setMatrixAt(n++, matrix)
+    }
+    piers.count = n
+    piers.instanceMatrix.needsUpdate = true
+    for (const c of classes) c.visible = !hidden.has(c.id)
+  }
+  const switchOff = names => apply(hiddenIds(data.classes, names))
+  switchOff(new Set(params.hide))
+  return { meshes: [...Object.values(meshes), piers], ghosts: meshes.ghosts, classes, bytes, counts: data.counts, switchOff }
 }
 
-function showClassSwitches (classes, onChange) {
+function showClassSwitches (segments, params) {
   const panel = $('classes')
   panel.innerHTML = '<summary>Roads and rail</summary>'
-  for (const item of classes) {
+  const hidden = new Set(params.hide)
+  for (const item of segments.classes) {
     const label = document.createElement('label')
     const box = document.createElement('input')
     box.type = 'checkbox'
     box.checked = item.visible
     box.addEventListener('change', () => {
-      for (const mesh of item.meshes) mesh.visible = box.checked
-      onChange()
+      if (box.checked) hidden.delete(item.name)
+      else hidden.add(item.name)
+      segments.switchOff(hidden)
     })
     label.append(box, document.createTextNode(` ${item.group} ${item.name}`))
     panel.append(label)
   }
+  const tunnels = document.createElement('label')
+  const tunnelBox = document.createElement('input')
+  tunnelBox.type = 'checkbox'
+  tunnelBox.checked = params.tunnels
+  tunnelBox.addEventListener('change', () => { if (segments.ghosts) segments.ghosts.visible = tunnelBox.checked })
+  tunnels.append(tunnelBox, document.createTextNode(' tunnels (as ghosts)'))
+  panel.append(tunnels)
+  const indoor = document.createElement('label')
+  indoor.append(document.createTextNode(`indoor and covered: ${params.indoor ? 'shown' : 'hidden'} (?indoor=1)`))
+  panel.append(indoor)
   panel.hidden = false
 }
 
@@ -294,10 +358,11 @@ async function main () {
   }
   const segments = city.layers.find(l => l.name === 'segments')
   if (segments && (!wanted || wanted.includes('segments'))) {
-    const { classes, bytes } = segmentMeshes(segments, unit, new Set(params.hide))
-    for (const item of classes) for (const mesh of item.meshes) scene.add(mesh)
-    geometryBytes += bytes
-    if (!params.still) showClassSwitches(classes, () => {})
+    const built = segmentMeshes(segments, unit, header, params)
+    for (const mesh of built.meshes) scene.add(mesh)
+    geometryBytes += built.bytes
+    state.segments = built.counts
+    if (!params.still) showClassSwitches(built, params)
   }
   for (const [name, build, order] of [['water_areas', waterAreaGeometry, ORDER.water], ['water_lines', waterLineGeometry, ORDER.water + 0.5]]) {
     const layer = city.layers.find(l => l.name === name)
@@ -326,7 +391,7 @@ async function main () {
       const drawn = name => !wanted || wanted.includes(name) || (name.startsWith('water') && wanted.includes('water'))
       const layerOf = name => city.layers.find(l => l.name === name)
       const every = layer => Array.from({ length: layer.featureCount }, (_, f) => f)
-      if (segments && drawn('segments')) tests.push(ribbonClearance(ribbonPieces(segments, every(segments), unit, new Set(params.hide))))
+      if (segments && drawn('segments')) tests.push(ribbonClearance(ribbonPieces(segments, every(segments), unit, new Set(params.hide), params.indoor)))
       for (const name of ['water_areas', 'buildings']) {
         const layer = layerOf(name)
         if (layer && drawn(name)) tests.push(polygonClearance(layer, every(layer)))
