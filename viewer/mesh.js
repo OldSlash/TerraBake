@@ -42,10 +42,10 @@ export function polygonsOf (layer, feature) {
 
 /**
  * Geometry arrays for the given features of a building layer. `unit` is metres per file
- * unit. Returns { positions: Float32Array, colours: Uint8Array, index: Uint32Array,
+ * unit; `bases`, with terrain, the height each feature stands at. Returns { positions: Float32Array, colours: Uint8Array, index: Uint32Array,
  * triangles }.
  */
-export function buildingGeometry (layer, features, unit, mode = 'default') {
+export function buildingGeometry (layer, features, unit, mode = 'default', bases = null) {
   const positions = []
   const colours = []
   const index = []
@@ -56,8 +56,10 @@ export function buildingGeometry (layer, features, unit, mode = 'default') {
     return next++
   }
   for (const f of features) {
-    const top = layer.columns.height_dm ? layer.columns.height_dm[f] / 10 : 10
-    const bottom = layer.columns.min_height_dm ? Math.min(layer.columns.min_height_dm[f] / 10, top) : 0
+    // with terrain, a building stands at its base: the lowest ground under its vertices
+    const lift = bases ? bases[f] : 0
+    const top = (layer.columns.height_dm ? layer.columns.height_dm[f] / 10 : 10) + lift
+    const bottom = (layer.columns.min_height_dm ? Math.min(layer.columns.min_height_dm[f] / 10, top - lift) : 0) + lift
     const wall = colourOf(layer, f, mode, false)
     const roof = colourOf(layer, f, mode, true)
     for (const polygon of polygonsOf(layer, f)) {

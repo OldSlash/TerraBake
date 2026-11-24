@@ -1,0 +1,243 @@
+// The viewer's reader of terrain files, written from the terrain file spec
+// (openspec/specs/terrain-file-format/spec.md). It runs unchanged in a browser and under
+// Node. The footer checks and the Parquet and zstd libraries are those of reader.js.
+
+import { parquetMetadata, parquetRead } from './vendor/hyparquet/src/index.js'
+import {
+  CityFileError, crc32, compressors, num, isInt, chunkRange, checkRawFooter, checkFooter,
+  schemaLeaves, leaves, byCodePoint, dumpValue, MAX_HEADER_BYTES, MAX_ROW_GROUPS, MAX_GROUP_BYTES
+} from './reader.js'
+
+export const TERRAIN_FORMAT = 'cityterrain'
+export const TERRAIN_FORMAT_VERSION = 0
+const MAX_HEIGHT = 2 ** 30
+const MAX_SOURCES = 127
+const MAX_POINTS_PER_SIDE = 2 ** 20
+const SOURCE_FIELDS = ['key', 'name', 'producer', 'kind', 'resolution_m', 'datum', 'licence', 'credit', 'points']
+const GROUP_FIELDS = ['block', 'rows', 'start', 'length', 'crc32']
+// leaf column -> Parquet physical type, all INT32
+const LEAVES = { block: 'INT32', 'heights.list.element': 'INT32', 'sources.list.element': 'INT32' }
+
+const isNumber = value => typeof value === 'number' && Number.isFinite(value)
+
+/** Points per block side: block_m / cell_m, a whole number. */
+export function blockPoints (blockM, cellM) {
+  if (!(isNumber(cellM) && cellM > 0 && isNumber(blockM) && blockM > 0)) throw new CityFileError('spacing and block edge must be numbers above 0')
+  const k = Math.round(blockM / cellM)
+  if (k < 1 || Math.abs(k * cellM - blockM) > 1e-9 * blockM) throw new CityFileError(`the block edge ${blockM} m is not a whole multiple of the spacing ${cellM} m`)
+  return k
+}
+
+/** The blocks of a grid in file order: { number, x0, y0, nx, ny } in points. */
+export function terrainBlocks (pointsX, pointsY, k) {
+  const blocksX = Math.ceil(pointsX / k)
+  const blocksY = Math.ceil(pointsY / k)
+  const out = []
+  for (let by = 0; by < blocksY; by++) {
+    for (let bx = 0; bx < blocksX; bx++) {
+      const x0 = bx * k
+      const y0 = by * k
+      out.push({ number: by * blocksX + bx, x0, y0, nx: Math.min(k, pointsX - x0), ny: Math.min(k, pointsY - y0) })
+    }
+  }
+  return out
+}
+
+/** A block's stored values back to heights, row by row from the south. */
+export function decodeBlock (stored, nx, ny) {
+  const out = new Float64Array(nx * ny)
+  let first = 0
+  for (let j = 0; j < ny; j++) {
+    first += stored[j * nx]
+    let value = first
+    out[j * nx] = value
+    for (let i = 1; i < nx; i++) {
+      value += stored[j * nx + i]
+      out[j * nx + i] = value
+    }
+  }
+  return out
+}
+
+function readHeader (metadata) {
+  const entry = (metadata.key_value_metadata || []).find(kv => kv.key === 'cityterrain')
+  if (!entry || typeof entry.value !== 'string') throw new CityFileError("no terrain header (key 'cityterrain') in the file's metadata")
+  const size = new TextEncoder().encode(entry.value).length
+  if (size > MAX_HEADER_BYTES) throw new CityFileError(`header of ${size} bytes is over the limit of ${MAX_HEADER_BYTES}`)
+  let header
+  try {
+    header = JSON.parse(entry.value)
+  } catch (error) {
+    throw new CityFileError(`header is not valid JSON: ${error.message}`)
+  }
+  if (!header || typeof header !== 'object' || Array.isArray(header)) throw new CityFileError('header is not a JSON object')
+  if (header.format !== TERRAIN_FORMAT) throw new CityFileError(`not a terrain file: format is ${JSON.stringify(header.format)}`)
+  if (header.format_version !== TERRAIN_FORMAT_VERSION) throw new CityFileError(`format version ${JSON.stringify(header.format_version)} is not supported`)
+  for (const name of ['cell_m', 'block_m', 'height_unit_m']) {
+    if (!isNumber(header[name]) || header[name] <= 0) throw new CityFileError(`header field ${name} is not a number above 0`)
+  }
+  for (const name of ['points_x', 'points_y', 'blocks_x']) {
+    if (!isInt(header[name]) || header[name] < 1 || header[name] > MAX_POINTS_PER_SIDE) throw new CityFileError(`header field ${name} is out of range`)
+  }
+  const sources = header.sources
+  if (!Array.isArray(sources) || sources.length > MAX_SOURCES) throw new CityFileError('header field sources is not a list of at most 127 sources')
+  sources.forEach((source, index) => {
+    if (!source || typeof source !== 'object' || SOURCE_FIELDS.some(f => !(f in source))) throw new CityFileError(`source ${index + 1} in the header is incomplete`)
+    if (!isInt(source.points) || source.points < 0) throw new CityFileError(`source ${index + 1} has no point count`)
+  })
+  return header
+}
+
+async function readColumn (buffer, metadata, index, name, where) {
+  let values = null
+  await parquetRead({
+    file: buffer,
+    metadata,
+    compressors,
+    rowStart: index,
+    rowEnd: index + 1,
+    columns: [name],
+    rowFormat: 'array',
+    onComplete: rows => { values = rows.map(row => row[0]) }
+  })
+  if (!values || values.length !== 1) throw new CityFileError(`column ${name}: row count differs from the data`, where)
+  return values[0]
+}
+
+/**
+ * Read a whole terrain file from an ArrayBuffer. Returns { header, heights, sources,
+ * rowGroups }: heights (in height units) and sources as flat arrays of points_y rows of
+ * points_x points, the south row first. Throws CityFileError for any damage.
+ */
+export async function readTerrain (buffer) {
+  try {
+    return await read(buffer)
+  } catch (error) {
+    if (error instanceof CityFileError) throw error
+    throw new CityFileError(`damaged file (${error && error.message ? error.message : error})`)
+  }
+}
+
+async function read (buffer) {
+  if (!(buffer instanceof ArrayBuffer)) throw new CityFileError('expected an ArrayBuffer')
+  const bytes = new Uint8Array(buffer)
+  const size = bytes.length
+  const magic = [0x50, 0x41, 0x52, 0x31]
+  if (size < 12 || magic.some((m, i) => bytes[i] !== m || bytes[size - 4 + i] !== m)) throw new CityFileError('not a Parquet file')
+  const footer = new DataView(buffer).getUint32(size - 8, true)
+  if (footer > size - 12) throw new CityFileError('footer length exceeds the file')
+  const footerStart = size - 8 - footer
+  checkRawFooter(buffer, footerStart, size)
+  const metadata = parquetMetadata(buffer)
+  checkFooter(metadata)
+  const header = readHeader(metadata)
+  const leafTypes = schemaLeaves(metadata.schema)
+  if (leafTypes.length !== 3 || leafTypes.some(leaf => LEAVES[leaf.path] !== leaf.type)) throw new CityFileError('the columns are not those of a terrain file')
+  const k = blockPoints(header.block_m, header.cell_m)
+  const pointsX = header.points_x
+  const pointsY = header.points_y
+  const blocks = terrainBlocks(pointsX, pointsY, k)
+  if (header.blocks_x !== Math.ceil(pointsX / k)) throw new CityFileError('header field blocks_x does not match the grid')
+  const groups = metadata.row_groups
+  if (groups.length > MAX_ROW_GROUPS || groups.length !== blocks.length) throw new CityFileError(`${groups.length} row groups for a grid of ${blocks.length} blocks`)
+  const listed = header.row_groups
+  if (!Array.isArray(listed) || listed.length !== groups.length) throw new CityFileError("the header's row group list does not match the file's row groups")
+  const nSources = header.sources.length
+  const heights = new Int32Array(pointsX * pointsY)
+  const sources = new Uint8Array(pointsX * pointsY)
+  const rowGroups = []
+  for (let index = 0; index < blocks.length; index++) {
+    const { number, x0, y0, nx, ny } = blocks[index]
+    const entry = listed[index]
+    const where = `row group ${index} (block ${number})`
+    if (!entry || typeof entry !== 'object' || !GROUP_FIELDS.every(f => isInt(entry[f]))) throw new CityFileError('header entry is incomplete', where)
+    if (entry.block !== number || entry.rows !== 1) throw new CityFileError('blocks out of order or not one row each', where)
+    const group = groups[index]
+    if (num(group.num_rows) !== 1) throw new CityFileError('a block is not one row', where)
+    if (num(group.total_byte_size) > MAX_GROUP_BYTES) throw new CityFileError(`${num(group.total_byte_size)} bytes are over the limit`, where)
+    for (const column of group.columns) {
+      if (num(column.meta_data.num_values) > Math.max(nx * ny, 1)) throw new CityFileError("a column holds more values than the block's points", where)
+    }
+    const [start, length] = chunkRange(group)
+    if (start !== entry.start || length !== entry.length) throw new CityFileError("byte range differs from the file's metadata", where)
+    if (start < 4 || start + length > footerStart) throw new CityFileError('byte range lies outside the data', where)
+    if (crc32(bytes.subarray(start, start + length)) !== entry.crc32) throw new CityFileError('checksum mismatch', where)
+    const blockNumber = num(await readColumn(buffer, metadata, index, 'block', where))
+    if (blockNumber !== number) throw new CityFileError('the row holds another block number', where)
+    const stored = await readColumn(buffer, metadata, index, 'heights', where)
+    const points = await readColumn(buffer, metadata, index, 'sources', where)
+    if (!Array.isArray(stored) || !Array.isArray(points) || stored.length !== nx * ny || points.length !== nx * ny) {
+      throw new CityFileError(`${Array.isArray(stored) ? stored.length : 0} heights for a block of ${nx} x ${ny} points`, where)
+    }
+    const values = stored.map(num)
+    const owners = points.map(num)
+    if (values.some(v => !isInt(v)) || owners.some(s => !isInt(s) || s < 0 || s > nSources)) throw new CityFileError("a point's source is outside the header's list", where)
+    const block = decodeBlock(values, nx, ny)
+    for (let j = 0; j < ny; j++) {
+      for (let i = 0; i < nx; i++) {
+        const value = block[j * nx + i]
+        const source = owners[j * nx + i]
+        if (Math.abs(value) >= MAX_HEIGHT) throw new CityFileError('a height is beyond ±2^30 units', where)
+        if (source === 0 && value !== 0) throw new CityFileError('a point without a source has a height', where)
+        heights[(y0 + j) * pointsX + x0 + i] = value
+        sources[(y0 + j) * pointsX + x0 + i] = source
+      }
+    }
+    rowGroups.push({ block: number, rows: 1, start, length, crc32: entry.crc32 })
+  }
+  const counts = new Array(nSources + 1).fill(0)
+  for (const s of sources) counts[s]++
+  header.sources.forEach((source, index) => {
+    if (source.points !== counts[index + 1]) throw new CityFileError(`source ${index + 1}: the header's point count is not the grid's`)
+  })
+  return { header, heights, sources, rowGroups, pointsX, pointsY }
+}
+
+/** Whether a file is a terrain file, by its header key; false for anything that does not
+ * pass the footer checks (the city reader then reports the damage). */
+export function isTerrainFile (buffer) {
+  try {
+    const bytes = new Uint8Array(buffer)
+    const size = bytes.length
+    if (size < 12) return false
+    const footer = new DataView(buffer).getUint32(size - 8, true)
+    if (footer > size - 12) return false
+    checkRawFooter(buffer, size - 8 - footer, size)
+    return (parquetMetadata(buffer).key_value_metadata || []).some(kv => kv.key === 'cityterrain')
+  } catch {
+    return false
+  }
+}
+
+/** The canonical dump of a terrain file, as text with a newline after every line. */
+export function dumpTerrain (terrain) {
+  const lines = ['cityterrain-dump 0']
+  for (const [path, value] of leaves(terrain.header, '', []).sort((a, b) => byCodePoint(a[0], b[0]))) {
+    lines.push(`header ${path} ${value}`)
+  }
+  const k = blockPoints(terrain.header.block_m, terrain.header.cell_m)
+  for (const { number, x0, y0, nx, ny } of terrainBlocks(terrain.pointsX, terrain.pointsY, k)) {
+    const values = new Int32Array(nx * ny)
+    const counts = new Map()
+    let min = Infinity
+    let max = -Infinity
+    let sum = 0
+    for (let j = 0; j < ny; j++) {
+      for (let i = 0; i < nx; i++) {
+        const at = (y0 + j) * terrain.pointsX + x0 + i
+        const value = terrain.heights[at]
+        values[j * nx + i] = value
+        min = Math.min(min, value)
+        max = Math.max(max, value)
+        sum += value
+        counts.set(terrain.sources[at], (counts.get(terrain.sources[at]) || 0) + 1)
+      }
+    }
+    const little = new Uint8Array(values.length * 4)
+    const view = new DataView(little.buffer)
+    values.forEach((v, i) => view.setInt32(i * 4, v, true))
+    const perSource = [...counts.keys()].sort((a, b) => a - b).map(s => `${s}:${counts.get(s)}`).join(' ')
+    lines.push(`block ${number} points ${nx} ${ny} min ${dumpValue(min)} max ${dumpValue(max)} sum ${dumpValue(sum)} crc32 ${crc32(little)} sources ${perSource}`)
+  }
+  return lines.join('\n') + '\n'
+}

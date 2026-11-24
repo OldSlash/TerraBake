@@ -1,0 +1,97 @@
+# How each elevation source of a terrain file is credited, worded as its producer asks.
+# Keys are GSI's sources as `terrain.toml` names them and Mapterhorn's source ids as its
+# coverage index lists them; a key ending in `*` covers every id that starts so (one
+# source split into parts). A source that a terrain bake uses and this table lacks stops
+# the bake. The order here is the order of the credits in a terrain file's attribution.
+#
+# Per source: name, producer, kind (bare-earth: the ground without buildings and trees;
+# surface: roofs and treetops included), datum (what a height is measured from), licence,
+# credit (the words that go into the attribution), duties (anything else the licence asks
+# of whoever hands the file on; may be empty), and page (where the wording comes from).
+
+read = "2026-11-24"
+
+[sources."gsi-dem1a"]
+name = "GSI elevation tiles, DEM1A (1 m, airborne laser)"
+producer = "Geospatial Information Authority of Japan (GSI)"
+kind = "bare-earth"
+datum = "orthometric height above Tokyo Bay mean sea level (T.P.)"
+resolution_m = 1.0
+licence = "GSI terms of use (Public Data License 1.0)"
+credit = "出典：地理院タイル（https://maps.gsi.go.jp/development/ichiran.html）。地理院タイル（標高タイル（基盤地図情報数値標高モデル））を加工して作成"
+duties = "Do not present the processed heights as made by GSI."
+page = "https://www.gsi.go.jp/kikakuchousei/kikakuchousei40182.html"
+
+[sources."gsi-dem5a"]
+name = "GSI elevation tiles, DEM5A (5 m, airborne laser)"
+producer = "Geospatial Information Authority of Japan (GSI)"
+kind = "bare-earth"
+datum = "orthometric height above Tokyo Bay mean sea level (T.P.)"
+resolution_m = 5.0
+licence = "GSI terms of use (Public Data License 1.0)"
+credit = "出典：地理院タイル（https://maps.gsi.go.jp/development/ichiran.html）。地理院タイル（標高タイル（基盤地図情報数値標高モデル））を加工して作成"
+duties = "Do not present the processed heights as made by GSI."
+page = "https://www.gsi.go.jp/kikakuchousei/kikakuchousei40182.html"
+
+[sources."gsi-dem5b"]
+name = "GSI elevation tiles, DEM5B (5 m, photogrammetry)"
+producer = "Geospatial Information Authority of Japan (GSI)"
+kind = "bare-earth"
+datum = "orthometric height above Tokyo Bay mean sea level (T.P.)"
+resolution_m = 5.0
+licence = "GSI terms of use (Public Data License 1.0)"
+credit = "出典：地理院タイル（https://maps.gsi.go.jp/development/ichiran.html）。地理院タイル（標高タイル（基盤地図情報数値標高モデル））を加工して作成"
+duties = "Do not present the processed heights as made by GSI."
+page = "https://www.gsi.go.jp/kikakuchousei/kikakuchousei40182.html"
+
+[sources."gsi-dem5c"]
+name = "GSI elevation tiles, DEM5C (5 m, photogrammetry)"
+producer = "Geospatial Information Authority of Japan (GSI)"
+kind = "bare-earth"
+datum = "orthometric height above Tokyo Bay mean sea level (T.P.)"
+resolution_m = 5.0
+licence = "GSI terms of use (Public Data License 1.0)"
+credit = "出典：地理院タイル（https://maps.gsi.go.jp/development/ichiran.html）。地理院タイル（標高タイル（基盤地図情報数値標高モデル））を加工して作成"
+duties = "Do not present the processed heights as made by GSI."
+page = "https://www.gsi.go.jp/kikakuchousei/kikakuchousei40182.html"
+
+[sources."gsi-dem10b"]
+name = "GSI elevation tiles, DEM10B (10 m, from contours)"
+producer = "Geospatial Information Authority of Japan (GSI)"
+kind = "bare-earth"
+datum = "orthometric height above Tokyo Bay mean sea level (T.P.)"
+resolution_m = 10.0
+licence = "GSI terms of use (Public Data License 1.0)"
+credit = "出典：地理院タイル（https://maps.gsi.go.jp/development/ichiran.html）。地理院タイル（標高タイル（基盤地図情報数値標高モデル））を加工して作成"
+duties = "Do not present the processed heights as made by GSI."
+page = "https://www.gsi.go.jp/kikakuchousei/kikakuchousei40182.html"
+
+[sources."us1*"]
+name = "USGS 3D Elevation Program, 1 meter DEMs, through Mapterhorn"
+producer = "U.S. Geological Survey"
+kind = "bare-earth"
+datum = "NAVD88"
+licence = "Public domain (U.S. Government work)"
+credit = "Credit: U.S. Geological Survey"
+duties = ""
+page = "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits"
+
+[sources."usgs3dep13"]
+name = "USGS 3D Elevation Program, 1/3 arc-second DEMs, through Mapterhorn"
+producer = "U.S. Geological Survey"
+kind = "bare-earth"
+datum = "NAVD88"
+licence = "Public domain (U.S. Government work)"
+credit = "Credit: U.S. Geological Survey"
+duties = ""
+page = "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits"
+
+[sources."glo30"]
+name = "Copernicus DEM GLO-30, through Mapterhorn"
+producer = "DLR e.V. and Airbus Defence and Space GmbH, under Copernicus by the European Union and ESA"
+kind = "surface"
+datum = "EGM2008"
+licence = "Licence for Copernicus DEM instance COP-DEM-GLO-30-F, full, free and open"
+credit = "produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved"
+duties = "The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30. Whoever hands this file on binds the next users to the same obligations (licence, article 6) and does not suggest that Copernicus endorses them."
+page = "https://github.com/mapterhorn/mapterhorn/blob/main/source-catalog/glo30/LICENSE.pdf"

@@ -163,11 +163,16 @@ function vertex (buffer, x, y, z, colour) {
   return buffer.next++
 }
 
-/** A strip along points [{ x, z, y, ox, oz }] (centre, height, offset to the left edge). */
+// A buffer that `lift`s adds each point's base `b` (its ground under terrain) to every
+// height it is given; flat buffers do not, they are cut to the ground later.
+const lifted = (buffer, p) => (buffer.lift ? (p.b || 0) : 0)
+
+/** A strip along points [{ x, z, y, ox, oz, b }] (centre, height, offset to the left edge,
+ * base). */
 function strip (buffer, points, colour, cls, heightOf = p => p.y) {
   const base = buffer.next
   for (const p of points) {
-    const y = heightOf(p)
+    const y = heightOf(p) + lifted(buffer, p)
     vertex(buffer, p.x + p.ox, y, p.z + p.oz, colour)
     vertex(buffer, p.x - p.ox, y, p.z - p.oz, colour)
   }
@@ -184,8 +189,8 @@ function wall (buffer, points, side, low, high, colour, cls) {
   for (const p of points) {
     const x = p.x + side * p.ox
     const z = p.z + side * p.oz
-    vertex(buffer, x, low(p), z, colour)
-    vertex(buffer, x, high(p), z, colour)
+    vertex(buffer, x, low(p) + lifted(buffer, p), z, colour)
+    vertex(buffer, x, high(p) + lifted(buffer, p), z, colour)
   }
   for (let i = 0; i < points.length - 1; i++) {
     const a = base + 2 * i
@@ -196,10 +201,11 @@ function wall (buffer, points, side, low, high, colour, cls) {
 
 /** A dark face across the ribbon at a point, from its height up to the ground. */
 function portal (buffer, p, cls) {
-  const a = vertex(buffer, p.x + p.ox, p.y, p.z + p.oz, PORTAL)
-  const b = vertex(buffer, p.x - p.ox, p.y, p.z - p.oz, PORTAL)
-  const c = vertex(buffer, p.x - p.ox, 0, p.z - p.oz, PORTAL)
-  const d = vertex(buffer, p.x + p.ox, 0, p.z + p.oz, PORTAL)
+  const lift = lifted(buffer, p)
+  const a = vertex(buffer, p.x + p.ox, p.y + lift, p.z + p.oz, PORTAL)
+  const b = vertex(buffer, p.x - p.ox, p.y + lift, p.z - p.oz, PORTAL)
+  const c = vertex(buffer, p.x - p.ox, lift, p.z - p.oz, PORTAL)
+  const d = vertex(buffer, p.x + p.ox, lift, p.z + p.oz, PORTAL)
   buffer.index.push(a, b, c, a, c, d)
   buffer.cls.push(cls, cls)
 }
@@ -214,9 +220,11 @@ function modeOf (h0, h1) {
 /**
  * The geometry of the given features. Options: `showIndoor` (draw indoor and covered
  * stretches), `thickness` and `lightThickness` (deck thickness in metres, from the file's
- * height settings). Returns { classes, ground, bodies, openings, ghosts, piers, counts },
- * buffers packed as { positions, colours, index, cls, triangles }, piers as
- * { x, y, angle, height, along, across, cls } in metres (y north).
+ * height settings), and with terrain `base` (f -> the base in metres of every vertex of
+ * feature f, added to the bodies' heights) and `groundAt` (x, y -> metres, where piers
+ * stand). Returns { classes, ground, bodies, openings, ghosts, piers, counts }, buffers
+ * packed as { positions, colours, index, cls, triangles }, piers as
+ * { x, y, angle, height, bottom, along, across, cls } in metres (y north).
  */
 export function segmentGeometry (layer, features, unit, options = {}) {
   const showIndoor = Boolean(options.showIndoor)
@@ -227,6 +235,7 @@ export function segmentGeometry (layer, features, unit, options = {}) {
   const counts = { stretches: 0, raised: 0, sunken: 0, tunnels: 0, enclosed: 0, portals: 0, piers: 0 }
   const groundStretches = []
   const bodies = newBuffer()
+  bodies.lift = true
   const openings = newBuffer()
   const ghosts = newBuffer()
   const candidates = []
@@ -242,6 +251,7 @@ export function segmentGeometry (layer, features, unit, options = {}) {
     const spacing = style.group === 'rail' ? PIER_SPACING_M.rail : style.light ? PIER_SPACING_M.light : PIER_SPACING_M.road
     const edges = edgeStates(layer, f)
     const heights = vertexHeights(layer, f)
+    const bases = options.base ? options.base(f) : null
     const v0 = layer.vertexOffsets[layer.partOffsets[f]]
     for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
       const a = layer.vertexOffsets[p] - v0
@@ -269,7 +279,7 @@ export function segmentGeometry (layer, features, unit, options = {}) {
         const points = []
         for (let v = e; v <= last + 1; v++) {
           const i = v - a
-          points.push({ x: xs[i], z: -ys[i], y: h[i], ox: m[i].x * half * m[i].scale, oz: -m[i].y * half * m[i].scale })
+          points.push({ x: xs[i], z: -ys[i], y: h[i], ox: m[i].x * half * m[i].scale, oz: -m[i].y * half * m[i].scale, b: bases ? bases[v] : 0 })
         }
         const sx = xs.slice(e - a, last + 2 - a)
         const sy = ys.slice(e - a, last + 2 - a)
@@ -323,7 +333,7 @@ export function segmentGeometry (layer, features, unit, options = {}) {
   groundStretches.sort((p, q) => p.key - q.key)
   const ground = newBuffer()
   for (const g of groundStretches) strip(ground, g.points, g.colour, g.cls, () => 0)
-  const piers = placePiers(candidates, groundStretches, unit)
+  const piers = placePiers(candidates, groundStretches, unit, options.groundAt || null)
   counts.piers = piers.length
   return { classes, ground: pack(ground), bodies: pack(bodies), openings: pack(openings), ghosts: pack(ghosts), piers, counts }
 }
@@ -331,9 +341,10 @@ export function segmentGeometry (layer, features, unit, options = {}) {
 /**
  * Piers under bridge decks: at every multiple of the spacing along each deck stretch from
  * its first vertex, where the deck's underside is above PIER_MIN_M and the point is not on
- * a ribbon on the ground. A pier is 40 % as wide as the deck, at least 2 m.
+ * a ribbon on the ground. A pier is 40 % as wide as the deck, at least 2 m. With terrain
+ * (`groundAt`), the deck stands on its points' bases and the pier on the ground under it.
  */
-export function placePiers (candidates, groundStretches, unit) {
+export function placePiers (candidates, groundStretches, unit, groundAt = null) {
   const pieces = []
   for (const g of groundStretches) {
     for (let i = 0; i < g.xs.length - 1; i++) pieces.push([g.xs[i] / unit, g.ys[i] / unit, g.xs[i + 1] / unit, g.ys[i + 1] / unit, g.half / unit])
@@ -351,9 +362,13 @@ export function placePiers (candidates, groundStretches, unit) {
         const t = (next - walked) / len
         const x = c.xs[i] + t * dx
         const y = c.ys[i] + t * dy
-        const height = c.points[i].y + t * (c.points[i + 1].y - c.points[i].y) - c.deckThickness
+        const p0 = c.points[i]
+        const p1 = c.points[i + 1]
+        const underside = p0.y + (p0.b || 0) + t * (p1.y + (p1.b || 0) - p0.y - (p0.b || 0)) - c.deckThickness
+        const bottom = groundAt ? groundAt(x, y) : 0
+        const height = underside - bottom
         if (height > PIER_MIN_M && !onRibbon(x / unit, y / unit)) {
-          out.push({ x, y, angle: Math.atan2(dy, dx), height, along: c.rail ? 1.2 : 1.5, across: Math.max(2, 0.8 * c.half), cls: c.cls })
+          out.push({ x, y, angle: Math.atan2(dy, dx), height, bottom, along: c.rail ? 1.2 : 1.5, across: Math.max(2, 0.8 * c.half), cls: c.cls })
         }
         next += c.spacing
       }

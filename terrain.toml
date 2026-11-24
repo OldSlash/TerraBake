@@ -1,0 +1,51 @@
+# Settings of `citybake fetch-terrain` and `citybake bake-terrain` (another file with
+# `--settings`). The grid settings go into every terrain file's header; the providers and
+# requests into each terrain fetch's manifest. Network retries follow `[retries]` of
+# fetch.toml. Every key is required; a wrong value or an unknown key stops the command
+# before any network access.
+
+[grid]
+# Distance between grid points on the local plane, in metres.
+cell_m = 5.0
+# Heights are stored as whole multiples of this, in metres.
+height_unit_m = 0.1
+# Edge of a square block of points, in metres; a whole multiple of cell_m.
+block_m = 2000.0
+# zstd level of the terrain file, 1 to 19.
+zstd_level = 19
+
+[requests]
+# Tile requests sent at the same time.
+at_a_time = 4
+# Seconds before a request without an answer counts as a network error.
+timeout_s = 60
+
+# Providers in order: the first whose boxes hold an area's whole box is used for it.
+
+[[providers]]
+# The elevation tiles of the Geospatial Information Authority of Japan (GSI), listed at
+# https://maps.gsi.go.jp/development/ichiran.html and specified at
+# https://maps.gsi.go.jp/development/demtile.html.
+name = "gsi"
+# west, south, east, north in degrees: Japan's extent, rounded outward
+boxes = [[122.0, 20.0, 154.0, 46.0]]
+url = "https://cyberjapandata.gsi.go.jp/xyz/{layer}/{z}/{x}/{y}.png"
+# Levels from the finest; each point takes the first level with data around it.
+levels = [
+    { layer = "dem1a_png", zoom = 17, source = "gsi-dem1a" },
+    { layer = "dem5a_png", zoom = 15, source = "gsi-dem5a" },
+    { layer = "dem5b_png", zoom = 15, source = "gsi-dem5b" },
+    { layer = "dem5c_png", zoom = 15, source = "gsi-dem5c" },
+    { layer = "dem_png", zoom = 14, source = "gsi-dem10b" },
+]
+
+[[providers]]
+# Mapterhorn's elevation tiles (https://mapterhorn.com), the whole world.
+name = "mapterhorn"
+boxes = [[-180.0, -85.0511, 180.0, 85.0511]]
+url = "https://tiles.mapterhorn.com/{z}/{x}/{y}.webp"
+# Zoom asked for; where a tile is missing, the coarser tile that holds it, down to min_zoom.
+zoom = 15
+min_zoom = 12
+coverage_index = "https://download.mapterhorn.com/coverage-index.pmtiles"
+version = "https://download.mapterhorn.com/download_urls.json"

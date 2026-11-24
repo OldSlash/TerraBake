@@ -35,6 +35,28 @@ https://opendatacommons.org/licenses/odbl/1-0/, whether or not it is ever publis
 Some source datasets carry their own licence next to ODbL, for example CC BY 4.0. Their
 credit is part of the line the tool builds.
 
+## Terrain files
+
+A terrain file (`<area>.terrain.parquet`) holds ground heights only. It is made from
+elevation tiles (the Geospatial Information Authority of Japan's for areas in Japan,
+Mapterhorn's elsewhere), not from Overture data, and holds no Overture or OpenStreetMap
+data. It is a separate database beside the city file, and each of its elevation sources
+keeps its own licence.
+
+- Its header lists every source with its licence, its credit and the grid points it
+  gave, and holds a credit line built from those credits. The credits are not written by
+  hand: they come from one table in the tool, `src/citybake_cli/terrain_sources.toml`,
+  worded as each producer asks (GSI's terms of use, the U.S. Geological Survey's credit
+  page, the licence of the Copernicus DEM), with the page each wording follows.
+- Next to every terrain file the tool writes `<area>.terrain.NOTICE.txt`: each source
+  with its licence, credit, kind and point count, anything else its licence asks (for the
+  Copernicus DEM: the sentence that the Copernicus organisations incur no liability, and
+  that later users are bound by the same obligations), the provider and the date of the
+  fetch, the map box, and how the file was made. A terrain file is handed on with that
+  notice next to it.
+- A map shown with terrain credits the city file's sources and the terrain file's sources,
+  where the people who see it look for credits.
+
 ## No map data in this repository
 
 This repository holds no map data. Raw extracts and baked files are written to `data/`,

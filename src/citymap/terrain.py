@@ -1,0 +1,450 @@
+"""The terrain file: a grid of ground heights for one area, beside its city file.
+
+The format is specified in `openspec/specs/terrain-file-format/spec.md`. One Parquet file,
+one row and one row group per square block of points; each row holds the block number,
+the block's heights as differences along its rows, and the source of every point. The
+header is a JSON object under the key `cityterrain`, with the CRC-32 of each row group.
+The footer is checked and rebuilt by the same code as the city file's.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import math
+import zlib
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from citymap.dump import dump_value, header_lines
+from citymap.errors import CityFileError, CitymapError
+from citymap.footer import rebuild_footer
+from citymap.schema import MAX_GROUP_BYTES, MAX_HEADER_BYTES, MAX_ROW_GROUPS
+from citymap.writer import chunk_range
+
+FORMAT = "cityterrain"
+FORMAT_VERSION = 0
+HEADER_KEY = b"cityterrain"
+SUFFIX = ".terrain.parquet"
+
+DEFAULT_CELL_M = 5.0
+DEFAULT_HEIGHT_UNIT_M = 0.1
+DEFAULT_BLOCK_M = 2000.0
+DEFAULT_ZSTD_LEVEL = 19
+
+# Heights stay within ±2^30 units so that every difference fits a 32-bit integer.
+MAX_HEIGHT = 1 << 30
+MAX_SOURCES = 127
+MAX_POINTS_PER_SIDE = 1 << 20
+MAX_POINTS_PER_BLOCK = 50_000_000
+
+SOURCE_FIELDS = (
+    "key",
+    "name",
+    "producer",
+    "kind",
+    "resolution_m",
+    "datum",
+    "licence",
+    "credit",
+    "points",
+)
+SOURCE_KINDS = ("bare-earth", "surface")
+REQUIRED_HEADER = (
+    "origin",
+    "m_per_degree",
+    "box",
+    "cell_m",
+    "height_unit_m",
+    "block_m",
+    "sources",
+    "attribution",
+    "provider",
+    "tool",
+    "settings",
+)
+_GROUP_FIELDS = ("block", "rows", "start", "length", "crc32")
+
+FIELDS: tuple[pa.Field, ...] = (
+    pa.field("block", pa.int32(), nullable=False),
+    pa.field("heights", pa.list_(pa.field("element", pa.int32(), nullable=False)), nullable=False),
+    pa.field("sources", pa.list_(pa.field("element", pa.int8(), nullable=False)), nullable=False),
+)
+_LEAVES = {"block": 1, "heights.list.element": 1, "sources.list.element": 1}  # INT32
+
+
+@dataclass
+class TerrainFile:
+    """A terrain file read back: the header, and the whole grid of heights (in height
+    units) and sources (0 for none, else the position in the header's list plus one),
+    row j from the south, point i from the west."""
+
+    header: dict[str, Any]
+    heights: np.ndarray
+    sources: np.ndarray
+    row_groups: list[dict[str, int]]
+
+    @property
+    def points_x(self) -> int:
+        return int(self.heights.shape[1])
+
+    @property
+    def points_y(self) -> int:
+        return int(self.heights.shape[0])
+
+
+def block_points(block_m: float, cell_m: float) -> int:
+    """Points per block side: `block_m` / `cell_m`, which must be a whole number."""
+    if not (math.isfinite(cell_m) and cell_m > 0 and math.isfinite(block_m) and block_m > 0):
+        raise CitymapError(f"spacing {cell_m} and block edge {block_m} must be above 0")
+    k = round(block_m / cell_m)
+    if k < 1 or abs(k * cell_m - block_m) > 1e-9 * block_m:
+        raise CitymapError(
+            f"the block edge {block_m} m is not a whole multiple of the spacing {cell_m} m"
+        )
+    return k
+
+
+def grid_points(width_m: float, height_m: float, cell_m: float) -> tuple[int, int]:
+    """Points across and up for a box of the given size: enough to reach its east and
+    north edges."""
+    return math.ceil(width_m / cell_m - 1e-9) + 1, math.ceil(height_m / cell_m - 1e-9) + 1
+
+
+def encode_block(heights: np.ndarray) -> np.ndarray:
+    """A block's heights as stored: the first point absolute, the first of each later row
+    from the first of the row before, every other point from its west neighbour."""
+    a = heights.astype(np.int64)
+    d = np.empty_like(a)
+    d[:, 1:] = a[:, 1:] - a[:, :-1]
+    d[0, 0] = a[0, 0]
+    d[1:, 0] = a[1:, 0] - a[:-1, 0]
+    return d.ravel()
+
+
+def decode_block(stored: np.ndarray, nx: int, ny: int) -> np.ndarray:
+    """The inverse of `encode_block`."""
+    d = stored.astype(np.int64).reshape(ny, nx)
+    first = np.cumsum(d[:, 0])
+    rows = d.copy()
+    rows[:, 0] = first
+    return np.cumsum(rows, axis=1)
+
+
+def _blocks(points_x: int, points_y: int, k: int) -> Iterator[tuple[int, slice, slice]]:
+    blocks_x = -(-points_x // k)
+    blocks_y = -(-points_y // k)
+    for by in range(blocks_y):
+        for bx in range(blocks_x):
+            yield (
+                by * blocks_x + bx,
+                slice(by * k, min((by + 1) * k, points_y)),
+                slice(bx * k, min((bx + 1) * k, points_x)),
+            )
+
+
+def _source_entries(sources: Sequence[Mapping[str, Any]], counts: np.ndarray) -> list[dict]:
+    out = []
+    for index, source in enumerate(sources):
+        entry = {name: source[name] for name in SOURCE_FIELDS if name != "points"}
+        entry["points"] = int(counts[index + 1])
+        out.append(entry)
+    return out
+
+
+def terrain_bytes(
+    header: Mapping[str, Any],
+    heights: np.ndarray,
+    sources: np.ndarray,
+    zstd_level: int = DEFAULT_ZSTD_LEVEL,
+) -> bytes:
+    """The bytes of a terrain file. `heights` and `sources` are the whole grid, row j from
+    the south; the header's sources need every field but `points`, which is counted."""
+    missing = [k for k in REQUIRED_HEADER if k not in header]
+    if missing:
+        raise CitymapError(f"header fields missing: {', '.join(missing)}")
+    if not 0 < zstd_level <= 19:
+        raise CitymapError(f"zstd level {zstd_level} is outside 1 to 19")
+    heights = np.asarray(heights)
+    sources = np.asarray(sources)
+    if heights.ndim != 2 or heights.shape != sources.shape or heights.size == 0:
+        raise CitymapError("heights and sources must be two grids of the same shape")
+    listed = list(header["sources"])
+    if len(listed) > MAX_SOURCES:
+        raise CitymapError(f"{len(listed)} sources are over the limit of {MAX_SOURCES}")
+    for source in listed:
+        absent = [f for f in SOURCE_FIELDS if f != "points" and f not in source]
+        if absent:
+            raise CitymapError(f"source {source.get('key')!r} lacks {', '.join(absent)}")
+    if np.any(sources < 0) or np.any(sources > len(listed)):
+        raise CitymapError("a point's source is outside the header's list")
+    if np.any(np.abs(heights) >= MAX_HEIGHT):
+        raise CitymapError("a height is beyond ±2^30 units")
+    if np.any(heights[sources == 0] != 0):
+        raise CitymapError("a point without a source must have height 0")
+    k = block_points(float(header["block_m"]), float(header["cell_m"]))
+    points_y, points_x = heights.shape
+    counts = np.bincount(sources.ravel().astype(np.int64), minlength=len(listed) + 1)
+    sink = io.BytesIO()
+    schema = pa.schema(FIELDS)
+    writer = pq.ParquetWriter(
+        sink,
+        schema,
+        compression="zstd",
+        compression_level=zstd_level,
+        use_dictionary=False,
+        column_encoding={
+            "block": "PLAIN",
+            "heights.list.element": "PLAIN",
+            "sources.list.element": "PLAIN",
+        },
+        write_page_checksum=True,
+    )
+    groups: list[dict[str, int]] = []
+    for number, rows, cols in _blocks(points_x, points_y, k):
+        stored = encode_block(heights[rows, cols])
+        table = pa.Table.from_arrays(
+            [
+                pa.array([number], type=pa.int32()),
+                pa.array([stored.astype(np.int32)], type=FIELDS[1].type),
+                pa.array([sources[rows, cols].ravel().astype(np.int8)], type=FIELDS[2].type),
+            ],
+            schema=schema,
+        )
+        before = sink.tell()
+        writer.write_table(table, row_group_size=1)
+        after = sink.tell()
+        groups.append(
+            {
+                "block": number,
+                "rows": 1,
+                "start": before,
+                "length": after - before,
+                "crc32": zlib.crc32(sink.getbuffer()[before:after]),
+            }
+        )
+    full = dict(header)
+    full["format"] = FORMAT
+    full["format_version"] = FORMAT_VERSION
+    full["points_x"] = int(points_x)
+    full["points_y"] = int(points_y)
+    full["blocks_x"] = -(-points_x // k)
+    full["sources"] = _source_entries(listed, counts)
+    full["row_groups"] = groups
+    settings = dict(full.get("settings", {}))
+    settings["zstd_level"] = zstd_level
+    full["settings"] = settings
+    writer.add_key_value_metadata({HEADER_KEY: json.dumps(full, sort_keys=True).encode()})
+    writer.close()
+    data = sink.getvalue()
+    metadata = pq.ParquetFile(pa.BufferReader(data)).metadata
+    for index, group in enumerate(groups):
+        if chunk_range(metadata.row_group(index)) != (group["start"], group["length"]):
+            raise CitymapError(f"row group {index}: recorded range differs from the metadata")
+    return data
+
+
+def write_terrain(
+    path: Path,
+    header: Mapping[str, Any],
+    heights: np.ndarray,
+    sources: np.ndarray,
+    zstd_level: int = DEFAULT_ZSTD_LEVEL,
+) -> None:
+    """Write a terrain file to `path`."""
+    path.write_bytes(terrain_bytes(header, heights, sources, zstd_level))
+
+
+# ---------------------------------------------------------------------------------- reader
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_number(value: Any) -> bool:
+    return (_is_int(value) or isinstance(value, float)) and math.isfinite(value)
+
+
+def is_terrain(data: bytes) -> bool:
+    """Whether a file is a terrain file, by its header key. The footer is checked first;
+    any damage raises `CityFileError`."""
+    try:
+        if len(data) < 12 or data[:4] != b"PAR1" or data[-4:] != b"PAR1":
+            raise CityFileError("not a Parquet file")
+        if int.from_bytes(data[-8:-4], "little") > len(data) - 12:
+            raise CityFileError("footer length exceeds the file")
+        rebuilt, _ = rebuild_footer(data)
+        entries = pq.ParquetFile(pa.BufferReader(rebuilt)).metadata.metadata or {}
+    except CityFileError:
+        raise
+    except Exception as error:  # noqa: BLE001 - nothing but CityFileError may leave
+        raise CityFileError(f"damaged file ({type(error).__name__}: {error})") from error
+    return HEADER_KEY in entries
+
+
+def _header(metadata: Any) -> dict[str, Any]:
+    raw = (metadata.metadata or {}).get(HEADER_KEY)
+    if raw is None:
+        raise CityFileError("no terrain header (key 'cityterrain') in the file's metadata")
+    if len(raw) > MAX_HEADER_BYTES:
+        raise CityFileError(f"header of {len(raw)} bytes is over the limit of {MAX_HEADER_BYTES}")
+    try:
+        header = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError) as error:
+        raise CityFileError(f"header is not valid JSON: {error}") from error
+    if not isinstance(header, dict):
+        raise CityFileError("header is not a JSON object")
+    if header.get("format") != FORMAT:
+        raise CityFileError(f"not a terrain file: format is {header.get('format')!r}")
+    if header.get("format_version") != FORMAT_VERSION:
+        raise CityFileError(f"format version {header.get('format_version')!r} is not supported")
+    for name in ("cell_m", "block_m", "height_unit_m"):
+        if not _is_number(header.get(name)) or header[name] <= 0:
+            raise CityFileError(f"header field {name} is not a number above 0")
+    for name in ("points_x", "points_y", "blocks_x"):
+        value = header.get(name)
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise CityFileError(f"header field {name} is out of range")
+        if not 1 <= value <= MAX_POINTS_PER_SIDE:
+            raise CityFileError(f"header field {name} is out of range")
+    sources = header.get("sources")
+    if not isinstance(sources, list) or len(sources) > MAX_SOURCES:
+        raise CityFileError("header field sources is not a list of at most 127 sources")
+    for index, source in enumerate(sources):
+        if not isinstance(source, dict) or any(f not in source for f in SOURCE_FIELDS):
+            raise CityFileError(f"source {index + 1} in the header is incomplete")
+        if not _is_int(source["points"]) or source["points"] < 0:
+            raise CityFileError(f"source {index + 1} has no point count")
+    return header
+
+
+def read_terrain(source: Path | bytes) -> TerrainFile:
+    """Read a whole terrain file. Raises `CityFileError` for any damage."""
+    try:
+        data = source if isinstance(source, bytes) else Path(source).read_bytes()
+    except OSError as error:
+        raise CityFileError(f"cannot read {source}: {error}") from error
+    try:
+        return _read(data)
+    except CityFileError:
+        raise
+    except Exception as error:  # noqa: BLE001 - nothing but CityFileError may leave
+        raise CityFileError(f"damaged file ({type(error).__name__}: {error})") from error
+
+
+def _read(data: bytes) -> TerrainFile:
+    size = len(data)
+    if size < 12 or data[:4] != b"PAR1" or data[-4:] != b"PAR1":
+        raise CityFileError("not a Parquet file")
+    if int.from_bytes(data[-8:-4], "little") > size - 12:
+        raise CityFileError("footer length exceeds the file")
+    rebuilt, leaves = rebuild_footer(data)
+    parquet = pq.ParquetFile(pa.BufferReader(rebuilt))
+    metadata = parquet.metadata
+    header = _header(metadata)
+    if sorted((leaf.path, leaf.physical) for leaf in leaves) != sorted(_LEAVES.items()):
+        raise CityFileError("the columns are not those of a terrain file")
+    try:
+        k = block_points(float(header["block_m"]), float(header["cell_m"]))
+    except CitymapError as error:
+        raise CityFileError(str(error)) from error
+    points_x, points_y = header["points_x"], header["points_y"]
+    blocks_x = -(-points_x // k)
+    blocks_y = -(-points_y // k)
+    if header["blocks_x"] != blocks_x:
+        raise CityFileError("header field blocks_x does not match the grid")
+    count = metadata.num_row_groups
+    if count > MAX_ROW_GROUPS or count != blocks_x * blocks_y:
+        raise CityFileError(f"{count} row groups for a grid of {blocks_x * blocks_y} blocks")
+    schema = parquet.schema_arrow
+    for field in FIELDS:
+        index = schema.get_field_index(field.name)
+        if index < 0 or not schema.field(index).type.equals(field.type, check_metadata=False):
+            raise CityFileError(f"column {field.name} is missing or of another type")
+    listed = header.get("row_groups")
+    if not isinstance(listed, list) or len(listed) != count:
+        raise CityFileError("the header's row group list does not match the file's row groups")
+    footer_start = size - 8 - int.from_bytes(data[-8:-4], "little")
+    n_sources = len(header["sources"])
+    heights = np.zeros((points_y, points_x), dtype=np.int64)
+    sources = np.zeros((points_y, points_x), dtype=np.int64)
+    groups: list[dict[str, int]] = []
+    for (number, rows, cols), (index, entry) in zip(
+        _blocks(points_x, points_y, k), enumerate(listed), strict=True
+    ):
+        where = f"row group {index} (block {number})"
+        if not isinstance(entry, dict) or not all(_is_int(entry.get(f)) for f in _GROUP_FIELDS):
+            raise CityFileError("header entry is incomplete", where)
+        if entry["block"] != number or entry["rows"] != 1:
+            raise CityFileError("blocks out of order or not one row each", where)
+        row_group = metadata.row_group(index)
+        if row_group.num_rows != 1:
+            raise CityFileError("a block is not one row", where)
+        if row_group.total_byte_size > MAX_GROUP_BYTES:
+            raise CityFileError(f"{row_group.total_byte_size} bytes are over the limit", where)
+        nx, ny = cols.stop - cols.start, rows.stop - rows.start
+        for column in range(row_group.num_columns):
+            if row_group.column(column).num_values > max(nx * ny, 1):
+                raise CityFileError("a column holds more values than the block's points", where)
+        start, length = chunk_range(row_group)
+        if (start, length) != (entry["start"], entry["length"]):
+            raise CityFileError("byte range differs from the file's metadata", where)
+        if start < 4 or start + length > footer_start:
+            raise CityFileError("byte range lies outside the data", where)
+        if zlib.crc32(data[start : start + length]) != entry["crc32"]:
+            raise CityFileError("checksum mismatch", where)
+        table = parquet.read_row_group(index)
+        if table.column("block").to_pylist() != [number]:
+            raise CityFileError("the row holds another block number", where)
+        stored = table.column("heights").combine_chunks().flatten().to_numpy().astype(np.int64)
+        points = table.column("sources").combine_chunks().flatten().to_numpy().astype(np.int64)
+        if len(stored) != nx * ny or len(points) != nx * ny:
+            raise CityFileError(f"{len(stored)} heights for a block of {nx} x {ny} points", where)
+        if np.any(points < 0) or np.any(points > n_sources):
+            raise CityFileError("a point's source is outside the header's list", where)
+        block = decode_block(stored, nx, ny)
+        if np.any(np.abs(block) >= MAX_HEIGHT):
+            raise CityFileError("a height is beyond ±2^30 units", where)
+        grid_sources = points.reshape(ny, nx)
+        if np.any(block[grid_sources == 0] != 0):
+            raise CityFileError("a point without a source has a height", where)
+        heights[rows, cols] = block
+        sources[rows, cols] = grid_sources
+        groups.append({f: int(entry[f]) for f in _GROUP_FIELDS})
+    counts = np.bincount(sources.ravel(), minlength=n_sources + 1)
+    for index, source in enumerate(header["sources"]):
+        if source["points"] != int(counts[index + 1]):
+            raise CityFileError(f"source {index + 1}: the header's point count is not the grid's")
+    return TerrainFile(header=header, heights=heights, sources=sources, row_groups=groups)
+
+
+# ------------------------------------------------------------------------------------ dump
+
+
+def terrain_dump_lines(terrain: TerrainFile) -> Iterator[str]:
+    yield "cityterrain-dump 0"
+    yield from header_lines(terrain.header)
+    k = block_points(float(terrain.header["block_m"]), float(terrain.header["cell_m"]))
+    for number, rows, cols in _blocks(terrain.points_x, terrain.points_y, k):
+        block = terrain.heights[rows, cols]
+        points = terrain.sources[rows, cols]
+        crc = zlib.crc32(block.astype("<i4").tobytes())
+        counts = np.bincount(points.ravel(), minlength=1)
+        per_source = " ".join(f"{s}:{int(c)}" for s, c in enumerate(counts.tolist()) if c)
+        yield (
+            f"block {number} points {block.shape[1]} {block.shape[0]}"
+            f" min {dump_value(int(block.min()))} max {dump_value(int(block.max()))}"
+            f" sum {dump_value(int(block.sum()))} crc32 {crc} sources {per_source}"
+        )
+
+
+def terrain_dump(terrain: TerrainFile) -> str:
+    """The canonical dump of a terrain file, every line ending with a newline."""
+    return "".join(line + "\n" for line in terrain_dump_lines(terrain))

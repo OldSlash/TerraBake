@@ -72,10 +72,15 @@ def _leaves(value: Any, path: str) -> Iterator[tuple[str, str]]:
         yield path, dump_value(value)
 
 
+def header_lines(header: dict[str, Any]) -> Iterator[str]:
+    """The header's lines of a dump: every leaf by its path, in sorted order."""
+    for path, value in sorted(_leaves(header, "")):
+        yield f"header {path} {value}"
+
+
 def dump_lines(city: CityFile) -> Iterator[str]:
     yield "citymap-dump 0"
-    for path, value in sorted(_leaves(city.header, "")):
-        yield f"header {path} {value}"
+    yield from header_lines(city.header)
     for name, layer in sorted(city.layers.items(), key=lambda item: item[1].code):
         known = sorted(
             c.name

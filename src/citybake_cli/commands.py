@@ -78,6 +78,46 @@ def _run_fetch(args: argparse.Namespace) -> int:
     return 0
 
 
+def _configure_fetch_terrain(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("areas", nargs="*", help="area names, as in areas/<name>.toml")
+    parser.add_argument("--all", action="store_true", help="fetch every area in the areas folder")
+    parser.add_argument(
+        "--force", action="store_true", help="fetch again although today's fetch is there"
+    )
+    parser.add_argument(
+        "--settings",
+        type=Path,
+        default=Path("terrain.toml"),
+        help="providers and grid (terrain.toml)",
+    )
+    parser.add_argument(
+        "--fetch-settings",
+        type=Path,
+        default=None,
+        help="retry settings (fetch.toml; without the file, the defaults)",
+    )
+    _add_dirs(parser)
+
+
+def _run_fetch_terrain(args: argparse.Namespace) -> int:
+    from citybake_cli.retries import load_fetch_settings
+    from citybake_cli.terrain_fetch import fetch_terrain
+    from citybake_cli.terrain_settings import load_terrain_settings
+
+    settings = load_terrain_settings(args.settings)
+    given: Path | None = args.fetch_settings
+    fetch_settings = load_fetch_settings(given or Path("fetch.toml"), required=given is not None)
+    areas = [load_area(args.areas_dir, key) for key in _area_keys(args)]
+    fetch_terrain(
+        areas,
+        data_dir=args.data_dir,
+        settings=settings,
+        fetch_settings=fetch_settings,
+        force=args.force,
+    )
+    return 0
+
+
 def _configure_inspect(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("areas", nargs="*", help="area names, as in areas/<name>.toml")
     parser.add_argument("--all", action="store_true", help="inspect every area in the areas folder")
@@ -96,15 +136,25 @@ def _run_inspect(args: argparse.Namespace) -> int:
 
 
 def _configure_dump(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("file", type=Path, help="a city file (.city.parquet)")
+    parser.add_argument(
+        "file", type=Path, help="a city file (.city.parquet) or a terrain file (.terrain.parquet)"
+    )
+
+
+def _read_file(path: Path) -> bytes:
+    try:
+        return path.read_bytes()
+    except OSError as error:
+        raise CliError(f"cannot read {path}: {error}") from error
 
 
 def _run_dump(args: argparse.Namespace) -> int:
     import sys
 
-    from citymap import dump, read_city
+    from citymap import dump, is_terrain, read_city, read_terrain, terrain_dump
 
-    text = dump(read_city(args.file))
+    data = _read_file(args.file)
+    text = terrain_dump(read_terrain(data)) if is_terrain(data) else dump(read_city(data))
     sys.stdout.flush()
     sys.stdout.buffer.write(text.encode("utf-8"))
     sys.stdout.buffer.flush()
@@ -131,8 +181,35 @@ def _run_bake(args: argparse.Namespace) -> int:
     return 0
 
 
+def _configure_bake_terrain(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("areas", nargs="*", help="area names, as fetched with fetch-terrain")
+    parser.add_argument("--all", action="store_true", help="bake every area in the areas folder")
+    parser.add_argument(
+        "--settings", type=Path, default=Path("terrain.toml"), help="grid (terrain.toml)"
+    )
+    parser.add_argument(
+        "--bake-settings",
+        type=Path,
+        default=Path("bake.toml"),
+        help="where the tool's source is stated for the notice (bake.toml)",
+    )
+    _add_dirs(parser)
+
+
+def _run_bake_terrain(args: argparse.Namespace) -> int:
+    from citybake_cli.terrain_bake import run_terrain_bake
+    from citybake_cli.terrain_settings import load_terrain_settings
+
+    settings = load_terrain_settings(args.settings)
+    for key in _area_keys(args):
+        run_terrain_bake(key, args.data_dir, settings, args.bake_settings)
+    return 0
+
+
 def _configure_stats(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("file", type=Path, help="a city file (.city.parquet)")
+    parser.add_argument(
+        "file", type=Path, help="a city file (.city.parquet) or a terrain file (.terrain.parquet)"
+    )
 
 
 def _run_stats(args: argparse.Namespace) -> int:
@@ -140,12 +217,12 @@ def _run_stats(args: argparse.Namespace) -> int:
     import sys
 
     from citybake_cli.bake import stats_of
+    from citybake_cli.terrain_bake import terrain_stats_of
+    from citymap import is_terrain
 
-    try:
-        data = args.file.read_bytes()
-    except OSError as error:
-        raise CliError(f"cannot read {args.file}: {error}") from error
-    sys.stdout.write(json.dumps(stats_of(data), indent=1) + chr(10))
+    data = _read_file(args.file)
+    figures = terrain_stats_of(data) if is_terrain(data) else stats_of(data)
+    sys.stdout.write(json.dumps(figures, indent=1) + chr(10))
     return 0
 
 
@@ -157,6 +234,12 @@ COMMANDS: tuple[Command, ...] = (
         run=_run_fetch,
     ),
     Command(
+        name="fetch-terrain",
+        help="fetch the elevation tiles of areas from the provider their box falls in",
+        configure=_configure_fetch_terrain,
+        run=_run_fetch_terrain,
+    ),
+    Command(
         name="inspect",
         help="measure the fetched data of areas and write inspection.json",
         configure=_configure_inspect,
@@ -164,7 +247,7 @@ COMMANDS: tuple[Command, ...] = (
     ),
     Command(
         name="dump",
-        help="print the canonical dump of a city file",
+        help="print the canonical dump of a city file or a terrain file",
         configure=_configure_dump,
         run=_run_dump,
     ),
@@ -175,8 +258,14 @@ COMMANDS: tuple[Command, ...] = (
         run=_run_bake,
     ),
     Command(
+        name="bake-terrain",
+        help="bake the fetched elevation tiles of areas into terrain files",
+        configure=_configure_bake_terrain,
+        run=_run_bake_terrain,
+    ),
+    Command(
         name="stats",
-        help="print the size figures of a city file",
+        help="print the size figures of a city file or a terrain file",
         configure=_configure_stats,
         run=_run_stats,
     ),

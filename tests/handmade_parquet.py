@@ -192,9 +192,14 @@ def _schema_elements(columns: Sequence[Column]) -> list[bytes]:
     return elements
 
 
-def assemble(header: dict[str, Any], groups: Sequence[tuple[int, int, list[Column]]]) -> bytes:
-    """A city file of the given row groups, each (layer, block, columns). The header gets
-    `row_groups` with each group's byte range and CRC-32."""
+def assemble(
+    header: dict[str, Any],
+    groups: Sequence[tuple[int | None, int, list[Column]]],
+    key: bytes = b"citymap",
+) -> bytes:
+    """A file of the given row groups, each (layer, block, columns), with the header under
+    `key`. The header gets `row_groups` with each group's byte range and CRC-32; a group
+    whose layer is None (a terrain file's block) lists no layer."""
     out = bytearray(b"PAR1")
     row_groups: list[bytes] = []
     listing: list[dict[str, int]] = []
@@ -223,22 +228,20 @@ def assemble(header: dict[str, Any], groups: Sequence[tuple[int, int, list[Colum
             chunks.append(_Struct().i64(2, offset).struct(3, meta).end())
             group_bytes += uncompressed
         length = len(out) - start
-        listing.append(
-            {
-                "layer": layer,
-                "block": block,
-                "rows": rows,
-                "start": start,
-                "length": length,
-                "crc32": zlib.crc32(bytes(out[start:])),
-            }
-        )
+        entry = {
+            "block": block,
+            "rows": rows,
+            "start": start,
+            "length": length,
+            "crc32": zlib.crc32(bytes(out[start:])),
+        }
+        listing.append(entry if layer is None else {"layer": layer, **entry})
         row_groups.append(_Struct().list(1, _STRUCT, chunks).i64(2, group_bytes).i64(3, rows).end())
         total_rows += rows
     full = dict(header)
     full["row_groups"] = listing
     text = json.dumps(full, sort_keys=True).encode()
-    key_value = _Struct().binary(1, b"citymap").binary(2, text).end()
+    key_value = _Struct().binary(1, key).binary(2, text).end()
     metadata = (
         _Struct()
         .i32(1, 1)

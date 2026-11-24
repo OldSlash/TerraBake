@@ -14,10 +14,12 @@
 #             from the licence file shipped in the wheel.
 #   use       runtime, or development (tests, lint and format only).
 #
-# Read from the installed wheels on 2026-11-23 (Windows, Python 3.14.4).
+# Read from the installed wheels on 2026-11-23 (Windows, Python 3.14.4); Pillow and the
+# libraries inside its wheel on 2026-11-24.
 
 allowed = [
     "MIT",
+    "MIT-CMU",
     "Apache-2.0",
     "BSD-2-Clause",
     "BSD-3-Clause",
@@ -65,6 +67,13 @@ use = "runtime"
 [packages.duckdb]
 metadata = "classifier: License :: OSI Approved :: MIT License"
 spdx = "MIT"
+use = "runtime"
+
+# Added 2026-11-24 (change 18) with the owner's approval: decodes the PNG and WebP
+# elevation tiles; imported by the command line only.
+[packages.pillow]
+metadata = "expression: MIT-CMU"
+spdx = "MIT-CMU"
 use = "runtime"
 
 [packages.pytest]
@@ -164,3 +173,104 @@ component = "certifi (vendored)"
 licence = "MPL-2.0"
 reason = """Inside the installer only; see excluded.pip. Not imported by the project and
 never handed on."""
+
+# The libraries inside the Pillow 13.0.0 wheel, one entry per section of the wheel's
+# `pillow-13.0.0.dist-info/licenses/LICENSE` (headed `===== <name>-<version> =====`), read
+# on 2026-11-24. tests/test_dependency_licences.py compares the sections with these entries.
+# `spdx` must be satisfied by the allowed list plus the entry's own `accepted` licences,
+# which are permissive licences outside the list; a copyleft-only library cannot pass.
+
+[[bundled]]
+package = "pillow"
+component = "brotli 1.2.0"
+licence = "MIT"
+spdx = "MIT"
+reason = "An allowed licence."
+
+[[bundled]]
+package = "pillow"
+component = "freetype 2.14.3"
+licence = "FTL OR GPL-2.0-or-later (dual, the FreeType License is taken)"
+spdx = "FTL OR GPL-2.0-or-later"
+accepted = ["FTL"]
+reason = """FreeType is offered under either licence; the FreeType License is a BSD-style
+licence that obliges no opening of code."""
+duties = """Whenever FreeType is handed on with the tool, its documentation states that
+portions of the software are copyright The FreeType Project (www.freetype.org)."""
+
+[[bundled]]
+package = "pillow"
+component = "harfbuzz 14.5.0"
+licence = "Old MIT (SPDX MIT-Modern-Variant)"
+spdx = "MIT-Modern-Variant"
+accepted = ["MIT-Modern-Variant"]
+reason = "A permissive MIT variant; obliges keeping the notice only."
+
+[[bundled]]
+package = "pillow"
+component = "lcms2 2.19.1"
+licence = "MIT"
+spdx = "MIT"
+reason = "An allowed licence."
+
+[[bundled]]
+package = "pillow"
+component = "libavif 1.4.2"
+licence = "BSD-2-Clause, with dav1d parts under BSD-2-Clause, iccjpeg under the IJG licence and build scripts under Apache-2.0"
+spdx = "BSD-2-Clause AND IJG AND Apache-2.0"
+accepted = ["IJG"]
+reason = """Permissive licences; the IJG licence asks the documentation to say the software
+is based in part on the work of the Independent JPEG Group."""
+
+[[bundled]]
+package = "pillow"
+component = "libjpeg-turbo 3.2.0"
+licence = "IJG, BSD-3-Clause and Zlib"
+spdx = "IJG AND BSD-3-Clause AND Zlib"
+accepted = ["IJG"]
+reason = """Permissive licences; the IJG licence asks the documentation to say the software
+is based in part on the work of the Independent JPEG Group."""
+
+[[bundled]]
+package = "pillow"
+component = "libpng 1.6.58"
+licence = "PNG Reference Library License version 2"
+spdx = "libpng-2.0"
+accepted = ["libpng-2.0"]
+reason = "A permissive licence; obliges keeping the notice only."
+
+[[bundled]]
+package = "pillow"
+component = "libwebp 1.6.0"
+licence = "BSD-3-Clause"
+spdx = "BSD-3-Clause"
+reason = "An allowed licence."
+
+[[bundled]]
+package = "pillow"
+component = "openjpeg 2.5.4"
+licence = "BSD-2-Clause"
+spdx = "BSD-2-Clause"
+reason = "An allowed licence."
+
+[[bundled]]
+package = "pillow"
+component = "tiff 4.7.2"
+licence = "LibTIFF licence"
+spdx = "libtiff"
+accepted = ["libtiff"]
+reason = "A permissive licence; obliges keeping the notice only."
+
+[[bundled]]
+package = "pillow"
+component = "xz 5.8.4 (liblzma only)"
+licence = "0BSD for liblzma; the XZ command line tools and scripts, which carry GPL and LGPL parts, are not in the wheel"
+spdx = "0BSD"
+reason = "liblzma is under 0BSD, an allowed licence."
+
+[[bundled]]
+package = "pillow"
+component = "zlib-ng 2.3.3"
+licence = "Zlib"
+spdx = "Zlib"
+reason = "An allowed licence."

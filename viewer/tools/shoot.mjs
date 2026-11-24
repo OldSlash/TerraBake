@@ -7,7 +7,7 @@
 //   node viewer/tools/shoot.mjs --area tokyo --view palace-moats
 //   options: --base http://localhost:8000  --browser <path>  --run <name>
 //            --timeout 60  --compare <folder of accepted images>  --no-repeat
-//            --hide footway,path
+//            --hide footway,path  --terrain (the map draped on the area's terrain file)
 //
 // --compare counts the pixels that differ from the accepted image of the same name, above
 // the credit strip (whose hash and credit line change with every bake); any difference
@@ -31,7 +31,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 export const VIEWPORT = { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false }
 
 export function parseArgs (argv) {
-  const args = { all: false, area: null, view: null, colour: 'default', layers: null, hide: null, base: 'http://localhost:8000', browser: null, run: null, timeout: 60, compare: null, repeat: true }
+  const args = { all: false, area: null, view: null, colour: 'default', layers: null, hide: null, base: 'http://localhost:8000', browser: null, run: null, timeout: 60, compare: null, repeat: true, terrain: false }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     const value = () => {
@@ -50,6 +50,7 @@ export function parseArgs (argv) {
     else if (a === '--timeout') args.timeout = Number(value())
     else if (a === '--compare') args.compare = value()
     else if (a === '--no-repeat') args.repeat = false
+    else if (a === '--terrain') args.terrain = true
     else throw new Error(`unknown option ${a}`)
   }
   if (!args.all && !args.area) throw new Error('give --all or --area <name>')
@@ -79,7 +80,13 @@ export function shotUrl (shot, args) {
   if (args.colour !== 'default') params.set('colour', args.colour)
   if (args.layers) params.set('layers', args.layers)
   if (args.hide) params.set('hide', args.hide)
+  if (args.terrain) params.set('terrain', '1')
   return `${args.base}/viewer/index.html?${params}`
+}
+
+/** The terrain file next to a shot's city file. */
+export function terrainFileOf (shot) {
+  return shot.file.replace(/\.city\.parquet$/, '.terrain.parquet')
 }
 
 async function evaluate (page, expression) {
@@ -169,7 +176,14 @@ async function main () {
         stripTop: first.stripTop,
         error: first.viewer?.error || null,
         consoleErrors: errors,
-        checks
+        checks,
+        terrain: args.terrain
+      }
+      if (args.terrain) {
+        const terrainFile = terrainFileOf(shot)
+        const path = join(repo, terrainFile)
+        record.terrainFile = terrainFile
+        record.terrainSha256 = existsSync(path) ? createHash('sha256').update(readFileSync(path)).digest('hex') : null
       }
       if (args.compare) {
         // the credit strip holds the file's hash and credit line, which change with every

@@ -17,6 +17,7 @@ dependencies = [
     "zstandard==0.25.0",
     "pyarrow==26.0.1",
     "duckdb==2.0.1",
+    "pillow==13.0.0",
 ]
 
 [project.optional-dependencies]

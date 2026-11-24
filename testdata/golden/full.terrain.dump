@@ -1,0 +1,72 @@
+cityterrain-dump 0
+header area.key "example"
+header area.name "Example area"
+header attribution "Example credit for fine; Example credit for coarse"
+header block_m 6
+header blocks_x 2
+header box.0 10
+header box.1 50
+header box.2 f64:4024000d1b71758e
+header box.3 f64:40490001a36e2eb2
+header cell_m 2
+header format "cityterrain"
+header format_version 0
+header height_unit_m f64:3fb999999999999a
+header m_per_degree.0 f64:40f1814800000000
+header m_per_degree.1 f64:40fb260400000000
+header note.empty_list []
+header note.empty_object {}
+header note.text "a field no reader knows"
+header origin.0 10
+header origin.1 50
+header points_x 5
+header points_y 4
+header provider.fetched "2099-01-01"
+header provider.name "example"
+header provider.version "1"
+header row_groups.0.block 0
+header row_groups.0.crc32 1784424992
+header row_groups.0.length 252
+header row_groups.0.rows 1
+header row_groups.0.start 4
+header row_groups.1.block 1
+header row_groups.1.crc32 4008414675
+header row_groups.1.length 242
+header row_groups.1.rows 1
+header row_groups.1.start 256
+header row_groups.2.block 2
+header row_groups.2.crc32 133886159
+header row_groups.2.length 218
+header row_groups.2.rows 1
+header row_groups.2.start 498
+header row_groups.3.block 3
+header row_groups.3.crc32 619221998
+header row_groups.3.length 213
+header row_groups.3.rows 1
+header row_groups.3.start 716
+header settings.cell_m 2
+header settings.zstd_level 19
+header sources.0.credit "Example credit for fine"
+header sources.0.datum "Example datum"
+header sources.0.key "fine"
+header sources.0.kind "bare-earth"
+header sources.0.licence "Example licence"
+header sources.0.name "Example elevation fine"
+header sources.0.points 12
+header sources.0.producer "Example producer"
+header sources.0.resolution_m 1
+header sources.1.credit "Example credit for coarse"
+header sources.1.datum "Example datum"
+header sources.1.key "coarse"
+header sources.1.kind "surface"
+header sources.1.licence "Example licence"
+header sources.1.name "Example elevation coarse"
+header sources.1.points 7
+header sources.1.producer "Example producer"
+header sources.1.resolution_m 30
+header tool.name "citybake"
+header tool.version "0.1.0"
+block 0 points 3 3 min -25 max 30020 sum 89977 crc32 2498515116 sources 1:9
+block 1 points 2 3 min 0 max 12 sum 46 crc32 3113736245 sources 0:1 2:5
+block 2 points 3 1 min 1 max 3 sum 6 crc32 2967478931 sources 1:3
+block 3 points 2 1 min 4 max 5 sum 9 crc32 3602260385 sources 2:2
