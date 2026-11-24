@@ -21,10 +21,16 @@ https://opendatacommons.org/licenses/odbl/1-0/, whether or not it is ever publis
 - Next to every city file the tool writes `<area>.NOTICE.txt`: the ODbL notice with its
   link, each source dataset with its licence and feature count, the Overture release, the
   map box, and how the file was made (tool name and version, settings, where the source
-  of the tool is). This is the description of how the data was altered that ODbL's
-  share-alike asks for.
-- Anyone who shows a baked file, for example in the viewer or in a screenshot, shows its
-  credit line and that the data is under ODbL.
+  of the tool is).
+- A city file is never encrypted or locked: any Parquet reader opens it. Whoever hands a
+  city file on, for example inside a game, hands it on in that open form with its
+  `<area>.NOTICE.txt` next to it. The file itself is then the copy of the whole database
+  that ODbL's share-alike asks to be offered (section 4.6 of the licence).
+- Whoever shows a map drawn from a baked file to other people gives its credit line and
+  that the data is under ODbL where those people look for credits: in a corner of the
+  map, on a start or credits screen, or in a menu. Whoever shows such a map without
+  handing on the file (a video, a stream, a page drawn on a server) offers the file
+  separately, for example by a download link.
 
 Some source datasets carry their own licence next to ODbL, for example CC BY 4.0. Their
 credit is part of the line the tool builds.

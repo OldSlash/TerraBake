@@ -9,7 +9,8 @@
 //   ?hide=footway,path                     road and rail classes (or road, rail) not to draw
 //   ?tunnels=1                             tunnels drawn as translucent ribbons on the map
 //   ?indoor=1                              indoor and covered stretches drawn
-//   ?still=1                               no changing counters on screen (screenshots)
+//   ?still=1                               screenshots: no changing counters on screen, the
+//                                          credit strip shown without its button
 
 export class ParamError extends Error {}
 

@@ -341,6 +341,13 @@ def test_notice_holds_every_item_and_counts_add_up(fetched: dict[str, Path]) -> 
         "its source:",
     ):
         assert item in text, item
+    # how the file was made: the tool, the settings and the credits page, no summary in words
+    made = text.split("How this file was made:\n", 1)[1].strip().splitlines()
+    assert [line.split(":", 1)[0] for line in made] == [
+        "- tool",
+        "- settings",
+        "- credits worded after https",
+    ]
     r = report(fetched)
     first = sum(entry["first_source"]["buildings"] for entry in r["sources"].values())
     assert first == r["layers"]["buildings"]["written"]

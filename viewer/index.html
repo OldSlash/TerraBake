@@ -12,7 +12,9 @@
   #legend { position: fixed; top: 40px; left: 8px; padding: 6px 8px; background: rgba(255,255,255,.9); color: #222; border-radius: 4px; }
   #legend .swatch { display: inline-block; width: 12px; height: 12px; vertical-align: -2px; }
   #strip { position: fixed; left: 0; right: 0; bottom: 0; padding: 6px 10px; background: rgba(255,255,255,.92); color: #111; }
+  #strip.beside-button { padding-right: 48px; }
   #strip a { color: #0645ad; }
+  #about { position: fixed; right: 8px; bottom: 8px; width: 28px; height: 28px; padding: 0; border: 1px solid #888; border-radius: 50%; background: rgba(255,255,255,.92); color: #222; font: 16px/1 system-ui, sans-serif; cursor: pointer; }
   #hash { color: #555; font-family: ui-monospace, monospace; font-size: 11px; }
   #error { position: fixed; top: 30%; left: 10%; right: 10%; padding: 16px; background: #fff0f0; color: #900; border: 2px solid #c00; font-size: 15px; white-space: pre-wrap; }
   #hint { position: fixed; top: 40%; left: 0; right: 0; text-align: center; font-size: 16px; color: #333; }
@@ -29,10 +31,11 @@
 <details id="classes" hidden></details>
 <div id="hint" hidden>Open a city file with <code>?file=/data/baked/&lt;area&gt;.city.parquet</code>, or drop one here.</div>
 <div id="error" hidden></div>
-<div id="strip">
+<div id="strip" hidden>
   <span id="credit"></span> · Data: <a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL</a><br>
   <span id="hash"></span>
 </div>
+<button id="about" type="button" title="Data credit, licence and file hash" aria-controls="strip" aria-expanded="false" hidden>ⓘ</button>
 <script type="module" src="./main.js"></script>
 </body>
 </html>
