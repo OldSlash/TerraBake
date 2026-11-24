@@ -1,6 +1,6 @@
 """Both readers print the same canonical dump for every golden file and every baked city
-file present: the Python reader (`citybake dump`) and the viewer's reader under Node
-(`node viewer/tools/dump.mjs`)."""
+and terrain file present: the Python readers (`citybake dump`) and the viewer's readers
+under Node (`node viewer/tools/dump.mjs`)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from citymap import dump, read_city
+from citymap import dump, is_terrain, read_city, read_terrain, terrain_dump
 
 REPO = Path(__file__).resolve().parents[1]
 GOLDEN = REPO / "testdata" / "golden"
@@ -22,6 +22,13 @@ def city_files() -> list[Path]:
     files = sorted(GOLDEN.glob("*.city.parquet"))
     if BAKED.is_dir():
         files += sorted(BAKED.glob("*.city.parquet"))
+    return files
+
+
+def terrain_files() -> list[Path]:
+    files = sorted(GOLDEN.glob("*.terrain.parquet"))
+    if BAKED.is_dir():
+        files += sorted(BAKED.glob("*.terrain.parquet"))
     return files
 
 
@@ -44,8 +51,13 @@ def first_difference(a: str, b: str) -> str:
     return f"lengths differ: {len(left)} against {len(right)} lines"
 
 
+def python_dump(path: Path) -> str:
+    data = path.read_bytes()
+    return terrain_dump(read_terrain(data)) if is_terrain(data) else dump(read_city(data))
+
+
 def compare(path: Path) -> None:
-    python = dump(read_city(path))
+    python = python_dump(path)
     javascript = node_dump(path)
     assert python == javascript, f"{path.name}: {first_difference(python, javascript)}"
 
@@ -53,6 +65,12 @@ def compare(path: Path) -> None:
 @pytest.mark.skipif(NODE is None, reason="needs Node to run the viewer's reader")
 @pytest.mark.parametrize("path", city_files(), ids=lambda p: p.name)
 def test_both_readers_agree(path: Path) -> None:
+    compare(path)
+
+
+@pytest.mark.skipif(NODE is None, reason="needs Node to run the viewer's reader")
+@pytest.mark.parametrize("path", terrain_files(), ids=lambda p: p.name)
+def test_both_readers_agree_on_terrain(path: Path) -> None:
     compare(path)
 
 

@@ -32,11 +32,11 @@ export const WALL_KINDS = { 0: 'unknown', 1: 'wall', 2: 'retaining_wall', 3: 'ci
 export const WATER_LINE_KINDS = { 0: 'unknown', 1: 'river', 2: 'stream', 3: 'canal', 4: 'drain', 5: 'ditch', 6: 'other' }
 export const SPAN_FIELDS = 4
 
-const MAX_HEADER_BYTES = 1 << 20
-const MAX_ROW_GROUPS = 1000000
+export const MAX_HEADER_BYTES = 1 << 20
+export const MAX_ROW_GROUPS = 1000000
 const MAX_ROWS_PER_GROUP = 10000000
 const MAX_LIST_VALUES_PER_GROUP = 100000000
-const MAX_GROUP_BYTES = 2 ** 30
+export const MAX_GROUP_BYTES = 2 ** 30
 const COMMON = ['layer', 'block', 'kind', 'x0', 'y0', 'part_sizes', 'part_roles', 'xs', 'ys']
 const LISTS = ['part_sizes', 'part_roles', 'xs', 'ys']
 const GROUP_FIELDS = ['layer', 'block', 'rows', 'start', 'length', 'crc32']
@@ -53,7 +53,7 @@ export function layerName (code) {
   return LAYER_NAMES[code] || `layer${code}`
 }
 
-const compressors = {
+export const compressors = {
   ZSTD: (input, outputLength) => {
     const out = decompress(input, new Uint8Array(outputLength))
     if (out.length !== outputLength) throw new Error('zstd page has the wrong size')
@@ -76,8 +76,8 @@ export function crc32 (bytes) {
   return (crc ^ 0xFFFFFFFF) >>> 0
 }
 
-const num = value => (typeof value === 'bigint' ? Number(value) : value)
-const isInt = value => typeof value === 'number' && Number.isInteger(value)
+export const num = value => (typeof value === 'bigint' ? Number(value) : value)
+export const isInt = value => typeof value === 'number' && Number.isInteger(value)
 
 function readHeader (metadata) {
   const entry = (metadata.key_value_metadata || []).find(kv => kv.key === 'citymap')
@@ -96,7 +96,7 @@ function readHeader (metadata) {
   return header
 }
 
-function chunkRange (rowGroup) {
+export function chunkRange (rowGroup) {
   let start = Infinity
   let total = 0
   for (const column of rowGroup.columns) {
@@ -151,7 +151,7 @@ function readGroups (header, metadata, bytes, footerStart) {
 // builds its metadata from it: on some damaged schemas (a negative child count) that step
 // does not finish. The same rules as the Python reader: a consistent schema tree, leaves
 // with a known type, and as many column chunks per row group as leaves.
-function checkRawFooter (buffer, footerStart, size) {
+export function checkRawFooter (buffer, footerStart, size) {
   const reader = { view: new DataView(buffer, 0, size - 8), offset: footerStart }
   const raw = deserializeTCompactProtocol(reader)
   if (reader.offset !== size - 8) throw new CityFileError('footer has bytes after its end')
@@ -188,7 +188,7 @@ function checkRawFooter (buffer, footerStart, size) {
 const CODECS = new Set(['UNCOMPRESSED', 'SNAPPY', 'GZIP', 'LZO', 'BROTLI', 'LZ4', 'ZSTD', 'LZ4_RAW'])
 
 // Leaf columns of the flat schema list, with their dotted paths (the root's name left out).
-function schemaLeaves (schema) {
+export function schemaLeaves (schema) {
   const leaves = []
   let position = 1
   function walk (prefix, children, depth) {
@@ -207,7 +207,7 @@ function schemaLeaves (schema) {
 }
 
 // The footer's column chunk metadata checked against the schema before anything is read.
-function checkFooter (metadata) {
+export function checkFooter (metadata) {
   const leaves = schemaLeaves(metadata.schema)
   let total = 0
   metadata.row_groups.forEach((group, index) => {
@@ -420,7 +420,7 @@ export function dumpValue (value) {
   throw new Error(`no dump notation for ${typeof value}`)
 }
 
-function leaves (value, path, out) {
+export function leaves (value, path, out) {
   if (Array.isArray(value)) {
     if (value.length === 0) out.push([path, '[]'])
     value.forEach((item, i) => leaves(item, path ? `${path}.${i}` : String(i), out))
@@ -434,7 +434,7 @@ function leaves (value, path, out) {
   return out
 }
 
-const byCodePoint = (a, b) => {
+export const byCodePoint = (a, b) => {
   const x = [...a]
   const y = [...b]
   for (let i = 0; i < Math.min(x.length, y.length); i++) {

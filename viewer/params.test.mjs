@@ -4,13 +4,13 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { parseParams, parseCamera, findView, cameraPose, ParamError } from './params.js'
+import { parseParams, parseCamera, findView, cameraPose, ParamError, checkTerrainStep, terrainMismatch } from './params.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const views = JSON.parse(readFileSync(join(here, 'views.json'), 'utf8'))
 
 test('defaults when nothing is given', () => {
-  assert.deepEqual(parseParams(''), { file: null, view: null, cam: null, layers: null, colour: 'default', hide: [], tunnels: false, indoor: false, still: false })
+  assert.deepEqual(parseParams(''), { file: null, view: null, cam: null, layers: null, colour: 'default', hide: [], tunnels: false, indoor: false, still: false, terrain: null, terrainStep: 20 })
 })
 
 test('tunnels and indoor stretches are drawn on request', () => {
@@ -85,4 +85,40 @@ test('the camera looks along its heading at the target', () => {
   // straight down
   const down = cameraPose({ lon: 10, lat: 50, distance: 500, heading: 123, tilt: 0 }, origin, mPerDegree)
   assert.ok(close(down.position, [0, 500, 0]))
+})
+
+test('terrain next to the city file, or named', () => {
+  assert.equal(parseParams('?file=/data/baked/tokyo.city.parquet&terrain=1').terrain, '/data/baked/tokyo.terrain.parquet')
+  assert.equal(parseParams('?file=/data/baked/tokyo.city.parquet&terrain=/x/osaka.terrain.parquet').terrain, '/x/osaka.terrain.parquet')
+  assert.equal(parseParams('?file=/data/baked/tokyo.city.parquet').terrain, null)
+  assert.equal(parseParams('?file=/data/baked/tokyo.city.parquet&terrain=0').terrain, null)
+  assert.throws(() => parseParams('?terrain=1'), ParamError)
+})
+
+test('terrain step parsed and checked against the spacing', () => {
+  assert.equal(parseParams('?terrainstep=10').terrainStep, 10)
+  assert.throws(() => parseParams('?terrainstep=-5'), ParamError)
+  assert.throws(() => parseParams('?terrainstep=abc'), ParamError)
+  assert.equal(checkTerrainStep(20, 5), 20)
+  assert.throws(() => checkTerrainStep(12, 5), /not a whole multiple/)
+  assert.throws(() => checkTerrainStep(2, 5), /not a whole multiple/)
+})
+
+test('terrain of another area is refused by its first differing field', () => {
+  const tokyo = { origin: [139.6978, 35.6399], m_per_degree: [90520.9, 110953.2], box: [139.6978, 35.6399, 139.8082, 35.7301] }
+  const osaka = { origin: [135.4504, 34.6409], m_per_degree: [91700.1, 110930.5], box: [135.4504, 34.6409, 135.5596, 34.7311] }
+  assert.equal(terrainMismatch(tokyo, { ...tokyo }), null)
+  assert.equal(terrainMismatch(tokyo, osaka), 'origin')
+  assert.equal(terrainMismatch(tokyo, { ...tokyo, box: [0, 0, 1, 1] }), 'box')
+})
+
+test('view in the mountains: the camera looks at the ground', () => {
+  const cam = { lon: 137.64, lat: 36.26, distance: 1000, heading: 0, tilt: 45 }
+  const origin = [137.5844, 36.2149]
+  const mpd = [90000, 111000]
+  const flat = cameraPose(cam, origin, mpd)
+  const ground = cameraPose(cam, origin, mpd, () => 1500)
+  assert.equal(ground.target[1], 1500)
+  assert.ok(Math.abs(ground.position[1] - flat.position[1] - 1500) < 1e-9)
+  assert.deepEqual([ground.target[0], ground.target[2]], [flat.target[0], flat.target[2]])
 })

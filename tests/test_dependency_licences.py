@@ -161,6 +161,78 @@ def test_bundled_components_are_listed() -> None:
         assert entry["licence"] and entry["reason"]
 
 
+def test_the_image_decoder_passes() -> None:
+    recorded = load_recorded()
+    assert "MIT-CMU" in recorded["allowed"]
+    assert check([Installed("pillow", "13.0.0", "expression: MIT-CMU")], recorded) == []
+
+
+def licence_sections(text: str) -> list[str]:
+    """The libraries a wheel's licence file names in its `===== name-version =====` heads."""
+    return re.findall(r"^===== (\S+) =====$", text, flags=re.MULTILINE)
+
+
+def bundled_problems(
+    sections: Iterable[str], entries: Iterable[Mapping[str, Any]], allowed: set[str]
+) -> list[str]:
+    """Every section without an entry, and every entry whose licence would not pass."""
+    problems: list[str] = []
+    entries = list(entries)
+    for section in sections:
+        name, _, version = section.rpartition("-")
+        wanted = f"{name} {version}"
+        found = [e for e in entries if e["component"].split(" (")[0] == wanted]
+        if not found:
+            problems.append(f"{wanted}: not listed in licences.toml")
+            continue
+        entry = found[0]
+        accepted = set(entry.get("accepted", []))
+        if any("GPL" in licence for licence in accepted):
+            problems.append(f"{wanted}: a copyleft licence cannot be accepted")
+        if not spdx_allowed(entry["spdx"], allowed | {a for a in accepted if "GPL" not in a}):
+            problems.append(f"{wanted}: licence {entry['spdx']} is not allowed")
+    return problems
+
+
+def test_bundled_libraries_listed() -> None:
+    recorded = load_recorded()
+    entries = [b for b in recorded["bundled"] if b["package"] == "pillow"]
+    licence = next(
+        (
+            Path(str(dist.locate_file(f)))
+            for dist in distributions()
+            if canonical(dist.metadata["Name"]) == "pillow"
+            for f in dist.files or []
+            if f.name == "LICENSE" and "licenses" in f.parts
+        ),
+        None,
+    )
+    assert licence is not None, "Pillow's licence file is not installed"
+    sections = licence_sections(licence.read_text(encoding="utf-8"))
+    assert len(sections) == len(entries) == 12
+    assert bundled_problems(sections, entries, set(recorded["allowed"])) == []
+
+
+def test_a_copyleft_only_library_fails() -> None:
+    entries = [
+        {"component": "good 1.0", "spdx": "MIT"},
+        {"component": "bad 2.0", "spdx": "GPL-2.0-only", "accepted": ["GPL-2.0-only"]},
+    ]
+    problems = bundled_problems(["good-1.0", "bad-2.0", "lost-3.0"], entries, {"MIT"})
+    assert problems == [
+        "bad 2.0: a copyleft licence cannot be accepted",
+        "bad 2.0: licence GPL-2.0-only is not allowed",
+        "lost 3.0: not listed in licences.toml",
+    ]
+
+
+def test_a_dual_licence_passes_with_the_permissive_choice() -> None:
+    entries = [
+        {"component": "freetype 2.14.3", "spdx": "FTL OR GPL-2.0-or-later", "accepted": ["FTL"]}
+    ]
+    assert bundled_problems(["freetype-2.14.3"], entries, {"MIT"}) == []
+
+
 RECORDED = {
     "allowed": ["MIT", "BSD-3-Clause"],
     "packages": {"good": {"metadata": "expression: MIT", "spdx": "MIT"}},

@@ -4,7 +4,8 @@
 // stencil buffer; the ground, writing depth (pushed back by polygon offset) except where a
 // trench opens it, so that nothing below it shows through; then the flat layers, none
 // writing depth, in a fixed order; then buildings, walls, decks, trenches and piers with
-// the depth buffer.
+// the depth buffer. With terrain (?terrain=1), the ground is a mesh from the terrain file,
+// the flat layers are cut to lie on it, and whatever stands is lifted onto it (drape.js).
 import * as THREE from 'three'
 import { MapControls } from './vendor/three/controls/MapControls.js'
 import { readCity } from './reader.js'
@@ -16,7 +17,9 @@ import { wallGeometry } from './walls.js'
 import { landUseGeometry, surfaceClearance } from './landuse.js'
 import { ORDER } from './order.js'
 import { WATER_LINE_KINDS } from './reader.js'
-import { parseParams, findView, cameraPose, layerDrawn } from './params.js'
+import { parseParams, findView, cameraPose, layerDrawn, checkTerrainStep, terrainMismatch } from './params.js'
+import { readTerrain } from './terrain.js'
+import { Ground, cutToGround, liftToGround, buildingBases, segmentBases } from './drape.js'
 import { HEIGHT_SOURCES } from './reader.js'
 
 const root = document.documentElement
@@ -57,13 +60,25 @@ function makeRenderer () {
   return renderer
 }
 
-function ground (width, height) {
-  const geometry = new THREE.PlaneGeometry(width, height)
-  geometry.rotateX(-Math.PI / 2)
-  geometry.translate(width / 2, 0, -height / 2)
+function ground (width, height, surface = null) {
+  let geometry
+  if (surface) {
+    const mesh = surface.mesh()
+    geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3))
+    geometry.setAttribute('color', new THREE.BufferAttribute(mesh.colours, 3, true))
+    geometry.setIndex(new THREE.BufferAttribute(mesh.index, 1))
+  } else {
+    geometry = new THREE.PlaneGeometry(width, height)
+    geometry.rotateX(-Math.PI / 2)
+    geometry.translate(width / 2, 0, -height / 2)
+  }
   // depth is written except where a trench's opening marked the stencil buffer
   const material = new THREE.MeshBasicMaterial({
-    color: 0xe9e6df,
+    side: surface ? THREE.DoubleSide : THREE.FrontSide,
+    // with terrain the colour, shaded by slope, comes per vertex from the ground mesh
+    color: surface ? 0xffffff : 0xe9e6df,
+    vertexColors: Boolean(surface),
     depthWrite: true,
     polygonOffset: true,
     polygonOffsetFactor: 4,
@@ -98,7 +113,7 @@ function waterLinePieces (layer, unit) {
 }
 
 // One template tree, a cone on a short trunk, 8 m tall at size 1, drawn as instances.
-function treeMesh (trees, unit) {
+function treeMesh (trees, unit, surface = null) {
   const cone = new THREE.ConeGeometry(2.2, 6, 7).toNonIndexed()
   cone.translate(0, 5, 0)
   const trunk = new THREE.CylinderGeometry(0.35, 0.35, 2, 5).toNonIndexed()
@@ -120,7 +135,7 @@ function treeMesh (trees, unit) {
   const matrix = new THREE.Matrix4()
   trees.forEach((t, n) => {
     matrix.makeScale(t.size, t.size, t.size)
-    matrix.setPosition(t.x * unit, 0, -t.y * unit)
+    matrix.setPosition(t.x * unit, surface ? surface.heightAt(t.x * unit, t.y * unit) : 0, -t.y * unit)
     mesh.setMatrixAt(n, matrix)
   })
   mesh.instanceMatrix.needsUpdate = true
@@ -140,13 +155,21 @@ function geometryOf (data) {
 // Roads and rail in a fixed number of meshes: the ground ribbons (sorted by level and
 // class rank), the bodies (decks, ramps, trenches, portals), the piers, the openings of the
 // trenches, and the ghost tunnels. A class is switched off by rebuilding the indices.
-function segmentMeshes (layer, unit, header, params) {
+function segmentMeshes (layer, unit, header, params, surface = null) {
   const heights = (header.settings && header.settings.heights) || {}
   const data = segmentGeometry(layer, Array.from({ length: layer.featureCount }, (_, f) => f), unit, {
     showIndoor: params.indoor,
     thickness: heights.deck_thickness_m ?? DECK_THICKNESS_M,
-    lightThickness: heights.light_deck_thickness_m ?? LIGHT_DECK_THICKNESS_M
+    lightThickness: heights.light_deck_thickness_m ?? LIGHT_DECK_THICKNESS_M,
+    base: surface ? f => segmentBases(layer, f, unit, surface) : undefined,
+    groundAt: surface ? (x, y) => surface.heightAt(x, y) : undefined
   })
+  if (surface) {
+    // flat ribbons, trench openings and ghost tunnels lie on the ground
+    for (const name of ['ground', 'openings', 'ghosts']) {
+      if (data[name].triangles) data[name] = cutToGround(data[name], surface)
+    }
+  }
   const flat = new THREE.MeshBasicMaterial({ vertexColors: true, depthWrite: false, side: THREE.DoubleSide })
   const solid = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide })
   const ghost = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide })
@@ -198,7 +221,7 @@ function segmentMeshes (layer, unit, header, params) {
       if (hidden.has(pier.cls)) continue
       // the box's x along the deck, z across it; the deck runs at `angle` east of x, north up
       rotation.setFromAxisAngle(up, pier.angle)
-      matrix.compose(new THREE.Vector3(pier.x, 0, -pier.y), rotation, new THREE.Vector3(pier.along, pier.height, pier.across))
+      matrix.compose(new THREE.Vector3(pier.x, pier.bottom || 0, -pier.y), rotation, new THREE.Vector3(pier.along, pier.height, pier.across))
       piers.setMatrixAt(n++, matrix)
     }
     piers.count = n
@@ -234,18 +257,32 @@ function showClassSwitches (segments, params) {
   tunnelBox.addEventListener('change', () => { if (segments.ghosts) segments.ghosts.visible = tunnelBox.checked })
   tunnels.append(tunnelBox, document.createTextNode(' tunnels (as ghosts)'))
   panel.append(tunnels)
+  // terrain switches by loading the page again with or without ?terrain=1
+  const terrain = document.createElement('label')
+  const terrainBox = document.createElement('input')
+  terrainBox.type = 'checkbox'
+  terrainBox.checked = Boolean(params.terrain)
+  terrainBox.addEventListener('change', () => {
+    const address = new URL(window.location.href)
+    if (terrainBox.checked) address.searchParams.set('terrain', '1')
+    else address.searchParams.delete('terrain')
+    window.location.assign(address.toString())
+  })
+  terrain.append(terrainBox, document.createTextNode(' terrain (reloads)'))
+  panel.append(terrain)
   const indoor = document.createElement('label')
   indoor.append(document.createTextNode(`indoor and covered: ${params.indoor ? 'shown' : 'hidden'} (?indoor=1)`))
   panel.append(indoor)
   panel.hidden = false
 }
 
-function buildingMeshes (layer, unit, mode) {
+function buildingMeshes (layer, unit, mode, surface = null) {
+  const bases = surface ? buildingBases(layer, unit, surface) : null
   const material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide })
   const meshes = []
   let bytes = 0
   for (const [, features] of featuresByBlock(layer)) {
-    const data = buildingGeometry(layer, features, unit, mode)
+    const data = buildingGeometry(layer, features, unit, mode, bases)
     const geometry = new THREE.BufferGeometry()
     geometry.setAttribute('position', new THREE.BufferAttribute(data.positions, 3))
     geometry.setAttribute('color', new THREE.BufferAttribute(data.colours, 3, true))
@@ -304,6 +341,17 @@ function keyboardFlight (camera, controls, onMove) {
   }
 }
 
+// The terrain file named by ?terrain=, checked against the city file it is to lie under.
+async function loadTerrain (params, header) {
+  const response = await fetch(params.terrain)
+  if (!response.ok) throw new Error(`cannot load the terrain file ${params.terrain}: HTTP ${response.status}`)
+  const terrain = await readTerrain(await response.arrayBuffer())
+  const field = terrainMismatch(header, terrain.header)
+  if (field) throw new Error(`the terrain file ${params.terrain} does not belong to this city file: ${field} differs`)
+  checkTerrainStep(params.terrainStep, terrain.header.cell_m)
+  return terrain
+}
+
 async function loadFile (params) {
   if (params.file) {
     const response = await fetch(params.file)
@@ -358,6 +406,16 @@ async function main () {
 
   $('credit').textContent = header.attribution
   $('hash').textContent = `SHA-256 ${state.sha256}`
+  let surface = null
+  if (params.terrain) {
+    const terrain = await loadTerrain(params, header)
+    surface = new Ground(terrain, params.terrainStep)
+    state.terrain = { file: params.terrain, sources: terrain.header.sources.map(s => s.key) }
+    $('terrain-credit').textContent = `Terrain: ${terrain.header.attribution}`
+    $('terrain-credit').hidden = false
+  }
+  // a flat layer's buffer, cut to the ground when there is terrain
+  const onGround = data => (surface && data.triangles ? cutToGround(data, surface) : data)
 
   const renderer = makeRenderer()
   const scene = new THREE.Scene()
@@ -366,19 +424,19 @@ async function main () {
   const sun = new THREE.DirectionalLight(0xffffff, 1.6)
   sun.position.set(-0.5, 1.0, 0.35)
   scene.add(sun)
-  scene.add(ground(width, height))
+  scene.add(ground(width, height, surface))
 
   const wanted = params.layers
   let geometryBytes = 0
   const buildings = city.layers.find(l => l.name === 'buildings')
   if (buildings && (!wanted || wanted.includes('buildings'))) {
-    const { meshes, bytes } = buildingMeshes(buildings, unit, params.colour)
+    const { meshes, bytes } = buildingMeshes(buildings, unit, params.colour, surface)
     for (const mesh of meshes) scene.add(mesh)
     geometryBytes += bytes
   }
   const segments = city.layers.find(l => l.name === 'segments')
   if (segments && (!wanted || wanted.includes('segments'))) {
-    const built = segmentMeshes(segments, unit, header, params)
+    const built = segmentMeshes(segments, unit, header, params, surface)
     for (const mesh of built.meshes) scene.add(mesh)
     geometryBytes += built.bytes
     state.segments = built.counts
@@ -387,7 +445,7 @@ async function main () {
   for (const [name, build, order] of [['water_areas', waterAreaGeometry, ORDER.water], ['water_lines', waterLineGeometry, ORDER.water + 0.5]]) {
     const layer = city.layers.find(l => l.name === name)
     if (!layer || (wanted && !wanted.includes(name) && !wanted.includes('water'))) continue
-    const data = build(layer, Array.from({ length: layer.featureCount }, (_, f) => f), unit)
+    const data = onGround(build(layer, Array.from({ length: layer.featureCount }, (_, f) => f), unit))
     if (!data.triangles) continue
     const mesh = new THREE.Mesh(geometryOf(data), flatMaterial())
     mesh.renderOrder = order
@@ -397,8 +455,8 @@ async function main () {
   const landUse = city.layers.find(l => l.name === 'land_use')
   if (landUse && layerDrawn(wanted, 'land_use')) {
     const all = Array.from({ length: landUse.featureCount }, (_, f) => f)
-    for (const [surface, order] of [[false, ORDER.landUseBase], [true, ORDER.landUseSurface]]) {
-      const data = landUseGeometry(landUse, all, unit, surface)
+    for (const [surfaceKinds, order] of [[false, ORDER.landUseBase], [true, ORDER.landUseSurface]]) {
+      const data = onGround(landUseGeometry(landUse, all, unit, surfaceKinds))
       if (!data.triangles) continue
       const mesh = new THREE.Mesh(geometryOf(data), flatMaterial())
       mesh.renderOrder = order
@@ -410,7 +468,7 @@ async function main () {
   if (green && (!wanted || wanted.includes('green_areas') || wanted.includes('green'))) {
     const all = Array.from({ length: green.featureCount }, (_, f) => f)
     for (const [forest, order] of [[false, ORDER.green], [true, ORDER.forest]]) {
-      const data = greenGeometry(green, all, unit, forest)
+      const data = onGround(greenGeometry(green, all, unit, forest))
       if (!data.triangles) continue
       const mesh = new THREE.Mesh(geometryOf(data), flatMaterial())
       mesh.renderOrder = order
@@ -434,7 +492,7 @@ async function main () {
       if (waterLines && drawn('water_lines')) tests.push(ribbonClearance(waterLinePieces(waterLines, unit)))
       const trees = placeTrees(green, all, spacing, (x, y) => tests.some(t => t(x, y)))
       if (trees.length) {
-        scene.add(treeMesh(trees, unit))
+        scene.add(treeMesh(trees, unit, surface))
         geometryBytes += trees.length * 16 * 4
       }
       state.trees = trees.length
@@ -442,7 +500,8 @@ async function main () {
   }
   const walls = city.layers.find(l => l.name === 'walls')
   if (walls && layerDrawn(wanted, 'walls')) {
-    const data = wallGeometry(walls, Array.from({ length: walls.featureCount }, (_, f) => f), unit)
+    const built = wallGeometry(walls, Array.from({ length: walls.featureCount }, (_, f) => f), unit)
+    const data = surface && built.triangles ? liftToGround(built, surface) : built
     if (data.triangles) {
       const material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide })
       const mesh = new THREE.Mesh(geometryOf(data), material)
@@ -462,7 +521,7 @@ async function main () {
     const overview = views[areaKey] && views[areaKey].views.overview
     cam = overview ? overview.cam : { lon: (west + east) / 2, lat: (south + north) / 2, distance: 1.4 * Math.hypot(width, height), heading: 315, tilt: 45 }
   }
-  const pose = cameraPose(cam, header.origin, header.m_per_degree)
+  const pose = cameraPose(cam, header.origin, header.m_per_degree, surface ? (x, y) => surface.heightAt(x, y) : null)
   camera.position.set(...pose.position)
   const controls = new MapControls(camera, renderer.domElement)
   controls.enableDamping = false

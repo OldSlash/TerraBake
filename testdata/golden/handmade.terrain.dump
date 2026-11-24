@@ -1,0 +1,57 @@
+cityterrain-dump 0
+header attribution "Example credit for fine"
+header block_m 10
+header blocks_x 2
+header box.0 10
+header box.1 50
+header box.2 f64:4024000d1b71758e
+header box.3 f64:404900029f16b11c
+header cell_m 5
+header format "cityterrain"
+header format_version 0
+header height_unit_m f64:3fb999999999999a
+header m_per_degree.0 f64:40f1814800000000
+header m_per_degree.1 f64:40fb260400000000
+header origin.0 10
+header origin.1 50
+header points_x 3
+header points_y 3
+header provider.fetched "2099-01-01"
+header provider.name "example"
+header provider.version "1"
+header row_groups.0.block 0
+header row_groups.0.crc32 4203747559
+header row_groups.0.length 130
+header row_groups.0.rows 1
+header row_groups.0.start 4
+header row_groups.1.block 1
+header row_groups.1.crc32 2237527910
+header row_groups.1.length 116
+header row_groups.1.rows 1
+header row_groups.1.start 134
+header row_groups.2.block 2
+header row_groups.2.crc32 1895314974
+header row_groups.2.length 112
+header row_groups.2.rows 1
+header row_groups.2.start 250
+header row_groups.3.block 3
+header row_groups.3.crc32 1397775652
+header row_groups.3.length 107
+header row_groups.3.rows 1
+header row_groups.3.start 362
+header settings.zstd_level 19
+header sources.0.credit "Example credit for fine"
+header sources.0.datum "Example datum"
+header sources.0.key "fine"
+header sources.0.kind "bare-earth"
+header sources.0.licence "Example licence"
+header sources.0.name "Example elevation fine"
+header sources.0.points 8
+header sources.0.producer "Example producer"
+header sources.0.resolution_m 5
+header tool.name "citybake"
+header tool.version "0.1.0"
+block 0 points 2 2 min -3 max 12 sum 30 crc32 886720710 sources 1:4
+block 1 points 1 2 min 0 max 15 sum 15 crc32 3154300357 sources 0:1 1:1
+block 2 points 2 1 min 20 max 25 sum 45 crc32 2965567661 sources 1:2
+block 3 points 1 1 min 30 max 30 sum 30 crc32 2441281456 sources 1:1

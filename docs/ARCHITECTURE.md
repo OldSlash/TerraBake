@@ -16,8 +16,10 @@ look at the result.
 Inside: fetching the raw data of an area, the bake rules, the city file format with its
 writer and reader, and a minimal browser viewer.
 
-Outside: a game or game engine, a renderer meant to last, terrain, building parts, a road
-graph, partial loading and levels of detail. Those are candidates for a later version.
+Outside: a game or game engine, a renderer meant to last, building parts, a road graph,
+partial loading and levels of detail. Those are candidates for a later version. Terrain is
+not in the city file; since change 18 it is an optional file of its own beside it (see
+"The terrain file").
 
 ## Requirements that shape it
 
@@ -67,7 +69,9 @@ checks by reading the imports of every module.
 - Modules: `schema` (names, layer codes, columns, limits, defaults), `types`
   (`LayerArrays`, `CityFile`, `RowGroupInfo`), `writer` (`city_bytes`, `write_city`),
   `footer` (the footer checked and rebuilt before pyarrow reads it), `reader`
-  (`read_city`), `dump` (the canonical dump), `errors` (`CitymapError`, `CityFileError`).
+  (`read_city`), `dump` (the canonical dump), `errors` (`CitymapError`, `CityFileError`),
+  and `terrain` (the terrain file: constants, writer, reader and dump; it shares the
+  footer checks and raises `CityFileError` for any damage).
 
 ### `citybake`: the bake rules
 
@@ -114,9 +118,15 @@ checks by reading the imports of every module.
     `data/raw/<area>/<release>/`.
   - `citybake inspect <area>... | --all`: runs the inspection over the newest complete
     fetch of each area and writes `inspection.json` next to its manifest.
+  - `citybake fetch-terrain <area>... | --all [--force] [--settings terrain.toml]
+    [--fetch-settings fetch.toml]`: the elevation tiles over each area's box, from the
+    first provider of `terrain.toml` whose boxes hold it, into
+    `data/raw/<area>/terrain/<date>/` (see Terrain).
 - Modules: `areas` (area files and box checks), `overture` (catalogue, bucket, the ten
-  types), `fetch`, `inspect_data`, `commands` (the subcommand list), `main`; the SQL of
-  the fetch (one file per type) and of the inspection lives in `citybake_cli/sql/`.
+  types), `fetch`, `inspect_data`, `commands` (the subcommand list), `main`,
+  `terrain_settings` (`terrain.toml`), `terrain_fetch`, `pmtiles` (a reader of PMTiles
+  version 3 for Mapterhorn's coverage index) and `terrain_bake`; the SQL of the fetch
+  (one file per type) and of the inspection lives in `citybake_cli/sql/`.
 
 ### The viewer
 
@@ -197,6 +207,32 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   open. One indexed geometry per block, flat shading, colours per vertex: a light grey
   that brightens with height, or with `?colour=height-source` one colour per height
   source, with a legend.
+- `terrain.js`: the viewer's reader of terrain files, written from the terrain format
+  spec, sharing `reader.js`'s footer checks, Parquet and zstd libraries; `tools/dump.mjs`
+  prints either kind of file by its header key.
+- `drape.js`: the map on the terrain, pure functions tested under Node, used only with
+  `?terrain=1` (the terrain file beside the city file), `?terrain=<path>` or the terrain
+  switch (which loads the page again). The terrain file's `origin`, `m_per_degree` and
+  `box` must equal the city file's, else the page fails naming the field. The ground is a
+  mesh of points every `?terrainstep=` metres (20 by default, a whole multiple of the
+  file's spacing; 501 × 501 points for a 10 km box) at heights sampled bilinearly from
+  the file, each square split along its south-west to north-east diagonal; `heightAt`
+  gives that surface's height anywhere. Flat layers (land use, green, water, ground
+  ribbons, trench openings, ghost tunnels) are cut along the squares and diagonals and
+  every vertex takes the surface's height, so they lie on the ground mesh exactly and
+  the drawing order and stencil work unchanged; triangles keep their order and class.
+  Being unlit, the ground and flat layers carry the slope's shade in their colours: a
+  factor from the slope over one mesh step and the scene's sun, 1 on level ground (flat
+  cities look as without terrain), within 0.45 and 1.2.
+  A building stands at the lowest ground height under its vertices; walls and trees
+  stand on the ground at each vertex and position. Road and rail bodies are lifted by a
+  base per vertex. Anchors lie on the ground: vertices at height 0 in the file, tunnel
+  mouths (where a tunnel edge meets one that is not), and a part's first and last vertex
+  unless they lie inside a tunnel (a line cut at the map's box inside a tunnel ends on the
+  hill above it); a part with no anchor keeps its two ends. A run of vertices between two
+  anchors takes their ground heights interpolated by length, so decks run straight over
+  valleys and trench floors are straight; beyond the outermost anchors the base holds that
+  anchor's height. Piers reach from a deck's underside to the ground under them. View targets lie on the ground. The terrain's credit line joins the strip.
 - `params.js`: the address of a view, parsed without browser APIs. `?view=<name>` takes
   a named view of the file's area from `views.json`; `?cam=lon,lat,distance,heading,tilt`
   places the camera explicitly (target in degrees, distance in metres, heading the
@@ -305,6 +341,24 @@ layers.
   spans (kinds 1 bridge, 2 tunnel, 3 order, 4 width, 5 indoor, 6 covered), the height of
   every vertex in decimetres (`zs`, empty when every height is 0) and a one-way flag
   (`oneway`).
+- The terrain file (`openspec/specs/terrain-file-format/spec.md`): one Parquet file
+  `<area>.terrain.parquet` beside the city file, holding no map features. The header is
+  one JSON object under the key `cityterrain` (`format` `cityterrain`, `format_version`
+  0) with the city file's `origin`, `m_per_degree` and `box`, so a reader matches the two
+  by those fields alone; `cell_m`, `points_x`, `points_y` (point (i, j) at i · `cell_m`,
+  j · `cell_m` from the origin, reaching the box's east and north edges), `height_unit_m`,
+  `block_m` (a whole multiple of `cell_m`) and `blocks_x`; `sources` (key, name,
+  producer, kind `bare-earth` or `surface`, resolution, vertical datum, licence, credit,
+  point count), `attribution`, `provider`, `tool`, `settings` and `row_groups` (byte
+  range and CRC-32 per block). One row and one row group per square block of points, in
+  block order: `block`, `heights` (32-bit integers in height units, south row first, west
+  to east; the first value absolute, the first of each later row the difference from the
+  first of the row before, every other value the difference from its west neighbour) and
+  `sources` (8-bit: 0 for a point no source covered, whose height is then 0, else the
+  position in `sources` plus one). zstd at level 19, PLAIN encoding, like the city file.
+  The canonical dump prints the header as the city file's does and, per block, its
+  points across and up, the smallest, largest and summed height, the CRC-32 of its
+  decoded heights as little-endian 32-bit integers and its points per source.
 - Baked files: `data/baked/` (ignored by git).
 
 ## Library API
@@ -323,6 +377,15 @@ layers.
   (per feature its block, kind and offset into its parts; per part its role and offset
   into its vertices; absolute x and y in units), and the row groups.
 - `citymap.dump(city) -> str`: the canonical dump. `citybake dump <file>` prints it.
+- `citymap.terrain_bytes(header, heights, sources)` and `citymap.write_terrain(path, ...)`:
+  write a terrain file from the whole grid (two arrays of `points_y` rows of `points_x`
+  points, south row first); the writer splits it into blocks, counts the points per
+  source and adds `format`, `format_version`, `points_x`, `points_y`, `blocks_x`,
+  `row_groups` and `settings.zstd_level`.
+- `citymap.read_terrain(path or bytes) -> TerrainFile` (header, `heights`, `sources`, row
+  groups), `citymap.terrain_dump(terrain) -> str`, and `citymap.is_terrain(bytes)`, which
+  tells the two kinds of file apart by their header key; `citybake dump` and
+  `citybake stats` take either kind.
 
 ## Geometry
 
@@ -570,6 +633,59 @@ reads no file.
   (`<release>/theme=<theme>/type=<type>/*`); the tests use it with small synthetic
   releases.
 
+## Terrain
+
+The ground's heights come from elevation tiles, not from Overture, and go into a terrain
+file of their own beside the city file; the city bake does not read them.
+
+- **One provider per area**, the first of `terrain.toml` whose boxes hold the area's whole
+  box: GSI's elevation tiles for Japan (its extent rounded outward, 122–154° E, 20–46° N),
+  Mapterhorn's for the rest of the world. Another national provider is one more entry.
+- **GSI**: 256 px PNG tiles of every level the settings list (DEM1A at zoom 17, DEM5A,
+  DEM5B and DEM5C at 15, DEM10B at 14) over the box widened by max(50 m, 3 spacings);
+  x = 2¹⁶R + 2⁸G + B at 0.01 m, (128, 0, 0) for no data. A 404 is recorded as absent:
+  DEM1A is missing at Tokyo's palace and in all of Osaka, and DEM5A has holes (probe of
+  2026-11-24).
+- **Mapterhorn**: 512 px Terrarium tiles in lossless WebP (h = 256R + G + B/256 − 32768)
+  at zoom 15; for a 404 the tile of the next coarser zoom that holds it, down to 12. The
+  version (`download_urls.json`) and, from the coverage index, the sources it lists for
+  each zoom-12 tile over the box go into the manifest.
+- **Requests**: the standard library's HTTP client, four at a time, User-Agent
+  `citybake/<version>` and nothing else that identifies anyone; a timeout, a reset
+  connection, HTTP 429 or 5xx is retried after the pauses of `[retries]` in `fetch.toml`
+  (`type_retries` times); any other HTTP error stops the area.
+- **Output**: the tiles as received under `tiles/<level>/<z>/<x>/<y>.<png|webp>` and
+  `manifest.json` (area, box, provider and version, date and time, tool, settings, every
+  stored tile with its SHA-256, size, `ETag` and `Last-Modified`, every absent tile, the
+  coverage, and the run's requests, seconds and retries). Written into
+  `.<date>.partial/` and renamed when complete; an existing folder of the day is kept
+  unless `--force`.
+- **Bake** (`citybake bake-terrain`; `citybake.terrain` samples, `citybake_cli.terrain_bake`
+  reads, decodes and writes): the newest terrain fetch, every tile checked against its
+  SHA-256, decoded with Pillow into metres (NaN for no data). Grid points every
+  `cell_m` from the box's south-west corner on the city file's local plane, as many as
+  reach its east and north edges; each point back to longitude and latitude by the
+  plane's affine inverse, then to Web Mercator pixels at a level's zoom, and its height
+  the bilinear mix of the four pixel centres around it. Levels finest first (GSI's in
+  the settings' order, Mapterhorn's zooms from the highest): a point takes the first
+  level whose four pixels all hold data; one no level covers gets height 0 and source 0.
+  Heights are rounded to the unit, halves away from zero. Levels are loaded one at a
+  time, so only one level's tiles are in memory.
+- **Sources and credits**: GSI's points take their level's source; a GSI source no point
+  took is left out. Mapterhorn's tiles do not say which source gave a pixel, so each
+  point takes the finest source the coverage index lists for its zoom-12 tile, and every
+  source listed over the box is credited (Copernicus GLO-30 is listed everywhere as the
+  world's filler). Credit, licence, kind, datum and the page each wording follows come
+  from `src/citybake_cli/terrain_sources.toml` (keys may end in `*` for a source split
+  into parts); a source missing from it stops the bake. The attribution is the sources'
+  credits in the table's order, each once.
+- **Outputs**: `data/baked/<area>.terrain.parquet`; `<area>.terrain.NOTICE.txt` (each source
+  with licence, credit, kind, datum, points and further duties, the points without
+  data, provider and version, date of the fetch, box, tool, settings, where the tool's
+  source is as `bake.toml` states it); `<area>.terrain.report.json` (points per source,
+  per level and without data, lowest and highest height, tiles read per level and zoom,
+  sizes, step times, settings). The same tiles and settings give the same bytes.
+
 ## Inspection
 
 Counts are SQL over the fetched files (`citybake_cli/sql/inspect.sql`, one named query
@@ -600,6 +716,11 @@ compares each connector's stated position `at` with the fraction of geodesic len
   own). Every key may be left out, and without the file the defaults hold; a wrong value
   or an unknown key stops the fetch before any network access.
 - `src/citybake_cli/attribution.toml`: the credit of every source dataset.
+- `terrain.toml`: `[grid]` (spacing 5 m, height unit 0.1 m, block edge 2 km, zstd level),
+  `[requests]` (requests at a time, timeout) and `[[providers]]` in order (name, coverage
+  boxes, address template, and GSI's levels or Mapterhorn's zooms, coverage index and
+  version list). Every key is required and checked before any network access. The grid
+  goes into each terrain file's header, the whole file into each terrain manifest.
 
 ## Platform and running
 
@@ -633,6 +754,12 @@ compares each connector's stated position `at` with the fraction of geodesic len
 - Five checks, run from the repository root before every commit: `ruff format --check`,
   `ruff check`, `pyright` (standard mode, `src/`, `tests/`, `experiments/` and
   `tools/`), `pytest` and `node --test "viewer/**/*.test.mjs"`.
+- Golden terrain files in `testdata/golden/`: `handmade.terrain.parquet`, assembled from
+  the spec by the same byte-level writer, and `full.terrain.parquet`, written by the
+  writer (two sources, a point without a source, negative heights, narrower last
+  blocks), each with its dump written by hand; truncations, a changed byte per block,
+  absurd counts and seeded random damage go to both readers as for city files, and the
+  conformance test compares both readers' dumps of every golden and baked terrain file.
 - Golden files in `testdata/golden/`, each with its canonical dump written by hand:
   `handmade.city.parquet`, assembled byte by byte from the spec by
   `tests/handmade_parquet.py` without pyarrow or the writer, and `full.city.parquet`,
@@ -723,3 +850,11 @@ compares each connector's stated position `at` with the fraction of geodesic len
 | 2026-11-23 | Template trees are placed by an integer rule in the reader, never stored | Two readers in two languages place the same trees; the file stays small |
 | 2026-11-24 | Network drops retried in two layers: the S3 client per request, then the whole read of a type | Two drops in two days outlasted the client's three attempts; retrying each request ourselves would duplicate the client and reach into pyarrow's threads |
 | 2026-11-24 | The fetch's retry settings in `fetch.toml`, apart from `bake.toml` | `bake.toml` goes into every city file's header; network settings do not belong in map files |
+| 2026-11-24 | Terrain is a separate, optional file beside the city file, not a layer | The owner's decision; elevation comes under other terms than the ODbL city file, and a 10 × 10 km grid is large (computed: 8 MB of 16-bit heights at 5 m, 200 MB at 1 m) |
+| 2026-11-24 | One elevation provider per area by its box: GSI's tiles for Japan, Mapterhorn's for the rest | The owner's rule, written as data in `terrain.toml`; GSI's tile list puts its elevation tiles among data usable with a credit only, and Mapterhorn's copies of GSI's data were made under an approval issued to Mapterhorn |
+| 2026-11-24 | The terrain file in the city file's envelope: Parquet, a JSON header with a CRC-32 per block, zstd 19, PLAIN | The footer checks and both readers' Parquet and zstd libraries are already there and tested against damage |
+| 2026-11-24 | Mapterhorn points take the finest source listed for their zoom-12 tile; every listed source is credited | The coverage index cannot say which source gave a pixel (probe of 2026-11-24); Mapterhorn credits the same way |
+| 2026-11-24 | The viewer cuts flat layers to the ground mesh instead of drawing them into a texture on it | A 10 km box at 1 m per pixel is 10 000² pixels, 400 MB as RGBA (computed), and a coarser texture blurs the roads; cut layers keep their colours, order and the stencil openings |
+| 2026-11-24 | Decks and trenches take a base interpolated between their anchors on the ground | Bases from the ground under each vertex would bend a bridge down into the valley it crosses |
+| 2026-11-24 | Tunnel mouths are anchors; a part's end inside a tunnel is not | A line cut at the map's box inside a tunnel ends on the hill above it: Kobe's Shinkansen, tunnel to viaduct to tunnel, was drawn about 170 m above its station |
+| 2026-11-24 | Pillow decodes the elevation tiles, in the command line only | WebP cannot be decoded without a codec; Pillow 13.0.0 is the one candidate with wheels for Python 3.14 on Windows and Linux; its licence MIT-CMU joined the allowed list with the owner's approval |

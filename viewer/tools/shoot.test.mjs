@@ -1,7 +1,7 @@
 // Tests of the screenshot tool's options and plan, without a browser.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseArgs, plan, shotName, shotUrl } from './shoot.mjs'
+import { parseArgs, plan, shotName, shotUrl, terrainFileOf } from './shoot.mjs'
 
 const views = {
   tokyo: { file: '/data/baked/tokyo.city.parquet', views: { overview: {}, 'palace-moats': {} } },
@@ -40,4 +40,16 @@ test('names and addresses of a shot', () => {
   assert.equal(url.searchParams.get('still'), '1')
   assert.equal(url.searchParams.get('colour'), 'height-source')
   assert.equal(url.searchParams.get('layers'), 'buildings')
+})
+
+test('--terrain asks the viewer for the terrain next to the city file', () => {
+  const args = parseArgs(['--all', '--terrain'])
+  assert.equal(args.terrain, true)
+  assert.equal(parseArgs(['--all']).terrain, false)
+  const shot = { area: 'kamikochi', view: 'overview', file: '/data/baked/kamikochi.city.parquet' }
+  const url = new URL(shotUrl(shot, args))
+  assert.equal(url.searchParams.get('terrain'), '1')
+  assert.equal(url.searchParams.get('file'), '/data/baked/kamikochi.city.parquet')
+  assert.equal(new URL(shotUrl(shot, parseArgs(['--all']))).searchParams.get('terrain'), null)
+  assert.equal(terrainFileOf(shot), '/data/baked/kamikochi.terrain.parquet')
 })

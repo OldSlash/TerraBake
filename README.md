@@ -2,6 +2,7 @@
 
 The code is under the MIT licence ([LICENSE](LICENSE)).
 Every city file it bakes from Overture Maps data is a database under ODbL 1.0 ([DATA-LICENSE.md](DATA-LICENSE.md)).
+An optional terrain file beside it carries the licences and credits of its elevation sources.
 
 Each baked file carries a credit line built from the sources of its own data, in this form:
 

@@ -11,10 +11,31 @@
 //   ?indoor=1                              indoor and covered stretches drawn
 //   ?still=1                               screenshots: no changing counters on screen, the
 //                                          credit strip shown without its button
+//   ?terrain=1                             the map draped on the terrain file next to the
+//                                          city file (<area>.terrain.parquet)
+//   ?terrain=/data/baked/x.terrain.parquet the map draped on that terrain file
+//   ?terrainstep=20                        metres between the ground mesh's points
 
 export class ParamError extends Error {}
 
 export const COLOURS = ['default', 'height-source']
+export const DEFAULT_TERRAIN_STEP_M = 20
+
+/** The ground mesh's step checked against the terrain file's spacing: a whole multiple. */
+export function checkTerrainStep (step, cell) {
+  const k = Math.round(step / cell)
+  if (k < 1 || Math.abs(k * cell - step) > 1e-9 * step) throw new ParamError(`terrainstep ${step} m is not a whole multiple of the terrain file's spacing ${cell} m`)
+  return step
+}
+
+/** The fields by which a terrain file belongs to a city file: the first that differs, or
+ * null when they agree. */
+export function terrainMismatch (cityHeader, terrainHeader) {
+  for (const name of ['origin', 'm_per_degree', 'box']) {
+    if (JSON.stringify(cityHeader[name]) !== JSON.stringify(terrainHeader[name])) return name
+  }
+  return null
+}
 
 /** Whether a layer is drawn under `?layers=` (null: every layer); `water` names both water
  * layers and `green` the green areas. */
@@ -45,7 +66,24 @@ export function parseParams (search) {
     hide: [],
     tunnels: params.get('tunnels') === '1',
     indoor: params.get('indoor') === '1',
-    still: params.get('still') === '1'
+    still: params.get('still') === '1',
+    terrain: null,
+    terrainStep: DEFAULT_TERRAIN_STEP_M
+  }
+  const terrain = params.get('terrain')
+  if (terrain !== null && terrain !== '' && terrain !== '0') {
+    if (terrain === '1') {
+      if (!result.file || !/\.city\.parquet$/.test(result.file)) throw new ParamError('terrain=1 needs ?file= naming a .city.parquet file; give ?terrain=<path> instead')
+      result.terrain = result.file.replace(/\.city\.parquet$/, '.terrain.parquet')
+    } else {
+      result.terrain = terrain
+    }
+  }
+  const step = params.get('terrainstep')
+  if (step !== null) {
+    const value = Number(step)
+    if (!Number.isFinite(value) || value <= 0) throw new ParamError(`terrainstep must be a number of metres above 0 (got "${step}")`)
+    result.terrainStep = value
   }
   const cam = params.get('cam')
   if (cam) result.cam = parseCamera(cam)
@@ -73,8 +111,9 @@ export function findView (views, area, name) {
 
 // Camera position and target in the viewer's metres (x east, y up, z south) from a target
 // in degrees, a distance, a heading (the direction the camera looks, degrees clockwise
-// from north) and a tilt (degrees from straight down).
-export function cameraPose (cam, origin, mPerDegree) {
+// from north) and a tilt (degrees from straight down). `groundAt` (x, y in metres ->
+// height), with terrain, puts the target on the ground.
+export function cameraPose (cam, origin, mPerDegree, groundAt = null) {
   const tx = (cam.lon - origin[0]) * mPerDegree[0]
   const ty = (cam.lat - origin[1]) * mPerDegree[1]
   const heading = cam.heading * Math.PI / 180
@@ -83,5 +122,6 @@ export function cameraPose (cam, origin, mPerDegree) {
   const height = cam.distance * Math.cos(tilt)
   const east = tx - Math.sin(heading) * ground
   const north = ty - Math.cos(heading) * ground
-  return { target: [tx, 0, -ty], position: [east, height, -north] }
+  const base = groundAt ? groundAt(tx, ty) : 0
+  return { target: [tx, base, -ty], position: [east, height + base, -north] }
 }

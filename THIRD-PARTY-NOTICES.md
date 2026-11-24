@@ -1,7 +1,8 @@
 # Third-party notices
 
 The project depends on the packages below. Their licences were read from the installed
-wheels on 2026-11-23 (Windows, Python 3.14.4); `licences.toml` holds the same list in the
+wheels on 2026-11-23 (Windows, Python 3.14.4), Pillow's on 2026-11-24; `licences.toml`
+holds the same list in the
 form the licence test reads. Each package ships its full licence text in its
 `*.dist-info/licenses/` folder.
 
@@ -15,6 +16,7 @@ form the licence test reads. Each package ships its full licence text in its
 | zstandard | 0.25.0 | BSD-3-Clause |
 | pyarrow | 26.0.1 | Apache-2.0 |
 | duckdb | 2.0.1 | MIT |
+| pillow | 13.0.0 | MIT-CMU (read 2026-11-24); decodes the elevation tiles of the terrain bake |
 
 ## Development tools
 
@@ -45,6 +47,24 @@ under MPL-2.0; pip is never imported by the project and never handed on.
 | numpy, shapely, pyarrow | Microsoft Visual C++ runtime (Windows wheels) | Microsoft's redistributable terms |
 | pyarrow | third-party code of Apache Arrow C++ | Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, BSL-1.0, Zlib, CC0-1.0, PSF-2.0, OpenSSL and SSLeay, public domain; listed in the wheel's `LICENSE.txt` |
 | duckdb | third-party code compiled into DuckDB | not listed in the wheel; DuckDB's source tree lists it |
+| pillow | brotli 1.2.0 | MIT |
+| pillow | FreeType 2.14.3 | FreeType License (taken from its dual FTL or GPL-2.0-or-later offer) |
+| pillow | HarfBuzz 14.5.0 | Old MIT |
+| pillow | Little CMS 2.19.1 | MIT |
+| pillow | libavif 1.4.2 | BSD-2-Clause, with parts under the IJG licence and Apache-2.0 |
+| pillow | libjpeg-turbo 3.2.0 | IJG, BSD-3-Clause and Zlib |
+| pillow | libpng 1.6.58 | PNG Reference Library License version 2 |
+| pillow | libwebp 1.6.0 | BSD-3-Clause |
+| pillow | OpenJPEG 2.5.4 | BSD-2-Clause |
+| pillow | LibTIFF 4.7.2 | LibTIFF licence |
+| pillow | liblzma of XZ Utils 5.8.4 | 0BSD |
+| pillow | zlib-ng 2.3.3 | Zlib |
+
+Pillow's wheel holds every one of these texts in `pillow-*.dist-info/licenses/LICENSE`.
+Whenever Pillow goes out with the tool, its documentation also states that portions of the
+software are copyright The FreeType Project (www.freetype.org) and that the software is
+based in part on the work of the Independent JPEG Group, as the FreeType and IJG licences
+ask.
 
 The GCC runtime library exception lets the runtime be combined with code under any
 licence, so it places no duty on the code that uses it.
