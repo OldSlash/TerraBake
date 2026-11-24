@@ -39,6 +39,7 @@ from golden_cities import (
     heights_wrong_bytes,
     land_use_bytes,
     layer,
+    road_points_bytes,
     segments_bytes,
     segments_city,
     spans_outside_bytes,
@@ -55,6 +56,7 @@ GOLDEN_NAMES = [
     "green",
     "walls",
     "land_use",
+    "road_points",
 ]
 
 
@@ -93,9 +95,9 @@ def test_hand_built_city_reads_back_with_every_header_fact() -> None:
     ):
         assert key in city.header
     assert city.header["license"] == "ODbL-1.0"
-    assert list(city.layers) == ["buildings", "segments", "layer9"]
+    assert list(city.layers) == ["buildings", "segments", "layer10"]
     for written in layers:
-        name = {1: "buildings", 2: "segments", 9: "layer9"}[written.code]
+        name = {1: "buildings", 2: "segments", 10: "layer10"}[written.code]
         assert same_layer(city.layers[name], written)
 
 
@@ -152,6 +154,7 @@ def test_writer_bytes_for_the_golden_cities_do_not_change() -> None:
     assert green_bytes() == (GOLDEN / "green.city.parquet").read_bytes()
     assert walls_bytes() == (GOLDEN / "walls.city.parquet").read_bytes()
     assert land_use_bytes() == (GOLDEN / "land_use.city.parquet").read_bytes()
+    assert road_points_bytes() == (GOLDEN / "road_points.city.parquet").read_bytes()
 
 
 def test_green_clearing_trees_and_spacing_read_back() -> None:
@@ -189,6 +192,22 @@ def test_wall_in_the_dump() -> None:
     city_wall = text.split("feature 2 ")[1].split("feature 3 ")[0].splitlines()
     assert city_wall[0].endswith("kind 3")
     assert "attr height_dm 60" in city_wall and "attr height_source 3" in city_wall
+
+
+def test_road_points_read_back_and_layer_absent() -> None:
+    city = read_city(GOLDEN / "road_points.city.parquet")
+    points = city.layers["road_points"]
+    assert points.code == 9 and points.feature_count == 7
+    assert points.kind.tolist() == [1, 1, 1, 1, 2, 3, 0]
+    assert points.columns["marking"].tolist() == [3, 1, 4, 12, 0, 0, 0]
+    assert "road_points" not in read_city(GOLDEN / "water.city.parquet").layers
+
+
+def test_zebra_and_unknown_marking_in_the_dump() -> None:
+    lines = dump(read_city(GOLDEN / "road_points.city.parquet")).splitlines()
+    first = lines.index("layer road_points 9 7")
+    assert lines[first + 1 : first + 3] == ["feature 0 block 0 kind 1", "attr marking 3"]
+    assert "attr marking 12" in lines
 
 
 def test_cemetery_read_back() -> None:

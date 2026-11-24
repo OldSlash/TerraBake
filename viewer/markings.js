@@ -1,0 +1,332 @@
+// Road markings drawn by a rule over the city file, as pure functions tested under Node:
+// centre, lane and edge lines along the road from its class, one-way flag and drawn
+// width; crosswalks, stop lines and give-way lines at the road points. Nothing of this is
+// stored: every reader that follows the rule draws the same markings.
+//
+// Coordinates: x east and y north in metres; buffers use three.js's (x, up, -y).
+
+import { segmentStyle, edgeStates, vertexHeights, halfWidth, miters } from './segments.js'
+
+// Starting values, revisited from the pictures.
+export const MARKING_STYLE = {
+  laneWidth: 3.25, // m, the width one lane takes
+  centreMin: 5.5, // m, the narrowest two-way road with a centre line
+  line: 0.15, // m, width of a line along the road
+  dash: 5, // m, dash and gap of a dashed line
+  gap: 5,
+  edgeInset: 0.25, // m, from the road's edge to the middle of its edge line
+  crosswalk: 4, // m, along the road
+  stripe: 0.45, // m, a crosswalk stripe and the gap between stripes
+  stripeGap: 0.45,
+  bar: 0.3, // m, a crosswalk's side bar
+  stop: 0.45, // m, a stop or give-way line
+  giveWayDash: 0.6, // m, dash and gap of a give-way line
+  reach: 1, // m, beyond a road's half width where a road point still finds it
+  lift: 0.03, // m, deck markings above the deck top
+  shade: 0.55 // markings are the road's colour darkened by this factor
+}
+
+export const MARKED_CLASSES = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential', 'unclassified'])
+const SOLID_CENTRE = new Set(['trunk', 'primary', 'secondary'])
+const EDGE_LINES = new Set(['motorway', 'trunk', 'primary'])
+const CROSSING = 1
+const STOP = 2
+const GIVE_WAY = 3
+
+/** Lanes in each direction of a two-way road, or in all of a one-way one. */
+export function laneCount (width, oneway) {
+  const span = oneway ? width : width / 2
+  return Math.max(1, Math.floor(span / MARKING_STYLE.laneWidth + 1e-9))
+}
+
+/**
+ * The lines along a stretch: [{ offset, dashed }] with the offset in metres to the left of
+ * the centre line (negative to the right).
+ */
+export function lineOffsets (name, width, oneway) {
+  const out = []
+  const half = width / 2
+  if (oneway) {
+    const n = laneCount(width, true)
+    for (let k = 1; k < n; k++) out.push({ offset: -half + k * width / n, dashed: true })
+  } else {
+    const n = laneCount(width, false)
+    if (width + 1e-9 >= MARKING_STYLE.centreMin) out.push({ offset: 0, dashed: !SOLID_CENTRE.has(name) })
+    for (let k = 1; k < n; k++) {
+      out.push({ offset: k * half / n, dashed: true })
+      out.push({ offset: -k * half / n, dashed: true })
+    }
+  }
+  if (EDGE_LINES.has(name)) {
+    out.push({ offset: half - MARKING_STYLE.edgeInset, dashed: false })
+    out.push({ offset: -(half - MARKING_STYLE.edgeInset), dashed: false })
+  }
+  return out
+}
+
+function newBuffer () {
+  return { positions: [], colours: [], index: [], next: 0 }
+}
+
+function pack (buffer) {
+  return {
+    positions: new Float32Array(buffer.positions),
+    colours: new Uint8Array(buffer.colours),
+    index: new Uint32Array(buffer.index),
+    triangles: buffer.index.length / 3
+  }
+}
+
+// A quadrilateral [[x, y, z] x 4] in order around it.
+function quad (buffer, corners, colour) {
+  const base = buffer.next
+  for (const [x, y, z] of corners) {
+    buffer.positions.push(x, z, -y)
+    buffer.colours.push(colour[0], colour[1], colour[2])
+    buffer.next++
+  }
+  buffer.index.push(base, base + 1, base + 2, base, base + 2, base + 3)
+}
+
+// A line of a width along points [{ x, y, z }].
+function band (buffer, points, width, colour) {
+  if (points.length < 2) return
+  const m = miters(points.map(p => p.x), points.map(p => p.y))
+  const base = buffer.next
+  for (let i = 0; i < points.length; i++) {
+    const ox = m[i].x * m[i].scale * width / 2
+    const oy = m[i].y * m[i].scale * width / 2
+    buffer.positions.push(points[i].x + ox, points[i].z, -(points[i].y + oy))
+    buffer.positions.push(points[i].x - ox, points[i].z, -(points[i].y - oy))
+    buffer.colours.push(...colour, ...colour)
+    buffer.next += 2
+  }
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = base + 2 * i
+    buffer.index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2)
+  }
+}
+
+/** The polyline moved sideways by `offset` metres (to the left), each point by its miter. */
+export function offsetLine (points, offset) {
+  const m = miters(points.map(p => p.x), points.map(p => p.y))
+  return points.map((p, i) => ({ x: p.x + m[i].x * m[i].scale * offset, y: p.y + m[i].y * m[i].scale * offset, z: p.z }))
+}
+
+/** The dashes of a polyline: pieces `dash` long every `dash + gap`, from its start. */
+export function dashes (points, dash, gap) {
+  const out = []
+  let walked = 0
+  let piece = null
+  let next = 0 // where the current dash or gap ends
+  let drawing = true
+  next = dash
+  piece = [points[0]]
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i]
+    const b = points[i + 1]
+    const length = Math.hypot(b.x - a.x, b.y - a.y)
+    while (next <= walked + length) {
+      const t = length > 0 ? (next - walked) / length : 0
+      const p = { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y), z: a.z + t * (b.z - a.z) }
+      if (drawing) {
+        piece.push(p)
+        if (piece.length >= 2) out.push(piece)
+        piece = null
+        next += gap
+      } else {
+        piece = [p]
+        next += dash
+      }
+      drawing = !drawing
+    }
+    if (drawing && piece) piece.push(b)
+    walked += length
+  }
+  if (drawing && piece && piece.length >= 2) out.push(piece)
+  return out
+}
+
+function darker (colour) {
+  return colour.map(c => Math.round(c * MARKING_STYLE.shade))
+}
+
+/**
+ * The marked stretches of a segment layer: pieces of one road with the same width and the
+ * same place (on the ground, or raised or sunken), outside tunnels, indoor and covered
+ * stretches, of the marked classes. Each: { name, oneway, half, ground, colour, points }
+ * with points { x, y, z } in metres, z the height above the ground (with `base`, plus the
+ * base of every vertex).
+ */
+export function markedStretches (layer, unit, base = null) {
+  const out = []
+  for (let f = 0; f < layer.featureCount; f++) {
+    if (layer.kind[f] !== 1) continue
+    const style = segmentStyle(layer.kind[f], layer.columns.class ? layer.columns.class[f] : 0)
+    if (!MARKED_CLASSES.has(style.name)) continue
+    const oneway = Boolean(layer.columns.oneway && layer.columns.oneway[f])
+    const edges = edgeStates(layer, f)
+    const heights = vertexHeights(layer, f)
+    const bases = base ? base(f) : null
+    const v0 = layer.vertexOffsets[layer.partOffsets[f]]
+    for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
+      const a = layer.vertexOffsets[p] - v0
+      const b = layer.vertexOffsets[p + 1] - v0
+      let current = null
+      for (let e = a; e < b - 1; e++) {
+        const s = edges[e]
+        if (s.tunnel || s.enclosed) { current = null; continue }
+        const ground = Math.abs(heights[e]) < 1e-6 && Math.abs(heights[e + 1]) < 1e-6
+        const half = halfWidth(style, s, oneway)
+        const point = v => ({ x: layer.x[v0 + v] * unit, y: layer.y[v0 + v] * unit, z: heights[v] + (bases ? bases[v] : 0) })
+        if (!current || current.half !== half || current.ground !== ground) {
+          current = { name: style.name, oneway, half, ground, colour: darker(style.colour), points: [point(e)] }
+          out.push(current)
+        }
+        current.points.push(point(e + 1))
+      }
+    }
+  }
+  return out
+}
+
+/** The lines along every marked stretch, into the ground or deck buffer. */
+function linesAlong (stretches, ground, decks) {
+  let lines = 0
+  for (const s of stretches) {
+    const buffer = s.ground ? ground : decks
+    const points = s.ground ? s.points.map(p => ({ ...p, z: 0 })) : s.points.map(p => ({ ...p, z: p.z + MARKING_STYLE.lift }))
+    for (const { offset, dashed } of lineOffsets(s.name, 2 * s.half, s.oneway)) {
+      const line = offsetLine(points, offset)
+      const pieces = dashed ? dashes(line, MARKING_STYLE.dash, MARKING_STYLE.gap) : [line]
+      for (const piece of pieces) band(buffer, piece, MARKING_STYLE.line, s.colour)
+      lines++
+    }
+  }
+  return lines
+}
+
+/**
+ * A finder of the marked stretch under a point: the nearest centre line within its half
+ * width plus the reach. Returns { stretch, x, y, z, dx, dy } (the foot on the line, its
+ * height, the line's unit direction) or null.
+ */
+export function stretchFinder (stretches, cell = 100) {
+  const grid = new Map()
+  stretches.forEach((s, k) => {
+    for (let i = 0; i < s.points.length - 1; i++) {
+      const a = s.points[i]
+      const b = s.points[i + 1]
+      const r = s.half + MARKING_STYLE.reach
+      for (let gx = Math.floor((Math.min(a.x, b.x) - r) / cell); gx <= Math.floor((Math.max(a.x, b.x) + r) / cell); gx++) {
+        for (let gy = Math.floor((Math.min(a.y, b.y) - r) / cell); gy <= Math.floor((Math.max(a.y, b.y) + r) / cell); gy++) {
+          const key = gx * 1000003 + gy
+          if (!grid.has(key)) grid.set(key, [])
+          grid.get(key).push([k, i])
+        }
+      }
+    }
+  })
+  return (x, y) => {
+    let best = null
+    for (const [k, i] of grid.get(Math.floor(x / cell) * 1000003 + Math.floor(y / cell)) || []) {
+      const s = stretches[k]
+      const a = s.points[i]
+      const b = s.points[i + 1]
+      const dx = b.x - a.x
+      const dy = b.y - a.y
+      const len2 = dx * dx + dy * dy
+      if (len2 === 0) continue
+      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / len2))
+      const fx = a.x + t * dx
+      const fy = a.y + t * dy
+      const d = Math.hypot(x - fx, y - fy)
+      if (d > s.half + MARKING_STYLE.reach) continue
+      if (!best || d < best.d) {
+        const len = Math.sqrt(len2)
+        best = { d, stretch: s, x: fx, y: fy, z: a.z + t * (b.z - a.z), dx: dx / len, dy: dy / len }
+      }
+    }
+    return best
+  }
+}
+
+// A rectangle centred at (cx, cy) with half extents `along` the road and `across` it.
+function rectangle (buffer, at, along, across, z, cx, cy, colour) {
+  const { dx, dy } = at
+  const nx = -dy
+  const ny = dx
+  const corner = (sa, sc) => [cx + sa * along * dx + sc * across * nx, cy + sa * along * dy + sc * across * ny, z]
+  quad(buffer, [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)], colour)
+}
+
+// Pieces of a bar across the road: [from, to] offsets across, solid or dashed.
+function across (width, dash) {
+  if (!dash) return [[-width / 2, width / 2]]
+  const out = []
+  for (let t = -width / 2; t < width / 2 - 1e-9; t += 2 * dash) out.push([t, Math.min(t + dash, width / 2)])
+  return out
+}
+
+/** The markings at the road points: crosswalks by their marking, stop and give-way lines. */
+function atPoints (points, unit, find, ground, decks) {
+  const counts = { crosswalks: 0, stopLines: 0, giveWayLines: 0, notOnARoad: 0 }
+  if (!points) return counts
+  const S = MARKING_STYLE
+  for (let f = 0; f < points.featureCount; f++) {
+    const kind = points.kind[f]
+    const marking = points.columns.marking ? points.columns.marking[f] : 0
+    const drawn = (kind === CROSSING && marking >= 2 && marking <= 8) || kind === STOP || kind === GIVE_WAY
+    if (!drawn) continue
+    const v = points.vertexOffsets[points.partOffsets[f]]
+    const at = find(points.x[v] * unit, points.y[v] * unit)
+    if (!at) { counts.notOnARoad++; continue }
+    const s = at.stretch
+    const buffer = s.ground ? ground : decks
+    const z = s.ground ? 0 : at.z + S.lift
+    const width = 2 * s.half
+    const colour = s.colour
+    const piece = ([from, to], along, centreAlong = 0) => {
+      const mid = (from + to) / 2
+      const cx = at.x + centreAlong * at.dx - at.dy * mid
+      const cy = at.y + centreAlong * at.dy + at.dx * mid
+      rectangle(buffer, at, along, (to - from) / 2, z, cx, cy, colour)
+    }
+    if (kind === STOP || kind === GIVE_WAY) {
+      for (const p of across(width, kind === GIVE_WAY ? S.giveWayDash : 0)) piece(p, S.stop / 2)
+      if (kind === STOP) counts.stopLines++
+      else counts.giveWayLines++
+      continue
+    }
+    counts.crosswalks++
+    const half = S.crosswalk / 2
+    if (marking === 8) { piece([-width / 2, width / 2], half); continue } // surface
+    if (marking <= 4) {
+      // stripes along the road, repeated across it
+      for (let t = -width / 2; t + S.stripe <= width / 2 + 1e-9; t += S.stripe + S.stripeGap) piece([t, t + S.stripe], half)
+    }
+    if (marking >= 4) {
+      // a bar along each side of the crossing, solid, dashed or dotted
+      const dash = marking === 6 ? 1 : marking === 7 ? S.bar : 0
+      for (const side of [-1, 1]) {
+        for (const p of across(width, dash)) piece(p, S.bar / 2, side * (half - S.bar / 2))
+      }
+    }
+  }
+  return counts
+}
+
+/**
+ * The markings of a city: { ground, decks, counts }, two packed buffers ({ positions,
+ * colours, index, triangles }), ground markings at height 0 (cut to the terrain by the
+ * caller when there is one) and deck markings on their decks. `base`, with terrain,
+ * gives the base of every vertex of a segment (as for the road bodies).
+ */
+export function markingGeometry (segments, points, unit, base = null) {
+  const stretches = markedStretches(segments, unit, base)
+  const ground = newBuffer()
+  const decks = newBuffer()
+  const lines = linesAlong(stretches, ground, decks)
+  const counts = atPoints(points, unit, stretchFinder(stretches), ground, decks)
+  return { ground: pack(ground), decks: pack(decks), counts: { stretches: stretches.length, lines, ...counts } }
+}

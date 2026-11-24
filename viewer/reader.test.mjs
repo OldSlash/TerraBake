@@ -8,7 +8,7 @@ import { readCity, dumpCity, dumpValue, crc32, CityFileError, WALL_KINDS, HEIGHT
 
 const here = dirname(fileURLToPath(import.meta.url))
 const golden = join(here, '..', 'testdata', 'golden')
-const NAMES = ['handmade', 'full', 'buildings', 'segments', 'water', 'green', 'walls', 'land_use']
+const NAMES = ['handmade', 'full', 'buildings', 'segments', 'water', 'green', 'walls', 'land_use', 'road_points']
 
 async function load (name) {
   const data = await readFile(join(golden, `${name}.city.parquet`))
@@ -171,4 +171,22 @@ test('dump.mjs prints the dump and refuses a damaged file with exit code 1', asy
   assert.equal(result.status, 1)
   assert.equal(result.stdout, '')
   assert.match(result.stderr, /^dump: error: row group 1 \(layer buildings, block 1\): checksum mismatch\n$/)
+})
+
+test('road points read back, zebra and an unknown marking code, layer absent elsewhere', async () => {
+  const city = await readCity(buffer(await load('road_points')))
+  const points = city.layers.find(l => l.name === 'road_points')
+  assert.equal(points.code, 9)
+  assert.deepEqual([...points.kind], [1, 1, 1, 1, 2, 3, 0])
+  assert.deepEqual(points.columns.marking, [3, 1, 4, 12, 0, 0, 0])
+  const text = dumpCity(city)
+  assert.ok(text.includes(['layer road_points 9 7', 'feature 0 block 0 kind 1', 'attr marking 3', ''].join('\n')))
+  assert.ok(text.includes('attr marking 12\n'))
+  const water = await readCity(buffer(await load('water')))
+  assert.equal(water.layers.find(l => l.name === 'road_points'), undefined)
+})
+
+test('a layer code no table holds is read as layer<code>', async () => {
+  const city = await readCity(buffer(await load('full')))
+  assert.ok(city.layers.some(l => l.name === 'layer10' && l.code === 10))
 })

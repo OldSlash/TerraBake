@@ -40,6 +40,11 @@ VIEWS: dict[
             [("segment", "BTS Sukhumvit Line")],
             (700, 300, 60),
         ),
+        "markings": (
+            (100.56025, 13.73713),
+            [("segment", "BTS Sukhumvit Line")],
+            (250, 300, 50),
+        ),
         "expressway": (
             (100.55168, 13.73185),
             [("segment", "Chaloem Mahanakhon Expressway"), ("segment", "Sirat Expressway")],
@@ -101,6 +106,8 @@ VIEWS: dict[
             [("segment", "月島駅"), ("segment", "Ueno-Tsukishima Line")],
             (450, 0, 50),
         ),
+        # road markings, close: 250 m from the landmark
+        "markings": ((139.7631, 35.6729), [("segment", "晴海通り")], (250, 315, 50)),
     },
     "osaka": {
         "nakanoshima": ((135.49737, 34.68987), [("land", "Nakanoshima")], (2200, 0, 50)),
@@ -131,6 +138,11 @@ VIEWS: dict[
             [("water", "Ajigawa River"), ("water", "安治川"), ("water", "Shirinashi River")],
             (1800, 270, 50),
         ),
+        "markings": (
+            (135.50157, 34.66903),
+            [("water", "Dotonbori River"), ("water", "道頓堀川")],
+            (250, 0, 50),
+        ),
     },
     "kamikochi": {
         "kappa-bridge": ((137.63784, 36.24884), [("segment", "Kappa Bridge")], (600, 30, 55)),
@@ -155,6 +167,7 @@ VIEWS: dict[
             (1400, 300, 55),
         ),
         "back-bay": ((-71.0810, 42.3505), [("segment", "Commonwealth Avenue")], (900, 300, 55)),
+        "markings": ((-71.0810, 42.3505), [("segment", "Commonwealth Avenue")], (250, 300, 50)),
     },
 }
 

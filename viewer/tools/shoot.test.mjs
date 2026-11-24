@@ -53,3 +53,12 @@ test('--terrain asks the viewer for the terrain next to the city file', () => {
   assert.equal(new URL(shotUrl(shot, parseArgs(['--all']))).searchParams.get('terrain'), null)
   assert.equal(terrainFileOf(shot), '/data/baked/kamikochi.terrain.parquet')
 })
+
+test('--markings asks the viewer for road markings', () => {
+  const args = parseArgs(['--all', '--markings'])
+  assert.equal(args.markings, true)
+  assert.equal(parseArgs(['--all']).markings, false)
+  const shot = { area: 'tokyo', view: 'markings', file: '/data/baked/tokyo.city.parquet' }
+  assert.equal(new URL(shotUrl(shot, args)).searchParams.get('markings'), '1')
+  assert.equal(new URL(shotUrl(shot, parseArgs(['--all']))).searchParams.get('markings'), null)
+})

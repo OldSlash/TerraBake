@@ -9,7 +9,7 @@ header box.3 f64:40490ccccccccccd
 header format "citymap"
 header format_version 0
 header layers.buildings 1
-header layers.layer9 9
+header layers.layer10 10
 header layers.segments 2
 header license "ODbL-1.0"
 header lod.levels []
@@ -43,9 +43,9 @@ header row_groups.3.length 688
 header row_groups.3.rows 2
 header row_groups.3.start 2010
 header row_groups.4.block 0
-header row_groups.4.crc32 1906432357
-header row_groups.4.layer 9
-header row_groups.4.length 620
+header row_groups.4.crc32 2026781059
+header row_groups.4.layer 10
+header row_groups.4.length 619
 header row_groups.4.rows 1
 header row_groups.4.start 2698
 header settings.tolerance_m {}
@@ -101,7 +101,7 @@ vertex 200 0
 part outer 2
 vertex 300 0
 vertex 400 -20
-layer layer9 9 1
+layer layer10 10 1
 feature 0 block 0 kind 0
 part outer 2
 vertex 5 5

@@ -1,0 +1,71 @@
+citymap-dump 0
+header attribution "© Example contributors"
+header block_m 2000
+header blocks_x 1
+header box.0 10
+header box.1 50
+header box.2 f64:4024333333333333
+header box.3 f64:40490ccccccccccd
+header format "citymap"
+header format_version 0
+header layers.road_points 9
+header layers.segments 2
+header license "ODbL-1.0"
+header m_per_degree.0 f64:40f1814800000000
+header m_per_degree.1 f64:40fb260400000000
+header origin.0 10
+header origin.1 50
+header release "2099-01-01.0"
+header row_groups.0.block 0
+header row_groups.0.crc32 1829698601
+header row_groups.0.layer 2
+header row_groups.0.length 846
+header row_groups.0.rows 1
+header row_groups.0.start 4
+header row_groups.1.block 0
+header row_groups.1.crc32 2792068398
+header row_groups.1.layer 9
+header row_groups.1.length 907
+header row_groups.1.rows 7
+header row_groups.1.start 850
+header settings.zstd_level 19
+header tool.name "citybake"
+header tool.version "0.1.0"
+header unit_m f64:3fb999999999999a
+layer segments 2 1
+feature 0 block 0 kind 6
+attr class 6
+attr oneway false
+attr subclass 0
+part outer 2
+vertex 0 500
+vertex 2000 500
+layer road_points 9 7
+feature 0 block 0 kind 1
+attr marking 3
+part outer 1
+vertex 100 500
+feature 1 block 0 kind 1
+attr marking 1
+part outer 1
+vertex 300 500
+feature 2 block 0 kind 1
+attr marking 4
+part outer 1
+vertex 500 500
+feature 3 block 0 kind 1
+attr marking 12
+part outer 1
+vertex 700 500
+feature 4 block 0 kind 2
+attr marking 0
+part outer 1
+vertex 900 500
+feature 5 block 0 kind 3
+attr marking 0
+part outer 1
+vertex 1100 500
+feature 6 block 0 kind 0
+attr marking 0
+part outer 1
+vertex 1300 500

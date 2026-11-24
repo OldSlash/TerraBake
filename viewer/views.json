@@ -78,6 +78,26 @@
      "tilt": 60
     }
    },
+   "markings": {
+    "landmark": {
+     "type": "segment",
+     "searched": "BTS Sukhumvit Line",
+     "id": "98a60ef0-4142-439f-8c40-699021d6810f",
+     "name": "รถไฟฟ้าบีทีเอส สายสุขุมวิท",
+     "name_en": "BTS Sukhumvit Line",
+     "lon": 100.56025969414415,
+     "lat": 13.737142818681608,
+     "target": "nearest point",
+     "metres_from_reference": 2
+    },
+    "cam": {
+     "lon": 100.56026,
+     "lat": 13.737143,
+     "distance": 250,
+     "heading": 300,
+     "tilt": 50
+    }
+   },
    "expressway": {
     "landmark": {
      "type": "segment",
@@ -338,6 +358,26 @@
      "heading": 0,
      "tilt": 50
     }
+   },
+   "markings": {
+    "landmark": {
+     "type": "segment",
+     "searched": "晴海通り",
+     "id": "b75968fe-af0a-4f21-84e6-ac69a35aa4b3",
+     "name": "晴海通り",
+     "name_en": "Harumi-dori Avenue",
+     "lon": 139.76297467155612,
+     "lat": 35.67277655648184,
+     "target": "nearest point",
+     "metres_from_reference": 18
+    },
+    "cam": {
+     "lon": 139.762975,
+     "lat": 35.672777,
+     "distance": 250,
+     "heading": 315,
+     "tilt": 50
+    }
    }
   }
  },
@@ -517,6 +557,26 @@
      "lat": 34.676248,
      "distance": 1800,
      "heading": 270,
+     "tilt": 50
+    }
+   },
+   "markings": {
+    "landmark": {
+     "type": "water",
+     "searched": "Dotonbori River",
+     "id": "a6817014-0c22-3699-9d21-d1defe80519d",
+     "name": "道頓堀川",
+     "name_en": "Dotonbori River",
+     "lon": 135.5015690071378,
+     "lat": 34.66906153988965,
+     "target": "nearest point",
+     "metres_from_reference": 4
+    },
+    "cam": {
+     "lon": 135.501569,
+     "lat": 34.669062,
+     "distance": 250,
+     "heading": 0,
      "tilt": 50
     }
    }
@@ -720,6 +780,26 @@
      "distance": 900,
      "heading": 300,
      "tilt": 55
+    }
+   },
+   "markings": {
+    "landmark": {
+     "type": "segment",
+     "searched": "Commonwealth Avenue",
+     "id": "bd2ca5d6-6b28-4149-b06b-9d32d954dd2b",
+     "name": "Commonwealth Avenue",
+     "name_en": null,
+     "lon": -71.08119164664838,
+     "lat": 42.35088647269634,
+     "target": "nearest point",
+     "metres_from_reference": 46
+    },
+    "cam": {
+     "lon": -71.081192,
+     "lat": 42.350886,
+     "distance": 250,
+     "heading": 300,
+     "tilt": 50
     }
    }
   }

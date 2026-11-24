@@ -21,6 +21,9 @@ written by hand. No map data is in them.
   green layer; in the land use layer a pitch in the park, a playground in the forest, the
   school, a cemetery with a hole, a parking lot and a polygon of kind 0; trees on a 10 m
   grid.
+- `road_points`: a residential road and, in the road point layer, crossings marked zebra,
+  none and ladder, a crossing whose marking code no table holds, a stop, a give-way and a
+  point of unknown kind.
 """
 
 from __future__ import annotations
@@ -131,7 +134,7 @@ def full_city() -> tuple[dict[str, Any], list[LayerArrays]]:
             (0, 6, [(0, [(100, 0), (200, 0)]), (0, [(300, 0), (400, -20)])]),
         ],
     )
-    unknown = layer(9, [(0, 0, [(0, [(5, 5), (6, 6)])])])
+    unknown = layer(10, [(0, 0, [(0, [(5, 5), (6, 6)])])])
     return header, [buildings, roads, unknown]
 
 
@@ -301,6 +304,33 @@ def land_use_bytes() -> bytes:
     return city_bytes(header, layers, zstd_level=19)
 
 
+def road_points_city() -> tuple[dict[str, Any], list[LayerArrays]]:
+    """A road with crossings of three markings, a crossing whose marking code no table
+    holds, a stop, a give-way and a point of unknown kind, in the road point layer."""
+    header = base_header()
+    roads = layer(2, [(0, 6, [(0, [(0, 500), (2000, 500)])])])
+    roads.columns = {"class": np.array([6]), "subclass": np.array([0]), "oneway": np.array([False])}
+    points = layer(
+        9,
+        [
+            (0, 1, [(0, [(100, 500)])]),  # zebra crossing
+            (0, 1, [(0, [(300, 500)])]),  # unmarked crossing
+            (0, 1, [(0, [(500, 500)])]),  # ladder crossing
+            (0, 1, [(0, [(700, 500)])]),  # crossing, marking code 12
+            (0, 2, [(0, [(900, 500)])]),  # stop
+            (0, 3, [(0, [(1100, 500)])]),  # give way
+            (0, 0, [(0, [(1300, 500)])]),  # unknown kind
+        ],
+    )
+    points.columns = {"marking": np.array([3, 1, 4, 12, 0, 0, 0])}
+    return header, [roads, points]
+
+
+def road_points_bytes() -> bytes:
+    header, layers = road_points_city()
+    return city_bytes(header, layers, zstd_level=19)
+
+
 def spans_outside_bytes() -> bytes:
     """The segments city with a span that ends past its feature's last vertex: the writer
     takes it, both readers refuse it."""
@@ -334,6 +364,7 @@ def write_golden_files() -> None:
     (GOLDEN / "green.city.parquet").write_bytes(green_bytes())
     (GOLDEN / "walls.city.parquet").write_bytes(walls_bytes())
     (GOLDEN / "land_use.city.parquet").write_bytes(land_use_bytes())
+    (GOLDEN / "road_points.city.parquet").write_bytes(road_points_bytes())
     DAMAGED.mkdir(parents=True, exist_ok=True)
     (DAMAGED / "spans-outside.city.parquet").write_bytes(spans_outside_bytes())
     (DAMAGED / "heights-wrong.city.parquet").write_bytes(heights_wrong_bytes())

@@ -27,6 +27,7 @@ LAYER_NAMES: dict[int, str] = {
     6: "trees",
     7: "walls",
     8: "land_use",
+    9: "road_points",
 }
 LAYER_CODES = {name: code for code, name in LAYER_NAMES.items()}
 
@@ -103,6 +104,9 @@ LAYER_COLUMNS: dict[int, tuple[LayerColumn, ...]] = {
         LayerColumn("height_dm", pa.uint16()),
         LayerColumn("height_source", pa.uint8()),
     ),
+    # road points: the kind of marking a crossing has (0 for stops and give-ways); the
+    # point's kind (crossing, stop, give way) is the common column `kind`.
+    9: (LayerColumn("marking", pa.uint8()),),
 }
 
 # Code tables of the building layer
@@ -204,6 +208,21 @@ LAND_USE_KINDS = {
     18: "shrub",
     19: "sand",
     20: "wetland",
+}
+
+# Code tables of the road point layer
+ROAD_POINT_KINDS = {0: "unknown", 1: "crossing", 2: "stop", 3: "give_way"}
+MARKINGS = {
+    0: "unknown",
+    1: "none",
+    2: "marked",
+    3: "zebra",
+    4: "ladder",
+    5: "lines",
+    6: "dashes",
+    7: "dots",
+    8: "surface",
+    9: "other",
 }
 
 # Header fields the caller of the writer must give; the writer adds the rest.
