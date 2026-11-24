@@ -1,0 +1,21 @@
+# Retry settings of `citybake fetch` (another file with `--settings`). Every key may be left
+# out; the values below are the defaults the command uses without this file.
+
+[retries]
+# Attempts per request to the bucket by the S3 client before the request counts as
+# failed; 1 or more.
+client_attempts = 10
+# Reads of one type again after a network error; 0 or more.
+type_retries = 3
+# Reads of the release catalogue again after a network error; 0 or more.
+catalog_retries = 3
+# Seconds before retry 1, 2, 3 and so on; the last pause repeats when there are more
+# retries than pauses. At least one pause when there are retries.
+pauses_s = [10, 30, 90]
+
+[timeouts]
+# Seconds for the catalogue read; 0 for no limit.
+catalog_s = 60
+# Seconds for the S3 client to connect and to finish a request; 0 for the client's own.
+s3_connect_s = 0
+s3_request_s = 0

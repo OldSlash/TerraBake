@@ -552,6 +552,16 @@ reads no file.
   and renamed to `<release>/` when every type and the manifest are written; on any error
   every partial folder of the run is removed. An existing release folder is kept unless
   `--force` is given.
+- **Retries** (`retries.py`, settings in `fetch.toml`). The S3 client retries each request
+  up to `client_attempts` times (10). When the read of a type still fails with a network
+  error, the read of that type runs again after a pause (10, 30, 90 s; the last pause
+  repeats), up to `type_retries` times (3); the types already written stay. The catalogue
+  read is retried the same way. A network error is an `OSError` whose text holds a
+  transient AWS error name (`NETWORK_CONNECTION`, `REQUEST_TIMEOUT`, `SLOW_DOWN`,
+  `SERVICE_UNAVAILABLE`, `THROTTLING`, `INTERNAL_FAILURE`; pyarrow gives no error code), a
+  socket timeout or reset, or for the catalogue an HTTP 429 or 5xx; anything else stops
+  the fetch at once. Every retry is logged, and the manifest lists the retries of the run
+  (`run.retries`: type, attempt, error, pause) and the settings used (`settings`).
 - `--source` points the fetch at a local folder of the bucket's layout
   (`<release>/theme=<theme>/type=<type>/*`); the tests use it with small synthetic
   releases.
@@ -579,6 +589,12 @@ compares each connector's stated position `at` with the fraction of geodesic len
   (minimum area and hole area, floor height, fallback height, `[buildings.class_height_m]`),
   `[segments]` (the road and rail classes to bake), `[green]` (forest source, land cover
   level, single trees, tree spacing), `[walls]` (tolerance and the height of each kind) and `[tool].source`. Starting values, revisited from pictures. The library checks them.
+- `fetch.toml`: the retry settings of the fetch, read by `citybake fetch` (another file
+  with `--settings`, which must then exist) and recorded in each manifest, never in a city
+  file: `[retries]` (`client_attempts`, `type_retries`, `catalog_retries`, `pauses_s`)
+  and `[timeouts]` (`catalog_s`, `s3_connect_s`, `s3_request_s`; 0 means no limit of our
+  own). Every key may be left out, and without the file the defaults hold; a wrong value
+  or an unknown key stops the fetch before any network access.
 - `src/citybake_cli/attribution.toml`: the credit of every source dataset.
 
 ## Platform and running
@@ -701,3 +717,5 @@ compares each connector's stated position `at` with the fraction of geodesic len
 | 2026-11-23 | Two registry entries for water, one module of rules | The registry maps one module to one layer; both layers read the same raw type |
 | 2026-11-23 | Forest from `land_cover` at its finer level (min_zoom 8), no single-tree layer | The comparison of the two sources on Kamikōchi; both are settings |
 | 2026-11-23 | Template trees are placed by an integer rule in the reader, never stored | Two readers in two languages place the same trees; the file stays small |
+| 2026-11-24 | Network drops retried in two layers: the S3 client per request, then the whole read of a type | Two drops in two days outlasted the client's three attempts; retrying each request ourselves would duplicate the client and reach into pyarrow's threads |
+| 2026-11-24 | The fetch's retry settings in `fetch.toml`, apart from `bake.toml` | `bake.toml` goes into every city file's header; network settings do not belong in map files |

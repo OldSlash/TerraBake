@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Any
 
 from citybake_cli.areas import all_area_keys, load_area
 from citybake_cli.command import Command
@@ -45,14 +46,24 @@ def _configure_fetch(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--catalog", default=CATALOG_URL, help="STAC catalogue (URL or file) that names the release"
     )
+    parser.add_argument(
+        "--settings",
+        type=Path,
+        default=None,
+        help="retry settings (fetch.toml; without the file, the defaults)",
+    )
     _add_dirs(parser)
 
 
 def _run_fetch(args: argparse.Namespace) -> int:
     from citybake_cli.fetch import fetch
+    from citybake_cli.retries import load_fetch_settings
 
+    given: Path | None = args.settings
+    settings = load_fetch_settings(given or Path("fetch.toml"), required=given is not None)
     areas = [load_area(args.areas_dir, key) for key in _area_keys(args)]
-    release = latest_release(args.catalog)
+    retries: list[dict[str, Any]] = []
+    release = latest_release(args.catalog, settings, record=retries)
     print(f"release {release}; areas: {', '.join(a.key for a in areas)}")
     fetch(
         areas,
@@ -61,6 +72,8 @@ def _run_fetch(args: argparse.Namespace) -> int:
         source=args.source,
         force=args.force,
         catalog=args.catalog,
+        settings=settings,
+        retries=retries,
     )
     return 0
 
