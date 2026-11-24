@@ -1,0 +1,95 @@
+citymap-dump 0
+header attribution "© Example contributors"
+header block_m 2000
+header blocks_x 1
+header box.0 10
+header box.1 50
+header box.2 f64:4024333333333333
+header box.3 f64:40490ccccccccccd
+header format "citymap"
+header format_version 0
+header layers.green_areas 5
+header layers.land_use 8
+header license "ODbL-1.0"
+header m_per_degree.0 f64:40f1814800000000
+header m_per_degree.1 f64:40fb260400000000
+header origin.0 10
+header origin.1 50
+header release "2099-01-01.0"
+header row_groups.0.block 0
+header row_groups.0.crc32 4031033306
+header row_groups.0.layer 5
+header row_groups.0.length 725
+header row_groups.0.rows 3
+header row_groups.0.start 4
+header row_groups.1.block 0
+header row_groups.1.crc32 579958308
+header row_groups.1.layer 8
+header row_groups.1.length 793
+header row_groups.1.rows 6
+header row_groups.1.start 729
+header settings.zstd_level 19
+header tool.name "citybake"
+header tool.version "0.1.0"
+header tree_spacing 100
+header unit_m f64:3fb999999999999a
+layer green_areas 5 3
+feature 0 block 0 kind 1
+part outer 4
+vertex 0 0
+vertex 1000 0
+vertex 1000 1000
+vertex 0 1000
+feature 1 block 0 kind 3
+part outer 4
+vertex 0 0
+vertex 600 0
+vertex 600 600
+vertex 0 600
+feature 2 block 0 kind 1
+part outer 4
+vertex 1400 200
+vertex 1600 200
+vertex 1600 400
+vertex 1400 400
+layer land_use 8 6
+feature 0 block 0 kind 8
+part outer 4
+vertex 100 100
+vertex 300 100
+vertex 300 300
+vertex 100 300
+feature 1 block 0 kind 9
+part outer 4
+vertex 320 320
+vertex 560 320
+vertex 560 560
+vertex 320 560
+feature 2 block 0 kind 4
+part outer 4
+vertex 1200 0
+vertex 2200 0
+vertex 2200 1000
+vertex 1200 1000
+feature 3 block 0 kind 7
+part outer 4
+vertex 0 1200
+vertex 1000 1200
+vertex 1000 2200
+vertex 0 2200
+part hole 4
+vertex 200 1400
+vertex 200 1800
+vertex 800 1800
+vertex 800 1400
+feature 4 block 0 kind 11
+part outer 3
+vertex 1200 1200
+vertex 1500 1200
+vertex 1350 1400
+feature 5 block 0 kind 0
+part outer 4
+vertex 1600 1200
+vertex 1800 1200
+vertex 1800 1400
+vertex 1600 1400

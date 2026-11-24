@@ -1,9 +1,10 @@
 // The viewer page: load a city file, draw its layers, move around. Nothing more.
 //
-// Drawing order (renderOrder): the openings of trenches into the stencil buffer; the
-// ground, writing depth (pushed back by polygon offset) except where a trench opens it, so
-// that nothing below it shows through; then the flat layers, none writing depth, in a
-// fixed order; then buildings, decks, trenches and piers with the depth buffer.
+// Drawing order (renderOrder, the table in order.js): the openings of trenches into the
+// stencil buffer; the ground, writing depth (pushed back by polygon offset) except where a
+// trench opens it, so that nothing below it shows through; then the flat layers, none
+// writing depth, in a fixed order; then buildings, walls, decks, trenches and piers with
+// the depth buffer.
 import * as THREE from 'three'
 import { MapControls } from './vendor/three/controls/MapControls.js'
 import { readCity } from './reader.js'
@@ -12,6 +13,8 @@ import { segmentGeometry, ribbonPieces, visibleIndex, hiddenIds, DECK_THICKNESS_
 import { greenGeometry, placeTrees, ribbonClearance, polygonClearance, TREE_HEIGHT_M, TREE_COLOUR, TRUNK_COLOUR } from './green.js'
 import { waterAreaGeometry, waterLineGeometry, WATER_LINE_WIDTH } from './water.js'
 import { wallGeometry } from './walls.js'
+import { landUseGeometry, surfaceClearance } from './landuse.js'
+import { ORDER } from './order.js'
 import { WATER_LINE_KINDS } from './reader.js'
 import { parseParams, findView, cameraPose, layerDrawn } from './params.js'
 import { HEIGHT_SOURCES } from './reader.js'
@@ -77,8 +80,6 @@ function ground (width, height) {
   mesh.renderOrder = ORDER.ground
   return mesh
 }
-
-const ORDER = { openings: -1, ground: 0, green: 1, forest: 2, water: 3, ribbons: 10, ghosts: 50, raised: 100, buildings: 100 }
 
 // A flat layer on the ground: drawn in its order, without writing depth.
 function flatMaterial () {
@@ -375,6 +376,18 @@ async function main () {
     scene.add(mesh)
     geometryBytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
   }
+  const landUse = city.layers.find(l => l.name === 'land_use')
+  if (landUse && layerDrawn(wanted, 'land_use')) {
+    const all = Array.from({ length: landUse.featureCount }, (_, f) => f)
+    for (const [surface, order] of [[false, ORDER.landUseBase], [true, ORDER.landUseSurface]]) {
+      const data = landUseGeometry(landUse, all, unit, surface)
+      if (!data.triangles) continue
+      const mesh = new THREE.Mesh(geometryOf(data), flatMaterial())
+      mesh.renderOrder = order
+      scene.add(mesh)
+      geometryBytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
+    }
+  }
   const green = city.layers.find(l => l.name === 'green_areas')
   if (green && (!wanted || wanted.includes('green_areas') || wanted.includes('green'))) {
     const all = Array.from({ length: green.featureCount }, (_, f) => f)
@@ -397,6 +410,8 @@ async function main () {
         const layer = layerOf(name)
         if (layer && drawn(name)) tests.push(polygonClearance(layer, every(layer)))
       }
+      // no tree on a pitch, playground, plaza or parking lot, drawn or not
+      if (landUse) tests.push(surfaceClearance(landUse))
       const waterLines = layerOf('water_lines')
       if (waterLines && drawn('water_lines')) tests.push(ribbonClearance(waterLinePieces(waterLines, unit)))
       const trees = placeTrees(green, all, spacing, (x, y) => tests.some(t => t(x, y)))

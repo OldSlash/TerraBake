@@ -17,6 +17,10 @@ written by hand. No map data is in them.
   tree point layer, and the tree spacing in the header.
 - `walls`: a garden wall with a measured height, a retaining wall in two parts and a
   closed city wall with their class defaults, and a retaining wall with a measured height.
+- `land_use`: a park with forest over part of it and a park inside school grounds in the
+  green layer; in the land use layer a pitch in the park, a playground in the forest, the
+  school, a cemetery with a hole, a parking lot and a polygon of kind 0; trees on a 10 m
+  grid.
 """
 
 from __future__ import annotations
@@ -262,6 +266,41 @@ def walls_bytes() -> bytes:
     return city_bytes(header, layers, zstd_level=19)
 
 
+def land_use_city() -> tuple[dict[str, Any], list[LayerArrays]]:
+    header = base_header()
+    header["tree_spacing"] = 100
+
+    def square(x0: int, y0: int, x1: int, y1: int) -> list[tuple[int, int]]:
+        return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+    green = layer(
+        5,
+        [
+            (0, 1, [(0, square(0, 0, 1000, 1000))]),  # park
+            (0, 3, [(0, square(0, 0, 600, 600))]),  # forest over part of it
+            (0, 1, [(0, square(1400, 200, 1600, 400))]),  # park inside the school
+        ],
+    )
+    cemetery_hole = [(200, 1400), (200, 1800), (800, 1800), (800, 1400)]
+    land_use = layer(
+        8,
+        [
+            (0, 8, [(0, square(100, 100, 300, 300))]),  # pitch in the park and forest
+            (0, 9, [(0, square(320, 320, 560, 560))]),  # playground in the forest
+            (0, 4, [(0, square(1200, 0, 2200, 1000))]),  # school
+            (0, 7, [(0, square(0, 1200, 1000, 2200)), (1, cemetery_hole)]),
+            (0, 11, [(0, [(1200, 1200), (1500, 1200), (1350, 1400)])]),  # parking
+            (0, 0, [(0, square(1600, 1200, 1800, 1400))]),  # other
+        ],
+    )
+    return header, [green, land_use]
+
+
+def land_use_bytes() -> bytes:
+    header, layers = land_use_city()
+    return city_bytes(header, layers, zstd_level=19)
+
+
 def spans_outside_bytes() -> bytes:
     """The segments city with a span that ends past its feature's last vertex: the writer
     takes it, both readers refuse it."""
@@ -294,6 +333,7 @@ def write_golden_files() -> None:
     (GOLDEN / "water.city.parquet").write_bytes(water_bytes())
     (GOLDEN / "green.city.parquet").write_bytes(green_bytes())
     (GOLDEN / "walls.city.parquet").write_bytes(walls_bytes())
+    (GOLDEN / "land_use.city.parquet").write_bytes(land_use_bytes())
     DAMAGED.mkdir(parents=True, exist_ok=True)
     (DAMAGED / "spans-outside.city.parquet").write_bytes(spans_outside_bytes())
     (DAMAGED / "heights-wrong.city.parquet").write_bytes(heights_wrong_bytes())

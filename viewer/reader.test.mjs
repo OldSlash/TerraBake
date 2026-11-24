@@ -4,11 +4,11 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { readCity, dumpCity, dumpValue, crc32, CityFileError, WALL_KINDS, HEIGHT_SOURCES } from './reader.js'
+import { readCity, dumpCity, dumpValue, crc32, CityFileError, WALL_KINDS, HEIGHT_SOURCES, LAND_USE_KINDS } from './reader.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const golden = join(here, '..', 'testdata', 'golden')
-const NAMES = ['handmade', 'full', 'buildings', 'segments', 'water', 'green', 'walls']
+const NAMES = ['handmade', 'full', 'buildings', 'segments', 'water', 'green', 'walls', 'land_use']
 
 async function load (name) {
   const data = await readFile(join(golden, `${name}.city.parquet`))
@@ -108,6 +108,18 @@ test('walls: kinds, heights and height sources read back', async () => {
   const dump = dumpCity(city).split('feature 2 ')[1].split('feature 3 ')[0].split('\n')
   assert.ok(dump[0].endsWith('kind 3'))
   assert.ok(dump.includes('attr height_dm 60') && dump.includes('attr height_source 3'))
+})
+
+test('land use: a cemetery with a hole, a parking lot without attributes', async () => {
+  const city = await readCity(buffer(await load('land_use')))
+  const landUse = city.layers.find(l => l.name === 'land_use')
+  assert.equal(landUse.code, 8)
+  assert.deepEqual(Array.from(landUse.kind, k => LAND_USE_KINDS[k]), ['sport', 'playground', 'education', 'cemetery', 'parking', 'other'])
+  const cemetery = 3
+  assert.deepEqual(Array.from(landUse.roles.slice(landUse.partOffsets[cemetery], landUse.partOffsets[cemetery + 1])), [0, 1])
+  const body = dumpCity(city).split('layer land_use 8 6\n')[1]
+  assert.ok(body.split('feature 4 ')[1].split('\n')[0].endsWith('kind 11'))
+  assert.ok(!body.split('\n').some(line => line.startsWith('attr')))
 })
 
 test('random damage gives a value or the format error, never another error', async () => {

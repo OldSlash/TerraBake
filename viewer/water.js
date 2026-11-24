@@ -11,10 +11,14 @@ export const WATER_COLOUR = [143, 184, 224]
 // Ribbon width in metres per water line kind: starting values
 export const WATER_LINE_WIDTH = { unknown: 3, river: 12, stream: 3, canal: 6, drain: 1.5, ditch: 1.5, other: 3 }
 
-/** Flat triangles of the given water polygons at height 0: { positions, colours, index, triangles }. */
+/**
+ * Flat triangles of the given polygons at height 0: { positions, colours, index, triangles }.
+ * `colour` is one colour, or a function of the feature giving its colour.
+ */
 export function waterAreaGeometry (layer, features, unit, colour = WATER_COLOUR) {
   const buffer = newBuffer()
   for (const f of features) {
+    const rgb = typeof colour === 'function' ? colour(f) : colour
     for (const polygon of polygonsOf(layer, f)) {
       const rings = [polygon.outer, ...polygon.holes].map(part => {
         const ring = []
@@ -27,7 +31,7 @@ export function waterAreaGeometry (layer, features, unit, colour = WATER_COLOUR)
       for (const ring of rings) {
         for (const p of ring) {
           buffer.positions.push(p.x, 0, -p.y)
-          buffer.colours.push(...colour)
+          buffer.colours.push(...rgb)
           buffer.next++
         }
       }

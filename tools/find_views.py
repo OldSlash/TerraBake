@@ -91,6 +91,11 @@ VIEWS: dict[
             ],
             (650, 20, 58),
         ),
+        "aoyama": (
+            (139.7213, 35.6680),
+            [("land_use", "Aoyama Cemetery"), ("land_use", "青山霊園")],
+            (1300, 0, 50),
+        ),
         "dense-houses": (
             (139.78226, 35.66323),
             [("segment", "月島駅"), ("segment", "Ueno-Tsukishima Line")],
