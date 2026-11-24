@@ -1,4 +1,4 @@
-"""Where Overture data lives: the release catalogue, the bucket, and the nine types fetched."""
+"""Where Overture data lives: the release catalogue, the bucket, and the ten types fetched."""
 
 from __future__ import annotations
 
@@ -27,14 +27,24 @@ TYPES: tuple[OvertureType, ...] = (
     OvertureType(
         "transportation",
         "segment",
-        ("road_flags", "rail_flags", "level_rules", "subclass_rules", "width_rules", "sources"),
+        (
+            "road_flags",
+            "rail_flags",
+            "level_rules",
+            "subclass_rules",
+            "width_rules",
+            "connectors",
+            "access_restrictions",
+            "sources",
+        ),
     ),
     OvertureType("transportation", "connector", ("sources",)),
     OvertureType("base", "water", ("sources",)),
     OvertureType("places", "place", ("sources",)),
     OvertureType("base", "land", ("sources",)),
     OvertureType("base", "land_cover", ("sources",)),
-    OvertureType("base", "land_use", ("sources",)),
+    OvertureType("base", "land_use", ("source_tags", "sources")),
+    OvertureType("base", "infrastructure", ("sources",)),
 )
 
 

@@ -1,7 +1,7 @@
 """Small synthetic Overture releases on disk, in the layout of the real bucket.
 
 `write_release(root, release, rows)` writes `<root>/<release>/theme=<t>/type=<n>/part-0.parquet`
-for each of the nine types, with the column types of the real schema for the columns the
+for each of the ten types, with the column types of the real schema for the columns the
 tool reads. Rows are dicts; `geometry` is a Shapely geometry and `bbox` is derived from it.
 No real map data is in here.
 """
@@ -23,6 +23,13 @@ SOURCES = (
 NAMES = 'STRUCT("primary" VARCHAR)'
 RANGE_TEXT = 'STRUCT("value" VARCHAR, "between" DOUBLE[])[]'
 FLAGS = 'STRUCT("values" VARCHAR[], "between" DOUBLE[])[]'
+ACCESS = (
+    'STRUCT(access_type VARCHAR, "when" STRUCT(during VARCHAR, heading VARCHAR, '
+    '"using" VARCHAR[], recognized VARCHAR[], "mode" VARCHAR[], vehicle STRUCT('
+    'dimension VARCHAR, comparison VARCHAR, "value" DOUBLE, unit VARCHAR)[]), '
+    '"between" DOUBLE[])[]'
+)
+TAGS = "MAP(VARCHAR, VARCHAR)"
 
 COMMON = [("id", "VARCHAR"), ("sources", SOURCES), ("version", "INTEGER")]
 
@@ -53,6 +60,7 @@ COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("rail_flags", FLAGS),
         ("width_rules", 'STRUCT("value" DOUBLE, "between" DOUBLE[])[]'),
         ("level_rules", 'STRUCT("value" INTEGER, "between" DOUBLE[])[]'),
+        ("access_restrictions", ACCESS),
     ],
     "connector": list(COMMON),
     "water": COMMON
@@ -72,7 +80,17 @@ COLUMNS: dict[str, list[tuple[str, str]]] = {
             "STRUCT(prominence INTEGER, min_zoom INTEGER, max_zoom INTEGER, sort_key INTEGER)",
         ),
     ],
-    "land_use": COMMON + [("names", NAMES), ("subtype", "VARCHAR"), ("class", "VARCHAR")],
+    "land_use": COMMON
+    + [("names", NAMES), ("subtype", "VARCHAR"), ("class", "VARCHAR"), ("source_tags", TAGS)],
+    "infrastructure": COMMON
+    + [
+        ("names", NAMES),
+        ("subtype", "VARCHAR"),
+        ("class", "VARCHAR"),
+        ("height", "DOUBLE"),
+        ("level", "INTEGER"),
+        ("source_tags", TAGS),
+    ],
 }
 
 THEMES = {
@@ -85,6 +103,7 @@ THEMES = {
     "land": "base",
     "land_cover": "base",
     "land_use": "base",
+    "infrastructure": "base",
 }
 
 
@@ -132,7 +151,7 @@ def write_type(path: Path, type_name: str, rows: Sequence[Mapping[str, Any]]) ->
 def write_release(
     root: Path, release: str, rows: Mapping[str, Sequence[Mapping[str, Any]]]
 ) -> Path:
-    """Write all nine types.
+    """Write all ten types.
 
     Every file also gets one feature far from any test box, at 0° 0°: DuckDB writes the
     GeoParquet metadata only for a file with rows, and the far feature tests the filter.

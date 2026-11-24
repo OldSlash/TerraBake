@@ -42,10 +42,42 @@ def rows() -> dict[str, list[dict[str, object]]]:
                 "class": "primary",
                 "geometry": LineString([(10.005, 20.005), (10.05, 20.005)]),
                 "road_flags": [{"values": ["is_bridge"], "between": [0.2, 0.4]}],
+                "connectors": [
+                    {"connector_id": "c-a", "at": 0.0},
+                    {"connector_id": "c-b", "at": 1.0},
+                ],
+                "access_restrictions": [
+                    {
+                        "access_type": "denied",
+                        "when": {"heading": "backward"},
+                        "between": None,
+                    }
+                ],
                 "sources": osm_source(),
             },
         ],
         "water": [{"id": "w-in", "subtype": "lake", "geometry": square(10.003, 20.003)}],
+        "land_use": [
+            {
+                "id": "lu-in",
+                "subtype": "residential",
+                "class": "residential",
+                "source_tags": {"historic": "castle", "landuse": "residential"},
+                "geometry": square(10.002, 20.006),
+                "sources": osm_source(),
+            }
+        ],
+        "infrastructure": [
+            {
+                "id": "i-wall",
+                "subtype": "barrier",
+                "class": "retaining_wall",
+                "height": 2.5,
+                "geometry": LineString([(10.001, 20.001), (10.003, 20.001)]),
+                "sources": osm_source(),
+            },
+            {"id": "i-far", "subtype": "barrier", "class": "wall", "geometry": square(9.0, 20.0)},
+        ],
         "place": [{"id": "p-in", "geometry": Point(10.004, 20.004)}],
     }
 
@@ -116,13 +148,46 @@ def test_columns_kept_with_wkb_and_json_copies(setup: dict[str, Path]) -> None:
     names = pq.read_schema(setup["data"] / "raw" / "one" / RELEASE / "segment.parquet").names
     for column in ("id", "geometry", "bbox", "road_flags", "connectors", "geometry_wkb"):
         assert column in names
-    for nested in ("road_flags", "rail_flags", "level_rules", "subclass_rules", "width_rules"):
-        assert f"{nested}_json" in names
-    assert "sources_json" in names
+    nested_columns = (
+        "road_flags",
+        "rail_flags",
+        "level_rules",
+        "subclass_rules",
+        "width_rules",
+        "connectors",
+        "access_restrictions",
+        "sources",
+    )
+    assert [n for n in names if n.endswith("_json")] == [f"{n}_json" for n in nested_columns]
     assert "theme" not in names and "type" not in names and "_area" not in names
     table = pq.read_table(setup["data"] / "raw" / "one" / RELEASE / "segment.parquet")
     flags = json.loads(table.column("road_flags_json")[0].as_py())
     assert flags == [{"values": ["is_bridge"], "between": [0.2, 0.4]}]
+    connectors = json.loads(table.column("connectors_json")[0].as_py())
+    assert connectors == [{"connector_id": "c-a", "at": 0.0}, {"connector_id": "c-b", "at": 1.0}]
+    access = json.loads(table.column("access_restrictions_json")[0].as_py())
+    assert access[0]["access_type"] == "denied" and access[0]["when"]["heading"] == "backward"
+    assert access[0]["when"]["mode"] is None
+
+
+def test_land_use_tags_copied(setup: dict[str, Path]) -> None:
+    assert run_fetch(setup, "one") == 0
+    table = pq.read_table(setup["data"] / "raw" / "one" / RELEASE / "land_use.parquet")
+    assert {"source_tags", "source_tags_json", "sources_json"} <= set(table.schema.names)
+    tags = json.loads(table.column("source_tags_json")[0].as_py())
+    assert tags == {"historic": "castle", "landuse": "residential"}
+
+
+def test_infrastructure_fetched(setup: dict[str, Path]) -> None:
+    assert run_fetch(setup, "one") == 0
+    folder = setup["data"] / "raw" / "one" / RELEASE
+    table = pq.read_table(folder / "infrastructure.parquet")
+    assert table.column("id").to_pylist() == ["i-wall"]
+    for column in ("geometry", "geometry_wkb", "sources_json", "subtype", "class", "height"):
+        assert column in table.schema.names
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    assert len(manifest["types"]) == 10
+    assert manifest["types"]["infrastructure"]["rows"] == 1
 
 
 def test_all_areas_same_release_and_manifest_matches_files(setup: dict[str, Path]) -> None:

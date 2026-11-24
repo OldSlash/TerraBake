@@ -10,6 +10,8 @@ SELECT
     CAST(to_json(level_rules) AS VARCHAR) AS level_rules_json,
     CAST(to_json(subclass_rules) AS VARCHAR) AS subclass_rules_json,
     CAST(to_json(width_rules) AS VARCHAR) AS width_rules_json,
+    CAST(to_json(connectors) AS VARCHAR) AS connectors_json,
+    CAST(to_json(access_restrictions) AS VARCHAR) AS access_restrictions_json,
     CAST(to_json(sources) AS VARCHAR) AS sources_json
 FROM read_parquet(${files}, hive_partitioning = false)
 WHERE bbox.xmin <= ${east}
