@@ -2,7 +2,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { laneCount, lineOffsets, markedStretches, markingGeometry, dashes, MARKING_STYLE } from './markings.js'
-import { Ground, cutToGround } from './drape.js'
+import { Ground, cutToGround, levelLine, LEVEL, FACE_COLOUR } from './drape.js'
+import { segmentGeometry } from './segments.js'
 
 const MOTORWAY = 1
 const PRIMARY = 3
@@ -169,5 +170,57 @@ test('street on a slope: ground markings cut to the terrain lie on it', () => {
   assert.ok(cut.triangles > 0)
   for (let v = 0; v < cut.positions.length; v += 3) {
     assert.ok(Math.abs(cut.positions[v + 1] - ground.heightAt(cut.positions[v], -cut.positions[v + 2])) < 1e-4)
+  }
+})
+
+// Markings on level roads (change 21)
+
+function slopeGround (fn, step = 20) {
+  const pointsX = 41
+  const heights = new Int32Array(pointsX * pointsX)
+  for (let j = 0; j < pointsX; j++) for (let i = 0; i < pointsX; i++) heights[j * pointsX + i] = Math.round(fn(i * 5, j * 5) * 10)
+  return new Ground({ header: { cell_m: 5, height_unit_m: 0.1 }, pointsX, pointsY: pointsX, heights }, step)
+}
+
+const levelOption = ground => ({ line: (xs, ys, half) => levelLine(xs, ys, ground, half), groundAt: (x, y) => ground.heightAt(x, y), face: LEVEL.face, faceColour: FACE_COLOUR })
+
+test('crosswalk on a sloping street: its stripes lie at the road\'s height across the whole width', () => {
+  const ground = slopeGround((x, y) => 0.5 * y + 0.1 * x) // rises north across the road and east along it
+  const layer = roads([{ cls: TERTIARY, line: [[0, 100], [200, 100]] }])
+  const level = levelOption(ground)
+  const plain = markingGeometry(layer, null, 0.1, null, level)
+  const zebra = markingGeometry(layer, points([{ kind: 1, marking: 3, at: [50, 100.4] }]), 0.1, null, level)
+  assert.equal(zebra.counts.crosswalks, 1)
+  const first = plain.ground.positions.length / 3
+  const road = ground.surfaceAt(50, 100)
+  for (let v = first; v < zebra.ground.positions.length / 3; v++) {
+    assert.ok(Math.abs(zebra.ground.positions[3 * v + 1] - road) < 1e-4, `stripe vertex ${v} at ${zebra.ground.positions[3 * v + 1]}, road ${road}`)
+  }
+  assert.equal(zebra.ground.pulls.length, zebra.ground.positions.length / 3)
+  assert.ok(zebra.ground.pulls[first] >= LEVEL.margin)
+})
+
+test('lines along a level road share the ribbon\'s points', () => {
+  const ground = slopeGround((x, y) => 3 * Math.max(0, 1 - ((x - 100) / 20) ** 2) + 0.2 * y) // a hump on a slope
+  const layer = roads([{ cls: TERTIARY, line: [[0, 100], [200, 100]] }])
+  const level = levelOption(ground)
+  const [stretch] = markedStretches(layer, 0.1, null, level)
+  assert.ok(stretch.level && stretch.points.length > 2)
+  const ribbon = segmentGeometry(layer, [0], 0.1, { level }).level
+  // the ribbon's vertices come in left and right pairs, one pair per point of its line
+  for (let i = 0; i < stretch.points.length; i++) {
+    const x = (ribbon.positions[6 * i] + ribbon.positions[6 * i + 3]) / 2
+    const up = ribbon.positions[6 * i + 1]
+    assert.ok(Math.abs(x - stretch.points[i].x) < 1e-4 && Math.abs(up - stretch.points[i].z) < 1e-4, `point ${i}`)
+  }
+  // the dashed centre line lies at the road's height along it
+  const data = markingGeometry(layer, null, 0.1, null, level)
+  for (let v = 0; v < data.ground.positions.length / 3; v++) {
+    const x = data.ground.positions[3 * v]
+    const i = stretch.points.findIndex((p, k) => k + 1 < stretch.points.length && p.x <= x + 1e-9 && x <= stretch.points[k + 1].x + 1e-9)
+    const a = stretch.points[i]
+    const b = stretch.points[i + 1]
+    const z = a.z + (x - a.x) / (b.x - a.x) * (b.z - a.z)
+    assert.ok(Math.abs(data.ground.positions[3 * v + 1] - z) < 1e-4)
   }
 })

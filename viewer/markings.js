@@ -64,31 +64,38 @@ export function lineOffsets (name, width, oneway) {
   return out
 }
 
-function newBuffer () {
-  return { positions: [], colours: [], index: [], next: 0 }
+// A buffer; with `pulls`, every vertex also carries its pull toward the camera (metres),
+// for markings on level roads (change 21).
+function newBuffer (pulls = false) {
+  const buffer = { positions: [], colours: [], index: [], next: 0 }
+  if (pulls) buffer.pulls = []
+  return buffer
 }
 
 function pack (buffer) {
-  return {
+  const out = {
     positions: new Float32Array(buffer.positions),
     colours: new Uint8Array(buffer.colours),
     index: new Uint32Array(buffer.index),
     triangles: buffer.index.length / 3
   }
+  if (buffer.pulls) out.pulls = new Float32Array(buffer.pulls)
+  return out
 }
 
-// A quadrilateral [[x, y, z] x 4] in order around it.
-function quad (buffer, corners, colour) {
+// A quadrilateral [[x, y, z] x 4] in order around it, all its corners with one pull.
+function quad (buffer, corners, colour, pull = 0) {
   const base = buffer.next
   for (const [x, y, z] of corners) {
     buffer.positions.push(x, z, -y)
     buffer.colours.push(colour[0], colour[1], colour[2])
+    if (buffer.pulls) buffer.pulls.push(pull)
     buffer.next++
   }
   buffer.index.push(base, base + 1, base + 2, base, base + 2, base + 3)
 }
 
-// A line of a width along points [{ x, y, z }].
+// A line of a width along points [{ x, y, z, pull? }].
 function band (buffer, points, width, colour) {
   if (points.length < 2) return
   const m = miters(points.map(p => p.x), points.map(p => p.y))
@@ -99,6 +106,7 @@ function band (buffer, points, width, colour) {
     buffer.positions.push(points[i].x + ox, points[i].z, -(points[i].y + oy))
     buffer.positions.push(points[i].x - ox, points[i].z, -(points[i].y - oy))
     buffer.colours.push(...colour, ...colour)
+    if (buffer.pulls) buffer.pulls.push(points[i].pull || 0, points[i].pull || 0)
     buffer.next += 2
   }
   for (let i = 0; i < points.length - 1; i++) {
@@ -110,8 +118,11 @@ function band (buffer, points, width, colour) {
 /** The polyline moved sideways by `offset` metres (to the left), each point by its miter. */
 export function offsetLine (points, offset) {
   const m = miters(points.map(p => p.x), points.map(p => p.y))
-  return points.map((p, i) => ({ x: p.x + m[i].x * m[i].scale * offset, y: p.y + m[i].y * m[i].scale * offset, z: p.z }))
+  return points.map((p, i) => ({ x: p.x + m[i].x * m[i].scale * offset, y: p.y + m[i].y * m[i].scale * offset, z: p.z, pull: p.pull }))
 }
+
+// The value of an optional field between two points.
+const between = (a, b, t) => (a === undefined ? undefined : a + t * (b - a))
 
 /** The dashes of a polyline: pieces `dash` long every `dash + gap`, from its start. */
 export function dashes (points, dash, gap) {
@@ -128,7 +139,7 @@ export function dashes (points, dash, gap) {
     const length = Math.hypot(b.x - a.x, b.y - a.y)
     while (next <= walked + length) {
       const t = length > 0 ? (next - walked) / length : 0
-      const p = { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y), z: a.z + t * (b.z - a.z) }
+      const p = { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y), z: a.z + t * (b.z - a.z), pull: between(a.pull, b.pull, t) }
       if (drawing) {
         piece.push(p)
         if (piece.length >= 2) out.push(piece)
@@ -156,9 +167,11 @@ function darker (colour) {
  * same place (on the ground, or raised or sunken), outside tunnels, indoor and covered
  * stretches, of the marked classes. Each: { name, oneway, half, ground, colour, points }
  * with points { x, y, z } in metres, z the height above the ground (with `base`, plus the
- * base of every vertex).
+ * base of every vertex). With `level` (as for the ribbons, segments.js), a stretch on the
+ * ground follows its level line: its points are the line's, z its height and `pull` its
+ * pull, and the stretch is marked `level`.
  */
-export function markedStretches (layer, unit, base = null) {
+export function markedStretches (layer, unit, base = null, level = null) {
   const out = []
   for (let f = 0; f < layer.featureCount; f++) {
     if (layer.kind[f] !== 1) continue
@@ -187,6 +200,14 @@ export function markedStretches (layer, unit, base = null) {
       }
     }
   }
+  if (level) {
+    for (const s of out) {
+      if (!s.ground) continue
+      const line = level.line(s.points.map(p => p.x), s.points.map(p => p.y), s.half)
+      s.points = line.xs.map((x, i) => ({ x, y: line.ys[i], z: line.hs[i], pull: line.pulls[i] }))
+      s.level = true
+    }
+  }
   return out
 }
 
@@ -195,7 +216,9 @@ function linesAlong (stretches, ground, decks) {
   let lines = 0
   for (const s of stretches) {
     const buffer = s.ground ? ground : decks
-    const points = s.ground ? s.points.map(p => ({ ...p, z: 0 })) : s.points.map(p => ({ ...p, z: p.z + MARKING_STYLE.lift }))
+    // on the ground at 0 (cut to the terrain later), on a level road at its height, on a
+    // deck lifted above it
+    const points = s.level ? s.points : s.ground ? s.points.map(p => ({ ...p, z: 0 })) : s.points.map(p => ({ ...p, z: p.z + MARKING_STYLE.lift }))
     for (const { offset, dashed } of lineOffsets(s.name, 2 * s.half, s.oneway)) {
       const line = offsetLine(points, offset)
       const pieces = dashed ? dashes(line, MARKING_STYLE.dash, MARKING_STYLE.gap) : [line]
@@ -244,7 +267,7 @@ export function stretchFinder (stretches, cell = 100) {
       if (d > s.half + MARKING_STYLE.reach) continue
       if (!best || d < best.d) {
         const len = Math.sqrt(len2)
-        best = { d, stretch: s, x: fx, y: fy, z: a.z + t * (b.z - a.z), dx: dx / len, dy: dy / len }
+        best = { d, stretch: s, x: fx, y: fy, z: a.z + t * (b.z - a.z), pull: between(a.pull, b.pull, t), dx: dx / len, dy: dy / len }
       }
     }
     return best
@@ -257,7 +280,7 @@ function rectangle (buffer, at, along, across, z, cx, cy, colour) {
   const nx = -dy
   const ny = dx
   const corner = (sa, sc) => [cx + sa * along * dx + sc * across * nx, cy + sa * along * dy + sc * across * ny, z]
-  quad(buffer, [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)], colour)
+  quad(buffer, [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)], colour, at.pull || 0)
 }
 
 // Pieces of a bar across the road: [from, to] offsets across, solid or dashed.
@@ -283,7 +306,7 @@ function atPoints (points, unit, find, ground, decks) {
     if (!at) { counts.notOnARoad++; continue }
     const s = at.stretch
     const buffer = s.ground ? ground : decks
-    const z = s.ground ? 0 : at.z + S.lift
+    const z = s.level ? at.z : s.ground ? 0 : at.z + S.lift
     const width = 2 * s.half
     const colour = s.colour
     const piece = ([from, to], along, centreAlong = 0) => {
@@ -318,13 +341,14 @@ function atPoints (points, unit, find, ground, decks) {
 
 /**
  * The markings of a city: { ground, decks, counts }, two packed buffers ({ positions,
- * colours, index, triangles }), ground markings at height 0 (cut to the terrain by the
- * caller when there is one) and deck markings on their decks. `base`, with terrain,
- * gives the base of every vertex of a segment (as for the road bodies).
+ * colours, index, triangles }), ground markings at height 0 and deck markings on their
+ * decks. `base`, with terrain, gives the base of every vertex of a segment (as for the
+ * road bodies); `level`, with terrain, puts ground markings on the level roads (as for
+ * the ribbons, segments.js), with a pull per vertex in `ground.pulls`.
  */
-export function markingGeometry (segments, points, unit, base = null) {
-  const stretches = markedStretches(segments, unit, base)
-  const ground = newBuffer()
+export function markingGeometry (segments, points, unit, base = null, level = null) {
+  const stretches = markedStretches(segments, unit, base, level)
+  const ground = newBuffer(Boolean(level))
   const decks = newBuffer()
   const lines = linesAlong(stretches, ground, decks)
   const counts = atPoints(points, unit, stretchFinder(stretches), ground, decks)

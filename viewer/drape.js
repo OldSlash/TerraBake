@@ -8,7 +8,7 @@
 // Coordinates: x east and y north in metres on the map's plane; the meshes use three.js's
 // (x, up, -y).
 
-import { edgeStates } from './segments.js'
+import { edgeStates, miters } from './segments.js'
 
 export class Ground {
   /**
@@ -20,6 +20,8 @@ export class Ground {
     const unit = terrain.header.height_unit_m
     this.step = step
     this.cell = cell
+    this.unit = unit
+    this.grid = { heights: terrain.heights, pointsX: terrain.pointsX, pointsY: terrain.pointsY }
     const extentX = (terrain.pointsX - 1) * cell
     const extentY = (terrain.pointsY - 1) * cell
     this.nx = Math.ceil(extentX / step - 1e-9) + 1
@@ -68,6 +70,24 @@ export class Ground {
     const h01 = this.node(i, j + 1)
     if (fx >= fy) return h00 + fx * (h10 - h00) + fy * (h11 - h10)
     return h00 + fx * (h11 - h01) + fy * (h01 - h00)
+  }
+
+  /** The height of the terrain file's surface at a point: bilinear in its grid, clamped
+   * at its edges. Level roads take this height, not the drawn ground's. */
+  surfaceAt (x, y) {
+    const { heights, pointsX, pointsY } = this.grid
+    const gx = Math.max(0, Math.min(x / this.cell, pointsX - 1))
+    const gy = Math.max(0, Math.min(y / this.cell, pointsY - 1))
+    const i0 = Math.max(0, Math.min(Math.floor(gx), pointsX - 2))
+    const j0 = Math.max(0, Math.min(Math.floor(gy), pointsY - 2))
+    const i1 = Math.min(i0 + 1, pointsX - 1)
+    const j1 = Math.min(j0 + 1, pointsY - 1)
+    const fx = gx - i0
+    const fy = gy - j0
+    const at = (i, j) => heights[j * pointsX + i] * this.unit
+    const south = at(i0, j0) * (1 - fx) + at(i1, j0) * fx
+    const north = at(i0, j1) * (1 - fx) + at(i1, j1) * fx
+    return south * (1 - fy) + north * fy
   }
 
   /**
@@ -127,6 +147,70 @@ const SHADE_GAIN = 1.2
 const SHADE_MIN = 0.45
 const SHADE_MAX = 1.2
 export const GROUND_COLOUR = [0xe9, 0xe6, 0xdf]
+
+// Roads and rail on the ground with terrain: drawn level across at the terrain file's
+// surface height under their centre line (starting values).
+export const LEVEL = {
+  spacing: 5, // m, at most between the points added on an edge where the ground bends
+  bend: 0.1, // m, how far the surface or the drawn ground may leave an edge's straight line
+  margin: 0.3, // m, added to the drawn ground's rise over a road for its pull
+  face: 0.2, // m, the least gap between a road's edge and the drawn ground that gets a face
+  faceShade: 0.8 // cut and fill faces: the ground's colour darkened by this factor
+}
+export const FACE_COLOUR = GROUND_COLOUR.map(c => Math.round(c * LEVEL.faceShade))
+
+// The pieces an edge is cut into: as many as `spacing` needs when the surface or the drawn
+// ground at any of those points leaves the straight line between the edge's ends by more
+// than `bend`, else one. Decided from the edge alone, so every stretch along the same
+// edge gets the same points.
+function edgePieces (x0, y0, x1, y1, ground) {
+  const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / LEVEL.spacing - 1e-9))
+  if (n === 1) return 1
+  const s0 = ground.surfaceAt(x0, y0)
+  const s1 = ground.surfaceAt(x1, y1)
+  const g0 = ground.heightAt(x0, y0)
+  const g1 = ground.heightAt(x1, y1)
+  for (let k = 1; k < n; k++) {
+    const t = k / n
+    const x = x0 + t * (x1 - x0)
+    const y = y0 + t * (y1 - y0)
+    if (Math.abs(ground.surfaceAt(x, y) - (s0 + t * (s1 - s0))) > LEVEL.bend) return n
+    if (Math.abs(ground.heightAt(x, y) - (g0 + t * (g1 - g0))) > LEVEL.bend) return n
+  }
+  return 1
+}
+
+/**
+ * A road's centre line made level across on the terrain: { xs, ys, hs, pulls, vertexAt }.
+ * The line's points (x, y in metres) with points added on the edges where the ground
+ * bends; hs, the terrain file's surface height at every point; pulls, how far in metres
+ * the point is moved toward the camera: the most the drawn ground rises above the level
+ * road across its section (left edge, centre, right edge at `half` metres) and the
+ * neighbouring sections, plus the margin; vertexAt, the index of every input point.
+ */
+export function levelLine (xs, ys, ground, half) {
+  const px = [xs[0]]
+  const py = [ys[0]]
+  const vertexAt = [0]
+  for (let i = 0; i < xs.length - 1; i++) {
+    const n = edgePieces(xs[i], ys[i], xs[i + 1], ys[i + 1], ground)
+    for (let k = 1; k <= n; k++) {
+      px.push(k === n ? xs[i + 1] : xs[i] + k / n * (xs[i + 1] - xs[i]))
+      py.push(k === n ? ys[i + 1] : ys[i] + k / n * (ys[i + 1] - ys[i]))
+    }
+    vertexAt.push(px.length - 1)
+  }
+  const hs = px.map((x, i) => ground.surfaceAt(x, py[i]))
+  const m = miters(px, py)
+  const rise = px.map((x, i) => {
+    const ox = m[i].x * m[i].scale * half
+    const oy = m[i].y * m[i].scale * half
+    const y = py[i]
+    return Math.max(0, ground.heightAt(x + ox, y + oy) - hs[i], ground.heightAt(x, y) - hs[i], ground.heightAt(x - ox, y - oy) - hs[i])
+  })
+  const pulls = rise.map((r, i) => Math.max(r, i > 0 ? rise[i - 1] : 0, i + 1 < rise.length ? rise[i + 1] : 0) + LEVEL.margin)
+  return { xs: px, ys: py, hs, pulls, vertexAt }
+}
 
 // Clip a polygon [[x, y], ...] to the half plane a·x + b·y + c >= 0.
 function clip (polygon, a, b, c) {
@@ -249,9 +333,10 @@ export function buildingBases (layer, unit, ground) {
  * edge and an edge that is not one, where the line enters a hill at ground level), and a
  * part's first and last vertex unless they lie inside a tunnel (the bake cuts lines at the
  * map's box, and a line cut inside a tunnel ends on the hill above it), so that features
- * meeting there agree. A run of vertices between two anchors takes the anchors' ground
- * heights interpolated by length along the line; vertices beyond the outermost anchors
- * take that anchor's height. A part without any anchor is anchored at both ends.
+ * meeting there agree. A run of vertices between two anchors takes the anchors' heights
+ * interpolated by length along the line; vertices beyond the outermost anchors take that
+ * anchor's height. A part without any anchor is anchored at both ends. An anchor's height
+ * is the terrain file's surface height (`surfaceAt`), the one level roads take.
  */
 export function segmentBases (layer, f, unit, ground) {
   const v0 = layer.vertexOffsets[layer.partOffsets[f]]
@@ -280,7 +365,8 @@ export function segmentBases (layer, f, unit, ground) {
       if (flat || Number(zs[v]) === 0 || mouth || end) anchors.push(v)
     }
     if (!anchors.length) anchors = b - 1 > a ? [a, b - 1] : [a]
-    const groundOf = v => ground.heightAt(layer.x[v0 + v] * unit, layer.y[v0 + v] * unit)
+    // the terrain file's surface, the height the level roads take, so that decks meet them
+    const groundOf = v => ground.surfaceAt(layer.x[v0 + v] * unit, layer.y[v0 + v] * unit)
     for (let v = a; v < anchors[0]; v++) out[v] = groundOf(anchors[0])
     const lastAnchor = anchors[anchors.length - 1]
     for (let v = lastAnchor + 1; v < b; v++) out[v] = groundOf(lastAnchor)

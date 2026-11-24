@@ -1,7 +1,7 @@
 // Tests of viewer/drape.js: node --test "viewer/**/*.test.mjs"
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Ground, cutToGround, liftToGround, buildingBases, segmentBases } from './drape.js'
+import { Ground, cutToGround, liftToGround, buildingBases, segmentBases, levelLine, LEVEL, FACE_COLOUR } from './drape.js'
 import { segmentGeometry } from './segments.js'
 import { buildingGeometry } from './mesh.js'
 
@@ -161,7 +161,8 @@ test('line cut at the map\'s edge inside a tunnel: the viaduct stands between th
   const layer = layerOf([line], { zs: [zs], class: [1], spans: [[2, 0, 0, 2, 2, 0, 6, 8]] })
   layer.kind = [2]
   const bases = segmentBases(layer, 0, 0.1, ground)
-  const at = x => ground.heightAt(x, 200)
+  // anchors take the terrain file's surface height (change 21)
+  const at = x => ground.surfaceAt(x, 200)
   assert.ok(Math.abs(bases[2] - at(100)) < 1e-6 && Math.abs(bases[6] - at(300)) < 1e-6)
   for (let v = 3; v <= 5; v++) {
     const expected = at(100) + (line[v][0] - 100) / 200 * (at(300) - at(100))
@@ -193,4 +194,111 @@ test('shade: level ground keeps its colour, slopes away from the sun are darker'
   assert.ok(out.colours[0] < 10 && out.colours[2] < 30)
   const mesh = level.mesh([100, 150, 200])
   assert.deepEqual([...mesh.colours.slice(0, 3)], [100, 150, 200])
+})
+
+// Roads level across on terrain (change 21)
+
+const levelOption = ground => ({ line: (xs, ys, half) => levelLine(xs, ys, ground, half), groundAt: (x, y) => ground.heightAt(x, y), face: LEVEL.face, faceColour: FACE_COLOUR })
+
+test('surface height: the file\'s heights at its points, a plane\'s height anywhere on a plane', () => {
+  const valleyGround = new Ground(terrain(valley), 20)
+  for (const [x, y] of [[105, 40], [0, 0], [195, 200], [130, 65]]) {
+    assert.ok(Math.abs(valleyGround.surfaceAt(x, y) - valley(x)) < 1e-9)
+  }
+  const plane = new Ground(terrain((x, y) => 3 + 0.2 * x - 0.1 * y), 20)
+  for (const [x, y] of [[13, 77], [199.9, 0.1], [55.5, 155.5]]) {
+    assert.ok(Math.abs(plane.surfaceAt(x, y) - (3 + 0.2 * x - 0.1 * y)) < 1e-6)
+  }
+})
+
+test('road over a hump: points at most 5 m apart, the centre line within 0.1 m of the surface', () => {
+  const hump = (x) => 3 * Math.max(0, 1 - ((x - 50) / 20) ** 2) // 3 m high, 40 m long
+  const ground = new Ground(terrain(hump), 20)
+  const line = levelLine([0, 100], [100, 100], ground, 5)
+  assert.ok(line.xs.length > 2)
+  for (let i = 0; i < line.xs.length - 1; i++) {
+    assert.ok(line.xs[i + 1] - line.xs[i] <= LEVEL.spacing + 1e-9)
+    for (const t of [0.25, 0.5, 0.75]) {
+      const x = line.xs[i] + t * (line.xs[i + 1] - line.xs[i])
+      const h = line.hs[i] + t * (line.hs[i + 1] - line.hs[i])
+      assert.ok(Math.abs(h - ground.surfaceAt(x, 100)) <= LEVEL.bend, `at x = ${x}`)
+    }
+  }
+  assert.deepEqual(line.vertexAt, [0, line.xs.length - 1])
+})
+
+test('road on level ground keeps its own vertices', () => {
+  const ground = new Ground(terrain(() => 7), 20)
+  const line = levelLine([10, 60, 150], [20, 80, 80], ground, 5)
+  assert.deepEqual(line.xs, [10, 60, 150])
+  assert.deepEqual(line.vertexAt, [0, 1, 2])
+  for (const h of line.hs) assert.ok(Math.abs(h - 7) < 1e-9)
+  for (const p of line.pulls) assert.ok(Math.abs(p - LEVEL.margin) < 1e-9)
+})
+
+test('every pull is at least the drawn ground\'s rise over the road across its section plus the margin', () => {
+  const ground = new Ground(terrain((x, y) => 0.5 * y + 2 * Math.sin(x / 9)), 20) // a hillside rising north
+  const half = 5
+  const line = levelLine([0, 200], [100, 100], ground, half)
+  for (let i = 0; i < line.xs.length; i++) {
+    const rise = Math.max(0, ...[-half, 0, half].map(o => ground.heightAt(line.xs[i], 100 + o) - line.hs[i]))
+    assert.ok(line.pulls[i] >= rise + LEVEL.margin - 1e-9, `point ${i}: pull ${line.pulls[i]}, rise ${rise}`)
+  }
+  assert.ok(Math.max(...line.pulls) > 2) // the north edge lies about 2.5 m below the hillside
+})
+
+test('road along a slope: both edges of its ribbon at the surface height under its centre line', () => {
+  const ground = new Ground(terrain((x, y) => 0.5 * y), 20) // rises 50 % to the north
+  const layer = layerOf([[[20, 100], [180, 100]]], { class: [5] }) // tertiary, 10 m wide
+  const data = segmentGeometry(layer, [0], 0.1, { level: levelOption(ground) })
+  assert.equal(data.ground.triangles, 0)
+  assert.ok(data.level.triangles >= 2)
+  assert.equal(data.level.pulls.length, data.level.positions.length / 3)
+  // the ribbon's vertices come first, left and right in pairs
+  for (let v = 0; v < 4; v += 2) {
+    const left = data.level.positions[3 * v + 1]
+    const right = data.level.positions[3 * (v + 1) + 1]
+    assert.ok(Math.abs(left - right) < 1e-4, 'level across, not 5 m apart')
+    assert.ok(Math.abs(left - ground.surfaceAt(data.level.positions[3 * v], 100)) < 1e-4)
+  }
+})
+
+test('road on an embankment: a face reaches from its downhill edge down to the ground', () => {
+  // level at y >= 100, 2 m lower from y = 95 south; the drawn ground at the file's spacing
+  const ground = new Ground(terrain((x, y) => (y >= 100 ? 0 : -2 * Math.min(1, (100 - y) / 5))), 5)
+  const layer = layerOf([[[20, 100], [180, 100]]], { class: [5] })
+  const data = segmentGeometry(layer, [0], 0.1, { level: levelOption(ground) })
+  assert.ok(data.counts.faces > 0)
+  const faceTops = []
+  const faceBottoms = []
+  const ribbonVertices = 2 * 2 // the line keeps its two vertices on this ground
+  for (let v = ribbonVertices; v < data.level.positions.length / 3; v++) {
+    const up = data.level.positions[3 * v + 1]
+    const north = -data.level.positions[3 * v + 2]
+    assert.ok(Math.abs(north - 95) < 1e-4, 'faces only along the south edge')
+    if (Math.abs(up) < 1e-4) faceTops.push(v)
+    else if (Math.abs(up + 2) < 1e-4) faceBottoms.push(v)
+  }
+  assert.ok(faceTops.length && faceBottoms.length)
+  assert.deepEqual([...data.level.colours.slice(3 * ribbonVertices, 3 * ribbonVertices + 3)], FACE_COLOUR)
+})
+
+test('without terrain the ribbons are flat in their buffer, with no level buffer', () => {
+  const layer = layerOf([[[20, 100], [180, 100]]], { class: [5] })
+  const data = segmentGeometry(layer, [0], 0.1)
+  assert.equal(data.level.triangles, 0)
+  assert.equal(data.ground.triangles, 2)
+  assert.equal(data.ground.pulls, undefined)
+  for (let v = 1; v < data.ground.positions.length; v += 3) assert.equal(data.ground.positions[v], 0)
+})
+
+test('bridge end on a level road: the deck\'s base equals the road\'s height there', () => {
+  const ground = new Ground(terrain((x, y) => 10 * Math.sin(x / 13) + 0.3 * y), 20)
+  // on the ground from x = 20 to 50, a bridge to 100, the ground again to 140; x = 50 lies
+  // between two points of the drawn ground, where it differs from the surface
+  const layer = layerOf([[[20, 100], [50, 100], [100, 100], [140, 100]]], { zs: [[0, 0, 60, 0]], class: [3], spans: [[1, 0, 1, 3]] })
+  const bases = segmentBases(layer, 0, 0.1, ground)
+  const road = levelLine([20, 50], [100, 100], ground, 7)
+  assert.ok(Math.abs(bases[1] - road.hs[road.hs.length - 1]) < 1e-9)
+  assert.ok(Math.abs(bases[1] - ground.heightAt(50, 100)) > 0.01, 'the drawn ground differs here, so the test means something')
 })

@@ -680,6 +680,26 @@
      "heading": 0,
      "tilt": 55
     }
+   },
+   "slope-road": {
+    "landmark": {
+     "type": "segment",
+     "searched": "上高地公園線",
+     "id": "7c97deb5-aad1-48db-b77a-f066e217687e",
+     "name": "上高地公園線",
+     "name_en": null,
+     "lon": 137.61363090840968,
+     "lat": 36.22343059290041,
+     "target": "nearest point",
+     "metres_from_reference": 4
+    },
+    "cam": {
+     "lon": 137.613631,
+     "lat": 36.223431,
+     "distance": 300,
+     "heading": 90,
+     "tilt": 60
+    }
    }
   }
  },

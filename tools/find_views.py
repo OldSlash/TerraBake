@@ -153,6 +153,9 @@ VIEWS: dict[
             (900, 60, 55),
         ),
         "streams": ((137.6533, 36.2516), [("water", "六百沢"), ("water", "善六沢")], (1200, 0, 55)),
+        # a road on a slope, close: where it climbs the side of the gorge north of the
+        # Kama tunnel
+        "slope-road": ((137.6136, 36.2234), [("segment", "上高地公園線")], (300, 90, 60)),
     },
     "boston": {
         "financial-district": (

@@ -3,7 +3,9 @@
 // decimetres; none means on the ground).
 //
 // - Ground ribbons: stretches on the ground, one buffer, triangles sorted by (level, class
-//   rank), drawn without depth so that the order of the buffer is the drawing order.
+//   rank), drawn without depth so that the order of the buffer is the drawing order. With
+//   terrain they are level across, with cut and fill faces, and every vertex carries a
+//   pull toward the camera (drape.js `levelLine`).
 // - Bodies (one buffer, depth): a raised stretch is a deck with a top, sides down by the
 //   deck thickness, an underside and low parapets when it is a bridge, and sides down to
 //   the ground otherwise (ramps, embankments); a stretch below the ground outside a tunnel
@@ -210,6 +212,55 @@ function portal (buffer, p, cls) {
   buffer.cls.push(cls, cls)
 }
 
+/**
+ * A ribbon level across along a level line (drape.js `levelLine`): both edges at the
+ * line's height at every point, every vertex with its pull; and where an edge lies more
+ * than `level.face` metres above or below the drawn ground (`level.groundAt`), a face from
+ * the edge to the ground, in `level.faceColour`, with the same pulls. Returns the number of
+ * faces.
+ */
+function levelRibbon (buffer, line, half, colour, cls, level) {
+  const n = line.xs.length
+  const m = miters(line.xs, line.ys)
+  const edge = (i, side) => [line.xs[i] + side * m[i].x * m[i].scale * half, line.ys[i] + side * m[i].y * m[i].scale * half]
+  const base = buffer.next
+  for (let i = 0; i < n; i++) {
+    for (const side of [1, -1]) {
+      const [x, y] = edge(i, side)
+      vertex(buffer, x, line.hs[i], -y, colour)
+      buffer.pulls.push(line.pulls[i])
+    }
+  }
+  for (let i = 0; i < n - 1; i++) {
+    const l0 = base + 2 * i
+    buffer.index.push(l0, l0 + 1, l0 + 2, l0 + 1, l0 + 3, l0 + 2)
+    buffer.cls.push(cls, cls)
+  }
+  let faces = 0
+  for (const side of [1, -1]) {
+    const corners = []
+    for (let i = 0; i < n; i++) {
+      const [x, y] = edge(i, side)
+      corners.push({ x, y, ground: level.groundAt(x, y) })
+    }
+    for (let i = 0; i < n - 1; i++) {
+      const a = corners[i]
+      const b = corners[i + 1]
+      if (Math.max(Math.abs(line.hs[i] - a.ground), Math.abs(line.hs[i + 1] - b.ground)) <= level.face) continue
+      const q = buffer.next
+      vertex(buffer, a.x, line.hs[i], -a.y, level.faceColour)
+      vertex(buffer, a.x, a.ground, -a.y, level.faceColour)
+      vertex(buffer, b.x, b.ground, -b.y, level.faceColour)
+      vertex(buffer, b.x, line.hs[i + 1], -b.y, level.faceColour)
+      buffer.pulls.push(line.pulls[i], line.pulls[i], line.pulls[i + 1], line.pulls[i + 1])
+      buffer.index.push(q, q + 1, q + 2, q, q + 2, q + 3)
+      buffer.cls.push(cls, cls)
+      faces++
+    }
+  }
+  return faces
+}
+
 /** The mode of an edge from its two heights: on the ground, raised or sunken. */
 function modeOf (h0, h1) {
   if (h0 < -1e-6 || h1 < -1e-6) return 'sunken'
@@ -221,9 +272,12 @@ function modeOf (h0, h1) {
  * The geometry of the given features. Options: `showIndoor` (draw indoor and covered
  * stretches), `thickness` and `lightThickness` (deck thickness in metres, from the file's
  * height settings), and with terrain `base` (f -> the base in metres of every vertex of
- * feature f, added to the bodies' heights) and `groundAt` (x, y -> metres, where piers
- * stand). Returns { classes, ground, bodies, openings, ghosts, piers, counts }, buffers
- * packed as { positions, colours, index, cls, triangles }, piers as
+ * feature f, added to the bodies' heights), `groundAt` (x, y -> metres, where piers
+ * stand) and `level` ({ line, groundAt, face, faceColour }: the ground ribbons are then
+ * drawn level across along `line(xs, ys, half)` (drape.js `levelLine`) into `level`, with
+ * cut and fill faces, instead of flat into `ground`). Returns { classes, ground, level,
+ * bodies, openings, ghosts, piers, counts }, buffers packed as { positions, colours,
+ * index, cls, triangles } (`level` also with `pulls`, metres per vertex), piers as
  * { x, y, angle, height, bottom, along, across, cls } in metres (y north).
  */
 export function segmentGeometry (layer, features, unit, options = {}) {
@@ -329,13 +383,19 @@ export function segmentGeometry (layer, features, unit, options = {}) {
       }
     }
   }
-  // ground ribbons in drawing order: lower levels first, then minor classes first
+  // ground ribbons in drawing order: lower levels first, then minor classes first; with
+  // terrain (`level`) they are level across and go into their own buffer with pulls
   groundStretches.sort((p, q) => p.key - q.key)
   const ground = newBuffer()
-  for (const g of groundStretches) strip(ground, g.points, g.colour, g.cls, () => 0)
+  const level = newBuffer()
+  level.pulls = []
+  for (const g of groundStretches) {
+    if (options.level) counts.faces = (counts.faces || 0) + levelRibbon(level, options.level.line(g.xs, g.ys, g.half), g.half, g.colour, g.cls, options.level)
+    else strip(ground, g.points, g.colour, g.cls, () => 0)
+  }
   const piers = placePiers(candidates, groundStretches, unit, options.groundAt || null)
   counts.piers = piers.length
-  return { classes, ground: pack(ground), bodies: pack(bodies), openings: pack(openings), ghosts: pack(ghosts), piers, counts }
+  return { classes, ground: pack(ground), level: pack(level), bodies: pack(bodies), openings: pack(openings), ghosts: pack(ghosts), piers, counts }
 }
 
 /**
@@ -423,13 +483,15 @@ export function lineRibbon (buffer, xs, ys, half, height, colour) {
 }
 
 export function pack (buffer) {
-  return {
+  const out = {
     positions: new Float32Array(buffer.positions),
     colours: new Uint8Array(buffer.colours),
     index: new Uint32Array(buffer.index),
     cls: new Uint16Array(buffer.cls),
     triangles: buffer.index.length / 3
   }
+  if (buffer.pulls) out.pulls = new Float32Array(buffer.pulls)
+  return out
 }
 
 /** The index of the triangles whose class is not switched off, in their order. */

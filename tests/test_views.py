@@ -69,3 +69,12 @@ def test_close_views_of_markings_exist() -> None:
         cam = views[area]["views"]["markings"]["cam"]
         assert 200 <= cam["distance"] <= 300, area
     assert "markings" not in views["kamikochi"]["views"]
+
+
+def test_close_view_of_a_road_on_a_slope_exists() -> None:
+    """Kamikōchi has a view `slope-road` 250 to 350 m from a point of 上高地公園線."""
+    views = json.loads((REPO / "viewer" / "views.json").read_text(encoding="utf-8"))
+    view = views["kamikochi"]["views"]["slope-road"]
+    assert 250 <= view["cam"]["distance"] <= 350
+    assert view["landmark"]["type"] == "segment"
+    assert view["landmark"]["name"] == "上高地公園線"
