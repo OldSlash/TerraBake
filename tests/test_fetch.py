@@ -3,21 +3,30 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
+import threading
+import urllib.error
+from collections import Counter
 from collections.abc import Callable
+from email.message import Message
 from pathlib import Path
+from typing import Any
 
 import pyarrow.fs as pafs
 import pyarrow.parquet as pq
 import pytest
 from shapely.geometry import LineString, Point, Polygon
 
+import citybake_cli.fetch as fetch_module
+import citybake_cli.overture as overture_module
 from citybake_cli.areas import Area, Box, load_area
 from citybake_cli.errors import CliError
 from citybake_cli.fetch import fetch, filesystem_and_root, latest_fetch
 from citybake_cli.main import main
-from citybake_cli.overture import TYPES, latest_release
+from citybake_cli.overture import CATALOG_URL, TYPES, latest_release
+from citybake_cli.retries import FetchSettings, fetch_settings_from, load_fetch_settings
 from overture_fixture import osm_source, write_release
 
 REPO = Path(__file__).resolve().parents[1]
@@ -320,3 +329,333 @@ def test_fetched_area_matches_its_manifest(raw_area: Callable[[str], Path], area
     assert inspection["release"] == manifest["release"]
     sources = {row[0]: row[1] for row in inspection["queries"]["building_height_source"]}
     assert sum(sources.values()) == manifest["types"]["building"]["rows"]
+
+
+# Retries after network drops. The text is what pyarrow 26 raised on 2026-11-24 when the
+# connection to the bucket dropped.
+DROP = (
+    "AWS Error NETWORK_CONNECTION during GetObject operation: "
+    "Encountered network error when sending http request"
+)
+
+
+class DroppingHandler(pafs.FileSystemHandler):
+    """The local filesystem, except that opening a file of one type fails with a network
+    drop the first `drops` times. Counts the listings of each type's folder: one listing
+    per read of a type."""
+
+    def __init__(self, type_name: str, drops: int, error: str = DROP) -> None:
+        self.local = pafs.LocalFileSystem()
+        self.marker = f"type={type_name}/"
+        self.drops = drops
+        self.error = error
+        self.listings: Counter[str] = Counter()
+        self.lock = threading.Lock()
+
+    def get_type_name(self) -> str:
+        return "dropping"
+
+    def equals(self, other: object) -> bool:
+        return self is other
+
+    def normalize_path(self, path: str) -> str:
+        return self.local.normalize_path(path)
+
+    def get_file_info(self, paths: list[str]) -> list[pafs.FileInfo]:
+        return self.local.get_file_info(paths)
+
+    def get_file_info_selector(self, selector: pafs.FileSelector) -> list[pafs.FileInfo]:
+        self.listings[selector.base_dir.rsplit("type=", 1)[-1]] += 1
+        return self.local.get_file_info(selector)
+
+    def open_input_file(self, path: str) -> Any:
+        with self.lock:
+            if self.marker in path and self.drops > 0:
+                self.drops -= 1
+                raise OSError(self.error)
+        return self.local.open_input_file(path)
+
+    def open_input_stream(self, path: str) -> Any:
+        return self.local.open_input_stream(path)
+
+    def create_dir(self, path: str, recursive: bool) -> None:
+        raise NotImplementedError
+
+    def delete_dir(self, path: str) -> None:
+        raise NotImplementedError
+
+    def delete_dir_contents(self, path: str, missing_dir_ok: bool = False) -> None:
+        raise NotImplementedError
+
+    def delete_root_dir_contents(self) -> None:
+        raise NotImplementedError
+
+    def delete_file(self, path: str) -> None:
+        raise NotImplementedError
+
+    def move(self, src: str, dest: str) -> None:
+        raise NotImplementedError
+
+    def copy_file(self, src: str, dest: str) -> None:
+        raise NotImplementedError
+
+    def open_output_stream(self, path: str, metadata: Any) -> Any:
+        raise NotImplementedError
+
+    def open_append_stream(self, path: str, metadata: Any) -> Any:
+        raise NotImplementedError
+
+
+def dropping(
+    monkeypatch: pytest.MonkeyPatch, setup: dict[str, Path], type_name: str, drops: int
+) -> DroppingHandler:
+    """Put a dropping filesystem in place of the one the fetch opens."""
+    handler = DroppingHandler(type_name, drops)
+    root = Path(setup["source"]).resolve().as_posix()
+    monkeypatch.setattr(
+        fetch_module,
+        "filesystem_and_root",
+        lambda source, settings=None: (pafs.PyFileSystem(handler), root),
+    )
+    return handler
+
+
+def fetch_one(
+    setup: dict[str, Path],
+    pauses: list[float],
+    settings: FetchSettings | None = None,
+    data: Path | None = None,
+) -> list[Path]:
+    return fetch(
+        [load_area(setup["areas"], "one")],
+        RELEASE,
+        data_dir=data or setup["data"],
+        source=str(setup["source"]),
+        settings=settings,
+        sleep=pauses.append,
+        log=lambda _: None,
+    )
+
+
+def file_hashes(folder: Path) -> dict[str, str]:
+    return {
+        p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(folder.glob("*.parquet"))
+    }
+
+
+def read_manifest(setup: dict[str, Path]) -> dict[str, Any]:
+    path = setup["data"] / "raw" / "one" / RELEASE / "manifest.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_settings_default_without_a_file(tmp_path: Path) -> None:
+    settings = load_fetch_settings(tmp_path / "fetch.toml", required=False)
+    assert settings == FetchSettings()
+    assert settings.client_attempts == 10
+    assert (settings.type_retries, settings.catalog_retries) == (3, 3)
+    assert settings.pauses_s == (10.0, 30.0, 90.0)
+    assert (settings.catalog_s, settings.s3_connect_s, settings.s3_request_s) == (60.0, 0.0, 0.0)
+
+
+def test_settings_missing_key_gives_its_default() -> None:
+    settings = fetch_settings_from({"retries": {"type_retries": 5}})
+    assert settings == FetchSettings(type_retries=5)
+
+
+def test_repository_fetch_toml_holds_the_defaults() -> None:
+    assert load_fetch_settings(REPO / "fetch.toml", required=True) == FetchSettings()
+
+
+def test_last_pause_repeats() -> None:
+    settings = FetchSettings(type_retries=5, pauses_s=(2.0, 4.0))
+    assert [settings.pause(n) for n in range(1, 6)] == [2.0, 4.0, 4.0, 4.0, 4.0]
+
+
+@pytest.mark.parametrize(
+    ("data", "key"),
+    [
+        ({"retries": {"pauses_s": [10, -1]}}, "retries.pauses_s"),
+        ({"retries": {"pauses_s": -1}}, "retries.pauses_s"),
+        ({"retries": {"pauses_s": []}}, "retries.pauses_s"),
+        ({"retries": {"type_retries": 1.5}}, "retries.type_retries"),
+        ({"retries": {"client_attempts": 0}}, "retries.client_attempts"),
+        ({"retries": {"tries": 3}}, "retries.tries"),
+        ({"timeouts": {"catalog_s": "60"}}, "timeouts.catalog_s"),
+        ({"network": {}}, "network"),
+    ],
+)
+def test_bad_setting_names_the_key(data: dict[str, Any], key: str) -> None:
+    with pytest.raises(CliError, match=key.replace(".", r"\.")):
+        fetch_settings_from(data)
+
+
+def test_bad_settings_file_exits_1_before_any_network(
+    setup: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad = tmp_path / "fetch.toml"
+    bad.write_text("[retries]\npauses_s = [-5]\n", encoding="utf-8")
+    setup["catalog"].unlink()  # reading the catalogue would fail; the settings come first
+    assert run_fetch(setup, "one", "--settings", str(bad)) == 1
+    assert "retries.pauses_s" in capsys.readouterr().err
+
+
+def test_named_settings_file_must_exist(
+    setup: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run_fetch(setup, "one", "--settings", str(tmp_path / "missing.toml")) == 1
+    assert "missing.toml" in capsys.readouterr().err
+
+
+def test_bucket_filesystem_gets_the_retry_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    opened: list[dict[str, Any]] = []
+
+    def s3(**kwargs: Any) -> str:
+        opened.append(kwargs)
+        return "s3"
+
+    monkeypatch.setattr(pafs, "S3FileSystem", s3)
+    filesystem_and_root("s3://overturemaps-us-west-2/release")
+    assert opened[-1]["retry_strategy"].max_attempts == 10
+    assert "connect_timeout" not in opened[-1] and "request_timeout" not in opened[-1]
+    filesystem_and_root(
+        "s3://overturemaps-us-west-2/release",
+        FetchSettings(client_attempts=4, s3_connect_s=5.0, s3_request_s=30.0),
+    )
+    assert opened[-1]["retry_strategy"].max_attempts == 4
+    assert (opened[-1]["connect_timeout"], opened[-1]["request_timeout"]) == (5.0, 30.0)
+
+
+def test_drop_at_one_type(
+    setup: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clean: list[float] = []
+    fetch_one(setup, clean, data=tmp_path / "clean")
+    handler = dropping(monkeypatch, setup, "building", 2)
+    pauses: list[float] = []
+    fetch_one(setup, pauses)
+    assert pauses == [10.0, 30.0] and clean == []
+    assert handler.listings["building"] == 3
+    assert all(handler.listings[t.name] == 1 for t in TYPES if t.name != "building")
+    assert file_hashes(setup["data"] / "raw" / "one" / RELEASE) == file_hashes(
+        tmp_path / "clean" / "raw" / "one" / RELEASE
+    )
+
+
+def test_types_read_before_a_drop_are_read_once(
+    setup: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handler = dropping(monkeypatch, setup, "water", 2)
+    fetch_one(setup, [])
+    names = [t.name for t in TYPES]
+    before = names[: names.index("water")]
+    assert before and all(handler.listings[name] == 1 for name in before)
+    assert handler.listings["water"] == 3
+
+
+def test_drop_that_lasts(setup: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    dropping(monkeypatch, setup, "water", 4)
+    pauses: list[float] = []
+    with pytest.raises(CliError, match=r"at type water: .*NETWORK_CONNECTION.*after 4 attempts"):
+        fetch_one(setup, pauses)
+    assert pauses == [10.0, 30.0, 90.0]
+    folder = setup["data"] / "raw" / "one"
+    assert not (folder / RELEASE).exists()
+    assert not any(p.name.endswith(".partial") for p in folder.iterdir())
+
+
+def test_not_a_network_error_is_not_retried(setup: dict[str, Path]) -> None:
+    (setup["source"] / RELEASE / "theme=base" / "type=water" / "part-0.parquet").unlink()
+    pauses: list[float] = []
+    with pytest.raises(CliError, match="at type water"):
+        fetch_one(setup, pauses)
+    assert pauses == []
+
+
+def test_access_denied_is_not_retried(
+    setup: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handler = dropping(monkeypatch, setup, "building", 1)
+    handler.error = "AWS Error ACCESS_DENIED during GetObject operation: Access Denied"
+    pauses: list[float] = []
+    with pytest.raises(CliError, match="ACCESS_DENIED"):
+        fetch_one(setup, pauses)
+    assert pauses == [] and handler.listings["building"] == 1
+
+
+def test_retries_changed_without_code(
+    setup: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "fetch.toml"
+    path.write_text("[retries]\ntype_retries = 5\npauses_s = [2, 4]\n", encoding="utf-8")
+    settings = load_fetch_settings(path, required=True)
+    dropping(monkeypatch, setup, "building", 4)
+    pauses: list[float] = []
+    fetch_one(setup, pauses, settings)
+    assert pauses == [2.0, 4.0, 4.0, 4.0]
+    manifest = read_manifest(setup)
+    assert manifest["settings"]["retries"]["type_retries"] == 5
+    assert manifest["settings"]["retries"]["pauses_s"] == [2.0, 4.0]
+
+
+def test_retries_in_the_manifest(setup: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    dropping(monkeypatch, setup, "building", 2)
+    fetch_one(setup, [])
+    retries = read_manifest(setup)["run"]["retries"]
+    assert [(r["type"], r["attempt"], r["pause_seconds"]) for r in retries] == [
+        ("building", 1, 10.0),
+        ("building", 2, 30.0),
+    ]
+    assert all("NETWORK_CONNECTION" in r["error"] for r in retries)
+
+
+def test_fetch_without_drops_lists_no_retries(setup: dict[str, Path]) -> None:
+    assert run_fetch(setup, "one") == 0
+    manifest = read_manifest(setup)
+    assert manifest["run"]["retries"] == []
+    assert manifest["settings"] == FetchSettings().as_dict()
+
+
+def test_retries_are_logged(setup: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    dropping(monkeypatch, setup, "building", 1)
+    lines: list[str] = []
+    fetch(
+        [load_area(setup["areas"], "one")],
+        RELEASE,
+        data_dir=setup["data"],
+        source=str(setup["source"]),
+        sleep=lambda _: None,
+        log=lines.append,
+    )
+    assert any(
+        line.startswith("building: network error on attempt 1:") and "again in 10 s" in line
+        for line in lines
+    )
+
+
+def test_catalogue_read_retried_after_a_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[float | None] = []
+
+    def urlopen(location: str, timeout: float | None = None) -> io.BytesIO:
+        calls.append(timeout)
+        if len(calls) == 1:
+            raise urllib.error.URLError(TimeoutError("timed out"))
+        return io.BytesIO(json.dumps({"latest": "2026-11-18.0"}).encode())
+
+    monkeypatch.setattr(overture_module.urllib.request, "urlopen", urlopen)
+    record: list[dict[str, Any]] = []
+    pauses: list[float] = []
+    release = latest_release(CATALOG_URL, record=record, sleep=pauses.append, log=lambda _: None)
+    assert release == "2026-11-18.0"
+    assert calls == [60.0, 60.0] and pauses == [10.0]
+    assert [(r["type"], r["attempt"]) for r in record] == [("catalog", 1)]
+
+
+def test_catalogue_not_found_is_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    def urlopen(location: str, timeout: float | None = None) -> io.BytesIO:
+        raise urllib.error.HTTPError(location, 404, "Not Found", Message(), None)
+
+    monkeypatch.setattr(overture_module.urllib.request, "urlopen", urlopen)
+    pauses: list[float] = []
+    with pytest.raises(CliError, match="404"):
+        latest_release(CATALOG_URL, sleep=pauses.append, log=lambda _: None)
+    assert pauses == []

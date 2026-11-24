@@ -17,6 +17,10 @@ pyarrow; the same rows read from a local file take DuckDB well under a second.
 
 Everything goes into a hidden partial folder per area, renamed to the release id when
 every type and the manifest are written.
+
+Network drops are retried in two layers: the S3 client retries each request, and when the
+read of a type still fails with a network error, the whole read of that type runs again
+after a pause (`retries.py`). The types already written stay.
 """
 
 from __future__ import annotations
@@ -47,6 +51,7 @@ from citybake_cli import __version__
 from citybake_cli.areas import Area
 from citybake_cli.errors import CliError
 from citybake_cli.overture import BUCKET, BUCKET_REGION, TYPES, OvertureType
+from citybake_cli.retries import FetchSettings, with_retries
 
 AWS_VARIABLES = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN")
 FOOTER_THREADS = 32
@@ -87,13 +92,29 @@ def sha256_of(path: Path) -> str:
     return digest.hexdigest()
 
 
-def filesystem_and_root(source: str) -> tuple[pafs.FileSystem, str]:
+def s3_options(settings: FetchSettings) -> dict[str, Any]:
+    """The S3 client's attempts per request and, when set, its timeouts."""
+    options: dict[str, Any] = {
+        "retry_strategy": pafs.AwsStandardS3RetryStrategy(max_attempts=settings.client_attempts)
+    }
+    if settings.s3_connect_s:
+        options["connect_timeout"] = settings.s3_connect_s
+    if settings.s3_request_s:
+        options["request_timeout"] = settings.s3_request_s
+    return options
+
+
+def filesystem_and_root(
+    source: str, settings: FetchSettings | None = None
+) -> tuple[pafs.FileSystem, str]:
     """The filesystem of a release root: the public bucket, read without credentials, or a
     local folder of the same layout."""
     if source.startswith("s3://"):
         for name in AWS_VARIABLES:
             os.environ.pop(name, None)
-        return pafs.S3FileSystem(anonymous=True, region=BUCKET_REGION), source.removeprefix("s3://")
+        options = s3_options(settings or FetchSettings())
+        filesystem = pafs.S3FileSystem(anonymous=True, region=BUCKET_REGION, **options)
+        return filesystem, source.removeprefix("s3://")
     return pafs.LocalFileSystem(), Path(source).resolve().as_posix()
 
 
@@ -199,9 +220,16 @@ def fetch(
     force: bool = False,
     catalog: str = "",
     types: Sequence[OvertureType] = TYPES,
+    settings: FetchSettings | None = None,
+    retries: Sequence[dict[str, Any]] = (),
+    sleep: Callable[[float], None] | None = None,
     log: Callable[[str], None] = print,
 ) -> list[Path]:
-    """Fetch every type of `areas` from `release`; return the release folders written."""
+    """Fetch every type of `areas` from `release`; return the release folders written.
+    `retries` are those of the catalogue read before; the manifest lists them with the
+    retries of the types."""
+    settings = settings or FetchSettings()
+    record: list[dict[str, Any]] = list(retries)
     raw = data_dir / "raw"
     todo: list[Area] = []
     for area in areas:
@@ -228,12 +256,20 @@ def fetch(
     results: dict[str, TypeResult] = {}
     current = ""
     try:
-        filesystem, root = filesystem_and_root(source)
+        filesystem, root = filesystem_and_root(source, settings)
         con = connect(data_dir)
         for kind in types:
             current = kind.name
             t0 = time.perf_counter()
-            table, plan, bytes_read = read_type(filesystem, root, release, kind, todo)
+            table, plan, bytes_read = with_retries(
+                functools.partial(read_type, filesystem, root, release, kind, todo),
+                kind.name,
+                settings.type_retries,
+                settings,
+                record=record,
+                sleep=sleep,
+                log=log,
+            )
             work_file = work / f"{kind.name}.parquet"
             write_work_file(table, work_file)
             del table
@@ -285,13 +321,16 @@ def fetch(
             "pyarrow": pyarrow.__version__,
             "spatial_extension": False,
             "access": "anonymous S3, no credentials" if remote else "local files",
+            "settings": settings.as_dict(),
             "run": {
                 "areas": [a.key for a in todo],
                 "seconds": round(total_seconds, 3),
                 "bytes_read": total_bytes,
+                "retries": record,
                 "note": (
                     "time and bytes are those of the whole run, shared by its areas; bytes "
-                    "are the compressed size of the row groups fetched plus the file footers"
+                    "are the compressed size of the row groups fetched plus the file footers; "
+                    "the seconds of a type include the pauses of its retries"
                 ),
             },
             "types": {
