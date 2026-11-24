@@ -15,6 +15,7 @@
 //                                          city file (<area>.terrain.parquet)
 //   ?terrain=/data/baked/x.terrain.parquet the map draped on that terrain file
 //   ?terrainstep=20                        metres between the ground mesh's points
+//   ?markings=1                            road markings drawn
 
 export class ParamError extends Error {}
 
@@ -68,7 +69,8 @@ export function parseParams (search) {
     indoor: params.get('indoor') === '1',
     still: params.get('still') === '1',
     terrain: null,
-    terrainStep: DEFAULT_TERRAIN_STEP_M
+    terrainStep: DEFAULT_TERRAIN_STEP_M,
+    markings: params.get('markings') === '1'
   }
   const terrain = params.get('terrain')
   if (terrain !== null && terrain !== '' && terrain !== '0') {

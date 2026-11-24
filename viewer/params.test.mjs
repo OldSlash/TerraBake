@@ -10,7 +10,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const views = JSON.parse(readFileSync(join(here, 'views.json'), 'utf8'))
 
 test('defaults when nothing is given', () => {
-  assert.deepEqual(parseParams(''), { file: null, view: null, cam: null, layers: null, colour: 'default', hide: [], tunnels: false, indoor: false, still: false, terrain: null, terrainStep: 20 })
+  assert.deepEqual(parseParams(''), { file: null, view: null, cam: null, layers: null, colour: 'default', hide: [], tunnels: false, indoor: false, still: false, terrain: null, terrainStep: 20, markings: false })
 })
 
 test('tunnels and indoor stretches are drawn on request', () => {
@@ -121,4 +121,10 @@ test('view in the mountains: the camera looks at the ground', () => {
   assert.equal(ground.target[1], 1500)
   assert.ok(Math.abs(ground.position[1] - flat.position[1] - 1500) < 1e-9)
   assert.deepEqual([ground.target[0], ground.target[2]], [flat.target[0], flat.target[2]])
+})
+
+test('markings on request', () => {
+  assert.equal(parseParams('?markings=1').markings, true)
+  assert.equal(parseParams('?markings=0').markings, false)
+  assert.equal(parseParams('').markings, false)
 })

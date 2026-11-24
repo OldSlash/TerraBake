@@ -20,6 +20,7 @@ import { WATER_LINE_KINDS } from './reader.js'
 import { parseParams, findView, cameraPose, layerDrawn, checkTerrainStep, terrainMismatch } from './params.js'
 import { readTerrain } from './terrain.js'
 import { Ground, cutToGround, liftToGround, buildingBases, segmentBases } from './drape.js'
+import { markingGeometry } from './markings.js'
 import { HEIGHT_SOURCES } from './reader.js'
 
 const root = document.documentElement
@@ -270,6 +271,19 @@ function showClassSwitches (segments, params) {
   })
   terrain.append(terrainBox, document.createTextNode(' terrain (reloads)'))
   panel.append(terrain)
+  // road markings switch the same way, with or without ?markings=1
+  const markings = document.createElement('label')
+  const markingsBox = document.createElement('input')
+  markingsBox.type = 'checkbox'
+  markingsBox.checked = params.markings
+  markingsBox.addEventListener('change', () => {
+    const address = new URL(window.location.href)
+    if (markingsBox.checked) address.searchParams.set('markings', '1')
+    else address.searchParams.delete('markings')
+    window.location.assign(address.toString())
+  })
+  markings.append(markingsBox, document.createTextNode(' road markings (reloads)'))
+  panel.append(markings)
   const indoor = document.createElement('label')
   indoor.append(document.createTextNode(`indoor and covered: ${params.indoor ? 'shown' : 'hidden'} (?indoor=1)`))
   panel.append(indoor)
@@ -441,6 +455,21 @@ async function main () {
     geometryBytes += built.bytes
     state.segments = built.counts
     if (!params.still) showClassSwitches(built, params)
+    if (params.markings) {
+      // ground markings after the ribbons without depth; deck markings with the depth
+      // buffer, pulled toward the camera so they win over the deck they lie on
+      const points = city.layers.find(l => l.name === 'road_points') || null
+      const data = markingGeometry(segments, points, unit, surface ? f => segmentBases(segments, f, unit, surface) : null)
+      const deckMaterial = new THREE.MeshBasicMaterial({ vertexColors: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide })
+      for (const [packed, material, order] of [[onGround(data.ground), flatMaterial(), ORDER.markings], [data.decks, deckMaterial, ORDER.raised + 1]]) {
+        if (!packed.triangles) continue
+        const mesh = new THREE.Mesh(geometryOf(packed), material)
+        mesh.renderOrder = order
+        scene.add(mesh)
+        geometryBytes += packed.positions.byteLength + packed.colours.byteLength + packed.index.byteLength
+      }
+      state.markings = data.counts
+    }
   }
   for (const [name, build, order] of [['water_areas', waterAreaGeometry, ORDER.water], ['water_lines', waterLineGeometry, ORDER.water + 0.5]]) {
     const layer = city.layers.find(l => l.name === name)

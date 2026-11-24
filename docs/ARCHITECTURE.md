@@ -233,6 +233,26 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   anchors takes their ground heights interpolated by length, so decks run straight over
   valleys and trench floors are straight; beyond the outermost anchors the base holds that
   anchor's height. Piers reach from a deck's underside to the ground under them. View targets lie on the ground. The terrain's credit line joins the strip.
+- `markings.js`: road markings, drawn only with `?markings=1` or the markings switch
+  (which loads the page again), by a rule over the file, pure functions tested under
+  Node. Marked stretches: roads of the classes motorway, trunk, primary, secondary,
+  tertiary, residential and unclassified (links included), outside tunnel, indoor and
+  covered stretches, on the ground or on decks and in trenches. Lanes per direction
+  are the drawn half width (the whole width when one-way) over a lane width of 3.25 m,
+  rounded down, at least 1; a two-way stretch 5.5 m wide or more gets a centre line,
+  solid on trunk, primary and secondary roads, dashed on the others; lanes of one
+  direction are separated by dashed lines; motorway, trunk and primary roads get solid
+  edge lines 0.25 m inside their edges. Lines are 0.15 m wide, dashes 5 m with 5 m gaps.
+  At a road point the nearest marked centre line within its half width plus 1 m is the
+  road: crossings with marking 2 to 8 get a crosswalk across its whole drawn width,
+  4 m along it (stripes 0.45 m wide every 0.9 m for marked, zebra and ladder, a bar
+  along each side for ladder and lines, dashed or dotted bars for dashes and dots, a
+  filled area for surface); stops get a solid line 0.45 m wide across the road, give-
+  ways a dashed one. Markings are the road's colour darkened to 55 %, since the map
+  draws roads in light colours. Ground markings are one mesh after the ground ribbons
+  (cut to the terrain when it is shown), deck markings one mesh on the deck tops with
+  the depth buffer and polygon offset: two draws. A point far from any marked road
+  draws nothing and is counted.
 - `params.js`: the address of a view, parsed without browser APIs. `?view=<name>` takes
   a named view of the file's area from `views.json`; `?cam=lon,lat,distance,heading,tilt`
   places the camera explicitly (target in degrees, distance in metres, heading the
@@ -332,7 +352,10 @@ layers.
   8 `land_use` (polygons with holes, no column of its own; kinds 0 other, 1 residential,
   2 commercial, 3 industrial, 4 education, 5 medical, 6 religious, 7 cemetery, 8 sport,
   9 playground, 10 plaza, 11 parking, 12 construction, 13 garden, 14 transport,
-  15 military, 16 entertainment, 17 agriculture, 18 shrub, 19 sand, 20 wetland). The
+  15 military, 16 entertainment, 17 agriculture, 18 shrub, 19 sand, 20 wetland),
+  9 `road_points` (one vertex each; kinds 1 crossing, 2 stop, 3 give way; column
+  `marking`: 0 unknown, 1 none, 2 marked without a stated kind, 3 zebra, 4 ladder,
+  5 lines, 6 dashes, 7 dots, 8 surface, 9 other). The
   header holds `tree_spacing`, the grid of the template trees in units. Height source
   codes, for buildings and walls: 0 unknown, 1 measured, 2 floors, 3 class default,
   4 fallback. A layer column is an
@@ -558,6 +581,17 @@ reads no file.
   and lines of a kept kind are dropped. Each kind goes through the water path on its
   own and the polygon steps with `[tolerance_m] land_use` (2.0 m when left out); a
   pitch inside a school is two features.
+- **Road points** (`citybake.layers.road_points`, reading `infrastructure`): points of
+  subtype transportation and class crossing, stop or give_way (kinds 1, 2, 3), one vertex
+  each; other rows are skipped and not counted, other geometries dropped as "not a
+  point", points outside the box dropped. A crossing's marking comes from OpenStreetMap's
+  tags in `source_tags`, the first present of `crossing:markings` (yes marked, no none,
+  zebra, ladder, lines and their `:` variants, dashes, dots, surface, any other value
+  "other"), `crossing` (unmarked and no none, zebra, marked, uncontrolled and
+  traffic_signals marked, others unknown) and `crossing_ref` (zebra, others unknown),
+  using the first part of a value with `;`; stops and give-ways have marking 0. The
+  report gives rows read by class, points written by kind, crossings by marking and the
+  `crossing:markings` values counted as other.
 - **Attribution**: `citybake_cli/attribution.toml` mirrors Overture's attribution page
   (address and date read are in it), keyed by the dataset names found in `sources`. The
   credit line is Overture with its release, then each dataset found in the kept
@@ -850,10 +884,13 @@ compares each connector's stated position `at` with the fraction of geodesic len
 | 2026-11-23 | Template trees are placed by an integer rule in the reader, never stored | Two readers in two languages place the same trees; the file stays small |
 | 2026-11-24 | Network drops retried in two layers: the S3 client per request, then the whole read of a type | Two drops in two days outlasted the client's three attempts; retrying each request ourselves would duplicate the client and reach into pyarrow's threads |
 | 2026-11-24 | The fetch's retry settings in `fetch.toml`, apart from `bake.toml` | `bake.toml` goes into every city file's header; network settings do not belong in map files |
+| 2026-11-24 | Crossings, stops and give-ways are a point layer of their own (code 9) with the crossing's marking from three OpenStreetMap tags | Overture's crosswalk segments carry no tags; the points keep `source_tags` (Tokyo: `crossing:markings` on 6 176 of 16 022 crossings, Boston 14 799 of 17 427); a game can use the positions without the viewer's rules |
 | 2026-11-24 | Terrain is a separate, optional file beside the city file, not a layer | The owner's decision; elevation comes under other terms than the ODbL city file, and a 10 × 10 km grid is large (computed: 8 MB of 16-bit heights at 5 m, 200 MB at 1 m) |
 | 2026-11-24 | One elevation provider per area by its box: GSI's tiles for Japan, Mapterhorn's for the rest | The owner's rule, written as data in `terrain.toml`; GSI's tile list puts its elevation tiles among data usable with a credit only, and Mapterhorn's copies of GSI's data were made under an approval issued to Mapterhorn |
 | 2026-11-24 | The terrain file in the city file's envelope: Parquet, a JSON header with a CRC-32 per block, zstd 19, PLAIN | The footer checks and both readers' Parquet and zstd libraries are already there and tested against damage |
 | 2026-11-24 | Mapterhorn points take the finest source listed for their zoom-12 tile; every listed source is credited | The coverage index cannot say which source gave a pixel (probe of 2026-11-24); Mapterhorn credits the same way |
+| 2026-11-24 | Road markings drawn by a rule in the viewer, not stored, off unless asked | The lines follow the stored segments and their drawn width, as the piers do; a game draws its own; every accepted image stays valid |
+| 2026-11-24 | Lanes from the drawn width; stop lines across the whole street | Overture holds no lane counts (its draft for lanes is on hold); the side of the approach needs the driving side, which neither the data nor the area files hold |
 | 2026-11-24 | The viewer cuts flat layers to the ground mesh instead of drawing them into a texture on it | A 10 km box at 1 m per pixel is 10 000² pixels, 400 MB as RGBA (computed), and a coarser texture blurs the roads; cut layers keep their colours, order and the stencil openings |
 | 2026-11-24 | Decks and trenches take a base interpolated between their anchors on the ground | Bases from the ground under each vertex would bend a bridge down into the valley it crosses |
 | 2026-11-24 | Tunnel mouths are anchors; a part's end inside a tunnel is not | A line cut at the map's box inside a tunnel ends on the hill above it: Kobe's Shinkansen, tunnel to viaduct to tunnel, was drawn about 170 m above its station |

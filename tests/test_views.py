@@ -60,3 +60,12 @@ def test_landmarks_are_in_the_data(area: str, raw_area: Callable[[str], Path]) -
         ).fetchone()
         assert row is not None, f"{area} {name}: {landmark['id']} not in {landmark['type']}"
         assert row[0] == landmark["name"], name
+
+
+def test_close_views_of_markings_exist() -> None:
+    """Tokyo, Osaka, Boston and Bangkok have a view `markings` 200 to 300 m from its target."""
+    views = json.loads((REPO / "viewer" / "views.json").read_text(encoding="utf-8"))
+    for area in ("tokyo", "osaka", "boston", "bangkok"):
+        cam = views[area]["views"]["markings"]["cam"]
+        assert 200 <= cam["distance"] <= 300, area
+    assert "markings" not in views["kamikochi"]["views"]

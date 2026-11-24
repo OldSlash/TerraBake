@@ -9,12 +9,13 @@ import { decompress } from './vendor/fzstd/index.mjs'
 
 export const FORMAT = 'citymap'
 export const FORMAT_VERSION = 0
-export const LAYER_NAMES = { 1: 'buildings', 2: 'segments', 3: 'water_areas', 4: 'water_lines', 5: 'green_areas', 6: 'trees', 7: 'walls', 8: 'land_use' }
+export const LAYER_NAMES = { 1: 'buildings', 2: 'segments', 3: 'water_areas', 4: 'water_lines', 5: 'green_areas', 6: 'trees', 7: 'walls', 8: 'land_use', 9: 'road_points' }
 // Columns each layer adds, by layer code: name -> 'int', 'bool' or 'list' (of integers).
 export const LAYER_COLUMNS = {
   1: { height_dm: 'int', min_height_dm: 'int', height_source: 'int', has_parts: 'bool' },
   2: { class: 'int', subclass: 'int', spans: 'list', zs: 'list', oneway: 'bool' },
-  7: { height_dm: 'int', height_source: 'int' }
+  7: { height_dm: 'int', height_source: 'int' },
+  9: { marking: 'int' }
 }
 export const HEIGHT_SOURCES = { 0: 'unknown', 1: 'measured', 2: 'floors', 3: 'class default', 4: 'fallback' }
 export const SEGMENT_KINDS = { 0: 'unknown', 1: 'road', 2: 'rail' }
@@ -28,6 +29,8 @@ export const GREEN_KINDS = { 0: 'unknown', 1: 'park', 2: 'grass', 3: 'forest' }
 export const LAND_USE_KINDS = {
   0: 'other', 1: 'residential', 2: 'commercial', 3: 'industrial', 4: 'education', 5: 'medical', 6: 'religious', 7: 'cemetery', 8: 'sport', 9: 'playground', 10: 'plaza', 11: 'parking', 12: 'construction', 13: 'garden', 14: 'transport', 15: 'military', 16: 'entertainment', 17: 'agriculture', 18: 'shrub', 19: 'sand', 20: 'wetland'
 }
+export const ROAD_POINT_KINDS = { 0: 'unknown', 1: 'crossing', 2: 'stop', 3: 'give_way' }
+export const MARKINGS = { 0: 'unknown', 1: 'none', 2: 'marked', 3: 'zebra', 4: 'ladder', 5: 'lines', 6: 'dashes', 7: 'dots', 8: 'surface', 9: 'other' }
 export const WALL_KINDS = { 0: 'unknown', 1: 'wall', 2: 'retaining_wall', 3: 'city_wall' }
 export const WATER_LINE_KINDS = { 0: 'unknown', 1: 'river', 2: 'stream', 3: 'canal', 4: 'drain', 5: 'ditch', 6: 'other' }
 export const SPAN_FIELDS = 4

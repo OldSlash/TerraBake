@@ -8,6 +8,7 @@
 //   options: --base http://localhost:8000  --browser <path>  --run <name>
 //            --timeout 60  --compare <folder of accepted images>  --no-repeat
 //            --hide footway,path  --terrain (the map draped on the area's terrain file)
+//            --markings (road markings drawn)
 //
 // --compare counts the pixels that differ from the accepted image of the same name, above
 // the credit strip (whose hash and credit line change with every bake); any difference
@@ -31,7 +32,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 export const VIEWPORT = { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false }
 
 export function parseArgs (argv) {
-  const args = { all: false, area: null, view: null, colour: 'default', layers: null, hide: null, base: 'http://localhost:8000', browser: null, run: null, timeout: 60, compare: null, repeat: true, terrain: false }
+  const args = { all: false, area: null, view: null, colour: 'default', layers: null, hide: null, base: 'http://localhost:8000', browser: null, run: null, timeout: 60, compare: null, repeat: true, terrain: false, markings: false }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     const value = () => {
@@ -51,6 +52,7 @@ export function parseArgs (argv) {
     else if (a === '--compare') args.compare = value()
     else if (a === '--no-repeat') args.repeat = false
     else if (a === '--terrain') args.terrain = true
+    else if (a === '--markings') args.markings = true
     else throw new Error(`unknown option ${a}`)
   }
   if (!args.all && !args.area) throw new Error('give --all or --area <name>')
@@ -81,6 +83,7 @@ export function shotUrl (shot, args) {
   if (args.layers) params.set('layers', args.layers)
   if (args.hide) params.set('hide', args.hide)
   if (args.terrain) params.set('terrain', '1')
+  if (args.markings) params.set('markings', '1')
   return `${args.base}/viewer/index.html?${params}`
 }
 
@@ -177,7 +180,8 @@ async function main () {
         error: first.viewer?.error || null,
         consoleErrors: errors,
         checks,
-        terrain: args.terrain
+        terrain: args.terrain,
+        markings: args.markings
       }
       if (args.terrain) {
         const terrainFile = terrainFileOf(shot)
