@@ -217,22 +217,38 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   mesh of points every `?terrainstep=` metres (20 by default, a whole multiple of the
   file's spacing; 501 × 501 points for a 10 km box) at heights sampled bilinearly from
   the file, each square split along its south-west to north-east diagonal; `heightAt`
-  gives that surface's height anywhere. Flat layers (land use, green, water, ground
-  ribbons, trench openings, ghost tunnels) are cut along the squares and diagonals and
-  every vertex takes the surface's height, so they lie on the ground mesh exactly and
-  the drawing order and stencil work unchanged; triangles keep their order and class.
-  Being unlit, the ground and flat layers carry the slope's shade in their colours: a
-  factor from the slope over one mesh step and the scene's sun, 1 on level ground (flat
-  cities look as without terrain), within 0.45 and 1.2.
+  gives that surface's height anywhere, `surfaceAt` the file's own surface (bilinear in
+  its grid). Flat layers (land use, green, water, trench openings, ghost tunnels) are cut
+  along the squares and diagonals and every vertex takes the mesh's height, so they lie
+  on the ground mesh exactly and the drawing order and stencil work unchanged; triangles
+  keep their order and class. Being unlit, the ground and flat layers carry the slope's
+  shade in their colours: a factor from the slope over one mesh step and the scene's
+  sun, 1 on level ground (flat cities look as without terrain), within 0.45 and 1.2.
+  Road and rail stretches on the ground are not cut: `levelLine` makes each level across
+  at the file's surface height under its centre line (on mountain roads within
+  centimetres of the 1 m data, where the mesh is off by about a metre), adding points
+  every 5 m on an edge where the surface or the mesh leaves the edge's straight line by
+  more than 0.1 m (decided per edge, so ribbons and markings share the points). Each
+  vertex carries a pull: the most the mesh rises above the road across its section and
+  the neighbouring ones, plus 0.3 m. The vertex shader moves it toward the camera along
+  its line of sight by the pull over the sine of that line's angle above the horizon (at
+  least 0.25): the pixel stays, the depth test against the ground changes, so the slope a
+  road lies on does not hide it while hills farther along the line of sight still do; the
+  ribbons write no depth, so nothing else is affected. Where a ribbon's edge lies more
+  than 0.2 m above or below the mesh, a cut or fill face reaches to it, in the ground's
+  colour darkened by 0.8.
   A building stands at the lowest ground height under its vertices; walls and trees
   stand on the ground at each vertex and position. Road and rail bodies are lifted by a
   base per vertex. Anchors lie on the ground: vertices at height 0 in the file, tunnel
   mouths (where a tunnel edge meets one that is not), and a part's first and last vertex
   unless they lie inside a tunnel (a line cut at the map's box inside a tunnel ends on the
   hill above it); a part with no anchor keeps its two ends. A run of vertices between two
-  anchors takes their ground heights interpolated by length, so decks run straight over
-  valleys and trench floors are straight; beyond the outermost anchors the base holds that
-  anchor's height. Piers reach from a deck's underside to the ground under them. View targets lie on the ground. The terrain's credit line joins the strip.
+  anchors takes their heights, the file's surface as for the level roads, interpolated by
+  length, so decks run straight over valleys, start where the roads end and trench floors
+  are straight; beyond the outermost anchors the base holds that anchor's height. Piers
+  reach from a deck's underside to the ground mesh under them. Ground markings lie on the
+  level roads with their pulls. View targets lie on the ground. The terrain's credit line
+  joins the strip.
 - `markings.js`: road markings, drawn only with `?markings=1` or the markings switch
   (which loads the page again), by a rule over the file, pure functions tested under
   Node. Marked stretches: roads of the classes motorway, trunk, primary, secondary,
@@ -894,4 +910,6 @@ compares each connector's stated position `at` with the fraction of geodesic len
 | 2026-11-24 | The viewer cuts flat layers to the ground mesh instead of drawing them into a texture on it | A 10 km box at 1 m per pixel is 10 000² pixels, 400 MB as RGBA (computed), and a coarser texture blurs the roads; cut layers keep their colours, order and the stencil openings |
 | 2026-11-24 | Decks and trenches take a base interpolated between their anchors on the ground | Bases from the ground under each vertex would bend a bridge down into the valley it crosses |
 | 2026-11-24 | Tunnel mouths are anchors; a part's end inside a tunnel is not | A line cut at the map's box inside a tunnel ends on the hill above it: Kobe's Shinkansen, tunnel to viaduct to tunnel, was drawn about 170 m above its station |
+| 2026-11-24 | With terrain, roads and rail on the ground are level across at the terrain file's surface height | On Kobe's mountain roads the 1 m data leans 3.5 to 3.7 % across the road, the 20 m mesh 34 to 54 %; the file's surface is 3 to 5 cm off at the centre line, the mesh about 1 m; a 5 m mesh drew 37.6 million triangles at 1 frame per second |
+| 2026-11-24 | Level roads are pulled toward the camera instead of carving the ground | Carving needs the ground clipped by every road outline, which the viewer has no polygon clipping for; a pull along the line of sight keeps every pixel and changes only the depth test against the ground |
 | 2026-11-24 | Pillow decodes the elevation tiles, in the command line only | WebP cannot be decoded without a codec; Pillow 13.0.0 is the one candidate with wheels for Python 3.14 on Windows and Linux; its licence MIT-CMU joined the allowed list with the owner's approval |

@@ -19,7 +19,7 @@ import { ORDER } from './order.js'
 import { WATER_LINE_KINDS } from './reader.js'
 import { parseParams, findView, cameraPose, layerDrawn, checkTerrainStep, terrainMismatch } from './params.js'
 import { readTerrain } from './terrain.js'
-import { Ground, cutToGround, liftToGround, buildingBases, segmentBases } from './drape.js'
+import { Ground, cutToGround, liftToGround, buildingBases, segmentBases, levelLine, LEVEL, FACE_COLOUR } from './drape.js'
 import { markingGeometry } from './markings.js'
 import { HEIGHT_SOURCES } from './reader.js'
 
@@ -102,6 +102,32 @@ function flatMaterial () {
   return new THREE.MeshBasicMaterial({ vertexColors: true, depthWrite: false, side: THREE.DoubleSide })
 }
 
+// The least sine of a line of sight's angle above the horizon that a pull is divided by.
+const PULL_MIN_RISE = 0.25
+
+// A level road on terrain (drape.js `levelLine`): drawn as a flat layer, every vertex moved
+// toward the camera along its line of sight by its `pull` attribute (metres) divided by the
+// sine of that line's angle above the horizon. A point moved along its own line of sight
+// stays on the same pixel; only the depth test against the ground changes, so the slope a
+// road lies on does not hide it while hills farther along the line of sight still do.
+function pulledMaterial () {
+  const material = flatMaterial()
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float pull;')
+      .replace('#include <project_vertex>', `#include <project_vertex>
+  {
+    vec3 toCamera = normalize(-mvPosition.xyz);
+    vec3 upward = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+    float rise = max(dot(toCamera, upward), ${PULL_MIN_RISE.toFixed(2)});
+    mvPosition.xyz += toCamera * min(pull / rise, 0.5 * length(mvPosition.xyz));
+    gl_Position = projectionMatrix * mvPosition;
+  }`)
+  }
+  material.customProgramCacheKey = () => 'pulled'
+  return material
+}
+
 function waterLinePieces (layer, unit) {
   const out = []
   for (let f = 0; f < layer.featureCount; f++) {
@@ -149,8 +175,19 @@ function geometryOf (data) {
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(data.positions, 3))
   geometry.setAttribute('color', new THREE.BufferAttribute(data.colours, 3, true))
+  if (data.pulls) geometry.setAttribute('pull', new THREE.BufferAttribute(data.pulls, 1))
   geometry.setIndex(new THREE.BufferAttribute(data.index, 1))
   return geometry
+}
+
+// With terrain, ground ribbons and ground markings are drawn level (drape.js `levelLine`).
+function levelOption (surface) {
+  return {
+    line: (xs, ys, half) => levelLine(xs, ys, surface, half),
+    groundAt: (x, y) => surface.heightAt(x, y),
+    face: LEVEL.face,
+    faceColour: FACE_COLOUR
+  }
 }
 
 // Roads and rail in a fixed number of meshes: the ground ribbons (sorted by level and
@@ -163,11 +200,12 @@ function segmentMeshes (layer, unit, header, params, surface = null) {
     thickness: heights.deck_thickness_m ?? DECK_THICKNESS_M,
     lightThickness: heights.light_deck_thickness_m ?? LIGHT_DECK_THICKNESS_M,
     base: surface ? f => segmentBases(layer, f, unit, surface) : undefined,
-    groundAt: surface ? (x, y) => surface.heightAt(x, y) : undefined
+    groundAt: surface ? (x, y) => surface.heightAt(x, y) : undefined,
+    level: surface ? levelOption(surface) : undefined
   })
   if (surface) {
-    // flat ribbons, trench openings and ghost tunnels lie on the ground
-    for (const name of ['ground', 'openings', 'ghosts']) {
+    // ribbons are level (data.level); trench openings and ghost tunnels lie on the ground
+    for (const name of ['openings', 'ghosts']) {
       if (data[name].triangles) data[name] = cutToGround(data[name], surface)
     }
   }
@@ -186,7 +224,7 @@ function segmentMeshes (layer, unit, header, params, surface = null) {
   const meshes = {}
   let bytes = 0
   for (const [name, packed, material, order] of [
-    ['ground', data.ground, flat, ORDER.ribbons],
+    surface ? ['ground', data.level, pulledMaterial(), ORDER.ribbons] : ['ground', data.ground, flat, ORDER.ribbons],
     ['bodies', data.bodies, solid, ORDER.raised],
     ['ghosts', data.ghosts, ghost, ORDER.ghosts],
     ['openings', data.openings, mask, ORDER.openings]
@@ -196,7 +234,7 @@ function segmentMeshes (layer, unit, header, params, surface = null) {
     mesh.renderOrder = order
     mesh.userData.packed = packed
     meshes[name] = mesh
-    bytes += packed.positions.byteLength + packed.colours.byteLength + packed.index.byteLength
+    bytes += packed.positions.byteLength + packed.colours.byteLength + packed.index.byteLength + (packed.pulls ? packed.pulls.byteLength : 0)
   }
   if (meshes.ghosts) meshes.ghosts.visible = params.tunnels
   const box = new THREE.BoxGeometry(1, 1, 1).toNonIndexed()
@@ -456,17 +494,19 @@ async function main () {
     state.segments = built.counts
     if (!params.still) showClassSwitches(built, params)
     if (params.markings) {
-      // ground markings after the ribbons without depth; deck markings with the depth
-      // buffer, pulled toward the camera so they win over the deck they lie on
+      // ground markings after the ribbons without depth (with terrain on the level roads,
+      // pulled as they are); deck markings with the depth buffer, pushed toward the camera
+      // by polygon offset so they win over the deck they lie on
       const points = city.layers.find(l => l.name === 'road_points') || null
-      const data = markingGeometry(segments, points, unit, surface ? f => segmentBases(segments, f, unit, surface) : null)
+      const data = markingGeometry(segments, points, unit, surface ? f => segmentBases(segments, f, unit, surface) : null, surface ? levelOption(surface) : null)
       const deckMaterial = new THREE.MeshBasicMaterial({ vertexColors: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide })
-      for (const [packed, material, order] of [[onGround(data.ground), flatMaterial(), ORDER.markings], [data.decks, deckMaterial, ORDER.raised + 1]]) {
+      const groundMarkings = surface ? [data.ground, pulledMaterial(), ORDER.markings] : [data.ground, flatMaterial(), ORDER.markings]
+      for (const [packed, material, order] of [groundMarkings, [data.decks, deckMaterial, ORDER.raised + 1]]) {
         if (!packed.triangles) continue
         const mesh = new THREE.Mesh(geometryOf(packed), material)
         mesh.renderOrder = order
         scene.add(mesh)
-        geometryBytes += packed.positions.byteLength + packed.colours.byteLength + packed.index.byteLength
+        geometryBytes += packed.positions.byteLength + packed.colours.byteLength + packed.index.byteLength + (packed.pulls ? packed.pulls.byteLength : 0)
       }
       state.markings = data.counts
     }
