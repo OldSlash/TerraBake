@@ -324,8 +324,26 @@ async function loadFile (params) {
   })
 }
 
+// The credit, the licence link and the file's hash: in a strip at the bottom for
+// screenshots (?still=1), otherwise behind a button in the bottom-right corner.
+function showCredit (still) {
+  const strip = $('strip')
+  const button = $('about')
+  if (still) {
+    strip.hidden = false
+    return
+  }
+  strip.classList.add('beside-button')
+  button.hidden = false
+  button.addEventListener('click', () => {
+    strip.hidden = !strip.hidden
+    button.setAttribute('aria-expanded', String(!strip.hidden))
+  })
+}
+
 async function main () {
   const params = parseParams(window.location.search)
+  showCredit(params.still)
   const views = await loadViews()
   const { name, buffer } = await loadFile(params)
   state.file = name

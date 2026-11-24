@@ -134,8 +134,10 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   console. It draws a ground plane over the map box and the buildings, and lets the user
   pan, zoom and tilt with the mouse (`MapControls`) and fly with W, A, S, D (forward,
   left, back, right) and Q, E (down, up) at a speed that grows with the camera's height.
-  The strip at the bottom always shows the file's credit line, "Data: ODbL" with a link
-  to the licence, and the SHA-256 of the loaded file; the box at the top shows the frame
+  The file's credit line, "Data: ODbL" with a link to the licence, and the SHA-256 of the
+  loaded file sit in a strip at the bottom that covers nothing until the button "ⓘ" in
+  the bottom-right corner shows it (pressed again, it hides it); with `?still=1` the
+  strip is shown from the start and the button is not. The box at the top shows the frame
   rate, draw calls, triangles and the bytes of geometry uploaded.
 - `segments.js`: the road and rail geometry, pure functions tested under Node. Each
   segment is a strip along its line, as wide as its width span or its class's width in a
@@ -200,8 +202,8 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   places the camera explicitly (target in degrees, distance in metres, heading the
   direction the camera looks in degrees clockwise from north, tilt in degrees from
   straight down); `?layers=a,b` limits the layers drawn (`water` names both water
-  layers, `green` the green areas); `?still=1` keeps changing numbers
-  off the screen for screenshots. An unknown view is an error that names the views that
+  layers, `green` the green areas); `?still=1` is the screenshot mode: it keeps changing
+  numbers off the screen and shows the credit strip without its button. An unknown view is an error that names the views that
   exist.
 - Drawing order: first the trench openings, without colour or depth, writing 1 into the
   stencil buffer (the renderer is created with one); then the ground, with polygon offset,
@@ -518,8 +520,10 @@ reads no file.
   of tracemalloc and Arrow's allocator; settings, release, tool version; sources.
 - **Notice** (`<area>.NOTICE.txt`): the ODbL notice with its link, the credit line, each
   dataset with its licence and the features it is the first source of (they add up to
-  the file's features) and those that name it, the release, the box, how the file was
-  made and where the tool's source is (`[tool].source` in `bake.toml`).
+  the file's features) and those that name it, the release, the box, and how the file was
+  made: the tool's name and version, where its source is (`[tool].source` in
+  `bake.toml`), every setting, and the page the credits are worded after. No summary of
+  the bake's steps in words: the settings and the tool's version say which rules ran.
 - **Reproducible**: the same fetch and settings give the same bytes (no time in the
   file; order by Morton code and id; no parallel work).
 

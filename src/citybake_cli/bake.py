@@ -214,10 +214,6 @@ def notice_text(
         "How this file was made:",
         f"- tool: {header['tool']['name']} {header['tool']['version']}; its source: "
         f"{settings.tool_source or 'not stated'}",
-        "- from the Overture GeoParquet files of that release fetched for the map box; each",
-        "  feature projected to a local plane, clipped, filtered, simplified, rounded to the",
-        "  coordinate unit, cleaned, validated and ordered; heights completed from floors,",
-        "  class defaults and a fallback, with the source of each height stored",
         f"- settings: {json.dumps(header['settings'], sort_keys=True)}",
         f"- credits worded after {attribution['page']}, read on {attribution['read']}",
         "",
