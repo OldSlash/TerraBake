@@ -13,7 +13,7 @@ export const LAYER_NAMES = { 1: 'buildings', 2: 'segments', 3: 'water_areas', 4:
 // Columns each layer adds, by layer code: name -> 'int', 'bool' or 'list' (of integers).
 export const LAYER_COLUMNS = {
   1: { height_dm: 'int', min_height_dm: 'int', height_source: 'int', has_parts: 'bool' },
-  2: { class: 'int', subclass: 'int', spans: 'list' }
+  2: { class: 'int', subclass: 'int', spans: 'list', zs: 'list', oneway: 'bool' }
 }
 export const HEIGHT_SOURCES = { 0: 'unknown', 1: 'measured', 2: 'floors', 3: 'class default', 4: 'fallback' }
 export const SEGMENT_KINDS = { 0: 'unknown', 1: 'road', 2: 'rail' }
@@ -22,7 +22,7 @@ export const ROAD_CLASSES = {
 }
 export const RAIL_CLASSES = { 0: 'unknown', 1: 'standard_gauge', 2: 'narrow_gauge', 3: 'subway', 4: 'light_rail', 5: 'monorail', 6: 'tram', 7: 'funicular' }
 export const SUBCLASSES = { 0: 'none', 1: 'link', 2: 'sidewalk', 3: 'crosswalk', 4: 'parking_aisle', 5: 'driveway', 6: 'alley', 7: 'cycle_crossing' }
-export const SPAN_KINDS = { 1: 'bridge', 2: 'tunnel', 3: 'order', 4: 'width' }
+export const SPAN_KINDS = { 1: 'bridge', 2: 'tunnel', 3: 'order', 4: 'width', 5: 'indoor', 6: 'covered' }
 export const GREEN_KINDS = { 0: 'unknown', 1: 'park', 2: 'grass', 3: 'forest' }
 export const WATER_LINE_KINDS = { 0: 'unknown', 1: 'river', 2: 'stream', 3: 'canal', 4: 'drain', 5: 'ditch', 6: 'other' }
 export const SPAN_FIELDS = 4
@@ -299,6 +299,7 @@ async function readGroup (buffer, metadata, info, known, pieces) {
         if (!Array.isArray(value) || value.some(v => !isInt(num(v)))) throw new CityFileError(`column ${name} is not a list of integers`, where)
         const list = value.map(num)
         if (name === 'spans') checkSpans(list, xs.length, where)
+        if (name === 'zs' && list.length !== 0 && list.length !== xs.length) throw new CityFileError("a feature's heights are neither empty nor one per vertex", where)
         ;(pieces.columns[name] ||= []).push(list)
       } else {
         ;(pieces.columns[name] ||= []).push(typeof value === 'bigint' ? Number(value) : value)

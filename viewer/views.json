@@ -239,6 +239,46 @@
      "tilt": 55
     }
    },
+   "chidorigafuchi-portal": {
+    "landmark": {
+     "type": "segment",
+     "searched": "首都高速都心環状線",
+     "id": "b79bf96c-de24-4d25-8070-d7116d03dd85",
+     "name": "首都高速都心環状線",
+     "name_en": "Inner Circular Route",
+     "lon": 139.745671169825,
+     "lat": 35.68876928996831,
+     "target": "nearest point",
+     "metres_from_reference": 3
+    },
+    "cam": {
+     "lon": 139.745671,
+     "lat": 35.688769,
+     "distance": 420,
+     "heading": 215,
+     "tilt": 65
+    }
+   },
+   "hama-rikyu-expressway": {
+    "landmark": {
+     "type": "segment",
+     "searched": "首都高速都心環状線",
+     "id": "eaeed60b-6f67-4f36-8a0e-eff91fb94029",
+     "name": "首都高速都心環状線",
+     "name_en": null,
+     "lon": 139.76247412037932,
+     "lat": 35.662957856923796,
+     "target": "nearest point",
+     "metres_from_reference": 0
+    },
+    "cam": {
+     "lon": 139.762474,
+     "lat": 35.662958,
+     "distance": 520,
+     "heading": 215,
+     "tilt": 62
+    }
+   },
    "dense-houses": {
     "landmark": {
      "type": "segment",
@@ -338,6 +378,66 @@
      "distance": 900,
      "heading": 0,
      "tilt": 55
+    }
+   },
+   "minatomachi": {
+    "landmark": {
+     "type": "segment",
+     "searched": "湊町出口",
+     "id": "146d15b3-71ce-4d3e-a3f8-919c5e90f524",
+     "name": "湊町出口",
+     "name_en": null,
+     "lon": 135.4955369135996,
+     "lat": 34.66797107984538,
+     "target": "nearest point",
+     "metres_from_reference": 37
+    },
+    "cam": {
+     "lon": 135.495537,
+     "lat": 34.667971,
+     "distance": 520,
+     "heading": 0,
+     "tilt": 62
+    }
+   },
+   "yodogawa-portal": {
+    "landmark": {
+     "type": "segment",
+     "searched": "阪神高速2号淀川左岸線",
+     "id": "65c6dd45-8c38-4530-95bd-2edff04a5ed6",
+     "name": "阪神高速2号淀川左岸線",
+     "name_en": "Hanshin Expressway Route 2 Yodogawa-Sagan Line",
+     "lon": 135.46420127064187,
+     "lat": 34.69449815311424,
+     "target": "nearest point",
+     "metres_from_reference": 0
+    },
+    "cam": {
+     "lon": 135.464201,
+     "lat": 34.694498,
+     "distance": 520,
+     "heading": 0,
+     "tilt": 62
+    }
+   },
+   "nakanoshima-line": {
+    "landmark": {
+     "type": "segment",
+     "searched": "京阪電気鉄道中之島線",
+     "id": "48ec4f14-4dae-4747-bccd-5e6ba82d5752",
+     "name": "京阪電気鉄道中之島線",
+     "name_en": null,
+     "lon": 135.50750950398321,
+     "lat": 34.69242463825366,
+     "target": "nearest point",
+     "metres_from_reference": 21
+    },
+    "cam": {
+     "lon": 135.50751,
+     "lat": 34.692425,
+     "distance": 420,
+     "heading": 90,
+     "tilt": 62
     }
    },
    "west-waterfront": {

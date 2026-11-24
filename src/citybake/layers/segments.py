@@ -1,11 +1,13 @@
 """The segment layer: Overture road and rail segments to the city file's `segments` layer.
 
 Kept: roads and rail of the classes set in the settings; ferry routes (subtype water) are
-dropped. Every segment stays one feature: what changes along it (bridge and tunnel flags,
-drawing levels, widths) becomes spans between marked vertices (`citybake.spans`). Flags
-come from `road_flags` for roads and from `rail_flags` for rail. The steps, in order:
-decode, project, place span boundaries, clip at the map box (trimming the spans), simplify
-between marked vertices, round, clean (marked vertices kept), validate.
+dropped. Every segment stays one feature: what changes along it (bridge, tunnel, indoor and
+covered flags, drawing levels, widths) becomes spans between marked vertices
+(`citybake.spans`). Flags come from `road_flags` for roads and from `rail_flags` for rail.
+Every vertex gets a height (`citybake.heights`) and every road a one-way flag. The steps,
+in order: decode, project, place span boundaries, set heights on the whole segments, clip
+at the map box (trimming the spans, interpolating heights), simplify between marked
+vertices, round, clean (marked vertices kept), validate.
 
 Most segments have no rules and lie inside the box; they pass every step as whole arrays.
 Only segments with rules or crossing the box edge are handled one by one.
@@ -30,12 +32,22 @@ from citybake.geometry import (
     ranges,
     round_half_away,
 )
+from citybake.heights import (
+    HeightLine,
+    clearance_of,
+    connectors_of,
+    grade_of,
+    is_one_way,
+    set_heights,
+    thickness_of,
+)
 from citybake.layers.base import LayerOutput, RawLayer
 from citybake.layers.buildings import vertex_figures
 from citybake.projection import LocalProjection
 from citybake.settings import BakeSettings
 from citybake.spans import (
     SPAN_NAMES,
+    SPAN_TUNNEL,
     Placement,
     RuleCounts,
     clip_line,
@@ -65,6 +77,8 @@ COLUMNS = (
     "rail_flags_json",
     "level_rules_json",
     "width_rules_json",
+    "connectors_json",
+    "access_restrictions_json",
     "sources",
 )
 
@@ -91,6 +105,7 @@ class _Lines:
 
     part_coords: list[np.ndarray] = field(default_factory=list)
     part_feature: list[int] = field(default_factory=list)
+    part_z: list[np.ndarray] = field(default_factory=list)  # heights in metres per vertex
     spans: list[tuple[int, Span]] = field(default_factory=list)  # feature, span
     # boundaries to check: feature, vertex over the feature's vertices, exact x and y
     checks: list[tuple[int, int, float, float]] = field(default_factory=list)
@@ -224,6 +239,40 @@ def bake(
             if spans:
                 spans_by_line[i] = spans
 
+    # -------------------------------------------------------------------------- heights
+    hs = settings.heights
+    class_of = names[candidates]
+    subclass_of = raw.text("subclass")[candidates]
+    connectors_text = raw.text("connectors_json")[candidates]
+    with timer.step("heights"):
+        height_lines: list[HeightLine] = []
+        for i in range(len(candidates)):
+            a, b = int(line_offsets[i]), int(line_offsets[i + 1])
+            rail_line = bool(kinds[i] == KIND_RAIL)
+            cls = class_of[i] if isinstance(class_of[i], str) else None
+            sub_name = subclass_of[i] if isinstance(subclass_of[i], str) else None
+            if sub_name is None and not rail_line and has_flag(flags[i], "is_link"):
+                sub_name = "link"
+            height_lines.append(
+                HeightLine(
+                    coords=placed[i].coords if i in placed else metres[a:b],
+                    spans=spans_by_line.get(i, []),
+                    grade=grade_of(rail_line, cls, sub_name, hs),
+                    thickness=thickness_of(rail_line, cls, hs),
+                    clearance=clearance_of(rail_line, cls, hs),
+                    connectors=connectors_of(connectors_text[i]),
+                    steps=not rail_line and cls == "steps",
+                )
+            )
+        heights = set_heights(height_lines, hs)
+        line_coords = heights.coords
+        line_z = heights.z
+        spans_by_line = {i: spans for i, spans in enumerate(heights.spans) if spans}
+        checks_by_line = {
+            i: [(int(heights.new_index[i][v]), ex, ey) for v, ex, ey in found]
+            for i, found in checks_by_line.items()
+        }
+
     # ------------------------------------------------------------------------- clipping
     lines = _Lines()
     with timer.step("clip"):
@@ -233,13 +282,14 @@ def bake(
         )
         outside_count = np.bincount(coord_line, weights=~inside_vertex, minlength=len(candidates))
         for i in range(len(candidates)):
-            a, b = int(line_offsets[i]), int(line_offsets[i + 1])
-            coords = placed[i].coords if i in placed else metres[a:b]
+            coords = line_coords[i]
+            z = line_z[i]
             spans = spans_by_line.get(i, [])
             checks = checks_by_line.get(i, [])
             feature = len(lines.source)
             if outside_count[i] == 0:
                 lines.part_coords.append(coords)
+                lines.part_z.append(z)
                 lines.part_feature.append(feature)
                 lines.spans += [(feature, span) for span in spans]
                 lines.checks += [(feature, v, ex, ey) for v, ex, ey in checks]
@@ -253,8 +303,10 @@ def bake(
             trimmed, gone = trim_spans(spans, positions)
             counts["spans dropped: outside the map box"] += gone
             joined = np.concatenate(positions)
-            for coords_part, _ in parts:
+            index = np.arange(len(coords), dtype=np.float64)
+            for coords_part, positions_part in parts:
                 lines.part_coords.append(coords_part)
+                lines.part_z.append(np.interp(positions_part, index, z))
                 lines.part_feature.append(feature)
             lines.spans += [(feature, span) for span in trimmed]
             for v, ex, ey in checks:
@@ -263,7 +315,7 @@ def bake(
                     lines.checks.append((feature, int(hit[0]), ex, ey))
             lines.source.append(i)
 
-    geometry, span_lists, kept, fallbacks, errors = _finish(
+    geometry, span_lists, kept, fallbacks, errors, z_out = _finish(
         lines, settings.tolerance(NAME), unit, timer, counts
     )
     dropped[DROP_SHORT] = len(lines.source) - len(kept)
@@ -297,6 +349,31 @@ def bake(
     )
     errors_array = np.array(errors, dtype=np.float64)
     vertices_after = np.diff(geometry.vertex_offsets[geometry.part_offsets])
+    kept_lines = np.array(lines.source, dtype=np.int64)[kept] if len(kept) else kept
+    allowed = np.array([height_lines[i].grade for i in kept_lines.tolist()], dtype=np.float64)
+    zs, has_heights = _heights_column(z_out, vertices_after)
+    access = raw.text("access_restrictions_json")[rows]
+    oneway = np.array(
+        [k == KIND_ROAD and is_one_way(t) for k, t in zip(kind.tolist(), access, strict=True)],
+        dtype=bool,
+    )
+    labels = [
+        f"{'road' if k == KIND_ROAD else 'rail'}/"
+        f"{(ROAD_CLASSES if k == KIND_ROAD else RAIL_CLASSES)[c]}"
+        for k, c in zip(kind.tolist(), class_codes.tolist(), strict=True)
+    ]
+    height_figures = _height_figures(
+        geometry,
+        z_out,
+        unit,
+        allowed,
+        labels,
+        raw.text("id")[rows],
+        has_heights,
+        oneway,
+        span_lists,
+    )
+    height_figures["counts"] = dict(sorted(heights.counts.items()))
     figures: dict[str, Any] = {
         "by_kind_and_class": {g: dict(sorted(v.items())) for g, v in by_class.items()},
         "spans": {name: int((all_kinds == code).sum()) for code, name in SPAN_NAMES.items()},
@@ -322,18 +399,98 @@ def bake(
             "bound": round(unit + 0.1, 4),
         },
         "vertices_per_segment": vertex_figures(vertices_after),
+        "heights": height_figures,
     }
     return LayerOutput(
         name=NAME,
         code=CODE,
         geometry=geometry,
         kind=kind,
-        columns={"class": class_codes, "subclass": subclass_codes},
+        columns={"class": class_codes, "subclass": subclass_codes, "oneway": oneway},
         read=read,
         dropped=dict(dropped),
         figures=figures,
-        lists={"spans": span_lists},
+        lists={"spans": span_lists, "zs": zs},
     )
+
+
+def decimetres_array(metres: np.ndarray) -> np.ndarray:
+    """Metres to whole decimetres, halves away from zero."""
+    return (np.sign(metres) * np.floor(np.abs(metres) * 10.0 + 0.5)).astype(np.int64)
+
+
+def _heights_column(z: np.ndarray, vertices: np.ndarray) -> tuple[ListValues, np.ndarray]:
+    """The `zs` list column: per feature its heights in decimetres, or none when every
+    height rounds to 0; and per feature whether it has heights."""
+    dm = decimetres_array(z)
+    feature = np.repeat(np.arange(len(vertices)), vertices)
+    has = np.bincount(feature, weights=(dm != 0), minlength=len(vertices)) > 0
+    counts = np.where(has, vertices, 0)
+    return ListValues(offsets_from_counts(counts), dm[np.repeat(has, vertices)]), has
+
+
+def _height_figures(
+    geometry: FlatGeometry,
+    z: np.ndarray,
+    unit: float,
+    allowed: np.ndarray,
+    labels: list[str],
+    ids: np.ndarray,
+    has_heights: np.ndarray,
+    oneway: np.ndarray,
+    span_lists: ListValues,
+) -> dict[str, Any]:
+    """Segments with heights and one-way by class, grades by class before rounding over
+    the edges outside tunnels (they are not drawn), and every such ramp steeper than its
+    class allows (more than 2 % above it, room for the rounding of coordinates) with its
+    segment's Overture id and its grade."""
+    with_heights: Counter[str] = Counter()
+    one_way: Counter[str] = Counter()
+    for label, h, o in zip(labels, has_heights.tolist(), oneway.tolist(), strict=True):
+        with_heights[label] += int(h)
+        one_way[label] += int(o)
+    grades: dict[str, list[float]] = {}
+    forced: list[dict[str, Any]] = []
+    x = geometry.x * unit
+    y = geometry.y * unit
+    for f in np.flatnonzero(has_heights).tolist():
+        for p in range(int(geometry.part_offsets[f]), int(geometry.part_offsets[f + 1])):
+            a, b = int(geometry.vertex_offsets[p]), int(geometry.vertex_offsets[p + 1])
+            run = np.hypot(np.diff(x[a:b]), np.diff(y[a:b]))
+            rise = np.abs(np.diff(z[a:b]))
+            moving = rise > 1e-6
+            first = int(geometry.vertex_offsets[geometry.part_offsets[f]])
+            for kind, _, v0, v1 in span_lists.of(f).reshape(-1, SPAN_FIELDS).tolist():
+                if kind == SPAN_TUNNEL:
+                    lo, hi = max(v0 - (a - first), 0), min(v1 - (a - first), len(moving))
+                    moving[lo:hi] = False
+            grade = np.where(run > 0, rise / np.where(run > 0, run, 1.0), np.inf)
+            grades.setdefault(labels[f], []).extend(np.minimum(grade[moving], 1e3).tolist())
+            steep = moving & (grade > allowed[f] * 1.02 + 1e-9)
+            start = None
+            for e, s in enumerate(steep.tolist() + [False]):
+                if s and start is None:
+                    start = e
+                elif not s and start is not None:
+                    worst = float(np.min([grade[start:e].max(), 1e3]))
+                    forced.append({"id": str(ids[f]), "grade": round(worst, 4)})
+                    start = None
+    by_class = {
+        label: {
+            "max": round(max(values), 4),
+            "p95": round(float(np.percentile(values, 95)), 4),
+            "edges": len(values),
+        }
+        for label, values in sorted(grades.items())
+        if values
+    }
+    return {
+        "segments_with_heights": dict(sorted((k, v) for k, v in with_heights.items() if v)),
+        "one_way": dict(sorted((k, v) for k, v in one_way.items() if v)),
+        "grades_by_class": by_class,
+        "ramps_steeper_than_allowed": len(forced),
+        "steeper_ramps": forced,
+    }
 
 
 def _simplify_keep(
@@ -386,13 +543,30 @@ def _form(
     return x, y, part_offsets, index[kept], ok
 
 
+def _slope_changes(coords: np.ndarray, z: np.ndarray, offsets: np.ndarray) -> np.ndarray:
+    """Vertices where the grade changes (a ramp starts or ends, a deck begins): they are
+    kept through simplification, so that heights stay linear between kept vertices."""
+    out = np.zeros(len(coords), dtype=bool)
+    if len(coords) < 3:
+        return out
+    run = np.hypot(*np.diff(coords, axis=0).T)
+    slope = np.where(run > 0, np.diff(z) / np.where(run > 0, run, 1.0), 0.0)
+    inner = np.ones(len(coords), dtype=bool)
+    inner[offsets[:-1]] = False
+    inner[offsets[1:] - 1] = False
+    v = np.flatnonzero(inner)
+    out[v] = np.abs(slope[v] - slope[v - 1]) > 1e-4
+    return out
+
+
 def _finish(
     lines: _Lines, tolerance: float, unit: float, timer: StepTimer, counts: Counter[str]
-) -> tuple[FlatGeometry, ListValues, np.ndarray, int, list[float]]:
-    """Simplify, round, clean and validate every line, mapping span vertices and checked
-    boundaries through each step. Returns the geometry, the spans as a list column, the
-    number of each kept feature among `lines.source`, the features kept unsimplified, and
-    the distance of every checked boundary from its exact position."""
+) -> tuple[FlatGeometry, ListValues, np.ndarray, int, list[float], np.ndarray]:
+    """Simplify, round, clean and validate every line, mapping span vertices, heights and
+    checked boundaries through each step. Returns the geometry, the spans as a list column,
+    the number of each kept feature among `lines.source`, the features kept unsimplified,
+    the distance of every checked boundary from its exact position, and the height in
+    metres of every output vertex."""
     features = len(lines.source)
     if not lines.part_coords:
         empty = FlatGeometry(
@@ -409,8 +583,10 @@ def _finish(
             np.zeros(0, np.int64),
             0,
             [],
+            np.zeros(0, np.float64),
         )
     coords = np.concatenate(lines.part_coords)
+    z_all = np.concatenate(lines.part_z)
     part_feature = np.array(lines.part_feature, dtype=np.int64)
     offsets = offsets_from_counts(np.array([len(c) for c in lines.part_coords], dtype=np.int64))
     first_part = np.searchsorted(part_feature, np.arange(features + 1), side="left")
@@ -427,6 +603,7 @@ def _finish(
         protected[vertex0[span_feature] + span_rows[:, 3]] = True
     if len(check_vertex):
         protected[vertex0[check_feature] + check_vertex] = True
+    protected |= _slope_changes(coords, z_all, offsets)
     with timer.step("simplify"):
         keep = _simplify_keep(coords, offsets, protected, tolerance)
     with timer.step("round"):
@@ -493,7 +670,7 @@ def _finish(
         y=y.astype(np.int64),
         roles=np.zeros(len(good), dtype=np.uint8),
     )
-    return geometry, span_values, kept, int(use_plain[kept].sum()), errors
+    return geometry, span_values, kept, int(use_plain[kept].sum()), errors, z_all[source]
 
 
 def placement_bound(unit: float) -> float:

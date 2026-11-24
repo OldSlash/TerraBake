@@ -1,11 +1,11 @@
 """Spans: what changes along a road or rail segment, kept without cutting the segment.
 
-Overture gives bridge and tunnel flags, drawing levels and widths as rules over a range of
-a segment's length (`between: [start, end]`, fractions of its WGS84 geodesic length) or
-over the whole segment. Each rule becomes a span: a kind, a value, and the first and last
-vertex of the stretch it covers. A range boundary becomes a vertex of the line, placed by
-cumulative geodesic length before clipping and simplification and marked so that no later
-step removes it. Clipping trims the spans with the line.
+Overture gives bridge, tunnel, indoor and covered flags, drawing levels and widths as
+rules over a range of a segment's length (`between: [start, end]`, fractions of its WGS84
+geodesic length) or over the whole segment. Each rule becomes a span: a kind, a value, and
+the first and last vertex of the stretch it covers. A range boundary becomes a vertex of
+the line, placed by cumulative geodesic length before clipping and simplification and
+marked so that no later step removes it. Clipping trims the spans with the line.
 """
 
 from __future__ import annotations
@@ -18,14 +18,21 @@ from typing import Any
 import numpy as np
 from geographiclib.geodesic import Geodesic
 
-SPAN_BRIDGE, SPAN_TUNNEL, SPAN_ORDER, SPAN_WIDTH = 1, 2, 3, 4
+SPAN_BRIDGE, SPAN_TUNNEL, SPAN_ORDER, SPAN_WIDTH, SPAN_INDOOR, SPAN_COVERED = 1, 2, 3, 4, 5, 6
 SPAN_NAMES = {
     SPAN_BRIDGE: "bridge",
     SPAN_TUNNEL: "tunnel",
     SPAN_ORDER: "order",
     SPAN_WIDTH: "width",
+    SPAN_INDOOR: "indoor",
+    SPAN_COVERED: "covered",
 }
-FLAG_SPANS = {"is_bridge": SPAN_BRIDGE, "is_tunnel": SPAN_TUNNEL}
+FLAG_SPANS = {
+    "is_bridge": SPAN_BRIDGE,
+    "is_tunnel": SPAN_TUNNEL,
+    "is_indoor": SPAN_INDOOR,
+    "is_covered": SPAN_COVERED,
+}
 
 _GEODESIC = Geodesic.WGS84  # pyright: ignore[reportUnknownMemberType]
 

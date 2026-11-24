@@ -73,6 +73,16 @@ VIEWS: dict[
             [("building", "Marunouchi Building")],
             (1200, 330, 55),
         ),
+        "chidorigafuchi-portal": (
+            (139.74570, 35.68875),
+            [("segment", "首都高速都心環状線")],
+            (420, 215, 65),
+        ),
+        "hama-rikyu-expressway": (
+            (139.76247, 35.66296),
+            [("segment", "首都高速都心環状線")],
+            (520, 215, 62),
+        ),
         "dense-houses": (
             (139.78226, 35.66323),
             [("segment", "月島駅"), ("segment", "Ueno-Tsukishima Line")],
@@ -86,6 +96,17 @@ VIEWS: dict[
             (135.50157, 34.66903),
             [("water", "Dotonbori River"), ("water", "道頓堀川")],
             (900, 0, 55),
+        ),
+        "minatomachi": ((135.4955, 34.6683), [("segment", "湊町出口")], (520, 0, 62)),
+        "yodogawa-portal": (
+            (135.4642, 34.6945),
+            [("segment", "阪神高速2号淀川左岸線")],
+            (520, 0, 62),
+        ),
+        "nakanoshima-line": (
+            (135.5076, 34.6926),
+            [("segment", "京阪電気鉄道中之島線")],
+            (420, 90, 62),
         ),
         "west-waterfront": (
             (135.46213, 34.66863),

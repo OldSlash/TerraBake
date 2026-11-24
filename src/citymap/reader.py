@@ -187,6 +187,8 @@ def _read_group(
             columns[name] = column.to_numpy()
     if "spans" in lists:
         _check_spans(*lists["spans"], counts, where)
+    if "zs" in lists:
+        _check_heights(lists["zs"][0], counts, where)
     return {
         "block": block,
         "kind": table.column("kind").to_numpy().astype(np.int64),
@@ -210,6 +212,12 @@ def _check_spans(counts: np.ndarray, values: np.ndarray, vertices: np.ndarray, w
     first, last = spans[:, 2], spans[:, 3]
     if np.any(first < 0) or np.any(first > last) or np.any(last >= vertices[feature]):
         raise CityFileError("a span lies outside its feature's vertices", where)
+
+
+def _check_heights(counts: np.ndarray, vertices: np.ndarray, where: str) -> None:
+    """A feature's heights are none (every vertex on the ground) or one per vertex."""
+    if np.any((counts != 0) & (counts != vertices)):
+        raise CityFileError("a feature's heights are neither empty nor one per vertex", where)
 
 
 def _assemble(code: int, pieces: list[dict[str, Any]]) -> LayerArrays:

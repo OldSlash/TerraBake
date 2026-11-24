@@ -140,13 +140,11 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   segment is a flat strip along its line, as wide as its width span or its class's
   width in a table of the viewer (motorway 20 m down to path 1.5 m, rail 3 to 4 m), with
   mitred joins (mitre limited to 2.5 half widths). Stretches between span ends become
-  separate strips only where tunnel, width or bridge state changes, so the strips share
-  their end vertices and leave no gap. A bridge edge's vertices stand at 6 m per drawing
-  order (at least one step): the deck is flat over the whole bridge, tinted. A line that
-  ends where a bridge ends (the same vertex in file units) rises to it over its own last
-  edge, so the ramps lie on the roads leading onto the bridge; a deck end that no other
-  line meets comes down within the deck over at most 25 m. Tunnel stretches are not
-  drawn. Classes (and the groups road and rail) can be hidden with `?hide=` or the
+  separate strips only where tunnel, width, bridge or raised state changes, so the strips
+  share their end vertices and leave no gap. Every vertex stands at the height the file
+  gives it (`zs`); a stretch with any vertex above the ground uses the depth buffer,
+  bridge stretches tinted. Tunnel stretches are not drawn; a stretch below the ground
+  outside a tunnel lies flat on it. Classes (and the groups road and rail) can be hidden with `?hide=` or the
   switches of the "Roads and rail" panel.
 - `water.js`: water polygons triangulated with their holes (islands stay open), water
   lines as ribbons as wide as their kind (river 12 m, canal 6 m, stream 3 m, drain and
@@ -255,8 +253,12 @@ layers.
 - Layers and their codes: 1 `buildings`, 2 `segments` (roads and rail), 3 `water_areas`,
   4 `water_lines`, 5 `green_areas` (kind 1 park, 2 grass, 3 forest), 6 `trees` (trees
   mapped one by one, one vertex each, only when the settings ask for it). The header
-  holds `tree_spacing`, the grid of the template trees in units. A layer column is an integer, a boolean, or a list of
-  integers (the segments' `spans`); the dump prints a list as its values in order.
+  holds `tree_spacing`, the grid of the template trees in units. A layer column is an
+  integer, a boolean, or a list of integers (the segments' `spans` and `zs`); the dump
+  prints a list as its values in order. Segments carry, besides class, subclass and
+  spans (kinds 1 bridge, 2 tunnel, 3 order, 4 width, 5 indoor, 6 covered), the height of
+  every vertex in decimetres (`zs`, empty when every height is 0) and a one-way flag
+  (`oneway`).
 - Baked files: `data/baked/` (ignored by git).
 
 ## Library API
@@ -334,8 +336,8 @@ reads no file.
   module and one entry there. Its columns in the city file are declared in
   `citymap.schema.LAYER_COLUMNS` and in `viewer/reader.js`.
 - **Order of steps**, each timed: read, decode, project, place span boundaries (layers
-  with spans), clip, filter, simplify, round, clean, validate, wind, assign to a block,
-  sort, encode.
+  with spans), set heights (segments), clip, filter, simplify, round, clean, validate,
+  wind, assign to a block, sort, encode.
 - **Blocks**: block edge 2 km by default; a feature wider or taller than a block goes into
   the whole-map block; the file's `blocks_x` gives the block grid's width.
 - **Buildings** (`citybake.layers.buildings`): dropped when underground, when the centre
@@ -354,8 +356,10 @@ reads no file.
   codes of the format's tables (a subclass missing but `is_link` in the road flags gives
   the link subclass). What changes along it becomes spans (`citybake.spans`), four
   integers each: kind (1 bridge, 2 tunnel, 3 order with the level as value, 4 width in
-  decimetres), value, first and last vertex. Bridge and tunnel come from `road_flags` for
-  roads and from `rail_flags` for rail; a rule without a range covers the whole segment;
+  decimetres, 5 indoor, 6 covered), value, first and last vertex. Bridge, tunnel, indoor
+  and covered come from `road_flags` for roads and from `rail_flags` for rail; a road is
+  one-way when an access restriction denies travel heading backward with no condition
+  (`oneway`); a rule without a range covers the whole segment;
   rules overlap freely; a missing level adds nothing. A range boundary is placed at its
   fraction of the segment's length on the WGS84 ellipsoid (each edge measured with the
   ellipsoid's two radii of curvature at its middle latitude, which equals the geodesic
@@ -367,6 +371,39 @@ reads no file.
   to positions on the original line and trims the spans; a span with no length left is
   dropped and counted. Most segments have no rules and lie inside the box; they pass as
   whole arrays, the rest one by one.
+- **Heights** (`citybake.heights`, values in `[heights]` of `bake.toml`): Overture has
+  no elevation of decks or tunnels, so every vertex of a segment gets a height derived
+  by rules, on the whole segments before clipping, in metres on the local plane. Targets
+  per edge: a bridge or a level above 0 at 6.5 m per level (a bridge without a level
+  3.0 m); a tunnel, indoor or covered edge below level 0, 8.0 m down per level; an
+  open edge below level 0 6.5 m down per level; else 0. A tunnel without a level below 0
+  is a passage at grade (through a building or a gate) and takes its level's target. Where two segments cross without
+  a shared connector, the higher-level deck is raised as a whole until its underside
+  (height minus 1.5 m, footways 0.6 m) clears the lower line by 5.0 m (roads), 6.0 m
+  (rail) or 2.5 m (footways), lowest level first. Vertices are joined into nodes through
+  the JSON copy of `connectors`. A deck that runs on through a node keeps its height
+  there (a road or rail deck its own, over a footway deck). Pins: portals (a tunnel
+  meeting anything else but a footway deck) at −6.5 m; junctions of three or more ground
+  edges, nodes between open and ground edges, the end of a road or rail deck or of a
+  tunnel where two or more roads or railways on the ground meet, and the end of any deck
+  or tunnel inside a line on the ground, at 0; footway decks at their height, also where
+  they meet a tunnel; nodes where only footways, paths, cycleways or steps on the ground
+  meet at their target. Steps never hold a deck height: they climb at their grade. Then two passes, each taking
+  every node's target within the largest lower and smallest upper bound over its paths
+  to pins (a path allows the sum of grade times length; two Dijkstra searches over the
+  nodes a height other than 0 can reach): first the decks, over road and rail edges only,
+  a line joining a deck that runs on reaching it along the deck only; then everything
+  else with the decks pinned. Where the bounds cross, the height is interpolated between
+  the two pins and the ramp is steeper than allowed. Highest grades: motorway 5 %, link
+  7 %, trunk and primary 6 %, other roads 8 %, rail 3.5 %, footways 8 %, steps 50 %.
+  Ramp ends are inserted as vertices; clipping interpolates heights at its points;
+  simplification keeps every vertex where the grade changes, so heights stay linear
+  between kept vertices. Last, every vertex of a footway, path or cycleway on the
+  ground lies at 0 unless it meets a deck it does not run under: footways beside a road
+  ramp stay on the ground, and only a footway's edge at a footbridge's end slopes.
+  Measured on Tokyo (release 2026-11-18.0): 302 ramps of roads other than footways and
+  40 of rail left steeper than their grade, where a portal or deck lies a few metres
+  from a junction; 3 007 nodes where a ramp did not fit with the first rules, 949 now.
 - **Water** (`citybake.layers.water`, registered as `water_areas` and `water_lines`, both
   reading the raw `water` type): features of subtype `physical` (bays, seas, shoals,
   waterfalls: they exist for labels and overlap the real water) and points are dropped;
@@ -465,7 +502,8 @@ compares each connector's stated position `at` with the fraction of geodesic len
 - `requirements-lock.txt`: every installed package with its exact version, written by
   `pip freeze --exclude-editable`.
 - `licences.toml`: the licence of every package and of the components bundled inside them.
-- `bake.toml`: the bake settings, written into every city file's header: `[format]`
+- `bake.toml`: the bake settings, written into every city file's header: `[heights]`
+  (the rules of the segment heights), `[format]`
   (unit 0.1 m, block edge 2 km, zstd level 19), `[tolerance_m]` per layer, `[buildings]`
   (minimum area and hole area, floor height, fallback height, `[buildings.class_height_m]`),
   `[segments]` (the road and rail classes to bake), `[green]` (forest source, land cover
@@ -574,6 +612,10 @@ compares each connector's stated position `at` with the fraction of geodesic len
 | 2026-11-23 | Segments stay whole; what changes along them is stored as spans between protected vertices | Cutting at boundaries multiplies features and breaks ribbons; vertex indices keep their meaning through clipping and simplification, fractions do not |
 | 2026-11-23 | Edge lengths from the ellipsoid's radii of curvature, `geographiclib` as the reference | One inverse problem per edge in Python took 11 s of Tokyo's bake; the radii give the same length to within 1e-6 on these edges, on whole arrays |
 | 2026-11-23 | A bridge deck is flat; the ramps lie on the lines that lead onto it | Ramps inside short footbridges drew them as peaks |
+| 2026-11-23 | Heights of road and rail vertices are computed by the bake and stored per vertex (`zs`), empty when a segment lies on the ground | The owner's decision: a game uses the same heights as the viewer; +51 KB for Tokyo on an emulation, against +62 KB for a height on every vertex |
+| 2026-11-23 | A tunnel without a negative level is a passage at grade; a deck running through a node keeps its height; footways on the ground do not ramp; steps are the way down | The owner's review: entrances and gates drawn as tunnels with trenches, saw teeth and spikes on footbridges (Tokyo: 400 spikes and dips over 1 m inside decks and footway ramps with the first rules, 208 after) |
+| 2026-11-23 | Ramps follow the data's connectors, not coordinates matched in file units | Coordinates see neither a side road joining mid-segment nor ends moved by clipping |
+| 2026-11-23 | Decks give way to a portal, a higher deck or a junction within their grade's reach; ramps lie on the approaches as far as they reach | Flat decks with ramps on approaches only left 1 410 road ramps in Tokyo steeper than their grade (bridges are mapped with their own descent, street corners lie 10 to 50 m past them); the two passes left 384 |
 | 2026-11-23 | The layers are named `segments`, `water_areas`, `water_lines` and `green_areas` | The names the layer changes use; the codes stay |
 | 2026-11-23 | Water polygons are clipped, then merged with `union_all`, then split | Clipping first keeps large sea pieces small and gives the same result; `coverage_union` would fail on overlapping water |
 | 2026-11-23 | Two registry entries for water, one module of rules | The registry maps one module to one layer; both layers read the same raw type |

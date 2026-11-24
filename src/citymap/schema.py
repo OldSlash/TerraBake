@@ -84,13 +84,16 @@ LAYER_COLUMNS: dict[int, tuple[LayerColumn, ...]] = {
         LayerColumn("height_source", pa.uint8()),
         LayerColumn("has_parts", pa.bool_()),
     ),
-    # segments: the class code (road or rail table by `kind`), the subclass code, and the
-    # spans as a flat list of (kind, value, first vertex, last vertex) per span; the kind
-    # code (road or rail) is the common column `kind`.
+    # segments: the class code (road or rail table by `kind`), the subclass code, the
+    # spans as a flat list of (kind, value, first vertex, last vertex) per span, the height
+    # of every vertex in decimetres (empty when every height is 0) and the one-way flag;
+    # the kind code (road or rail) is the common column `kind`.
     2: (
         LayerColumn("class", pa.uint8()),
         LayerColumn("subclass", pa.uint8()),
         LayerColumn("spans", LIST_INT32),
+        LayerColumn("zs", LIST_INT32),
+        LayerColumn("oneway", pa.bool_()),
     ),
 }
 
@@ -150,7 +153,7 @@ SUBCLASSES = {
     6: "alley",
     7: "cycle_crossing",
 }
-SPAN_KINDS = {1: "bridge", 2: "tunnel", 3: "order", 4: "width"}
+SPAN_KINDS = {1: "bridge", 2: "tunnel", 3: "order", 4: "width", 5: "indoor", 6: "covered"}
 
 # Code table of the water line layer (water polygons carry no kind)
 WATER_LINE_KINDS = {

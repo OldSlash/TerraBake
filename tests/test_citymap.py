@@ -36,6 +36,7 @@ from golden_cities import (
     full_city,
     green_bytes,
     handmade_bytes,
+    heights_wrong_bytes,
     layer,
     segments_bytes,
     segments_city,
@@ -165,9 +166,24 @@ def test_segment_read_back_with_spans() -> None:
     assert segments.columns["class"][rail] == 1
     assert segments.lists["spans"].of(rail).tolist() == [1, 0, 2, 5]
     # a negative order and a span kind no reader knows are kept as written
-    assert segments.lists["spans"].of(1).tolist() == [2, 0, 0, 3, 3, -2, 0, 3]
+    assert segments.lists["spans"].of(1).tolist() == [2, 0, 0, 3, 3, -2, 0, 3, 6, 0, 0, 3]
     assert segments.lists["spans"].of(2).tolist()[4:] == [9, 7, 0, 1]
-    assert segments.lists["spans"].of(3).tolist() == []
+    assert segments.lists["spans"].of(3).tolist() == [5, 0, 0, 1]  # an indoor span
+
+
+def test_segment_heights_and_one_way_read_back() -> None:
+    segments = read_city(GOLDEN / "segments.city.parquet").layers["segments"]
+    assert segments.lists["zs"].of(0).tolist() == [0, 33, 65, 65, 65, 0]
+    assert segments.lists["zs"].of(1).tolist() == [-65, -80, -80, -65]
+    assert segments.lists["zs"].of(2).tolist() == []  # every vertex on the ground
+    assert segments.columns["oneway"].tolist() == [True, False, True, False, False]
+
+
+def test_heights_of_the_wrong_length_are_refused() -> None:
+    data = (DAMAGED / "heights-wrong.city.parquet").read_bytes()
+    assert data == heights_wrong_bytes()  # feature 0 has six vertices and five heights
+    with pytest.raises(CityFileError, match="heights are neither empty nor one per vertex"):
+        read_city(data)
 
 
 def spans_city(spans: list[list[int]]) -> bytes:

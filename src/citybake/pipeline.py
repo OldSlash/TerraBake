@@ -31,6 +31,7 @@ STEP_ORDER = (
     "decode",
     "project",
     "spans",
+    "heights",
     "clip",
     "filter",
     "merge",

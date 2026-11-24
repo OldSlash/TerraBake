@@ -1,0 +1,427 @@
+"""Heights of road and rail vertices (`citybake.heights`) on small synthetic graphs: targets,
+clearance at crossings, decks and their approaches, portals, open approaches, junctions,
+grades, inserted ramp ends, and the settings."""
+
+from __future__ import annotations
+
+import random
+
+import numpy as np
+import pytest
+
+from citybake.errors import CitybakeError
+from citybake.heights import HeightLine, HeightResult, cumulative, is_one_way, set_heights
+from citybake.settings import BakeSettings, HeightSettings
+
+S = HeightSettings()
+BRIDGE, TUNNEL, ORDER, INDOOR = 1, 2, 3, 5
+
+
+def line(
+    points: list[tuple[float, float]],
+    spans: list[tuple[int, int, int, int]] | None = None,
+    connectors: list[tuple[str, float]] | None = None,
+    grade: float = S.grade_trunk_primary,
+    thickness: float = S.deck_thickness_m,
+    clearance: float = S.clearance_road_m,
+) -> HeightLine:
+    return HeightLine(
+        np.array(points, dtype=np.float64),
+        list(spans or []),
+        grade,
+        thickness,
+        clearance,
+        list(connectors or []),
+    )
+
+
+def straight(x0: float, x1: float, step: float = 10.0, y: float = 0.0) -> list[tuple[float, float]]:
+    xs = np.arange(x0, x1 + step / 2, step)
+    return [(float(x), y) for x in xs]
+
+
+def z_at(result: HeightResult, i: int, x: float) -> float:
+    xs = result.coords[i][:, 0]
+    return float(np.interp(x, xs, result.z[i]))
+
+
+def max_grade(result: HeightResult, i: int) -> float:
+    along = cumulative(result.coords[i])
+    dz = np.abs(np.diff(result.z[i]))
+    run = np.diff(along)
+    return float(np.max(np.where(run > 0, dz / np.where(run > 0, run, 1), 0))) if len(run) else 0.0
+
+
+# ------------------------------------------------------------------------------- targets
+
+
+def test_road_on_the_ground() -> None:
+    result = set_heights([line(straight(0, 100))], S)
+    assert np.all(result.z[0] == 0)
+
+
+def test_level_2_deck() -> None:
+    # a bridge with order 2 over its whole length, crossing nothing
+    result = set_heights([line(straight(0, 100), [(BRIDGE, 0, 0, 10), (ORDER, 2, 0, 10)])], S)
+    assert np.allclose(result.z[0], 13.0)
+
+
+def test_bridge_without_a_level() -> None:
+    result = set_heights([line(straight(0, 40), [(BRIDGE, 0, 0, 4)], grade=S.grade_light)], S)
+    assert np.allclose(result.z[0], 3.0)
+
+
+def test_indoor_below_level_0_is_a_tunnel() -> None:
+    passage = line(straight(0, 100), [(INDOOR, 0, 0, 10), (ORDER, -1, 0, 10)], grade=S.grade_light)
+    result = set_heights([passage], S)
+    assert np.allclose(result.z[0], -S.tunnel_depth_per_level_m)
+
+
+# ----------------------------------------------------------------------------- crossings
+
+
+def test_road_over_rail() -> None:
+    road = line([(0, 50), (100, 50)], [(BRIDGE, 0, 0, 1), (ORDER, 1, 0, 1)])
+    rail = line([(50, 0), (50, 100)], clearance=S.clearance_rail_m, grade=S.grade_rail)
+    result = set_heights([road, rail], S)
+    assert z_at(result, 0, 50) == pytest.approx(S.clearance_rail_m + S.deck_thickness_m)
+    assert result.counts["decks raised"] == 1
+    assert result.counts["clearances short"] == 0
+
+
+def test_three_levels_stacked() -> None:
+    rail = line([(500, 0), (500, 1000)], clearance=S.clearance_rail_m, grade=S.grade_rail)
+    decks = [
+        line([(0, 500 + k), (1000, 500 - k)], [(BRIDGE, 0, 0, 1), (ORDER, level, 0, 1)])
+        for k, level in ((-300, 1), (0, 2), (300, 3))
+    ]
+    result = set_heights([rail, *decks], S)
+    heights = [z_at(result, i, 500) for i in (1, 2, 3)]
+    assert heights[0] == pytest.approx(7.5)  # over rail
+    assert heights[1] == pytest.approx(7.5 + 6.5)  # over the level-1 road deck
+    assert heights[2] == pytest.approx(14.0 + 6.5)
+    assert result.counts["decks raised"] == 3
+    assert result.counts["crossings checked"] == 6
+
+
+# ------------------------------------------------------------------------ decks and ramps
+
+
+def approach_and_deck(
+    approach_length: float, grade: float, junction_at: float | None = None
+) -> list[HeightLine]:
+    """A road along x from -approach_length to 0, joined end to end at 0 to a level-1 bridge
+    from 0 to 300; with `junction_at`, a side road meets the approach there."""
+    lines = [
+        line(
+            straight(-approach_length, 0),
+            connectors=[("c-west", 0.0), ("c-deck", 1.0)],
+            grade=grade,
+        ),
+        line(
+            straight(0, 300),
+            [(BRIDGE, 0, 0, 30), (ORDER, 1, 0, 30)],
+            connectors=[("c-deck", 0.0), ("c-east", 1.0)],
+            grade=grade,
+        ),
+    ]
+    if junction_at is not None:
+        at = (junction_at + approach_length) / approach_length
+        lines[0].connectors.append(("c-side", at))
+        lines.append(line([(junction_at, 0), (junction_at, -80)], connectors=[("c-side", 0.0)]))
+        lines.append(line([(junction_at, 0), (junction_at, 80)], connectors=[("c-side", 0.0)]))
+    return lines
+
+
+def test_ramp_on_the_approach() -> None:
+    result = set_heights(approach_and_deck(200, S.grade_trunk_primary), S)
+    assert np.allclose(result.z[1], 6.5)  # the deck is flat over its span
+    need = 6.5 / S.grade_trunk_primary
+    assert z_at(result, 0, -need - 1) == pytest.approx(0, abs=1e-6) and z_at(
+        result, 0, -need / 2
+    ) == pytest.approx(3.25)
+    assert max_grade(result, 0) <= S.grade_trunk_primary + 1e-9
+
+
+def test_long_ramp() -> None:
+    result = set_heights(approach_and_deck(300, S.grade_motorway), S)
+    # the ramp is 6.5 m at 5 %: 130 m long
+    assert z_at(result, 0, -130) == pytest.approx(0, abs=1e-6)
+    assert z_at(result, 0, -129) > 0
+    assert max_grade(result, 0) <= S.grade_motorway + 1e-9
+
+
+def test_ramp_over_two_segments() -> None:
+    g = S.grade_motorway
+    lines = [
+        line(straight(-260, -60), connectors=[("a", 0.0), ("b", 1.0)], grade=g),
+        line(straight(-60, 0), connectors=[("b", 0.0), ("c", 1.0)], grade=g),
+        line(
+            straight(0, 300),
+            [(BRIDGE, 0, 0, 30), (ORDER, 1, 0, 30)],
+            connectors=[("c", 0.0)],
+            grade=g,
+        ),
+    ]
+    result = set_heights(lines, S)
+    # the ramp is 130 m long: all of the 60 m segment and 70 m of the 200 m one
+    assert z_at(result, 0, -130) == pytest.approx(0, abs=1e-9)
+    assert z_at(result, 0, -60) == pytest.approx(6.5 - 60 * g)
+    assert z_at(result, 1, -60) == pytest.approx(6.5 - 60 * g)
+    assert max(max_grade(result, 0), max_grade(result, 1)) <= g + 1e-9
+
+
+def test_junction_stops_a_ramp_and_the_deck_comes_down() -> None:
+    # a side road meets the approach 40 m before the deck; the approach is on the ground
+    # there, and the deck comes down within its end to meet it at the grade
+    g = S.grade_motorway
+    result = set_heights(approach_and_deck(200, g, junction_at=-40), S)
+    assert z_at(result, 0, -40) == pytest.approx(0, abs=1e-6)
+    assert z_at(result, 1, 0) == pytest.approx(40 * g)
+    assert z_at(result, 1, 300) == pytest.approx(6.5)
+    assert max(max_grade(result, 0), max_grade(result, 1)) <= g + 1e-9
+    assert result.counts["nodes where a ramp did not fit"] == 0
+
+
+def test_deck_into_a_tunnel() -> None:
+    g = S.grade_motorway
+    spans = [(BRIDGE, 0, 0, 40), (ORDER, 1, 0, 40), (TUNNEL, 0, 40, 80), (ORDER, -1, 40, 80)]
+    result = set_heights([line(straight(0, 800), spans, grade=g)], S)
+    assert z_at(result, 0, 400) == pytest.approx(-S.portal_depth_m)  # the portal
+    assert z_at(result, 0, 100) == pytest.approx(6.5)  # the deck before its descent
+    assert z_at(result, 0, 400 - 6.5 / g) == pytest.approx(0, abs=1e-6)
+    visible = result.coords[0][:, 0] <= 400
+    along = cumulative(result.coords[0])[visible]
+    grades = np.abs(np.diff(result.z[0][visible])) / np.diff(along)
+    assert grades.max() <= g + 1e-9
+
+
+def test_underpass() -> None:
+    lines = [
+        line(straight(-100, 0), connectors=[("w", 0.0), ("a", 1.0)]),
+        line(straight(0, 300), [(ORDER, -1, 0, 30)], connectors=[("a", 0.0), ("b", 1.0)]),
+        line(straight(300, 400), connectors=[("b", 0.0), ("e", 1.0)]),
+    ]
+    result = set_heights(lines, S)
+    assert z_at(result, 1, 0) == pytest.approx(0, abs=1e-6)
+    assert z_at(result, 1, 300) == pytest.approx(0, abs=1e-6)
+    assert z_at(result, 1, 150) == pytest.approx(-S.open_depth_per_level_m)
+    assert max_grade(result, 1) <= S.grade_trunk_primary + 1e-9
+
+
+def test_deck_ending_at_a_street_junction_comes_down_to_it() -> None:
+    lines = [
+        line(straight(0, 300), [(BRIDGE, 0, 0, 30)], connectors=[("j", 1.0)], grade=S.grade_road),
+        line([(300, 0), (400, 0)], connectors=[("j", 0.0)], grade=S.grade_road),
+        line([(300, 0), (300, 100)], connectors=[("j", 0.0)], grade=S.grade_road),
+    ]
+    result = set_heights(lines, S)
+    assert z_at(result, 0, 300) == pytest.approx(0, abs=1e-6)
+    assert z_at(result, 0, 300 - S.low_bridge_m / S.grade_road) == pytest.approx(S.low_bridge_m)
+    assert np.all(result.z[1] == 0) and np.all(result.z[2] == 0)
+
+
+def walkway(
+    points: list[tuple[float, float]],
+    spans: list[tuple[int, int, int, int]] | None = None,
+    connectors: list[tuple[str, float]] | None = None,
+    steps: bool = False,
+) -> HeightLine:
+    """A footway, or with `steps` a flight of steps."""
+    return HeightLine(
+        np.array(points, dtype=np.float64),
+        list(spans or []),
+        S.grade_steps if steps else S.grade_light,
+        S.light_deck_thickness_m,
+        S.clearance_light_m,
+        list(connectors or []),
+        steps,
+    )
+
+
+def footbridge(x1: float = 30, connectors: list[tuple[str, float]] | None = None) -> HeightLine:
+    """A level-1 footbridge from x 0 to `x1` along y 0, a vertex every 10 m."""
+    n = int(x1 // 10)
+    return walkway(straight(0, x1), [(BRIDGE, 0, 0, n), (ORDER, 1, 0, n)], connectors)
+
+
+def test_a_footway_deck_holds_its_height_and_a_footway_end_slopes_in_one_edge() -> None:
+    lines = [
+        footbridge(connectors=[("f", 1.0)]),
+        walkway(straight(30, 60), connectors=[("f", 0.0)]),
+    ]
+    result = set_heights(lines, S)
+    assert np.allclose(result.z[0], 6.5)
+    # the footway's end at the deck holds the deck's height, the rest stays on the ground
+    assert result.z[1].tolist() == pytest.approx([6.5, 0.0, 0.0, 0.0])
+
+
+def test_footbridge_with_stairs() -> None:
+    lines = [
+        footbridge(connectors=[("f", 1.0)]),
+        walkway(
+            straight(30, 50),
+            [(BRIDGE, 0, 0, 2), (ORDER, 1, 0, 2)],
+            connectors=[("f", 0.0), ("s", 1.0)],
+            steps=True,
+        ),
+        walkway([(50, -20), (50, 0), (50, 20)], connectors=[("s", 0.5)]),
+    ]
+    result = set_heights(lines, S)
+    assert np.allclose(result.z[0], 6.5)
+    # the steps go down at their grade from the deck to the sidewalk
+    assert z_at(result, 1, 30) == pytest.approx(6.5)
+    assert z_at(result, 1, 50) == pytest.approx(0, abs=1e-6)
+    assert z_at(result, 1, 40) == pytest.approx(10 * S.grade_steps)
+    assert np.all(result.z[2] == 0)
+
+
+def test_footbridge_ending_inside_a_sidewalk() -> None:
+    lines = [
+        footbridge(connectors=[("e", 1.0)]),
+        walkway([(30, -20), (30, 0), (30, 20)], connectors=[("e", 0.5)]),
+    ]
+    result = set_heights(lines, S)
+    assert result.z[0].tolist() == pytest.approx([6.5, 6.5, 6.5, 0.0])
+    assert np.all(result.z[1] == 0)
+
+
+@pytest.mark.parametrize("other", ["road", "tunnel"])
+def test_footbridge_over_a_shared_vertex(other: str) -> None:
+    if other == "road":
+        meeting = line([(30, -50), (30, 0)], connectors=[("v", 1.0)], grade=S.grade_road)
+    else:
+        meeting = line(
+            [(30, 0), (30, 50), (30, 100)],
+            [(TUNNEL, 0, 0, 2), (ORDER, -1, 0, 2)],
+            connectors=[("v", 0.0)],
+        )
+    result = set_heights([footbridge(60, connectors=[("v", 0.5)]), meeting], S)
+    assert np.allclose(result.z[0], 6.5)
+
+
+def test_sidewalks_stay_on_the_ground() -> None:
+    lines = [
+        footbridge(connectors=[("e", 1.0)]),
+        walkway(straight(30, 70), connectors=[("e", 0.0), ("j", 1.0)]),
+        walkway([(70, 0), (70, 40)], connectors=[("j", 0.0)]),
+        walkway([(70, 0), (110, 0)], connectors=[("j", 0.0)]),
+    ]
+    result = set_heights(lines, S)
+    assert result.z[1].tolist() == pytest.approx([6.5, 0, 0, 0, 0])
+    assert np.all(result.z[2] == 0) and np.all(result.z[3] == 0)
+
+
+def test_passage_through_a_gate() -> None:
+    lines = [
+        walkway(straight(0, 30), connectors=[("a", 1.0)]),
+        walkway(straight(30, 50), [(TUNNEL, 0, 0, 2)], connectors=[("a", 0.0), ("b", 1.0)]),
+        walkway(straight(50, 80), connectors=[("b", 0.0)]),
+    ]
+    result = set_heights(lines, S)
+    assert all(np.all(z == 0) for z in result.z)
+
+
+def test_a_tunnel_below_level_0_still_has_its_portal() -> None:
+    spans = [(TUNNEL, 0, 3, 6), (ORDER, -1, 3, 6)]
+    result = set_heights([line(straight(0, 600, step=100), spans, grade=S.grade_road)], S)
+    assert z_at(result, 0, 300) == pytest.approx(-S.portal_depth_m)
+
+
+def test_a_ramp_joining_a_viaduct_does_not_pull_it_down() -> None:
+    g = S.grade_motorway
+    lines = [
+        line(
+            straight(0, 400),
+            [(BRIDGE, 0, 0, 40), (ORDER, 1, 0, 40)],
+            connectors=[("m", 0.5)],
+            grade=g,
+        ),
+        # an on-ramp on the ground, joining the viaduct at its middle, 30 m from a junction
+        line([(200, 30), (200, 0)], connectors=[("j", 0.0), ("m", 1.0)], grade=g),
+        line([(150, 30), (250, 30)], connectors=[("j", 0.5)]),
+    ]
+    result = set_heights(lines, S)
+    assert np.allclose(result.z[0], 6.5)
+    assert result.counts["nodes where a ramp did not fit"] == 0 or max_grade(result, 1) > g
+
+
+# ---------------------------------------------------------------------- ramp ends, random
+
+
+def test_ramp_end_is_inserted_on_a_long_edge() -> None:
+    lines = [
+        line([(-500, 0), (0, 0)], connectors=[("a", 1.0)]),
+        line([(0, 0), (300, 0)], [(BRIDGE, 0, 0, 1), (ORDER, 1, 0, 1)], connectors=[("a", 0.0)]),
+    ]
+    result = set_heights(lines, S)
+    xs = result.coords[0][:, 0].round(6).tolist()
+    start = -6.5 / S.grade_trunk_primary
+    assert xs == [-500, round(start, 6), 0]
+    assert result.counts["ramp ends inserted"] == 1
+    assert result.new_index[0].tolist() == [0, 2]
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_no_ramp_on_a_free_line_is_steeper_than_its_grade(seed: int) -> None:
+    rng = random.Random(seed)
+    n = rng.randint(4, 30)
+    xs = np.cumsum([0.0] + [rng.uniform(3, 120) for _ in range(n - 1)])
+    points = [(float(x), rng.uniform(-1, 1)) for x in xs]
+    a = rng.randint(0, n - 2)
+    b = rng.randint(a + 1, n - 1)
+    spans = [(BRIDGE, 0, a, b), (ORDER, rng.randint(0, 3), a, b)]
+    result = set_heights([line(points, spans)], S)
+    assert max_grade(result, 0) <= S.grade_trunk_primary + 1e-9
+    assert result.counts["nodes where a ramp did not fit"] == 0
+
+
+# ------------------------------------------------------------------------------- settings
+
+
+def test_height_per_level_changed() -> None:
+    settings = BakeSettings.from_mapping(
+        {
+            "tolerance_m": {"buildings": 0.3, "segments": 1.0, "water": 1.0, "green": 2.0},
+            "heights": {"height_per_level_m": 7.0},
+        }
+    )
+    result = set_heights(
+        [line(straight(0, 100), [(BRIDGE, 0, 0, 10), (ORDER, 1, 0, 10)])], settings.heights
+    )
+    assert np.allclose(result.z[0], 7.0)
+    assert settings.as_dict()["heights"]["height_per_level_m"] == 7.0
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        {"clearance_road_m": -1.0},
+        {"grade_motorway": 0.0},
+        {"no_such_key": 1.0},
+        {"low_bridge_m": "3"},
+    ],
+)
+def test_bad_height_settings_are_refused(table: dict[str, object]) -> None:
+    with pytest.raises(CitybakeError, match="heights"):
+        BakeSettings.from_mapping(
+            {
+                "tolerance_m": {"buildings": 0.3, "segments": 1.0, "water": 1.0, "green": 2.0},
+                "heights": table,
+            }
+        )
+
+
+# -------------------------------------------------------------------------------- one-way
+
+
+def test_one_way_needs_an_unconditional_backward_restriction() -> None:
+    backward = '[{"access_type": "denied", "when": {"heading": "backward"}, "between": null}]'
+    bicycles = (
+        '[{"access_type": "denied", "when": {"heading": "backward", "mode": ["bicycle"]},'
+        ' "between": null}]'
+    )
+    assert is_one_way(backward)
+    assert not is_one_way(bicycles)
+    assert not is_one_way(None)
+    assert not is_one_way("not json")

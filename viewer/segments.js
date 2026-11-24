@@ -1,13 +1,11 @@
-// Road and rail ribbons from the segment layer: a flat strip along each line, as wide as
-// its width span or its class's width, with mitred joins. A bridge stretch is raised by a
-// fixed step per drawing order (at least one step) and tinted, as one flat deck; the
-// lines that lead onto it rise to it over their last edge. A tunnel stretch is left out.
+// Road and rail ribbons from the segment layer: a strip along each line, as wide as its
+// width span or its class's width, with mitred joins, every vertex at the height the file
+// gives it (`zs`, decimetres; none means on the ground). Bridge stretches are tinted; a
+// tunnel stretch is left out; a stretch below the ground outside a tunnel lies flat on it.
 // Pure functions over the reader's arrays, so they are tested under Node.
 
 import { ROAD_CLASSES, RAIL_CLASSES, SPAN_FIELDS } from './reader.js'
 
-export const BRIDGE_STEP_M = 6 // height of one drawing order
-export const RAMP_M = 25 // ramp within a deck whose end nothing continues
 export const MITER_LIMIT = 2.5
 const BRIDGE = 1
 const TUNNEL = 2
@@ -83,10 +81,12 @@ export function edgeStates (layer, f) {
   return edges
 }
 
-const isDeck = state => state.bridge && !state.tunnel
-
-export function deckHeight (state) {
-  return BRIDGE_STEP_M * Math.max(1, state.order)
+/** The height in metres of every vertex of a feature, over all its parts. */
+export function vertexHeights (layer, f) {
+  const n = layer.vertexOffsets[layer.partOffsets[f + 1]] - layer.vertexOffsets[layer.partOffsets[f]]
+  const zs = layer.columns.zs ? layer.columns.zs[f] : null
+  if (!zs || zs.length !== n) return new Array(n).fill(0)
+  return zs.map(v => Number(v) / 10)
 }
 
 // Unit miter direction and scale at each vertex of one part (x, y in metres, y north).
@@ -116,61 +116,6 @@ function miters (xs, ys) {
     out.push({ x: mx, y: my, scale: Math.min(1 / Math.max(cos, 1e-6), MITER_LIMIT) })
   }
   return out
-}
-
-function key (x, y) {
-  return `${x},${y}`
-}
-
-/**
- * The points where lines meet, over the given features: for each line-end vertex (in file
- * units) the number of line ends there and the highest bridge deck that touches it.
- */
-export function junctions (layer, features) {
-  const found = new Map()
-  const at = (v) => {
-    const k = key(layer.x[v], layer.y[v])
-    if (!found.has(k)) found.set(k, { ends: 0, deck: 0 })
-    return found.get(k)
-  }
-  for (const f of features) {
-    const edges = edgeStates(layer, f)
-    const v0 = layer.vertexOffsets[layer.partOffsets[f]]
-    for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
-      const first = layer.vertexOffsets[p]
-      const last = layer.vertexOffsets[p + 1] - 1
-      if (last <= first) continue
-      const a = at(first)
-      const b = at(last)
-      a.ends++
-      b.ends++
-      const e0 = edges[first - v0]
-      const e1 = edges[last - 1 - v0]
-      if (isDeck(e0)) a.deck = Math.max(a.deck, deckHeight(e0))
-      if (isDeck(e1)) b.deck = Math.max(b.deck, deckHeight(e1))
-    }
-  }
-  return found
-}
-
-/**
- * Height of every vertex of one part: the highest deck of the bridge edges beside it in
- * its own line or, at a line end, of any line that ends there. A non-bridge edge next to
- * a raised vertex is a ramp onto the bridge.
- */
-function partHeights (edges, a, n, layer, v0, meet) {
-  const h = new Array(n).fill(0)
-  for (let i = 0; i < n; i++) {
-    const before = i > 0 ? edges[a + i - 1] : null
-    const after = i < n - 1 ? edges[a + i] : null
-    let height = Math.max(before && isDeck(before) ? deckHeight(before) : 0, after && isDeck(after) ? deckHeight(after) : 0)
-    if (i === 0 || i === n - 1) {
-      const j = meet.get(key(layer.x[v0 + a + i], layer.y[v0 + a + i]))
-      if (j) height = Math.max(height, j.deck)
-    }
-    h[i] = height
-  }
-  return h
 }
 
 export function newBuffer () {
@@ -208,10 +153,9 @@ function strip (buffer, points, colour) {
  * above it (bridge decks and the ramps onto them), each as { positions: Float32Array,
  * colours: Uint8Array, index: Uint32Array, triangles }.
  */
-export function segmentGeometry (layer, features, unit, hidden = new Set(), meet = null) {
-  meet = meet || junctions(layer, features)
+export function segmentGeometry (layer, features, unit, hidden = new Set()) {
   const groups = new Map()
-  const counts = { stretches: 0, raised: 0, tunnels: 0, hidden: 0, dangling: 0 }
+  const counts = { stretches: 0, raised: 0, tunnels: 0, hidden: 0 }
   for (const f of features) {
     const kind = layer.kind[f]
     const style = segmentStyle(kind, layer.columns.class ? layer.columns.class[f] : 0)
@@ -219,18 +163,20 @@ export function segmentGeometry (layer, features, unit, hidden = new Set(), meet
     if (!groups.has(style.name)) groups.set(style.name, { rank: style.rank, group: style.group, ground: newBuffer(), raised: newBuffer() })
     const target = groups.get(style.name)
     const edges = edgeStates(layer, f)
+    const heights = vertexHeights(layer, f)
     const v0 = layer.vertexOffsets[layer.partOffsets[f]]
     for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
       const a = layer.vertexOffsets[p] - v0
       const b = layer.vertexOffsets[p + 1] - v0 // one past the part's last vertex
       const xs = []
       const ys = []
+      const h = []
       for (let v = a; v < b; v++) {
         xs.push(layer.x[v0 + v] * unit)
         ys.push(layer.y[v0 + v] * unit)
+        h.push(Math.max(heights[v], 0)) // below the ground outside a tunnel: flat on it
       }
       const m = miters(xs, ys)
-      const h = partHeights(edges, a, b - a, layer, v0, meet)
       const raised = e => h[e - a] > 0 || h[e - a + 1] > 0
       const same = (e, s, up) => edges[e].tunnel === s.tunnel && edges[e].width === s.width && edges[e].bridge === s.bridge && raised(e) === up
       let e = a
@@ -252,13 +198,7 @@ export function segmentGeometry (layer, features, unit, hidden = new Set(), meet
           }
           if (up) {
             counts.raised++
-            if (isDeck(s)) {
-              // a deck end that no other line continues comes down within the deck
-              const free = v => (meet.get(key(layer.x[v0 + v], layer.y[v0 + v])) || { ends: 1 }).ends < 2
-              if (e === a && free(e)) { rampAt(points, 0, 1); counts.dangling++ }
-              if (last + 1 === b - 1 && free(last + 1)) { rampAt(points, points.length - 1, -1); counts.dangling++ }
-            }
-            strip(target.raised, points, isDeck(s) ? bridgeTint(style.colour) : style.colour)
+            strip(target.raised, points, s.bridge ? bridgeTint(style.colour) : style.colour)
           } else {
             strip(target.ground, points, style.colour)
           }
@@ -272,19 +212,6 @@ export function segmentGeometry (layer, features, unit, hidden = new Set(), meet
     byClass.set(name, { rank: g.rank, group: g.group, ground: pack(g.ground), raised: pack(g.raised) })
   }
   return { byClass, counts }
-}
-
-// Bring the end point at index i down to the ground, with a point at its height RAMP_M
-// (or half the end edge, if shorter) along the stretch.
-function rampAt (points, i, step) {
-  const end = points[i]
-  const next = points[i + step]
-  const len = Math.hypot(next.x - end.x, next.z - end.z)
-  const t = len > 0 ? Math.min(RAMP_M, len / 2) / len : 0.5
-  const mid = { x: end.x + (next.x - end.x) * t, z: end.z + (next.z - end.z) * t, y: end.y, ox: next.ox, oz: next.oz }
-  end.y = 0
-  if (step > 0) points.splice(1, 0, mid)
-  else points.splice(points.length - 1, 0, mid)
 }
 
 export function pack (buffer) {
