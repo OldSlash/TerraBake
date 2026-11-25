@@ -1,0 +1,54 @@
+cityterrain-dump 0
+header attribution "Example credit for fine"
+header block_m 10
+header block_min.0 0
+header block_min.1 0
+header blocks_x 1
+header box.0 10
+header box.1 f64:4048ffffffffd26b
+header box.2 f64:40240012481f7d24
+header box.3 f64:40490002f22c9263
+header cell_m 5
+header extent_m.0 0
+header extent_m.1 0
+header extent_m.2 10
+header extent_m.3 10
+header first_point.0 0
+header first_point.1 0
+header format "cityterrain"
+header format_version 0
+header height_unit_m f64:3fb999999999999a
+header points_x 3
+header points_y 3
+header provider.fetched "2099-01-01"
+header provider.name "example"
+header provider.version "1"
+header row_groups.0.block 0
+header row_groups.0.crc32 3587920621
+header row_groups.0.length 139
+header row_groups.0.rows 1
+header row_groups.0.start 4
+header settings.cell_m 5
+header settings.height_unit_m f64:3fb999999999999a
+header settings.zstd_level 19
+header sources.0.credit "Example credit for fine"
+header sources.0.datum "Example datum"
+header sources.0.key "fine"
+header sources.0.kind "bare-earth"
+header sources.0.licence "Example licence"
+header sources.0.name "Example elevation fine"
+header sources.0.points 8
+header sources.0.producer "Example producer"
+header sources.0.resolution_m 5
+header system.ellipsoid "WGS84"
+header system.latitude_of_origin 50
+header system.longitude_of_origin 10
+header system.projection "transverse-mercator"
+header system.scale_factor 1
+header tile.i 0
+header tile.j 0
+header tile.mode "point"
+header tile.size_m 10
+header tool.name "citybake"
+header tool.version "0.1.0"
+block 0 points 3 3 min 0 max 31 sum 148 crc32 1579960707 sources 0:1 1:8

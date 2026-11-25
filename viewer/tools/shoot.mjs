@@ -11,8 +11,9 @@
 //            --timeout 60  --compare <folder of accepted images>  --no-repeat
 //            --hide footway,path  --terrain (the map draped on the area's terrain file)
 //            --markings (road markings drawn)  --set (the area's tile set, `set` in
-//            views.json, instead of its joined file; the same picture names)  --tiles
-//            (the borders of the loaded tiles drawn, &tiles=1)
+//            views.json, instead of its joined file; the same picture names; with
+//            --terrain on its terrain tiles)  --tiles (the borders of the loaded tiles
+//            drawn, &tiles=1)
 //
 // --compare counts the pixels that differ from the accepted image of the same name, over
 // the whole picture; any difference fails the view. With --set the counters box is left
@@ -64,7 +65,6 @@ export function parseArgs (argv) {
     else throw new Error(`unknown option ${a}`)
   }
   if (!args.all && !args.area) throw new Error('give --all or --area <name>')
-  if (args.set && args.terrain) throw new Error('--set and --terrain: a tile set is drawn without terrain')
   return args
 }
 
@@ -205,7 +205,11 @@ async function main () {
         record.indexSha256 = first.viewer?.sha256 || null
         record.tilesLoaded = first.viewer?.tiles ? first.viewer.tiles.loaded.length : null
       }
-      if (args.terrain) {
+      if (args.terrain && args.set) {
+        // a set's terrain: its index (named above) and the terrain tiles the page loaded
+        record.terrainTilesLoaded = first.viewer?.terrain ? first.viewer.terrain.tiles : null
+        record.terrainSources = first.viewer?.terrain ? first.viewer.terrain.sources : null
+      } else if (args.terrain) {
         const terrainFile = terrainFileOf(shot)
         const path = join(repo, terrainFile)
         record.terrainFile = terrainFile

@@ -2,10 +2,11 @@
 and terrain file present: the Python readers (`citybake dump`) and the viewer's readers
 under Node (`node viewer/tools/dump.mjs`).
 
-The baked files are every city file in data/baked/ (the joined files among them) and the
-city tiles of every tile set there: of a point set (`data/baked/<area>/`) or a grid strip
-(`data/baked/grid/<strip>/`) whose index has a city part, every tile when it lists at most
-100, otherwise 100 drawn with a fixed seed, the same on every run."""
+The baked files are every city and terrain file in data/baked/ (the joined files among them)
+and the city and terrain tiles of every tile set there: of a point set (`data/baked/<area>/`)
+or a grid strip (`data/baked/grid/<strip>/`) whose index has a city or terrain part, every
+tile when it lists at most 100, otherwise 100 drawn with a fixed seed, the same on every
+run."""
 
 from __future__ import annotations
 
@@ -27,23 +28,23 @@ TILES_PER_SET = 100
 SEED = 26
 
 
-def set_folders(baked: Path) -> list[Path]:
-    """The point sets and grid strip folders under `baked` whose index has a city part."""
+def set_folders(baked: Path, part: str = "city") -> list[Path]:
+    """The point sets and grid strip folders under `baked` whose index has the part."""
     found: list[Path] = []
     if not baked.is_dir():
         return found
     for path in [*sorted(baked.glob("*/index.json")), *sorted(baked.glob("grid/*/index.json"))]:
         index = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(index, dict) and "city" in index:
+        if isinstance(index, dict) and part in index:
             found.append(path.parent)
     return found
 
 
-def set_tiles(folder: Path) -> list[Path]:
-    """The city tiles of a set to dump: every tile of a set of up to 100 tiles, else 100
-    drawn with a fixed seed, in the index's order."""
+def set_tiles(folder: Path, part: str = "city") -> list[Path]:
+    """The city (or terrain) tiles of a set to dump: every tile of a set of up to 100
+    tiles, else 100 drawn with a fixed seed, in the index's order."""
     index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
-    files = [folder / str(entry["file"]) for entry in index["city"].get("tiles", [])]
+    files = [folder / str(entry["file"]) for entry in index[part].get("tiles", [])]
     if len(files) <= TILES_PER_SET:
         return files
     drawn = np.random.default_rng(SEED).choice(len(files), TILES_PER_SET, replace=False)
@@ -59,10 +60,12 @@ def city_files(baked: Path = BAKED) -> list[Path]:
     return files
 
 
-def terrain_files() -> list[Path]:
+def terrain_files(baked: Path = BAKED) -> list[Path]:
     files = sorted(GOLDEN.glob("*.terrain.parquet"))
-    if BAKED.is_dir():
-        files += sorted(BAKED.glob("*.terrain.parquet"))
+    if baked.is_dir():
+        files += sorted(baked.glob("*.terrain.parquet"))
+        for folder in set_folders(baked, "terrain"):
+            files += set_tiles(folder, "terrain")
     return files
 
 
@@ -108,9 +111,46 @@ def test_both_readers_agree(path: Path) -> None:
 
 
 @pytest.mark.skipif(NODE is None, reason="needs Node to run the viewer's reader")
-@pytest.mark.parametrize("path", terrain_files(), ids=lambda p: p.name)
+@pytest.mark.parametrize("path", terrain_files(), ids=shown)
 def test_both_readers_agree_on_terrain(path: Path) -> None:
+    """Scenarios: Baked terrain files checked; Terrain tiles checked."""
     compare(path)
+
+
+def test_terrain_tiles_listed(tmp_path: Path) -> None:
+    """The terrain tiles of a set are among the files both readers dump."""
+    baked = tmp_path / "baked"
+    folder = baked / "kamikochi"
+    (folder / "tiles").mkdir(parents=True)
+    entries = []
+    for i, j in [(0, 0), (1, 0)]:
+        name = f"tiles/{i}_{j}.terrain.parquet"
+        shutil.copy(GOLDEN / "tile_west.terrain.parquet", folder / name)
+        entries.append({"i": i, "j": j, "file": name})
+    (folder / "index.json").write_text(
+        json.dumps({"terrain": {"tiles": entries}}), encoding="utf-8"
+    )
+    files = terrain_files(baked)
+    assert [f for f in files if f.is_relative_to(folder)] == [
+        folder / "tiles" / "0_0.terrain.parquet",
+        folder / "tiles" / "1_0.terrain.parquet",
+    ]
+
+
+@pytest.mark.skipif(NODE is None, reason="needs Node to run the viewer's reader")
+def test_terrain_tile_variants_rejected_by_the_viewer(tmp_path: Path) -> None:
+    """Scenario: Terrain tile variants rejected (the viewer's reader)."""
+    from test_terrain_tiles import write_variants
+
+    for name in write_variants(tmp_path):
+        result = subprocess.run(
+            [NODE, str(REPO / "viewer" / "tools" / "dump.mjs"), str(tmp_path / name)],  # type: ignore[list-item]
+            capture_output=True,
+            check=False,
+            timeout=60,
+        )
+        assert result.returncode == 1, name
+        assert b"CityFileError" in result.stderr or b"error" in result.stderr, name
 
 
 @pytest.mark.skipif(NODE is None, reason="needs Node to run the viewer's reader")

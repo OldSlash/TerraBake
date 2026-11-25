@@ -1,10 +1,15 @@
-"""The terrain file: a grid of ground heights for one area, beside its city file.
+"""The terrain file: a grid of ground heights for one area, beside its city file, or for one
+tile of a set, beside its city tile.
 
 The format is specified in `openspec/specs/terrain-file-format/spec.md`. One Parquet file,
 one row and one row group per square block of points; each row holds the block number,
 the block's heights as differences along its rows, and the source of every point. The
 header is a JSON object under the key `cityterrain`, with the CRC-32 of each row group.
 The footer is checked and rebuilt by the same code as the city file's.
+
+A terrain tile file (its header holds a `tile` object) covers the closed square of its
+tile, (n / cell + 1)² points with both borders, and holds them in one block, number 0:
+`block_m` is the tile edge, `blocks_x` 1 and `block_min` the tile's (i, j).
 """
 
 from __future__ import annotations
@@ -182,6 +187,73 @@ def _blocks(
             )
 
 
+TILE_MODES = ("point", "grid")
+
+
+def tile_points(size_m: float, cell_m: float) -> int:
+    """Points per tile edge, n / cell: the spacing must divide the tile edge."""
+    if not (math.isfinite(cell_m) and cell_m > 0 and math.isfinite(size_m) and size_m > 0):
+        raise CitymapError(f"spacing {cell_m} and tile edge {size_m} must be above 0")
+    k = round(size_m / cell_m)
+    if k < 1 or abs(k * cell_m - size_m) > 1e-9 * size_m:
+        raise CitymapError(
+            f"the spacing cell_m {cell_m} m does not divide the tile edge {size_m} m"
+        )
+    return k
+
+
+def tile_problem(header: Mapping[str, Any]) -> str | None:
+    """What is wrong with a terrain tile header's `tile` object and the grid and block
+    fields it fixes, or None. Only for a header that holds `tile`."""
+    tile = header.get("tile")
+    if not isinstance(tile, dict):
+        return "header field tile is not an object"
+    if tile.get("mode") not in TILE_MODES:
+        return f"header field tile.mode is {tile.get('mode')!r}, not point or grid"
+    if tile["mode"] == "grid":
+        if not _is_int(tile.get("strip")):
+            return "a grid tile's header field tile.strip is not a whole number"
+    elif "strip" in tile:
+        return "a point tile's header holds tile.strip"
+    for name in ("i", "j"):
+        if not _is_int(tile.get(name)):
+            return f"header field tile.{name} is not a whole number"
+    size: Any = tile.get("size_m")
+    if not _is_number(size) or size <= 0:
+        return "header field tile.size_m is not a number above 0"
+    cell: Any = header.get("cell_m")
+    if not _is_number(cell) or cell <= 0:
+        return "header field cell_m is not a number above 0"
+    try:
+        k = tile_points(float(size), float(cell))
+    except CitymapError as error:
+        return str(error)
+    i, j, n = tile["i"], tile["j"], float(size)
+    if header.get("extent_m") != [i * n, j * n, (i + 1) * n, (j + 1) * n]:
+        return f"header field extent_m is not the square of tile ({i}, {j})"
+    if header.get("first_point") != [i * k, j * k]:
+        return f"header field first_point is not [{i * k}, {j * k}], tile ({i}, {j})'s first point"
+    if header.get("points_x") != k + 1 or header.get("points_y") != k + 1:
+        return f"header fields points_x and points_y are not {k + 1}, n / cell_m + 1"
+    if header.get("block_m") != size:
+        return "header field block_m is not the tile edge tile.size_m"
+    if header.get("blocks_x") != 1 or header.get("block_min") != [i, j]:
+        return f"header fields blocks_x and block_min are not 1 and [{i}, {j}]"
+    return None
+
+
+def _layout(
+    header: Mapping[str, Any], points_x: int, points_y: int
+) -> list[tuple[int, slice, slice]]:
+    """The blocks of a grid in number order (number, rows, columns): one block holding every
+    point for a terrain tile, else the blocks of `block_m` counted from the origin."""
+    if "tile" in header:
+        return [(0, slice(0, points_y), slice(0, points_x))]
+    k = block_points(float(header["block_m"]), float(header["cell_m"]))
+    i0, j0 = (int(v) for v in header["first_point"])
+    return list(_blocks(i0, j0, points_x, points_y, k))
+
+
 def _source_entries(sources: Sequence[Mapping[str, Any]], counts: np.ndarray) -> list[dict]:
     out = []
     for index, source in enumerate(sources):
@@ -229,6 +301,21 @@ def terrain_bytes(
             f"a grid of {points_x} x {points_y} points does not cover the extent "
             f"with {want_x} x {want_y}"
         )
+    full = dict(header)
+    full["first_point"] = [i0, j0]
+    full["points_x"] = int(points_x)
+    full["points_y"] = int(points_y)
+    if "tile" in header:
+        tile = header["tile"]
+        full["block_min"] = [tile.get("i"), tile.get("j")] if isinstance(tile, dict) else None
+        full["blocks_x"] = 1
+        problem = tile_problem(full)
+        if problem is not None:
+            raise CitymapError(problem)
+    else:
+        first, blocks_x, _ = block_grid(i0, j0, points_x, points_y, k)
+        full["block_min"] = [first[0], first[1]]
+        full["blocks_x"] = blocks_x
     counts = np.bincount(sources.ravel().astype(np.int64), minlength=len(listed) + 1)
     sink = io.BytesIO()
     schema = pa.schema(FIELDS)
@@ -246,7 +333,7 @@ def terrain_bytes(
         write_page_checksum=True,
     )
     groups: list[dict[str, int]] = []
-    for number, rows, cols in _blocks(i0, j0, points_x, points_y, k):
+    for number, rows, cols in _layout(full, points_x, points_y):
         stored = encode_block(heights[rows, cols])
         table = pa.Table.from_arrays(
             [
@@ -268,15 +355,8 @@ def terrain_bytes(
                 "crc32": zlib.crc32(sink.getbuffer()[before:after]),
             }
         )
-    full = dict(header)
     full["format"] = FORMAT
     full["format_version"] = FORMAT_VERSION
-    first, blocks_x, _ = block_grid(i0, j0, points_x, points_y, k)
-    full["first_point"] = [i0, j0]
-    full["points_x"] = int(points_x)
-    full["points_y"] = int(points_y)
-    full["block_min"] = [first[0], first[1]]
-    full["blocks_x"] = blocks_x
     full["sources"] = _source_entries(listed, counts)
     full["row_groups"] = groups
     settings = dict(full.get("settings", {}))
@@ -407,14 +487,20 @@ def _read(data: bytes) -> TerrainFile:
     i0, j0 = header["first_point"]
     if (i0, j0, points_x, points_y) != grid_over(header["extent_m"], float(header["cell_m"])):
         raise CityFileError("header fields first_point, points_x and points_y miss the extent")
-    first, blocks_x, blocks_y = block_grid(i0, j0, points_x, points_y, k)
-    if header["blocks_x"] != blocks_x:
-        raise CityFileError("header field blocks_x does not match the grid")
-    if header["block_min"] != [first[0], first[1]]:
-        raise CityFileError("header field block_min does not match the grid")
+    if "tile" in header:
+        problem = tile_problem(header)
+        if problem is not None:
+            raise CityFileError(problem)
+    else:
+        first, blocks_x, _ = block_grid(i0, j0, points_x, points_y, k)
+        if header["blocks_x"] != blocks_x:
+            raise CityFileError("header field blocks_x does not match the grid")
+        if header["block_min"] != [first[0], first[1]]:
+            raise CityFileError("header field block_min does not match the grid")
+    layout = _layout(header, points_x, points_y)
     count = metadata.num_row_groups
-    if count > MAX_ROW_GROUPS or count != blocks_x * blocks_y:
-        raise CityFileError(f"{count} row groups for a grid of {blocks_x * blocks_y} blocks")
+    if count > MAX_ROW_GROUPS or count != len(layout):
+        raise CityFileError(f"{count} row groups for a grid of {len(layout)} blocks")
     schema = parquet.schema_arrow
     for field in FIELDS:
         index = schema.get_field_index(field.name)
@@ -428,9 +514,7 @@ def _read(data: bytes) -> TerrainFile:
     heights = np.zeros((points_y, points_x), dtype=np.int64)
     sources = np.zeros((points_y, points_x), dtype=np.int64)
     groups: list[dict[str, int]] = []
-    for (number, rows, cols), (index, entry) in zip(
-        _blocks(i0, j0, points_x, points_y, k), enumerate(listed), strict=True
-    ):
+    for (number, rows, cols), (index, entry) in zip(layout, enumerate(listed), strict=True):
         where = f"row group {index} (block {number})"
         if not isinstance(entry, dict) or not all(_is_int(entry.get(f)) for f in _GROUP_FIELDS):
             raise CityFileError("header entry is incomplete", where)
@@ -483,9 +567,7 @@ def _read(data: bytes) -> TerrainFile:
 def terrain_dump_lines(terrain: TerrainFile) -> Iterator[str]:
     yield "cityterrain-dump 0"
     yield from header_lines(terrain.header)
-    k = block_points(float(terrain.header["block_m"]), float(terrain.header["cell_m"]))
-    i0, j0 = terrain.first_point
-    for number, rows, cols in _blocks(i0, j0, terrain.points_x, terrain.points_y, k):
+    for number, rows, cols in _layout(terrain.header, terrain.points_x, terrain.points_y):
         block = terrain.heights[rows, cols]
         points = terrain.sources[rows, cols]
         crc = zlib.crc32(block.astype("<i4").tobytes())

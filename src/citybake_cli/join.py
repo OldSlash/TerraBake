@@ -727,23 +727,57 @@ def run_join(
     settings_path: Path,
     write_ids: bool = False,
     log: Callable[[str], None] = print,
+    terrain_settings_path: Path | None = None,
 ) -> Path:
-    """`citybake join <area>`: the tiles of the area in the bake settings' tile mode."""
+    """`citybake join <area>`: the tiles of the area in the bake settings' tile mode, the
+    city tiles into the joined city file and, when the set holds terrain tiles, those into
+    the joined terrain file. A set with terrain tiles and no city tiles joins its terrain."""
     from citybake_cli.bake import load_attribution, load_settings
+    from citybake_cli.terrain_join import has_terrain, join_terrain
 
     settings = load_settings(settings_path)
-    table, attribution = load_attribution()
-    path, _ = join_area(
-        data_dir / "baked",
-        area_key,
-        settings.tiles.mode,
-        table,
-        attribution,
-        settings.tool_source,
-        write_ids,
-        log,
-    )
+    baked = data_dir / "baked"
+    terrain = has_terrain(baked, area_key, settings.tiles.mode)
+    path: Path | None = None
+    if not terrain or _has_city(baked, area_key, settings.tiles.mode):
+        table, attribution = load_attribution()
+        path, _ = join_area(
+            baked,
+            area_key,
+            settings.tiles.mode,
+            table,
+            attribution,
+            settings.tool_source,
+            write_ids,
+            log,
+        )
+    if terrain:
+        from citybake_cli.terrain_bake import load_source_table
+        from citybake_cli.terrain_settings import load_terrain_settings
+
+        terrain_settings = load_terrain_settings(terrain_settings_path or Path("terrain.toml"))
+        terrain_table, table_read = load_source_table()
+        joined = join_terrain(
+            baked,
+            area_key,
+            settings.tiles.mode,
+            terrain_settings,
+            terrain_table,
+            table_read,
+            settings.tool_source,
+            log,
+        )
+        path = path or joined
+    assert path is not None
     return path
+
+
+def _has_city(baked: Path, key: str, mode: str) -> bool:
+    try:
+        find_set(baked, key, mode)
+    except CliError:
+        return False
+    return True
 
 
 # ----------------------------------------------------------------- tiles not kept

@@ -41,6 +41,9 @@ def test_targets_lie_in_the_box(area: str) -> None:
         if name == "overview":
             assert view["landmark"] is None
             assert (cam["heading"], cam["tilt"]) == (315, 45)
+        elif "starts_from" in view:
+            # a view on a tile corner with terrain: the corner nearest another view's target
+            assert view["landmark"] is None and view["starts_from"] in VIEWS[area]["views"], name
         else:
             landmark = view["landmark"]
             assert landmark["id"] and landmark["name"] and landmark["type"], name
@@ -116,6 +119,24 @@ def test_corner_views_exist() -> None:
             assert (k, m) in corners, f"{area} {name}: ({k}, {m}) is no corner of four tiles"
             assert abs(float(x[0]) - 1000 * k) <= 0.1 and abs(float(y[0]) - 1000 * m) <= 0.1, name
             assert 550 <= cam["distance"] <= 650, name
+
+
+TERRAIN_CORNER_VIEWS = {"kamikochi": ["slope-corner"], "boston": ["hill-corner"]}
+
+
+def test_corner_views_with_terrain_exist() -> None:
+    """Scenario: Corner views exist (the views with terrain on tile corners)."""
+    import numpy as np
+
+    for area, names in TERRAIN_CORNER_VIEWS.items():
+        tm, corners = inner_corners(area)
+        for name in names:
+            cam = VIEWS[area]["views"][name]["cam"]
+            x, y = tm.forward(np.array([cam["lon"]]), np.array([cam["lat"]]))
+            k, m = round(float(x[0]) / 1000), round(float(y[0]) / 1000)
+            assert (k, m) in corners, f"{area} {name}: ({k}, {m}) is no corner of four tiles"
+            assert abs(float(x[0]) - 1000 * k) <= 0.1 and abs(float(y[0]) - 1000 * m) <= 0.1, name
+            assert 450 <= cam["distance"] <= 550, name
 
 
 @pytest.mark.realdata

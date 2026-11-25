@@ -60,8 +60,22 @@ export function readIndex (index, link = 'index.json') {
     edge,
     system: index.system,
     anchor: Array.isArray(index.anchor) ? index.anchor : null,
-    tiles
+    tiles,
+    terrain: readTerrainPart(index.terrain, link)
   }
+}
+
+/** The terrain part of an index, or null when it has none: { attribution, tiles: [{ i, j,
+ * file, bytes, sha256, credit }] }. */
+function readTerrainPart (part, link) {
+  if (!part || typeof part !== 'object' || !Array.isArray(part.tiles)) return null
+  const tiles = part.tiles.map((t, n) => {
+    if (!t || !Number.isInteger(t.i) || !Number.isInteger(t.j) || typeof t.file !== 'string' || !Number.isInteger(t.bytes) || typeof t.sha256 !== 'string') {
+      throw new SetError(`${link}: terrain tile entry ${n} lacks i, j, file, bytes or sha256`)
+    }
+    return { i: t.i, j: t.j, file: t.file, bytes: t.bytes, sha256: t.sha256, credit: typeof t.credit === 'string' ? t.credit : '' }
+  })
+  return { attribution: typeof part.attribution === 'string' ? part.attribution : '', tiles }
 }
 
 /** A tile's link: its `file` taken relative to the index's link, in the link's own form
@@ -559,4 +573,16 @@ export function setArea (set, link, view = null) {
 export function sceneCamera (cam, forward, originM) {
   const [x, y] = cam.x !== undefined ? [cam.x, cam.y] : forward(cam.lon, cam.lat)
   return { ...cam, x: x - originM[0], y: y - originM[1] }
+}
+
+/**
+ * The terrain credit of a set's loaded terrain tiles: the credits of their attributions,
+ * each once, in the order of the set's attribution (`index.json`'s terrain part); a credit
+ * the set's attribution lacks goes last.
+ */
+export function terrainCredit (setAttribution, tileAttributions) {
+  const order = String(setAttribution || '').split('; ').filter(Boolean)
+  const credits = [...new Set(tileAttributions.flatMap(a => String(a || '').split('; ').filter(Boolean)))]
+  const rank = credit => (order.includes(credit) ? order.indexOf(credit) : order.length)
+  return credits.sort((a, b) => rank(a) - rank(b)).join('; ')
 }

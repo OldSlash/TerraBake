@@ -117,24 +117,34 @@ def _configure_fetch_terrain(parser: argparse.ArgumentParser) -> None:
         default=None,
         help="retry settings (fetch.toml; without the file, the defaults)",
     )
+    parser.add_argument(
+        "--bake-settings",
+        type=Path,
+        default=Path("bake.toml"),
+        help="bake settings whose [tiles] give the tiles the fetch covers (bake.toml)",
+    )
     _add_dirs(parser)
 
 
 def _run_fetch_terrain(args: argparse.Namespace) -> int:
+    from citybake_cli.bake import load_settings
     from citybake_cli.retries import load_fetch_settings
     from citybake_cli.terrain_fetch import fetch_terrain
     from citybake_cli.terrain_settings import load_terrain_settings
 
     settings = load_terrain_settings(args.settings)
+    bake = load_settings(args.bake_settings)
     given: Path | None = args.fetch_settings
     fetch_settings = load_fetch_settings(given or Path("fetch.toml"), required=given is not None)
-    areas = [load_area(args.areas_dir, key) for key in _area_keys(args)]
+    areas = [load_area(args.areas_dir, key, bake.tiles.mode) for key in _area_keys(args)]
     fetch_terrain(
         areas,
         data_dir=args.data_dir,
         settings=settings,
         fetch_settings=fetch_settings,
         force=args.force,
+        tiles=bake.tiles,
+        unit_m=bake.unit_m,
     )
     return 0
 
@@ -221,6 +231,12 @@ def _configure_join(parser: argparse.ArgumentParser) -> None:
         default=Path("bake.toml"),
         help="bake settings whose [tiles] mode says where the tiles are (bake.toml)",
     )
+    parser.add_argument(
+        "--terrain-settings",
+        type=Path,
+        default=Path("terrain.toml"),
+        help="terrain settings whose [grid] block_m the joined terrain file takes (terrain.toml)",
+    )
     _add_dirs(parser)
 
 
@@ -228,7 +244,13 @@ def _run_join(args: argparse.Namespace) -> int:
     from citybake_cli.join import run_join
 
     for key in _area_keys(args):
-        run_join(key, args.data_dir, args.settings, write_ids=args.ids)
+        run_join(
+            key,
+            args.data_dir,
+            args.settings,
+            write_ids=args.ids,
+            terrain_settings_path=args.terrain_settings,
+        )
     return 0
 
 
@@ -242,7 +264,7 @@ def _configure_bake_terrain(parser: argparse.ArgumentParser) -> None:
         "--bake-settings",
         type=Path,
         default=Path("bake.toml"),
-        help="where the tool's source is stated for the notice (bake.toml)",
+        help="bake settings: [tiles], [output] and the tool's source (bake.toml)",
     )
     _add_dirs(parser)
 
@@ -310,13 +332,13 @@ COMMANDS: tuple[Command, ...] = (
     ),
     Command(
         name="join",
-        help="join the tiles of baked areas into one city file each, with notice and report",
+        help="join the tiles of baked areas into one city file (and one terrain file) each",
         configure=_configure_join,
         run=_run_join,
     ),
     Command(
         name="bake-terrain",
-        help="bake the fetched elevation tiles of areas into terrain files",
+        help="bake the fetched elevation tiles of areas into terrain tiles beside their city tiles",
         configure=_configure_bake_terrain,
         run=_run_bake_terrain,
     ),

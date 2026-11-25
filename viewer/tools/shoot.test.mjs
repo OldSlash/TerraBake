@@ -78,5 +78,13 @@ test('Views of the sets', () => {
   const url = new URL(shotUrl(shots[1], args))
   assert.equal(url.searchParams.get('file'), '/data/baked/tokyo/index.json')
   assert.equal(url.searchParams.get('tiles'), '1')
-  assert.throws(() => parseArgs(['--all', '--set', '--terrain']), /tile set is drawn without terrain/)
+})
+
+test('Set with terrain shot: the index of the set with terrain=1', () => {
+  const args = parseArgs(['--area', 'kamikochi', '--set', '--terrain'])
+  assert.equal(args.set, true)
+  assert.equal(args.terrain, true)
+  const url = new URL(shotUrl({ area: 'kamikochi', view: 'overview', file: '/data/baked/kamikochi/index.json' }, args))
+  assert.equal(url.searchParams.get('file'), '/data/baked/kamikochi/index.json')
+  assert.equal(url.searchParams.get('terrain'), '1')
 })

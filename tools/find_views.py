@@ -216,6 +216,14 @@ CORNER_VIEWS: dict[str, dict[str, tuple[tuple[float, float], list[tuple[str, str
         ),
     },
 }
+# Views with terrain on corners of the 1 000 m tiles: view: the named view whose target it
+# starts from; the view aims at the corner shared by four tiles nearest that target, from
+# TERRAIN_CORNER_CAMERA, so that four terrain tiles meet in the middle of the frame.
+TERRAIN_CORNER_VIEWS: dict[str, dict[str, str]] = {
+    "kamikochi": {"slope-corner": "slope-road"},
+    "boston": {"hill-corner": "boston-common"},
+}
+TERRAIN_CORNER_CAMERA = (500, 30, 55)  # distance m, heading deg, tilt deg
 CORNER_TILE_M = 1000.0
 CORNER_SEARCH_M = 1500.0
 CORNER_NEIGHBOURS_M = 250.0
@@ -471,6 +479,31 @@ def main() -> int:
                 record["replaces"] = f"{candidates[0][0]} {candidates[0][1]!r} (not found)"
             entry["views"][view] = record
             print(f"{area} {view}: {used[0]} {found['name']} at corner {found['corner_m']}")
+        for view, start in TERRAIN_CORNER_VIEWS.get(area, {}).items():
+            cam = entry["views"][start]["cam"]
+            x, y = projection.forward(np.array([cam["lon"]]), np.array([cam["lat"]]))
+            here = Point(float(x[0]), float(y[0]))
+            k, m = min(
+                corners,
+                key=lambda c: (Point(c[0] * CORNER_TILE_M, c[1] * CORNER_TILE_M).distance(here), c),
+            )
+            lon, lat = projection.inverse(
+                np.array([k * CORNER_TILE_M]), np.array([m * CORNER_TILE_M])
+            )
+            distance, heading, tilt = TERRAIN_CORNER_CAMERA
+            entry["views"][view] = {
+                "landmark": None,
+                "starts_from": start,
+                "corner_m": [k * CORNER_TILE_M, m * CORNER_TILE_M],
+                "cam": {
+                    "lon": round(float(lon[0]), 9),
+                    "lat": round(float(lat[0]), 9),
+                    "distance": distance,
+                    "heading": heading,
+                    "tilt": tilt,
+                },
+            }
+            print(f"{area} {view}: corner {[k * CORNER_TILE_M, m * CORNER_TILE_M]} nearest {start}")
         out[area] = entry
     target = REPO / "viewer" / "views.json"
     target.write_text(
