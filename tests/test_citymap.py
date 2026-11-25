@@ -37,6 +37,7 @@ from golden_cities import (
     green_bytes,
     handmade_bytes,
     heights_wrong_bytes,
+    joined_bytes,
     land_use_bytes,
     layer,
     road_points_bytes,
@@ -63,6 +64,7 @@ GOLDEN_NAMES = [
     "tile_point",
     "tile_grid",
     "tile_handmade",
+    "joined",
 ]
 
 
@@ -166,6 +168,7 @@ def test_writer_bytes_for_the_golden_cities_do_not_change() -> None:
     assert road_points_bytes() == (GOLDEN / "road_points.city.parquet").read_bytes()
     assert tile_point_bytes() == (GOLDEN / "tile_point.city.parquet").read_bytes()
     assert tile_grid_bytes() == (GOLDEN / "tile_grid.city.parquet").read_bytes()
+    assert joined_bytes() == (GOLDEN / "joined.city.parquet").read_bytes()
 
 
 def test_green_clearing_and_trees_read_back() -> None:

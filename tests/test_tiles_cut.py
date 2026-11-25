@@ -200,6 +200,54 @@ def test_distances_go_on_across_parts() -> None:
     assert [(r["start"], r["end"]) for r in rows] == [(0, 0), (0, 1), (1, 0)]
 
 
+def _cut_with_positions(points: list[Point], along_m: list[float]) -> dict[tuple, int]:
+    """A road cut with given positions per stored vertex: per piece, by its tile and first
+    point, its distance in decimetres."""
+    layer = layer_of(SEGMENTS, [[points]])
+    cut = cut_lines(layer, [ROAD_ID], N, UNIT, np.array(along_m, dtype=np.float64))
+    out: dict[tuple, int] = {}
+    for r in range(cut.row_count):
+        a = int(cut.vertex_offsets[int(cut.part_offsets[r])])
+        first = (int(cut.x[a]), int(cut.y[a]))
+        out[((int(cut.tile_i[r]), int(cut.tile_j[r])), first)] = int(cut.start_dm[r])
+    return out
+
+
+def test_distance_of_a_simplified_line() -> None:
+    """Scenario: Distance of a simplified line: the distance comes from the positions along
+    the line before simplification, not from the stored vertices."""
+    # stored: a straight road; before simplification it wiggled, 420 m up to x = 900 m
+    pieces = _cut_with_positions([(5_000, 5_000), (9_000, 5_000), (15_000, 5_000)], [0, 420, 1020])
+    assert pieces == {((0, 0), (5_000, 5_000)): 0, ((1, 0), (10_000, 5_000)): 5_200}
+    # without positions the stored vertices are the line
+    assert [r["dm"] for r in pieces_of([[[(5_000, 5_000), (9_000, 5_000), (15_000, 5_000)]]])] == [
+        0,
+        5_000,
+    ]
+
+
+def test_far_end_simplified_otherwise() -> None:
+    """Scenario: Far end simplified otherwise: a vertex kept or dropped 18 km before a tile
+    changes no distance there."""
+    full = [(-200_000, 5_000), (-180_000, 9_000), (-150_000, 5_000), (9_000, 5_000)]
+    full += [(12_000, 5_000), (15_000, 5_000)]
+    coords = np.array(full, dtype=np.float64) * UNIT
+    along = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(coords, axis=0).T))])
+    kept = _cut_with_positions(full, along.tolist())
+    dropped = _cut_with_positions(full[:1] + full[2:], [along[0], *along[2:].tolist()])
+    near = {k: v for k, v in kept.items() if k[0][0] >= -14}
+    assert near and near == {k: v for k, v in dropped.items() if k[0][0] >= -14}
+
+    # summed along the stored vertices instead, the two would differ by about 66 m
+    def stored(points: list[Point]) -> int:
+        for r in pieces_of([[points]]):
+            if r["tile"] == (1, 0):
+                return int(str(r["dm"]))
+        raise AssertionError("no piece in tile (1, 0)")
+
+    assert stored(full) - stored(full[:1] + full[2:]) > 600
+
+
 def test_uncut_line() -> None:
     """Scenario: Uncut line."""
     layer = layer_of(WATER_LINES, [[[(1_000, 1_000), (2_000, 2_000)]]], kinds=[3])

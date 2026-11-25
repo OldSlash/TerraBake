@@ -3,34 +3,34 @@
 Sources by kind: parks are `land_use` of subtype park; grass is `land_use` of class grass
 and `land` of subtype grass; forest is `land` of subtype forest, `land_cover` of subtype
 forest at the level set in the settings, or both. Other features of those types are
-skipped and not counted as drops. Each kind is merged on its own (the water path:
-repair, clip, merge, split), never with another kind, then all pass the polygon steps.
-Trees mapped one by one are the `trees` layer; this layer skips them like any other row it
-does not take.
+skipped and not counted as drops. Each polygon is repaired, rounded at full detail and given
+whole with its kind; each tile merges the pieces of each kind on their own, never with
+another kind, and simplifies them (`citybake.tiles.clip`). Trees mapped one by one are the
+`trees` layer; this layer skips them like any other row it does not take.
 """
 
 from __future__ import annotations
 
-from collections import Counter
 from typing import Any
 
 import numpy as np
 import shapely
+from shapely.errors import GEOSException
 
+from citybake.figures import Area
 from citybake.geometry import (
-    DROP_OUTSIDE,
+    DROP_INVALID,
     DROP_WRONG_TYPE,
     MULTIPOLYGON,
     POLYGON,
-    finish_polygons,
-    map_extent,
-    project,
+    densify,
 )
-from citybake.layers.base import LayerOutput, RawLayer
-from citybake.layers.water import merge_in_box
+from citybake.layers.base import KEPT, LayerOutput, RawLayer
+from citybake.layers.whole import twice_areas, whole_polygons
 from citybake.projection import AreaProjection
 from citybake.settings import BakeSettings
 from citybake.timing import StepTimer
+from citymap import LayerArrays
 from citymap.schema import GREEN_KINDS
 
 NAME = "green_areas"
@@ -44,9 +44,10 @@ COLUMNS_BY_TYPE = {
 }
 COLUMNS = ("id", "geometry_wkb", "subtype", "class", "cartography", "sources")
 TOLERANCE_KEY = "green"
+KINDS = GREEN_KINDS  # the kinds a tile's figures are given by
 
 DROP_COARSER = "coarser level"
-DROP_REASONS = (DROP_COARSER, DROP_WRONG_TYPE, DROP_OUTSIDE)
+DROP_REASONS = (DROP_COARSER, DROP_WRONG_TYPE, DROP_INVALID)
 
 KIND_CODES = {name: code for code, name in GREEN_KINDS.items()}
 PARK, GRASS, FOREST = KIND_CODES["park"], KIND_CODES["grass"], KIND_CODES["forest"]
@@ -88,105 +89,96 @@ def kinds_of(raw: RawLayer, settings: BakeSettings) -> tuple[np.ndarray, np.ndar
 def bake(
     raw: RawLayer, projection: AreaProjection, settings: BakeSettings, timer: StepTimer
 ) -> LayerOutput:
-    dropped: Counter[str] = Counter()
-    with timer.step("filter"):
-        kind, coarser = kinds_of(raw, settings)
+    reasons = np.full(raw.rows, None, dtype=object)
     with timer.step("decode"):
         geometries = shapely.from_wkb(raw.column("geometry_wkb"))
         types = shapely.get_type_id(geometries)
+    with timer.step("filter"):
+        kind, coarser = kinds_of(raw, settings)
         candidate = (kind > 0) | coarser
-        read = int(candidate.sum())
-        dropped[DROP_COARSER] = int(coarser.sum())
         polygon = np.isin(types, (POLYGON, MULTIPOLYGON))
-        dropped[DROP_WRONG_TYPE] = int(((kind > 0) & ~polygon).sum())
-    with timer.step("project"):
+        reasons[candidate] = KEPT
+        reasons[coarser] = DROP_COARSER
+        reasons[(kind > 0) & ~polygon] = DROP_WRONG_TYPE
         usable = np.flatnonzero((kind > 0) & polygon)
-        projected = project(geometries[usable], projection)
-    merged_polygons: list[np.ndarray] = []
-    owners: list[np.ndarray] = []
-    kinds: list[np.ndarray] = []
-    used_rows: list[np.ndarray] = []
-    per_kind: dict[str, dict[str, Any]] = {}
-    failed = 0
-    repaired = 0
-    unions: dict[int, Any] = {}
-    for code in (PARK, GRASS, FOREST):
-        mask = kind[usable] == code
-        rows = usable[mask]
-        m = merge_in_box(projected[mask], rows, projection, timer)
-        dropped[DROP_OUTSIDE] += m.outside
-        failed += int(m.failed)
-        repaired += m.repaired
-        merged_polygons.append(m.polygons)
-        owners.append(m.owner)
-        kinds.append(np.full(len(m.polygons), code, dtype=np.int64))
-        used_rows.append(m.rows)
-        unions[code] = shapely.union_all(m.polygons) if len(m.polygons) else None
-        per_kind[GREEN_KINDS[code]] = {
-            "read": int((kind == code).sum()),
-            "polygons_into_merge": m.pieces,
-            "polygons_out_of_merge": len(m.polygons),
-            "outside_the_map_box": m.outside,
-            "failed_merge": m.failed,
-            "area_km2_after_clipping": round(m.area_clipped / 1e6, 4),
-            "area_km2_after_merging": round(m.area_merged / 1e6, 4),
-        }
-    polygons = np.concatenate(merged_polygons) if merged_polygons else np.zeros(0, dtype=object)
-    owner = np.concatenate(owners) if owners else np.zeros(0, dtype=np.int64)
-    polygon_kind = np.concatenate(kinds) if kinds else np.zeros(0, dtype=np.int64)
-    geometry, kept, fallback = finish_polygons(
-        polygons,
-        np.arange(len(polygons), dtype=np.int64),
-        len(polygons),
-        settings.unit_m,
-        settings.tolerance(TOLERANCE_KEY),
-        timer,
+    with timer.step("densify"):
+        dense = densify(geometries[usable])
+    with timer.step("project"):
+        projected = shapely.transform(dense, projection.forward_coords)
+    whole = whole_polygons(projected, settings.unit_m, timer)
+    reasons[usable[~whole.kept]] = DROP_INVALID
+    geometry = whole.geometry
+    repaired = whole.repaired[geometry.source_index]
+    geometry.source_index = usable[geometry.source_index]
+    out_kind = kind[geometry.source_index]
+    areas = twice_areas(geometry)
+    unit = settings.unit_m
+    raw_type = raw.text("raw_type")
+    subtype = raw.text("subtype")
+    cls = raw.text("class")
+    read_by = np.array(
+        [
+            f"{t}/{st}/{c}" if used else None
+            for t, st, c, used in zip(raw_type, subtype, cls, candidate, strict=True)
+        ],
+        dtype=object,
     )
-    out_kind = polygon_kind[geometry.source_index]
-    geometry.source_index = owner[geometry.source_index]
-    geometry.fallbacks = int(fallback.sum())
-    for code in (PARK, GRASS, FOREST):
-        entry = per_kind[GREEN_KINDS[code]]
-        entry["written"] = int((out_kind == code).sum())
-        entry["dropped_after_merge"] = int(((polygon_kind == code) & ~kept).sum())
-    overlap = 0.0
-    lawn = [u for u in (unions[PARK], unions[GRASS]) if u is not None]
-    if unions[FOREST] is not None and lawn:
-        overlap = float(shapely.area(shapely.intersection(unions[FOREST], shapely.union_all(lawn))))
-    all_rows = np.concatenate(used_rows) if used_rows else np.zeros(0, dtype=np.int64)
-    figures: dict[str, Any] = {
-        "read_by_type_subtype_class": _read_by(raw, candidate),
-        "skipped_not_green": int((~candidate).sum()),
-        "forest_source": settings.green.forest_source,
-        "land_cover_level": settings.green.land_cover_level,
-        "by_kind": per_kind,
-        "failed_merges": failed,
-        "repaired_before_merge": repaired,
-        "forest_over_park_or_grass_km2": round(overlap / 1e6, 4),
-        "extent_km2": round(float(map_extent(projection).area) / 1e6, 4),
-        "kept_unsimplified": geometry.fallbacks,
-        "holes": int((geometry.roles == 1).sum()),
-    }
+    read_kind = np.array(
+        [GREEN_KINDS[int(k)] if k > 0 else None for k in kind.tolist()], dtype=object
+    )
+
+    def summarise(owned: np.ndarray) -> dict[str, Any]:
+        return {
+            "forest_source": settings.green.forest_source,
+            "written_by_kind": {
+                GREEN_KINDS[code]: int((out_kind[owned] == code).sum())
+                for code in (PARK, GRASS, FOREST)
+            },
+            "repaired_before_merge": int(repaired[owned].sum()),
+            "area_km2_inputs": Area(int(areas[owned].sum()), unit),
+        }
+
     return LayerOutput(
         name=NAME,
         code=CODE,
         geometry=geometry,
         kind=out_kind,
         columns={},
-        read=read,
-        dropped=dict(dropped),
-        figures=figures,
-        accounted=len(all_rows),
-        source_rows=all_rows,
+        reasons=reasons,
+        drop_reasons=DROP_REASONS,
+        labels={"read_by_type_subtype_class": read_by, "read_by_kind": read_kind},
+        tallies={"skipped_not_green": ~candidate},
+        summarise=summarise,
+        tolerance_m=settings.tolerance(TOLERANCE_KEY),
     )
 
 
-def _read_by(raw: RawLayer, candidate: np.ndarray) -> dict[str, int]:
-    keys = Counter(
-        f"{t}/{st}/{c}"
-        for t, st, c, used in zip(
-            raw.text("raw_type"), raw.text("subtype"), raw.text("class"), candidate, strict=True
-        )
-        if used
-    )
-    return dict(sorted(keys.items()))
+def tile_figures(layer: LayerArrays, unit: float) -> dict[str, Any]:
+    """The area of forest over park or grass in one tile, from the polygons it holds."""
+    kind = np.asarray(layer.kind, dtype=np.int64)
+    if not ((kind == FOREST).any() and np.isin(kind, (PARK, GRASS)).any()):
+        return {"forest_over_park_or_grass_km2": 0.0}
+    polygons = []
+    for f in range(layer.feature_count):
+        # a feature may hold several outer rings, each followed by its holes (`roles`)
+        parts: list[tuple[np.ndarray, list[np.ndarray]]] = []
+        for p in range(int(layer.part_offsets[f]), int(layer.part_offsets[f + 1])):
+            a, b = int(layer.vertex_offsets[p]), int(layer.vertex_offsets[p + 1])
+            ring = np.column_stack([layer.x[a:b], layer.y[a:b]]).astype(np.float64)
+            if int(layer.roles[p]) == 0 or not parts:
+                parts.append((ring, []))
+            else:
+                parts[-1][1].append(ring)
+        shells = [shapely.Polygon(shell, holes) for shell, holes in parts]
+        polygons.append(shapely.make_valid(shapely.MultiPolygon(shells)))
+    shapes = np.array(polygons, dtype=object)
+    try:
+        forest = shapely.union_all(shapes[kind == FOREST])
+        lawn = shapely.union_all(shapes[np.isin(kind, (PARK, GRASS))])
+        overlap = float(shapely.area(shapely.intersection(forest, lawn)))
+    except GEOSException:
+        # the figure only; a union GEOS cannot do is taken on the unit grid
+        forest = shapely.union_all(shapes[kind == FOREST], grid_size=1.0)
+        lawn = shapely.union_all(shapes[np.isin(kind, (PARK, GRASS))], grid_size=1.0)
+        overlap = float(shapely.area(shapely.intersection(forest, lawn, grid_size=1.0)))
+    return {"forest_over_park_or_grass_km2": overlap * unit * unit / 1e6}

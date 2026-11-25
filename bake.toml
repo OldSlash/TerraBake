@@ -1,10 +1,31 @@
 # Bake settings. Starting values, revisited from pictures; they are settings, not part of the
-# format. The values used are written into every city file's header.
+# format. The values used are written into every city file's header, except [tiles] and
+# [output], which go into a tile set's index and report only.
 
 [format]
 unit_m = 0.1        # coordinate unit
-block_m = 2000.0    # block edge
+block_m = 2000.0    # block edge; with [output] join, a whole number of tile edges
 zstd_level = 19     # at most 19, so that the browser's zstd reader can read every frame
+
+# Tiles. Every bake works by tiles: each tile that touches the area is baked whole. Mode
+# "point" counts the tiles from the area's anchor; "grid" puts them on the world's strips of
+# 1 degree of longitude, where every area shares them. The tiles are baked in chunks of
+# `chunk` x `chunk` tiles, one after the other; the road and rail network of a chunk is read
+# over its tiles widened by `margin_m` on every side, so that heights near a tile's edge
+# come from the network beyond it. The fetch takes the area's tiles plus the same margin
+# (`citybake fetch --margin` widens it for one fetch). The margin and the chunk size do not
+# change a tile.
+[tiles]
+mode = "point"      # "point" or "grid"
+size_m = 1000.0     # tile edge, a whole number of coordinate units
+margin_m = 3000.0   # around the tiles, for the segment network and the fetch
+chunk = 8           # tiles per chunk side
+
+# What the bake writes: always the tile set; with join = true also one joined file of the
+# area, and then the tiles only with keep_tiles = true.
+[output]
+join = false
+keep_tiles = false
 
 # Simplification tolerance per layer, in metres.
 [tolerance_m]
@@ -80,6 +101,10 @@ grade_road = 0.08
 grade_rail = 0.035
 grade_light = 0.08              # footways, paths, cycleways
 grade_steps = 0.5
+# How far along the network a height bound travels: at most reach_m times the lowest grade
+# of the table in height. A vertex's height then depends only on the network within twice
+# the reach, and [tiles] margin_m must be at least twice reach_m.
+reach_m = 1400.0
 
 # Walls, retaining walls and city walls. The data gives few heights; where it gives none,
 # a wall takes its kind's height. Wall and retaining wall from the medians of the measured

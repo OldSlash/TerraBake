@@ -40,6 +40,8 @@ from citybake.spans import (
 )
 from citybake.timing import StepTimer
 from citymap.schema import RAIL_CLASSES, ROAD_CLASSES, SUBCLASSES
+from layer_tiles import in_tiles, layer_in
+from tile_fixture import rows_of
 
 REPO = Path(__file__).resolve().parents[1]
 BOX = (10.0, 50.0, 10.02, 50.02)
@@ -318,29 +320,39 @@ def test_placement_on_real_segments(area: str, raw_area: Callable[[str], Path]) 
     assert worst <= 0.1 + 0.1, f"{area}: a boundary lies {worst:.3f} m from its exact position"
 
 
-# ------------------------------------------------------------------------------ clipping
+# ------------------------------------------------------------ no clipping; cut by the tiles
 
 
-def test_segment_leaving_and_reentering_is_one_feature_with_two_parts() -> None:
+def test_segment_leaving_and_reentering_the_box_stays_one_whole_line() -> None:
     w = PROJECTION.width_m
     lon, lat = PROJECTION.inverse(
         np.array([w - 200, w + 200, w + 200, w - 200]), np.array([100.0, 100.0, 300.0, 300.0])
     )
     out = bake([seg(1, LineString(np.column_stack([lon, lat])))])
     assert out.geometry.feature_count == 1
-    assert np.diff(out.geometry.part_offsets).tolist() == [2]
-    assert out.figures["with_several_parts"] == 1
+    assert np.diff(out.geometry.part_offsets).tolist() == [1]
+    assert len(vertices_of(out, 0)) == 4
+    assert out.figures["with_several_parts"] == 0
 
 
-def test_bridge_cut_by_the_box_ends_at_the_edge_vertex() -> None:
-    w = PROJECTION.width_m
-    line = east_line(100, w - 600, w + 400)  # 1000 m, the last 400 outside
-    out = bake([seg(1, line, road_flags_json=flags((["is_bridge"], [0.3, 0.9])))])
-    xs = vertices_of(out, 0)[:, 0]
+def test_bridge_cut_at_a_tile_border_ends_at_the_cut_point() -> None:
+    rows = [seg(1, east_line(100, 100, 1100), road_flags_json=flags((["is_bridge"], [0.5, 0.95])))]
+    out = bake(rows)
     ((kind, _, first, last),) = spans_of_feature(out, 0)
-    assert kind == SPAN_BRIDGE
-    assert abs(xs[first] - (w - 300)) < 0.3  # where it starts
-    assert last == len(xs) - 1 and abs(xs[last] - w) < 0.1  # the edge vertex
+    xs = vertices_of(out, 0)[:, 0]
+    assert kind == SPAN_BRIDGE and abs(xs[first] - 600) < 0.3 and abs(xs[last] - 1050) < 0.3
+    west, east = (
+        layer_in(tile, 2)
+        for tile in in_tiles(out, raw_of(rows), PROJECTION, size_m=1000.0, tiles=[(0, 0), (1, 0)])
+    )
+    assert west is not None and east is not None
+    (piece,) = rows_of(west)
+    assert piece.parts[0][-1][0] == 10_000  # the cut point on the border, in units
+    ((_, _, start, end),) = piece.spans
+    assert abs(piece.parts[0][start][0] - 6_000) < 3
+    assert end == len(piece.parts[0]) - 1  # the bridge ends at the cut point
+    (rest,) = rows_of(east)
+    assert rest.spans == [(SPAN_BRIDGE, 0, 0, 1)]  # starts at the cut
 
 
 def length_between(coords: np.ndarray, first: int, last: int) -> float:
@@ -463,12 +475,15 @@ def test_figures_add_up() -> None:
         seg(5, east_line(500, w - 100, w + 100), level_rules_json=values((1, [0.6, 0.9]))),
     ]
     out = bake(rows)
-    assert out.geometry.feature_count + sum(out.dropped.values()) == out.read == 5
-    assert out.dropped["outside the map box"] == 1
+    # the segment outside the extent is part of the network only: kept, not finished
+    kept = sum(1 for r in out.reasons.tolist() if r == "")
+    assert kept == 3 and out.geometry.feature_count == 2
+    assert kept + sum(out.dropped.values()) == out.read == 5
+    assert "outside the map box" not in out.dropped
     assert out.dropped["no length after rounding"] == 1
     f = out.figures
-    assert f["spans"]["bridge"] == 1 and f["spans"]["order"] == 0
-    assert f["spans_dropped"]["outside the map box"] == 1
+    assert f["spans"]["bridge"] == 1 and f["spans"]["order"] == 1
+    assert "outside the map box" not in f["spans_dropped"]
     assert f["boundaries"]["inserted"] + f["boundaries"]["on_vertex"] == 4
     assert f["by_kind_and_class"] == {"road": {"primary": 2}, "rail": {}}
     assert f["placement_error_m"]["max"] <= f["placement_error_m"]["bound"]
@@ -515,14 +530,22 @@ def test_fetch_and_bake_carry_rail_flags_through_json(tmp_path: Path) -> None:
         "segments",
     ]
     assert main([*args, "--settings", str(REPO / "bake.toml")]) == 0
-    city = read_city(data / "baked" / "one.city.parquet")
-    layer = city.layers["segments"]
-    assert layer.feature_count == 1
-    spans = layer.lists["spans"].of(0).tolist()
-    kinds = spans[0::4]
-    assert sorted(kinds) == [SPAN_BRIDGE, SPAN_ORDER]
-    report = json.loads((data / "baked" / "one.report.json").read_text("utf-8"))
+    kinds: set[int] = set()
+    pieces = 0
+    for path in sorted((data / "baked" / "one" / "tiles").glob("*.city.parquet")):
+        layer = read_city(path).layers.get("segments")
+        if layer is None:
+            continue
+        for f in range(layer.feature_count):
+            pieces += 1
+            spans = layer.lists["spans"].of(f).tolist()
+            assert SPAN_ORDER in spans[0::4]  # the level of the whole segment, on each piece
+            kinds.update(spans[0::4])
+    assert pieces == 2  # the rail crosses the tile border at the anchor's meridian
+    assert kinds == {SPAN_BRIDGE, SPAN_ORDER}
+    report = json.loads((data / "baked" / "one" / "report.json").read_text("utf-8"))
     assert report["layers"]["segments"]["dropped"]["ferry route"] == 1
+    assert report["layers"]["segments"]["written"] == 1
     assert report["layers"]["segments"]["adds_up"]
 
 
@@ -597,11 +620,18 @@ def test_heights_set_before_clipping() -> None:
     zs = out.lists["zs"]
     xs = vertices_of(out, 0)[:, 0]
     heights = zs.of(0) / 10
-    assert xs[0] == 0  # cut at the box edge
-    # 6.5 m at 6 % starts 108.3 m before the bridge, at -68.3 m: at the edge 40 * 6 % lower
-    assert heights[0] == pytest.approx(6.5 - 40 * 0.06, abs=0.1)
-    assert heights[-1] == pytest.approx(6.5, abs=0.05)
+    assert xs[0] == -200  # whole, not clipped at the box edge
+    # 6.5 m at 6 % starts 108.3 m before the bridge, at -68.3 m
+    assert heights[0] == 0 and heights[-1] == pytest.approx(6.5, abs=0.05)
     assert zs.of(1).tolist() and set((zs.of(1) / 10).tolist()) == {6.5}
+    # cut at the tile border x = 0: the piece in the tile keeps the heights of the whole
+    # segment, at the border 40 * 6 % below the bridge
+    tiles = in_tiles(out, raw_of(rows), PROJECTION, size_m=1000.0, tiles=[(0, 0)])
+    layer = layer_in(tiles[0], 2)
+    assert layer is not None
+    (piece,) = [r for r in rows_of(layer) if r.columns["cut_start"] != 0]
+    assert piece.parts[0][0][0] == 0
+    assert piece.zs[0] / 10 == pytest.approx(6.5 - 40 * 0.06, abs=0.1)
 
 
 def test_ramp_end_survives_simplification() -> None:

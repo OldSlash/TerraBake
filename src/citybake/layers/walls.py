@@ -3,7 +3,7 @@
 Kept: `infrastructure` features of subtype barrier with class wall, retaining_wall or
 city_wall; every other feature of the type is skipped and not counted. Points are dropped
 and counted. A wall given as a polygon becomes the outlines of its rings, each ring one
-part. Lines are cut at the box, simplified, rounded and cleaned like other lines.
+part. Lines are simplified, rounded and cleaned whole like other lines; the tiles cut them.
 
 Heights come from the data and the wall's kind alone: the data's height where it is above
 0 (source "measured"), otherwise the kind's height from the settings (source "class
@@ -13,7 +13,6 @@ default"). Where a wall stands does not change its height.
 from __future__ import annotations
 
 import math
-from collections import Counter
 from typing import Any
 
 import numpy as np
@@ -22,16 +21,16 @@ import shapely
 from citybake import ieeemath
 from citybake.geometry import (
     DROP_INVALID,
-    DROP_OUTSIDE,
     DROP_WRONG_TYPE,
     LINESTRING,
     MULTILINESTRING,
     MULTIPOLYGON,
     POLYGON,
     FlatGeometry,
-    bake_lines,
+    densify,
 )
-from citybake.layers.base import LayerOutput, RawLayer
+from citybake.layers.base import KEPT, LayerOutput, RawLayer
+from citybake.layers.whole import whole_lines
 from citybake.projection import AreaProjection
 from citybake.settings import BakeSettings, WallSettings
 from citybake.timing import StepTimer
@@ -43,7 +42,7 @@ RAW_TYPE = "infrastructure"
 COLUMNS = ("id", "geometry_wkb", "subtype", "class", "height", "sources")
 
 DROP_POINT = "point"
-DROP_REASONS = (DROP_POINT, DROP_WRONG_TYPE, DROP_OUTSIDE, DROP_INVALID)
+DROP_REASONS = (DROP_POINT, DROP_WRONG_TYPE, DROP_INVALID)
 
 KIND_CODES = {name: code for code, name in WALL_KINDS.items()}
 KIND_BY_CLASS = {
@@ -55,6 +54,7 @@ SOURCE_CODES = {name: code for code, name in HEIGHT_SOURCES.items()}
 MEASURED = SOURCE_CODES["measured"]
 CLASS_DEFAULT = SOURCE_CODES["class default"]
 MAX_DM = np.iinfo(np.uint16).max
+TYPE_NAMES = {0: "point", 1: "line", 3: "polygon", 4: "point", 5: "line", 6: "polygon"}
 
 
 def default_height_m(kind: int, walls: WallSettings) -> float:
@@ -85,8 +85,8 @@ def bake(
     raw: RawLayer, projection: AreaProjection, settings: BakeSettings, timer: StepTimer
 ) -> LayerOutput:
     walls_settings = settings.walls
-    dropped: Counter[str] = Counter()
-    with timer.step("filter"):
+    reasons = np.full(raw.rows, None, dtype=object)
+    with timer.step("decode"):
         subtype = raw.text("subtype")
         cls = raw.text("class")
         kept_class = np.array(
@@ -94,19 +94,22 @@ def bake(
             dtype=bool,
         )
         rows = np.flatnonzero(kept_class)
-        read = len(rows)
-    with timer.step("decode"):
+        reasons[rows] = KEPT
         geometries = shapely.from_wkb(raw.column("geometry_wkb")[rows])
         types = shapely.get_type_id(geometries)
         line = np.isin(types, (LINESTRING, MULTILINESTRING))
         polygon = np.isin(types, (POLYGON, MULTIPOLYGON))
         point = np.isin(types, (0, 4))
-        dropped[DROP_POINT] = int(point.sum())
-        dropped[DROP_WRONG_TYPE] = int((~line & ~polygon & ~point).sum())
+        reasons[rows[point]] = DROP_POINT
+        reasons[rows[~line & ~polygon & ~point]] = DROP_WRONG_TYPE
+        read_by = np.full(raw.rows, None, dtype=object)
+        read_by[rows] = [
+            f"{c}/{TYPE_NAMES.get(t, 'other')}"
+            for c, t in zip(cls[rows], types.tolist(), strict=True)
+        ]
         usable = line | polygon
         outlines = geometries.copy()
         outlines[polygon] = shapely.boundary(geometries[polygon])
-        read_types = types
         rows = rows[usable]
         outlines = outlines[usable]
         polygon = polygon[usable]
@@ -120,39 +123,46 @@ def bake(
         defaults = np.array([default_height_m(k, walls_settings) for k in kind.tolist()])
         metres = np.where(measured, height_m, defaults)
         height_dm = np.clip(np.floor(np.nan_to_num(metres) * 10 + 0.5), 0, MAX_DM)
-    with timer.step("clip"):
-        geometry = bake_lines(
-            shapely.to_wkb(outlines), projection, settings.unit_m, walls_settings.tolerance_m
-        )
-    dropped[DROP_OUTSIDE] = geometry.dropped.get(DROP_OUTSIDE, 0)
-    dropped[DROP_INVALID] = geometry.dropped.get(DROP_INVALID, 0)
-    dropped[DROP_WRONG_TYPE] += geometry.dropped.get(DROP_WRONG_TYPE, 0)
+    with timer.step("densify"):
+        dense = densify(outlines)
+    with timer.step("project"):
+        projected = shapely.transform(dense, projection.forward_coords)
+    lines = whole_lines(projected, settings.unit_m, walls_settings.tolerance_m, timer)
+    reasons[rows[~lines.right_type]] = DROP_WRONG_TYPE
+    reasons[rows[lines.right_type & ~lines.kept]] = DROP_INVALID
+    geometry = lines.geometry
     index = geometry.source_index
     out_kind = kind[index]
     out_source = source[index].astype(np.uint8)
+    fallback = lines.fallback[index]
+    as_outline = polygon[index]
     geometry.source_index = rows[index]
     lengths = lengths_m(geometry, settings.unit_m)
+    parts = np.diff(geometry.part_offsets)
     names = {code: WALL_KINDS[code] for code in KIND_BY_CLASS.values()}
-    figures: dict[str, Any] = {
-        "read_by_class_and_type": _read_by(raw, np.flatnonzero(kept_class), read_types),
-        "written_by_kind": {names[k]: int((out_kind == k).sum()) for k in names},
-        "length_km_by_kind": {
-            names[k]: round(math.fsum(lengths[out_kind == k].tolist()) / 1000, 3) for k in names
-        },
-        "by_kind_and_height_source": {
-            names[k]: {
-                HEIGHT_SOURCES[s]: int(((out_kind == k) & (out_source == s)).sum())
-                for s in (MEASURED, CLASS_DEFAULT)
-            }
-            for k in names
-        },
-        "height_source": {
-            HEIGHT_SOURCES[s]: int((out_source == s).sum()) for s in (MEASURED, CLASS_DEFAULT)
-        },
-        "polygons_as_outlines": int(polygon[index].sum()),
-        "with_several_parts": int((np.diff(geometry.part_offsets) > 1).sum()),
-        "kept_unsimplified": geometry.fallbacks,
-    }
+
+    def summarise(owned: np.ndarray) -> dict[str, Any]:
+        k_of, s_of = out_kind[owned], out_source[owned]
+        return {
+            "written_by_kind": {names[k]: int((k_of == k).sum()) for k in names},
+            "length_km_by_kind": {
+                names[k]: math.fsum(lengths[owned][k_of == k].tolist()) / 1000 for k in names
+            },
+            "by_kind_and_height_source": {
+                names[k]: {
+                    HEIGHT_SOURCES[s]: int(((k_of == k) & (s_of == s)).sum())
+                    for s in (MEASURED, CLASS_DEFAULT)
+                }
+                for k in names
+            },
+            "height_source": {
+                HEIGHT_SOURCES[s]: int((s_of == s).sum()) for s in (MEASURED, CLASS_DEFAULT)
+            },
+            "polygons_as_outlines": int(as_outline[owned].sum()),
+            "with_several_parts": int((parts[owned] > 1).sum()),
+            "kept_unsimplified": int(fallback[owned].sum()),
+        }
+
     return LayerOutput(
         name=NAME,
         code=CODE,
@@ -162,17 +172,8 @@ def bake(
             "height_dm": height_dm[index].astype(np.uint16),
             "height_source": out_source,
         },
-        read=read,
-        dropped=dict(dropped),
-        figures=figures,
+        reasons=reasons,
+        drop_reasons=DROP_REASONS,
+        labels={"read_by_class_and_type": read_by},
+        summarise=summarise,
     )
-
-
-def _read_by(raw: RawLayer, rows: np.ndarray, types: np.ndarray) -> dict[str, dict[str, int]]:
-    names = {0: "point", 1: "line", 3: "polygon", 4: "point", 5: "line", 6: "polygon"}
-    out: dict[str, dict[str, int]] = {}
-    for c, type_id in zip(raw.text("class")[rows], types.tolist(), strict=True):
-        entry = out.setdefault(str(c), {})
-        name = names.get(type_id, "other")
-        entry[name] = entry.get(name, 0) + 1
-    return {k: dict(sorted(v.items())) for k, v in sorted(out.items())}

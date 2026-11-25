@@ -23,7 +23,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { findBrowser, startBrowser, openPage } from './cdp.mjs'
+import { findBrowser, startBrowser, openPage, closeLeftBrowsers } from './cdp.mjs'
 import { decodePng, isBlank, pixelDifference } from './png.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -137,6 +137,7 @@ async function main () {
   const out = join(repo, 'data', 'screens', run)
   mkdirSync(out, { recursive: true })
   const browserPath = findBrowser(args.browser)
+  closeLeftBrowsers()
   let software = false
   let browser = await startBrowser(browserPath, { software })
   const records = []

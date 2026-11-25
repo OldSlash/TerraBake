@@ -1,5 +1,5 @@
 """The land use layer: kinds from land use, land and infrastructure, green left to the green
-layer, merging per kind, the accounting. Synthetic raw rows only."""
+layer, merging per kind in each tile, the accounting. Synthetic raw rows only."""
 
 from __future__ import annotations
 
@@ -8,17 +8,19 @@ from typing import Any
 import numpy as np
 import pytest
 import shapely
-from shapely.errors import GEOSException
 from shapely.geometry import LineString, Point, Polygon
 
+import citybake.tiles.clip as clip_module
 from area_fixture import corner_projection
 from citybake.errors import CitybakeError
-from citybake.layers import LAYERS, water
+from citybake.layers import LAYERS
 from citybake.layers.base import LayerOutput, RawLayer
 from citybake.layers.land_use import bake, land_use_kind
 from citybake.settings import BakeSettings
+from citybake.tiles import TileResult
 from citybake.timing import StepTimer
 from citymap.schema import LAND_USE_KINDS
+from layer_tiles import layer_in, one_tile, polygons
 
 BOX = (10.0, 50.0, 10.05, 50.03)
 PROJECTION = corner_projection(BOX)
@@ -54,6 +56,11 @@ def raw_of(rows: list[dict[str, Any]]) -> RawLayer:
 
 def baked(rows: list[dict[str, Any]]) -> LayerOutput:
     return bake(raw_of(rows), PROJECTION, SETTINGS, StepTimer())
+
+
+def merged(rows: list[dict[str, Any]]) -> TileResult:
+    """The land use of the rows merged per kind in one tile that holds them all."""
+    return one_tile(baked(rows), raw_of(rows), PROJECTION)
 
 
 def kinds_by_id(out: LayerOutput, rows: list[dict[str, Any]]) -> dict[str, str]:
@@ -125,7 +132,7 @@ def test_park_skipped() -> None:
     out = baked(rows)
     assert out.geometry.feature_count == 0
     assert out.read == 0 and sum(out.dropped.values()) == 0
-    assert out.figures["skipped_as_green"] == 2
+    assert out.figures["skipped"] == {"as green": 2}
 
 
 def test_parking_lot() -> None:
@@ -138,7 +145,7 @@ def test_parking_lot() -> None:
     out = baked(rows)
     assert kinds_by_id(out, rows) == {"lot": "parking"}
     assert out.read == 2 and out.dropped["point"] == 1
-    assert out.figures["skipped_not_land_use"] == 2
+    assert out.figures["skipped"] == {"not land use": 2}
 
 
 def test_open_land_from_land() -> None:
@@ -156,7 +163,7 @@ def test_open_land_from_land() -> None:
         "beach": "sand",
         "marsh": "wetland",
     }
-    assert out.figures["skipped_not_land_use"] == 1
+    assert out.figures["skipped"] == {"not land use": 1}
 
 
 def test_a_track_given_as_a_line_is_dropped_and_counted() -> None:
@@ -172,10 +179,12 @@ def test_two_touching_schools() -> None:
         row("land_use", "s2", box_m(200, 100, 300, 200), "education", "school"),
     ]
     out = baked(rows)
-    assert out.geometry.feature_count == 1 and out.kind.tolist() == [K["education"]]
+    assert out.geometry.feature_count == 2  # given whole
+    tile = merged(rows)
+    layer = layer_in(tile, 8)
+    assert layer is not None and layer.kind.tolist() == [K["education"]]
     # both schools are credited with the merged feature
-    assert out.source_rows is not None and sorted(out.source_rows.tolist()) == [0, 1]
-    assert out.accounted == 2
+    assert tile.sources["land_use"] == [[0, 1]]
 
 
 def test_kinds_are_not_merged_with_each_other() -> None:
@@ -183,22 +192,21 @@ def test_kinds_are_not_merged_with_each_other() -> None:
         row("land_use", "s1", box_m(100, 100, 200, 200), "education", "school"),
         row("land_use", "h1", box_m(200, 100, 300, 200), "medical", "hospital"),
     ]
-    assert baked(rows).geometry.feature_count == 2
+    assert len(polygons(layer_in(merged(rows), 8))) == 2
 
 
 def test_merge_fails(monkeypatch: pytest.MonkeyPatch) -> None:
-    def fail(_: object) -> object:
-        raise GEOSException("forced")
+    def fail(*_: object) -> object:
+        return None  # the merge of a tile could not be used
 
-    monkeypatch.setattr(water, "_union_all", fail)
+    monkeypatch.setattr(clip_module, "merge_pieces", fail)
     rows = [
         row("infrastructure", "p1", box_m(100, 100, 200, 200), "transit", "parking"),
         row("infrastructure", "p2", box_m(200, 100, 300, 200), "transit", "parking"),
     ]
-    out = baked(rows)
-    assert out.geometry.feature_count == 2
-    assert out.figures["failed_merges"] == 1
-    assert out.figures["by_kind"]["parking"]["failed_merge"] is True
+    tile = merged(rows)
+    assert len(polygons(layer_in(tile, 8))) == 2
+    assert tile.polygons["land_use"]["unmerged"] == 1
 
 
 def test_land_use_accounted_for() -> None:
@@ -212,14 +220,14 @@ def test_land_use_accounted_for() -> None:
         row("land_use", "park", box_m(700, 100, 800, 200), "park", "park"),
     ]
     out = baked(rows)
-    assert out.accounted is not None
-    assert out.accounted + sum(out.dropped.values()) == out.read == 6
-    assert out.dropped["outside the map box"] == 1 and out.dropped["point"] == 1
-    for entry in out.figures["by_kind"].values():
-        assert entry["written"] + entry["dropped_after_merge"] == entry["polygons_out_of_merge"]
-        assert entry["area_km2_after_merging"] <= entry["area_km2_after_clipping"] + 1e-9
-    assert out.figures["by_kind"]["education"]["polygons_into_merge"] == 2
-    assert out.figures["by_kind"]["education"]["polygons_out_of_merge"] == 1
+    assert out.geometry.feature_count + sum(out.dropped.values()) == out.read == 6
+    assert out.dropped["point"] == 1
+    assert out.figures["read_by_kind"] == {"cemetery": 2, "education": 2, "parking": 1, "plaza": 1}
+    assert out.figures["written_by_kind"] == {"cemetery": 2, "education": 2, "parking": 1}
+    tile = merged(rows)
+    # the far cemetery lies outside the tile: no piece of it is in it
+    assert sorted(i for inputs in tile.sources["land_use"] for i in inputs) == [0, 1, 2, 4]
+    assert len(tile.sources["land_use"]) == 3  # the two schools merged
 
 
 def test_land_use_tolerance_from_the_settings() -> None:

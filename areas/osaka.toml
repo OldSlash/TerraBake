@@ -17,6 +17,7 @@ name = "Osaka, centre"
 box = [135.4504, 34.6409, 135.5596, 34.7311]
 
 # The area: 10 x 10 km centred on the anchor (longitude, latitude), in the transverse
-# Mercator of the anchor. The fetch takes the box above; the bake covers the area.
+# Mercator of the anchor. The fetch and the bake take the area's tiles; the box above is
+# kept for the terrain commands and the named views.
 anchor = [135.505, 34.686]
 size_m = [10000, 10000]

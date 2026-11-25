@@ -1,5 +1,6 @@
-"""The water layers: drops, the merge with islands and seams, the failed merge, line kinds,
-the whole-map block, and the report figures."""
+"""The water layers: drops, whole polygons merged in each tile with islands and seams, the
+failed merge, line kinds and lines cut at tile borders, the whole-map block, and the report
+figures."""
 
 from __future__ import annotations
 
@@ -11,9 +12,9 @@ from typing import Any
 import numpy as np
 import pytest
 import shapely
-from shapely.errors import GEOSException
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon
 
+import citybake.tiles.clip as clip_module
 from area_fixture import corner_projection
 from citybake.blocks import WHOLE_MAP, BlockGrid, assign_blocks
 from citybake.layers import water, water_areas, water_lines
@@ -21,6 +22,7 @@ from citybake.layers.base import RawLayer
 from citybake.settings import BakeSettings
 from citybake.timing import StepTimer
 from citymap.schema import WATER_LINE_KINDS
+from layer_tiles import in_tiles, layer_in, one_tile, polygons
 
 REPO = Path(__file__).resolve().parents[1]
 BOX = (10.0, 50.0, 10.05, 50.03)
@@ -69,6 +71,11 @@ def areas(rows: list[dict[str, Any]]) -> Any:
     return water_areas.bake(raw_of(rows), PROJECTION, SETTINGS, StepTimer())
 
 
+def merged(rows: list[dict[str, Any]]) -> Any:
+    """The water polygons of the rows merged in one tile that holds them all."""
+    return one_tile(areas(rows), raw_of(rows), PROJECTION)
+
+
 def lines(rows: list[dict[str, Any]]) -> Any:
     return water_lines.bake(raw_of(rows), PROJECTION, SETTINGS, StepTimer())
 
@@ -100,7 +107,7 @@ def test_label_features_and_points_are_dropped() -> None:
     assert a.dropped["label only"] == 2 and a.dropped["point"] == 1
     assert a.dropped["line (in water_lines)"] == 1
     assert a.geometry.feature_count == 1
-    assert a.accounted + sum(a.dropped.values()) == a.read == 5
+    assert a.geometry.feature_count + sum(a.dropped.values()) == a.read == 5
     lo = lines(rows)
     assert lo.dropped["label only"] == 2 and lo.dropped["polygon (in water_areas)"] == 1
     assert lo.geometry.feature_count == 1
@@ -110,23 +117,32 @@ def test_label_features_and_points_are_dropped() -> None:
 # ----------------------------------------------------------------------------- merge
 
 
+def test_polygons_are_given_whole_and_unmerged() -> None:
+    out = areas([w(1, box_m(0, 0, 600, 600)), w(2, box_m(300, 300, 900, 900))])
+    assert out.geometry.feature_count == 2
+    assert out.geometry.source_index.tolist() == [0, 1]
+    (a, b) = polygons_of(out)
+    assert a.area == pytest.approx(600 * 600, rel=1e-6)
+    assert b.area == pytest.approx(600 * 600, rel=1e-6)
+
+
 def test_tiled_sea_becomes_one_polygon() -> None:
+    # off the tile's own border at y = 0, where a vertex is kept as a cut point
     tiles = [
-        w(i, box_m(1000 * i, 0, 1000 * (i + 1), 800), subtype="ocean", cls="ocean")
+        w(i, box_m(1000 * i + 100, 100, 1000 * (i + 1) + 100, 900), subtype="ocean", cls="ocean")
         for i in range(3)
     ]
-    out = areas(tiles)
-    assert out.geometry.feature_count == 1
-    (sea,) = polygons_of(out)
+    tile = merged(tiles)
+    (sea,) = polygons(layer_in(tile, 3))
     assert sea.area == pytest.approx(3000 * 800, rel=1e-6)
     assert len(sea.exterior.coords) - 1 == 4  # no vertices left on the seams
-    assert out.figures["polygons_into_merge"] == 3 and out.figures["polygons_out_of_merge"] == 1
+    assert tile.sources["water_areas"] == [[0, 1, 2]]  # three polygons into the merge, one out
 
 
 def test_overlapping_pieces_merge() -> None:
-    out = areas([w(1, box_m(0, 0, 600, 600)), w(2, box_m(300, 300, 900, 900))])
-    assert out.geometry.feature_count == 1
-    assert out.figures["area_km2"]["after_merging"] < out.figures["area_km2"]["after_clipping"]
+    rows = [w(1, box_m(0, 0, 600, 600)), w(2, box_m(300, 300, 900, 900))]
+    (polygon,) = polygons(layer_in(merged(rows), 3))
+    assert polygon.area < 2 * 600 * 600
 
 
 def test_moat_keeps_its_island() -> None:
@@ -135,7 +151,8 @@ def test_moat_keeps_its_island() -> None:
     (polygon,) = polygons_of(out)
     assert len(polygon.interiors) == 1
     assert polygon.area == pytest.approx(600 * 600 - 300 * 300, rel=1e-6)
-    assert out.figures["islands"] == 1
+    (in_tile,) = polygons(layer_in(merged([w(1, moat, subtype="canal", cls="moat")]), 3))
+    assert len(in_tile.interiors) == 1
 
 
 def test_moat_drawn_in_two_halves_keeps_its_island() -> None:
@@ -165,22 +182,21 @@ def test_moat_drawn_in_two_halves_keeps_its_island() -> None:
         (250, 400),
         (100, 400),
     )
-    out = areas(
+    tile = merged(
         [w(1, north, subtype="canal", cls="moat"), w(2, south, subtype="canal", cls="moat")]
     )
-    (polygon,) = polygons_of(out)
+    (polygon,) = polygons(layer_in(tile, 3))
     assert len(polygon.interiors) == 1
 
 
 def test_failed_merge_keeps_the_polygons_and_counts(monkeypatch: pytest.MonkeyPatch) -> None:
-    def fail(_: Any) -> Any:
-        raise GEOSException("forced")
+    def fail(*_: Any) -> Any:
+        return None  # the merge of a tile could not be used
 
-    monkeypatch.setattr(water, "_union_all", fail)
-    out = areas([w(1, box_m(0, 0, 500, 500)), w(2, box_m(500, 0, 1000, 500))])
-    assert out.figures["failed_merges"] == 1
-    assert out.figures["polygons_in_failed_merge"] == 2
-    assert out.geometry.feature_count == 2
+    monkeypatch.setattr(clip_module, "merge_pieces", fail)
+    tile = merged([w(1, box_m(0, 0, 500, 500)), w(2, box_m(500, 0, 1000, 500))])
+    assert tile.polygons["water_areas"]["unmerged"] == 1
+    assert len(polygons(layer_in(tile, 3))) == 2
 
 
 def test_invalid_input_is_repaired_before_the_merge() -> None:
@@ -196,21 +212,21 @@ def test_invalid_input_is_repaired_before_the_merge() -> None:
     assert out.geometry.feature_count >= 1
 
 
-def test_polygon_outside_the_box_is_dropped() -> None:
+def test_polygon_clipped_to_its_tile_not_to_the_box() -> None:
     w_m = PROJECTION.width_m
-    out = areas(
-        [w(1, box_m(w_m + 100, 0, w_m + 400, 300)), w(2, box_m(w_m - 100, 0, w_m + 300, 300))]
-    )
-    assert out.dropped["outside the map box"] == 1
-    (polygon,) = polygons_of(out)
-    assert polygon.bounds[2] == pytest.approx(w_m, abs=0.05)
-    assert out.figures["area_km2"]["after_clipping"] <= out.figures["area_km2"]["extent"]
+    rows = [w(1, box_m(w_m + 100, 0, w_m + 400, 300)), w(2, box_m(900, 0, 1300, 300))]
+    out = areas(rows)
+    assert out.geometry.feature_count == 2  # nothing is dropped for lying past the box
+    (tile,) = in_tiles(out, raw_of(rows), PROJECTION, size_m=1000.0, tiles=[(0, 0)])
+    (polygon,) = polygons(layer_in(tile, 3))
+    assert polygon.bounds[2] == pytest.approx(1000.0, abs=0.05)  # the tile's east border
+    assert tile.sources["water_areas"] == [[1]]
 
 
 def test_merged_polygon_credits_every_input_and_takes_the_first_id() -> None:
-    out = areas([w(1, box_m(0, 0, 500, 500)), w(2, box_m(500, 0, 1000, 500))])
-    assert out.geometry.source_index.tolist() == [0]
-    assert sorted(out.source_rows.tolist()) == [0, 1]
+    tile = merged([w(1, box_m(0, 0, 500, 500)), w(2, box_m(500, 0, 1000, 500))])
+    assert tile.ids["water_areas"] == ["w001"]
+    assert tile.sources["water_areas"] == [[0, 1]]
 
 
 def test_river_across_the_map_goes_into_the_whole_map_block() -> None:
@@ -245,13 +261,22 @@ def test_every_line_class_found_maps_to_a_code() -> None:
     }
 
 
-def test_stream_line_is_clipped_with_its_kind() -> None:
+def test_stream_line_is_whole_and_cut_by_the_tiles_with_its_kind() -> None:
     w_m = PROJECTION.width_m
-    out = lines([w(1, line_m((w_m - 300, 100), (w_m + 300, 100)), subtype="stream", cls="stream")])
+    rows = [w(1, line_m((w_m - 300, 100), (w_m + 300, 100)), subtype="stream", cls="stream")]
+    out = lines(rows)
     assert out.kind.tolist() == [2]
     xs = out.geometry.x * SETTINGS.unit_m
-    assert xs.max() == pytest.approx(w_m, abs=0.05)
+    assert xs.max() == pytest.approx(w_m + 300, abs=0.05)  # not clipped at the box
     assert out.figures["by_kind"]["stream"] == 1
+    edge = 500.0
+    border = (w_m // edge) * edge  # the tile border the stream crosses
+    i = int(border // edge)
+    tiles = in_tiles(out, raw_of(rows), PROJECTION, size_m=edge, tiles=[(i - 1, 0), (i, 0)])
+    pieces = [layer_in(tile, 4) for tile in tiles]
+    assert all(p is not None and p.kind.tolist() == [2] for p in pieces)
+    west = pieces[0]
+    assert west is not None and west.x.max() * SETTINGS.unit_m == pytest.approx(border)
 
 
 # ----------------------------------------------------------------------------- real data
@@ -261,9 +286,9 @@ def test_stream_line_is_clipped_with_its_kind() -> None:
 @pytest.mark.parametrize("area", ["bangkok", "tokyo", "osaka", "kamikochi", "boston"])
 def test_water_report_adds_up(area: str, raw_area: Callable[[str], Path]) -> None:
     raw_area(area)
-    report_path = REPO / "data" / "baked" / f"{area}.report.json"
+    report_path = REPO / "data" / "baked" / area / "report.json"
     if not report_path.is_file():
-        pytest.skip(f"needs a baked file: citybake bake {area}")
+        pytest.skip(f"needs the tile set: citybake bake {area}")
     report = json.loads(report_path.read_text("utf-8"))
     for name in ("water_areas", "water_lines"):
         if name not in report["layers"]:
@@ -272,8 +297,9 @@ def test_water_report_adds_up(area: str, raw_area: Callable[[str], Path]) -> Non
     assert report["figures"]["water_areas"]["areas_consistent"]
 
 
-def test_multipolygon_input_is_one_set() -> None:
+def test_multipolygon_input_is_one_feature_and_two_polygons_in_a_tile() -> None:
     two = MultiPolygon([box_m(0, 0, 100, 100), box_m(300, 0, 400, 100)])
     out = areas([w(1, two)])
-    assert out.geometry.feature_count == 2
-    assert out.accounted == 1
+    assert out.geometry.feature_count == 1
+    assert np.diff(out.geometry.part_offsets).tolist() == [2]
+    assert len(polygons(layer_in(merged([w(1, two)]), 3))) == 2

@@ -104,6 +104,100 @@ def test_three_levels_stacked() -> None:
     assert result.counts["crossings checked"] == 6
 
 
+def test_long_viaduct_over_one_railway() -> None:
+    """Scenario: Long viaduct over one railway: a hump, not the whole deck."""
+    viaduct = line(
+        straight(-2500, 2500, 100.0),
+        [(BRIDGE, 0, 0, 50), (ORDER, 1, 0, 50)],
+        grade=S.grade_motorway,
+    )
+    rail = line([(50, -100), (50, 100)], clearance=S.clearance_rail_m, grade=S.grade_rail)
+    result = set_heights([viaduct, rail], S)
+    assert z_at(result, 0, 50) == pytest.approx(7.5)
+    assert z_at(result, 0, 60) == pytest.approx(7.0)
+    assert z_at(result, 0, 40) == pytest.approx(7.0)
+    for x in (-2500, -1000, 0, 30, 70, 100, 2500):
+        assert z_at(result, 0, x) == pytest.approx(6.5), x
+    assert max_grade(result, 0) == pytest.approx(S.grade_motorway)
+    assert result.counts["decks raised"] == 1
+    assert result.counts["crossing vertices inserted"] == 1
+    assert result.counts["clearances short"] == 0
+
+
+def test_hump_on_a_footbridge() -> None:
+    """Scenario: Hump on a footbridge: a footway deck holds its height, the hump included."""
+    bridge = line(
+        straight(-50, 50),
+        [(BRIDGE, 0, 0, 10), (ORDER, 1, 0, 10)],
+        grade=S.grade_light,
+        thickness=S.light_deck_thickness_m,
+        clearance=S.clearance_light_m,
+    )
+    rail = line([(5, -30), (5, 30)], clearance=S.clearance_rail_m, grade=S.grade_rail)
+    result = set_heights([bridge, rail], S)
+    need = S.clearance_rail_m + S.light_deck_thickness_m  # 6.6 m
+    assert z_at(result, 0, 5) == pytest.approx(need)
+    assert z_at(result, 0, 5.5) == pytest.approx(need - 0.5 * S.grade_light)
+    for x in (-50, 0, 3.75, 6.25, 10, 50):
+        assert z_at(result, 0, x) == pytest.approx(6.5), x
+    assert max_grade(result, 0) == pytest.approx(S.grade_light)
+    assert result.counts["clearances short"] == 0
+
+
+def test_network_beyond_the_reach() -> None:
+    """Scenario: Network beyond the reach: lines farther than twice the reach from every
+    vertex of a ramp do not change it, not even through one long viaduct."""
+    viaduct = line(
+        straight(0, 10000, 100.0),
+        [(BRIDGE, 0, 0, 100), (ORDER, 1, 0, 100)],
+        connectors=[("c-start", 0.0), ("c-end", 1.0)],
+        grade=S.grade_motorway,
+    )
+    ramp = line(straight(-300, 0), connectors=[("c-ramp", 0.0), ("c-start", 1.0)])
+    far = [
+        # a railway under the viaduct 8 km from the ramp
+        line([(8000, -100), (8000, 100)], clearance=S.clearance_rail_m, grade=S.grade_rail),
+        # a tunnel from the viaduct's end: its portal pulls the far end down
+        line(
+            straight(10000, 11000),
+            [(TUNNEL, 0, 0, 100), (ORDER, -2, 0, 100)],
+            connectors=[("c-end", 0.0)],
+        ),
+        # a deck crossing the viaduct 4 km from the ramp
+        line(
+            [(4000, -200), (4000, 200)],
+            [(BRIDGE, 0, 0, 1), (ORDER, 2, 0, 1)],
+            grade=S.grade_motorway,
+        ),
+    ]
+    near_only = set_heights([ramp, viaduct], S)
+    with_far = set_heights([ramp, viaduct, *far], S)
+    for x, y in far[0].coords.tolist() + far[1].coords.tolist() + far[2].coords.tolist():
+        assert min(np.hypot(x - ramp.coords[:, 0], y - ramp.coords[:, 1])) > 2 * S.reach_m
+    assert np.array_equal(near_only.coords[0], with_far.coords[0])
+    assert np.array_equal(near_only.z[0], with_far.z[0])
+    assert z_at(with_far, 1, 8000) == pytest.approx(7.5)  # the hump is there
+
+
+def test_margin_below_twice_the_reach() -> None:
+    """Scenario: Margin below twice the reach."""
+    with pytest.raises(CitybakeError, match=r"margin_m \(3000 m\).*reach_m \(1600 m\)"):
+        BakeSettings.from_mapping(
+            {
+                "tolerance_m": {"buildings": 0.3, "segments": 1.0, "water": 1.0, "green": 2.0},
+                "heights": {"reach_m": 1600.0},
+                "tiles": {"margin_m": 3000.0},
+            }
+        )
+    settings = BakeSettings.from_mapping(
+        {
+            "tolerance_m": {"buildings": 0.3, "segments": 1.0, "water": 1.0, "green": 2.0},
+            "heights": {"reach_m": 1500.0},
+        }
+    )
+    assert settings.heights.allowance_m == pytest.approx(1500.0 * S.grade_rail)
+
+
 # ------------------------------------------------------------------------ decks and ramps
 
 

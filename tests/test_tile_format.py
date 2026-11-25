@@ -1,6 +1,6 @@
-"""Tile files and line pieces in the city file format: the `tile` header object, the four
-line piece columns in the writer, the reader and the dump, and the golden tile files with
-their damaged variants."""
+"""Tile files and line pieces in the city file format: the `tile` header object and the
+tile's `extent_m`, the four line piece columns in the writer, the reader and the dump, and
+the golden tile files with their damaged variants."""
 
 from __future__ import annotations
 
@@ -159,6 +159,34 @@ def test_tile_error_names_each_damage() -> None:
     assert tile_error(changed(corner=[-20000, -30001])) == corner
     assert tile_error(changed(corner=[-20000])) == corner
     assert tile_error({**header, "tile": None}) == "tile is not an object"
+    extent = "extent_m is not the tile's square"
+    assert tile_error({**header, "extent_m": [-2000.0, -3000.0, 0.0, -2000.0]}) == extent
+    assert tile_error({**header, "extent_m": [-2000, -3000, -1000, -2000]}) is None
+    assert tile_error({**header, "extent_m": None}) == extent
+
+
+def test_extent_of_a_tile() -> None:
+    # the point-mode tile (−2, 3) of 1 000 m
+    header = golden("tile_handmade").header
+    assert (header["tile"]["i"], header["tile"]["j"], header["tile"]["size_m"]) == (-2, 3, 1000)
+    assert header["extent_m"] == [-2000, 3000, -1000, 4000]
+
+
+def test_extent_that_disagrees() -> None:
+    # tile (0, 0) of 1 000 m with the extent of two tiles
+    tile = {"mode": "point", "size_m": 1000.0, "i": 0, "j": 0, "corner": [0, 0]}
+    header = {**base_header(), "extent_m": [0.0, 0.0, 2000.0, 1000.0], "tile": tile}
+    assert tile_error(header) == "extent_m is not the tile's square"
+    assert tile_error({**header, "extent_m": [0.0, 0.0, 1000.0, 1000.0]}) is None
+    with pytest.raises(CitymapError, match="extent_m is not the tile's square"):
+        city_bytes(header, [])
+
+
+@pytest.mark.parametrize("name", TILE_NAMES)
+def test_stored_extent_that_disagrees(name: str) -> None:
+    data = (DAMAGED / f"{name}-extent-disagrees.city.parquet").read_bytes()
+    with pytest.raises(CityFileError, match="extent_m is not the tile's square"):
+        read_city(data)
 
 
 @pytest.mark.parametrize(

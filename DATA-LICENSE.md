@@ -35,6 +35,24 @@ https://opendatacommons.org/licenses/odbl/1-0/, whether or not it is ever publis
 Some source datasets carry their own licence next to ODbL, for example CC BY 4.0. Their
 credit is part of the line the tool builds.
 
+## Tiles and tile sets
+
+The tool bakes an area as a set of tiles (`data/baked/<area>/`, or grid tiles shared by
+every area in `data/baked/grid/<strip>/`). Every tile (`<i>_<j>.city.parquet`) is a
+database under ODbL 1.0 on its own.
+
+- Each tile carries its own credit line, built from the sources of its own features, and the
+  licence identifier `ODbL-1.0` in its header. The set's `index.json` repeats each tile's
+  credit line and the datasets it names; the side file beside each tile
+  (`<i>_<j>.sources.parquet`) names the sources of each of its features.
+- A set is handed on with its `NOTICE.txt` and `index.json`. The notice holds the ODbL notice
+  with its link, each source dataset with its licence and the features it is the source of
+  in the tiles, the Overture release, the boxes of the fetched data, and how the tiles were
+  made.
+- A tile handed on alone goes with the notice of its set (or of its strip).
+- Everything said above of a city file holds for a tile: it is never encrypted or locked,
+  and whoever shows a map drawn from tiles gives the credit lines of the tiles shown.
+
 ## Terrain files
 
 A terrain file (`<area>.terrain.parquet`) holds ground heights only. It is made from

@@ -56,31 +56,6 @@ outer or hole. A MultiPolygon SHALL stay one feature with several outer rings.
 - **THEN** its outer ring runs counter-clockwise with role outer, followed by its hole
   running clockwise with role hole
 
-### Requirement: Clipping to the area
-
-Lines SHALL be cut at the edges of the area's extent. Area layers other than buildings
-SHALL be intersected with the extent. A building SHALL be kept whole when the centre of
-its bounding box lies inside the extent or on its edge, and dropped otherwise. A point
-SHALL be kept when it lies inside the extent or on its edge.
-
-#### Scenario: Building on the edge
-
-- **WHEN** a building's bounding-box centre lies inside the extent but part of its
-  outline lies outside
-- **THEN** the building is kept with its whole outline
-
-#### Scenario: Line leaving the area
-
-- **WHEN** a line runs from inside the extent to outside it
-- **THEN** it ends on the extent's edge
-
-#### Scenario: Extent past the fetched box
-
-- **WHEN** the area's extent reaches 6 m past the west edge of the fetched box, and a
-  fetched building straddles that edge with the centre of its bounding box 2 m west of the
-  box
-- **THEN** the building is kept whole, since its centre lies inside the extent
-
 ### Requirement: Transverse Mercator around the anchor
 
 Coordinates SHALL be projected with the transverse Mercator of EPSG method 9807 on the

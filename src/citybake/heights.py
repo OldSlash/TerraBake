@@ -12,8 +12,12 @@ tunnel flags. The rules, all values from `[heights]` of `bake.toml`:
    depth per level below; anything else lies on the ground. A tunnel without a level below
    0 is a passage at grade (through a building or a gate) and takes its level's target.
 2. **Crossings.** Where two segments cross without sharing a connector, the deck of the
-   higher level is raised as a whole until its underside clears the lower line by the
-   lower line's clearance. Levels are settled from the lowest up.
+   higher level must clear the lower line there by the lower line's clearance. Where it
+   does not, the crossing point becomes a vertex of the upper line and holds the height
+   the crossing needs: a hump, from which the deck comes back to its target at its grade
+   (rule 4 does that for road and rail decks; a footway deck takes the hump along its own
+   line). The lower line's height at the point counts its own humps that reach it along
+   it; levels are settled from the lowest up.
 3. **Pins.** Vertices are joined into nodes through the segments' connectors. A deck that
    runs on through a node keeps its height there. Where a tunnel meets anything else the
    node is a portal at the portal depth; a node between an open and a ground edge, a
@@ -36,6 +40,11 @@ tunnel flags. The rules, all values from `[heights]` of `bake.toml`:
 7. **Footways on the ground** lie at 0 at every vertex that does not meet a deck, and at a
    vertex they run on through under a deck: a footway beside a road ramp stays on the
    ground, and one that shares a vertex with a footbridge passes under it.
+
+Every bound of rules 4 and 5 comes from a path whose allowance (grade times length) is at
+most `reach_m` times the lowest grade, and the searches pass only nodes a height other than
+0 reaches within that allowance; so a vertex's height depends only on the network within
+twice `reach_m`, and a chunk whose margin holds that gets the heights any other chunk gets.
 
 Everything runs on whole segments before clipping, in metres on the local plane.
 """
@@ -80,13 +89,16 @@ class HeightLine:
 @dataclass
 class HeightResult:
     """Per line: coordinates with inserted vertices, its spans over them, per input vertex
-    its new index, and the height of every vertex in metres; and the counts."""
+    its new index, the height of every vertex in metres, and the position of every vertex
+    along the line as it was given (an inserted vertex: the position of the given vertex
+    before it plus its distance from it); and the counts."""
 
     coords: list[np.ndarray]
     spans: list[list[Span]]
     new_index: list[np.ndarray]
     z: list[np.ndarray]
     counts: Counter[str]
+    along: list[np.ndarray] = field(default_factory=lambda: [])
 
 
 # ----------------------------------------------------------------------------- classes
@@ -331,11 +343,27 @@ def _components(n: int, a: np.ndarray, b: np.ndarray) -> np.ndarray:
 
 @dataclass
 class _Crossing:
-    upper: int
-    lower: int
-    need: float  # clearance plus the upper deck's thickness
+    """Two lines crossing without a shared connector, the upper one of the higher level:
+    the lines, the point's position along each (in the coordinates the graph was built
+    on), the clearance plus the upper deck's thickness, and the point."""
+
+    upper_line: int
+    lower_line: int
+    upper_s: float
+    lower_s: float
+    need: float
     x: float
     y: float
+
+
+@dataclass
+class _Hump:
+    """A crossing that raises its deck: the upper line, the point's position along it and
+    the height the deck needs there."""
+
+    line: int
+    s: float
+    height: float
 
 
 def _stretches(g: _Graph) -> np.ndarray:
@@ -355,14 +383,17 @@ def _stretches(g: _Graph) -> np.ndarray:
     return np.where(deck, number, -1)
 
 
-def _raise_for_crossings(
+def _crossings(
     g: _Graph, lines: list[HeightLine], coords: np.ndarray, counts: Counter[str]
-) -> list[_Crossing]:
-    """Raise deck stretches to clear the lines they cross, lowest level first."""
+) -> tuple[list[_Crossing], list[_Hump]]:
+    """Every crossing of a deck over a line of a lower level without a shared connector,
+    and the humps the decks need there, lowest level first: the lower line's height at the
+    point is its target raised by its own humps that reach the point along its stretch at
+    its grade."""
     stretch = _stretches(g)
     decks = np.flatnonzero(stretch >= 0)
     if len(decks) == 0:
-        return []
+        return [], []
     a = g.edge_a
     segs = np.asarray(
         shapely.linestrings(
@@ -388,31 +419,99 @@ def _raise_for_crossings(
         elif g.level[u] == g.level[low] and g.category[low] == DECK and u < low:
             counts["crossings of decks at equal levels"] += 1
     counts["crossings checked"] += len(pairs)
-    count = int(stretch.max()) + 1
-    first = np.zeros(count, dtype=np.int64)
-    first[stretch[decks]] = decks  # any edge of the stretch will do
-    height = g.target[first].copy()
-    stretch_level = g.level[first]
-    by_upper: dict[int, list[int]] = {}
-    for u, low in pairs:
-        by_upper.setdefault(int(stretch[u]), []).append(low)
-    for k in sorted(by_upper, key=lambda k: int(stretch_level[k])):
-        line = lines[int(g.edge_line[first[k]])]
-        need = float(height[k])
-        for low in by_upper[k]:
-            below = float(height[stretch[low]]) if stretch[low] >= 0 else float(g.target[low])
-            need = max(need, below + lines[int(g.edge_line[low])].clearance + line.thickness)
-        if need > height[k] + 1e-9:
-            counts["decks raised"] += 1
-            height[k] = need
-    g.target[decks] = height[stretch[decks]]
+    pairs.sort(key=lambda p: (int(g.level[p[0]]), p[0], p[1]))
+
+    def position(edge: int, x: float, y: float) -> float:
+        start = int(g.edge_a[edge])
+        dx, dy = x - float(coords[start, 0]), y - float(coords[start, 1])
+        return float(g.along[start]) + float(ieeemath.norm(np.array([dx]), np.array([dy]))[0])
+
+    # humps found so far, per deck stretch: (position, height, grade)
+    on_stretch: dict[int, list[tuple[float, float, float]]] = {}
     crossings: list[_Crossing] = []
+    humps: list[_Hump] = []
+    raised: set[int] = set()
     for u, low in pairs:
         point = shapely.get_coordinates(shapely.intersection(segs[u], segs[low]))
-        x, y = (float(point[0, 0]), float(point[0, 1])) if len(point) else (0.0, 0.0)
-        need = lines[int(g.edge_line[low])].clearance + lines[int(g.edge_line[u])].thickness
-        crossings.append(_Crossing(u, low, need, x, y))
-    return crossings
+        if not len(point):
+            continue
+        x, y = float(point[0, 0]), float(point[0, 1])
+        upper_line, lower_line = int(g.edge_line[u]), int(g.edge_line[low])
+        su, sl = position(u, x, y), position(low, x, y)
+        need = lines[lower_line].clearance + lines[upper_line].thickness
+        crossings.append(_Crossing(upper_line, lower_line, su, sl, need, x, y))
+        below = float(g.target[low])
+        if stretch[low] >= 0:
+            for s, height, grade in on_stretch.get(int(stretch[low]), []):
+                below = max(below, height - grade * abs(sl - s))
+        wanted = below + need
+        if wanted > float(g.target[u]) + 1e-9:
+            k = int(stretch[u])
+            on_stretch.setdefault(k, []).append((su, wanted, lines[upper_line].grade))
+            humps.append(_Hump(upper_line, su, wanted))
+            raised.add(k)
+    counts["decks raised"] += len(raised)
+    return crossings, humps
+
+
+def _place_humps(
+    lines: list[HeightLine], humps: list[_Hump], counts: Counter[str]
+) -> tuple[list[HeightLine], list[np.ndarray], list[tuple[int, int, float]]]:
+    """Each hump's point made a vertex of its line (an existing vertex within the knee
+    tolerance takes it). Returns the lines, per line the new index of every given vertex,
+    and per hump its line, its vertex and its height."""
+    by_line: dict[int, list[_Hump]] = {}
+    for hump in humps:
+        by_line.setdefault(hump.line, []).append(hump)
+    out = list(lines)
+    index = [np.arange(len(line.coords)) for line in lines]
+    placed: list[tuple[int, int, float]] = []
+    for i in sorted(by_line):
+        line = lines[i]
+        new, new_index = insert_points(line.coords, [h.s for h in by_line[i]])
+        counts["crossing vertices inserted"] += len(new) - len(line.coords)
+        if len(new) > len(line.coords):
+            out[i] = _with(line, new, _remap(line.spans, new_index))
+            index[i] = new_index
+        along = cumulative(new)
+        for hump in by_line[i]:
+            vertex = int(np.argmin(np.abs(along - hump.s)))
+            placed.append((i, vertex, hump.height))
+    return out, index, placed
+
+
+def _hump_raise(
+    g: _Graph, lines: list[HeightLine], placed: list[tuple[int, int, float]]
+) -> np.ndarray:
+    """Per node the largest height a hump gives it: each hump's vertex its height, and every
+    vertex of the same deck stretch that height less the line's grade times the distance
+    along the line, where that lies above the stretch's target."""
+    raise_ = np.full(g.nodes, -math.inf)
+    if not placed:
+        return raise_
+    stretch = _stretches(g)
+    for i, vertex, height in placed:
+        e0 = int(g.first_edge[i])
+        n = len(lines[i].coords)
+        edge = e0 + min(vertex, n - 2)
+        k = int(stretch[edge])
+        if k < 0 and vertex > 0:
+            edge = e0 + vertex - 1
+            k = int(stretch[edge])
+        if k < 0:
+            continue
+        first = last = edge
+        while first > e0 and stretch[first - 1] == k:
+            first -= 1
+        while last < e0 + n - 2 and stretch[last + 1] == k:
+            last += 1
+        v0 = int(g.offsets[i])
+        vertices = np.arange(v0 + first - e0, v0 + last - e0 + 2)
+        grade = lines[i].grade
+        value = height - grade * np.abs(g.along[vertices] - g.along[v0 + vertex])
+        up = value > float(g.target[edge]) + 1e-9
+        np.maximum.at(raise_, g.node[vertices[up]], value[up])
+    return raise_
 
 
 # --------------------------------------------------------------------------------- pins
@@ -426,9 +525,10 @@ class _Pins:
     deck: np.ndarray  # per node: a deck node settled in pass A
 
 
-def _pins(g: _Graph, s: HeightSettings) -> _Pins:
-    """Pins and targets per node for the deck pass. Steps are counted with the edges on
-    the ground: they are the way down from a deck and never hold its height."""
+def _pins(g: _Graph, s: HeightSettings, raise_: np.ndarray | None = None) -> _Pins:
+    """Pins and targets per node for the deck pass, a deck node raised to its humps'
+    height (`raise_`, per node). Steps are counted with the edges on the ground: they are
+    the way down from a deck and never hold its height."""
     ends = np.concatenate([g.node[g.edge_a], g.node[g.edge_a + 1]])
     edges = np.concatenate([np.arange(len(g.edge_a))] * 2)
     cats = np.where((g.category == DECK) & g.steps, GROUND, g.category)[edges]
@@ -477,6 +577,8 @@ def _pins(g: _Graph, s: HeightSettings) -> _Pins:
     value = np.where(np.isfinite(lowest), lowest, 0.0)
     value[on_deck] = top[on_deck]
     value[heavy_through > 0] = top_heavy[heavy_through > 0]
+    if raise_ is not None:
+        value[on_deck] = np.maximum(value[on_deck], raise_[on_deck])
     value[portal] = -s.portal_depth_m
     value[lands | open_edge | junction] = 0.0
     soft_deck = on_deck & ~pinned
@@ -569,16 +671,18 @@ def _adjacency(g: _Graph, heavy: bool = False) -> tuple[np.ndarray, np.ndarray, 
     return offsets.astype(np.int64), other[order], costs[order]
 
 
-def _active(pins: _Pins, adjacency: tuple[np.ndarray, np.ndarray, np.ndarray]) -> np.ndarray:
+def _active(
+    pins: _Pins, adjacency: tuple[np.ndarray, np.ndarray, np.ndarray], limit: float
+) -> np.ndarray:
     """Nodes a height other than 0 can reach: from every soft node with a target other
-    than 0 and every such pin, as far as its height lets a ramp run. Pins stop the search
-    (they are marked, not passed)."""
+    than 0 and every such pin, as far as its height lets a ramp run, and never farther than
+    the allowance `limit`. Pins with a height of 0 are reached but not passed."""
     offsets, other, cost = adjacency
     seeds = np.flatnonzero(np.abs(pins.value) > 1e-9)
     left = np.full(len(pins.value), -math.inf)  # height budget left on arrival
     heap: list[tuple[float, int]] = []
     for n in seeds.tolist():
-        budget = abs(float(pins.value[n])) + 1.0
+        budget = min(abs(float(pins.value[n])) + 1.0, limit)
         left[n] = budget
         heap.append((-budget, n))
     heapq.heapify(heap)
@@ -595,8 +699,6 @@ def _active(pins: _Pins, adjacency: tuple[np.ndarray, np.ndarray, np.ndarray]) -
             if rest > left[m] and rest > 0:
                 left[m] = rest
                 heapq.heappush(heap, (-rest, m))
-            elif rest <= 0 and left[m] == -math.inf:
-                left[m] = 0.0  # reached at its last allowance: marked, not passed
     return np.isfinite(left)
 
 
@@ -605,11 +707,14 @@ def _bound(
     active: np.ndarray,
     adjacency: tuple[np.ndarray, np.ndarray, np.ndarray],
     sign: float,
+    limit: float,
 ) -> tuple[np.ndarray, np.ndarray]:
     """For sign +1 the largest lower bound, for -1 the smallest upper bound, of every soft
-    active node over its paths to pinned nodes: per node the source's value and the path's
-    allowance (NaN where none reaches). Pinned nodes are sources and are not passed; for
-    lower bounds the other source nodes (decks in the deck pass) are sources as well."""
+    active node over its paths to pinned nodes whose allowance is at most `limit`: per node
+    the source's value and the path's allowance (NaN where none reaches). Pinned nodes are
+    sources and are not passed; for lower bounds the other source nodes (decks in the deck
+    pass) are sources as well. A source starts when it is active or next to an active
+    node."""
     offsets, other, cost = adjacency
     count = len(pins.value)
     best = np.full(count, math.inf)
@@ -617,7 +722,10 @@ def _bound(
     allowance = np.full(count, math.nan)
     heap: list[tuple[float, int, float, float]] = []
     pinned = pins.pinned
-    starts = (pins.source if sign > 0 else pinned) & active
+    owner = np.repeat(np.arange(count), np.diff(offsets))
+    next_to_active = np.zeros(count, dtype=bool)
+    next_to_active[owner[active[other]]] = True
+    starts = (pins.source if sign > 0 else pinned) & (active | next_to_active)
     for n in np.flatnonzero(starts).tolist():
         heap.append((-sign * float(pins.value[n]), n, float(pins.value[n]), 0.0))
     heapq.heapify(heap)
@@ -634,32 +742,32 @@ def _bound(
             if pinned[m] or not active[m]:
                 continue
             c = float(cost[k])
-            if key + c < best[m]:
+            if key + c < best[m] and used + c <= limit:
                 heapq.heappush(heap, (key + c, m, src, used + c))
     return source, allowance
 
 
-def _bounds(g: _Graph, pins: _Pins, heavy: bool) -> tuple[np.ndarray, ...]:
+def _bounds(g: _Graph, pins: _Pins, heavy: bool, limit: float) -> tuple[np.ndarray, ...]:
     adjacency = _adjacency(g, heavy)
-    active = _active(pins, adjacency)
-    low_src, low_used = _bound(pins, active, adjacency, +1.0)
-    high_src, high_used = _bound(pins, active, adjacency, -1.0)
+    active = _active(pins, adjacency, limit)
+    low_src, low_used = _bound(pins, active, adjacency, +1.0, limit)
+    high_src, high_used = _bound(pins, active, adjacency, -1.0, limit)
     lo = np.where(np.isnan(low_src), -math.inf, low_src - np.nan_to_num(low_used))
     hi = np.where(np.isnan(high_src), math.inf, high_src + np.nan_to_num(high_used))
     return lo, hi, low_src, low_used, high_src, high_used
 
 
-def _solve(g: _Graph, pins: _Pins) -> tuple[np.ndarray, np.ndarray]:
+def _solve(g: _Graph, pins: _Pins, limit: float) -> tuple[np.ndarray, np.ndarray]:
     """The height of every node, in two passes: the decks, then everything else with the
     decks pinned. Footways, paths, cycleways and steps follow the decks in the second
-    pass but do not move a road or rail deck in the first. Returns the heights and the
-    nodes whose ramp did not fit."""
-    lo, hi, *_ = _bounds(g, pins, heavy=True)
+    pass but do not move a road or rail deck in the first. Every bound uses an allowance of
+    at most `limit`. Returns the heights and the nodes whose ramp did not fit."""
+    lo, hi, *_ = _bounds(g, pins, True, limit)
     z = pins.value.copy()
     deck = pins.deck
     z[deck] = np.minimum(hi[deck], np.maximum(pins.value[deck], lo[deck]))
     second = _Pins(pins.pinned | deck, z, pins.pinned | deck, np.zeros_like(deck))
-    lo, hi, low_src, low_used, high_src, high_used = _bounds(g, second, heavy=False)
+    lo, hi, low_src, low_used, high_src, high_used = _bounds(g, second, False, limit)
     soft = ~second.pinned
     fits = soft & (lo <= hi)
     z[fits] = np.minimum(np.maximum(z[fits], lo[fits]), hi[fits])
@@ -774,18 +882,23 @@ def set_heights(lines: list[HeightLine], s: HeightSettings) -> HeightResult:
     inserted."""
     counts: Counter[str] = Counter()
     if not lines:
-        return HeightResult([], [], [], [], counts)
+        return HeightResult([], [], [], [], counts, [])
+    given = lines
     g = _graph(lines, s)
     coords = np.concatenate([x.coords for x in lines])
-    crossings = _raise_for_crossings(g, lines, coords, counts)
-    pins = _pins(g, s)
-    z_node, clash = _solve(g, pins)
+    crossings, humps = _crossings(g, lines, coords, counts)
+    lines, hump_index, placed = _place_humps(lines, humps, counts)
+    if placed and any(len(a.coords) != len(b.coords) for a, b in zip(lines, given, strict=True)):
+        g = _graph(lines, s)
+    pins = _pins(g, s, _hump_raise(g, lines, placed))
+    z_node, clash = _solve(g, pins, s.allowance_m)
     counts["nodes where a ramp did not fit"] = int(clash.sum())
 
     out_coords: list[np.ndarray] = []
     out_spans: list[list[Span]] = []
     out_index: list[np.ndarray] = []
     out_z: list[np.ndarray] = []
+    out_along: list[np.ndarray] = []
     z_vertex = z_node[g.node]
     z_vertex[_flat_walkways(g)] = 0.0
     moving = np.add.reduceat(np.abs(z_vertex) > 1e-9, g.offsets[:-1]) > 0
@@ -806,26 +919,43 @@ def set_heights(lines: list[HeightLine], s: HeightSettings) -> HeightResult:
                     counts["ramp ends inserted"] += len(new) - n
                     z = _profile(cumulative(new), along, z, targets, line.grade)
                     line = _with(line, new, _remap(line.spans, index))
+        composed = index[hump_index[i]]
         out_coords.append(line.coords)
         out_spans.append(line.spans)
-        out_index.append(index)
+        out_index.append(composed)
         out_z.append(z)
-    counts["clearances short"] = sum(
-        1
-        for c in crossings
-        if _height_at(g, z_node, coords, c.upper, c.x, c.y)
-        - _height_at(g, z_node, coords, c.lower, c.x, c.y)
-        < c.need - 0.05
-    )
-    return HeightResult(out_coords, out_spans, out_index, out_z, counts)
+        out_along.append(positions(given[i].coords, line.coords, composed))
+    short = 0
+    for c in crossings:
+        upper = _height_along(out_coords[c.upper_line], out_z[c.upper_line], c.upper_s)
+        lower = _height_along(out_coords[c.lower_line], out_z[c.lower_line], c.lower_s)
+        if upper - lower < c.need - 0.05:
+            short += 1
+    counts["clearances short"] = short
+    return HeightResult(out_coords, out_spans, out_index, out_z, counts, out_along)
 
 
-def _height_at(
-    g: _Graph, z_node: np.ndarray, coords: np.ndarray, edge: int, x: float, y: float
-) -> float:
-    a = int(g.edge_a[edge])
-    pa, pb = coords[a], coords[a + 1]
-    length = float(ieeemath.norm(*(pb - pa)))
-    t = 0.0 if length == 0 else float(ieeemath.norm(x - pa[0], y - pa[1])) / length
-    za, zb = float(z_node[g.node[a]]), float(z_node[g.node[a + 1]])
-    return za + (zb - za) * min(max(t, 0.0), 1.0)
+def _height_along(coords: np.ndarray, z: np.ndarray, s: float) -> float:
+    """The height at a position along a line, linear between its vertices."""
+    return float(np.interp(s, cumulative(coords), z))
+
+
+def positions(given: np.ndarray, coords: np.ndarray, index: np.ndarray) -> np.ndarray:
+    """The position of every vertex of `coords` along the line `given`, whose vertex v is
+    `coords[index[v]]`: a given vertex its running length along `given`, any other vertex
+    the position of the given vertex before it plus its distance from that vertex."""
+    along = cumulative(given)
+    out = np.zeros(len(coords), dtype=np.float64)
+    if len(coords) == 0:
+        return out
+    out[index] = along
+    image = np.full(len(coords), -1, dtype=np.int64)
+    image[index] = index
+    before = np.maximum.accumulate(image)
+    inserted = np.flatnonzero(image < 0)
+    if len(inserted):
+        base = before[inserted]
+        dx = coords[inserted, 0] - coords[base, 0]
+        dy = coords[inserted, 1] - coords[base, 1]
+        out[inserted] = out[base] + ieeemath.norm(dx, dy)
+    return out

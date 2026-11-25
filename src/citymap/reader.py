@@ -3,9 +3,10 @@
 Every check the format asks for runs before the data it guards is decoded: the header's
 size, the row group count, rows, list values and uncompressed size against the limits,
 the byte range and CRC-32 of each row group, the column types, the consistency of the
-lists, the line piece columns (all four or none, key and distance null together) and a tile
-file's `tile` object. Any damage raises `CityFileError`, naming the row group where it can;
-no other exception leaves `read_city`.
+lists, the line piece columns (all four or none, key and distance null together), a tile
+file's `tile` object and `extent_m`, and a joined file's `tile_grid` object, its extent and
+its block edge. Any damage raises `CityFileError`, naming the row group where it can; no
+other exception leaves `read_city`.
 
 The line piece columns `line_key` and `piece_start_dm` may be null: `LayerArrays.nulls`
 gives their null masks, and `line_key` is read as np.uint64 without passing through floating
@@ -44,6 +45,7 @@ from citymap.schema import (
     layer_name,
     place_error,
     tile_error,
+    tile_grid_error,
 )
 from citymap.types import CityFile, LayerArrays, ListValues, RowGroupInfo
 from citymap.writer import chunk_range
@@ -72,7 +74,7 @@ def _header(metadata: Any) -> dict[str, Any]:
         raise CityFileError(f"not a city file: format is {header.get('format')!r}")
     if header.get("format_version") != FORMAT_VERSION:
         raise CityFileError(f"format version {header.get('format_version')!r} is not supported")
-    problem = place_error(header) or tile_error(header)
+    problem = place_error(header) or tile_grid_error(header) or tile_error(header)
     if problem is not None:
         raise CityFileError(problem)
     return header

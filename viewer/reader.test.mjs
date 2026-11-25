@@ -4,13 +4,13 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { readCity, dumpCity, dumpValue, crc32, CityFileError, WALL_KINDS, HEIGHT_SOURCES, LAND_USE_KINDS, placeError, tileError, PIECE_COLUMNS } from './reader.js'
+import { readCity, dumpCity, dumpValue, crc32, CityFileError, WALL_KINDS, HEIGHT_SOURCES, LAND_USE_KINDS, placeError, tileError, tileGridError, PIECE_COLUMNS } from './reader.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const golden = join(here, '..', 'testdata', 'golden')
 const damagedDir = join(here, '..', 'testdata', 'damaged')
 const TILE_NAMES = ['tile_point', 'tile_grid', 'tile_handmade']
-const NAMES = ['handmade', 'full', 'buildings', 'segments', 'water', 'green', 'walls', 'land_use', 'road_points', ...TILE_NAMES]
+const NAMES = ['handmade', 'full', 'buildings', 'segments', 'water', 'green', 'walls', 'land_use', 'road_points', ...TILE_NAMES, 'joined']
 
 async function load (name) {
   const data = await readFile(join(golden, `${name}.city.parquet`))
@@ -414,4 +414,190 @@ test('key in the dump', async () => {
   const lines = dumpCity(await city('tile_point')).split('\n')
   assert.ok(lines.includes('attr line_key 18351268143890333129'))
   assert.ok(!lines.some(line => line.startsWith('attr line_key f64:')))
+})
+
+// ----------------------------------------------------------- the extent of a tile file
+
+test('extent of a tile', async () => {
+  // the point-mode tile (−2, 3) of 1 000 m
+  const { header } = await city('tile_handmade')
+  assert.deepEqual([header.tile.i, header.tile.j, header.tile.size_m], [-2, 3, 1000])
+  assert.deepEqual(header.extent_m, [-2000, 3000, -1000, 4000])
+})
+
+test('extent that disagrees: tileError', async () => {
+  // tile (0, 0) of 1 000 m with the extent of two tiles
+  const { header } = await city('tile_point')
+  const tile = { mode: 'point', size_m: 1000, i: 0, j: 0, corner: [0, 0] }
+  const extent = "extent_m is not the tile's square"
+  assert.equal(tileError({ ...header, tile, extent_m: [0, 0, 2000, 1000] }), extent)
+  assert.equal(tileError({ ...header, tile, extent_m: [0, 0, 1000, 1000] }), null)
+  assert.equal(tileError({ ...header, extent_m: [-2000, -3000, 0, -2000] }), extent)
+  assert.equal(tileError({ ...header, extent_m: null }), extent)
+})
+
+for (const name of TILE_NAMES) {
+  test(`${name}: an extent that disagrees is refused`, async () => {
+    const data = new Uint8Array(await readFile(join(damagedDir, `${name}-extent-disagrees.city.parquet`)))
+    await assert.rejects(readCity(buffer(data)), error => error instanceof CityFileError && error.message === "extent_m is not the tile's square")
+  })
+}
+
+// ------------------------------------------------------------------------- joined files
+
+// each damaged variant of the golden joined file and the format error it gives
+const JOINED_VARIANTS = {
+  'both-objects': 'the header holds both tile and tile_grid',
+  'extent-off-tiles': 'extent_m does not lie on tile borders',
+  'blocks-across-tiles': 'block_m is not a whole number of tile edges'
+}
+
+// the tile edge in units, and the extent in units, from a joined file's header alone
+const gridEdge = header => header.tile_grid.size_m * (1 / header.unit_m)
+const extentUnits = header => header.extent_m.map(v => Math.round(v / header.tile_grid.size_m) * gridEdge(header))
+
+function verticesOf (layer, f) {
+  const out = []
+  for (let v = layer.vertexOffsets[layer.partOffsets[f]]; v < layer.vertexOffsets[layer.partOffsets[f + 1]]; v++) out.push([layer.x[v], layer.y[v]])
+  return out
+}
+
+// every polygon edge whose two ends lie on the same tile grid line (x or y a whole multiple
+// of the tile edge in units): the set's border, by the reader's rule
+function gridLineEdges (header, layer) {
+  const n = gridEdge(header)
+  const found = []
+  for (let p = 0; p < layer.vertexOffsets.length - 1; p++) {
+    const first = layer.vertexOffsets[p]
+    const last = layer.vertexOffsets[p + 1]
+    for (let v = first; v < last; v++) {
+      const w = v + 1 < last ? v + 1 : first
+      const a = [layer.x[v], layer.y[v]]
+      const b = [layer.x[w], layer.y[w]]
+      if ((a[0] === b[0] && a[0] % n === 0) || (a[1] === b[1] && a[1] % n === 0)) found.push([a, b])
+    }
+  }
+  return found
+}
+
+test('joined header read', async () => {
+  const { header } = await city('joined')
+  assert.deepEqual(header.tile_grid, { mode: 'point', size_m: 1000 })
+  assert.equal(Object.prototype.hasOwnProperty.call(header, 'tile'), false)
+  assert.deepEqual(header.extent_m, [-5000, -5000, 5000, 5000])
+  assert.equal(gridEdge(header), 10000)
+})
+
+test('blocks of the joined file: two tile edges, counted from the origin', async () => {
+  const { header } = await city('joined')
+  assert.equal(header.block_m, 2 * header.tile_grid.size_m)
+  assert.deepEqual(header.block_min, [-3, -3])
+  assert.equal(header.blocks_x, 6)
+})
+
+test('tileGridError names each damage', async () => {
+  const { header } = await city('joined')
+  assert.equal(tileGridError(header), null)
+  const { tile_grid: _, ...plain } = header
+  assert.equal(tileGridError(plain), null)
+  const changed = grid => ({ ...header, tile_grid: { ...header.tile_grid, ...grid } })
+  const tile = { mode: 'point', size_m: 1000, i: 0, j: 0, corner: [0, 0] }
+  assert.equal(tileGridError({ ...header, tile }), 'the header holds both tile and tile_grid')
+  assert.equal(tileGridError({ ...header, tile_grid: null }), 'tile_grid is not an object')
+  assert.equal(tileGridError(changed({ mode: 'tile' })), 'tile_grid.mode is neither point nor grid')
+  assert.equal(tileGridError(changed({ mode: 'grid' })), 'a grid tile_grid has no integer strip')
+  assert.equal(tileGridError(changed({ mode: 'grid', strip: 139.5 })), 'a grid tile_grid has no integer strip')
+  assert.equal(tileGridError(changed({ mode: 'grid', strip: 139 })), null)
+  assert.equal(tileGridError(changed({ size_m: 0 })), 'tile_grid.size_m is not a number above 0')
+  assert.equal(tileGridError(changed({ size_m: 1000.05 })), 'the tile edge is not a whole number of units')
+  const extent = 'extent_m does not lie on tile borders'
+  assert.equal(tileGridError({ ...header, extent_m: [-5000, -5000, 5500, 5000] }), extent)
+  assert.equal(tileGridError({ ...header, extent_m: [-5000, -5000, 5000] }), extent)
+  assert.equal(tileGridError({ ...header, extent_m: [-3000, -1000, 7000, 2000] }), null)
+  const blocks = 'block_m is not a whole number of tile edges'
+  for (const block of [1500, 500, 0, '2000']) assert.equal(tileGridError({ ...header, block_m: block }), blocks, String(block))
+  assert.equal(tileGridError({ ...header, block_m: 1000 }), null)
+  assert.equal(tileGridError({ ...header, block_m: 3000 }), null)
+  // a strip's tiles of 500 m at a unit of 0.25 m, blocks of four tiles
+  const grid = { ...header, unit_m: 0.25, block_m: 2000, extent_m: [1500, -2000, 3000, -1500], tile_grid: { mode: 'grid', strip: 139, size_m: 500 } }
+  assert.equal(tileGridError(grid), null)
+  assert.equal(tileGridError({ ...grid, extent_m: [1500, -2000, 3100, -1500] }), extent)
+})
+
+test('both objects', async () => {
+  const data = new Uint8Array(await readFile(join(damagedDir, 'joined-both-objects.city.parquet')))
+  await assert.rejects(readCity(buffer(data)), error => error instanceof CityFileError && error.message === 'the header holds both tile and tile_grid')
+})
+
+test('blocks across tiles', async () => {
+  // a joined file whose tile edge is 1 500 m and whose block edge is 2 000 m
+  const { header } = await city('joined')
+  const across = { ...header, block_m: 2000, extent_m: [-4500, -4500, 4500, 4500], tile_grid: { mode: 'point', size_m: 1500 } }
+  assert.equal(tileGridError(across), 'block_m is not a whole number of tile edges')
+  const data = new Uint8Array(await readFile(join(damagedDir, 'joined-blocks-across-tiles.city.parquet')))
+  await assert.rejects(readCity(buffer(data)), error => error instanceof CityFileError && error.message === 'block_m is not a whole number of tile edges')
+})
+
+for (const [variant, message] of Object.entries(JOINED_VARIANTS)) {
+  test(`joined variant ${variant} is rejected with the format error`, async () => {
+    const data = new Uint8Array(await readFile(join(damagedDir, `joined-${variant}.city.parquet`)))
+    await assert.rejects(readCity(buffer(data)), error => error instanceof CityFileError && error.message === message)
+  })
+}
+
+test("forest at the set's border", async () => {
+  const c = await city('joined')
+  assert.equal(gridEdge(c.header), 10000)
+  const forest = layerOf(c, 'green_areas')
+  assert.equal(forest.kind[0], 3)
+  assert.deepEqual(gridLineEdges(c.header, forest), [[[50000, 11000], [50000, 25000]]])
+  // the lake on the south-west corner: its edges along the south and the west border
+  assert.deepEqual(gridLineEdges(c.header, layerOf(c, 'water_areas')), [[[-50000, -50000], [-25000, -50000]], [[-50000, -36000], [-50000, -50000]]])
+  const [west, south, east, north] = extentUnits(c.header)
+  for (const name of ['water_areas', 'green_areas']) {
+    for (const [a, b] of gridLineEdges(c.header, layerOf(c, name))) {
+      assert.ok((a[0] === b[0] && (a[0] === west || a[0] === east)) || (a[1] === b[1] && (a[1] === south || a[1] === north)))
+    }
+  }
+})
+
+test("line cut at the set's border", async () => {
+  const c = await city('joined')
+  const segments = layerOf(c, 'segments')
+  const road = 2
+  const [key, distance, start, end] = piece(segments, road)
+  assert.deepEqual([key, distance, start], [16045690984503098046n, 0, 0])
+  assert.ok(end === 1 || end === 2)
+  const [, south, east] = extentUnits(c.header)
+  const points = verticesOf(segments, road)
+  assert.equal(points[points.length - 1][0], east)
+  // a rail line entering at the south border: its key and the distance of its first vertex
+  assert.deepEqual(piece(segments, 0), [9223372036854775809n, 25000, 1, 0])
+  assert.equal(verticesOf(segments, 0)[0][1], south)
+})
+
+test('line joined at every cut', async () => {
+  const c = await city('joined')
+  const n = gridEdge(c.header)
+  for (const [name, feature] of [['segments', 1], ['water_lines', 0]]) {
+    const layer = layerOf(c, name)
+    assert.deepEqual(piece(layer, feature), [null, null, 0, 0], name)
+    // it crossed two inner tile borders of the set
+    const points = verticesOf(layer, feature)
+    let crossed = 0
+    for (const axis of [0, 1]) {
+      const values = points.map(p => p[axis])
+      for (let line = Math.floor(Math.min(...values) / n) * n + n; line < Math.max(...values); line += n) crossed++
+    }
+    assert.equal(crossed, 2, name)
+  }
+  const segments = layerOf(c, 'segments')
+  assert.deepEqual(segments.columns.spans[1], [1, 0, 1, 2])
+  assert.deepEqual(segments.columns.zs[1], [0, 60, 60])
+})
+
+test('line leaving the set and coming back: two rows of one key', async () => {
+  const lines = layerOf(await city('joined'), 'water_lines')
+  assert.deepEqual(piece(lines, 1), [11400714819323198485n, 0, 0, 1])
+  assert.deepEqual(piece(lines, 2), [11400714819323198485n, 11810, 1, 0])
 })

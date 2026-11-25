@@ -48,14 +48,17 @@ Tile = tuple[int, int]
 @dataclass
 class AreaLayer:
     """One layer of an area's features as the tile rules take them: the layer in whole units
-    of the grid's system (its `block` is not read), the Overture id of every feature, and for
-    the polygon layers the layer's simplification tolerance in metres. Lines come simplified,
-    rounded and cleaned whole, with their spans and heights; polygons rounded at full detail
-    and repaired, unsimplified; buildings and points finished."""
+    of the grid's system (its `block` is not read), the Overture id of every feature, for
+    the polygon layers the layer's simplification tolerance in metres, and for the line
+    layers each vertex's position in metres along its line before simplification and
+    rounding (None: the stored vertices are the line). Lines come simplified, rounded and
+    cleaned whole, with their spans and heights; polygons rounded at full detail and
+    repaired, unsimplified; buildings and points finished."""
 
     layer: LayerArrays
     ids: Sequence[str]
     tolerance_m: float = 0.0
+    along: np.ndarray | None = None
 
     @property
     def code(self) -> int:
@@ -211,7 +214,7 @@ def _lines(area: AreaLayer, grid: TileGrid, wanted: set[Tile]) -> dict[Tile, _Ro
         raise CitybakeError(
             f"layer {LAYER_NAMES.get(layer.code, layer.code)} already holds {', '.join(given)}"
         )
-    pieces: LinePieces = cut_lines(layer, area.ids, grid.edge, grid.unit_m)
+    pieces: LinePieces = cut_lines(layer, area.ids, grid.edge, grid.unit_m, area.along)
     geometry = _flat(
         pieces.part_offsets,
         pieces.vertex_offsets,
