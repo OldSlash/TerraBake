@@ -40,6 +40,15 @@ test('pixel differences are counted', () => {
   assert.equal(pixelDifference(a, load('frame-altered.png'), 0), 0)
 })
 
+test('a count of differing pixels that leaves out two rectangles', () => {
+  const a = load('frame.png')
+  const b = load('frame-altered.png')
+  // the seven changed pixels lie in row 0 at x = 0, 13, 26, 39, 52, 65, 78
+  assert.equal(pixelDifference(a, b, a.height, [{ x: 0, y: 0, width: 14, height: 1 }]), 5)
+  assert.equal(pixelDifference(a, b, a.height, [{ x: 0, y: 0, width: 14, height: 1 }, { x: 50, y: 0, width: 30, height: 5 }]), 2)
+  assert.equal(pixelDifference(a, b, a.height, [{ x: 0, y: 0, width: 120, height: 1 }]), 0)
+})
+
 test('encode then decode gives the same pixels', () => {
   const a = load('frame.png')
   assert.equal(pixelDifference(a, decodePng(encodePng(a))), 0)

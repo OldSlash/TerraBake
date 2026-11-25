@@ -89,3 +89,26 @@ test('walls are drawn unless ?layers= leaves them out', () => {
   assert.equal(layerDrawn(['water'], 'water_lines'), true)
   assert.equal(layerDrawn(['green'], 'green_areas'), true)
 })
+
+test('Wall cut by a border', () => {
+  // a wall from x = 100 m (a cut end) to x = 130 m (its own end): one end face, at its own end
+  const layer = {
+    featureCount: 1,
+    kind: [1],
+    block: [0],
+    partOffsets: [0, 1],
+    vertexOffsets: [0, 2],
+    x: [1000, 1300],
+    y: [0, 0],
+    roles: [0],
+    columns: { height_dm: [20] },
+    cutStart: Uint8Array.from([1]),
+    cutEnd: Uint8Array.from([0])
+  }
+  const cut = wallGeometry(layer, [0], 0.1)
+  const own = wallGeometry({ ...layer, cutStart: Uint8Array.from([0]) }, [0], 0.1)
+  // an end face is a quad of 2 triangles
+  assert.equal(own.triangles - cut.triangles, 2)
+  const faceAt = x => vertices(cut).filter(v => near(v.p[0], x)).length
+  assert.ok(faceAt(130) > faceAt(100))
+})

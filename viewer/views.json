@@ -1,6 +1,7 @@
 {
  "bangkok": {
   "file": "/data/baked/bangkok.city.parquet",
+  "set": "/data/baked/bangkok/index.json",
   "box": [
    100.4738,
    13.6998,
@@ -157,11 +158,36 @@
      "heading": 20,
      "tilt": 55
     }
+   },
+   "seam-river": {
+    "landmark": {
+     "type": "water",
+     "searched": "แม่น้ำเจ้าพระยา",
+     "id": "97623556-40dd-354c-ade4-6dd1d6b094ef",
+     "name": "แม่น้ำเจ้าพระยา",
+     "name_en": "Chao Phraya River",
+     "lon": 100.50150822597155,
+     "lat": 13.73596073555151,
+     "target": "tile corner",
+     "corner_m": [
+      -2000.0,
+      -1000.0
+     ],
+     "metres_from_reference": 438
+    },
+    "cam": {
+     "lon": 100.501508226,
+     "lat": 13.735960736,
+     "distance": 600,
+     "heading": 30,
+     "tilt": 55
+    }
    }
   }
  },
  "tokyo": {
   "file": "/data/baked/tokyo.city.parquet",
+  "set": "/data/baked/tokyo/index.json",
   "box": [
    139.6978,
    35.6399,
@@ -378,11 +404,36 @@
      "heading": 315,
      "tilt": 50
     }
+   },
+   "seam-expressway": {
+    "landmark": {
+     "type": "segment",
+     "searched": "首都高速都心環状線",
+     "id": "b5ca4464-5b6b-4c4e-99fc-bb3c7fc20d37",
+     "name": "首都高速都心環状線",
+     "name_en": "Shuto Expressway Inner Circular Route",
+     "lon": 139.77509434773737,
+     "lat": 35.68499797263407,
+     "target": "tile corner",
+     "corner_m": [
+      2000.0,
+      0.0
+     ],
+     "metres_from_reference": 279
+    },
+    "cam": {
+     "lon": 139.775094348,
+     "lat": 35.684997973,
+     "distance": 600,
+     "heading": 30,
+     "tilt": 55
+    }
    }
   }
  },
  "osaka": {
   "file": "/data/baked/osaka.city.parquet",
+  "set": "/data/baked/osaka/index.json",
   "box": [
    135.4504,
    34.6409,
@@ -579,11 +630,36 @@
      "heading": 0,
      "tilt": 50
     }
+   },
+   "seam-river": {
+    "landmark": {
+     "type": "water",
+     "searched": "堂島川",
+     "id": "7b8434ba-634c-3e15-afb4-6e5de7169b91",
+     "name": "堂島川",
+     "name_en": "Dojima River",
+     "lon": 135.48317440383497,
+     "lat": 34.685998045895154,
+     "target": "tile corner",
+     "corner_m": [
+      -2000.0,
+      0.0
+     ],
+     "metres_from_reference": 1325
+    },
+    "cam": {
+     "lon": 135.483174404,
+     "lat": 34.685998046,
+     "distance": 600,
+     "heading": 30,
+     "tilt": 55
+    }
    }
   }
  },
  "kamikochi": {
   "file": "/data/baked/kamikochi.city.parquet",
+  "set": "/data/baked/kamikochi/index.json",
   "box": [
    137.5844,
    36.2149,
@@ -700,11 +776,37 @@
      "heading": 90,
      "tilt": 60
     }
+   },
+   "seam-switchback": {
+    "landmark": {
+     "type": "segment",
+     "searched": "Dakesawa Trail",
+     "id": "f2afa46d-fe32-4caf-a177-59d61bfc5fd9",
+     "name": "Dakesawa Trail",
+     "name_en": "Dakesawa Trail",
+     "lon": 137.64,
+     "lat": 36.25999999999973,
+     "target": "tile corner",
+     "corner_m": [
+      0.0,
+      0.0
+     ],
+     "metres_from_reference": 1003
+    },
+    "cam": {
+     "lon": 137.64,
+     "lat": 36.26,
+     "distance": 600,
+     "heading": 30,
+     "tilt": 55
+    },
+    "replaces": "segment '重太郎新道' (not found)"
    }
   }
  },
  "boston": {
   "file": "/data/baked/boston.city.parquet",
+  "set": "/data/baked/boston/index.json",
   "box": [
    -71.1307,
    42.31,
@@ -820,6 +922,54 @@
      "distance": 250,
      "heading": 300,
      "tilt": 50
+    }
+   },
+   "seam-river": {
+    "landmark": {
+     "type": "water",
+     "searched": "Charles River Basin",
+     "id": "3dd3833f-63af-3259-8961-3fdb98bc4b1b",
+     "name": "Charles River Basin",
+     "name_en": null,
+     "lon": -71.0821375912066,
+     "lat": 42.354999357572545,
+     "target": "tile corner",
+     "corner_m": [
+      -1000.0,
+      0.0
+     ],
+     "metres_from_reference": 858
+    },
+    "cam": {
+     "lon": -71.082137591,
+     "lat": 42.354999358,
+     "distance": 600,
+     "heading": 30,
+     "tilt": 55
+    }
+   },
+   "seam-harbour": {
+    "landmark": {
+     "type": "water",
+     "searched": "Fort Point Channel",
+     "id": "5fdc1a2e-f0a0-3b9a-a3d6-819451ee1daa",
+     "name": "Fort Point Channel",
+     "name_en": null,
+     "lon": -71.0457248183798,
+     "lat": 42.354997430290034,
+     "target": "tile corner",
+     "corner_m": [
+      2000.0,
+      0.0
+     ],
+     "metres_from_reference": 524
+    },
+    "cam": {
+     "lon": -71.045724818,
+     "lat": 42.35499743,
+     "distance": 600,
+     "heading": 30,
+     "tilt": 55
     }
    }
   }

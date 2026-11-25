@@ -22,7 +22,7 @@ const PAGE = 'http://127.0.0.1:8000/viewer/index.html'
 
 test('other files left out', () => {
   const listing = readListing(pythonListing('/data/baked/', ['.cache/', 'tokyo.NOTICE.txt', 'tokyo.city.parquet', 'tokyo.report.json', 'tokyo.terrain.parquet']))
-  assert.deepEqual(listing, { folders: [], maps: [{ name: 'tokyo', file: 'tokyo.city.parquet', terrain: true }] })
+  assert.deepEqual(listing, { folders: [], maps: [{ name: 'tokyo', file: 'tokyo.city.parquet', terrain: true }], hasIndex: false })
 })
 
 test('one map with terrain', () => {
@@ -58,7 +58,7 @@ test('links that are not entries of the folder are dropped', () => {
     '<link href="style.city.parquet">',
     '<abbr href="abbr.city.parquet">'
   ].join('\n')
-  assert.deepEqual(readListing(html), { folders: [], maps: [] })
+  assert.deepEqual(readListing(html), { folders: [], maps: [], hasIndex: false })
 })
 
 test('single-quoted, escaped and repeated links', () => {
@@ -143,4 +143,36 @@ test('a broken settings file is an error naming it', () => {
   for (const text of ['{"default_dir": 5}', '{"default_dir": "  "}', '{"default_dir": null}']) {
     assert.throws(() => defaultFolder(text), e => e instanceof FolderError && e.message.includes('viewer/settings.json') && e.message.includes('default_dir'), text)
   }
+})
+
+test('Set beside its joined file', async () => {
+  const { listEntries } = await import('./folders.js')
+  const listing = readListing(pythonListing('/x/', ['tokyo.city.parquet', 'tokyo/', 'grid/', 'tokyo.report.json']))
+  const entries = listEntries(listing, new Map([['tokyo', { tiles: 100, bytes: 8624261 }]]))
+  assert.deepEqual(entries.folders, ['grid'])
+  assert.deepEqual(entries.maps.map(m => [m.name, m.kind]), [['tokyo', 'file'], ['tokyo', 'set']])
+  assert.equal(entries.maps[1].file, 'tokyo/index.json')
+})
+
+test("Tokyo's set listed", async () => {
+  const { setText } = await import('./folders.js')
+  assert.ok(readListing(pythonListing('/x/tokyo/', ['index.json', 'NOTICE.txt', 'tiles/'])).hasIndex)
+  assert.equal(setText(100, 8624261), 'tile set, 100 tiles, 8.2 MiB')
+  assert.equal(mapAddress(entryLink('../data/baked/', 'tokyo/') + 'index.json'), '?file=../data/baked/tokyo/index.json')
+})
+
+test('Strips listed', async () => {
+  const { listEntries } = await import('./folders.js')
+  const listing = readListing(pythonListing('/x/grid/', ['139/', '140/', 'tokyo.report.json']))
+  const entries = listEntries(listing, new Map([['139', { tiles: 4, bytes: 100 }], ['140', { tiles: 2, bytes: 50 }]]))
+  assert.deepEqual(entries.folders, [])
+  assert.deepEqual(entries.maps.map(m => [m.name, m.kind]), [['139', 'set'], ['140', 'set']])
+})
+
+test('Back from a tile set', async () => {
+  const { backFolder } = await import('./folders.js')
+  assert.equal(backFolder('../data/baked/tokyo/index.json'), '../data/baked/')
+  assert.equal(listAddress(backFolder('../data/baked/tokyo/index.json')), '?dir=../data/baked/')
+  assert.equal(backFolder('../data/baked/tokyo.city.parquet'), '../data/baked/')
+  assert.equal(backFolder('/data/baked/grid/139/index.json'), '/data/baked/grid/')
 })

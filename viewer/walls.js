@@ -28,8 +28,10 @@ function quad (buffer, a, b, c, d) {
   buffer.index.push(a, b, c, b, d, c)
 }
 
-/** One part of a wall (x, y in metres, y north) as a body from 0 to `height`. */
-function body (buffer, xs, ys, half, height, colour) {
+/** One part of a wall (x, y in metres, y north) as a body from 0 to `height`; an end face
+ * at each end of an open line that is the line's own end (`ends`: [start, end], false at a
+ * cut end whose neighbouring piece is not loaded). */
+function body (buffer, xs, ys, half, height, colour, ends = [true, true]) {
   const n = xs.length
   const closed = n > 2 && xs[0] === xs[n - 1] && ys[0] === ys[n - 1]
   // a closed line joins its last edge to its first at the shared vertex
@@ -56,6 +58,7 @@ function body (buffer, xs, ys, half, height, colour) {
   }
   if (closed) return
   for (const i of [0, n - 1]) {
+    if (!ends[i === 0 ? 0 : 1]) continue
     const a = push(buffer, left[i][0], 0, -left[i][1], colour)
     const b = push(buffer, left[i][0], height, -left[i][1], colour)
     const c = push(buffer, right[i][0], 0, -right[i][1], colour)
@@ -82,7 +85,8 @@ export function wallGeometry (layer, features, unit) {
         xs.push(x)
         ys.push(y)
       }
-      if (xs.length >= 2) body(buffer, xs, ys, width / 2, height, colour)
+      const ends = [!(layer.cutStart && layer.cutStart[p]), !(layer.cutEnd && layer.cutEnd[p])]
+      if (xs.length >= 2) body(buffer, xs, ys, width / 2, height, colour, ends)
     }
     walls++
   }

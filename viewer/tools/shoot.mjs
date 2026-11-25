@@ -10,10 +10,15 @@
 //   options: --base http://localhost:8000  --browser <path>  --run <name>
 //            --timeout 60  --compare <folder of accepted images>  --no-repeat
 //            --hide footway,path  --terrain (the map draped on the area's terrain file)
-//            --markings (road markings drawn)
+//            --markings (road markings drawn)  --set (the area's tile set, `set` in
+//            views.json, instead of its joined file; the same picture names)  --tiles
+//            (the borders of the loaded tiles drawn, &tiles=1)
 //
 // --compare counts the pixels that differ from the accepted image of the same name, over
-// the whole picture; any difference fails the view.
+// the whole picture; any difference fails the view. With --set the counters box is left
+// out of the comparison (its rectangle read from the page): a set's polygon pieces take
+// other numbers of triangles and bytes than its joined file's polygons by construction;
+// shots.json records the counters of every shot, so the draw calls are compared as numbers.
 //
 // Serve the repository first: python -m http.server 8000 (from the repository root).
 // Writes data/screens/<run>/<area>-<view>[-<colour>].png and shots.json; exits 1 when a
@@ -33,7 +38,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 export const VIEWPORT = { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false }
 
 export function parseArgs (argv) {
-  const args = { all: false, area: null, view: null, colour: 'default', layers: null, hide: null, base: 'http://localhost:8000', browser: null, run: null, timeout: 60, compare: null, repeat: true, terrain: false, markings: false }
+  const args = { all: false, area: null, view: null, colour: 'default', layers: null, hide: null, base: 'http://localhost:8000', browser: null, run: null, timeout: 60, compare: null, repeat: true, terrain: false, markings: false, set: false, tiles: false }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     const value = () => {
@@ -54,21 +59,26 @@ export function parseArgs (argv) {
     else if (a === '--no-repeat') args.repeat = false
     else if (a === '--terrain') args.terrain = true
     else if (a === '--markings') args.markings = true
+    else if (a === '--set') args.set = true
+    else if (a === '--tiles') args.tiles = true
     else throw new Error(`unknown option ${a}`)
   }
   if (!args.all && !args.area) throw new Error('give --all or --area <name>')
+  if (args.set && args.terrain) throw new Error('--set and --terrain: a tile set is drawn without terrain')
   return args
 }
 
-// Every (area, view) to shoot: areas with a baked file, all their views or the one asked.
+// Every (area, view) to shoot: areas with a baked file (with --set, a baked set), all their
+// views or the one asked.
 export function plan (views, args, fileExists) {
   const shots = []
   for (const [area, entry] of Object.entries(views)) {
     if (args.area && area !== args.area) continue
-    if (!fileExists(entry.file)) continue
+    const file = args.set ? entry.set : entry.file
+    if (!file || !fileExists(file)) continue
     for (const view of Object.keys(entry.views)) {
       if (args.view && view !== args.view) continue
-      shots.push({ area, view, file: entry.file })
+      shots.push({ area, view, file })
     }
   }
   return shots
@@ -85,6 +95,7 @@ export function shotUrl (shot, args) {
   if (args.hide) params.set('hide', args.hide)
   if (args.terrain) params.set('terrain', '1')
   if (args.markings) params.set('markings', '1')
+  if (args.tiles) params.set('tiles', '1')
   return `${args.base}/viewer/index.html?${params}`
 }
 
@@ -124,8 +135,10 @@ async function shootOnce (page, url, timeoutMs) {
   const ms = Date.now() - started
   if (state !== 'ready' && state !== 'failed') state = 'timeout'
   const viewer = JSON.parse(await evaluate(page, 'JSON.stringify(window.viewerState || null)') || 'null')
+  const box = 'JSON.stringify((() => { const e = document.getElementById("counters"); if (!e || e.hidden) return null; const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } })())'
+  const counters = JSON.parse(await evaluate(page, box) || 'null')
   const shot = await page.send('Page.captureScreenshot', { format: 'png' })
-  return { state, ms, viewer, png: Buffer.from(shot.data, 'base64') }
+  return { state, ms, viewer, counters, png: Buffer.from(shot.data, 'base64') }
 }
 
 async function main () {
@@ -183,7 +196,14 @@ async function main () {
         consoleErrors: errors,
         checks,
         terrain: args.terrain,
-        markings: args.markings
+        markings: args.markings,
+        set: args.set,
+        tiles: args.tiles
+      }
+      if (args.set) {
+        record.index = first.viewer?.file || null
+        record.indexSha256 = first.viewer?.sha256 || null
+        record.tilesLoaded = first.viewer?.tiles ? first.viewer.tiles.loaded.length : null
       }
       if (args.terrain) {
         const terrainFile = terrainFileOf(shot)
@@ -195,9 +215,12 @@ async function main () {
         const accepted = join(args.compare, name)
         if (existsSync(accepted)) {
           const before = decodePng(readFileSync(accepted))
+          // with --set the counters box is left out
+          const leaveOut = args.set && first.counters ? [first.counters] : []
           record.regression = {
             accepted,
-            differentPixels: pixelDifference(image, before)
+            differentPixels: pixelDifference(image, before, image.height, leaveOut),
+            leftOut: leaveOut
           }
         } else {
           record.regression = { accepted, missing: true }

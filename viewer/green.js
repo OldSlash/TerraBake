@@ -43,7 +43,7 @@ export function greenGeometry (layer, features, unit, forest) {
 
 // The rings of one feature as arrays of integer points, with their edges bucketed by the
 // grid row of the tree spacing, so that a candidate meets only the edges of its row.
-function ringIndex (layer, f, spacing) {
+function ringIndex (layer, f, spacing, oy = 0) {
   const edges = []
   for (const polygon of polygonsOf(layer, f)) {
     for (const part of [polygon.outer, ...polygon.holes]) {
@@ -57,8 +57,8 @@ function ringIndex (layer, f, spacing) {
   }
   const rows = new Map()
   for (const e of edges) {
-    const lo = Math.floor(Math.min(e[1], e[3]) / spacing)
-    const hi = Math.floor(Math.max(e[1], e[3]) / spacing)
+    const lo = Math.floor((Math.min(e[1], e[3]) + oy) / spacing)
+    const hi = Math.floor((Math.max(e[1], e[3]) + oy) / spacing)
     for (let r = lo; r <= hi; r++) {
       if (!rows.has(r)) rows.set(r, [])
       rows.get(r).push(e)
@@ -81,11 +81,14 @@ function inside (px, py, edges) {
 }
 
 /**
- * The trees of the forest features among `features`: [{ x, y, size }] in units, in cell
- * order per feature. `clear(x, y)` (in units) returns true where a tree must not stand.
+ * The trees of the forest features among `features`: [{ x, y, size, i, j }] in units, in
+ * the order of their grid cells (j, then i). `clear(x, y)` (in units) returns true where a
+ * tree must not stand. `origin`: the scene origin in units, by which the coordinates are
+ * moved; the grid is counted from the system's origin whatever it is.
  */
-export function placeTrees (layer, features, spacing, clear = () => false) {
+export function placeTrees (layer, features, spacing, clear = () => false, origin = [0, 0]) {
   const trees = []
+  const [ox, oy] = origin
   for (const f of features) {
     if (layer.kind[f] !== FOREST) continue
     let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity
@@ -95,18 +98,22 @@ export function placeTrees (layer, features, spacing, clear = () => false) {
       x0 = Math.min(x0, layer.x[v]); x1 = Math.max(x1, layer.x[v])
       y0 = Math.min(y0, layer.y[v]); y1 = Math.max(y1, layer.y[v])
     }
-    const rows = ringIndex(layer, f, spacing)
-    for (let j = Math.floor(y0 / spacing); j <= Math.floor(y1 / spacing); j++) {
+    // the grid counted from the system's origin: the scene origin is added back for the
+    // cells and taken off the candidates again
+    const rows = ringIndex(layer, f, spacing, oy)
+    for (let j = Math.floor((y0 + oy) / spacing); j <= Math.floor((y1 + oy) / spacing); j++) {
       const edges = rows.get(j)
       if (!edges) continue
-      for (let i = Math.floor(x0 / spacing); i <= Math.floor(x1 / spacing); i++) {
-        const c = treeCandidate(i, j, spacing)
+      for (let i = Math.floor((x0 + ox) / spacing); i <= Math.floor((x1 + ox) / spacing); i++) {
+        const cell = treeCandidate(i, j, spacing)
+        const c = { x: cell.x - ox, y: cell.y - oy, size: cell.size, i, j }
         if (c.x < x0 || c.x > x1 || c.y < y0 || c.y > y1) continue
         if (inside(c.x, c.y, edges) && !clear(c.x, c.y)) trees.push(c)
       }
     }
   }
-  return trees
+  // in the order of their cells, whatever the order of the forest pieces
+  return trees.sort((p, q) => p.j - q.j || p.i - q.i)
 }
 
 // The test against drawn ribbons lives with the ribbons; it is offered here as well.

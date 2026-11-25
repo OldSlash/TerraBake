@@ -16,16 +16,19 @@ export class Ground {
   /**
    * terrain: what readTerrain returns (heights in units, south row first).
    * step: the distance between the ground's points in metres.
+   * origin: the scene origin in metres from the system's origin, taken off the ground's
+   * points and added to every point asked for, so that the map lies on its ground
+   * whatever the scene origin.
    */
-  constructor (terrain, step) {
+  constructor (terrain, step, origin = [0, 0]) {
     const cell = terrain.header.cell_m
     const unit = terrain.header.height_unit_m
     this.step = step
     this.cell = cell
     this.unit = unit
     const [i0, j0] = terrain.header.first_point
-    this.x0 = i0 * cell
-    this.y0 = j0 * cell
+    this.x0 = i0 * cell - origin[0]
+    this.y0 = j0 * cell - origin[1]
     this.grid = { heights: terrain.heights, pointsX: terrain.pointsX, pointsY: terrain.pointsY }
     const extentX = (terrain.pointsX - 1) * cell
     const extentY = (terrain.pointsY - 1) * cell
