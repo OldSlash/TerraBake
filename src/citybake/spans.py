@@ -18,6 +18,8 @@ from typing import Any
 import numpy as np
 from geographiclib.geodesic import Geodesic
 
+from citybake import ieeemath
+
 SPAN_BRIDGE, SPAN_TUNNEL, SPAN_ORDER, SPAN_WIDTH, SPAN_INDOOR, SPAN_COVERED = 1, 2, 3, 4, 5, 6
 SPAN_NAMES = {
     SPAN_BRIDGE: "bridge",
@@ -153,6 +155,7 @@ def has_flag(flags_json: str | None, flag: str) -> bool:
 WGS84_A = 6378137.0
 WGS84_F = 1 / 298.257223563
 WGS84_E2 = WGS84_F * (2 - WGS84_F)
+DEGREE = 0.017453292519943295  # pi / 180, the double nearest to it
 
 
 def edge_lengths(lon: np.ndarray, lat: np.ndarray) -> np.ndarray:
@@ -161,14 +164,14 @@ def edge_lengths(lon: np.ndarray, lat: np.ndarray) -> np.ndarray:
     latitude. For edges of the lengths road and rail segments have (up to a few hundred
     metres) this equals the geodesic distance to within 1e-7 of its length, and it runs on
     whole arrays; `geodesic_lengths` is the exact reference."""
-    phi = np.radians((lat[1:] + lat[:-1]) / 2)
-    sin = np.sin(phi)
+    phi = ((lat[1:] + lat[:-1]) / 2) * DEGREE
+    sin = ieeemath.sin(phi)
     w = np.sqrt(1.0 - WGS84_E2 * sin * sin)
     prime = WGS84_A / w
-    meridian = WGS84_A * (1.0 - WGS84_E2) / w**3
-    dx = prime * np.cos(phi) * np.radians(np.diff(lon))
-    dy = meridian * np.radians(np.diff(lat))
-    return np.hypot(dx, dy)
+    meridian = WGS84_A * (1.0 - WGS84_E2) / (w * w * w)
+    dx = prime * ieeemath.cos(phi) * (np.diff(lon) * DEGREE)
+    dy = meridian * (np.diff(lat) * DEGREE)
+    return ieeemath.norm(dx, dy)
 
 
 def geodesic_lengths(lon: np.ndarray, lat: np.ndarray) -> np.ndarray:
@@ -207,6 +210,11 @@ def exact_position(
     return float(point["lon2"]), float(point["lat2"])
 
 
+def _distance(a: Any, b: Any) -> float:
+    """The distance between two points in the plane, by our norm."""
+    return float(ieeemath.norm(float(a[0]) - float(b[0]), float(a[1]) - float(b[1])))
+
+
 @dataclass
 class Placement:
     """A line with its boundaries placed: new coordinates, the vertex of each fraction,
@@ -241,13 +249,13 @@ def place_boundaries(
         t = (distance - float(cumulative[i])) / length if length > 0 else 0.0
         t = min(max(t, 0.0), 1.0)
         point = coords[i] + t * (coords[i + 1] - coords[i])
-        if math.dist(point, coords[i]) <= snap:
+        if _distance(point, coords[i]) <= snap:
             found[fraction] = i
             snapped += 1
-        elif math.dist(point, coords[i + 1]) <= snap:
+        elif _distance(point, coords[i + 1]) <= snap:
             found[fraction] = i + 1
             snapped += 1
-        elif inserts and inserts[-1][0] == i and math.dist(point, inserts[-1][2:4]) <= snap:
+        elif inserts and inserts[-1][0] == i and _distance(point, inserts[-1][2:4]) <= snap:
             # within reach of the boundary inserted just before it: the same vertex
             alias[fraction] = inserts[-1][4]
             snapped += 1
@@ -299,13 +307,15 @@ def spans_of(
 
 
 def clip_line(
-    coords: np.ndarray, width: float, height: float
+    coords: np.ndarray, extent: tuple[float, float, float, float]
 ) -> list[tuple[np.ndarray, np.ndarray]]:
-    """The parts of a line inside the box [0, width] x [0, height], each with the position
-    of every vertex on the original line: an original vertex at its index, a point where
-    the line crosses the box edge at its edge index plus the fraction along the edge."""
+    """The parts of a line inside the extent (west, south, east, north in metres), each
+    with the position of every vertex on the original line: an original vertex at its
+    index, a point where the line crosses the extent's edge at its edge index plus the
+    fraction along the edge."""
+    west, south, east, north = extent
     x, y = coords[:, 0], coords[:, 1]
-    if np.all((x >= 0) & (x <= width) & (y >= 0) & (y <= height)):
+    if np.all((x >= west) & (x <= east) & (y >= south) & (y <= north)):
         return [(coords, np.arange(len(coords), dtype=np.float64))]
     parts: list[tuple[np.ndarray, np.ndarray]] = []
     points: list[tuple[float, float]] = []
@@ -322,7 +332,7 @@ def clip_line(
         dx, dy = float(x[i + 1]) - x0, float(y[i + 1]) - y0
         t0, t1 = 0.0, 1.0
         visible = True
-        for p, q in ((-dx, x0), (dx, width - x0), (-dy, y0), (dy, height - y0)):
+        for p, q in ((-dx, x0 - west), (dx, east - x0), (-dy, y0 - south), (dy, north - y0)):
             if p == 0:
                 if q < 0:
                     visible = False

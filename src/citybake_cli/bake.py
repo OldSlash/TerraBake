@@ -27,6 +27,7 @@ from citybake.pipeline import STEP_ORDER, BakeInput, BakeResult, Credit, bake
 from citybake.settings import BakeSettings
 from citybake.timing import StepTimer
 from citybake_cli import __version__
+from citybake_cli.areas import load_area
 from citybake_cli.errors import CliError
 from citybake_cli.fetch import latest_fetch, sha256_of
 from citymap import city_bytes, read_city
@@ -149,9 +150,8 @@ def size_figures(
         entry["features"] = city_features.get(name, 0)
         entry["vertices"] = city_vertices.get(name, 0)
         entry["columns"] = dict(sorted(entry["columns"].items()))
-    m_x, m_y = header["m_per_degree"]
-    west, south, east, north = header["box"]
-    km2 = (east - west) * m_x * (north - south) * m_y / 1e6
+    west, south, east, north = header["extent_m"]
+    km2 = (east - west) * (north - south) / 1e6
 
     def per(layer: str, key: str) -> float | None:
         entry = layers.get(layer)
@@ -206,10 +206,16 @@ def notice_text(
         if entry["url"]:
             lines.append(f"  {entry['url']}")
     west, south, east, north = header["box"]
+    system = header["system"]
+    x0, y0, x1, y1 = header["extent_m"]
     lines += [
         "",
         f"Overture release: {header['release']}",
-        f"Map box (west, south, east, north, degrees): {west}, {south}, {east}, {north}",
+        f"Box of the fetched data (west, south, east, north, degrees): "
+        f"{west}, {south}, {east}, {north}",
+        f"Area: {x1 - x0:g} x {y1 - y0:g} m centred on the anchor "
+        f"{system['longitude_of_origin']}, {system['latitude_of_origin']} (degrees), in "
+        f"the transverse Mercator of the anchor on {system['ellipsoid']}",
         "",
         "How this file was made:",
         f"- tool: {header['tool']['name']} {header['tool']['version']}; its source: "
@@ -228,8 +234,11 @@ def run_bake(
     layers: list[str] | None = None,
     write_ids: bool = False,
     log: Any = print,
+    areas_dir: Path | None = None,
 ) -> Path:
-    """Bake one area; return the path of the city file."""
+    """Bake one area; return the path of the city file. The anchor and size come from the
+    area file in `areas_dir` when it is given and holds the area, else from the box of the
+    fetch."""
     folder = latest_fetch(data_dir, area_key)
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     settings = load_settings(settings_path)
@@ -249,6 +258,9 @@ def run_bake(
         with timer.step("read"):
             raws = {name: read_layer_input(folder, LAYERS[name]) for name in wanted}
         data = BakeInput(area_key, manifest["name"], manifest["box"], manifest["release"], raws)
+        if areas_dir is not None and (areas_dir / f"{area_key}.toml").is_file():
+            area = load_area(areas_dir, area_key)
+            data.anchor, data.size_m = area.anchor, area.size_m
         result = bake(
             data,
             settings,

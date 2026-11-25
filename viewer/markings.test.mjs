@@ -164,7 +164,7 @@ test('street on a slope: ground markings cut to the terrain lie on it', () => {
   const pointsX = 41
   const heights = new Int32Array(pointsX * pointsX)
   for (let j = 0; j < pointsX; j++) for (let i = 0; i < pointsX; i++) heights[j * pointsX + i] = Math.round((0.1 * i * 5 + 0.05 * j * 5) * 10)
-  const ground = new Ground({ header: { cell_m: 5, height_unit_m: 0.1 }, pointsX, pointsY: pointsX, heights }, 20)
+  const ground = new Ground({ header: { cell_m: 5, height_unit_m: 0.1, first_point: [0, 0] }, pointsX, pointsY: pointsX, heights }, 20)
   const layer = roads([{ cls: TERTIARY, line: [[10, 100], [190, 100]] }])
   const cut = cutToGround(markingGeometry(layer, null, 0.1).ground, ground)
   assert.ok(cut.triangles > 0)
@@ -179,7 +179,7 @@ function slopeGround (fn, step = 20) {
   const pointsX = 41
   const heights = new Int32Array(pointsX * pointsX)
   for (let j = 0; j < pointsX; j++) for (let i = 0; i < pointsX; i++) heights[j * pointsX + i] = Math.round(fn(i * 5, j * 5) * 10)
-  return new Ground({ header: { cell_m: 5, height_unit_m: 0.1 }, pointsX, pointsY: pointsX, heights }, step)
+  return new Ground({ header: { cell_m: 5, height_unit_m: 0.1, first_point: [0, 0] }, pointsX, pointsY: pointsX, heights }, step)
 }
 
 const levelOption = ground => ({ line: (xs, ys, half) => levelLine(xs, ys, ground, half), groundAt: (x, y) => ground.heightAt(x, y), face: LEVEL.face, faceColour: FACE_COLOUR })

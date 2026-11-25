@@ -82,9 +82,11 @@ def test_hand_built_city_reads_back_with_every_header_fact() -> None:
     for key in (
         "unit_m",
         "block_m",
-        "origin",
-        "m_per_degree",
+        "system",
+        "extent_m",
         "box",
+        "block_min",
+        "blocks_x",
         "release",
         "license",
         "attribution",

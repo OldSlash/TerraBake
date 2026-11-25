@@ -24,9 +24,10 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from PIL import Image
 
-from citybake.projection import LocalProjection
-from citybake.terrain import Level, build_grid
+from citybake.projection import AreaProjection
+from citybake.terrain import FetchTooSmall, Level, build_grid
 from citybake_cli import __version__
+from citybake_cli.areas import load_area
 from citybake_cli.errors import CliError
 from citybake_cli.terrain_fetch import latest_terrain
 from citybake_cli.terrain_settings import TerrainSettings
@@ -138,14 +139,28 @@ def plan_sources(
     return ordered, provider
 
 
+def _asked(
+    manifest: dict[str, Any],
+    tiles: list[dict[str, Any]],
+    here: Callable[[dict[str, Any]], bool],
+) -> frozenset[tuple[int, int]]:
+    """The tiles of one level the fetch asked for: those it stored and those it recorded as
+    absent."""
+    absent = [a for a in manifest.get("absent", []) if here(a)]
+    return frozenset((int(t["x"]), int(t["y"])) for t in [*tiles, *absent])
+
+
 def run_terrain_bake(
     area_key: str,
     data_dir: Path,
     settings: TerrainSettings,
     bake_settings: Path = Path("bake.toml"),
     log: Callable[[str], None] = print,
+    areas_dir: Path | None = None,
 ) -> Path:
-    """Bake the terrain of one area; return the path of the terrain file."""
+    """Bake the terrain of one area; return the path of the terrain file. The grid covers
+    the area of the area file in `areas_dir` when it is given and holds the area, else the
+    area its fetched box gives."""
     folder = latest_terrain(data_dir, area_key)
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     check_tiles(folder, manifest)
@@ -153,7 +168,11 @@ def run_terrain_bake(
     keys, provider = plan_sources(manifest, table)
     index_of = {key: i + 1 for i, key in enumerate(keys)}
     west, south, east, north = manifest["box"]
-    projection = LocalProjection.for_box(west, south, east, north)
+    if areas_dir is not None and (areas_dir / f"{area_key}.toml").is_file():
+        area = load_area(areas_dir, area_key)
+        projection = AreaProjection.for_area(area.anchor, area.size_m)
+    else:
+        projection = AreaProjection.for_box((west, south, east, north))
     started = time.perf_counter()
     steps: dict[str, float] = {}
     coverage: dict[tuple[int, int], int] | None = None
@@ -164,9 +183,15 @@ def run_terrain_bake(
             tiles = [t for t in manifest["tiles"] if t["level"] == level["layer"]]
             tiles_read[f"{level['layer']} z{level['zoom']}"] = len(tiles)
             load = _loader(folder, tiles, decode_gsi)
+            asked = _asked(manifest, tiles, lambda t, layer=level["layer"]: t["level"] == layer)
             levels.append(
-                lambda load=load, level=level: Level(
-                    level["zoom"], GSI_TILE_PX, load(), index_of[level["source"]], level["source"]
+                lambda load=load, level=level, asked=asked: Level(
+                    level["zoom"],
+                    GSI_TILE_PX,
+                    load(),
+                    index_of[level["source"]],
+                    level["source"],
+                    asked,
                 )
             )
     else:
@@ -175,9 +200,16 @@ def run_terrain_bake(
             tiles = [t for t in manifest["tiles"] if t["zoom"] == zoom]
             tiles_read[f"mapterhorn z{zoom}"] = len(tiles)
             load = _loader(folder, tiles, decode_terrarium)
+            # the fetch asks the finest zoom over the whole box and a coarser one only under
+            # an absent tile, so only the finest is checked for cover
+            asked = (
+                _asked(manifest, tiles, lambda t, zoom=zoom: t["zoom"] == zoom)
+                if zoom == zooms[0]
+                else None
+            )
             levels.append(
-                lambda load=load, zoom=zoom: Level(
-                    zoom, MAPTERHORN_TILE_PX, load(), None, f"mapterhorn z{zoom}"
+                lambda load=load, zoom=zoom, asked=asked: Level(
+                    zoom, MAPTERHORN_TILE_PX, load(), None, f"mapterhorn z{zoom}", asked
                 )
             )
         listed_sources: dict[str, Any] = manifest["coverage"]["sources"]
@@ -187,7 +219,13 @@ def run_terrain_bake(
             finest = min(listed, key=lambda k: (float(listed_sources[k]["resolution"]), k))
             coverage[(x, y)] = index_of[finest]
     clock = time.perf_counter()
-    grid = build_grid(projection, settings.cell_m, settings.height_unit_m, levels, coverage)
+    try:
+        grid = build_grid(projection, settings.cell_m, settings.height_unit_m, levels, coverage)
+    except FetchTooSmall as error:
+        raise CliError(
+            f"{area_key}: the area reaches past its terrain fetch ({error}); run "
+            f"`citybake fetch-terrain {area_key} --force`"
+        ) from error
     steps["decode and sample"] = time.perf_counter() - clock
     counts = np.bincount(grid.sources.ravel(), minlength=len(keys) + 1)
     if manifest["provider"]["name"] == "gsi":
@@ -219,8 +257,8 @@ def run_terrain_bake(
     credits = list(dict.fromkeys(e["credit"] for e in entries))
     header = {
         "area": {"key": area_key, "name": manifest.get("name", area_key)},
-        "origin": [projection.west, projection.south],
-        "m_per_degree": [projection.m_x, projection.m_y],
+        "system": projection.system(),
+        "extent_m": [float(v) for v in projection.extent],
         "box": [west, south, east, north],
         "cell_m": settings.cell_m,
         "height_unit_m": settings.height_unit_m,
@@ -296,6 +334,8 @@ def notice_text(
     table_read: str,
 ) -> str:
     west, south, east, north = header["box"]
+    system = header["system"]
+    x0, y0, x1, y1 = header["extent_m"]
     points = header["points_x"] * header["points_y"]
     without = points - sum(s["points"] for s in header["sources"])
     lines = [
@@ -327,7 +367,11 @@ def notice_text(
         f"Provider: {manifest['provider']['name']}"
         + (f" {manifest['provider']['version']}" if manifest["provider"]["version"] else ""),
         f"Fetched: {manifest['date']}",
-        f"Map box (west, south, east, north, degrees): {west}, {south}, {east}, {north}",
+        f"Box of the fetched tiles (west, south, east, north, degrees): "
+        f"{west}, {south}, {east}, {north}",
+        f"Grid: every {header['cell_m']:g} m over {x1 - x0:g} x {y1 - y0:g} m centred on the "
+        f"anchor {system['longitude_of_origin']}, {system['latitude_of_origin']} (degrees), "
+        f"in the transverse Mercator of the anchor on {system['ellipsoid']}",
         "",
         "How this file was made:",
         f"- tool: {header['tool']['name']} {header['tool']['version']}; its source: {tool_source}",

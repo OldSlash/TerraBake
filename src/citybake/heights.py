@@ -51,6 +51,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import shapely
 
+from citybake import ieeemath
 from citybake.settings import HeightSettings
 
 SPAN_BRIDGE, SPAN_TUNNEL, SPAN_ORDER, SPAN_INDOOR, SPAN_COVERED = 1, 2, 3, 5, 6
@@ -213,7 +214,7 @@ def cumulative(coords: np.ndarray) -> np.ndarray:
     """Length along the line from its first vertex to each vertex, in metres."""
     if len(coords) < 2:
         return np.zeros(len(coords))
-    return np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(coords, axis=0).T))])
+    return np.concatenate([[0.0], np.cumsum(ieeemath.norm(*np.diff(coords, axis=0).T))])
 
 
 @dataclass
@@ -244,7 +245,7 @@ def _graph(lines: list[HeightLine], s: HeightSettings) -> _Graph:
     coords = np.concatenate([line.coords for line in lines])
     total_vertices = int(offsets[-1])
     line_of = np.repeat(np.arange(len(lines)), counts)
-    step = np.hypot(*np.diff(coords, axis=0).T) if total_vertices > 1 else np.zeros(0)
+    step = ieeemath.norm(*np.diff(coords, axis=0).T) if total_vertices > 1 else np.zeros(0)
     running = np.concatenate([[0.0], np.cumsum(step)])
     along = running - running[offsets[:-1]][line_of]
     edge_a = np.delete(np.arange(total_vertices), offsets[1:] - 1).astype(np.int64)
@@ -824,7 +825,7 @@ def _height_at(
 ) -> float:
     a = int(g.edge_a[edge])
     pa, pb = coords[a], coords[a + 1]
-    length = float(np.hypot(*(pb - pa)))
-    t = 0.0 if length == 0 else float(np.hypot(x - pa[0], y - pa[1])) / length
+    length = float(ieeemath.norm(*(pb - pa)))
+    t = 0.0 if length == 0 else float(ieeemath.norm(x - pa[0], y - pa[1])) / length
     za, zb = float(z_node[g.node[a]]), float(z_node[g.node[a + 1]])
     return za + (zb - za) * min(max(t, 0.0), 1.0)

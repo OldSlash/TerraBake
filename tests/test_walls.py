@@ -11,11 +11,11 @@ import pytest
 import shapely
 from shapely.geometry import LineString, Point, Polygon
 
+from area_fixture import corner_projection
 from citybake.errors import CitybakeError
 from citybake.layers import LAYERS, raw_types
 from citybake.layers.base import LayerOutput, RawLayer
 from citybake.layers.walls import bake
-from citybake.projection import LocalProjection
 from citybake.settings import BakeSettings
 from citybake.timing import StepTimer
 from citybake_cli.areas import load_area
@@ -27,7 +27,7 @@ from overture_fixture import osm_source, write_release
 
 REPO = Path(__file__).resolve().parents[1]
 BOX = (10.0, 50.0, 10.05, 50.03)
-PROJECTION = LocalProjection.for_box(*BOX)
+PROJECTION = corner_projection(BOX)
 TOLERANCES = {"buildings": 0.3, "segments": 1.0, "water": 1.0, "green": 2.0}
 SETTINGS = BakeSettings(tolerances_m=TOLERANCES)
 MEASURED, DEFAULT = 1, 3

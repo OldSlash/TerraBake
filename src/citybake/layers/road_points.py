@@ -21,7 +21,7 @@ import shapely
 
 from citybake.geometry import DROP_OUTSIDE, FlatGeometry, offsets_from_counts, round_half_away
 from citybake.layers.base import LayerOutput, RawLayer
-from citybake.projection import LocalProjection
+from citybake.projection import AreaProjection
 from citybake.settings import BakeSettings
 from citybake.timing import StepTimer
 from citymap.schema import MARKINGS, ROAD_POINT_KINDS
@@ -102,7 +102,7 @@ def _tags(value: Any) -> dict[str, str]:
 
 
 def bake(
-    raw: RawLayer, projection: LocalProjection, settings: BakeSettings, timer: StepTimer
+    raw: RawLayer, projection: AreaProjection, settings: BakeSettings, timer: StepTimer
 ) -> LayerOutput:
     dropped: Counter[str] = Counter()
     with timer.step("filter"):
@@ -127,10 +127,10 @@ def bake(
         coords = projection.forward_coords(shapely.get_coordinates(geometries))
     with timer.step("clip"):
         inside = (
-            (coords[:, 0] >= 0)
-            & (coords[:, 0] <= projection.width_m)
-            & (coords[:, 1] >= 0)
-            & (coords[:, 1] <= projection.height_m)
+            (coords[:, 0] >= projection.extent[0])
+            & (coords[:, 0] <= projection.extent[2])
+            & (coords[:, 1] >= projection.extent[1])
+            & (coords[:, 1] <= projection.extent[3])
         )
         dropped[DROP_OUTSIDE] = int((~inside).sum())
         rows, coords = rows[inside], coords[inside]

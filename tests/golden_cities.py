@@ -44,9 +44,16 @@ def base_header() -> dict[str, Any]:
     return {
         "unit_m": 0.1,
         "block_m": 2000.0,
-        "origin": [10.0, 50.0],
-        "m_per_degree": [71700.5, 111200.25],
+        "system": {
+            "projection": "transverse-mercator",
+            "ellipsoid": "WGS84",
+            "longitude_of_origin": 10.0,
+            "latitude_of_origin": 50.0,
+            "scale_factor": 1.0,
+        },
+        "extent_m": [0.0, 0.0, 2000.0, 2000.0],
         "box": [10.0, 50.0, 10.1, 50.1],
+        "block_min": [0, 0],
         "blocks_x": 1,
         "release": "2099-01-01.0",
         "license": "ODbL-1.0",
@@ -57,13 +64,23 @@ def base_header() -> dict[str, Any]:
 
 
 def handmade_bytes() -> bytes:
-    header = {**base_header(), "format": "citymap", "format_version": 0, "layers": {"buildings": 1}}
+    # an area around its anchor: coordinates west and south of it are negative, and both
+    # buildings lie in the block of column -1, row -1, the grid's first
+    header = {
+        **base_header(),
+        "extent_m": [-1000.0, -1000.0, 1000.0, 1000.0],
+        "block_min": [-1, -1],
+        "blocks_x": 2,
+        "format": "citymap",
+        "format_version": 0,
+        "layers": {"buildings": 1},
+    }
     columns = [
         Column("layer", [1, 1], "int8"),
         Column("block", [0, 0]),
         Column("kind", [1, 2], "int16"),
-        Column("x0", [0, 200]),
-        Column("y0", [0, 0]),
+        Column("x0", [-300, -100]),
+        Column("y0", [-200, -300]),
         Column("part_sizes", [[4], [3]]),
         Column("part_roles", [[0], [0]], "int8"),
         Column("xs", [[0, 100, 100, 0], [0, 100, 50]]),

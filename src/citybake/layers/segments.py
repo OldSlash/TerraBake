@@ -22,12 +22,14 @@ from typing import Any
 import numpy as np
 import shapely
 
+from citybake import ieeemath
 from citybake.geometry import (
     DROP_OUTSIDE,
     DROP_WRONG_TYPE,
     LINESTRING,
     FlatGeometry,
     clean_with_index,
+    densify_coords,
     offsets_from_counts,
     ranges,
     round_half_away,
@@ -43,7 +45,7 @@ from citybake.heights import (
 )
 from citybake.layers.base import LayerOutput, RawLayer
 from citybake.layers.buildings import vertex_figures
-from citybake.projection import LocalProjection
+from citybake.projection import AreaProjection
 from citybake.settings import BakeSettings
 from citybake.spans import (
     SPAN_NAMES,
@@ -137,7 +139,7 @@ def _with_ends(placement: Placement) -> Placement:
 
 
 def bake(
-    raw: RawLayer, projection: LocalProjection, settings: BakeSettings, timer: StepTimer
+    raw: RawLayer, projection: AreaProjection, settings: BakeSettings, timer: StepTimer
 ) -> LayerOutput:
     read = raw.rows
     dropped: Counter[str] = Counter()
@@ -178,6 +180,9 @@ def bake(
         candidates = candidates[is_line]
         lonlat, coord_line = shapely.get_coordinates(geometries[is_line], return_index=True)
         line_offsets = offsets_from_counts(np.bincount(coord_line, minlength=len(candidates)))
+    with timer.step("densify"):
+        lonlat, line_offsets = densify_coords(lonlat, line_offsets)
+        coord_line = np.repeat(np.arange(len(candidates)), np.diff(line_offsets))
     with timer.step("project"):
         metres = projection.forward_coords(lonlat)
     kinds = np.where(subtype[candidates] == "rail", KIND_RAIL, KIND_ROAD)
@@ -276,9 +281,12 @@ def bake(
     # ------------------------------------------------------------------------- clipping
     lines = _Lines()
     with timer.step("clip"):
-        w, h = projection.width_m, projection.height_m
+        west, south, east, north = projection.extent
         inside_vertex = (
-            (metres[:, 0] >= 0) & (metres[:, 0] <= w) & (metres[:, 1] >= 0) & (metres[:, 1] <= h)
+            (metres[:, 0] >= west)
+            & (metres[:, 0] <= east)
+            & (metres[:, 1] >= south)
+            & (metres[:, 1] <= north)
         )
         outside_count = np.bincount(coord_line, weights=~inside_vertex, minlength=len(candidates))
         for i in range(len(candidates)):
@@ -295,7 +303,7 @@ def bake(
                 lines.checks += [(feature, v, ex, ey) for v, ex, ey in checks]
                 lines.source.append(i)
                 continue
-            parts = clip_line(coords, w, h)
+            parts = clip_line(coords, projection.extent)
             if not parts:
                 dropped[DROP_OUTSIDE] += 1
                 continue
@@ -456,7 +464,7 @@ def _height_figures(
     for f in np.flatnonzero(has_heights).tolist():
         for p in range(int(geometry.part_offsets[f]), int(geometry.part_offsets[f + 1])):
             a, b = int(geometry.vertex_offsets[p]), int(geometry.vertex_offsets[p + 1])
-            run = np.hypot(np.diff(x[a:b]), np.diff(y[a:b]))
+            run = ieeemath.norm(np.diff(x[a:b]), np.diff(y[a:b]))
             rise = np.abs(np.diff(z[a:b]))
             moving = rise > 1e-6
             first = int(geometry.vertex_offsets[geometry.part_offsets[f]])
@@ -549,7 +557,7 @@ def _slope_changes(coords: np.ndarray, z: np.ndarray, offsets: np.ndarray) -> np
     out = np.zeros(len(coords), dtype=bool)
     if len(coords) < 3:
         return out
-    run = np.hypot(*np.diff(coords, axis=0).T)
+    run = ieeemath.norm(*np.diff(coords, axis=0).T)
     slope = np.where(run > 0, np.diff(z) / np.where(run > 0, run, 1.0), 0.0)
     inner = np.ones(len(coords), dtype=bool)
     inner[offsets[:-1]] = False
@@ -661,7 +669,7 @@ def _finish(
         out = feature_start[new_number[check_feature[live]]] + p[live]
         ex = np.array([c[2] for c in lines.checks])[live]
         ey = np.array([c[3] for c in lines.checks])[live]
-        errors = np.hypot(x[out] * unit - ex, y[out] * unit - ey).tolist()
+        errors = ieeemath.norm(x[out] * unit - ex, y[out] * unit - ey).tolist()
     geometry = FlatGeometry(
         source_index=kept,
         part_offsets=part_offsets,

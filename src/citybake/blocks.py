@@ -1,15 +1,20 @@
 """Blocks and order.
 
-Each feature goes whole into the block that holds the centre of its bounding box; a feature
-wider or taller than a block goes into the block of the whole map (index -1). Blocks
-follow the Morton curve of their column and row, the whole-map block last; inside a block
-features follow the Morton curve of their box centre on the unit grid, ties broken by a
-stable key (the Overture id).
+Blocks are squares of the block edge counted from the origin of the file's coordinate
+system: a feature's block has column floor(x / B) and row floor(y / B) of the centre of its
+bounding box, in units. The grid starts at the block of the extent's south-west corner
+(`BlockGrid.first`, the header's `block_min`); a block's index is
+(row - first row) * columns + (column - first column). Each feature goes whole into its
+block; a feature wider or taller than a block goes into the block of the whole map
+(index -1). Blocks follow the Morton curve of their column and row counted from the first
+block, the whole-map block last; inside a block features follow the Morton curve of their
+box centre's offset from the block's corner, ties broken by a stable key (the Overture id).
 """
 
 from __future__ import annotations
 
-import math
+from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
@@ -51,20 +56,46 @@ def box_extents(geometry: FlatGeometry) -> tuple[np.ndarray, np.ndarray, np.ndar
     return (xmin + xmax) // 2, (ymin + ymax) // 2, xmax - xmin, ymax - ymin
 
 
-def blocks_across(width_units: float, block_units: int) -> int:
-    """Number of block columns over the map's width."""
-    return max(1, math.ceil(width_units / block_units))
+@dataclass(frozen=True)
+class BlockGrid:
+    """The block grid over an area's extent: the block edge in units, the column and row of
+    the first (south-west) block, and the number of columns and rows."""
+
+    block_units: int
+    first: tuple[int, int]
+    columns: int
+    rows: int
+
+    @classmethod
+    def over(cls, extent_units: tuple[int, int, int, int], block_units: int) -> BlockGrid:
+        """The grid of the blocks that the extent (west, south, east, north in units from
+        the origin) touches."""
+        west, south, east, north = extent_units
+        c0, r0 = west // block_units, south // block_units
+        return cls(
+            block_units,
+            (c0, r0),
+            east // block_units - c0 + 1,
+            north // block_units - r0 + 1,
+        )
+
+    def header(self) -> dict[str, Any]:
+        return {"block_min": [self.first[0], self.first[1]], "blocks_x": self.columns}
 
 
 def assign_blocks(
-    geometry: FlatGeometry, block_units: int, blocks_x: int
+    geometry: FlatGeometry, grid: BlockGrid
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Per feature: block index (-1 for the whole map), block column and row, box centre."""
+    """Per feature: block index (-1 for the whole map), block column and row counted from
+    the grid's first block, and the box centre. A centre that rounding put just past the
+    extent's edge stays in the edge's block."""
     cx, cy, width, height = box_extents(geometry)
-    bx = np.maximum(cx, 0) // block_units
-    by = np.maximum(cy, 0) // block_units
-    whole = (width > block_units) | (height > block_units)
-    index = np.where(whole, WHOLE_MAP, by * blocks_x + bx)
+    b = grid.block_units
+    c0, r0 = grid.first
+    bx = np.clip(cx // b - c0, 0, grid.columns - 1)
+    by = np.clip(cy // b - r0, 0, grid.rows - 1)
+    whole = (width > b) | (height > b)
+    index = np.where(whole, WHOLE_MAP, by * grid.columns + bx)
     bx = np.where(whole, 0, bx)
     by = np.where(whole, 0, by)
     return index, bx, by, cx, cy
@@ -76,30 +107,32 @@ def sort_order(
     by: np.ndarray,
     cx: np.ndarray,
     cy: np.ndarray,
-    block_units: int,
+    grid: BlockGrid,
     keys: np.ndarray,
 ) -> np.ndarray:
     """The file order: blocks along the Morton curve, the whole-map block last; inside a
-    block the Morton curve of the box centres; ties by `keys`."""
+    block the Morton curve of the box centres' offsets from the block's corner (from the
+    grid's corner for the whole-map block); ties by `keys`."""
     whole = index == WHOLE_MAP
-    origin_x = np.where(whole, 0, bx * block_units)
-    origin_y = np.where(whole, 0, by * block_units)
-    local = morton(np.maximum(cx - origin_x, 0), np.maximum(cy - origin_y, 0))
+    b = grid.block_units
+    corner_x = (grid.first[0] + np.where(whole, 0, bx)) * b
+    corner_y = (grid.first[1] + np.where(whole, 0, by)) * b
+    local = morton(np.maximum(cx - corner_x, 0), np.maximum(cy - corner_y, 0))
     return np.lexsort((keys, local, morton(bx, by), whole))
 
 
 def block_order(
-    geometry: FlatGeometry, block_units: int, blocks_x: int, keys: np.ndarray
+    geometry: FlatGeometry, grid: BlockGrid, keys: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
     """The file order of the features and each ordered feature's block index."""
-    index, bx, by, cx, cy = assign_blocks(geometry, block_units, blocks_x)
-    order = sort_order(index, bx, by, cx, cy, block_units, keys)
+    index, bx, by, cx, cy = assign_blocks(geometry, grid)
+    order = sort_order(index, bx, by, cx, cy, grid, keys)
     return order, index[order]
 
 
 def ordered(
-    geometry: FlatGeometry, block_units: int, blocks_x: int, keys: np.ndarray
+    geometry: FlatGeometry, grid: BlockGrid, keys: np.ndarray
 ) -> tuple[FlatGeometry, np.ndarray, np.ndarray]:
     """The features in file order, their block indices, and the permutation used."""
-    order, blocks = block_order(geometry, block_units, blocks_x, keys)
+    order, blocks = block_order(geometry, grid, keys)
     return take_features(geometry, order), blocks, order

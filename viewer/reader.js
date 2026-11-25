@@ -96,7 +96,31 @@ function readHeader (metadata) {
   if (!header || typeof header !== 'object' || Array.isArray(header)) throw new CityFileError('header is not a JSON object')
   if (header.format !== FORMAT) throw new CityFileError(`not a city file: format is ${JSON.stringify(header.format)}`)
   if (header.format_version !== FORMAT_VERSION) throw new CityFileError(`format version ${JSON.stringify(header.format_version)} is not supported`)
+  const problem = placeError(header)
+  if (problem) throw new CityFileError(problem)
   return header
+}
+
+const finite = v => typeof v === 'number' && Number.isFinite(v)
+const whole = v => Number.isInteger(v)
+
+/** What is wrong with the header's coordinate system, extent or block grid, naming the
+ * field, or null; the same checks as the Python reader. A file baked before the anchored
+ * system has no `system`. */
+export function placeError (header) {
+  const system = header.system
+  if (!system || typeof system !== 'object' || Array.isArray(system)) return "header has no system (the file's coordinate system)"
+  if (system.projection !== 'transverse-mercator' || system.ellipsoid !== 'WGS84') return 'system is not the transverse-mercator on WGS84'
+  for (const name of ['longitude_of_origin', 'latitude_of_origin', 'scale_factor']) {
+    if (!finite(system[name])) return `system.${name} is not a number`
+  }
+  const extent = header.extent_m
+  if (!Array.isArray(extent) || extent.length !== 4 || !extent.every(finite)) return 'header has no extent_m of four numbers'
+  if (!(extent[0] < extent[2] && extent[1] < extent[3])) return 'extent_m is empty or inverted'
+  const first = header.block_min
+  if (!Array.isArray(first) || first.length !== 2 || !first.every(whole)) return 'header has no block_min of two whole numbers'
+  if (!whole(header.blocks_x) || header.blocks_x < 1) return 'header has no blocks_x of at least 1'
+  return null
 }
 
 export function chunkRange (rowGroup) {

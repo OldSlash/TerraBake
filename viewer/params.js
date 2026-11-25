@@ -50,11 +50,18 @@ export function checkTerrainStep (step, cell) {
   return step
 }
 
-/** The fields by which a terrain file belongs to a city file: the first that differs, or
- * null when they agree. */
+// A JSON text of a value with object keys sorted, so that two objects compare by content.
+function canonical (value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
+  if (value && typeof value === 'object') return `{${Object.keys(value).sort().map(k => `${JSON.stringify(k)}:${canonical(value[k])}`).join(',')}}`
+  return JSON.stringify(value)
+}
+
+/** The fields by which a terrain file belongs to a city file, `system` and `extent_m`: the
+ * first that differs, or null when they agree. */
 export function terrainMismatch (cityHeader, terrainHeader) {
-  for (const name of ['origin', 'm_per_degree', 'box']) {
-    if (JSON.stringify(cityHeader[name]) !== JSON.stringify(terrainHeader[name])) return name
+  for (const name of ['system', 'extent_m']) {
+    if (canonical(cityHeader[name]) !== canonical(terrainHeader[name])) return name
   }
   return null
 }
@@ -142,12 +149,12 @@ export function findView (views, area, name) {
 }
 
 // Camera position and target in the viewer's metres (x east, y up, z south) from a target
-// in degrees, a distance, a heading (the direction the camera looks, degrees clockwise
-// from north) and a tilt (degrees from straight down). `groundAt` (x, y in metres ->
-// height), with terrain, puts the target on the ground.
-export function cameraPose (cam, origin, mPerDegree, groundAt = null) {
-  const tx = (cam.lon - origin[0]) * mPerDegree[0]
-  const ty = (cam.lat - origin[1]) * mPerDegree[1]
+// in degrees (`lon`, `lat`, turned into the map's metres by `forward`, the file system's
+// projection) or in the map's metres (`x`, `y`), a distance, a heading (the direction the
+// camera looks, degrees clockwise from north) and a tilt (degrees from straight down).
+// `groundAt` (x, y in metres -> height), with terrain, puts the target on the ground.
+export function cameraPose (cam, forward, groundAt = null) {
+  const [tx, ty] = cam.x !== undefined ? [cam.x, cam.y] : forward(cam.lon, cam.lat)
   const heading = cam.heading * Math.PI / 180
   const tilt = cam.tilt * Math.PI / 180
   const ground = cam.distance * Math.sin(tilt)

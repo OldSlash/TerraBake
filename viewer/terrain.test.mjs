@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { CityFileError } from './reader.js'
-import { readTerrain, dumpTerrain, decodeBlock, blockPoints, terrainBlocks, isTerrainFile } from './terrain.js'
+import { readTerrain, dumpTerrain, decodeBlock, blockPoints, terrainBlocks, blockGrid, gridOver, isTerrainFile } from './terrain.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const golden = join(here, '..', 'testdata', 'golden')
@@ -41,11 +41,16 @@ test('decoding a block', () => {
   assert.deepEqual([...decodeBlock([100, 2, 5, -1], 2, 2)], [100, 102, 105, 104])
 })
 
-test('last block narrower', () => {
+test('last block narrower: blocks counted from the origin', () => {
   assert.equal(blockPoints(2000, 5), 400)
-  const blocks = terrainBlocks(2002, 3, 400)
+  // a 10 km area around its anchor at 5 m: i from -1000 to 1000
+  const grid = gridOver([-5000, -5000, 5000, 5000], 5)
+  assert.deepEqual(grid, { i0: -1000, j0: -1000, pointsX: 2001, pointsY: 2001 })
+  assert.deepEqual(blockGrid(-1000, -1000, 2001, 2001, 400), { first: [-3, -3], blocksX: 6, blocksY: 6 })
+  const blocks = terrainBlocks(-1000, -1000, 2001, 3, 400)
   assert.equal(blocks.length, 6)
-  assert.deepEqual(blocks[5], { number: 5, x0: 2000, y0: 0, nx: 2, ny: 3 })
+  assert.deepEqual(blocks[0], { number: 0, x0: 0, y0: 0, nx: 200, ny: 3 })
+  assert.deepEqual(blocks[5], { number: 5, x0: 1800, y0: 0, nx: 201, ny: 3 })
   assert.throws(() => blockPoints(2000, 3), CityFileError)
 })
 

@@ -11,6 +11,7 @@ simplified and stored with the kind of their class.
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 from dataclasses import dataclass
 from typing import Any
@@ -27,13 +28,14 @@ from citybake.geometry import (
     MULTIPOLYGON,
     POLYGON,
     bake_lines,
-    clip_to_box,
+    clip_to_extent,
     finish_polygons,
-    map_box_m,
+    map_extent,
+    project,
     simple_parts,
 )
 from citybake.layers.base import LayerOutput, RawLayer
-from citybake.projection import LocalProjection
+from citybake.projection import AreaProjection
 from citybake.settings import BakeSettings
 from citybake.timing import StepTimer
 from citymap.schema import WATER_LINE_KINDS
@@ -104,7 +106,7 @@ class Merged:
 
 
 def merge_in_box(
-    polygons: np.ndarray, rows: np.ndarray, projection: LocalProjection, timer: StepTimer
+    polygons: np.ndarray, rows: np.ndarray, projection: AreaProjection, timer: StepTimer
 ) -> Merged:
     """Projected polygons repaired when invalid, intersected with the map box, merged into
     one set and split into single polygons. Each output polygon is credited to the inputs
@@ -114,8 +116,8 @@ def merge_in_box(
         repaired = int((~valid).sum())
         candidates = polygons.copy()
         candidates[~valid] = shapely.make_valid(candidates[~valid])
-        area_in = float(shapely.area(candidates).sum()) if len(candidates) else 0.0
-        clipped = clip_to_box(candidates, projection)
+        area_in = math.fsum(shapely.area(candidates).tolist()) if len(candidates) else 0.0
+        clipped = clip_to_extent(candidates, projection)
         # keep only the polygon parts of what clipping left
         parts, part_row = simple_parts(clipped, POLYGON)
         has_area = np.bincount(part_row, weights=shapely.area(parts), minlength=len(rows)) > 0
@@ -125,10 +127,10 @@ def merge_in_box(
             [shapely.multipolygons(parts[part_row == i]) for i in np.flatnonzero(has_area)],
             dtype=object,
         )
-        area_clipped = float(shapely.area(pieces).sum()) if len(pieces) else 0.0
+        area_clipped = math.fsum(shapely.area(pieces).tolist()) if len(pieces) else 0.0
     with timer.step("merge"):
         merged, failed = merge(pieces) if len(pieces) else (np.zeros(0, dtype=object), False)
-        area_merged = float(shapely.area(merged).sum()) if len(merged) else 0.0
+        area_merged = math.fsum(shapely.area(merged).tolist()) if len(merged) else 0.0
         owner = np.full(len(merged), -1, dtype=np.int64)
         if len(merged):
             tree = shapely.STRtree(merged)
@@ -157,14 +159,14 @@ def merge_in_box(
 
 
 def bake_areas(
-    raw: RawLayer, projection: LocalProjection, settings: BakeSettings, timer: StepTimer
+    raw: RawLayer, projection: AreaProjection, settings: BakeSettings, timer: StepTimer
 ) -> LayerOutput:
     read = raw.rows
     dropped: Counter[str] = Counter()
     with timer.step("decode"):
         decoded, label, types = _types(raw)
     with timer.step("project"):
-        projected = shapely.transform(decoded, projection.forward_coords)
+        projected = project(decoded, projection)
     with timer.step("filter"):
         polygon = np.isin(types, (POLYGON, MULTIPOLYGON))
         line = np.isin(types, (LINESTRING, MULTILINESTRING))
@@ -196,7 +198,7 @@ def bake_areas(
     geometry.source_index = owner[geometry.source_index]
     geometry.fallbacks = int(fallback.sum())
     rings = np.diff(geometry.part_offsets)
-    box_area = float(map_box_m(projection).area)
+    extent_area = float(map_extent(projection).area)
     figures: dict[str, Any] = {
         "read_by_subtype_and_type": _by_subtype_and_type(raw, types),
         "repaired_before_merge": repaired,
@@ -212,10 +214,10 @@ def bake_areas(
             "inputs": round(area_in / 1e6, 4),
             "after_clipping": round(area_clipped / 1e6, 4),
             "after_merging": round(area_merged / 1e6, 4),
-            "box": round(box_area / 1e6, 4),
+            "extent": round(extent_area / 1e6, 4),
         },
         "areas_consistent": area_merged <= area_clipped * (1 + 1e-9) + 1e-6
-        and area_clipped <= box_area * (1 + 1e-9),
+        and area_clipped <= extent_area * (1 + 1e-9),
     }
     return LayerOutput(
         name="water_areas",
@@ -232,7 +234,7 @@ def bake_areas(
 
 
 def bake_water_lines(
-    raw: RawLayer, projection: LocalProjection, settings: BakeSettings, timer: StepTimer
+    raw: RawLayer, projection: AreaProjection, settings: BakeSettings, timer: StepTimer
 ) -> LayerOutput:
     read = raw.rows
     dropped: Counter[str] = Counter()

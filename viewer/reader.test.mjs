@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { readCity, dumpCity, dumpValue, crc32, CityFileError, WALL_KINDS, HEIGHT_SOURCES, LAND_USE_KINDS } from './reader.js'
+import { readCity, dumpCity, dumpValue, crc32, CityFileError, WALL_KINDS, HEIGHT_SOURCES, LAND_USE_KINDS, placeError } from './reader.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const golden = join(here, '..', 'testdata', 'golden')
@@ -189,4 +189,15 @@ test('road points read back, zebra and an unknown marking code, layer absent els
 test('a layer code no table holds is read as layer<code>', async () => {
   const city = await readCity(buffer(await load('full')))
   assert.ok(city.layers.some(l => l.name === 'layer10' && l.code === 10))
+})
+
+test('a file baked before the anchored system is refused, naming system', () => {
+  const old = { format: 'citymap', format_version: 0, unit_m: 0.1, block_m: 2000, origin: [139.6978, 35.6399], m_per_degree: [90520.9, 110953.2], box: [139.6978, 35.6399, 139.8082, 35.7301], blocks_x: 5 }
+  assert.match(placeError(old), /system/)
+  const system = { projection: 'transverse-mercator', ellipsoid: 'WGS84', longitude_of_origin: 139.753, latitude_of_origin: 35.685, scale_factor: 1 }
+  const fine = { ...old, system, extent_m: [-5000, -5000, 5000, 5000], block_min: [-3, -3], blocks_x: 6 }
+  assert.equal(placeError(fine), null)
+  assert.match(placeError({ ...fine, extent_m: undefined }), /extent_m/)
+  assert.match(placeError({ ...fine, block_min: [-3] }), /block_min/)
+  assert.match(placeError({ ...fine, system: { ...system, projection: 'mercator' } }), /system/)
 })

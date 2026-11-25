@@ -5,13 +5,14 @@ import { Ground, cutToGround, liftToGround, buildingBases, segmentBases, levelLi
 import { segmentGeometry } from './segments.js'
 import { buildingGeometry } from './mesh.js'
 
-// A terrain grid from a height function of x, y in metres, at a spacing, in 0.1 m units.
-function terrain (fn, cell = 5, size = 200) {
+// A terrain grid from a height function of x, y in metres, at a spacing, in 0.1 m units,
+// its first point at (i0, j0) * cell from the origin.
+function terrain (fn, cell = 5, size = 200, i0 = 0, j0 = 0) {
   const pointsX = size / cell + 1
   const pointsY = size / cell + 1
   const heights = new Int32Array(pointsX * pointsY)
-  for (let j = 0; j < pointsY; j++) for (let i = 0; i < pointsX; i++) heights[j * pointsX + i] = Math.round(fn(i * cell, j * cell) * 10)
-  return { header: { cell_m: cell, height_unit_m: 0.1 }, pointsX, pointsY, heights }
+  for (let j = 0; j < pointsY; j++) for (let i = 0; i < pointsX; i++) heights[j * pointsX + i] = Math.round(fn((i0 + i) * cell, (j0 + j) * cell) * 10)
+  return { header: { cell_m: cell, height_unit_m: 0.1, first_point: [i0, j0] }, pointsX, pointsY, heights }
 }
 
 const valley = (x) => 0.5 * Math.abs(x - 100) // a V-shaped valley along y, floor at x = 100
@@ -50,6 +51,29 @@ test('the ground of a plane is that plane everywhere', () => {
   }
   const mesh = ground.mesh()
   assert.equal(mesh.triangles, 2 * 10 * 10)
+})
+
+test('a grid that starts at negative indices: the ground is the plane, the mesh starts there', () => {
+  const plane = (x, y) => 3 + 0.2 * x - 0.1 * y
+  // points from (-20, -10) * 5 m: the grid covers -100 to 100 m east and -50 to 150 m north
+  const ground = new Ground(terrain(plane, 5, 200, -20, -10), 20)
+  assert.deepEqual([ground.x0, ground.y0], [-100, -50])
+  for (const [x, y] of [[-100, -50], [-37, 12], [99.9, 149.9], [0, 0]]) {
+    assert.ok(Math.abs(ground.heightAt(x, y) - plane(x, y)) < 1e-4, `${x}, ${y}`)
+    assert.ok(Math.abs(ground.surfaceAt(x, y) - plane(x, y)) < 1e-4, `${x}, ${y}`)
+  }
+  const mesh = ground.mesh()
+  assert.equal(mesh.triangles, 2 * 10 * 10)
+  assert.deepEqual([mesh.positions[0], mesh.positions[2]], [-100, 50])
+  // a flat triangle across the origin is cut along the mesh and keeps its area
+  const input = packed([[[-90, -40], [80, -30], [-10, 140]]])
+  const out = cutToGround(input, ground)
+  assert.ok(Math.abs(area(out) - area(input)) < 1e-3)
+  for (let v = 0; v < out.positions.length; v += 3) {
+    const x = out.positions[v]
+    const y = -out.positions[v + 2]
+    assert.ok(Math.abs(out.positions[v + 1] - plane(x, y)) < 1e-3)
+  }
 })
 
 test('the cut keeps each triangle area and puts every vertex on the ground', () => {

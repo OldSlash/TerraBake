@@ -23,11 +23,12 @@ from citybake.geometry import (
     MULTIPOLYGON,
     POLYGON,
     finish_polygons,
-    map_box_m,
+    map_extent,
+    project,
 )
 from citybake.layers.base import LayerOutput, RawLayer
 from citybake.layers.water import merge_in_box
-from citybake.projection import LocalProjection
+from citybake.projection import AreaProjection
 from citybake.settings import BakeSettings
 from citybake.timing import StepTimer
 from citymap.schema import GREEN_KINDS
@@ -85,7 +86,7 @@ def kinds_of(raw: RawLayer, settings: BakeSettings) -> tuple[np.ndarray, np.ndar
 
 
 def bake(
-    raw: RawLayer, projection: LocalProjection, settings: BakeSettings, timer: StepTimer
+    raw: RawLayer, projection: AreaProjection, settings: BakeSettings, timer: StepTimer
 ) -> LayerOutput:
     dropped: Counter[str] = Counter()
     with timer.step("filter"):
@@ -100,7 +101,7 @@ def bake(
         dropped[DROP_WRONG_TYPE] = int(((kind > 0) & ~polygon).sum())
     with timer.step("project"):
         usable = np.flatnonzero((kind > 0) & polygon)
-        projected = shapely.transform(geometries[usable], projection.forward_coords)
+        projected = project(geometries[usable], projection)
     merged_polygons: list[np.ndarray] = []
     owners: list[np.ndarray] = []
     kinds: list[np.ndarray] = []
@@ -162,7 +163,7 @@ def bake(
         "failed_merges": failed,
         "repaired_before_merge": repaired,
         "forest_over_park_or_grass_km2": round(overlap / 1e6, 4),
-        "box_km2": round(float(map_box_m(projection).area) / 1e6, 4),
+        "extent_km2": round(float(map_extent(projection).area) / 1e6, 4),
         "kept_unsimplified": geometry.fallbacks,
         "holes": int((geometry.roles == 1).sum()),
     }

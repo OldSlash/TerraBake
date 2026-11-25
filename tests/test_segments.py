@@ -16,9 +16,10 @@ import pytest
 import shapely
 from shapely.geometry import LineString
 
+from area_fixture import corner_projection
 from citybake.layers import segments
 from citybake.layers.base import RawLayer
-from citybake.projection import LocalProjection
+from citybake.projection import AreaProjection
 from citybake.settings import BakeSettings, SegmentSettings
 from citybake.spans import (
     SPAN_BRIDGE,
@@ -42,7 +43,7 @@ from citymap.schema import RAIL_CLASSES, ROAD_CLASSES, SUBCLASSES
 
 REPO = Path(__file__).resolve().parents[1]
 BOX = (10.0, 50.0, 10.02, 50.02)
-PROJECTION = LocalProjection.for_box(*BOX)
+PROJECTION = corner_projection(BOX)
 SETTINGS = BakeSettings(
     tolerances_m={"buildings": 0.3, "segments": 1.0, "water": 1.0, "green": 2.0}
 )
@@ -264,7 +265,7 @@ def check_placement(
     lon: np.ndarray,
     lat: np.ndarray,
     fractions: list[float],
-    projection: LocalProjection,
+    projection: AreaProjection,
     unit: float,
 ) -> list[float]:
     """Distances of placed and rounded boundaries from their exact geodesic positions."""
@@ -294,7 +295,7 @@ def test_placement_on_real_segments(area: str, raw_area: Callable[[str], Path]) 
         ],
     )
     box = tomllib.loads((REPO / "areas" / f"{area}.toml").read_text("utf-8"))["box"]
-    projection = LocalProjection.for_box(*box)
+    projection = corner_projection(box)
     checked = 0
     worst = 0.0
     for row in table.to_pylist():
@@ -357,7 +358,7 @@ def test_clipped_spans_against_an_independent_computation(seed: int) -> None:
         b = rng.randrange(a + 1, n)
         spans.append((rng.choice([1, 2, 3, 4]), number, a, b))
     width, height = rng.uniform(20, 100), rng.uniform(20, 100)
-    parts = clip_line(coords, width, height)
+    parts = clip_line(coords, (0.0, 0.0, width, height))
     trimmed, dropped = trim_spans(spans, [p for _, p in parts])
     joined = np.concatenate([c for c, _ in parts]) if parts else np.zeros((0, 2))
     starts = np.cumsum([0] + [len(c) for c, _ in parts])
@@ -484,7 +485,7 @@ def test_fetch_and_bake_carry_rail_flags_through_json(tmp_path: Path) -> None:
     from overture_fixture import osm_source, write_release
     from test_fetch import RELEASE, write_areas
 
-    box = LocalProjection.for_box(10.0, 20.0, 10.01, 20.01)
+    box = corner_projection((10.0, 20.0, 10.01, 20.01))
     lon, lat = box.inverse(np.array([100.0, 900.0]), np.array([500.0, 500.0]))
     line = LineString(np.column_stack([lon, lat]))
     rows = [

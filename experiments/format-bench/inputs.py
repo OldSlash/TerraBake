@@ -17,9 +17,9 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from citybake.blocks import block_order, box_extents, morton
+from citybake.blocks import BlockGrid, block_order, box_extents, morton
 from citybake.geometry import FlatGeometry, bake_lines, bake_polygons, take_features
-from citybake.projection import LocalProjection
+from citybake.projection import AreaProjection
 from citybake.settings import BakeSettings
 from layers import LayerArrays
 
@@ -64,7 +64,7 @@ def codes(values: pa.Array, table: tuple[str, ...]) -> np.ndarray:
 class LayerInput:
     name: str
     release: str
-    projection: LocalProjection
+    projection: AreaProjection
     geometry: FlatGeometry  # kept features, in input order
     attributes: dict[str, np.ndarray]  # per kept feature, >= 0
     ids: np.ndarray  # Overture id per kept feature: the tie-breaker of the order
@@ -76,18 +76,18 @@ class LayerInput:
         """Features in file order with each one's block column and row. The measurement
         keeps every feature in a grid block (no whole-map block); block_units 0 means one
         block for the whole map."""
-        units = block_units if block_units > 0 else 2**30
-        columns = 2**16
-        order, _ = block_order(self.geometry, 2**30, columns, self.ids)
+        # one block over every coordinate a file can hold (32-bit), counted from -2^31
+        order, _ = block_order(self.geometry, BlockGrid(1 << 31, (-1, -1), 1, 1), self.ids)
         if block_units > 0:
+            units = block_units
             cx, cy, _, _ = box_extents(self.geometry)
-            bx = np.maximum(cx, 0) // units
-            by = np.maximum(cy, 0) // units
+            bx = cx // units
+            by = cy // units
             order = np.lexsort(
                 (
                     self.ids,
-                    morton(np.maximum(cx - bx * units, 0), np.maximum(cy - by * units, 0)),
-                    morton(bx, by),
+                    morton(cx - bx * units, cy - by * units),
+                    morton(bx - bx.min(), by - by.min()),
                 )
             )
             bx, by = bx[order], by[order]
@@ -137,7 +137,7 @@ def original_columns(table: pa.Table) -> pa.Table:
 def load_layers(repo: Path, area: str, unit: float) -> list[LayerInput]:
     folder = release_folder(repo, area)
     manifest = json.loads((folder / "manifest.json").read_text("utf-8"))
-    projection = LocalProjection.for_box(*manifest["box"])
+    projection = AreaProjection.for_box(manifest["box"])
     settings = BakeSettings.from_mapping(tomllib.loads((repo / "bake.toml").read_text("utf-8")))
 
     buildings = pq.read_table(folder / "building.parquet")

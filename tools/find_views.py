@@ -21,10 +21,15 @@ from pathlib import Path
 from typing import Any
 
 import duckdb
+import numpy as np
 import shapely
 from shapely.geometry import Point
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import nearest_points
+
+from citybake.geometry import project
+from citybake.projection import AreaProjection
+from citybake_cli.areas import load_area
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -187,25 +192,27 @@ def release_folder(area: str) -> Path:
 
 
 def target_of(
-    geometry: BaseGeometry, reference: tuple[float, float]
+    geometry: BaseGeometry, reference: tuple[float, float], projection: AreaProjection
 ) -> tuple[float, float, str, float]:
-    """The camera target on a landmark and its distance from the reference point in metres.
+    """The camera target on a landmark and its distance from the reference point in metres,
+    both measured in the area's projection, the bake's own.
 
     A polygon that holds the centre of its bounding box is aimed at that centre. Anything
     else (a line, which can run for kilometres, or a curved polygon) is aimed at its point
     nearest to the reference point, so the view shows the stretch it was chosen for.
     """
-    lon0, lat0 = reference
-    scale = math.cos(math.radians(lat0))
-    local = shapely.transform(geometry, lambda c: c * [scale, 1.0])
-    point = Point(lon0 * scale, lat0)
-    distance = local.distance(point) * 111_320
-    xmin, ymin, xmax, ymax = geometry.bounds
+    local = project(np.array([geometry], dtype=object), projection)[0]
+    rx, ry = projection.forward(np.array([reference[0]]), np.array([reference[1]]))
+    point = Point(float(rx[0]), float(ry[0]))
+    distance = local.distance(point)
+    xmin, ymin, xmax, ymax = local.bounds
     centre = Point((xmin + xmax) / 2, (ymin + ymax) / 2)
-    if geometry.geom_type in ("Polygon", "MultiPolygon") and geometry.contains(centre):
-        return centre.x, centre.y, "box centre", distance
-    nearest = nearest_points(local, point)[0]
-    return nearest.x / scale, nearest.y, "nearest point", distance
+    if local.geom_type in ("Polygon", "MultiPolygon") and local.contains(centre):
+        target, rule = centre, "box centre"
+    else:
+        target, rule = nearest_points(local, point)[0], "nearest point"
+    lon, lat = projection.inverse(np.array([target.x]), np.array([target.y]))
+    return float(lon[0]), float(lat[0]), rule, distance
 
 
 def find(
@@ -215,6 +222,7 @@ def find(
     name: str,
     reference: tuple[float, float],
     box: list[float],
+    projection: AreaProjection,
 ) -> dict[str, Any] | None:
     path = (folder / f"{kind}.parquet").as_posix()
     rows = con.execute(
@@ -228,7 +236,7 @@ def find(
     west, south, east, north = box
     found = []
     for feature_id, primary, english, wkb in rows:
-        lon, lat, rule, distance = target_of(shapely.from_wkb(bytes(wkb)), reference)
+        lon, lat, rule, distance = target_of(shapely.from_wkb(bytes(wkb)), reference, projection)
         if west <= lon <= east and south <= lat <= north:
             found.append((distance, feature_id, primary, english, lon, lat, rule))
     if not found:
@@ -252,9 +260,9 @@ def main() -> int:
     for area, views in VIEWS.items():
         box = area_box(area)
         folder = release_folder(area)
-        west, south, east, north = box
-        width = (east - west) * 111_320 * math.cos(math.radians((south + north) / 2))
-        height = (north - south) * 110_600
+        place = load_area(REPO / "areas", area)
+        projection = AreaProjection.for_area(place.anchor, place.size_m)
+        width, height = place.size_m
         entry: dict[str, Any] = {
             "file": f"/data/baked/{area}.city.parquet",
             "box": box,
@@ -262,8 +270,8 @@ def main() -> int:
                 "overview": {
                     "landmark": None,
                     "cam": {
-                        "lon": round((west + east) / 2, 6),
-                        "lat": round((south + north) / 2, 6),
+                        "lon": place.anchor[0],
+                        "lat": place.anchor[1],
                         "distance": round(1.25 * math.hypot(width, height)),
                         "heading": 315,
                         "tilt": 45,
@@ -275,7 +283,7 @@ def main() -> int:
             found = None
             used = None
             for kind, name in candidates:
-                found = find(con, folder, kind, name, reference, box)
+                found = find(con, folder, kind, name, reference, box, projection)
                 if found:
                     used = (kind, name)
                     break

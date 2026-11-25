@@ -15,3 +15,8 @@ name = "Osaka, centre"
 
 # west, south, east, north in WGS84 degrees
 box = [135.4504, 34.6409, 135.5596, 34.7311]
+
+# The area: 10 x 10 km centred on the anchor (longitude, latitude), in the transverse
+# Mercator of the anchor. The fetch takes the box above; the bake covers the area.
+anchor = [135.505, 34.686]
+size_m = [10000, 10000]

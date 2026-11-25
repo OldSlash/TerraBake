@@ -5,8 +5,10 @@
 // from its south-west to its north-east corner. `heightAt` gives the height of that surface
 // at any point, so that whatever is placed with it lies exactly on the drawn ground.
 // Flat layers are cut along the squares and diagonals; standing things are lifted.
-// Coordinates: x east and y north in metres on the map's plane; the meshes use three.js's
-// (x, up, -y).
+// Coordinates: x east and y north in metres from the origin of the files' coordinate
+// system; the meshes use three.js's (x, up, -y). The terrain file's grid starts at its
+// `first_point` (i0, j0), at i0 * cell_m, j0 * cell_m, and the ground mesh starts there too,
+// so its points lie at whole multiples of the step from that corner.
 
 import { edgeStates, miters } from './segments.js'
 
@@ -21,6 +23,9 @@ export class Ground {
     this.step = step
     this.cell = cell
     this.unit = unit
+    const [i0, j0] = terrain.header.first_point
+    this.x0 = i0 * cell
+    this.y0 = j0 * cell
     this.grid = { heights: terrain.heights, pointsX: terrain.pointsX, pointsY: terrain.pointsY }
     const extentX = (terrain.pointsX - 1) * cell
     const extentY = (terrain.pointsY - 1) * cell
@@ -53,8 +58,8 @@ export class Ground {
   /** The square (i, j) holding a point, clamped to the mesh, and the point's fractions in
    * it (not clamped beyond the mesh's edges, so that the edge planes extend outward). */
   square (x, y) {
-    const gx = x / this.step
-    const gy = y / this.step
+    const gx = (x - this.x0) / this.step
+    const gy = (y - this.y0) / this.step
     const i = Math.max(0, Math.min(this.nx - 2, Math.floor(gx)))
     const j = Math.max(0, Math.min(this.ny - 2, Math.floor(gy)))
     return [i, j, gx - i, gy - j]
@@ -76,8 +81,8 @@ export class Ground {
    * at its edges. Level roads take this height, not the drawn ground's. */
   surfaceAt (x, y) {
     const { heights, pointsX, pointsY } = this.grid
-    const gx = Math.max(0, Math.min(x / this.cell, pointsX - 1))
-    const gy = Math.max(0, Math.min(y / this.cell, pointsY - 1))
+    const gx = Math.max(0, Math.min((x - this.x0) / this.cell, pointsX - 1))
+    const gy = Math.max(0, Math.min((y - this.y0) / this.cell, pointsY - 1))
     const i0 = Math.max(0, Math.min(Math.floor(gx), pointsX - 2))
     const j0 = Math.max(0, Math.min(Math.floor(gy), pointsY - 2))
     const i1 = Math.min(i0 + 1, pointsX - 1)
@@ -113,10 +118,12 @@ export class Ground {
     for (let j = 0; j < this.ny; j++) {
       for (let i = 0; i < this.nx; i++) {
         const k = 3 * (j * this.nx + i)
-        positions[k] = i * this.step
+        const x = this.x0 + i * this.step
+        const y = this.y0 + j * this.step
+        positions[k] = x
         positions[k + 1] = this.node(i, j)
-        positions[k + 2] = -j * this.step
-        const shade = this.shadeAt(i * this.step, j * this.step)
+        positions[k + 2] = -y
+        const shade = this.shadeAt(x, y)
         for (let c = 0; c < 3; c++) colours[k + c] = Math.min(255, Math.round(colour[c] * shade))
       }
     }
@@ -251,6 +258,8 @@ export function cutToGround (packed, ground) {
   const index = []
   const cls = []
   const s = ground.step
+  const x0 = ground.x0
+  const y0 = ground.y0
   const lastI = ground.nx - 2
   const lastJ = ground.ny - 2
   const triangles = packed.index.length / 3
@@ -264,22 +273,24 @@ export function cutToGround (packed, ground) {
     const klass = packed.cls ? packed.cls[t] : 0
     const xs = corners.map(p => p[0])
     const ys = corners.map(p => p[1])
-    const i0 = Math.max(0, Math.min(lastI, Math.floor(Math.min(...xs) / s)))
-    const i1 = Math.max(0, Math.min(lastI, Math.floor(Math.max(...xs) / s)))
-    const j0 = Math.max(0, Math.min(lastJ, Math.floor(Math.min(...ys) / s)))
-    const j1 = Math.max(0, Math.min(lastJ, Math.floor(Math.max(...ys) / s)))
+    const i0 = Math.max(0, Math.min(lastI, Math.floor((Math.min(...xs) - x0) / s)))
+    const i1 = Math.max(0, Math.min(lastI, Math.floor((Math.max(...xs) - x0) / s)))
+    const j0 = Math.max(0, Math.min(lastJ, Math.floor((Math.min(...ys) - y0) / s)))
+    const j1 = Math.max(0, Math.min(lastJ, Math.floor((Math.max(...ys) - y0) / s)))
     for (let j = j0; j <= j1; j++) {
       for (let i = i0; i <= i1; i++) {
         let piece = corners
         // the square's sides; at the mesh's edges the side is left open, so nothing is lost
-        if (i > 0) piece = clip(piece, 1, 0, -i * s)
-        if (i < lastI) piece = clip(piece, -1, 0, (i + 1) * s)
-        if (j > 0 && piece.length) piece = clip(piece, 0, 1, -j * s)
-        if (j < lastJ && piece.length) piece = clip(piece, 0, -1, (j + 1) * s)
+        const west = x0 + i * s
+        const south = y0 + j * s
+        if (i > 0) piece = clip(piece, 1, 0, -west)
+        if (i < lastI) piece = clip(piece, -1, 0, west + s)
+        if (j > 0 && piece.length) piece = clip(piece, 0, 1, -south)
+        if (j < lastJ && piece.length) piece = clip(piece, 0, -1, south + s)
         if (piece.length < 3) continue
-        // the diagonal x - i s = y - j s splits the square into its two ground triangles
+        // the diagonal x - west = y - south splits the square into its two ground triangles
         for (const sign of [1, -1]) {
-          const half = clip(piece, sign, -sign, sign * (-i * s + j * s))
+          const half = clip(piece, sign, -sign, sign * (south - west))
           if (half.length < 3 || Math.abs(area2(half)) < 1e-9) continue
           const base = positions.length / 3
           for (const [x, y] of half) {

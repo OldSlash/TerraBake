@@ -2,8 +2,8 @@
 
 Counting is SQL (`sql/inspect.sql`) over the area's Parquet files. Geometry figures (vertex
 counts, holes, areas, overlaps) and the range-measure check use Shapely and geographiclib.
-Areas are computed on a local plane with the WGS84 radii at the centre of the area's box,
-clipped to the box.
+Lengths and areas are measured in the area's projection (the transverse Mercator of the
+box's centre, as the bake projects), clipped to the box in degrees first.
 """
 
 from __future__ import annotations
@@ -23,6 +23,8 @@ import numpy as np
 import shapely
 from geographiclib.geodesic import Geodesic
 
+from citybake.geometry import project
+from citybake.projection import AreaProjection
 from citybake_cli import __version__
 from citybake_cli.errors import CliError
 from citybake_cli.overture import TYPES
@@ -32,9 +34,6 @@ VERTEX_MATCH_DEG = 1e-7  # about 1 cm: a connector this close to a vertex sits o
 MOAT_DISTANCE_M = 5.0  # a wall this close to a moat counts as running along it
 WALL_CLASSES = ("wall", "retaining_wall", "city_wall")
 
-_A = 6_378_137.0
-_F = 1 / 298.257223563
-_E2 = _F * (2 - _F)
 
 GEOMETRY_NAMES = {
     0: "Point",
@@ -64,27 +63,22 @@ def plain(value: Any) -> Any:
     return str(value)
 
 
-class LocalPlane:
-    """Metres on a plane with the WGS84 radii at the box centre, origin at the south-west."""
+class AreaPlane:
+    """Metres in the area's projection, the bake's own (`citybake.projection`): the
+    transverse Mercator of the box's centre, which is the anchor of every test area. The
+    box stays in degrees, for clipping before projecting."""
 
     def __init__(self, box: Sequence[float]) -> None:
-        west, south, east, north = box
-        phi = math.radians((south + north) / 2)
-        s2 = math.sin(phi) ** 2
-        self.m_y = math.radians(1) * _A * (1 - _E2) / (1 - _E2 * s2) ** 1.5
-        self.m_x = math.radians(1) * _A / math.sqrt(1 - _E2 * s2) * math.cos(phi)
-        self.west = west
-        self.south = south
+        self.projection = AreaProjection.for_box(box)
+        west, south, east, north = (float(v) for v in box)
         self.box = shapely.box(west, south, east, north)
 
     def project(self, geometry: Any) -> Any:
-        def to_metres(coords: np.ndarray) -> np.ndarray:
-            out = np.empty_like(coords)
-            out[:, 0] = (coords[:, 0] - self.west) * self.m_x
-            out[:, 1] = (coords[:, 1] - self.south) * self.m_y
-            return out
-
-        return shapely.transform(geometry, to_metres)
+        """Geometries in degrees to the area's metres, long edges densified as the bake
+        densifies them."""
+        if isinstance(geometry, shapely.Geometry):
+            return project(np.array([geometry], dtype=object), self.projection)[0]
+        return project(np.asarray(geometry, dtype=object), self.projection)
 
     def clipped_area_km2(self, geometries: Sequence[Any]) -> tuple[float, Any]:
         """Area of the union of `geometries` inside the box, and that union in metres."""
@@ -156,7 +150,7 @@ def locate(coords: np.ndarray, point: tuple[float, float]) -> tuple[int, float, 
     return best
 
 
-def range_measure(con: duckdb.DuckDBPyConnection, plane: LocalPlane) -> dict[str, Any]:
+def range_measure(con: duckdb.DuckDBPyConnection, plane: AreaPlane) -> dict[str, Any]:
     """Compare connector positions `at` with geodesic, planar and local-plane fractions."""
     rows = con.execute(
         f"""
@@ -172,7 +166,7 @@ def range_measure(con: duckdb.DuckDBPyConnection, plane: LocalPlane) -> dict[str
         ORDER BY s.id, c.at
         """
     ).fetchall()
-    differences: dict[str, list[float]] = {"geodesic": [], "planar": [], "local_plane": []}
+    differences: dict[str, list[float]] = {"geodesic": [], "planar": [], "area_projection": []}
     metres: list[float] = []
     local_metres: list[float] = []
     on_vertex = 0
@@ -193,7 +187,7 @@ def range_measure(con: duckdb.DuckDBPyConnection, plane: LocalPlane) -> dict[str
         g = fraction_at(geodesic, index, t)
         differences["geodesic"].append(abs(at - g))
         differences["planar"].append(abs(at - fraction_at(planar, index, t)))
-        differences["local_plane"].append(abs(at - fraction_at(local, index, t)))
+        differences["area_projection"].append(abs(at - fraction_at(local, index, t)))
         metres.append(abs(at - g) * sum(geodesic))
         local_metres.append(abs(at - fraction_at(local, index, t)) * sum(geodesic))
     summary: dict[str, Any] = {
@@ -223,7 +217,7 @@ def read_geometries(con: duckdb.DuckDBPyConnection, sql: str) -> tuple[list[Any]
     return keys, shapely.from_wkb([row[-1] for row in rows])
 
 
-def geometry_figures(con: duckdb.DuckDBPyConnection, plane: LocalPlane) -> dict[str, Any]:
+def geometry_figures(con: duckdb.DuckDBPyConnection, plane: AreaPlane) -> dict[str, Any]:
     out: dict[str, Any] = {}
 
     _, buildings = read_geometries(con, "SELECT id, geometry_wkb FROM building")
@@ -311,7 +305,7 @@ def geometry_figures(con: duckdb.DuckDBPyConnection, plane: LocalPlane) -> dict[
     return out
 
 
-def length_in_box_km(plane: LocalPlane, geometry: Any) -> float:
+def length_in_box_km(plane: AreaPlane, geometry: Any) -> float:
     """Length inside the box, on the local plane, of a line or of a polygon's outline."""
     if shapely.get_type_id(geometry) in (3, 6):
         geometry = shapely.boundary(geometry)
@@ -330,7 +324,7 @@ def height_figures(heights: Sequence[float]) -> dict[str, Any]:
     }
 
 
-def infrastructure_figures(con: duckdb.DuckDBPyConnection, plane: LocalPlane) -> dict[str, Any]:
+def infrastructure_figures(con: duckdb.DuckDBPyConnection, plane: AreaPlane) -> dict[str, Any]:
     """Barriers by class and geometry type with lengths and heights, walls along moats,
     parking and bridge outlines, and land use areas tagged as castles."""
     out: dict[str, Any] = {}
@@ -446,7 +440,7 @@ def inspect_folder(folder: Path) -> dict[str, Any]:
     for name, sql in load_queries().items():
         rows = con.execute(sql).fetchall()
         result["queries"][name] = [[plain(v) for v in row] for row in rows]
-    plane = LocalPlane(manifest["box"])
+    plane = AreaPlane(manifest["box"])
     result["geometry"] = geometry_figures(con, plane)
     result["infrastructure"] = infrastructure_figures(con, plane)
     result["range_measure"] = range_measure(con, plane)
