@@ -1,5 +1,6 @@
 """The green layer: sources by kind, the forest source and land cover level, merging per
-kind, the failed merge, single trees, the settings, and the land cover credit."""
+kind, the failed merge, the settings, and the land cover credit; and the trees mapped one
+by one, which are the `trees` layer and which the green layer skips."""
 
 from __future__ import annotations
 
@@ -86,9 +87,10 @@ def test_sources_by_kind_with_land_cover_forest() -> None:
     assert sorted(out.kind.tolist()) == [1, 2, 2, 3]
     assert out.figures["forest_source"] == "land_cover"
     assert out.dropped["coarser level"] == 1
-    assert out.dropped["single tree"] == 1
-    assert out.figures["skipped_not_green"] == 2  # residential land use, forest of `land`
-    assert out.read == 7 - 1  # every row but the residential one and the unused forest
+    assert "single tree" not in out.dropped
+    # residential land use, forest of `land`, the mapped tree
+    assert out.figures["skipped_not_green"] == 3
+    assert out.read == 8 - 3
     assert out.accounted + sum(out.dropped.values()) == out.read
 
 
@@ -136,15 +138,51 @@ def test_failed_merge_keeps_the_polygons(monkeypatch: pytest.MonkeyPatch) -> Non
     assert int((out.kind == 3).sum()) == 2
 
 
-def test_single_trees_as_a_layer_when_enabled() -> None:
-    settings = replace(SETTINGS, green=GreenSettings(single_trees=True))
+def test_mapped_trees_baked() -> None:
     raw = raw_of(sample())
-    assert trees.enabled(settings) and not trees.enabled(SETTINGS)
-    out = trees.bake(raw, PROJECTION, settings, StepTimer())
+    out = trees.bake(raw, PROJECTION, SETTINGS, StepTimer())
     assert out.geometry.feature_count == 1
     assert np.diff(out.geometry.vertex_offsets).tolist() == [1]
-    green = green_areas.bake(raw, PROJECTION, settings, StepTimer())
-    assert green.dropped["single tree"] == 0
+    assert out.read == out.figures["mapped_points"] == 1
+    assert out.figures["written"] + sum(out.dropped.values()) == out.read
+    green = green_areas.bake(raw, PROJECTION, SETTINGS, StepTimer())
+    assert "single tree" not in green.dropped
+    assert "single_trees" not in green.figures
+
+
+def test_layer_left_out_leaves_green_counts_alone() -> None:
+    with_tree = bake(sample())
+    without_tree = bake(sample()[:-1])
+    assert with_tree.read == without_tree.read
+    assert with_tree.dropped == without_tree.dropped
+
+
+def test_tree_outside_the_box_is_dropped_and_counted() -> None:
+    rows = [*sample(), row(9, "land", Point(BOX[0] - 0.001, BOX[1] + 0.001), "tree")]
+    out = trees.bake(raw_of(rows), PROJECTION, SETTINGS, StepTimer())
+    assert out.read == out.figures["mapped_points"] == 2
+    assert out.geometry.feature_count == out.figures["written"] == 1
+    assert out.dropped == {"outside the map box": 1}
+
+
+def test_area_without_mapped_trees() -> None:
+    out = trees.bake(raw_of(sample()[:-1]), PROJECTION, SETTINGS, StepTimer())
+    assert out.geometry.feature_count == 0
+    assert out.read == 0
+
+
+@pytest.mark.parametrize("key", ["single_trees", "tree_spacing_m", "tree_colour"])
+def test_old_settings_file_is_refused(key: str) -> None:
+    data = tomllib.loads((REPO / "bake.toml").read_text("utf-8"))
+    data["green"][key] = False
+    with pytest.raises(CitybakeError, match=f"green.{key}"):
+        BakeSettings.from_mapping(data)
+
+
+def test_settings_in_the_header_hold_only_the_green_keys() -> None:
+    data = tomllib.loads((REPO / "bake.toml").read_text("utf-8"))
+    green = BakeSettings.from_mapping(data).as_dict()["green"]
+    assert set(green) == {"forest_source", "land_cover_level"}
 
 
 def test_unknown_forest_source_is_refused() -> None:

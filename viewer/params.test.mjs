@@ -4,13 +4,13 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { parseParams, parseCamera, findView, cameraPose, ParamError, checkTerrainStep, terrainMismatch } from './params.js'
+import { parseParams, parseCamera, findView, cameraPose, ParamError, checkTerrainStep, terrainMismatch, treeGrid } from './params.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const views = JSON.parse(readFileSync(join(here, 'views.json'), 'utf8'))
 
 test('defaults when nothing is given', () => {
-  assert.deepEqual(parseParams(''), { file: null, dir: null, view: null, cam: null, layers: null, colour: 'default', hide: [], tunnels: false, indoor: false, still: false, terrain: null, terrainStep: 20, markings: false })
+  assert.deepEqual(parseParams(''), { file: null, dir: null, view: null, cam: null, layers: null, colour: 'default', hide: [], tunnels: false, indoor: false, still: false, terrain: null, terrainStep: 20, treeStep: 20, markings: false })
 })
 
 test('a folder to list is read with its trailing slash, its link kept as given', () => {
@@ -110,6 +110,22 @@ test('terrain step parsed and checked against the spacing', () => {
   assert.equal(checkTerrainStep(20, 5), 20)
   assert.throws(() => checkTerrainStep(12, 5), /not a whole multiple/)
   assert.throws(() => checkTerrainStep(2, 5), /not a whole multiple/)
+})
+
+test('tree step: 20 m by default, a whole number of the file units', () => {
+  const header = { unit_m: 0.1 }
+  assert.equal(parseParams('').treeStep, 20)
+  assert.equal(treeGrid(parseParams('').treeStep, header), 200)
+  assert.equal(treeGrid(parseParams('?treestep=40').treeStep, header), 400)
+  for (const bad of ['0', '-5', 'abc', '']) {
+    assert.throws(() => parseParams(`?treestep=${bad}`), /treestep/, bad)
+  }
+  assert.throws(() => treeGrid(parseParams('?treestep=0.25').treeStep, header), /treestep/)
+  assert.equal(treeGrid(10, header), 100)
+})
+
+test('a file that still holds a tree spacing: the field is not used', () => {
+  assert.equal(treeGrid(parseParams('').treeStep, { unit_m: 0.1, tree_spacing: 100 }), 200)
 })
 
 test('terrain of another area is refused by its first differing field', () => {

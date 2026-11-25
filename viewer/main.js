@@ -19,7 +19,7 @@ import { wallGeometry } from './walls.js'
 import { landUseGeometry, surfaceClearance } from './landuse.js'
 import { ORDER } from './order.js'
 import { WATER_LINE_KINDS } from './reader.js'
-import { parseParams, findView, cameraPose, layerDrawn, checkTerrainStep, terrainMismatch } from './params.js'
+import { parseParams, findView, cameraPose, layerDrawn, checkTerrainStep, terrainMismatch, treeGrid } from './params.js'
 import { readTerrain } from './terrain.js'
 import { Ground, cutToGround, liftToGround, buildingBases, segmentBases, levelLine, LEVEL, FACE_COLOUR } from './drape.js'
 import { markingGeometry } from './markings.js'
@@ -640,8 +640,10 @@ async function main () {
       scene.add(mesh)
       geometryBytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
     }
-    const spacing = header.tree_spacing
-    if (Number.isInteger(spacing) && spacing > 0) {
+    // the grid is the viewer's (?treestep=), counted from the file's origin; a
+    // `tree_spacing` in an older file's header is not used
+    const spacing = treeGrid(params.treeStep, header)
+    {
       const tests = []
       const drawn = name => !wanted || wanted.includes(name) || (name.startsWith('water') && wanted.includes('water'))
       const layerOf = name => city.layers.find(l => l.name === name)

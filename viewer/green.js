@@ -1,11 +1,14 @@
 // Green areas and template trees. Park and grass are drawn in one colour, forest in a
-// darker one. Trees are placed in forest by the format's rule, which uses 32-bit integer
-// arithmetic only, so every reader places the same trees: for grid cell (i, j) of the
-// tree spacing S, h = mix32(i·73856093 xor j·19349663), the candidate stands at
-// x = i·S + floor((h mod 65536)·S / 65536), y = j·S + floor(floor(h / 65536)·S / 65536),
-// and becomes a tree when it lies inside a forest polygon by the even-odd rule over all its
-// rings; its size factor is 0.8 + 0.4·(mix32(h) mod 1024) / 1024. Pure functions over the
-// reader's arrays, so they are tested under Node.
+// darker one. Template trees are the viewer's own rule, not part of the file format: the
+// grid step S in units comes from `?treestep=` (params.js), counted from the file's
+// coordinate origin. The rule uses 32-bit integer arithmetic only: for grid cell (i, j),
+// negative ones included, h = mix32((i·73856093 mod 2^32) xor (j·19349663 mod 2^32)), the
+// candidate stands at x = i·S + floor((h mod 65536)·S / 65536),
+// y = j·S + floor(floor(h / 65536)·S / 65536), and becomes a tree when it lies inside a
+// forest polygon by the even-odd rule over all its rings and no clearance leaves it out;
+// its size factor is 0.8 + 0.4·(mix32(h) mod 1024) / 1024. The trees mapped in the data
+// (the `trees` layer) are not drawn. Pure functions over the reader's arrays, so they are
+// tested under Node.
 
 import { polygonsOf } from './mesh.js'
 import { waterAreaGeometry } from './water.js'
@@ -24,7 +27,7 @@ export function mix32 (h) {
   return h >>> 0
 }
 
-/** The candidate tree of cell (i, j) for a spacing in units: { x, y, size }. */
+/** The candidate tree of cell (i, j) for a grid step in units: { x, y, size }. */
 export function treeCandidate (i, j, spacing) {
   const h = mix32((Math.imul(i, 73856093) ^ Math.imul(j, 19349663)) >>> 0)
   const x = i * spacing + Math.floor(((h & 0xffff) * spacing) / 65536)

@@ -21,7 +21,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from citybake.layers import LAYERS, columns_of, is_enabled, raw_types
+from citybake.layers import LAYERS, columns_of, raw_types
 from citybake.layers.base import RawLayer
 from citybake.pipeline import STEP_ORDER, BakeInput, BakeResult, Credit, bake
 from citybake.settings import BakeSettings
@@ -233,7 +233,7 @@ def run_bake(
     folder = latest_fetch(data_dir, area_key)
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     settings = load_settings(settings_path)
-    wanted = [n for n in LAYERS if is_enabled(LAYERS[n], settings)] if not layers else layers
+    wanted = list(LAYERS) if not layers else layers
     unknown = [name for name in wanted if name not in LAYERS]
     if unknown:
         raise CliError(f"no layer named {', '.join(unknown)}; layers: {', '.join(LAYERS)}")

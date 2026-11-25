@@ -74,14 +74,15 @@ FOREST_SOURCES = ("land_cover", "land", "both")
 
 @dataclass(frozen=True)
 class GreenSettings:
-    """Where forest comes from, which land cover level is used (the `min_zoom` of the
-    level; 8 is the finer of the two levels in the release files), whether single mapped
-    trees become a layer, and the spacing of the template tree grid."""
+    """Where forest comes from and which land cover level is used (the `min_zoom` of the
+    level; 8 is the finer of the two levels in the release files). Trees mapped one by one
+    are the `trees` layer, with no setting; template trees are the viewer's."""
 
     forest_source: str = "land_cover"
     land_cover_level: int = 8
-    single_trees: bool = False
-    tree_spacing_m: float = 20.0
+
+
+GREEN_KEYS = tuple(GreenSettings.__dataclass_fields__)
 
 
 @dataclass(frozen=True)
@@ -206,8 +207,6 @@ class BakeSettings:
             "green": {
                 "forest_source": self.green.forest_source,
                 "land_cover_level": self.green.land_cover_level,
-                "single_trees": self.green.single_trees,
-                "tree_spacing_m": self.green.tree_spacing_m,
             },
             "heights": self.heights.as_dict(),
             "walls": self.walls.as_dict(),
@@ -279,6 +278,12 @@ class BakeSettings:
         g = data.get("green", {})
         if not isinstance(g, Mapping):
             raise CitybakeError("bake settings: [green] must be a table")
+        unknown = sorted(set(g) - set(GREEN_KEYS))
+        if unknown:
+            raise CitybakeError(
+                "bake settings: unknown keys in green: "
+                + ", ".join(f"green.{key}" for key in unknown)
+            )
         source = g.get("forest_source", "land_cover")
         if source not in FOREST_SOURCES:
             raise CitybakeError(
@@ -288,11 +293,7 @@ class BakeSettings:
         cover_level = g.get("land_cover_level", 8)
         if isinstance(cover_level, bool) or not isinstance(cover_level, int) or cover_level < 0:
             raise CitybakeError("bake settings: green.land_cover_level must be a whole number")
-        single = g.get("single_trees", False)
-        if not isinstance(single, bool):
-            raise CitybakeError("bake settings: green.single_trees must be true or false")
-        spacing = _number(g, "tree_spacing_m", "green", 1.0) if "tree_spacing_m" in g else 20.0
-        green = GreenSettings(str(source), cover_level, single, spacing)
+        green = GreenSettings(str(source), cover_level)
         tool = data.get("tool", {})
         tool_source = tool.get("source", "") if isinstance(tool, Mapping) else ""
         return cls(

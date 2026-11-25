@@ -25,6 +25,38 @@ test('mix32 is the MurmurHash3 finaliser', () => {
   assert.ok(c.size >= 0.8 && c.size < 1.2)
 })
 
+// The candidates the rule gave before the grid became the viewer's (computed on 2026-11-25
+// with the rule's earlier second implementation): cell, step, x, y, size factor.
+const PINNED = [
+  [0, 0, 200, 0, 0, 0.8],
+  [3, 5, 200, 728, 1060, 1.1199218750000002],
+  [-1, 0, 200, -200, 20, 1.08515625],
+  [-1, -1, 200, -143, -127, 0.873046875],
+  [-7, 12, 200, -1392, 2442, 0.892578125],
+  [100, -100, 200, 20144, -19924, 0.940625],
+  [0, 0, 37, 0, 0, 0.8],
+  [3, 5, 37, 134, 196, 1.1199218750000002],
+  [-1, 0, 37, -37, 3, 1.08515625],
+  [-1, -1, 37, -27, -24, 0.873046875],
+  [-7, 12, 37, -258, 451, 0.892578125],
+  [100, -100, 37, 3726, -3686, 0.940625]
+]
+
+test('pinned candidates: the rule places the cells where it placed them before', () => {
+  for (const [i, j, step, x, y, size] of PINNED) {
+    assert.deepEqual(treeCandidate(i, j, step), { x, y, size }, `cell (${i}, ${j}) at ${step}`)
+  }
+})
+
+test('a cell west of the origin has its candidate in [-S, 0)', () => {
+  for (const step of [200, 37, 400]) {
+    for (let j = -50; j <= 50; j++) {
+      const { x } = treeCandidate(-1, j, step)
+      assert.ok(x >= -step && x < 0, `cell (-1, ${j}) at ${step}: ${x}`)
+    }
+  }
+})
+
 test('a forest clearing stays open, forest and park in their colours', async () => {
   const city = await golden()
   const layer = city.layers.find(l => l.name === 'green_areas')
@@ -40,7 +72,7 @@ test('a forest clearing stays open, forest and park in their colours', async () 
   const lawn = greenGeometry(layer, all(layer), 0.1, false)
   assert.equal(lawn.triangles, 2 + 1)
   assert.deepEqual([...lawn.colours.subarray(0, 3)], PARK_COLOUR)
-  const trees = placeTrees(layer, all(layer), city.header.tree_spacing)
+  const trees = placeTrees(layer, all(layer), 200)
   assert.ok(trees.length > 50)
   assert.equal(trees.filter(t => t.x > 600 && t.x < 1400 && t.y > 600 && t.y < 1400).length, 0)
   assert.equal(trees.filter(t => t.x > 2000).length, 0) // none in the park or the grass

@@ -157,14 +157,29 @@ def test_writer_bytes_for_the_golden_cities_do_not_change() -> None:
     assert road_points_bytes() == (GOLDEN / "road_points.city.parquet").read_bytes()
 
 
-def test_green_clearing_trees_and_spacing_read_back() -> None:
+def test_green_clearing_and_trees_read_back() -> None:
     city = read_city(GOLDEN / "green.city.parquet")
     green = city.layers["green_areas"]
     assert green.kind.tolist() == [3, 1, 2]
     assert green.roles[green.part_offsets[0] : green.part_offsets[1]].tolist() == [0, 1]
-    assert city.layers["trees"].feature_count == 2
-    assert city.header["tree_spacing"] == 200
+    trees = city.layers["trees"]
+    assert trees.feature_count == 2
+    assert np.diff(trees.part_offsets).tolist() == [1, 1]
+    assert np.diff(trees.vertex_offsets).tolist() == [1, 1]
+    assert trees.kind.tolist() == [0, 0]
+    assert "tree_spacing" not in city.header
     assert "trees" not in read_city(GOLDEN / "water.city.parquet").layers
+
+
+def test_tree_in_the_dump() -> None:
+    lines = (GOLDEN / "green.dump").read_text(encoding="utf-8").splitlines()
+    start = lines.index("layer trees 6 2")
+    block = lines[start + 1 : start + 4]
+    assert block == ["feature 0 block 0 kind 0", "part outer 1", "vertex 2600 100"]
+    following = lines[start + 1 :]
+    end = next((n for n, line in enumerate(following) if line.startswith("layer ")), None)
+    assert not any(line.startswith("attr") for line in following[:end])
+    assert not any(line.startswith("header tree_spacing") for line in lines)
 
 
 def test_wall_kinds_heights_and_sources_read_back() -> None:

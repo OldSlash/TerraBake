@@ -1,6 +1,6 @@
 """The `trees` layer: trees mapped one by one (`land` of subtype tree, given as points),
-written only when `[green] single_trees` is true. Other rows of `land` are skipped and not
-counted."""
+written whenever the bake includes the layer. Other rows of `land` are skipped and not
+counted; a tree point outside the box is dropped and counted."""
 
 from __future__ import annotations
 
@@ -20,10 +20,6 @@ CODE = 6
 RAW_TYPE = "land"
 COLUMNS = ("id", "geometry_wkb", "subtype", "sources")
 DROP_REASONS = (DROP_OUTSIDE,)
-
-
-def enabled(settings: BakeSettings) -> bool:
-    return settings.green.single_trees
 
 
 def bake(

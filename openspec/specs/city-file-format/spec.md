@@ -504,59 +504,20 @@ roles and a kind code: 0 unknown, 1 park, 2 grass, 3 forest.
 
 ### Requirement: Tree point layer
 
-When single trees are baked, a city file SHALL have a layer named `trees` holding, per
-feature, one vertex: the position of a tree mapped by hand. Readers SHALL accept a file
-without it.
+A city file baked with the tree point layer SHALL have a layer named `trees` holding, per
+feature, one vertex: the position of a tree mapped one by one in the data. Readers SHALL
+accept a file without it.
 
 #### Scenario: Layer absent
 
 - **WHEN** a file has no `trees` layer
 - **THEN** both readers read the file and report no tree points
 
-### Requirement: Tree spacing in the header
+#### Scenario: Trees read back
 
-The header SHALL state the tree spacing as an integer number of coordinate units; the
-bake's starting value is 20 m.
-
-#### Scenario: Spacing read
-
-- **WHEN** a file baked with a unit of 0.1 m and a spacing of 20 m is read
-- **THEN** its header states a tree spacing of 200 units
-
-### Requirement: Tree placement rule
-
-For grid cell (i, j) of the tree spacing S, counted from the box's corner, a reader SHALL
-compute h = mix32(i·73856093 ⊕ j·19349663) modulo 2³², with mix32 the 32-bit finaliser of
-MurmurHash3, and place a candidate at x = i·S + ⌊(h mod 65536)·S / 65536⌋,
-y = j·S + ⌊⌊h / 65536⌋·S / 65536⌋.
-
-#### Scenario: Same trees in two languages
-
-- **WHEN** the Python test implementation and the viewer compute the candidates of the
-  same 100 × 100 cells
-- **THEN** both give the same integer positions
-
-### Requirement: Trees in forest only
-
-A candidate SHALL become a tree when its position lies inside a forest polygon of the
-file by the even-odd rule over all its rings, and its size factor SHALL be
-0.8 + 0.4·(mix32(h) mod 1024)/1024.
-
-#### Scenario: Clearing
-
-- **WHEN** a candidate falls inside a hole of a forest polygon
-- **THEN** no tree is placed there
-
-### Requirement: Green kind and tree spacing key
-
-The green layer (code 5) SHALL store its kind in the common column `kind` and add no
-column of its own; the tree point layer (code 6) SHALL store one part of one vertex per
-tree and kind 0. The header key of the tree spacing SHALL be `tree_spacing`, an integer.
-
-#### Scenario: Spacing in the dump
-
-- **WHEN** a file with a tree spacing of 200 units is dumped
-- **THEN** the dump holds the line `header tree_spacing 200`
+- **WHEN** a file with two mapped trees is written and read
+- **THEN** both readers return a `trees` layer of two features, each with one part of one
+  vertex and kind 0
 
 ### Requirement: Height and one-way columns
 
@@ -662,3 +623,20 @@ column `marking`: 0 unknown, 1 none, 2 marked without a stated kind, 3 zebra, 4 
 
 - **WHEN** a road point has marking 12
 - **THEN** both readers return 12 and the dump prints `attr marking 12`
+
+### Requirement: Green and tree point columns
+
+The green layer (code 5) SHALL store its kind in the common column `kind` and add no
+column of its own; the tree point layer (code 6) SHALL store one part of one vertex per
+tree and kind 0, and add no column of its own. The header SHALL hold no tree spacing.
+
+#### Scenario: Tree in the dump
+
+- **WHEN** a file with one mapped tree at (2600, 100) in block 0 is dumped
+- **THEN** its `trees` layer holds the lines `feature 0 block 0 kind 0`, `part outer 1` and
+  `vertex 2600 100`, and no `attr` line
+
+#### Scenario: Header without tree spacing
+
+- **WHEN** a city file baked after this change is dumped
+- **THEN** no line of the dump starts with `header tree_spacing`

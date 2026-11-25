@@ -90,8 +90,8 @@ checks by reading the imports of every module.
   `water_lines`, the last two sharing their rules in `water`; `green_areas`; `trees`;
   `walls`; `land_use`),
   `errors`. A layer module may read several raw types (`RAW_TYPES` with
-  `COLUMNS_BY_TYPE`; the command line concatenates them with a `raw_type` column) and may
-  be switched by the settings (`enabled(settings)`).
+  `COLUMNS_BY_TYPE`; the command line concatenates them with a `raw_type` column). No
+  layer is switched by the settings: `--layers` chooses the layers of a bake.
 
 ### `citybake_cli`: the command `citybake`
 
@@ -194,15 +194,20 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   lines as ribbons as wide as their kind (river 12 m, canal 6 m, stream 3 m, drain and
   ditch 1.5 m), one water colour.
 - `green.js`: park and grass in one colour, forest in a darker one, and the template
-  trees. Trees follow the format's rule, in 32-bit integers only, so every reader places
-  the same ones: for grid cell (i, j) of the spacing S, h = mix32(i·73856093 xor
-  j·19349663) (mix32 the MurmurHash3 finaliser), a candidate at i·S + ⌊(h mod 65536)·S /
-  65536⌋, j·S + ⌊⌊h / 65536⌋·S / 65536⌋, kept when it lies in a forest polygon by the
+  trees. The template trees are the viewer's own rule, not part of the format: the grid
+  step S comes from `?treestep=` (metres, 20 m by default, a whole number of the file's
+  units; `params.js` turns it into units and refuses any other value), counted from the
+  file's coordinate origin, so files that share a coordinate system share one grid. In
+  32-bit integers only: for grid cell (i, j), negative ones included, h =
+  mix32((i·73856093 mod 2³²) xor (j·19349663 mod 2³²)) (mix32 the MurmurHash3 finaliser),
+  a candidate at i·S + ⌊(h mod 65536)·S / 65536⌋, j·S + ⌊⌊h / 65536⌋·S / 65536⌋, kept
+  when it lies in a forest polygon by the
   even-odd rule over its rings (edges bucketed by grid row), with a size of 0.8 +
   0.4·(mix32(h) mod 1024) / 1024. The viewer also leaves out a tree on a drawn road, rail
   or trail ribbon (its half width), on water or in a building (grids of edges and
-  polygons). Trees are one `InstancedMesh` of a cone on a trunk, 8 m tall at size 1. A
-  Python version of the rule lives in the tests and gives the viewer's positions.
+  polygons). Trees are one `InstancedMesh` of a cone on a trunk, 8 m tall at size 1. The
+  rule has no second copy; the viewer's tests pin the candidates of a few cells as fixed
+  numbers. The mapped trees of the `trees` layer are read but not drawn.
 - `landuse.js`: land use as flat surfaces with holes open, one colour per kind
   (residential, commercial and industrial share one), in two meshes: the base kinds
   under park, grass and forest, the surface kinds (sport, playground, plaza, parking)
@@ -290,6 +295,9 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   layers, `green` the green areas); `?still=1` is the screenshot mode: it keeps changing
   numbers off the screen and shows the credit strip without its button. An unknown view is an error that names the views that
   exist. `?dir=<folder link>` names the folder to list when no file is given.
+  `?treestep=<metres>` sets the grid of the template trees (20 m by default); `treeGrid`
+  turns it into the file's units and refuses a step that is not a whole number of them,
+  and a `tree_spacing` that an older file's header may hold is not used.
 - `folders.js`: the folder list, pure functions tested under Node. A folder is read from
   the listing its server answers with (an HTML page with one link per entry, as Python's
   `http.server` writes it): the `href` of every `<a>`, decoded, counts when it names
@@ -392,8 +400,8 @@ layers.
   `row_groups` with each group's byte range and CRC-32). Written with zstd at level 19,
   PLAIN encoding, no dictionary; defaults unit 0.1 m and block edge 2 km.
 - Layers and their codes: 1 `buildings`, 2 `segments` (roads and rail), 3 `water_areas`,
-  4 `water_lines`, 5 `green_areas` (kind 1 park, 2 grass, 3 forest), 6 `trees` (trees
-  mapped one by one, one vertex each, only when the settings ask for it), 7 `walls`
+  4 `water_lines`, 5 `green_areas` (kind 1 park, 2 grass, 3 forest), 6 `trees` (the trees
+  the data maps one by one, one vertex each, kind 0), 7 `walls`
   (kind 1 wall, 2 retaining wall, 3 city wall; lines, a wall mapped as an area as its
   rings' outlines; `height_dm` and `height_source` with the building layer's types),
   8 `land_use` (polygons with holes, no column of its own; kinds 0 other, 1 residential,
@@ -403,7 +411,7 @@ layers.
   9 `road_points` (one vertex each; kinds 1 crossing, 2 stop, 3 give way; column
   `marking`: 0 unknown, 1 none, 2 marked without a stated kind, 3 zebra, 4 ladder,
   5 lines, 6 dashes, 7 dots, 8 surface, 9 other). The
-  header holds `tree_spacing`, the grid of the template trees in units. Height source
+  header holds no grid of template trees; that grid is the viewer's. Height source
   codes, for buildings and walls: 0 unknown, 1 measured, 2 floors, 3 class default,
   4 fallback. A layer column is an
   integer, a boolean, or a list of integers (the segments' `spans` and `zs`); the dump
@@ -604,8 +612,12 @@ reads no file.
   is dropped as "coarser level"), `land` (subtype forest) or both. Other rows of those
   types are skipped and not counted. Each kind goes through the water path (repair,
   clip, merge, split) on its own; kinds are never merged with each other, so a forest in
-  a park is two features. Trees mapped as points are dropped and counted as "single
-  tree" unless `single_trees` is true, when `citybake.layers.trees` writes them.
+  a park is two features. Trees mapped as points are skipped here like any row the layer
+  does not take.
+- **Trees** (`citybake.layers.trees`, reading `land`): every point of subtype tree is a
+  feature of one vertex, kind 0, written whenever the bake includes the layer; a point
+  outside the box is dropped as "outside the map box". An area whose data has no tree
+  points (Kamikōchi) gets the layer with no features.
 - **Walls** (`citybake.layers.walls`, reading `infrastructure`): barriers of class wall,
   retaining wall and city wall;
   other infrastructure is skipped and not counted, points are dropped. A polygon becomes
@@ -655,7 +667,8 @@ reads no file.
   merges, islands, the area of the inputs, after clipping and after merging against the
   box, whether the areas are consistent, lines by kind); green figures (read by type,
   subtype and class, rows skipped, the forest source and level, per kind read, merged,
-  written and its area, failed merges, forest over park or grass, single trees); wall
+  written and its area, failed merges, forest over park or grass); tree figures (the
+  tree points found, written, and dropped by reason); wall
   figures (read by class and geometry type, written and length by kind, counts by kind
   and height source); land use figures (read by type, subtype and class, rows left to
   the green layer or of no kind, per kind read, merged, written and its area, failed
@@ -788,8 +801,8 @@ compares each connector's stated position `at` with the fraction of geodesic len
   (unit 0.1 m, block edge 2 km, zstd level 19), `[tolerance_m]` per layer (`land_use`
   may be left out), `[buildings]`
   (minimum area and hole area, floor height, fallback height, `[buildings.class_height_m]`),
-  `[segments]` (the road and rail classes to bake), `[green]` (forest source, land cover
-  level, single trees, tree spacing), `[walls]` (tolerance and the height of each kind) and `[tool].source`. Starting values, revisited from pictures. The library checks them.
+  `[segments]` (the road and rail classes to bake), `[green]` (forest source and land
+  cover level, no other key), `[walls]` (tolerance and the height of each kind) and `[tool].source`. Starting values, revisited from pictures. The library checks them.
 - `fetch.toml`: the retry settings of the fetch, read by `citybake fetch` (another file
   with `--settings`, which must then exist) and recorded in each manifest, never in a city
   file: `[retries]` (`client_attempts`, `type_retries`, `catalog_retries`, `pauses_s`)
@@ -927,8 +940,8 @@ compares each connector's stated position `at` with the fraction of geodesic len
 | 2026-11-23 | The layers are named `segments`, `water_areas`, `water_lines` and `green_areas` | The names the layer changes use; the codes stay |
 | 2026-11-23 | Water polygons are clipped, then merged with `union_all`, then split | Clipping first keeps large sea pieces small and gives the same result; `coverage_union` would fail on overlapping water |
 | 2026-11-23 | Two registry entries for water, one module of rules | The registry maps one module to one layer; both layers read the same raw type |
-| 2026-11-23 | Forest from `land_cover` at its finer level (min_zoom 8), no single-tree layer | The comparison of the two sources on Kamikōchi; both are settings |
-| 2026-11-23 | Template trees are placed by an integer rule in the reader, never stored | Two readers in two languages place the same trees; the file stays small |
+| 2026-11-23 | Forest from `land_cover` at its finer level (min_zoom 8), no single-tree layer (the single-tree part replaced on 2026-11-25) | The comparison of the two sources on Kamikōchi; both are settings |
+| 2026-11-23 | Template trees are placed by an integer rule in the reader, never stored (replaced on 2026-11-25: the rule and its grid are the viewer's) | Two readers in two languages place the same trees; the file stays small |
 | 2026-11-24 | Network drops retried in two layers: the S3 client per request, then the whole read of a type | Two drops in two days outlasted the client's three attempts; retrying each request ourselves would duplicate the client and reach into pyarrow's threads |
 | 2026-11-24 | The fetch's retry settings in `fetch.toml`, apart from `bake.toml` | `bake.toml` goes into every city file's header; network settings do not belong in map files |
 | 2026-11-24 | Crossings, stops and give-ways are a point layer of their own (code 9) with the crossing's marking from three OpenStreetMap tags | Overture's crosswalk segments carry no tags; the points keep `source_tags` (Tokyo: `crossing:markings` on 6 176 of 16 022 crossings, Boston 14 799 of 17 427); a game can use the positions without the viewer's rules |
@@ -944,3 +957,4 @@ compares each connector's stated position `at` with the fraction of geodesic len
 | 2026-11-24 | With terrain, roads and rail on the ground are level across at the terrain file's surface height | On Kobe's mountain roads the 1 m data leans 3.5 to 3.7 % across the road, the 20 m mesh 34 to 54 %; the file's surface is 3 to 5 cm off at the centre line, the mesh about 1 m; a 5 m mesh drew 37.6 million triangles at 1 frame per second |
 | 2026-11-24 | Level roads are pulled toward the camera instead of carving the ground | Carving needs the ground clipped by every road outline, which the viewer has no polygon clipping for; a pull along the line of sight keeps every pixel and changes only the depth test against the ground |
 | 2026-11-24 | Pillow decodes the elevation tiles, in the command line only | WebP cannot be decoded without a codec; Pillow 13.0.0 is the one candidate with wheels for Python 3.14 on Windows and Linux; its licence MIT-CMU joined the allowed list with the owner's approval |
+| 2026-11-25 | Trees mapped in the data are the `trees` layer of every bake; the grid of template trees is a viewer setting (`?treestep=`, 20 m), not a header field | The owner's decision: a drawing rule and its parameter bound every reader to one look and a new density needed a new bake; the mapped trees add 95 to 103 KB per city with trees (measured on the bake of 2026-11-24) |

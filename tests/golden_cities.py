@@ -230,7 +230,6 @@ def water_bytes() -> bytes:
 
 def green_city() -> tuple[dict[str, Any], list[LayerArrays]]:
     header = base_header()
-    header["tree_spacing"] = 200
     forest = [
         (0, [(0, 0), (2000, 0), (2000, 2000), (0, 2000)]),
         (1, [(600, 600), (600, 1400), (1400, 1400), (1400, 600)]),
@@ -271,7 +270,6 @@ def walls_bytes() -> bytes:
 
 def land_use_city() -> tuple[dict[str, Any], list[LayerArrays]]:
     header = base_header()
-    header["tree_spacing"] = 100
 
     def square(x0: int, y0: int, x1: int, y1: int) -> list[tuple[int, int]]:
         return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
