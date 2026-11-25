@@ -2,9 +2,14 @@
 
 Every check the format asks for runs before the data it guards is decoded: the header's
 size, the row group count, rows, list values and uncompressed size against the limits,
-the byte range and CRC-32 of each row group, the column types, and the consistency of the
-lists. Any damage raises `CityFileError`, naming the row group where it can; no other
-exception leaves `read_city`.
+the byte range and CRC-32 of each row group, the column types, the consistency of the
+lists, the line piece columns (all four or none, key and distance null together) and a tile
+file's `tile` object. Any damage raises `CityFileError`, naming the row group where it can;
+no other exception leaves `read_city`.
+
+The line piece columns `line_key` and `piece_start_dm` may be null: `LayerArrays.nulls`
+gives their null masks, and `line_key` is read as np.uint64 without passing through floating
+point.
 """
 
 from __future__ import annotations
@@ -32,10 +37,13 @@ from citymap.schema import (
     MAX_LIST_VALUES_PER_GROUP,
     MAX_ROW_GROUPS,
     MAX_ROWS_PER_GROUP,
+    NULLABLE_COLUMNS,
+    PIECE_NAMES,
     SPAN_FIELDS,
     LayerColumn,
     layer_name,
     place_error,
+    tile_error,
 )
 from citymap.types import CityFile, LayerArrays, ListValues, RowGroupInfo
 from citymap.writer import chunk_range
@@ -64,7 +72,7 @@ def _header(metadata: Any) -> dict[str, Any]:
         raise CityFileError(f"not a city file: format is {header.get('format')!r}")
     if header.get("format_version") != FORMAT_VERSION:
         raise CityFileError(f"format version {header.get('format_version')!r} is not supported")
-    problem = place_error(header)
+    problem = place_error(header) or tile_error(header)
     if problem is not None:
         raise CityFileError(problem)
     return header
@@ -151,6 +159,9 @@ def _read_group(
         if column.is_list != pa.types.is_list(found):
             raise CityFileError(f"column {column.name} has type {found}", where)
     known = [c.name for c in present]
+    pieces = [name for name in known if name in PIECE_NAMES]
+    if pieces and len(pieces) != len(PIECE_NAMES):
+        raise CityFileError("the line piece columns are not all four", where)
     table = parquet.read_row_group(index, columns=[*COMMON_NAMES, *known])
     rows = table.num_rows
     layer = table.column("layer").to_numpy().astype(np.int64)
@@ -179,9 +190,13 @@ def _read_group(
     y = ys + np.repeat(table.column("y0").to_numpy().astype(np.int64), counts)
     columns: dict[str, np.ndarray] = {}
     lists: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    nulls: dict[str, np.ndarray] = {}
     for column_info in present:
         name = column_info.name
         column = table.column(name)
+        if name in NULLABLE_COLUMNS:
+            columns[name], nulls[name] = _nullable(column, name, where)
+            continue
         if column.null_count:
             raise CityFileError(f"column {name} is null in its own layer", where)
         if column_info.is_list:
@@ -189,6 +204,10 @@ def _read_group(
             lists[name] = (np.diff(list_offsets), values)
         else:
             columns[name] = column.to_numpy()
+    if pieces and not np.array_equal(nulls["line_key"], nulls["piece_start_dm"]):
+        raise CityFileError(
+            "a line piece has a key without a distance or a distance without a key", where
+        )
     if "spans" in lists:
         _check_spans(*lists["spans"], counts, where)
     if "zs" in lists:
@@ -203,7 +222,26 @@ def _read_group(
         "y": y,
         "columns": columns,
         "lists": lists,
+        "nulls": nulls,
     }
+
+
+_NULLABLE_TYPES = {"line_key": np.dtype(np.uint64), "piece_start_dm": np.dtype(np.uint32)}
+
+
+def _nullable(column: pa.ChunkedArray, name: str, where: str) -> tuple[np.ndarray, np.ndarray]:
+    """The values of a column that may be null, 0 under a null, and its null mask. Taken
+    apart because pyarrow's `to_numpy` of a nullable integer column gives float64, which
+    would lose a 64-bit key; a signed column of the right width is read as unsigned."""
+    array = column.combine_chunks()
+    mask = np.asarray(array.is_null().to_numpy(zero_copy_only=False), dtype=bool)
+    values = np.asarray(array.fill_null(0).to_numpy(zero_copy_only=False))
+    expected = _NULLABLE_TYPES[name]
+    if values.dtype.kind == "i" and values.dtype.itemsize == expected.itemsize:
+        values = values.view(expected)
+    if values.dtype != expected:
+        raise CityFileError(f"column {name} has type {array.type}", where)
+    return values, mask
 
 
 def _check_spans(counts: np.ndarray, values: np.ndarray, vertices: np.ndarray, where: str) -> None:
@@ -231,6 +269,7 @@ def _assemble(code: int, pieces: list[dict[str, Any]]) -> LayerArrays:
 
     names = pieces[0]["columns"].keys() if pieces else []
     list_names = pieces[0]["lists"].keys() if pieces else []
+    null_names = pieces[0]["nulls"].keys() if pieces else []
     lists = {}
     for n in list_names:
         counts = np.concatenate([p["lists"][n][0] for p in pieces])
@@ -249,6 +288,7 @@ def _assemble(code: int, pieces: list[dict[str, Any]]) -> LayerArrays:
         roles=cat("roles").astype(np.uint8),
         columns={n: np.concatenate([p["columns"][n] for p in pieces]) for n in names},
         lists=lists,
+        nulls={n: np.concatenate([p["nulls"][n] for p in pieces]) for n in null_names},
     )
 
 

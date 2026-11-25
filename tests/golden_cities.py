@@ -24,16 +24,46 @@ written by hand. No map data is in them.
 - `road_points`: a residential road and, in the road point layer, crossings marked zebra,
   none and ladder, a crossing whose marking code no table holds, a stop, a give-way and a
   point of unknown kind.
+
+The golden tile files hold one tile each, with the `tile` header object and the line piece
+columns in every line layer:
+
+- `tile_point`: the point-mode tile (−2, −3) of 1 000 m at a unit of 0.1 m. A building
+  wider than the tile; road pieces cut at an added point (code 1) and ending at a vertex
+  on the east border (code 2) with a tunnel span of that vertex alone, an uncut road with
+  a bridge and heights, a rail piece cut at both ends with a deck; a lake cut by the east
+  border; a canal piece cut at a vertex on the west border (code 2) and at an added point,
+  an uncut stream of two parts; an uncut wall and a piece of a city wall ring. Keys above
+  2^63, 2^63 itself among them.
+- `tile_grid`: the grid-mode tile (3, −4) of 500 m in strip 139, south of the equator, at
+  a unit of 0.25 m. A road piece cut at an added point, a road piece beginning at a vertex
+  on the west border (code 2) where a bridge begins (a span of that vertex alone and a
+  longer one), key 2^64 − 1, an uncut tram line; a canal piece; an uncut retaining wall;
+  a forest covering the whole tile with a clearing; a tree on the tile's south-west corner.
+- `tile_handmade`: assembled byte by byte by `handmade_parquet`, without the writer: the
+  point-mode tile (−2, 3) of 1 000 m; a water polygon on the tile's south-west corner with
+  edges on the west and south borders; an uncut drain and a canal piece whose key, above
+  2^63, is stored as a signed 64-bit pattern.
+
+Their damaged variants, kept in testdata/damaged/: a row with a key and no distance, and a
+header whose `tile.i` is 2 while the corner stays.
 """
 
 from __future__ import annotations
 
+import io
+import json
+import zlib
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 from citymap import LayerArrays, ListValues, city_bytes
+from citymap.schema import HEADER_KEY, LIST_COLUMNS
 from handmade_parquet import Column, assemble
 
 GOLDEN = Path(__file__).resolve().parents[1] / "testdata" / "golden"
@@ -368,6 +398,383 @@ def heights_wrong_bytes() -> bytes:
     return city_bytes(header, layers, zstd_level=19)
 
 
+# --------------------------------------------------------------------------- tile files
+
+# A piece: (key or None, distance in decimetres or None, cut code at the start, at the end)
+Piece = tuple[int | None, int | None, int, int]
+
+
+def with_pieces(arrays: LayerArrays, pieces: list[Piece]) -> LayerArrays:
+    """The line piece columns set on a line layer, one piece per feature; a null key and
+    distance (an uncut line) stored as 0 under its null mask."""
+    keys = [piece[0] for piece in pieces]
+    distances = [piece[1] for piece in pieces]
+    arrays.columns.update(
+        {
+            "line_key": np.array([0 if k is None else k for k in keys], dtype=np.uint64),
+            "piece_start_dm": np.array([0 if d is None else d for d in distances], np.uint32),
+            "cut_start": np.array([piece[2] for piece in pieces], dtype=np.uint8),
+            "cut_end": np.array([piece[3] for piece in pieces], dtype=np.uint8),
+        }
+    )
+    arrays.nulls = {
+        "line_key": np.array([k is None for k in keys]),
+        "piece_start_dm": np.array([d is None for d in distances]),
+    }
+    return arrays
+
+
+def listed(rows: list[list[int]]) -> ListValues:
+    return ListValues(
+        offsets=np.concatenate([[0], np.cumsum([len(r) for r in rows])]).astype(np.int64),
+        values=np.array([v for r in rows for v in r], dtype=np.int64),
+    )
+
+
+def tile_header(
+    system: tuple[float, float],
+    unit_m: float,
+    tile: dict[str, Any],
+    extent_m: list[float],
+    box: list[float],
+) -> dict[str, Any]:
+    """A tile file's header: one block that is the tile, no area. The box is the box of the
+    tile's four corners in degrees, from the inverse of the file's system (computed once
+    with `citybake.projection.TransverseMercator` and written here as numbers)."""
+    header = base_header()
+    header.update(
+        {
+            "unit_m": unit_m,
+            "block_m": tile["size_m"],
+            "system": {**header["system"], "longitude_of_origin": system[0]},
+            "extent_m": extent_m,
+            "box": box,
+            "block_min": [tile["i"], tile["j"]],
+            "blocks_x": 1,
+            "tile": tile,
+        }
+    )
+    header["system"]["latitude_of_origin"] = system[1]
+    return header
+
+
+def tile_point_city() -> tuple[dict[str, Any], list[LayerArrays]]:
+    """The point-mode tile (−2, −3) of 1 000 m: x from −20 000 to −10 000 and y from
+    −30 000 to −20 000 units of 0.1 m. Features in Morton order of their box centres from
+    the tile's corner."""
+    tile = {"mode": "point", "size_m": 1000.0, "i": -2, "j": -3, "corner": [-20000, -30000]}
+    header = tile_header(
+        (10.0, 50.0),
+        0.1,
+        tile,
+        [-2000.0, -3000.0, -1000.0, -2000.0],
+        [9.97211474570771, 49.97302521918507, 9.986059969944266, 49.98201822234083],
+    )
+    buildings = layer(
+        1,
+        [
+            (0, 1, [(0, [(-19000, -29000), (-18900, -29000), (-18900, -28900), (-19000, -28900)])]),
+            # wider than the tile: 1 100 m, its box centre (−15 000, −23 950) in the tile
+            (0, 6, [(0, [(-20500, -24000), (-9500, -24000), (-9500, -23900), (-20500, -23900)])]),
+        ],
+    )
+    buildings.columns = {
+        "height_dm": np.array([120, 150], dtype=np.uint16),
+        "min_height_dm": np.array([0, 0], dtype=np.uint16),
+        "height_source": np.array([2, 1], dtype=np.uint8),
+        "has_parts": np.array([False, False]),
+    }
+    segments = layer(
+        2,
+        [
+            # a road from (−25 000, −27 000), cut at an added point on the west border
+            (0, 1, [(0, [(-20000, -27000), (-18000, -27000), (-17000, -26000)])]),
+            # an uncut road with a bridge over vertices 1 to 2
+            (0, 1, [(0, [(-16000, -29000), (-15500, -29000), (-15000, -29000), (-14500, -29000)])]),
+            # a road ending at its vertex on the east border, where a tunnel begins in the
+            # next tile: a tunnel span of that vertex alone
+            (0, 1, [(0, [(-14000, -22000), (-12000, -22000), (-10000, -22000)])]),
+            # a rail line from (−11 000, −32 000), cut at added points on the south border
+            # and on the east border, on a deck
+            (0, 2, [(0, [(-11000, -30000), (-11000, -25000), (-10000, -24000)])]),
+        ],
+    )
+    segments.columns = {
+        "class": np.array([5, 6, 3, 1], dtype=np.uint8),
+        "subclass": np.array([0, 0, 0, 0], dtype=np.uint8),
+        "oneway": np.array([False, False, True, False]),
+    }
+    segments.lists = {
+        "spans": listed([[], [1, 0, 1, 2], [2, 0, 2, 2], [1, 0, 0, 2]]),
+        "zs": listed([[], [0, 50, 50, 0], [], [70, 70, 70]]),
+    }
+    with_pieces(
+        segments,
+        [
+            (15387582661660835866, 5000, 1, 0),
+            (None, None, 0, 0),
+            (18351268143890333129, 0, 0, 2),
+            (9223372036854775808, 2000, 1, 1),
+        ],
+    )
+    # a lake cut by the east border: its edge from (−10 000, −28 000) to (−10 000, −26 000)
+    # is the border
+    lake = [
+        (-12000, -28000),
+        (-10000, -28000),
+        (-10000, -26000),
+        (-11000, -25500),
+        (-12000, -26000),
+    ]
+    water_areas = layer(3, [(0, 0, [(0, lake)])])
+    water_lines = layer(
+        4,
+        [
+            # an uncut stream of two parts
+            (
+                0,
+                2,
+                [
+                    (0, [(-16000, -27500), (-15000, -27000)]),
+                    (0, [(-14800, -26900), (-14000, -26000)]),
+                ],
+            ),
+            # a canal from (−23 000, −21 500), cut at its vertex on the west border and at
+            # an added point on the north border
+            (0, 3, [(0, [(-20000, -21500), (-19000, -21000), (-18500, -20000)])]),
+        ],
+    )
+    with_pieces(water_lines, [(None, None, 0, 0), (17695834645784290224, 3000, 2, 1)])
+    walls = layer(
+        7,
+        [
+            # a city wall ring around (−20 000, −30 000), starting at (−20 200, −29 500): the
+            # piece between its added points on the west and the south border
+            (0, 3, [(0, [(-20000, -29500), (-19800, -29500), (-19800, -30000)])]),
+            # an uncut garden wall
+            (0, 1, [(0, [(-19500, -25000), (-19000, -25000), (-19000, -24500)])]),
+        ],
+    )
+    walls.columns = {
+        "height_dm": np.array([60, 18], dtype=np.uint16),
+        "height_source": np.array([3, 1], dtype=np.uint8),
+    }
+    with_pieces(walls, [(12563782365452746335, 200, 1, 1), (None, None, 0, 0)])
+    return header, [buildings, segments, water_areas, water_lines, walls]
+
+
+def tile_point_bytes() -> bytes:
+    header, layers = tile_point_city()
+    return city_bytes(header, layers, zstd_level=19)
+
+
+def tile_grid_city() -> tuple[dict[str, Any], list[LayerArrays]]:
+    """The grid-mode tile (3, −4) of 500 m in strip 139: the system of the anchor at 139.5°,
+    0°; x from 6 000 to 8 000 and y from −8 000 to −6 000 units of 0.25 m."""
+    tile = {
+        "mode": "grid",
+        "strip": 139,
+        "size_m": 500.0,
+        "i": 3,
+        "j": -4,
+        "corner": [6000, -8000],
+    }
+    header = tile_header(
+        (139.5, 0.0),
+        0.25,
+        tile,
+        [1500.0, -2000.0, 2000.0, -1500.0],
+        [139.5134747295119, -0.01808738903140687, 139.5179663062752, -0.01356554148178708],
+    )
+    segments = layer(
+        2,
+        [
+            # an uncut tram line
+            (0, 2, [(0, [(6200, -7800), (7800, -7800)])]),
+            # a road from (4 000, −7 000), 500 m before the west border, cut there
+            (0, 1, [(0, [(6000, -7000), (7000, -7000), (7200, -6800)])]),
+            # a road from (5 000, −6 500), cut at its vertex on the west border, where a
+            # bridge begins: a bridge span of that vertex alone and one over vertices 0 to 2
+            (0, 1, [(0, [(6000, -6500), (6400, -6500), (6800, -6500), (7000, -6300)])]),
+        ],
+    )
+    segments.columns = {
+        "class": np.array([6, 3, 6], dtype=np.uint8),
+        "subclass": np.array([0, 0, 0], dtype=np.uint8),
+        "oneway": np.array([False, False, False]),
+    }
+    segments.lists = {
+        "spans": listed([[], [], [1, 0, 0, 0, 1, 0, 0, 2]]),
+        "zs": listed([[], [], [0, 40, 40, 0]]),
+    }
+    with_pieces(
+        segments,
+        [
+            (None, None, 0, 0),
+            (4099652992400148496, 5000, 1, 0),
+            (18446744073709551615, 2500, 2, 0),
+        ],
+    )
+    # a canal from its start in the tile to an added point on the north border
+    water_lines = layer(4, [(0, 3, [(0, [(7500, -6400), (7550, -6000)])])])
+    with_pieces(water_lines, [(14181597971018027890, 0, 0, 1)])
+    # a forest covering the whole tile, every edge of its outer ring on the border
+    forest = [
+        (0, [(6000, -8000), (8000, -8000), (8000, -6000), (6000, -6000)]),
+        (1, [(6500, -7500), (6500, -7000), (7000, -7000), (7000, -7500)]),
+    ]
+    green = layer(5, [(0, 3, forest)])
+    # a tree on the tile's south-west corner, which the tile owns
+    trees = layer(6, [(0, 0, [(0, [(6000, -8000)])])])
+    walls = layer(7, [(0, 2, [(0, [(6100, -6100), (6300, -6100)])])])
+    walls.columns = {
+        "height_dm": np.array([10], dtype=np.uint16),
+        "height_source": np.array([3], dtype=np.uint8),
+    }
+    with_pieces(walls, [(None, None, 0, 0)])
+    return header, [segments, water_lines, green, trees, walls]
+
+
+def tile_grid_bytes() -> bytes:
+    header, layers = tile_grid_city()
+    return city_bytes(header, layers, zstd_level=19)
+
+
+def tile_handmade_bytes(tile_i: int = -2, canal_distance: int | None = 800) -> bytes:
+    """The point-mode tile (−2, 3) of 1 000 m, assembled without the writer. `tile_i` and
+    `canal_distance` give the damaged variants: a corner that disagrees, a key without a
+    distance."""
+    tile = {"mode": "point", "size_m": 1000.0, "i": tile_i, "j": 3, "corner": [-20000, 30000]}
+    header = tile_header(
+        (10.0, 50.0),
+        0.1,
+        tile,
+        [-2000.0, 3000.0, -1000.0, 4000.0],
+        [9.972083517647594, 50.02696794851486, 9.986044363789551, 50.0359608724156],
+    )
+    header.update(format="citymap", format_version=0, layers={"water_areas": 3, "water_lines": 4})
+
+    def pieces(rows: list[list[int | None]]) -> list[Column]:
+        # the line piece columns in name order, optional, null in other layers' rows
+        return [
+            Column("cut_end", rows[3], "uint8", optional=True),
+            Column("cut_start", rows[2], "uint8", optional=True),
+            Column("line_key", rows[0], "uint64", optional=True),
+            Column("piece_start_dm", rows[1], "uint32", optional=True),
+        ]
+
+    # a water polygon on the tile's south-west corner (−20 000, 30 000): its edges along
+    # the west and the south border are the border
+    areas = [
+        Column("layer", [3], "int8"),
+        Column("block", [0]),
+        Column("kind", [0], "int16"),
+        Column("x0", [-20000]),
+        Column("y0", [30000]),
+        Column("part_sizes", [[4]]),
+        Column("part_roles", [[0]], "int8"),
+        Column("xs", [[0, 1000, 500, 0]]),
+        Column("ys", [[0, 0, 800, 1000]]),
+        *pieces([[None], [None], [None], [None]]),
+    ]
+    # an uncut drain, and a canal from (−20 800, 35 000) cut at an added point on the west
+    # border, its key above 2^63
+    lines = [
+        Column("layer", [4, 4], "int8"),
+        Column("block", [0, 0]),
+        Column("kind", [4, 3], "int16"),
+        Column("x0", [-15000, -20000]),
+        Column("y0", [32000, 35000]),
+        Column("part_sizes", [[2], [2]]),
+        Column("part_roles", [[0], [0]], "int8"),
+        Column("xs", [[0, 1000], [0, 1000]]),
+        Column("ys", [[0, 500], [0, 500]]),
+        *pieces([[None, 12297829382473034410], [None, canal_distance], [0, 1], [0, 0]]),
+    ]
+    return assemble(header, [(3, 0, areas), (4, 0, lines)])
+
+
+def rewrite_city(
+    data: bytes,
+    header_change: Callable[[dict[str, Any]], None] | None = None,
+    table_change: Callable[[pa.Table], pa.Table] | None = None,
+) -> bytes:
+    """A city file written again row group by row group as the writer writes, with its
+    header and its row groups' tables changed, and the header's byte ranges and checksums
+    taken anew: damage the writer itself refuses to write."""
+    parquet = pq.ParquetFile(pa.BufferReader(data))
+    header = json.loads(parquet.metadata.metadata[HEADER_KEY])
+    if header_change is not None:
+        header_change(header)
+    schema = parquet.schema_arrow.remove_metadata()
+    tables = [parquet.read_row_group(n).cast(schema) for n in range(len(header["row_groups"]))]
+    if table_change is not None:
+        tables = [table_change(table) for table in tables]
+        schema = tables[0].schema
+    leaves = [
+        f"{f.name}.list.element" if f.name in LIST_COLUMNS or pa.types.is_list(f.type) else f.name
+        for f in schema
+    ]
+    sink = io.BytesIO()
+    writer = pq.ParquetWriter(
+        sink,
+        schema,
+        compression="zstd",
+        compression_level=19,
+        use_dictionary=False,
+        column_encoding=dict.fromkeys(leaves, "PLAIN"),
+        write_page_checksum=True,
+    )
+    for entry, table in zip(header["row_groups"], tables, strict=True):
+        before = sink.tell()
+        writer.write_table(table, row_group_size=table.num_rows)
+        after = sink.tell()
+        entry.update(start=before, length=after - before)
+        entry["crc32"] = zlib.crc32(sink.getbuffer()[before:after])
+    writer.add_key_value_metadata({HEADER_KEY: json.dumps(header, sort_keys=True).encode()})
+    writer.close()
+    return sink.getvalue()
+
+
+def _corner_disagrees(header: dict[str, Any]) -> None:
+    header["tile"]["i"] = 2  # the corner's x stays, and is not twice the edge in units
+
+
+def _first_key_without_distance(state: dict[str, bool]) -> Callable[[pa.Table], pa.Table]:
+    def change(table: pa.Table) -> pa.Table:
+        keys = table.column("line_key").to_pylist()
+        if state["done"] or all(key is None for key in keys):
+            return table
+        state["done"] = True
+        row = next(n for n, key in enumerate(keys) if key is not None)
+        distances = table.column("piece_start_dm").to_pylist()
+        distances[row] = None
+        index = table.schema.get_field_index("piece_start_dm")
+        return table.set_column(
+            index, table.schema.field(index), pa.array(distances, type=pa.uint32())
+        )
+
+    return change
+
+
+TILE_WRITTEN = {"tile_point": tile_point_bytes, "tile_grid": tile_grid_bytes}
+TILE_NAMES = ["tile_point", "tile_grid", "tile_handmade"]
+TILE_VARIANTS = ["key-without-distance", "corner-disagrees"]
+
+
+def tile_variant_bytes(name: str, variant: str) -> bytes:
+    """A damaged variant of a golden tile file: `key-without-distance` (the first row with
+    a key loses its distance) or `corner-disagrees` (`tile.i` is 2, the corner stays)."""
+    if name == "tile_handmade":
+        if variant == "key-without-distance":
+            return tile_handmade_bytes(canal_distance=None)
+        return tile_handmade_bytes(tile_i=2)
+    data = TILE_WRITTEN[name]()
+    if variant == "key-without-distance":
+        return rewrite_city(data, table_change=_first_key_without_distance({"done": False}))
+    return rewrite_city(data, header_change=_corner_disagrees)
+
+
 def write_golden_files() -> None:
     """Write the golden city files (their dumps are written by hand)."""
     GOLDEN.mkdir(parents=True, exist_ok=True)
@@ -380,9 +787,16 @@ def write_golden_files() -> None:
     (GOLDEN / "walls.city.parquet").write_bytes(walls_bytes())
     (GOLDEN / "land_use.city.parquet").write_bytes(land_use_bytes())
     (GOLDEN / "road_points.city.parquet").write_bytes(road_points_bytes())
+    (GOLDEN / "tile_point.city.parquet").write_bytes(tile_point_bytes())
+    (GOLDEN / "tile_grid.city.parquet").write_bytes(tile_grid_bytes())
+    (GOLDEN / "tile_handmade.city.parquet").write_bytes(tile_handmade_bytes())
     DAMAGED.mkdir(parents=True, exist_ok=True)
     (DAMAGED / "spans-outside.city.parquet").write_bytes(spans_outside_bytes())
     (DAMAGED / "heights-wrong.city.parquet").write_bytes(heights_wrong_bytes())
+    for name in TILE_NAMES:
+        for variant in TILE_VARIANTS:
+            path = DAMAGED / f"{name}-{variant}.city.parquet"
+            path.write_bytes(tile_variant_bytes(name, variant))
 
 
 if __name__ == "__main__":

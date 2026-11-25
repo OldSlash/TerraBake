@@ -79,6 +79,25 @@ class LayerColumn:
         return pa.types.is_list(self.type)
 
 
+# The line piece columns the segment, water line and wall layers may add, all four or none;
+# a tile file holds them in every line layer it has, and a line layer without them holds
+# lines that were not cut. `line_key` (the line's key) and `piece_start_dm` (the distance of
+# the piece's first vertex from the line's start, decimetres) are null on a line that was
+# not cut and set on every piece of a cut line; `cut_start` and `cut_end` code what ends at
+# the piece's first and last vertex (CUT_CODES).
+PIECE_COLUMNS: tuple[LayerColumn, ...] = (
+    LayerColumn("line_key", pa.uint64()),
+    LayerColumn("piece_start_dm", pa.uint32()),
+    LayerColumn("cut_start", pa.uint8()),
+    LayerColumn("cut_end", pa.uint8()),
+)
+PIECE_NAMES = tuple(c.name for c in PIECE_COLUMNS)
+# The only layer columns that may be null in their own layer's rows; they are null together.
+NULLABLE_COLUMNS = ("line_key", "piece_start_dm")
+# The column the dump writes in decimal at any size (a 64-bit key; `f64:` would not be exact).
+DECIMAL_COLUMNS = ("line_key",)
+CUT_CODES = {0: "line end", 1: "cut at an added point", 2: "cut at a vertex of the line"}
+
 # The columns each layer adds, as the changes that bake the layers define them.
 LAYER_COLUMNS: dict[int, tuple[LayerColumn, ...]] = {
     # buildings: heights in decimetres, the height source code, the parts flag; the group
@@ -92,19 +111,23 @@ LAYER_COLUMNS: dict[int, tuple[LayerColumn, ...]] = {
     # segments: the class code (road or rail table by `kind`), the subclass code, the
     # spans as a flat list of (kind, value, first vertex, last vertex) per span, the height
     # of every vertex in decimetres (empty when every height is 0) and the one-way flag;
-    # the kind code (road or rail) is the common column `kind`.
+    # the kind code (road or rail) is the common column `kind`; and the line piece columns.
     2: (
         LayerColumn("class", pa.uint8()),
         LayerColumn("subclass", pa.uint8()),
         LayerColumn("spans", LIST_INT32),
         LayerColumn("zs", LIST_INT32),
         LayerColumn("oneway", pa.bool_()),
+        *PIECE_COLUMNS,
     ),
+    # water lines: only the line piece columns; the kind is the common column `kind`.
+    4: PIECE_COLUMNS,
     # walls: the height in decimetres and its source code, with the building layer's
-    # types; the wall kind is the common column `kind`.
+    # types; the wall kind is the common column `kind`; and the line piece columns.
     7: (
         LayerColumn("height_dm", pa.uint16()),
         LayerColumn("height_source", pa.uint8()),
+        *PIECE_COLUMNS,
     ),
     # road points: the kind of marking a crossing has (0 for stops and give-ways); the
     # point's kind (crossing, stop, give way) is the common column `kind`.
@@ -276,12 +299,61 @@ def place_error(header: dict[str, Any]) -> str | None:
     return None
 
 
+TILE_MODES = ("point", "grid")
+
+
+def tile_error(header: dict[str, Any]) -> str | None:
+    """What is wrong with a tile file's `tile` object, or None; None too for a file without
+    one, which is not a tile file. The edge in units is `size_m` times 1 / `unit_m`, as the
+    bake scales metres, and must be a whole number; the corner must be i and j times it."""
+    if "tile" not in header:
+        return None
+    tile: Any = header["tile"]
+    if not isinstance(tile, dict):
+        return "tile is not an object"
+    fields: dict[str, Any] = tile  # pyright: ignore[reportUnknownVariableType]
+    mode: Any = fields.get("mode")
+    if mode not in TILE_MODES:
+        return "tile.mode is neither point nor grid"
+    if mode == "grid" and not _integral(fields.get("strip")):
+        return "a grid tile has no integer strip"
+    unit: Any = header.get("unit_m")
+    size: Any = fields.get("size_m")
+    if not (_finite(unit) and unit > 0):
+        return "unit_m is not a number above 0"
+    if not (_finite(size) and size > 0):
+        return "tile.size_m is not a number above 0"
+    edge = float(size) * (1.0 / float(unit))
+    if not (edge >= 1 and edge.is_integer()):
+        return "the tile edge is not a whole number of units"
+    i: Any = fields.get("i")
+    j: Any = fields.get("j")
+    if not (_integral(i) and _integral(j)):
+        return "tile.i and tile.j are not whole numbers"
+    corner: Any = fields.get("corner")
+    n = int(edge)
+    if not (
+        isinstance(corner, list)
+        and len(corner) == 2  # pyright: ignore[reportUnknownArgumentType]
+        and all(_integral(v) for v in corner)  # pyright: ignore[reportUnknownVariableType]
+        and corner[0] == int(i) * n
+        and corner[1] == int(j) * n
+    ):
+        return "tile.corner is not i and j times the edge in units"
+    return None
+
+
 def _finite(value: Any) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def _whole(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _integral(value: Any) -> bool:
+    """An integer, or a float with an integral value, as JSON numbers read in JavaScript."""
+    return _whole(value) or (isinstance(value, float) and value.is_integer())
 
 
 def layer_name(code: int) -> str:

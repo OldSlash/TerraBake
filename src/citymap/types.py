@@ -35,8 +35,12 @@ class ListValues:
 class LayerArrays:
     """One layer as flat arrays. Each offset array has one entry more than its items.
 
-    `x` and `y` are absolute, in units from the map's south-west corner. `columns` holds the
-    columns the layer adds, one value per feature; `lists` its list columns.
+    `x` and `y` are absolute, in units from the origin of the file's coordinate system.
+    `columns` holds the columns the layer adds, one value per feature; `lists` its list
+    columns. `nulls` holds, for a column that may be null (`line_key` and `piece_start_dm`
+    of the line piece columns), a boolean mask per feature, True where the value is null;
+    the value in `columns` under a null is 0. A column missing from `nulls` has no nulls.
+    `line_key` is an np.uint64 array and never passes through floating point.
     """
 
     code: int
@@ -49,6 +53,7 @@ class LayerArrays:
     roles: np.ndarray  # per part: 0 outer, 1 hole
     columns: dict[str, np.ndarray] = field(default_factory=dict)
     lists: dict[str, ListValues] = field(default_factory=dict)
+    nulls: dict[str, np.ndarray] = field(default_factory=dict)
 
     @property
     def feature_count(self) -> int:

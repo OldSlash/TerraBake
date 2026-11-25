@@ -444,6 +444,43 @@ layers.
   spans (kinds 1 bridge, 2 tunnel, 3 order, 4 width, 5 indoor, 6 covered), the height of
   every vertex in decimetres (`zs`, empty when every height is 0) and a one-way flag
   (`oneway`).
+- Tile files (`openspec/specs/city-file-format/spec.md`): a city file holding one tile of
+  the grid, with a `tile` object in its header: `mode` (`point`, the tiles of an area's
+  anchor system, or `grid`, the tiles of a 1° longitude strip), `strip` (grid mode only:
+  strip k, whose system has its origin at longitude k + 0.5° on the equator), `size_m`
+  (the tile edge in metres, a whole number of units), `i`, `j` and `corner` (the tile's
+  south-west corner in units, i and j times the edge, so that a reader places a tile
+  without arithmetic). Coordinates are counted from the system's origin as in every city
+  file: the south-west corner of tile (−2, 3) of 1 000 m is stored as (−20 000, 30 000) at
+  0.1 m. A tile file holds one block, index 0, that is the tile (`block_m` the edge,
+  `block_min` [i, j], `blocks_x` 1, `extent_m` the tile's square in metres) and no
+  whole-map block; a building reaching past the tile is in block 0. The header holds
+  nothing that depends on the area the tile was baked for: no `area`, and as `box` the box
+  of the tile's four corners in degrees. Both readers refuse a mode other than `point` and
+  `grid`, a grid tile without an integer strip, an edge that is not a whole number of units
+  (`size_m` × (1 / `unit_m`), as the bake scales metres) and a corner that is not i and j
+  times the edge. An edge of a water, green or land use polygon whose two ends lie on the
+  same border line of its tile is the tile's border, not a shore or an outline; no column
+  marks it.
+- Line pieces: the segment, water line and wall layers may add four columns, all four or
+  none: `line_key` (unsigned 64-bit), `piece_start_dm` (unsigned 32-bit), `cut_start` and
+  `cut_end` (unsigned 8-bit). A tile file holds them in every line layer it has; a file
+  baked for an area holds none, and a line layer without them holds lines that were not
+  cut, so the areas baked before stay valid and the golden area files keep their bytes.
+  A cut line is one row per piece, one part each, with its key, the distance of the
+  piece's first vertex from the line's start in decimetres, and per end a code: 0 the
+  line's own end, 1 a cut at an added point, 2 a cut at a vertex of the line. A line that
+  was not cut has a null key and distance and both codes 0. A span of one vertex lies at a
+  cut end of code 2 and says that a span of its kind and value begins or ends exactly
+  there: inside the piece when the piece also holds a longer such span reaching that
+  vertex, otherwise in the neighbouring tile. Readers refuse a row where exactly one of
+  key and distance is null, naming the row group, and a layer with only some of the four
+  columns, and read the key without floating point: `citymap.read_city` gives it as
+  `np.uint64` in `LayerArrays.columns`, with the null masks of key and distance in
+  `LayerArrays.nulls` (the value under a null is 0), the writer takes them the same way,
+  and `viewer/reader.js` gives the key as a BigInt and a null as `null`. The dump prints
+  the four as `attr` lines like any layer column, a null as `null`, and the key in decimal
+  at any size, where the `f64:` notation would not be exact.
 - The terrain file (`openspec/specs/terrain-file-format/spec.md`): one Parquet file
   `<area>.terrain.parquet` beside the city file, holding no map features. The header is
   one JSON object under the key `cityterrain` (`format` `cityterrain`, `format_version`
@@ -494,6 +531,25 @@ layers.
   groups), `citymap.terrain_dump(terrain) -> str`, and `citymap.is_terrain(bytes)`, which
   tells the two kinds of file apart by their header key; `citybake dump` and
   `citybake stats` take either kind.
+- `citybake.tiles`: the tile grids and the rules per layer at a tile's edge; no file or
+  network access. `TileGrid.point(anchor, size_m, unit_m)` and `TileGrid.grid(strip, size_m,
+  unit_m)` give a grid (`edge` in units, `tile_of(x, y)`, `corner(i, j)`, `square(i, j)`,
+  `extent_m(i, j)`, `box(i, j)`, `units(lon, lat)`, `system()`, `tile_entry(i, j)`);
+  `edge_units(size_m, unit_m)` refuses an edge that is not a whole number of units;
+  `strip_of(lon)` and `strip_system(k)`; `tiles_of_outline(grid, outline)` (outline in
+  degrees), `tiles_of_units(grid, outline)` (outline in units) and `grid_tiles(outline,
+  size_m, unit_m)` (per strip, its grid and tiles).
+  `cut_area(grid, layers, tiles) -> list[TileResult]` takes each layer as an
+  `AreaLayer(layer, ids, tolerance_m)` (a `citymap.LayerArrays` in whole units of the grid's
+  system, the Overture id of every feature, and the tolerance of a polygon layer) and gives,
+  per tile asked for, its layers in the writer's form, the id standing for each row, the input
+  features each row holds (for credits), the largest building overhang in units, and per
+  polygon layer the polygons kept unsimplified, dropped or kept unmerged.
+  `tile_header(grid, i, j, release=, license=, attribution=, tool=, settings=)` gives the
+  header fields a tile file needs. The steps are public too: `citybake.tiles.cut`
+  (`cut_points`, `cut_point`, `heights_at`, `line_key`, `merge_spans`, `cut_lines`) and
+  `citybake.tiles.clip` (`clip_ring`, `clip_tile`, `merge_pieces`, `border_runs`,
+  `simplify_rings`).
 
 ## Geometry
 
@@ -573,6 +629,122 @@ inspection's range check; it measures, and reaches no file.
 
 Measured on Tokyo's 224 624 fetched buildings at 0.1 m with 0.3 m tolerance: 223 995
 kept, 626 outside the box, 3 invalid, 7 kept unsimplified; 1 115 741 vertices; 4 s.
+
+**Tiles** (`citybake.tiles`). A tile grid is one transverse Mercator system and a tile edge of
+n metres that must be a whole number N of coordinate units (n × 1/unit, scaled as
+`round_half_away` scales metres; 1 000 m at 0.1 m is 10 000 units, 1 000.05 m is refused). Tile
+(i, j) covers x from i·N inclusive to (i+1)·N exclusive and y likewise, in units from the
+system's origin; i and j may be negative. In point mode the system is the area's anchor system,
+and the anchor is the corner shared by four tiles. In grid mode strip k covers longitudes
+[k, k + 1) for k = −180 … 179, longitude 180 counting as −180, and its system is the anchor
+system at (k + 0.5°, 0°): central meridian k + 0.5°, origin on the equator; a grid tile
+(k, i, j) is the same square in every run. A strip's tiles are whole squares of its system and
+reach past its meridians; nothing is cut, joined or converted at a strip border, so a band up
+to one tile wide along each border is held by both strips, each in its own coordinates (about
+1.1 % of a strip's width per side at 1 km tiles at Tokyo's latitude, computed; not measured).
+
+A point belongs to tile (⌊x / N⌋, ⌊y / N⌋), by integer floor division: a tile's west and south
+edges are its own, its east and north edges its neighbours', and every corner belongs to one
+tile. The tiles of an area are the tiles whose square's interior meets the interior of the
+area's outline (DE-9IM `T********`), found on the outline densified as the bake densifies,
+projected and rounded to units; in grid mode the outline is first cut in degrees at the strip's
+two meridians. A tile touching the outline only along an edge or at a corner is not among them:
+a 10 × 10 km area centred on its anchor has 100 tiles at 1 km (i and j from −5 to 4) and 36 at
+2 km (computed, and checked in the tests). Every tile is baked whole: which tiles exist depends
+on the outline, what a tile holds does not.
+
+The one cut function: for a border line x = X and an edge from P to Q, the crossing's y is the
+exact fraction (P_y (Q_x − P_x) + (Q_y − P_y)(X − P_x)) / (Q_x − P_x) of integers, rounded to a
+whole unit with halves away from zero by integer division, and likewise with the axes swapped;
+the exact value does not depend on the edge's direction, so both tiles of a border get the same
+point. A vertex on the border is itself the cut point. Coordinates must lie within ±2^29 units,
+so every product fits in 64 bits.
+
+Lines (segments, water lines, walls) come simplified, rounded and cleaned whole, and are cut
+after that, so that both pieces of a cut leave the border at the same point. Every crossing of a
+border line inside an edge is inserted; crossings of two border lines that round to one point (a
+tile corner) are kept once. Each edge then belongs to the tile owning its midpoint, taken in
+doubled coordinates so that it stays an integer; a stretch along a border therefore belongs to
+the tile east or north of it. Consecutive edges of one tile form a piece. An added point that ends
+up inside a piece (two crossings within a unit of a corner) is no cut and is not stored. A feature
+whose edges all belong to one tile stays whole, all its parts in one row, without a key; a line
+ending exactly on a border stays whole in the tile its edges belong to. A cut feature becomes one
+row per piece, one part each, its kind and columns copied, with:
+
+- its key: the first 8 bytes of the SHA-256 of its Overture id in UTF-8, unsigned and
+  big-endian (`hashlib`);
+- its distance: the length from the feature's first vertex to the piece's first vertex along
+  the stored vertices, cut points included and parts in order, each edge √(dx² + dy²) from
+  `ieeemath.norm` on exact integer squares, added edge after edge in a Python running sum (no
+  NumPy reduction), times the unit, in decimetres with halves away from zero;
+- its cut codes at its first and last vertex: 0 the line's own end, 1 a cut at an added point,
+  2 a cut at a vertex of the line lying on the border.
+
+Spans of one kind and value that overlap or meet are merged first, on every line, cut or not.
+Each span goes to every piece holding a stretch of it, trimmed to the piece; an added point
+never carries a span boundary, so a span across it is split there. At a cut of code 2 every span
+beginning or ending exactly at that vertex is also written in both pieces as a span of that
+vertex alone, so that each tile knows whether, for example, a bridge begins at its border. An
+added point's height is the exact fraction z_P + (z_Q − z_P)(X − P_x) / (Q_x − P_x) of the
+decimetre heights of its edge's two ends, rounded with halves away from zero; a vertex of the
+line keeps its height; a piece whose heights are all 0 stores none. A test joins the pieces of
+random lines back by key, distance and cut codes and gets every line as it was, its equal spans
+merged; on Tokyo's segments, water lines and walls cut at 500 m it gives every line back whose
+pieces all lie in the area's tiles (measured on 2026-11-25 on the city file baked that day).
+
+Areas (water areas, green areas, land use) arrive rounded at full detail and repaired. Each ring
+of a feature overlapping a tile is clipped against the tile's four border lines one after the
+other (Sutherland–Hodgman) in integers; every crossing comes from the one cut function applied
+to the ring's own edge as it came, never to an edge an earlier border line shortened (from the
+shortened edge the two tiles of a border could compute points a unit apart), and a stretch the
+clip lays along a border line meets the next border line only at the tile's corner. A ring that
+leaves the tile and comes back comes out as one ring running along the border and back; GEOS
+takes it apart on the unit grid (`make_valid` with the method `structure` where the ring is
+invalid, then `set_precision` at grid 1, which alone failed with a topology error on some such
+rings). Holes are clipped like outer rings and taken out by a difference at grid 1. The pieces of
+one kind in the tile (water areas all together, green areas and land use per kind) are merged by
+a union at grid 1. GEOS snaps a point where two pieces cross to the grid, and one lying within
+half a unit of a border line can land on it and change the stretches of the border the merged
+polygon covers on that side only; a union that changes them is not used, and the pieces of that
+kind stay unmerged in that tile and are counted. Each merged polygon stands for the smallest
+Overture id of the inputs merged into it and lists them all. Then the polygon steps run as in the
+bake with every vertex on the tile's border protected: simplify (Douglas–Peucker between
+protected vertices; a stretch between two vertices on one border line keeps its vertex farthest
+from that line, so that simplification never lays an outline along the border on one side of a
+seam), clean, validate with the unsimplified fallback, wind. A tile holds no piece of zero area.
+An edge whose two ends lie on the same border line of its tile is that border; no column marks
+it, and a real outline lying exactly on a border line is taken for the border.
+
+Rounding to whole units still leaves two kinds of seam difference by construction: a polygon
+edge crossing two border lines within half a unit of a tile corner has its crossing rounded onto
+the corner, so a sliver along the border becomes a border stretch on one side only; and an
+outline or hole crossing a border by less than half a unit leaves a piece of no area on the far
+side, so the near side shows a border stretch of one unit that the far side lacks. On random
+polygons in tiles of 2 to 10 m (the test, 9 428 shared borders) the first kind appeared 25 times
+and the second not at all; on Tokyo, Osaka (1 km) and Kamikōchi (500 m) every shared border
+agreed (measured on 2026-11-25, polygons as stored in the city files baked that day and
+simplified again in each tile).
+
+Buildings stay whole and once, in the tile owning the centre of their bounding box (half the
+sum of the extremes rounded down, as for blocks); a building may reach past its tile, and each
+tile reports the largest such overhang in units (Tokyo at 1 km: 165.5 m, Osaka 278.0 m;
+measured as above). Road points and trees go unchanged to the tile owning their vertex.
+
+Each tile's layers come in the writer's form: one block, index 0; features along the Morton
+curve of their box centre counted from the tile's corner, ties broken by Overture id and then by
+distance; the four line piece columns on every line layer (`line_key` and `piece_start_dm` null
+on a line that was not cut); a tile holding no feature has no layer. Its header fields: `unit_m`,
+`block_m` (the tile edge), `system`, `extent_m` (the tile's square in metres), `box` (the
+smallest box in degrees holding the tile's four corners, from the system's inverse),
+`block_min` [i, j], `blocks_x` 1, the `tile` object, and the release, licence, credit line, tool
+and settings the caller gives; no `area`, so a grid tile's header is the same whichever area it
+was baked for.
+
+Measured on 2026-11-25 on this machine with the city files baked that day from release
+`2026-11-18.0` (every layer, polygons simplified again in each tile): Tokyo cut into 100 tiles
+of 1 km in 2.6 s and into 400 tiles of 500 m in 3.9 s, Osaka into 100 tiles of 1 km in 2.9 s,
+Kamikōchi into 400 tiles of 500 m in 0.5 s; writing Tokyo's 100 tiles with zstd at level 19 took
+4.8 s more.
 
 ## Bake
 
@@ -942,6 +1114,22 @@ the reference), of planar length in degrees, and of length in the area's project
   written by the writer, covering every header field, holes, several outer rings, the
   whole-map block, an unknown code and an unknown layer. A test fails when the writer's
   bytes for the golden city change: that is a format change and goes through the spec.
+- Golden tile files in `testdata/golden/`, each with its dump written by hand:
+  `tile_point.city.parquet` (the point-mode tile (−2, −3) of 1 000 m) and
+  `tile_grid.city.parquet` (the grid-mode tile (3, −4) of 500 m in strip 139, south of the
+  equator, at 0.25 m), written by the writer, and `tile_handmade.city.parquet` (the
+  point-mode tile (−2, 3)), assembled by `tests/handmade_parquet.py`, which writes optional
+  INT32 and INT64 columns with definition levels and the unsigned integer types. Together
+  they hold every line layer with cut and uncut lines, cut ends of codes 1 and 2, spans of
+  one vertex at a code-2 end (a tunnel that begins in the next tile, a bridge that begins
+  on the border), keys above 2^63 (2^63 and 2^64 − 1 among them, one stored as a signed
+  64-bit pattern), polygons with edges on the tile's border and a building wider than its
+  tile. A test fails when the writer's bytes for `tile_point` or `tile_grid`, or the
+  assembled bytes of `tile_handmade`, change. Besides the damage every golden file gets,
+  each has two variants in `testdata/damaged/`, derived from it by
+  `tests/golden_cities.py`: a row with a key and no distance, and a header whose `tile.i`
+  is 2 while its corner stays; both readers refuse each with their format error, and the
+  conformance test compares both readers' dumps of the three files.
 - Damaged input: every truncation of the golden files, a changed byte in each row group,
   absurd counts, an oversized header, seeded random damage and arbitrary bytes; both
   readers must give a value or their format error, nothing else.
@@ -1062,3 +1250,13 @@ the reference), of planar length in degrees, and of length in the area's project
 | 2026-11-25 | Blocks counted from the anchor, 2 km kept; the header holds `system`, `extent_m`, `block_min` instead of `origin` and `m_per_degree` | Blocks that line up between files and later tiles; a 10 km area gets six columns, +1.8 to +10.1 % in size (measured on an emulation); the edge is a setting |
 | 2026-11-25 | Edges over 1 km divided in degrees before projecting | Overture's edges are straight in degrees; projected, a 10 km edge bends by 1.4 to 1.5 m (computed for Tokyo) |
 | 2026-11-25 | The viewer converts only a camera given in degrees, with a JavaScript copy of the projection | No reprojection on load, the owner's rule; a camera reaches no file |
+| 2026-11-25 | Tiles of n × n metres in one transverse Mercator: point mode counted from the area's anchor, grid mode in strips of 1° whose system is the anchor system at (k + 0.5°, 0°); the edge a whole number of units, ownership by integer floor division | The owner's decision; every border lies on the integer grid of the coordinates, and grid mode needs no projection of its own |
+| 2026-11-25 | Strip borders cut nothing; a strip's border tiles are whole squares and a band along each border is held by both strips | The meridian is a curve in both systems: cut points on it would lie on neither integer grid, and joining across strips would convert vertices; about 1.1 % of a strip's width per side at 1 km tiles (computed) |
+| 2026-11-25 | The tiles of an area are those whose interior meets the outline's interior | A 10 × 10 km area centred on its anchor gets 100 tiles at 1 km instead of 121 with every tile the closed outline touches (computed) |
+| 2026-11-25 | One cut function in exact integers, halves away from zero, for lines and polygon rings alike | The exact crossing is the same from either end, so both tiles get the same point; GEOS's fixed precision rounds halves upward (measured with Shapely 2.2.0 and GEOS 3.14.1) |
+| 2026-11-25 | Lines simplified whole, then cut; one row per piece with the line's key (8 bytes of the SHA-256 of its Overture id), its distance in decimetres (a running sum of correctly rounded edge lengths) and cut codes 0, 1, 2 | Cut first, each side would simplify its piece alone and leave the border at another point; a flag could not tell an added point from a vertex lying on the border, and joining must remove the one and keep the other once |
+| 2026-11-25 | Equal spans merged on every line before cutting; a span of one vertex in both pieces at a cut of code 2 | Leaves at most one span of each kind and value at a vertex, so pairing when joining is unique; each tile knows whether a bridge or tunnel begins at its border |
+| 2026-11-25 | Polygon rings clipped in our own integer code, each crossing from the ring's own edge; GEOS repairs, takes holes out and merges on the unit grid | The cut function's points cannot come from GEOS's clip; from an edge an earlier border line shortened, two tiles could compute points a unit apart (found in the tests) |
+| 2026-11-25 | A merge in a tile that changes the border stretches its pieces cover is not used; the pieces of that kind stay unmerged and are counted | GEOS's union at grid 1 snapped a crossing lying half a unit from a border onto it and changed one side of the seam (found with random polygons); the bake likewise keeps the clipped polygons when a merge fails |
+| 2026-11-25 | Simplification in a tile keeps every vertex on the border and never reduces a stretch between two vertices on one border line to an edge along it | Douglas–Peucker laid such stretches along the border on one side of a seam (found with random polygons) |
+| 2026-11-25 | Buildings whole in the tile of their box centre, with the largest overhang reported; road points and trees in the tile of their vertex | The centre rule of blocks: a tile's buildings are exactly those a block of the same square holds; the largest overhang was 165.5 m in Tokyo and 278.0 m in Osaka at 1 km (measured on the city files baked on 2026-11-25) |
