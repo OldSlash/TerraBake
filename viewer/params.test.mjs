@@ -10,7 +10,15 @@ const here = dirname(fileURLToPath(import.meta.url))
 const views = JSON.parse(readFileSync(join(here, 'views.json'), 'utf8'))
 
 test('defaults when nothing is given', () => {
-  assert.deepEqual(parseParams(''), { file: null, view: null, cam: null, layers: null, colour: 'default', hide: [], tunnels: false, indoor: false, still: false, terrain: null, terrainStep: 20, markings: false })
+  assert.deepEqual(parseParams(''), { file: null, dir: null, view: null, cam: null, layers: null, colour: 'default', hide: [], tunnels: false, indoor: false, still: false, terrain: null, terrainStep: 20, markings: false })
+})
+
+test('a folder to list is read with its trailing slash, its link kept as given', () => {
+  assert.equal(parseParams('?dir=../data').dir, '../data/')
+  assert.equal(parseParams('?dir=../data/baked/').dir, '../data/baked/')
+  assert.equal(parseParams('?dir=https://maps.example.org/baked/').dir, 'https://maps.example.org/baked/')
+  assert.equal(parseParams('?dir=https%3A%2F%2Fmaps.example.org%2Fbaked').dir, 'https://maps.example.org/baked/')
+  assert.equal(parseParams('?dir=').dir, null)
 })
 
 test('tunnels and indoor stretches are drawn on request', () => {

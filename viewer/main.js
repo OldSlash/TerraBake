@@ -1,4 +1,6 @@
-// The viewer page: load a city file, draw its layers, move around. Nothing more.
+// The viewer page: load a city file, draw its layers, move around. Nothing more. Without
+// ?file= it lists a folder of city files (?dir=, or default_dir of settings.json) and
+// each map is a link to the page's address for it; a map leads back to its folder's list.
 //
 // Drawing order (renderOrder, the table in order.js): the openings of trenches into the
 // stencil buffer; the ground, writing depth (pushed back by polygon offset) except where a
@@ -22,6 +24,7 @@ import { readTerrain } from './terrain.js'
 import { Ground, cutToGround, liftToGround, buildingBases, segmentBases, levelLine, LEVEL, FACE_COLOUR } from './drape.js'
 import { markingGeometry } from './markings.js'
 import { HEIGHT_SOURCES } from './reader.js'
+import { defaultFolder, entryLink, folderOf, listAddress, mapAddress, parentLink, readListing, sizeText } from './folders.js'
 
 const root = document.documentElement
 const state = { state: 'loading', error: null, counters: {}, renderer: null, sha256: null, file: null }
@@ -404,24 +407,116 @@ async function loadTerrain (params, header) {
   return terrain
 }
 
+// The default folder from settings.json beside this module; without the file, the
+// built-in one.
+async function loadDefaultFolder () {
+  const response = await fetch(new URL('./settings.json', import.meta.url))
+  if (response.status === 404) return defaultFolder(null)
+  if (!response.ok) throw new Error(`cannot load viewer/settings.json: HTTP ${response.status}`)
+  return defaultFolder(await response.text())
+}
+
+// The list of a folder read from its server's listing: the folder's link in a field, an
+// up link, its folders, and its maps with their sizes (one HEAD request each, filled in
+// as they arrive) and a terrain link where a terrain file lies beside them.
+async function showList (params) {
+  const input = $('dir')
+  $('counters').hidden = true
+  $('maps').hidden = false
+  $('dir-form').addEventListener('submit', e => {
+    e.preventDefault()
+    const link = input.value.trim()
+    window.location.assign(link ? listAddress(link) : window.location.pathname)
+  })
+  const folder = params.dir || await loadDefaultFolder()
+  input.value = folder
+  let response
+  try {
+    response = await fetch(folder)
+  } catch {
+    // a refusal by another server and an unreachable one look the same to the page
+    throw new Error(`cannot read the folder ${folder}: the server refused the read or could not be reached`)
+  }
+  if (!response.ok) throw new Error(`cannot read the folder ${folder}: HTTP ${response.status}`)
+  const listing = readListing(await response.text())
+  const entries = $('entries')
+  const row = (...nodes) => {
+    const item = document.createElement('li')
+    item.append(...nodes)
+    entries.append(item)
+    return item
+  }
+  const link = (text, href, className = '') => {
+    const a = document.createElement('a')
+    a.textContent = text
+    a.href = href
+    if (className) a.className = className
+    return a
+  }
+  const up = parentLink(folder, window.location.href)
+  if (up) row(link('↑ up', listAddress(up)))
+  for (const name of listing.folders) row(link(`${name}/`, listAddress(entryLink(folder, `${name}/`))))
+  const sizes = []
+  for (const map of listing.maps) {
+    const file = entryLink(folder, map.file)
+    const size = document.createElement('span')
+    size.className = 'size'
+    const item = row(link(map.name, mapAddress(file)), size)
+    if (map.terrain) item.append(link('with terrain', mapAddress(file, true), 'terrain'))
+    sizes.push([file, size])
+  }
+  $('empty').hidden = listing.folders.length + listing.maps.length > 0
+  state.list = { folder, folders: listing.folders, maps: listing.maps.map(m => m.name) }
+  state.state = 'list'
+  root.dataset.state = 'list'
+  for (const [file, cell] of sizes) {
+    fetch(file, { method: 'HEAD' }).then(answer => {
+      const length = answer.headers.get('content-length')
+      if (answer.ok && length !== null && Number.isFinite(Number(length))) cell.textContent = sizeText(Number(length))
+    }).catch(() => {})
+  }
+}
+
+// The file named by ?file=, or, without it, the folder list and a file dropped onto it.
 async function loadFile (params) {
   if (params.file) {
     const response = await fetch(params.file)
     if (!response.ok) throw new Error(`cannot load ${params.file}: HTTP ${response.status}`)
     return { name: params.file, buffer: await response.arrayBuffer() }
   }
-  $('hint').hidden = false
   return new Promise(resolve => {
+    let taken = false
     window.addEventListener('dragover', e => e.preventDefault())
     window.addEventListener('drop', async e => {
       e.preventDefault()
       const file = e.dataTransfer.files[0]
-      if (file) {
-        $('hint').hidden = true
+      if (file && !taken) {
+        taken = true
+        $('maps').hidden = true
+        $('error').hidden = true
+        $('counters').hidden = false
+        state.state = 'loading'
+        state.error = null
+        root.dataset.state = 'loading'
         resolve({ name: file.name, buffer: await file.arrayBuffer() })
       }
     })
+    showList(params).catch(fail)
   })
+}
+
+// Back to the list by the button in the top-left corner or the Escape key: the folder the
+// file's link points into, or the default folder (the page without parameters) for a
+// dropped file. No view option is carried. The button is not drawn with ?still=1.
+function showBack (params) {
+  const target = params.file ? listAddress(folderOf(params.file)) : window.location.pathname
+  const leave = () => window.location.assign(target)
+  window.addEventListener('keydown', e => { if (e.key === 'Escape') leave() })
+  if (params.still) return
+  const button = $('back')
+  button.hidden = false
+  button.addEventListener('click', leave)
+  $('counters').style.left = `${Math.ceil(button.getBoundingClientRect().right) + 6}px`
 }
 
 // The credit, the licence link and the file's hash: in a strip at the bottom for
@@ -443,9 +538,10 @@ function showCredit (still) {
 
 async function main () {
   const params = parseParams(window.location.search)
-  showCredit(params.still)
   const views = await loadViews()
   const { name, buffer } = await loadFile(params)
+  showCredit(params.still)
+  showBack(params)
   state.file = name
   state.sha256 = await sha256(buffer)
   const city = await readCity(buffer)

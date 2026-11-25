@@ -139,9 +139,22 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
 - `reader.js`: the viewer's own reader, an ES module that runs unchanged in a browser
   and under Node, written from the format spec; `tools/dump.mjs` prints the canonical
   dump with it.
-- `index.html` and `main.js`: the page. It loads the file named by `?file=` or dropped
-  onto it, reads it with `reader.js`, and shows any read error on the page and in the
-  console. It draws a ground plane over the map box and the buildings, and lets the user
+- `index.html` and `main.js`: the page. Without `?file=` it lists a folder of city files
+  (`folders.js`): the folder link of `?dir=`, or `default_dir` of `settings.json`, shown
+  in a field where another link can be typed (Enter sets `?dir=` to it as typed). The
+  link is relative to the page or a full link to any server that lists the folder and
+  lets other sites read it (`Access-Control-Allow-Origin`; a refusal and an unreachable
+  server give the same error). The list holds an up link, the subfolders, and every map
+  with its size (one `HEAD` request each) and a "with terrain" link when its terrain file
+  lies beside it; every entry is a link to the page's own address for it (`?dir=…`,
+  `?file=…`, `&terrain=1`), so the browser's back button and new tabs work. The page is
+  marked `list` once the list is drawn; a file can still be dropped onto it. While a map
+  is shown, the button "← Maps" in the top-left corner (the counters move to its right)
+  and the Escape key load the list of the folder the `?file=` link points into, in the
+  link's form, or the page without parameters for a dropped file; no view option is
+  carried. With `?still=1` the button is not drawn and nothing moves, so screenshots do
+  not change. The page loads the file named by `?file=` or dropped onto it, reads it with
+  `reader.js`, and shows any read error on the page and in the console. It draws a ground plane over the map box and the buildings, and lets the user
   pan, zoom and tilt with the mouse (`MapControls`) and fly with W, A, S, D (forward,
   left, back, right) and Q, E (down, up) at a speed that grows with the camera's height.
   The file's credit line, "Data: ODbL" with a link to the licence, and the SHA-256 of the
@@ -276,7 +289,23 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   straight down); `?layers=a,b` limits the layers drawn (`water` names both water
   layers, `green` the green areas); `?still=1` is the screenshot mode: it keeps changing
   numbers off the screen and shows the credit strip without its button. An unknown view is an error that names the views that
-  exist.
+  exist. `?dir=<folder link>` names the folder to list when no file is given.
+- `folders.js`: the folder list, pure functions tested under Node. A folder is read from
+  the listing its server answers with (an HTML page with one link per entry, as Python's
+  `http.server` writes it): the `href` of every `<a>`, decoded, counts when it names
+  something directly inside the folder (no other `/`, no `?`, `#` or `:`, not starting
+  with a dot); a trailing `/` makes a folder, `.city.parquet` a map, and
+  `<name>.terrain.parquet` marks the map `<name>` as having terrain; everything else is
+  left out, each name counts once, and folders and maps are sorted by name without regard
+  to case. Links keep the folder link's form: a relative link (taken relative to the
+  viewer page) gives relative links, a full one full links, so the viewer adds no host,
+  port or path of its own. The parent drops the link's last segment, or adds `../` when it
+  is `.` or `..`, and there is none at a server's root.
+- `settings.json`: the viewer's settings, one JSON object. `default_dir` is the folder
+  listed when neither `?file=` nor `?dir=` is given, `../data/baked/` as shipped (beside
+  `viewer/`, where `citybake bake` writes, under any host, port or path); a missing file
+  or key means the same, a value that is not a non-empty string fails the page naming the
+  file.
 - Drawing order: first the trench openings, without colour or depth, writing 1 into the
   stencil buffer (the renderer is created with one); then the ground, with polygon offset,
   writing depth wherever the stencil is not 1, so nothing below the ground shows except
@@ -291,7 +320,9 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   twenty times it (at least 50 km).
 - The ready mark: `document.documentElement.dataset.state` (and `window.viewerState`)
   is `loading` until the file is read, the meshes are built and the first frame with
-  them is drawn, then `ready`; on any error it is `failed`, with the message.
+  them is drawn, then `ready`; on any error it is `failed`, with the message. The folder
+  list sets it to `list` (and `window.viewerState.list` to the folder, its folders and
+  its maps).
   `window.viewerState` also holds the counters, the WebGL renderer, the camera and the
   file's SHA-256.
 - `views.json`: the named views of every area, written by `tools/find_views.py` from the

@@ -1,0 +1,155 @@
+// The viewer's folder list: a server's folder listing read into folders and maps, the
+// links of its entries, and the default folder from viewer/settings.json. No browser API
+// is used, so the same code is tested under Node.
+//
+// A folder link is kept in the form it was given: relative to the viewer page, from the
+// server's root, or full. Every link written is the folder link with a name appended, so
+// the viewer adds no host, port or path of its own.
+
+export const BUILT_IN_DIR = '../data/baked/'
+export const SETTINGS_FILE = 'viewer/settings.json'
+const CITY = '.city.parquet'
+const TERRAIN = '.terrain.parquet'
+
+export class FolderError extends Error {}
+
+// the scheme and host of a full link (`https://host/`) or of a protocol-relative one
+const ORIGIN = /^(?:[a-z][a-z0-9+.-]*:)?\/\/[^/?#]*\//i
+
+/** A folder link with its trailing `/`; the rest kept as given. */
+export function folderLink (link) {
+  const text = String(link).trim()
+  if (!text) throw new FolderError('a folder link must not be empty')
+  return text.endsWith('/') ? text : `${text}/`
+}
+
+/** The default folder from the text of viewer/settings.json (null: there is no such file). */
+export function defaultFolder (text) {
+  if (text === null || text === undefined) return BUILT_IN_DIR
+  let settings
+  try {
+    settings = JSON.parse(text)
+  } catch (error) {
+    throw new FolderError(`${SETTINGS_FILE} is not valid JSON: ${error.message}`)
+  }
+  if (settings === null || typeof settings !== 'object' || Array.isArray(settings)) {
+    throw new FolderError(`${SETTINGS_FILE} must hold a JSON object`)
+  }
+  if (!Object.hasOwn(settings, 'default_dir')) return BUILT_IN_DIR
+  const value = settings.default_dir
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new FolderError(`default_dir in ${SETTINGS_FILE} must be a folder link, a string that is not empty (got ${JSON.stringify(value)})`)
+  }
+  return folderLink(value)
+}
+
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
+
+function unescapeHtml (text) {
+  return text.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(amp|lt|gt|quot|apos));/gi, (whole, hex, dec, name) => {
+    if (hex) return String.fromCodePoint(parseInt(hex, 16))
+    if (dec) return String.fromCodePoint(Number(dec))
+    return ENTITIES[name.toLowerCase()] ?? whole
+  })
+}
+
+function byName (a, b) {
+  const x = a.toLowerCase()
+  const y = b.toLowerCase()
+  if (x !== y) return x < y ? -1 : 1
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+const LINK = /<a\s[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/gi
+
+/**
+ * The folders and maps of a folder listing (an HTML page with one link per entry, as
+ * Python's `http.server` writes it): only names directly inside the folder count, not
+ * names that start with a dot; a name ending in `/` is a folder, one ending in
+ * `.city.parquet` a map, marked as having terrain when `<name>.terrain.parquet` is listed
+ * too. Each sorted by name, each name once.
+ */
+export function readListing (html) {
+  const folders = new Set()
+  const files = new Set()
+  for (const match of html.matchAll(LINK)) {
+    let name = unescapeHtml(match[1] ?? match[2]).trim()
+    if (/[?#:]/.test(name)) continue // a query, an anchor or a full link
+    try {
+      name = decodeURIComponent(name)
+    } catch {
+      continue
+    }
+    const folder = name.endsWith('/')
+    if (folder) name = name.slice(0, -1)
+    if (!name || name.startsWith('.') || name.includes('/') || name.includes('\\')) continue
+    ;(folder ? folders : files).add(name)
+  }
+  const terrain = new Set()
+  const maps = []
+  for (const name of files) {
+    if (name.endsWith(TERRAIN) && name.length > TERRAIN.length) terrain.add(name.slice(0, -TERRAIN.length))
+    if (name.endsWith(CITY) && name.length > CITY.length) maps.push(name.slice(0, -CITY.length))
+  }
+  return {
+    folders: [...folders].sort(byName),
+    maps: maps.sort(byName).map(name => ({ name, file: name + CITY, terrain: terrain.has(name) }))
+  }
+}
+
+/** The link of a file, or of a subfolder given as `name/`, inside a folder, in the
+ * folder link's form. */
+export function entryLink (folder, name) {
+  const sub = name.endsWith('/')
+  const bare = sub ? name.slice(0, -1) : name
+  return folderLink(folder) + encodeURIComponent(bare) + (sub ? '/' : '')
+}
+
+/**
+ * The parent of a folder link, in its form: the last segment dropped, or `../` added when
+ * that segment is `.` or `..`. Null at a server's root; with `page` (the viewer page's
+ * address), also null when the parent resolves to the same folder.
+ */
+export function parentLink (folder, page = null) {
+  const link = folderLink(folder)
+  const origin = ORIGIN.exec(link)
+  const head = origin ? origin[0] : link.startsWith('/') ? '/' : ''
+  const parts = link.slice(head.length).split('/').filter(Boolean)
+  const last = parts.at(-1)
+  if (last === undefined) return head ? null : '../'
+  if (last === '..') parts.push('..')
+  else if (last === '.') parts[parts.length - 1] = '..'
+  else parts.pop()
+  const parent = head + parts.map(p => `${p}/`).join('') || './'
+  if (page && new URL(parent, page).href === new URL(link, page).href) return null
+  return parent
+}
+
+/** The folder a file's link points into, in the link's form: cut after its last `/`, or
+ * `./` when it has none. */
+export function folderOf (file) {
+  const path = String(file).split(/[?#]/)[0]
+  const cut = path.lastIndexOf('/')
+  return cut < 0 ? './' : path.slice(0, cut + 1)
+}
+
+// A link as a parameter value: encoded, except `/` and `:`, so that the address stays
+// readable; URLSearchParams reads both forms the same.
+function queryValue (text) {
+  return encodeURIComponent(text).replace(/%2F/gi, '/').replace(/%3A/gi, ':')
+}
+
+/** The viewer page's address (its query, relative to the page) that lists a folder. */
+export function listAddress (folder) {
+  return `?dir=${queryValue(folder)}`
+}
+
+/** The viewer page's address that opens a city file, with its terrain on request. */
+export function mapAddress (file, terrain = false) {
+  return `?file=${queryValue(file)}${terrain ? '&terrain=1' : ''}`
+}
+
+/** A file's size in MiB with one decimal. */
+export function sizeText (bytes) {
+  return `${(bytes / 2 ** 20).toFixed(1)} MiB`
+}

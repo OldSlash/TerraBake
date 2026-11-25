@@ -17,7 +17,17 @@
   #about { position: fixed; right: 8px; bottom: 8px; width: 28px; height: 28px; padding: 0; border: 1px solid #888; border-radius: 50%; background: rgba(255,255,255,.92); color: #222; font: 16px/1 system-ui, sans-serif; cursor: pointer; }
   #hash { color: #555; font-family: ui-monospace, monospace; font-size: 11px; }
   #error { position: fixed; top: 30%; left: 10%; right: 10%; padding: 16px; background: #fff0f0; color: #900; border: 2px solid #c00; font-size: 15px; white-space: pre-wrap; }
-  #hint { position: fixed; top: 40%; left: 0; right: 0; text-align: center; font-size: 16px; color: #333; }
+  #back { position: fixed; top: 8px; left: 8px; padding: 4px 8px; border: 1px solid #888; border-radius: 4px; background: rgba(255,255,255,.92); color: #222; font: inherit; cursor: pointer; }
+  #maps { position: fixed; top: 8px; left: 8px; right: 8px; max-width: 760px; max-height: calc(100% - 16px); box-sizing: border-box; overflow: auto; padding: 10px 14px; background: rgba(255,255,255,.95); color: #222; border-radius: 4px; }
+  #dir-form { display: flex; gap: 6px; align-items: center; margin: 0 0 8px; }
+  #dir { flex: 1; min-width: 0; padding: 3px 5px; font: 13px ui-monospace, monospace; }
+  #entries { list-style: none; margin: 0; padding: 0; }
+  #entries li { padding: 4px 0; border-top: 1px solid #e4e4e4; }
+  #entries a { color: #0645ad; text-decoration: none; }
+  #entries a:hover { text-decoration: underline; }
+  #entries .size { margin-left: 10px; color: #666; font-variant-numeric: tabular-nums; }
+  #entries .terrain { margin-left: 10px; font-size: 12px; }
+  #maps .note { margin: 8px 0 0; color: #555; }
   #classes { position: fixed; top: 8px; right: 8px; max-height: 70vh; overflow: auto; padding: 4px 8px; background: rgba(255,255,255,.9); color: #222; border-radius: 4px; }
   #classes label { display: block; white-space: nowrap; }
 </style>
@@ -26,10 +36,16 @@
 </script>
 </head>
 <body>
+<button id="back" type="button" title="Back to the list of maps (Esc)" hidden>← Maps</button>
 <div id="counters">loading…</div>
 <div id="legend" hidden></div>
 <details id="classes" hidden></details>
-<div id="hint" hidden>Open a city file with <code>?file=/data/baked/&lt;area&gt;.city.parquet</code>, or drop one here.</div>
+<div id="maps" hidden>
+  <form id="dir-form"><label for="dir">Folder</label><input id="dir" type="text" spellcheck="false" autocomplete="off" placeholder="a link to a folder of city files"><button type="submit">Open</button></form>
+  <ul id="entries"></ul>
+  <p id="empty" class="note" hidden>No city files in this folder. Bake one with <code>citybake bake &lt;area&gt;</code>.</p>
+  <p class="note">Or drop a city file onto the page.</p>
+</div>
 <div id="error" hidden></div>
 <div id="strip" hidden>
   <span id="credit"></span> · Data: <a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL</a><br>
