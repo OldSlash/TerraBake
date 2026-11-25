@@ -58,27 +58,6 @@ sideways, up and down with the keyboard.
 - **WHEN** the user holds the forward key
 - **THEN** the camera moves forward over the map at a speed that grows with its height
 
-### Requirement: Credit and file identity on screen
-
-The viewer SHALL keep the credit line from the file's header, "Data: ODbL" with a link to
-the licence, and the SHA-256 of the loaded file one click away: a button in the
-bottom-right corner shows and hides them, and they cover no part of the map until it is
-pressed. In screenshot mode (`?still=1`) the viewer SHALL show them in a strip at the
-bottom of the page without a click, and SHALL not show the button.
-
-#### Scenario: Credit behind the button
-
-- **WHEN** any file is shown without `?still=1`
-- **THEN** no credit strip covers the map, the button is visible in the bottom-right
-  corner, and pressing it shows the attribution line, the licence link and the file's
-  SHA-256; pressing it again hides them
-
-#### Scenario: Credit visible
-
-- **WHEN** any file is shown with `?still=1`
-- **THEN** its attribution line and the licence link are visible at the bottom of the
-  page, the file's SHA-256 is shown beside them, and the button is not shown
-
 ### Requirement: Counters on screen
 
 The viewer SHALL show the frame rate, draw calls, triangles and the bytes of geometry it
@@ -416,8 +395,8 @@ SHALL draw exactly as before.
 #### Scenario: No terrain asked for
 
 - **WHEN** a view of Tokyo is shot without `?terrain`
-- **THEN** its image equals the accepted image of the same view pixel for pixel above the
-  credit strip
+- **THEN** its image equals the accepted image of the same view pixel for pixel over the
+  whole picture
 
 #### Scenario: Terrain file missing
 
@@ -528,8 +507,8 @@ is turned on. Without either it SHALL draw exactly as before.
 #### Scenario: No markings asked for
 
 - **WHEN** a view of Tokyo is shot without `?markings`
-- **THEN** its image equals the accepted image of the same view pixel for pixel above the
-  credit strip
+- **THEN** its image equals the accepted image of the same view pixel for pixel over the
+  whole picture
 
 ### Requirement: Which stretches carry markings
 
@@ -721,8 +700,8 @@ change.
 #### Scenario: Views without terrain unchanged
 
 - **WHEN** every named view is shot without terrain, with and without markings
-- **THEN** each image equals the newest accepted image of the same view above the credit
-  strip
+- **THEN** each image equals the newest accepted image of the same view over the whole
+  picture
 
 ### Requirement: Folder list from a folder link
 
@@ -1002,3 +981,20 @@ viewer leaves it out; its size factor SHALL be 0.8 + 0.4·(mix32(h) mod 1024)/10
 
 - **WHEN** a candidate falls inside a hole of a forest polygon
 - **THEN** no tree is placed there
+
+### Requirement: No credit on screen
+
+The viewer SHALL draw no credit line, licence link or file hash on the page, in any mode
+and for any file, city or terrain. The SHA-256 of the loaded city file SHALL be kept in the
+page's state for tools that need it.
+
+#### Scenario: Nothing written over the map
+
+- **WHEN** any file is shown, with or without `?still=1` and with or without terrain
+- **THEN** no attribution line, licence link or hash appears on the page, and no button
+  shows them
+
+#### Scenario: Hash for tools
+
+- **WHEN** a file has been read
+- **THEN** `window.viewerState.sha256` holds the SHA-256 of the loaded city file

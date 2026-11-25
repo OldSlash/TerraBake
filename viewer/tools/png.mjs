@@ -114,18 +114,6 @@ export function isBlank (image) {
 }
 
 /**
- * The credit strip, the bottom `rows` rows, is filled when more than 1 % of its pixels
- * differ from the strip's most common colour.
- */
-export function creditStripFilled (image, rows = 40) {
-  const { width, height, rgba } = image
-  const top = Math.max(0, height - rows)
-  const strip = { width, height: height - top, rgba: rgba.subarray(top * width * 4) }
-  const { backgroundShare } = colourStats(strip)
-  return 1 - backgroundShare > 0.01
-}
-
-/**
  * Number of pixels whose RGBA differs between two images of the same size, counting only
  * the rows above `rows` (all rows by default).
  */
