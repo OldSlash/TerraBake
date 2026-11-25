@@ -25,10 +25,11 @@ from citybake.geometry import (
     MULTIPOLYGON,
     POLYGON,
     finish_polygons,
+    project,
 )
 from citybake.layers.base import LayerOutput, RawLayer
 from citybake.layers.water import merge_in_box
-from citybake.projection import LocalProjection
+from citybake.projection import AreaProjection
 from citybake.settings import BakeSettings
 from citybake.timing import StepTimer
 from citymap.schema import LAND_USE_KINDS
@@ -120,7 +121,7 @@ def kinds_of(raw: RawLayer) -> np.ndarray:
 
 
 def bake(
-    raw: RawLayer, projection: LocalProjection, settings: BakeSettings, timer: StepTimer
+    raw: RawLayer, projection: AreaProjection, settings: BakeSettings, timer: StepTimer
 ) -> LayerOutput:
     dropped: Counter[str] = Counter()
     with timer.step("filter"):
@@ -138,7 +139,7 @@ def bake(
         dropped[DROP_WRONG_TYPE] = int((candidate & ~polygon & ~line & ~point).sum())
     with timer.step("project"):
         usable = np.flatnonzero(candidate & polygon)
-        projected = shapely.transform(geometries[usable], projection.forward_coords)
+        projected = project(geometries[usable], projection)
     polygons: list[np.ndarray] = []
     owners: list[np.ndarray] = []
     kinds: list[np.ndarray] = []

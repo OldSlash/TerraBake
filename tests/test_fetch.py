@@ -309,6 +309,46 @@ def test_the_five_area_files_load() -> None:
         assert 9_900 < width < 10_100 and 9_900 < height < 10_100, (key, width, height)
 
 
+def test_test_areas_have_their_box_centre_as_anchor_and_10_km() -> None:
+    for key in ("bangkok", "tokyo", "osaka", "kamikochi", "boston"):
+        area = load_area(REPO / "areas", key)
+        west, south, east, north = area.box.as_list()
+        assert area.anchor == pytest.approx(((west + east) / 2, (south + north) / 2), abs=1e-9)
+        assert area.size_m == (10_000.0, 10_000.0)
+    assert load_area(REPO / "areas", "tokyo").anchor == (139.753, 35.685)
+
+
+def test_defaults_from_the_box(tmp_path: Path) -> None:
+    (tmp_path / "x.toml").write_text(
+        'name = "X"\nbox = [10.0, 20.0, 10.01, 20.01]\n', encoding="utf-8"
+    )
+    area = load_area(tmp_path, "x")
+    assert area.anchor == pytest.approx((10.005, 20.005), abs=1e-12)
+    width, height = area.box.side_lengths_m(area.anchor)
+    assert area.size_m == (float(round(width)), float(round(height)))
+    assert 1_000 < width < 1_100 and 1_100 < height < 1_120
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        ("anchor = [9.99, 20.005]\n", "anchor"),
+        ("anchor = [10.005]\n", "anchor"),
+        ("size_m = [0, 100]\n", "size_m"),
+        ("size_m = [60000, 100]\n", "50 km"),
+    ],
+)
+def test_anchor_outside_the_box_and_bad_sizes_are_refused(
+    tmp_path: Path, extra: str, message: str
+) -> None:
+    (tmp_path / "x.toml").write_text(
+        'name = "X"\nbox = [10.0, 20.0, 10.01, 20.01]\n' + extra, encoding="utf-8"
+    )
+    with pytest.raises(CliError, match=message) as error:
+        load_area(tmp_path, "x")
+    assert "area x" in str(error.value)
+
+
 def test_area_dataclass_round_trip() -> None:
     area = Area("k", "K", Box(1.0, 2.0, 1.1, 2.1))
     assert area.box.as_list() == [1.0, 2.0, 1.1, 2.1]

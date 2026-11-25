@@ -1,0 +1,85 @@
+"""The tool that compares two folders of baked files (`tools/compare_bakes.py`)."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import shutil
+from pathlib import Path
+from types import ModuleType
+
+REPO = Path(__file__).resolve().parents[1]
+GOLDEN = REPO / "testdata" / "golden"
+
+
+def tool() -> ModuleType:
+    spec = importlib.util.spec_from_file_location(
+        "compare_bakes", REPO / "tools" / "compare_bakes.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def folders(tmp_path: Path) -> tuple[Path, Path]:
+    a, b = tmp_path / "a", tmp_path / "b"
+    for folder in (a, b):
+        folder.mkdir()
+        shutil.copy(GOLDEN / "full.city.parquet", folder / "full.city.parquet")
+        shutil.copy(GOLDEN / "full.terrain.parquet", folder / "full.terrain.parquet")
+        (folder / "full.NOTICE.txt").write_text("notice\n", encoding="utf-8")
+    report = {
+        "layers": {"buildings": {"read": 3}},
+        "figures": {"segments": {"placement_error_m": 0.01}},
+    }
+    (a / "full.report.json").write_text(
+        json.dumps({**report, "steps_seconds": {"read": 1.0}, "total_seconds": 2.0}),
+        encoding="utf-8",
+    )
+    (b / "full.report.json").write_text(
+        json.dumps(
+            {
+                **report,
+                "steps_seconds": {"read": 1.5},
+                "total_seconds": 3.0,
+                "memory": {"tracemalloc_peak": 5},
+                "figures": {"segments": {"placement_error_m": 0.02}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    return a, b
+
+
+def test_equal_folders_with_other_run_figures(tmp_path: Path) -> None:
+    a, b = folders(tmp_path)
+    assert tool().compare(a, b) == []
+    assert tool().main([str(a), str(b)]) == 0
+
+
+def test_one_byte_differs(tmp_path: Path) -> None:
+    a, b = folders(tmp_path)
+    notice = b / "full.NOTICE.txt"
+    notice.write_bytes(notice.read_bytes().replace(b"notice", b"Notice"))
+    problems = tool().compare(a, b)
+    assert len(problems) == 1 and problems[0].startswith("full.NOTICE.txt: SHA-256")
+    assert tool().main([str(a), str(b)]) == 1
+
+
+def test_report_differs_beyond_the_run(tmp_path: Path) -> None:
+    a, b = folders(tmp_path)
+    data = json.loads((b / "full.report.json").read_text(encoding="utf-8"))
+    data["layers"]["buildings"]["read"] = 4
+    (b / "full.report.json").write_text(json.dumps(data), encoding="utf-8")
+    assert tool().compare(a, b) == [
+        "full.report.json: the reports differ beyond the run's own figures"
+    ]
+
+
+def test_city_file_differs_names_the_first_dump_line(tmp_path: Path) -> None:
+    a, b = folders(tmp_path)
+    shutil.copy(GOLDEN / "buildings.city.parquet", b / "full.city.parquet")
+    problems = tool().compare(a, b)
+    assert len(problems) == 1
+    assert "first difference of the dumps at line" in problems[0]

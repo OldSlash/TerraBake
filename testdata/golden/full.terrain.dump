@@ -3,47 +3,51 @@ header area.key "example"
 header area.name "Example area"
 header attribution "Example credit for fine; Example credit for coarse"
 header block_m 6
+header block_min.0 -1
+header block_min.1 -1
 header blocks_x 2
 header box.0 10
 header box.1 50
 header box.2 f64:4024000d1b71758e
 header box.3 f64:40490001a36e2eb2
 header cell_m 2
+header extent_m.0 -4
+header extent_m.1 -2
+header extent_m.2 4
+header extent_m.3 4
+header first_point.0 -2
+header first_point.1 -1
 header format "cityterrain"
 header format_version 0
 header height_unit_m f64:3fb999999999999a
-header m_per_degree.0 f64:40f1814800000000
-header m_per_degree.1 f64:40fb260400000000
 header note.empty_list []
 header note.empty_object {}
 header note.text "a field no reader knows"
-header origin.0 10
-header origin.1 50
 header points_x 5
 header points_y 4
 header provider.fetched "2099-01-01"
 header provider.name "example"
 header provider.version "1"
 header row_groups.0.block 0
-header row_groups.0.crc32 1784424992
-header row_groups.0.length 252
+header row_groups.0.crc32 2871981807
+header row_groups.0.length 222
 header row_groups.0.rows 1
 header row_groups.0.start 4
 header row_groups.1.block 1
-header row_groups.1.crc32 4008414675
-header row_groups.1.length 242
+header row_groups.1.crc32 1089872605
+header row_groups.1.length 219
 header row_groups.1.rows 1
-header row_groups.1.start 256
+header row_groups.1.start 226
 header row_groups.2.block 2
-header row_groups.2.crc32 133886159
-header row_groups.2.length 218
+header row_groups.2.crc32 630929856
+header row_groups.2.length 249
 header row_groups.2.rows 1
-header row_groups.2.start 498
+header row_groups.2.start 445
 header row_groups.3.block 3
-header row_groups.3.crc32 619221998
-header row_groups.3.length 213
+header row_groups.3.crc32 2865021993
+header row_groups.3.length 264
 header row_groups.3.rows 1
-header row_groups.3.start 716
+header row_groups.3.start 694
 header settings.cell_m 2
 header settings.zstd_level 19
 header sources.0.credit "Example credit for fine"
@@ -64,9 +68,14 @@ header sources.1.name "Example elevation coarse"
 header sources.1.points 7
 header sources.1.producer "Example producer"
 header sources.1.resolution_m 30
+header system.ellipsoid "WGS84"
+header system.latitude_of_origin 50
+header system.longitude_of_origin 10
+header system.projection "transverse-mercator"
+header system.scale_factor 1
 header tool.name "citybake"
 header tool.version "0.1.0"
-block 0 points 3 3 min -25 max 30020 sum 89977 crc32 2498515116 sources 1:9
-block 1 points 2 3 min 0 max 12 sum 46 crc32 3113736245 sources 0:1 2:5
-block 2 points 3 1 min 1 max 3 sum 6 crc32 2967478931 sources 1:3
-block 3 points 2 1 min 4 max 5 sum 9 crc32 3602260385 sources 2:2
+block 0 points 2 1 min -25 max -20 sum -45 crc32 3434483187 sources 1:2
+block 1 points 3 1 min 0 max 9 sum 16 crc32 202932476 sources 1:1 2:2
+block 2 points 2 3 min -18 max 30010 sum 59999 crc32 2622998457 sources 1:6
+block 3 points 3 3 min 0 max 30020 sum 30068 crc32 4280688662 sources 0:1 1:3 2:5

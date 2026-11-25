@@ -35,6 +35,7 @@ from citymap.schema import (
     SPAN_FIELDS,
     LayerColumn,
     layer_name,
+    place_error,
 )
 from citymap.types import CityFile, LayerArrays, ListValues, RowGroupInfo
 from citymap.writer import chunk_range
@@ -63,6 +64,9 @@ def _header(metadata: Any) -> dict[str, Any]:
         raise CityFileError(f"not a city file: format is {header.get('format')!r}")
     if header.get("format_version") != FORMAT_VERSION:
         raise CityFileError(f"format version {header.get('format_version')!r} is not supported")
+    problem = place_error(header)
+    if problem is not None:
+        raise CityFileError(problem)
     return header
 
 

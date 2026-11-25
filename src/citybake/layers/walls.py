@@ -12,12 +12,14 @@ default"). Where a wall stands does not change its height.
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 from typing import Any
 
 import numpy as np
 import shapely
 
+from citybake import ieeemath
 from citybake.geometry import (
     DROP_INVALID,
     DROP_OUTSIDE,
@@ -30,7 +32,7 @@ from citybake.geometry import (
     bake_lines,
 )
 from citybake.layers.base import LayerOutput, RawLayer
-from citybake.projection import LocalProjection
+from citybake.projection import AreaProjection
 from citybake.settings import BakeSettings, WallSettings
 from citybake.timing import StepTimer
 from citymap.schema import HEIGHT_SOURCES, WALL_KINDS
@@ -70,7 +72,7 @@ def lengths_m(geometry: FlatGeometry, unit: float) -> np.ndarray:
         return np.zeros(features)
     x = geometry.x.astype(np.float64)
     y = geometry.y.astype(np.float64)
-    step = np.hypot(np.diff(x), np.diff(y)) * unit
+    step = ieeemath.norm(np.diff(x), np.diff(y)) * unit
     # a step from the last vertex of one part to the first of the next does not count
     step[geometry.vertex_offsets[1:-1] - 1] = 0.0
     vertex_part = np.repeat(np.arange(parts), np.diff(geometry.vertex_offsets))
@@ -80,7 +82,7 @@ def lengths_m(geometry: FlatGeometry, unit: float) -> np.ndarray:
 
 
 def bake(
-    raw: RawLayer, projection: LocalProjection, settings: BakeSettings, timer: StepTimer
+    raw: RawLayer, projection: AreaProjection, settings: BakeSettings, timer: StepTimer
 ) -> LayerOutput:
     walls_settings = settings.walls
     dropped: Counter[str] = Counter()
@@ -135,7 +137,7 @@ def bake(
         "read_by_class_and_type": _read_by(raw, np.flatnonzero(kept_class), read_types),
         "written_by_kind": {names[k]: int((out_kind == k).sum()) for k in names},
         "length_km_by_kind": {
-            names[k]: round(float(lengths[out_kind == k].sum()) / 1000, 3) for k in names
+            names[k]: round(math.fsum(lengths[out_kind == k].tolist()) / 1000, 3) for k in names
         },
         "by_kind_and_height_source": {
             names[k]: {

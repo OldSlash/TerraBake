@@ -14,7 +14,7 @@ from citymap.terrain import (
     block_points,
     decode_block,
     encode_block,
-    grid_points,
+    grid_over,
     is_terrain,
 )
 from golden_cities import GOLDEN
@@ -24,9 +24,14 @@ from handmade_parquet import Column, assemble
 NAMES = ["handmade", "full"]
 
 
-def header(**changes: object) -> dict:
+def header(points: tuple[int, int] = (2, 2), **changes: object) -> dict:
+    """A header for a grid of `points` (across, up) from the origin: its extent reaches
+    from (0, 0) to the last point."""
     out = {**base_header(), "sources": [_source("fine", 5.0, "bare-earth", None)]}
     out.update(changes)
+    cell = float(out["cell_m"])  # pyright: ignore[reportArgumentType]
+    if "extent_m" not in changes:
+        out["extent_m"] = [0.0, 0.0, (points[0] - 1) * cell, (points[1] - 1) * cell]
     return out
 
 
@@ -37,10 +42,11 @@ def test_header_read() -> None:
 
 
 def test_grid_over_a_10_km_box() -> None:
-    points_x, _ = grid_points(10_001.0, 10_001.0, 5.0)
-    assert points_x == 2002
-    assert (points_x - 1) * 5.0 == 10_005.0
-    assert grid_points(10.0, 10.0, 5.0) == (3, 3)
+    i0, j0, points_x, points_y = grid_over([-5000.0, -5000.0, 5000.0, 5000.0], 5.0)
+    assert (i0, j0) == (-1000, -1000) and points_x == points_y == 2001
+    assert (i0 + points_x - 1) * 5.0 == 5000.0
+    # an extent between grid lines: the grid reaches on or past its edges
+    assert grid_over([-12.0, 3.0, 7.0, 9.0], 5.0) == (-3, 0, 6, 3)
 
 
 def test_height_read_back() -> None:
@@ -50,13 +56,17 @@ def test_height_read_back() -> None:
 
 
 def test_last_block_narrower() -> None:
+    # i from -1000 to 1000, blocks of 400 points counted from the origin: columns -3 to 2,
+    # the first holding 200 points across and the last 201
     assert block_points(2000.0, 5.0) == 400
-    heights = np.zeros((3, 2002), dtype=int)
-    data = terrain_bytes(header(block_m=2000.0), heights, np.ones((3, 2002), dtype=int))
-    terrain = read_terrain(data)
-    assert terrain.header["blocks_x"] == 6
-    last = terrain_dump(terrain).splitlines()[-1]
-    assert last.startswith("block 5 points 2 3 ")
+    heights = np.zeros((3, 2001), dtype=int)
+    head = header(block_m=2000.0, extent_m=[-5000.0, 0.0, 5000.0, 10.0])
+    terrain = read_terrain(terrain_bytes(head, heights, np.ones((3, 2001), dtype=int)))
+    assert terrain.header["first_point"] == [-1000, 0]
+    assert terrain.header["block_min"] == [-3, 0] and terrain.header["blocks_x"] == 6
+    blocks = [line for line in terrain_dump(terrain).splitlines() if line.startswith("block ")]
+    assert blocks[0].startswith("block 0 points 200 3 ")
+    assert blocks[-1].startswith("block 5 points 201 3 ")
 
 
 def test_decoding_a_block() -> None:
@@ -95,8 +105,10 @@ def handmade_with(
         **base_header(),
         "format": "cityterrain",
         "format_version": 0,
+        "first_point": [0, 0],
         "points_x": 3,
         "points_y": 3,
+        "block_min": [0, 0],
         "blocks_x": 2,
         "sources": [_source("fine", 5.0, "bare-earth", 8)],
         **changes,
@@ -146,8 +158,12 @@ def test_absurd_grid_size_fails_before_reading() -> None:
 
 
 def test_grid_that_does_not_match_the_blocks_is_refused() -> None:
-    with pytest.raises(CityFileError, match="row groups for a grid"):
+    with pytest.raises(CityFileError, match="miss the extent"):
         read_terrain(handmade_with([1, 0], [15, -15], points_x=5, blocks_x=3))
+    with pytest.raises(CityFileError, match="block_min"):
+        read_terrain(handmade_with([1, 0], [15, -15], block_min=[1, 0]))
+    with pytest.raises(CityFileError, match="system"):
+        read_terrain(handmade_with([1, 0], [15, -15], system=None))
 
 
 def test_oversized_terrain_header_fails() -> None:

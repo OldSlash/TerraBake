@@ -18,27 +18,19 @@ be one JSON object under the key `cityterrain` in the file's key-value metadata,
 - **WHEN** a terrain file is read
 - **THEN** its header has `format` `cityterrain` and `format_version` 0
 
-### Requirement: Same plane as the city file
-
-The header SHALL hold `origin`, `m_per_degree` and `box` computed for the area exactly as
-the city file computes them, so that a reader can check that a terrain file and a city
-file belong together by comparing these three fields.
-
-#### Scenario: Files of one area
-
-- **WHEN** the city file and the terrain file of Tokyo are read
-- **THEN** their `origin`, `m_per_degree` and `box` are equal
-
 ### Requirement: A regular grid of points
 
-The header SHALL hold `cell_m`, `points_x` and `points_y`. Point (i, j) SHALL lie at
-x = i · `cell_m` and y = j · `cell_m` metres from the origin, for 0 ≤ i < `points_x` and
-0 ≤ j < `points_y`, and the points SHALL reach the box's east and north edges or beyond.
+The header SHALL hold `cell_m`, `first_point` (the integers i₀ and j₀), `points_x` and
+`points_y`. Point (i, j) SHALL lie at x = i · `cell_m` and y = j · `cell_m` metres from
+the origin of the file's system, for i₀ ≤ i < i₀ + `points_x` and j₀ ≤ j < j₀ + `points_y`,
+with i₀ = ⌊west / `cell_m`⌋, j₀ = ⌊south / `cell_m`⌋ of `extent_m`, and the last points
+SHALL lie on or beyond its east and north edges.
 
 #### Scenario: Grid over a 10 km box
 
-- **WHEN** a box 10 001 m wide is baked at a spacing of 5 m
-- **THEN** `points_x` is 2 002, and point 2 001 lies at 10 005 m
+- **WHEN** an area of 10 × 10 km around its anchor is baked at a spacing of 5 m
+- **THEN** `first_point` is [−1000, −1000], `points_x` and `points_y` are 2 001, and the
+  last point of a row lies at x = 5 000 m
 
 ### Requirement: Heights in units
 
@@ -53,15 +45,16 @@ integer times `height_unit_m`, above the vertical datum its source names.
 ### Requirement: Blocks of points
 
 The grid SHALL be split into square blocks of `block_m` metres, a whole multiple of
-`cell_m`, with `blocks_x` blocks per row. Block number b = by · `blocks_x` + bx SHALL hold
-the points with i from bx · k to the smaller of (bx + 1) · k and `points_x`, and j
-likewise, k being `block_m` / `cell_m`. Each block SHALL be one row and one row group, in
-increasing block number.
+`cell_m`, counted from the system's origin: with k = `block_m` / `cell_m`, block (b, c)
+holds the grid's points with ⌊i / k⌋ = b and ⌊j / k⌋ = c. With `block_min` = (b₀, c₀), the
+grid's south-west block, its number SHALL be (c − c₀) · `blocks_x` + (b − b₀). Each block
+SHALL be one row and one row group, in increasing block number.
 
 #### Scenario: Last block narrower
 
-- **WHEN** `points_x` is 2 002 and k is 400
-- **THEN** the blocks of the last column hold 2 points across
+- **WHEN** the grid's i runs from −1 000 to 1 000 and k is 400
+- **THEN** the block columns run from −3 to 2, the first holding 200 points across and the
+  last 201
 
 ### Requirement: Heights stored row-wise as differences
 
@@ -131,3 +124,19 @@ point count per source.
 
 - **WHEN** a terrain file is dumped by each reader
 - **THEN** the two outputs are equal byte for byte
+
+### Requirement: Same system as the city file
+
+The header SHALL hold `system` and `extent_m` as the city file of the same area holds
+them, and `box`, the box its tiles were fetched for. A reader SHALL tell that a terrain
+file and a city file belong together by comparing `system` and `extent_m`.
+
+#### Scenario: Files of one area
+
+- **WHEN** the city file and the terrain file of Tokyo are read
+- **THEN** their `system` and `extent_m` are equal
+
+#### Scenario: Files of two areas
+
+- **WHEN** the city file of Tokyo and the terrain file of Osaka are read
+- **THEN** their `system` objects differ

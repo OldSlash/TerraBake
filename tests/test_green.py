@@ -17,24 +17,26 @@ import shapely
 from shapely.errors import GEOSException
 from shapely.geometry import Point, Polygon
 
+from area_fixture import corner_projection
 from citybake.errors import CitybakeError
 from citybake.layers import green_areas, trees, water
 from citybake.layers.base import RawLayer
-from citybake.projection import LocalProjection
 from citybake.settings import BakeSettings, GreenSettings
 from citybake.timing import StepTimer
 
 REPO = Path(__file__).resolve().parents[1]
 BOX = (10.0, 50.0, 10.03, 50.02)
-PROJECTION = LocalProjection.for_box(*BOX)
+PROJECTION = corner_projection(BOX)
 SETTINGS = BakeSettings(
     tolerances_m={"buildings": 0.3, "segments": 1.0, "water": 1.0, "green": 2.0}
 )
 
 
 def box_m(x0: float, y0: float, x1: float, y1: float) -> Polygon:
-    lon, lat = PROJECTION.inverse(np.array([x0, x1]), np.array([y0, y1]))
-    return shapely.box(lon[0], lat[0], lon[1], lat[1])
+    """A rectangle given in metres from the box's south-west corner, in degrees: each
+    corner converted, since a box straight in degrees is turned slightly in the projection."""
+    lon, lat = PROJECTION.inverse(np.array([x0, x1, x1, x0]), np.array([y0, y0, y1, y1]))
+    return Polygon(np.column_stack([lon, lat]))
 
 
 def row(

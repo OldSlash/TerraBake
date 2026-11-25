@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from citybake.projection import LocalProjection
+from citybake.projection import AreaProjection
 from citybake.terrain import round_units
 from citybake_cli.errors import CliError
 from citybake_cli.terrain_bake import decode_gsi, run_terrain_bake
@@ -114,9 +114,10 @@ def test_gap_in_the_finest_level(server: TileServer, tmp_path: Path) -> None:
     east = terrain.sources[:, -3]
     assert set(west.tolist()) == {keys.index("gsi-dem5a") + 1}
     assert set(east.tolist()) == {keys.index("gsi-dem1a") + 1}
-    projection = LocalProjection.for_box(*box_of(JAPAN))
-    lon = projection.west + 5.0 / projection.m_x  # point (1, 0)
-    expected = slope(np.array([lon]), np.array([projection.south]))[0]
+    projection = AreaProjection.for_box(box_of(JAPAN))
+    i0, j0 = terrain.header["first_point"]
+    lon, lat = projection.inverse(np.array([(i0 + 1) * 5.0]), np.array([j0 * 5.0]))  # point (1, 0)
+    expected = slope(lon, lat)[0]
     assert terrain.heights[0, 1] * 0.1 == pytest.approx(expected, abs=0.06)
 
 
@@ -153,7 +154,8 @@ def test_tokyo_credit_and_notice(server: TileServer, tmp_path: Path) -> None:
         "points:",
         "Provider: gsi",
         "Fetched: 2099-01-02",
-        "Map box",
+        "Box of the fetched tiles",
+        "centred on the anchor",
         "tool: citybake",
         "settings:",
     ):
@@ -215,11 +217,36 @@ def test_two_bakes(server: TileServer, tmp_path: Path) -> None:
     assert first == second
 
 
-def test_same_plane_as_the_city_file(server: TileServer, tmp_path: Path) -> None:
+def test_same_system_as_the_city_file(server: TileServer, tmp_path: Path) -> None:
     serve_japan(server)
     run(server, tmp_path, [JAPAN])
     terrain = read_terrain(bake(server, tmp_path, JAPAN.key))
-    projection = LocalProjection.for_box(*box_of(JAPAN))
-    assert terrain.header["origin"] == [projection.west, projection.south]
-    assert terrain.header["m_per_degree"] == [projection.m_x, projection.m_y]
+    projection = AreaProjection.for_box(box_of(JAPAN))
+    assert terrain.header["system"] == projection.system()
+    assert terrain.header["extent_m"] == list(projection.extent)
     assert terrain.header["box"] == list(box_of(JAPAN))
+
+
+def test_area_larger_than_its_fetch(server: TileServer, tmp_path: Path) -> None:
+    serve_japan(server)
+    run(server, tmp_path, [JAPAN])
+    west, south, east, north = box_of(JAPAN)
+    areas = tmp_path / "areas"
+    areas.mkdir()
+    # widened after the fetch: the area's east edge lies a kilometre past the fetched tiles
+    (areas / f"{JAPAN.key}.toml").write_text(
+        f'name = "Wide"\nbox = [{west}, {south}, {east}, {north}]\n'
+        f"anchor = [{(west + east) / 2}, {(south + north) / 2}]\nsize_m = [4000, 1000]\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(CliError, match="fetch-terrain") as error:
+        run_terrain_bake(
+            JAPAN.key,
+            tmp_path,
+            settings(server),
+            tmp_path / "bake.toml",
+            log=lambda _: None,
+            areas_dir=areas,
+        )
+    assert JAPAN.key in str(error.value) and "--force" in str(error.value)
+    assert not (tmp_path / "baked" / f"{JAPAN.key}.terrain.parquet").exists()

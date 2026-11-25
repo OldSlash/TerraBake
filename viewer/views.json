@@ -13,7 +13,7 @@
     "cam": {
      "lon": 100.52,
      "lat": 13.745,
-     "distance": 17669,
+     "distance": 17678,
      "heading": 315,
      "tilt": 45
     }
@@ -25,8 +25,8 @@
      "id": "12d74198-d692-4efa-9fc2-77c3fa671e48",
      "name": "สะพานพระพุทธยอดฟ้า",
      "name_en": "Memorial Bridge",
-     "lon": 100.49757136657624,
-     "lat": 13.73928282896415,
+     "lon": 100.49757137561258,
+     "lat": 13.739282862068134,
      "target": "nearest point",
      "metres_from_reference": 1
     },
@@ -45,8 +45,8 @@
      "id": "0705740c-1ba1-4dba-880a-cc9e5baa4c11",
      "name": "สะพานพระราม 8",
      "name_en": "Rama VIII Bridge",
-     "lon": 100.4967694441251,
-     "lat": 13.769214776716439,
+     "lon": 100.4967692573663,
+     "lat": 13.769214882095659,
      "target": "nearest point",
      "metres_from_reference": 4
     },
@@ -65,8 +65,8 @@
      "id": "98a60ef0-4142-439f-8c40-699021d6810f",
      "name": "รถไฟฟ้าบีทีเอส สายสุขุมวิท",
      "name_en": "BTS Sukhumvit Line",
-     "lon": 100.56025969414415,
-     "lat": 13.737142818681608,
+     "lon": 100.56025961457546,
+     "lat": 13.737142875656625,
      "target": "nearest point",
      "metres_from_reference": 2
     },
@@ -85,8 +85,8 @@
      "id": "98a60ef0-4142-439f-8c40-699021d6810f",
      "name": "รถไฟฟ้าบีทีเอส สายสุขุมวิท",
      "name_en": "BTS Sukhumvit Line",
-     "lon": 100.56025969414415,
-     "lat": 13.737142818681608,
+     "lon": 100.56025961457546,
+     "lat": 13.737142875656625,
      "target": "nearest point",
      "metres_from_reference": 2
     },
@@ -105,8 +105,8 @@
      "id": "1c364119-845b-450d-b5b8-ebe417c807d3",
      "name": "ทางพิเศษเฉลิมมหานคร",
      "name_en": "Chaloem Mahanakhon Expressway",
-     "lon": 100.55167575569276,
-     "lat": 13.731849560380127,
+     "lon": 100.551675757965,
+     "lat": 13.731849555018956,
      "target": "nearest point",
      "metres_from_reference": 0
     },
@@ -125,13 +125,13 @@
      "id": "700b44c5-dc8a-3865-aefe-126ae48810c9",
      "name": "คลองแสนแสบ",
      "name_en": "Khlong Saen Saep",
-     "lon": 100.54084450681223,
-     "lat": 13.749423390563445,
+     "lon": 100.54084644456142,
+     "lat": 13.74942321029312,
      "target": "nearest point",
-     "metres_from_reference": 176
+     "metres_from_reference": 175
     },
     "cam": {
-     "lon": 100.540845,
+     "lon": 100.540846,
      "lat": 13.749423,
      "distance": 900,
      "heading": 90,
@@ -145,10 +145,10 @@
      "id": "b6762f24-4229-34dc-8ce4-02496bd08ebb",
      "name": "สนามหลวง",
      "name_en": "Sanam Luang",
-     "lon": 100.4930693,
-     "lat": 13.755161600000001,
+     "lon": 100.49306929366047,
+     "lat": 13.755161597798223,
      "target": "box centre",
-     "metres_from_reference": 686
+     "metres_from_reference": 682
     },
     "cam": {
      "lon": 100.493069,
@@ -174,7 +174,7 @@
     "cam": {
      "lon": 139.753,
      "lat": 35.685,
-     "distance": 17641,
+     "distance": 17678,
      "heading": 315,
      "tilt": 45
     }
@@ -186,8 +186,8 @@
      "id": "b368476f-d7e3-37b8-a49b-9d5276564fc3",
      "name": "皇居",
      "name_en": "Imperial Palace",
-     "lon": 139.75083210000003,
-     "lat": 35.6838556,
+     "lon": 139.75083210273797,
+     "lat": 35.68385559300602,
      "target": "box centre",
      "metres_from_reference": 0
     },
@@ -206,8 +206,8 @@
      "id": "66b8f478-5030-449a-8f4d-227c4492fd29",
      "name": "東京駅丸の内駅舎",
      "name_en": "Tokyo Station Marunouchu Building",
-     "lon": 139.76598265,
-     "lat": 35.6811816,
+     "lon": 139.76598258966294,
+     "lat": 35.68118161586911,
      "target": "box centre",
      "metres_from_reference": 55
     },
@@ -226,8 +226,8 @@
      "id": "26526acd-d251-4cc9-9ad9-0397f52cd382",
      "name": "首都高速都心環状線",
      "name_en": "Shuto Expressway Inner Circular Route",
-     "lon": 139.7773928763163,
-     "lat": 35.68229876075796,
+     "lon": 139.77739287069377,
+     "lat": 35.68229875216749,
      "target": "nearest point",
      "metres_from_reference": 0
     },
@@ -246,8 +246,8 @@
      "id": "8fd87d4f-481f-4eb8-a01d-db453a9b4665",
      "name": "丸の内ビルディング",
      "name_en": "Marunouchi Building",
-     "lon": 139.7638078,
-     "lat": 35.68105425,
+     "lon": 139.7638078003896,
+     "lat": 35.681054248987145,
      "target": "box centre",
      "metres_from_reference": 0
     },
@@ -266,8 +266,8 @@
      "id": "b79bf96c-de24-4d25-8070-d7116d03dd85",
      "name": "首都高速都心環状線",
      "name_en": "Inner Circular Route",
-     "lon": 139.745671169825,
-     "lat": 35.68876928996831,
+     "lon": 139.74567127331343,
+     "lat": 35.68876939200625,
      "target": "nearest point",
      "metres_from_reference": 3
     },
@@ -286,8 +286,8 @@
      "id": "eaeed60b-6f67-4f36-8a0e-eff91fb94029",
      "name": "首都高速都心環状線",
      "name_en": null,
-     "lon": 139.76247412037932,
-     "lat": 35.662957856923796,
+     "lon": 139.76247410968884,
+     "lat": 35.66295784342195,
      "target": "nearest point",
      "metres_from_reference": 0
     },
@@ -306,8 +306,8 @@
      "id": "de3f01a1-d8f3-3fda-87ce-c7b4dffc8f58",
      "name": "皇居東御苑",
      "name_en": "The East Gardens of the Imperial Palace",
-     "lon": 139.7571878,
-     "lat": 35.686472050000006,
+     "lon": 139.7571878295729,
+     "lat": 35.686472061283084,
      "target": "box centre",
      "metres_from_reference": 0
     },
@@ -326,14 +326,14 @@
      "id": "b2238d14-944d-3045-bce6-0bc544b85610",
      "name": "青山霊園",
      "name_en": "Aoyama Cemetery",
-     "lon": 139.72154805,
-     "lat": 35.665759800000004,
+     "lon": 139.72154861954365,
+     "lat": 35.66575940084389,
      "target": "box centre",
      "metres_from_reference": 0
     },
     "cam": {
-     "lon": 139.721548,
-     "lat": 35.66576,
+     "lon": 139.721549,
+     "lat": 35.665759,
      "distance": 1300,
      "heading": 0,
      "tilt": 50
@@ -347,7 +347,7 @@
      "name": "月島駅",
      "name_en": null,
      "lon": 139.7839549,
-     "lat": 35.6638836,
+     "lat": 35.66388359999969,
      "target": "nearest point",
      "metres_from_reference": 170
     },
@@ -366,14 +366,14 @@
      "id": "b75968fe-af0a-4f21-84e6-ac69a35aa4b3",
      "name": "晴海通り",
      "name_en": "Harumi-dori Avenue",
-     "lon": 139.76297467155612,
-     "lat": 35.67277655648184,
+     "lon": 139.7629753329993,
+     "lat": 35.672776113611654,
      "target": "nearest point",
      "metres_from_reference": 18
     },
     "cam": {
      "lon": 139.762975,
-     "lat": 35.672777,
+     "lat": 35.672776,
      "distance": 250,
      "heading": 315,
      "tilt": 50
@@ -395,7 +395,7 @@
     "cam": {
      "lon": 135.505,
      "lat": 34.686,
-     "distance": 17653,
+     "distance": 17678,
      "heading": 315,
      "tilt": 45
     }
@@ -408,9 +408,9 @@
      "name": "中之島",
      "name_en": "Nakanoshima",
      "lon": 135.4971847,
-     "lat": 34.6930063,
+     "lat": 34.693006299999695,
      "target": "nearest point",
-     "metres_from_reference": 350
+     "metres_from_reference": 348
     },
     "cam": {
      "lon": 135.497185,
@@ -427,14 +427,14 @@
      "id": "731cd7b5-60d6-3874-96b1-3e9863d6e7d0",
      "name": "大阪城公園",
      "name_en": "Osaka Castle Park",
-     "lon": 135.5272524,
-     "lat": 34.68657615,
+     "lon": 135.527251739201,
+     "lat": 34.68657662894708,
      "target": "box centre",
      "metres_from_reference": 0
     },
     "cam": {
      "lon": 135.527252,
-     "lat": 34.686576,
+     "lat": 34.686577,
      "distance": 1600,
      "heading": 0,
      "tilt": 45
@@ -447,8 +447,8 @@
      "id": "a6817014-0c22-3699-9d21-d1defe80519d",
      "name": "道頓堀川",
      "name_en": "Dotonbori River",
-     "lon": 135.5015690071378,
-     "lat": 34.66906153988965,
+     "lon": 135.50156901663743,
+     "lat": 34.66906154056158,
      "target": "nearest point",
      "metres_from_reference": 4
     },
@@ -467,14 +467,14 @@
      "id": "731cd7b5-60d6-3874-96b1-3e9863d6e7d0",
      "name": "大阪城公園",
      "name_en": "Osaka Castle Park",
-     "lon": 135.5272524,
-     "lat": 34.68657615,
+     "lon": 135.527251739201,
+     "lat": 34.68657662894708,
      "target": "box centre",
      "metres_from_reference": 0
     },
     "cam": {
      "lon": 135.527252,
-     "lat": 34.686576,
+     "lat": 34.686577,
      "distance": 750,
      "heading": 0,
      "tilt": 58
@@ -487,8 +487,8 @@
      "id": "146d15b3-71ce-4d3e-a3f8-919c5e90f524",
      "name": "湊町出口",
      "name_en": null,
-     "lon": 135.4955369135996,
-     "lat": 34.66797107984538,
+     "lon": 135.49553658172232,
+     "lat": 34.66797105465632,
      "target": "nearest point",
      "metres_from_reference": 37
     },
@@ -507,8 +507,8 @@
      "id": "65c6dd45-8c38-4530-95bd-2edff04a5ed6",
      "name": "阪神高速2号淀川左岸線",
      "name_en": "Hanshin Expressway Route 2 Yodogawa-Sagan Line",
-     "lon": 135.46420127064187,
-     "lat": 34.69449815311424,
+     "lon": 135.464201261893,
+     "lat": 34.694498149085156,
      "target": "nearest point",
      "metres_from_reference": 0
     },
@@ -527,14 +527,14 @@
      "id": "48ec4f14-4dae-4747-bccd-5e6ba82d5752",
      "name": "京阪電気鉄道中之島線",
      "name_en": null,
-     "lon": 135.50750950398321,
-     "lat": 34.69242463825366,
+     "lon": 135.507510200733,
+     "lat": 34.6924243966241,
      "target": "nearest point",
      "metres_from_reference": 21
     },
     "cam": {
      "lon": 135.50751,
-     "lat": 34.692425,
+     "lat": 34.692424,
      "distance": 420,
      "heading": 90,
      "tilt": 62
@@ -547,14 +547,14 @@
      "id": "721e6684-ecb2-35a3-8e66-ab22660cfec5",
      "name": "安治川",
      "name_en": "Ajigawa River",
-     "lon": 135.4583220590495,
-     "lat": 34.676248431259104,
+     "lon": 135.4583512071801,
+     "lat": 34.67625833270925,
      "target": "nearest point",
-     "metres_from_reference": 917
+     "metres_from_reference": 914
     },
     "cam": {
-     "lon": 135.458322,
-     "lat": 34.676248,
+     "lon": 135.458351,
+     "lat": 34.676258,
      "distance": 1800,
      "heading": 270,
      "tilt": 50
@@ -567,8 +567,8 @@
      "id": "a6817014-0c22-3699-9d21-d1defe80519d",
      "name": "道頓堀川",
      "name_en": "Dotonbori River",
-     "lon": 135.5015690071378,
-     "lat": 34.66906153988965,
+     "lon": 135.50156901663743,
+     "lat": 34.66906154056158,
      "target": "nearest point",
      "metres_from_reference": 4
     },
@@ -596,7 +596,7 @@
     "cam": {
      "lon": 137.64,
      "lat": 36.26,
-     "distance": 17640,
+     "distance": 17678,
      "heading": 315,
      "tilt": 45
     }
@@ -608,8 +608,8 @@
      "id": "15d9e8eb-7aac-4dd8-83e3-962f904a8c05",
      "name": "河童橋",
      "name_en": "Kappa Bridge",
-     "lon": 137.63784105120504,
-     "lat": 36.24884134263794,
+     "lon": 137.63784104464372,
+     "lat": 36.248841345981965,
      "target": "nearest point",
      "metres_from_reference": 0
     },
@@ -629,7 +629,7 @@
      "name": "大正池",
      "name_en": "Taisho Pond",
      "lon": 137.61865,
-     "lat": 36.22873,
+     "lat": 36.228729999999715,
      "target": "nearest point",
      "metres_from_reference": 0
     },
@@ -649,9 +649,9 @@
      "name": "自然研究路",
      "name_en": null,
      "lon": 137.6598099,
-     "lat": 36.2522691,
+     "lat": 36.25226909999971,
      "target": "nearest point",
-     "metres_from_reference": 1330
+     "metres_from_reference": 1331
     },
     "cam": {
      "lon": 137.65981,
@@ -668,8 +668,8 @@
      "id": "2d640d8b-15ee-3fcc-9a9c-4d6cd96b92bb",
      "name": "六百沢",
      "name_en": null,
-     "lon": 137.65331394274332,
-     "lat": 36.251597472380844,
+     "lon": 137.65331393685284,
+     "lat": 36.25159745125238,
      "target": "nearest point",
      "metres_from_reference": 1
     },
@@ -688,8 +688,8 @@
      "id": "7c97deb5-aad1-48db-b77a-f066e217687e",
      "name": "上高地公園線",
      "name_en": null,
-     "lon": 137.61363090840968,
-     "lat": 36.22343059290041,
+     "lon": 137.61363074601314,
+     "lat": 36.22343069974465,
      "target": "nearest point",
      "metres_from_reference": 4
     },
@@ -717,7 +717,7 @@
     "cam": {
      "lon": -71.07,
      "lat": 42.355,
-     "distance": 17625,
+     "distance": 17678,
      "heading": 315,
      "tilt": 45
     }
@@ -729,8 +729,8 @@
      "id": "1666f036-70fc-4ea9-bea6-92643639f024",
      "name": "One Financial Center",
      "name_en": null,
-     "lon": -71.05640930000001,
-     "lat": 42.3523435,
+     "lon": -71.0564092899676,
+     "lat": 42.35234352194118,
      "target": "box centre",
      "metres_from_reference": 0
     },
@@ -749,8 +749,8 @@
      "id": "ef23d431-de5b-3fc8-88ff-3915047c1d6b",
      "name": "Boston Common",
      "name_en": null,
-     "lon": -71.0656548,
-     "lat": 42.35504225,
+     "lon": -71.06565489865716,
+     "lat": 42.35504232849178,
      "target": "box centre",
      "metres_from_reference": 0
     },
@@ -769,8 +769,8 @@
      "id": "a9766785-29ab-43ed-ab94-935b1e6b7a85",
      "name": "Longfellow Bridge",
      "name_en": null,
-     "lon": -71.07459232190104,
-     "lat": 42.36151480131246,
+     "lon": -71.07459237713782,
+     "lat": 42.3615148064345,
      "target": "nearest point",
      "metres_from_reference": 6
     },
@@ -789,14 +789,14 @@
      "id": "bd2ca5d6-6b28-4149-b06b-9d32d954dd2b",
      "name": "Commonwealth Avenue",
      "name_en": null,
-     "lon": -71.08119164664838,
-     "lat": 42.35088647269634,
+     "lon": -71.08119041176845,
+     "lat": 42.35088680816044,
      "target": "nearest point",
      "metres_from_reference": 46
     },
     "cam": {
-     "lon": -71.081192,
-     "lat": 42.350886,
+     "lon": -71.08119,
+     "lat": 42.350887,
      "distance": 900,
      "heading": 300,
      "tilt": 55
@@ -809,14 +809,14 @@
      "id": "bd2ca5d6-6b28-4149-b06b-9d32d954dd2b",
      "name": "Commonwealth Avenue",
      "name_en": null,
-     "lon": -71.08119164664838,
-     "lat": 42.35088647269634,
+     "lon": -71.08119041176845,
+     "lat": 42.35088680816044,
      "target": "nearest point",
      "metres_from_reference": 46
     },
     "cam": {
-     "lon": -71.081192,
-     "lat": 42.350886,
+     "lon": -71.08119,
+     "lat": 42.350887,
      "distance": 250,
      "heading": 300,
      "tilt": 50

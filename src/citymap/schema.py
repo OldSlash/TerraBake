@@ -6,7 +6,9 @@ same facts for the writer and the reader.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
+from typing import Any
 
 import pyarrow as pa
 
@@ -229,9 +231,10 @@ MARKINGS = {
 REQUIRED_HEADER = (
     "unit_m",
     "block_m",
-    "origin",
-    "m_per_degree",
+    "system",
+    "extent_m",
     "box",
+    "block_min",
     "blocks_x",
     "release",
     "license",
@@ -239,6 +242,46 @@ REQUIRED_HEADER = (
     "tool",
     "settings",
 )
+
+
+# The one coordinate system a file may name, and the fields of its header object.
+PROJECTION = "transverse-mercator"
+ELLIPSOID = "WGS84"
+SYSTEM_NUMBERS = ("longitude_of_origin", "latitude_of_origin", "scale_factor")
+
+
+def place_error(header: dict[str, Any]) -> str | None:
+    """What is wrong with the header's coordinate system, extent or block grid, naming the
+    field, or None. A file baked before the anchored system has no `system`."""
+    system = header.get("system")
+    if not isinstance(system, dict):
+        return "header has no system (the file's coordinate system)"
+    if system.get("projection") != PROJECTION or system.get("ellipsoid") != ELLIPSOID:  # pyright: ignore[reportUnknownMemberType]
+        return f"system is not the {PROJECTION} on {ELLIPSOID}"
+    for name in SYSTEM_NUMBERS:
+        value = system.get(name)  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+        if not _finite(value):
+            return f"system.{name} is not a number"
+    extent = header.get("extent_m")
+    if not (isinstance(extent, list) and len(extent) == 4 and all(_finite(v) for v in extent)):  # pyright: ignore[reportUnknownArgumentType, reportUnknownVariableType]
+        return "header has no extent_m of four numbers"
+    if not (extent[0] < extent[2] and extent[1] < extent[3]):
+        return "extent_m is empty or inverted"
+    first = header.get("block_min")
+    if not (isinstance(first, list) and len(first) == 2 and all(_whole(v) for v in first)):  # pyright: ignore[reportUnknownArgumentType, reportUnknownVariableType]
+        return "header has no block_min of two whole numbers"
+    columns = header.get("blocks_x")
+    if not (isinstance(columns, int) and not isinstance(columns, bool) and columns >= 1):
+        return "header has no blocks_x of at least 1"
+    return None
+
+
+def _finite(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _whole(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def layer_name(code: int) -> str:

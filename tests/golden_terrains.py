@@ -39,8 +39,14 @@ def _source(key: str, resolution: float, kind: str, points: int | None) -> dict[
 
 def base_header() -> dict[str, Any]:
     return {
-        "origin": [10.0, 50.0],
-        "m_per_degree": [71700.5, 111200.25],
+        "system": {
+            "projection": "transverse-mercator",
+            "ellipsoid": "WGS84",
+            "longitude_of_origin": 10.0,
+            "latitude_of_origin": 50.0,
+            "scale_factor": 1.0,
+        },
+        "extent_m": [0.0, 0.0, 10.0, 10.0],
         "box": [10.0, 50.0, 10.0001, 50.00008],
         "cell_m": 5.0,
         "height_unit_m": 0.1,
@@ -57,8 +63,10 @@ def handmade_bytes() -> bytes:
         **base_header(),
         "format": "cityterrain",
         "format_version": 0,
+        "first_point": [0, 0],
         "points_x": 3,
         "points_y": 3,
+        "block_min": [0, 0],
         "blocks_x": 2,
         "sources": [_source("fine", 5.0, "bare-earth", 8)],
     }
@@ -83,6 +91,9 @@ def handmade_bytes() -> bytes:
 def full_grid() -> tuple[dict[str, Any], np.ndarray, np.ndarray]:
     header = {
         **base_header(),
+        # a grid around the origin: points i from -2 to 2 and j from -1 to 2, blocks of 3
+        # points counted from the origin, so the first column and row of blocks are narrower
+        "extent_m": [-4.0, -2.0, 4.0, 4.0],
         "box": [10.0, 50.0, 10.0001, 50.00005],
         "cell_m": 2.0,
         "block_m": 6.0,

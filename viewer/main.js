@@ -20,6 +20,7 @@ import { landUseGeometry, surfaceClearance } from './landuse.js'
 import { ORDER } from './order.js'
 import { WATER_LINE_KINDS } from './reader.js'
 import { parseParams, findView, cameraPose, layerDrawn, checkTerrainStep, terrainMismatch, treeGrid } from './params.js'
+import { forwardOf } from './projection.js'
 import { readTerrain } from './terrain.js'
 import { Ground, cutToGround, liftToGround, buildingBases, segmentBases, levelLine, LEVEL, FACE_COLOUR } from './drape.js'
 import { markingGeometry } from './markings.js'
@@ -64,7 +65,7 @@ function makeRenderer () {
   return renderer
 }
 
-function ground (width, height, surface = null) {
+function ground (extent, surface = null) {
   let geometry
   if (surface) {
     const mesh = surface.mesh()
@@ -73,9 +74,10 @@ function ground (width, height, surface = null) {
     geometry.setAttribute('color', new THREE.BufferAttribute(mesh.colours, 3, true))
     geometry.setIndex(new THREE.BufferAttribute(mesh.index, 1))
   } else {
-    geometry = new THREE.PlaneGeometry(width, height)
+    const [west, south, east, north] = extent
+    geometry = new THREE.PlaneGeometry(east - west, north - south)
     geometry.rotateX(-Math.PI / 2)
-    geometry.translate(width / 2, 0, -height / 2)
+    geometry.translate((west + east) / 2, 0, -(south + north) / 2)
   }
   // depth is written except where a trench's opening marked the stencil buffer
   const material = new THREE.MeshBasicMaterial({
@@ -529,10 +531,13 @@ async function main () {
   const city = await readCity(buffer)
   const header = city.header
   const unit = header.unit_m
-  const [mx, my] = header.m_per_degree
-  const [west, south, east, north] = header.box
-  const width = (east - west) * mx
-  const height = (north - south) * my
+  // the reader refused a file without `system` and `extent_m`; vertices are used as they
+  // are, only a camera given in degrees goes through the projection
+  const forward = forwardOf(header.system)
+  const extent = header.extent_m
+  const [west, south, east, north] = extent
+  const width = east - west
+  const height = north - south
 
   let surface = null
   if (params.terrain) {
@@ -550,7 +555,7 @@ async function main () {
   const sun = new THREE.DirectionalLight(0xffffff, 1.6)
   sun.position.set(-0.5, 1.0, 0.35)
   scene.add(sun)
-  scene.add(ground(width, height, surface))
+  scene.add(ground(extent, surface))
 
   const wanted = params.layers
   let geometryBytes = 0
@@ -664,9 +669,9 @@ async function main () {
   if (params.view) cam = findView(views, areaKey, params.view).cam
   if (!cam) {
     const overview = views[areaKey] && views[areaKey].views.overview
-    cam = overview ? overview.cam : { lon: (west + east) / 2, lat: (south + north) / 2, distance: 1.4 * Math.hypot(width, height), heading: 315, tilt: 45 }
+    cam = overview ? overview.cam : { x: (west + east) / 2, y: (south + north) / 2, distance: 1.4 * Math.hypot(width, height), heading: 315, tilt: 45 }
   }
-  const pose = cameraPose(cam, header.origin, header.m_per_degree, surface ? (x, y) => surface.heightAt(x, y) : null)
+  const pose = cameraPose(cam, forward, surface ? (x, y) => surface.heightAt(x, y) : null)
   camera.position.set(...pose.position)
   const controls = new MapControls(camera, renderer.domElement)
   controls.enableDamping = false

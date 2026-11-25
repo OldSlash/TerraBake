@@ -177,7 +177,14 @@ def _run_bake(args: argparse.Namespace) -> int:
 
     layers = [n.strip() for n in args.layers.split(",") if n.strip()] if args.layers else None
     for key in _area_keys(args):
-        run_bake(key, args.data_dir, args.settings, layers=layers, write_ids=args.ids)
+        run_bake(
+            key,
+            args.data_dir,
+            args.settings,
+            layers=layers,
+            write_ids=args.ids,
+            areas_dir=args.areas_dir,
+        )
     return 0
 
 
@@ -202,7 +209,7 @@ def _run_bake_terrain(args: argparse.Namespace) -> int:
 
     settings = load_terrain_settings(args.settings)
     for key in _area_keys(args):
-        run_terrain_bake(key, args.data_dir, settings, args.bake_settings)
+        run_terrain_bake(key, args.data_dir, settings, args.bake_settings, areas_dir=args.areas_dir)
     return 0
 
 

@@ -5,7 +5,7 @@
 import { parquetMetadata, parquetRead } from './vendor/hyparquet/src/index.js'
 import {
   CityFileError, crc32, compressors, num, isInt, chunkRange, checkRawFooter, checkFooter,
-  schemaLeaves, leaves, byCodePoint, dumpValue, MAX_HEADER_BYTES, MAX_ROW_GROUPS, MAX_GROUP_BYTES
+  schemaLeaves, leaves, byCodePoint, dumpValue, placeError, MAX_HEADER_BYTES, MAX_ROW_GROUPS, MAX_GROUP_BYTES
 } from './reader.js'
 
 export const TERRAIN_FORMAT = 'cityterrain'
@@ -28,16 +28,37 @@ export function blockPoints (blockM, cellM) {
   return k
 }
 
-/** The blocks of a grid in file order: { number, x0, y0, nx, ny } in points. */
-export function terrainBlocks (pointsX, pointsY, k) {
-  const blocksX = Math.ceil(pointsX / k)
-  const blocksY = Math.ceil(pointsY / k)
+/** The grid over an extent (west, south, east, north in metres from the origin):
+ * { i0, j0, pointsX, pointsY }, its first point on or before the west and south edges at a
+ * whole multiple of the spacing, its last on or beyond the east and north edges; the same
+ * rule as the Python writer. */
+export function gridOver (extent, cell) {
+  const [west, south, east, north] = extent
+  const i0 = Math.floor(west / cell + 1e-9)
+  const j0 = Math.floor(south / cell + 1e-9)
+  return { i0, j0, pointsX: Math.ceil(east / cell - 1e-9) - i0 + 1, pointsY: Math.ceil(north / cell - 1e-9) - j0 + 1 }
+}
+
+/** The blocks of k points a side, counted from the origin, that a grid starting at point
+ * (i0, j0) touches: { first: [b0, c0], blocksX, blocksY }. */
+export function blockGrid (i0, j0, pointsX, pointsY, k) {
+  const b0 = Math.floor(i0 / k)
+  const c0 = Math.floor(j0 / k)
+  return { first: [b0, c0], blocksX: Math.floor((i0 + pointsX - 1) / k) - b0 + 1, blocksY: Math.floor((j0 + pointsY - 1) / k) - c0 + 1 }
+}
+
+/** The blocks of a grid in file order: { number, x0, y0, nx, ny }, x0 and y0 the block's
+ * first point as an index into the grid's arrays. */
+export function terrainBlocks (i0, j0, pointsX, pointsY, k) {
+  const { first: [b0, c0], blocksX, blocksY } = blockGrid(i0, j0, pointsX, pointsY, k)
   const out = []
-  for (let by = 0; by < blocksY; by++) {
-    for (let bx = 0; bx < blocksX; bx++) {
-      const x0 = bx * k
-      const y0 = by * k
-      out.push({ number: by * blocksX + bx, x0, y0, nx: Math.min(k, pointsX - x0), ny: Math.min(k, pointsY - y0) })
+  for (let row = 0; row < blocksY; row++) {
+    for (let column = 0; column < blocksX; column++) {
+      const x0 = Math.max((b0 + column) * k, i0) - i0
+      const y0 = Math.max((c0 + row) * k, j0) - j0
+      const x1 = Math.min((b0 + column + 1) * k, i0 + pointsX) - i0
+      const y1 = Math.min((c0 + row + 1) * k, j0 + pointsY) - j0
+      out.push({ number: row * blocksX + column, x0, y0, nx: x1 - x0, ny: y1 - y0 })
     }
   }
   return out
@@ -79,6 +100,10 @@ function readHeader (metadata) {
   for (const name of ['points_x', 'points_y', 'blocks_x']) {
     if (!isInt(header[name]) || header[name] < 1 || header[name] > MAX_POINTS_PER_SIDE) throw new CityFileError(`header field ${name} is out of range`)
   }
+  const problem = placeError(header)
+  if (problem) throw new CityFileError(problem)
+  const first = header.first_point
+  if (!Array.isArray(first) || first.length !== 2 || !first.every(isInt)) throw new CityFileError('header field first_point is not two whole numbers')
   const sources = header.sources
   if (!Array.isArray(sources) || sources.length > MAX_SOURCES) throw new CityFileError('header field sources is not a list of at most 127 sources')
   sources.forEach((source, index) => {
@@ -136,8 +161,13 @@ async function read (buffer) {
   const k = blockPoints(header.block_m, header.cell_m)
   const pointsX = header.points_x
   const pointsY = header.points_y
-  const blocks = terrainBlocks(pointsX, pointsY, k)
-  if (header.blocks_x !== Math.ceil(pointsX / k)) throw new CityFileError('header field blocks_x does not match the grid')
+  const [i0, j0] = header.first_point
+  const want = gridOver(header.extent_m, header.cell_m)
+  if (want.i0 !== i0 || want.j0 !== j0 || want.pointsX !== pointsX || want.pointsY !== pointsY) throw new CityFileError('header fields first_point, points_x and points_y miss the extent')
+  const blocks = terrainBlocks(i0, j0, pointsX, pointsY, k)
+  const grid = blockGrid(i0, j0, pointsX, pointsY, k)
+  if (header.blocks_x !== grid.blocksX) throw new CityFileError('header field blocks_x does not match the grid')
+  if (header.block_min[0] !== grid.first[0] || header.block_min[1] !== grid.first[1]) throw new CityFileError('header field block_min does not match the grid')
   const groups = metadata.row_groups
   if (groups.length > MAX_ROW_GROUPS || groups.length !== blocks.length) throw new CityFileError(`${groups.length} row groups for a grid of ${blocks.length} blocks`)
   const listed = header.row_groups
@@ -216,7 +246,8 @@ export function dumpTerrain (terrain) {
     lines.push(`header ${path} ${value}`)
   }
   const k = blockPoints(terrain.header.block_m, terrain.header.cell_m)
-  for (const { number, x0, y0, nx, ny } of terrainBlocks(terrain.pointsX, terrain.pointsY, k)) {
+  const [i0, j0] = terrain.header.first_point
+  for (const { number, x0, y0, nx, ny } of terrainBlocks(i0, j0, terrain.pointsX, terrain.pointsY, k)) {
     const values = new Int32Array(nx * ny)
     const counts = new Map()
     let min = Infinity

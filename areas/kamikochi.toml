@@ -14,3 +14,8 @@ name = "Kamikochi and the Hotaka range"
 
 # west, south, east, north in WGS84 degrees
 box = [137.5844, 36.2149, 137.6956, 36.3051]
+
+# The area: 10 x 10 km centred on the anchor (longitude, latitude), in the transverse
+# Mercator of the anchor. The fetch takes the box above; the bake covers the area.
+anchor = [137.64, 36.26]
+size_m = [10000, 10000]

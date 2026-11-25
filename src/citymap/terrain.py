@@ -25,7 +25,7 @@ import pyarrow.parquet as pq
 from citymap.dump import dump_value, header_lines
 from citymap.errors import CityFileError, CitymapError
 from citymap.footer import rebuild_footer
-from citymap.schema import MAX_GROUP_BYTES, MAX_HEADER_BYTES, MAX_ROW_GROUPS
+from citymap.schema import MAX_GROUP_BYTES, MAX_HEADER_BYTES, MAX_ROW_GROUPS, place_error
 from citymap.writer import chunk_range
 
 FORMAT = "cityterrain"
@@ -57,8 +57,8 @@ SOURCE_FIELDS = (
 )
 SOURCE_KINDS = ("bare-earth", "surface")
 REQUIRED_HEADER = (
-    "origin",
-    "m_per_degree",
+    "system",
+    "extent_m",
     "box",
     "cell_m",
     "height_unit_m",
@@ -98,6 +98,13 @@ class TerrainFile:
     def points_y(self) -> int:
         return int(self.heights.shape[0])
 
+    @property
+    def first_point(self) -> tuple[int, int]:
+        """The indices (i, j) of the grid's south-west point: it lies at i * cell_m,
+        j * cell_m metres from the origin of the file's coordinate system."""
+        i0, j0 = self.header["first_point"]
+        return int(i0), int(j0)
+
 
 def block_points(block_m: float, cell_m: float) -> int:
     """Points per block side: `block_m` / `cell_m`, which must be a whole number."""
@@ -109,6 +116,19 @@ def block_points(block_m: float, cell_m: float) -> int:
             f"the block edge {block_m} m is not a whole multiple of the spacing {cell_m} m"
         )
     return k
+
+
+def grid_over(extent_m: Sequence[float], cell_m: float) -> tuple[int, int, int, int]:
+    """The grid over an extent (west, south, east, north in metres from the origin): the
+    indices i0, j0 of its first point, at whole multiples of `cell_m` from the origin on or
+    before the west and south edges, and the points across and up, the last on or beyond
+    the east and north edges."""
+    west, south, east, north = (float(v) for v in extent_m)
+    i0 = math.floor(west / cell_m + 1e-9)
+    j0 = math.floor(south / cell_m + 1e-9)
+    i1 = math.ceil(east / cell_m - 1e-9)
+    j1 = math.ceil(north / cell_m - 1e-9)
+    return i0, j0, i1 - i0 + 1, j1 - j0 + 1
 
 
 def grid_points(width_m: float, height_m: float, cell_m: float) -> tuple[int, int]:
@@ -137,15 +157,28 @@ def decode_block(stored: np.ndarray, nx: int, ny: int) -> np.ndarray:
     return np.cumsum(rows, axis=1)
 
 
-def _blocks(points_x: int, points_y: int, k: int) -> Iterator[tuple[int, slice, slice]]:
-    blocks_x = -(-points_x // k)
-    blocks_y = -(-points_y // k)
-    for by in range(blocks_y):
-        for bx in range(blocks_x):
+def block_grid(
+    i0: int, j0: int, points_x: int, points_y: int, k: int
+) -> tuple[tuple[int, int], int, int]:
+    """The blocks of k points a side, counted from the origin, that the grid touches: the
+    column and row of the south-west block, and the number of columns and rows."""
+    b0, c0 = i0 // k, j0 // k
+    return (b0, c0), (i0 + points_x - 1) // k - b0 + 1, (j0 + points_y - 1) // k - c0 + 1
+
+
+def _blocks(
+    i0: int, j0: int, points_x: int, points_y: int, k: int
+) -> Iterator[tuple[int, slice, slice]]:
+    """Per block, in number order: its number and the rows and columns of the grid it
+    holds (array indices, row 0 the grid's south row)."""
+    (b0, c0), blocks_x, blocks_y = block_grid(i0, j0, points_x, points_y, k)
+    for row in range(blocks_y):
+        for column in range(blocks_x):
+            c, b = c0 + row, b0 + column
             yield (
-                by * blocks_x + bx,
-                slice(by * k, min((by + 1) * k, points_y)),
-                slice(bx * k, min((bx + 1) * k, points_x)),
+                row * blocks_x + column,
+                slice(max(c * k, j0) - j0, min((c + 1) * k, j0 + points_y) - j0),
+                slice(max(b * k, i0) - i0, min((b + 1) * k, i0 + points_x) - i0),
             )
 
 
@@ -190,6 +223,12 @@ def terrain_bytes(
         raise CitymapError("a point without a source must have height 0")
     k = block_points(float(header["block_m"]), float(header["cell_m"]))
     points_y, points_x = heights.shape
+    i0, j0, want_x, want_y = grid_over(header["extent_m"], float(header["cell_m"]))
+    if (want_x, want_y) != (points_x, points_y):
+        raise CitymapError(
+            f"a grid of {points_x} x {points_y} points does not cover the extent "
+            f"with {want_x} x {want_y}"
+        )
     counts = np.bincount(sources.ravel().astype(np.int64), minlength=len(listed) + 1)
     sink = io.BytesIO()
     schema = pa.schema(FIELDS)
@@ -207,7 +246,7 @@ def terrain_bytes(
         write_page_checksum=True,
     )
     groups: list[dict[str, int]] = []
-    for number, rows, cols in _blocks(points_x, points_y, k):
+    for number, rows, cols in _blocks(i0, j0, points_x, points_y, k):
         stored = encode_block(heights[rows, cols])
         table = pa.Table.from_arrays(
             [
@@ -232,9 +271,12 @@ def terrain_bytes(
     full = dict(header)
     full["format"] = FORMAT
     full["format_version"] = FORMAT_VERSION
+    first, blocks_x, _ = block_grid(i0, j0, points_x, points_y, k)
+    full["first_point"] = [i0, j0]
     full["points_x"] = int(points_x)
     full["points_y"] = int(points_y)
-    full["blocks_x"] = -(-points_x // k)
+    full["block_min"] = [first[0], first[1]]
+    full["blocks_x"] = blocks_x
     full["sources"] = _source_entries(listed, counts)
     full["row_groups"] = groups
     settings = dict(full.get("settings", {}))
@@ -314,6 +356,12 @@ def _header(metadata: Any) -> dict[str, Any]:
             raise CityFileError(f"header field {name} is out of range")
         if not 1 <= value <= MAX_POINTS_PER_SIDE:
             raise CityFileError(f"header field {name} is out of range")
+    problem = place_error(header)
+    if problem is not None:
+        raise CityFileError(problem)
+    first = header.get("first_point")
+    if not (isinstance(first, list) and len(first) == 2 and all(_is_int(v) for v in first)):
+        raise CityFileError("header field first_point is not two whole numbers")
     sources = header.get("sources")
     if not isinstance(sources, list) or len(sources) > MAX_SOURCES:
         raise CityFileError("header field sources is not a list of at most 127 sources")
@@ -356,10 +404,14 @@ def _read(data: bytes) -> TerrainFile:
     except CitymapError as error:
         raise CityFileError(str(error)) from error
     points_x, points_y = header["points_x"], header["points_y"]
-    blocks_x = -(-points_x // k)
-    blocks_y = -(-points_y // k)
+    i0, j0 = header["first_point"]
+    if (i0, j0, points_x, points_y) != grid_over(header["extent_m"], float(header["cell_m"])):
+        raise CityFileError("header fields first_point, points_x and points_y miss the extent")
+    first, blocks_x, blocks_y = block_grid(i0, j0, points_x, points_y, k)
     if header["blocks_x"] != blocks_x:
         raise CityFileError("header field blocks_x does not match the grid")
+    if header["block_min"] != [first[0], first[1]]:
+        raise CityFileError("header field block_min does not match the grid")
     count = metadata.num_row_groups
     if count > MAX_ROW_GROUPS or count != blocks_x * blocks_y:
         raise CityFileError(f"{count} row groups for a grid of {blocks_x * blocks_y} blocks")
@@ -377,7 +429,7 @@ def _read(data: bytes) -> TerrainFile:
     sources = np.zeros((points_y, points_x), dtype=np.int64)
     groups: list[dict[str, int]] = []
     for (number, rows, cols), (index, entry) in zip(
-        _blocks(points_x, points_y, k), enumerate(listed), strict=True
+        _blocks(i0, j0, points_x, points_y, k), enumerate(listed), strict=True
     ):
         where = f"row group {index} (block {number})"
         if not isinstance(entry, dict) or not all(_is_int(entry.get(f)) for f in _GROUP_FIELDS):
@@ -432,7 +484,8 @@ def terrain_dump_lines(terrain: TerrainFile) -> Iterator[str]:
     yield "cityterrain-dump 0"
     yield from header_lines(terrain.header)
     k = block_points(float(terrain.header["block_m"]), float(terrain.header["cell_m"]))
-    for number, rows, cols in _blocks(terrain.points_x, terrain.points_y, k):
+    i0, j0 = terrain.first_point
+    for number, rows, cols in _blocks(i0, j0, terrain.points_x, terrain.points_y, k):
         block = terrain.heights[rows, cols]
         points = terrain.sources[rows, cols]
         crc = zlib.crc32(block.astype("<i4").tobytes())

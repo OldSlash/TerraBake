@@ -22,11 +22,12 @@ from citybake.geometry import (
     POLYGON,
     finish_polygons,
     inside_by_box_centre,
+    project,
     round_half_away,
     simple_parts,
 )
 from citybake.layers.base import LayerOutput, RawLayer
-from citybake.projection import LocalProjection
+from citybake.projection import AreaProjection
 from citybake.settings import BakeSettings
 from citybake.timing import StepTimer
 
@@ -221,7 +222,7 @@ def close_small_holes(parts: np.ndarray, min_area: float) -> tuple[np.ndarray, i
 
 
 def bake(
-    raw: RawLayer, projection: LocalProjection, settings: BakeSettings, timer: StepTimer
+    raw: RawLayer, projection: AreaProjection, settings: BakeSettings, timer: StepTimer
 ) -> LayerOutput:
     s = settings.buildings
     read = raw.rows
@@ -229,7 +230,7 @@ def bake(
     with timer.step("decode"):
         decoded = shapely.from_wkb(raw.column("geometry_wkb"))
     with timer.step("project"):
-        projected = shapely.transform(decoded, projection.forward_coords)
+        projected = project(decoded, projection)
     with timer.step("clip"):
         underground = raw.flag("is_underground")
         right_type = np.isin(shapely.get_type_id(projected), (POLYGON, MULTIPOLYGON))

@@ -81,9 +81,13 @@ checks by reading the imports of every module.
   access.
 - Depends on: `citymap`, NumPy, Shapely, `geographiclib`.
 - Must not depend on: `citybake_cli`, DuckDB, pyarrow.
-- Modules: `projection` (the local plane), `geometry` (decode, clip, simplify, round,
-  clean, validate, wind, as flat arrays), `blocks` (block of each feature, the
-  whole-map block, Morton order), `settings` (the checked values of `bake.toml`),
+- Modules: `ieeemath` (sine, cosine, arctangent, exponent, logarithm, the hyperbolic
+  functions and their inverses, and the norm, from IEEE 754's five correctly rounded
+  operations only), `projection` (the transverse Mercator of an area's anchor and the
+  area's extent), `geometry` (decode, densify, project, clip, simplify, round, clean,
+  validate, wind, as flat arrays), `blocks` (the block grid from the anchor, block of each
+  feature, the whole-map block, Morton order), `terrain` (the terrain grid over an area,
+  sampled from elevation tiles through the inverse projection), `settings` (the checked values of `bake.toml`),
   `timing` (step times), `pipeline` (the bake: layers, blocks, order, attribution,
   header), `spans` (rules along a segment as spans: boundary placement, clipping with
   spans), `layers/` (one module per layer: `buildings`, `segments`, `water_areas` and
@@ -154,7 +158,7 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   link's form, or the page without parameters for a dropped file; no view option is
   carried. With `?still=1` the button is not drawn and nothing moves, so screenshots do
   not change. The page loads the file named by `?file=` or dropped onto it, reads it with
-  `reader.js`, and shows any read error on the page and in the console. It draws a ground plane over the map box and the buildings, and lets the user
+  `reader.js`, and shows any read error on the page and in the console. It refuses a file without `system` and `extent_m`, draws a ground plane over the area's extent and the buildings, and lets the user
   pan, zoom and tilt with the mouse (`MapControls`) and fly with W, A, S, D (forward,
   left, back, right) and Q, E (down, up) at a speed that grows with the camera's height.
   The page draws no credit line, licence link or file hash, in any mode: the viewer and
@@ -230,8 +234,8 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   prints either kind of file by its header key.
 - `drape.js`: the map on the terrain, pure functions tested under Node, used only with
   `?terrain=1` (the terrain file beside the city file), `?terrain=<path>` or the terrain
-  switch (which loads the page again). The terrain file's `origin`, `m_per_degree` and
-  `box` must equal the city file's, else the page fails naming the field. The ground is a
+  switch (which loads the page again). The terrain file's `system` and `extent_m` must
+  equal the city file's, else the page fails naming the field. The ground is a
   mesh of points every `?terrainstep=` metres (20 by default, a whole multiple of the
   file's spacing; 501 × 501 points for a 10 km box) at heights sampled bilinearly from
   the file, each square split along its south-west to north-east diagonal; `heightAt`
@@ -297,7 +301,12 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   exist. `?dir=<folder link>` names the folder to list when no file is given.
   `?treestep=<metres>` sets the grid of the template trees (20 m by default); `treeGrid`
   turns it into the file's units and refuses a step that is not a whole number of them,
-  and a `tree_spacing` that an older file's header may hold is not used.
+  and a `tree_spacing` that an older file's header may hold is not used. The target of
+  `?cam=` and of a named view is in degrees; `cameraPose` turns it into the map's metres
+  with `projection.js`, a JavaScript copy of the bake's forward transverse Mercator on
+  JavaScript's own `Math` (it reaches no file; its tests hold it within 1 mm of the
+  bake's projection at Tokyo's box corners). Without `?cam=` and without an overview view
+  the camera aims at the centre of `extent_m`. No vertex of a file is converted.
 - `folders.js`: the folder list, pure functions tested under Node. A folder is read from
   the listing its server answers with (an HTML page with one link per entry, as Python's
   `http.server` writes it): the `href` of every `<a>`, decoded, counts when it names
@@ -373,10 +382,17 @@ layers.
 
 ## Data and formats
 
-- Areas: `areas/<name>.toml` with a `name` and a `box` (west, south, east, north in WGS84
-  degrees). A box that is empty, inverted, out of range or larger than 50 km on a side is
-  refused before any network access. Five areas of about 10 × 10 km: Bangkok, Tokyo,
-  Osaka, Kamikōchi, Boston.
+- Areas: `areas/<name>.toml` with a `name`, a `box` (west, south, east, north in WGS84
+  degrees), which the fetch takes, and optionally `anchor` (longitude, latitude) and
+  `size_m` (width, height in metres): the area is the rectangle of that size centred on
+  the anchor, in the anchor's transverse Mercator, and the bake covers it. Without them
+  the anchor is the box's centre and the size the box's width along the anchor's parallel
+  and its height along its meridian, rounded to whole metres. A box that is empty,
+  inverted, out of range or larger than 50 km on a side, a size not above 0 or over 50 km,
+  and an anchor outside the box are refused before any network access. Five areas of
+  10 × 10 km around their box's centre: Bangkok, Tokyo, Osaka, Kamikōchi, Boston (computed:
+  their boxes measure 9 993 to 10 009 m through their centres, so the areas reach up to
+  6.3 m past them).
 - Raw data: `data/raw/<area>/<release>/<type>.parquet`, one file per type, as fetched:
   every column of the release file, plus `geometry_wkb` (the geometry as plain WKB) and a
   JSON text copy `<column>_json` of each nested column the bake reads (`sources` for every
@@ -395,9 +411,16 @@ layers.
   `<area>.city.parquet`, one row per feature of every layer, one row group per layer and
   block. Common columns `layer`, `block` (-1 for the whole-map block), `kind`, `x0`,
   `y0`, `part_sizes`, `part_roles`, `xs`, `ys` (lists relative to the first vertex);
-  each layer may add its own columns, null in other layers' rows. The header is one JSON
-  object under the key `citymap` in the file's key-value metadata: place and units
-  (`unit_m`, `block_m`, `origin`, `m_per_degree`, `box`, `blocks_x`), provenance
+  each layer may add its own columns, null in other layers' rows. Coordinates are
+  integers in units counted from the origin of the file's coordinate system, the area's
+  anchor, negative west and south of it; a reader takes them as they are and converts no
+  vertex to another system. The header is one JSON object under the key `citymap` in the
+  file's key-value metadata: place and units (`unit_m`, `block_m`; `system`, the
+  coordinate system: `projection` `transverse-mercator` (EPSG method 9807), `ellipsoid`
+  `WGS84`, `longitude_of_origin` and `latitude_of_origin` (the anchor), `scale_factor` 1,
+  no false easting or northing; `extent_m`, the area in metres from the origin; `box`,
+  the box the data was fetched for, in degrees; `block_min` and `blocks_x`, the block
+  grid counted from the origin), provenance
   (`release`, `license`, `attribution`, `tool`, `settings`) and contents (`layers`,
   `row_groups` with each group's byte range and CRC-32). Written with zstd at level 19,
   PLAIN encoding, no dictionary; defaults unit 0.1 m and block edge 2 km.
@@ -424,10 +447,15 @@ layers.
 - The terrain file (`openspec/specs/terrain-file-format/spec.md`): one Parquet file
   `<area>.terrain.parquet` beside the city file, holding no map features. The header is
   one JSON object under the key `cityterrain` (`format` `cityterrain`, `format_version`
-  0) with the city file's `origin`, `m_per_degree` and `box`, so a reader matches the two
-  by those fields alone; `cell_m`, `points_x`, `points_y` (point (i, j) at i · `cell_m`,
-  j · `cell_m` from the origin, reaching the box's east and north edges), `height_unit_m`,
-  `block_m` (a whole multiple of `cell_m`) and `blocks_x`; `sources` (key, name,
+  0) with the city file's `system` and `extent_m`, so a reader matches the two by those
+  fields alone, and `box`, the box its tiles were fetched for; `cell_m`, `first_point`,
+  `points_x`, `points_y` (point (i, j) at i · `cell_m`, j · `cell_m` from the system's
+  origin, from (⌊west / cell⌋, ⌊south / cell⌋) of the extent to the first point on or
+  beyond its east and north edges: 2 001 × 2 001 points for a 10 km area at 5 m),
+  `height_unit_m`, `block_m` (a whole multiple of `cell_m`), `block_min` and `blocks_x`
+  (blocks of points counted from the origin, as the city file's blocks, so a 2 km terrain
+  block and a 2 km city block cover the same ground; the outer ones narrower); `sources`
+  (key, name,
   producer, kind `bare-earth` or `surface`, resolution, vertical datum, licence, credit,
   point count), `attribution`, `provider`, `tool`, `settings` and `row_groups` (byte
   range and CRC-32 per block). One row and one row group per square block of points, in
@@ -472,43 +500,76 @@ layers.
 Every layer goes through the same steps, in this order, on whole arrays (`citybake.geometry`):
 
 1. **Decode** the WKB with Shapely.
-2. **Project** to a local plane in metres (`citybake.projection.LocalProjection`): the
-   WGS84 meridian radius M and prime-vertical radius N at the latitude φ₀ of the box
-   centre; x = (λ − λ_west) · m_x and y = (φ − φ_south) · m_y with m_x = N cos φ₀ · π/180
-   and m_y = M · π/180 metres per degree. The origin is the box's south-west corner.
-   Trigonometry runs only for these constants; each vertex takes a subtraction and a
-   multiplication per axis, so the result is the same on every platform. Measured: on
-   1000 random pairs in each of the five boxes the planar distance is within 0.1 % of the
-   geodesic distance (`geographiclib`); the round trip through m_x and m_y is exact to
-   1e-6°.
-3. **Clip.** A building is kept whole when the centre of its bounding box lies inside the
-   box, so it may reach past the edge (coordinates below zero are allowed). Other area
-   layers are intersected with the box; lines are cut at it, and a line that leaves and
-   comes back stays one feature with several parts.
-4. (Filters that need metres belong to each layer.)
-5. **Simplify** with the layer's tolerance from `bake.toml` (Douglas–Peucker through
+2. **Densify**: an edge whose ellipsoid length (`citybake.spans.edge_lengths`, on our own
+   math) exceeds 1 000 m is divided, in degrees, into the fewest equal pieces no longer
+   than 1 000 m, the new vertices interpolated linearly in longitude and latitude
+   (`citybake.geometry.densify`). Overture's edges are straight in degrees; projected, a
+   long edge bends (computed for Tokyo: 1.4 cm over 1 km, 8.8 to 9.4 cm over 2.5 km,
+   1.4 to 1.5 m over 10 km). Simplification removes the new vertices again where the bend
+   stays within the layer's tolerance.
+3. **Project** with the transverse Mercator of the area's anchor
+   (`citybake.projection`): EPSG method 9807 on WGS84 in Krüger's fourth-order series (the
+   JHS formulas of IOGP Guidance Note 7-2), central meridian and natural origin at the
+   anchor, scale 1, no false easting or northing; x is the easting and y the northing from
+   the anchor, negative west and south of it. `AreaProjection` holds the projection and
+   the area's extent (the rectangle of `size_m` centred on the anchor). The inverse
+   iterates the latitude a fixed eight times. Every sine, cosine, arctangent, inverse
+   hyperbolic function, logarithm and exponent on the way comes from `citybake.ieeemath`
+   (see below), so the vertices are the same on every system.
+4. **Clip** to the area's extent. A building is kept whole when the centre of its bounding
+   box lies inside the extent or on its edge, so it may reach past the edge. Other area
+   layers are intersected with the extent; lines are cut at it, and a line that leaves and
+   comes back stays one feature with several parts; points are kept inside the extent or
+   on its edge. The extent may reach a few metres past the box the data was fetched for
+   (the report gives how far); a feature lying wholly in that strip is not in the fetch.
+5. (Filters that need metres belong to each layer.)
+6. **Simplify** with the layer's tolerance from `bake.toml` (Douglas–Peucker through
    Shapely, `preserve_topology=False`). Protected vertices (later: span boundaries) end
    the stretches that are simplified, so they are never removed.
-6. **Round** to the coordinate unit, halves away from zero: the metres are multiplied by
+7. **Round** to the coordinate unit, halves away from zero: the metres are multiplied by
    1/unit (an exact integer for 0.1, 0.2 and 0.25 m) and rounded explicitly, since
    NumPy's rounding takes halves to the even neighbour.
-7. **Clean**: drop repeated vertices and vertices on a straight line (on rings also
+8. **Clean**: drop repeated vertices and vertices on a straight line (on rings also
    spikes), never protected ones and never the ends of a line; the closing vertex of a
    ring is not kept.
-8. **Validate** each ring: at least three distinct vertices, a non-zero area (exact, in
+9. **Validate** each ring: at least three distinct vertices, a non-zero area (exact, in
    integers) and no self-crossing (Shapely's `is_simple` on the rounded ring). A feature
    whose simplified form fails is taken unsimplified, rounded and cleaned; if that fails
    too it is dropped and counted under "invalid geometry".
-9. **Wind**: outer rings counter-clockwise, holes clockwise, in the x-east, y-north frame;
+10. **Wind**: outer rings counter-clockwise, holes clockwise, in the x-east, y-north frame;
    each ring also carries its role (0 outer, 1 hole). A MultiPolygon stays one feature
    with several outer rings.
-10. **Blocks and order** (`citybake.blocks`): a feature belongs to the block holding the
-    centre of its bounding box (or to the one block of the whole map); inside a block
-    features follow the Morton curve of that centre, ties broken by the Overture id.
+11. **Blocks and order** (`citybake.blocks`): blocks are squares of the block edge
+    counted from the anchor, the origin of the file's system; a feature belongs to the
+    block of column ⌊x / B⌋ and row ⌊y / B⌋ of the centre of its bounding box (or to the
+    one block of the whole map). `BlockGrid` starts at the block of the extent's
+    south-west corner (`block_min`); a block's index is (r − r₀) · `blocks_x` + (c − c₀),
+    and blocks follow the Morton curve of (c − c₀, r − r₀). Inside a block features follow
+    the Morton curve of their centre's offset from the block's corner, ties broken by the
+    Overture id. A 10 km area around its anchor spans six columns of 2 km blocks, the
+    outer ones half wide.
 
 The output is `FlatGeometry`: per feature an offset into its parts, per part an offset
-into its vertices, integer x and y in units from the south-west corner, the role of each
-part, the input row of each feature, and the drops by reason.
+into its vertices, integer x and y in units from the anchor, the role of each part, the
+input row of each feature, and the drops by reason.
+
+**Our own math** (`citybake.ieeemath`). IEEE 754 fixes the result of addition,
+subtraction, multiplication, division and square root; the functions of Python's `math`
+and NumPy's `sin`, `tan`, `arcsinh`, `power` or `hypot` come from the C library or NumPy's
+own loops and may differ in the last bit between systems. The module gives `sin`, `cos`,
+`tan`, `atan`, `atan2`, `asin`, `exp`, `log`, `sinh`, `cosh`, `tanh`, `asinh`, `atanh` and
+`norm` (√(x² + y²)) from those five operations, `floor`, `abs`, `where`, `frexp` and
+`ldexp` only, with fixed argument reduction (sine and cosine by multiples of π/2 split in
+three parts, the arctangent reduced to |x| ≤ tan(π/12), the exponent by multiples of ln 2
+split in two, the logarithm through `frexp` and the series of atanh((m − 1)/(m + 1))),
+polynomials by Horner's rule with decimal literals, and no reductions that NumPy might
+reorder. One code path serves arrays and single numbers. The tests compare each function
+with `math` within 4 units in the last place, pin the SHA-256 of the result bits of
+100 000 seeded inputs per function and for the projection, and read the modules of the
+bake path with `ast` to refuse any call of a library transcendental function, `hypot`,
+`dist`, `pow`, `np.dot` or a `**` with a non-integer exponent. `geographiclib` stays as
+the reference of the tests, of the report's check of span boundaries and of the
+inspection's range check; it measures, and reaches no file.
 
 Measured on Tokyo's 224 624 fetched buildings at 0.1 m with 0.3 m tolerance: 223 995
 kept, 626 outside the box, 3 invalid, 7 kept unsimplified; 1 115 741 vertices; 4 s.
@@ -524,13 +585,21 @@ reads no file.
   checks, `--layers` and the report iterate over the registry: a new layer is a new
   module and one entry there. Its columns in the city file are declared in
   `citymap.schema.LAYER_COLUMNS` and in `viewer/reader.js`.
-- **Order of steps**, each timed: read, decode, project, place span boundaries (layers
-  with spans), set heights (segments), clip, filter, simplify, round, clean, validate,
-  wind, assign to a block, sort, encode.
-- **Blocks**: block edge 2 km by default; a feature wider or taller than a block goes into
-  the whole-map block; the file's `blocks_x` gives the block grid's width.
+- **The area**: the bake reads the anchor and size from the area file (`--areas-dir`,
+  `areas/` by default; without them, those the fetched box gives) and covers the area's
+  extent; the box of the fetch stays in the header and the notice.
+- **Order of steps**, each timed: read, decode, densify long edges, project, place span
+  boundaries (layers with spans), set heights (segments), clip, filter, simplify, round,
+  clean, validate, wind, assign to a block, sort, encode.
+- **Blocks**: block edge 2 km by default, counted from the anchor; a feature wider or
+  taller than a block goes into the whole-map block; the file's `block_min` and
+  `blocks_x` give the block grid. Measured on 2026-11-25 (files of 2026-11-24, re-encoded
+  with their coordinates and blocks moved to the box's centre): a 10 km area spans six
+  columns instead of five, +1.8 % (Osaka) to +10.1 % (Kamikōchi) in size from the extra
+  row groups; 2.5 km blocks gave −2.3 to −20.8 %, 5 km −8.1 to −55.4 %. The edge is the
+  setting `[format] block_m`.
 - **Buildings** (`citybake.layers.buildings`): dropped when underground, when the centre
-  of the bounding box lies outside the map box, or when the projected footprint is below
+  of the bounding box lies outside the area's extent, or when the projected footprint is below
   `buildings.min_area_m2` (10 m²); holes below `min_hole_area_m2` (20 m²) closed. Height:
   `height`, else floors × `floor_height_m` (3 m), else the class default of
   `[buildings.class_height_m]`, else `fallback_height_m` (6 m), with the source stored
@@ -562,7 +631,7 @@ reads no file.
   whole arrays, the rest one by one.
 - **Heights** (`citybake.heights`, values in `[heights]` of `bake.toml`): Overture has
   no elevation of decks or tunnels, so every vertex of a segment gets a height derived
-  by rules, on the whole segments before clipping, in metres on the local plane. Targets
+  by rules, on the whole segments before clipping, in metres from the anchor. Targets
   per edge: a bridge or a level above 0 at 6.5 m per level (a bridge without a level
   3.0 m); a tunnel, indoor or covered edge below level 0, 8.0 m down per level; an
   open edge below level 0 6.5 m down per level; else 0. A tunnel without a level below 0
@@ -618,7 +687,7 @@ reads no file.
   does not take.
 - **Trees** (`citybake.layers.trees`, reading `land`): every point of subtype tree is a
   feature of one vertex, kind 0, written whenever the bake includes the layer; a point
-  outside the box is dropped as "outside the map box". An area whose data has no tree
+  outside the area is dropped as "outside the map box". An area whose data has no tree
   points (Kamikōchi) gets the layer with no features.
 - **Walls** (`citybake.layers.walls`, reading `infrastructure`): barriers of class wall,
   retaining wall and city wall;
@@ -675,16 +744,25 @@ reads no file.
   and height source); land use figures (read by type, subtype and class, rows left to
   the green layer or of no kind, per kind read, merged, written and its area, failed
   merges, the subtypes and classes of kind 0); sizes (per layer and column,
-  raw and stored, header bytes, bytes per building, vertex and km²); step times; peaks
-  of tracemalloc and Arrow's allocator; settings, release, tool version; sources.
+  raw and stored, header bytes, bytes per building, vertex and km² of the extent); the
+  area figures (`figures.area`: anchor, size, extent, block grid, the fetched box, and
+  `reach_past_box_m`, the largest distance by which the area's outline, sampled every
+  10 m, reaches past the projected box); step times; peaks of tracemalloc and Arrow's
+  allocator; settings, release, tool version; sources. Sums of floating-point numbers that
+  reach the report (water areas, wall lengths) are taken with `math.fsum`, which does not
+  depend on the order NumPy chooses.
 - **Notice** (`<area>.NOTICE.txt`): the ODbL notice with its link, the credit line, each
   dataset with its licence and the features it is the first source of (they add up to
-  the file's features) and those that name it, the release, the box, and how the file was
+  the file's features) and those that name it, the release, the box of the fetched data,
+  the area (its size, its anchor and the projection), and how the file was
   made: the tool's name and version, where its source is (`[tool].source` in
   `bake.toml`), every setting, and the page the credits are worded after. No summary of
   the bake's steps in words: the settings and the tool's version say which rules ran.
-- **Reproducible**: the same fetch and settings give the same bytes (no time in the
-  file; order by Morton code and id; no parallel work).
+- **Reproducible**: the same fetch, area file and settings give the same bytes on every
+  run (no time in the file; order by Morton code and id; no parallel work) and are meant
+  to give them on every system: every transcendental step runs on `citybake.ieeemath`. The
+  one part not under our control is GEOS inside Shapely (simplify, intersection, union,
+  repair); `tools/compare_bakes.py` compares two bakes of one area file by file.
 
 ## Fetch
 
@@ -759,9 +837,10 @@ file of their own beside the city file; the city bake does not read them.
 - **Bake** (`citybake bake-terrain`; `citybake.terrain` samples, `citybake_cli.terrain_bake`
   reads, decodes and writes): the newest terrain fetch, every tile checked against its
   SHA-256, decoded with Pillow into metres (NaN for no data). Grid points every
-  `cell_m` from the box's south-west corner on the city file's local plane, as many as
-  reach its east and north edges; each point back to longitude and latitude by the
-  plane's affine inverse, then to Web Mercator pixels at a level's zoom, and its height
+  `cell_m` from the anchor, the origin of the city file's system, over the area's extent
+  (from the area file, as the bake reads it); each point back to longitude and latitude
+  by the inverse transverse Mercator, then to Web Mercator pixels at a level's zoom by
+  gy = (½ − atanh(sin φ) / 2π) · 2^z · size − ½ on our own math, and its height
   the bilinear mix of the four pixel centres around it. Levels finest first (GSI's in
   the settings' order, Mapterhorn's zooms from the highest): a point takes the first
   level whose four pixels all hold data; one no level covers gets height 0 and source 0.
@@ -786,10 +865,11 @@ file of their own beside the city file; the city bake does not read them.
 
 Counts are SQL over the fetched files (`citybake_cli/sql/inspect.sql`, one named query
 per topic). Vertex counts, holes, geometry types, water and green areas, and overlaps are
-computed with Shapely on a local plane with the WGS84 radii at the box centre, clipped to
-the box. The range-measure check takes up to 2000 segments with inner connectors and
-compares each connector's stated position `at` with the fraction of geodesic length
-(`geographiclib`), of planar length in degrees, and of length on the local plane.
+computed with Shapely in the area's projection, the bake's own (the transverse Mercator
+of the box's centre, long edges densified), clipped to the box in degrees first. The
+range-measure check takes up to 2000 segments with inner connectors and compares each
+connector's stated position `at` with the fraction of geodesic length (`geographiclib`,
+the reference), of planar length in degrees, and of length in the area's projection.
 
 ## Configuration
 
@@ -880,6 +960,21 @@ compares each connector's stated position `at` with the fraction of geodesic len
 - A test reads the licence of every installed package and compares it with
   `licences.toml`; an unlisted package or a licence outside the allowed list fails it.
 - A test checks the import direction between the three packages.
+- Our own math and the projection: each function of `citybake.ieeemath` against Python's
+  `math` on seeded inputs over the range the bake uses it in, within 4 units in the last
+  place; the SHA-256 of the result bits of 100 000 seeded inputs per function and of the
+  forward and inverse projection, recorded in the tests, so that a run of `pytest` on
+  another system checks the bits there too; the worked example of IOGP Guidance Note 7-2
+  for method 9807; distances of 1 000 seeded pairs per test area against `geographiclib`;
+  and a test that reads the modules of the bake path with `ast` and fails on any call of
+  a library transcendental function, `hypot`, `dist`, `pow`, `np.power`, `np.dot`,
+  `np.polyval` or a `**` with a non-integer exponent, naming the module and line.
+- The same bytes on two systems: `tools/compare_bakes.py` compares the folders of two
+  bakes of one area (SHA-256 of every file; the reports without `steps_seconds`,
+  `total_seconds`, `memory` and `placement_error_m`) and prints the first differing line
+  of the dumps of a city or terrain file that differs. The check of Tokyo on Linux
+  against Windows is postponed by the owner (2026-11-25); the pinned bits are the part
+  that any system's `pytest` checks.
 - Fetch and inspection are tested on small synthetic releases written by
   `tests/overture_fixture.py` in the bucket's layout, with the column types of the real
   schema for the columns the tool reads.
@@ -961,3 +1056,9 @@ compares each connector's stated position `at` with the fraction of geodesic len
 | 2026-11-24 | Pillow decodes the elevation tiles, in the command line only | WebP cannot be decoded without a codec; Pillow 13.0.0 is the one candidate with wheels for Python 3.14 on Windows and Linux; its licence MIT-CMU joined the allowed list with the owner's approval |
 | 2026-11-25 | Trees mapped in the data are the `trees` layer of every bake; the grid of template trees is a viewer setting (`?treestep=`, 20 m), not a header field | The owner's decision: a drawing rule and its parameter bound every reader to one look and a new density needed a new bake; the mapped trees add 95 to 103 KB per city with trees (measured on the bake of 2026-11-24) |
 | 2026-11-25 | No credit, licence link or file hash on the page; screenshots compared over the whole picture | The owner's request: the viewer and its pictures stay on this machine, where ODbL owes no notice; the credit stays in every file's header and notice, the hash in `window.viewerState` and `shots.json` |
+| 2026-11-25 | Coordinates in the transverse Mercator of the area's anchor (EPSG method 9807, Krüger's fourth-order series) instead of a plane at the box's centre | The owner's decision: the old plane stretched up to 71 mm per 100 m at the north edge of Boston's box (computed against `geographiclib`) and gave every area a grid of its own; the series stays within 0.3 µm per metre of the ellipsoid in the 10 km areas |
+| 2026-11-25 | Every transcendental step on the way to a file on our own functions from IEEE 754's five operations (`citybake.ieeemath`) | The same bytes on every system, the owner's rule; the C libraries' functions may differ in the last bit; the bits are pinned in the tests |
+| 2026-11-25 | Areas defined by `anchor` and `size_m`; the five test areas 10 × 10 km around their box's centre; the fetch keeps the box | The owner's decision; the raw data of release `2026-11-18.0` stays valid, and the strip of up to 6.3 m past a box is reported |
+| 2026-11-25 | Blocks counted from the anchor, 2 km kept; the header holds `system`, `extent_m`, `block_min` instead of `origin` and `m_per_degree` | Blocks that line up between files and later tiles; a 10 km area gets six columns, +1.8 to +10.1 % in size (measured on an emulation); the edge is a setting |
+| 2026-11-25 | Edges over 1 km divided in degrees before projecting | Overture's edges are straight in degrees; projected, a 10 km edge bends by 1.4 to 1.5 m (computed for Tokyo) |
+| 2026-11-25 | The viewer converts only a camera given in degrees, with a JavaScript copy of the projection | No reprojection on load, the owner's rule; a camera reaches no file |

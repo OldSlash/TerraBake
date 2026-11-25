@@ -14,26 +14,27 @@ import shapely
 from shapely.errors import GEOSException
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon
 
-from citybake.blocks import WHOLE_MAP, assign_blocks, blocks_across
+from area_fixture import corner_projection
+from citybake.blocks import WHOLE_MAP, BlockGrid, assign_blocks
 from citybake.layers import water, water_areas, water_lines
 from citybake.layers.base import RawLayer
-from citybake.projection import LocalProjection
 from citybake.settings import BakeSettings
 from citybake.timing import StepTimer
 from citymap.schema import WATER_LINE_KINDS
 
 REPO = Path(__file__).resolve().parents[1]
 BOX = (10.0, 50.0, 10.05, 50.03)
-PROJECTION = LocalProjection.for_box(*BOX)
+PROJECTION = corner_projection(BOX)
 SETTINGS = BakeSettings(
     tolerances_m={"buildings": 0.3, "segments": 1.0, "water": 1.0, "green": 2.0}
 )
 
 
 def box_m(x0: float, y0: float, x1: float, y1: float) -> Polygon:
-    """A rectangle given in metres from the box's south-west corner, in degrees."""
-    lon, lat = PROJECTION.inverse(np.array([x0, x1]), np.array([y0, y1]))
-    return shapely.box(lon[0], lat[0], lon[1], lat[1])
+    """A rectangle given in metres from the box's south-west corner, in degrees: each
+    corner converted, since a box straight in degrees is turned slightly in the projection."""
+    lon, lat = PROJECTION.inverse(np.array([x0, x1, x1, x0]), np.array([y0, y0, y1, y1]))
+    return Polygon(np.column_stack([lon, lat]))
 
 
 def ring_m(
@@ -138,8 +139,32 @@ def test_moat_keeps_its_island() -> None:
 
 
 def test_moat_drawn_in_two_halves_keeps_its_island() -> None:
-    north = Polygon(box_m(100, 400, 700, 700).exterior.coords).difference(box_m(250, 400, 550, 550))
-    south = Polygon(box_m(100, 100, 700, 400).exterior.coords).difference(box_m(250, 250, 550, 400))
+    def polygon_m(*points: tuple[float, float]) -> Polygon:
+        xs, ys = zip(*points, strict=True)
+        lon, lat = PROJECTION.inverse(np.array(xs, dtype=float), np.array(ys, dtype=float))
+        return Polygon(np.column_stack([lon, lat]))
+
+    # two U shapes that meet along y = 400 m, sharing their vertices there
+    north = polygon_m(
+        (100, 400),
+        (250, 400),
+        (250, 550),
+        (550, 550),
+        (550, 400),
+        (700, 400),
+        (700, 700),
+        (100, 700),
+    )
+    south = polygon_m(
+        (100, 100),
+        (700, 100),
+        (700, 400),
+        (550, 400),
+        (550, 250),
+        (250, 250),
+        (250, 400),
+        (100, 400),
+    )
     out = areas(
         [w(1, north, subtype="canal", cls="moat"), w(2, south, subtype="canal", cls="moat")]
     )
@@ -179,7 +204,7 @@ def test_polygon_outside_the_box_is_dropped() -> None:
     assert out.dropped["outside the map box"] == 1
     (polygon,) = polygons_of(out)
     assert polygon.bounds[2] == pytest.approx(w_m, abs=0.05)
-    assert out.figures["area_km2"]["after_clipping"] <= out.figures["area_km2"]["box"]
+    assert out.figures["area_km2"]["after_clipping"] <= out.figures["area_km2"]["extent"]
 
 
 def test_merged_polygon_credits_every_input_and_takes_the_first_id() -> None:
@@ -192,9 +217,8 @@ def test_river_across_the_map_goes_into_the_whole_map_block() -> None:
     river = box_m(0, 1300, PROJECTION.width_m, 1500)
     out = areas([w(1, river, subtype="river", cls="river")])
     block_units = round(SETTINGS.block_m / SETTINGS.unit_m)
-    index, *_ = assign_blocks(
-        out.geometry, block_units, blocks_across(PROJECTION.width_m / SETTINGS.unit_m, block_units)
-    )
+    west, south, east, north = (round(v / SETTINGS.unit_m) for v in PROJECTION.extent)
+    index, *_ = assign_blocks(out.geometry, BlockGrid.over((west, south, east, north), block_units))
     assert index.tolist() == [WHOLE_MAP]
 
 
