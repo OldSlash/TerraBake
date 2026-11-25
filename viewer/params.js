@@ -2,6 +2,11 @@
 // so the same code is tested under Node.
 //
 //   ?file=/data/baked/tokyo.city.parquet   the city file
+//   ?file=/data/baked/tokyo/index.json     a tile set, by the link of its index
+//   ?window=10000                          metres of a tile set loaded around the camera's
+//                                          target; a set no wider is loaded whole
+//   ?tiles=1                               the borders of the loaded tiles drawn (for a
+//                                          joined file, its tile grid)
 //   ?dir=../data/baked/                    without ?file=: the folder of city files to
 //                                          list, a link relative to the page or a full
 //                                          one (default: viewer/settings.json)
@@ -26,6 +31,7 @@
 //                                          grid is the viewer's, never read from the file
 
 import { folderLink } from './folders.js'
+import { isIndexLink, DEFAULT_WINDOW_M } from './tiles.js'
 
 export class ParamError extends Error {}
 
@@ -101,9 +107,22 @@ export function parseParams (search) {
     terrain: null,
     terrainStep: DEFAULT_TERRAIN_STEP_M,
     treeStep: DEFAULT_TREE_STEP_M,
-    markings: params.get('markings') === '1'
+    markings: params.get('markings') === '1',
+    set: false,
+    window: DEFAULT_WINDOW_M,
+    tiles: params.get('tiles') === '1'
+  }
+  result.set = Boolean(result.file && isIndexLink(result.file))
+  const windowText = params.get('window')
+  if (windowText !== null) {
+    const value = Number(windowText)
+    if (windowText.trim() === '' || !Number.isFinite(value) || value <= 0) throw new ParamError(`window must be a number of metres above 0 (got "${windowText}")`)
+    result.window = value
   }
   const terrain = params.get('terrain')
+  if (terrain !== null && terrain !== '' && terrain !== '0' && result.set) {
+    throw new ParamError('terrain: a tile set is drawn without terrain; open its joined file for terrain')
+  }
   if (terrain !== null && terrain !== '' && terrain !== '0') {
     if (terrain === '1') {
       if (!result.file || !/\.city\.parquet$/.test(result.file)) throw new ParamError('terrain=1 needs ?file= naming a .city.parquet file; give ?terrain=<path> instead')

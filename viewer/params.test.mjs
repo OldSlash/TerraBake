@@ -11,7 +11,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const views = JSON.parse(readFileSync(join(here, 'views.json'), 'utf8'))
 
 test('defaults when nothing is given', () => {
-  assert.deepEqual(parseParams(''), { file: null, dir: null, view: null, cam: null, layers: null, colour: 'default', hide: [], tunnels: false, indoor: false, still: false, terrain: null, terrainStep: 20, treeStep: 20, markings: false })
+  assert.deepEqual(parseParams(''), { file: null, dir: null, view: null, cam: null, layers: null, colour: 'default', hide: [], tunnels: false, indoor: false, still: false, terrain: null, terrainStep: 20, treeStep: 20, markings: false, set: false, window: 10000, tiles: false })
 })
 
 test('a folder to list is read with its trailing slash, its link kept as given', () => {
@@ -180,4 +180,28 @@ test('same place as the bake: Tokyo box corners within 1 mm of the Python projec
     const [px, py] = forward(lon, lat)
     assert.ok(Math.abs(px - x) < 1e-3 && Math.abs(py - y) < 1e-3, `${lon}, ${lat}: ${px}, ${py}`)
   }
+})
+
+test('a tile set opened by its index, with the window and tile borders', () => {
+  const p = parseParams('?file=../data/baked/tokyo/index.json&window=5000&tiles=1')
+  assert.equal(p.set, true)
+  assert.equal(p.window, 5000)
+  assert.equal(p.tiles, true)
+  const q = parseParams('?file=../data/baked/tokyo.city.parquet')
+  assert.equal(q.set, false)
+  assert.equal(q.window, 10000)
+  assert.equal(q.tiles, false)
+})
+
+test('a window that is not a number of metres above 0 is refused, naming window', () => {
+  for (const value of ['0', '-5', 'abc', '']) {
+    assert.throws(() => parseParams(`?file=../data/baked/tokyo/index.json&window=${value}`), e => e instanceof ParamError && /window/.test(e.message), value)
+  }
+})
+
+test('Terrain asked for on a tile set', () => {
+  for (const value of ['1', '/data/baked/tokyo.terrain.parquet']) {
+    assert.throws(() => parseParams(`?file=../data/baked/tokyo/index.json&terrain=${value}`), e => e instanceof ParamError && /terrain/.test(e.message) && /tile set is drawn without terrain/.test(e.message))
+  }
+  assert.equal(parseParams('?file=../data/baked/tokyo/index.json&terrain=0').terrain, null)
 })

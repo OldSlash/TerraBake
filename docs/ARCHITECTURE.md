@@ -185,7 +185,35 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
 
 - `reader.js`: the viewer's own reader, an ES module that runs unchanged in a browser
   and under Node, written from the format spec; `tools/dump.mjs` prints the canonical
-  dump with it.
+  dump with it, and with `--merged` what the viewer draws from a file or a set's index
+  (its layers merged as below, coordinates from the system's origin).
+- `tiles.js`: tile sets, pure functions tested under Node. `?file=…/index.json` opens a
+  set (a point set or one grid strip); a dropped index is refused, since its tiles are
+  fetched from beside it. Each tile is fetched from the index's `file` for it, relative to
+  the index's link, and must have the index's bytes, SHA-256, `tile` object (mode, strip,
+  edge, i, j), `system` and `unit_m`, or the page fails naming the tile and the field. A
+  set whose tiles span no more than `?window=` metres (10 000 by default) is loaded whole;
+  a larger one is loaded around the camera's target (the tiles whose centres lie within
+  half the window of it, at most 121 of 1 km), and loaded again when the target has moved
+  more than a quarter of the window: tiles held are kept, the new ones fetched, the layers
+  merged and the meshes built anew, the camera moved by the change of origin, and the old
+  picture removed only then. The scene origin is a tile corner, (N·⌊(i₀ + i₁ + 1) / 2⌋,
+  N·⌊(j₀ + j₁ + 1) / 2⌋) in units over the loaded tiles (over a joined file's tiles of its
+  `extent_m`; a tile file's own tile; else the system's origin), taken off every vertex
+  while the integers are merged, so the GPU never sees a strip's millions of metres and a
+  point two tiles share takes the same position bit for bit; no mesh has a transform of
+  its own. The loaded tiles' layers are merged into one layer per name in the reader's
+  form, so a set takes the draw calls of one file: the pieces of one `line_key` joined in
+  order of `piece_start_dm` as the join of the bake joins them (a point the cut added
+  dropped, a vertex on the border kept once, spans of one vertex at a joint dropped and
+  equal spans merged, heights kept, parts rebuilt at their own ends; pieces of equal
+  distance in the order that continues the row), with each part's cut codes at its first
+  and last vertex; and every layer put in one order of its features' content (vertices,
+  parts, kind, columns), single files too, so that a set loaded whole and its joined file
+  give the same buffers. Polygons stay in their pieces, which meet at shared border points.
+  The credit of a set is built from the loaded tiles' attribution lines (Overture once,
+  then every other credit once in an order that keeps every line's order) and kept with
+  the index's link and SHA-256 and the loaded tiles in `window.viewerState`.
 - `index.html` and `main.js`: the page. Without `?file=` it lists a folder of city files
   (`folders.js`): the folder link of `?dir=`, or `default_dir` of `settings.json`, shown
   in a field where another link can be typed (Enter sets `?dir=` to it as typed). The
@@ -208,7 +236,22 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   its screenshots stay on this machine, and the credit is in the file's header and its
   notice. The SHA-256 of the loaded city file is kept in `window.viewerState.sha256` for
   the tools. The box at the top shows the frame rate, draw calls, triangles and the bytes
-  of geometry uploaded.
+  of geometry uploaded. The list also reads each subfolder's listing: one holding an
+  `index.json` with a city part is listed as a tile set, after a city file of the same name,
+  with its number of tiles and their size, and leads back to the folder that holds the
+  set's folder. For a set the ground plane covers the rectangle of whole tiles holding the
+  loaded tiles; `?cam=` and named views go through the index's `system`, less the scene
+  origin; a point set takes the views of the area its folder is named after, and `?view=`
+  on a strip is refused naming `cam`; terrain is refused for a set (change 28 draws it).
+  `?tiles=1` draws the loaded tiles' borders (a joined file's tile grid over its extent),
+  each shared border once, as one line mesh over the flat layers without writing depth.
+  At a cut end left after joining (its neighbouring piece not loaded) nothing is drawn as
+  an end: no portal unless a span of that vertex alone says a tunnel begins there, no wall
+  end face. Buildings are drawn in one mesh per 2 000 m square of the system's origin that
+  holds their box centre; template trees are counted on the grid from the system's origin
+  whatever the scene origin and placed in the order of their cells; dashes are counted along
+  the centre line from the line's first vertex, from its `piece_start_dm` when it begins at
+  a cut end, every line beside it taking its dash ends at the same places.
 - `segments.js`: the road and rail geometry, pure functions tested under Node. Each
   segment is a strip along its line, as wide as its width span or its class's width in a
   table of the viewer (motorway 20 m down to path 1.5 m, rail 3 to 4 m), half that width
@@ -412,6 +455,17 @@ difference fails the view. `shots.json` records, per shot, the SHA-256 of the ci
 the page read (from `window.viewerState`) and, with terrain, of the terrain file: that,
 not text on the picture, ties a picture to its file. Pictures go to
 `data/screens/<run>/` with a `shots.json`; the tool exits with 1 when any view fails.
+`--set` opens each view on the area's tile set (`set` in `viewer/views.json`) instead of
+its joined file, under the same picture names, and records the index, its SHA-256 and the
+tiles loaded; with `--compare` it leaves the counters box out (its rectangle read from the
+page), since a set's polygon pieces take other numbers of triangles than its joined
+file's polygons, and the draw calls are compared from `shots.json`. `--tiles` adds
+`&tiles=1`. The views include one corner view per landmark that crosses a tile border
+(`tools/find_views.py`: the landmark's crossings with the 1 km grid lines within 1.5 km of
+a reference point, the one with most others within 250 m, aimed at the nearest tile corner
+four of the area's tiles share, from 600 m at a tilt of 55°): Tokyo `seam-expressway`,
+Boston `seam-river` and `seam-harbour`, Bangkok and Osaka `seam-river`, Kamikōchi
+`seam-switchback`.
 
 The pictures are then looked at, each one, and judged against fifteen general checks
 (something drawn, no text over the map besides the counters, the right file's hash in

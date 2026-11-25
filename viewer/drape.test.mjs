@@ -326,3 +326,19 @@ test('bridge end on a level road: the deck\'s base equals the road\'s height the
   assert.ok(Math.abs(bases[1] - road.hs[road.hs.length - 1]) < 1e-9)
   assert.ok(Math.abs(bases[1] - ground.heightAt(50, 100)) > 0.01, 'the drawn ground differs here, so the test means something')
 })
+
+test('Terrain under a moved origin', () => {
+  // a scene origin of (1 000, 2 000) m: the ground moves by it, and a height asked for at
+  // a scene point is the height of the system point it stands for
+  const plane = (x, y) => 3 + 0.2 * x - 0.1 * y
+  const at = new Ground(terrain(plane), 20)
+  const moved = new Ground(terrain(plane), 20, [1000, 2000])
+  for (const [x, y] of [[10, 20], [55, 140], [190, 5]]) {
+    assert.ok(Math.abs(moved.heightAt(x - 1000, y - 2000) - at.heightAt(x, y)) < 1e-9)
+  }
+  const a = at.mesh().positions
+  const b = moved.mesh().positions
+  for (let k = 0; k < a.length; k += 3) {
+    assert.ok(Math.abs(b[k] - (a[k] - 1000)) < 1e-3 && Math.abs(b[k + 1] - a[k + 1]) < 1e-6 && Math.abs(b[k + 2] - (a[k + 2] + 2000)) < 1e-3)
+  }
+})

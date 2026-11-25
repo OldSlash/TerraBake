@@ -180,6 +180,48 @@ VIEWS: dict[
 }
 
 
+# Views on corners of the 1 000 m tiles where a landmark crosses a tile border: view:
+# (reference lon, lat), [(type, name), ...]. Every feature of the first name found is taken;
+# the crossings of their geometry (a polygon's outline) with the grid lines within 1.5 km
+# of the reference are counted, the one with the most other crossings within 250 m is
+# taken (ties: nearest the reference), and the view aims at the tile corner nearest to it
+# that four of the area's tiles share, from 600 m at a tilt of 55 degrees, heading 30.
+CORNER_VIEWS: dict[str, dict[str, tuple[tuple[float, float], list[tuple[str, str]]]]] = {
+    "tokyo": {
+        "seam-expressway": (
+            (139.77739, 35.68230),
+            [
+                ("segment", "首都高速都心環状線"),
+                ("segment", "Shuto Expressway Inner Circular Route"),
+            ],
+        ),
+    },
+    "boston": {
+        "seam-river": ((-71.07460, 42.36146), [("water", "Charles River Basin")]),
+        "seam-harbour": ((-71.0507, 42.3505), [("water", "Fort Point Channel")]),
+    },
+    "bangkok": {
+        "seam-river": (
+            (100.49758, 13.73928),
+            [("water", "แม่น้ำเจ้าพระยา"), ("water", "Chao Phraya River")],
+        ),
+    },
+    "osaka": {
+        "seam-river": ((135.49737, 34.68987), [("water", "堂島川"), ("water", "Dojima River")]),
+    },
+    "kamikochi": {
+        "seam-switchback": (
+            (137.6330, 36.2650),
+            [("segment", "重太郎新道"), ("segment", "Dakesawa Trail")],
+        ),
+    },
+}
+CORNER_TILE_M = 1000.0
+CORNER_SEARCH_M = 1500.0
+CORNER_NEIGHBOURS_M = 250.0
+CORNER_CAMERA = (600, 30, 55)  # distance m, heading deg, tilt deg
+
+
 def area_box(area: str) -> list[float]:
     return tomllib.loads((REPO / "areas" / f"{area}.toml").read_text(encoding="utf-8"))["box"]
 
@@ -253,6 +295,100 @@ def find(
     }
 
 
+def grid_crossings(local: BaseGeometry, centre: tuple[float, float], reach: float) -> list[Point]:
+    """The points where a geometry (metres in the area's projection; a polygon by its
+    outline) crosses the lines x = k * 1 000 m or y = k * 1 000 m within `reach` of
+    `centre`."""
+    line = local.boundary if local.geom_type in ("Polygon", "MultiPolygon") else local
+    cx, cy = centre
+    out: list[Point] = []
+    lo_x, hi_x = math.ceil((cx - reach) / CORNER_TILE_M), math.floor((cx + reach) / CORNER_TILE_M)
+    lo_y, hi_y = math.ceil((cy - reach) / CORNER_TILE_M), math.floor((cy + reach) / CORNER_TILE_M)
+    for k in range(lo_x, hi_x + 1):
+        x = k * CORNER_TILE_M
+        border = shapely.LineString([(x, cy - reach), (x, cy + reach)])
+        out += [Point(p) for p in shapely.get_coordinates(line.intersection(border))]
+    for k in range(lo_y, hi_y + 1):
+        y = k * CORNER_TILE_M
+        border = shapely.LineString([(cx - reach, y), (cx + reach, y)])
+        out += [Point(p) for p in shapely.get_coordinates(line.intersection(border))]
+    return [p for p in out if p.distance(Point(centre)) <= reach]
+
+
+def inner_corners(place: Any) -> set[tuple[int, int]]:
+    """The corners (k, l), in tiles of 1 000 m from the anchor, that four of the area's
+    tiles share."""
+    from citybake.settings import TileSettings
+    from citybake_cli.areas import area_tiles
+
+    ((_, tiles),) = area_tiles(place, TileSettings(mode="point", size_m=CORNER_TILE_M), 0.1)
+    held = set(tiles)
+    return {(i, j) for i, j in held if {(i - 1, j - 1), (i, j - 1), (i - 1, j)} <= held}
+
+
+def find_corner(
+    con: duckdb.DuckDBPyConnection,
+    folder: Path,
+    kind: str,
+    name: str,
+    reference: tuple[float, float],
+    box: list[float],
+    projection: AreaProjection,
+    corners: set[tuple[int, int]],
+) -> dict[str, Any] | None:
+    """A corner view of a landmark by the rule of CORNER_VIEWS, or None."""
+    path = (folder / f"{kind}.parquet").as_posix()
+    rows = con.execute(
+        f"""
+        SELECT id, names.primary, names.common['en'], ST_AsWKB(geometry)
+        FROM read_parquet('{path}')
+        WHERE lower(names.primary) = lower(?) OR lower(names.common['en']) = lower(?)
+        """,
+        [name, name],
+    ).fetchall()
+    if not rows:
+        return None
+    rx, ry = projection.forward(np.array([reference[0]]), np.array([reference[1]]))
+    centre = (float(rx[0]), float(ry[0]))
+    features = []
+    crossings: list[tuple[Point, int]] = []
+    for n, (feature_id, primary, english, wkb) in enumerate(rows):
+        local = project(np.array([shapely.from_wkb(bytes(wkb))], dtype=object), projection)[0]
+        features.append((feature_id, primary, english, local))
+        crossings += [(p, n) for p in grid_crossings(local, centre, CORNER_SEARCH_M)]
+    if not crossings:
+        return None
+    reference_point = Point(centre)
+
+    def score(item: tuple[Point, int]) -> tuple[int, float]:
+        point = item[0]
+        others = sum(
+            1 for q, _ in crossings if q is not point and q.distance(point) <= CORNER_NEIGHBOURS_M
+        )
+        return (-others, point.distance(reference_point))
+
+    point, feature = min(crossings, key=score)
+    k, m = min(
+        corners,
+        key=lambda c: (Point(c[0] * CORNER_TILE_M, c[1] * CORNER_TILE_M).distance(point), c),
+    )
+    lon, lat = projection.inverse(np.array([k * CORNER_TILE_M]), np.array([m * CORNER_TILE_M]))
+    feature_id, primary, english, local = features[feature]
+    west, south, east, north = box
+    if not (west <= float(lon[0]) <= east and south <= float(lat[0]) <= north):
+        return None
+    return {
+        "id": feature_id,
+        "name": primary,
+        "name_en": english,
+        "lon": float(lon[0]),
+        "lat": float(lat[0]),
+        "target": "tile corner",
+        "corner_m": [k * CORNER_TILE_M, m * CORNER_TILE_M],
+        "metres_from_reference": round(point.distance(reference_point)),
+    }
+
+
 def main() -> int:
     con = duckdb.connect()
     out: dict[str, Any] = {}
@@ -265,6 +401,7 @@ def main() -> int:
         width, height = place.size_m
         entry: dict[str, Any] = {
             "file": f"/data/baked/{area}.city.parquet",
+            "set": f"/data/baked/{area}/index.json",
             "box": box,
             "views": {
                 "overview": {
@@ -305,6 +442,35 @@ def main() -> int:
                 record["replaces"] = f"{candidates[0][0]} {candidates[0][1]!r} (not found)"
             entry["views"][view] = record
             print(f"{area} {view}: {used[0]} {found['name']} ({found['name_en']}) {found['id']}")
+        corners = inner_corners(place)
+        for view, (reference, candidates) in CORNER_VIEWS.get(area, {}).items():
+            found = None
+            used = None
+            for kind, name in candidates:
+                found = find_corner(con, folder, kind, name, reference, box, projection, corners)
+                if found:
+                    used = (kind, name)
+                    break
+            if not found or used is None:
+                print(f"{area} {view}: no landmark crossing a tile border among {candidates}")
+                missing += 1
+                continue
+            distance, heading, tilt = CORNER_CAMERA
+            record = {
+                "landmark": {"type": used[0], "searched": used[1], **found},
+                "cam": {
+                    # nine decimals: the target lies within 0.1 m of the corner
+                    "lon": round(found["lon"], 9),
+                    "lat": round(found["lat"], 9),
+                    "distance": distance,
+                    "heading": heading,
+                    "tilt": tilt,
+                },
+            }
+            if used != candidates[0]:
+                record["replaces"] = f"{candidates[0][0]} {candidates[0][1]!r} (not found)"
+            entry["views"][view] = record
+            print(f"{area} {view}: {used[0]} {found['name']} at corner {found['corner_m']}")
         out[area] = entry
     target = REPO / "viewer" / "views.json"
     target.write_text(

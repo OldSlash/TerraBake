@@ -1,7 +1,8 @@
 // Tests of viewer/markings.js: node --test "viewer/**/*.test.mjs"
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { laneCount, lineOffsets, markedStretches, markingGeometry, dashes, MARKING_STYLE } from './markings.js'
+import { laneCount, lineOffsets, markedStretches, markingGeometry, dashes, lineLengths, runningLength, MARKING_STYLE } from './markings.js'
+import { mergeLayers } from './tiles.js'
 import { Ground, cutToGround, levelLine, LEVEL, FACE_COLOUR } from './drape.js'
 import { segmentGeometry } from './segments.js'
 
@@ -223,4 +224,46 @@ test('lines along a level road share the ribbon\'s points', () => {
     const z = a.z + (x - a.x) / (b.x - a.x) * (b.z - a.z)
     assert.ok(Math.abs(data.ground.positions[3 * v + 1] - z) < 1e-4)
   }
+})
+
+test('Piece without its neighbour', () => {
+  // the count starts at 1 234.5 m: half a metre of dash is left, then a 5 m gap
+  const line = [{ x: 0, y: 0, z: 0 }, { x: 20, y: 0, z: 0 }]
+  const pieces = dashes(line, 5, 5, runningLength(line, 1234.5))
+  assert.deepEqual(pieces.map(p => [p[0].x, p[p.length - 1].x]), [[0, 0.5], [5.5, 10.5], [15.5, 20]])
+  const layer = roads([{ cls: TERTIARY, line: [[0, 0], [20, 0]] }])
+  layer.cutStart = Uint8Array.from([1])
+  layer.cutEnd = Uint8Array.from([0])
+  layer.columns.piece_start_dm = [12345]
+  assert.deepEqual(lineLengths(layer, 0, 0.1), [1234.5, 1254.5])
+})
+
+test('Width change along a road', () => {
+  // the width changes at the vertex 27 m along: the stretch after it begins with a 3 m gap
+  const layer = roads([{ cls: TERTIARY, line: [[0, 0], [27, 0], [60, 0]], spans: [4, 70, 1, 2] }])
+  const stretches = markedStretches(layer, 0.1)
+  assert.equal(stretches.length, 2)
+  assert.deepEqual(stretches.map(s => s.start), [0, 27])
+  const second = stretches[1]
+  const pieces = dashes(second.points, 5, 5, runningLength(second.points, second.start))
+  assert.ok(Math.abs(pieces[0][0].x - 30) < 1e-9, `first dash at ${pieces[0][0].x}`)
+})
+
+test('Dashes across a tile border', () => {
+  // a tertiary road cut at x = 100 m into two pieces gives, joined, the dashes of the road
+  const whole = roads([{ cls: TERTIARY, line: [[0, 0], [70, 0], [150, 0]] }])
+  const piece = (line, start, cs, ce) => {
+    const layer = roads([{ cls: TERTIARY, line }])
+    Object.assign(layer, { code: 2, name: 'segments', partOffsets: Float64Array.from(layer.partOffsets), vertexOffsets: Float64Array.from(layer.vertexOffsets), x: Float64Array.from(layer.x), y: Float64Array.from(layer.y), roles: Uint8Array.from(layer.roles), kind: Int32Array.from(layer.kind), block: Int32Array.from(layer.block) })
+    layer.columns.subclass = [0]
+    layer.columns.line_key = [11n]
+    layer.columns.piece_start_dm = [start]
+    layer.columns.cut_start = [cs]
+    layer.columns.cut_end = [ce]
+    return { header: { unit_m: 0.1 }, layers: [layer] }
+  }
+  const [joined] = mergeLayers([piece([[0, 0], [70, 0], [100, 0]], 0, 0, 1), piece([[100, 0], [150, 0]], 1000, 1, 0)])
+  const a = markingGeometry(whole, null, 0.1).ground
+  const b = markingGeometry(joined, null, 0.1).ground
+  assert.deepEqual(Array.from(b.positions), Array.from(a.positions))
 })

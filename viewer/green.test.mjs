@@ -118,3 +118,61 @@ test('trees are kept off water and buildings', async () => {
   const trees = placeTrees(layer, all(layer), 200, polygonClearance(pond, [0]))
   assert.equal(trees.filter(t => t.x < 600 && t.y < 600).length, 0)
 })
+
+// A green layer of forest polygons, rings of [x, y] in units.
+function forests (rings) {
+  const x = []; const y = []; const vertexOffsets = [0]
+  for (const ring of rings) {
+    for (const [px, py] of ring) { x.push(px); y.push(py) }
+    vertexOffsets.push(x.length)
+  }
+  return { featureCount: rings.length, kind: rings.map(() => 3), block: rings.map(() => 0), partOffsets: rings.map((_, i) => i).concat(rings.length), vertexOffsets, x, y, roles: rings.map(() => 0), columns: {} }
+}
+
+const key = t => `${t.i},${t.j},${t.x},${t.y}`
+
+test('Forest across a border', () => {
+  // one forest, and the same forest cut by x = 1 000 into two pieces
+  const whole = forests([[[0, 0], [2000, 0], [2000, 1500], [0, 1500]]])
+  const pieces = forests([[[0, 0], [1000, 0], [1000, 1500], [0, 1500]], [[1000, 0], [2000, 0], [2000, 1500], [1000, 1500]]])
+  const a = placeTrees(whole, [0], 37)
+  const b = placeTrees(pieces, [0, 1], 37)
+  assert.deepEqual(b.map(key), a.map(key))
+  assert.equal(new Set(b.map(key)).size, b.length)
+})
+
+test('a candidate exactly on a border is placed once', () => {
+  // cell (0, 0) at step 200 has its candidate at (0, 0): pieces meet at x = 0
+  const pieces = forests([[[-500, -500], [0, -500], [0, 500], [-500, 500]], [[0, -500], [500, -500], [500, 500], [0, 500]]])
+  const trees = placeTrees(pieces, [0, 1], 200).filter(t => t.i === 0 && t.j === 0)
+  assert.equal(trees.length, 1)
+})
+
+test('Road of the neighbouring tile', () => {
+  // a road ribbon 3 m east of the border, from another tile, keeps trees off it
+  const forest = forests([[[0, 0], [1000, 0], [1000, 1000], [0, 1000]]])
+  const road = ribbonClearance([[1030, -100, 1030, 1100, 40]])
+  const trees = placeTrees(forest, [0], 37, road)
+  assert.ok(trees.every(t => Math.abs(t.x - 1030) > 40))
+})
+
+test('Building reaching into a forest', () => {
+  const forest = forests([[[1000, 0], [2000, 0], [2000, 1000], [1000, 1000]]])
+  const building = forests([[[800, 200], [1300, 200], [1300, 600], [800, 600]]])
+  const trees = placeTrees(forest, [0], 37, polygonClearance(building, [0]))
+  assert.ok(trees.length > 0)
+  assert.ok(trees.every(t => !(t.x > 800 && t.x < 1300 && t.y > 200 && t.y < 600)))
+})
+
+test('the pinned candidates hold with a scene origin other than (0, 0)', () => {
+  // the forest given less a scene origin: the same cells, the same candidates, moved
+  const origin = [37 * 100, -37 * 100]
+  const ring = [[-1000, -1000], [5000, -1000], [5000, 5000], [-1000, 5000]]
+  const atOrigin = placeTrees(forests([ring]), [0], 37)
+  const moved = placeTrees(forests([ring.map(([x, y]) => [x - origin[0], y - origin[1]])]), [0], 37, () => false, origin)
+  assert.deepEqual(moved.map(t => [t.i, t.j, t.x + origin[0], t.y + origin[1], t.size]), atOrigin.map(t => [t.i, t.j, t.x, t.y, t.size]))
+  for (const [i, j, step, x, y] of PINNED.filter(p => p[2] === 37)) {
+    const found = moved.find(t => t.i === i && t.j === j)
+    if (found) assert.deepEqual([found.x + origin[0], found.y + origin[1]], [x, y])
+  }
+})

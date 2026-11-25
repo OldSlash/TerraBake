@@ -124,21 +124,33 @@ export function offsetLine (points, offset) {
 // The value of an optional field between two points.
 const between = (a, b, t) => (a === undefined ? undefined : a + t * (b - a))
 
-/** The dashes of a polyline: pieces `dash` long every `dash + gap`, from its start. */
-export function dashes (points, dash, gap) {
+/** The running length of a polyline at each of its points, from `start`. */
+export function runningLength (points, start = 0) {
+  const out = [start]
+  for (let i = 0; i < points.length - 1; i++) out.push(out[i] + Math.hypot(points[i + 1].x - points[i].x, points[i + 1].y - points[i].y))
+  return out
+}
+
+/**
+ * The dashes of a polyline: pieces `dash` long every `dash + gap`, counted along `along`
+ * (metres at each point; by default the polyline's own running length from 0), so that a
+ * line beside another takes its dash ends at the same fractions of the same edges, and a
+ * line whose count starts past 0 begins inside a dash or a gap.
+ */
+export function dashes (points, dash, gap, along = null) {
+  const at = along || runningLength(points)
+  const period = dash + gap
   const out = []
-  let walked = 0
-  let piece = null
-  let next = 0 // where the current dash or gap ends
-  let drawing = true
-  next = dash
-  piece = [points[0]]
+  const k = Math.floor(at[0] / period)
+  let drawing = at[0] - k * period < dash
+  let next = k * period + (drawing ? dash : period) // where the current dash or gap ends
+  let piece = drawing ? [points[0]] : null
   for (let i = 0; i < points.length - 1; i++) {
     const a = points[i]
     const b = points[i + 1]
-    const length = Math.hypot(b.x - a.x, b.y - a.y)
-    while (next <= walked + length) {
-      const t = length > 0 ? (next - walked) / length : 0
+    const length = at[i + 1] - at[i]
+    while (next <= at[i + 1]) {
+      const t = length > 0 ? (next - at[i]) / length : 0
       const p = { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y), z: a.z + t * (b.z - a.z), pull: between(a.pull, b.pull, t) }
       if (drawing) {
         piece.push(p)
@@ -152,7 +164,6 @@ export function dashes (points, dash, gap) {
       drawing = !drawing
     }
     if (drawing && piece) piece.push(b)
-    walked += length
   }
   if (drawing && piece && piece.length >= 2) out.push(piece)
   return out
@@ -160,6 +171,28 @@ export function dashes (points, dash, gap) {
 
 function darker (colour) {
   return colour.map(c => Math.round(c * MARKING_STYLE.shade))
+}
+
+/**
+ * The distance in metres of every vertex of a feature along its line from its first
+ * vertex, parts in order with nothing between them; a line that begins at a cut end (its
+ * neighbouring piece not loaded) counts from its `piece_start_dm`.
+ */
+export function lineLengths (layer, f, unit) {
+  const first = layer.partOffsets[f]
+  const pieceStart = layer.columns.piece_start_dm ? layer.columns.piece_start_dm[f] : null
+  const start = layer.cutStart && layer.cutStart[first] && pieceStart !== null && pieceStart !== undefined ? pieceStart / 10 : 0
+  const out = []
+  let total = start
+  for (let p = first; p < layer.partOffsets[f + 1]; p++) {
+    const a = layer.vertexOffsets[p]
+    const b = layer.vertexOffsets[p + 1]
+    for (let v = a; v < b; v++) {
+      if (v > a) total += Math.hypot(layer.x[v] - layer.x[v - 1], layer.y[v] - layer.y[v - 1]) * unit
+      out.push(total)
+    }
+  }
+  return out
 }
 
 /**
@@ -182,6 +215,7 @@ export function markedStretches (layer, unit, base = null, level = null) {
     const heights = vertexHeights(layer, f)
     const bases = base ? base(f) : null
     const v0 = layer.vertexOffsets[layer.partOffsets[f]]
+    const along = lineLengths(layer, f, unit)
     for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
       const a = layer.vertexOffsets[p] - v0
       const b = layer.vertexOffsets[p + 1] - v0
@@ -193,7 +227,7 @@ export function markedStretches (layer, unit, base = null, level = null) {
         const half = halfWidth(style, s, oneway)
         const point = v => ({ x: layer.x[v0 + v] * unit, y: layer.y[v0 + v] * unit, z: heights[v] + (bases ? bases[v] : 0) })
         if (!current || current.half !== half || current.ground !== ground) {
-          current = { name: style.name, oneway, half, ground, colour: darker(style.colour), points: [point(e)] }
+          current = { name: style.name, oneway, half, ground, colour: darker(style.colour), points: [point(e)], start: along[e] }
           out.push(current)
         }
         current.points.push(point(e + 1))
@@ -219,9 +253,12 @@ function linesAlong (stretches, ground, decks) {
     // on the ground at 0 (cut to the terrain later), on a level road at its height, on a
     // deck lifted above it
     const points = s.level ? s.points : s.ground ? s.points.map(p => ({ ...p, z: 0 })) : s.points.map(p => ({ ...p, z: p.z + MARKING_STYLE.lift }))
+    // dashes counted along the centre line from the line's first vertex, the same places
+    // on every line beside it
+    const along = runningLength(points, s.start || 0)
     for (const { offset, dashed } of lineOffsets(s.name, 2 * s.half, s.oneway)) {
       const line = offsetLine(points, offset)
-      const pieces = dashed ? dashes(line, MARKING_STYLE.dash, MARKING_STYLE.gap) : [line]
+      const pieces = dashed ? dashes(line, MARKING_STYLE.dash, MARKING_STYLE.gap, along) : [line]
       for (const piece of pieces) band(buffer, piece, MARKING_STYLE.line, s.colour)
       lines++
     }
