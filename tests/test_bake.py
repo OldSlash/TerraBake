@@ -12,7 +12,7 @@ import numpy as np
 import pyarrow.parquet as pq
 import pytest
 import shapely
-from shapely.geometry import MultiPolygon, Polygon
+from shapely.geometry import MultiPolygon, Point, Polygon
 
 from citybake.blocks import sort_order
 from citybake.layers import buildings
@@ -23,6 +23,7 @@ from citybake_cli.bake import stats_of
 from citybake_cli.fetch import fetch, latest_fetch
 from citybake_cli.main import main
 from citymap import read_city
+from citymap.dump import dump
 from overture_fixture import osm_source, write_release
 from test_fetch import RELEASE, write_areas
 
@@ -177,6 +178,53 @@ def test_unknown_dataset_stops_the_bake(tmp_path: Path, capsys: pytest.CaptureFi
     assert code == 1
     assert "Example Survey 2099" in capsys.readouterr().err
     assert not (tmp_path / "data" / "baked" / "one.city.parquet").exists()
+
+
+def test_header_without_tree_spacing_and_only_green_keys(fetched: dict[str, Path]) -> None:
+    assert run(fetched) == 0
+    city = read_city(outputs(fetched)["city"])
+    assert "tree_spacing" not in city.header
+    assert not any(line.startswith("header tree_spacing") for line in dump(city).splitlines())
+    assert set(city.header["settings"]["green"]) == {"forest_source", "land_cover_level"}
+
+
+@pytest.mark.parametrize("key", ["single_trees", "tree_spacing_m", "tree_colour"])
+def test_old_settings_file_stops_the_bake(
+    fetched: dict[str, Path], tmp_path: Path, key: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = (REPO / "bake.toml").read_text(encoding="utf-8")
+    settings = tmp_path / "old.toml"
+    settings.write_text(text.replace("[green]\n", f"[green]\n{key} = false\n"), encoding="utf-8")
+    code = main(
+        ["bake", "one", "--data-dir", str(fetched["data"]), "--areas-dir", str(fetched["areas"])]
+        + ["--settings", str(settings)]
+    )
+    assert code == 1
+    assert f"green.{key}" in capsys.readouterr().err
+    assert not (fetched["data"] / "baked").exists()
+
+
+def test_trees_accounted_for(tmp_path: Path) -> None:
+    def tree(i: int, x_m: float, y_m: float) -> dict[str, Any]:
+        point = Point(BOX[0] + x_m / M_X, BOX[1] + y_m / M_Y)
+        return {"id": f"t{i}", "geometry": point, "subtype": "tree", "sources": osm_source()}
+
+    land = [tree(1, 100, 100), tree(2, 300, 400)]
+    land.append({**tree(4, 500, 500), "subtype": "forest", "geometry": square_m(500, 500, 100)})
+    source = write_release(
+        tmp_path / "bucket", RELEASE, {"building": building_rows(), "land": land}
+    )
+    areas = write_areas(tmp_path / "areas")
+    data = tmp_path / "data"
+    fetch([load_area(areas, "one")], RELEASE, data_dir=data, source=str(source), log=lambda _: None)
+    assert run({"areas": areas, "data": data, "source": source}) == 0
+    r = json.loads((data / "baked" / "one.report.json").read_text(encoding="utf-8"))
+    accounting = r["layers"]["trees"]
+    assert accounting["read"] == r["figures"]["trees"]["mapped_points"] == 2
+    assert accounting["written"] == r["figures"]["trees"]["written"] == 2
+    assert accounting["written"] + sum(accounting["dropped"].values()) == accounting["read"]
+    assert "single_trees" not in r["figures"]["green_areas"]
+    assert read_city(data / "baked" / "one.city.parquet").layers["trees"].feature_count == 2
 
 
 def test_bake_twice_gives_the_same_file(fetched: dict[str, Path]) -> None:

@@ -31,7 +31,6 @@ header row_groups.1.start 729
 header settings.zstd_level 19
 header tool.name "citybake"
 header tool.version "0.1.0"
-header tree_spacing 100
 header unit_m f64:3fb999999999999a
 layer green_areas 5 3
 feature 0 block 0 kind 1

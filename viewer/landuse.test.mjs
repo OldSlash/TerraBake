@@ -66,8 +66,8 @@ test('groups in kind order; a cemetery keeps its hole; one colour for built land
 })
 
 test('playground in forest: no tree on the playground, trees in the forest around it', async () => {
-  const { landUse, green, header } = await golden()
-  const spacing = header.tree_spacing
+  const { landUse, green } = await golden()
+  const spacing = 100 // a grid of 10 m at the golden file's unit of 0.1 m
   const inPlayground = t => t.x >= 320 && t.x <= 560 && t.y >= 320 && t.y <= 560
   const inPitch = t => t.x >= 100 && t.x <= 300 && t.y >= 100 && t.y <= 300
   const free = placeTrees(green, all(green), spacing)

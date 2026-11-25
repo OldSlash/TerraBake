@@ -20,7 +20,7 @@ import numpy as np
 from citybake.blocks import assign_blocks, blocks_across, sort_order
 from citybake.errors import CitybakeError
 from citybake.geometry import take_features
-from citybake.layers import LAYERS, is_enabled
+from citybake.layers import LAYERS
 from citybake.layers.base import LayerOutput, RawLayer
 from citybake.projection import LocalProjection
 from citybake.settings import BakeSettings
@@ -156,8 +156,6 @@ def bake(
         if name not in wanted:
             continue
         module = LAYERS[name]
-        if not is_enabled(module, settings):
-            continue
         if name not in data.layers:
             raise CitybakeError(f"no raw data given for layer {name}")
         raw = data.layers[name]
@@ -215,8 +213,6 @@ def bake(
         "tool": dict(tool),
         "settings": settings.as_dict(),
         "area": {"key": data.area, "name": data.name},
-        # the grid of the template trees readers place in forest, in units
-        "tree_spacing": round(settings.green.tree_spacing_m / settings.unit_m),
     }
     if not math.isfinite(projection.m_x):
         raise CitybakeError("map box gives no finite scale")

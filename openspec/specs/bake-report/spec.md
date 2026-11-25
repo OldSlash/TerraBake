@@ -86,7 +86,7 @@ merging and after clipping, and lines by kind.
 
 The report SHALL give green features read by type, subtype and class, written per kind,
 dropped by reason, failed merges, the area per kind after clipping, the area where forest
-overlaps park or grass, the forest source and land cover level used, and single trees.
+overlaps park or grass, and the forest source and land cover level used.
 
 #### Scenario: Green accounted for
 
@@ -141,3 +141,14 @@ written by kind, the crossings written by marking code, and the points dropped b
 
 - **WHEN** the bake report of Tokyo is read
 - **THEN** its crossings by marking code add up to the crossings written
+
+### Requirement: Tree figures
+
+The report SHALL give, for the tree point layer, the tree points found in the raw data,
+the points written and the points dropped by reason.
+
+#### Scenario: Trees accounted for
+
+- **WHEN** the bake report of Tokyo is read
+- **THEN** its tree layer's written plus dropped equal its read, and its read equals the
+  tree points found in the raw data

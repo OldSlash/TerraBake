@@ -19,6 +19,10 @@
 //   ?terrain=/data/baked/x.terrain.parquet the map draped on that terrain file
 //   ?terrainstep=20                        metres between the ground mesh's points
 //   ?markings=1                            road markings drawn
+//   ?treestep=20                           metres between the template trees' grid lines in
+//                                          forest, a whole number of the file's units,
+//                                          counted from the file's coordinate origin; the
+//                                          grid is the viewer's, never read from the file
 
 import { folderLink } from './folders.js'
 
@@ -26,6 +30,17 @@ export class ParamError extends Error {}
 
 export const COLOURS = ['default', 'height-source']
 export const DEFAULT_TERRAIN_STEP_M = 20
+export const DEFAULT_TREE_STEP_M = 20
+
+/** The grid of the template trees in the file's units: the step in metres divided by the
+ * header's `unit_m`, which must give a whole number. A `tree_spacing` the header may still
+ * hold is not used. */
+export function treeGrid (step, header) {
+  const unit = header.unit_m
+  const units = Math.round(step / unit)
+  if (units < 1 || Math.abs(units * unit - step) > 1e-9 * step) throw new ParamError(`treestep ${step} m is not a whole number of the file's unit ${unit} m`)
+  return units
+}
 
 /** The ground mesh's step checked against the terrain file's spacing: a whole multiple. */
 export function checkTerrainStep (step, cell) {
@@ -77,6 +92,7 @@ export function parseParams (search) {
     still: params.get('still') === '1',
     terrain: null,
     terrainStep: DEFAULT_TERRAIN_STEP_M,
+    treeStep: DEFAULT_TREE_STEP_M,
     markings: params.get('markings') === '1'
   }
   const terrain = params.get('terrain')
@@ -93,6 +109,12 @@ export function parseParams (search) {
     const value = Number(step)
     if (!Number.isFinite(value) || value <= 0) throw new ParamError(`terrainstep must be a number of metres above 0 (got "${step}")`)
     result.terrainStep = value
+  }
+  const treeStep = params.get('treestep')
+  if (treeStep !== null) {
+    const value = Number(treeStep)
+    if (treeStep.trim() === '' || !Number.isFinite(value) || value <= 0) throw new ParamError(`treestep must be a number of metres above 0 (got "${treeStep}")`)
+    result.treeStep = value
   }
   const cam = params.get('cam')
   if (cam) result.cam = parseCamera(cam)
