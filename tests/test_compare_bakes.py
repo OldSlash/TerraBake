@@ -107,3 +107,36 @@ def test_two_set_folders_differing_in_one_byte_of_one_tile(tmp_path: Path) -> No
     assert any(
         p.startswith("pair/tiles/0_0.sources.parquet: only in") for p in tool().compare(a, b)
     )
+
+
+def test_two_terrain_sets_differing_in_one_height(tmp_path: Path) -> None:
+    """Two synthetic terrain sets differing in one height: the tile is named with the first
+    line of its dump that differs; the terrain reports differ in their times only."""
+    import numpy as np
+
+    from citymap import read_terrain, terrain_bytes
+
+    golden = read_terrain(GOLDEN / "tile_east.terrain.parquet")
+    header = {
+        k: v
+        for k, v in golden.header.items()
+        if k not in ("format", "format_version", "first_point", "points_x", "points_y", "blocks_x")
+        and k not in ("block_min", "row_groups")
+    }
+    header["sources"] = [{f: v for f, v in s.items() if f != "points"} for s in header["sources"]]
+    for name, step in (("a", 1.0), ("b", 2.0)):
+        folder = tmp_path / name / "pair"
+        (folder / "tiles").mkdir(parents=True)
+        heights = golden.heights.copy()
+        if name == "b":
+            heights[1, 2] += 1
+        data = terrain_bytes(header, heights, golden.sources.astype(np.int64))
+        (folder / "tiles" / "1_0.terrain.parquet").write_bytes(data)
+        (folder / "terrain.report.json").write_text(
+            json.dumps({"points": {"total": 9}, "steps_seconds": {"sample": step}}),
+            encoding="utf-8",
+        )
+    problems = tool().compare(tmp_path / "a", tmp_path / "b")
+    assert len(problems) == 1
+    assert problems[0].startswith("pair/tiles/1_0.terrain.parquet: SHA-256 ")
+    assert "first difference of the dumps at line" in problems[0]

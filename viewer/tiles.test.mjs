@@ -335,3 +335,12 @@ test('View on a strip', () => {
   assert.throws(() => setArea(strip, '../data/baked/grid/139/index.json', 'overview'), e => e instanceof SetError && /^cam/.test(e.message))
   assert.equal(setArea(strip, '../data/baked/grid/139/index.json', null), null)
 })
+
+test('Two levels over the loaded tiles: each credit once, in the order of the set', async () => {
+  const { terrainCredit } = await import('./tiles.js')
+  const dem1a = 'credit of DEM1A'
+  const dem5a = 'credit of DEM5A'
+  assert.equal(terrainCredit(`${dem1a}; ${dem5a}`, [dem1a, `${dem1a}; ${dem5a}`, dem1a]), `${dem1a}; ${dem5a}`)
+  assert.equal(terrainCredit(`${dem1a}; ${dem5a}`, [dem5a, dem1a]), `${dem1a}; ${dem5a}`)
+  assert.equal(terrainCredit(`${dem1a}; ${dem5a}`, [dem1a]), dem1a)
+})

@@ -18,8 +18,9 @@ writer and reader, and a minimal browser viewer.
 
 Outside: a game or game engine, a renderer meant to last, building parts, a road graph,
 partial loading and levels of detail. Those are candidates for a later version. Terrain is
-not in the city file; since change 18 it is an optional file of its own beside it (see
-"The terrain file").
+not in the city file; since change 18 it is an optional file of its own beside it, and
+since change 28 a terrain tile beside each city tile of a set (see "The terrain file" and
+"Terrain").
 
 ## Requirements that shape it
 
@@ -87,8 +88,9 @@ checks by reading the imports of every module.
   functions and their inverses, and the norm, from IEEE 754's five correctly rounded
   operations only), `projection` (the transverse Mercator of an anchor or a strip),
   `geometry` (decode, densify, project, simplify, round, clean, validate, wind, as flat
-  arrays), `blocks` (the block grid, Morton order), `terrain` (the terrain grid over an
-  area, sampled from elevation tiles through the inverse projection), `settings` (the
+  arrays), `blocks` (the block grid, Morton order), `terrain` (grid points sampled from
+  elevation tiles through the inverse projection, from their whole indices; per level only
+  the elevation tiles the points read are loaded), `settings` (the
   checked values of `bake.toml`, `[tiles]` and `[output]` among them), `timing` (step
   times), `figures` (figure trees that add up over the chunks of a set: counts, sums,
   per-feature values summarised once over the set, exact areas), `pipeline` (the bake of one
@@ -156,9 +158,15 @@ checks by reading the imports of every module.
   - `citybake inspect <area>... | --all`: runs the inspection over the newest complete
     fetch of each area and writes `inspection.json` next to its manifest.
   - `citybake fetch-terrain <area>... | --all [--force] [--settings terrain.toml]
-    [--fetch-settings fetch.toml]`: the elevation tiles over each area's box, from the
-    first provider of `terrain.toml` whose boxes hold it, into
-    `data/raw/<area>/terrain/<date>/` (see Terrain).
+    [--fetch-settings fetch.toml] [--bake-settings bake.toml]`: the elevation tiles over
+    each area's fetched region (its tiles by `[tiles]` of `bake.toml`), from the first
+    provider of `terrain.toml` whose boxes hold it, into `data/raw/<area>/terrain/<date>/`
+    (see Terrain).
+  - `citybake bake-terrain <area>... | --all [--settings terrain.toml] [--bake-settings
+    bake.toml]`: the area's terrain tiles beside its city tiles, with the set's terrain
+    notice, report and index part; with `[output] join` also the joined terrain file
+    (see Terrain). `citybake join` joins a set's terrain tiles too when its index has a
+    terrain part (`--terrain-settings terrain.toml` for the joined file's blocks).
 - Modules: `areas` (area files, their outlines and the tiles of an area), `overture`
   (catalogue, bucket, the ten types), `fetch`, `raw_read` (the rows of a fetched file whose
   box overlaps a region, by row group statistics and then by row, sorted by id), `warning`
@@ -172,7 +180,10 @@ checks by reading the imports of every module.
   (the command's entry: the settings, the input checks, the size figures of a file),
   `inspect_data`, `commands` (the subcommand list), `main`, `terrain_settings`
   (`terrain.toml`), `terrain_fetch`, `pmtiles` (a reader of PMTiles version 3 for
-  Mapterhorn's coverage index) and `terrain_bake`; the SQL of the fetch (one file per type)
+  Mapterhorn's coverage index), `terrain_bake` (terrain tiles by chunks, shared borders,
+  the set's terrain part, notice and report) and `terrain_join` (the joined terrain file
+  from the tiles, and the removal of terrain tiles after a join); the SQL of the fetch (one
+  file per type)
   and of the inspection lives in `citybake_cli/sql/`.
 
 ### The viewer
@@ -242,7 +253,8 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   set's folder. For a set the ground plane covers the rectangle of whole tiles holding the
   loaded tiles; `?cam=` and named views go through the index's `system`, less the scene
   origin; a point set takes the views of the area its folder is named after, and `?view=`
-  on a strip is refused naming `cam`; terrain is refused for a set (change 28 draws it).
+  on a strip is refused naming `cam`. With `?terrain=1` a set is drawn on its terrain
+  tiles (see `drape.js`); `?terrain=<path>` is refused for a set.
   `?tiles=1` draws the loaded tiles' borders (a joined file's tile grid over its extent),
   each shared border once, as one line mesh over the flat layers without writing depth.
   At a cut end left after joining (its neighbouring piece not loaded) nothing is drawn as
@@ -331,7 +343,11 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   on the ground mesh exactly and the drawing order and stencil work unchanged; triangles
   keep their order and class. Being unlit, the ground and flat layers carry the slope's
   shade in their colours: a factor from the slope over one mesh step and the scene's
-  sun, 1 on level ground (flat cities look as without terrain), within 0.45 and 1.2.
+  sun, 1 on level ground (flat cities look as without terrain), within 0.45 and 1.2,
+  taken at the mesh's nodes; a flat layer's vertex takes the drawn ground's shade at its
+  point (the nodes' shades interpolated over the mesh triangle holding it, `meshShadeAt`),
+  which is affine in each triangle, so a polygon cut in pieces is shaded as the whole
+  polygon and as the ground under it.
   Road and rail stretches on the ground are not cut: `levelLine` makes each level across
   at the file's surface height under its centre line (on mountain roads within
   centimetres of the 1 m data, where the mesh is off by about a metre), adding points
@@ -357,6 +373,23 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   reach from a deck's underside to the ground mesh under them. Ground markings lie on the
   level roads with their pulls. View targets lie on the ground. The terrain's credit is
   in the terrain file and its notice, not on the page.
+  A tile set with `?terrain=1` takes the terrain tile beside each loaded city tile, as the
+  index's terrain part lists it (a set without one fails naming `citybake bake-terrain`):
+  each checked against the index (bytes, SHA-256) and against its city tile (`system` and
+  the `tile` fields mode, strip, size_m, i and j), and every border two loaded tiles share
+  compared, heights and source keys, failing on a difference with both tiles named.
+  `mergeTerrainTiles` puts them into one grid over the rectangle of the loaded tiles (a
+  tile of the rectangle not loaded takes the nearest loaded tile's nearest points, so the
+  ground continues its edges); the ground's heights, the file's surface and the shade are
+  looked up in it, so nothing near a tile edge depends on the tile it belongs to, and a
+  set's ground equals its joined file's. The ground is drawn as one mesh per terrain tile
+  (`Ground.tileRanges`), every node placed from its index in that grid, so two neighbours'
+  border nodes are the same numbers; `?terrainstep=` must also divide the tile edge.
+  Change 27 already joins the loaded pieces of a cut line into one line, so bases, anchors
+  and level roads see whole lines; a cut end on the edge of the loaded tiles keeps the end
+  rule. The page's state names the index, the terrain tiles loaded and their source keys,
+  and the terrain credit from the loaded tiles, each once, in the order of the set's.
+  A window that moves loads the terrain tiles around the new target too.
 - `markings.js`: road markings, drawn only with `?markings=1` or the markings switch
   (which loads the page again), by a rule over the file, pure functions tested under
   Node. Marked stretches: roads of the classes motorway, trunk, primary, secondary,
@@ -398,7 +431,8 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   `http.server` writes it): the `href` of every `<a>`, decoded, counts when it names
   something directly inside the folder (no other `/`, no `?`, `#` or `:`, not starting
   with a dot); a trailing `/` makes a folder, `.city.parquet` a map, and
-  `<name>.terrain.parquet` marks the map `<name>` as having terrain; everything else is
+  `<name>.terrain.parquet` marks the map `<name>` as having terrain (a tile set whose
+  index has a terrain part is marked the same way); everything else is
   left out, each name counts once, and folders and maps are sorted by name without regard
   to case. Links keep the folder link's form: a relative link (taken relative to the
   viewer page) gives relative links, a full one full links, so the viewer adds no host,
@@ -452,7 +486,8 @@ two checks: not blank (at least 64 colours and no colour on more than 95 % of th
 pixels) and the same pixels after a reload. `--compare <folder>` also counts the pixels
 that differ from accepted images of the same names over the whole picture; any
 difference fails the view. `shots.json` records, per shot, the SHA-256 of the city file
-the page read (from `window.viewerState`) and, with terrain, of the terrain file: that,
+the page read (from `window.viewerState`) and, with terrain, of the terrain file (on a set,
+the terrain tiles loaded and their source keys): that,
 not text on the picture, ties a picture to its file. Pictures go to
 `data/screens/<run>/` with a `shots.json`; the tool exits with 1 when any view fails.
 `--set` opens each view on the area's tile set (`set` in `viewer/views.json`) instead of
@@ -748,6 +783,20 @@ layers.
   The canonical dump prints the header as the city file's does and, per block, its
   points across and up, the smallest, largest and summed height, the CRC-32 of its
   decoded heights as little-endian 32-bit integers and its points per source.
+- A terrain tile file (`<i>_<j>.terrain.parquet` beside the city tile of the same tile)
+  is a terrain file of one tile: its header holds `system` as the set's city tiles hold
+  it, a `tile` object (`mode`, `strip` in grid mode only, `size_m`, `i`, `j`; no corner, as
+  a terrain file has no coordinate unit) and `extent_m` the tile's square; `cell_m` must
+  divide the tile edge n, `first_point` is (i · n / `cell_m`, j · n / `cell_m`) and the grid
+  holds n / `cell_m` + 1 points a side, both borders included, so a border's points are held
+  by both tiles that share it. It holds one block, number 0, with every point: `block_m` the
+  tile edge, `blocks_x` 1, `block_min` the tile's (i, j). Its `box` is the box of the
+  tile's four corners and it has no `area`, so a grid tile has the same bytes from any area;
+  its `sources` and `attribution` are those of its own points. Both readers refuse a tile
+  whose mode, strip, spacing, first point, points, extent or block fields do not fit its
+  tile. A reader matches a terrain tile to a city tile by `system` and the five `tile`
+  fields. A joined terrain file is an area's terrain file over the joined city file's
+  `extent_m`, with the set's `tile_grid` and no `tile`.
 - Baked files: `data/baked/` (ignored by git).
 
 ## Library API
@@ -1348,57 +1397,103 @@ of an area exists only as the join of its tiles.
 
 ## Terrain
 
-The ground's heights come from elevation tiles, not from Overture, and go into a terrain
-file of their own beside the city file; the city bake does not read them.
+The ground's heights come from elevation tiles, not from Overture, and go into terrain
+files of their own beside the city files; the city bake does not read them. Terrain is
+baked in the same tiles and system as the city: a terrain tile per city tile, and from the
+tiles alone a joined terrain file.
 
-- **One provider per area**, the first of `terrain.toml` whose boxes hold the area's whole
-  box: GSI's elevation tiles for Japan (its extent rounded outward, 122–154° E, 20–46° N),
-  Mapterhorn's for the rest of the world. Another national provider is one more entry.
+- **Tiles**: the terrain bake finds the area's tiles itself, by the city bake's rule and
+  the `[tiles]` settings of `bake.toml` (`citybake_cli.areas.area_tiles`), and does not read
+  the city set. A terrain tile covers its tile's closed square: (n / `cell_m` + 1)² points,
+  201 × 201 for 1 km at 5 m, both borders included, so a border's points are held by both
+  tiles. `cell_m` must divide the tile edge; the bake refuses otherwise before it reads
+  anything. A point lies at x = I · `cell_m`, y = J · `cell_m` from its whole indices from
+  the system's origin, never the tile's corner plus an offset; from there every step is per
+  point, so a point on a shared border gets the same bits in both tiles, from any chunk,
+  area or system.
+- **One provider per area**, the first of `terrain.toml` whose boxes hold the box of the
+  area's fetched region: GSI's elevation tiles for Japan (its extent rounded outward,
+  122–154° E, 20–46° N), Mapterhorn's for the rest of the world. Another national provider
+  is one more entry.
+- **Fetched region**: per terrain tile the box in degrees of its border points at the grid
+  spacing (through the inverse of the tile's system), widened by the sampling margin of
+  max(50 m, 3 · `cell_m`); the elevation tiles of each level are the union over the
+  terrain tiles. The manifest names the tiles it covers (`area_tiles`: mode, tile edge,
+  per grid its system, strip and tiles). `fetch-terrain` skips an area fetched the same day
+  only when that fetch names every tile the area now needs, and fetches it again otherwise.
 - **GSI**: 256 px PNG tiles of every level the settings list (DEM1A at zoom 17, DEM5A,
-  DEM5B and DEM5C at 15, DEM10B at 14) over the box widened by max(50 m, 3 spacings);
-  x = 2¹⁶R + 2⁸G + B at 0.01 m, (128, 0, 0) for no data. A 404 is recorded as absent:
-  DEM1A is missing at Tokyo's palace and in all of Osaka, and DEM5A has holes (probe of
-  2026-11-24).
+  DEM5B and DEM5C at 15, DEM10B at 14) over the region; x = 2¹⁶R + 2⁸G + B at 0.01 m,
+  (128, 0, 0) for no data. A 404 is recorded as absent: DEM1A is missing at Tokyo's palace
+  and in all of Osaka, and DEM5A has holes (probe of 2026-11-24).
 - **Mapterhorn**: 512 px Terrarium tiles in lossless WebP (h = 256R + G + B/256 − 32768)
   at zoom 15; for a 404 the tile of the next coarser zoom that holds it, down to 12. The
   version (`download_urls.json`) and, from the coverage index, the sources it lists for
-  each zoom-12 tile over the box go into the manifest.
+  each zoom-12 tile over the region go into the manifest.
 - **Requests**: the standard library's HTTP client, four at a time, User-Agent
   `citybake/<version>` and nothing else that identifies anyone; a timeout, a reset
   connection, HTTP 429 or 5xx is retried after the pauses of `[retries]` in `fetch.toml`
   (`type_retries` times); any other HTTP error stops the area.
-- **Output**: the tiles as received under `tiles/<level>/<z>/<x>/<y>.<png|webp>` and
-  `manifest.json` (area, box, provider and version, date and time, tool, settings, every
-  stored tile with its SHA-256, size, `ETag` and `Last-Modified`, every absent tile, the
-  coverage, and the run's requests, seconds and retries). Written into
-  `.<date>.partial/` and renamed when complete; an existing folder of the day is kept
-  unless `--force`.
+- **Fetch output**: the tiles as received under `tiles/<level>/<z>/<x>/<y>.<png|webp>` and
+  `manifest.json` (area, box, region, tiles covered, provider and version, date and time,
+  tool, settings, every stored tile with its SHA-256, size, `ETag` and `Last-Modified`,
+  every absent tile, the coverage, and the run's requests, seconds and retries). Written
+  into `.<date>.partial/` and renamed when complete.
 - **Bake** (`citybake bake-terrain`; `citybake.terrain` samples, `citybake_cli.terrain_bake`
   reads, decodes and writes): the newest terrain fetch, every tile checked against its
-  SHA-256, decoded with Pillow into metres (NaN for no data). Grid points every
-  `cell_m` from the anchor, the origin of the city file's system, over the area's extent
-  (from the area file, as the bake reads it); each point back to longitude and latitude
-  by the inverse transverse Mercator, then to Web Mercator pixels at a level's zoom by
-  gy = (½ − atanh(sin φ) / 2π) · 2^z · size − ½ on our own math, and its height
-  the bilinear mix of the four pixel centres around it. Levels finest first (GSI's in
-  the settings' order, Mapterhorn's zooms from the highest): a point takes the first
-  level whose four pixels all hold data; one no level covers gets height 0 and source 0.
-  Heights are rounded to the unit, halves away from zero. Levels are loaded one at a
-  time, so only one level's tiles are in memory.
-- **Sources and credits**: GSI's points take their level's source; a GSI source no point
-  took is left out. Mapterhorn's tiles do not say which source gave a pixel, so each
-  point takes the finest source the coverage index lists for its zoom-12 tile, and every
-  source listed over the box is credited (Copernicus GLO-30 is listed everywhere as the
-  world's filler). Credit, licence, kind, datum and the page each wording follows come
-  from `src/citybake_cli/terrain_sources.toml` (keys may end in `*` for a source split
-  into parts); a source missing from it stops the bake. The attribution is the sources'
-  credits in the table's order, each once.
-- **Outputs**: `data/baked/<area>.terrain.parquet`; `<area>.terrain.NOTICE.txt` (each source
-  with licence, credit, kind, datum, points and further duties, the points without
-  data, provider and version, date of the fetch, box, tool, settings, where the tool's
-  source is as `bake.toml` states it); `<area>.terrain.report.json` (points per source,
-  per level and without data, lowest and highest height, tiles read per level and zoom,
-  sizes, step times, settings). The same tiles and settings give the same bytes.
+  SHA-256. The tiles go in the city bake's chunks (`[tiles] chunk`, 8 × 8 by default); per
+  chunk every grid point of the chunk's tiles is sampled once and each tile's square cut
+  out. A point goes back to longitude and latitude by the inverse transverse Mercator of
+  the system, then to Web Mercator pixels at a level's zoom by gy = (½ − atanh(sin φ) / 2π)
+  · 2^z · size − ½ on our own math, and its height is the bilinear mix of the four pixel
+  centres around it. Levels finest first (GSI's in the settings' order, Mapterhorn's zooms
+  from the highest): a point takes the first level whose four pixels all hold data; one no
+  level covers gets height 0 and source 0. Heights are rounded to the unit, halves away
+  from zero. Per chunk and level only the elevation tiles its points read are decoded
+  (`LevelSource`), so the elevation tiles held at once depend on the chunk, not the area;
+  tiles under a chunk border are decoded twice. A tile the fetch neither stored nor
+  recorded as absent stops the bake, naming `citybake fetch-terrain <area> --force`.
+- **Shared borders compared**: after each chunk the bake compares the border rows of each
+  new tile with those of every neighbour written, heights and source keys, and stops on a
+  difference naming both tiles and the point, before anything is moved into place.
+- **Sources and credits per tile**: a tile lists the sources of its own points. GSI's
+  points take their level's source; a level no point of the tile took is left out.
+  Mapterhorn's tiles do not say which source gave a pixel, so each point takes the finest
+  source the coverage index lists for its zoom-12 tile, and a tile credits every source
+  listed for the zoom-12 tiles of its points (Copernicus GLO-30 is listed everywhere as the
+  world's filler). Credit, licence, kind, datum and the page each wording follows come from
+  `src/citybake_cli/terrain_sources.toml` (keys may end in `*` for a source split into
+  parts); a source missing from it stops the bake. The attribution is the sources' credits
+  in the table's order, each once. Nothing in a tile's header depends on the area.
+- **Outputs of a set**: `<i>_<j>.terrain.parquet` beside the city tiles
+  (`data/baked/<area>/tiles/` in point mode, `data/baked/grid/<strip>/` in grid mode),
+  written into `.terrain.partial/` and moved into place when every border agrees; the
+  `terrain` part of the set's `index.json` (provider, version and fetch date, cell, height
+  unit, settings, tool, the set's attribution, every terrain tile with its i, j, file,
+  bytes, SHA-256, points per source key and without data, each point counted once, and
+  credit; in point mode the area, in grid mode the areas of the strip), written with the
+  common fields checked (another mode, anchor or strip, tile edge or unit stops it, naming
+  the field) and the city part kept; `terrain.NOTICE.txt` (every source of the tiles with
+  licence, credit, kind, datum, points each counted once and further duties, the points
+  without data, provider, version and fetch date, mode, system and tile edge, the areas'
+  boxes, tool, settings and where the tool's source is) and `terrain.report.json` (tiles,
+  chunks, points per source, per level and without data counted once, lowest and highest
+  height, elevation tiles decoded per level and held at most at once, bytes of the tiles,
+  borders compared, step times, settings). A point is counted once by the first present
+  tile holding it, taking tiles by i, then j, highest first.
+- **Grid strips**: a strip's terrain tiles are shared by every area baked into it; a bake
+  whose provider, provider version, fetch date, settings or tool version differ from the
+  strip's terrain part stops, naming the field. The same grid tile from two areas has the
+  same bytes.
+- **Joined terrain file** (`citybake join`, or the bake with `[output] join`;
+  `citybake_cli.terrain_join`): from the baked tiles alone, one grid over the smallest
+  rectangle of whole tiles holding the area's tiles (the joined city file's `extent_m`) in
+  the set's system, blocks of `[grid] block_m` (a whole multiple of the tile edge, else
+  refused) counted from the origin, `tile_grid` in the header. Each point from the tiles
+  holding it, which must agree; a point no tile holds gets height 0 and source 0 and is
+  counted apart. Sources are those the tiles list, in the table's order; counts and credits
+  recomputed. Writes `<area>.terrain.parquet`, `<area>.terrain.NOTICE.txt` and
+  `<area>.terrain.report.json`; with `keep_tiles = false` the bake then removes the set's
+  terrain tiles, notice, report and index part. Joining across strips is refused.
 
 ## Inspection
 

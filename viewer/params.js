@@ -21,7 +21,8 @@
 //                                          no switches; no credit, licence or hash is drawn
 //                                          in any mode (the hash is in viewerState.sha256)
 //   ?terrain=1                             the map draped on the terrain file next to the
-//                                          city file (<area>.terrain.parquet)
+//                                          city file (<area>.terrain.parquet), or for a
+//                                          tile set on its terrain tiles
 //   ?terrain=/data/baked/x.terrain.parquet the map draped on that terrain file
 //   ?terrainstep=20                        metres between the ground mesh's points
 //   ?markings=1                            road markings drawn
@@ -61,6 +62,13 @@ function canonical (value) {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
   if (value && typeof value === 'object') return `{${Object.keys(value).sort().map(k => `${JSON.stringify(k)}:${canonical(value[k])}`).join(',')}}`
   return JSON.stringify(value)
+}
+
+/** The ground mesh's step on a tile set's terrain: it must also divide the tile edge, so
+ * that the meshes of two neighbouring tiles share their border nodes. */
+export function checkTileStep (step, sizeM) {
+  const per = Math.round(sizeM / step)
+  if (per < 1 || Math.abs(per * step - sizeM) > 1e-9 * sizeM) throw new ParamError(`terrainstep ${step} m does not divide the tile edge ${sizeM} m`)
 }
 
 /** The fields by which a terrain file belongs to a city file, `system` and `extent_m`: the
@@ -121,9 +129,10 @@ export function parseParams (search) {
   }
   const terrain = params.get('terrain')
   if (terrain !== null && terrain !== '' && terrain !== '0' && result.set) {
-    throw new ParamError('terrain: a tile set is drawn without terrain; open its joined file for terrain')
-  }
-  if (terrain !== null && terrain !== '' && terrain !== '0') {
+    // a set's terrain is its terrain tiles, as its index lists them
+    if (terrain !== '1') throw new ParamError('terrain: a tile set takes ?terrain=1 (the terrain tiles beside its city tiles), not a path')
+    result.terrain = 'tiles'
+  } else if (terrain !== null && terrain !== '' && terrain !== '0') {
     if (terrain === '1') {
       if (!result.file || !/\.city\.parquet$/.test(result.file)) throw new ParamError('terrain=1 needs ?file= naming a .city.parquet file; give ?terrain=<path> instead')
       result.terrain = result.file.replace(/\.city\.parquet$/, '.terrain.parquet')

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { parseParams, parseCamera, findView, cameraPose, ParamError, checkTerrainStep, terrainMismatch, treeGrid } from './params.js'
+import { parseParams, parseCamera, findView, cameraPose, ParamError, checkTerrainStep, checkTileStep, terrainMismatch, treeGrid } from './params.js'
 import { forwardOf } from './projection.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -199,9 +199,14 @@ test('a window that is not a number of metres above 0 is refused, naming window'
   }
 })
 
-test('Terrain asked for on a tile set', () => {
-  for (const value of ['1', '/data/baked/tokyo.terrain.parquet']) {
-    assert.throws(() => parseParams(`?file=../data/baked/tokyo/index.json&terrain=${value}`), e => e instanceof ParamError && /terrain/.test(e.message) && /tile set is drawn without terrain/.test(e.message))
-  }
+test('Terrain asked for on a tile set: its terrain tiles, not a path', () => {
+  assert.equal(parseParams('?file=../data/baked/tokyo/index.json&terrain=1').terrain, 'tiles')
+  assert.throws(() => parseParams('?file=../data/baked/tokyo/index.json&terrain=/data/baked/tokyo.terrain.parquet'), e => e instanceof ParamError && /terrain/.test(e.message) && /terrain tiles/.test(e.message))
   assert.equal(parseParams('?file=../data/baked/tokyo/index.json&terrain=0').terrain, null)
+})
+
+test('Step that does not divide the tile', () => {
+  assert.throws(() => checkTileStep(30, 1000), e => e instanceof ParamError && /terrainstep/.test(e.message) && /tile edge 1000/.test(e.message))
+  checkTileStep(20, 1000)
+  checkTileStep(25, 1000)
 })

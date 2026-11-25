@@ -1,15 +1,18 @@
-# Settings of `citybake fetch-terrain` and `citybake bake-terrain` (another file with
-# `--settings`). The grid settings go into every terrain file's header; the providers and
-# requests into each terrain fetch's manifest. Network retries follow `[retries]` of
-# fetch.toml. Every key is required; a wrong value or an unknown key stops the command
-# before any network access.
+# Settings of `citybake fetch-terrain`, `citybake bake-terrain` and the terrain part of
+# `citybake join` (another file with `--settings`, for join `--terrain-settings`). The grid
+# settings go into every terrain file's header; the providers and requests into each terrain
+# fetch's manifest. The tiles come from `[tiles]` of bake.toml, as for the city. Network
+# retries follow `[retries]` of fetch.toml. Every key is required; a wrong value or an
+# unknown key stops the command before any network access.
 
 [grid]
-# Distance between grid points on the local plane, in metres.
+# Distance between grid points, in metres, counted from the system's origin; it must divide
+# the tile edge (`[tiles] size_m` of bake.toml), so that a tile's borders are grid lines.
 cell_m = 5.0
 # Heights are stored as whole multiples of this, in metres.
 height_unit_m = 0.1
-# Edge of a square block of points, in metres; a whole multiple of cell_m.
+# Edge of a square block of points of a joined terrain file, in metres; a whole multiple of
+# the tile edge (a terrain tile is one block of its own edge).
 block_m = 2000.0
 # zstd level of the terrain file, 1 to 19.
 zstd_level = 19

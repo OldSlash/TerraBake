@@ -22,14 +22,14 @@ import { wallGeometry } from './walls.js'
 import { landUseGeometry, surfaceClearance } from './landuse.js'
 import { ORDER } from './order.js'
 import { WATER_LINE_KINDS } from './reader.js'
-import { parseParams, findView, cameraPose, layerDrawn, checkTerrainStep, terrainMismatch, treeGrid } from './params.js'
+import { parseParams, findView, cameraPose, layerDrawn, checkTerrainStep, checkTileStep, terrainMismatch, treeGrid } from './params.js'
 import { forwardOf } from './projection.js'
-import { readTerrain } from './terrain.js'
-import { Ground, cutToGround, liftToGround, buildingBases, segmentBases, levelLine, LEVEL, FACE_COLOUR } from './drape.js'
+import { readTerrain, terrainTileMismatch } from './terrain.js'
+import { Ground, cutToGround, liftToGround, buildingBases, segmentBases, levelLine, mergeTerrainTiles, terrainBorderProblem, LEVEL, FACE_COLOUR } from './drape.js'
 import { markingGeometry } from './markings.js'
 import { HEIGHT_SOURCES } from './reader.js'
 import { backFolder, defaultFolder, entryLink, listAddress, listEntries, mapAddress, parentLink, readListing, setText, sizeText } from './folders.js'
-import { readIndex, tileLink, chooseTiles, loadedWhole, windowMoved, sceneOrigin, fileOrigin, tileProblem, mergeLayers, setCredit, borderLines, gridTiles, tileRange, setArea, sceneCamera, SetError } from './tiles.js'
+import { readIndex, tileLink, chooseTiles, loadedWhole, windowMoved, sceneOrigin, fileOrigin, tileProblem, mergeLayers, setCredit, borderLines, gridTiles, tileRange, setArea, sceneCamera, terrainCredit, SetError } from './tiles.js'
 
 const root = document.documentElement
 const state = { state: 'loading', error: null, counters: {}, renderer: null, sha256: null, file: null }
@@ -69,10 +69,22 @@ function makeRenderer () {
   return renderer
 }
 
+// The ground: a plane over the extent, or the terrain's mesh; on a tile set's terrain one
+// mesh per terrain tile, their border nodes shared bit for bit.
 function ground (extent, surface = null) {
+  const ranges = surface ? surface.tileRanges() : null
+  if (ranges) {
+    const group = new THREE.Group()
+    for (const range of ranges) group.add(groundMesh(extent, surface, range))
+    return group
+  }
+  return groundMesh(extent, surface)
+}
+
+function groundMesh (extent, surface = null, range = null) {
   let geometry
   if (surface) {
-    const mesh = surface.mesh()
+    const mesh = surface.mesh(undefined, range)
     geometry = new THREE.BufferGeometry()
     geometry.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3))
     geometry.setAttribute('color', new THREE.BufferAttribute(mesh.colours, 3, true))
@@ -413,6 +425,47 @@ async function loadTerrain (params, header) {
   return terrain
 }
 
+// The terrain tiles of a set under its loaded city tiles: each listed in the index's terrain
+// part, fetched, checked against the index (bytes, SHA-256) and against its city tile
+// (`system` and the five `tile` fields); then the shared borders of every two loaded
+// neighbours compared. `held` reuses tiles loaded already.
+async function loadTerrainTiles (link, set, chosen, cities, step, held = new Map()) {
+  if (!set.terrain) throw new SetError(`terrain: the set ${link} has no terrain tiles; bake them with \`citybake bake-terrain\``)
+  checkTileStep(step, set.sizeM)
+  const listed = new Map(set.terrain.tiles.map(t => [`${t.i},${t.j}`, t]))
+  const tiles = await Promise.all(chosen.map(async (entry, n) => {
+    const key = `${entry.i},${entry.j}`
+    if (held.has(key)) return held.get(key)
+    const item = listed.get(key)
+    if (!item) throw new SetError(`terrain: the set ${link} lists no terrain tile (${entry.i}, ${entry.j})`)
+    const file = tileLink(link, item.file)
+    const buffer = await fetchBuffer(file)
+    const digest = await sha256(buffer)
+    if (buffer.byteLength !== item.bytes || digest !== item.sha256) throw new SetError(`the terrain tile ${file} does not match the index ${link}: ${buffer.byteLength !== item.bytes ? 'bytes' : 'sha256'} differs`)
+    let terrain
+    try {
+      terrain = await readTerrain(buffer)
+    } catch (error) {
+      throw new Error(`${file}: ${error.message}`)
+    }
+    const field = terrainTileMismatch(terrain.header, cities[n].header)
+    if (field) throw new SetError(`the terrain tile ${file} does not belong to its city tile: ${field} differs`)
+    checkTerrainStep(step, terrain.header.cell_m)
+    return { i: entry.i, j: entry.j, terrain, credit: item.credit }
+  }))
+  const problem = terrainBorderProblem(tiles)
+  if (problem) throw new SetError(problem)
+  return tiles
+}
+
+// The terrain state of a set: its index, the terrain tiles loaded and the source keys they
+// list; the terrain credit from their credits, each once, in the order of the set's.
+function setTerrainState (link, set, tiles) {
+  const sources = [...new Set(tiles.flatMap(t => t.terrain.header.sources.map(s => s.key)))]
+  const credit = terrainCredit(set.terrain.attribution, tiles.map(t => t.terrain.header.attribution))
+  return { file: link, tiles: tiles.length, sources, credit }
+}
+
 // The default folder from settings.json beside this module; without the file, the
 // built-in one.
 async function loadDefaultFolder () {
@@ -469,7 +522,7 @@ async function showList (params) {
       const indexAnswer = await fetch(sub + 'index.json')
       if (!indexAnswer.ok) return
       const set = readIndex(await indexAnswer.json(), sub + 'index.json')
-      sets.set(name, { tiles: set.tiles.length, bytes: set.tiles.reduce((n, t) => n + t.bytes, 0) })
+      sets.set(name, { tiles: set.tiles.length, bytes: set.tiles.reduce((n, t) => n + t.bytes, 0), terrain: Boolean(set.terrain) })
     } catch {
       // an index that cannot be read: the subfolder is listed as a folder
     }
@@ -485,7 +538,8 @@ async function showList (params) {
       const size = document.createElement('span')
       size.className = 'size'
       size.textContent = setText(map.tiles, map.bytes)
-      row(link(map.name, mapAddress(file), 'set'), size)
+      const item = row(link(map.name, mapAddress(file), 'set'), size)
+      if (map.terrain) item.append(link('with terrain', mapAddress(file, true), 'terrain'))
       continue
     }
     const file = entryLink(folder, map.file)
@@ -815,7 +869,12 @@ async function main () {
   const creditOf = list => (index ? setCredit(list.map(c => c.header.attribution)) : header.attribution)
 
   let surface = null
-  if (params.terrain) {
+  let terrainTiles = null
+  if (params.terrain && index) {
+    terrainTiles = await loadTerrainTiles(params.file, index, chosen, cities, params.terrainStep)
+    surface = new Ground(mergeTerrainTiles(terrainTiles, index.sizeM), params.terrainStep, originM(origin))
+    state.terrain = setTerrainState(params.file, index, terrainTiles)
+  } else if (params.terrain) {
     const terrain = await loadTerrain(params, header)
     surface = new Ground(terrain, params.terrainStep, originM(origin))
     state.terrain = { file: params.terrain, sources: terrain.header.sources.map(s => s.key) }
@@ -877,7 +936,14 @@ async function main () {
       const nextCities = await loadTiles(params.file, index, next, held)
       const nextOrigin = sceneOrigin(next, index.edge)
       const nextExtent = sceneExtent(extentOf(next), nextOrigin)
-      const nextMap = buildMap(mergeLayers(nextCities, nextOrigin), nextCities[0].header, unit, nextOrigin, surface, params, nextExtent, bordersOf(next, nextOrigin))
+      let nextSurface = surface
+      let nextTerrain = terrainTiles
+      if (terrainTiles) {
+        const heldTerrain = new Map(terrainTiles.map(t => [`${t.i},${t.j}`, t]))
+        nextTerrain = await loadTerrainTiles(params.file, index, next, nextCities, params.terrainStep, heldTerrain)
+        nextSurface = new Ground(mergeTerrainTiles(nextTerrain, index.sizeM), params.terrainStep, originM(nextOrigin))
+      }
+      const nextMap = buildMap(mergeLayers(nextCities, nextOrigin), nextCities[0].header, unit, nextOrigin, nextSurface, params, nextExtent, bordersOf(next, nextOrigin))
       // the camera moves by the change of origin, so that the picture stays where it was
       const dx = (origin[0] - nextOrigin[0]) * unit
       const dy = (origin[1] - nextOrigin[1]) * unit
@@ -891,6 +957,11 @@ async function main () {
       scene.add(nextMap.group)
       chosen = next
       cities = nextCities
+      if (nextTerrain) {
+        terrainTiles = nextTerrain
+        surface = nextSurface
+        state.terrain = setTerrainState(params.file, index, terrainTiles)
+      }
       origin = nextOrigin
       extent = nextExtent
       map = nextMap

@@ -176,3 +176,14 @@ test('Back from a tile set', async () => {
   assert.equal(backFolder('../data/baked/tokyo.city.parquet'), '../data/baked/')
   assert.equal(backFolder('/data/baked/grid/139/index.json'), '/data/baked/grid/')
 })
+
+test('Set with terrain listed', async () => {
+  const { listEntries, mapAddress } = await import('./folders.js')
+  const listing = readListing(pythonListing('/x/', ['kamikochi/', 'osaka/']))
+  const entries = listEntries(listing, new Map([
+    ['kamikochi', { tiles: 100, bytes: 1379360, terrain: true }],
+    ['osaka', { tiles: 100, bytes: 9163486, terrain: false }]
+  ]))
+  assert.deepEqual(entries.maps.map(m => [m.name, m.terrain]), [['kamikochi', true], ['osaka', false]])
+  assert.equal(mapAddress('kamikochi/index.json', true), '?file=kamikochi/index.json&terrain=1')
+})

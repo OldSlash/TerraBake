@@ -1,5 +1,11 @@
-"""`citybake fetch-terrain`: the elevation tiles over each area's box from the provider its
-box falls in, kept as received with a manifest, so that the terrain bake needs no network.
+"""`citybake fetch-terrain`: the elevation tiles over each area's fetched region from the
+provider the region falls in, kept as received with a manifest, so that the terrain bake
+needs no network.
+
+The fetched region covers the terrain tiles the bake bakes: the area's tiles by the city
+bake's rule and the `[tiles]` settings of `bake.toml`, per tile the box in degrees of its
+border points at the grid spacing, widened by the sampling margin; the manifest names the
+tiles it covers. A fetch of the same day is skipped only when it covers them.
 
 Each area is written into `data/raw/<area>/terrain/.<date>.partial/` and renamed to
 `<date>/` (the day of the fetch in UTC) when every tile and the manifest are written; on
@@ -23,13 +29,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from citybake.terrain import tile_range
+import numpy as np
+
+from citybake.settings import TileSettings
+from citybake.terrain import metres_per_degree, tile_range
+from citybake.tiles.grid import TileGrid
 from citybake_cli import __version__ as tool_version
-from citybake_cli.areas import Area
+from citybake_cli.areas import Area, area_tiles
 from citybake_cli.errors import CliError
 from citybake_cli.pmtiles import PMTiles
 from citybake_cli.retries import FetchSettings, with_retries
 from citybake_cli.terrain_settings import Provider, TerrainSettings
+from citymap.errors import CitymapError
+from citymap.terrain import tile_points
 
 USER_AGENT = f"citybake/{tool_version}"
 
@@ -160,12 +172,101 @@ def area_box(area: Area) -> tuple[float, float, float, float]:
     return west, south, east, north
 
 
-def _range(area: Area, zoom: int, settings: TerrainSettings) -> list[tuple[int, int]]:
-    x0, x1, y0, y1 = tile_range(area_box(area), zoom, margin_m(settings))
-    return [(x, y) for y in range(y0, y1 + 1) for x in range(x0, x1 + 1)]
+Box4 = tuple[float, float, float, float]
 
 
-def _fetch_gsi(run: _Run, area: Area, provider: Provider) -> dict[str, Any]:
+@dataclass(frozen=True)
+class Region:
+    """The fetched region of an area: per terrain tile the box in degrees of its border
+    points at the grid spacing (not yet widened by the sampling margin), the tiles as the
+    manifest names them, and the box of the whole region with the margin."""
+
+    boxes: tuple[Box4, ...]
+    tiles: dict[str, Any]
+    margin_m: float
+
+    def box(self) -> Box4:
+        """The box of the region widened by the sampling margin."""
+        west = min(b[0] for b in self.boxes)
+        south = min(b[1] for b in self.boxes)
+        east = max(b[2] for b in self.boxes)
+        north = max(b[3] for b in self.boxes)
+        m_x, m_y = metres_per_degree((south + north) / 2)
+        return (
+            west - self.margin_m / m_x,
+            south - self.margin_m / m_y,
+            east + self.margin_m / m_x,
+            north + self.margin_m / m_y,
+        )
+
+    def tiles_at(self, zoom: int) -> list[tuple[int, int]]:
+        """The elevation tiles of a zoom over the region: the union over the terrain tiles."""
+        found: set[tuple[int, int]] = set()
+        for box in self.boxes:
+            x0, x1, y0, y1 = tile_range(box, zoom, self.margin_m)
+            found.update((x, y) for y in range(y0, y1 + 1) for x in range(x0, x1 + 1))
+        return sorted(found, key=lambda t: (t[1], t[0]))
+
+
+def tile_border_box(grid: TileGrid, i: int, j: int, cell_m: float) -> Box4:
+    """The box in degrees of a tile's border points at the grid spacing."""
+    k = tile_points(float(grid.size_m), cell_m)
+    steps = np.arange(k + 1, dtype=np.int64)
+    ii = np.concatenate(
+        [i * k + steps, np.full(k + 1, (i + 1) * k), i * k + steps, np.full(k + 1, i * k)]
+    )
+    jj = np.concatenate(
+        [np.full(k + 1, j * k), j * k + steps, np.full(k + 1, (j + 1) * k), j * k + steps]
+    )
+    lon, lat = grid.tm.inverse(ii.astype(np.float64) * cell_m, jj.astype(np.float64) * cell_m)
+    return float(lon.min()), float(lat.min()), float(lon.max()), float(lat.max())
+
+
+def fetched_region(
+    area: Area, tiles: TileSettings, unit_m: float, settings: TerrainSettings
+) -> Region:
+    """The region a terrain fetch covers for an area: its tiles by the city bake's rule."""
+    try:
+        tile_points(float(tiles.size_m), settings.cell_m)
+    except CitymapError as error:
+        raise CliError(
+            f"terrain settings: grid.cell_m {settings.cell_m:g} m does not divide the tile edge "
+            f"tiles.size_m {tiles.size_m:g} m"
+        ) from error
+    found = area_tiles(area, tiles, unit_m)
+    boxes: list[Box4] = []
+    grids: list[dict[str, Any]] = []
+    for grid, cells in found:
+        boxes += [tile_border_box(grid, i, j, settings.cell_m) for i, j in cells]
+        entry: dict[str, Any] = {"system": grid.system()}
+        if grid.mode == "grid":
+            entry["strip"] = int(grid.strip)  # pyright: ignore[reportArgumentType]
+        entry["tiles"] = [[int(i), int(j)] for i, j in cells]
+        grids.append(entry)
+    named = {"mode": tiles.mode, "size_m": float(tiles.size_m), "grids": grids}
+    return Region(tuple(boxes), named, margin_m(settings))
+
+
+def covers(manifest: dict[str, Any], region: Region) -> bool:
+    """Whether a fetch's manifest names every tile of the region."""
+    held = manifest.get("area_tiles")
+    if not isinstance(held, dict):
+        return False
+    if held.get("mode") != region.tiles["mode"] or held.get("size_m") != region.tiles["size_m"]:
+        return False
+    have = {
+        (json.dumps(g.get("system"), sort_keys=True), g.get("strip"), int(i), int(j))
+        for g in held.get("grids", [])
+        for i, j in g.get("tiles", [])
+    }
+    return all(
+        (json.dumps(g["system"], sort_keys=True), g.get("strip"), i, j) in have
+        for g in region.tiles["grids"]
+        for i, j in g["tiles"]
+    )
+
+
+def _fetch_gsi(run: _Run, area: Area, region: Region, provider: Provider) -> dict[str, Any]:
     wanted = [
         Wanted(
             level.layer,
@@ -175,7 +276,7 @@ def _fetch_gsi(run: _Run, area: Area, provider: Provider) -> dict[str, Any]:
             provider.url.format(layer=level.layer, z=level.zoom, x=x, y=y),
         )
         for level in provider.levels
-        for x, y in _range(area, level.zoom, run.settings)
+        for x, y in region.tiles_at(level.zoom)
     ]
     stored, absent = run.tiles(wanted)
     for level in provider.levels:
@@ -187,7 +288,7 @@ def _fetch_gsi(run: _Run, area: Area, provider: Provider) -> dict[str, Any]:
     return {"version": None, "tiles": stored, "absent": absent}
 
 
-def _fetch_mapterhorn(run: _Run, area: Area, provider: Provider) -> dict[str, Any]:
+def _fetch_mapterhorn(run: _Run, area: Area, region: Region, provider: Provider) -> dict[str, Any]:
     version_reply = run.one(provider.version, "Mapterhorn version")
     if version_reply.status != 200:
         raise CliError(f"Mapterhorn's version list {provider.version} answered 404")
@@ -201,7 +302,7 @@ def _fetch_mapterhorn(run: _Run, area: Area, provider: Provider) -> dict[str, An
     index = PMTiles(index_reply.body)
     sources: dict[str, dict[str, Any]] = {}
     per_tile: dict[str, list[str]] = {}
-    for x, y in _range(area, 12, run.settings):
+    for x, y in region.tiles_at(12):
         raw = index.tile(12, x, y)
         if raw is None:
             continue
@@ -226,7 +327,7 @@ def _fetch_mapterhorn(run: _Run, area: Area, provider: Provider) -> dict[str, An
     zoom = provider.zoom
     wanted = [
         Wanted("mapterhorn", zoom, x, y, provider.url.format(z=zoom, x=x, y=y))
-        for x, y in _range(area, zoom, run.settings)
+        for x, y in region.tiles_at(zoom)
     ]
     while wanted:
         got, missing = run.tiles(wanted)
@@ -275,27 +376,42 @@ def fetch_terrain(
     settings: TerrainSettings,
     fetch_settings: FetchSettings,
     force: bool = False,
+    tiles: TileSettings | None = None,
+    unit_m: float = 0.1,
     get: Getter = http_get,
     now: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC),
     sleep: Callable[[float], None] | None = None,
     log: Callable[[str], None] = print,
 ) -> list[Path]:
-    """Fetch the terrain of every area; return the folders written."""
-    chosen: list[tuple[Area, Provider]] = []
+    """Fetch the terrain of every area over its fetched region (its tiles by `tiles`, the
+    `[tiles]` settings of bake.toml); return the folders written."""
+    tiles = tiles or TileSettings()
+    chosen: list[tuple[Area, Region, Provider]] = []
     for area in areas:
-        provider = settings.provider_for(area_box(area))
+        region = fetched_region(area, tiles, unit_m, settings)
+        provider = settings.provider_for(region.box())
         if provider is None:
-            raise CliError(f"no terrain provider in the settings covers the box of {area.key}")
-        chosen.append((area, provider))
+            raise CliError(
+                f"no terrain provider in the settings covers the fetched region of {area.key}"
+            )
+        chosen.append((area, region, provider))
     written: list[Path] = []
-    for area, provider in chosen:
+    for area, region, provider in chosen:
         started = now()
         date = started.strftime("%Y-%m-%d")
         root = data_dir / "raw" / area.key / "terrain"
         final = root / date
         if final.exists() and not force:
-            log(f"{area.key}: terrain of {date} already fetched; --force fetches it again")
-            continue
+            try:
+                held = json.loads((final / "manifest.json").read_text(encoding="utf-8"))
+            except OSError, ValueError:
+                held = {}
+            if covers(held, region):
+                log(f"{area.key}: terrain of {date} already fetched; --force fetches it again")
+                continue
+            log(
+                f"{area.key}: the terrain of {date} does not cover the area's tiles; fetching again"
+            )
         partial = root / f".{date}.partial"
         if partial.exists():
             shutil.rmtree(partial)
@@ -305,12 +421,14 @@ def fetch_terrain(
         log(f"{area.key}: terrain from {provider.name}")
         try:
             result = (_fetch_gsi if provider.name == "gsi" else _fetch_mapterhorn)(
-                run, area, provider
+                run, area, region, provider
             )
             manifest: dict[str, Any] = {
                 "area": area.key,
                 "name": area.name,
                 "box": area.box.as_list(),
+                "region": list(region.box()),
+                "area_tiles": region.tiles,
                 "provider": {"name": provider.name, "version": result["version"]},
                 "date": date,
                 "fetched_at": started.strftime("%Y-%m-%dT%H:%M:%SZ"),

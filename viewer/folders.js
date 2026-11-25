@@ -104,14 +104,15 @@ export function readListing (html) {
 /**
  * The entries of a folder list once its subfolders' listings are read: `sets` maps the name
  * of every subfolder that is a tile set (its listing holds an index.json with a city part)
- * to { tiles, bytes }. Folders that are sets are listed as maps; maps (city files and sets)
- * sorted by name, a city file before a set of the same name.
+ * to { tiles, bytes, terrain } (terrain: whether the index has a terrain part). Folders that
+ * are sets are listed as maps; maps (city files and sets) sorted by name, a city file before
+ * a set of the same name. A set with terrain tiles is marked as having terrain.
  */
 export function listEntries (listing, sets) {
   const folders = listing.folders.filter(name => !sets.has(name))
   const maps = [
     ...listing.maps.map(m => ({ ...m, kind: 'file' })),
-    ...[...sets.entries()].map(([name, s]) => ({ name, file: `${name}/index.json`, kind: 'set', tiles: s.tiles, bytes: s.bytes }))
+    ...[...sets.entries()].map(([name, s]) => ({ name, file: `${name}/index.json`, kind: 'set', tiles: s.tiles, bytes: s.bytes, terrain: Boolean(s.terrain) }))
   ]
   maps.sort((a, b) => byName(a.name, b.name) || (a.kind === b.kind ? 0 : a.kind === 'file' ? -1 : 1))
   return { folders, maps }

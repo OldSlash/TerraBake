@@ -801,6 +801,21 @@
      "tilt": 55
     },
     "replaces": "segment '重太郎新道' (not found)"
+   },
+   "slope-corner": {
+    "landmark": null,
+    "starts_from": "slope-road",
+    "corner_m": [
+     -2000.0,
+     -4000.0
+    ],
+    "cam": {
+     "lon": 137.617755057,
+     "lat": 36.22395004,
+     "distance": 500,
+     "heading": 30,
+     "tilt": 55
+    }
    }
   }
  },
@@ -968,6 +983,21 @@
      "lon": -71.045724818,
      "lat": 42.35499743,
      "distance": 600,
+     "heading": 30,
+     "tilt": 55
+    }
+   },
+   "hill-corner": {
+    "landmark": null,
+    "starts_from": "boston-common",
+    "corner_m": [
+     0.0,
+     0.0
+    ],
+    "cam": {
+     "lon": -71.07,
+     "lat": 42.355,
+     "distance": 500,
      "heading": 30,
      "tilt": 55
     }

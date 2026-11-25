@@ -148,6 +148,132 @@ def round_units(metres: np.ndarray, unit_m: float) -> np.ndarray:
     return (np.sign(scaled) * np.floor(np.abs(scaled) + 0.5)).astype(np.int64)
 
 
+@dataclass
+class LevelSource:
+    """One level whose tiles are loaded on demand: `load(keys)` gives the arrays of the
+    tiles asked for that exist (a missing key means the fetch recorded it as absent)."""
+
+    zoom: int
+    tile_px: int
+    load: Callable[[Sequence[tuple[int, int]]], Mapping[tuple[int, int], np.ndarray]]
+    source: int | None = None
+    name: str = ""
+    asked: frozenset[tuple[int, int]] | None = None
+
+
+def needed_tiles(
+    lon: np.ndarray, lat: np.ndarray, zoom: int, tile_px: int
+) -> list[tuple[int, int]]:
+    """The tiles of a zoom that the bilinear sampling of the points reads (the four pixels
+    around each point), sorted."""
+    if not len(lon):
+        return []
+    gx, gy = pixel_position(lon, lat, zoom, tile_px)
+    ix = np.floor(gx).astype(np.int64)
+    iy = np.floor(gy).astype(np.int64)
+    keys: set[tuple[int, int]] = set()
+    for dx in (0, 1):
+        for dy in (0, 1):
+            tx = (ix + dx) // tile_px
+            ty = (iy + dy) // tile_px
+            pairs = np.unique(np.stack([tx, ty], axis=1), axis=0)
+            keys.update((int(a), int(b)) for a, b in pairs)
+    return sorted(keys)
+
+
+def sample_points(
+    inverse: Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]],
+    points_i: np.ndarray,
+    points_j: np.ndarray,
+    cell_m: float,
+    unit_m: float,
+    levels: Sequence[LevelSource],
+    coverage: Mapping[tuple[int, int], int] | None = None,
+) -> GridResult:
+    """Heights and sources of grid points given by their whole indices (I, J) from the
+    system's origin: each point at x = I * cell, y = J * cell, mapped by `inverse` to degrees
+    and sampled from the levels, finest first, as `build_grid` does. Every step works on each
+    point alone, so a point gets the same bits whichever other points are sampled with it.
+    Each level loads only the tiles its open points read. `figures` holds the points per
+    level and the most elevation tiles held at once."""
+    if not levels:
+        raise CitybakeError("no elevation level to sample the points from")
+    xs = np.asarray(points_i, dtype=np.int64).astype(np.float64) * cell_m
+    ys = np.asarray(points_j, dtype=np.int64).astype(np.float64) * cell_m
+    lon, lat = inverse(xs, ys)
+    heights = np.full(lon.shape, np.nan)
+    sources = np.zeros(lon.shape, dtype=np.int64)
+    per_level: dict[str, int] = {}
+    tiles_loaded: dict[str, int] = {}
+    held = 0
+    open_points = np.arange(len(lon))
+    for spec in levels:
+        if not len(open_points):
+            break
+        keys = needed_tiles(lon[open_points], lat[open_points], spec.zoom, spec.tile_px)
+        if spec.asked is not None:
+            for key in keys:
+                if key not in spec.asked:
+                    raise FetchTooSmall(
+                        f"level {spec.name or spec.zoom} needs tile {spec.zoom}/{key[0]}/{key[1]}, "
+                        "which the fetch did not ask for"
+                    )
+        tiles = spec.load(keys)
+        held = max(held, len(tiles))
+        tiles_loaded[spec.name or f"z{spec.zoom}"] = len(tiles)
+        level = Level(spec.zoom, spec.tile_px, tiles, spec.source, spec.name, None)
+        values = sample_level(lon[open_points], lat[open_points], level)
+        del tiles, level
+        found = np.isfinite(values)
+        taken = open_points[found]
+        heights[taken] = values[found]
+        if spec.source is not None:
+            sources[taken] = spec.source
+        else:
+            if coverage is None:
+                raise CitybakeError(f"level {spec.name} needs the coverage of its sources")
+            sources[taken] = coverage_sources(lon[taken], lat[taken], coverage)
+        per_level[spec.name or f"z{spec.zoom}"] = int(found.sum())
+        open_points = open_points[~found]
+    unlisted = (sources == 0) & ~np.isnan(heights)
+    missing = np.isnan(heights) | unlisted
+    heights[missing] = 0.0
+    units = round_units(heights, unit_m)
+    units[missing] = 0
+    sources[missing] = 0
+    return GridResult(
+        heights=units,
+        sources=sources,
+        figures={
+            "points_by_level": per_level,
+            "points_without_data": int(missing.sum()),
+            "points_with_data_but_no_listed_source": int(unlisted.sum()),
+            "tiles_loaded": tiles_loaded,
+            "tiles_held_at_most": held,
+        },
+    )
+
+
+def zoom12_tiles(lon: np.ndarray, lat: np.ndarray) -> np.ndarray:
+    """The zoom-12 tile (x, y) of every point, as rows of an int64 array."""
+    gx, gy = pixel_position(lon, lat, 12, 1)
+    return np.stack(
+        [np.floor(gx + 0.5).astype(np.int64), np.floor(gy + 0.5).astype(np.int64)], axis=1
+    )
+
+
+def coverage_sources(
+    lon: np.ndarray, lat: np.ndarray, coverage: Mapping[tuple[int, int], int]
+) -> np.ndarray:
+    """The source index each point's zoom-12 tile gives (0 where it lists none)."""
+    if not len(lon):
+        return np.zeros(0, dtype=np.int64)
+    tiles = zoom12_tiles(lon, lat)
+    unique, inverse = np.unique(tiles, axis=0, return_inverse=True)
+    index = np.array([coverage.get((int(x), int(y)), 0) for x, y in unique], dtype=np.int64)
+    return index[inverse.reshape(-1)]
+
+
 def build_grid(
     projection: AreaProjection,
     cell_m: float,
