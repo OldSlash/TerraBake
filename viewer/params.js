@@ -2,7 +2,10 @@
 // so the same code is tested under Node.
 //
 //   ?file=/data/baked/tokyo.city.parquet   the city file
-//   ?view=palace-moats                     a named view of the area (viewer/views.json)
+//   ?dir=../data/baked/                    without ?file=: the folder of city files to
+//                                          list, a link relative to the page or a full
+//                                          one (default: viewer/settings.json)
+//   ?view=palace-moats                    a named view of the area (viewer/views.json)
 //   ?cam=lon,lat,distance,heading,tilt     an explicit camera: target, metres, degrees
 //   ?layers=buildings                      layers to draw (default: all)
 //   ?colour=height-source                  colour buildings by the source of their height
@@ -16,6 +19,8 @@
 //   ?terrain=/data/baked/x.terrain.parquet the map draped on that terrain file
 //   ?terrainstep=20                        metres between the ground mesh's points
 //   ?markings=1                            road markings drawn
+
+import { folderLink } from './folders.js'
 
 export class ParamError extends Error {}
 
@@ -58,8 +63,10 @@ export function parseCamera (text) {
 
 export function parseParams (search) {
   const params = new URLSearchParams(search)
+  const dir = params.get('dir')
   const result = {
     file: params.get('file') || null,
+    dir: dir !== null && dir.trim() !== '' ? folderLink(dir) : null,
     view: params.get('view') || null,
     cam: null,
     layers: null,
