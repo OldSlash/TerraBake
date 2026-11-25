@@ -43,6 +43,9 @@ from golden_cities import (
     segments_bytes,
     segments_city,
     spans_outside_bytes,
+    tile_grid_bytes,
+    tile_handmade_bytes,
+    tile_point_bytes,
     walls_bytes,
     water_bytes,
 )
@@ -57,6 +60,9 @@ GOLDEN_NAMES = [
     "walls",
     "land_use",
     "road_points",
+    "tile_point",
+    "tile_grid",
+    "tile_handmade",
 ]
 
 
@@ -145,6 +151,7 @@ def test_golden_file_dumps_as_written_by_hand(name: str) -> None:
 
 def test_handmade_golden_file_is_assembled_from_the_spec() -> None:
     assert handmade_bytes() == (GOLDEN / "handmade.city.parquet").read_bytes()
+    assert tile_handmade_bytes() == (GOLDEN / "tile_handmade.city.parquet").read_bytes()
 
 
 def test_writer_bytes_for_the_golden_cities_do_not_change() -> None:
@@ -157,6 +164,8 @@ def test_writer_bytes_for_the_golden_cities_do_not_change() -> None:
     assert walls_bytes() == (GOLDEN / "walls.city.parquet").read_bytes()
     assert land_use_bytes() == (GOLDEN / "land_use.city.parquet").read_bytes()
     assert road_points_bytes() == (GOLDEN / "road_points.city.parquet").read_bytes()
+    assert tile_point_bytes() == (GOLDEN / "tile_point.city.parquet").read_bytes()
+    assert tile_grid_bytes() == (GOLDEN / "tile_grid.city.parquet").read_bytes()
 
 
 def test_green_clearing_and_trees_read_back() -> None:

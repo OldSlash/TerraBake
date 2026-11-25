@@ -9,7 +9,7 @@ from typing import Any
 
 import numpy as np
 
-from citymap.schema import LAYER_COLUMNS
+from citymap.schema import DECIMAL_COLUMNS, LAYER_COLUMNS
 from citymap.types import CityFile
 
 _SHORT_ESCAPES = {
@@ -96,6 +96,7 @@ def dump_lines(city: CityFile) -> Iterator[str]:
         blocks = layer.block.tolist()
         kinds = layer.kind.tolist()
         columns = {n: layer.columns[n].tolist() for n in known if n in layer.columns}
+        nulls = {n: layer.nulls[n].tolist() for n in known if n in layer.nulls}
         lists = {
             n: (layer.lists[n].offsets.tolist(), layer.lists[n].values.tolist())
             for n in known
@@ -108,6 +109,10 @@ def dump_lines(city: CityFile) -> Iterator[str]:
                     offsets, values = lists[name]
                     items = values[offsets[feature] : offsets[feature + 1]]
                     yield " ".join(["attr", name, *(dump_value(v) for v in items)])
+                elif name in nulls and nulls[name][feature]:
+                    yield f"attr {name} null"
+                elif name in DECIMAL_COLUMNS:
+                    yield f"attr {name} {int(columns[name][feature])}"
                 else:
                     yield f"attr {name} {dump_value(columns[name][feature])}"
             for part in range(part_offsets[feature], part_offsets[feature + 1]):

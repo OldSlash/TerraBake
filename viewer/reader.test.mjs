@@ -4,11 +4,13 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { readCity, dumpCity, dumpValue, crc32, CityFileError, WALL_KINDS, HEIGHT_SOURCES, LAND_USE_KINDS, placeError } from './reader.js'
+import { readCity, dumpCity, dumpValue, crc32, CityFileError, WALL_KINDS, HEIGHT_SOURCES, LAND_USE_KINDS, placeError, tileError, PIECE_COLUMNS } from './reader.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const golden = join(here, '..', 'testdata', 'golden')
-const NAMES = ['handmade', 'full', 'buildings', 'segments', 'water', 'green', 'walls', 'land_use', 'road_points']
+const damagedDir = join(here, '..', 'testdata', 'damaged')
+const TILE_NAMES = ['tile_point', 'tile_grid', 'tile_handmade']
+const NAMES = ['handmade', 'full', 'buildings', 'segments', 'water', 'green', 'walls', 'land_use', 'road_points', ...TILE_NAMES]
 
 async function load (name) {
   const data = await readFile(join(golden, `${name}.city.parquet`))
@@ -200,4 +202,216 @@ test('a file baked before the anchored system is refused, naming system', () => 
   assert.match(placeError({ ...fine, extent_m: undefined }), /extent_m/)
   assert.match(placeError({ ...fine, block_min: [-3] }), /block_min/)
   assert.match(placeError({ ...fine, system: { ...system, projection: 'mercator' } }), /system/)
+})
+
+// --------------------------------------------------------------- tile files and line pieces
+
+const city = async name => readCity(buffer(await load(name)))
+const layerOf = (c, name) => c.layers.find(l => l.name === name)
+const piece = (layer, f) => ['line_key', 'piece_start_dm', 'cut_start', 'cut_end'].map(name => layer.columns[name][f])
+
+// the dump lines of one feature, from its `feature` line to the next feature or layer
+function featureLines (text, layerName, feature) {
+  const lines = text.split('\n')
+  const start = lines.findIndex(line => line.startsWith(`layer ${layerName} `))
+  const begin = lines.findIndex((line, n) => n > start && line.startsWith(`feature ${feature} block `))
+  let end = lines.findIndex((line, n) => n > begin && (line.startsWith('feature ') || line.startsWith('layer ')))
+  if (end < 0) end = lines.length - 1
+  return lines.slice(begin, end)
+}
+
+// the tile's corner and edge in units, from the header alone
+function square (header) {
+  const { tile } = header
+  return [tile.corner[0], tile.corner[1], tile.size_m * (1 / header.unit_m)]
+}
+
+// every polygon edge whose two ends lie on the same border line of the tile
+function borderEdges (header, layer) {
+  const [x0, y0, edge] = square(header)
+  const found = []
+  for (let p = 0; p < layer.vertexOffsets.length - 1; p++) {
+    const first = layer.vertexOffsets[p]
+    const last = layer.vertexOffsets[p + 1]
+    for (let v = first; v < last; v++) {
+      const w = v + 1 < last ? v + 1 : first
+      const a = [layer.x[v], layer.y[v]]
+      const b = [layer.x[w], layer.y[w]]
+      const onX = a[0] === b[0] && (a[0] === x0 || a[0] === x0 + edge)
+      const onY = a[1] === b[1] && (a[1] === y0 || a[1] === y0 + edge)
+      if (onX || onY) found.push([a, b])
+    }
+  }
+  return found
+}
+
+test('tile header read', async () => {
+  const { header } = await city('tile_handmade')
+  assert.equal(header.unit_m, 0.1)
+  assert.deepEqual(header.tile, { mode: 'point', size_m: 1000, i: -2, j: 3, corner: [-20000, 30000] })
+  assert.equal(header.area, undefined)
+})
+
+test('grid tile header read', async () => {
+  const { header } = await city('tile_grid')
+  assert.equal(header.tile.mode, 'grid')
+  assert.equal(header.tile.strip, 139)
+  assert.equal(header.system.longitude_of_origin, 139.5)
+  assert.equal(header.system.latitude_of_origin, 0)
+  assert.ok(header.box[3] < 0)
+})
+
+test('a tile file holds one block that is the tile', async () => {
+  for (const name of TILE_NAMES) {
+    const { header, rowGroups } = await city(name)
+    const { tile } = header
+    assert.equal(header.block_m, tile.size_m)
+    assert.deepEqual(header.block_min, [tile.i, tile.j])
+    assert.equal(header.blocks_x, 1)
+    const west = tile.i * tile.size_m
+    const south = tile.j * tile.size_m
+    assert.deepEqual(header.extent_m, [west, south, west + tile.size_m, south + tile.size_m])
+    assert.ok(rowGroups.every(group => group.block === 0))
+  }
+})
+
+test('coordinates from the origin', async () => {
+  const water = layerOf(await city('tile_handmade'), 'water_areas')
+  assert.deepEqual([water.x[0], water.y[0]], [-20000, 30000])
+})
+
+test('building wider than the tile', async () => {
+  const c = await city('tile_point')
+  const [, , edge] = square(c.header)
+  const buildings = layerOf(c, 'buildings')
+  const xs = Array.from(buildings.x.slice(buildings.vertexOffsets[1], buildings.vertexOffsets[2]))
+  assert.ok(Math.max(...xs) - Math.min(...xs) > edge)
+  assert.equal(buildings.block[1], 0)
+})
+
+test('tileError names each damage', async () => {
+  const { header } = await city('tile_point')
+  assert.equal(tileError(header), null)
+  const { tile: _, ...plain } = header
+  assert.equal(tileError(plain), null)
+  const changed = tile => ({ ...header, tile: { ...header.tile, ...tile } })
+  assert.equal(tileError(changed({ mode: 'block' })), 'tile.mode is neither point nor grid')
+  assert.equal(tileError(changed({ mode: 'grid' })), 'a grid tile has no integer strip')
+  assert.equal(tileError(changed({ mode: 'grid', strip: 139.5 })), 'a grid tile has no integer strip')
+  assert.equal(tileError(changed({ mode: 'grid', strip: 139 })), null)
+  assert.equal(tileError(changed({ size_m: 1000.05 })), 'the tile edge is not a whole number of units')
+  const corner = 'tile.corner is not i and j times the edge in units'
+  assert.equal(tileError(changed({ i: 2 })), corner)
+  assert.equal(tileError(changed({ corner: [-20000, -30001] })), corner)
+  assert.equal(tileError(changed({ corner: [-20000] })), corner)
+  assert.equal(tileError({ ...header, tile: null }), 'tile is not an object')
+})
+
+test('columns in a tile', async () => {
+  const c = await city('tile_point')
+  for (const name of ['segments', 'water_lines', 'walls']) {
+    const layer = layerOf(c, name)
+    for (const column of PIECE_COLUMNS) assert.equal(layer.columns[column].length, layer.featureCount, `${name} ${column}`)
+  }
+  const water = layerOf(c, 'water_lines')
+  assert.ok(water.columns.cut_start.every(v => v !== null) && water.columns.cut_end.every(v => v !== null))
+})
+
+test('area file without the columns', async () => {
+  const segments = layerOf(await city('segments'), 'segments')
+  for (const column of PIECE_COLUMNS) assert.equal(segments.columns[column], undefined)
+  assert.deepEqual(layerOf(await city('water'), 'water_lines').columns, {})
+})
+
+test('piece read back', async () => {
+  const segments = layerOf(await city('tile_point'), 'segments')
+  assert.deepEqual(piece(segments, 0), [15387582661660835866n, 5000, 1, 0])
+})
+
+test('uncut line in a tile read back', async () => {
+  const walls = layerOf(await city('tile_point'), 'walls')
+  assert.deepEqual(piece(walls, 1), [null, null, 0, 0])
+})
+
+test('key above 2^63', async () => {
+  const segments = layerOf(await city('tile_point'), 'segments')
+  assert.equal(segments.columns.line_key[2], 18351268143890333129n)
+  assert.equal(segments.columns.line_key[3], 2n ** 63n)
+  assert.equal(layerOf(await city('tile_grid'), 'segments').columns.line_key[2], 2n ** 64n - 1n)
+  // stored as a signed 64-bit pattern by the hand-assembled file
+  assert.equal(layerOf(await city('tile_handmade'), 'water_lines').columns.line_key[1], 12297829382473034410n)
+})
+
+for (const name of TILE_NAMES) {
+  test(`${name}: a key without a distance is refused, naming the row group`, async () => {
+    const data = new Uint8Array(await readFile(join(damagedDir, `${name}-key-without-distance.city.parquet`)))
+    await assert.rejects(readCity(buffer(data)), error => error instanceof CityFileError && /^row group \d+ \(layer \w+, block 0\): a line piece has a key without a distance/.test(error.message))
+  })
+
+  test(`${name}: a corner that disagrees is refused`, async () => {
+    const data = new Uint8Array(await readFile(join(damagedDir, `${name}-corner-disagrees.city.parquet`)))
+    await assert.rejects(readCity(buffer(data)), error => error instanceof CityFileError && error.message === 'tile.corner is not i and j times the edge in units')
+  })
+}
+
+test('tunnel beginning on the border', async () => {
+  const segments = layerOf(await city('tile_point'), 'segments')
+  const road = 2
+  const last = segments.vertexOffsets[segments.partOffsets[road + 1]] - segments.vertexOffsets[segments.partOffsets[road]] - 1
+  assert.equal(segments.columns.cut_end[road], 2)
+  const spans = segments.columns.spans[road]
+  const tunnels = []
+  for (let s = 0; s < spans.length; s += 4) if (spans[s] === 2) tunnels.push(spans.slice(s, s + 4))
+  assert.ok(tunnels.some(t => t[2] === last && t[3] === last))
+  assert.ok(!tunnels.some(t => t[2] < last && last <= t[3]))
+})
+
+test('bridge beginning on the border inside the piece', async () => {
+  const segments = layerOf(await city('tile_grid'), 'segments')
+  assert.equal(segments.columns.cut_start[2], 2)
+  assert.deepEqual(segments.columns.spans[2], [1, 0, 0, 0, 1, 0, 0, 2])
+})
+
+test('border edge found', async () => {
+  const c = await city('tile_point')
+  const [x0, , edge] = square(c.header)
+  assert.deepEqual(borderEdges(c.header, layerOf(c, 'water_areas')), [[[x0 + edge, -28000], [x0 + edge, -26000]]])
+  const handmade = await city('tile_handmade')
+  assert.deepEqual(borderEdges(handmade.header, layerOf(handmade, 'water_areas')), [[[-20000, 30000], [-19000, 30000]], [[-20000, 31000], [-20000, 30000]]])
+  const grid = await city('tile_grid')
+  assert.equal(borderEdges(grid.header, layerOf(grid, 'green_areas')).length, 4)
+})
+
+test('piece in the dump', async () => {
+  const lines = featureLines(dumpCity(await city('tile_grid')), 'segments', 1)
+  assert.deepEqual(lines.filter(line => PIECE_COLUMNS.includes(line.split(' ')[1])), [
+    'attr cut_end 0', 'attr cut_start 1', 'attr line_key 4099652992400148496', 'attr piece_start_dm 5000'
+  ])
+})
+
+test('uncut line in a tile dumped', async () => {
+  const lines = featureLines(dumpCity(await city('tile_point')), 'walls', 1)
+  assert.ok(lines.includes('attr line_key null') && lines.includes('attr piece_start_dm null'))
+})
+
+test('water dump', async () => {
+  const lines = featureLines(dumpCity(await city('water')), 'water_lines', 3)
+  assert.ok(lines[0].endsWith('kind 3'))
+  assert.ok(!lines.some(line => line.startsWith('attr')))
+})
+
+test('water line in a tile dumped', async () => {
+  const lines = featureLines(dumpCity(await city('tile_point')), 'water_lines', 1)
+  assert.ok(lines[0].endsWith('kind 3'))
+  assert.deepEqual(lines.filter(line => line.startsWith('attr')).map(line => line.split(' ')[1]), ['cut_end', 'cut_start', 'line_key', 'piece_start_dm'])
+})
+
+test('float in the header', async () => {
+  assert.ok(dumpCity(await city('tile_point')).split('\n').includes('header unit_m f64:3fb999999999999a'))
+})
+
+test('key in the dump', async () => {
+  const lines = dumpCity(await city('tile_point')).split('\n')
+  assert.ok(lines.includes('attr line_key 18351268143890333129'))
+  assert.ok(!lines.some(line => line.startsWith('attr line_key f64:')))
 })

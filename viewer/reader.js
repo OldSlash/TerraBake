@@ -10,11 +10,23 @@ import { decompress } from './vendor/fzstd/index.mjs'
 export const FORMAT = 'citymap'
 export const FORMAT_VERSION = 0
 export const LAYER_NAMES = { 1: 'buildings', 2: 'segments', 3: 'water_areas', 4: 'water_lines', 5: 'green_areas', 6: 'trees', 7: 'walls', 8: 'land_use', 9: 'road_points' }
-// Columns each layer adds, by layer code: name -> 'int', 'bool' or 'list' (of integers).
+// The line piece columns the segment, water line and wall layers may add, all four or none
+// (a tile file holds them in every line layer; a line layer without them holds lines that
+// were not cut). `line_key` is an unsigned 64-bit key, read as a BigInt; it and
+// `piece_start_dm` (decimetres from the line's start) are null on a line that was not cut,
+// and null together. `cut_start` and `cut_end` code what ends at the piece's first and last
+// vertex (CUT_CODES).
+const PIECE = { cut_end: 'int', cut_start: 'int', line_key: 'u64', piece_start_dm: 'u32' }
+export const PIECE_COLUMNS = Object.keys(PIECE)
+const NULLABLE = new Set(['line_key', 'piece_start_dm'])
+export const CUT_CODES = { 0: 'line end', 1: 'cut at an added point', 2: 'cut at a vertex of the line' }
+// Columns each layer adds, by layer code: name -> 'int', 'bool', 'list' (of integers),
+// 'u32' (an unsigned 32-bit Number) or 'u64' (an unsigned 64-bit BigInt).
 export const LAYER_COLUMNS = {
   1: { height_dm: 'int', min_height_dm: 'int', height_source: 'int', has_parts: 'bool' },
-  2: { class: 'int', subclass: 'int', spans: 'list', zs: 'list', oneway: 'bool' },
-  7: { height_dm: 'int', height_source: 'int' },
+  2: { class: 'int', subclass: 'int', spans: 'list', zs: 'list', oneway: 'bool', ...PIECE },
+  4: { ...PIECE },
+  7: { height_dm: 'int', height_source: 'int', ...PIECE },
   9: { marking: 'int' }
 }
 export const HEIGHT_SOURCES = { 0: 'unknown', 1: 'measured', 2: 'floors', 3: 'class default', 4: 'fallback' }
@@ -96,7 +108,7 @@ function readHeader (metadata) {
   if (!header || typeof header !== 'object' || Array.isArray(header)) throw new CityFileError('header is not a JSON object')
   if (header.format !== FORMAT) throw new CityFileError(`not a city file: format is ${JSON.stringify(header.format)}`)
   if (header.format_version !== FORMAT_VERSION) throw new CityFileError(`format version ${JSON.stringify(header.format_version)} is not supported`)
-  const problem = placeError(header)
+  const problem = placeError(header) || tileError(header)
   if (problem) throw new CityFileError(problem)
   return header
 }
@@ -120,6 +132,28 @@ export function placeError (header) {
   const first = header.block_min
   if (!Array.isArray(first) || first.length !== 2 || !first.every(whole)) return 'header has no block_min of two whole numbers'
   if (!whole(header.blocks_x) || header.blocks_x < 1) return 'header has no blocks_x of at least 1'
+  return null
+}
+
+/** What is wrong with a tile file's `tile` object, or null; null too for a file without
+ * one, which is not a tile file. The same checks as the Python reader: the edge in units is
+ * `size_m` times 1 / `unit_m` and must be a whole number; the corner must be i and j times
+ * it. */
+export function tileError (header) {
+  if (!Object.prototype.hasOwnProperty.call(header, 'tile')) return null
+  const tile = header.tile
+  if (!tile || typeof tile !== 'object' || Array.isArray(tile)) return 'tile is not an object'
+  if (tile.mode !== 'point' && tile.mode !== 'grid') return 'tile.mode is neither point nor grid'
+  if (tile.mode === 'grid' && !whole(tile.strip)) return 'a grid tile has no integer strip'
+  if (!(finite(header.unit_m) && header.unit_m > 0)) return 'unit_m is not a number above 0'
+  if (!(finite(tile.size_m) && tile.size_m > 0)) return 'tile.size_m is not a number above 0'
+  const edge = tile.size_m * (1 / header.unit_m)
+  if (!(edge >= 1 && whole(edge))) return 'the tile edge is not a whole number of units'
+  if (!whole(tile.i) || !whole(tile.j)) return 'tile.i and tile.j are not whole numbers'
+  const corner = tile.corner
+  if (!Array.isArray(corner) || corner.length !== 2 || !corner.every(whole) || corner[0] !== tile.i * edge || corner[1] !== tile.j * edge) {
+    return 'tile.corner is not i and j times the edge in units'
+  }
   return null
 }
 
@@ -303,6 +337,8 @@ async function readGroup (buffer, metadata, info, known, pieces) {
     return row
   })
   if (rows.length !== info.rows) throw new CityFileError('row count differs from the data', where)
+  const pieceColumns = known.filter(name => PIECE_COLUMNS.includes(name))
+  if (pieceColumns.length && pieceColumns.length !== PIECE_COLUMNS.length) throw new CityFileError('the line piece columns are not all four', where)
   for (const row of rows) {
     if (row.layer !== info.layer || row.block !== info.block) throw new CityFileError('rows of another layer or block', where)
     for (const name of LISTS) {
@@ -326,16 +362,29 @@ async function readGroup (buffer, metadata, info, known, pieces) {
     }
     for (const name of known) {
       const value = row[name]
-      if (value === null || value === undefined) throw new CityFileError(`column ${name} is null in its own layer`, where)
-      if (LAYER_COLUMNS[info.layer][name] === 'list') {
+      const type = LAYER_COLUMNS[info.layer][name]
+      if (value === null || value === undefined) {
+        if (!NULLABLE.has(name)) throw new CityFileError(`column ${name} is null in its own layer`, where)
+        ;(pieces.columns[name] ||= []).push(null)
+      } else if (type === 'list') {
         if (!Array.isArray(value) || value.some(v => !isInt(num(v)))) throw new CityFileError(`column ${name} is not a list of integers`, where)
         const list = value.map(num)
         if (name === 'spans') checkSpans(list, xs.length, where)
         if (name === 'zs' && list.length !== 0 && list.length !== xs.length) throw new CityFileError("a feature's heights are neither empty nor one per vertex", where)
         ;(pieces.columns[name] ||= []).push(list)
+      } else if (type === 'u64') {
+        // never through a Number: the key is kept as an unsigned 64-bit BigInt
+        if (typeof value !== 'bigint') throw new CityFileError(`column ${name} is not a 64-bit integer`, where)
+        ;(pieces.columns[name] ||= []).push(BigInt.asUintN(64, value))
+      } else if (type === 'u32') {
+        if (!isInt(num(value))) throw new CityFileError(`column ${name} is not an integer`, where)
+        ;(pieces.columns[name] ||= []).push(num(value) >>> 0)
       } else {
         ;(pieces.columns[name] ||= []).push(typeof value === 'bigint' ? Number(value) : value)
       }
+    }
+    if (pieceColumns.length && (row.line_key === null || row.line_key === undefined) !== (row.piece_start_dm === null || row.piece_start_dm === undefined)) {
+      throw new CityFileError('a line piece has a key without a distance or a distance without a key', where)
     }
   }
 }
@@ -375,7 +424,9 @@ function assemble (code, pieces) {
 
 /**
  * Read a whole city file from an ArrayBuffer. Returns { header, layers, rowGroups }, with
- * layers in order of their code. Throws CityFileError for any damage.
+ * layers in order of their code. In a layer's `columns`, `line_key` holds a BigInt or null
+ * and `piece_start_dm` a Number or null per feature; a line layer without them holds lines
+ * that were not cut. Throws CityFileError for any damage.
  */
 export async function readCity (buffer) {
   try {
@@ -484,7 +535,10 @@ export function dumpCity (city) {
       lines.push(`feature ${f} block ${layer.block[f]} kind ${layer.kind[f]}`)
       for (const name of known) {
         const value = layer.columns[name][f]
-        lines.push(Array.isArray(value) ? ['attr', name, ...value.map(dumpValue)].join(' ') : `attr ${name} ${dumpValue(value)}`)
+        if (Array.isArray(value)) lines.push(['attr', name, ...value.map(dumpValue)].join(' '))
+        // the 64-bit key in decimal at any size, where `f64:` would not be exact
+        else if (name === 'line_key' && typeof value === 'bigint') lines.push(`attr ${name} ${value.toString()}`)
+        else lines.push(`attr ${name} ${dumpValue(value)}`)
       }
       for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
         const first = layer.vertexOffsets[p]

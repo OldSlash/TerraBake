@@ -1,0 +1,199 @@
+citymap-dump 0
+header attribution "© Example contributors"
+header block_m 1000
+header block_min.0 -2
+header block_min.1 -3
+header blocks_x 1
+header box.0 f64:4023f1b906218c46
+header box.1 f64:4048fc8c17234aa3
+header box.2 f64:4023f8dcda359c59
+header box.3 f64:4048fdb2c5ea83d4
+header extent_m.0 -2000
+header extent_m.1 -3000
+header extent_m.2 -1000
+header extent_m.3 -2000
+header format "citymap"
+header format_version 0
+header layers.buildings 1
+header layers.segments 2
+header layers.walls 7
+header layers.water_areas 3
+header layers.water_lines 4
+header license "ODbL-1.0"
+header release "2099-01-01.0"
+header row_groups.0.block 0
+header row_groups.0.crc32 2898318345
+header row_groups.0.layer 1
+header row_groups.0.length 1313
+header row_groups.0.rows 2
+header row_groups.0.start 4
+header row_groups.1.block 0
+header row_groups.1.crc32 224038166
+header row_groups.1.layer 2
+header row_groups.1.length 1564
+header row_groups.1.rows 4
+header row_groups.1.start 1317
+header row_groups.2.block 0
+header row_groups.2.crc32 623883063
+header row_groups.2.layer 3
+header row_groups.2.length 1217
+header row_groups.2.rows 1
+header row_groups.2.start 2881
+header row_groups.3.block 0
+header row_groups.3.crc32 2707907158
+header row_groups.3.layer 4
+header row_groups.3.length 1342
+header row_groups.3.rows 2
+header row_groups.3.start 4098
+header row_groups.4.block 0
+header row_groups.4.crc32 3700398727
+header row_groups.4.layer 7
+header row_groups.4.length 1363
+header row_groups.4.rows 2
+header row_groups.4.start 5440
+header settings.zstd_level 19
+header system.ellipsoid "WGS84"
+header system.latitude_of_origin 50
+header system.longitude_of_origin 10
+header system.projection "transverse-mercator"
+header system.scale_factor 1
+header tile.corner.0 -20000
+header tile.corner.1 -30000
+header tile.i -2
+header tile.j -3
+header tile.mode "point"
+header tile.size_m 1000
+header tool.name "citybake"
+header tool.version "0.1.0"
+header unit_m f64:3fb999999999999a
+layer buildings 1 2
+feature 0 block 0 kind 1
+attr has_parts false
+attr height_dm 120
+attr height_source 2
+attr min_height_dm 0
+part outer 4
+vertex -19000 -29000
+vertex -18900 -29000
+vertex -18900 -28900
+vertex -19000 -28900
+feature 1 block 0 kind 6
+attr has_parts false
+attr height_dm 150
+attr height_source 1
+attr min_height_dm 0
+part outer 4
+vertex -20500 -24000
+vertex -9500 -24000
+vertex -9500 -23900
+vertex -20500 -23900
+layer segments 2 4
+feature 0 block 0 kind 1
+attr class 5
+attr cut_end 0
+attr cut_start 1
+attr line_key 15387582661660835866
+attr oneway false
+attr piece_start_dm 5000
+attr spans
+attr subclass 0
+attr zs
+part outer 3
+vertex -20000 -27000
+vertex -18000 -27000
+vertex -17000 -26000
+feature 1 block 0 kind 1
+attr class 6
+attr cut_end 0
+attr cut_start 0
+attr line_key null
+attr oneway false
+attr piece_start_dm null
+attr spans 1 0 1 2
+attr subclass 0
+attr zs 0 50 50 0
+part outer 4
+vertex -16000 -29000
+vertex -15500 -29000
+vertex -15000 -29000
+vertex -14500 -29000
+feature 2 block 0 kind 1
+attr class 3
+attr cut_end 2
+attr cut_start 0
+attr line_key 18351268143890333129
+attr oneway true
+attr piece_start_dm 0
+attr spans 2 0 2 2
+attr subclass 0
+attr zs
+part outer 3
+vertex -14000 -22000
+vertex -12000 -22000
+vertex -10000 -22000
+feature 3 block 0 kind 2
+attr class 1
+attr cut_end 1
+attr cut_start 1
+attr line_key 9223372036854775808
+attr oneway false
+attr piece_start_dm 2000
+attr spans 1 0 0 2
+attr subclass 0
+attr zs 70 70 70
+part outer 3
+vertex -11000 -30000
+vertex -11000 -25000
+vertex -10000 -24000
+layer water_areas 3 1
+feature 0 block 0 kind 0
+part outer 5
+vertex -12000 -28000
+vertex -10000 -28000
+vertex -10000 -26000
+vertex -11000 -25500
+vertex -12000 -26000
+layer water_lines 4 2
+feature 0 block 0 kind 2
+attr cut_end 0
+attr cut_start 0
+attr line_key null
+attr piece_start_dm null
+part outer 2
+vertex -16000 -27500
+vertex -15000 -27000
+part outer 2
+vertex -14800 -26900
+vertex -14000 -26000
+feature 1 block 0 kind 3
+attr cut_end 1
+attr cut_start 2
+attr line_key 17695834645784290224
+attr piece_start_dm 3000
+part outer 3
+vertex -20000 -21500
+vertex -19000 -21000
+vertex -18500 -20000
+layer walls 7 2
+feature 0 block 0 kind 3
+attr cut_end 1
+attr cut_start 1
+attr height_dm 60
+attr height_source 3
+attr line_key 12563782365452746335
+attr piece_start_dm 200
+part outer 3
+vertex -20000 -29500
+vertex -19800 -29500
+vertex -19800 -30000
+feature 1 block 0 kind 1
+attr cut_end 0
+attr cut_start 0
+attr height_dm 18
+attr height_source 1
+attr line_key null
+attr piece_start_dm null
+part outer 3
+vertex -19500 -25000
+vertex -19000 -25000
+vertex -19000 -24500
