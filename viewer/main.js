@@ -519,28 +519,10 @@ function showBack (params) {
   $('counters').style.left = `${Math.ceil(button.getBoundingClientRect().right) + 6}px`
 }
 
-// The credit, the licence link and the file's hash: in a strip at the bottom for
-// screenshots (?still=1), otherwise behind a button in the bottom-right corner.
-function showCredit (still) {
-  const strip = $('strip')
-  const button = $('about')
-  if (still) {
-    strip.hidden = false
-    return
-  }
-  strip.classList.add('beside-button')
-  button.hidden = false
-  button.addEventListener('click', () => {
-    strip.hidden = !strip.hidden
-    button.setAttribute('aria-expanded', String(!strip.hidden))
-  })
-}
-
 async function main () {
   const params = parseParams(window.location.search)
   const views = await loadViews()
   const { name, buffer } = await loadFile(params)
-  showCredit(params.still)
   showBack(params)
   state.file = name
   state.sha256 = await sha256(buffer)
@@ -552,15 +534,11 @@ async function main () {
   const width = (east - west) * mx
   const height = (north - south) * my
 
-  $('credit').textContent = header.attribution
-  $('hash').textContent = `SHA-256 ${state.sha256}`
   let surface = null
   if (params.terrain) {
     const terrain = await loadTerrain(params, header)
     surface = new Ground(terrain, params.terrainStep)
     state.terrain = { file: params.terrain, sources: terrain.header.sources.map(s => s.key) }
-    $('terrain-credit').textContent = `Terrain: ${terrain.header.attribution}`
-    $('terrain-credit').hidden = false
   }
   // a flat layer's buffer, cut to the ground when there is terrain
   const onGround = data => (surface && data.triangles ? cutToGround(data, surface) : data)

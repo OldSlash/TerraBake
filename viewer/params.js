@@ -12,8 +12,9 @@
 //   ?hide=footway,path                     road and rail classes (or road, rail) not to draw
 //   ?tunnels=1                             tunnels drawn as translucent ribbons on the map
 //   ?indoor=1                              indoor and covered stretches drawn
-//   ?still=1                               screenshots: no changing counters on screen, the
-//                                          credit strip shown without its button
+//   ?still=1                               screenshots: no changing counters on screen and
+//                                          no switches; no credit, licence or hash is drawn
+//                                          in any mode (the hash is in viewerState.sha256)
 //   ?terrain=1                             the map draped on the terrain file next to the
 //                                          city file (<area>.terrain.parquet)
 //   ?terrain=/data/baked/x.terrain.parquet the map draped on that terrain file

@@ -157,11 +157,11 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   `reader.js`, and shows any read error on the page and in the console. It draws a ground plane over the map box and the buildings, and lets the user
   pan, zoom and tilt with the mouse (`MapControls`) and fly with W, A, S, D (forward,
   left, back, right) and Q, E (down, up) at a speed that grows with the camera's height.
-  The file's credit line, "Data: ODbL" with a link to the licence, and the SHA-256 of the
-  loaded file sit in a strip at the bottom that covers nothing until the button "ⓘ" in
-  the bottom-right corner shows it (pressed again, it hides it); with `?still=1` the
-  strip is shown from the start and the button is not. The box at the top shows the frame
-  rate, draw calls, triangles and the bytes of geometry uploaded.
+  The page draws no credit line, licence link or file hash, in any mode: the viewer and
+  its screenshots stay on this machine, and the credit is in the file's header and its
+  notice. The SHA-256 of the loaded city file is kept in `window.viewerState.sha256` for
+  the tools. The box at the top shows the frame rate, draw calls, triangles and the bytes
+  of geometry uploaded.
 - `segments.js`: the road and rail geometry, pure functions tested under Node. Each
   segment is a strip along its line, as wide as its width span or its class's width in a
   table of the viewer (motorway 20 m down to path 1.5 m, rail 3 to 4 m), half that width
@@ -265,8 +265,8 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   length, so decks run straight over valleys, start where the roads end and trench floors
   are straight; beyond the outermost anchors the base holds that anchor's height. Piers
   reach from a deck's underside to the ground mesh under them. Ground markings lie on the
-  level roads with their pulls. View targets lie on the ground. The terrain's credit line
-  joins the strip.
+  level roads with their pulls. View targets lie on the ground. The terrain's credit is
+  in the terrain file and its notice, not on the page.
 - `markings.js`: road markings, drawn only with `?markings=1` or the markings switch
   (which loads the page again), by a rule over the file, pure functions tested under
   Node. Marked stretches: roads of the classes motorway, trunk, primary, secondary,
@@ -293,7 +293,7 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   direction the camera looks in degrees clockwise from north, tilt in degrees from
   straight down); `?layers=a,b` limits the layers drawn (`water` names both water
   layers, `green` the green areas); `?still=1` is the screenshot mode: it keeps changing
-  numbers off the screen and shows the credit strip without its button. An unknown view is an error that names the views that
+  numbers and the switches off the screen. An unknown view is an error that names the views that
   exist. `?dir=<folder link>` names the folder to list when no file is given.
   `?treestep=<metres>` sets the grid of the template trees (20 m by default); `treeGrid`
   turns it into the file's units and refuses a step that is not a whole number of them,
@@ -353,15 +353,17 @@ and fetch (`tools/cdp.mjs`); nothing is installed. For each view it sets a viewp
 by default), takes a PNG, and records console errors, the counters, the time to ready
 and the WebGL renderer. If the page fails for lack of WebGL it starts the browser again
 with the software renderer. `tools/png.mjs` decodes the PNG with Node's zlib and runs
-three checks: not blank (at least 64 colours and no colour on more than 95 % of the
-pixels), a filled credit strip (the bottom 40 rows), and the same pixels after a reload.
-`--compare <folder>` also counts the pixels that differ from accepted images of the same
-names, in all and above the credit strip; the strip holds the file's hash and credit
-line, which change with every bake, so only a difference above it fails the view. Pictures go to `data/screens/<run>/` with a `shots.json`; the tool exits with 1
-when any view fails.
+two checks: not blank (at least 64 colours and no colour on more than 95 % of the
+pixels) and the same pixels after a reload. `--compare <folder>` also counts the pixels
+that differ from accepted images of the same names over the whole picture; any
+difference fails the view. `shots.json` records, per shot, the SHA-256 of the city file
+the page read (from `window.viewerState`) and, with terrain, of the terrain file: that,
+not text on the picture, ties a picture to its file. Pictures go to
+`data/screens/<run>/` with a `shots.json`; the tool exits with 1 when any view fails.
 
 The pictures are then looked at, each one, and judged against fifteen general checks
-(something drawn, credit legible, the right file's hash, no flicker, no seams, buildings
+(something drawn, no text over the map besides the counters, the right file's hash in
+the record, no flicker, no seams, buildings
 standing right, plausible heights, holes open, clean box edges, layers lining up,
 continuous ribbons, drawing order, same picture twice, landmark in place, no errors) and
 the items of its area. Each such change writes `acceptance.md` in its change folder with
@@ -958,3 +960,4 @@ compares each connector's stated position `at` with the fraction of geodesic len
 | 2026-11-24 | Level roads are pulled toward the camera instead of carving the ground | Carving needs the ground clipped by every road outline, which the viewer has no polygon clipping for; a pull along the line of sight keeps every pixel and changes only the depth test against the ground |
 | 2026-11-24 | Pillow decodes the elevation tiles, in the command line only | WebP cannot be decoded without a codec; Pillow 13.0.0 is the one candidate with wheels for Python 3.14 on Windows and Linux; its licence MIT-CMU joined the allowed list with the owner's approval |
 | 2026-11-25 | Trees mapped in the data are the `trees` layer of every bake; the grid of template trees is a viewer setting (`?treestep=`, 20 m), not a header field | The owner's decision: a drawing rule and its parameter bound every reader to one look and a new density needed a new bake; the mapped trees add 95 to 103 KB per city with trees (measured on the bake of 2026-11-24) |
+| 2026-11-25 | No credit, licence link or file hash on the page; screenshots compared over the whole picture | The owner's request: the viewer and its pictures stay on this machine, where ODbL owes no notice; the credit stays in every file's header and notice, the hash in `window.viewerState` and `shots.json` |
