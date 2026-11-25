@@ -19,6 +19,7 @@ from typing import Any
 import numpy as np
 import shapely
 
+from citybake import ieeemath
 from citybake.errors import CitybakeError
 from citybake.projection import AreaProjection
 from citybake.spans import edge_lengths
@@ -53,6 +54,9 @@ class FlatGeometry:
     roles: np.ndarray  # uint8 per part: ROLE_OUTER or ROLE_HOLE
     dropped: Counter[str] = field(default_factory=Counter)
     fallbacks: int = 0  # features kept in their unsimplified form
+    # lines only: per vertex its position in metres along the line before simplification and
+    # rounding (parts in order, nothing between them); None when not known
+    along: np.ndarray | None = None
 
     @property
     def feature_count(self) -> int:
@@ -97,7 +101,35 @@ def take_features(geometry: FlatGeometry, order: np.ndarray) -> FlatGeometry:
         y=geometry.y[vertices],
         roles=geometry.roles[parts],
         dropped=Counter(geometry.dropped),
+        along=None if geometry.along is None else geometry.along[vertices],
     )
+
+
+def line_positions(coords: np.ndarray, offsets: np.ndarray, feature: np.ndarray) -> np.ndarray:
+    """Per vertex its position along its line: the running length of the edges before it
+    (`ieeemath.norm`, added edge after edge), the parts of one feature (`feature` per part)
+    in order with nothing between them."""
+    out = np.zeros(len(coords), dtype=np.float64)
+    if len(coords) == 0:
+        return out
+    counts = np.diff(offsets)
+    step = np.zeros(len(coords), dtype=np.float64)
+    if len(coords) > 1:
+        step[1:] = ieeemath.norm(*np.diff(coords, axis=0).T)
+    step[offsets[:-1][counts > 0]] = 0.0  # a part's first vertex adds nothing
+    part_of = np.repeat(np.arange(len(counts)), counts)
+    feature_of = np.asarray(feature, dtype=np.int64)[part_of]
+    total = 0.0
+    previous = -1
+    values = step.tolist()
+    features = feature_of.tolist()
+    for v, (length, f) in enumerate(zip(values, features, strict=True)):
+        if f != previous:
+            total = 0.0
+            previous = f
+        total += length
+        out[v] = total
+    return out
 
 
 # ----------------------------------------------------------------------------- rounding

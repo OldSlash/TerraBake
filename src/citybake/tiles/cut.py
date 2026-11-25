@@ -16,10 +16,14 @@ dropped. A feature whose stretches all belong to one tile stays whole, with all 
 no key. A cut feature becomes one row per piece, one part each, with:
 
 - its key: the first 8 bytes of the SHA-256 of its Overture id in UTF-8, unsigned, big-endian;
-- its distance: the length from the feature's first vertex to the piece's first vertex along
-  the stored vertices, cut points included and parts in order, each edge √(dx² + dy²) from
-  `citybake.ieeemath.norm` (exact integer squares, a correctly rounded root), added edge after
-  edge in a running sum, times the unit, in decimetres with halves away from zero;
+- its distance: the position of the piece's first point along the feature before
+  simplification and rounding, which the layer gives per stored vertex (`along`, metres,
+  parts in order with nothing between them): a stored vertex's own position, or for a point
+  the cut added the position of the last stored vertex before it plus the length from that
+  vertex to the point, √(dx² + dy²) in whole units from `citybake.ieeemath.norm` (exact
+  integer squares, a correctly rounded root) times the unit; in decimetres with halves away
+  from zero. Without positions, the stored vertices are the line: their running length,
+  edge after edge, times the unit;
 - its cut codes at the first and last vertex: 0 the line's own end, 1 a cut at a point the cut
   added inside an edge, 2 a cut at a vertex of the line lying on the border.
 
@@ -41,7 +45,7 @@ import numpy as np
 
 from citybake import ieeemath
 from citybake.errors import CitybakeError
-from citybake.geometry import offsets_from_counts, ranges
+from citybake.geometry import line_positions, offsets_from_counts, ranges
 from citybake.spans import decimetres
 from citymap import LayerArrays, ListValues
 from citymap.schema import SPAN_FIELDS
@@ -360,11 +364,29 @@ def _refine(
     return refined, offsets_from_counts(part_counts)
 
 
-def cut_lines(layer: LayerArrays, ids: Sequence[str], edge: int, unit_m: float) -> LinePieces:
+def stored_positions(layer: LayerArrays, unit_m: float) -> np.ndarray:
+    """Per vertex of a line layer its running length in metres along its feature's stored
+    vertices, parts in order with nothing between them."""
+    coords = np.column_stack([layer.x, layer.y]).astype(np.float64)
+    part_feature = np.repeat(
+        np.arange(layer.feature_count, dtype=np.int64), np.diff(layer.part_offsets)
+    )
+    return line_positions(coords, layer.vertex_offsets.astype(np.int64), part_feature) * unit_m
+
+
+def cut_lines(
+    layer: LayerArrays,
+    ids: Sequence[str],
+    edge: int,
+    unit_m: float,
+    along: np.ndarray | None = None,
+) -> LinePieces:
     """Cut a line layer (in units, lines simplified, rounded and cleaned whole) at the borders
     of tiles of `edge` units. `ids` holds every feature's Overture id; `unit_m` turns lengths
-    into metres for the distances. The layer's lists `spans` and `zs` are trimmed and
-    interpolated; its other columns are the caller's, by `source`."""
+    into metres for the distances; `along` gives each vertex's position in metres along its
+    line before simplification (None: the stored vertices are the line). The layer's lists
+    `spans` and `zs` are trimmed and interpolated; its other columns are the caller's, by
+    `source`."""
     unknown = sorted(set(layer.lists) - set(LINE_LISTS))
     if unknown:
         raise CitybakeError(f"a line layer to cut has no list column {', '.join(unknown)}")
@@ -383,6 +405,10 @@ def cut_lines(layer: LayerArrays, ids: Sequence[str], edge: int, unit_m: float) 
         raise CitybakeError("every part of a line to cut needs two vertices at least")
     if features == 0:
         return _assemble([], [], has_z, spans is not None)
+    if along is None:
+        along = stored_positions(layer, unit_m)
+    elif len(along) != len(x):
+        raise CitybakeError("a line layer to cut needs one position per vertex")
     tx, ty = x // edge, y // edge
     one_tile = (np.minimum.reduceat(tx, starts) == np.maximum.reduceat(tx, starts)) & (
         np.minimum.reduceat(ty, starts) == np.maximum.reduceat(ty, starts)
@@ -396,7 +422,15 @@ def cut_lines(layer: LayerArrays, ids: Sequence[str], edge: int, unit_m: float) 
         refined, first_part = _refine(layer, z_all, cut_features, edge)
         for n, f in enumerate(cut_features.tolist()):
             rows = _cut_feature(
-                layer, f, refined, int(first_part[n]), int(first_part[n + 1]), edge, unit_m, spans
+                layer,
+                f,
+                refined,
+                int(first_part[n]),
+                int(first_part[n + 1]),
+                edge,
+                unit_m,
+                spans,
+                along,
             )
             if rows is None:  # every stretch in one tile: the feature stays whole
                 owner = _owner_of_feature(refined, int(first_part[n]), edge)
@@ -464,6 +498,7 @@ def _cut_feature(
     edge: int,
     unit_m: float,
     spans: ListValues | None,
+    along: np.ndarray,
 ) -> list[_Row] | None:
     """The pieces of one feature from its refined points, or None when every stretch of it
     belongs to one tile."""
@@ -492,23 +527,15 @@ def _cut_feature(
     for s, e, *_ in found:
         inner[s + 1 - lo : e - lo] = True
     keep = ~(refined.added[lo:hi] & inner)
-    # distances: a running sum over the kept points, parts in order
     feature_vertex0 = int(layer.vertex_offsets[layer.part_offsets[f]])
     kept_index = np.full(hi - lo, -1, dtype=np.int64)  # refined index -> kept position
     kept = np.flatnonzero(keep)
     kept_index[kept] = np.arange(len(kept), dtype=np.int64)
     kx, ky = refined.x[lo:hi][kept], refined.y[lo:hi][kept]
-    kpart = refined.part[lo:hi][kept]
-    lengths = ieeemath.norm(
-        (kx[1:] - kx[:-1]).astype(np.float64), (ky[1:] - ky[:-1]).astype(np.float64)
-    )
-    along = [0.0] * len(kept)
-    total = 0.0
-    same_part = (kpart[1:] == kpart[:-1]).tolist()
-    for n, (length, joined) in enumerate(zip(lengths.tolist(), same_part, strict=True)):
-        if joined:
-            total += length
-        along[n + 1] = total
+    stored = refined.vertex[lo:hi][kept]  # the layer's vertex of each kept point, -1 if added
+    # per kept point the last stored vertex at or before it (a cut point lies on an edge, so
+    # that is the edge's first vertex, in the same part)
+    before = np.maximum.accumulate(np.where(stored >= 0, np.arange(len(kept)), -1))
     # spans in kept positions
     merged = None
     if spans is not None:
@@ -527,7 +554,14 @@ def _cut_feature(
     for s, e, tile, start, end in found:
         first, last = int(kept_index[s - lo]), int(kept_index[e - lo])
         px, py = kx[first : last + 1], ky[first : last + 1]
-        dm = decimetres(along[first] * unit_m)
+        base = int(before[first])
+        start_m = float(along[int(stored[base])])
+        if base != first:
+            step = ieeemath.norm(
+                np.array([float(kx[first] - kx[base])]), np.array([float(ky[first] - ky[base])])
+            )
+            start_m += float(step[0]) * unit_m
+        dm = decimetres(start_m)
         if dm > DISTANCE_LIMIT_DM:
             raise CitybakeError(f"a line piece starts {dm} dm along its line, past 32 bits")
         row = _Row(

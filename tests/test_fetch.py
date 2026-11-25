@@ -21,9 +21,10 @@ from shapely.geometry import LineString, Point, Polygon
 
 import citybake_cli.fetch as fetch_module
 import citybake_cli.overture as overture_module
+from citybake.settings import TileSettings
 from citybake_cli.areas import Area, Box, load_area
 from citybake_cli.errors import CliError
-from citybake_cli.fetch import fetch, filesystem_and_root, latest_fetch
+from citybake_cli.fetch import fetch, fetch_region, filesystem_and_root, latest_fetch
 from citybake_cli.main import main
 from citybake_cli.overture import CATALOG_URL, TYPES, latest_release
 from citybake_cli.retries import FetchSettings, fetch_settings_from, load_fetch_settings
@@ -119,10 +120,14 @@ def setup(tmp_path: Path) -> dict[str, Path]:
 
 
 def run_fetch(setup: dict[str, Path], *extra: str) -> int:
+    bake_settings = (
+        [] if "--bake-settings" in extra else ["--bake-settings", str(REPO / "bake.toml")]
+    )
     return main(
         [
             "fetch",
             *extra,
+            *bake_settings,
             "--source",
             str(setup["source"]),
             "--catalog",
@@ -205,7 +210,8 @@ def test_all_areas_same_release_and_manifest_matches_files(setup: dict[str, Path
         folder = setup["data"] / "raw" / key / RELEASE
         manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
         assert manifest["release"] == RELEASE
-        assert manifest["box"] == load_area(setup["areas"], key).box.as_list()
+        region = fetch_region(load_area(setup["areas"], key), TileSettings(), 0.1)
+        assert manifest["box"] == region.box.as_list()
         assert set(manifest["types"]) == {t.name for t in TYPES}
         for name, entry in manifest["types"].items():
             path = folder / entry["file"]
@@ -292,7 +298,6 @@ def test_inverted_box_refused_before_any_network(
     [
         ([10.0, 20.0, 10.0, 20.01], "west edge"),
         ([10.0, 20.01, 10.01, 20.0], "south edge"),
-        ([10.0, 20.0, 10.6, 20.01], "50 km"),
         ([10.0, 20.0, 10.01, 95.0], "latitudes"),
     ],
 )
@@ -335,7 +340,6 @@ def test_defaults_from_the_box(tmp_path: Path) -> None:
         ("anchor = [9.99, 20.005]\n", "anchor"),
         ("anchor = [10.005]\n", "anchor"),
         ("size_m = [0, 100]\n", "size_m"),
-        ("size_m = [60000, 100]\n", "50 km"),
     ],
 )
 def test_anchor_outside_the_box_and_bad_sizes_are_refused(
@@ -360,7 +364,14 @@ def test_fetched_area_matches_its_manifest(raw_area: Callable[[str], Path], area
     raw_area(area)
     folder = latest_fetch(REPO / "data", area)
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["box"] == load_area(REPO / "areas", area).box.as_list()
+    place = load_area(REPO / "areas", area)
+    if "region" in manifest:  # a fetch of the area's tiles plus a margin
+        recorded = manifest["region"]
+        tiles = TileSettings(mode=recorded["mode"], size_m=recorded["size_m"])
+        region = fetch_region(place, tiles, recorded["unit_m"], recorded["margin_m"])
+        assert manifest["box"] == region.box.as_list()
+    else:  # a fetch made before regions: the area file's box
+        assert manifest["box"] == place.box.as_list()
     for entry in manifest["types"].values():
         path = folder / entry["file"]
         assert pq.read_metadata(path).num_rows == entry["rows"]

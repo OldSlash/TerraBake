@@ -19,6 +19,10 @@ BAKE_PATH = [
     *sorted((SRC / "citybake").rglob("*.py")),
     SRC / "citybake_cli" / "areas.py",
     SRC / "citybake_cli" / "bake.py",
+    SRC / "citybake_cli" / "join.py",
+    SRC / "citybake_cli" / "raw_read.py",
+    SRC / "citybake_cli" / "tile_bake.py",
+    SRC / "citybake_cli" / "tile_set.py",
     SRC / "citybake_cli" / "terrain_bake.py",
     SRC / "citybake_cli" / "terrain_fetch.py",
 ]

@@ -45,8 +45,27 @@ columns in every line layer:
   edges on the west and south borders; an uncut drain and a canal piece whose key, above
   2^63, is stored as a signed 64-bit pattern.
 
-Their damaged variants, kept in testdata/damaged/: a row with a key and no distance, and a
-header whose `tile.i` is 2 while the corner stays.
+Their damaged variants, kept in testdata/damaged/: a row with a key and no distance, a
+header whose `tile.i` is 2 while the corner stays, and a header whose `extent_m` reaches one
+tile edge past the tile's east border.
+
+The golden joined file holds what a set of tiles joined into one file holds, with the
+`tile_grid` header object and the line piece columns in every line layer:
+
+- `joined`: the point-mode set of 1 000 m tiles around the anchor (10°, 50°) at a unit of
+  0.1 m, `extent_m` [−5000, −5000, 5000, 5000], blocks of 2 000 m (two tiles a side) counted
+  from the system's origin: `block_min` [−3, −3], `blocks_x` 6. Buildings, one across the
+  tile border x = 0; a road joined at every cut (it crossed the inner borders x = 0 and
+  x = 10 000) with a bridge, a road leaving the set at its east border (cut at an added
+  point, code 1), a rail line entering it at its south border; a lake on the set's
+  south-west corner in the whole-map block, with edges on the west and south borders, and a
+  pond; a stream joined at every cut and a river leaving the set at its north border and
+  coming back, two rows of one key; a forest with a clearing and an edge on the east border
+  x = 50 000.
+
+Its damaged variants, kept in testdata/damaged/: a header with both `tile` and `tile_grid`,
+an `extent_m` whose east edge is not on a tile border, and a tile edge of 1 500 m with
+blocks of 2 000 m.
 """
 
 from __future__ import annotations
@@ -640,16 +659,18 @@ def tile_grid_bytes() -> bytes:
     return city_bytes(header, layers, zstd_level=19)
 
 
-def tile_handmade_bytes(tile_i: int = -2, canal_distance: int | None = 800) -> bytes:
-    """The point-mode tile (−2, 3) of 1 000 m, assembled without the writer. `tile_i` and
-    `canal_distance` give the damaged variants: a corner that disagrees, a key without a
-    distance."""
+def tile_handmade_bytes(
+    tile_i: int = -2, canal_distance: int | None = 800, east_m: float = -1000.0
+) -> bytes:
+    """The point-mode tile (−2, 3) of 1 000 m, assembled without the writer. `tile_i`,
+    `canal_distance` and `east_m` give the damaged variants: a corner that disagrees, a key
+    without a distance, an extent that disagrees."""
     tile = {"mode": "point", "size_m": 1000.0, "i": tile_i, "j": 3, "corner": [-20000, 30000]}
     header = tile_header(
         (10.0, 50.0),
         0.1,
         tile,
-        [-2000.0, 3000.0, -1000.0, 4000.0],
+        [-2000.0, 3000.0, east_m, 4000.0],
         [9.972083517647594, 50.02696794851486, 9.986044363789551, 50.0359608724156],
     )
     header.update(format="citymap", format_version=0, layers={"water_areas": 3, "water_lines": 4})
@@ -757,22 +778,184 @@ def _first_key_without_distance(state: dict[str, bool]) -> Callable[[pa.Table], 
     return change
 
 
+def _extent_disagrees(header: dict[str, Any]) -> None:
+    # the east edge one tile edge further: the extent of two tiles, not the tile's square
+    header["extent_m"][2] += header["tile"]["size_m"]
+
+
 TILE_WRITTEN = {"tile_point": tile_point_bytes, "tile_grid": tile_grid_bytes}
 TILE_NAMES = ["tile_point", "tile_grid", "tile_handmade"]
-TILE_VARIANTS = ["key-without-distance", "corner-disagrees"]
+TILE_VARIANTS = ["key-without-distance", "corner-disagrees", "extent-disagrees"]
 
 
 def tile_variant_bytes(name: str, variant: str) -> bytes:
     """A damaged variant of a golden tile file: `key-without-distance` (the first row with
-    a key loses its distance) or `corner-disagrees` (`tile.i` is 2, the corner stays)."""
+    a key loses its distance), `corner-disagrees` (`tile.i` is 2, the corner stays) or
+    `extent-disagrees` (`extent_m` reaches one tile edge past the tile's east border)."""
     if name == "tile_handmade":
         if variant == "key-without-distance":
             return tile_handmade_bytes(canal_distance=None)
+        if variant == "extent-disagrees":
+            return tile_handmade_bytes(east_m=0.0)
         return tile_handmade_bytes(tile_i=2)
     data = TILE_WRITTEN[name]()
     if variant == "key-without-distance":
         return rewrite_city(data, table_change=_first_key_without_distance({"done": False}))
+    if variant == "extent-disagrees":
+        return rewrite_city(data, header_change=_extent_disagrees)
     return rewrite_city(data, header_change=_corner_disagrees)
+
+
+# -------------------------------------------------------------------------- joined files
+
+
+def joined_city() -> tuple[dict[str, Any], list[LayerArrays]]:
+    """The point-mode set of 1 000 m tiles around the anchor (10°, 50°), joined: x and y
+    from −50 000 to 50 000 units of 0.1 m, the tile grid lines at every multiple of 10 000
+    units, blocks of 20 000 units counted from the origin (columns and rows −3 to 2, the
+    block of column c and row r has index (r + 3) · 6 + (c + 3)). Features in file order:
+    blocks along the Morton curve of (c + 3, r + 3), the whole-map block last, and inside a
+    block the Morton curve of the box centres' offsets from the block's corner."""
+    header = base_header()
+    header.update(
+        {
+            "extent_m": [-5000.0, -5000.0, 5000.0, 5000.0],
+            # the box of the extent's four corners in degrees, from the inverse of the
+            # system (computed once with `citybake.projection.TransverseMercator`)
+            "box": [9.93019578246757, 49.95502662129834, 10.06980421753243, 50.044931114470536],
+            "block_min": [-3, -3],
+            "blocks_x": 6,
+            "tile_grid": {"mode": "point", "size_m": 1000.0},
+        }
+    )
+    buildings = layer(
+        1,
+        [
+            # box centre (−41 900, −41 925): column −3, row −3, block 0
+            (0, 1, [(0, [(-42000, -42000), (-41800, -42000), (-41800, -41850), (-42000, -41850)])]),
+            # across the tile border x = 0, kept whole in the tile of its box centre (0, 1 350):
+            # column 0, row 0, block 21
+            (21, 2, [(0, [(-300, 1200), (300, 1200), (300, 1500), (-300, 1500)])]),
+            # box centre (25 100, −11 900): column 1, row −1, block 16
+            (16, 6, [(0, [(25000, -12000), (25200, -12000), (25200, -11800), (25000, -11800)])]),
+        ],
+    )
+    buildings.columns = {
+        "height_dm": np.array([90, 250, 120], dtype=np.uint16),
+        "min_height_dm": np.array([0, 0, 0], dtype=np.uint16),
+        "height_source": np.array([2, 1, 3], dtype=np.uint8),
+        "has_parts": np.array([False, False, False]),
+    }
+    segments = layer(
+        2,
+        [
+            # a rail line entering the set at an added point on its south border y = −50 000,
+            # 2.5 km from its start; box centre (−7 000, −45 000), block 2
+            (2, 2, [(0, [(-8000, -50000), (-8000, -44000), (-6000, -40000)])]),
+            # a road joined at every cut: it crossed the inner borders x = 0 and x = 10 000;
+            # a bridge over vertices 1 to 2; box centre (4 000, 2 250), block 21
+            (21, 1, [(0, [(-5000, 2000), (3000, 2000), (13000, 2500)])]),
+            # a road leaving the set at an added point on its east border x = 50 000, joined
+            # at the inner border x = 40 000; box centre (43 000, −2 500), block 17
+            (17, 1, [(0, [(36000, -3000), (44000, -2000), (50000, -2000)])]),
+        ],
+    )
+    segments.columns = {
+        "class": np.array([1, 4, 6], dtype=np.uint8),
+        "subclass": np.array([0, 0, 0], dtype=np.uint8),
+        "oneway": np.array([False, False, True]),
+    }
+    segments.lists = {
+        "spans": listed([[], [1, 0, 1, 2], []]),
+        "zs": listed([[], [0, 60, 60], []]),
+    }
+    with_pieces(
+        segments,
+        [
+            (9223372036854775809, 25000, 1, 0),
+            (None, None, 0, 0),
+            (16045690984503098046, 0, 0, 1),
+        ],
+    )
+    water_areas = layer(
+        3,
+        [
+            # a pond; box centre (22 000, 31 750), block 28
+            (28, 0, [(0, [(21000, 31000), (23000, 31000), (22000, 32500)])]),
+            # a lake on the set's south-west corner, 2.5 km wide: the whole-map block; its
+            # edges along x = −50 000 and y = −50 000 are the set's border
+            (
+                -1,
+                0,
+                [(0, [(-50000, -50000), (-25000, -50000), (-28000, -38000), (-50000, -36000)])],
+            ),
+        ],
+    )
+    water_lines = layer(
+        4,
+        [
+            # a stream joined at every cut: it crossed the inner borders x = 10 000 and
+            # y = −10 000; box centre (10 500, −10 000), block 15
+            (15, 2, [(0, [(5000, -15000), (12000, -12000), (16000, -5000)])]),
+            # a river from its source, leaving the set at an added point on its north border
+            # y = 50 000; box centre (−17 500, 47 000), block 32
+            (32, 1, [(0, [(-20000, 44000), (-15000, 50000)])]),
+            # the same river coming back at an added point on that border; box centre
+            # (−8 000, 47 500), block 32
+            (32, 1, [(0, [(-12000, 50000), (-9000, 46000), (-4000, 45000)])]),
+        ],
+    )
+    with_pieces(
+        water_lines,
+        [
+            (None, None, 0, 0),
+            (11400714819323198485, 0, 0, 1),
+            (11400714819323198485, 11810, 1, 0),
+        ],
+    )
+    # a forest with a clearing going on past the set's east border: its edge along
+    # x = 50 000 is the set's border; box centre (42 500, 18 000), block 23
+    forest = [
+        (0, [(35000, 11000), (50000, 11000), (50000, 25000), (38000, 22000)]),
+        (1, [(41000, 14000), (41000, 18000), (45000, 18000), (45000, 14000)]),
+    ]
+    green_areas = layer(5, [(23, 3, forest)])
+    return header, [buildings, segments, water_areas, water_lines, green_areas]
+
+
+def joined_bytes() -> bytes:
+    header, layers = joined_city()
+    return city_bytes(header, layers, zstd_level=19)
+
+
+def _both_objects(header: dict[str, Any]) -> None:
+    header["tile"] = {"mode": "point", "size_m": 1000.0, "i": 0, "j": 0, "corner": [0, 0]}
+
+
+def _extent_off_tiles(header: dict[str, Any]) -> None:
+    header["extent_m"][2] = 5500.0  # five and a half tile edges east of the origin
+
+
+def _blocks_across_tiles(header: dict[str, Any]) -> None:
+    # tiles of 1 500 m on an extent of whole tiles, blocks of 2 000 m: a block edge that is
+    # not a whole number of tile edges
+    header["tile_grid"]["size_m"] = 1500.0
+    header["extent_m"] = [-4500.0, -4500.0, 4500.0, 4500.0]
+
+
+JOINED_VARIANTS = {
+    "both-objects": _both_objects,
+    "extent-off-tiles": _extent_off_tiles,
+    "blocks-across-tiles": _blocks_across_tiles,
+}
+
+
+def joined_variant_bytes(variant: str) -> bytes:
+    """A damaged variant of the golden joined file, its header changed after writing:
+    `both-objects` (a `tile` object beside `tile_grid`), `extent-off-tiles` (the east edge
+    of `extent_m` at 5 500 m) or `blocks-across-tiles` (a tile edge of 1 500 m on an extent
+    of whole tiles, blocks of 2 000 m)."""
+    return rewrite_city(joined_bytes(), header_change=JOINED_VARIANTS[variant])
 
 
 def write_golden_files() -> None:
@@ -790,6 +973,7 @@ def write_golden_files() -> None:
     (GOLDEN / "tile_point.city.parquet").write_bytes(tile_point_bytes())
     (GOLDEN / "tile_grid.city.parquet").write_bytes(tile_grid_bytes())
     (GOLDEN / "tile_handmade.city.parquet").write_bytes(tile_handmade_bytes())
+    (GOLDEN / "joined.city.parquet").write_bytes(joined_bytes())
     DAMAGED.mkdir(parents=True, exist_ok=True)
     (DAMAGED / "spans-outside.city.parquet").write_bytes(spans_outside_bytes())
     (DAMAGED / "heights-wrong.city.parquet").write_bytes(heights_wrong_bytes())
@@ -797,6 +981,8 @@ def write_golden_files() -> None:
         for variant in TILE_VARIANTS:
             path = DAMAGED / f"{name}-{variant}.city.parquet"
             path.write_bytes(tile_variant_bytes(name, variant))
+    for variant in JOINED_VARIANTS:
+        (DAMAGED / f"joined-{variant}.city.parquet").write_bytes(joined_variant_bytes(variant))
 
 
 if __name__ == "__main__":

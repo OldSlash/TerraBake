@@ -235,9 +235,8 @@ row per piece, one part each, with its kind and columns.
 
 Each piece of a cut feature SHALL carry the feature's key, the first 8 bytes of the
 SHA-256 of its Overture id in UTF-8 read as an unsigned big-endian integer, and its
-distance: the length from the feature's first vertex to the piece's first vertex along the
-stored vertices, cut points included and parts in order, summed edge after edge, in
-decimetres with halves away from zero. An uncut feature SHALL carry neither.
+distance as "Distance along the unsimplified line" gives it, in decimetres with halves away
+from zero. An uncut feature SHALL carry neither key nor distance.
 
 #### Scenario: Key from the id
 
@@ -432,3 +431,24 @@ measured area at 500 m, 1 km and 2 km.
 
 - **WHEN** the check runs on both systems
 - **THEN** every hash is equal, and any difference fails the change
+
+### Requirement: Distance along the unsimplified line
+
+A piece's distance SHALL be the position of its first point along the feature before
+simplification and rounding, summed edge by edge from the first vertex, parts in order with
+nothing between them: a stored vertex's own position, or for a point the cut added the
+position of the last stored vertex before it plus the length to the point in whole units.
+Without positions from the layer, the stored vertices are the line.
+
+#### Scenario: Distance of a simplified line
+
+- **WHEN** a road with a wiggle of 0.5 m before x = 1 000 m is simplified to a straight
+  line and cut at x = 1 000 m by tiles of 1 000 m
+- **THEN** the second piece's distance is the wiggled line's length up to the last stored
+  vertex before the cut plus the straight length from it, not the simplified line's length
+
+#### Scenario: Far end simplified otherwise
+
+- **WHEN** the same long line is baked twice with different vertices kept 10 km from a
+  tile, and the same stored vertices around the tile
+- **THEN** its pieces in that tile carry the same distances

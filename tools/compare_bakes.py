@@ -4,12 +4,14 @@ equal once the run's own figures are left out.
 
     .venv\\Scripts\\python.exe tools\\compare_bakes.py <folder A> <folder B>
 
-For each file name in either folder: the SHA-256 of both. A report (`*.report.json`) is
-compared as JSON without `steps_seconds`, `total_seconds`, `memory` and
-`placement_error_m` (the run's times, memory peaks and the geodesic check of span
-boundaries, which uses the system's math library). For the first city or terrain file that
-differs, the first line of the two canonical dumps that differs is printed. Exits 0 when
-everything is equal, 1 otherwise.
+Both folders are walked recursively, so a whole `data/baked/` with its tile sets
+(`<area>/tiles/...`) and grid strips (`grid/<strip>/...`) compares at once; files are matched
+by their path relative to the folder. For each file in either folder: the SHA-256 of both. A
+report (`report.json` of a set, `*.report.json` beside a file) is compared as JSON without
+`steps_seconds`, `total_seconds`, `memory` and `placement_error_m` at any depth (the run's
+times, memory peaks and the geodesic check of span boundaries, which uses the system's math
+library). For the first city or terrain file that differs, the first line of the two
+canonical dumps that differs is printed. Exits 0 when everything is equal, 1 otherwise.
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from citymap import read_city
+from citymap import CitymapError, read_city
 from citymap.dump import dump
 from citymap.terrain import read_terrain, terrain_dump
 
@@ -34,6 +36,14 @@ def without_run_figures(value: Any) -> Any:
     if isinstance(value, list):
         return [without_run_figures(v) for v in value]  # pyright: ignore[reportUnknownVariableType]
     return value
+
+
+def is_report(name: str) -> bool:
+    return name == "report.json" or name.endswith(".report.json")
+
+
+def is_dumped(name: str) -> bool:
+    return name.endswith((".city.parquet", ".terrain.parquet"))
 
 
 def first_dump_difference(a: Path, b: Path) -> str | None:
@@ -52,20 +62,22 @@ def first_dump_difference(a: Path, b: Path) -> str | None:
     return None
 
 
+def files_of(folder: Path) -> set[str]:
+    """Every file under a folder, as a path relative to it with forward slashes."""
+    return {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
+
+
 def compare(folder_a: Path, folder_b: Path) -> list[str]:
     """Every difference between the two folders, one message each; empty when equal."""
     problems: list[str] = []
-    names = sorted(
-        {p.name for p in folder_a.iterdir() if p.is_file()}
-        | {p.name for p in folder_b.iterdir() if p.is_file()}
-    )
+    names = sorted(files_of(folder_a) | files_of(folder_b))
     dumped = False
     for name in names:
         a, b = folder_a / name, folder_b / name
         if not a.is_file() or not b.is_file():
             problems.append(f"{name}: only in {folder_a if a.is_file() else folder_b}")
             continue
-        if name.endswith(".report.json"):
+        if is_report(a.name):
             left = without_run_figures(json.loads(a.read_text(encoding="utf-8")))
             right = without_run_figures(json.loads(b.read_text(encoding="utf-8")))
             if left != right:
@@ -76,11 +88,15 @@ def compare(folder_a: Path, folder_b: Path) -> list[str]:
         if hash_a == hash_b:
             continue
         message = f"{name}: SHA-256 {hash_a} and {hash_b}"
-        if not dumped and name.endswith(".parquet"):
+        if not dumped and is_dumped(a.name):
             dumped = True
-            where = first_dump_difference(a, b)
-            if where:
-                message += f"; first difference of the dumps at {where}"
+            try:
+                where = first_dump_difference(a, b)
+            except (CitymapError, OSError, ValueError) as error:
+                message += f"; the dumps cannot be compared: {error}"
+            else:
+                if where:
+                    message += f"; first difference of the dumps at {where}"
         problems.append(message)
     return problems
 

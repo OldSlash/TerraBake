@@ -1,0 +1,1037 @@
+"""The bake of an area by tiles: chunk after chunk, into a point set or grid strips.
+
+The area's tiles (`citybake_cli.areas.area_tiles`) are split into balanced chunks
+(`citybake_cli.warning.area_chunks`) baked one after the other: for each chunk the segment
+rows whose box overlaps the chunk's tiles widened by the margin are read, and the rows of
+every other type whose box overlaps the tiles (`citybake_cli.raw_read`); `citybake.pipeline`
+bakes them into the chunk's tiles. Every tile is encoded and written with its side file of
+sources (and with `--ids` its id file) into a partial folder; the outcomes, figures, credits
+and sizes of the chunks are put together as they come. When every chunk is done the set's
+previous city files are replaced by the new ones, and then the common fields and the city
+part of `index.json`; terrain files and the index's other parts stay. A failure leaves the
+set or strip folder as it was and no partial folder behind.
+
+What a tile holds depends on its square, the fetch and the settings alone; nothing of the run
+(the margin, the chunk size, the output choice, the layers, times) goes into a tile. Nothing
+runs in parallel, and every order is fixed, so the same fetch, area file and settings give
+the same bytes on every run.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import time
+import tracemalloc
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from citybake.figures import combine, finish
+from citybake.layers import LAYERS, columns_of, raw_types
+from citybake.layers.base import RawLayer
+from citybake.pipeline import (
+    OUTSIDE,
+    OUTSIDE_CODE,
+    SKIPPED,
+    STEP_ORDER,
+    WRITTEN,
+    ChunkInput,
+    ChunkLayer,
+    Credit,
+    TileOutput,
+    attribution_line,
+    bake_chunk,
+    credited,
+    deduplicated,
+    finish_polygon_figures,
+)
+from citybake.settings import BakeSettings
+from citybake.tiles import TileGrid
+from citybake.tiles.tiling import POLYGON_LAYERS
+from citybake.timing import StepTimer
+from citybake_cli import __version__
+from citybake_cli.areas import Area, area_tiles
+from citybake_cli.errors import CliError
+from citybake_cli.fetch import covers, fetch_region, measuring_pool, outline_record
+from citybake_cli.raw_read import ReadFigures, joined_raw, raw_from_table, read_region, region_box
+from citybake_cli.tile_set import (
+    CITY,
+    CITY_PART,
+    GRID,
+    IDS,
+    NOTICE,
+    REPORT,
+    SOURCES,
+    grid_report,
+    other_parts,
+    read_index,
+    read_sources,
+    relative_tile,
+    set_folder,
+    sources_bytes,
+    strip_folder,
+    tile_stem,
+    tiles_folder,
+    write_index,
+)
+from citybake_cli.warning import Chunk, area_chunks, warn
+from citymap import city_bytes
+from citymap.schema import HEADER_KEY, layer_name
+
+ODBL_URL = "https://opendatacommons.org/licenses/odbl/1-0/"
+DBCL_URL = "https://opendatacommons.org/licenses/dbcl/1-0/"
+NO_LABEL = np.uint32(0xFFFFFFFF)
+COMPACT_ROWS = 1 << 20  # outcomes are compacted once this many wait, or as many as kept
+TOOL = {"name": "citybake", "version": __version__}
+
+
+# --------------------------------------------------------------------------- accumulators
+
+
+class KeySet:
+    """A sorted set of 64-bit keys."""
+
+    def __init__(self) -> None:
+        self.keys = np.zeros(0, dtype=np.uint64)
+
+    def contains(self, keys: np.ndarray) -> np.ndarray:
+        if len(self.keys) == 0 or len(keys) == 0:
+            return np.zeros(len(keys), dtype=bool)
+        position = np.searchsorted(self.keys, keys)
+        inside = position < len(self.keys)
+        found = np.zeros(len(keys), dtype=bool)
+        found[inside] = self.keys[position[inside]] == keys[inside]
+        return found
+
+    def add(self, keys: np.ndarray) -> None:
+        if len(keys):
+            self.keys = np.union1d(self.keys, np.asarray(keys, dtype=np.uint64))
+
+
+class Outcomes:
+    """The outcome of every raw row of one layer over the chunks of a set, by key: written
+    when any chunk wrote it, else its drop reason, else outside the tiles; with its labels
+    and tallies, which are the row's own."""
+
+    def __init__(self) -> None:
+        self.reasons: list[str] = []
+        self.tables: dict[str, dict[str, int]] = {}
+        self.tally_names: list[str] = []
+        self.pending: list[tuple[np.ndarray, np.ndarray, dict[str, np.ndarray]]] = []
+        self.pending_rows = 0
+        self.kept: tuple[np.ndarray, np.ndarray, dict[str, np.ndarray]] | None = None
+
+    def _code(self, reason: str) -> int:
+        if reason not in self.reasons:
+            self.reasons.append(reason)
+            if len(self.reasons) >= OUTSIDE_CODE - 1:
+                raise CliError("too many drop reasons in one layer")
+        return self.reasons.index(reason) + 1
+
+    def add(self, layer: ChunkLayer) -> None:
+        mapping = np.arange(256, dtype=np.uint8)
+        for number, reason in enumerate(layer.reasons):
+            mapping[number + 1] = self._code(reason)
+        codes = mapping[layer.codes]
+        columns: dict[str, np.ndarray] = {}
+        for name, values in layer.labels.items():
+            table = self.tables.setdefault(name, {})
+            column = np.full(len(values), NO_LABEL, dtype=np.uint32)
+            for n, value in enumerate(values.tolist()):
+                if value is not None:
+                    column[n] = table.setdefault(str(value), len(table))
+            columns["label:" + name] = column
+        for name, values in layer.tallies.items():
+            if name not in self.tally_names:
+                self.tally_names.append(name)
+            columns["tally:" + name] = np.asarray(values, dtype=bool).astype(np.uint32)
+        self.pending.append((np.asarray(layer.keys, dtype=np.uint64), codes, columns))
+        self.pending_rows += len(codes)
+        kept = 0 if self.kept is None else len(self.kept[0])
+        if self.pending_rows >= max(COMPACT_ROWS, kept):
+            self._compact()
+
+    def _compact(self) -> None:
+        parts = ([self.kept] if self.kept is not None else []) + self.pending
+        self.pending, self.pending_rows = [], 0
+        if not parts:
+            return
+        names = sorted({n for _, _, columns in parts for n in columns})
+        keys = np.concatenate([k for k, _, _ in parts])
+        codes = np.concatenate([c for _, c, _ in parts])
+        columns = {
+            n: np.concatenate(
+                [
+                    c[n] if n in c else np.full(len(k), NO_LABEL, dtype=np.uint32)
+                    for k, _, c in parts
+                ]
+            )
+            for n in names
+        }
+        order = np.lexsort((codes, keys))
+        sorted_keys = keys[order]
+        first = np.ones(len(order), dtype=bool)
+        first[1:] = sorted_keys[1:] != sorted_keys[:-1]
+        chosen = order[first]
+        self.kept = (keys[chosen], codes[chosen], {n: v[chosen] for n, v in columns.items()})
+
+    def result(self) -> tuple[dict[str, Any], dict[str, Any]]:
+        """The layer's accounting and the figures of its rows."""
+        self._compact()
+        if self.kept is None:
+            codes = np.zeros(0, dtype=np.uint8)
+            columns: dict[str, np.ndarray] = {}
+        else:
+            _, codes, columns = self.kept
+        read = int((codes != SKIPPED).sum())
+        written = int((codes == WRITTEN).sum())
+        dropped = {
+            reason: int((codes == number + 1).sum()) for number, reason in enumerate(self.reasons)
+        }
+        dropped[OUTSIDE] = int((codes == OUTSIDE_CODE).sum())
+        accounting = {
+            "read": read,
+            "written": written,
+            "dropped": dropped,
+            "adds_up": written + sum(dropped.values()) == read,
+        }
+        figures: dict[str, Any] = {}
+        for name, table in self.tables.items():
+            column = columns.get("label:" + name, np.zeros(0, dtype=np.uint32))
+            labels = {code: label for label, code in table.items()}
+            found = np.bincount(column[column != NO_LABEL].astype(np.int64), minlength=len(table))
+            figures[name] = {
+                labels[code]: int(found[code]) for code in sorted(labels, key=lambda c: labels[c])
+            }
+        for name in self.tally_names:
+            column = columns.get("tally:" + name, np.zeros(0, dtype=np.uint32))
+            figures[name] = int((column == 1).sum())
+        return accounting, figures
+
+
+@dataclass
+class LayerTotals:
+    """What the chunks give for one layer: its outcomes, the figures of the whole features
+    each chunk was the first to write, the figures of its tiles, the rows in the tiles, and
+    the keys of the whole features written so far."""
+
+    outcomes: Outcomes = field(default_factory=Outcomes)
+    figures: Any = None
+    tiles: Any = None
+    rows: int = 0
+    seen: KeySet = field(default_factory=KeySet)
+
+    def add(self, layer: ChunkLayer, dedupe: bool) -> None:
+        self.outcomes.add(layer)
+        owned = layer.written.copy()
+        if dedupe and owned.any():
+            owned[owned] = ~self.seen.contains(layer.feature_keys[owned])
+            self.seen.add(layer.feature_keys[owned])
+        self.figures = combine(self.figures, layer.summarise(owned))
+        self.tiles = combine(self.tiles, layer.tiles or None)
+        self.rows += layer.rows
+
+
+@dataclass
+class SizeTotals:
+    """Sizes summed over the tiles of a set."""
+
+    file_bytes: int = 0
+    header_bytes: int = 0
+    sources_bytes: int = 0
+    layers: dict[str, dict[str, Any]] = field(default_factory=dict)
+    tile_bytes: list[int] = field(default_factory=list)
+    empty: int = 0
+
+    def add(self, figures: Mapping[str, Any], sources: int, features: int) -> None:
+        self.file_bytes += int(figures["file_bytes"])
+        self.header_bytes += int(figures["header_bytes"])
+        self.sources_bytes += sources
+        self.tile_bytes.append(int(figures["file_bytes"]))
+        if features == 0:
+            self.empty += 1
+        for name, entry in figures["layers"].items():
+            total = self.layers.setdefault(
+                name, {"stored": 0, "raw": 0, "features": 0, "vertices": 0, "columns": {}}
+            )
+            for key in ("stored", "raw", "features", "vertices"):
+                total[key] += int(entry[key])
+            for path, cell in entry["columns"].items():
+                into = total["columns"].setdefault(path, {"stored": 0, "raw": 0})
+                into["stored"] += int(cell["stored"])
+                into["raw"] += int(cell["raw"])
+
+    def result(self, tiles_km2: float) -> dict[str, Any]:
+        layers = {
+            name: {**entry, "columns": dict(sorted(entry["columns"].items()))}
+            for name, entry in sorted(self.layers.items(), key=lambda e: layer_code(e[0]))
+        }
+
+        def per(layer: str, key: str) -> float | None:
+            entry = layers.get(layer)
+            if not entry or not entry[key]:
+                return None
+            return round(entry["stored"] / entry[key], 3)
+
+        sizes = sorted(self.tile_bytes)
+        return {
+            "file_bytes": self.file_bytes,
+            "header_bytes": self.header_bytes,
+            "layers": layers,
+            "bytes_per_building": per("buildings", "features"),
+            "bytes_per_building_vertex": per("buildings", "vertices"),
+            "bytes_per_line_vertex": per("segments", "vertices"),
+            "bytes_per_km2": round(self.file_bytes / tiles_km2, 1) if tiles_km2 else None,
+            "tiles": {
+                "count": len(sizes),
+                "smallest_bytes": sizes[0] if sizes else 0,
+                "median_bytes": float(np.median(sizes)) if sizes else 0.0,
+                "largest_bytes": sizes[-1] if sizes else 0,
+                "without_features": self.empty,
+            },
+            "side_files_bytes": self.sources_bytes,
+        }
+
+
+def layer_code(name: str) -> int:
+    return int(LAYERS[name].CODE) if name in LAYERS else 999
+
+
+class SourceTotals:
+    """Per dataset and layer, the tile features whose first source it is and the features
+    that name it."""
+
+    def __init__(self) -> None:
+        self.first: dict[str, dict[str, int]] = {}
+        self.named: dict[str, dict[str, int]] = {}
+
+    def add(self, layer: str, first: str | None, datasets: Sequence[str]) -> None:
+        if first is not None:
+            entry = self.first.setdefault(first, {})
+            entry[layer] = entry.get(layer, 0) + 1
+        for dataset in datasets:
+            entry = self.named.setdefault(dataset, {})
+            entry[layer] = entry.get(layer, 0) + 1
+
+    def result(self, table: Mapping[str, Credit]) -> dict[str, dict[str, Any]]:
+        found = set(self.first) | set(self.named)
+        out: dict[str, dict[str, Any]] = {}
+        for dataset in credited(found, table):
+            credit = table[dataset]
+            first = self.first.get(dataset, {})
+            named = self.named.get(dataset, {})
+            layers = sorted(set(first) | set(named), key=layer_code)
+            out[dataset] = {
+                "credit": credit.credit,
+                "licence": credit.licence,
+                "url": credit.url,
+                "first_source": {layer: first.get(layer, 0) for layer in layers},
+                "named": {layer: named.get(layer, 0) for layer in layers},
+            }
+        return out
+
+
+# ------------------------------------------------------------------------------ reading
+
+
+def read_chunk(
+    folder: Path, chunk: Chunk, layers: Sequence[str], margin_m: float
+) -> tuple[dict[str, RawLayer], dict[str, ReadFigures]]:
+    """The raw rows of one chunk for the given layers: segments over the chunk's tiles
+    widened by the margin, every other type over the tiles; each type read once."""
+    tiles_box = region_box(chunk.grid, chunk.region_m(0.0))
+    network_box = region_box(chunk.grid, chunk.region_m(margin_m))
+    network_type = LAYERS["segments"].RAW_TYPE
+    needed: dict[str, set[str]] = {}
+    for name in layers:
+        module = LAYERS[name]
+        for raw_type in raw_types(module):
+            needed.setdefault(raw_type, {"id"}).update(columns_of(module, raw_type))
+    tables: dict[str, pa.Table] = {}
+    figures: dict[str, ReadFigures] = {}
+    for raw_type in sorted(needed):
+        box = network_box if raw_type == network_type else tiles_box
+        tables[raw_type], figures[raw_type] = read_region(
+            folder / f"{raw_type}.parquet", sorted(needed[raw_type]), box
+        )
+    raws: dict[str, RawLayer] = {}
+    for name in layers:
+        module = LAYERS[name]
+        parts = [
+            (t, raw_from_table(tables[t], columns_of(module, t), f"{t}.parquet"))
+            for t in raw_types(module)
+        ]
+        raws[name] = joined_raw(parts)
+    return raws, figures
+
+
+# ------------------------------------------------------------------------------ checks
+
+
+def area_of_fetch(key: str, manifest: Mapping[str, Any], areas_dir: Path | None, mode: str) -> Area:
+    """The area of a bake: its area file when `areas_dir` holds one, else the outline the
+    fetch recorded, else the box of the fetch."""
+    from citybake_cli.areas import Box, area_from_mapping, load_area
+
+    if areas_dir is not None and (areas_dir / f"{key}.toml").is_file():
+        return load_area(areas_dir, key, mode=mode)
+    outline = manifest.get("outline")
+    name = str(manifest.get("name", key))
+    if isinstance(outline, dict):
+        data: dict[str, Any] = {"name": name}
+        for field_name in ("anchor", "size_m", "polygon", "box"):
+            value = outline.get(field_name)  # pyright: ignore[reportUnknownMemberType]
+            if value is not None:
+                data[field_name] = value
+        if "polygon" in data:
+            data.pop("size_m", None)
+        area = area_from_mapping(key, data, "the fetch's manifest")
+    else:
+        area = Area.from_box(key, name, Box(*(float(v) for v in manifest["box"])))
+    area.check_mode(mode)
+    return area
+
+
+def check_cover(
+    area: Area, folder: Path, manifest: Mapping[str, Any], settings: BakeSettings
+) -> None:
+    """Stop when the fetch's box does not hold the area's tiles widened by the margin."""
+    region = fetch_region(area, settings.tiles, settings.unit_m)
+    if not covers(manifest, region):
+        raise CliError(
+            f"area {area.key}: the fetch of release {manifest.get('release')} in {folder} does "
+            f"not hold the area's tiles of {settings.tiles.size_m:g} m with a "
+            f"{settings.tiles.margin_m:g} m margin; run `citybake fetch {area.key} --force` "
+            "to fetch it again"
+        )
+
+
+def _common(grid: TileGrid, settings: BakeSettings) -> dict[str, Any]:
+    """The fields of an index common to every part."""
+    fields: dict[str, Any] = {"mode": grid.mode, "system": grid.system()}
+    if grid.mode == "point":
+        fields["anchor"] = [grid.tm.lon0, grid.tm.lat0]
+    else:
+        fields["strip"] = int(grid.strip)  # pyright: ignore[reportArgumentType]
+    fields["size_m"] = settings.tiles.size_m
+    fields["unit_m"] = settings.unit_m
+    return fields
+
+
+FIELD_NAMES = {
+    "mode": "the tile mode (mode)",
+    "anchor": "the anchor (anchor)",
+    "strip": "the strip (strip)",
+    "size_m": "the tile edge (size_m)",
+    "unit_m": "the coordinate unit (unit_m)",
+    "system": "the coordinate system (system)",
+}
+
+
+def check_index(folder: Path, grid: TileGrid, settings: BakeSettings, where: str) -> None:
+    """Stop when the folder's index holds another part (terrain) whose tiles differ from
+    this bake's in mode, anchor or strip, tile edge or unit."""
+    index = read_index(folder)
+    if index is None or not other_parts(index):
+        return
+    common = _common(grid, settings)
+    for name in ("mode", "anchor", "strip", "size_m", "unit_m"):
+        if name in index and name in common and index[name] != common[name]:
+            raise CliError(
+                f"{where}: the index {folder / 'index.json'} holds the "
+                f"{', '.join(other_parts(index))} part for {FIELD_NAMES[name]} "
+                f"{index[name]!r}, and this bake has {common[name]!r}; bake with the same "
+                "tiles or move that part away"
+            )
+
+
+def check_strip(
+    folder: Path, grid: TileGrid, settings: BakeSettings, release: str, layers: Sequence[str]
+) -> None:
+    """Stop when a strip folder holds city tiles of another release, other tile header
+    settings, other layers, another tile edge or unit, or another tool version."""
+    check_index(folder, grid, settings, f"strip {grid.strip}")
+    index = read_index(folder)
+    if index is None or CITY_PART not in index:
+        return
+    city: dict[str, Any] = index[CITY_PART]
+    pairs = [
+        ("release", city.get("release"), release),
+        ("tile header settings", city.get("settings"), settings.header_dict()),
+        ("layers", city.get("layers"), list(layers)),
+        ("tile edge", index.get("size_m"), settings.tiles.size_m),
+        ("coordinate unit", index.get("unit_m"), settings.unit_m),
+        ("tool version", (city.get("tool") or {}).get("version"), __version__),
+    ]
+    for what, held, mine in pairs:
+        if held != mine:
+            raise CliError(
+                f"strip {grid.strip}: the folder {folder} holds tiles with the {what} "
+                f"{json.dumps(held, sort_keys=True)}, and this bake has "
+                f"{json.dumps(mine, sort_keys=True)}; a strip holds one release, one set of "
+                "tile settings, one layer list, one tile edge and one tool version"
+            )
+
+
+# ------------------------------------------------------------------------------ the bake
+
+
+@dataclass
+class TileRecord:
+    """A written tile as the index lists it."""
+
+    grid: TileGrid
+    entry: dict[str, Any]
+
+
+@dataclass
+class SetBake:
+    """One bake of an area by tiles, from its fetch into a partial folder."""
+
+    area: Area
+    folder: Path
+    manifest: Mapping[str, Any]
+    baked: Path
+    settings: BakeSettings
+    layers: list[str]
+    write_ids: bool
+    table: Mapping[str, Credit]
+    attribution: Mapping[str, str]
+    log: Callable[[str], None] = print
+    totals: dict[str, LayerTotals] = field(default_factory=dict)
+    sizes: SizeTotals = field(default_factory=SizeTotals)
+    sources: SourceTotals = field(default_factory=SourceTotals)
+    records: list[TileRecord] = field(default_factory=list)
+    chunk_entries: list[dict[str, Any]] = field(default_factory=list)
+    networks: list[dict[str, Any]] = field(default_factory=list)
+
+    @property
+    def mode(self) -> str:
+        return self.settings.tiles.mode
+
+    @property
+    def release(self) -> str:
+        return str(self.manifest["release"])
+
+    def partial(self) -> Path:
+        if self.mode == "point":
+            return self.baked / f".{self.area.key}.partial"
+        return self.baked / GRID / f".{self.area.key}.partial"
+
+    def tile_dir(self, grid: TileGrid) -> Path:
+        """Where a tile goes in the partial folder."""
+        if self.mode == "point":
+            return self.partial() / "tiles"
+        return self.partial() / str(int(grid.strip))  # pyright: ignore[reportArgumentType]
+
+    def final_tile_dir(self, grid: TileGrid) -> Path:
+        if self.mode == "point":
+            return tiles_folder(set_folder(self.baked, self.area.key), "point")
+        return strip_folder(self.baked, int(grid.strip))  # pyright: ignore[reportArgumentType]
+
+    def write_tile(self, grid: TileGrid, tile: TileOutput, timer: StepTimer) -> None:
+        """Encode one tile and write it, its side file and its id file into the partial
+        folder; in grid mode, stop when the strip already holds the tile with other bytes."""
+        from citybake_cli.bake import size_figures
+
+        with timer.step("encode"):
+            data = city_bytes(tile.header, tile.layers, zstd_level=self.settings.zstd_level)
+            side = sources_bytes(tile.sources)
+        digest = hashlib.sha256(data).hexdigest()
+        stem = tile_stem(tile.i, tile.j)
+        if self.mode == "grid":
+            held = self.final_tile_dir(grid) / (stem + CITY)
+            if held.is_file():
+                other = hashlib.sha256(held.read_bytes()).hexdigest()
+                if other != digest:
+                    raise CliError(
+                        f"strip {grid.strip}: tile {stem} baked for area {self.area.key} has "
+                        f"SHA-256 {digest}, and the strip holds it with SHA-256 {other} in "
+                        f"{held}; a grid tile must have the same bytes from every area"
+                    )
+        target = self.tile_dir(grid)
+        target.mkdir(parents=True, exist_ok=True)
+        (target / (stem + CITY)).write_bytes(data)
+        (target / (stem + SOURCES)).write_bytes(side)
+        if self.write_ids:
+            from citybake_cli.tile_set import ids_text
+
+            (target / (stem + IDS)).write_text(ids_text(tile.ids), encoding="utf-8", newline="\n")
+        vertices = {layer_name(a.code): len(a.x) for a in tile.layers}
+        features = {layer_name(a.code): a.feature_count for a in tile.layers}
+        metadata = pq.ParquetFile(pa.BufferReader(data)).metadata.metadata or {}
+        written_header = json.loads(metadata[HEADER_KEY])
+        self.sizes.add(
+            size_figures(data, vertices, features, written_header),
+            len(side),
+            sum(features.values()),
+        )
+        names = {int(LAYERS[n].CODE): n for n in LAYERS}
+        for source in tile.sources:
+            self.sources.add(names[source.layer], source.first_dataset, source.datasets)
+        self.records.append(
+            TileRecord(
+                grid,
+                {
+                    "i": tile.i,
+                    "j": tile.j,
+                    "file": relative_tile(self.mode, tile.i, tile.j),
+                    "bytes": len(data),
+                    "sha256": digest,
+                    "features": dict(sorted(features.items(), key=lambda e: layer_code(e[0]))),
+                    "overhang_m": round(tile.overhang * self.settings.unit_m, 4),
+                    "credit": tile.header["attribution"],
+                    "datasets": list(tile.datasets),
+                    "sources": {
+                        "file": relative_tile(self.mode, tile.i, tile.j, SOURCES),
+                        "bytes": len(side),
+                        "sha256": hashlib.sha256(side).hexdigest(),
+                    },
+                },
+            )
+        )
+
+    def run(self, chunks: Sequence[Chunk], estimates: Mapping[str, Any]) -> dict[str, Any]:
+        """Bake every chunk into the partial folder; return the report."""
+        timer = StepTimer()
+        started = time.perf_counter()
+        previous = pa.default_memory_pool()
+        tracemalloc.start()
+        try:
+            for number, chunk in enumerate(chunks):
+                self._chunk(number, chunk, timer, previous)
+        finally:
+            tracemalloc.stop()
+            pa.set_memory_pool(previous)
+        return self._report(chunks, timer, time.perf_counter() - started, estimates)
+
+    def _chunk(self, number: int, chunk: Chunk, timer: StepTimer, previous: pa.MemoryPool) -> None:
+        tracemalloc.reset_peak()
+        pool = measuring_pool(previous)
+        pa.set_memory_pool(pool)
+        t0 = time.perf_counter()
+        margin = self.settings.tiles.margin_m
+        with timer.step("read"):
+            raws, read = read_chunk(self.folder, chunk, self.layers, margin)
+        result = bake_chunk(
+            ChunkInput(chunk.grid, chunk.tiles, raws, self.release),
+            self.settings,
+            self.table,
+            self.attribution["overture"],
+            TOOL,
+            layers=self.layers,
+            timer=timer,
+        )
+        del raws
+        for tile in result.tiles:
+            self.write_tile(chunk.grid, tile, timer)
+        for name, layer in result.layers.items():
+            self.totals.setdefault(name, LayerTotals()).add(layer, deduplicated(name))
+        seconds = time.perf_counter() - t0
+        _, peak = tracemalloc.get_traced_memory()
+        memory, estimated_seconds = chunk.estimate(margin)
+        entry: dict[str, Any] = {
+            "number": number,
+            "strip": chunk.grid.strip,
+            "columns": list(chunk.columns),
+            "rows": list(chunk.rows),
+            "tiles": len(chunk.tiles),
+            "read": {raw_type: figures.as_dict() for raw_type, figures in read.items()},
+            "written": {
+                name: int((layer.codes == WRITTEN).sum()) for name, layer in result.layers.items()
+            },
+            "network": {
+                name: layer.network for name, layer in result.layers.items() if layer.network
+            },
+            "estimate": {"memory_bytes": round(memory), "seconds": round(estimated_seconds, 1)},
+            "total_seconds": round(seconds, 3),
+            "memory": {
+                "tracemalloc_peak": int(peak),
+                "arrow_pool_peak": int(pool.max_memory() or 0),
+            },
+        }
+        self.chunk_entries.append(entry)
+        self.log(
+            f"{self.area.key}: chunk {number + 1}, {len(chunk.tiles)} tiles, {seconds:.1f} s, "
+            f"peak {peak / 2**20:.0f} MiB"
+        )
+
+    # -------------------------------------------------------------------- the report
+
+    def tiles_km2(self) -> float:
+        n = self.settings.tiles.size_m / 1000.0
+        return len(self.records) * n * n
+
+    def layer_figures(self) -> tuple[dict[str, Any], dict[str, Any]]:
+        accounting: dict[str, Any] = {}
+        figures: dict[str, Any] = {}
+        for name in self.layers:
+            totals = self.totals.get(name, LayerTotals())
+            entry, rows = totals.outcomes.result()
+            entry["rows_in_tiles"] = totals.rows
+            accounting[name] = entry
+            tree = combine(combine(totals.figures, rows), {"in_tiles": totals.tiles or {}})
+            done = finish(tree)
+            if LAYERS[name].CODE in POLYGON_LAYERS:
+                tolerance = self.settings.tolerance(LAYERS[name].TOLERANCE_KEY)
+                done = finish_polygon_figures(done, tolerance)
+            figures[name] = done
+        return accounting, figures
+
+    def _report(
+        self,
+        chunks: Sequence[Chunk],
+        timer: StepTimer,
+        total: float,
+        estimates: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        accounting, figures = self.layer_figures()
+        peaks = [c["memory"]["tracemalloc_peak"] for c in self.chunk_entries]
+        arrow = [c["memory"]["arrow_pool_peak"] for c in self.chunk_entries]
+        grids = {c.grid.strip: c.grid for c in chunks}
+        overhangs = [r.entry["overhang_m"] for r in self.records]
+        return {
+            "area": self.area.key,
+            "name": self.area.name,
+            "release": self.release,
+            "tool": dict(TOOL),
+            "settings": self.settings.as_dict(),
+            "layers_baked": list(self.layers),
+            "set": {
+                "mode": self.mode,
+                "systems": [_common(g, self.settings) for g in grids.values()],
+                "size_m": self.settings.tiles.size_m,
+                "unit_m": self.settings.unit_m,
+                "margin_m": self.settings.tiles.margin_m,
+                "chunk": self.settings.tiles.chunk,
+                "tiles": len(self.records),
+                "tiles_km2": round(self.tiles_km2(), 4),
+                "chunks": len(chunks),
+                "fetched_box": list(self.manifest["box"]),
+                "outline": outline_record(self.area),
+                "km2": round(self.area.km2(), 4),
+                "overhang_m": max(overhangs, default=0.0),
+            },
+            "layers": accounting,
+            "figures": figures,
+            "sizes": self.sizes.result(self.tiles_km2()),
+            "chunks": self.chunk_entries,
+            "estimate": dict(estimates),
+            "measured": {
+                "memory": {"largest_chunk_tracemalloc_peak": max(peaks, default=0)},
+                "total_seconds": round(total, 3),
+            },
+            "steps_seconds": {
+                name: round(timer.seconds[name], 4)
+                for name in ("read", *STEP_ORDER)
+                if name in timer.seconds
+            },
+            "total_seconds": round(total, 3),
+            "memory": {
+                "tracemalloc_peak": max(peaks, default=0),
+                "arrow_pool_peak": max(arrow, default=0),
+                "note": (
+                    "the largest peak of a chunk, in Python's tracemalloc and in Arrow's "
+                    "allocator; not resident size"
+                ),
+            },
+            "sources": self.sources.result(self.table),
+        }
+
+
+# ------------------------------------------------------------------------- the notice
+
+
+def notice_text(
+    title: str,
+    release: str,
+    sources: Mapping[str, Mapping[str, Any]],
+    table: Mapping[str, Credit],
+    overture: str,
+    areas: Sequence[Mapping[str, Any]],
+    description: str,
+    settings: Mapping[str, Any],
+    tool_source: str,
+    attribution: Mapping[str, str],
+) -> str:
+    """The notice of a set or strip folder over every tile it holds."""
+    line = attribution_line(release, overture, [table[d] for d in sources])
+    lines = [
+        f"NOTICE for {title}",
+        "",
+        f"These files are databases made from Overture Maps data, release {release}. Each tile",
+        "(<i>_<j>.city.parquet) is a database made available under the Open Database License",
+        "(ODbL) 1.0:",
+        ODBL_URL,
+        "Any rights in individual contents of the database are licensed under the Database",
+        f"Contents License: {DBCL_URL}",
+        "",
+        "Each tile carries its own credit line, built from the sources of its own features, in",
+        "its header (attribution) and in index.json beside this notice. Hand the tiles on with",
+        "this notice and index.json; a tile handed on alone goes with this notice.",
+        "",
+        "Credit line over every tile:",
+        line,
+        "",
+        "Sources. Tile features are counted under the dataset of their first source entry; the",
+        "counts of each layer add up to its features in the tiles. A dataset may also be named",
+        "in further source entries, for example for a height.",
+    ]
+    for dataset, entry in sources.items():
+        first = ", ".join(f"{layer} {count}" for layer, count in entry["first_source"].items())
+        named = ", ".join(f"{layer} {count}" for layer, count in entry["named"].items())
+        lines.append(f"- {dataset} ({entry['licence']}): {entry['credit']}")
+        lines.append(f"  first source of: {first}; named by: {named}")
+        if entry["url"]:
+            lines.append(f"  {entry['url']}")
+    lines += ["", f"Overture release: {release}"]
+    for area in areas:
+        west, south, east, north = area["box"]
+        lines.append(
+            f"Area {area['key']} ({area['name']}); box of the fetched data (west, south, east, "
+            f"north, degrees): {west}, {south}, {east}, {north}"
+        )
+    lines += [
+        description,
+        "",
+        "How these files were made:",
+        f"- tool: {TOOL['name']} {TOOL['version']}; its source: {tool_source or 'not stated'}",
+        f"- settings: {json.dumps(settings, sort_keys=True)}",
+        f"- credits worded after {attribution['page']}, read on {attribution['read']}",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _sources_of_folder(folder: Path, entries: Sequence[Mapping[str, Any]]) -> SourceTotals:
+    """The credits of every tile a strip index lists, from their side files."""
+    names = {int(LAYERS[n].CODE): n for n in LAYERS}
+    totals = SourceTotals()
+    for entry in entries:
+        for source in read_sources(folder / str(entry["sources"]["file"])):
+            totals.add(names[source.layer], source.first_dataset, source.datasets)
+    return totals
+
+
+# ------------------------------------------------------------------------- into place
+
+
+def _city_part(bake: SetBake, records: Sequence[TileRecord]) -> dict[str, Any]:
+    entries = sorted((r.entry for r in records), key=lambda e: (e["j"], e["i"]))
+    return {
+        "release": bake.release,
+        "settings": bake.settings.header_dict(),
+        "layers": list(bake.layers),
+        "tool": dict(TOOL),
+        "overhang_m": max((e["overhang_m"] for e in entries), default=0.0),
+        "tiles": entries,
+    }
+
+
+def place_point_set(bake: SetBake) -> Path:
+    """Move a point set from its partial folder into `data/baked/<area>/`: the previous
+    city files out, the new ones in, then the index's common fields and city part."""
+    partial = bake.partial()
+    folder = set_folder(bake.baked, bake.area.key)
+    grid = bake.records[0].grid
+    tiles = folder / "tiles"
+    tiles.mkdir(parents=True, exist_ok=True)
+    for suffix in (CITY, SOURCES, IDS):
+        for path in sorted(tiles.glob("*" + suffix)):
+            path.unlink()
+    for name in (NOTICE, REPORT):
+        (folder / name).unlink(missing_ok=True)
+    for path in sorted((partial / "tiles").iterdir()):
+        path.replace(tiles / path.name)
+    for name in (NOTICE, REPORT):
+        (partial / name).replace(folder / name)
+    index = read_index(folder) or {}
+    kept = {k: v for k, v in index.items() if k in other_parts(index)}
+    city = _city_part(bake, bake.records)
+    city.update(
+        {
+            "area": {"key": bake.area.key, "name": bake.area.name},
+            "margin_m": bake.settings.tiles.margin_m,
+            "chunk": bake.settings.tiles.chunk,
+            "output": bake.settings.output.as_dict(),
+            "box": list(bake.manifest["box"]),
+        }
+    )
+    write_index(folder, {**kept, **_common(grid, bake.settings), CITY_PART: city})
+    shutil.rmtree(partial, ignore_errors=True)
+    return folder
+
+
+def place_strips(bake: SetBake) -> list[Path]:
+    """Move grid tiles from the partial folder into their strip folders, adding to each
+    strip's index and rebuilding its notice from every tile it holds."""
+    partial = bake.partial()
+    by_strip: dict[int, list[TileRecord]] = {}
+    for record in bake.records:
+        by_strip.setdefault(int(record.grid.strip), []).append(record)  # pyright: ignore[reportArgumentType]
+    folders: list[Path] = []
+    for strip, records in sorted(by_strip.items()):
+        grid = records[0].grid
+        folder = strip_folder(bake.baked, strip)
+        folder.mkdir(parents=True, exist_ok=True)
+        source = partial / str(strip)
+        for path in sorted(source.iterdir()):
+            target = folder / path.name
+            if path.name.endswith(CITY) and target.is_file():
+                continue  # the same bytes, checked when the tile was written
+            path.replace(target)
+        index = read_index(folder) or {}
+        kept = {k: v for k, v in index.items() if k in other_parts(index)}
+        old: dict[str, Any] = index.get(CITY_PART) or {}
+        entries = {(int(e["i"]), int(e["j"])): e for e in old.get("tiles", [])}
+        for record in records:
+            entries[(int(record.entry["i"]), int(record.entry["j"]))] = record.entry
+        city = _city_part(bake, [TileRecord(grid, e) for e in entries.values()])
+        areas: dict[str, Any] = dict(old.get("areas", {}))
+        areas[bake.area.key] = {
+            "name": bake.area.name,
+            "box": list(bake.manifest["box"]),
+            "margin_m": bake.settings.tiles.margin_m,
+            "chunk": bake.settings.tiles.chunk,
+            "output": bake.settings.output.as_dict(),
+            "tiles": sorted(
+                [[r.entry["i"], r.entry["j"]] for r in records], key=lambda t: (t[1], t[0])
+            ),
+        }
+        city["areas"] = dict(sorted(areas.items()))
+        index = {**kept, **_common(grid, bake.settings), CITY_PART: city}
+        text = strip_notice(
+            folder,
+            strip,
+            city,
+            grid,
+            bake.release,
+            bake.table,
+            bake.attribution,
+            bake.settings,
+        )
+        (folder / NOTICE).write_text(text, encoding="utf-8", newline="\n")
+        write_index(folder, index)
+        folders.append(folder)
+    shutil.rmtree(partial, ignore_errors=True)
+    return folders
+
+
+def strip_notice(
+    folder: Path,
+    strip: int,
+    city: Mapping[str, Any],
+    grid: TileGrid,
+    release: str,
+    table: Mapping[str, Credit],
+    attribution: Mapping[str, str],
+    settings: BakeSettings,
+) -> str:
+    """The notice of a strip folder, built from every tile its index's city part lists and
+    naming every area baked into it."""
+    totals = _sources_of_folder(folder, city["tiles"])
+    sources = totals.result(table)
+    area_list = [{"key": k, **v} for k, v in city["areas"].items()]
+    return notice_text(
+        f"the grid tiles of strip {strip} in {folder.name}",
+        release,
+        sources,
+        table,
+        attribution["overture"],
+        area_list,
+        f"Tiles: {len(city['tiles'])} of {settings.tiles.size_m:g} m on the world's "
+        f"strip {strip} (longitudes {strip} to {strip + 1} degrees), in the transverse "
+        f"Mercator of the strip on {grid.system()['ellipsoid']}",
+        settings.as_dict(),
+        settings.tool_source,
+        attribution,
+    )
+
+
+# ----------------------------------------------------------------------------- entry
+
+
+def bake_area(
+    area: Area,
+    folder: Path,
+    baked: Path,
+    settings: BakeSettings,
+    table: Mapping[str, Credit],
+    attribution: Mapping[str, str],
+    layers: Sequence[str] | None = None,
+    write_ids: bool = False,
+    log: Callable[[str], None] = print,
+) -> tuple[Path, dict[str, Any]]:
+    """Bake an area from a fetch folder (a release folder with its manifest) into tiles
+    under `baked` (`data/baked/`); return the set folder (point mode) or the grid folder,
+    and the report. Checks the fetch's cover and the set's index before reading any raw
+    row, prints the size warning, and leaves the set or strips as they were on a failure."""
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    wanted = list(LAYERS) if not layers else list(layers)
+    tiles = settings.tiles
+    found = area_tiles(area, tiles, settings.unit_m)
+    check_cover(area, folder, manifest, settings)
+    bake = SetBake(
+        area, folder, manifest, baked, settings, wanted, write_ids, table, attribution, log
+    )
+    if tiles.mode == "point":
+        check_index(set_folder(baked, area.key), found[0][0], settings, f"area {area.key}")
+    else:
+        for grid, _ in found:
+            check_strip(
+                strip_folder(baked, int(grid.strip)),  # pyright: ignore[reportArgumentType]
+                grid,
+                settings,
+                bake.release,
+                wanted,
+            )
+    estimate = warn(area, tiles, settings.unit_m)
+    chunks = area_chunks(found, tiles.chunk)
+    partial = bake.partial()
+    shutil.rmtree(partial, ignore_errors=True)
+    partial.mkdir(parents=True)
+    try:
+        report = bake.run(chunks, {**asdict(estimate), "source": "the size warning"})
+        # in the order it was built, as the step times run; the index sorts its keys
+        report_text = json.dumps(report, indent=1, ensure_ascii=False) + "\n"
+        if tiles.mode == "point":
+            sources = report["sources"]
+            notice = notice_text(
+                f"the tile set of area {area.key} ({area.name})",
+                bake.release,
+                sources,
+                table,
+                attribution["overture"],
+                [{"key": area.key, "name": area.name, "box": manifest["box"]}],
+                _point_description(bake, found[0][0]),
+                settings.as_dict(),
+                settings.tool_source,
+                attribution,
+            )
+            (partial / NOTICE).write_text(notice, encoding="utf-8", newline="\n")
+            (partial / REPORT).write_text(report_text, encoding="utf-8", newline="\n")
+    except BaseException:
+        shutil.rmtree(partial, ignore_errors=True)
+        raise
+    if tiles.mode == "point":
+        return place_point_set(bake), report
+    place_strips(bake)
+    path = grid_report(baked, area.key)
+    path.write_text(report_text, encoding="utf-8", newline="\n")
+    return baked / GRID, report
+
+
+def _point_description(bake: SetBake, grid: TileGrid) -> str:
+    system = grid.system()
+    return (
+        f"Tiles: {len(bake.records)} of {bake.settings.tiles.size_m:g} m counted from the "
+        f"anchor {system['longitude_of_origin']}, {system['latitude_of_origin']} (degrees), "
+        f"in the transverse Mercator of the anchor on {system['ellipsoid']}"
+    )

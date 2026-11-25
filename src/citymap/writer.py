@@ -27,6 +27,8 @@ from citymap.schema import (
     PIECE_NAMES,
     REQUIRED_HEADER,
     layer_name,
+    tile_error,
+    tile_grid_error,
 )
 from citymap.types import LayerArrays
 
@@ -180,6 +182,10 @@ def city_bytes(
     missing = [k for k in REQUIRED_HEADER if k not in header]
     if missing:
         raise CitymapError(f"header fields missing: {', '.join(missing)}")
+    # a tile file's `tile` and a joined file's `tile_grid` as the readers check them
+    problem = tile_grid_error(dict(header)) or tile_error(dict(header))
+    if problem is not None:
+        raise CitymapError(problem)
     if not 0 < zstd_level <= 19:
         raise CitymapError(f"zstd level {zstd_level} is outside 1 to 19")
     ordered = sorted(layers, key=lambda layer: layer.code)

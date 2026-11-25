@@ -81,12 +81,12 @@ def test_stop_point_kept() -> None:
     assert out.geometry.x.tolist() == [1200] and out.geometry.y.tolist() == [800]
 
 
-def test_point_outside_the_box() -> None:
+def test_point_outside_the_box_is_given_for_its_tile() -> None:
     rows = [row("c", "crossing", geometry=point_m(-50, 100))]
     out = baked(rows)
-    assert written(out, rows) == {}
-    assert out.dropped["outside the map box"] == 1
-    assert out.read == 1
+    assert written(out, rows) == {"c": (CROSSING, 0)}
+    assert out.dropped == {"not a point": 0}
+    assert out.read == 1 and out.geometry.x.tolist() == [-500]
 
 
 def test_not_a_point() -> None:
@@ -204,12 +204,13 @@ def test_road_points_baked_by_the_command_from_fetched_files(tmp_path: Path) -> 
         + ["--settings", str(REPO / "bake.toml"), "--layers", "road_points"]
     )
     assert code == 0
-    points = read_city(data / "baked" / "one.city.parquet").layers["road_points"]
-    assert sorted(zip(points.kind.tolist(), points.columns["marking"].tolist(), strict=True)) == [
-        (1, 3),
-        (2, 0),
-    ]
-    report = json.loads((data / "baked" / "one.report.json").read_text(encoding="utf-8"))
+    found: list[tuple[int, int]] = []
+    for path in sorted((data / "baked" / "one" / "tiles").glob("*.city.parquet")):
+        points = read_city(path).layers.get("road_points")
+        if points is not None:
+            found += zip(points.kind.tolist(), points.columns["marking"].tolist(), strict=True)
+    assert sorted(found) == [(1, 3), (2, 0)]
+    report = json.loads((data / "baked" / "one" / "report.json").read_text(encoding="utf-8"))
     accounting = report["layers"]["road_points"]
     assert accounting["read"] == 2 and accounting["written"] == 2
     figures = report["figures"]["road_points"]

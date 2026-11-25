@@ -83,3 +83,27 @@ def test_city_file_differs_names_the_first_dump_line(tmp_path: Path) -> None:
     problems = tool().compare(a, b)
     assert len(problems) == 1
     assert "first difference of the dumps at line" in problems[0]
+
+
+def test_two_set_folders_differing_in_one_byte_of_one_tile(tmp_path: Path) -> None:
+    """Two synthetic set folders, compared recursively: one byte of one tile differs."""
+    from tile_bake_fixture import TOKYO, Place, area, bake_into, fetched, rich_rows
+
+    the_area = area("pair", TOKYO, 2000)
+    data = fetched(tmp_path, [the_area], rich_rows(Place()))
+    bake_into(data, "pair", the_area, tmp_path / "a", write_ids=True)
+    bake_into(data, "pair", the_area, tmp_path / "b", write_ids=True)
+    a, b = tmp_path / "a", tmp_path / "b"
+    assert tool().compare(a, b) == []  # the reports differ in their times and peaks only
+    tile = b / "pair" / "tiles" / "0_0.city.parquet"
+    data_bytes = bytearray(tile.read_bytes())
+    data_bytes[len(data_bytes) // 2] ^= 0x01
+    tile.write_bytes(bytes(data_bytes))
+    problems = tool().compare(a, b)
+    assert len(problems) == 1
+    assert problems[0].startswith("pair/tiles/0_0.city.parquet: SHA-256 ")
+    assert tool().main([str(a), str(b)]) == 1
+    (b / "pair" / "tiles" / "0_0.sources.parquet").unlink()
+    assert any(
+        p.startswith("pair/tiles/0_0.sources.parquet: only in") for p in tool().compare(a, b)
+    )

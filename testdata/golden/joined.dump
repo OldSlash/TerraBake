@@ -1,0 +1,225 @@
+citymap-dump 0
+header attribution "© Example contributors"
+header block_m 2000
+header block_min.0 -3
+header block_min.1 -3
+header blocks_x 6
+header box.0 f64:4023dc429f212693
+header box.1 f64:4048fa3e4ff4a493
+header box.2 f64:402423bd60ded96d
+header box.3 f64:404905c04d819ca5
+header extent_m.0 -5000
+header extent_m.1 -5000
+header extent_m.2 5000
+header extent_m.3 5000
+header format "citymap"
+header format_version 0
+header layers.buildings 1
+header layers.green_areas 5
+header layers.segments 2
+header layers.water_areas 3
+header layers.water_lines 4
+header license "ODbL-1.0"
+header release "2099-01-01.0"
+header row_groups.0.block 0
+header row_groups.0.crc32 380922012
+header row_groups.0.layer 1
+header row_groups.0.length 1270
+header row_groups.0.rows 1
+header row_groups.0.start 4
+header row_groups.1.block 21
+header row_groups.1.crc32 1667062528
+header row_groups.1.layer 1
+header row_groups.1.length 1267
+header row_groups.1.rows 1
+header row_groups.1.start 1274
+header row_groups.10.block 23
+header row_groups.10.crc32 571646559
+header row_groups.10.layer 5
+header row_groups.10.length 1238
+header row_groups.10.rows 1
+header row_groups.10.start 12838
+header row_groups.2.block 16
+header row_groups.2.crc32 2437418046
+header row_groups.2.layer 1
+header row_groups.2.length 1270
+header row_groups.2.rows 1
+header row_groups.2.start 2541
+header row_groups.3.block 2
+header row_groups.3.crc32 4071130157
+header row_groups.3.layer 2
+header row_groups.3.length 1339
+header row_groups.3.rows 1
+header row_groups.3.start 3811
+header row_groups.4.block 21
+header row_groups.4.crc32 4203613356
+header row_groups.4.layer 2
+header row_groups.4.length 1352
+header row_groups.4.rows 1
+header row_groups.4.start 5150
+header row_groups.5.block 17
+header row_groups.5.crc32 2842921031
+header row_groups.5.layer 2
+header row_groups.5.length 1335
+header row_groups.5.rows 1
+header row_groups.5.start 6502
+header row_groups.6.block 28
+header row_groups.6.crc32 1444091653
+header row_groups.6.layer 3
+header row_groups.6.length 1204
+header row_groups.6.rows 1
+header row_groups.6.start 7837
+header row_groups.7.block -1
+header row_groups.7.crc32 2999457482
+header row_groups.7.layer 3
+header row_groups.7.length 1212
+header row_groups.7.rows 1
+header row_groups.7.start 9041
+header row_groups.8.block 15
+header row_groups.8.crc32 527297935
+header row_groups.8.layer 4
+header row_groups.8.length 1240
+header row_groups.8.rows 1
+header row_groups.8.start 10253
+header row_groups.9.block 32
+header row_groups.9.crc32 1159061002
+header row_groups.9.layer 4
+header row_groups.9.length 1345
+header row_groups.9.rows 2
+header row_groups.9.start 11493
+header settings.zstd_level 19
+header system.ellipsoid "WGS84"
+header system.latitude_of_origin 50
+header system.longitude_of_origin 10
+header system.projection "transverse-mercator"
+header system.scale_factor 1
+header tile_grid.mode "point"
+header tile_grid.size_m 1000
+header tool.name "citybake"
+header tool.version "0.1.0"
+header unit_m f64:3fb999999999999a
+layer buildings 1 3
+feature 0 block 0 kind 1
+attr has_parts false
+attr height_dm 90
+attr height_source 2
+attr min_height_dm 0
+part outer 4
+vertex -42000 -42000
+vertex -41800 -42000
+vertex -41800 -41850
+vertex -42000 -41850
+feature 1 block 21 kind 2
+attr has_parts false
+attr height_dm 250
+attr height_source 1
+attr min_height_dm 0
+part outer 4
+vertex -300 1200
+vertex 300 1200
+vertex 300 1500
+vertex -300 1500
+feature 2 block 16 kind 6
+attr has_parts false
+attr height_dm 120
+attr height_source 3
+attr min_height_dm 0
+part outer 4
+vertex 25000 -12000
+vertex 25200 -12000
+vertex 25200 -11800
+vertex 25000 -11800
+layer segments 2 3
+feature 0 block 2 kind 2
+attr class 1
+attr cut_end 0
+attr cut_start 1
+attr line_key 9223372036854775809
+attr oneway false
+attr piece_start_dm 25000
+attr spans
+attr subclass 0
+attr zs
+part outer 3
+vertex -8000 -50000
+vertex -8000 -44000
+vertex -6000 -40000
+feature 1 block 21 kind 1
+attr class 4
+attr cut_end 0
+attr cut_start 0
+attr line_key null
+attr oneway false
+attr piece_start_dm null
+attr spans 1 0 1 2
+attr subclass 0
+attr zs 0 60 60
+part outer 3
+vertex -5000 2000
+vertex 3000 2000
+vertex 13000 2500
+feature 2 block 17 kind 1
+attr class 6
+attr cut_end 1
+attr cut_start 0
+attr line_key 16045690984503098046
+attr oneway true
+attr piece_start_dm 0
+attr spans
+attr subclass 0
+attr zs
+part outer 3
+vertex 36000 -3000
+vertex 44000 -2000
+vertex 50000 -2000
+layer water_areas 3 2
+feature 0 block 28 kind 0
+part outer 3
+vertex 21000 31000
+vertex 23000 31000
+vertex 22000 32500
+feature 1 block -1 kind 0
+part outer 4
+vertex -50000 -50000
+vertex -25000 -50000
+vertex -28000 -38000
+vertex -50000 -36000
+layer water_lines 4 3
+feature 0 block 15 kind 2
+attr cut_end 0
+attr cut_start 0
+attr line_key null
+attr piece_start_dm null
+part outer 3
+vertex 5000 -15000
+vertex 12000 -12000
+vertex 16000 -5000
+feature 1 block 32 kind 1
+attr cut_end 1
+attr cut_start 0
+attr line_key 11400714819323198485
+attr piece_start_dm 0
+part outer 2
+vertex -20000 44000
+vertex -15000 50000
+feature 2 block 32 kind 1
+attr cut_end 0
+attr cut_start 1
+attr line_key 11400714819323198485
+attr piece_start_dm 11810
+part outer 3
+vertex -12000 50000
+vertex -9000 46000
+vertex -4000 45000
+layer green_areas 5 1
+feature 0 block 23 kind 3
+part outer 4
+vertex 35000 11000
+vertex 50000 11000
+vertex 50000 25000
+vertex 38000 22000
+part hole 4
+vertex 41000 14000
+vertex 41000 18000
+vertex 45000 18000
+vertex 45000 14000

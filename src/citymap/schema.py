@@ -303,29 +303,21 @@ TILE_MODES = ("point", "grid")
 
 
 def tile_error(header: dict[str, Any]) -> str | None:
-    """What is wrong with a tile file's `tile` object, or None; None too for a file without
-    one, which is not a tile file. The edge in units is `size_m` times 1 / `unit_m`, as the
-    bake scales metres, and must be a whole number; the corner must be i and j times it."""
+    """What is wrong with a tile file's `tile` object or its `extent_m`, or None; None too
+    for a file without one, which is not a tile file. The edge in units is `size_m` times
+    1 / `unit_m`, as the bake scales metres, and must be a whole number; the corner must be i
+    and j times it; `extent_m` must be the tile's square in metres, [i·n, j·n, (i+1)·n,
+    (j+1)·n] for the edge n in metres, computed as the bake computes it."""
     if "tile" not in header:
         return None
     tile: Any = header["tile"]
     if not isinstance(tile, dict):
         return "tile is not an object"
     fields: dict[str, Any] = tile  # pyright: ignore[reportUnknownVariableType]
-    mode: Any = fields.get("mode")
-    if mode not in TILE_MODES:
-        return "tile.mode is neither point nor grid"
-    if mode == "grid" and not _integral(fields.get("strip")):
-        return "a grid tile has no integer strip"
-    unit: Any = header.get("unit_m")
-    size: Any = fields.get("size_m")
-    if not (_finite(unit) and unit > 0):
-        return "unit_m is not a number above 0"
-    if not (_finite(size) and size > 0):
-        return "tile.size_m is not a number above 0"
-    edge = float(size) * (1.0 / float(unit))
-    if not (edge >= 1 and edge.is_integer()):
-        return "the tile edge is not a whole number of units"
+    problem = _grid_fields_error(header, fields, "tile")
+    if problem is not None:
+        return problem
+    edge = float(fields["size_m"]) * (1.0 / float(header["unit_m"]))
     i: Any = fields.get("i")
     j: Any = fields.get("j")
     if not (_integral(i) and _integral(j)):
@@ -340,7 +332,77 @@ def tile_error(header: dict[str, Any]) -> str | None:
         and corner[1] == int(j) * n
     ):
         return "tile.corner is not i and j times the edge in units"
+    size = float(fields["size_m"])
+    west, south = float(i), float(j)
+    square = [west * size, south * size, (west + 1.0) * size, (south + 1.0) * size]
+    extent = _extent(header)
+    if extent is None or extent != square:
+        return "extent_m is not the tile's square"
     return None
+
+
+def tile_grid_error(header: dict[str, Any]) -> str | None:
+    """What is wrong with a joined file's `tile_grid` object, or None; None too for a file
+    without one, which is not a joined file. A joined file holds no `tile`; its tile edge is
+    a whole number of units as a tile's is; every value of `extent_m` lies on a tile border
+    (a whole multiple of the edge in metres) and `block_m` is a whole number of edges."""
+    if "tile_grid" not in header:
+        return None
+    if "tile" in header:
+        return "the header holds both tile and tile_grid"
+    grid: Any = header["tile_grid"]
+    if not isinstance(grid, dict):
+        return "tile_grid is not an object"
+    fields: dict[str, Any] = grid  # pyright: ignore[reportUnknownVariableType]
+    problem = _grid_fields_error(header, fields, "tile_grid")
+    if problem is not None:
+        return problem
+    size = float(fields["size_m"])
+    extent = _extent(header)
+    if extent is None or not all(_multiple(value, size) for value in extent):
+        return "extent_m does not lie on tile borders"
+    block: Any = header.get("block_m")
+    if not (_finite(block) and block > 0 and _multiple(float(block), size)):
+        return "block_m is not a whole number of tile edges"
+    return None
+
+
+def _grid_fields_error(header: dict[str, Any], fields: dict[str, Any], name: str) -> str | None:
+    """The checks a `tile` and a `tile_grid` object share: the mode, the strip of grid mode,
+    and an edge `size_m` that is a whole number of units of `unit_m`."""
+    mode: Any = fields.get("mode")
+    if mode not in TILE_MODES:
+        return f"{name}.mode is neither point nor grid"
+    if mode == "grid" and not _integral(fields.get("strip")):
+        return f"a grid {name} has no integer strip"
+    unit: Any = header.get("unit_m")
+    size: Any = fields.get("size_m")
+    if not (_finite(unit) and unit > 0):
+        return "unit_m is not a number above 0"
+    if not (_finite(size) and size > 0):
+        return f"{name}.size_m is not a number above 0"
+    edge = float(size) * (1.0 / float(unit))
+    if not (edge >= 1 and edge.is_integer()):
+        return "the tile edge is not a whole number of units"
+    return None
+
+
+def _extent(header: dict[str, Any]) -> list[float] | None:
+    """The header's `extent_m` as four floats, or None when it is not four numbers."""
+    extent: Any = header.get("extent_m")
+    if not (isinstance(extent, list) and len(extent) == 4 and all(_finite(v) for v in extent)):  # pyright: ignore[reportUnknownArgumentType, reportUnknownVariableType]
+        return None
+    return [float(v) for v in extent]  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
+
+
+def _multiple(value: float, step: float) -> bool:
+    """Whether `value` is k times `step` for a whole k, computed as the bake computes the
+    product: k is the nearest whole number to value / step, and k · step must give value
+    exactly. The same operations in the viewer's reader give the same answer."""
+    quotient = value / step
+    if not math.isfinite(quotient):
+        return False
+    return math.floor(quotient + 0.5) * step == value
 
 
 def _finite(value: Any) -> bool:

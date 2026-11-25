@@ -108,7 +108,7 @@ function readHeader (metadata) {
   if (!header || typeof header !== 'object' || Array.isArray(header)) throw new CityFileError('header is not a JSON object')
   if (header.format !== FORMAT) throw new CityFileError(`not a city file: format is ${JSON.stringify(header.format)}`)
   if (header.format_version !== FORMAT_VERSION) throw new CityFileError(`format version ${JSON.stringify(header.format_version)} is not supported`)
-  const problem = placeError(header) || tileError(header)
+  const problem = placeError(header) || tileGridError(header) || tileError(header)
   if (problem) throw new CityFileError(problem)
   return header
 }
@@ -135,26 +135,74 @@ export function placeError (header) {
   return null
 }
 
-/** What is wrong with a tile file's `tile` object, or null; null too for a file without
- * one, which is not a tile file. The same checks as the Python reader: the edge in units is
- * `size_m` times 1 / `unit_m` and must be a whole number; the corner must be i and j times
- * it. */
+const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key)
+const isObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+
+/** What is wrong with a tile file's `tile` object or its `extent_m`, or null; null too for a
+ * file without one, which is not a tile file. The same checks as the Python reader: the edge
+ * in units is `size_m` times 1 / `unit_m` and must be a whole number; the corner must be i
+ * and j times it; `extent_m` must be the tile's square in metres, [i·n, j·n, (i+1)·n,
+ * (j+1)·n] for the edge n in metres. */
 export function tileError (header) {
-  if (!Object.prototype.hasOwnProperty.call(header, 'tile')) return null
+  if (!has(header, 'tile')) return null
   const tile = header.tile
-  if (!tile || typeof tile !== 'object' || Array.isArray(tile)) return 'tile is not an object'
-  if (tile.mode !== 'point' && tile.mode !== 'grid') return 'tile.mode is neither point nor grid'
-  if (tile.mode === 'grid' && !whole(tile.strip)) return 'a grid tile has no integer strip'
-  if (!(finite(header.unit_m) && header.unit_m > 0)) return 'unit_m is not a number above 0'
-  if (!(finite(tile.size_m) && tile.size_m > 0)) return 'tile.size_m is not a number above 0'
+  if (!isObject(tile)) return 'tile is not an object'
+  const problem = gridFieldsError(header, tile, 'tile')
+  if (problem) return problem
   const edge = tile.size_m * (1 / header.unit_m)
-  if (!(edge >= 1 && whole(edge))) return 'the tile edge is not a whole number of units'
   if (!whole(tile.i) || !whole(tile.j)) return 'tile.i and tile.j are not whole numbers'
   const corner = tile.corner
   if (!Array.isArray(corner) || corner.length !== 2 || !corner.every(whole) || corner[0] !== tile.i * edge || corner[1] !== tile.j * edge) {
     return 'tile.corner is not i and j times the edge in units'
   }
+  const size = tile.size_m
+  const square = [tile.i * size, tile.j * size, (tile.i + 1) * size, (tile.j + 1) * size]
+  const extent = header.extent_m
+  if (!Array.isArray(extent) || extent.length !== 4 || !extent.every(finite) || extent.some((v, k) => v !== square[k])) {
+    return "extent_m is not the tile's square"
+  }
   return null
+}
+
+/** What is wrong with a joined file's `tile_grid` object, or null; null too for a file
+ * without one, which is not a joined file. The same checks as the Python reader: no `tile`
+ * beside it; the tile edge a whole number of units as a tile's is; every value of
+ * `extent_m` on a tile border (a whole multiple of the edge in metres); `block_m` a whole
+ * number of edges. */
+export function tileGridError (header) {
+  if (!has(header, 'tile_grid')) return null
+  if (has(header, 'tile')) return 'the header holds both tile and tile_grid'
+  const grid = header.tile_grid
+  if (!isObject(grid)) return 'tile_grid is not an object'
+  const problem = gridFieldsError(header, grid, 'tile_grid')
+  if (problem) return problem
+  const size = grid.size_m
+  const extent = header.extent_m
+  if (!Array.isArray(extent) || extent.length !== 4 || !extent.every(finite) || !extent.every(v => multiple(v, size))) {
+    return 'extent_m does not lie on tile borders'
+  }
+  const block = header.block_m
+  if (!(finite(block) && block > 0 && multiple(block, size))) return 'block_m is not a whole number of tile edges'
+  return null
+}
+
+// The checks a `tile` and a `tile_grid` object share: the mode, the strip of grid mode, and
+// an edge `size_m` that is a whole number of units of `unit_m`.
+function gridFieldsError (header, fields, name) {
+  if (fields.mode !== 'point' && fields.mode !== 'grid') return `${name}.mode is neither point nor grid`
+  if (fields.mode === 'grid' && !whole(fields.strip)) return `a grid ${name} has no integer strip`
+  if (!(finite(header.unit_m) && header.unit_m > 0)) return 'unit_m is not a number above 0'
+  if (!(finite(fields.size_m) && fields.size_m > 0)) return `${name}.size_m is not a number above 0`
+  const edge = fields.size_m * (1 / header.unit_m)
+  if (!(edge >= 1 && whole(edge))) return 'the tile edge is not a whole number of units'
+  return null
+}
+
+// Whether `value` is k times `step` for a whole k: k the nearest whole number to
+// value / step, and k · step giving value exactly; the same operations as the Python reader.
+function multiple (value, step) {
+  const quotient = value / step
+  return Number.isFinite(quotient) && Math.floor(quotient + 0.5) * step === value
 }
 
 export function chunkRange (rowGroup) {
