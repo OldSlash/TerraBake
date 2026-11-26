@@ -46,7 +46,7 @@ from citybake.heights import (
     set_heights,
     thickness_of,
 )
-from citybake.layers.base import KEPT, LayerOutput, RawLayer
+from citybake.layers.base import KEPT, Figures, LayerOutput, RawLayer
 from citybake.projection import AreaProjection
 from citybake.settings import BakeSettings
 from citybake.spans import (
@@ -362,54 +362,29 @@ def bake(
         "rules_no_length": no_length_rules[line_of],
     }
 
-    def summarise(owned: np.ndarray) -> dict[str, Any]:
-        chosen = np.flatnonzero(owned)
-        by_class: dict[str, dict[str, int]] = {"road": {}, "rail": {}}
-        for n in chosen.tolist():
-            group, name = labels[n].split("/", 1)
-            by_class[group][name] = by_class[group].get(name, 0) + 1
-        kinds_of_spans = Counter(k for n in chosen.tolist() for k in span_kinds[n])
-        return {
-            "by_kind_and_class": {g: dict(sorted(v.items())) for g, v in by_class.items()},
-            "spans": {name: kinds_of_spans.get(code, 0) for code, name in SPAN_NAMES.items()},
-            "segments_with_spans": sum(1 for n in chosen.tolist() if span_kinds[n]),
-            "boundaries": {
-                "on_vertex": int(by_line["on_vertex"][owned].sum()),
-                "inserted": int(by_line["inserted"][owned].sum()),
-            },
-            "spans_dropped": {
-                "no length": int(by_line["no_length"][owned].sum()),
-                "lost with a part": int(finished.spans_lost[owned].sum()),
-            },
-            "rules_not_used": {
-                "malformed": int(by_line["malformed"][owned].sum()),
-                "no length": int(by_line["rules_no_length"][owned].sum()),
-            },
-            "with_several_parts": int((parts[owned] > 1).sum()),
-            "class_outside_table": int(outside_table[owned].sum()),
-            "subclass_from": counts(subclass_from[n] for n in chosen.tolist()),
-            "kept_unsimplified": int(finished.plain[owned].sum()),
-            "placement_error_m": Values(
-                np.array(
-                    [e for n in chosen.tolist() for e in finished.errors[n]], dtype=np.float64
-                ),
-                ERRORS,
-                round(placement_bound(unit), 4),
-            ),
-            "vertices_per_segment": Values(vertices_after[owned].astype(np.float64)),
-            "heights": _height_figures(
-                geometry,
-                finished.z,
-                unit,
-                allowed,
-                labels,
-                ids,
-                has_heights,
-                oneway,
-                span_lists,
-                owned,
-            ),
-        }
+    summarise = Figures(
+        _segment_figures,
+        {
+            "labels": labels,
+            "span_kinds": span_kinds,
+            "by_line": by_line,
+            "spans_lost": finished.spans_lost,
+            "plain": finished.plain,
+            "errors": finished.errors,
+            "z": finished.z,
+            "parts": parts,
+            "outside_table": outside_table,
+            "subclass_from": subclass_from,
+            "unit": unit,
+            "vertices_after": vertices_after,
+            "geometry": geometry,
+            "allowed": allowed,
+            "ids": ids,
+            "has_heights": has_heights,
+            "oneway": oneway,
+            "span_lists": span_lists,
+        },
+    )
 
     return LayerOutput(
         name=NAME,
@@ -714,3 +689,72 @@ def placement_bound(unit: float) -> float:
     """The largest distance a boundary may lie from its exact position: one coordinate unit
     (the snapping radius) plus 0.1 m."""
     return unit + 0.1
+
+
+def _segment_figures(
+    owned: np.ndarray,
+    *,
+    labels: Any,
+    span_kinds: Any,
+    by_line: Any,
+    spans_lost: Any,
+    plain: Any,
+    errors: Any,
+    z: Any,
+    parts: Any,
+    outside_table: Any,
+    subclass_from: Any,
+    unit: Any,
+    vertices_after: Any,
+    geometry: Any,
+    allowed: Any,
+    ids: Any,
+    has_heights: Any,
+    oneway: Any,
+    span_lists: Any,
+) -> dict[str, Any]:
+    chosen = np.flatnonzero(owned)
+    by_class: dict[str, dict[str, int]] = {"road": {}, "rail": {}}
+    for n in chosen.tolist():
+        group, name = labels[n].split("/", 1)
+        by_class[group][name] = by_class[group].get(name, 0) + 1
+    kinds_of_spans = Counter(k for n in chosen.tolist() for k in span_kinds[n])
+    return {
+        "by_kind_and_class": {g: dict(sorted(v.items())) for g, v in by_class.items()},
+        "spans": {name: kinds_of_spans.get(code, 0) for code, name in SPAN_NAMES.items()},
+        "segments_with_spans": sum(1 for n in chosen.tolist() if span_kinds[n]),
+        "boundaries": {
+            "on_vertex": int(by_line["on_vertex"][owned].sum()),
+            "inserted": int(by_line["inserted"][owned].sum()),
+        },
+        "spans_dropped": {
+            "no length": int(by_line["no_length"][owned].sum()),
+            "lost with a part": int(spans_lost[owned].sum()),
+        },
+        "rules_not_used": {
+            "malformed": int(by_line["malformed"][owned].sum()),
+            "no length": int(by_line["rules_no_length"][owned].sum()),
+        },
+        "with_several_parts": int((parts[owned] > 1).sum()),
+        "class_outside_table": int(outside_table[owned].sum()),
+        "subclass_from": counts(subclass_from[n] for n in chosen.tolist()),
+        "kept_unsimplified": int(plain[owned].sum()),
+        "placement_error_m": Values(
+            np.array([e for n in chosen.tolist() for e in errors[n]], dtype=np.float64),
+            ERRORS,
+            round(placement_bound(unit), 4),
+        ),
+        "vertices_per_segment": Values(vertices_after[owned].astype(np.float64)),
+        "heights": _height_figures(
+            geometry,
+            z,
+            unit,
+            allowed,
+            labels,
+            ids,
+            has_heights,
+            oneway,
+            span_lists,
+            owned,
+        ),
+    }
