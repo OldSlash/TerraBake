@@ -5,6 +5,10 @@ summed, `Values` (one value per feature) are gathered and finished into a summar
 whole set (medians and percentiles), `Items` are gathered and sorted, `Area` holds twice an
 area in square units as an exact integer, and text and booleans are settings that must be
 equal in every chunk. `combine` adds two trees, `finish` turns a tree into the report's form.
+
+A `Stored` leaf stands for `Values` or `Items` kept outside memory while chunks are added
+(the command keeps them in files): `combine` joins two such leaves of the same place in the
+tree, and `finish` loads one at a time and finishes it as the leaf it stands for.
 """
 
 from __future__ import annotations
@@ -44,6 +48,18 @@ class Area:
     unit_m: float
 
 
+class Stored:
+    """A `Values` or `Items` leaf kept outside memory. A subclass gives `joined`, the leaf
+    with a later chunk's leaf of the same place added, and `loaded`, the `Values` or `Items`
+    it stands for, with every value as it was given and in the order given."""
+
+    def joined(self, other: Stored) -> Stored:
+        raise NotImplementedError
+
+    def loaded(self) -> Values | Items:
+        raise NotImplementedError
+
+
 def combine(a: Any, b: Any) -> Any:
     """Two figure trees added: dicts key by key, leaves by their kind."""
     if a is None:
@@ -63,6 +79,8 @@ def combine(a: Any, b: Any) -> Any:
         return Values(np.concatenate([a.values, b.values]), a.how, a.bound)
     if isinstance(a, Items) and isinstance(b, Items):
         return Items([*a.items, *b.items])
+    if isinstance(a, Stored) and isinstance(b, Stored):
+        return a.joined(b)
     if isinstance(a, Area) and isinstance(b, Area):
         return Area(a.twice_units2 + b.twice_units2, a.unit_m)
     if isinstance(a, bool | str) or isinstance(b, bool | str):
@@ -111,6 +129,8 @@ def finish(tree: Any) -> Any:
     if isinstance(tree, Mapping):
         items: Mapping[str, Any] = tree  # pyright: ignore[reportUnknownVariableType]
         return {key: finish(value) for key, value in items.items()}
+    if isinstance(tree, Stored):
+        return finish(tree.loaded())
     if isinstance(tree, Values):
         return _finish_values(tree)
     if isinstance(tree, Items):

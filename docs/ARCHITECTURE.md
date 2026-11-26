@@ -175,7 +175,9 @@ checks by reading the imports of every module.
     terrain part (`--terrain-settings terrain.toml` for the joined file's blocks).
 - Modules: `areas` (area files, their outlines and the tiles of an area), `overture`
   (catalogue, bucket, the ten types), `fetch`, `raw_read` (the rows of a fetched file whose
-  box overlaps a region, by row group statistics and then by row, sorted by id), `warning`
+  box overlaps a region, by row group statistics and then by row, one group at a time,
+  sorted by id, with each row's last reading chunk), `figure_store` (the per-feature values
+  of a bake's figures in files while the chunks are baked), `warning`
   (the size warning and the chunks it counts), `tile_bake` (the bake of an area by chunks:
   the partial folder, the outcomes, figures, credits and sizes put together over the chunks,
   the index, notice and report, the strip folders), `tile_set` (the files of a set or strip
@@ -1092,8 +1094,29 @@ of an area exists only as the join of its tiles.
   chunk's tiles widened by the margin, every other type whose `bbox` overlaps the chunk's
   tiles (each rectangle widened by 10 m and taken in degrees as the fetch takes its region:
   its outline at points at most 100 m apart through the inverse projection). Row groups
-  whose `bbox` statistics miss the box are skipped, then each row's own box is tested, and
-  the rows are sorted by Overture id, so that the order of the raw file never matters.
+  whose `bbox` statistics miss the box are skipped; the others are read one at a time and
+  each row's own box is tested as its group is read, so that one whole group (at most
+  16 384 rows) is held besides the rows kept; then the rows are sorted by Overture id, so
+  that the order of the raw file never matters. The bake gives every row read the last chunk
+  in baking order whose read box (the tiles' box, or for segments the box widened by the
+  margin, all computed before the first chunk) the row's box overlaps, by the same four
+  comparisons.
+- **Bookkeeping between chunks**: what a chunk gives for the report waits only as long as a
+  later chunk reads the same rows. A raw row's outcome (key, code, labels, tallies) waits
+  until its last reading chunk is baked, merged with the same key's entries of the chunks
+  between by the rule of the report (the smallest code; the earlier entry on a tie), and is
+  then added to the layer's totals (counts per outcome, per label, per tally) and released.
+  The key of a whole feature a chunk was the first to write waits in the same way, so that
+  a later chunk writing it too does not count its figures again. The per-feature values
+  behind medians and percentiles and the listed steep ramps are appended to files in the
+  partial folder (`figures/`, one file per leaf of a layer's figure tree: doubles, or one
+  JSON line per entry; `citybake_cli.figure_store`) as each chunk gives them, and read back
+  one leaf at a time when the report is finished, every value as given and in the order
+  given. Each tile's index entry is appended to `index-entries.jsonl` in the partial folder
+  when the tile is written; a point set's index is written from it one entry at a time,
+  with the bytes of the index written whole. After each chunk the report gives the raw rows
+  and whole features still waiting (`waiting_rows`, `waiting_features`, in the chunk's
+  `memory`); both are 0 after the last chunk.
 - **Heights per chunk**: the segment layer sets the heights of every segment the chunk read,
   on that whole network, before any cut; a segment in two chunks is set in both, and gets
   the same heights in both, since a height depends only on the network within twice
@@ -1297,7 +1320,9 @@ of an area exists only as the join of its tiles.
   rows of tiles, tiles, per raw type the row groups and rows read, the rows written per
   layer, its segment network (segments and the height rules' counts), the warning's
   estimate, its time and memory (its Arrow peak, the process's resident memory after the
-  chunk, `resident_after`, and its peak so far, `peak_resident_so_far`); the warning's
+  chunk, `resident_after`, and its peak so far, `peak_resident_so_far`, and the raw rows
+  and whole features kept waiting for a later chunk, `waiting_rows` and
+  `waiting_features`); the warning's
   figures beside the measured peak and total time; step times; memory (the largest chunk's
   Arrow peak and the process's peak resident and private memory, `process_peak_resident`
   and `process_peak_private`); with `--trace-memory` also Python's tracemalloc peak of every
