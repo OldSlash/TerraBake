@@ -201,6 +201,15 @@ def _configure_bake(parser: argparse.ArgumentParser) -> None:
         "--settings", type=Path, default=Path("bake.toml"), help="bake settings (bake.toml)"
     )
     _add_trace_memory(parser)
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        help=(
+            "bake this many chunks at once in separate processes (1: one process); each "
+            "worker holds a chunk, and the files written do not change"
+        ),
+    )
     _add_dirs(parser)
 
 
@@ -228,6 +237,7 @@ def _run_bake(args: argparse.Namespace) -> int:
             write_ids=args.ids,
             areas_dir=args.areas_dir,
             trace_memory=args.trace_memory,
+            workers=args.workers,
         )
     return 0
 

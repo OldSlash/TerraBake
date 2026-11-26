@@ -27,7 +27,7 @@ from citybake.geometry import (
     POLYGON,
     densify,
 )
-from citybake.layers.base import KEPT, LayerOutput, RawLayer
+from citybake.layers.base import KEPT, Figures, LayerOutput, RawLayer
 from citybake.layers.whole import twice_areas, whole_polygons
 from citybake.projection import AreaProjection
 from citybake.settings import BakeSettings
@@ -179,15 +179,10 @@ def bake(
         dtype=object,
     )
 
-    def summarise(owned: np.ndarray) -> dict[str, Any]:
-        return {
-            "written_by_kind": {
-                LAND_USE_KINDS[code]: int((out_kind[owned] == code).sum())
-                for code in sorted(set(out_kind[owned].tolist()))
-            },
-            "repaired_before_merge": int(repaired[owned].sum()),
-            "area_km2_inputs": Area(int(areas[owned].sum()), unit),
-        }
+    summarise = Figures(
+        _land_use_figures,
+        {"out_kind": out_kind, "repaired": repaired, "areas": areas, "unit": unit},
+    )
 
     return LayerOutput(
         name=NAME,
@@ -206,3 +201,16 @@ def bake(
         summarise=summarise,
         tolerance_m=settings.tolerance(TOLERANCE_KEY),
     )
+
+
+def _land_use_figures(
+    owned: np.ndarray, *, out_kind: Any, repaired: Any, areas: Any, unit: Any
+) -> dict[str, Any]:
+    return {
+        "written_by_kind": {
+            LAND_USE_KINDS[code]: int((out_kind[owned] == code).sum())
+            for code in sorted(set(out_kind[owned].tolist()))
+        },
+        "repaired_before_merge": int(repaired[owned].sum()),
+        "area_km2_inputs": Area(int(areas[owned].sum()), unit),
+    }

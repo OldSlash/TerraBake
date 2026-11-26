@@ -24,7 +24,7 @@ from citybake.geometry import (
     POLYGON,
     densify,
 )
-from citybake.layers.base import KEPT, LayerOutput, RawLayer
+from citybake.layers.base import KEPT, Figures, LayerOutput, RawLayer
 from citybake.layers.whole import twice_areas, whole_lines, whole_polygons
 from citybake.projection import AreaProjection
 from citybake.settings import BakeSettings
@@ -108,11 +108,7 @@ def bake_areas(
     areas = twice_areas(geometry)
     unit = settings.unit_m
 
-    def summarise(owned: np.ndarray) -> dict[str, Any]:
-        return {
-            "repaired_before_merge": int(repaired[owned].sum()),
-            "area_km2_inputs": Area(int(areas[owned].sum()), unit),
-        }
+    summarise = Figures(_water_area_figures, {"repaired": repaired, "areas": areas, "unit": unit})
 
     return LayerOutput(
         name="water_areas",
@@ -157,16 +153,10 @@ def bake_water_lines(
     )
     parts = np.diff(geometry.part_offsets)
 
-    def summarise(owned: np.ndarray) -> dict[str, Any]:
-        return {
-            "by_kind": {
-                WATER_LINE_KINDS[code]: int((kind[owned] == code).sum())
-                for code in WATER_LINE_KINDS
-            },
-            "classes_outside_table": int(outside_table[owned].sum()),
-            "with_several_parts": int((parts[owned] > 1).sum()),
-            "kept_unsimplified": int(fallback[owned].sum()),
-        }
+    summarise = Figures(
+        _water_line_figures,
+        {"kind": kind, "outside_table": outside_table, "parts": parts, "fallback": fallback},
+    )
 
     return LayerOutput(
         name="water_lines",
@@ -178,3 +168,25 @@ def bake_water_lines(
         drop_reasons=(DROP_LABEL, DROP_POINT, DROP_POLYGON, DROP_WRONG_TYPE, DROP_INVALID),
         summarise=summarise,
     )
+
+
+def _water_area_figures(
+    owned: np.ndarray, *, repaired: Any, areas: Any, unit: Any
+) -> dict[str, Any]:
+    return {
+        "repaired_before_merge": int(repaired[owned].sum()),
+        "area_km2_inputs": Area(int(areas[owned].sum()), unit),
+    }
+
+
+def _water_line_figures(
+    owned: np.ndarray, *, kind: Any, outside_table: Any, parts: Any, fallback: Any
+) -> dict[str, Any]:
+    return {
+        "by_kind": {
+            WATER_LINE_KINDS[code]: int((kind[owned] == code).sum()) for code in WATER_LINE_KINDS
+        },
+        "classes_outside_table": int(outside_table[owned].sum()),
+        "with_several_parts": int((parts[owned] > 1).sum()),
+        "kept_unsimplified": int(fallback[owned].sum()),
+    }

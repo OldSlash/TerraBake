@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import multiprocessing
+import os
 import shutil
 import time
 import tracemalloc
@@ -33,6 +35,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from citybake.errors import CitybakeError
 from citybake.figures import combine, finish
 from citybake.layers import LAYERS, columns_of, raw_types
 from citybake.layers.base import RawLayer
@@ -46,6 +49,7 @@ from citybake.pipeline import (
     ChunkLayer,
     Credit,
     TileOutput,
+    TileSource,
     attribution_line,
     bake_chunk,
     credited,
@@ -620,6 +624,146 @@ def _mib(value: int | None) -> str:
 
 
 @dataclass
+class EncodedTile:
+    """A tile encoded: its file's and side file's bytes, its id file's text (with ids), and
+    what the index and the report take from it."""
+
+    i: int
+    j: int
+    data: bytes
+    side: bytes
+    ids: str | None
+    vertices: dict[str, int]
+    features: dict[str, int]
+    overhang: int
+    attribution: str
+    datasets: list[str]
+    sources: list[TileSource]
+
+
+def encode_tile(tile: TileOutput, zstd_level: int, write_ids: bool) -> EncodedTile:
+    from citybake_cli.tile_set import ids_text
+
+    return EncodedTile(
+        tile.i,
+        tile.j,
+        city_bytes(tile.header, tile.layers, zstd_level=zstd_level),
+        sources_bytes(tile.sources),
+        ids_text(tile.ids) if write_ids else None,
+        {layer_name(a.code): len(a.x) for a in tile.layers},
+        {layer_name(a.code): a.feature_count for a in tile.layers},
+        tile.overhang,
+        str(tile.header["attribution"]),
+        list(tile.datasets),
+        list(tile.sources),
+    )
+
+
+@dataclass
+class ChunkJob:
+    """What the bake of any chunk of a set needs; sent once to every worker process."""
+
+    folder: Path
+    layers: list[str]
+    settings: BakeSettings
+    table: dict[str, Credit]
+    attribution: dict[str, str]
+    release: str
+    boxes: ReadBoxes
+    chunks: list[Chunk]
+    write_ids: bool
+    trace_memory: bool
+
+
+@dataclass
+class ChunkWork:
+    """What one chunk's bake gives the bookkeeping: the rows read, the tiles encoded, the
+    layers' accounting and figures, the step times and the chunk's own memory figures (with
+    the worker process's peaks when a worker baked it)."""
+
+    read: dict[str, ReadFigures]
+    tiles: list[EncodedTile]
+    layers: dict[str, ChunkLayer]
+    steps: dict[str, float]
+    seconds: float
+    arrow_peak: int
+    traced: dict[str, int]
+    worker: dict[str, Any] | None
+
+
+def work_chunk(job: ChunkJob, number: int, timer: StepTimer) -> ChunkWork:
+    """Read, bake and encode chunk `number` of the job: everything of a chunk that does not
+    depend on the chunks before it."""
+    chunk = job.chunks[number]
+    previous = pa.default_memory_pool()
+    pool = measuring_pool(previous)
+    pa.set_memory_pool(pool)
+    started = time.perf_counter()
+    try:
+        with timer.step("read"):
+            raws, read = read_chunk(
+                job.folder, chunk, job.layers, job.settings.tiles.margin_m, job.boxes, number
+            )
+        result = bake_chunk(
+            ChunkInput(chunk.grid, chunk.tiles, raws, job.release),
+            job.settings,
+            job.table,
+            job.attribution["overture"],
+            TOOL,
+            layers=job.layers,
+            timer=timer,
+        )
+        del raws
+        with timer.step("encode"):
+            tiles = [encode_tile(t, job.settings.zstd_level, job.write_ids) for t in result.tiles]
+    finally:
+        pa.set_memory_pool(previous)
+    return ChunkWork(
+        read,
+        tiles,
+        result.layers,
+        {},
+        time.perf_counter() - started,
+        int(pool.max_memory() or 0),
+        {},
+        None,
+    )
+
+
+_WORKER: dict[str, ChunkJob] = {}
+
+
+def start_worker(job: ChunkJob) -> None:
+    """The start of a worker process: the job, and the tracer when asked for."""
+    _WORKER["job"] = job
+    if job.trace_memory:
+        tracemalloc.start()
+
+
+def work_in_worker(number: int) -> ChunkWork:
+    """Chunk `number` baked in a worker process, with the worker's step times and memory; an
+    error names the chunk."""
+    job = _WORKER["job"]
+    timer = StepTimer()
+    if job.trace_memory:
+        tracemalloc.reset_peak()
+    try:
+        work = work_chunk(job, number, timer)
+    except (CitybakeError, CliError) as error:
+        raise CliError(f"chunk {number + 1} of {len(job.chunks)}: {error}") from None
+    work.steps = dict(timer.seconds)
+    if job.trace_memory:
+        work.traced = {"tracemalloc_peak": int(tracemalloc.get_traced_memory()[1])}
+    memory = process_memory()
+    work.worker = {
+        "pid": os.getpid(),
+        "peak_resident": memory["peak_resident"],
+        "peak_private": memory["peak_private"],
+    }
+    return work
+
+
+@dataclass
 class TileRecord:
     """A written tile: its grid and place, its overhang, and where its index entry starts in
     the partial folder's entry file."""
@@ -646,6 +790,7 @@ class SetBake:
     attribution: Mapping[str, str]
     log: Callable[[str], None] = print
     trace_memory: bool = False
+    workers: int = 1
     totals: dict[str, LayerTotals] = field(default_factory=dict)
     sizes: SizeTotals = field(default_factory=SizeTotals)
     sources: SourceTotals = field(default_factory=SourceTotals)
@@ -654,6 +799,7 @@ class SetBake:
     networks: list[dict[str, Any]] = field(default_factory=list)
     boxes: ReadBoxes | None = None
     store: FigureStore | None = None
+    worker_peaks: dict[int, dict[str, Any]] = field(default_factory=dict)
 
     @property
     def mode(self) -> str:
@@ -692,11 +838,17 @@ class SetBake:
     def write_tile(self, grid: TileGrid, tile: TileOutput, timer: StepTimer) -> None:
         """Encode one tile and write it, its side file and its id file into the partial
         folder; in grid mode, stop when the strip already holds the tile with other bytes."""
+        with timer.step("encode"):
+            encoded = encode_tile(tile, self.settings.zstd_level, self.write_ids)
+        self.place_tile(grid, encoded)
+
+    def place_tile(self, grid: TileGrid, tile: EncodedTile) -> None:
+        """Write an encoded tile, its side file and its id file into the partial folder and
+        account for it; in grid mode, stop when the strip already holds the tile with other
+        bytes."""
         from citybake_cli.bake import size_figures
 
-        with timer.step("encode"):
-            data = city_bytes(tile.header, tile.layers, zstd_level=self.settings.zstd_level)
-            side = sources_bytes(tile.sources)
+        data, side = tile.data, tile.side
         digest = hashlib.sha256(data).hexdigest()
         stem = tile_stem(tile.i, tile.j)
         if self.mode == "grid":
@@ -713,12 +865,9 @@ class SetBake:
         target.mkdir(parents=True, exist_ok=True)
         (target / (stem + CITY)).write_bytes(data)
         (target / (stem + SOURCES)).write_bytes(side)
-        if self.write_ids:
-            from citybake_cli.tile_set import ids_text
-
-            (target / (stem + IDS)).write_text(ids_text(tile.ids), encoding="utf-8", newline="\n")
-        vertices = {layer_name(a.code): len(a.x) for a in tile.layers}
-        features = {layer_name(a.code): a.feature_count for a in tile.layers}
+        if tile.ids is not None:
+            (target / (stem + IDS)).write_text(tile.ids, encoding="utf-8", newline="\n")
+        vertices, features = tile.vertices, tile.features
         metadata = pq.ParquetFile(pa.BufferReader(data)).metadata.metadata or {}
         written_header = json.loads(metadata[HEADER_KEY])
         self.sizes.add(
@@ -738,7 +887,7 @@ class SetBake:
             "sha256": digest,
             "features": dict(sorted(features.items(), key=lambda e: layer_code(e[0]))),
             "overhang_m": overhang,
-            "credit": tile.header["attribution"],
+            "credit": tile.attribution,
             "datasets": list(tile.datasets),
             "sources": {
                 "file": relative_tile(self.mode, tile.i, tile.j, SOURCES),
@@ -753,54 +902,80 @@ class SetBake:
             out.write(line)
         self.records.append(TileRecord(grid, tile.i, tile.j, overhang, offset))
 
+    def job(self, chunks: Sequence[Chunk]) -> ChunkJob:
+        """What the bake of a chunk needs, the same in every process."""
+        assert self.boxes is not None
+        return ChunkJob(
+            self.folder,
+            list(self.layers),
+            self.settings,
+            dict(self.table),
+            dict(self.attribution),
+            self.release,
+            self.boxes,
+            list(chunks),
+            self.write_ids,
+            self.trace_memory,
+        )
+
     def run(self, chunks: Sequence[Chunk], estimates: Mapping[str, Any]) -> dict[str, Any]:
         """Bake every chunk into the partial folder; return the report. Python's allocations
-        are traced only with `trace_memory`: the tracer slows the bake several times."""
+        are traced only with `trace_memory`: the tracer slows the bake several times. With
+        more than one worker, the chunks are baked in that many processes at once and their
+        results taken in baking order."""
         timer = StepTimer()
         started = time.perf_counter()
         previous = pa.default_memory_pool()
         self.boxes = read_boxes(chunks, self.settings.tiles.margin_m)
         self.store = FigureStore(self.partial() / FIGURES)
+        job = self.job(chunks)
+        if self.workers > 1:
+            self._in_workers(job, chunks, timer)
+            return self._report(chunks, timer, time.perf_counter() - started, estimates)
         tracing = self.trace_memory and not tracemalloc.is_tracing()
         if tracing:
             tracemalloc.start()
         try:
             for number, chunk in enumerate(chunks):
-                self._chunk(number, chunk, timer, previous)
+                if self.trace_memory:
+                    tracemalloc.reset_peak()
+                t0 = time.perf_counter()
+                work = work_chunk(job, number, timer)
+                self._account(number, chunk, work, t0)
         finally:
             if tracing:
                 tracemalloc.stop()
             pa.set_memory_pool(previous)
         return self._report(chunks, timer, time.perf_counter() - started, estimates)
 
-    def _chunk(self, number: int, chunk: Chunk, timer: StepTimer, previous: pa.MemoryPool) -> None:
-        if self.trace_memory:
-            tracemalloc.reset_peak()
-        pool = measuring_pool(previous)
-        pa.set_memory_pool(pool)
-        t0 = time.perf_counter()
-        margin = self.settings.tiles.margin_m
-        with timer.step("read"):
-            raws, read = read_chunk(self.folder, chunk, self.layers, margin, self.boxes, number)
-        result = bake_chunk(
-            ChunkInput(chunk.grid, chunk.tiles, raws, self.release),
-            self.settings,
-            self.table,
-            self.attribution["overture"],
-            TOOL,
-            layers=self.layers,
-            timer=timer,
-        )
-        del raws
-        for tile in result.tiles:
-            self.write_tile(chunk.grid, tile, timer)
-        for name, layer in result.layers.items():
+    def _in_workers(self, job: ChunkJob, chunks: Sequence[Chunk], timer: StepTimer) -> None:
+        """The chunks baked by a pool of `spawn` processes, handed out in baking order; the
+        results taken in that order, so that the bookkeeping sees the sequence of one
+        process. On any failure the pool is stopped."""
+        context = multiprocessing.get_context("spawn")
+        with context.Pool(self.workers, initializer=start_worker, initargs=(job,)) as pool:
+            results = pool.imap(work_in_worker, range(len(chunks)))
+            for number, chunk in enumerate(chunks):
+                work = next(results)
+                for name, seconds in work.steps.items():
+                    timer.seconds[name] = timer.seconds.get(name, 0.0) + seconds
+                self._account(number, chunk, work, time.perf_counter() - work.seconds)
+                if work.worker is not None:
+                    self.worker_peaks[work.worker["pid"]] = work.worker
+
+    def _account(self, number: int, chunk: Chunk, work: ChunkWork, t0: float) -> None:
+        """A chunk's tiles written and its layers added to the totals, in baking order; its
+        entry in the report."""
+        for tile in work.tiles:
+            self.place_tile(chunk.grid, tile)
+        for name, layer in work.layers.items():
             totals = self.totals.setdefault(name, LayerTotals(store=self.store))
             totals.add(layer, deduplicated(name), number)
         seconds = time.perf_counter() - t0
-        traced: dict[str, int] = {}
-        if self.trace_memory:
+        traced: dict[str, int] = dict(work.traced)
+        if self.trace_memory and work.worker is None:
             traced["tracemalloc_peak"] = int(tracemalloc.get_traced_memory()[1])
+        margin = self.settings.tiles.margin_m
         memory, estimated_seconds = chunk.estimate(margin)
         entry: dict[str, Any] = {
             "number": number,
@@ -808,28 +983,33 @@ class SetBake:
             "columns": list(chunk.columns),
             "rows": list(chunk.rows),
             "tiles": len(chunk.tiles),
-            "read": {raw_type: figures.as_dict() for raw_type, figures in read.items()},
+            "read": {raw_type: figures.as_dict() for raw_type, figures in work.read.items()},
             "written": {
-                name: int((layer.codes == WRITTEN).sum()) for name, layer in result.layers.items()
+                name: int((layer.codes == WRITTEN).sum()) for name, layer in work.layers.items()
             },
             "network": {
-                name: layer.network for name, layer in result.layers.items() if layer.network
+                name: layer.network for name, layer in work.layers.items() if layer.network
             },
             "estimate": {"memory_bytes": round(memory), "seconds": round(estimated_seconds, 1)},
             "total_seconds": round(seconds, 3),
         }
-        del result
+        worker = work.worker
+        arrow = work.arrow_peak
+        del work
         # after the chunk's own objects are gone: what the bake keeps between chunks
         process = process_memory()
         entry["memory"] = {
             **traced,
-            "arrow_pool_peak": int(pool.max_memory() or 0),
+            "arrow_pool_peak": arrow,
             "resident_after": process["resident"],
             "peak_resident_so_far": process["peak_resident"],
             # kept for a later chunk that reads them too (all layers)
             "waiting_rows": sum(t.outcomes.waiting_rows for t in self.totals.values()),
             "waiting_features": sum(len(t.seen.keys) for t in self.totals.values()),
         }
+        if worker is not None:
+            entry["memory"]["worker_peak_resident"] = worker["peak_resident"]
+            entry["memory"]["worker_peak_private"] = worker["peak_private"]
         self.chunk_entries.append(entry)
         self.log(
             f"{self.area.key}: chunk {number + 1}, {len(chunk.tiles)} tiles, {seconds:.1f} s, "
@@ -883,6 +1063,16 @@ class SetBake:
                 "note": MEMORY_NOTE + (TRACED_NOTE if self.trace_memory else ""),
             }
         )
+        if self.workers > 1:
+            memory["workers"] = self.workers
+            memory["worker_peaks"] = [
+                {k: v for k, v in peak.items() if k != "pid"}
+                for _, peak in sorted(self.worker_peaks.items())
+            ]
+            memory["note"] += (
+                "; with workers, the process's figures are the main process's and each "
+                "worker's peaks are listed apart"
+            )
         grids = {c.grid.strip: c.grid for c in chunks}
         overhangs = [r.overhang_m for r in self.records]
         return {
@@ -1153,6 +1343,7 @@ def bake_area(
     write_ids: bool = False,
     log: Callable[[str], None] = print,
     trace_memory: bool = False,
+    workers: int = 1,
 ) -> tuple[Path, dict[str, Any]]:
     """Bake an area from a fetch folder (a release folder with its manifest) into tiles
     under `baked` (`data/baked/`); return the set folder (point mode) or the grid folder,
@@ -1176,6 +1367,7 @@ def bake_area(
         attribution,
         log,
         trace_memory,
+        workers,
     )
     if tiles.mode == "point":
         check_index(set_folder(baked, area.key), found[0][0], settings, f"area {area.key}")

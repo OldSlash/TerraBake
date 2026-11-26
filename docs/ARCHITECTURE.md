@@ -125,7 +125,7 @@ checks by reading the imports of every module.
 - Must not depend on: anything that the libraries would need to import back.
 - Now: `--version`, `--help`, `--debug` and these subcommands:
   - `citybake bake <area>... | --all [--layers L,...] [--ids] [--settings bake.toml]
-    [--trace-memory]`: the area's newest fetch, checked against its manifest (every file's SHA-256, every
+    [--trace-memory] [--workers N]`: the area's newest fetch, checked against its manifest (every file's SHA-256, every
     column the layers read, and a fetched box that holds the area's tiles widened by the
     margin), baked by tiles, chunk after chunk, into the area's tile set: in point mode
     `data/baked/<area>/` (`tiles/<i>_<j>.city.parquet`, `tiles/<i>_<j>.sources.parquet`,
@@ -142,7 +142,9 @@ checks by reading the imports of every module.
     bake traces Python's allocations (`tracemalloc`) and its report gives their peaks, per
     chunk and for the set; a join in the bake is traced too. The tracer hooks every
     allocation and slows the bake about 3.5 times (Tokyo's set, 2026-11-26: 131.5 s against
-    37.8 s); no file but the report depends on it.
+    37.8 s); no file but the report depends on it. With `--workers N` (default 1) up to N
+    chunks are baked at once in separate processes (see Bake, chunks in parallel); no
+    file but the report's run figures depends on N.
   - `citybake join <area>... | --all [--ids] [--settings bake.toml] [--trace-memory]`: the
     tiles of an area
     already baked, from its point set (`data/baked/<area>/`) or from its tiles in its grid
@@ -1125,9 +1127,22 @@ of an area exists only as the join of its tiles.
   into the fewest runs of at most `[tiles] chunk` tiles (8 by default), longer runs first and
   differing by at most one tile; a chunk is a run of columns by a run of rows and holds the
   area's tiles in it. Computed: a 10 × 10 km area at 1 km tiles gives four chunks of 5 × 5
-  tiles, an area of 100 × 100 km 169 chunks. Chunks are baked one after the other, strips
-  from west to east, rows of chunks from south to north, each row from west to east; nothing
-  runs in parallel.
+  tiles, an area of 100 × 100 km 169 chunks. Chunks are taken one after the other, strips
+  from west to east, rows of chunks from south to north, each row from west to east.
+- **Chunks in parallel** (`citybake bake --workers N`, default 1): with N above 1 a pool of
+  N `spawn` processes (the start method of every system, so that Windows and Linux behave
+  alike) bakes the chunks, handed out in baking order: each worker reads its chunk, bakes
+  it and encodes its tiles (`work_chunk`); the main process takes the results in baking
+  order (a result that arrives early waits), writes the tiles and keeps the books, so the
+  report, index and notice are those of one process. What a chunk gives for the report
+  crosses the process boundary as data: each layer's figures of a subset of its features
+  are a top-level function and the per-feature arrays it reads (`citybake.layers.base.
+  Figures`), not a closure. A failure in a worker stops the pool, names the chunk and
+  leaves the set as it was. Each worker holds one chunk, so the memory is about N chunk
+  peaks; the report gives `workers` and every worker's peaks under `memory`, and each chunk
+  entry its worker's. Measured on 2026-11-26 with the bench below: the 100 × 100 km Bangkok
+  set's chunks in 394.7 s by one process, 206.6 s by 2, 116.3 s by 4 and 68.2 s by 8, every
+  tile and side file the same; each worker peaked at 0.9 to 1.2 GB working set.
 - **What a chunk reads** (`citybake_cli.raw_read`): segments whose `bbox` overlaps the
   chunk's tiles widened by the margin, every other type whose `bbox` overlaps the chunk's
   tiles (each rectangle widened by 10 m and taken in degrees as the fetch takes its region:
@@ -1388,7 +1403,8 @@ of an area exists only as the join of its tiles.
 - **Reproducible**: the same fetch, area file and settings give the same tiles, side files,
   id files, index and notice on every run, whatever the chunk size and the order of the raw
   rows: no time in any of them, rows sorted by id after reading, features sorted in each
-  tile, the index written with sorted keys, no parallel work; every transcendental step runs
+  tile, the index written with sorted keys, the results of parallel chunks taken in baking
+  order; every transcendental step runs
   on `citybake.ieeemath`. GEOS inside Shapely (simplify, union, difference, repair) is the
   one part not under our control; `tools/compare_bakes.py` compares two folders of bakes
   recursively, every file by SHA-256 and the reports without their times, memory peaks and
@@ -1927,6 +1943,7 @@ the reference), of planar length in degrees, and of length in the area's project
 | 2026-11-25 | Every bake works by tiles; one file of an area only by joining its tiles | One bake path for every area, whose memory per chunk does not grow with the area; a bake of one file beside it would differ at the area's edge (heights with and without the network beyond, polygons simplified whole or per tile) |
 | 2026-11-25 | Layers give whole features; no clipping to the area | A tile's content must depend on its square alone; the tiles cut lines, clip and merge polygons and place buildings and points by their own rules |
 | 2026-11-25 | Chunks are balanced runs of the area's tiles, at most `chunk` a side, baked one after the other | Fewer and squarer chunks read less network (computed: a 4 km area as one chunk reads 100 km² of network, as four chunks counted from the origin 256 km²); parallel chunks would multiply the peak |
+| 2026-11-26 | `--workers N` bakes chunks in N processes, one by default; results taken in baking order | Measured: 5.8 times faster on the 100 × 100 km Bangkok set with 8 processes, the same bytes; the memory of N chunks is the owner's choice per run |
 | 2026-11-25 | A chunk reads segments over its tiles widened by the margin, every other type over its tiles, and sorts the rows by id | Only the heights need the network beyond the tiles; reading buildings over the margin would read about three times the buildings for nothing (196 against 64 km² for an 8 × 8 chunk, computed); the sort makes the raw order irrelevant |
 | 2026-11-25 | Heights are set per chunk on the network widened by the margin, a segment in two chunks set in both | One pass over the whole area grows with the area; heights stored per segment would not make grid tiles of two areas equal; the margin's checks measure that heights are local |
 | 2026-11-25 | Raw features accounted by a 64-bit key over the chunks; a whole feature's figures from the first chunk that writes it | A feature read by several chunks counts once; medians and percentiles over the whole set |

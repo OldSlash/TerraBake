@@ -82,8 +82,8 @@ alone.
 On each axis the range of the area's tiles (per strip in grid mode) SHALL be split into
 the fewest runs of at most `chunk` tiles, longer runs first and differing by at most one
 tile; a chunk is a run of columns by a run of rows and holds the area's tiles in it.
-Chunks SHALL be baked one after the other, rows of chunks from south to north, each row
-from west to east.
+Chunks SHALL be taken in baking order, rows of chunks from south to north, each row from
+west to east.
 
 #### Scenario: Chunks of a test area
 
@@ -365,3 +365,22 @@ SHALL give after each chunk the raw rows and whole features kept waiting.
   memory and the rows and features kept waiting after each of its 169 chunks, which the
   change's record compares with the resident memory after each chunk of the bake before
   this change
+
+### Requirement: Chunks in parallel processes
+
+`citybake bake --workers N` SHALL bake up to N chunks at once in separate processes, one
+chunk per process at a time, and SHALL take their results in baking order; without the
+flag N is 1 and the bake runs in one process. The number of workers SHALL NOT change any
+byte of any file the bake writes but the report's run figures.
+
+#### Scenario: Same set with four workers
+
+- **WHEN** Tokyo's point set is baked with `--workers 1` and with `--workers 4`
+- **THEN** every tile, side file, the index and the notice have the same SHA-256 in both
+  sets, and the reports are equal once their run times and memory figures are left out
+
+#### Scenario: A worker fails
+
+- **WHEN** the bake of one chunk fails in a worker
+- **THEN** the command exits with code 1 naming the chunk, the other workers are stopped,
+  and the set is left as it was before the bake
