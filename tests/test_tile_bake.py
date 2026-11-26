@@ -712,6 +712,15 @@ def test_steps_timed(tokyo: dict[str, Any]) -> None:
     assert all(v >= 0 for v in tokyo["report"]["steps_seconds"].values())
 
 
+def test_nothing_waits_at_the_end(tokyo: dict[str, Any]) -> None:
+    """Scenario: Nothing waits at the end."""
+    chunks = tokyo["report"]["chunks"]
+    waiting = [(c["memory"]["waiting_rows"], c["memory"]["waiting_features"]) for c in chunks]
+    assert waiting[-1] == (0, 0)
+    assert all(rows >= 0 and features >= 0 for rows, features in waiting)
+    assert any(rows > 0 for rows, _ in waiting)
+
+
 def test_chunks_timed(tokyo: dict[str, Any]) -> None:
     """Scenario: Chunks timed."""
     report = tokyo["report"]
@@ -721,7 +730,13 @@ def test_chunks_timed(tokyo: dict[str, Any]) -> None:
         assert chunk["tiles"] == 25
         assert chunk["read"]["building"]["rows"] >= 0 and chunk["read"]["segment"]["rows"] > 0
         assert chunk["total_seconds"] > 0
-        assert set(chunk["memory"]) == {"arrow_pool_peak", "resident_after", "peak_resident_so_far"}
+        assert set(chunk["memory"]) == {
+            "arrow_pool_peak",
+            "resident_after",
+            "peak_resident_so_far",
+            "waiting_rows",
+            "waiting_features",
+        }
     memory = report["memory"]
     assert "tracemalloc_peak" not in memory
     if memory["process_peak_resident"] is None:

@@ -39,12 +39,14 @@ class RawLayer:
 
     `values` holds the columns the layer reads. Source datasets come as `first_dataset`
     (the dataset of each row's first source entry) and as pairs (`source_rows`,
-    `source_datasets`) for every source entry.
+    `source_datasets`) for every source entry. `last_reader`, when the bake of a set gives
+    it, is per row the last chunk in baking order that reads the row.
     """
 
     values: dict[str, np.ndarray]
     source_rows: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int64))
     source_datasets: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=object))
+    last_reader: np.ndarray | None = None
 
     @property
     def rows(self) -> int:

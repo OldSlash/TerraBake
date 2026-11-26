@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -112,6 +112,47 @@ def write_index(folder: Path, index: Mapping[str, Any]) -> Path:
     path = folder / INDEX
     temporary = folder / (INDEX + ".tmp")
     temporary.write_text(json_text(dict(index)), encoding="utf-8", newline="\n")
+    os.replace(temporary, path)
+    return path
+
+
+TILES_TOKEN = "\u0000the tile list of the index\u0000"  # never a value of an index
+
+
+def streamed_index_text(
+    index: Mapping[str, Any], part: str, entries: Iterable[Mapping[str, Any]]
+) -> Iterator[str]:
+    """The text `json_text` gives for the index with `index[part]["tiles"]` the entries, in
+    pieces, one entry at a time: everything but the tile list is dumped as `json_text` dumps
+    it, and each entry as `json.dumps` with an indent of one at the list's depth, so that
+    only one entry is held at once."""
+    whole = {**index, part: {**index[part], "tiles": TILES_TOKEN}}
+    text = json_text(whole)
+    marker = json.dumps(TILES_TOKEN, ensure_ascii=False)
+    at = text.index(marker)
+    line = text[text.rfind("\n", 0, at) + 1 : at]
+    depth = len(line) - len(line.lstrip(" "))
+    inner = "\n" + " " * (depth + 1)
+    yield text[:at]
+    first = True
+    for entry in entries:
+        dumped = json.dumps(entry, indent=1, ensure_ascii=False, sort_keys=True)
+        yield ("[" if first else ",") + inner + dumped.replace("\n", inner)
+        first = False
+    yield "[]" if first else "\n" + " " * depth + "]"
+    yield text[at + len(marker) :]
+
+
+def write_index_streamed(
+    folder: Path, index: Mapping[str, Any], part: str, entries: Iterable[Mapping[str, Any]]
+) -> Path:
+    """`write_index` of the index with `index[part]["tiles"]` the entries, written one entry
+    at a time (`streamed_index_text`); the same bytes."""
+    path = folder / INDEX
+    temporary = folder / (INDEX + ".tmp")
+    with temporary.open("w", encoding="utf-8", newline="\n") as out:
+        for piece in streamed_index_text(index, part, entries):
+            out.write(piece)
     os.replace(temporary, path)
     return path
 

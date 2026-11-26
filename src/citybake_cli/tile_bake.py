@@ -24,7 +24,7 @@ import json
 import shutil
 import time
 import tracemalloc
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -57,11 +57,19 @@ from citybake.tiles import TileGrid
 from citybake.tiles.tiling import POLYGON_LAYERS
 from citybake.timing import StepTimer
 from citybake_cli import __version__
-from citybake_cli.areas import Area, area_tiles
+from citybake_cli.areas import Area, Box, area_tiles
 from citybake_cli.errors import CliError
 from citybake_cli.fetch import covers, fetch_region, measuring_pool, outline_record
+from citybake_cli.figure_store import FigureStore
 from citybake_cli.process_memory import process_memory
-from citybake_cli.raw_read import ReadFigures, joined_raw, raw_from_table, read_region, region_box
+from citybake_cli.raw_read import (
+    LAST_READER,
+    ReadFigures,
+    joined_raw,
+    raw_from_table,
+    read_region,
+    region_box,
+)
 from citybake_cli.tile_set import (
     CITY,
     CITY_PART,
@@ -81,6 +89,7 @@ from citybake_cli.tile_set import (
     tile_stem,
     tiles_folder,
     write_index,
+    write_index_streamed,
 )
 from citybake_cli.warning import Chunk, area_chunks, warn
 from citymap import city_bytes
@@ -89,18 +98,30 @@ from citymap.schema import HEADER_KEY, layer_name
 ODBL_URL = "https://opendatacommons.org/licenses/odbl/1-0/"
 DBCL_URL = "https://opendatacommons.org/licenses/dbcl/1-0/"
 NO_LABEL = np.uint32(0xFFFFFFFF)
-COMPACT_ROWS = 1 << 20  # outcomes are compacted once this many wait, or as many as kept
+FIGURES = "figures"  # the folder of figure values in the partial folder
+ENTRIES = "index-entries.jsonl"  # the index entries of the tiles written, in the partial folder
 TOOL = {"name": "citybake", "version": __version__}
 
 
 # --------------------------------------------------------------------------- accumulators
 
 
+def _groups(keys: np.ndarray, codes: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """The order that sorts entries by key (then by code, earlier entries first on a tie)
+    and the positions in that order where a key starts."""
+    order = np.lexsort((keys,) if codes is None else (codes, keys))
+    sorted_keys = keys[order]
+    first = np.ones(len(order), dtype=bool)
+    first[1:] = sorted_keys[1:] != sorted_keys[:-1]
+    return order, np.flatnonzero(first)
+
+
 class KeySet:
-    """A sorted set of 64-bit keys."""
+    """A sorted set of 64-bit keys, each kept until the last chunk that reads its row."""
 
     def __init__(self) -> None:
         self.keys = np.zeros(0, dtype=np.uint64)
+        self.last = np.zeros(0, dtype=np.int64)
 
     def contains(self, keys: np.ndarray) -> np.ndarray:
         if len(self.keys) == 0 or len(keys) == 0:
@@ -111,23 +132,46 @@ class KeySet:
         found[inside] = self.keys[position[inside]] == keys[inside]
         return found
 
-    def add(self, keys: np.ndarray) -> None:
-        if len(keys):
-            self.keys = np.union1d(self.keys, np.asarray(keys, dtype=np.uint64))
+    def add(self, keys: np.ndarray, last: np.ndarray) -> None:
+        if len(keys) == 0:
+            return
+        every = np.concatenate([self.keys, np.asarray(keys, dtype=np.uint64)])
+        lasts = np.concatenate([self.last, np.asarray(last, dtype=np.int64)])
+        order, starts = _groups(every)
+        self.keys = every[order][starts]
+        self.last = np.maximum.reduceat(lasts[order], starts)
+
+    def release(self, number: int) -> None:
+        """Forget the keys no chunk after `number` reads."""
+        keep = self.last > number
+        self.keys, self.last = self.keys[keep], self.last[keep]
+
+
+Entries = tuple[np.ndarray, np.ndarray, dict[str, np.ndarray], np.ndarray]
 
 
 class Outcomes:
     """The outcome of every raw row of one layer over the chunks of a set, by key: written
     when any chunk wrote it, else its drop reason, else outside the tiles; with its labels
-    and tallies, which are the row's own."""
+    and tallies, which are the row's own. Of the rows read twice the entry with the smallest
+    code counts, the earlier one on a tie.
+
+    A row waits (key, code, label and tally codes, last reading chunk) while a later chunk
+    reads it too; after its last reading chunk it is added to the totals (per code, per
+    label, per tally) and released."""
 
     def __init__(self) -> None:
         self.reasons: list[str] = []
         self.tables: dict[str, dict[str, int]] = {}
         self.tally_names: list[str] = []
-        self.pending: list[tuple[np.ndarray, np.ndarray, dict[str, np.ndarray]]] = []
-        self.pending_rows = 0
-        self.kept: tuple[np.ndarray, np.ndarray, dict[str, np.ndarray]] | None = None
+        self.code_counts = np.zeros(256, dtype=np.int64)
+        self.label_counts: dict[str, np.ndarray] = {}
+        self.tally_counts: dict[str, int] = {}
+        self.waiting: Entries | None = None
+
+    @property
+    def waiting_rows(self) -> int:
+        return 0 if self.waiting is None else len(self.waiting[0])
 
     def _code(self, reason: str) -> int:
         if reason not in self.reasons:
@@ -136,10 +180,12 @@ class Outcomes:
                 raise CliError("too many drop reasons in one layer")
         return self.reasons.index(reason) + 1
 
-    def add(self, layer: ChunkLayer) -> None:
+    def add(self, layer: ChunkLayer, number: int) -> None:
+        """Take the rows of chunk `number`, then count and release every row that no later
+        chunk reads."""
         mapping = np.arange(256, dtype=np.uint8)
-        for number, reason in enumerate(layer.reasons):
-            mapping[number + 1] = self._code(reason)
+        for code, reason in enumerate(layer.reasons):
+            mapping[code + 1] = self._code(reason)
         codes = mapping[layer.codes]
         columns: dict[str, np.ndarray] = {}
         for name, values in layer.labels.items():
@@ -153,50 +199,58 @@ class Outcomes:
             if name not in self.tally_names:
                 self.tally_names.append(name)
             columns["tally:" + name] = np.asarray(values, dtype=bool).astype(np.uint32)
-        self.pending.append((np.asarray(layer.keys, dtype=np.uint64), codes, columns))
-        self.pending_rows += len(codes)
-        kept = 0 if self.kept is None else len(self.kept[0])
-        if self.pending_rows >= max(COMPACT_ROWS, kept):
-            self._compact()
+        last = (
+            np.full(len(codes), number, dtype=np.int64)
+            if layer.last_reader is None
+            else np.asarray(layer.last_reader, dtype=np.int64)
+        )
+        entries = (np.asarray(layer.keys, dtype=np.uint64), codes, columns, last)
+        merged = _merged([*([self.waiting] if self.waiting is not None else []), entries])
+        self.waiting = None
+        self._settle(merged, merged[3] <= number)
 
-    def _compact(self) -> None:
-        parts = ([self.kept] if self.kept is not None else []) + self.pending
-        self.pending, self.pending_rows = [], 0
-        if not parts:
-            return
-        names = sorted({n for _, _, columns in parts for n in columns})
-        keys = np.concatenate([k for k, _, _ in parts])
-        codes = np.concatenate([c for _, c, _ in parts])
-        columns = {
-            n: np.concatenate(
-                [
-                    c[n] if n in c else np.full(len(k), NO_LABEL, dtype=np.uint32)
-                    for k, _, c in parts
-                ]
+    def _settle(self, entries: Entries, final: np.ndarray) -> None:
+        """Count the entries marked final; keep the others waiting."""
+        keys, codes, columns, last = entries
+        self.code_counts += np.bincount(codes[final], minlength=256).astype(np.int64)
+        for name, column in columns.items():
+            chosen = column[final]
+            if name.startswith("label:"):
+                label = name[len("label:") :]
+                found = np.bincount(
+                    chosen[chosen != NO_LABEL].astype(np.int64),
+                    minlength=len(self.tables[label]),
+                )
+                held = self.label_counts.get(label, np.zeros(0, dtype=np.int64))
+                size = max(len(held), len(found))
+                total = np.zeros(size, dtype=np.int64)
+                total[: len(held)] += held
+                total[: len(found)] += found
+                self.label_counts[label] = total
+            else:
+                tally = name[len("tally:") :]
+                self.tally_counts[tally] = self.tally_counts.get(tally, 0) + int(
+                    (chosen == 1).sum()
+                )
+        wait = ~final
+        if wait.any():
+            self.waiting = (
+                keys[wait],
+                codes[wait],
+                {n: v[wait] for n, v in columns.items()},
+                last[wait],
             )
-            for n in names
-        }
-        order = np.lexsort((codes, keys))
-        sorted_keys = keys[order]
-        first = np.ones(len(order), dtype=bool)
-        first[1:] = sorted_keys[1:] != sorted_keys[:-1]
-        chosen = order[first]
-        self.kept = (keys[chosen], codes[chosen], {n: v[chosen] for n, v in columns.items()})
 
     def result(self) -> tuple[dict[str, Any], dict[str, Any]]:
         """The layer's accounting and the figures of its rows."""
-        self._compact()
-        if self.kept is None:
-            codes = np.zeros(0, dtype=np.uint8)
-            columns: dict[str, np.ndarray] = {}
-        else:
-            _, codes, columns = self.kept
-        read = int((codes != SKIPPED).sum())
-        written = int((codes == WRITTEN).sum())
-        dropped = {
-            reason: int((codes == number + 1).sum()) for number, reason in enumerate(self.reasons)
-        }
-        dropped[OUTSIDE] = int((codes == OUTSIDE_CODE).sum())
+        if self.waiting is not None:
+            waiting, self.waiting = self.waiting, None
+            self._settle(waiting, np.ones(len(waiting[0]), dtype=bool))
+        counts = self.code_counts
+        read = int(counts.sum() - counts[SKIPPED])
+        written = int(counts[WRITTEN])
+        dropped = {reason: int(counts[number + 1]) for number, reason in enumerate(self.reasons)}
+        dropped[OUTSIDE] = int(counts[OUTSIDE_CODE])
         accounting = {
             "read": read,
             "written": written,
@@ -205,39 +259,78 @@ class Outcomes:
         }
         figures: dict[str, Any] = {}
         for name, table in self.tables.items():
-            column = columns.get("label:" + name, np.zeros(0, dtype=np.uint32))
+            found = np.zeros(len(table), dtype=np.int64)
+            held = self.label_counts.get(name, np.zeros(0, dtype=np.int64))
+            found[: len(held)] = held
             labels = {code: label for label, code in table.items()}
-            found = np.bincount(column[column != NO_LABEL].astype(np.int64), minlength=len(table))
             figures[name] = {
                 labels[code]: int(found[code]) for code in sorted(labels, key=lambda c: labels[c])
             }
         for name in self.tally_names:
-            column = columns.get("tally:" + name, np.zeros(0, dtype=np.uint32))
-            figures[name] = int((column == 1).sum())
+            figures[name] = self.tally_counts.get(name, 0)
         return accounting, figures
+
+
+def _merged(parts: Sequence[Entries]) -> Entries:
+    """Entries of several chunks, one per key: the smallest code, the earlier entry on a
+    tie, with its labels and tallies, and the latest last reading chunk of the key."""
+    names = sorted({n for _, _, columns, _ in parts for n in columns})
+    keys = np.concatenate([k for k, _, _, _ in parts])
+    codes = np.concatenate([c for _, c, _, _ in parts])
+    last = np.concatenate([lr for _, _, _, lr in parts])
+    columns = {
+        n: np.concatenate(
+            [c[n] if n in c else np.full(len(k), NO_LABEL, dtype=np.uint32) for k, _, c, _ in parts]
+        )
+        for n in names
+    }
+    if len(keys) == 0:
+        return keys, codes, columns, last
+    order, starts = _groups(keys, codes)
+    chosen = order[starts]
+    return (
+        keys[chosen],
+        codes[chosen],
+        {n: v[chosen] for n, v in columns.items()},
+        np.maximum.reduceat(last[order], starts),
+    )
 
 
 @dataclass
 class LayerTotals:
     """What the chunks give for one layer: its outcomes, the figures of the whole features
     each chunk was the first to write, the figures of its tiles, the rows in the tiles, and
-    the keys of the whole features written so far."""
+    the keys of the whole features written so far that a later chunk reads too. With a
+    store, the per-feature values and listed items of the figures wait in its files."""
 
     outcomes: Outcomes = field(default_factory=Outcomes)
     figures: Any = None
     tiles: Any = None
     rows: int = 0
     seen: KeySet = field(default_factory=KeySet)
+    store: FigureStore | None = None
 
-    def add(self, layer: ChunkLayer, dedupe: bool) -> None:
-        self.outcomes.add(layer)
+    def add(self, layer: ChunkLayer, dedupe: bool, number: int) -> None:
+        """Add chunk `number`; then release what no later chunk reads."""
+        self.outcomes.add(layer, number)
         owned = layer.written.copy()
         if dedupe and owned.any():
             owned[owned] = ~self.seen.contains(layer.feature_keys[owned])
-            self.seen.add(layer.feature_keys[owned])
-        self.figures = combine(self.figures, layer.summarise(owned))
-        self.tiles = combine(self.tiles, layer.tiles or None)
+            last = (
+                np.full(len(owned), number, dtype=np.int64)
+                if layer.feature_last_reader is None
+                else np.asarray(layer.feature_last_reader, dtype=np.int64)
+            )
+            self.seen.add(layer.feature_keys[owned], last[owned])
+        self.seen.release(number)
+        self.figures = combine(self.figures, self._kept(layer.summarise(owned), layer, "figures"))
+        self.tiles = combine(self.tiles, self._kept(layer.tiles or None, layer, "tiles"))
         self.rows += layer.rows
+
+    def _kept(self, tree: Any, layer: ChunkLayer, kind: str) -> Any:
+        return (
+            tree if self.store is None or tree is None else self.store.put(tree, layer.name, kind)
+        )
 
 
 @dataclass
@@ -342,11 +435,34 @@ class SourceTotals:
 # ------------------------------------------------------------------------------ reading
 
 
+@dataclass
+class ReadBoxes:
+    """The read boxes of every chunk of a bake in baking order: over the chunk's tiles, and
+    over the tiles widened by the margin (the segment network)."""
+
+    tiles: list[Box]
+    network: list[Box]
+
+
+def read_boxes(chunks: Sequence[Chunk], margin_m: float) -> ReadBoxes:
+    return ReadBoxes(
+        [region_box(c.grid, c.region_m(0.0)) for c in chunks],
+        [region_box(c.grid, c.region_m(margin_m)) for c in chunks],
+    )
+
+
 def read_chunk(
-    folder: Path, chunk: Chunk, layers: Sequence[str], margin_m: float
+    folder: Path,
+    chunk: Chunk,
+    layers: Sequence[str],
+    margin_m: float,
+    boxes: ReadBoxes | None = None,
+    number: int = 0,
 ) -> tuple[dict[str, RawLayer], dict[str, ReadFigures]]:
     """The raw rows of one chunk for the given layers: segments over the chunk's tiles
-    widened by the margin, every other type over the tiles; each type read once."""
+    widened by the margin, every other type over the tiles; each type read once. Given the
+    read boxes of every chunk and this chunk's number, every raw row carries the last chunk
+    that reads it."""
     tiles_box = region_box(chunk.grid, chunk.region_m(0.0))
     network_box = region_box(chunk.grid, chunk.region_m(margin_m))
     network_type = LAYERS["segments"].RAW_TYPE
@@ -356,17 +472,25 @@ def read_chunk(
         for raw_type in raw_types(module):
             needed.setdefault(raw_type, {"id"}).update(columns_of(module, raw_type))
     tables: dict[str, pa.Table] = {}
+    lasts: dict[str, np.ndarray | None] = {}
     figures: dict[str, ReadFigures] = {}
     for raw_type in sorted(needed):
-        box = network_box if raw_type == network_type else tiles_box
-        tables[raw_type], figures[raw_type] = read_region(
-            folder / f"{raw_type}.parquet", sorted(needed[raw_type]), box
+        network = raw_type == network_type
+        box = network_box if network else tiles_box
+        readers = None if boxes is None else (boxes.network if network else boxes.tiles)
+        table, figures[raw_type] = read_region(
+            folder / f"{raw_type}.parquet", sorted(needed[raw_type]), box, readers, number
         )
+        lasts[raw_type] = None
+        if readers is not None:
+            lasts[raw_type] = table.column(LAST_READER).to_numpy().astype(np.int64)
+            table = table.drop_columns([LAST_READER])
+        tables[raw_type] = table
     raws: dict[str, RawLayer] = {}
     for name in layers:
         module = LAYERS[name]
         parts = [
-            (t, raw_from_table(tables[t], columns_of(module, t), f"{t}.parquet"))
+            (t, raw_from_table(tables[t], columns_of(module, t), f"{t}.parquet", lasts[t]))
             for t in raw_types(module)
         ]
         raws[name] = joined_raw(parts)
@@ -497,10 +621,14 @@ def _mib(value: int | None) -> str:
 
 @dataclass
 class TileRecord:
-    """A written tile as the index lists it."""
+    """A written tile: its grid and place, its overhang, and where its index entry starts in
+    the partial folder's entry file."""
 
     grid: TileGrid
-    entry: dict[str, Any]
+    i: int
+    j: int
+    overhang_m: float
+    offset: int
 
 
 @dataclass
@@ -524,6 +652,8 @@ class SetBake:
     records: list[TileRecord] = field(default_factory=list)
     chunk_entries: list[dict[str, Any]] = field(default_factory=list)
     networks: list[dict[str, Any]] = field(default_factory=list)
+    boxes: ReadBoxes | None = None
+    store: FigureStore | None = None
 
     @property
     def mode(self) -> str:
@@ -548,6 +678,16 @@ class SetBake:
         if self.mode == "point":
             return tiles_folder(set_folder(self.baked, self.area.key), "point")
         return strip_folder(self.baked, int(grid.strip))  # pyright: ignore[reportArgumentType]
+
+    def entries_file(self) -> Path:
+        return self.partial() / ENTRIES
+
+    def entries(self, records: Sequence[TileRecord]) -> Iterator[dict[str, Any]]:
+        """The index entries of the given tiles, read one at a time from the entry file."""
+        with self.entries_file().open("rb") as lines:
+            for record in records:
+                lines.seek(record.offset)
+                yield json.loads(lines.readline().decode("utf-8"))
 
     def write_tile(self, grid: TileGrid, tile: TileOutput, timer: StepTimer) -> None:
         """Encode one tile and write it, its side file and its id file into the partial
@@ -589,27 +729,29 @@ class SetBake:
         names = {int(LAYERS[n].CODE): n for n in LAYERS}
         for source in tile.sources:
             self.sources.add(names[source.layer], source.first_dataset, source.datasets)
-        self.records.append(
-            TileRecord(
-                grid,
-                {
-                    "i": tile.i,
-                    "j": tile.j,
-                    "file": relative_tile(self.mode, tile.i, tile.j),
-                    "bytes": len(data),
-                    "sha256": digest,
-                    "features": dict(sorted(features.items(), key=lambda e: layer_code(e[0]))),
-                    "overhang_m": round(tile.overhang * self.settings.unit_m, 4),
-                    "credit": tile.header["attribution"],
-                    "datasets": list(tile.datasets),
-                    "sources": {
-                        "file": relative_tile(self.mode, tile.i, tile.j, SOURCES),
-                        "bytes": len(side),
-                        "sha256": hashlib.sha256(side).hexdigest(),
-                    },
-                },
-            )
-        )
+        overhang = round(tile.overhang * self.settings.unit_m, 4)
+        entry = {
+            "i": tile.i,
+            "j": tile.j,
+            "file": relative_tile(self.mode, tile.i, tile.j),
+            "bytes": len(data),
+            "sha256": digest,
+            "features": dict(sorted(features.items(), key=lambda e: layer_code(e[0]))),
+            "overhang_m": overhang,
+            "credit": tile.header["attribution"],
+            "datasets": list(tile.datasets),
+            "sources": {
+                "file": relative_tile(self.mode, tile.i, tile.j, SOURCES),
+                "bytes": len(side),
+                "sha256": hashlib.sha256(side).hexdigest(),
+            },
+        }
+        # the entry waits in the partial folder until the index is written
+        line = (json.dumps(entry, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
+        with self.entries_file().open("ab") as out:
+            offset = out.tell()
+            out.write(line)
+        self.records.append(TileRecord(grid, tile.i, tile.j, overhang, offset))
 
     def run(self, chunks: Sequence[Chunk], estimates: Mapping[str, Any]) -> dict[str, Any]:
         """Bake every chunk into the partial folder; return the report. Python's allocations
@@ -617,6 +759,8 @@ class SetBake:
         timer = StepTimer()
         started = time.perf_counter()
         previous = pa.default_memory_pool()
+        self.boxes = read_boxes(chunks, self.settings.tiles.margin_m)
+        self.store = FigureStore(self.partial() / FIGURES)
         tracing = self.trace_memory and not tracemalloc.is_tracing()
         if tracing:
             tracemalloc.start()
@@ -637,7 +781,7 @@ class SetBake:
         t0 = time.perf_counter()
         margin = self.settings.tiles.margin_m
         with timer.step("read"):
-            raws, read = read_chunk(self.folder, chunk, self.layers, margin)
+            raws, read = read_chunk(self.folder, chunk, self.layers, margin, self.boxes, number)
         result = bake_chunk(
             ChunkInput(chunk.grid, chunk.tiles, raws, self.release),
             self.settings,
@@ -651,7 +795,8 @@ class SetBake:
         for tile in result.tiles:
             self.write_tile(chunk.grid, tile, timer)
         for name, layer in result.layers.items():
-            self.totals.setdefault(name, LayerTotals()).add(layer, deduplicated(name))
+            totals = self.totals.setdefault(name, LayerTotals(store=self.store))
+            totals.add(layer, deduplicated(name), number)
         seconds = time.perf_counter() - t0
         traced: dict[str, int] = {}
         if self.trace_memory:
@@ -681,6 +826,9 @@ class SetBake:
             "arrow_pool_peak": int(pool.max_memory() or 0),
             "resident_after": process["resident"],
             "peak_resident_so_far": process["peak_resident"],
+            # kept for a later chunk that reads them too (all layers)
+            "waiting_rows": sum(t.outcomes.waiting_rows for t in self.totals.values()),
+            "waiting_features": sum(len(t.seen.keys) for t in self.totals.values()),
         }
         self.chunk_entries.append(entry)
         self.log(
@@ -736,7 +884,7 @@ class SetBake:
             }
         )
         grids = {c.grid.strip: c.grid for c in chunks}
-        overhangs = [r.entry["overhang_m"] for r in self.records]
+        overhangs = [r.overhang_m for r in self.records]
         return {
             "area": self.area.key,
             "name": self.area.name,
@@ -853,15 +1001,15 @@ def _sources_of_folder(folder: Path, entries: Sequence[Mapping[str, Any]]) -> So
 # ------------------------------------------------------------------------- into place
 
 
-def _city_part(bake: SetBake, records: Sequence[TileRecord]) -> dict[str, Any]:
-    entries = sorted((r.entry for r in records), key=lambda e: (e["j"], e["i"]))
+def _city_part(bake: SetBake, entries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """The city part of an index over the given tile entries, sorted by (j, i)."""
     return {
         "release": bake.release,
         "settings": bake.settings.header_dict(),
         "layers": list(bake.layers),
         "tool": dict(TOOL),
         "overhang_m": max((e["overhang_m"] for e in entries), default=0.0),
-        "tiles": entries,
+        "tiles": sorted(entries, key=lambda e: (e["j"], e["i"])),
     }
 
 
@@ -884,9 +1032,12 @@ def place_point_set(bake: SetBake) -> Path:
         (partial / name).replace(folder / name)
     index = read_index(folder) or {}
     kept = {k: v for k, v in index.items() if k in other_parts(index)}
-    city = _city_part(bake, bake.records)
+    # the tile list is streamed from the entry file, one entry at a time, sorted by (j, i)
+    records = sorted(bake.records, key=lambda r: (r.j, r.i))
+    city = _city_part(bake, [])
     city.update(
         {
+            "overhang_m": max((r.overhang_m for r in records), default=0.0),
             "area": {"key": bake.area.key, "name": bake.area.name},
             "margin_m": bake.settings.tiles.margin_m,
             "chunk": bake.settings.tiles.chunk,
@@ -894,7 +1045,12 @@ def place_point_set(bake: SetBake) -> Path:
             "box": list(bake.manifest["box"]),
         }
     )
-    write_index(folder, {**kept, **_common(grid, bake.settings), CITY_PART: city})
+    write_index_streamed(
+        folder,
+        {**kept, **_common(grid, bake.settings), CITY_PART: city},
+        CITY_PART,
+        bake.entries(records),
+    )
     shutil.rmtree(partial, ignore_errors=True)
     return folder
 
@@ -921,9 +1077,9 @@ def place_strips(bake: SetBake) -> list[Path]:
         kept = {k: v for k, v in index.items() if k in other_parts(index)}
         old: dict[str, Any] = index.get(CITY_PART) or {}
         entries = {(int(e["i"]), int(e["j"])): e for e in old.get("tiles", [])}
-        for record in records:
-            entries[(int(record.entry["i"]), int(record.entry["j"]))] = record.entry
-        city = _city_part(bake, [TileRecord(grid, e) for e in entries.values()])
+        for entry in bake.entries(records):
+            entries[(int(entry["i"]), int(entry["j"]))] = entry
+        city = _city_part(bake, list(entries.values()))
         areas: dict[str, Any] = dict(old.get("areas", {}))
         areas[bake.area.key] = {
             "name": bake.area.name,
@@ -931,9 +1087,7 @@ def place_strips(bake: SetBake) -> list[Path]:
             "margin_m": bake.settings.tiles.margin_m,
             "chunk": bake.settings.tiles.chunk,
             "output": bake.settings.output.as_dict(),
-            "tiles": sorted(
-                [[r.entry["i"], r.entry["j"]] for r in records], key=lambda t: (t[1], t[0])
-            ),
+            "tiles": sorted([[r.i, r.j] for r in records], key=lambda t: (t[1], t[0])),
         }
         city["areas"] = dict(sorted(areas.items()))
         index = {**kept, **_common(grid, bake.settings), CITY_PART: city}

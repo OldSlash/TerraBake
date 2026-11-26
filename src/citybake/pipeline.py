@@ -166,6 +166,8 @@ class ChunkLayer:
     tiles: dict[str, Any] = field(default_factory=dict)
     rows: int = 0
     network: dict[str, Any] = field(default_factory=dict)
+    last_reader: np.ndarray | None = None  # per raw row, when the reader gives it
+    feature_last_reader: np.ndarray | None = None  # per whole feature, its row's
 
 
 @dataclass
@@ -407,6 +409,10 @@ def bake_chunk(
             tiles=tile_trees[name] or {},
             rows=rows_in_tiles[name],
             network=out.network,
+            last_reader=raw.last_reader,
+            feature_last_reader=None
+            if raw.last_reader is None
+            else raw.last_reader[out.geometry.source_index],
         )
     return ChunkResult(tiles, chunk_layers, timer)
 
