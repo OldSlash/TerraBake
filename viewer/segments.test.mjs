@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path'
 import { readCity } from './reader.js'
 import {
   segmentGeometry, segmentStyle, edgeStates, bridgeTint, vertexHeights, visibleIndex, hiddenIds,
-  PARAPET_M, PORTAL, PIER_SPACING_M, DECK_THICKNESS_M, LIGHT_DECK_THICKNESS_M
+  PARAPET_M, PORTAL, PIER_SPACING_M, DECK_THICKNESS_M, LIGHT_DECK_THICKNESS_M, partEnd
 } from './segments.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -256,4 +256,66 @@ test('edge states read every span kind and keep an unknown one out', async () =>
   assert.equal(two.filter(e => e.bridge).length, 2)
   const one = edgeStates(layer, 1) // order -2 kept with its sign; tunnel and covered
   assert.ok(one.every(e => e.order === -2 && e.tunnel && e.enclosed))
+})
+
+// A trench of one part below the ground (heights in dm), with its cut codes.
+function trench (cs, ce, spans = []) {
+  const layer = layerOf([[1, RESIDENTIAL_CLASS, [[0, 0], [500, 0], [1000, 0]], [[3, -1, 0, 2], ...[spans]].flat(), [-65, -65, -65]]])
+  layer.cutStart = Uint8Array.from([cs])
+  layer.cutEnd = Uint8Array.from([ce])
+  return layer
+}
+const RESIDENTIAL_CLASS = 6
+
+test('Trench at the edge of the loaded tiles', () => {
+  const own = segmentGeometry(trench(0, 0), [0], 0.1)
+  const cut = segmentGeometry(trench(1, 0), [0], 0.1)
+  // a line's own end below the ground gets a portal; a cut end of code 1 does not
+  assert.equal(own.counts.portals, 2)
+  assert.equal(cut.counts.portals, 1)
+})
+
+test('Tunnel beginning on the border', () => {
+  // a cut end of code 2 holding a tunnel span of its last vertex alone: a portal there
+  const layer = trench(0, 2, [2, 0, 2, 2])
+  assert.ok(partEnd(layer, 0, 0, 2, 'end'))
+  assert.ok(!partEnd(trench(0, 2), 0, 0, 2, 'end'))
+  assert.equal(segmentGeometry(layer, [0], 0.1).counts.portals, 2)
+  assert.equal(segmentGeometry(trench(0, 2), [0], 0.1).counts.portals, 1)
+})
+
+test('Ribbon across a border', async () => {
+  const { mergeLayers } = await import('./tiles.js')
+  const whole = layerOf([[1, RESIDENTIAL_CLASS, [[0, 0], [700, 300], [1500, 300]]]])
+  const piece = (points, start, cs, ce) => {
+    const layer = layerOf([[1, RESIDENTIAL_CLASS, points]])
+    Object.assign(layer, { code: 2, name: 'segments', partOffsets: Float64Array.from(layer.partOffsets), vertexOffsets: Float64Array.from(layer.vertexOffsets), x: Float64Array.from(layer.x), y: Float64Array.from(layer.y), roles: Uint8Array.from(layer.roles), kind: Int32Array.from(layer.kind), block: Int32Array.from(layer.block) })
+    Object.assign(layer.columns, { line_key: [4n], piece_start_dm: [start], cut_start: [cs], cut_end: [ce] })
+    return { header: { unit_m: 0.1 }, layers: [layer] }
+  }
+  // the border x = 1 000 cuts the edge from (700, 300) to (1 500, 300) at an added point
+  const [joined] = mergeLayers([piece([[0, 0], [700, 300], [1000, 300]], 0, 0, 1), piece([[1000, 300], [1500, 300]], 1062, 1, 0)])
+  const a = segmentGeometry(whole, [0], 0.1).ground
+  const b = segmentGeometry(joined, [0], 0.1).ground
+  assert.deepEqual(Array.from(b.positions), Array.from(a.positions))
+})
+
+test('Footway meeting steps', async () => {
+  // a footway and steps of one rank and two colours overlap where they meet: the same one is
+  // drawn on top whether they come in one order or the other (a set or its joined file)
+  const { mergeLayers } = await import('./tiles.js')
+  const FOOTWAY_CLASS = 11
+  const STEPS_CLASS = 12
+  const city = features => {
+    const layer = layerOf(features)
+    Object.assign(layer, { code: 2, name: 'segments', partOffsets: Float64Array.from(layer.partOffsets), vertexOffsets: Float64Array.from(layer.vertexOffsets), x: Float64Array.from(layer.x), y: Float64Array.from(layer.y), roles: Uint8Array.from(layer.roles), kind: Int32Array.from(layer.kind), block: Int32Array.from(layer.block) })
+    return { header: { unit_m: 0.1 }, layers: [layer] }
+  }
+  const footway = [1, FOOTWAY_CLASS, [[0, 0], [300, 0]]]
+  const steps = [1, STEPS_CLASS, [[300, 0], [400, 0]]]
+  const [a] = mergeLayers([city([footway, steps])])
+  const [b] = mergeLayers([city([steps]), city([footway])])
+  const ground = layer => segmentGeometry(layer, all(layer), 0.1).ground
+  assert.deepEqual(Array.from(ground(b).positions), Array.from(ground(a).positions))
+  assert.deepEqual(Array.from(ground(b).colours), Array.from(ground(a).colours))
 })

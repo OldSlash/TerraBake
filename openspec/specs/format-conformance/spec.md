@@ -69,14 +69,21 @@ range. Both readers SHALL reject each variant with their error and nothing else.
 
 ### Requirement: Readers agree on every file
 
-A conformance test SHALL dump every golden file and every baked city file present with
-both readers and SHALL fail when the two dumps differ, naming the file and the first
-differing line.
+A conformance test SHALL dump every golden file, every baked city file in `data/baked/`,
+and the city tiles of every tile set there (every tile of a set of up to 100 tiles, 100
+tiles drawn with a fixed seed from a larger one) with both readers and SHALL fail when the
+two dumps differ, naming the file and the first differing line.
 
 #### Scenario: Disagreement found
 
 - **WHEN** the two readers differ on one vertex of one file
 - **THEN** the test fails and shows the file name and the first line that differs
+
+#### Scenario: Tile sets checked
+
+- **WHEN** `data/baked/` holds Tokyo's set of 100 tiles and a set of 10 000 tiles
+- **THEN** all 100 tiles of Tokyo and the same 100 tiles of the large set on every run are
+  dumped by both readers and compared
 
 ### Requirement: Independent reader of terrain files
 
@@ -127,10 +134,107 @@ else.
 ### Requirement: Readers agree on every terrain file
 
 The conformance test SHALL also dump every golden terrain file and every baked terrain
-file present with both readers and fail when the dumps differ, naming the file and the
-first differing line.
+file present, the terrain tiles in the sets' folders under `data/baked/` included, with
+both readers and fail when the dumps differ, naming the file and the first differing line.
 
 #### Scenario: Baked terrain files checked
 
 - **WHEN** `data/baked/` holds terrain files and `pytest` runs
 - **THEN** each of them is dumped by both readers and the dumps are compared
+
+#### Scenario: Terrain tiles checked
+
+- **WHEN** `data/baked/kamikochi/tiles/` holds terrain tiles and `pytest` runs
+- **THEN** each terrain tile there is dumped by both readers and the dumps are compared
+
+### Requirement: Golden tile files
+
+`testdata/golden/` SHALL hold small synthetic tile files, each with its expected dump
+written by hand: at least a point-mode tile with negative i and j and a grid-mode tile
+south of the equator. At least one golden tile file SHALL be assembled in a test from the
+specification without the writer. A change of the writer's bytes for a golden tile file
+SHALL fail a test.
+
+#### Scenario: Golden tile file reads as written
+
+- **WHEN** each golden tile file is dumped by either reader
+- **THEN** the output equals its hand-written dump byte for byte
+
+#### Scenario: Everything a tile can hold
+
+- **WHEN** the golden tile files are listed with their contents
+- **THEN** together they hold every line layer with cut and uncut lines, cut ends of codes
+  1 and 2, a span of one vertex, a key above 2^63, a polygon with edges on the tile's
+  border and a building reaching past its tile
+
+### Requirement: Damaged tile variants
+
+For each golden tile file the tests SHALL derive the damaged variants every golden city
+file gets, and also a row with a key and no distance and a header whose corner disagrees
+with its tile; both readers SHALL reject each with their format error and nothing else.
+
+#### Scenario: Tile variants rejected
+
+- **WHEN** each damaged variant of a golden tile file is read by each reader
+- **THEN** each raises its format error, and no other error, crash or hang occurs
+
+### Requirement: Golden joined file
+
+`testdata/golden/` SHALL hold a small synthetic joined file with its dump written by hand,
+holding a `tile_grid`, a line cut at the set's border, a line joined at every cut, a
+polygon with an edge on the set's border, a negative `block_min` and the whole-map block.
+Its damaged variants SHALL include a header with both `tile` and `tile_grid`.
+
+#### Scenario: Golden joined file reads as written
+
+- **WHEN** the golden joined file is dumped by either reader
+- **THEN** the output equals its hand-written dump byte for byte
+
+#### Scenario: Joined variants rejected
+
+- **WHEN** each damaged variant of the golden joined file is read by each reader
+- **THEN** each raises its format error, and no other error, crash or hang occurs
+
+### Requirement: Golden terrain tile files
+
+`testdata/golden/` SHALL hold small synthetic terrain tile files with hand-written dumps:
+at least a point-mode tile with negative i and j, a grid-mode tile south of the equator,
+and two tiles that share a border. At least one SHALL be assembled in a test from the
+specification without the writer. A change of the writer's bytes for a golden terrain tile
+SHALL fail a test.
+
+#### Scenario: Golden terrain tile reads as written
+
+- **WHEN** each golden terrain tile is dumped by either reader
+- **THEN** the output equals its hand-written dump byte for byte
+
+### Requirement: Damaged terrain tile variants
+
+For each golden terrain tile the tests SHALL derive the damaged variants every golden
+terrain file gets, and also a header whose `first_point` disagrees with its tile, one with
+n / `cell_m` points across instead of n / `cell_m` + 1, and a grid tile without `strip`;
+both readers SHALL reject each with their format error and nothing else.
+
+#### Scenario: Terrain tile variants rejected
+
+- **WHEN** each damaged variant of a golden terrain tile is read by each reader
+- **THEN** each raises its format error, and no other error, crash or hang occurs
+
+### Requirement: Seams of baked terrain sets
+
+For every terrain set under `data/baked/` the tests SHALL check that every border shared
+by two of its tiles holds the same heights and source keys from both sides, and, where the
+set's joined terrain file is present, that every tile's points equal the joined grid's. A
+difference SHALL fail the test, naming the tiles and the point.
+
+#### Scenario: Baked set checked
+
+- **WHEN** `data/baked/` holds Kamikōchi's terrain set and its joined terrain file and
+  `pytest` runs
+- **THEN** every shared border of the set and every tile against the joined grid is
+  compared, and the test passes
+
+#### Scenario: Golden neighbours
+
+- **WHEN** the two golden terrain tiles that share a border are read
+- **THEN** their shared column holds the same heights and source keys

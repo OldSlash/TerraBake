@@ -6,17 +6,18 @@ import datetime as dt
 import hashlib
 import json
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from citybake.settings import TileSettings
 from citybake_cli import __version__
-from citybake_cli.areas import Area, Box
+from citybake_cli.areas import Area, Box, load_area
 from citybake_cli.errors import CliError
 from citybake_cli.retries import FetchSettings
-from citybake_cli.terrain_fetch import fetch_terrain, latest_terrain
+from citybake_cli.terrain_fetch import fetch_terrain, fetched_region, latest_terrain
 from citybake_cli.terrain_settings import load_terrain_settings, terrain_settings_from
 from terrain_fixture import (
     TileServer,
@@ -28,8 +29,22 @@ from terrain_fixture import (
     tiles_over,
 )
 
-JAPAN = Area("tiny-tokyo", "A tiny box in Tokyo", Box(139.7500, 35.6800, 139.7520, 35.6815))
-BOSTON = Area("tiny-boston", "A tiny box in Boston", Box(-71.0700, 42.3550, -71.0680, 42.3565))
+JAPAN = Area(
+    "tiny-tokyo",
+    "A tiny box in Tokyo",
+    Box(139.7500, 35.6800, 139.7520, 35.6815),
+    (139.7510, 35.68075),
+    (150.0, 120.0),
+)
+BOSTON = Area(
+    "tiny-boston",
+    "A tiny box in Boston",
+    Box(-71.0700, 42.3550, -71.0680, 42.3565),
+    (-71.0690, 42.35575),
+    (150.0, 120.0),
+)
+# the tests' tiles: 100 m, so that the tiny areas take four tiles
+TILES = TileSettings(size_m=100.0)
 NOW = dt.datetime(2099, 1, 2, 3, 4, 5, tzinfo=dt.UTC)
 QUICK = FetchSettings(type_retries=3, pauses_s=(0.0,))
 
@@ -103,14 +118,23 @@ def serve_mapterhorn(
             server.routes[f"/mt/{zoom}/{x}/{y}.webp"] = terrarium_webp(np.full(lon.shape, 5.0))
 
 
-def run(server: TileServer, tmp_path: Path, areas: list[Area], **kw: object) -> list[Path]:
+def run(
+    server: TileServer,
+    tmp_path: Path,
+    areas: list[Area],
+    tiles: TileSettings = TILES,
+    now: Callable[[], dt.datetime] = lambda: NOW,
+    **kw: object,
+) -> list[Path]:
     settings = terrain_settings_from(tomllib.loads(settings_text(server.base, **kw)))  # type: ignore[arg-type]
     return fetch_terrain(
         areas,
         data_dir=tmp_path,
         settings=settings,
         fetch_settings=QUICK,
-        now=lambda: NOW,
+        tiles=tiles,
+        unit_m=0.1,
+        now=now,
         sleep=lambda _: None,
         log=lambda _: None,
     )
@@ -212,6 +236,73 @@ def test_existing_fetch_is_kept_unless_forced(server: TileServer, tmp_path: Path
     count = len(server.requests)
     assert run(server, tmp_path, [JAPAN]) == []
     assert len(server.requests) == count
+
+
+def test_tiles_named_in_the_manifest(server: TileServer, tmp_path: Path) -> None:
+    """Scenario: Tiles named in the manifest (the tiny area; Kamikōchi's 100 tiles below)."""
+    serve_gsi(server, box_of(JAPAN))
+    [folder] = run(server, tmp_path, [JAPAN])
+    named = manifest(folder)["area_tiles"]
+    assert named["mode"] == "point" and named["size_m"] == 100.0
+    [grid] = named["grids"]
+    assert sorted(map(tuple, grid["tiles"])) == [(-1, -1), (-1, 0), (0, -1), (0, 0)]
+    assert grid["system"]["longitude_of_origin"] == 139.751
+
+
+def test_area_grown_after_a_fetch(server: TileServer, tmp_path: Path) -> None:
+    """Scenario: Area grown after a fetch."""
+    serve_gsi(server, box_of(JAPAN))
+    run(server, tmp_path, [JAPAN])
+    grown = Area(JAPAN.key, JAPAN.name, JAPAN.box, JAPAN.anchor, (250.0, 120.0))
+    [folder] = run(server, tmp_path, [grown])
+    [grid] = manifest(folder)["area_tiles"]["grids"]
+    assert {i for i, _ in grid["tiles"]} == {-2, -1, 0, 1}
+
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+def project_settings():  # noqa: ANN201
+    return load_terrain_settings(REPO / "terrain.toml")
+
+
+def test_area_smaller_than_its_tiles() -> None:
+    """Scenario: Area smaller than its tiles."""
+    area = Area(
+        "small", "Small", Box(139.73, 35.67, 139.77, 35.69), (139.75, 35.68), (2500.0, 2500.0)
+    )
+    region = fetched_region(area, TileSettings(size_m=1000.0), 0.1, project_settings())
+    [grid] = region.tiles["grids"]
+    assert sorted(map(tuple, grid["tiles"])) == [(i, j) for i in range(-2, 2) for j in range(-2, 2)]
+    west, south, east, north = region.box()
+    # 4 x 4 km of tiles plus the sampling margin of 50 m on each side
+    assert (east - west) * 90_400 == pytest.approx(4100, abs=20)
+    assert (north - south) * 110_950 == pytest.approx(4100, abs=20)
+
+
+@pytest.mark.parametrize("key", ["tokyo", "kamikochi", "boston"])
+def test_test_area(key: str) -> None:
+    """Scenarios: Test area; Tiles named in the manifest (Kamikōchi)."""
+    import shapely
+
+    from citybake.terrain import metres_per_degree
+
+    area = load_area(REPO / "areas", key)
+    region = fetched_region(area, TileSettings(size_m=1000.0), 0.1, project_settings())
+    [grid] = region.tiles["grids"]
+    assert len(grid["tiles"]) == 100
+    assert {i for i, _ in grid["tiles"]} == set(range(-5, 5))
+    # the area's outline in degrees (its edges, straight in metres, bend in degrees)
+    lon, lat = (
+        np.array(v) for v in zip(*shapely.get_coordinates(area.outline()).tolist(), strict=True)
+    )
+    m_x, m_y = metres_per_degree((float(lat.min()) + float(lat.max())) / 2)
+    west, south, east, north = region.box()
+    margin = 50.0
+    assert -0.01 <= (float(lon.min()) - west) * m_x - margin < 1.0
+    assert -0.01 <= (east - float(lon.max())) * m_x - margin < 1.0
+    assert -0.01 <= (float(lat.min()) - south) * m_y - margin < 1.0
+    assert -0.01 <= (north - float(lat.max())) * m_y - margin < 1.0
 
 
 # ----------------------------------------------------------------------------- settings

@@ -1,9 +1,11 @@
 """The building layer: Overture buildings to the city file's `buildings` layer.
 
-Kept: not underground, bounding-box centre inside the map box, footprint at least the
-minimum area. Holes below the minimum hole area are closed. Height: `height`, else floors
-times the floor height, else the class default, else the fallback; the source is stored.
-The group code (the layer's `kind`) comes from the subtype first, then the class.
+Kept: not underground, footprint at least the minimum area (measured in projected metres on
+the whole footprint). Holes below the minimum hole area are closed. A building is finished
+whole (simplified, rounded, cleaned, validated, wound); the tile owning the centre of its box
+takes it (`citybake.tiles`). Height: `height`, else floors times the floor height, else the
+class default, else the fallback; the source is stored. The group code (the layer's `kind`)
+comes from the subtype first, then the class.
 """
 
 from __future__ import annotations
@@ -14,19 +16,19 @@ from typing import Any
 import numpy as np
 import shapely
 
+from citybake.figures import Values, counts, summary
 from citybake.geometry import (
     DROP_INVALID,
-    DROP_OUTSIDE,
     DROP_WRONG_TYPE,
     MULTIPOLYGON,
     POLYGON,
+    densify,
     finish_polygons,
-    inside_by_box_centre,
     round_half_away,
     simple_parts,
 )
-from citybake.layers.base import LayerOutput, RawLayer
-from citybake.projection import LocalProjection
+from citybake.layers.base import KEPT, LayerOutput, RawLayer
+from citybake.projection import AreaProjection
 from citybake.settings import BakeSettings
 from citybake.timing import StepTimer
 
@@ -48,7 +50,7 @@ COLUMNS = (
 
 DROP_UNDERGROUND = "underground"
 DROP_SMALL = "below minimum area"
-DROP_REASONS = (DROP_UNDERGROUND, DROP_WRONG_TYPE, DROP_OUTSIDE, DROP_SMALL, DROP_INVALID)
+DROP_REASONS = (DROP_UNDERGROUND, DROP_WRONG_TYPE, DROP_SMALL, DROP_INVALID)
 
 # Height source codes of the format
 SOURCE_UNKNOWN, SOURCE_MEASURED, SOURCE_FLOORS, SOURCE_CLASS, SOURCE_FALLBACK = 0, 1, 2, 3, 4
@@ -205,46 +207,45 @@ def to_decimetres(metres: np.ndarray) -> np.ndarray:
     return np.clip(round_half_away(np.nan_to_num(metres, nan=0.0), 0.1), 0, 65535).astype(np.uint16)
 
 
-def close_small_holes(parts: np.ndarray, min_area: float) -> tuple[np.ndarray, int]:
-    """Polygons with holes smaller than `min_area` removed, and how many were removed."""
+def close_small_holes(parts: np.ndarray, min_area: float) -> tuple[np.ndarray, np.ndarray]:
+    """Polygons with holes smaller than `min_area` removed, and how many each lost."""
     out = parts.copy()
-    removed = 0
+    removed = np.zeros(len(parts), dtype=np.int64)
     with_holes = np.flatnonzero(shapely.get_num_interior_rings(parts) > 0)
     for index in with_holes:
         polygon = parts[index]
         holes = list(polygon.interiors)
         keep = [h for h in holes if shapely.Polygon(h).area >= min_area]
         if len(keep) != len(holes):
-            removed += len(holes) - len(keep)
+            removed[index] = len(holes) - len(keep)
             out[index] = shapely.Polygon(polygon.exterior, keep)
     return out, removed
 
 
 def bake(
-    raw: RawLayer, projection: LocalProjection, settings: BakeSettings, timer: StepTimer
+    raw: RawLayer, projection: AreaProjection, settings: BakeSettings, timer: StepTimer
 ) -> LayerOutput:
     s = settings.buildings
-    read = raw.rows
-    dropped: Counter[str] = Counter({reason: 0 for reason in DROP_REASONS})
+    reasons = np.full(raw.rows, KEPT, dtype=object)
     with timer.step("decode"):
         decoded = shapely.from_wkb(raw.column("geometry_wkb"))
+    with timer.step("densify"):
+        dense = densify(decoded)
     with timer.step("project"):
-        projected = shapely.transform(decoded, projection.forward_coords)
-    with timer.step("clip"):
+        projected = shapely.transform(dense, projection.forward_coords)
+    with timer.step("filter"):
         underground = raw.flag("is_underground")
         right_type = np.isin(shapely.get_type_id(projected), (POLYGON, MULTIPOLYGON))
-        inside = inside_by_box_centre(projected, projection)
-        dropped[DROP_UNDERGROUND] = int(underground.sum())
-        dropped[DROP_WRONG_TYPE] = int((~underground & ~right_type).sum())
-        dropped[DROP_OUTSIDE] = int((~underground & right_type & ~inside).sum())
-        candidates = np.flatnonzero(~underground & right_type & inside)
-    with timer.step("filter"):
+        reasons[underground] = DROP_UNDERGROUND
+        reasons[~underground & ~right_type] = DROP_WRONG_TYPE
+        candidates = np.flatnonzero(~underground & right_type)
         area = shapely.area(projected[candidates])
         big = area >= s.min_area_m2
-        dropped[DROP_SMALL] = int((~big).sum())
+        reasons[candidates[~big]] = DROP_SMALL
         candidates = candidates[big]
         parts, part_feature = simple_parts(projected[candidates], POLYGON)
-        parts, holes_closed = close_small_holes(parts, s.min_hole_area_m2)
+        parts, holes_removed = close_small_holes(parts, s.min_hole_area_m2)
+        holes_closed = np.bincount(part_feature, weights=holes_removed, minlength=len(candidates))
         rings_before = shapely.get_num_interior_rings(parts) + 1
         vertices_before = np.bincount(
             part_feature,
@@ -254,11 +255,11 @@ def bake(
     geometry, kept, fallback = finish_polygons(
         parts, part_feature, len(candidates), settings.unit_m, settings.tolerance(NAME), timer
     )
-    dropped[DROP_INVALID] = int((~kept).sum())
+    reasons[candidates[~kept]] = DROP_INVALID
     rows = candidates[geometry.source_index]
     geometry.source_index = rows
     geometry.fallbacks = int(fallback.sum())
-    height_m, source, class_used = heights(raw, rows, settings)
+    height_m, source, _ = heights(raw, rows, settings)
     min_height = raw.number("min_height")[rows]
     min_height_dm = to_decimetres(
         np.where(np.isfinite(min_height) & (min_height > 0), min_height, 0)
@@ -268,21 +269,36 @@ def bake(
     kind = np.array(
         [group_code(st, c) for st, c in zip(subtypes, classes, strict=True)], dtype=np.int64
     )
+    has_parts = raw.flag("has_parts")[rows]
+    first = raw.first_dataset()[rows]
     vertices_after = np.diff(geometry.vertex_offsets[geometry.part_offsets])
-    figures: dict[str, Any] = {
-        "height_source": {
-            SOURCE_NAMES[code]: int((source == code).sum()) for code in sorted(SOURCE_NAMES)
-        },
-        "data_source": dict(sorted(Counter(str(d) for d in raw.first_dataset()[rows]).items())),
-        "class_default_used": dict(sorted(class_used.items())),
-        "group": {str(code): int((kind == code).sum()) for code in range(10)},
-        "holes_closed": holes_closed,
-        "kept_unsimplified": geometry.fallbacks,
-        "with_parts": int(raw.flag("has_parts")[rows].sum()),
-        "with_lower_height": int((min_height_dm > 0).sum()),
-        "vertices_before_simplification": vertex_figures(vertices_before[kept]),
-        "vertices_after_simplification": vertex_figures(vertices_after),
-    }
+    kept_index = np.flatnonzero(kept)
+    holes_of_kept = holes_closed[kept_index]
+    before_of_kept = vertices_before[kept_index]
+    fell_back = fallback[kept_index]
+
+    def summarise(owned: np.ndarray) -> dict[str, Any]:
+        used = Counter(
+            str(c)
+            for c, src in zip(classes[owned], source[owned].tolist(), strict=True)
+            if src == SOURCE_CLASS
+        )
+        return {
+            "height_source": {
+                SOURCE_NAMES[code]: int((source[owned] == code).sum())
+                for code in sorted(SOURCE_NAMES)
+            },
+            "data_source": counts(str(d) for d in first[owned]),
+            "class_default_used": dict(sorted(used.items())),
+            "group": {str(code): int((kind[owned] == code).sum()) for code in range(10)},
+            "holes_closed": int(holes_of_kept[owned].sum()),
+            "kept_unsimplified": int(fell_back[owned].sum()),
+            "with_parts": int(has_parts[owned].sum()),
+            "with_lower_height": int((min_height_dm[owned] > 0).sum()),
+            "vertices_before_simplification": Values(before_of_kept[owned].astype(np.float64)),
+            "vertices_after_simplification": Values(vertices_after[owned].astype(np.float64)),
+        }
+
     return LayerOutput(
         name=NAME,
         code=CODE,
@@ -292,20 +308,14 @@ def bake(
             "height_dm": to_decimetres(height_m),
             "min_height_dm": min_height_dm,
             "height_source": source,
-            "has_parts": raw.flag("has_parts")[rows],
+            "has_parts": has_parts,
         },
-        read=read,
-        dropped=dict(dropped),
-        figures=figures,
+        reasons=reasons,
+        drop_reasons=DROP_REASONS,
+        summarise=summarise,
     )
 
 
-def vertex_figures(counts: np.ndarray) -> dict[str, float]:
-    if len(counts) == 0:
-        return {"median": 0.0, "mean": 0.0, "p95": 0.0}
-    values = np.asarray(counts, dtype=np.float64)
-    return {
-        "median": float(np.median(values)),
-        "mean": round(float(values.mean()), 3),
-        "p95": float(np.percentile(values, 95)),
-    }
+def vertex_figures(values: np.ndarray) -> dict[str, float]:
+    """Median, mean and 95th percentile of per-feature vertex counts."""
+    return summary(values)

@@ -35,26 +35,48 @@ https://opendatacommons.org/licenses/odbl/1-0/, whether or not it is ever publis
 Some source datasets carry their own licence next to ODbL, for example CC BY 4.0. Their
 credit is part of the line the tool builds.
 
+## Tiles and tile sets
+
+The tool bakes an area as a set of tiles (`data/baked/<area>/`, or grid tiles shared by
+every area in `data/baked/grid/<strip>/`). Every tile (`<i>_<j>.city.parquet`) is a
+database under ODbL 1.0 on its own.
+
+- Each tile carries its own credit line, built from the sources of its own features, and the
+  licence identifier `ODbL-1.0` in its header. The set's `index.json` repeats each tile's
+  credit line and the datasets it names; the side file beside each tile
+  (`<i>_<j>.sources.parquet`) names the sources of each of its features.
+- A set is handed on with its `NOTICE.txt` and `index.json`. The notice holds the ODbL notice
+  with its link, each source dataset with its licence and the features it is the source of
+  in the tiles, the Overture release, the boxes of the fetched data, and how the tiles were
+  made.
+- A tile handed on alone goes with the notice of its set (or of its strip).
+- Everything said above of a city file holds for a tile: it is never encrypted or locked,
+  and whoever shows a map drawn from tiles gives the credit lines of the tiles shown.
+
 ## Terrain files
 
-A terrain file (`<area>.terrain.parquet`) holds ground heights only. It is made from
-elevation tiles (the Geospatial Information Authority of Japan's for areas in Japan,
-Mapterhorn's elsewhere), not from Overture data, and holds no Overture or OpenStreetMap
-data. It is a separate database beside the city file, and each of its elevation sources
-keeps its own licence.
+A terrain file holds ground heights only: a terrain tile (`<i>_<j>.terrain.parquet` beside
+the city tile of the same tile) or a joined terrain file (`<area>.terrain.parquet` beside
+the joined city file). It is made from elevation tiles (the Geospatial Information
+Authority of Japan's for areas in Japan, Mapterhorn's elsewhere), not from Overture data,
+and holds no Overture or OpenStreetMap data. It is a separate database beside the city
+file, and each of its elevation sources keeps its own licence.
 
-- Its header lists every source with its licence, its credit and the grid points it
-  gave, and holds a credit line built from those credits. The credits are not written by
-  hand: they come from one table in the tool, `src/citybake_cli/terrain_sources.toml`,
-  worded as each producer asks (GSI's terms of use, the U.S. Geological Survey's credit
-  page, the licence of the Copernicus DEM), with the page each wording follows.
-- Next to every terrain file the tool writes `<area>.terrain.NOTICE.txt`: each source
-  with its licence, credit, kind and point count, anything else its licence asks (for the
-  Copernicus DEM: the sentence that the Copernicus organisations incur no liability, and
-  that later users are bound by the same obligations), the provider and the date of the
-  fetch, the map box, and how the file was made. A terrain file is handed on with that
-  notice next to it.
-- A map shown with terrain credits the city file's sources and the terrain file's sources,
+- Its header lists every source of its own points with its licence, its credit and the
+  grid points it gave, and holds a credit line built from those credits. The credits are
+  not written by hand: they come from one table in the tool,
+  `src/citybake_cli/terrain_sources.toml`, worded as each producer asks (GSI's terms of
+  use, the U.S. Geological Survey's credit page, the licence of the Copernicus DEM), with
+  the page each wording follows.
+- Beside a set's `index.json` the tool writes `terrain.NOTICE.txt`, covering every terrain
+  tile the index lists, and beside a joined terrain file `<area>.terrain.NOTICE.txt`: each
+  source with its licence, credit, kind and point count (each point counted once), anything
+  else its licence asks (for the Copernicus DEM: the sentence that the Copernicus
+  organisations incur no liability, and that later users are bound by the same
+  obligations), the provider and the date of the fetch, the tiles and the area's box, and
+  how the files were made. A terrain tile is handed on with its set's terrain notice, a
+  joined terrain file with its own notice next to it.
+- A map shown with terrain credits the city files' sources and the terrain files' sources,
   where the people who see it look for credits.
 
 ## No map data in this repository

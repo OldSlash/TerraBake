@@ -1,0 +1,64 @@
+cityterrain-dump 0
+header attribution "Example credit for fine; Example credit for coarse"
+header block_m 10
+header block_min.0 -3
+header block_min.1 -372000
+header blocks_x 1
+header box.0 f64:40327fead0d77701
+header box.1 f64:c040cd9d657013b9
+header box.2 f64:40327ff1e0909b4b
+header box.3 f64:c040cd9a7120d475
+header cell_m 5
+header extent_m.0 -30
+header extent_m.1 -3720000
+header extent_m.2 -20
+header extent_m.3 -3719990
+header first_point.0 -6
+header first_point.1 -744000
+header format "cityterrain"
+header format_version 0
+header height_unit_m f64:3fb999999999999a
+header points_x 3
+header points_y 3
+header provider.fetched "2099-01-01"
+header provider.name "example"
+header provider.version "1"
+header row_groups.0.block 0
+header row_groups.0.crc32 4059394406
+header row_groups.0.length 257
+header row_groups.0.rows 1
+header row_groups.0.start 4
+header settings.cell_m 5
+header settings.height_unit_m f64:3fb999999999999a
+header settings.zstd_level 19
+header sources.0.credit "Example credit for fine"
+header sources.0.datum "Example datum"
+header sources.0.key "fine"
+header sources.0.kind "bare-earth"
+header sources.0.licence "Example licence"
+header sources.0.name "Example elevation fine"
+header sources.0.points 3
+header sources.0.producer "Example producer"
+header sources.0.resolution_m 1
+header sources.1.credit "Example credit for coarse"
+header sources.1.datum "Example datum"
+header sources.1.key "coarse"
+header sources.1.kind "surface"
+header sources.1.licence "Example licence"
+header sources.1.name "Example elevation coarse"
+header sources.1.points 5
+header sources.1.producer "Example producer"
+header sources.1.resolution_m 30
+header system.ellipsoid "WGS84"
+header system.latitude_of_origin 0
+header system.longitude_of_origin f64:4032800000000000
+header system.projection "transverse-mercator"
+header system.scale_factor 1
+header tile.i -3
+header tile.j -372000
+header tile.mode "grid"
+header tile.size_m 10
+header tile.strip 18
+header tool.name "citybake"
+header tool.version "0.1.0"
+block 0 points 3 3 min 0 max 122 sum 887 crc32 2507401541 sources 0:1 1:3 2:5

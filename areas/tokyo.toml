@@ -15,3 +15,9 @@ name = "Tokyo, around the Imperial Palace"
 
 # west, south, east, north in WGS84 degrees
 box = [139.6978, 35.6399, 139.8082, 35.7301]
+
+# The area: 10 x 10 km centred on the anchor (longitude, latitude), in the transverse
+# Mercator of the anchor. The fetch and the bake take the area's tiles; the box above is
+# kept for the terrain commands and the named views.
+anchor = [139.753, 35.685]
+size_m = [10000, 10000]

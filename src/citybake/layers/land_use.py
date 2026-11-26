@@ -4,31 +4,32 @@ Sources: every `land_use` feature the green layer does not take (it keeps the su
 and the class grass), the `land` subtypes shrub, sand, rock and wetland, and the parking
 polygons of `infrastructure` (subtype transit, class parking). Other rows of those types
 are skipped and not counted. Points and lines of a kept kind are dropped and counted. Each
-kind goes through the water path on its own (repair, clip, merge, split), never merged
-with another kind, then the polygon steps with the land use tolerance. A merged polygon is
-credited to every input inside it.
+polygon is repaired, rounded at full detail and given whole with its kind; each tile merges
+the pieces of each kind on its own, never with another kind, and simplifies them with the
+land use tolerance (`citybake.tiles.clip`). A merged polygon is credited to every input
+inside it.
 """
 
 from __future__ import annotations
 
-from collections import Counter
 from typing import Any
 
 import numpy as np
 import shapely
 
+from citybake.figures import Area
 from citybake.geometry import (
-    DROP_OUTSIDE,
+    DROP_INVALID,
     DROP_WRONG_TYPE,
     LINESTRING,
     MULTILINESTRING,
     MULTIPOLYGON,
     POLYGON,
-    finish_polygons,
+    densify,
 )
-from citybake.layers.base import LayerOutput, RawLayer
-from citybake.layers.water import merge_in_box
-from citybake.projection import LocalProjection
+from citybake.layers.base import KEPT, LayerOutput, RawLayer
+from citybake.layers.whole import twice_areas, whole_polygons
+from citybake.projection import AreaProjection
 from citybake.settings import BakeSettings
 from citybake.timing import StepTimer
 from citymap.schema import LAND_USE_KINDS
@@ -44,10 +45,11 @@ COLUMNS_BY_TYPE = {
 }
 COLUMNS = ("id", "geometry_wkb", "subtype", "class", "sources")
 TOLERANCE_KEY = "land_use"
+KINDS = LAND_USE_KINDS  # the kinds a tile's figures are given by
 
 DROP_POINT = "point"
 DROP_LINE = "line"
-DROP_REASONS = (DROP_POINT, DROP_LINE, DROP_WRONG_TYPE, DROP_OUTSIDE)
+DROP_REASONS = (DROP_POINT, DROP_LINE, DROP_WRONG_TYPE, DROP_INVALID)
 
 K = {name: code for code, name in LAND_USE_KINDS.items()}
 GREEN = -1  # left to the green layer
@@ -120,111 +122,87 @@ def kinds_of(raw: RawLayer) -> np.ndarray:
 
 
 def bake(
-    raw: RawLayer, projection: LocalProjection, settings: BakeSettings, timer: StepTimer
+    raw: RawLayer, projection: AreaProjection, settings: BakeSettings, timer: StepTimer
 ) -> LayerOutput:
-    dropped: Counter[str] = Counter()
-    with timer.step("filter"):
-        kind = kinds_of(raw)
-        candidate = kind >= 0
-        read = int(candidate.sum())
+    reasons = np.full(raw.rows, None, dtype=object)
     with timer.step("decode"):
         geometries = shapely.from_wkb(raw.column("geometry_wkb"))
         types = shapely.get_type_id(geometries)
+    with timer.step("filter"):
+        kind = kinds_of(raw)
+        candidate = kind >= 0
         polygon = np.isin(types, (POLYGON, MULTIPOLYGON))
         line = np.isin(types, (LINESTRING, MULTILINESTRING))
         point = np.isin(types, (0, 4))
-        dropped[DROP_POINT] = int((candidate & point).sum())
-        dropped[DROP_LINE] = int((candidate & line).sum())
-        dropped[DROP_WRONG_TYPE] = int((candidate & ~polygon & ~line & ~point).sum())
-    with timer.step("project"):
+        reasons[candidate] = KEPT
+        reasons[candidate & ~polygon & ~line & ~point] = DROP_WRONG_TYPE
+        reasons[candidate & line] = DROP_LINE
+        reasons[candidate & point] = DROP_POINT
         usable = np.flatnonzero(candidate & polygon)
-        projected = shapely.transform(geometries[usable], projection.forward_coords)
-    polygons: list[np.ndarray] = []
-    owners: list[np.ndarray] = []
-    kinds: list[np.ndarray] = []
-    used_rows: list[np.ndarray] = []
-    per_kind: dict[str, dict[str, Any]] = {}
-    failed = 0
-    repaired = 0
-    for code in sorted(LAND_USE_KINDS):
-        mask = kind[usable] == code
-        if not mask.any():
-            continue
-        m = merge_in_box(projected[mask], usable[mask], projection, timer)
-        dropped[DROP_OUTSIDE] += m.outside
-        failed += int(m.failed)
-        repaired += m.repaired
-        polygons.append(m.polygons)
-        owners.append(m.owner)
-        kinds.append(np.full(len(m.polygons), code, dtype=np.int64))
-        used_rows.append(m.rows)
-        per_kind[LAND_USE_KINDS[code]] = {
-            "read": int((kind == code).sum()),
-            "polygons_into_merge": m.pieces,
-            "polygons_out_of_merge": len(m.polygons),
-            "outside_the_map_box": m.outside,
-            "failed_merge": m.failed,
-            "area_km2_after_clipping": round(m.area_clipped / 1e6, 4),
-            "area_km2_after_merging": round(m.area_merged / 1e6, 4),
-        }
-    merged = np.concatenate(polygons) if polygons else np.zeros(0, dtype=object)
-    owner = np.concatenate(owners) if owners else np.zeros(0, dtype=np.int64)
-    merged_kind = np.concatenate(kinds) if kinds else np.zeros(0, dtype=np.int64)
-    geometry, kept, fallback = finish_polygons(
-        merged,
-        np.arange(len(merged), dtype=np.int64),
-        len(merged),
-        settings.unit_m,
-        settings.tolerance(TOLERANCE_KEY),
-        timer,
-    )
-    out_kind = merged_kind[geometry.source_index]
-    geometry.source_index = owner[geometry.source_index]
-    geometry.fallbacks = int(fallback.sum())
-    for code in sorted(LAND_USE_KINDS):
-        entry = per_kind.get(LAND_USE_KINDS[code])
-        if entry is None:
-            continue
-        entry["written"] = int((out_kind == code).sum())
-        entry["dropped_after_merge"] = int(((merged_kind == code) & ~kept).sum())
-    all_rows = np.concatenate(used_rows) if used_rows else np.zeros(0, dtype=np.int64)
+    with timer.step("densify"):
+        dense = densify(geometries[usable])
+    with timer.step("project"):
+        projected = shapely.transform(dense, projection.forward_coords)
+    whole = whole_polygons(projected, settings.unit_m, timer)
+    reasons[usable[~whole.kept]] = DROP_INVALID
+    geometry = whole.geometry
+    repaired = whole.repaired[geometry.source_index]
+    geometry.source_index = usable[geometry.source_index]
+    out_kind = kind[geometry.source_index]
+    areas = twice_areas(geometry)
+    unit = settings.unit_m
     raw_type = raw.text("raw_type") if "raw_type" in raw.values else np.full(raw.rows, RAW_TYPE)
-    other = Counter(
-        f"{st}/{c}"
-        for st, c, k in zip(raw.text("subtype"), raw.text("class"), kind, strict=True)
-        if k == K["other"]
+    subtype = raw.text("subtype")
+    cls = raw.text("class")
+    read_by = np.array(
+        [
+            f"{t}/{st}/{c}" if used else None
+            for t, st, c, used in zip(raw_type, subtype, cls, candidate, strict=True)
+        ],
+        dtype=object,
     )
-    figures: dict[str, Any] = {
-        "read_by_type_subtype_class": _read_by(raw, raw_type, candidate),
-        "skipped_as_green": int((kind == GREEN).sum()),
-        "skipped_not_land_use": int((kind == SKIP).sum()),
-        "by_kind": per_kind,
-        "failed_merges": failed,
-        "repaired_before_merge": repaired,
-        "kind_0_by_subtype_and_class": dict(sorted(other.items())),
-        "kept_unsimplified": geometry.fallbacks,
-        "holes": int((geometry.roles == 1).sum()),
-    }
+    read_kind = np.array(
+        [LAND_USE_KINDS[int(k)] if k >= 0 else None for k in kind.tolist()], dtype=object
+    )
+    skipped = np.array(
+        [
+            "as green" if k == GREEN else "not land use" if k == SKIP else None
+            for k in kind.tolist()
+        ],
+        dtype=object,
+    )
+    other = np.array(
+        [
+            f"{st}/{c}" if k == K["other"] else None
+            for st, c, k in zip(subtype, cls, kind, strict=True)
+        ],
+        dtype=object,
+    )
+
+    def summarise(owned: np.ndarray) -> dict[str, Any]:
+        return {
+            "written_by_kind": {
+                LAND_USE_KINDS[code]: int((out_kind[owned] == code).sum())
+                for code in sorted(set(out_kind[owned].tolist()))
+            },
+            "repaired_before_merge": int(repaired[owned].sum()),
+            "area_km2_inputs": Area(int(areas[owned].sum()), unit),
+        }
+
     return LayerOutput(
         name=NAME,
         code=CODE,
         geometry=geometry,
         kind=out_kind,
         columns={},
-        read=read,
-        dropped=dict(dropped),
-        figures=figures,
-        accounted=len(all_rows),
-        source_rows=all_rows,
+        reasons=reasons,
+        drop_reasons=DROP_REASONS,
+        labels={
+            "read_by_type_subtype_class": read_by,
+            "read_by_kind": read_kind,
+            "skipped": skipped,
+            "kind_0_by_subtype_and_class": other,
+        },
+        summarise=summarise,
+        tolerance_m=settings.tolerance(TOLERANCE_KEY),
     )
-
-
-def _read_by(raw: RawLayer, raw_type: np.ndarray, candidate: np.ndarray) -> dict[str, int]:
-    keys = Counter(
-        f"{t}/{st}/{c}"
-        for t, st, c, used in zip(
-            raw_type, raw.text("subtype"), raw.text("class"), candidate, strict=True
-        )
-        if used
-    )
-    return dict(sorted(keys.items()))

@@ -1,7 +1,7 @@
 # 3DMap
 
 The code is under the MIT licence ([LICENSE](LICENSE)).
-Every city file it bakes from Overture Maps data is a database under ODbL 1.0 ([DATA-LICENSE.md](DATA-LICENSE.md)).
+Every city file or tile it bakes from Overture Maps data is a database under ODbL 1.0 ([DATA-LICENSE.md](DATA-LICENSE.md)).
 An optional terrain file beside it carries the licences and credits of its elevation sources.
 
 Each baked file carries a credit line built from the sources of its own data, in this form:
@@ -14,9 +14,9 @@ Data: ODbL 1.0
 
 ## What this is
 
-3DMap (a working name) bakes open map data into one small binary file per city and draws
-it as a navigable 3D map: extruded building footprints, roads, rail, bridges and water. The
-data is [Overture Maps](https://overturemaps.org/). The work is a proof of concept: the
+3DMap (a working name) bakes open map data into tiles of small binary files, any area as a
+set of tiles, or one file per area joined from them, and draws them as a navigable 3D map:
+extruded building footprints, roads, rail, bridges and water. The data is [Overture Maps](https://overturemaps.org/). The work is a proof of concept: the
 format and the bake are libraries; the command `citybake` is a thin layer over them.
 
 - `src/citymap/`: the city file format (types, writer, reader).

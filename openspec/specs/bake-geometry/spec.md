@@ -8,41 +8,6 @@ reproducible.
 
 ## Requirements
 
-### Requirement: Local projection from the south-west corner
-
-Coordinates SHALL be projected to a local plane in metres with the WGS84 meridian and
-prime-vertical radii taken at the latitude of the map box's centre, counted from the
-box's south-west corner, x east and y north. The metres per degree of longitude and of
-latitude SHALL be part of the output, so that a reader converts back without the radii.
-
-#### Scenario: Corner at zero
-
-- **WHEN** the south-west corner of the box is projected
-- **THEN** its coordinates are (0, 0), and every point inside the box has x ≥ 0 and
-  y ≥ 0
-
-#### Scenario: Distances agree with the ellipsoid
-
-- **WHEN** a thousand random point pairs inside a 10 km box are projected
-- **THEN** the planar distance of each pair differs from its geodesic distance on the
-  WGS84 ellipsoid by less than 0.1 %
-
-#### Scenario: Round trip
-
-- **WHEN** a point is projected and converted back with the stored metres per degree
-- **THEN** it differs from the original by less than one millionth of a degree
-
-### Requirement: Trigonometry only for the constants
-
-The projection SHALL evaluate trigonometric functions only for the constants of the map
-box; each vertex SHALL be converted with multiplications and additions only, so that
-the result is the same on every platform.
-
-#### Scenario: Same result twice
-
-- **WHEN** the same input is projected twice
-- **THEN** every output coordinate is bit-identical
-
 ### Requirement: Rounding to the unit
 
 Projected coordinates SHALL be rounded to the coordinate unit by rounding to the nearest
@@ -52,23 +17,6 @@ integer with halves away from zero.
 
 - **WHEN** coordinates of 0.05 m and 0.15 m are rounded with a unit of 0.1 m
 - **THEN** they become 1 and 2 units, not the even neighbours 0 and 2
-
-### Requirement: Clipping by layer
-
-Lines SHALL be cut at the map box. Area layers other than buildings SHALL be intersected
-with the box. A building SHALL be kept whole when the centre of its bounding box lies
-inside the box, and dropped otherwise.
-
-#### Scenario: Building on the edge
-
-- **WHEN** a building's bounding-box centre lies inside the box but part of its outline
-  lies outside
-- **THEN** the building is kept with its whole outline
-
-#### Scenario: Line leaving the box
-
-- **WHEN** a line runs from inside the box to outside it
-- **THEN** it ends at the box edge
 
 ### Requirement: Simplification keeps protected vertices
 
@@ -107,3 +55,87 @@ outer or hole. A MultiPolygon SHALL stay one feature with several outer rings.
 - **WHEN** a polygon with one courtyard is baked
 - **THEN** its outer ring runs counter-clockwise with role outer, followed by its hole
   running clockwise with role hole
+
+### Requirement: Transverse Mercator around the anchor
+
+Coordinates SHALL be projected with the transverse Mercator of EPSG method 9807 on the
+WGS84 ellipsoid (a = 6 378 137 m, 1/f = 298.257223563), with its central meridian through
+the area's anchor, its natural origin at the anchor, scale 1 and no false easting or
+northing: x is the easting and y the northing from the anchor, in metres.
+
+#### Scenario: Anchor at zero
+
+- **WHEN** the anchor of an area is projected
+- **THEN** its coordinates are (0, 0)
+
+#### Scenario: Along the central meridian
+
+- **WHEN** a point on the anchor's meridian, 1 000 m north of the anchor along the
+  meridian as `geographiclib` measures it, is projected
+- **THEN** it lies at x = 0 and within 1 mm of y = 1 000 m
+
+#### Scenario: Distances agree with the ellipsoid
+
+- **WHEN** 1 000 seeded random point pairs inside each test area's extent are projected
+- **THEN** the planar distance of each pair differs from its geodesic distance on the
+  WGS84 ellipsoid (`geographiclib`) by less than 1 µm per metre
+
+#### Scenario: Wide area
+
+- **WHEN** point pairs 1 km apart east to west, 50 km east of the anchor of Bangkok, are
+  projected
+- **THEN** their planar distance exceeds the geodesic one by less than 3.2 cm per km, and
+  pairs on the anchor's meridian 250 km north of it differ by less than 1 mm per km
+
+#### Scenario: Round trip
+
+- **WHEN** a point within 1° of the anchor is projected and converted back with the
+  inverse projection
+- **THEN** it differs from the original by less than 1e-9 degree
+
+### Requirement: Our own functions on the way to a file
+
+Every sine, cosine, tangent, arctangent, arcsine, exponent, logarithm, hyperbolic function
+or inverse hyperbolic function whose result reaches a baked file SHALL be the project's
+own, computed with IEEE 754 addition, subtraction, multiplication, division and square
+root only, with fixed argument reduction and a fixed order of operations. Norms SHALL be
+the square root of the sum of squares. Constants of the area SHALL be computed the same
+way.
+
+#### Scenario: Pinned bits
+
+- **WHEN** the tests evaluate each of these functions and the forward and inverse
+  projection on their fixed set of seeded inputs
+- **THEN** the bit patterns of the results equal those recorded in the tests, on Windows
+  and on Linux
+
+#### Scenario: No library function in the bake path
+
+- **WHEN** a module of `citybake`, or of the area files, bake or terrain commands, calls a
+  trigonometric, hyperbolic, exponential or logarithmic function of Python's `math` or of
+  NumPy, `hypot`, `dist`, `pow` or `**` with an exponent other than an integer literal
+- **THEN** the test that reads those modules fails, naming the module and the line
+
+#### Scenario: Close to the system's own
+
+- **WHEN** each of our functions is compared with Python's `math` on seeded inputs over
+  the range the bake uses it in
+- **THEN** no result differs by more than 4 units in the last place
+
+### Requirement: Long edges densified
+
+Before projection, every edge of a line or ring whose ellipsoid length exceeds 1 000 m
+SHALL be divided, in degrees, into the fewest equal pieces no longer than 1 000 m, the new
+vertices interpolated linearly in longitude and latitude. Simplification MAY remove them
+again where the bend stays within the layer's tolerance.
+
+#### Scenario: Edge of 2.5 km
+
+- **WHEN** a water line has one edge 2 500 m long
+- **THEN** it is projected as three pieces, whose new vertices lie on the line that is
+  straight in degrees
+
+#### Scenario: Short edges untouched
+
+- **WHEN** every edge of a building is shorter than 1 000 m
+- **THEN** no vertex is added to it

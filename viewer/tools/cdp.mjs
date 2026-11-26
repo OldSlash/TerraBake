@@ -1,7 +1,7 @@
 // A minimal DevTools-protocol client and browser starter, with Node's built-in WebSocket
 // and fetch. No package.
 
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -32,8 +32,38 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
  * Start the browser without a window. `software` asks for the SwiftShader renderer.
  * Returns { port, close }.
  */
+// The prefix of the temporary profile folder of every browser this tool starts, by which a
+// browser left behind by an interrupted run is recognised and closed at the next start.
+export const PROFILE_PREFIX = 'citymap-shoot-'
+
+/** Kill a process and every process it started (Windows: the whole tree). */
+export function killTree (pid) {
+  if (!pid) return
+  if (process.platform === 'win32') {
+    spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
+  } else {
+    try { process.kill(pid, 'SIGKILL') } catch { /* already gone */ }
+  }
+}
+
+/** Close browsers that earlier runs of this tool left running (a run stopped from outside
+ * cannot close its own); they are recognised by the profile folder in their command line.
+ * One run at a time is assumed, as one agent works in a checkout at a time. */
+export function closeLeftBrowsers () {
+  if (process.platform === 'win32') {
+    const script = `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*--user-data-dir=*${PROFILE_PREFIX}*' -and $_.CommandLine -notlike '*--type=*' } | ForEach-Object { $_.ProcessId }`
+    const found = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', windowsHide: true })
+    for (const line of (found.stdout || '').split(/\s+/)) {
+      const pid = Number(line.trim())
+      if (pid > 0) killTree(pid)
+    }
+  } else {
+    spawnSync('pkill', ['-f', `--user-data-dir=.*${PROFILE_PREFIX}`], { stdio: 'ignore' })
+  }
+}
+
 export async function startBrowser (path, { software = false } = {}) {
-  const profile = mkdtempSync(join(tmpdir(), 'citymap-shoot-'))
+  const profile = mkdtempSync(join(tmpdir(), PROFILE_PREFIX))
   const args = [
     '--headless=new',
     '--remote-debugging-port=0',
@@ -64,12 +94,22 @@ export async function startBrowser (path, { software = false } = {}) {
     child.on('exit', code => reject(new Error(`browser exited with code ${code} before DevTools was ready`)))
   })
   port = await Promise.race([found, sleep(20000).then(() => { throw new Error('browser did not start within 20 s') })])
+  let closed = false
   async function close () {
-    child.kill()
+    if (closed) return
+    closed = true
+    killTree(child.pid)
     await sleep(500)
     try { rmSync(profile, { recursive: true, force: true }) } catch { /* the profile folder is temporary */ }
   }
-  return { port, close }
+  // the browser and its renderer and GPU processes go with this process, whatever ends it
+  // short of a forced kill (that case is caught by `closeLeftBrowsers` at the next start)
+  const onExit = () => { if (!closed) killTree(child.pid) }
+  process.once('exit', onExit)
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
+    process.once(signal, () => { onExit(); process.exit(130) })
+  }
+  return { port, close, pid: child.pid }
 }
 
 /** Open a new page target and connect to it. */

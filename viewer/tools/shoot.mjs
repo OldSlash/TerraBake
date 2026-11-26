@@ -1,18 +1,25 @@
 // The screenshot tool. Starts an installed Chromium-based browser without a window, opens
 // each named view of each baked area in the viewer, waits for the page's ready mark, and
-// saves a PNG with three automatic checks (blank, credit strip, same picture after a
-// reload). No package is installed: Node's WebSocket and fetch talk DevTools.
+// saves a PNG with two automatic checks (blank, same picture after a reload). The page
+// draws no credit or hash; shots.json records the SHA-256 of the city file (and of the
+// terrain file) each shot shows. No package is installed: Node's WebSocket and fetch talk
+// DevTools.
 //
 //   node viewer/tools/shoot.mjs --all [--colour height-source] [--layers buildings]
 //   node viewer/tools/shoot.mjs --area tokyo --view palace-moats
 //   options: --base http://localhost:8000  --browser <path>  --run <name>
 //            --timeout 60  --compare <folder of accepted images>  --no-repeat
 //            --hide footway,path  --terrain (the map draped on the area's terrain file)
-//            --markings (road markings drawn)
+//            --markings (road markings drawn)  --set (the area's tile set, `set` in
+//            views.json, instead of its joined file; the same picture names; with
+//            --terrain on its terrain tiles)  --tiles (the borders of the loaded tiles
+//            drawn, &tiles=1)
 //
-// --compare counts the pixels that differ from the accepted image of the same name, above
-// the credit strip (whose hash and credit line change with every bake); any difference
-// there fails the view.
+// --compare counts the pixels that differ from the accepted image of the same name, over
+// the whole picture; any difference fails the view. With --set the counters box is left
+// out of the comparison (its rectangle read from the page): a set's polygon pieces take
+// other numbers of triangles and bytes than its joined file's polygons by construction;
+// shots.json records the counters of every shot, so the draw calls are compared as numbers.
 //
 // Serve the repository first: python -m http.server 8000 (from the repository root).
 // Writes data/screens/<run>/<area>-<view>[-<colour>].png and shots.json; exits 1 when a
@@ -22,8 +29,8 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { findBrowser, startBrowser, openPage } from './cdp.mjs'
-import { decodePng, isBlank, creditStripFilled, pixelDifference } from './png.mjs'
+import { findBrowser, startBrowser, openPage, closeLeftBrowsers } from './cdp.mjs'
+import { decodePng, isBlank, pixelDifference } from './png.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repo = resolve(here, '..', '..')
@@ -32,7 +39,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 export const VIEWPORT = { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false }
 
 export function parseArgs (argv) {
-  const args = { all: false, area: null, view: null, colour: 'default', layers: null, hide: null, base: 'http://localhost:8000', browser: null, run: null, timeout: 60, compare: null, repeat: true, terrain: false, markings: false }
+  const args = { all: false, area: null, view: null, colour: 'default', layers: null, hide: null, base: 'http://localhost:8000', browser: null, run: null, timeout: 60, compare: null, repeat: true, terrain: false, markings: false, set: false, tiles: false }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     const value = () => {
@@ -53,21 +60,25 @@ export function parseArgs (argv) {
     else if (a === '--no-repeat') args.repeat = false
     else if (a === '--terrain') args.terrain = true
     else if (a === '--markings') args.markings = true
+    else if (a === '--set') args.set = true
+    else if (a === '--tiles') args.tiles = true
     else throw new Error(`unknown option ${a}`)
   }
   if (!args.all && !args.area) throw new Error('give --all or --area <name>')
   return args
 }
 
-// Every (area, view) to shoot: areas with a baked file, all their views or the one asked.
+// Every (area, view) to shoot: areas with a baked file (with --set, a baked set), all their
+// views or the one asked.
 export function plan (views, args, fileExists) {
   const shots = []
   for (const [area, entry] of Object.entries(views)) {
     if (args.area && area !== args.area) continue
-    if (!fileExists(entry.file)) continue
+    const file = args.set ? entry.set : entry.file
+    if (!file || !fileExists(file)) continue
     for (const view of Object.keys(entry.views)) {
       if (args.view && view !== args.view) continue
-      shots.push({ area, view, file: entry.file })
+      shots.push({ area, view, file })
     }
   }
   return shots
@@ -84,6 +95,7 @@ export function shotUrl (shot, args) {
   if (args.hide) params.set('hide', args.hide)
   if (args.terrain) params.set('terrain', '1')
   if (args.markings) params.set('markings', '1')
+  if (args.tiles) params.set('tiles', '1')
   return `${args.base}/viewer/index.html?${params}`
 }
 
@@ -123,9 +135,10 @@ async function shootOnce (page, url, timeoutMs) {
   const ms = Date.now() - started
   if (state !== 'ready' && state !== 'failed') state = 'timeout'
   const viewer = JSON.parse(await evaluate(page, 'JSON.stringify(window.viewerState || null)') || 'null')
-  const stripTop = await evaluate(page, 'Math.floor(document.getElementById("strip").getBoundingClientRect().top)')
+  const box = 'JSON.stringify((() => { const e = document.getElementById("counters"); if (!e || e.hidden) return null; const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } })())'
+  const counters = JSON.parse(await evaluate(page, box) || 'null')
   const shot = await page.send('Page.captureScreenshot', { format: 'png' })
-  return { state, ms, viewer, stripTop, png: Buffer.from(shot.data, 'base64') }
+  return { state, ms, viewer, counters, png: Buffer.from(shot.data, 'base64') }
 }
 
 async function main () {
@@ -137,6 +150,7 @@ async function main () {
   const out = join(repo, 'data', 'screens', run)
   mkdirSync(out, { recursive: true })
   const browserPath = findBrowser(args.browser)
+  closeLeftBrowsers()
   let software = false
   let browser = await startBrowser(browserPath, { software })
   const records = []
@@ -158,7 +172,7 @@ async function main () {
         first = await shootOnce(page, url, args.timeout * 1000)
       }
       const image = decodePng(first.png)
-      const checks = { blank: isBlank(image), creditStrip: creditStripFilled(image) }
+      const checks = { blank: isBlank(image) }
       if (args.repeat) {
         const second = await shootOnce(page, url, args.timeout * 1000)
         checks.repeatDifference = pixelDifference(image, decodePng(second.png))
@@ -168,6 +182,8 @@ async function main () {
       const record = {
         file: name,
         sha256: createHash('sha256').update(first.png).digest('hex'),
+        cityFile: first.viewer?.file || null,
+        citySha256: first.viewer?.sha256 || null,
         area: shot.area,
         view: shot.view,
         url,
@@ -176,37 +192,47 @@ async function main () {
         renderer: first.viewer?.renderer || null,
         software,
         counters: first.viewer?.counters || null,
-        stripTop: first.stripTop,
         error: first.viewer?.error || null,
         consoleErrors: errors,
         checks,
         terrain: args.terrain,
-        markings: args.markings
+        markings: args.markings,
+        set: args.set,
+        tiles: args.tiles
       }
-      if (args.terrain) {
+      if (args.set) {
+        record.index = first.viewer?.file || null
+        record.indexSha256 = first.viewer?.sha256 || null
+        record.tilesLoaded = first.viewer?.tiles ? first.viewer.tiles.loaded.length : null
+      }
+      if (args.terrain && args.set) {
+        // a set's terrain: its index (named above) and the terrain tiles the page loaded
+        record.terrainTilesLoaded = first.viewer?.terrain ? first.viewer.terrain.tiles : null
+        record.terrainSources = first.viewer?.terrain ? first.viewer.terrain.sources : null
+      } else if (args.terrain) {
         const terrainFile = terrainFileOf(shot)
         const path = join(repo, terrainFile)
         record.terrainFile = terrainFile
         record.terrainSha256 = existsSync(path) ? createHash('sha256').update(readFileSync(path)).digest('hex') : null
       }
       if (args.compare) {
-        // the credit strip holds the file's hash and credit line, which change with every
-        // bake: the map above it is what must not change
         const accepted = join(args.compare, name)
         if (existsSync(accepted)) {
           const before = decodePng(readFileSync(accepted))
+          // with --set the counters box is left out
+          const leaveOut = args.set && first.counters ? [first.counters] : []
           record.regression = {
             accepted,
-            differentPixels: pixelDifference(image, before),
-            differentAboveStrip: pixelDifference(image, before, first.stripTop)
+            differentPixels: pixelDifference(image, before, image.height, leaveOut),
+            leftOut: leaveOut
           }
         } else {
           record.regression = { accepted, missing: true }
         }
       }
-      const bad = first.state !== 'ready' || checks.blank || !checks.creditStrip ||
+      const bad = first.state !== 'ready' || checks.blank ||
         (args.repeat && checks.repeatDifference > 0) || errors.length > 0 ||
-        (record.regression && (record.regression.missing || record.regression.differentAboveStrip > 0))
+        (record.regression && (record.regression.missing || record.regression.differentPixels > 0))
       record.passed = !bad
       if (bad) failed++
       records.push(record)

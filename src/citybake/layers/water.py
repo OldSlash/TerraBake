@@ -1,39 +1,32 @@
 """The water layers: Overture water to the city file's `water_areas` and `water_lines`.
 
 Dropped: features of subtype `physical` (they exist for labels and overlap the real
-water) and points. Polygons are projected, intersected with the map box, repaired when
-invalid, and merged into one set, so that pieces meeting at seams become one polygon and
-islands stay holes; the set is split into one feature per polygon and passes the
-polygon steps (simplify, round, clean, validate with the unsimplified fallback, wind). A
-merge that fails keeps the clipped polygons unmerged and is counted. Lines are clipped,
-simplified and stored with the kind of their class.
+water) and points. Polygons are projected, repaired when invalid, rounded at full detail and
+given whole, one feature per input; each tile clips them, merges them all together into one
+set, so that pieces meeting at seams become one polygon and islands stay holes, and
+simplifies them with its border kept (`citybake.tiles.clip`). Lines are simplified, rounded
+and cleaned whole and stored with the kind of their class; the tiles cut them.
 """
 
 from __future__ import annotations
 
-from collections import Counter
-from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 import shapely
-from shapely.errors import GEOSException
 
+from citybake.figures import Area
 from citybake.geometry import (
     DROP_INVALID,
-    DROP_OUTSIDE,
     LINESTRING,
     MULTILINESTRING,
     MULTIPOLYGON,
     POLYGON,
-    bake_lines,
-    clip_to_box,
-    finish_polygons,
-    map_box_m,
-    simple_parts,
+    densify,
 )
-from citybake.layers.base import LayerOutput, RawLayer
-from citybake.projection import LocalProjection
+from citybake.layers.base import KEPT, LayerOutput, RawLayer
+from citybake.layers.whole import twice_areas, whole_lines, whole_polygons
+from citybake.projection import AreaProjection
 from citybake.settings import BakeSettings
 from citybake.timing import StepTimer
 from citymap.schema import WATER_LINE_KINDS
@@ -59,8 +52,7 @@ LINE_KIND_BY_CLASS: dict[str, int] = {
     "fish_pass": KIND_CODES["other"],
     "tidal_channel": KIND_CODES["other"],
 }
-
-_union_all = shapely.union_all  # replaced in tests to force a failed merge
+TYPE_NAMES = {0: "point", 1: "line", 3: "polygon", 4: "point", 5: "line", 6: "polygon"}
 
 
 def line_kind(name: object) -> int:
@@ -74,222 +66,115 @@ def _types(raw: RawLayer) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return geometries, label, shapely.get_type_id(geometries)
 
 
-def merge(clipped: np.ndarray) -> tuple[np.ndarray, bool]:
-    """All clipped polygons merged and split into single polygons; on a geometry error,
-    the clipped polygons themselves. Returns the polygons and whether the merge failed."""
-    try:
-        merged = _union_all(clipped)
-    except GEOSException:
-        parts, _ = simple_parts(clipped, POLYGON)
-        return parts, True
-    parts, _ = simple_parts(np.array([merged], dtype=object), POLYGON)
-    return parts, False
+def _project(geometries: np.ndarray, projection: AreaProjection, timer: StepTimer) -> np.ndarray:
+    with timer.step("densify"):
+        dense = densify(geometries)
+    with timer.step("project"):
+        return shapely.transform(dense, projection.forward_coords)
 
 
-@dataclass
-class Merged:
-    """Polygons of one set after clipping, repair and merging: the single polygons, the
-    input row standing for each, the input rows that went in, and the figures."""
-
-    polygons: np.ndarray
-    owner: np.ndarray
-    rows: np.ndarray
-    outside: int
-    repaired: int
-    pieces: int
-    failed: bool
-    area_in: float
-    area_clipped: float
-    area_merged: float
-
-
-def merge_in_box(
-    polygons: np.ndarray, rows: np.ndarray, projection: LocalProjection, timer: StepTimer
-) -> Merged:
-    """Projected polygons repaired when invalid, intersected with the map box, merged into
-    one set and split into single polygons. Each output polygon is credited to the inputs
-    inside it; the first of them (in row order) stands for it in ids and order."""
-    with timer.step("clip"):
-        valid = shapely.is_valid(polygons)
-        repaired = int((~valid).sum())
-        candidates = polygons.copy()
-        candidates[~valid] = shapely.make_valid(candidates[~valid])
-        area_in = float(shapely.area(candidates).sum()) if len(candidates) else 0.0
-        clipped = clip_to_box(candidates, projection)
-        # keep only the polygon parts of what clipping left
-        parts, part_row = simple_parts(clipped, POLYGON)
-        has_area = np.bincount(part_row, weights=shapely.area(parts), minlength=len(rows)) > 0
-        outside = int((~has_area).sum())
-        rows = rows[has_area]
-        pieces = np.array(
-            [shapely.multipolygons(parts[part_row == i]) for i in np.flatnonzero(has_area)],
-            dtype=object,
-        )
-        area_clipped = float(shapely.area(pieces).sum()) if len(pieces) else 0.0
-    with timer.step("merge"):
-        merged, failed = merge(pieces) if len(pieces) else (np.zeros(0, dtype=object), False)
-        area_merged = float(shapely.area(merged).sum()) if len(merged) else 0.0
-        owner = np.full(len(merged), -1, dtype=np.int64)
-        if len(merged):
-            tree = shapely.STRtree(merged)
-            hits = tree.query(shapely.point_on_surface(pieces), predicate="intersects")
-            for piece, polygon_index in zip(hits[0].tolist(), hits[1].tolist(), strict=True):
-                if owner[polygon_index] < 0 or rows[piece] < owner[polygon_index]:
-                    owner[polygon_index] = rows[piece]
-            # an output polygon no probe point fell in (possible when a merge fails over a
-            # piece that is split) takes the nearest input
-            lost = np.flatnonzero(owner < 0)
-            if len(lost):
-                nearest = shapely.STRtree(pieces).nearest(merged[lost])
-                owner[lost] = rows[nearest]
-    return Merged(
-        merged,
-        owner,
-        rows,
-        outside,
-        repaired,
-        len(pieces),
-        failed,
-        area_in,
-        area_clipped,
-        area_merged,
+def _read_by(raw: RawLayer, types: np.ndarray) -> np.ndarray:
+    """Per row the label of the read figure: its subtype and geometry type."""
+    return np.array(
+        [
+            f"{subtype}/{TYPE_NAMES.get(type_id, 'other')}"
+            for subtype, type_id in zip(raw.text("subtype"), types.tolist(), strict=True)
+        ],
+        dtype=object,
     )
 
 
 def bake_areas(
-    raw: RawLayer, projection: LocalProjection, settings: BakeSettings, timer: StepTimer
+    raw: RawLayer, projection: AreaProjection, settings: BakeSettings, timer: StepTimer
 ) -> LayerOutput:
-    read = raw.rows
-    dropped: Counter[str] = Counter()
+    reasons = np.full(raw.rows, KEPT, dtype=object)
     with timer.step("decode"):
         decoded, label, types = _types(raw)
-    with timer.step("project"):
-        projected = shapely.transform(decoded, projection.forward_coords)
     with timer.step("filter"):
         polygon = np.isin(types, (POLYGON, MULTIPOLYGON))
         line = np.isin(types, (LINESTRING, MULTILINESTRING))
         point = ~polygon & ~line & np.isin(types, (0, 4))
-        dropped[DROP_LABEL] = int(label.sum())
-        dropped[DROP_POINT] = int((~label & point).sum())
-        dropped[DROP_LINE] = int((~label & line).sum())
-        dropped[DROP_WRONG_TYPE] = int((~label & ~polygon & ~line & ~point).sum())
+        reasons[~label & ~polygon & ~line & ~point] = DROP_WRONG_TYPE
+        reasons[~label & line] = DROP_LINE
+        reasons[~label & point] = DROP_POINT
+        reasons[label] = DROP_LABEL
         rows = np.flatnonzero(~label & polygon)
-    m = merge_in_box(projected[rows], rows, projection, timer)
-    dropped[DROP_OUTSIDE] = m.outside
-    rows, merged, owner, failed = m.rows, m.polygons, m.owner, m.failed
-    repaired, area_in, area_clipped, area_merged = (
-        m.repaired,
-        m.area_in,
-        m.area_clipped,
-        m.area_merged,
-    )
-    pieces_count = m.pieces
-    geometry, kept, fallback = finish_polygons(
-        merged,
-        np.arange(len(merged), dtype=np.int64),
-        len(merged),
-        settings.unit_m,
-        settings.tolerance(TOLERANCE_KEY),
-        timer,
-    )
-    invalid_out = int(len(merged) - kept.sum())
-    geometry.source_index = owner[geometry.source_index]
-    geometry.fallbacks = int(fallback.sum())
-    rings = np.diff(geometry.part_offsets)
-    box_area = float(map_box_m(projection).area)
-    figures: dict[str, Any] = {
-        "read_by_subtype_and_type": _by_subtype_and_type(raw, types),
-        "repaired_before_merge": repaired,
-        "polygons_into_merge": pieces_count,
-        "polygons_out_of_merge": len(merged),
-        "failed_merges": int(failed),
-        "polygons_in_failed_merge": pieces_count if failed else 0,
-        "merged_polygons_dropped_no_area_or_invalid": invalid_out,
-        "kept_unsimplified": geometry.fallbacks,
-        "islands": int((geometry.roles == 1).sum()),
-        "with_islands": int(np.sum(rings > 1)),
-        "area_km2": {
-            "inputs": round(area_in / 1e6, 4),
-            "after_clipping": round(area_clipped / 1e6, 4),
-            "after_merging": round(area_merged / 1e6, 4),
-            "box": round(box_area / 1e6, 4),
-        },
-        "areas_consistent": area_merged <= area_clipped * (1 + 1e-9) + 1e-6
-        and area_clipped <= box_area * (1 + 1e-9),
-    }
+    projected = _project(decoded[rows], projection, timer)
+    whole = whole_polygons(projected, settings.unit_m, timer)
+    reasons[rows[~whole.kept]] = DROP_INVALID
+    geometry = whole.geometry
+    repaired = whole.repaired[geometry.source_index]
+    geometry.source_index = rows[geometry.source_index]
+    areas = twice_areas(geometry)
+    unit = settings.unit_m
+
+    def summarise(owned: np.ndarray) -> dict[str, Any]:
+        return {
+            "repaired_before_merge": int(repaired[owned].sum()),
+            "area_km2_inputs": Area(int(areas[owned].sum()), unit),
+        }
+
     return LayerOutput(
         name="water_areas",
         code=3,
         geometry=geometry,
         kind=np.zeros(geometry.feature_count, dtype=np.int64),
         columns={},
-        read=read,
-        dropped=dict(dropped),
-        figures=figures,
-        accounted=len(rows),
-        source_rows=rows,
+        reasons=reasons,
+        drop_reasons=(DROP_LABEL, DROP_POINT, DROP_LINE, DROP_WRONG_TYPE, DROP_INVALID),
+        labels={"read_by_subtype_and_type": _read_by(raw, types)},
+        summarise=summarise,
+        tolerance_m=settings.tolerance(TOLERANCE_KEY),
     )
 
 
 def bake_water_lines(
-    raw: RawLayer, projection: LocalProjection, settings: BakeSettings, timer: StepTimer
+    raw: RawLayer, projection: AreaProjection, settings: BakeSettings, timer: StepTimer
 ) -> LayerOutput:
-    read = raw.rows
-    dropped: Counter[str] = Counter()
+    reasons = np.full(raw.rows, KEPT, dtype=object)
     with timer.step("decode"):
-        _, label, types = _types(raw)
+        decoded, label, types = _types(raw)
     with timer.step("filter"):
         polygon = np.isin(types, (POLYGON, MULTIPOLYGON))
         line = np.isin(types, (LINESTRING, MULTILINESTRING))
         point = ~polygon & ~line & np.isin(types, (0, 4))
-        dropped[DROP_LABEL] = int(label.sum())
-        dropped[DROP_POINT] = int((~label & point).sum())
-        dropped[DROP_POLYGON] = int((~label & polygon).sum())
-        dropped[DROP_WRONG_TYPE] = int((~label & ~polygon & ~line & ~point).sum())
+        reasons[~label & ~polygon & ~line & ~point] = DROP_WRONG_TYPE
+        reasons[~label & polygon] = DROP_POLYGON
+        reasons[~label & point] = DROP_POINT
+        reasons[label] = DROP_LABEL
         rows = np.flatnonzero(~label & line)
-    with timer.step("clip"):
-        geometry = bake_lines(
-            raw.column("geometry_wkb")[rows],
-            projection,
-            settings.unit_m,
-            settings.tolerance(TOLERANCE_KEY),
-        )
-    dropped[DROP_OUTSIDE] = geometry.dropped.get(DROP_OUTSIDE, 0)
-    dropped[DROP_INVALID] = geometry.dropped.get(DROP_INVALID, 0)
-    dropped[DROP_WRONG_TYPE] += geometry.dropped.get(DROP_WRONG_TYPE, 0)
+    projected = _project(decoded[rows], projection, timer)
+    lines = whole_lines(projected, settings.unit_m, settings.tolerance(TOLERANCE_KEY), timer)
+    reasons[rows[lines.right_type & ~lines.kept]] = DROP_INVALID
+    reasons[rows[~lines.right_type]] = DROP_WRONG_TYPE
+    geometry = lines.geometry
+    fallback = lines.fallback[geometry.source_index]
     geometry.source_index = rows[geometry.source_index]
-    kind = np.array(
-        [line_kind(c) for c in raw.text("class")[geometry.source_index]], dtype=np.int64
+    classes = raw.text("class")[geometry.source_index]
+    kind = np.array([line_kind(c) for c in classes], dtype=np.int64)
+    outside_table = np.array(
+        [isinstance(c, str) and c not in LINE_KIND_BY_CLASS for c in classes], dtype=bool
     )
-    figures: dict[str, Any] = {
-        "by_kind": {WATER_LINE_KINDS[code]: int((kind == code).sum()) for code in WATER_LINE_KINDS},
-        "classes_outside_table": int(
-            sum(
-                1
-                for c in raw.text("class")[geometry.source_index]
-                if isinstance(c, str) and c not in LINE_KIND_BY_CLASS
-            )
-        ),
-        "with_several_parts": int((np.diff(geometry.part_offsets) > 1).sum()),
-        "kept_unsimplified": geometry.fallbacks,
-    }
+    parts = np.diff(geometry.part_offsets)
+
+    def summarise(owned: np.ndarray) -> dict[str, Any]:
+        return {
+            "by_kind": {
+                WATER_LINE_KINDS[code]: int((kind[owned] == code).sum())
+                for code in WATER_LINE_KINDS
+            },
+            "classes_outside_table": int(outside_table[owned].sum()),
+            "with_several_parts": int((parts[owned] > 1).sum()),
+            "kept_unsimplified": int(fallback[owned].sum()),
+        }
+
     return LayerOutput(
         name="water_lines",
         code=4,
         geometry=geometry,
         kind=kind,
         columns={},
-        read=read,
-        dropped=dict(dropped),
-        figures=figures,
+        reasons=reasons,
+        drop_reasons=(DROP_LABEL, DROP_POINT, DROP_POLYGON, DROP_WRONG_TYPE, DROP_INVALID),
+        summarise=summarise,
     )
-
-
-def _by_subtype_and_type(raw: RawLayer, types: np.ndarray) -> dict[str, dict[str, int]]:
-    names = {0: "point", 1: "line", 3: "polygon", 4: "point", 5: "line", 6: "polygon"}
-    out: dict[str, dict[str, int]] = {}
-    for subtype, type_id in zip(raw.text("subtype"), types.tolist(), strict=True):
-        entry = out.setdefault(str(subtype), {})
-        name = names.get(type_id, "other")
-        entry[name] = entry.get(name, 0) + 1
-    return {k: dict(sorted(v.items())) for k, v in sorted(out.items())}

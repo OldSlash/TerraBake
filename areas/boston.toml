@@ -17,3 +17,9 @@ name = "Boston, centre"
 
 # west, south, east, north in WGS84 degrees
 box = [-71.1307, 42.31, -71.0093, 42.4]
+
+# The area: 10 x 10 km centred on the anchor (longitude, latitude), in the transverse
+# Mercator of the anchor. The fetch and the bake take the area's tiles; the box above is
+# kept for the terrain commands and the named views.
+anchor = [-71.07, 42.355]
+size_m = [10000, 10000]

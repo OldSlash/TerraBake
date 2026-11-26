@@ -1,4 +1,5 @@
-"""The bake: building rules, the pipeline, the report, the notice and the command."""
+"""The bake: building rules, the pipeline, the report, the notice and the command, on a
+synthetic area of four 1 km tiles."""
 
 from __future__ import annotations
 
@@ -12,9 +13,10 @@ import numpy as np
 import pyarrow.parquet as pq
 import pytest
 import shapely
-from shapely.geometry import MultiPolygon, Polygon
+from shapely.geometry import MultiPolygon, Point, Polygon
 
-from citybake.blocks import sort_order
+from citybake.blocks import BlockGrid, assign_blocks, sort_order
+from citybake.geometry import FlatGeometry
 from citybake.layers import buildings
 from citybake.pipeline import STEP_ORDER
 from citybake.settings import BakeSettings
@@ -23,6 +25,7 @@ from citybake_cli.bake import stats_of
 from citybake_cli.fetch import fetch, latest_fetch
 from citybake_cli.main import main
 from citymap import read_city
+from citymap.dump import dump
 from overture_fixture import osm_source, write_release
 from test_fetch import RELEASE, write_areas
 
@@ -68,7 +71,7 @@ def building_rows() -> list[dict[str, Any]]:
         b(7, with_hole(400, 100, 30, 3)),  # a 9 m² light well, closed
         b(8, with_hole(450, 100, 40, 10)),  # a 100 m² courtyard, kept
         b(9, MultiPolygon([square_m(500, 100, 10), square_m(520, 100, 10)]), has_parts=True),
-        b(10, square_m(-15, 100, 20)),  # crosses the west edge, centre outside the box
+        b(10, square_m(-15, 100, 20)),  # crosses the box's west edge, inside the area's tiles
     ]
 
 
@@ -98,12 +101,13 @@ def run(fetched: dict[str, Path], *extra: str) -> int:
 
 
 def outputs(fetched: dict[str, Path]) -> dict[str, Path]:
-    baked = fetched["data"] / "baked"
+    folder = fetched["data"] / "baked" / "one"
     return {
-        "city": baked / "one.city.parquet",
-        "report": baked / "one.report.json",
-        "notice": baked / "one.NOTICE.txt",
-        "ids": baked / "one.ids.tsv",
+        "set": folder,
+        "tiles": folder / "tiles",
+        "index": folder / "index.json",
+        "report": folder / "report.json",
+        "notice": folder / "NOTICE.txt",
     }
 
 
@@ -111,18 +115,32 @@ def report(fetched: dict[str, Path]) -> dict[str, Any]:
     return json.loads(outputs(fetched)["report"].read_text(encoding="utf-8"))
 
 
+def tile_files(fetched: dict[str, Path]) -> list[Path]:
+    return sorted(outputs(fetched)["tiles"].glob("*.city.parquet"))
+
+
 # ---------------------------------------------------------------------- command, outputs
 
 
-def test_bake_writes_the_three_outputs_and_ids(fetched: dict[str, Path]) -> None:
+def test_bake_writes_the_set_and_ids(fetched: dict[str, Path]) -> None:
     assert run(fetched, "--ids") == 0
     paths = outputs(fetched)
-    assert all(p.is_file() for p in paths.values())
-    city = read_city(paths["city"])
-    assert city.header["release"] == RELEASE
-    ids = paths["ids"].read_text(encoding="utf-8").splitlines()[1:]
-    assert len(ids) == city.layers["buildings"].feature_count
-    assert "b010" not in "\n".join(ids)
+    assert all(paths[k].is_file() for k in ("index", "report", "notice"))
+    tiles = tile_files(fetched)
+    assert [p.name for p in tiles] == [
+        f"{i}_{j}.city.parquet" for i, j in [(-1, -1), (-1, 0), (0, -1), (0, 0)]
+    ]
+    ids: list[str] = []
+    for path in tiles:
+        city = read_city(path)
+        assert city.header["release"] == RELEASE
+        stem = path.name.removesuffix(".city.parquet")
+        lines = (paths["tiles"] / f"{stem}.ids.tsv").read_text(encoding="utf-8").splitlines()
+        assert lines[0] == "layer\tindex\tid"
+        assert len(lines) - 1 == sum(layer.feature_count for layer in city.layers.values())
+        ids += [line.split("\t")[2] for line in lines[1:]]
+    assert len(ids) == report(fetched)["layers"]["buildings"]["written"]
+    assert "b010" in ids  # nothing is cut at the area's outline
 
 
 def test_no_fetch_exits_1(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -176,14 +194,75 @@ def test_unknown_dataset_stops_the_bake(tmp_path: Path, capsys: pytest.CaptureFi
     )
     assert code == 1
     assert "Example Survey 2099" in capsys.readouterr().err
-    assert not (tmp_path / "data" / "baked" / "one.city.parquet").exists()
+    assert not (tmp_path / "data" / "baked" / "one").exists()
+    assert not (tmp_path / "data" / "baked" / ".one.partial").exists()
 
 
-def test_bake_twice_gives_the_same_file(fetched: dict[str, Path]) -> None:
+def test_header_without_tree_spacing_and_only_green_keys(fetched: dict[str, Path]) -> None:
     assert run(fetched) == 0
-    first = hashlib.sha256(outputs(fetched)["city"].read_bytes()).hexdigest()
+    for path in tile_files(fetched):
+        city = read_city(path)
+        assert "tree_spacing" not in city.header
+        assert not any(line.startswith("header tree_spacing") for line in dump(city).splitlines())
+        assert set(city.header["settings"]["green"]) == {"forest_source", "land_cover_level"}
+
+
+@pytest.mark.parametrize("key", ["single_trees", "tree_spacing_m", "tree_colour"])
+def test_old_settings_file_stops_the_bake(
+    fetched: dict[str, Path], tmp_path: Path, key: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = (REPO / "bake.toml").read_text(encoding="utf-8")
+    settings = tmp_path / "old.toml"
+    settings.write_text(text.replace("[green]\n", f"[green]\n{key} = false\n"), encoding="utf-8")
+    code = main(
+        ["bake", "one", "--data-dir", str(fetched["data"]), "--areas-dir", str(fetched["areas"])]
+        + ["--settings", str(settings)]
+    )
+    assert code == 1
+    assert f"green.{key}" in capsys.readouterr().err
+    assert not (fetched["data"] / "baked").exists()
+
+
+def test_trees_accounted_for(tmp_path: Path) -> None:
+    def tree(i: int, x_m: float, y_m: float) -> dict[str, Any]:
+        point = Point(BOX[0] + x_m / M_X, BOX[1] + y_m / M_Y)
+        return {"id": f"t{i}", "geometry": point, "subtype": "tree", "sources": osm_source()}
+
+    land = [tree(1, 100, 100), tree(2, 300, 400)]
+    land.append({**tree(4, 500, 500), "subtype": "forest", "geometry": square_m(500, 500, 100)})
+    source = write_release(
+        tmp_path / "bucket", RELEASE, {"building": building_rows(), "land": land}
+    )
+    areas = write_areas(tmp_path / "areas")
+    data = tmp_path / "data"
+    fetch([load_area(areas, "one")], RELEASE, data_dir=data, source=str(source), log=lambda _: None)
+    assert run({"areas": areas, "data": data, "source": source}) == 0
+    r = json.loads((data / "baked" / "one" / "report.json").read_text(encoding="utf-8"))
+    accounting = r["layers"]["trees"]
+    assert accounting["read"] == r["figures"]["trees"]["mapped_points"] == 2
+    assert accounting["written"] == r["figures"]["trees"]["written"] == 2
+    assert accounting["written"] + sum(accounting["dropped"].values()) == accounting["read"]
+    assert "single_trees" not in r["figures"]["green_areas"]
+    trees = 0
+    for path in sorted((data / "baked" / "one" / "tiles").glob("*.city.parquet")):
+        layer = read_city(path).layers.get("trees")
+        trees += 0 if layer is None else layer.feature_count
+    assert trees == 2
+
+
+def test_bake_twice_gives_the_same_files(fetched: dict[str, Path]) -> None:
+    def hashes() -> dict[str, str]:
+        folder = outputs(fetched)["set"]
+        return {
+            p.relative_to(folder).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(folder.rglob("*"))
+            if p.is_file() and p.name != "report.json"
+        }
+
     assert run(fetched) == 0
-    assert hashlib.sha256(outputs(fetched)["city"].read_bytes()).hexdigest() == first
+    first = hashes()
+    assert run(fetched) == 0
+    assert hashes() == first
 
 
 # ---------------------------------------------------------------------------- the rules
@@ -191,28 +270,33 @@ def test_bake_twice_gives_the_same_file(fetched: dict[str, Path]) -> None:
 
 def by_id(fetched: dict[str, Path]) -> dict[str, dict[str, Any]]:
     assert run(fetched, "--ids") == 0
-    paths = outputs(fetched)
-    city = read_city(paths["city"])
-    layer = city.layers["buildings"]
-    ids = [line.split("\t")[2] for line in paths["ids"].read_text("utf-8").splitlines()[1:]]
     out: dict[str, dict[str, Any]] = {}
-    for f, identifier in enumerate(ids):
-        parts = range(layer.part_offsets[f], layer.part_offsets[f + 1])
-        out[identifier] = {
-            "kind": int(layer.kind[f]),
-            "roles": [int(layer.roles[p]) for p in parts],
-            **{k: v[f].item() for k, v in layer.columns.items()},
-        }
+    tiles = outputs(fetched)["tiles"]
+    for path in tile_files(fetched):
+        layer = read_city(path).layers.get("buildings")
+        if layer is None:
+            continue
+        stem = path.name.removesuffix(".city.parquet")
+        lines = (tiles / f"{stem}.ids.tsv").read_text("utf-8").splitlines()[1:]
+        ids = [line.split("\t")[2] for line in lines if line.startswith("buildings\t")]
+        for f, identifier in enumerate(ids):
+            parts = range(layer.part_offsets[f], layer.part_offsets[f + 1])
+            out[identifier] = {
+                "kind": int(layer.kind[f]),
+                "roles": [int(layer.roles[p]) for p in parts],
+                **{k: v[f].item() for k, v in layer.columns.items()},
+            }
     return out
 
 
 def test_keep_and_drop_rules_with_reasons(fetched: dict[str, Path]) -> None:
     found = by_id(fetched)
-    assert "b005" not in found and "b006" not in found and "b010" not in found
+    assert "b005" not in found and "b006" not in found
+    assert "b010" in found  # past the box, inside the area's tiles
     dropped = report(fetched)["layers"]["buildings"]["dropped"]
     assert dropped["underground"] == 1
     assert dropped["below minimum area"] == 1
-    assert dropped["outside the map box"] == 1
+    assert dropped["outside the tiles"] == 0
 
 
 def test_small_hole_closed_and_courtyard_kept(fetched: dict[str, Path]) -> None:
@@ -278,15 +362,83 @@ def test_steps_run_in_the_fixed_order(fetched: dict[str, Path]) -> None:
     assert steps[0] == "read"
     ran = [s for s in STEP_ORDER if s in steps]
     assert steps[1:] == ran
-    assert ran == list(STEP_ORDER)  # the segment layer runs too, with no rows
+    # every step but those of the polygon layers, which have no rows here, and the spans
+    # and heights of the segment layer, which has none either
+    assert set(STEP_ORDER) - set(ran) <= {"spans", "heights", "repair"}
 
 
 def test_equal_morton_codes_are_ordered_by_id() -> None:
     index = np.array([0, 0], dtype=np.int64)
     zero = np.zeros(2, dtype=np.int64)
     centre = np.array([50, 50], dtype=np.int64)
-    order = sort_order(index, zero, zero, centre, centre, 1000, np.array(["b2", "b1"]))
+    grid = BlockGrid(1000, (0, 0), 1, 1)
+    order = sort_order(index, zero, zero, centre, centre, grid, np.array(["b2", "b1"]))
     assert order.tolist() == [1, 0]
+
+
+def square_units(cx: int, cy: int, half: int) -> FlatGeometry:
+    x = np.array([cx - half, cx + half, cx + half, cx - half], dtype=np.int64)
+    y = np.array([cy - half, cy - half, cy + half, cy + half], dtype=np.int64)
+    return FlatGeometry(
+        source_index=np.array([0]),
+        part_offsets=np.array([0, 1]),
+        vertex_offsets=np.array([0, 4]),
+        x=x,
+        y=y,
+        roles=np.zeros(1, dtype=np.uint8),
+    )
+
+
+def test_blocks_of_a_10_km_area() -> None:
+    grid = BlockGrid.over((-50_000, -50_000, 50_000, 50_000), 20_000)
+    assert grid.first == (-3, -3) and grid.columns == 6 and grid.rows == 6
+    assert grid.header() == {"block_min": [-3, -3], "blocks_x": 6}
+    index, bx, by, *_ = assign_blocks(square_units(-49_990, 49_990, 50), grid)
+    assert (int(bx[0]) + grid.first[0], int(by[0]) + grid.first[1]) == (-3, 2)
+    assert index.tolist() == [30]
+
+
+def test_row_groups_follow_the_morton_curve_from_the_first_block() -> None:
+    grid = BlockGrid.over((-50_000, -50_000, 50_000, 50_000), 20_000)
+    centres = [(30_000, -10_000), (-45_000, -45_000), (-5_000, -45_000), (-45_000, -5_000)]
+    index = np.array([int(assign_blocks(square_units(x, y, 10), grid)[0][0]) for x, y in centres])
+    bx = (np.array([x for x, _ in centres]) // 20_000) - grid.first[0]
+    by = (np.array([y for _, y in centres]) // 20_000) - grid.first[1]
+    cx = np.array([x for x, _ in centres])
+    cy = np.array([y for _, y in centres])
+    order = sort_order(index, bx, by, cx, cy, grid, np.array(["a", "b", "c", "d"]))
+    # Morton of (column, row) from the first block: (0, 0), (2, 0), (0, 2), then (4, 2)
+    assert order.tolist() == [1, 2, 3, 0]
+
+
+@pytest.mark.parametrize(("size", "tiles"), [(1000, 4), (2200, 16)])
+def test_area_figures(tmp_path: Path, size: int, tiles: int) -> None:
+    source = write_release(tmp_path / "bucket", RELEASE, {"building": building_rows()})
+    areas = write_areas(tmp_path / "areas")
+    (areas / "one.toml").write_text(
+        'name = "One"\nbox = [10.0, 20.0, 10.01, 20.01]\n'
+        f"anchor = [10.005, 20.005]\nsize_m = [{size}, {size}]\n",
+        encoding="utf-8",
+    )
+    data = tmp_path / "data"
+    fetch([load_area(areas, "one")], RELEASE, data_dir=data, source=str(source), log=lambda _: None)
+    assert run({"areas": areas, "data": data, "source": source}) == 0
+    r = json.loads((data / "baked" / "one" / "report.json").read_text(encoding="utf-8"))
+    area = r["set"]
+    assert area["outline"]["anchor"] == [10.005, 20.005]
+    assert area["outline"]["size_m"] == [size, size]
+    assert area["tiles"] == tiles and area["tiles_km2"] == tiles
+    assert "reach_past_box_m" not in json.dumps(r)
+    index = json.loads((data / "baked" / "one" / "index.json").read_text(encoding="utf-8"))
+    assert index["anchor"] == [10.005, 20.005]
+    for path in sorted((data / "baked" / "one" / "tiles").glob("*.city.parquet")):
+        city = read_city(path)
+        i, j = city.header["tile"]["i"], city.header["tile"]["j"]
+        square = [i * 1000.0, j * 1000.0, (i + 1) * 1000.0, (j + 1) * 1000.0]
+        assert city.header["extent_m"] == square
+        assert city.header["system"]["longitude_of_origin"] == 10.005
+    notice = (data / "baked" / "one" / "NOTICE.txt").read_text(encoding="utf-8")
+    assert f"Tiles: {tiles} of 1000 m counted from the anchor 10.005, 20.005" in notice
 
 
 def test_report_counts_and_sizes_add_up(fetched: dict[str, Path]) -> None:
@@ -296,35 +448,38 @@ def test_report_counts_and_sizes_add_up(fetched: dict[str, Path]) -> None:
     assert layer["written"] + sum(layer["dropped"].values()) == layer["read"]
     sizes = r["sizes"]
     stored = sum(entry["stored"] for entry in sizes["layers"].values())
-    assert stored + sizes["header_bytes"] == sizes["file_bytes"] == r["file"]["bytes"]
+    files = sum(p.stat().st_size for p in tile_files(fetched))
+    assert stored + sizes["header_bytes"] == sizes["file_bytes"] == files
     for name in (
         "read",
         "decode",
+        "densify",
         "project",
-        "clip",
         "filter",
         "simplify",
         "round",
         "clean",
         "validate",
         "wind",
-        "assign",
-        "sort",
+        "cut",
         "encode",
     ):
         assert name in r["steps_seconds"]
     assert r["memory"]["tracemalloc_peak"] > 0
 
 
-def test_stats_agree_with_the_report(
+def test_stats_of_every_tile_agree_with_the_index(
     fetched: dict[str, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert run(fetched) == 0
-    capsys.readouterr()
-    city = outputs(fetched)["city"]
-    assert main(["stats", str(city)]) == 0
-    assert json.loads(capsys.readouterr().out) == report(fetched)["sizes"]
-    assert stats_of(city.read_bytes()) == report(fetched)["sizes"]
+    index = json.loads(outputs(fetched)["index"].read_text(encoding="utf-8"))
+    for entry in index["city"]["tiles"]:
+        path = outputs(fetched)["set"] / entry["file"]
+        capsys.readouterr()
+        assert main(["stats", str(path)]) == 0
+        stats = json.loads(capsys.readouterr().out)
+        assert stats == stats_of(path.read_bytes())
+        assert stats["file_bytes"] == entry["bytes"]
 
 
 def test_notice_holds_every_item_and_counts_add_up(fetched: dict[str, Path]) -> None:
@@ -335,14 +490,16 @@ def test_notice_holds_every_item_and_counts_add_up(fetched: dict[str, Path]) -> 
         "https://opendatacommons.org/licenses/odbl/1-0/",
         "OpenStreetMap (ODbL-1.0)",
         f"Overture release: {RELEASE}",
-        "Map box",
+        "box of the fetched data",
+        "counted from the anchor",
         "citybake 0.1.0",
         "settings:",
         "its source:",
+        "its header (attribution) and in index.json",
     ):
         assert item in text, item
-    # how the file was made: the tool, the settings and the credits page, no summary in words
-    made = text.split("How this file was made:\n", 1)[1].strip().splitlines()
+    # how the files were made: the tool, the settings and the credits page, no summary in words
+    made = text.split("How these files were made:\n", 1)[1].strip().splitlines()
     assert [line.split(":", 1)[0] for line in made] == [
         "- tool",
         "- settings",
@@ -350,7 +507,7 @@ def test_notice_holds_every_item_and_counts_add_up(fetched: dict[str, Path]) -> 
     ]
     r = report(fetched)
     first = sum(entry["first_source"]["buildings"] for entry in r["sources"].values())
-    assert first == r["layers"]["buildings"]["written"]
+    assert first == r["layers"]["buildings"]["rows_in_tiles"]
 
 
 def test_attribution_line_credits_each_dataset(tmp_path: Path) -> None:
@@ -380,7 +537,7 @@ def test_attribution_line_credits_each_dataset(tmp_path: Path) -> None:
         )
         == 0
     )
-    city = read_city(tmp_path / "data" / "baked" / "one.city.parquet")
+    city = read_city(tmp_path / "data" / "baked" / "one" / "tiles" / "-1_-1.city.parquet")
     line = city.header["attribution"]
     assert line.startswith(f"© Overture Maps Foundation (release {RELEASE}); ")
     assert "© OpenStreetMap contributors" in line and "Microsoft" in line
@@ -394,17 +551,18 @@ def test_attribution_line_credits_each_dataset(tmp_path: Path) -> None:
 @pytest.mark.parametrize("area", ["bangkok", "tokyo", "osaka", "kamikochi", "boston"])
 def test_baked_area_report_adds_up(raw_area: Callable[[str], Path], area: str) -> None:
     raw_area(area)
-    path = REPO / "data" / "baked" / f"{area}.report.json"
+    folder = REPO / "data" / "baked" / area
+    path = folder / "report.json"
     if not path.is_file():
-        pytest.skip(f"needs a bake in data/baked/ (run `citybake bake {area}`)")
+        pytest.skip(f"needs the tile set in data/baked/{area}/ (run `citybake bake {area}`)")
     r = json.loads(path.read_text(encoding="utf-8"))
     for layer in r["layers"].values():
-        # a merging layer states the inputs that went into its written features
-        into = layer.get("into_written", layer["written"])
-        assert into + sum(layer["dropped"].values()) == layer["read"]
+        assert layer["written"] + sum(layer["dropped"].values()) == layer["read"]
         assert layer["adds_up"]
-    city = REPO / "data" / "baked" / f"{area}.city.parquet"
-    assert hashlib.sha256(city.read_bytes()).hexdigest() == r["file"]["sha256"]
+    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
+    for entry in index["city"]["tiles"]:
+        data = (folder / entry["file"]).read_bytes()
+        assert hashlib.sha256(data).hexdigest() == entry["sha256"]
 
 
 def test_shapes_are_squares() -> None:

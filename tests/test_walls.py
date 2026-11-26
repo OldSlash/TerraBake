@@ -11,11 +11,11 @@ import pytest
 import shapely
 from shapely.geometry import LineString, Point, Polygon
 
+from area_fixture import corner_projection
 from citybake.errors import CitybakeError
 from citybake.layers import LAYERS, raw_types
 from citybake.layers.base import LayerOutput, RawLayer
 from citybake.layers.walls import bake
-from citybake.projection import LocalProjection
 from citybake.settings import BakeSettings
 from citybake.timing import StepTimer
 from citybake_cli.areas import load_area
@@ -23,11 +23,12 @@ from citybake_cli.fetch import fetch
 from citybake_cli.main import main
 from citymap import read_city
 from citymap.schema import HEIGHT_SOURCES
+from layer_tiles import in_tiles, layer_in
 from overture_fixture import osm_source, write_release
 
 REPO = Path(__file__).resolve().parents[1]
 BOX = (10.0, 50.0, 10.05, 50.03)
-PROJECTION = LocalProjection.for_box(*BOX)
+PROJECTION = corner_projection(BOX)
 TOLERANCES = {"buildings": 0.3, "segments": 1.0, "water": 1.0, "green": 2.0}
 SETTINGS = BakeSettings(tolerances_m=TOLERANCES)
 MEASURED, DEFAULT = 1, 3
@@ -128,11 +129,16 @@ def test_a_height_of_zero_is_no_height() -> None:
     assert by_id(baked(rows), rows) == {"w1": (2, 10, DEFAULT)}
 
 
-def test_a_wall_cut_by_the_box_keeps_its_height_and_its_length_inside() -> None:
+def test_a_wall_across_a_tile_border_keeps_its_height_whole() -> None:
     rows = [wall("w1", line_m((-190, 1052), (40, 1052)))]
     out = baked(rows)
     assert by_id(out, rows) == {"w1": (1, 20, DEFAULT)}
-    assert out.figures["length_km_by_kind"]["wall"] == pytest.approx(0.04, abs=0.002)
+    assert out.figures["length_km_by_kind"]["wall"] == pytest.approx(0.23, abs=0.002)
+    pieces = [
+        layer_in(tile, 7)
+        for tile in in_tiles(out, raw_of(rows), PROJECTION, size_m=1000.0, tiles=[(-1, 1), (0, 1)])
+    ]
+    assert all(p is not None and p.columns["height_dm"].tolist() == [20] for p in pieces)
 
 
 def test_retaining_wall_height_changed() -> None:
@@ -176,18 +182,19 @@ def test_walls_accounted_for() -> None:
     ]
     out = baked(rows)
     written = out.geometry.feature_count
-    assert written == 3
+    assert written == 4  # the wall far outside the box too: the tiles decide
     assert out.read == 5
-    assert out.dropped["point"] == 1 and out.dropped["outside the map box"] == 1
+    assert out.dropped["point"] == 1 and "outside the map box" not in out.dropped
     assert written + sum(out.dropped.values()) == out.read
     sources = out.figures["height_source"]
     assert sum(sources.values()) == written
-    assert sources == {HEIGHT_SOURCES[1]: 1, HEIGHT_SOURCES[3]: 2}
-    assert out.figures["written_by_kind"] == {"wall": 1, "retaining_wall": 1, "city_wall": 1}
+    assert sources == {HEIGHT_SOURCES[1]: 1, HEIGHT_SOURCES[3]: 3}
+    assert out.figures["written_by_kind"] == {"wall": 2, "retaining_wall": 1, "city_wall": 1}
     assert out.figures["read_by_class_and_type"] == {
-        "city_wall": {"line": 1},
-        "retaining_wall": {"line": 1},
-        "wall": {"line": 2, "point": 1},
+        "city_wall/line": 1,
+        "retaining_wall/line": 1,
+        "wall/line": 2,
+        "wall/point": 1,
     }
 
 
@@ -233,14 +240,23 @@ def test_walls_baked_by_the_command_from_fetched_files(tmp_path: Path) -> None:
         + ["--settings", str(REPO / "bake.toml"), "--layers", "walls", "--ids"]
     )
     assert code == 0
-    city = read_city(data / "baked" / "one.city.parquet")
-    walls = city.layers["walls"]
-    ids = (data / "baked" / "one.ids.tsv").read_text(encoding="utf-8").splitlines()
-    rows_of_ids = [line.split("\t") for line in ids]
-    found = {parts[2]: int(parts[1]) for parts in rows_of_ids if parts[0] == "walls"}
-    plain, garden = found["i-wall"], found["i-garden"]
-    assert (walls.kind[plain], walls.columns["height_dm"][plain]) == (1, 20)
-    assert walls.columns["height_source"][plain] == DEFAULT
-    assert (walls.kind[garden], walls.columns["height_dm"][garden]) == (2, 15)
-    assert walls.feature_count == 2
-    assert city.header["settings"]["walls"]["wall_m"] == 2.0
+    found: dict[str, tuple[int, int, int]] = {}
+    tiles = data / "baked" / "one" / "tiles"
+    for path in sorted(tiles.glob("*.city.parquet")):
+        city = read_city(path)
+        assert city.header["settings"]["walls"]["wall_m"] == 2.0
+        walls = city.layers.get("walls")
+        if walls is None:
+            continue
+        stem = path.name.removesuffix(".city.parquet")
+        ids = (tiles / f"{stem}.ids.tsv").read_text(encoding="utf-8").splitlines()[1:]
+        for line in ids:
+            layer, index, identifier = line.split("\t")
+            if layer == "walls":
+                f = int(index)
+                found[identifier] = (
+                    int(walls.kind[f]),
+                    int(walls.columns["height_dm"][f]),
+                    int(walls.columns["height_source"][f]),
+                )
+    assert found == {"i-wall": (1, 20, DEFAULT), "i-garden": (2, 15, found["i-garden"][2])}

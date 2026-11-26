@@ -10,10 +10,10 @@ geometry in a local grid with their attributes, readable without the tool that w
 ### Requirement: Header facts
 
 Every city file SHALL state: the format name and format version, starting at 0; the
-coordinate unit in metres; the block edge in metres; the south-west corner of the map box
-in degrees; metres per degree of longitude and of latitude; the box; the Overture release;
-the data licence `ODbL-1.0`; the attribution line; the tool name and version; and the
-bake settings used.
+coordinate unit in metres; the block edge in metres and the block grid; the coordinate
+system; the area's extent in metres; the box the data was fetched for, in degrees; the
+Overture release; the data licence `ODbL-1.0`; the attribution line; the tool name and
+version; and the bake settings used.
 
 #### Scenario: Header read
 
@@ -22,24 +22,14 @@ bake settings used.
 
 ### Requirement: Units come from the file
 
-A reader SHALL take the coordinate unit, the block edge and the conversion to degrees from
-the file's header and SHALL NOT assume default values.
+A reader SHALL take the coordinate unit, the block edge, the block grid and the
+coordinate system from the file's header and SHALL NOT assume default values.
 
 #### Scenario: Unusual unit
 
 - **WHEN** a file written with a unit of 0.25 m is read
-- **THEN** coordinates convert to metres with 0.25 and to degrees with the stored metres
-  per degree
-
-### Requirement: Integer coordinates from the corner
-
-Geometry SHALL be stored as integer multiples of the coordinate unit, x east and y north,
-counted from the south-west corner of the map box.
-
-#### Scenario: Corner vertex
-
-- **WHEN** a vertex lies at the box's south-west corner
-- **THEN** it is stored as (0, 0)
+- **THEN** coordinates convert to metres with 0.25, and to degrees only through the system
+  the header names
 
 ### Requirement: Whole features in blocks
 
@@ -148,16 +138,24 @@ there and SHALL NOT rely on any other key-value entry.
 ### Requirement: Header fields of place and units
 
 The header SHALL hold `format` (string, `citymap`), `format_version` (integer, 0),
-`unit_m` and `block_m` (numbers, metres), `origin` (longitude and latitude of the box's
-south-west corner, degrees), `m_per_degree` (metres per degree of longitude, then of
-latitude), `box` (west, south, east, north, degrees) and `blocks_x` (integer: the block
-of column c and row r has the index r × `blocks_x` + c).
+`unit_m` and `block_m` (numbers, metres), `system` (object, see "Coordinate system of the
+file"), `extent_m` (west, south, east, north of the area in metres from the system's
+origin), `box` (west, south, east, north of the box the data was fetched for, degrees),
+`block_min` (the column and row of the first block) and `blocks_x` (integer: columns of
+the block grid).
 
 #### Scenario: Conversion to degrees
 
 - **WHEN** a vertex is stored as (x, y)
-- **THEN** its longitude is `origin[0] + x × unit_m / m_per_degree[0]` and its latitude is
-  `origin[1] + y × unit_m / m_per_degree[1]`
+- **THEN** its longitude and latitude are the inverse of the transverse Mercator that
+  `system` names, at x × `unit_m` and y × `unit_m` metres; no stored metres per degree
+  take part
+
+#### Scenario: Extent of a test area
+
+- **WHEN** the city file of Tokyo is read
+- **THEN** its `extent_m` is [−5000, −5000, 5000, 5000], and its `system` names the
+  anchor 139.753, 35.685
 
 ### Requirement: Header fields of origin and contents
 
@@ -187,12 +185,12 @@ layer named `layer<code>`.
 
 ### Requirement: Common columns
 
-Every row SHALL have these required columns: `layer` (INT32, logical INT 8, the layer
-code), `block` (INT32, the block index, -1 for the whole-map block), `kind` (INT32,
-logical INT 16, the code from the layer's table, 0 unknown), `x0` and `y0` (INT32, the
-first vertex in units from the south-west corner), `part_sizes` (LIST of INT32, vertices
-per part), `part_roles` (LIST of INT32, logical INT 8: 0 outer ring or line part, 1 hole)
-and `xs`, `ys` (LIST of INT32, every vertex minus `x0`, `y0`).
+Every row SHALL have the required columns `layer` (INT32, logical INT 8, the layer code),
+`block` (INT32, the block index, -1 for the whole-map block), `kind` (INT32, logical
+INT 16, 0 unknown), `x0`, `y0` (INT32, the first vertex in units from the system's
+origin), `part_sizes` (LIST of INT32, vertices per part), `part_roles` (LIST of INT32,
+logical INT 8: 0 outer ring or line part, 1 hole) and `xs`, `ys` (LIST of INT32, each
+vertex minus `x0`, `y0`).
 
 #### Scenario: Absolute coordinates
 
@@ -293,12 +291,18 @@ In the dump a number that is an integer below 2^53 in absolute value SHALL be wr
 decimal; any other number as `f64:` and the 16 lower-case hexadecimal digits of its IEEE
 754 binary64 bits, most significant first; a string as a JSON string escaping only `"`,
 `\` and characters below U+0020 (`\b \f \n \r \t`, others `\u00xx`); and `true`,
-`false`, `null` as such.
+`false`, `null` as such. The column `line_key` SHALL be written in decimal at any size.
 
 #### Scenario: Float in the header
 
 - **WHEN** the header holds `unit_m` 0.1
 - **THEN** the dump holds the line `header unit_m f64:3fb999999999999a`
+
+#### Scenario: Key in the dump
+
+- **WHEN** a piece's key is 18351268143890333129
+- **THEN** the dump holds the line `attr line_key 18351268143890333129`, not an `f64:`
+  value
 
 ### Requirement: Building layer
 
@@ -484,13 +488,19 @@ their vertices and a kind code from this table: 0 unknown, 1 river, 2 stream, 3 
 ### Requirement: Water lines are line parts
 
 The water line layer (code 4) SHALL store its lines as parts of role 0 and its kind code
-in the common column `kind`; it adds no column of its own. The water polygon layer
-(code 3) SHALL store `kind` 0.
+in the common column `kind`; it adds no column of its own besides the four line piece
+columns. The water polygon layer (code 3) SHALL store `kind` 0.
 
 #### Scenario: Water dump
 
-- **WHEN** a canal line is dumped
+- **WHEN** a canal line of a file without the line piece columns is dumped
 - **THEN** its feature line ends with `kind 3` and it has no `attr` lines
+
+#### Scenario: Water line in a tile dumped
+
+- **WHEN** a canal line of a tile file is dumped
+- **THEN** its feature line ends with `kind 3` and its only `attr` lines are the four line
+  piece columns
 
 ### Requirement: Green layer and kind table
 
@@ -504,59 +514,20 @@ roles and a kind code: 0 unknown, 1 park, 2 grass, 3 forest.
 
 ### Requirement: Tree point layer
 
-When single trees are baked, a city file SHALL have a layer named `trees` holding, per
-feature, one vertex: the position of a tree mapped by hand. Readers SHALL accept a file
-without it.
+A city file baked with the tree point layer SHALL have a layer named `trees` holding, per
+feature, one vertex: the position of a tree mapped one by one in the data. Readers SHALL
+accept a file without it.
 
 #### Scenario: Layer absent
 
 - **WHEN** a file has no `trees` layer
 - **THEN** both readers read the file and report no tree points
 
-### Requirement: Tree spacing in the header
+#### Scenario: Trees read back
 
-The header SHALL state the tree spacing as an integer number of coordinate units; the
-bake's starting value is 20 m.
-
-#### Scenario: Spacing read
-
-- **WHEN** a file baked with a unit of 0.1 m and a spacing of 20 m is read
-- **THEN** its header states a tree spacing of 200 units
-
-### Requirement: Tree placement rule
-
-For grid cell (i, j) of the tree spacing S, counted from the box's corner, a reader SHALL
-compute h = mix32(i·73856093 ⊕ j·19349663) modulo 2³², with mix32 the 32-bit finaliser of
-MurmurHash3, and place a candidate at x = i·S + ⌊(h mod 65536)·S / 65536⌋,
-y = j·S + ⌊⌊h / 65536⌋·S / 65536⌋.
-
-#### Scenario: Same trees in two languages
-
-- **WHEN** the Python test implementation and the viewer compute the candidates of the
-  same 100 × 100 cells
-- **THEN** both give the same integer positions
-
-### Requirement: Trees in forest only
-
-A candidate SHALL become a tree when its position lies inside a forest polygon of the
-file by the even-odd rule over all its rings, and its size factor SHALL be
-0.8 + 0.4·(mix32(h) mod 1024)/1024.
-
-#### Scenario: Clearing
-
-- **WHEN** a candidate falls inside a hole of a forest polygon
-- **THEN** no tree is placed there
-
-### Requirement: Green kind and tree spacing key
-
-The green layer (code 5) SHALL store its kind in the common column `kind` and add no
-column of its own; the tree point layer (code 6) SHALL store one part of one vertex per
-tree and kind 0. The header key of the tree spacing SHALL be `tree_spacing`, an integer.
-
-#### Scenario: Spacing in the dump
-
-- **WHEN** a file with a tree spacing of 200 units is dumped
-- **THEN** the dump holds the line `header tree_spacing 200`
+- **WHEN** a file with two mapped trees is written and read
+- **THEN** both readers return a `trees` layer of two features, each with one part of one
+  vertex and kind 0
 
 ### Requirement: Height and one-way columns
 
@@ -662,3 +633,303 @@ column `marking`: 0 unknown, 1 none, 2 marked without a stated kind, 3 zebra, 4 
 
 - **WHEN** a road point has marking 12
 - **THEN** both readers return 12 and the dump prints `attr marking 12`
+
+### Requirement: Green and tree point columns
+
+The green layer (code 5) SHALL store its kind in the common column `kind` and add no
+column of its own; the tree point layer (code 6) SHALL store one part of one vertex per
+tree and kind 0, and add no column of its own. The header SHALL hold no tree spacing.
+
+#### Scenario: Tree in the dump
+
+- **WHEN** a file with one mapped tree at (2600, 100) in block 0 is dumped
+- **THEN** its `trees` layer holds the lines `feature 0 block 0 kind 0`, `part outer 1` and
+  `vertex 2600 100`, and no `attr` line
+
+#### Scenario: Header without tree spacing
+
+- **WHEN** a city file baked after this change is dumped
+- **THEN** no line of the dump starts with `header tree_spacing`
+
+### Requirement: Integer coordinates from the system's origin
+
+Geometry SHALL be stored as integer multiples of the coordinate unit, x east and y north,
+counted from the origin of the file's coordinate system. Coordinates west or south of the
+origin SHALL be negative. A reader SHALL NOT convert them to another system.
+
+#### Scenario: Vertex at the anchor
+
+- **WHEN** a vertex lies at the area's anchor
+- **THEN** it is stored as (0, 0)
+
+#### Scenario: Vertex south-west of the anchor
+
+- **WHEN** a vertex lies 120.0 m west and 35.5 m south of the anchor in the file's system,
+  with a unit of 0.1 m
+- **THEN** it is stored as (−1200, −355)
+
+### Requirement: Coordinate system of the file
+
+`system` SHALL hold `projection` (`transverse-mercator`, EPSG method 9807), `ellipsoid`
+(`WGS84`: a = 6 378 137 m, 1/f = 298.257223563), `longitude_of_origin` and
+`latitude_of_origin` (degrees: the natural origin, the area's anchor) and `scale_factor`
+(1). The system SHALL have no false easting or northing: x is the easting and y the
+northing from the natural origin.
+
+#### Scenario: Point on the central meridian
+
+- **WHEN** a point on the meridian of `longitude_of_origin`, 1 000 m north of the origin
+  along the meridian, is baked with a unit of 0.1 m
+- **THEN** it is stored as (0, 10000)
+
+#### Scenario: Same system twice
+
+- **WHEN** two files are baked from area files with the same anchor
+- **THEN** their `system` objects are equal field by field
+
+### Requirement: Block grid from the system's origin
+
+Blocks SHALL be squares of `block_m` counted from the system's origin: a feature's block
+has column c = ⌊x / B⌋ and row r = ⌊y / B⌋ of its bounding-box centre in units, B being
+the block edge in units. With `block_min` = (c₀, r₀), the block of the extent's south-west
+corner, its index SHALL be (r − r₀) · `blocks_x` + (c − c₀). Row groups SHALL follow the
+Morton curve of (c − c₀, r − r₀).
+
+#### Scenario: Blocks of a 10 km area
+
+- **WHEN** an area of 10 × 10 km around its anchor is baked with blocks of 2 km
+- **THEN** `block_min` is [−3, −3] and `blocks_x` is 6, and a building whose box centre
+  lies at (−4 999, 4 999) m has block column −3, row 2 and index 30
+
+### Requirement: Tile files
+
+A tile file SHALL be a city file holding one tile. Its header SHALL hold a `tile` object:
+`mode` (`point` or `grid`), `strip` (an integer, grid mode only), `size_m` (the tile edge
+in metres), `i` and `j` (integers) and `corner` (the tile's south-west corner in units: i
+and j times the edge). Coordinates SHALL be counted from the system's origin as in every
+city file, so that a reader places a tile by its coordinates alone.
+
+#### Scenario: Tile header read
+
+- **WHEN** the point-mode tile (−2, 3) of 1 000 m written with a unit of 0.1 m is read
+- **THEN** its header holds `tile.mode` `point`, `tile.size_m` 1000, `tile.i` −2,
+  `tile.j` 3 and `tile.corner` [−20000, 30000]
+
+#### Scenario: Grid tile header read
+
+- **WHEN** a grid-mode tile of strip 139 is read
+- **THEN** its header holds `tile.mode` `grid` and `tile.strip` 139, and its system
+  fields give the central meridian 139.5° and an origin on the equator
+
+#### Scenario: Coordinates from the origin
+
+- **WHEN** a vertex lies at the south-west corner of tile (−2, 3) of 1 000 m
+- **THEN** it is stored as (−20000, 30000), not as (0, 0)
+
+### Requirement: One block per tile file
+
+A tile file SHALL hold one block, index 0, that is the tile: `block_m` SHALL be the tile
+edge, `block_min` [i, j], `blocks_x` 1 and `extent_m` the tile's square in metres, and the
+file SHALL have no whole-map block. Every feature of the tile SHALL be in block 0, a
+building reaching past the tile included.
+
+#### Scenario: Building wider than the tile
+
+- **WHEN** a tile holds a building wider than the tile
+- **THEN** the building is in block 0
+
+### Requirement: Tile header independent of the area
+
+A tile file's header SHALL hold nothing that depends on the area it was baked for: no
+`area` field, and as `box` the smallest box in degrees that holds the tile's four corners,
+computed with the inverse of the file's system.
+
+#### Scenario: Same header from two areas
+
+- **WHEN** the same grid tile is written while tiling two different areas of the same
+  release with the same settings and tool
+- **THEN** the two headers are equal
+
+### Requirement: Tile header checked
+
+A reader SHALL refuse a tile file whose `tile.mode` is neither `point` nor `grid`, whose
+grid tile has no integer `strip`, whose edge is not a whole number of units, or whose
+`corner` is not i and j times the edge in units.
+
+#### Scenario: Corner that disagrees
+
+- **WHEN** a tile file's header gives `i` 2 and a corner x other than twice the edge in
+  units
+- **THEN** both readers fail with their format error
+
+### Requirement: Line piece columns
+
+The segment, water line and wall layers (codes 2, 4 and 7) MAY add four columns:
+`line_key` (INT64, logical unsigned INT 64), `piece_start_dm` (INT32, logical unsigned
+INT 32), `cut_start` and `cut_end` (INT32, logical unsigned INT 8). A tile file SHALL hold
+all four in every line layer it has; a line layer without them SHALL be read as lines that
+were not cut.
+
+#### Scenario: Area file without the columns
+
+- **WHEN** a file baked for one area holds segments without these columns
+- **THEN** both readers read every segment as a line that was not cut
+
+#### Scenario: Columns in a tile
+
+- **WHEN** a tile file holds water lines
+- **THEN** its water line rows carry all four columns
+
+### Requirement: Meaning of the line piece columns
+
+`line_key` and `piece_start_dm` SHALL be null on a line that was not cut, and set on every
+piece of a cut line: the line's key and the position of the piece's first vertex along
+the line before simplification and rounding, from the line's start, in decimetres.
+`cut_start` and `cut_end` SHALL code what ends at the piece's first and last vertex: 0 the
+line's own end, 1 a cut at an added point, 2 a cut at a vertex of the line.
+
+#### Scenario: Piece read back
+
+- **WHEN** a road piece with key 15387582661660835866, distance 5 000 dm, cut start 1 and
+  cut end 0 is written and read
+- **THEN** both readers return exactly those four values
+
+#### Scenario: Uncut line in a tile read back
+
+- **WHEN** a wall in a tile file that was not cut is read
+- **THEN** both readers return a null key, a null distance and both cut codes 0
+
+### Requirement: Line pieces checked by the readers
+
+A reader SHALL refuse a row in which exactly one of `line_key` and `piece_start_dm` is
+null, and SHALL read `line_key` as an unsigned 64-bit integer without passing it through
+floating point.
+
+#### Scenario: Key without a distance
+
+- **WHEN** a row holds a key and a null distance
+- **THEN** both readers fail with their format error naming the row group
+
+#### Scenario: Key above 2^63
+
+- **WHEN** a piece's key is 18351268143890333129
+- **THEN** both readers return exactly that integer
+
+### Requirement: Spans of one vertex at a cut end
+
+A span whose first and last vertex are the same SHALL lie at a cut end of code 2 and SHALL
+mean that a span of its kind and value begins or ends exactly at that vertex: inside the
+piece when the piece also holds a longer span of that kind and value reaching the vertex,
+otherwise in the neighbouring tile. Readers SHALL return it like any span.
+
+#### Scenario: Tunnel beginning on the border
+
+- **WHEN** a piece ends at a cut of code 2 and holds a tunnel span of its last vertex
+  alone and no longer tunnel span reaching that vertex
+- **THEN** the tunnel begins exactly at that vertex, in the neighbouring tile
+
+### Requirement: Border edges of polygons in tile files
+
+In a tile file, an edge of a polygon of the water, green or land use layers whose two ends
+lie on the same border line of the tile (x equal to the corner's x or to it plus the edge
+in units, or y likewise) SHALL be the tile's border, not a shore or an outline. No column
+marks it.
+
+#### Scenario: Border edge found
+
+- **WHEN** a reader finds an edge of a water polygon with both ends on the tile's east
+  border line
+- **THEN** it takes the edge for the tile's border
+
+### Requirement: Line pieces in the dump
+
+The dump SHALL print the four line piece columns like other layer columns, as `attr`
+lines in name order, a null as `null`.
+
+#### Scenario: Piece in the dump
+
+- **WHEN** a piece with key 4099652992400148496, distance 5 000 dm, cut start 1 and cut
+  end 0 is dumped
+- **THEN** its lines include `attr cut_end 0`, `attr cut_start 1`,
+  `attr line_key 4099652992400148496` and `attr piece_start_dm 5000`
+
+#### Scenario: Uncut line in a tile dumped
+
+- **WHEN** a line of a tile file that was not cut is dumped
+- **THEN** its lines include `attr line_key null` and `attr piece_start_dm null`
+
+### Requirement: Extent of a tile file
+
+A tile file's `extent_m` SHALL be its tile's square in metres from the system's origin:
+[i·n, j·n, (i+1)·n, (j+1)·n] for edge n, whatever features reach past it. A reader SHALL
+refuse a tile file whose `extent_m` is not that square.
+
+#### Scenario: Extent of a tile
+
+- **WHEN** the point-mode tile (−2, 3) of 1 000 m is read
+- **THEN** its `extent_m` is [−2000, 3000, −1000, 4000]
+
+#### Scenario: Extent that disagrees
+
+- **WHEN** a tile file's header gives tile (0, 0) of 1 000 m and `extent_m`
+  [0, 0, 2000, 1000]
+- **THEN** both readers fail with their format error
+
+### Requirement: Joined files
+
+A file joined from tiles SHALL hold no `tile` object and SHALL hold `tile_grid`: `mode`
+(`point` or `grid`), `strip` (an integer, grid mode only) and `size_m` (the tile edge in
+metres, a whole number of units). Its `extent_m` SHALL lie on tile borders and its
+`block_m` SHALL be a whole number of tile edges.
+
+#### Scenario: Joined header read
+
+- **WHEN** the joined file of Tokyo's 1 000 m point set is read
+- **THEN** its header holds `tile_grid.mode` `point` and `tile_grid.size_m` 1000, no
+  `tile`, and `extent_m` [−5000, −5000, 5000, 5000]
+
+### Requirement: Joined header checked
+
+A reader SHALL refuse a file that holds both `tile` and `tile_grid`, a `tile_grid` whose
+mode is neither `point` nor `grid`, a grid one without an integer `strip`, an edge that is
+not a whole number of units, an `extent_m` off the tile borders, or a `block_m` that is not
+a whole number of tile edges.
+
+#### Scenario: Both objects
+
+- **WHEN** a header holds a `tile` object and a `tile_grid` object
+- **THEN** both readers fail with their format error
+
+#### Scenario: Blocks across tiles
+
+- **WHEN** a joined file's `tile_grid.size_m` is 1500 and its `block_m` 2000
+- **THEN** both readers fail with their format error
+
+### Requirement: Border edges of polygons in joined files
+
+In a joined file, an edge of a polygon of the water, green or land use layers whose two
+ends lie on the same tile grid line (x or y a whole multiple of the tile edge in units)
+SHALL be the border of the set, not a shore or an outline. No column marks it.
+
+#### Scenario: Forest at the set's border
+
+- **WHEN** a reader finds an edge of a forest polygon of a joined file with both ends at
+  x = 50000 and a tile edge of 10 000 units
+- **THEN** it takes the edge for the set's border
+
+### Requirement: Line pieces in joined files
+
+A joined file SHALL hold the four line piece columns in every line layer it has: a line
+joined at every cut, or never cut, with a null key and distance and both cut codes 0; a
+line still cut at the set's border with its key, the distance of its first vertex and its
+cut codes.
+
+#### Scenario: Line cut at the set's border
+
+- **WHEN** a road of a joined file leaves the set at its east border
+- **THEN** both readers return its key, its distance and `cut_end` 1 or 2
+
+#### Scenario: Line joined at every cut
+
+- **WHEN** a road that crossed two inner borders is read from a joined file
+- **THEN** both readers return a null key and distance and both cut codes 0

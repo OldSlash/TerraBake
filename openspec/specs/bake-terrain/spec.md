@@ -10,9 +10,10 @@ credit of every height, a notice and a report.
 ### Requirement: Terrain bake from the newest terrain fetch
 
 `citybake bake-terrain <area>... | --all` SHALL read the newest folder under
-`data/raw/<area>/terrain/`, check every tile against the manifest's SHA-256, and write
-`data/baked/<area>.terrain.parquet`, `<area>.terrain.NOTICE.txt` and
-`<area>.terrain.report.json`. It SHALL neither read nor change the city file.
+`data/raw/<area>/terrain/`, check every stored tile against the manifest's SHA-256, and
+write the area's terrain as "Terrain output of a set" and "Joined terrain file from the
+tiles" say. It SHALL neither read nor change a city file or the city part of a set's
+`index.json`.
 
 #### Scenario: Tile changed after the fetch
 
@@ -46,14 +47,21 @@ halves away from zero.
 
 Mapterhorn's tiles do not say which source gave a pixel. For Mapterhorn each point's
 source SHALL be the finest source (the smallest resolution) that the manifest lists for
-the zoom-12 tile holding the point, and every source the manifest lists over the box SHALL
-be credited, whether or not any point is given to it.
+the zoom-12 tile holding the point, and a terrain file SHALL credit every source the
+manifest lists for the zoom-12 tiles that hold any of its points, whether or not any point
+is given to it.
 
 #### Scenario: Two sources over a tile
 
 - **WHEN** the manifest lists a 1 m source and a 30 m source for every zoom-12 tile of a
   box
 - **THEN** every point with data has the 1 m source, and the attribution credits both
+
+#### Scenario: Tile inside one zoom-12 tile
+
+- **WHEN** every point of a terrain tile lies in one zoom-12 tile whose list names one
+  source, and a neighbouring zoom-12 tile of the area lists a second
+- **THEN** the terrain tile credits only the first source
 
 ### Requirement: Points without data
 
@@ -112,9 +120,242 @@ size of the stored heights, the step times and the settings.
 
 ### Requirement: Reproducible terrain file
 
-The same fetched tiles and settings SHALL give the same bytes on every run.
+The same fetched tiles and settings SHALL give the same bytes on every run and on every
+system, Windows and Linux among them.
 
 #### Scenario: Two bakes
 
 - **WHEN** the terrain of Tokyo is baked twice from the same fetch
 - **THEN** both files have the same SHA-256
+
+#### Scenario: Terrain baked on Windows and on Linux
+
+- **WHEN** the terrain of Tokyo is baked from the same fetch on Windows and on Linux
+- **THEN** the two terrain files and the two terrain notices have the same SHA-256, and the
+  two terrain reports are equal once their step times are left out
+
+### Requirement: Grid points through the inverse projection
+
+Each grid point's longitude and latitude SHALL be computed from its x and y by the inverse
+of the file's transverse Mercator, and its pixel position in an elevation tile, and the
+zoom-12 tile that gives a Mapterhorn point its source, by the project's own Web Mercator
+functions (`bake-geometry`, "Our own functions on the way to a file").
+
+#### Scenario: Point at the anchor
+
+- **WHEN** the grid point at x = 0, y = 0 is sampled
+- **THEN** it is sampled at the anchor's longitude and latitude
+
+#### Scenario: Pixel position checked
+
+- **WHEN** the pixel positions at zoom 17 of seeded random points of Tokyo's area are
+  computed by our functions and by Python's `math`
+- **THEN** they differ by less than 1e-6 pixel
+
+### Requirement: Terrain fetch covers the grid
+
+The terrain bake SHALL stop before writing, naming the area and the fetch command to run,
+when a grid point needs a tile of a level that the fetch neither stored nor recorded as
+absent.
+
+#### Scenario: Area larger than its fetch
+
+- **WHEN** an area's size is widened after its terrain was fetched, so that its east edge
+  lies past the tiles the fetch asked for
+- **THEN** `citybake bake-terrain` exits with code 1, names the area and says to run
+  `citybake fetch-terrain` with `--force`, and writes nothing
+
+### Requirement: Terrain tiles of an area
+
+The terrain bake SHALL bake every tile of the area that the city bake bakes, by the same
+rule and the same `[tiles]` settings of `bake.toml` (mode and tile edge), each tile whole,
+and SHALL refuse a `cell_m` that does not divide the tile edge before any tile is read.
+
+#### Scenario: Test area in 1 km tiles
+
+- **WHEN** the terrain of a 10 × 10 km test area centred on its anchor is baked in point
+  mode with tiles of 1 000 m
+- **THEN** 100 terrain tiles are written, with i and j from −5 to 4
+
+#### Scenario: Spacing that does not divide the tile
+
+- **WHEN** the tile edge is 1 000 m and `cell_m` is 3 m
+- **THEN** the command exits with code 1, names both settings, and reads no tile
+
+### Requirement: Grid points from whole indices
+
+Each grid point SHALL lie at x = I · `cell_m`, y = J · `cell_m`, computed from its whole
+indices I and J counted from the system's origin, and its height and source SHALL depend
+only on (I, J), the system, the fetch and the settings, never on the tile, chunk or area
+it is baked for.
+
+#### Scenario: One point in two tiles
+
+- **WHEN** the point I = 200, J = 57 is sampled for tile (0, 0) and for tile (1, 0) of
+  1 000 m at 5 m
+- **THEN** both give it the same x and y bits, the same height and the same source key
+
+### Requirement: Shared edge rows identical
+
+Two terrain tiles of a set that share a border SHALL hold the same height and the same
+source key at every point on it, bit for bit. After writing the tiles the bake SHALL
+compare every shared border of the set and, on any difference, exit with code 1 naming the
+two tiles and the first point that differs, before the set's index is written.
+
+#### Scenario: Every border of a set
+
+- **WHEN** the terrain set of Kamikōchi has been baked
+- **THEN** every border shared by two of its tiles holds equal heights and source keys
+  from both sides, and so does every corner from all four tiles
+
+#### Scenario: Difference found
+
+- **WHEN** a test changes one height on the east column of one tile before the
+  comparison
+- **THEN** the comparison fails, naming that tile, its east neighbour and the point
+
+### Requirement: Chunks of tiles
+
+The terrain bake SHALL go through the area's tiles in chunks of the size the city bake
+uses, and for each chunk SHALL load, level by level, only the elevation tiles its points
+need, so that the elevation tiles held at once depend on the chunk and not on the area.
+
+#### Scenario: Other chunk size
+
+- **WHEN** the same area is baked once in chunks of 2 × 2 tiles and once in chunks of
+  8 × 8 tiles
+- **THEN** every terrain tile has the same SHA-256 in both
+
+### Requirement: Sources of a tile
+
+A terrain tile SHALL list in its header the sources of its own points: for GSI the levels
+that gave at least one of its points, for Mapterhorn as "Sources of Mapterhorn's points"
+says. Its `attribution` SHALL be built from their credits in the table's order.
+
+#### Scenario: Tile covered by the finest level
+
+- **WHEN** every point of a GSI terrain tile takes its height from DEM1A
+- **THEN** its header lists DEM1A only and its attribution is DEM1A's credit
+
+### Requirement: Terrain output of a set
+
+The terrain tiles SHALL be written as `<i>_<j>.terrain.parquet` beside the city tiles of
+the set, in `data/baked/<area>/tiles/` in point mode and in `data/baked/grid/<strip>/` in
+grid mode, with `terrain.NOTICE.txt` and `terrain.report.json` beside the set's
+`index.json`.
+
+#### Scenario: Point set
+
+- **WHEN** the terrain of Kamikōchi is baked as tiles
+- **THEN** `data/baked/kamikochi/tiles/` holds `0_0.terrain.parquet` beside
+  `0_0.city.parquet`, and `terrain.NOTICE.txt` and `terrain.report.json` beside its
+  `index.json`
+
+### Requirement: One index for city and terrain tiles
+
+The city bake and the terrain bake SHALL write one `index.json` per set. Each SHALL
+rewrite only its own part and SHALL stop, writing nothing, when the index's mode, anchor
+or strip, tile edge or unit differ from its own, naming the field.
+
+#### Scenario: Terrain baked first
+
+- **WHEN** the terrain of an area is baked as tiles before its city
+- **THEN** the index holds the set's mode, system and tile edge and the terrain part, and
+  the city bake run afterwards adds its part and keeps the terrain part
+
+#### Scenario: Set baked with another tile edge
+
+- **WHEN** a set's index was written for tiles of 1 000 m and the terrain bake runs with
+  tiles of 500 m
+- **THEN** the command exits with code 1, names the tile edge, and writes nothing
+
+### Requirement: Terrain part of the set's index
+
+The `terrain` part of `index.json` SHALL hold the provider's name, version and fetch date,
+the cell, the height unit, the settings, the tool version, the set's attribution, and
+every terrain tile with its i and j, bytes, SHA-256, points per source key, points without
+data and credit.
+
+#### Scenario: Index matches the files
+
+- **WHEN** a set's terrain has been baked
+- **THEN** every terrain tile in the folder is listed in the terrain part with the
+  SHA-256 of its bytes, and every listed tile exists
+
+### Requirement: Grid tiles never mixed
+
+In grid mode the terrain bake SHALL stop, writing nothing, when the strip's index already
+holds a terrain part whose provider, provider version, fetch date, settings or tool
+version differ from this bake's, naming the field.
+
+#### Scenario: Same grid tile from two areas
+
+- **WHEN** two areas fetched on the same day from the same provider version both hold one
+  grid tile of strip 137 and are baked one after the other
+- **THEN** the second bake writes that tile with the same SHA-256 as the first
+
+#### Scenario: Another fetch date
+
+- **WHEN** a strip's index lists terrain fetched on one date and an area fetched on
+  another date is baked into the same strip
+- **THEN** the command exits with code 1, names the fetch date, and writes nothing
+
+### Requirement: Joined terrain file from the tiles
+
+With `[output] join = true`, or with `citybake join` on a set that holds terrain tiles,
+the terrain SHALL be joined into `data/baked/<area>.terrain.parquet` with
+`<area>.terrain.NOTICE.txt` and `<area>.terrain.report.json`, from the baked tiles alone:
+each point once, from the tiles that hold it, and sources, credits and counts recomputed
+from the joined points. With `keep_tiles` the tiles SHALL stay.
+
+#### Scenario: Joined grid equals the tiles
+
+- **WHEN** the terrain tiles of Kamikōchi are joined
+- **THEN** every point of every tile has the same height and source key in the joined
+  grid, and the joined file's `system` and `extent_m` equal those of the joined city file
+
+#### Scenario: Point no tile holds
+
+- **WHEN** a set whose tiles form an L is joined, so that one corner of the joined extent
+  lies in no tile
+- **THEN** the points there have source 0 and height 0, and the joined report counts them
+  apart from the points without data
+
+### Requirement: Joining within one system
+
+Joining SHALL take the terrain tiles of one point set or of one strip only, and SHALL
+refuse tiles of two strips with an error naming both, writing nothing.
+
+#### Scenario: Tiles of two strips
+
+- **WHEN** `citybake join` is asked to join terrain tiles of strips 139 and 140 into one
+  file
+- **THEN** the command exits with code 1, names both strips, and writes nothing
+
+### Requirement: Terrain report of a set
+
+`terrain.report.json` SHALL hold the tiles baked, the points per source and without data
+with each point counted once however many tiles hold it, the lowest and highest height,
+the elevation tiles read per level and zoom, the most elevation tiles held at once, the
+bytes of the tiles (total, smallest, median, largest), the shared borders compared, the
+chunks, the step times and the settings.
+
+#### Scenario: Counts add up
+
+- **WHEN** a set's terrain report is read
+- **THEN** its points per source plus its points without data equal the points of the
+  set's tiles counted once each
+
+### Requirement: Same terrain tiles on every system
+
+Terrain tiles and joined terrain files baked on Windows and on Linux from the same fetch
+and settings SHALL be byte-identical, and so SHALL their notices and the terrain part of
+the set's index; the terrain reports SHALL be equal once their step times are left out.
+
+#### Scenario: Kamikōchi and Boston on two systems
+
+- **WHEN** the terrain sets of Kamikōchi (GSI) and Boston (Mapterhorn) and their joined
+  files are baked on Windows and on Linux from the same fetches
+- **THEN** every terrain tile, joined terrain file and terrain notice has the same SHA-256
+  on both, the terrain parts of the indexes are equal, and the reports are equal without
+  their step times

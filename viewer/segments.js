@@ -110,6 +110,18 @@ export function edgeStates (layer, f) {
   return edges
 }
 
+/**
+ * Whether a part's end stands where a tunnel may continue: a line's own end (code 0, or a
+ * layer without cut codes) always; a cut end (code 1 or 2, its neighbouring piece not
+ * loaded) only where a span of that vertex alone of kind tunnel says a tunnel begins or ends
+ * exactly there. `v` is the end's vertex over the feature's vertices.
+ */
+export function partEnd (layer, f, p, v, which) {
+  const codes = which === 'start' ? layer.cutStart : layer.cutEnd
+  if (!codes || !codes[p]) return true
+  return spansOf(layer, f).some(span => span.kind === TUNNEL && span.first === v && span.last === v)
+}
+
 /** The height in metres of every vertex of a feature, over all its parts. */
 export function vertexHeights (layer, f) {
   const n = layer.vertexOffsets[layer.partOffsets[f + 1]] - layer.vertexOffsets[layer.partOffsets[f]]
@@ -373,9 +385,11 @@ export function segmentGeometry (layer, features, unit, options = {}) {
           wall(bodies, points, -1, q => Math.min(q.y, 0), () => 0, TRENCH, cls)
           strip(openings, points, [0, 0, 0], cls, () => 0)
           // a portal where the trench meets a tunnel inside the part, or ends below the
-          // ground at the part's end (where another line goes on as a tunnel)
-          const before = e > a ? edges[e - 1].tunnel : true
-          const after = last + 1 < b - 1 ? edges[last + 1].tunnel : true
+          // ground at the part's end (where another line goes on as a tunnel); at a cut end
+          // (the neighbouring piece not loaded) only where a span of that vertex alone says
+          // a tunnel begins or ends exactly there
+          const before = e > a ? edges[e - 1].tunnel : partEnd(layer, f, p, a, 'start')
+          const after = last + 1 < b - 1 ? edges[last + 1].tunnel : partEnd(layer, f, p, b - 1, 'end')
           if (before && points[0].y < -0.05) { portal(bodies, points[0], cls); counts.portals++ }
           if (after && points[points.length - 1].y < -0.05) { portal(bodies, points[points.length - 1], cls); counts.portals++ }
         }

@@ -1,7 +1,7 @@
 // Tests of the screenshot checks on small PNG files built in memory: node --test "viewer/**/*.test.mjs"
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { decodePng, encodePng, isBlank, creditStripFilled, pixelDifference, colourStats, contactSheet, PngError } from './png.mjs'
+import { decodePng, encodePng, isBlank, pixelDifference, colourStats, contactSheet, PngError } from './png.mjs'
 import { pattern, pngFixtures } from './testdata/make-pngs.mjs'
 
 const files = pngFixtures()
@@ -23,19 +23,11 @@ test('a one-colour image is blank', () => {
   const image = load('blank.png')
   assert.equal(isBlank(image), true)
   assert.deepEqual(colourStats(image), { distinct: 1, background: (201 << 16) | (214 << 8) | 227, backgroundShare: 1 })
-  assert.equal(creditStripFilled(image), false)
 })
 
-test('a picture with a credit strip passes both checks', () => {
-  const image = load('frame.png')
-  assert.equal(isBlank(image), false)
-  assert.equal(creditStripFilled(image), true)
-})
-
-test('an empty credit strip is found', () => {
-  const image = load('frame-nostrip.png')
-  assert.equal(isBlank(image), false)
-  assert.equal(creditStripFilled(image), false)
+test('a picture is not blank, with or without text at its bottom', () => {
+  assert.equal(isBlank(load('frame.png')), false)
+  assert.equal(isBlank(load('frame-nostrip.png')), false)
 })
 
 test('pixel differences are counted', () => {
@@ -46,6 +38,15 @@ test('pixel differences are counted', () => {
   // frame-altered changes pixels 0, 13, 26, ... 78: all seven lie in row 0
   assert.equal(pixelDifference(a, load('frame-altered.png'), 1), 7)
   assert.equal(pixelDifference(a, load('frame-altered.png'), 0), 0)
+})
+
+test('a count of differing pixels that leaves out two rectangles', () => {
+  const a = load('frame.png')
+  const b = load('frame-altered.png')
+  // the seven changed pixels lie in row 0 at x = 0, 13, 26, 39, 52, 65, 78
+  assert.equal(pixelDifference(a, b, a.height, [{ x: 0, y: 0, width: 14, height: 1 }]), 5)
+  assert.equal(pixelDifference(a, b, a.height, [{ x: 0, y: 0, width: 14, height: 1 }, { x: 50, y: 0, width: 30, height: 5 }]), 2)
+  assert.equal(pixelDifference(a, b, a.height, [{ x: 0, y: 0, width: 120, height: 1 }]), 0)
 })
 
 test('encode then decode gives the same pixels', () => {

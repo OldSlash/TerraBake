@@ -2,6 +2,11 @@
 // so the same code is tested under Node.
 //
 //   ?file=/data/baked/tokyo.city.parquet   the city file
+//   ?file=/data/baked/tokyo/index.json     a tile set, by the link of its index
+//   ?window=10000                          metres of a tile set loaded around the camera's
+//                                          target; a set no wider is loaded whole
+//   ?tiles=1                               the borders of the loaded tiles drawn (for a
+//                                          joined file, its tile grid)
 //   ?dir=../data/baked/                    without ?file=: the folder of city files to
 //                                          list, a link relative to the page or a full
 //                                          one (default: viewer/settings.json)
@@ -12,20 +17,38 @@
 //   ?hide=footway,path                     road and rail classes (or road, rail) not to draw
 //   ?tunnels=1                             tunnels drawn as translucent ribbons on the map
 //   ?indoor=1                              indoor and covered stretches drawn
-//   ?still=1                               screenshots: no changing counters on screen, the
-//                                          credit strip shown without its button
+//   ?still=1                               screenshots: no changing counters on screen and
+//                                          no switches; no credit, licence or hash is drawn
+//                                          in any mode (the hash is in viewerState.sha256)
 //   ?terrain=1                             the map draped on the terrain file next to the
-//                                          city file (<area>.terrain.parquet)
+//                                          city file (<area>.terrain.parquet), or for a
+//                                          tile set on its terrain tiles
 //   ?terrain=/data/baked/x.terrain.parquet the map draped on that terrain file
 //   ?terrainstep=20                        metres between the ground mesh's points
 //   ?markings=1                            road markings drawn
+//   ?treestep=20                           metres between the template trees' grid lines in
+//                                          forest, a whole number of the file's units,
+//                                          counted from the file's coordinate origin; the
+//                                          grid is the viewer's, never read from the file
 
 import { folderLink } from './folders.js'
+import { isIndexLink, DEFAULT_WINDOW_M } from './tiles.js'
 
 export class ParamError extends Error {}
 
 export const COLOURS = ['default', 'height-source']
 export const DEFAULT_TERRAIN_STEP_M = 20
+export const DEFAULT_TREE_STEP_M = 20
+
+/** The grid of the template trees in the file's units: the step in metres divided by the
+ * header's `unit_m`, which must give a whole number. A `tree_spacing` the header may still
+ * hold is not used. */
+export function treeGrid (step, header) {
+  const unit = header.unit_m
+  const units = Math.round(step / unit)
+  if (units < 1 || Math.abs(units * unit - step) > 1e-9 * step) throw new ParamError(`treestep ${step} m is not a whole number of the file's unit ${unit} m`)
+  return units
+}
 
 /** The ground mesh's step checked against the terrain file's spacing: a whole multiple. */
 export function checkTerrainStep (step, cell) {
@@ -34,11 +57,25 @@ export function checkTerrainStep (step, cell) {
   return step
 }
 
-/** The fields by which a terrain file belongs to a city file: the first that differs, or
- * null when they agree. */
+// A JSON text of a value with object keys sorted, so that two objects compare by content.
+function canonical (value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
+  if (value && typeof value === 'object') return `{${Object.keys(value).sort().map(k => `${JSON.stringify(k)}:${canonical(value[k])}`).join(',')}}`
+  return JSON.stringify(value)
+}
+
+/** The ground mesh's step on a tile set's terrain: it must also divide the tile edge, so
+ * that the meshes of two neighbouring tiles share their border nodes. */
+export function checkTileStep (step, sizeM) {
+  const per = Math.round(sizeM / step)
+  if (per < 1 || Math.abs(per * step - sizeM) > 1e-9 * sizeM) throw new ParamError(`terrainstep ${step} m does not divide the tile edge ${sizeM} m`)
+}
+
+/** The fields by which a terrain file belongs to a city file, `system` and `extent_m`: the
+ * first that differs, or null when they agree. */
 export function terrainMismatch (cityHeader, terrainHeader) {
-  for (const name of ['origin', 'm_per_degree', 'box']) {
-    if (JSON.stringify(cityHeader[name]) !== JSON.stringify(terrainHeader[name])) return name
+  for (const name of ['system', 'extent_m']) {
+    if (canonical(cityHeader[name]) !== canonical(terrainHeader[name])) return name
   }
   return null
 }
@@ -77,10 +114,25 @@ export function parseParams (search) {
     still: params.get('still') === '1',
     terrain: null,
     terrainStep: DEFAULT_TERRAIN_STEP_M,
-    markings: params.get('markings') === '1'
+    treeStep: DEFAULT_TREE_STEP_M,
+    markings: params.get('markings') === '1',
+    set: false,
+    window: DEFAULT_WINDOW_M,
+    tiles: params.get('tiles') === '1'
+  }
+  result.set = Boolean(result.file && isIndexLink(result.file))
+  const windowText = params.get('window')
+  if (windowText !== null) {
+    const value = Number(windowText)
+    if (windowText.trim() === '' || !Number.isFinite(value) || value <= 0) throw new ParamError(`window must be a number of metres above 0 (got "${windowText}")`)
+    result.window = value
   }
   const terrain = params.get('terrain')
-  if (terrain !== null && terrain !== '' && terrain !== '0') {
+  if (terrain !== null && terrain !== '' && terrain !== '0' && result.set) {
+    // a set's terrain is its terrain tiles, as its index lists them
+    if (terrain !== '1') throw new ParamError('terrain: a tile set takes ?terrain=1 (the terrain tiles beside its city tiles), not a path')
+    result.terrain = 'tiles'
+  } else if (terrain !== null && terrain !== '' && terrain !== '0') {
     if (terrain === '1') {
       if (!result.file || !/\.city\.parquet$/.test(result.file)) throw new ParamError('terrain=1 needs ?file= naming a .city.parquet file; give ?terrain=<path> instead')
       result.terrain = result.file.replace(/\.city\.parquet$/, '.terrain.parquet')
@@ -93,6 +145,12 @@ export function parseParams (search) {
     const value = Number(step)
     if (!Number.isFinite(value) || value <= 0) throw new ParamError(`terrainstep must be a number of metres above 0 (got "${step}")`)
     result.terrainStep = value
+  }
+  const treeStep = params.get('treestep')
+  if (treeStep !== null) {
+    const value = Number(treeStep)
+    if (treeStep.trim() === '' || !Number.isFinite(value) || value <= 0) throw new ParamError(`treestep must be a number of metres above 0 (got "${treeStep}")`)
+    result.treeStep = value
   }
   const cam = params.get('cam')
   if (cam) result.cam = parseCamera(cam)
@@ -119,12 +177,12 @@ export function findView (views, area, name) {
 }
 
 // Camera position and target in the viewer's metres (x east, y up, z south) from a target
-// in degrees, a distance, a heading (the direction the camera looks, degrees clockwise
-// from north) and a tilt (degrees from straight down). `groundAt` (x, y in metres ->
-// height), with terrain, puts the target on the ground.
-export function cameraPose (cam, origin, mPerDegree, groundAt = null) {
-  const tx = (cam.lon - origin[0]) * mPerDegree[0]
-  const ty = (cam.lat - origin[1]) * mPerDegree[1]
+// in degrees (`lon`, `lat`, turned into the map's metres by `forward`, the file system's
+// projection) or in the map's metres (`x`, `y`), a distance, a heading (the direction the
+// camera looks, degrees clockwise from north) and a tilt (degrees from straight down).
+// `groundAt` (x, y in metres -> height), with terrain, puts the target on the ground.
+export function cameraPose (cam, forward, groundAt = null) {
+  const [tx, ty] = cam.x !== undefined ? [cam.x, cam.y] : forward(cam.lon, cam.lat)
   const heading = cam.heading * Math.PI / 180
   const tilt = cam.tilt * Math.PI / 180
   const ground = cam.distance * Math.sin(tilt)

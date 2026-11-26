@@ -1,17 +1,18 @@
 // Tests of viewer/drape.js: node --test "viewer/**/*.test.mjs"
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Ground, cutToGround, liftToGround, buildingBases, segmentBases, levelLine, LEVEL, FACE_COLOUR } from './drape.js'
+import { Ground, cutToGround, liftToGround, buildingBases, segmentBases, levelLine, mergeTerrainTiles, terrainBorderProblem, LEVEL, FACE_COLOUR } from './drape.js'
 import { segmentGeometry } from './segments.js'
 import { buildingGeometry } from './mesh.js'
 
-// A terrain grid from a height function of x, y in metres, at a spacing, in 0.1 m units.
-function terrain (fn, cell = 5, size = 200) {
+// A terrain grid from a height function of x, y in metres, at a spacing, in 0.1 m units,
+// its first point at (i0, j0) * cell from the origin.
+function terrain (fn, cell = 5, size = 200, i0 = 0, j0 = 0) {
   const pointsX = size / cell + 1
   const pointsY = size / cell + 1
   const heights = new Int32Array(pointsX * pointsY)
-  for (let j = 0; j < pointsY; j++) for (let i = 0; i < pointsX; i++) heights[j * pointsX + i] = Math.round(fn(i * cell, j * cell) * 10)
-  return { header: { cell_m: cell, height_unit_m: 0.1 }, pointsX, pointsY, heights }
+  for (let j = 0; j < pointsY; j++) for (let i = 0; i < pointsX; i++) heights[j * pointsX + i] = Math.round(fn((i0 + i) * cell, (j0 + j) * cell) * 10)
+  return { header: { cell_m: cell, height_unit_m: 0.1, first_point: [i0, j0] }, pointsX, pointsY, heights }
 }
 
 const valley = (x) => 0.5 * Math.abs(x - 100) // a V-shaped valley along y, floor at x = 100
@@ -50,6 +51,29 @@ test('the ground of a plane is that plane everywhere', () => {
   }
   const mesh = ground.mesh()
   assert.equal(mesh.triangles, 2 * 10 * 10)
+})
+
+test('a grid that starts at negative indices: the ground is the plane, the mesh starts there', () => {
+  const plane = (x, y) => 3 + 0.2 * x - 0.1 * y
+  // points from (-20, -10) * 5 m: the grid covers -100 to 100 m east and -50 to 150 m north
+  const ground = new Ground(terrain(plane, 5, 200, -20, -10), 20)
+  assert.deepEqual([ground.x0, ground.y0], [-100, -50])
+  for (const [x, y] of [[-100, -50], [-37, 12], [99.9, 149.9], [0, 0]]) {
+    assert.ok(Math.abs(ground.heightAt(x, y) - plane(x, y)) < 1e-4, `${x}, ${y}`)
+    assert.ok(Math.abs(ground.surfaceAt(x, y) - plane(x, y)) < 1e-4, `${x}, ${y}`)
+  }
+  const mesh = ground.mesh()
+  assert.equal(mesh.triangles, 2 * 10 * 10)
+  assert.deepEqual([mesh.positions[0], mesh.positions[2]], [-100, 50])
+  // a flat triangle across the origin is cut along the mesh and keeps its area
+  const input = packed([[[-90, -40], [80, -30], [-10, 140]]])
+  const out = cutToGround(input, ground)
+  assert.ok(Math.abs(area(out) - area(input)) < 1e-3)
+  for (let v = 0; v < out.positions.length; v += 3) {
+    const x = out.positions[v]
+    const y = -out.positions[v + 2]
+    assert.ok(Math.abs(out.positions[v + 1] - plane(x, y)) < 1e-3)
+  }
 })
 
 test('the cut keeps each triangle area and puts every vertex on the ground', () => {
@@ -301,4 +325,156 @@ test('bridge end on a level road: the deck\'s base equals the road\'s height the
   const road = levelLine([20, 50], [100, 100], ground, 7)
   assert.ok(Math.abs(bases[1] - road.hs[road.hs.length - 1]) < 1e-9)
   assert.ok(Math.abs(bases[1] - ground.heightAt(50, 100)) > 0.01, 'the drawn ground differs here, so the test means something')
+})
+
+test('Terrain under a moved origin', () => {
+  // a scene origin of (1 000, 2 000) m: the ground moves by it, and a height asked for at
+  // a scene point is the height of the system point it stands for
+  const plane = (x, y) => 3 + 0.2 * x - 0.1 * y
+  const at = new Ground(terrain(plane), 20)
+  const moved = new Ground(terrain(plane), 20, [1000, 2000])
+  for (const [x, y] of [[10, 20], [55, 140], [190, 5]]) {
+    assert.ok(Math.abs(moved.heightAt(x - 1000, y - 2000) - at.heightAt(x, y)) < 1e-9)
+  }
+  const a = at.mesh().positions
+  const b = moved.mesh().positions
+  for (let k = 0; k < a.length; k += 3) {
+    assert.ok(Math.abs(b[k] - (a[k] - 1000)) < 1e-3 && Math.abs(b[k + 1] - a[k + 1]) < 1e-6 && Math.abs(b[k + 2] - (a[k + 2] + 2000)) < 1e-3)
+  }
+})
+
+// ------------------------------------------------------------- terrain tiles of a set
+
+// The terrain tiles of a 2 x 2 set of 100 m tiles at 5 m from one height function: each the
+// closed square of its tile, so that neighbours share their border points; and the same
+// ground as one grid (the joined file), for comparison.
+function tilesOf (fn, size = 100, cell = 5, tiles = [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+  return tiles.map(([i, j]) => {
+    const k = size / cell
+    const t = terrain(fn, cell, size, i * k, j * k)
+    t.header.sources = [{ key: 'fine' }]
+    t.sources = new Uint8Array(t.heights.length).fill(1)
+    return { i, j, terrain: t }
+  })
+}
+
+const hill = (x, y) => 30 * Math.exp(-((x - 95) ** 2 + (y - 110) ** 2) / 3000) + 0.05 * x
+
+test('No crack at a tile edge: neighbouring meshes share their border nodes bit for bit', () => {
+  const ground = new Ground(mergeTerrainTiles(tilesOf(hill), 100), 20, [0, 0])
+  const ranges = ground.tileRanges()
+  assert.equal(ranges.length, 4)
+  const meshes = new Map(ranges.map(r => [`${r.i},${r.j}`, ground.mesh(undefined, r)]))
+  const west = meshes.get('0,0')
+  const east = meshes.get('1,0')
+  const n = 6 // 100 m / 20 m + 1 nodes a side
+  for (let row = 0; row < n; row++) {
+    const a = 3 * (row * n + n - 1)
+    const b = 3 * (row * n)
+    for (let c = 0; c < 3; c++) assert.equal(west.positions[a + c], east.positions[b + c])
+    for (let c = 0; c < 3; c++) assert.equal(west.colours[a + c], east.colours[b + c])
+  }
+})
+
+test('Shade across a tile edge: as the joined grid gives it, from either tile', () => {
+  const merged = new Ground(mergeTerrainTiles(tilesOf(hill), 100), 20)
+  const joined = new Ground(terrain(hill, 5, 200), 20)
+  for (const [x, y] of [[100, 37], [100, 140], [60, 100], [100, 100], [180, 100]]) {
+    assert.equal(merged.shadeAt(x, y), joined.shadeAt(x, y))
+    assert.equal(merged.heightAt(x, y), joined.heightAt(x, y))
+    assert.equal(merged.surfaceAt(x, y), joined.surfaceAt(x, y))
+  }
+  const a = merged.mesh().positions
+  const b = joined.mesh().positions
+  assert.deepEqual(a, b)
+})
+
+test('Flat layer past its tile: its part in the neighbour lies on the neighbour\'s ground', () => {
+  const merged = new Ground(mergeTerrainTiles(tilesOf(hill), 100), 20)
+  // a triangle of tile (0, 0) reaching 3 m into tile (1, 0)
+  const out = cutToGround(packed([[[90, 40], [103, 40], [90, 55]]]), merged)
+  for (let v = 0; v < out.positions.length; v += 3) {
+    const x = out.positions[v]
+    const y = -out.positions[v + 2]
+    assert.ok(Math.abs(out.positions[v + 1] - merged.heightAt(x, y)) < 1e-4)
+  }
+  assert.ok([...out.positions].some((p, v) => v % 3 === 0 && p > 100), 'a part lies in the neighbour')
+})
+
+test('Building reaching downhill into the next tile: it stands at the lowest ground under it', () => {
+  // ground 3 m lower east of x = 100 than anywhere west of it under the building
+  const step = (x) => (x > 100 ? 7 : 10)
+  const merged = new Ground(mergeTerrainTiles(tilesOf(step), 100), 5)
+  const layer = layerOf([[[60, 20], [120, 20], [120, 40], [60, 40]]], { height_dm: [100] })
+  const bases = buildingBases(layer, 0.1, merged)
+  assert.ok(Math.abs(bases[0] - 7) < 1e-4, `base ${bases[0]}`)
+})
+
+test('Neighbours that disagree: the shared border is checked', () => {
+  const tiles = tilesOf(hill)
+  assert.equal(terrainBorderProblem(tiles), null)
+  const east = tiles.find(t => t.i === 1 && t.j === 0)
+  east.terrain.heights[5 * east.terrain.pointsX] += 1 // its west column, sixth row
+  assert.match(terrainBorderProblem(tiles), /\(0, 0\) and \(1, 0\) disagree/)
+})
+
+test('Deck across a tile edge: its base at the cut point lies between its two ends', () => {
+  // the line as change 27 joins its two pieces: one part over two tiles' ground
+  const valleyAcross = (x) => 20 - 20 * Math.max(0, 1 - Math.abs(x - 100) / 50)
+  const merged = new Ground(mergeTerrainTiles(tilesOf(valleyAcross), 100), 10)
+  const joined = new Ground(terrain(valleyAcross, 5, 200), 10)
+  const layer = layerOf([[[50, 100], [100, 100], [150, 100]]], { zs: [[0, 60, 0]], class: [3], spans: [[1, 0, 0, 2]] })
+  layer.kind = [1]
+  const fromTiles = segmentBases(layer, 0, 0.1, merged)
+  const fromJoined = segmentBases(layer, 0, 0.1, joined)
+  assert.deepEqual([...fromTiles], [...fromJoined])
+  assert.ok(Math.abs(fromTiles[1] - 20) < 1e-3, 'the deck does not dip toward the valley at the border')
+})
+
+test('Road level across a tile edge: the same heights and pulls as on the joined grid', () => {
+  const merged = new Ground(mergeTerrainTiles(tilesOf(hill), 100), 20)
+  const joined = new Ground(terrain(hill, 5, 200), 20)
+  const a = levelLine([20, 100, 180], [60, 70, 120], merged, 5)
+  const b = levelLine([20, 100, 180], [60, 70, 120], joined, 5)
+  assert.deepEqual(a, b)
+})
+
+test('a loaded window with a tile missing: the ground there continues its nearest tile', () => {
+  const tiles = tilesOf(hill).filter(t => !(t.i === 1 && t.j === 1))
+  const merged = mergeTerrainTiles(tiles, 100)
+  assert.equal(merged.pointsX, 41)
+  // the missing tile's points take the nearest loaded tile's nearest point: no source
+  const at = (x, y) => merged.heights[y * merged.pointsX + x]
+  assert.equal(at(40, 40), at(40, 20)) // the north-east corner: from tile (1, 0)'s north edge
+  assert.equal(merged.sources[40 * merged.pointsX + 40], 0)
+})
+
+test('a flat layer cut in pieces takes the shade of the whole: the ground\'s own, affine in each triangle', () => {
+  const ground = new Ground(terrain(hill, 5, 200), 20)
+  // one square of ground as one triangle pair, and the same square in four pieces
+  const whole = cutToGround(packed([[[40, 40], [100, 40], [100, 100]], [[40, 40], [100, 100], [40, 100]]]), ground)
+  const pieces = cutToGround(packed([
+    [[40, 40], [70, 40], [70, 70]], [[40, 40], [70, 70], [40, 70]],
+    [[70, 40], [100, 40], [100, 70]], [[70, 40], [100, 70], [70, 70]],
+    [[40, 70], [70, 70], [70, 100]], [[40, 70], [70, 100], [40, 100]],
+    [[70, 70], [100, 70], [100, 100]], [[70, 70], [100, 100], [70, 100]]
+  ]), ground)
+  // the colour at a point is the same from either cut, up to the rounding of each vertex
+  const colourAt = (out, x, y) => {
+    for (let t = 0; t < out.index.length / 3; t++) {
+      const v = [0, 1, 2].map(k => out.index[3 * t + k])
+      const p = v.map(i => [out.positions[3 * i], -out.positions[3 * i + 2]])
+      const d = (p[1][1] - p[2][1]) * (p[0][0] - p[2][0]) + (p[2][0] - p[1][0]) * (p[0][1] - p[2][1])
+      const a = ((p[1][1] - p[2][1]) * (x - p[2][0]) + (p[2][0] - p[1][0]) * (y - p[2][1])) / d
+      const b = ((p[2][1] - p[0][1]) * (x - p[2][0]) + (p[0][0] - p[2][0]) * (y - p[2][1])) / d
+      const c = 1 - a - b
+      if (a >= -1e-9 && b >= -1e-9 && c >= -1e-9) return a * out.colours[3 * v[0]] + b * out.colours[3 * v[1]] + c * out.colours[3 * v[2]]
+    }
+    return null
+  }
+  for (const [x, y] of [[50, 50], [65, 83], [91, 47], [77, 77]]) {
+    assert.ok(Math.abs(colourAt(whole, x, y) - colourAt(pieces, x, y)) <= 1, `${x}, ${y}`)
+  }
+  // at a node of the ground the shade is the node's own
+  assert.equal(ground.meshShadeAt(60, 60), ground.shadeAt(60, 60))
 })

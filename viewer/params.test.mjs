@@ -4,13 +4,14 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { parseParams, parseCamera, findView, cameraPose, ParamError, checkTerrainStep, terrainMismatch } from './params.js'
+import { parseParams, parseCamera, findView, cameraPose, ParamError, checkTerrainStep, checkTileStep, terrainMismatch, treeGrid } from './params.js'
+import { forwardOf } from './projection.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const views = JSON.parse(readFileSync(join(here, 'views.json'), 'utf8'))
 
 test('defaults when nothing is given', () => {
-  assert.deepEqual(parseParams(''), { file: null, dir: null, view: null, cam: null, layers: null, colour: 'default', hide: [], tunnels: false, indoor: false, still: false, terrain: null, terrainStep: 20, markings: false })
+  assert.deepEqual(parseParams(''), { file: null, dir: null, view: null, cam: null, layers: null, colour: 'default', hide: [], tunnels: false, indoor: false, still: false, terrain: null, terrainStep: 20, treeStep: 20, markings: false, set: false, window: 10000, tiles: false })
 })
 
 test('a folder to list is read with its trailing slash, its link kept as given', () => {
@@ -81,17 +82,17 @@ test('every area has an overview and every named view a camera', () => {
 const close = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 1e-6)
 
 test('the camera looks along its heading at the target', () => {
-  const origin = [10, 50]
-  const mPerDegree = [100000, 100000]
+  // a projection that is 100 km per degree from (10, 50), standing in for the file's
+  const forward = (lon, lat) => [(lon - 10) * 100000, (lat - 50) * 100000]
   // target 1 km east and 2 km north of the origin; looking north, tilted 45 degrees
-  const north = cameraPose({ lon: 10.01, lat: 50.02, distance: 1000 * Math.SQRT2, heading: 0, tilt: 45 }, origin, mPerDegree)
+  const north = cameraPose({ lon: 10.01, lat: 50.02, distance: 1000 * Math.SQRT2, heading: 0, tilt: 45 }, forward)
   assert.ok(close(north.target, [1000, 0, -2000]))
   assert.ok(close(north.position, [1000, 1000, -1000]), north.position.join())
   // looking east: the camera stands west of the target
-  const east = cameraPose({ lon: 10.01, lat: 50.02, distance: 1000, heading: 90, tilt: 90 - 1e-9 }, origin, mPerDegree)
+  const east = cameraPose({ lon: 10.01, lat: 50.02, distance: 1000, heading: 90, tilt: 90 - 1e-9 }, forward)
   assert.ok(Math.abs(east.position[0] - 0) < 1e-3 && Math.abs(east.position[2] + 2000) < 1e-3)
   // straight down
-  const down = cameraPose({ lon: 10, lat: 50, distance: 500, heading: 123, tilt: 0 }, origin, mPerDegree)
+  const down = cameraPose({ lon: 10, lat: 50, distance: 500, heading: 123, tilt: 0 }, forward)
   assert.ok(close(down.position, [0, 500, 0]))
 })
 
@@ -112,20 +113,49 @@ test('terrain step parsed and checked against the spacing', () => {
   assert.throws(() => checkTerrainStep(2, 5), /not a whole multiple/)
 })
 
+test('tree step: 20 m by default, a whole number of the file units', () => {
+  const header = { unit_m: 0.1 }
+  assert.equal(parseParams('').treeStep, 20)
+  assert.equal(treeGrid(parseParams('').treeStep, header), 200)
+  assert.equal(treeGrid(parseParams('?treestep=40').treeStep, header), 400)
+  for (const bad of ['0', '-5', 'abc', '']) {
+    assert.throws(() => parseParams(`?treestep=${bad}`), /treestep/, bad)
+  }
+  assert.throws(() => treeGrid(parseParams('?treestep=0.25').treeStep, header), /treestep/)
+  assert.equal(treeGrid(10, header), 100)
+})
+
+test('a file that still holds a tree spacing: the field is not used', () => {
+  assert.equal(treeGrid(parseParams('').treeStep, { unit_m: 0.1, tree_spacing: 100 }), 200)
+})
+
 test('terrain of another area is refused by its first differing field', () => {
-  const tokyo = { origin: [139.6978, 35.6399], m_per_degree: [90520.9, 110953.2], box: [139.6978, 35.6399, 139.8082, 35.7301] }
-  const osaka = { origin: [135.4504, 34.6409], m_per_degree: [91700.1, 110930.5], box: [135.4504, 34.6409, 135.5596, 34.7311] }
+  const system = (lon, lat) => ({ projection: 'transverse-mercator', ellipsoid: 'WGS84', longitude_of_origin: lon, latitude_of_origin: lat, scale_factor: 1 })
+  const tokyo = { system: system(139.753, 35.685), extent_m: [-5000, -5000, 5000, 5000], box: [139.6978, 35.6399, 139.8082, 35.7301] }
+  const osaka = { system: system(135.505, 34.686), extent_m: [-5000, -5000, 5000, 5000], box: [135.4504, 34.6409, 135.5596, 34.7311] }
   assert.equal(terrainMismatch(tokyo, { ...tokyo }), null)
-  assert.equal(terrainMismatch(tokyo, osaka), 'origin')
-  assert.equal(terrainMismatch(tokyo, { ...tokyo, box: [0, 0, 1, 1] }), 'box')
+  // the same system with its keys in another order belongs
+  const reordered = { scale_factor: 1, latitude_of_origin: 35.685, longitude_of_origin: 139.753, ellipsoid: 'WGS84', projection: 'transverse-mercator' }
+  assert.equal(terrainMismatch(tokyo, { ...tokyo, system: reordered }), null)
+  assert.equal(terrainMismatch(tokyo, osaka), 'system')
+  assert.equal(terrainMismatch(tokyo, { ...tokyo, extent_m: [-5000, -5000, 5000, 6000] }), 'extent_m')
+  // the box the tiles were fetched for may differ
+  assert.equal(terrainMismatch(tokyo, { ...tokyo, box: [0, 0, 1, 1] }), null)
+})
+
+test('a camera at the anchor and the default camera in metres', () => {
+  const forward = forwardOf({ projection: 'transverse-mercator', ellipsoid: 'WGS84', longitude_of_origin: 139.753, latitude_of_origin: 35.685, scale_factor: 1 })
+  const pose = cameraPose({ lon: 139.753, lat: 35.685, distance: 500, heading: 0, tilt: 0 }, forward)
+  assert.ok(Math.abs(pose.target[0]) < 1e-9 && Math.abs(pose.target[2]) < 1e-9)
+  const centre = cameraPose({ x: 250, y: -100, distance: 500, heading: 0, tilt: 0 }, forward)
+  assert.deepEqual(centre.target, [250, 0, 100])
 })
 
 test('view in the mountains: the camera looks at the ground', () => {
   const cam = { lon: 137.64, lat: 36.26, distance: 1000, heading: 0, tilt: 45 }
-  const origin = [137.5844, 36.2149]
-  const mpd = [90000, 111000]
-  const flat = cameraPose(cam, origin, mpd)
-  const ground = cameraPose(cam, origin, mpd, () => 1500)
+  const forward = forwardOf({ projection: 'transverse-mercator', ellipsoid: 'WGS84', longitude_of_origin: 137.64, latitude_of_origin: 36.26, scale_factor: 1 })
+  const flat = cameraPose(cam, forward)
+  const ground = cameraPose(cam, forward, () => 1500)
   assert.equal(ground.target[1], 1500)
   assert.ok(Math.abs(ground.position[1] - flat.position[1] - 1500) < 1e-9)
   assert.deepEqual([ground.target[0], ground.target[2]], [flat.target[0], flat.target[2]])
@@ -135,4 +165,48 @@ test('markings on request', () => {
   assert.equal(parseParams('?markings=1').markings, true)
   assert.equal(parseParams('?markings=0').markings, false)
   assert.equal(parseParams('').markings, false)
+})
+
+test('same place as the bake: Tokyo box corners within 1 mm of the Python projection', () => {
+  const forward = forwardOf({ projection: 'transverse-mercator', ellipsoid: 'WGS84', longitude_of_origin: 139.753, latitude_of_origin: 35.685, scale_factor: 1 })
+  // printed by citybake.projection.TransverseMercator(139.753, 35.685) on 2026-11-25
+  const corners = [
+    [139.6978, 35.6399, -4999.563805830056, -5002.565967897885],
+    [139.8082, 35.6399, 4999.563805832629, -5002.565967897885],
+    [139.6978, 35.7301, -4993.939406802068, 5005.411662847269],
+    [139.8082, 35.7301, 4993.9394068046395, 5005.411662847269]
+  ]
+  for (const [lon, lat, x, y] of corners) {
+    const [px, py] = forward(lon, lat)
+    assert.ok(Math.abs(px - x) < 1e-3 && Math.abs(py - y) < 1e-3, `${lon}, ${lat}: ${px}, ${py}`)
+  }
+})
+
+test('a tile set opened by its index, with the window and tile borders', () => {
+  const p = parseParams('?file=../data/baked/tokyo/index.json&window=5000&tiles=1')
+  assert.equal(p.set, true)
+  assert.equal(p.window, 5000)
+  assert.equal(p.tiles, true)
+  const q = parseParams('?file=../data/baked/tokyo.city.parquet')
+  assert.equal(q.set, false)
+  assert.equal(q.window, 10000)
+  assert.equal(q.tiles, false)
+})
+
+test('a window that is not a number of metres above 0 is refused, naming window', () => {
+  for (const value of ['0', '-5', 'abc', '']) {
+    assert.throws(() => parseParams(`?file=../data/baked/tokyo/index.json&window=${value}`), e => e instanceof ParamError && /window/.test(e.message), value)
+  }
+})
+
+test('Terrain asked for on a tile set: its terrain tiles, not a path', () => {
+  assert.equal(parseParams('?file=../data/baked/tokyo/index.json&terrain=1').terrain, 'tiles')
+  assert.throws(() => parseParams('?file=../data/baked/tokyo/index.json&terrain=/data/baked/tokyo.terrain.parquet'), e => e instanceof ParamError && /terrain/.test(e.message) && /terrain tiles/.test(e.message))
+  assert.equal(parseParams('?file=../data/baked/tokyo/index.json&terrain=0').terrain, null)
+})
+
+test('Step that does not divide the tile', () => {
+  assert.throws(() => checkTileStep(30, 1000), e => e instanceof ParamError && /terrainstep/.test(e.message) && /tile edge 1000/.test(e.message))
+  checkTileStep(20, 1000)
+  checkTileStep(25, 1000)
 })

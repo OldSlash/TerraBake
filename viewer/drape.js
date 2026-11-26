@@ -5,8 +5,10 @@
 // from its south-west to its north-east corner. `heightAt` gives the height of that surface
 // at any point, so that whatever is placed with it lies exactly on the drawn ground.
 // Flat layers are cut along the squares and diagonals; standing things are lifted.
-// Coordinates: x east and y north in metres on the map's plane; the meshes use three.js's
-// (x, up, -y).
+// Coordinates: x east and y north in metres from the origin of the files' coordinate
+// system; the meshes use three.js's (x, up, -y). The terrain file's grid starts at its
+// `first_point` (i0, j0), at i0 * cell_m, j0 * cell_m, and the ground mesh starts there too,
+// so its points lie at whole multiples of the step from that corner.
 
 import { edgeStates, miters } from './segments.js'
 
@@ -14,14 +16,22 @@ export class Ground {
   /**
    * terrain: what readTerrain returns (heights in units, south row first).
    * step: the distance between the ground's points in metres.
+   * origin: the scene origin in metres from the system's origin, taken off the ground's
+   * points and added to every point asked for, so that the map lies on its ground
+   * whatever the scene origin.
    */
-  constructor (terrain, step) {
+  constructor (terrain, step, origin = [0, 0]) {
     const cell = terrain.header.cell_m
     const unit = terrain.header.height_unit_m
     this.step = step
     this.cell = cell
     this.unit = unit
+    const [i0, j0] = terrain.header.first_point
+    this.x0 = i0 * cell - origin[0]
+    this.y0 = j0 * cell - origin[1]
     this.grid = { heights: terrain.heights, pointsX: terrain.pointsX, pointsY: terrain.pointsY }
+    // a grid merged from the terrain tiles of a set: the tiles it was built from
+    this.tiles = terrain.tiles || null
     const extentX = (terrain.pointsX - 1) * cell
     const extentY = (terrain.pointsY - 1) * cell
     this.nx = Math.ceil(extentX / step - 1e-9) + 1
@@ -53,8 +63,8 @@ export class Ground {
   /** The square (i, j) holding a point, clamped to the mesh, and the point's fractions in
    * it (not clamped beyond the mesh's edges, so that the edge planes extend outward). */
   square (x, y) {
-    const gx = x / this.step
-    const gy = y / this.step
+    const gx = (x - this.x0) / this.step
+    const gy = (y - this.y0) / this.step
     const i = Math.max(0, Math.min(this.nx - 2, Math.floor(gx)))
     const j = Math.max(0, Math.min(this.ny - 2, Math.floor(gy)))
     return [i, j, gx - i, gy - j]
@@ -76,8 +86,8 @@ export class Ground {
    * at its edges. Level roads take this height, not the drawn ground's. */
   surfaceAt (x, y) {
     const { heights, pointsX, pointsY } = this.grid
-    const gx = Math.max(0, Math.min(x / this.cell, pointsX - 1))
-    const gy = Math.max(0, Math.min(y / this.cell, pointsY - 1))
+    const gx = Math.max(0, Math.min((x - this.x0) / this.cell, pointsX - 1))
+    const gy = Math.max(0, Math.min((y - this.y0) / this.cell, pointsY - 1))
     const i0 = Math.max(0, Math.min(Math.floor(gx), pointsX - 2))
     const j0 = Math.max(0, Math.min(Math.floor(gy), pointsY - 2))
     const i1 = Math.min(i0 + 1, pointsX - 1)
@@ -105,35 +115,186 @@ export class Ground {
     return Math.min(SHADE_MAX, Math.max(SHADE_MIN, 1 + SHADE_GAIN * (facing - SUN[2])))
   }
 
+  /** The shade of every node of the mesh (`shadeAt` at the node), computed once. */
+  nodeShades () {
+    if (!this.shades) {
+      this.shades = new Float64Array(this.nx * this.ny)
+      for (let j = 0; j < this.ny; j++) {
+        for (let i = 0; i < this.nx; i++) this.shades[j * this.nx + i] = this.shadeAt(this.x0 + i * this.step, this.y0 + j * this.step)
+      }
+    }
+    return this.shades
+  }
+
+  /** The drawn ground's shade at a point: its nodes' shades interpolated over the mesh
+   * triangle holding the point, as the GPU interpolates the ground's colours. Affine within
+   * a triangle, so a flat layer cut along the triangles takes the same shade at a point
+   * however its own triangles were laid. */
+  meshShadeAt (x, y) {
+    const s = this.nodeShades()
+    if (this.nx < 2 || this.ny < 2) return s[0] || 1
+    const [i, j, fx, fy] = this.square(x, y)
+    const at = (a, b) => s[b * this.nx + a]
+    const s00 = at(i, j)
+    const s10 = at(i + 1, j)
+    const s11 = at(i + 1, j + 1)
+    const s01 = at(i, j + 1)
+    if (fx >= fy) return s00 + fx * (s10 - s00) + fy * (s11 - s10)
+    return s00 + fx * (s11 - s01) + fy * (s01 - s00)
+  }
+
   /** The ground mesh: { positions, colours, index, triangles }, coloured `colour`
-   * (r, g, b, 0 to 255) times the shade. */
-  mesh (colour = GROUND_COLOUR) {
-    const positions = new Float32Array(this.nx * this.ny * 3)
-    const colours = new Uint8Array(this.nx * this.ny * 3)
-    for (let j = 0; j < this.ny; j++) {
-      for (let i = 0; i < this.nx; i++) {
-        const k = 3 * (j * this.nx + i)
-        positions[k] = i * this.step
-        positions[k + 1] = this.node(i, j)
-        positions[k + 2] = -j * this.step
-        const shade = this.shadeAt(i * this.step, j * this.step)
+   * (r, g, b, 0 to 255) times the shade; with `range` ({ i0, i1, j0, j1 }, node indices,
+   * both ends included) only those nodes, each where the whole mesh has it, so that two
+   * meshes of neighbouring ranges share their border nodes bit for bit. */
+  mesh (colour = GROUND_COLOUR, range = null) {
+    const { i0, i1, j0, j1 } = range || { i0: 0, i1: this.nx - 1, j0: 0, j1: this.ny - 1 }
+    const nx = i1 - i0 + 1
+    const ny = j1 - j0 + 1
+    const positions = new Float32Array(nx * ny * 3)
+    const colours = new Uint8Array(nx * ny * 3)
+    for (let j = 0; j < ny; j++) {
+      for (let i = 0; i < nx; i++) {
+        const k = 3 * (j * nx + i)
+        const x = this.x0 + (i0 + i) * this.step
+        const y = this.y0 + (j0 + j) * this.step
+        positions[k] = x
+        positions[k + 1] = this.node(i0 + i, j0 + j)
+        positions[k + 2] = -y
+        const shade = this.shadeAt(x, y)
         for (let c = 0; c < 3; c++) colours[k + c] = Math.min(255, Math.round(colour[c] * shade))
       }
     }
-    const index = new Uint32Array((this.nx - 1) * (this.ny - 1) * 6)
+    const index = new Uint32Array((nx - 1) * (ny - 1) * 6)
     let n = 0
-    for (let j = 0; j < this.ny - 1; j++) {
-      for (let i = 0; i < this.nx - 1; i++) {
-        const a = j * this.nx + i
+    for (let j = 0; j < ny - 1; j++) {
+      for (let i = 0; i < nx - 1; i++) {
+        const a = j * nx + i
         const b = a + 1
-        const c = a + this.nx + 1
-        const d = a + this.nx
+        const c = a + nx + 1
+        const d = a + nx
         index.set([a, b, c, a, c, d], n)
         n += 6
       }
     }
     return { positions, colours, index, triangles: n / 3 }
   }
+
+  /** The node ranges of the terrain tiles a merged grid was built from
+   * (`mergeTerrainTiles`), one per tile: the ground drawn as one mesh per tile. */
+  tileRanges () {
+    if (!this.tiles) return null
+    const per = Math.round(this.step / this.cell)
+    return this.tiles.map(t => ({
+      i: t.i,
+      j: t.j,
+      i0: t.x0 / per,
+      i1: (t.x0 + t.k) / per,
+      j0: t.y0 / per,
+      j1: (t.y0 + t.k) / per
+    }))
+  }
+}
+
+// ------------------------------------------------------------------ terrain tiles of a set
+
+/**
+ * The terrain tiles of a set loaded around the camera as one grid: [{ i, j, terrain }] of
+ * one tile edge `sizeM` and one spacing, each the closed square of its tile. Returns what
+ * `Ground` takes ({ header: { cell_m, height_unit_m, first_point }, heights, sources,
+ * pointsX, pointsY }) over the smallest rectangle of whole tiles holding them, and per tile
+ * its first point as an index into that grid (`tiles`). A point of the rectangle that no
+ * loaded tile holds takes the point of the nearest loaded tile nearest to it, so that the
+ * ground beyond the loaded tiles continues their edges.
+ */
+export function mergeTerrainTiles (tiles, sizeM) {
+  if (!tiles.length) throw new Error('no terrain tile to merge')
+  const first = tiles[0].terrain.header
+  const cell = first.cell_m
+  const unit = first.height_unit_m
+  const k = Math.round(sizeM / cell)
+  const is = tiles.map(t => t.i)
+  const js = tiles.map(t => t.j)
+  const i0 = Math.min(...is); const i1 = Math.max(...is)
+  const j0 = Math.min(...js); const j1 = Math.max(...js)
+  const pointsX = (i1 - i0 + 1) * k + 1
+  const pointsY = (j1 - j0 + 1) * k + 1
+  const heights = new Int32Array(pointsX * pointsY)
+  const sources = new Uint8Array(pointsX * pointsY)
+  const held = new Uint8Array(pointsX * pointsY)
+  const byTile = new Map(tiles.map(t => [`${t.i},${t.j}`, t]))
+  for (const t of tiles) {
+    const { terrain } = t
+    if (terrain.header.cell_m !== cell || terrain.header.height_unit_m !== unit) throw new Error(`terrain tile (${t.i}, ${t.j}): another spacing or height unit than its neighbours`)
+    const x0 = (t.i - i0) * k
+    const y0 = (t.j - j0) * k
+    for (let y = 0; y <= k; y++) {
+      for (let x = 0; x <= k; x++) {
+        const at = (y0 + y) * pointsX + x0 + x
+        heights[at] = terrain.heights[y * terrain.pointsX + x]
+        sources[at] = terrain.sources[y * terrain.pointsX + x]
+        held[at] = 1
+      }
+    }
+  }
+  // tiles of the rectangle not loaded: from the nearest loaded tile, clamped into it
+  for (let tj = j0; tj <= j1; tj++) {
+    for (let ti = i0; ti <= i1; ti++) {
+      if (byTile.has(`${ti},${tj}`)) continue
+      let best = null
+      let bestD = Infinity
+      for (const t of tiles) {
+        const d = (t.i - ti) ** 2 + (t.j - tj) ** 2
+        if (d < bestD || (d === bestD && (t.j < best.j || (t.j === best.j && t.i < best.i)))) { best = t; bestD = d }
+      }
+      const x0 = (ti - i0) * k
+      const y0 = (tj - j0) * k
+      const bx0 = (best.i - i0) * k
+      const by0 = (best.j - j0) * k
+      for (let y = 0; y <= k; y++) {
+        for (let x = 0; x <= k; x++) {
+          const at = (y0 + y) * pointsX + x0 + x
+          if (held[at]) continue
+          const cx = Math.min(Math.max(x0 + x, bx0), bx0 + k)
+          const cy = Math.min(Math.max(y0 + y, by0), by0 + k)
+          heights[at] = heights[cy * pointsX + cx]
+          sources[at] = 0
+        }
+      }
+    }
+  }
+  return {
+    header: { cell_m: cell, height_unit_m: unit, first_point: [i0 * k, j0 * k] },
+    heights,
+    sources,
+    pointsX,
+    pointsY,
+    tiles: tiles.map(t => ({ i: t.i, j: t.j, x0: (t.i - i0) * k, y0: (t.j - j0) * k, k }))
+  }
+}
+
+/** The first shared border of two loaded terrain tiles where they disagree in height or
+ * source key, as a message naming both tiles and the point, or null. */
+export function terrainBorderProblem (tiles) {
+  const byTile = new Map(tiles.map(t => [`${t.i},${t.j}`, t]))
+  const keys = terrain => [''].concat(terrain.header.sources.map(s => s.key))
+  for (const a of tiles) {
+    for (const [di, dj] of [[1, 0], [0, 1]]) {
+      const b = byTile.get(`${a.i + di},${a.j + dj}`)
+      if (!b) continue
+      const ta = a.terrain; const tb = b.terrain
+      const ka = keys(ta); const kb = keys(tb)
+      const n = di ? ta.pointsY : ta.pointsX
+      for (let p = 0; p < n; p++) {
+        const atA = di ? p * ta.pointsX + ta.pointsX - 1 : (ta.pointsY - 1) * ta.pointsX + p
+        const atB = di ? p * tb.pointsX : p
+        if (ta.heights[atA] !== tb.heights[atB] || ka[ta.sources[atA]] !== kb[tb.sources[atB]]) {
+          return `terrain tiles (${a.i}, ${a.j}) and (${b.i}, ${b.j}) disagree on their shared border at point ${p}`
+        }
+      }
+    }
+  }
+  return null
 }
 
 // The scene's sun, as main.js places it (three.js (-0.5, 1.0, 0.35): west, up, south),
@@ -251,6 +412,8 @@ export function cutToGround (packed, ground) {
   const index = []
   const cls = []
   const s = ground.step
+  const x0 = ground.x0
+  const y0 = ground.y0
   const lastI = ground.nx - 2
   const lastJ = ground.ny - 2
   const triangles = packed.index.length / 3
@@ -264,28 +427,32 @@ export function cutToGround (packed, ground) {
     const klass = packed.cls ? packed.cls[t] : 0
     const xs = corners.map(p => p[0])
     const ys = corners.map(p => p[1])
-    const i0 = Math.max(0, Math.min(lastI, Math.floor(Math.min(...xs) / s)))
-    const i1 = Math.max(0, Math.min(lastI, Math.floor(Math.max(...xs) / s)))
-    const j0 = Math.max(0, Math.min(lastJ, Math.floor(Math.min(...ys) / s)))
-    const j1 = Math.max(0, Math.min(lastJ, Math.floor(Math.max(...ys) / s)))
+    const i0 = Math.max(0, Math.min(lastI, Math.floor((Math.min(...xs) - x0) / s)))
+    const i1 = Math.max(0, Math.min(lastI, Math.floor((Math.max(...xs) - x0) / s)))
+    const j0 = Math.max(0, Math.min(lastJ, Math.floor((Math.min(...ys) - y0) / s)))
+    const j1 = Math.max(0, Math.min(lastJ, Math.floor((Math.max(...ys) - y0) / s)))
     for (let j = j0; j <= j1; j++) {
       for (let i = i0; i <= i1; i++) {
         let piece = corners
         // the square's sides; at the mesh's edges the side is left open, so nothing is lost
-        if (i > 0) piece = clip(piece, 1, 0, -i * s)
-        if (i < lastI) piece = clip(piece, -1, 0, (i + 1) * s)
-        if (j > 0 && piece.length) piece = clip(piece, 0, 1, -j * s)
-        if (j < lastJ && piece.length) piece = clip(piece, 0, -1, (j + 1) * s)
+        const west = x0 + i * s
+        const south = y0 + j * s
+        if (i > 0) piece = clip(piece, 1, 0, -west)
+        if (i < lastI) piece = clip(piece, -1, 0, west + s)
+        if (j > 0 && piece.length) piece = clip(piece, 0, 1, -south)
+        if (j < lastJ && piece.length) piece = clip(piece, 0, -1, south + s)
         if (piece.length < 3) continue
-        // the diagonal x - i s = y - j s splits the square into its two ground triangles
+        // the diagonal x - west = y - south splits the square into its two ground triangles
         for (const sign of [1, -1]) {
-          const half = clip(piece, sign, -sign, sign * (-i * s + j * s))
+          const half = clip(piece, sign, -sign, sign * (south - west))
           if (half.length < 3 || Math.abs(area2(half)) < 1e-9) continue
           const base = positions.length / 3
           for (const [x, y] of half) {
             positions.push(x, ground.heightAt(x, y), -y)
-            // flat layers are drawn unlit: the slope's shade is baked into their colour
-            const shade = ground.shadeAt(x, y)
+            // flat layers are drawn unlit: the slope's shade is baked into their colour, the
+            // drawn ground's own at the point, so that it does not depend on how the layer's
+            // triangles were laid (a polygon in pieces is shaded as the whole polygon)
+            const shade = ground.meshShadeAt(x, y)
             colours.push(Math.min(255, Math.round(colour[0] * shade)), Math.min(255, Math.round(colour[1] * shade)), Math.min(255, Math.round(colour[2] * shade)))
           }
           for (let k = 1; k < half.length - 1; k++) {

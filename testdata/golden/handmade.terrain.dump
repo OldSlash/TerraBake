@@ -1,19 +1,23 @@
 cityterrain-dump 0
 header attribution "Example credit for fine"
 header block_m 10
+header block_min.0 0
+header block_min.1 0
 header blocks_x 2
 header box.0 10
 header box.1 50
 header box.2 f64:4024000d1b71758e
 header box.3 f64:404900029f16b11c
 header cell_m 5
+header extent_m.0 0
+header extent_m.1 0
+header extent_m.2 10
+header extent_m.3 10
+header first_point.0 0
+header first_point.1 0
 header format "cityterrain"
 header format_version 0
 header height_unit_m f64:3fb999999999999a
-header m_per_degree.0 f64:40f1814800000000
-header m_per_degree.1 f64:40fb260400000000
-header origin.0 10
-header origin.1 50
 header points_x 3
 header points_y 3
 header provider.fetched "2099-01-01"
@@ -49,6 +53,11 @@ header sources.0.name "Example elevation fine"
 header sources.0.points 8
 header sources.0.producer "Example producer"
 header sources.0.resolution_m 5
+header system.ellipsoid "WGS84"
+header system.latitude_of_origin 50
+header system.longitude_of_origin 10
+header system.projection "transverse-mercator"
+header system.scale_factor 1
 header tool.name "citybake"
 header tool.version "0.1.0"
 block 0 points 2 2 min -3 max 12 sum 30 crc32 886720710 sources 1:4

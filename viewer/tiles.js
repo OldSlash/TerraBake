@@ -1,0 +1,588 @@
+// Tile sets in the viewer: the index of a set, the tiles chosen for the camera, the scene
+// origin, the check of each tile against the index, the layers of the loaded tiles merged
+// into one layer per name (the pieces of cut lines joined as the join of the bake joins
+// them), one order of drawing, the credit of the loaded tiles and the lines of their
+// borders. No browser API is used, so the same code is tested under Node.
+//
+// A set is opened by the link of its index.json in ?file=; every tile is fetched from the
+// index's `file` for it, relative to the index's link. Coordinates stay integers in units
+// from the system's origin until the merge, which takes one scene origin (a tile corner)
+// off every vertex: the GPU never sees a strip's millions of metres, and a point two tiles
+// share gets the same scene coordinates, bit for bit.
+
+export class SetError extends Error {}
+
+export const DEFAULT_WINDOW_M = 10000
+const SPAN_FIELDS = 4
+const PART_DISTANCE_DM = 1 // how far a next part's distance may fall short of the end before
+
+/** Whether a link names a set's index rather than a city file. */
+export function isIndexLink (link) {
+  return /(^|[/\\])index\.json([?#].*)?$/.test(String(link))
+}
+
+/** The name of the folder that holds a set's index: a point set is named after its area. */
+export function setName (link) {
+  const path = String(link).split(/[?#]/)[0].split('/').filter(Boolean)
+  return path.length >= 2 ? decodeURIComponent(path[path.length - 2]) : ''
+}
+
+const finite = value => typeof value === 'number' && Number.isFinite(value)
+
+/**
+ * The fields of a set's index the viewer uses, checked: { mode, strip, sizeM, unitM, edge
+ * (the tile edge in units), system, anchor, tiles: [{ i, j, file, bytes, sha256, credit }] }
+ * in the index's order. An index without a city part is refused.
+ */
+export function readIndex (index, link = 'index.json') {
+  if (!index || typeof index !== 'object') throw new SetError(`${link} is not an index of a tile set`)
+  const city = index.city
+  if (!city || typeof city !== 'object') throw new SetError(`the set ${link} has no city tiles; bake them with \`citybake bake\``)
+  const mode = index.mode
+  if (mode !== 'point' && mode !== 'grid') throw new SetError(`${link}: mode must be point or grid`)
+  if (!finite(index.size_m) || index.size_m <= 0) throw new SetError(`${link}: size_m must be a number of metres above 0`)
+  if (!finite(index.unit_m) || index.unit_m <= 0) throw new SetError(`${link}: unit_m must be a number of metres above 0`)
+  if (!index.system || typeof index.system !== 'object') throw new SetError(`${link}: no system`)
+  const edge = Math.round(index.size_m / index.unit_m)
+  if (Math.abs(edge * index.unit_m - index.size_m) > 1e-9 * index.size_m) throw new SetError(`${link}: size_m is not a whole number of units`)
+  if (!Array.isArray(city.tiles) || city.tiles.length === 0) throw new SetError(`the set ${link} has no city tiles; bake them with \`citybake bake\``)
+  const tiles = city.tiles.map((t, n) => {
+    if (!t || !Number.isInteger(t.i) || !Number.isInteger(t.j) || typeof t.file !== 'string' || !Number.isInteger(t.bytes) || typeof t.sha256 !== 'string') {
+      throw new SetError(`${link}: tile entry ${n} lacks i, j, file, bytes or sha256`)
+    }
+    return { i: t.i, j: t.j, file: t.file, bytes: t.bytes, sha256: t.sha256, credit: typeof t.credit === 'string' ? t.credit : '' }
+  })
+  return {
+    mode,
+    strip: mode === 'grid' ? index.strip : null,
+    sizeM: index.size_m,
+    unitM: index.unit_m,
+    edge,
+    system: index.system,
+    anchor: Array.isArray(index.anchor) ? index.anchor : null,
+    tiles,
+    terrain: readTerrainPart(index.terrain, link)
+  }
+}
+
+/** The terrain part of an index, or null when it has none: { attribution, tiles: [{ i, j,
+ * file, bytes, sha256, credit }] }. */
+function readTerrainPart (part, link) {
+  if (!part || typeof part !== 'object' || !Array.isArray(part.tiles)) return null
+  const tiles = part.tiles.map((t, n) => {
+    if (!t || !Number.isInteger(t.i) || !Number.isInteger(t.j) || typeof t.file !== 'string' || !Number.isInteger(t.bytes) || typeof t.sha256 !== 'string') {
+      throw new SetError(`${link}: terrain tile entry ${n} lacks i, j, file, bytes or sha256`)
+    }
+    return { i: t.i, j: t.j, file: t.file, bytes: t.bytes, sha256: t.sha256, credit: typeof t.credit === 'string' ? t.credit : '' }
+  })
+  return { attribution: typeof part.attribution === 'string' ? part.attribution : '', tiles }
+}
+
+/** A tile's link: its `file` taken relative to the index's link, in the link's own form
+ * (absolute when the index's link is, otherwise relative as the index's is). */
+export function tileLink (indexLink, file) {
+  const absolute = /^[a-z][a-z0-9+.-]*:/i.test(indexLink)
+  const base = absolute ? indexLink : new URL(indexLink, 'http://x/root/').href
+  const resolved = new URL(file, base)
+  if (absolute) return resolved.href
+  const cut = indexLink.lastIndexOf('/')
+  return (cut >= 0 ? indexLink.slice(0, cut + 1) : '') + file
+}
+
+/** The range of tiles: [i0, i1, j0, j1]. */
+export function tileRange (tiles) {
+  let i0 = Infinity; let i1 = -Infinity; let j0 = Infinity; let j1 = -Infinity
+  for (const t of tiles) {
+    i0 = Math.min(i0, t.i); i1 = Math.max(i1, t.i)
+    j0 = Math.min(j0, t.j); j1 = Math.max(j1, t.j)
+  }
+  return [i0, i1, j0, j1]
+}
+
+/** Whether a set's tiles span no more than the window east to west and south to north. */
+export function loadedWhole (tiles, sizeM, windowM) {
+  const [i0, i1, j0, j1] = tileRange(tiles)
+  return (i1 - i0 + 1) * sizeM <= windowM + 1e-9 && (j1 - j0 + 1) * sizeM <= windowM + 1e-9
+}
+
+/**
+ * The tiles to load: every tile of a set the window holds whole; otherwise the tiles whose
+ * centres lie within half the window of the target (x, y in metres from the system's
+ * origin) east to west and south to north.
+ */
+export function chooseTiles (tiles, sizeM, windowM, target) {
+  if (loadedWhole(tiles, sizeM, windowM)) return tiles.slice()
+  const half = windowM / 2
+  return tiles.filter(t => Math.abs((t.i + 0.5) * sizeM - target[0]) <= half + 1e-9 && Math.abs((t.j + 0.5) * sizeM - target[1]) <= half + 1e-9)
+}
+
+/** Whether the target has moved more than a quarter of the window from where the tiles
+ * were chosen. */
+export function windowMoved (chosenAt, target, windowM) {
+  return Math.abs(target[0] - chosenAt[0]) > windowM / 4 || Math.abs(target[1] - chosenAt[1]) > windowM / 4
+}
+
+/** The scene origin in units for tiles i0..i1, j0..j1 of edge N units: the corner
+ * (N·⌊(i0 + i1 + 1) / 2⌋, N·⌊(j0 + j1 + 1) / 2⌋). */
+export function originOfRange (i0, i1, j0, j1, edge) {
+  return [edge * Math.floor((i0 + i1 + 1) / 2), edge * Math.floor((j0 + j1 + 1) / 2)]
+}
+
+/** The scene origin of loaded tiles. */
+export function sceneOrigin (tiles, edge) {
+  const [i0, i1, j0, j1] = tileRange(tiles)
+  return originOfRange(i0, i1, j0, j1, edge)
+}
+
+/** The scene origin of a city file: over the tiles of a joined file's `extent_m` and
+ * `tile_grid`, over a tile file's one tile, and the system's origin for any other file. */
+export function fileOrigin (header) {
+  const unit = header.unit_m
+  if (header.tile && Number.isInteger(header.tile.i)) {
+    const edge = Math.round(header.tile.size_m / unit)
+    return originOfRange(header.tile.i, header.tile.i, header.tile.j, header.tile.j, edge)
+  }
+  if (header.tile_grid && Array.isArray(header.extent_m)) {
+    const size = header.tile_grid.size_m
+    const edge = Math.round(size / unit)
+    const [west, south, east, north] = header.extent_m
+    return originOfRange(Math.round(west / size), Math.round(east / size) - 1, Math.round(south / size), Math.round(north / size) - 1, edge)
+  }
+  return [0, 0]
+}
+
+function canonical (value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
+  if (value && typeof value === 'object') return `{${Object.keys(value).sort().map(k => `${JSON.stringify(k)}:${canonical(value[k])}`).join(',')}}`
+  return JSON.stringify(value)
+}
+
+/**
+ * The first field in which a loaded tile differs from its entry in the index, or null:
+ * `bytes`, `sha256`, `tile` (its mode, strip, edge, i or j), `system` or `unit_m`.
+ */
+export function tileProblem (header, entry, set, byteLength, sha256) {
+  if (byteLength !== entry.bytes) return 'bytes'
+  if (sha256 !== entry.sha256) return 'sha256'
+  const tile = header.tile
+  if (!tile || tile.mode !== set.mode || tile.i !== entry.i || tile.j !== entry.j || Math.abs(tile.size_m - set.sizeM) > 1e-9) return 'tile'
+  if (set.mode === 'grid' && tile.strip !== set.strip) return 'tile'
+  if (canonical(header.system) !== canonical(set.system)) return 'system'
+  if (Math.abs(header.unit_m - set.unitM) > 1e-12) return 'unit_m'
+  return null
+}
+
+// ---------------------------------------------------------------------------- the merge
+
+const LINE_LAYERS = new Set(['segments', 'water_lines', 'walls'])
+const PIECE_NAMES = ['line_key', 'piece_start_dm', 'cut_start', 'cut_end']
+
+// One feature of a layer as plain arrays: its parts as [xs, ys], roles, kind and columns.
+function featureOf (layer, f) {
+  const parts = []
+  const roles = []
+  for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
+    const a = layer.vertexOffsets[p]
+    const b = layer.vertexOffsets[p + 1]
+    parts.push([Array.from(layer.x.subarray(a, b)), Array.from(layer.y.subarray(a, b))])
+    roles.push(layer.roles[p])
+  }
+  const columns = {}
+  for (const name of Object.keys(layer.columns)) columns[name] = layer.columns[name][f]
+  return { kind: layer.kind[f], block: layer.block[f], parts, roles, columns }
+}
+
+/** Spans (rows of kind, value, first, last) with those of one kind and value that overlap
+ * or meet merged into one, sorted by kind, value and first vertex (as the bake does). */
+export function mergeSpans (spans) {
+  const rows = []
+  for (let k = 0; k + SPAN_FIELDS <= spans.length; k += SPAN_FIELDS) rows.push(spans.slice(k, k + SPAN_FIELDS))
+  rows.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2] || a[3] - b[3])
+  const merged = []
+  for (const [kind, value, first, last] of rows) {
+    const top = merged[merged.length - 1]
+    if (top && top[0] === kind && top[1] === value && first <= top[3]) top[3] = Math.max(top[3], last)
+    else merged.push([kind, value, first, last])
+  }
+  return merged.flat()
+}
+
+// The drawn length of a piece in decimetres, its edges added one after the other.
+function lengthDm (xs, ys, unit) {
+  let total = 0
+  for (let i = 0; i < xs.length - 1; i++) {
+    const dx = xs[i + 1] - xs[i]
+    const dy = ys[i + 1] - ys[i]
+    total += Math.sqrt(dx * dx + dy * dy)
+  }
+  return total * unit * 10
+}
+
+/**
+ * The pieces of one key joined into rows, as the join of the bake joins them: in order of
+ * distance, pieces of equal distance in the order that continues the row; a piece ending on
+ * a cut and the next starting on it at the same point and height are joined (a point the
+ * cut added dropped, a vertex on the border kept once); a piece ending at its part's own
+ * end and the next starting at its own start, its distance at least the end of the piece
+ * before less 1 dm, become two parts of one row. Each row: the features it holds, its
+ * parts, spans and heights, and its cut codes at its first and last vertex.
+ */
+export function joinPieces (pieces, unit) {
+  const order = pieces.slice().sort((a, b) => a.columns.piece_start_dm - b.columns.piece_start_dm || a.at - b.at)
+  const points = piece => {
+    const [xs, ys] = piece.parts[0]
+    const zs = piece.columns.zs && piece.columns.zs.length ? piece.columns.zs : new Array(xs.length).fill(0)
+    return [xs, ys, zs]
+  }
+  const runs = []
+  let run = null
+  let last = null
+  let lastLength = 0
+  const continues = (piece) => {
+    const code = last.columns.cut_end
+    if (code === 0 || piece.columns.cut_start !== code) return false
+    const [xs, ys, zs] = points(piece)
+    const part = run.parts[run.parts.length - 1]
+    const n = part.xs.length - 1
+    return xs[0] === part.xs[n] && ys[0] === part.ys[n] && zs[0] === part.zs[n]
+  }
+  for (let n = 0; n < order.length; n++) {
+    let piece = order[n]
+    if (run && !continues(piece)) {
+      for (let m = n + 1; m < order.length && order[m].columns.piece_start_dm === piece.columns.piece_start_dm; m++) {
+        if (continues(order[m])) {
+          [order[n], order[m]] = [order[m], order[n]]
+          piece = order[n]
+          break
+        }
+      }
+    }
+    const [xs, ys, zs] = points(piece)
+    const spans = piece.columns.spans ? piece.columns.spans.slice() : []
+    let offset
+    if (run && continues(piece)) {
+      const part = run.parts[run.parts.length - 1]
+      offset = run.count - 1
+      if (piece.columns.cut_start === 1) run.dropped.add(offset)
+      else run.joints.add(offset)
+      part.xs.push(...xs.slice(1)); part.ys.push(...ys.slice(1)); part.zs.push(...zs.slice(1))
+      run.count += xs.length - 1
+    } else if (run && last.columns.cut_end === 0 && piece.columns.cut_start === 0 &&
+        piece.columns.piece_start_dm >= last.columns.piece_start_dm + lastLength - PART_DISTANCE_DM - 1e-6) {
+      offset = run.count
+      run.parts.push({ xs: xs.slice(), ys: ys.slice(), zs: zs.slice() })
+      run.count += xs.length
+    } else {
+      if (run) runs.push(run)
+      offset = 0
+      run = { pieces: [], parts: [{ xs: xs.slice(), ys: ys.slice(), zs: zs.slice() }], spans: [], count: xs.length, dropped: new Set(), joints: new Set() }
+    }
+    for (let k = 0; k + SPAN_FIELDS <= spans.length; k += SPAN_FIELDS) run.spans.push(spans[k], spans[k + 1], spans[k + 2] + offset, spans[k + 3] + offset)
+    run.pieces.push(piece)
+    last = piece
+    lastLength = lengthDm(xs, ys, unit)
+  }
+  if (run) runs.push(run)
+  return runs.map(r => {
+    let spans = mergeSpans(r.spans)
+    if (r.joints.size) {
+      const kept = []
+      for (let k = 0; k < spans.length; k += SPAN_FIELDS) {
+        if (spans[k + 2] === spans[k + 3] && r.joints.has(spans[k + 2])) continue
+        kept.push(...spans.slice(k, k + SPAN_FIELDS))
+      }
+      spans = kept
+    }
+    // the new number of every point once the points the cut added are dropped
+    const newIndex = []
+    let kept = -1
+    for (let v = 0; v < r.count; v++) {
+      if (!r.dropped.has(v)) kept++
+      newIndex.push(kept)
+    }
+    for (let k = 0; k < spans.length; k += SPAN_FIELDS) {
+      if (r.dropped.has(spans[k + 2]) || r.dropped.has(spans[k + 3])) throw new SetError('a span ends at a point a cut added')
+      spans[k + 2] = newIndex[spans[k + 2]]
+      spans[k + 3] = newIndex[spans[k + 3]]
+    }
+    const parts = []
+    const zsAll = []
+    let v = 0
+    for (const part of r.parts) {
+      const xs = []; const ys = []
+      for (let k = 0; k < part.xs.length; k++, v++) {
+        if (r.dropped.has(v)) continue
+        xs.push(part.xs[k]); ys.push(part.ys[k]); zsAll.push(part.zs[k])
+      }
+      parts.push([xs, ys])
+    }
+    const first = r.pieces[0]
+    const end = r.pieces[r.pieces.length - 1]
+    const whole = runs.length === 1 && first.columns.piece_start_dm === 0 && first.columns.cut_start === 0 && end.columns.cut_end === 0
+    return {
+      first,
+      parts,
+      spans,
+      zs: zsAll.some(z => z !== 0) ? zsAll : [],
+      cutStart: whole ? 0 : first.columns.cut_start,
+      cutEnd: whole ? 0 : end.columns.cut_end,
+      whole
+    }
+  })
+}
+
+// Order of features by their content: the vertices in order, then the parts (sizes and
+// roles), the kind and the columns by name.
+function compareValues (a, b) {
+  if (a === b) return 0
+  if (a === null || a === undefined) return -1
+  if (b === null || b === undefined) return 1
+  if (Array.isArray(a)) {
+    for (let k = 0; k < Math.min(a.length, b.length); k++) {
+      const d = compareValues(a[k], b[k])
+      if (d) return d
+    }
+    return a.length - b.length
+  }
+  if (typeof a === 'bigint' || typeof b === 'bigint') return BigInt(a) < BigInt(b) ? -1 : BigInt(a) > BigInt(b) ? 1 : 0
+  if (typeof a === 'boolean') return Number(a) - Number(b)
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+export function compareFeatures (p, q) {
+  const flat = f => {
+    const xs = []; const ys = []
+    for (const [px, py] of f.parts) { xs.push(...px); ys.push(...py) }
+    return [xs, ys]
+  }
+  const [ax, ay] = p.flat || (p.flat = flat(p))
+  const [bx, by] = q.flat || (q.flat = flat(q))
+  for (let k = 0; k < Math.min(ax.length, bx.length); k++) {
+    if (ax[k] !== bx[k]) return ax[k] - bx[k]
+    if (ay[k] !== by[k]) return ay[k] - by[k]
+  }
+  if (ax.length !== bx.length) return ax.length - bx.length
+  if (p.parts.length !== q.parts.length) return p.parts.length - q.parts.length
+  for (let k = 0; k < p.parts.length; k++) {
+    const d = p.parts[k][0].length - q.parts[k][0].length || p.roles[k] - q.roles[k]
+    if (d) return d
+  }
+  if (p.kind !== q.kind) return p.kind - q.kind
+  const names = [...new Set([...Object.keys(p.columns), ...Object.keys(q.columns)])].sort()
+  for (const name of names) {
+    const d = compareValues(p.columns[name], q.columns[name])
+    if (d) return d
+  }
+  return 0
+}
+
+// Features (with their per-part cut codes) back into one layer of the reader's form.
+function layerOf (code, name, features, columnNames) {
+  const parts = features.reduce((n, f) => n + f.parts.length, 0)
+  const vertices = features.reduce((n, f) => n + f.parts.reduce((m, p) => m + p[0].length, 0), 0)
+  const layer = {
+    code,
+    name,
+    featureCount: features.length,
+    block: new Int32Array(features.length),
+    kind: new Int32Array(features.length),
+    partOffsets: new Float64Array(features.length + 1),
+    vertexOffsets: new Float64Array(parts + 1),
+    x: new Float64Array(vertices),
+    y: new Float64Array(vertices),
+    roles: new Uint8Array(parts),
+    cutStart: new Uint8Array(parts),
+    cutEnd: new Uint8Array(parts),
+    columns: {}
+  }
+  for (const c of columnNames) layer.columns[c] = new Array(features.length)
+  let p = 0
+  let v = 0
+  features.forEach((f, n) => {
+    layer.block[n] = f.block
+    layer.kind[n] = f.kind
+    layer.partOffsets[n] = p
+    for (const c of columnNames) layer.columns[c][n] = f.columns[c] === undefined ? null : f.columns[c]
+    f.parts.forEach(([xs, ys], k) => {
+      layer.vertexOffsets[p] = v
+      layer.roles[p] = f.roles[k]
+      layer.cutStart[p] = f.cutStarts ? f.cutStarts[k] : 0
+      layer.cutEnd[p] = f.cutEnds ? f.cutEnds[k] : 0
+      layer.x.set(xs, v)
+      layer.y.set(ys, v)
+      v += xs.length
+      p++
+    })
+  })
+  layer.partOffsets[features.length] = p
+  layer.vertexOffsets[parts] = v
+  return layer
+}
+
+/**
+ * The layers of the given cities (each { header, layers }, in the index's order) merged
+ * into one layer per name, in order of their code, coordinates less `origin` (units): the
+ * pieces of cut lines joined, every layer in one order of its features' content, and per
+ * part its cut codes at its first and last vertex (`cutStart`, `cutEnd`). A single city
+ * goes through the same steps, so a set loaded whole and its joined file give equal layers.
+ */
+export function mergeLayers (cities, origin = [0, 0]) {
+  const byName = new Map()
+  let at = 0
+  for (const city of cities) {
+    const unit = city.header.unit_m
+    for (const layer of city.layers) {
+      if (!byName.has(layer.name)) byName.set(layer.name, { code: layer.code, unit, features: [], columns: new Set() })
+      const entry = byName.get(layer.name)
+      for (const c of Object.keys(layer.columns)) entry.columns.add(c)
+      for (let f = 0; f < layer.featureCount; f++) {
+        const feature = featureOf(layer, f)
+        feature.parts = feature.parts.map(([xs, ys]) => [xs.map(x => x - origin[0]), ys.map(y => y - origin[1])])
+        feature.at = at++
+        entry.features.push(feature)
+      }
+    }
+  }
+  const out = []
+  for (const [name, entry] of [...byName.entries()].sort((a, b) => a[1].code - b[1].code)) {
+    let features = entry.features
+    if (LINE_LAYERS.has(name) && entry.columns.has('line_key')) features = joinLayer(features, entry.unit)
+    features.sort(compareFeatures)
+    for (const f of features) { f.block = 0; delete f.flat }
+    const own = [...entry.columns].filter(c => !PIECE_NAMES.includes(c))
+    const names = entry.columns.has('line_key') ? [...own, ...PIECE_NAMES] : own
+    out.push(layerOf(entry.code, name, features, names.sort()))
+  }
+  return out
+}
+
+// A line layer's features with the pieces of each key joined, and per part its cut codes.
+function joinLayer (features, unit) {
+  const out = []
+  const byKey = new Map()
+  for (const f of features) {
+    const key = f.columns.line_key
+    if (key === null || key === undefined) {
+      const parts = f.parts.length
+      f.cutStarts = new Array(parts).fill(0)
+      f.cutEnds = new Array(parts).fill(0)
+      out.push(f)
+      continue
+    }
+    const k = String(key)
+    if (!byKey.has(k)) byKey.set(k, [])
+    byKey.get(k).push(f)
+  }
+  for (const [k, pieces] of [...byKey.entries()].sort((a, b) => (BigInt(a[0]) < BigInt(b[0]) ? -1 : 1))) {
+    for (const row of joinPieces(pieces, unit)) {
+      const first = row.first
+      const columns = { ...first.columns, spans: first.columns.spans ? row.spans : first.columns.spans, zs: first.columns.zs ? row.zs : first.columns.zs }
+      columns.line_key = row.whole ? null : BigInt(k)
+      columns.piece_start_dm = row.whole ? null : first.columns.piece_start_dm
+      columns.cut_start = row.cutStart
+      columns.cut_end = row.cutEnd
+      const parts = row.parts.length
+      const cutStarts = new Array(parts).fill(0)
+      const cutEnds = new Array(parts).fill(0)
+      cutStarts[0] = row.cutStart
+      cutEnds[parts - 1] = row.cutEnd
+      out.push({ kind: first.kind, block: 0, parts: row.parts, roles: new Array(parts).fill(0), columns, at: first.at, cutStarts, cutEnds })
+    }
+  }
+  return out
+}
+
+/**
+ * The credit of the loaded tiles from their attribution lines (in the index's order),
+ * split at "; ": the first credit (Overture with its release) once, then every other
+ * credit once, in an order that keeps the order of every line; credits no line orders
+ * keep the order in which the lines name them.
+ */
+export function setCredit (lines) {
+  const parts = lines.filter(Boolean).map(line => line.split('; '))
+  if (!parts.length) return ''
+  const first = parts[0][0]
+  const lists = parts.map(p => p.filter(c => c !== first))
+  // every credit, in the order of its first appearance; an edge a -> b when a line names a
+  // before b; a stable topological order by first appearance
+  const seen = []
+  const index = new Map()
+  for (const list of lists) for (const c of list) if (!index.has(c)) { index.set(c, seen.length); seen.push(c) }
+  const after = seen.map(() => new Set())
+  const indegree = seen.map(() => 0)
+  for (const list of lists) {
+    for (let k = 0; k + 1 < list.length; k++) {
+      const a = index.get(list[k])
+      const b = index.get(list[k + 1])
+      if (!after[a].has(b)) { after[a].add(b); indegree[b]++ }
+    }
+  }
+  const order = []
+  const ready = seen.map((_, n) => n).filter(n => indegree[n] === 0)
+  while (ready.length) {
+    ready.sort((a, b) => a - b)
+    const n = ready.shift()
+    order.push(seen[n])
+    for (const m of after[n]) if (--indegree[m] === 0) ready.push(m)
+  }
+  // a contradiction between lines (a cycle) leaves the rest in order of first appearance
+  for (const c of seen) if (!order.includes(c)) order.push(c)
+  return [first, ...order].join('; ')
+}
+
+/**
+ * The borders of the given tiles, each shared border once, as segments
+ * [x0, y0, x1, y1] in units less `origin`.
+ */
+export function borderLines (tiles, edge, origin = [0, 0]) {
+  const set = new Set(tiles.map(t => `${t.i},${t.j}`))
+  const out = []
+  for (const { i, j } of tiles) {
+    const x0 = i * edge - origin[0]; const y0 = j * edge - origin[1]
+    const x1 = x0 + edge; const y1 = y0 + edge
+    out.push([x0, y0, x1, y0], [x0, y0, x0, y1]) // south and west: always this tile's
+    if (!set.has(`${i + 1},${j}`)) out.push([x1, y0, x1, y1]) // east, unless a neighbour draws it
+    if (!set.has(`${i},${j + 1}`)) out.push([x0, y1, x1, y1]) // north
+  }
+  return out
+}
+
+/** The tiles of a joined file's grid over its extent: [{ i, j }]. */
+export function gridTiles (header) {
+  const size = header.tile_grid.size_m
+  const [west, south, east, north] = header.extent_m
+  const out = []
+  for (let j = Math.round(south / size); j < Math.round(north / size); j++) {
+    for (let i = Math.round(west / size); i < Math.round(east / size); i++) out.push({ i, j })
+  }
+  return out
+}
+
+/**
+ * The area whose named views a set takes: a point set the area its folder is named after; a
+ * strip none, and `?view=` on a strip is refused with an error naming `cam`.
+ */
+export function setArea (set, link, view = null) {
+  if (set.mode === 'point') return setName(link)
+  if (view) throw new SetError('cam: a strip holds tiles of several areas and has no named views; give ?cam=')
+  return null
+}
+
+/** A camera (target in degrees, `lon`/`lat`, or in metres from the system's origin, `x`/`y`)
+ * with its target in the scene: metres less the scene origin (metres). */
+export function sceneCamera (cam, forward, originM) {
+  const [x, y] = cam.x !== undefined ? [cam.x, cam.y] : forward(cam.lon, cam.lat)
+  return { ...cam, x: x - originM[0], y: y - originM[1] }
+}
+
+/**
+ * The terrain credit of a set's loaded terrain tiles: the credits of their attributions,
+ * each once, in the order of the set's attribution (`index.json`'s terrain part); a credit
+ * the set's attribution lacks goes last.
+ */
+export function terrainCredit (setAttribution, tileAttributions) {
+  const order = String(setAttribution || '').split('; ').filter(Boolean)
+  const credits = [...new Set(tileAttributions.flatMap(a => String(a || '').split('; ').filter(Boolean)))]
+  const rank = credit => (order.includes(credit) ? order.indexOf(credit) : order.length)
+  return credits.sort((a, b) => rank(a) - rank(b)).join('; ')
+}

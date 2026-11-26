@@ -3,20 +3,19 @@ validation and winding."""
 
 from __future__ import annotations
 
-import math
-import random
 import tomllib
 from pathlib import Path
 
 import numpy as np
 import pytest
 import shapely
-from geographiclib.geodesic import Geodesic
 from shapely.geometry import LineString, Polygon
 
+from area_fixture import corner_projection
 from citybake import CitybakeError
 from citybake.blocks import morton
 from citybake.geometry import (
+    DENSIFY_M,
     DROP_INVALID,
     DROP_OUTSIDE,
     ROLE_HOLE,
@@ -24,13 +23,17 @@ from citybake.geometry import (
     bake_lines,
     bake_polygons,
     clean,
+    densify,
+    densify_coords,
     offsets_from_counts,
+    project,
     ring_twice_area,
     round_half_away,
     simplify_protected,
 )
-from citybake.projection import LocalProjection
+from citybake.projection import AreaProjection
 from citybake.settings import BakeSettings
+from citybake.spans import edge_lengths
 
 REPO = Path(__file__).resolve().parents[1]
 AREAS = ("bangkok", "tokyo", "osaka", "kamikochi", "boston")
@@ -41,7 +44,7 @@ def area_box(key: str) -> list[float]:
 
 
 BOX = (10.0, 50.0, 10.1, 50.1)
-PROJECTION = LocalProjection.for_box(*BOX)
+PROJECTION = corner_projection(BOX)
 
 
 def to_degrees(polygon_m: shapely.Geometry) -> bytes:
@@ -54,47 +57,48 @@ def to_degrees(polygon_m: shapely.Geometry) -> bytes:
     return shapely.to_wkb(shapely.transform(polygon_m, back))
 
 
-# ------------------------------------------------------------------------- projection
+# ------------------------------------------------------------------------ densifying
 
 
-def test_corner_is_zero_and_inside_is_positive() -> None:
-    x, y = PROJECTION.forward(np.array([10.0, 10.05, 10.1]), np.array([50.0, 50.05, 50.1]))
-    assert (x[0], y[0]) == (0.0, 0.0)
-    assert (x >= 0).all() and (y >= 0).all()
+def test_edge_of_2_5_km_is_projected_as_three_pieces() -> None:
+    lon = np.array([10.0, 10.0])
+    lat = np.array([50.0, 50.0 + 2500.0 / 111_229.0])  # one meridian edge of about 2.5 km
+    length = float(edge_lengths(lon, lat)[0])
+    assert 2000 < length < 3000
+    line = LineString(np.column_stack([lon, lat]))
+    dense = densify(np.array([line], dtype=object))[0]
+    coords = shapely.get_coordinates(dense)
+    assert len(coords) == 4
+    # the new vertices lie on the line that is straight in degrees, at thirds
+    assert np.allclose(coords[:, 0], 10.0)
+    assert np.allclose(coords[1:3, 1], lat[0] + (lat[1] - lat[0]) * np.array([1 / 3, 2 / 3]))
+    assert float(edge_lengths(coords[:, 0], coords[:, 1]).max()) <= DENSIFY_M
 
 
-@pytest.mark.parametrize("key", AREAS)
-def test_distances_agree_with_the_ellipsoid(key: str) -> None:
-    west, south, east, north = area_box(key)
-    projection = LocalProjection.for_box(west, south, east, north)
-    rng = random.Random(f"projection-{key}")
-    geodesic = Geodesic.WGS84
-    worst = 0.0
-    for _ in range(1000):
-        lon = np.array([rng.uniform(west, east), rng.uniform(west, east)])
-        lat = np.array([rng.uniform(south, north), rng.uniform(south, north)])
-        x, y = projection.forward(lon, lat)
-        planar = math.hypot(x[1] - x[0], y[1] - y[0])
-        true = geodesic.Inverse(lat[0], lon[0], lat[1], lon[1])["s12"]
-        if true > 1.0:
-            worst = max(worst, abs(planar - true) / true)
-    assert worst < 0.001
+def test_short_edges_are_untouched() -> None:
+    building = shapely.box(10.0, 50.0, 10.001, 50.001)
+    out = densify(np.array([building], dtype=object))
+    assert out[0] is building
 
 
-def test_round_trip_and_bit_identical_repeat() -> None:
-    rng = np.random.default_rng(7)
-    lon = rng.uniform(BOX[0], BOX[2], 1000)
-    lat = rng.uniform(BOX[1], BOX[3], 1000)
-    x, y = PROJECTION.forward(lon, lat)
-    back_lon, back_lat = PROJECTION.inverse(x, y)
-    assert np.abs(back_lon - lon).max() < 1e-6 and np.abs(back_lat - lat).max() < 1e-6
-    x2, y2 = LocalProjection.for_box(*BOX).forward(lon.copy(), lat.copy())
-    assert x.tobytes() == x2.tobytes() and y.tobytes() == y2.tobytes()
+def test_densified_before_projecting() -> None:
+    # a forest polygon with one edge of about 3 km along a parallel
+    width = 3000.0 / 71_700.0
+    forest = shapely.Polygon([(10.0, 50.0), (10.0 + width, 50.0), (10.0 + width, 50.001)])
+    projected = project(np.array([forest], dtype=object), PROJECTION)[0]
+    ring = shapely.get_coordinates(shapely.get_exterior_ring(projected))
+    # the edge along the parallel in three pieces, the closing diagonal of 3 002 m in four
+    assert len(ring) == 4 + 2 + 3
+    lon = 10.0 + width * np.array([1 / 3, 2 / 3])
+    x, y = PROJECTION.forward(lon, np.array([50.0, 50.0]))
+    assert np.array_equal(ring[1:3], np.column_stack([x, y]))
 
 
-def test_inverted_box_is_refused() -> None:
-    with pytest.raises(CitybakeError):
-        LocalProjection.for_box(10.1, 50.0, 10.0, 50.1)
+def test_densify_coords_keeps_lines_apart() -> None:
+    coords = np.array([[10.0, 50.0], [10.0, 50.02], [11.0, 50.0], [11.0, 50.001]])
+    out, offsets = densify_coords(coords, np.array([0, 2, 4]))
+    assert offsets.tolist() == [0, 4, 6]  # 2.2 km in three pieces; the gap between lines kept
+    assert out[4:].tolist() == coords[2:].tolist()
 
 
 # --------------------------------------------------------------------------- rounding
@@ -121,6 +125,18 @@ def test_building_on_the_edge_is_kept_whole() -> None:
     assert result.feature_count == 1 and result.source_index.tolist() == [0]
     assert result.x.min() == -40  # the part outside the box is still there, -4 m
     assert result.dropped[DROP_OUTSIDE] == 1
+
+
+def test_extent_past_the_fetched_box_keeps_a_straddling_building() -> None:
+    # the area's extent reaches 6 m past the box's west edge (x = 0 m); a building straddles
+    # that edge with the centre of its bounding box 2 m west of it
+    wider = AreaProjection(PROJECTION.tm, (-6.0, *PROJECTION.extent[1:]))
+    building = shapely.box(-10.0, 100.0, 6.0, 110.0)
+    result = bake_polygons([to_degrees(building)], wider, 0.1, 0.0, whole=True)
+    assert result.feature_count == 1
+    assert result.x.min() == -100 and result.x.max() == 60
+    narrow = bake_polygons([to_degrees(building)], PROJECTION, 0.1, 0.0, whole=True)
+    assert narrow.feature_count == 0
 
 
 def test_area_layer_is_intersected_with_the_box() -> None:

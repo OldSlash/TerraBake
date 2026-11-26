@@ -1,0 +1,151 @@
+"""`[tiles]` and `[output]` of the bake settings: defaults, checks, the block edge when
+joining, and the header form of the settings without the two tables."""
+
+from __future__ import annotations
+
+import json
+import tomllib
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from citybake.errors import CitybakeError
+from citybake.settings import BakeSettings, OutputSettings, TileSettings
+from citybake_cli.main import main
+
+REPO = Path(__file__).resolve().parents[1]
+MINIMAL: dict[str, Any] = {
+    "tolerance_m": {"buildings": 0.3, "segments": 1.0, "water": 1.0, "green": 2.0}
+}
+
+
+def shipped() -> dict[str, Any]:
+    return tomllib.loads((REPO / "bake.toml").read_text(encoding="utf-8"))
+
+
+def with_tables(**tables: dict[str, Any]) -> dict[str, Any]:
+    data = shipped()
+    for name, values in tables.items():
+        data[name] = {**data.get(name, {}), **values}
+    return data
+
+
+def write_toml(path: Path, data: dict[str, Any]) -> Path:
+    """A settings file: the shipped one with its tables replaced by `data`'s, written as
+    TOML (the values here are numbers, strings, booleans and flat lists or tables)."""
+
+    def value(v: Any) -> str:
+        if isinstance(v, dict):
+            return "{" + ", ".join(f"{k} = {value(x)}" for k, x in v.items()) + "}"  # pyright: ignore[reportUnknownVariableType]
+        return json.dumps(v)
+
+    lines: list[str] = []
+    for table, entries in data.items():
+        lines.append(f"[{table}]")
+        lines += [f"{key} = {value(v)}" for key, v in entries.items()]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def fetch_with(tmp_path: Path, settings: Path) -> int:
+    """`citybake fetch` with the given bake settings and an area file, where any network
+    access would fail: the settings are checked first."""
+    areas = tmp_path / "areas"
+    areas.mkdir(exist_ok=True)
+    (areas / "x.toml").write_text(
+        'name = "X"\nanchor = [10.0, 20.0]\nsize_m = [1000, 1000]\n', encoding="utf-8"
+    )
+    return main(
+        ["fetch", "x", "--bake-settings", str(settings)]
+        + ["--catalog", str(tmp_path / "no-catalog.json"), "--source", str(tmp_path / "none")]
+        + ["--areas-dir", str(areas), "--data-dir", str(tmp_path / "data")]
+    )
+
+
+def test_defaults() -> None:
+    settings = BakeSettings.from_mapping(MINIMAL)
+    assert settings.tiles == TileSettings()
+    assert (settings.tiles.mode, settings.tiles.size_m) == ("point", 1000.0)
+    assert (settings.tiles.margin_m, settings.tiles.chunk) == (3000.0, 8)
+    assert settings.output == OutputSettings(join=False, keep_tiles=False)
+
+
+def test_shipped_settings_hold_the_defaults() -> None:
+    settings = BakeSettings.from_mapping(shipped())
+    assert settings.tiles == TileSettings() and settings.output == OutputSettings()
+
+
+def test_unknown_key(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    data = with_tables(tiles={"overlap_m": 50})
+    with pytest.raises(CitybakeError, match=r"tiles\.overlap_m"):
+        BakeSettings.from_mapping(data)
+    assert fetch_with(tmp_path, write_toml(tmp_path / "bake.toml", data)) == 1
+    assert "tiles.overlap_m" in capsys.readouterr().err
+    assert not (tmp_path / "data").exists()
+
+
+def test_chunk_not_whole(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    data = with_tables(tiles={"chunk": 2.5})
+    with pytest.raises(CitybakeError, match=r"tiles\.chunk"):
+        BakeSettings.from_mapping(data)
+    assert fetch_with(tmp_path, write_toml(tmp_path / "bake.toml", data)) == 1
+    assert "tiles.chunk" in capsys.readouterr().err
+    assert not (tmp_path / "data").exists()
+
+
+def test_tiles_by_default() -> None:
+    # The bake writes the tile set and no joined file unless [output] join says so.
+    output = BakeSettings.from_mapping(shipped()).output
+    assert output.join is False and output.keep_tiles is False
+
+
+def test_block_edge_not_a_whole_number_of_tiles(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data = with_tables(output={"join": True}, format={"block_m": 2000.0}, tiles={"size_m": 1500.0})
+    with pytest.raises(CitybakeError, match=r"format\.block_m.*tiles\.size_m"):
+        BakeSettings.from_mapping(data)
+    assert fetch_with(tmp_path, write_toml(tmp_path / "bake.toml", data)) == 1
+    err = capsys.readouterr().err
+    assert "format.block_m" in err and "tiles.size_m" in err
+    # without joining the same edges are accepted, and a whole number of tiles always
+    BakeSettings.from_mapping(with_tables(format={"block_m": 2000.0}, tiles={"size_m": 1500.0}))
+    BakeSettings.from_mapping(
+        with_tables(output={"join": True}, format={"block_m": 3000.0}, tiles={"size_m": 1500.0})
+    )
+
+
+@pytest.mark.parametrize(
+    ("tables", "key"),
+    [
+        ({"tiles": {"mode": "strip"}}, "tiles.mode"),
+        ({"tiles": {"size_m": 0}}, "tiles.size_m"),
+        ({"tiles": {"size_m": -1000}}, "tiles.size_m"),
+        ({"tiles": {"size_m": 1000.05}}, "tiles.size_m"),
+        ({"tiles": {"size_m": "1000"}}, "tiles.size_m"),
+        ({"tiles": {"margin_m": -1}}, "tiles.margin_m"),
+        ({"tiles": {"chunk": 0}}, "tiles.chunk"),
+        ({"tiles": {"chunk": True}}, "tiles.chunk"),
+        ({"output": {"join": "yes"}}, "output.join"),
+        ({"output": {"keep_tiles": 1}}, "output.keep_tiles"),
+        ({"output": {"joined": True}}, "output.joined"),
+    ],
+)
+def test_bad_tile_or_output_setting_names_the_key(tables: dict[str, Any], key: str) -> None:
+    with pytest.raises(CitybakeError, match=key.replace(".", r"\.")):
+        BakeSettings.from_mapping(with_tables(**tables))
+
+
+def test_header_settings_without_tiles_and_output() -> None:
+    settings = BakeSettings.from_mapping(
+        with_tables(tiles={"margin_m": 6000.0, "chunk": 2}, output={"join": True})
+    )
+    full = settings.as_dict()
+    assert full["tiles"] == {"mode": "point", "size_m": 1000.0, "margin_m": 6000.0, "chunk": 2}
+    assert full["output"] == {"join": True, "keep_tiles": False}
+    header = settings.header_dict()
+    assert "tiles" not in header and "output" not in header
+    assert header == {k: v for k, v in full.items() if k not in ("tiles", "output")}
+    text = json.dumps(header)
+    assert "margin" not in text and "chunk" not in text and "join" not in text

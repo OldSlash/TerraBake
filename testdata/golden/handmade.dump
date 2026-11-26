@@ -1,39 +1,46 @@
 citymap-dump 0
 header attribution "© Example contributors"
 header block_m 2000
-header blocks_x 1
+header block_min.0 -1
+header block_min.1 -1
+header blocks_x 2
 header box.0 10
 header box.1 50
 header box.2 f64:4024333333333333
 header box.3 f64:40490ccccccccccd
+header extent_m.0 -1000
+header extent_m.1 -1000
+header extent_m.2 1000
+header extent_m.3 1000
 header format "citymap"
 header format_version 0
 header layers.buildings 1
 header license "ODbL-1.0"
-header m_per_degree.0 f64:40f1814800000000
-header m_per_degree.1 f64:40fb260400000000
-header origin.0 10
-header origin.1 50
 header release "2099-01-01.0"
 header row_groups.0.block 0
-header row_groups.0.crc32 2585822557
+header row_groups.0.crc32 2620741929
 header row_groups.0.layer 1
-header row_groups.0.length 345
+header row_groups.0.length 350
 header row_groups.0.rows 2
 header row_groups.0.start 4
 header settings.zstd_level 19
+header system.ellipsoid "WGS84"
+header system.latitude_of_origin 50
+header system.longitude_of_origin 10
+header system.projection "transverse-mercator"
+header system.scale_factor 1
 header tool.name "citybake"
 header tool.version "0.1.0"
 header unit_m f64:3fb999999999999a
 layer buildings 1 2
 feature 0 block 0 kind 1
 part outer 4
-vertex 0 0
-vertex 100 0
-vertex 100 100
-vertex 0 100
+vertex -300 -200
+vertex -200 -200
+vertex -200 -100
+vertex -300 -100
 feature 1 block 0 kind 2
 part outer 3
-vertex 200 0
-vertex 300 0
-vertex 250 80
+vertex -100 -300
+vertex 0 -300
+vertex -50 -220

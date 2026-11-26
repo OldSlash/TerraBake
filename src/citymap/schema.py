@@ -6,7 +6,9 @@ same facts for the writer and the reader.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
+from typing import Any
 
 import pyarrow as pa
 
@@ -77,6 +79,25 @@ class LayerColumn:
         return pa.types.is_list(self.type)
 
 
+# The line piece columns the segment, water line and wall layers may add, all four or none;
+# a tile file holds them in every line layer it has, and a line layer without them holds
+# lines that were not cut. `line_key` (the line's key) and `piece_start_dm` (the distance of
+# the piece's first vertex from the line's start, decimetres) are null on a line that was
+# not cut and set on every piece of a cut line; `cut_start` and `cut_end` code what ends at
+# the piece's first and last vertex (CUT_CODES).
+PIECE_COLUMNS: tuple[LayerColumn, ...] = (
+    LayerColumn("line_key", pa.uint64()),
+    LayerColumn("piece_start_dm", pa.uint32()),
+    LayerColumn("cut_start", pa.uint8()),
+    LayerColumn("cut_end", pa.uint8()),
+)
+PIECE_NAMES = tuple(c.name for c in PIECE_COLUMNS)
+# The only layer columns that may be null in their own layer's rows; they are null together.
+NULLABLE_COLUMNS = ("line_key", "piece_start_dm")
+# The column the dump writes in decimal at any size (a 64-bit key; `f64:` would not be exact).
+DECIMAL_COLUMNS = ("line_key",)
+CUT_CODES = {0: "line end", 1: "cut at an added point", 2: "cut at a vertex of the line"}
+
 # The columns each layer adds, as the changes that bake the layers define them.
 LAYER_COLUMNS: dict[int, tuple[LayerColumn, ...]] = {
     # buildings: heights in decimetres, the height source code, the parts flag; the group
@@ -90,19 +111,23 @@ LAYER_COLUMNS: dict[int, tuple[LayerColumn, ...]] = {
     # segments: the class code (road or rail table by `kind`), the subclass code, the
     # spans as a flat list of (kind, value, first vertex, last vertex) per span, the height
     # of every vertex in decimetres (empty when every height is 0) and the one-way flag;
-    # the kind code (road or rail) is the common column `kind`.
+    # the kind code (road or rail) is the common column `kind`; and the line piece columns.
     2: (
         LayerColumn("class", pa.uint8()),
         LayerColumn("subclass", pa.uint8()),
         LayerColumn("spans", LIST_INT32),
         LayerColumn("zs", LIST_INT32),
         LayerColumn("oneway", pa.bool_()),
+        *PIECE_COLUMNS,
     ),
+    # water lines: only the line piece columns; the kind is the common column `kind`.
+    4: PIECE_COLUMNS,
     # walls: the height in decimetres and its source code, with the building layer's
-    # types; the wall kind is the common column `kind`.
+    # types; the wall kind is the common column `kind`; and the line piece columns.
     7: (
         LayerColumn("height_dm", pa.uint16()),
         LayerColumn("height_source", pa.uint8()),
+        *PIECE_COLUMNS,
     ),
     # road points: the kind of marking a crossing has (0 for stops and give-ways); the
     # point's kind (crossing, stop, give way) is the common column `kind`.
@@ -229,9 +254,10 @@ MARKINGS = {
 REQUIRED_HEADER = (
     "unit_m",
     "block_m",
-    "origin",
-    "m_per_degree",
+    "system",
+    "extent_m",
     "box",
+    "block_min",
     "blocks_x",
     "release",
     "license",
@@ -239,6 +265,157 @@ REQUIRED_HEADER = (
     "tool",
     "settings",
 )
+
+
+# The one coordinate system a file may name, and the fields of its header object.
+PROJECTION = "transverse-mercator"
+ELLIPSOID = "WGS84"
+SYSTEM_NUMBERS = ("longitude_of_origin", "latitude_of_origin", "scale_factor")
+
+
+def place_error(header: dict[str, Any]) -> str | None:
+    """What is wrong with the header's coordinate system, extent or block grid, naming the
+    field, or None. A file baked before the anchored system has no `system`."""
+    system = header.get("system")
+    if not isinstance(system, dict):
+        return "header has no system (the file's coordinate system)"
+    if system.get("projection") != PROJECTION or system.get("ellipsoid") != ELLIPSOID:  # pyright: ignore[reportUnknownMemberType]
+        return f"system is not the {PROJECTION} on {ELLIPSOID}"
+    for name in SYSTEM_NUMBERS:
+        value = system.get(name)  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+        if not _finite(value):
+            return f"system.{name} is not a number"
+    extent = header.get("extent_m")
+    if not (isinstance(extent, list) and len(extent) == 4 and all(_finite(v) for v in extent)):  # pyright: ignore[reportUnknownArgumentType, reportUnknownVariableType]
+        return "header has no extent_m of four numbers"
+    if not (extent[0] < extent[2] and extent[1] < extent[3]):
+        return "extent_m is empty or inverted"
+    first = header.get("block_min")
+    if not (isinstance(first, list) and len(first) == 2 and all(_whole(v) for v in first)):  # pyright: ignore[reportUnknownArgumentType, reportUnknownVariableType]
+        return "header has no block_min of two whole numbers"
+    columns = header.get("blocks_x")
+    if not (isinstance(columns, int) and not isinstance(columns, bool) and columns >= 1):
+        return "header has no blocks_x of at least 1"
+    return None
+
+
+TILE_MODES = ("point", "grid")
+
+
+def tile_error(header: dict[str, Any]) -> str | None:
+    """What is wrong with a tile file's `tile` object or its `extent_m`, or None; None too
+    for a file without one, which is not a tile file. The edge in units is `size_m` times
+    1 / `unit_m`, as the bake scales metres, and must be a whole number; the corner must be i
+    and j times it; `extent_m` must be the tile's square in metres, [i·n, j·n, (i+1)·n,
+    (j+1)·n] for the edge n in metres, computed as the bake computes it."""
+    if "tile" not in header:
+        return None
+    tile: Any = header["tile"]
+    if not isinstance(tile, dict):
+        return "tile is not an object"
+    fields: dict[str, Any] = tile  # pyright: ignore[reportUnknownVariableType]
+    problem = _grid_fields_error(header, fields, "tile")
+    if problem is not None:
+        return problem
+    edge = float(fields["size_m"]) * (1.0 / float(header["unit_m"]))
+    i: Any = fields.get("i")
+    j: Any = fields.get("j")
+    if not (_integral(i) and _integral(j)):
+        return "tile.i and tile.j are not whole numbers"
+    corner: Any = fields.get("corner")
+    n = int(edge)
+    if not (
+        isinstance(corner, list)
+        and len(corner) == 2  # pyright: ignore[reportUnknownArgumentType]
+        and all(_integral(v) for v in corner)  # pyright: ignore[reportUnknownVariableType]
+        and corner[0] == int(i) * n
+        and corner[1] == int(j) * n
+    ):
+        return "tile.corner is not i and j times the edge in units"
+    size = float(fields["size_m"])
+    west, south = float(i), float(j)
+    square = [west * size, south * size, (west + 1.0) * size, (south + 1.0) * size]
+    extent = _extent(header)
+    if extent is None or extent != square:
+        return "extent_m is not the tile's square"
+    return None
+
+
+def tile_grid_error(header: dict[str, Any]) -> str | None:
+    """What is wrong with a joined file's `tile_grid` object, or None; None too for a file
+    without one, which is not a joined file. A joined file holds no `tile`; its tile edge is
+    a whole number of units as a tile's is; every value of `extent_m` lies on a tile border
+    (a whole multiple of the edge in metres) and `block_m` is a whole number of edges."""
+    if "tile_grid" not in header:
+        return None
+    if "tile" in header:
+        return "the header holds both tile and tile_grid"
+    grid: Any = header["tile_grid"]
+    if not isinstance(grid, dict):
+        return "tile_grid is not an object"
+    fields: dict[str, Any] = grid  # pyright: ignore[reportUnknownVariableType]
+    problem = _grid_fields_error(header, fields, "tile_grid")
+    if problem is not None:
+        return problem
+    size = float(fields["size_m"])
+    extent = _extent(header)
+    if extent is None or not all(_multiple(value, size) for value in extent):
+        return "extent_m does not lie on tile borders"
+    block: Any = header.get("block_m")
+    if not (_finite(block) and block > 0 and _multiple(float(block), size)):
+        return "block_m is not a whole number of tile edges"
+    return None
+
+
+def _grid_fields_error(header: dict[str, Any], fields: dict[str, Any], name: str) -> str | None:
+    """The checks a `tile` and a `tile_grid` object share: the mode, the strip of grid mode,
+    and an edge `size_m` that is a whole number of units of `unit_m`."""
+    mode: Any = fields.get("mode")
+    if mode not in TILE_MODES:
+        return f"{name}.mode is neither point nor grid"
+    if mode == "grid" and not _integral(fields.get("strip")):
+        return f"a grid {name} has no integer strip"
+    unit: Any = header.get("unit_m")
+    size: Any = fields.get("size_m")
+    if not (_finite(unit) and unit > 0):
+        return "unit_m is not a number above 0"
+    if not (_finite(size) and size > 0):
+        return f"{name}.size_m is not a number above 0"
+    edge = float(size) * (1.0 / float(unit))
+    if not (edge >= 1 and edge.is_integer()):
+        return "the tile edge is not a whole number of units"
+    return None
+
+
+def _extent(header: dict[str, Any]) -> list[float] | None:
+    """The header's `extent_m` as four floats, or None when it is not four numbers."""
+    extent: Any = header.get("extent_m")
+    if not (isinstance(extent, list) and len(extent) == 4 and all(_finite(v) for v in extent)):  # pyright: ignore[reportUnknownArgumentType, reportUnknownVariableType]
+        return None
+    return [float(v) for v in extent]  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
+
+
+def _multiple(value: float, step: float) -> bool:
+    """Whether `value` is k times `step` for a whole k, computed as the bake computes the
+    product: k is the nearest whole number to value / step, and k · step must give value
+    exactly. The same operations in the viewer's reader give the same answer."""
+    quotient = value / step
+    if not math.isfinite(quotient):
+        return False
+    return math.floor(quotient + 0.5) * step == value
+
+
+def _finite(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _whole(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _integral(value: Any) -> bool:
+    """An integer, or a float with an integral value, as JSON numbers read in JavaScript."""
+    return _whole(value) or (isinstance(value, float) and value.is_integer())
 
 
 def layer_name(code: int) -> str:

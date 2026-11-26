@@ -114,27 +114,21 @@ export function isBlank (image) {
 }
 
 /**
- * The credit strip, the bottom `rows` rows, is filled when more than 1 % of its pixels
- * differ from the strip's most common colour.
- */
-export function creditStripFilled (image, rows = 40) {
-  const { width, height, rgba } = image
-  const top = Math.max(0, height - rows)
-  const strip = { width, height: height - top, rgba: rgba.subarray(top * width * 4) }
-  const { backgroundShare } = colourStats(strip)
-  return 1 - backgroundShare > 0.01
-}
-
-/**
  * Number of pixels whose RGBA differs between two images of the same size, counting only
- * the rows above `rows` (all rows by default).
+ * the rows above `rows` (all rows by default) and no pixel inside any of the rectangles
+ * `leaveOut` ({ x, y, width, height } in pixels).
  */
-export function pixelDifference (a, b, rows = a.height) {
+export function pixelDifference (a, b, rows = a.height, leaveOut = []) {
   if (a.width !== b.width || a.height !== b.height) return Math.max(a.width * a.height, b.width * b.height)
   let different = 0
-  const end = Math.min(rows, a.height) * a.width * 4
-  for (let i = 0; i < end; i += 4) {
-    if (a.rgba[i] !== b.rgba[i] || a.rgba[i + 1] !== b.rgba[i + 1] || a.rgba[i + 2] !== b.rgba[i + 2] || a.rgba[i + 3] !== b.rgba[i + 3]) different++
+  const height = Math.min(rows, a.height)
+  const boxes = leaveOut.map(r => [Math.floor(r.x), Math.floor(r.y), Math.ceil(r.x + r.width), Math.ceil(r.y + r.height)])
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < a.width; x++) {
+      if (boxes.length && boxes.some(([x0, y0, x1, y1]) => x >= x0 && x < x1 && y >= y0 && y < y1)) continue
+      const i = (y * a.width + x) * 4
+      if (a.rgba[i] !== b.rgba[i] || a.rgba[i + 1] !== b.rgba[i + 1] || a.rgba[i + 2] !== b.rgba[i + 2] || a.rgba[i + 3] !== b.rgba[i + 3]) different++
+    }
   }
   return different
 }

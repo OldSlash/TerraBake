@@ -45,8 +45,8 @@ the WebGL renderer used.
 ### Requirement: Automatic image checks
 
 The tool SHALL fail a screenshot that is blank (too few distinct colours, or one colour
-over 95 % of the pixels), whose credit strip at the bottom is empty, or that differs from
-a second shot of the same view taken after a reload.
+over 95 % of the pixels), or that differs from a second shot of the same view taken after
+a reload. It SHALL record the SHA-256 of the file each shot was taken from.
 
 #### Scenario: Blank frame
 
@@ -57,6 +57,12 @@ a second shot of the same view taken after a reload.
 
 - **WHEN** the same view is shot twice with a reload in between
 - **THEN** the two images are pixel-identical, or the view fails the repeat check
+
+#### Scenario: File of each shot
+
+- **WHEN** a run has finished
+- **THEN** `shots.json` gives for every shot the SHA-256 of the city file it shows, and of
+  the terrain file when terrain was on
 
 ### Requirement: Every screenshot is looked at
 
@@ -73,10 +79,10 @@ checks alone.
 ### Requirement: General checks
 
 Every view SHALL be judged against these checks; a check that does not apply yet is
-marked "n/a": something drawn; credit and licence legible; the right file's hash; no
-flicker; no seams; buildings standing right; plausible heights; holes open; clean box
-edges; layers lining up; continuous ribbons; drawing order; same picture twice; landmark
-in place; no errors.
+marked "n/a": something drawn; no text over the map besides the counters; the right
+file's hash in the record; no flicker; no seams; buildings standing right; plausible
+heights; holes open; clean box edges; layers lining up; continuous ribbons; drawing
+order; same picture twice; landmark in place; no errors.
 
 #### Scenario: Floating building
 
@@ -104,6 +110,11 @@ in place; no errors.
   with measured heights shows uniform boxes
 - **THEN** the view fails "plausible heights"
 
+#### Scenario: Credit over the map
+
+- **WHEN** a screenshot shows a credit line, a licence link or a file hash
+- **THEN** the view fails "no text over the map besides the counters"
+
 ### Requirement: Building items per area
 
 With buildings drawn, the views SHALL show: in Tokyo, towers of varied height at
@@ -120,15 +131,20 @@ Kamikōchi, almost no buildings; in every overview, nothing outside the box.
 ### Requirement: Regression against accepted views
 
 When a later change shoots views with `?layers=` limited to the layers an earlier change
-drew, the images SHALL be compared pixel by pixel with that change's accepted
-screenshots, and any difference SHALL be explained in the record or counted as a
-failure.
+drew, the images SHALL be compared pixel by pixel, over the whole picture, with that
+change's accepted screenshots, and any difference SHALL be explained in the record or
+counted as a failure.
 
 #### Scenario: Unexplained difference
 
 - **WHEN** a buildings-only view differs from its accepted image and the change did not
   touch buildings
 - **THEN** the view fails regression
+
+#### Scenario: Whole picture compared
+
+- **WHEN** a view differs from its accepted image only in its bottom rows
+- **THEN** the view fails regression like any other difference
 
 ### Requirement: The record
 
@@ -314,7 +330,8 @@ the fetched data as the other views are.
 
 `node viewer/tools/shoot.mjs --terrain` SHALL open every requested view with
 `&terrain=1` and record in `shots.json` that terrain was on and which terrain file was
-loaded (its SHA-256).
+loaded (its SHA-256), or, for a tile set, the set's `index.json` (its SHA-256) and the
+number of terrain tiles the page loaded.
 
 #### Scenario: All views with terrain
 
@@ -323,16 +340,22 @@ loaded (its SHA-256).
 - **THEN** one PNG per named view is written under `data/screens/18/terrain/`, and
   `shots.json` names the terrain file of each
 
+#### Scenario: Set with terrain shot
+
+- **WHEN** a view of Kamikōchi's tile set is shot with `--terrain`
+- **THEN** its record in `shots.json` names the set's `index.json` with its SHA-256 and
+  the 100 terrain tiles the page loaded
+
 ### Requirement: Terrain does not change views without it
 
 Every named view shot without terrain after this change SHALL be compared with the newest
-accepted images, and any difference above the credit strip SHALL fail the view.
+accepted images, and any differing pixel of the whole picture SHALL fail the view.
 
 #### Scenario: Flat views unchanged
 
 - **WHEN** all views are shot without `--terrain` and compared with the newest accepted
   set
-- **THEN** no view differs above the credit strip
+- **THEN** no view differs from its accepted image
 
 ### Requirement: General terrain items
 
@@ -363,7 +386,9 @@ Beacon Hill above Back Bay; in Bangkok a nearly flat ground with no building in 
 
 The change's `acceptance.md` SHALL hold one row per view shot with terrain, and per area
 the provider, the sources used with their point counts, the terrain file's size, and the
-time to the ready mark and the triangles drawn with and without terrain.
+time to the ready mark and the triangles drawn with and without terrain; for a tile set
+also the number of terrain tiles, their bytes against the joined terrain file, and the
+time to the ready mark and the triangles on the set against the joined files.
 
 #### Scenario: Record complete
 
@@ -411,13 +436,13 @@ and lane lines readable.
 ### Requirement: Markings do not change views without them
 
 Every named view shot without markings after this change SHALL be compared with the newest
-accepted images, and any difference above the credit strip SHALL fail the view.
+accepted images, and any differing pixel of the whole picture SHALL fail the view.
 
 #### Scenario: Plain views unchanged
 
 - **WHEN** all views are shot without `--markings` and compared with the newest accepted
   set
-- **THEN** no view differs above the credit strip
+- **THEN** no view differs from its accepted image
 
 ### Requirement: Close view of a road on a slope
 
@@ -457,3 +482,145 @@ SHALL say what changed.
 - **WHEN** a view of Tokyo is shot with terrain before and after this change
 - **THEN** the record names the difference, such as ribbon edges no longer cut along the
   ground's triangles, and the view passes only if the roads still lie where they did
+
+### Requirement: Views on tile corners
+
+Each test area SHALL have named views aimed at a corner of its 1 000 m tiles where a
+landmark crosses a tile border, written by `tools/find_views.py` from the fetched data:
+Tokyo `seam-expressway` (the Inner Circular Route), Boston `seam-river` (the Charles
+River) and `seam-harbour` (Fort Point Channel), Bangkok `seam-river` (the Chao Phraya),
+Osaka `seam-river` (the Dojima River) and Kamikōchi `seam-switchback` (a switchback
+trail), each recording its landmark as the other views do.
+
+#### Scenario: Corner views exist
+
+- **WHEN** `views.json` is read by its test
+- **THEN** the target of each of these views, projected with its area's system, lies
+  within 0.1 m of a corner of the area's 1 000 m tiles that is shared by four of its tiles,
+  and its camera lies between 550 and 650 m from its target
+
+#### Scenario: Landmark across a border
+
+- **WHEN** the landmark of a corner view is read from the fetched data by its test
+- **THEN** it crosses a tile border less than 500 m from the view's corner
+
+### Requirement: Screenshots of tile sets
+
+`node viewer/tools/shoot.mjs --set` SHALL shoot each requested view on its area's tile
+set, the `set` that `viewer/views.json` names for the area, skipping areas without a baked
+set, under the same picture names as without it; `--tiles` SHALL open each view with
+`&tiles=1`. For a set, `shots.json` SHALL record the index's link, its SHA-256 and the
+tiles loaded, and `--compare` SHALL leave out the counters box as well as the credit strip.
+
+#### Scenario: Views of the sets
+
+- **WHEN** `node viewer/tools/shoot.mjs --all --set --run 27/set` runs with the sets of the
+  test areas baked
+- **THEN** one PNG per named view is written under `data/screens/27/set/`, and
+  `shots.json` names each view's index, its SHA-256 and its 100 tiles
+
+#### Scenario: Compared with the joined file's shots
+
+- **WHEN** the same run is given `--compare data/screens/27/joined`
+- **THEN** each record counts the pixels that differ from the joined file's picture of the
+  same name outside the credit strip and the counters box, and any such pixel fails the
+  view
+
+### Requirement: Tile sets against joined files
+
+Every named view of every test area SHALL be shot on its tile set and on its joined file,
+plain, with markings and in the height-source colouring, and each set's picture compared
+with its joined file's. A pixel that differs outside the credit strip and the counters box,
+or a difference in draw calls, SHALL fail the view until its cause is found and removed.
+
+#### Scenario: Difference along a border
+
+- **WHEN** a set's picture differs from its joined file's along a tile border
+- **THEN** the view fails, and the record names the border, the layer and the cause
+
+### Requirement: Seam items
+
+Each view of a set SHALL be judged, besides the general checks and its area's items, on
+its pictures with and without `&tiles=1`: no line, gap, step or overlap along a tile
+border; ribbons, markings, water lines and walls continuous across it; no portal, end face
+or cap at a border; decks and trenches continuous across it; buildings that reach past
+their tile whole and once; trees continuous, none on a neighbouring tile's road or
+building; the borders where the view's corner puts them.
+
+#### Scenario: Portal at a border
+
+- **WHEN** a picture of a set shows a dark portal or a wall end face where a road, trench
+  or wall crosses a tile border
+- **THEN** the view fails and the record names the place
+
+#### Scenario: Dashes broken at a border
+
+- **WHEN** a picture of a set with markings shows a centre line whose dashes start anew at
+  a tile border
+- **THEN** the view fails and the record names the place
+
+### Requirement: Tile sets in the record
+
+The change's `acceptance.md` SHALL hold one row per view of every test area for its set
+and its joined file, with the differing pixels and, for both, the tiles loaded, draw
+calls, triangles, geometry bytes and time to the ready mark; per area the set's tiles and
+bytes against the joined file; for a set larger than the window, the tiles held, draw
+calls, triangles, geometry and frame time where it was looked at, and the time to load new
+tiles.
+
+#### Scenario: Record complete
+
+- **WHEN** `acceptance.md` is read after the sets are judged
+- **THEN** it has a row for every view on its set and on its joined file, and the per-area
+  figures listed above
+
+#### Scenario: Local areas by address
+
+- **WHEN** Kobe's set and the 100 × 100 km Bangkok set are looked at
+- **THEN** the record gives the address of every view looked at, its verdict against the
+  seam items, and for the Bangkok set the figures listed above
+
+### Requirement: Views on tile corners with terrain
+
+Kamikōchi SHALL have the named view `slope-corner` and Boston the view `hill-corner`,
+aimed at the corner of the set's tiles nearest to the target of `slope-road` and of
+`boston-common`, from about 500 m, so that four terrain tiles meet in the middle of the
+frame. The distance is the camera's distance to its target.
+
+#### Scenario: Corner views exist
+
+- **WHEN** `views.json` is read by its test
+- **THEN** the targets of `slope-corner` and `hill-corner`, projected with their area's
+  system, lie within 0.1 m of a corner of the set's tiles, and each camera lies between
+  450 and 550 m from its target
+
+### Requirement: Terrain seam items
+
+Each view shot with terrain on a tile set SHALL be judged, besides the general checks, the
+terrain items and the road items on slopes, against these items: no gap along a tile edge;
+no line or step in the ground's shade along a tile edge; flat layers continuous across it;
+roads and rail level on both sides of it with no step; decks and trenches straight across
+it; buildings reaching into a neighbouring tile standing on its ground.
+
+#### Scenario: Line in the shade
+
+- **WHEN** a view with terrain shows a lighter or darker line along a tile edge
+- **THEN** the view fails and the record names the edge
+
+#### Scenario: Deck dipping at a tile edge
+
+- **WHEN** a view with terrain shows a deck that bends down toward the ground where it
+  crosses a tile edge
+- **THEN** the view fails and the record names the place
+
+### Requirement: Sets with terrain against joined files
+
+Every named view shot with terrain on a tile set SHALL also be shot on the set's joined
+city and terrain files. Every view whose two pictures differ SHALL be looked at, and the
+record SHALL say what differs and why.
+
+#### Scenario: Same ground both ways
+
+- **WHEN** the Kamikōchi overview is shot with terrain on the set and on the joined files
+- **THEN** the record names every difference, and the view fails if the ground or its shade
+  differs along a tile edge

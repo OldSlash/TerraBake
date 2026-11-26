@@ -3,8 +3,8 @@ marking a crossing has.
 
 Kept: `infrastructure` features of subtype transportation with class crossing, stop or
 give_way; every other feature of the type is skipped and not counted. Features that are
-not single points are dropped as "not a point", points outside the map box as "outside
-the map box". The marking comes from OpenStreetMap's tags in `source_tags`: first
+not single points are dropped as "not a point". Each point goes to the tile that owns it
+(`citybake.tiles`). The marking comes from OpenStreetMap's tags in `source_tags`: first
 `crossing:markings`, then `crossing`, then `crossing_ref`, the first of them present, by
 the tables below, using the first part of a value with several parts separated by `;`.
 Stops and give-ways have marking 0.
@@ -12,16 +12,16 @@ Stops and give-ways have marking 0.
 
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Iterable
 from typing import Any
 
 import numpy as np
 import shapely
 
-from citybake.geometry import DROP_OUTSIDE, FlatGeometry, offsets_from_counts, round_half_away
-from citybake.layers.base import LayerOutput, RawLayer
-from citybake.projection import LocalProjection
+from citybake.figures import counts
+from citybake.geometry import FlatGeometry, offsets_from_counts, round_half_away
+from citybake.layers.base import KEPT, LayerOutput, RawLayer
+from citybake.projection import AreaProjection
 from citybake.settings import BakeSettings
 from citybake.timing import StepTimer
 from citymap.schema import MARKINGS, ROAD_POINT_KINDS
@@ -32,7 +32,7 @@ RAW_TYPE = "infrastructure"
 COLUMNS = ("id", "geometry_wkb", "subtype", "class", "source_tags", "sources")
 
 DROP_NOT_POINT = "not a point"
-DROP_REASONS = (DROP_NOT_POINT, DROP_OUTSIDE)
+DROP_REASONS = (DROP_NOT_POINT,)
 
 KIND_CODES = {name: code for code, name in ROAD_POINT_KINDS.items()}
 KIND_BY_CLASS = {
@@ -102,10 +102,10 @@ def _tags(value: Any) -> dict[str, str]:
 
 
 def bake(
-    raw: RawLayer, projection: LocalProjection, settings: BakeSettings, timer: StepTimer
+    raw: RawLayer, projection: AreaProjection, settings: BakeSettings, timer: StepTimer
 ) -> LayerOutput:
-    dropped: Counter[str] = Counter()
-    with timer.step("filter"):
+    reasons = np.full(raw.rows, None, dtype=object)
+    with timer.step("decode"):
         subtype = raw.text("subtype")
         cls = raw.text("class")
         kept = np.array(
@@ -116,24 +116,14 @@ def bake(
             dtype=bool,
         )
         rows = np.flatnonzero(kept)
-        read = len(rows)
-        read_by_class = Counter(str(c) for c in cls[rows])
-    with timer.step("decode"):
+        reasons[rows] = KEPT
+        read_by_class = np.array([str(c) if k else None for c, k in zip(cls, kept, strict=True)])
         geometries = shapely.from_wkb(raw.column("geometry_wkb")[rows])
         point = shapely.get_type_id(geometries) == 0
-        dropped[DROP_NOT_POINT] = int((~point).sum())
+        reasons[rows[~point]] = DROP_NOT_POINT
         rows, geometries = rows[point], geometries[point]
     with timer.step("project"):
         coords = projection.forward_coords(shapely.get_coordinates(geometries))
-    with timer.step("clip"):
-        inside = (
-            (coords[:, 0] >= 0)
-            & (coords[:, 0] <= projection.width_m)
-            & (coords[:, 1] >= 0)
-            & (coords[:, 1] <= projection.height_m)
-        )
-        dropped[DROP_OUTSIDE] = int((~inside).sum())
-        rows, coords = rows[inside], coords[inside]
     with timer.step("round"):
         x = round_half_away(coords[:, 0], settings.unit_m)
         y = round_half_away(coords[:, 1], settings.unit_m)
@@ -156,28 +146,36 @@ def bake(
         roles=np.zeros(n, dtype=np.uint8),
     )
     crossing = kind == KIND_CODES["crossing"]
-    other_values = Counter(
-        _tags(t).get("crossing:markings", "")
-        for t, m, c in zip(tags, marking.tolist(), crossing.tolist(), strict=True)
-        if c and m == MARKING["other"]
+    other_value = np.array(
+        [
+            _tags(t).get("crossing:markings", "") if c and m == MARKING["other"] else None
+            for t, m, c in zip(tags, marking.tolist(), crossing.tolist(), strict=True)
+        ],
+        dtype=object,
     )
-    figures: dict[str, Any] = {
-        "read_by_class": dict(sorted(read_by_class.items())),
-        "written_by_kind": {
-            ROAD_POINT_KINDS[k]: int((kind == k).sum()) for k in KIND_BY_CLASS.values()
-        },
-        "crossings_by_marking": {
-            MARKINGS[m]: int((marking[crossing] == m).sum()) for m in sorted(MARKINGS)
-        },
-        "crossing_markings_values_as_other": dict(sorted(other_values.items())),
-    }
+
+    def summarise(owned: np.ndarray) -> dict[str, Any]:
+        mine = crossing & owned
+        return {
+            "written_by_kind": {
+                ROAD_POINT_KINDS[k]: int((kind[owned] == k).sum()) for k in KIND_BY_CLASS.values()
+            },
+            "crossings_by_marking": {
+                MARKINGS[m]: int((marking[mine] == m).sum()) for m in sorted(MARKINGS)
+            },
+            "crossing_markings_values_as_other": counts(
+                v for v in other_value[owned].tolist() if v is not None
+            ),
+        }
+
     return LayerOutput(
         name=NAME,
         code=CODE,
         geometry=geometry,
         kind=kind,
         columns={"marking": marking},
-        read=read,
-        dropped=dict(dropped),
-        figures=figures,
+        reasons=reasons,
+        drop_reasons=DROP_REASONS,
+        labels={"read_by_class": np.asarray(read_by_class, dtype=object)},
+        summarise=summarise,
     )

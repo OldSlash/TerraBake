@@ -51,12 +51,44 @@ If merging a kind fails, its polygons SHALL be baked unmerged and the failure co
 - **WHEN** merging the forest of an area raises a geometry error
 - **THEN** the unmerged forest polygons are baked and one failed merge is counted
 
-### Requirement: Single trees on request
+### Requirement: Mapped trees as their own layer
 
-Trees mapped one by one as points SHALL be baked into the tree point layer when
-`bake.toml` enables it, and SHALL be dropped and counted as "single tree" otherwise.
+Points of `land` with subtype tree SHALL be baked into the tree point layer whenever the
+bake includes that layer, which it does unless `--layers` leaves it out. A point outside
+the box SHALL be dropped and counted as "outside the map box". The green layer SHALL skip
+these points without counting them as read or dropped.
 
-#### Scenario: Layer disabled
+#### Scenario: Mapped trees baked
 
-- **WHEN** single trees are disabled and an area has 500 mapped trees
-- **THEN** no tree point layer is written and 500 are counted under "single tree"
+- **WHEN** an area's `land` holds 500 tree points inside its box and it is baked with every
+  layer
+- **THEN** its file has a `trees` layer of 500 features, and the green layer's report
+  counts none of them as read or dropped
+
+#### Scenario: Layer left out
+
+- **WHEN** the same area is baked with `--layers green_areas`
+- **THEN** its file has no `trees` layer, and the green layer's counts equal those of the
+  bake with every layer
+
+#### Scenario: Area without mapped trees
+
+- **WHEN** an area's `land` holds no tree points, as in Kamikōchi
+- **THEN** its file lists the `trees` layer with no features, and its report counts 0 read
+
+### Requirement: No tree settings in the bake
+
+The `[green]` table of `bake.toml` SHALL hold only `forest_source` and
+`land_cover_level`. A key it does not know, `single_trees` and `tree_spacing_m` among
+them, SHALL stop the bake before anything is written, with an error naming the key.
+
+#### Scenario: Old settings file
+
+- **WHEN** `bake.toml` holds `single_trees = false` under `[green]`
+- **THEN** the bake exits with code 1 naming `green.single_trees` and writes nothing
+
+#### Scenario: Settings in the header
+
+- **WHEN** a city file baked with the shipped `bake.toml` is read
+- **THEN** its header's `settings.green` holds `forest_source` and `land_cover_level` and
+  nothing else

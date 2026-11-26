@@ -21,3 +21,9 @@ name = "Bangkok, centre"
 
 # west, south, east, north in WGS84 degrees
 box = [100.4738, 13.6998, 100.5662, 13.7902]
+
+# The area: 10 x 10 km centred on the anchor (longitude, latitude), in the transverse
+# Mercator of the anchor. The fetch and the bake take the area's tiles; the box above is
+# kept for the terrain commands and the named views.
+anchor = [100.52, 13.745]
+size_m = [10000, 10000]

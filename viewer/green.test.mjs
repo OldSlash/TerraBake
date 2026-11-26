@@ -25,6 +25,38 @@ test('mix32 is the MurmurHash3 finaliser', () => {
   assert.ok(c.size >= 0.8 && c.size < 1.2)
 })
 
+// The candidates the rule gave before the grid became the viewer's (computed on 2026-11-25
+// with the rule's earlier second implementation): cell, step, x, y, size factor.
+const PINNED = [
+  [0, 0, 200, 0, 0, 0.8],
+  [3, 5, 200, 728, 1060, 1.1199218750000002],
+  [-1, 0, 200, -200, 20, 1.08515625],
+  [-1, -1, 200, -143, -127, 0.873046875],
+  [-7, 12, 200, -1392, 2442, 0.892578125],
+  [100, -100, 200, 20144, -19924, 0.940625],
+  [0, 0, 37, 0, 0, 0.8],
+  [3, 5, 37, 134, 196, 1.1199218750000002],
+  [-1, 0, 37, -37, 3, 1.08515625],
+  [-1, -1, 37, -27, -24, 0.873046875],
+  [-7, 12, 37, -258, 451, 0.892578125],
+  [100, -100, 37, 3726, -3686, 0.940625]
+]
+
+test('pinned candidates: the rule places the cells where it placed them before', () => {
+  for (const [i, j, step, x, y, size] of PINNED) {
+    assert.deepEqual(treeCandidate(i, j, step), { x, y, size }, `cell (${i}, ${j}) at ${step}`)
+  }
+})
+
+test('a cell west of the origin has its candidate in [-S, 0)', () => {
+  for (const step of [200, 37, 400]) {
+    for (let j = -50; j <= 50; j++) {
+      const { x } = treeCandidate(-1, j, step)
+      assert.ok(x >= -step && x < 0, `cell (-1, ${j}) at ${step}: ${x}`)
+    }
+  }
+})
+
 test('a forest clearing stays open, forest and park in their colours', async () => {
   const city = await golden()
   const layer = city.layers.find(l => l.name === 'green_areas')
@@ -40,7 +72,7 @@ test('a forest clearing stays open, forest and park in their colours', async () 
   const lawn = greenGeometry(layer, all(layer), 0.1, false)
   assert.equal(lawn.triangles, 2 + 1)
   assert.deepEqual([...lawn.colours.subarray(0, 3)], PARK_COLOUR)
-  const trees = placeTrees(layer, all(layer), city.header.tree_spacing)
+  const trees = placeTrees(layer, all(layer), 200)
   assert.ok(trees.length > 50)
   assert.equal(trees.filter(t => t.x > 600 && t.x < 1400 && t.y > 600 && t.y < 1400).length, 0)
   assert.equal(trees.filter(t => t.x > 2000).length, 0) // none in the park or the grass
@@ -85,4 +117,62 @@ test('trees are kept off water and buildings', async () => {
   const pond = { featureCount: 1, partOffsets: [0, 1], vertexOffsets: [0, 4], x: [0, 600, 600, 0], y: [0, 0, 600, 600], roles: [0] }
   const trees = placeTrees(layer, all(layer), 200, polygonClearance(pond, [0]))
   assert.equal(trees.filter(t => t.x < 600 && t.y < 600).length, 0)
+})
+
+// A green layer of forest polygons, rings of [x, y] in units.
+function forests (rings) {
+  const x = []; const y = []; const vertexOffsets = [0]
+  for (const ring of rings) {
+    for (const [px, py] of ring) { x.push(px); y.push(py) }
+    vertexOffsets.push(x.length)
+  }
+  return { featureCount: rings.length, kind: rings.map(() => 3), block: rings.map(() => 0), partOffsets: rings.map((_, i) => i).concat(rings.length), vertexOffsets, x, y, roles: rings.map(() => 0), columns: {} }
+}
+
+const key = t => `${t.i},${t.j},${t.x},${t.y}`
+
+test('Forest across a border', () => {
+  // one forest, and the same forest cut by x = 1 000 into two pieces
+  const whole = forests([[[0, 0], [2000, 0], [2000, 1500], [0, 1500]]])
+  const pieces = forests([[[0, 0], [1000, 0], [1000, 1500], [0, 1500]], [[1000, 0], [2000, 0], [2000, 1500], [1000, 1500]]])
+  const a = placeTrees(whole, [0], 37)
+  const b = placeTrees(pieces, [0, 1], 37)
+  assert.deepEqual(b.map(key), a.map(key))
+  assert.equal(new Set(b.map(key)).size, b.length)
+})
+
+test('a candidate exactly on a border is placed once', () => {
+  // cell (0, 0) at step 200 has its candidate at (0, 0): pieces meet at x = 0
+  const pieces = forests([[[-500, -500], [0, -500], [0, 500], [-500, 500]], [[0, -500], [500, -500], [500, 500], [0, 500]]])
+  const trees = placeTrees(pieces, [0, 1], 200).filter(t => t.i === 0 && t.j === 0)
+  assert.equal(trees.length, 1)
+})
+
+test('Road of the neighbouring tile', () => {
+  // a road ribbon 3 m east of the border, from another tile, keeps trees off it
+  const forest = forests([[[0, 0], [1000, 0], [1000, 1000], [0, 1000]]])
+  const road = ribbonClearance([[1030, -100, 1030, 1100, 40]])
+  const trees = placeTrees(forest, [0], 37, road)
+  assert.ok(trees.every(t => Math.abs(t.x - 1030) > 40))
+})
+
+test('Building reaching into a forest', () => {
+  const forest = forests([[[1000, 0], [2000, 0], [2000, 1000], [1000, 1000]]])
+  const building = forests([[[800, 200], [1300, 200], [1300, 600], [800, 600]]])
+  const trees = placeTrees(forest, [0], 37, polygonClearance(building, [0]))
+  assert.ok(trees.length > 0)
+  assert.ok(trees.every(t => !(t.x > 800 && t.x < 1300 && t.y > 200 && t.y < 600)))
+})
+
+test('the pinned candidates hold with a scene origin other than (0, 0)', () => {
+  // the forest given less a scene origin: the same cells, the same candidates, moved
+  const origin = [37 * 100, -37 * 100]
+  const ring = [[-1000, -1000], [5000, -1000], [5000, 5000], [-1000, 5000]]
+  const atOrigin = placeTrees(forests([ring]), [0], 37)
+  const moved = placeTrees(forests([ring.map(([x, y]) => [x - origin[0], y - origin[1]])]), [0], 37, () => false, origin)
+  assert.deepEqual(moved.map(t => [t.i, t.j, t.x + origin[0], t.y + origin[1], t.size]), atOrigin.map(t => [t.i, t.j, t.x, t.y, t.size]))
+  for (const [i, j, step, x, y] of PINNED.filter(p => p[2] === 37)) {
+    const found = moved.find(t => t.i === i && t.j === j)
+    if (found) assert.deepEqual([found.x + origin[0], found.y + origin[1]], [x, y])
+  }
 })

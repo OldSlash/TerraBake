@@ -62,3 +62,29 @@ test('--markings asks the viewer for road markings', () => {
   assert.equal(new URL(shotUrl(shot, args)).searchParams.get('markings'), '1')
   assert.equal(new URL(shotUrl(shot, parseArgs(['--all']))).searchParams.get('markings'), null)
 })
+
+test('Views of the sets', () => {
+  const withSets = {
+    tokyo: { file: '/data/baked/tokyo.city.parquet', set: '/data/baked/tokyo/index.json', views: { overview: {}, 'palace-moats': {} } },
+    boston: { file: '/data/baked/boston.city.parquet', set: '/data/baked/boston/index.json', views: { overview: {} } }
+  }
+  const args = parseArgs(['--all', '--set', '--tiles'])
+  assert.equal(args.set, true)
+  assert.equal(args.tiles, true)
+  const shots = plan(withSets, args, file => file.includes('tokyo'))
+  assert.deepEqual(shots.map(s => [s.area, s.view, s.file]), [['tokyo', 'overview', '/data/baked/tokyo/index.json'], ['tokyo', 'palace-moats', '/data/baked/tokyo/index.json']])
+  // the same picture names as the joined files' shots
+  assert.equal(shotName(shots[1], args), 'tokyo-palace-moats.png')
+  const url = new URL(shotUrl(shots[1], args))
+  assert.equal(url.searchParams.get('file'), '/data/baked/tokyo/index.json')
+  assert.equal(url.searchParams.get('tiles'), '1')
+})
+
+test('Set with terrain shot: the index of the set with terrain=1', () => {
+  const args = parseArgs(['--area', 'kamikochi', '--set', '--terrain'])
+  assert.equal(args.set, true)
+  assert.equal(args.terrain, true)
+  const url = new URL(shotUrl({ area: 'kamikochi', view: 'overview', file: '/data/baked/kamikochi/index.json' }, args))
+  assert.equal(url.searchParams.get('file'), '/data/baked/kamikochi/index.json')
+  assert.equal(url.searchParams.get('terrain'), '1')
+})

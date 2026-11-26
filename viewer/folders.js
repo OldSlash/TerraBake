@@ -6,6 +6,8 @@
 // server's root, or full. Every link written is the folder link with a name appended, so
 // the viewer adds no host, port or path of its own.
 
+import { isIndexLink } from './tiles.js'
+
 export const BUILT_IN_DIR = '../data/baked/'
 export const SETTINGS_FILE = 'viewer/settings.json'
 const CITY = '.city.parquet'
@@ -87,14 +89,38 @@ export function readListing (html) {
   }
   const terrain = new Set()
   const maps = []
+  const hasIndex = files.has('index.json')
   for (const name of files) {
     if (name.endsWith(TERRAIN) && name.length > TERRAIN.length) terrain.add(name.slice(0, -TERRAIN.length))
     if (name.endsWith(CITY) && name.length > CITY.length) maps.push(name.slice(0, -CITY.length))
   }
   return {
     folders: [...folders].sort(byName),
-    maps: maps.sort(byName).map(name => ({ name, file: name + CITY, terrain: terrain.has(name) }))
+    maps: maps.sort(byName).map(name => ({ name, file: name + CITY, terrain: terrain.has(name) })),
+    hasIndex
   }
+}
+
+/**
+ * The entries of a folder list once its subfolders' listings are read: `sets` maps the name
+ * of every subfolder that is a tile set (its listing holds an index.json with a city part)
+ * to { tiles, bytes, terrain } (terrain: whether the index has a terrain part). Folders that
+ * are sets are listed as maps; maps (city files and sets) sorted by name, a city file before
+ * a set of the same name. A set with terrain tiles is marked as having terrain.
+ */
+export function listEntries (listing, sets) {
+  const folders = listing.folders.filter(name => !sets.has(name))
+  const maps = [
+    ...listing.maps.map(m => ({ ...m, kind: 'file' })),
+    ...[...sets.entries()].map(([name, s]) => ({ name, file: `${name}/index.json`, kind: 'set', tiles: s.tiles, bytes: s.bytes, terrain: Boolean(s.terrain) }))
+  ]
+  maps.sort((a, b) => byName(a.name, b.name) || (a.kind === b.kind ? 0 : a.kind === 'file' ? -1 : 1))
+  return { folders, maps }
+}
+
+/** The text of a tile set's row: its number of tiles and their size. */
+export function setText (tiles, bytes) {
+  return `tile set, ${tiles} tile${tiles === 1 ? '' : 's'}, ${sizeText(bytes)}`
 }
 
 /** The link of a file, or of a subfolder given as `name/`, inside a folder, in the
@@ -123,6 +149,13 @@ export function parentLink (folder, page = null) {
   const parent = head + parts.map(p => `${p}/`).join('') || './'
   if (page && new URL(parent, page).href === new URL(link, page).href) return null
   return parent
+}
+
+/** The folder the list leads back to from a map: for a tile set (its index's link) the
+ * folder that holds the set's folder, for a city file the folder its link points into. */
+export function backFolder (file) {
+  if (isIndexLink(file)) return parentLink(folderOf(file)) || './'
+  return folderOf(file)
 }
 
 /** The folder a file's link points into, in the link's form: cut after its last `/`, or

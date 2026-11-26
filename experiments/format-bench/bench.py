@@ -149,8 +149,8 @@ def header_for(
         "block_m": block_m,
         "block_units": block_units,
         "release": layer.release,
-        "m_per_degree": [layer.projection.m_x, layer.projection.m_y],
-        "origin": [layer.projection.west, layer.projection.south],
+        "system": layer.projection.system(),
+        "extent_m": [float(v) for v in layer.projection.extent],
     }
 
 

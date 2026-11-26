@@ -1,7 +1,7 @@
 -- Building parts: every column of the release file, the geometry as plain WKB, and a JSON
 -- text copy of each nested column the bake reads. Features whose bbox overlaps the
--- area's box on all four sides are kept whole. ${files}, ${west}, ${south}, ${east}
--- and ${north} are filled in by the fetch.
+-- fetch region's box on all four sides are kept whole, ordered by place (place_key.sql),
+-- then by id. ${files}, ${west}, ${south}, ${east} and ${north} are filled in by the fetch.
 SELECT
     *,
     ST_AsWKB(geometry) AS geometry_wkb,
@@ -11,3 +11,4 @@ WHERE bbox.xmin <= ${east}
   AND bbox.xmax >= ${west}
   AND bbox.ymin <= ${north}
   AND bbox.ymax >= ${south}
+ORDER BY place_key(bbox), id

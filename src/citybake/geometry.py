@@ -14,12 +14,15 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field, replace
+from typing import Any
 
 import numpy as np
 import shapely
 
+from citybake import ieeemath
 from citybake.errors import CitybakeError
-from citybake.projection import LocalProjection
+from citybake.projection import AreaProjection
+from citybake.spans import edge_lengths
 from citybake.timing import StepTimer
 
 ROLE_OUTER = 0
@@ -33,6 +36,7 @@ POLYGON = 3
 MULTIPOLYGON = 6
 LINESTRING = 1
 MULTILINESTRING = 5
+GEOMETRYCOLLECTION = 7
 
 
 # ------------------------------------------------------------------------ flat arrays
@@ -50,6 +54,9 @@ class FlatGeometry:
     roles: np.ndarray  # uint8 per part: ROLE_OUTER or ROLE_HOLE
     dropped: Counter[str] = field(default_factory=Counter)
     fallbacks: int = 0  # features kept in their unsimplified form
+    # lines only: per vertex its position in metres along the line before simplification and
+    # rounding (parts in order, nothing between them); None when not known
+    along: np.ndarray | None = None
 
     @property
     def feature_count(self) -> int:
@@ -94,7 +101,35 @@ def take_features(geometry: FlatGeometry, order: np.ndarray) -> FlatGeometry:
         y=geometry.y[vertices],
         roles=geometry.roles[parts],
         dropped=Counter(geometry.dropped),
+        along=None if geometry.along is None else geometry.along[vertices],
     )
+
+
+def line_positions(coords: np.ndarray, offsets: np.ndarray, feature: np.ndarray) -> np.ndarray:
+    """Per vertex its position along its line: the running length of the edges before it
+    (`ieeemath.norm`, added edge after edge), the parts of one feature (`feature` per part)
+    in order with nothing between them."""
+    out = np.zeros(len(coords), dtype=np.float64)
+    if len(coords) == 0:
+        return out
+    counts = np.diff(offsets)
+    step = np.zeros(len(coords), dtype=np.float64)
+    if len(coords) > 1:
+        step[1:] = ieeemath.norm(*np.diff(coords, axis=0).T)
+    step[offsets[:-1][counts > 0]] = 0.0  # a part's first vertex adds nothing
+    part_of = np.repeat(np.arange(len(counts)), counts)
+    feature_of = np.asarray(feature, dtype=np.int64)[part_of]
+    total = 0.0
+    previous = -1
+    values = step.tolist()
+    features = feature_of.tolist()
+    for v, (length, f) in enumerate(zip(values, features, strict=True)):
+        if f != previous:
+            total = 0.0
+            previous = f
+        total += length
+        out[v] = total
+    return out
 
 
 # ----------------------------------------------------------------------------- rounding
@@ -116,32 +151,120 @@ def round_half_away(values: np.ndarray, unit: float) -> np.ndarray:
 # --------------------------------------------------------------------- decode, project
 
 
-def decode_and_project(wkb: np.ndarray | list[bytes], projection: LocalProjection) -> np.ndarray:
-    """WKB in degrees to Shapely geometries in local metres."""
+DENSIFY_M = 1000.0  # an edge longer than this is divided before projecting
+# A degree of latitude is at most 111 700 m and one of longitude at most 111 320 m, so a
+# geometry whose bounding box spans less than this in degrees, added over both axes,
+# cannot hold an edge longer than DENSIFY_M.
+_DEGREES_BELOW_DENSIFY = DENSIFY_M / 111_700.0
+
+
+def densify_coords(
+    coords: np.ndarray, offsets: np.ndarray, max_m: float = DENSIFY_M
+) -> tuple[np.ndarray, np.ndarray]:
+    """Lines or rings in degrees (one row of lon, lat per vertex; `offsets` the first
+    vertex of each, then the end) with every edge whose ellipsoid length exceeds `max_m`
+    divided into the fewest equal pieces no longer than `max_m`, the new vertices
+    interpolated linearly in longitude and latitude. Returns the coordinates and offsets."""
+    n = len(coords)
+    if n < 2:
+        return coords, offsets
+    lengths = edge_lengths(coords[:, 0], coords[:, 1])
+    within = np.ones(n - 1, dtype=bool)
+    ends = offsets[1:-1] - 1  # the last vertex of each line but the last
+    within[ends[(ends >= 0) & (ends < n - 1)]] = False
+    long = within & (lengths > max_m)
+    if not long.any():
+        return coords, offsets
+    pieces = np.ones(n, dtype=np.int64)
+    pieces[:-1][long] = np.ceil(lengths[long] / max_m).astype(np.int64)
+    vertex = np.repeat(np.arange(n), pieces)
+    first = np.concatenate([[0], np.cumsum(pieces)[:-1]])
+    step = np.arange(len(vertex)) - first[vertex]
+    t = step / pieces[vertex]
+    after = np.minimum(vertex + 1, n - 1)
+    out = coords[vertex] + (coords[after] - coords[vertex]) * t[:, None]
+    new_offsets = np.concatenate([[0], np.cumsum(pieces)])[offsets]
+    return out, new_offsets
+
+
+def _densify_line(coords: np.ndarray) -> np.ndarray:
+    out, _ = densify_coords(coords, np.array([0, len(coords)], dtype=np.int64))
+    return out
+
+
+def _densify_one(geometry: Any) -> Any:
+    kind = int(shapely.get_type_id(geometry))
+    if kind == LINESTRING:
+        return shapely.linestrings(_densify_line(shapely.get_coordinates(geometry)))
+    if kind == POLYGON:
+        shell = _densify_line(shapely.get_coordinates(shapely.get_exterior_ring(geometry)))
+        holes = [
+            _densify_line(shapely.get_coordinates(shapely.get_interior_ring(geometry, k)))
+            for k in range(int(shapely.get_num_interior_rings(geometry)))
+        ]
+        return shapely.Polygon(shell, holes)
+    if kind in (MULTILINESTRING, MULTIPOLYGON, GEOMETRYCOLLECTION):
+        parts = [_densify_one(part) for part in shapely.get_parts(geometry)]
+        if kind == MULTILINESTRING:
+            return shapely.MultiLineString(parts)
+        if kind == MULTIPOLYGON:
+            return shapely.MultiPolygon(parts)
+        return shapely.GeometryCollection(parts)
+    return geometry
+
+
+def densify(geometries: np.ndarray) -> np.ndarray:
+    """Geometries in degrees with every edge longer than DENSIFY_M divided, in degrees,
+    into equal pieces (`densify_coords`). Geometries too small to hold such an edge are
+    returned as they are."""
+    geometries = np.asarray(geometries, dtype=object)
+    if len(geometries) == 0:
+        return geometries
+    bounds = shapely.bounds(geometries)
+    spread = (bounds[:, 2] - bounds[:, 0]) + (bounds[:, 3] - bounds[:, 1])
+    candidates = np.flatnonzero(spread >= _DEGREES_BELOW_DENSIFY)
+    if len(candidates) == 0:
+        return geometries
+    out = geometries.copy()
+    for i in candidates.tolist():
+        out[i] = _densify_one(geometries[i])
+    return out
+
+
+def project(geometries: np.ndarray, projection: AreaProjection) -> np.ndarray:
+    """Geometries in degrees to the area's metres: long edges densified, then projected."""
+    return shapely.transform(densify(geometries), projection.forward_coords)
+
+
+def decode_and_project(wkb: np.ndarray | list[bytes], projection: AreaProjection) -> np.ndarray:
+    """WKB in degrees to Shapely geometries in the area's metres."""
     geometries = shapely.from_wkb(np.asarray(wkb, dtype=object))
-    return shapely.transform(geometries, projection.forward_coords)
+    return project(geometries, projection)
 
 
 # ----------------------------------------------------------------------------- clipping
 
 
-def map_box_m(projection: LocalProjection) -> shapely.Polygon:
-    return shapely.box(0.0, 0.0, projection.width_m, projection.height_m)
+def map_extent(projection: AreaProjection) -> shapely.Polygon:
+    """The area's extent in metres, as a polygon."""
+    return shapely.box(*projection.extent)
 
 
-def inside_by_box_centre(geometries: np.ndarray, projection: LocalProjection) -> np.ndarray:
-    """True where the centre of a feature's bounding box lies inside the map box."""
+def inside_by_box_centre(geometries: np.ndarray, projection: AreaProjection) -> np.ndarray:
+    """True where the centre of a feature's bounding box lies inside the area's extent or
+    on its edge."""
     if len(geometries) == 0:
         return np.zeros(0, dtype=bool)
+    west, south, east, north = projection.extent
     bounds = shapely.bounds(geometries)
     cx = (bounds[:, 0] + bounds[:, 2]) / 2
     cy = (bounds[:, 1] + bounds[:, 3]) / 2
-    return (cx >= 0) & (cx <= projection.width_m) & (cy >= 0) & (cy <= projection.height_m)
+    return (cx >= west) & (cx <= east) & (cy >= south) & (cy <= north)
 
 
-def clip_to_box(geometries: np.ndarray, projection: LocalProjection) -> np.ndarray:
-    """Lines cut at the map box, polygons intersected with it."""
-    return shapely.intersection(geometries, map_box_m(projection))
+def clip_to_extent(geometries: np.ndarray, projection: AreaProjection) -> np.ndarray:
+    """Lines cut at the area's extent, polygons intersected with it."""
+    return shapely.intersection(geometries, map_extent(projection))
 
 
 def simple_parts(geometries: np.ndarray, type_id: int) -> tuple[np.ndarray, np.ndarray]:
@@ -499,7 +622,7 @@ def finish_polygons(
 
 def bake_polygons(
     wkb: np.ndarray | list[bytes],
-    projection: LocalProjection,
+    projection: AreaProjection,
     unit: float,
     tolerance: float,
     whole: bool,
@@ -512,7 +635,7 @@ def bake_polygons(
     with timer.step("decode"):
         decoded = shapely.from_wkb(np.asarray(wkb, dtype=object))
     with timer.step("project"):
-        geometries = shapely.transform(decoded, projection.forward_coords)
+        geometries = project(decoded, projection)
     with timer.step("clip"):
         types = shapely.get_type_id(geometries)
         right_type = np.isin(types, (POLYGON, MULTIPOLYGON))
@@ -521,7 +644,7 @@ def bake_polygons(
             inside = right_type & inside_by_box_centre(geometries, projection)
             dropped[DROP_OUTSIDE] += int((right_type & ~inside).sum())
         else:
-            geometries = np.where(right_type, clip_to_box(geometries, projection), geometries)
+            geometries = np.where(right_type, clip_to_extent(geometries, projection), geometries)
             inside = right_type & ~shapely.is_empty(geometries)
             dropped[DROP_OUTSIDE] += int((right_type & ~inside).sum())
         candidates = np.flatnonzero(inside)
@@ -542,7 +665,7 @@ def bake_polygons(
 
 def bake_lines(
     wkb: np.ndarray | list[bytes],
-    projection: LocalProjection,
+    projection: AreaProjection,
     unit: float,
     tolerance: float,
 ) -> FlatGeometry:
@@ -554,7 +677,7 @@ def bake_lines(
     right_type = np.isin(types, (LINESTRING, MULTILINESTRING))
     dropped[DROP_WRONG_TYPE] += int((~right_type).sum())
     candidates = np.flatnonzero(right_type)
-    clipped = clip_to_box(geometries[candidates], projection)
+    clipped = clip_to_extent(geometries[candidates], projection)
     parts, part_feature = simple_parts(clipped, LINESTRING)
     features = len(candidates)
     has_parts = np.bincount(part_feature, minlength=features) > 0

@@ -99,3 +99,30 @@ test('features are grouped by block in file order', async () => {
   const { layer } = await buildings('full')
   assert.deepEqual([...featuresByBlock(layer)], [[0, [0, 1]], [1, [2]], [-1, [3]]])
 })
+
+test('Building past its tile', async () => {
+  const { featuresBySquare } = await import('./mesh.js')
+  // a building whose box centre lies in the square (0, 0) reaches 120 m east past 2 000 m:
+  // it stays in one group, drawn whole
+  const layer = { featureCount: 1, kind: [0], block: [0], partOffsets: [0, 1], vertexOffsets: [0, 4], x: [15000, 21200, 21200, 15000], y: [0, 0, 500, 500], roles: [0], columns: {} }
+  assert.deepEqual(featuresBySquare(layer, 0.1), [[[0, 0], [0]]])
+  // with a scene origin of (10 000, 0) units the same building in the scene coordinates
+  const moved = { ...layer, x: layer.x.map(x => x - 10000) }
+  assert.deepEqual(featuresBySquare(moved, 0.1, [10000, 0]), [[[0, 0], [0]]])
+})
+
+test('Same building meshes', async () => {
+  const { featuresBySquare } = await import('./mesh.js')
+  const { mergeLayers } = await import('./tiles.js')
+  const box = (x, y) => [[x, y], [x + 100, y], [x + 100, y + 100], [x, y + 100]]
+  const tile = (boxes) => {
+    const x = []; const y = []; const vo = [0]
+    for (const b of boxes) { for (const [px, py] of b) { x.push(px); y.push(py) } vo.push(x.length) }
+    return { header: { unit_m: 0.1 }, layers: [{ code: 1, name: 'buildings', featureCount: boxes.length, kind: new Int32Array(boxes.length), block: new Int32Array(boxes.length), partOffsets: Float64Array.from(boxes.map((_, i) => i).concat(boxes.length)), vertexOffsets: Float64Array.from(vo), x: Float64Array.from(x), y: Float64Array.from(y), roles: new Uint8Array(boxes.length), columns: { height_dm: boxes.map(() => 90), height_source: boxes.map(() => 1), class: boxes.map(() => 0), min_height_dm: boxes.map(() => 0), has_parts: boxes.map(() => false), layer: boxes.map(() => 0) } }] }
+  }
+  const boxes = [box(100, 100), box(25000, 300), box(9950, 5000), box(-30000, 100)]
+  const [set] = mergeLayers([tile([boxes[1], boxes[3]]), tile([boxes[2], boxes[0]])])
+  const [joined] = mergeLayers([tile(boxes)])
+  const meshes = layer => featuresBySquare(layer, 0.1).map(([square, features]) => [square, Array.from(buildingGeometry(layer, features, 0.1, 'default').positions)])
+  assert.deepEqual(meshes(set), meshes(joined))
+})

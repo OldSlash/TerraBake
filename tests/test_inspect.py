@@ -11,8 +11,9 @@ import shapely
 from geographiclib.geodesic import Geodesic
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon
 
+from citybake.terrain import metres_per_degree
 from citybake_cli.fetch import fetch
-from citybake_cli.inspect_data import LocalPlane, inspect_folder
+from citybake_cli.inspect_data import AreaPlane, inspect_folder
 from citybake_cli.main import main
 from overture_fixture import osm_source, write_release
 from test_fetch import RELEASE, write_areas, write_catalog
@@ -33,7 +34,7 @@ MOAT = Polygon([(10.006, 20.001), (10.007, 20.001), (10.007, 20.002), (10.006, 2
 
 def wall_above_moat(metres: float) -> LineString:
     """A wall along the moat's north edge, `metres` north of it."""
-    y = 20.002 + metres / LocalPlane(BOX).m_y
+    y = 20.002 + metres / metres_per_degree(20.002)[1]
     return LineString([(10.0062, y), (10.0068, y)])
 
 
@@ -303,7 +304,7 @@ def test_range_measure_on_a_known_segment(fetched: Path) -> None:
     planar = abs(geodesic_fraction_at_corner() - 0.5)
     assert measure["planar"]["max"] == pytest.approx(planar, rel=1e-6)
     assert planar > 0.01
-    assert measure["local_plane"]["max"] < 1e-4
+    assert measure["area_projection"]["max"] < 1e-4
 
 
 def test_water_land_and_places(fetched: Path) -> None:
@@ -315,7 +316,7 @@ def test_water_land_and_places(fetched: Path) -> None:
         ["physical", "Polygon", 1],
         ["river", "LineString", 1],
     ]
-    plane = LocalPlane(BOX)
+    plane = AreaPlane(BOX)
     lake = plane.project(square(10.001, 20.006, 0.002))
     physical = plane.project(square(10.002, 20.007, 0.002))
     overlap = shapely.area(shapely.intersection(lake, physical)) / 1e6
@@ -359,7 +360,7 @@ def test_barriers_and_walls_along_moats(fetched: Path) -> None:
         "km_in_box": 0.0,
         "heights": {"with_height": 0},
     }
-    plane = LocalPlane(BOX)
+    plane = AreaPlane(BOX)
     length = shapely.length(plane.project(wall_above_moat(2.0))) / 1e3
     assert barriers["retaining_wall"]["km_in_box"] == pytest.approx(length, abs=1e-3)
     along = infrastructure["walls_along_moats"]
@@ -373,7 +374,7 @@ def test_barriers_and_walls_along_moats(fetched: Path) -> None:
 
 def test_parking_bridges_and_castle_areas(fetched: Path) -> None:
     infrastructure = inspect_folder(fetched)["infrastructure"]
-    plane = LocalPlane(BOX)
+    plane = AreaPlane(BOX)
     parking = shapely.area(plane.project(square(10.003, 20.0005, 0.001))) / 1e6
     assert infrastructure["parking"]["polygons"] == 1
     assert infrastructure["parking"]["km2_in_box"] == pytest.approx(parking, abs=1e-4)

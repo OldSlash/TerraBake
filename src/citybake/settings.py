@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from citybake.errors import CitybakeError
+from citybake.tiles.grid import MODES, edge_units
 from citymap.schema import RAIL_CLASSES, ROAD_CLASSES
 
 LAYERS = ("buildings", "segments", "water", "green")
@@ -74,14 +75,15 @@ FOREST_SOURCES = ("land_cover", "land", "both")
 
 @dataclass(frozen=True)
 class GreenSettings:
-    """Where forest comes from, which land cover level is used (the `min_zoom` of the
-    level; 8 is the finer of the two levels in the release files), whether single mapped
-    trees become a layer, and the spacing of the template tree grid."""
+    """Where forest comes from and which land cover level is used (the `min_zoom` of the
+    level; 8 is the finer of the two levels in the release files). Trees mapped one by one
+    are the `trees` layer, with no setting; template trees are the viewer's."""
 
     forest_source: str = "land_cover"
     land_cover_level: int = 8
-    single_trees: bool = False
-    tree_spacing_m: float = 20.0
+
+
+GREEN_KEYS = tuple(GreenSettings.__dataclass_fields__)
 
 
 @dataclass(frozen=True)
@@ -107,9 +109,20 @@ class HeightSettings:
     grade_rail: float = 0.035
     grade_light: float = 0.08
     grade_steps: float = 0.5
+    reach_m: float = 1400.0
 
     def as_dict(self) -> dict[str, float]:
         return {name: getattr(self, name) for name in HEIGHT_KEYS}
+
+    @property
+    def lowest_grade(self) -> float:
+        return min(getattr(self, name) for name in HEIGHT_KEYS if name.startswith("grade_"))
+
+    @property
+    def allowance_m(self) -> float:
+        """The largest allowance (grade times length, in metres of height) a bound may
+        use: the reach times the lowest grade, so that a bound travels at most the reach."""
+        return self.reach_m * self.lowest_grade
 
 
 HEIGHT_KEYS = tuple(HeightSettings.__dataclass_fields__)
@@ -128,9 +141,20 @@ def _heights(data: Mapping[str, Any]) -> HeightSettings:
         for key in HEIGHT_KEYS
     }
     for key, value in values.items():
-        if key.startswith("grade_") and value <= 0:
+        if (key.startswith("grade_") or key == "reach_m") and value <= 0:
             raise CitybakeError(f"bake settings: heights.{key} must be above 0")
     return HeightSettings(**values)
+
+
+def check_reach(heights: HeightSettings, tiles: TileSettings) -> None:
+    """A vertex's height depends on the network within twice the reach of the height rules
+    (`citybake.heights`), so the margin a chunk reads around its tiles must hold that."""
+    if tiles.margin_m < 2.0 * heights.reach_m:
+        raise CitybakeError(
+            f"bake settings: tiles.margin_m ({tiles.margin_m:g} m) must be at least twice "
+            f"heights.reach_m ({heights.reach_m:g} m): heights depend on the network within "
+            "twice the reach"
+        )
 
 
 @dataclass(frozen=True)
@@ -170,6 +194,112 @@ def _walls(data: Mapping[str, Any]) -> WallSettings:
 
 
 @dataclass(frozen=True)
+class TileSettings:
+    """How an area is cut into tiles and baked (`[tiles]`): the mode (`point`: tiles counted
+    from the area's anchor; `grid`: tiles of the world's strips of 1°), the tile edge in
+    metres, the margin in metres around a chunk's tiles for the segment network (and around
+    the area's tiles for the fetch), and the chunk side in tiles."""
+
+    mode: str = "point"
+    size_m: float = 1000.0
+    margin_m: float = 3000.0
+    chunk: int = 8
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "mode": self.mode,
+            "size_m": self.size_m,
+            "margin_m": self.margin_m,
+            "chunk": self.chunk,
+        }
+
+
+TILE_KEYS = tuple(TileSettings.__dataclass_fields__)
+
+
+def _tiles(data: Mapping[str, Any], unit_m: float) -> TileSettings:
+    table = data.get("tiles", {})
+    if not isinstance(table, Mapping):
+        raise CitybakeError("bake settings: [tiles] must be a table")
+    unknown = sorted(set(table) - set(TILE_KEYS))
+    if unknown:
+        raise CitybakeError(
+            "bake settings: unknown keys in tiles: " + ", ".join(f"tiles.{key}" for key in unknown)
+        )
+    defaults = TileSettings()
+    mode = table.get("mode", defaults.mode)
+    if mode not in MODES:
+        raise CitybakeError(
+            f"bake settings: tiles.mode must be one of {', '.join(MODES)}, not {mode!r}"
+        )
+    size = _number(table, "size_m", "tiles") if "size_m" in table else defaults.size_m
+    if size <= 0:
+        raise CitybakeError("bake settings: tiles.size_m must be above 0")
+    try:
+        edge_units(size, unit_m)
+    except CitybakeError as error:
+        raise CitybakeError(f"bake settings: tiles.size_m: {error}") from error
+    margin = _number(table, "margin_m", "tiles") if "margin_m" in table else defaults.margin_m
+    chunk = table.get("chunk", defaults.chunk)
+    if isinstance(chunk, bool) or not isinstance(chunk, int) or chunk <= 0:
+        raise CitybakeError(
+            f"bake settings: tiles.chunk must be a whole number of tiles above 0, not {chunk!r}"
+        )
+    return TileSettings(mode=str(mode), size_m=size, margin_m=margin, chunk=chunk)
+
+
+@dataclass(frozen=True)
+class OutputSettings:
+    """What the bake writes (`[output]`): the tile set always; with `join` also the joined
+    file of the area, keeping the tiles only with `keep_tiles`."""
+
+    join: bool = False
+    keep_tiles: bool = False
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"join": self.join, "keep_tiles": self.keep_tiles}
+
+
+OUTPUT_KEYS = tuple(OutputSettings.__dataclass_fields__)
+
+
+def _output(data: Mapping[str, Any]) -> OutputSettings:
+    table = data.get("output", {})
+    if not isinstance(table, Mapping):
+        raise CitybakeError("bake settings: [output] must be a table")
+    unknown = sorted(set(table) - set(OUTPUT_KEYS))
+    if unknown:
+        raise CitybakeError(
+            "bake settings: unknown keys in output: "
+            + ", ".join(f"output.{key}" for key in unknown)
+        )
+    values: dict[str, bool] = {}
+    for key in OUTPUT_KEYS:
+        value = table.get(key, getattr(OutputSettings(), key))
+        if not isinstance(value, bool):
+            raise CitybakeError(f"bake settings: output.{key} must be true or false")
+        values[key] = value
+    return OutputSettings(**values)
+
+
+def _check_join(unit_m: float, block_m: float, tiles: TileSettings, output: OutputSettings) -> None:
+    """A joined file's blocks must be a whole number of tiles, so that they line up with
+    the tiles it was joined from; tile files hold one block and do not need it."""
+    if not output.join:
+        return
+    edge = edge_units(tiles.size_m, unit_m)
+    try:
+        block = edge_units(block_m, unit_m)
+    except CitybakeError:
+        block = 0
+    if block == 0 or block % edge != 0:
+        raise CitybakeError(
+            f"bake settings: with output.join, format.block_m ({block_m:g} m) must be a whole "
+            f"number of tile edges, tiles.size_m ({tiles.size_m:g} m)"
+        )
+
+
+@dataclass(frozen=True)
 class BakeSettings:
     tolerances_m: Mapping[str, float]
     unit_m: float = 0.1
@@ -180,6 +310,8 @@ class BakeSettings:
     green: GreenSettings = field(default_factory=GreenSettings)
     heights: HeightSettings = field(default_factory=HeightSettings)
     walls: WallSettings = field(default_factory=WallSettings)
+    tiles: TileSettings = field(default_factory=TileSettings)
+    output: OutputSettings = field(default_factory=OutputSettings)
     tool_source: str = ""
 
     def tolerance(self, layer: str) -> float:
@@ -190,7 +322,18 @@ class BakeSettings:
         raise CitybakeError(f"bake settings: no tolerance for layer {layer!r}")
 
     def as_dict(self) -> dict[str, Any]:
-        """The settings as written into a city file's header and the report."""
+        """Every setting, `[tiles]` and `[output]` included: the form of a set's index and
+        report. A tile's or joined file's header takes `header_dict`."""
+        return {
+            **self.header_dict(),
+            "tiles": self.tiles.as_dict(),
+            "output": self.output.as_dict(),
+        }
+
+    def header_dict(self) -> dict[str, Any]:
+        """The settings as written into a city file's header: everything but `[tiles]` and
+        `[output]`. The tile mode and edge are in a tile's own `tile` object; the margin, the
+        chunk size and the output choice must not change a byte of a tile."""
         return {
             "unit_m": self.unit_m,
             "block_m": self.block_m,
@@ -206,8 +349,6 @@ class BakeSettings:
             "green": {
                 "forest_source": self.green.forest_source,
                 "land_cover_level": self.green.land_cover_level,
-                "single_trees": self.green.single_trees,
-                "tree_spacing_m": self.green.tree_spacing_m,
             },
             "heights": self.heights.as_dict(),
             "walls": self.walls.as_dict(),
@@ -279,6 +420,12 @@ class BakeSettings:
         g = data.get("green", {})
         if not isinstance(g, Mapping):
             raise CitybakeError("bake settings: [green] must be a table")
+        unknown = sorted(set(g) - set(GREEN_KEYS))
+        if unknown:
+            raise CitybakeError(
+                "bake settings: unknown keys in green: "
+                + ", ".join(f"green.{key}" for key in unknown)
+            )
         source = g.get("forest_source", "land_cover")
         if source not in FOREST_SOURCES:
             raise CitybakeError(
@@ -288,11 +435,12 @@ class BakeSettings:
         cover_level = g.get("land_cover_level", 8)
         if isinstance(cover_level, bool) or not isinstance(cover_level, int) or cover_level < 0:
             raise CitybakeError("bake settings: green.land_cover_level must be a whole number")
-        single = g.get("single_trees", False)
-        if not isinstance(single, bool):
-            raise CitybakeError("bake settings: green.single_trees must be true or false")
-        spacing = _number(g, "tree_spacing_m", "green", 1.0) if "tree_spacing_m" in g else 20.0
-        green = GreenSettings(str(source), cover_level, single, spacing)
+        green = GreenSettings(str(source), cover_level)
+        tiles = _tiles(data, unit)
+        output = _output(data)
+        _check_join(unit, block, tiles, output)
+        heights = _heights(data)
+        check_reach(heights, tiles)
         tool = data.get("tool", {})
         tool_source = tool.get("source", "") if isinstance(tool, Mapping) else ""
         return cls(
@@ -303,7 +451,9 @@ class BakeSettings:
             buildings=buildings,
             segments=segments,
             green=green,
-            heights=_heights(data),
+            heights=heights,
             walls=_walls(data),
+            tiles=tiles,
+            output=output,
             tool_source=str(tool_source),
         )

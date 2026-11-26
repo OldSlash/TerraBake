@@ -1,11 +1,13 @@
 """The ground grid of an area from elevation tiles: Web Mercator tile arithmetic and the
 sampling of the grid's points. No file or network access: tiles arrive as arrays.
 
-Each grid point (i, j) lies at x = i * cell, y = j * cell on the area's local plane and is
-mapped back to longitude and latitude by the plane's affine inverse, then to a pixel
-position in Web Mercator at a level's zoom. Its height is the bilinear mix of the four
-pixel centres around it; a level with no data at any of the four leaves the point to the
-next level. A point no level covers gets height 0 and source 0.
+Each grid point (i, j) lies at x = i * cell, y = j * cell metres from the origin of the
+area's coordinate system, from the first point on or before the extent's south-west corner
+to the first on or beyond its north-east corner. It is mapped to longitude and latitude by
+the inverse transverse Mercator of the area, then to a pixel position in Web Mercator at a
+level's zoom, with the project's own functions (`citybake.ieeemath`). Its height is the
+bilinear mix of the four pixel centres around it; a level with no data at any of the four
+leaves the point to the next level. A point no level covers gets height 0 and source 0.
 """
 
 from __future__ import annotations
@@ -16,19 +18,40 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from citybake import ieeemath
 from citybake.errors import CitybakeError
-from citybake.projection import LocalProjection
+from citybake.projection import AreaProjection
+from citybake.spans import DEGREE, WGS84_A, WGS84_E2
+from citymap.terrain import grid_over
 
 MAX_LATITUDE = 85.0511287798066
+TWO_PI = 6.283185307179586  # the double nearest to 2 pi
+
+
+def mercator_fraction(lat: np.ndarray) -> np.ndarray:
+    """The Web Mercator y of a latitude as a fraction of the world from the north edge:
+    1/2 - atanh(sin phi) / (2 pi), which is 1/2 - asinh(tan phi) / (2 pi), on our math."""
+    phi = np.clip(np.asarray(lat, dtype=np.float64), -MAX_LATITUDE, MAX_LATITUDE) * DEGREE
+    return 0.5 - ieeemath.atanh(ieeemath.sin(phi)) / TWO_PI
 
 
 def tile_xy(lon: float, lat: float, zoom: int) -> tuple[int, int]:
     """The tile of zoom `zoom` holding a point."""
     n = 1 << zoom
     x = math.floor((lon + 180.0) / 360.0 * n)
-    lat = max(-MAX_LATITUDE, min(MAX_LATITUDE, lat))
-    y = math.floor((1.0 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2.0 * n)
+    y = math.floor(float(mercator_fraction(np.array(lat))) * n)
     return min(max(x, 0), n - 1), min(max(y, 0), n - 1)
+
+
+def metres_per_degree(lat: float) -> tuple[float, float]:
+    """Metres per degree of longitude and of latitude at a latitude, from the WGS84 radii of
+    curvature there, on our math."""
+    phi = np.array(lat) * DEGREE
+    sin = ieeemath.sin(phi)
+    w = np.sqrt(1.0 - WGS84_E2 * sin * sin)
+    prime = WGS84_A / w
+    meridian = WGS84_A * (1.0 - WGS84_E2) / (w * w * w)
+    return float(prime * ieeemath.cos(phi) * DEGREE), float(meridian * DEGREE)
 
 
 def tile_range(
@@ -36,9 +59,9 @@ def tile_range(
 ) -> tuple[int, int, int, int]:
     """First and last tile x and y of zoom `zoom` covering a box widened by `margin_m`."""
     west, south, east, north = box
-    projection = LocalProjection.for_box(west, south, east, north)
-    dlon = margin_m / projection.m_x
-    dlat = margin_m / projection.m_y
+    m_x, m_y = metres_per_degree((south + north) / 2)
+    dlon = margin_m / m_x
+    dlat = margin_m / m_y
     x0, y0 = tile_xy(west - dlon, north + dlat, zoom)
     x1, y1 = tile_xy(east + dlon, south - dlat, zoom)
     return x0, x1, y0, y1
@@ -51,9 +74,12 @@ def pixel_position(
     (i, j): x grows east, y grows south."""
     scale = float(tile_px << zoom)
     gx = (lon + 180.0) / 360.0 * scale - 0.5
-    lat = np.clip(lat, -MAX_LATITUDE, MAX_LATITUDE)
-    gy = (1.0 - np.arcsinh(np.tan(np.radians(lat))) / np.pi) / 2.0 * scale - 0.5
+    gy = mercator_fraction(lat) * scale - 0.5
     return gx, gy
+
+
+class FetchTooSmall(CitybakeError):
+    """A grid point needs a tile that the fetch neither stored nor recorded as absent."""
 
 
 @dataclass
@@ -67,6 +93,7 @@ class Level:
     tiles: Mapping[tuple[int, int], np.ndarray]
     source: int | None = None
     name: str = ""
+    asked: frozenset[tuple[int, int]] | None = None  # tiles the fetch asked for; None: unchecked
 
 
 @dataclass
@@ -99,7 +126,13 @@ def sample_level(lon: np.ndarray, lat: np.ndarray, level: Level) -> np.ndarray:
         ends = np.r_[starts[1:], len(order)]
         for start, end in zip(starts.tolist(), ends.tolist(), strict=True):
             which = order[start:end]
-            tile = level.tiles.get((int(tx[which[0]]), int(ty[which[0]])))
+            key = (int(tx[which[0]]), int(ty[which[0]]))
+            if level.asked is not None and key not in level.asked:
+                raise FetchTooSmall(
+                    f"level {level.name or level.zoom} needs tile {level.zoom}/{key[0]}/{key[1]}, "
+                    "which the fetch did not ask for"
+                )
+            tile = level.tiles.get(key)
             if tile is None:
                 continue
             values[which] = tile[cy[which] - ty[which[0]] * px, cx[which] - tx[which[0]] * px]
@@ -115,13 +148,134 @@ def round_units(metres: np.ndarray, unit_m: float) -> np.ndarray:
     return (np.sign(scaled) * np.floor(np.abs(scaled) + 0.5)).astype(np.int64)
 
 
-def grid_points(width_m: float, height_m: float, cell_m: float) -> tuple[int, int]:
-    """Points across and up: enough to reach the box's east and north edges."""
-    return math.ceil(width_m / cell_m - 1e-9) + 1, math.ceil(height_m / cell_m - 1e-9) + 1
+@dataclass
+class LevelSource:
+    """One level whose tiles are loaded on demand: `load(keys)` gives the arrays of the
+    tiles asked for that exist (a missing key means the fetch recorded it as absent)."""
+
+    zoom: int
+    tile_px: int
+    load: Callable[[Sequence[tuple[int, int]]], Mapping[tuple[int, int], np.ndarray]]
+    source: int | None = None
+    name: str = ""
+    asked: frozenset[tuple[int, int]] | None = None
+
+
+def needed_tiles(
+    lon: np.ndarray, lat: np.ndarray, zoom: int, tile_px: int
+) -> list[tuple[int, int]]:
+    """The tiles of a zoom that the bilinear sampling of the points reads (the four pixels
+    around each point), sorted."""
+    if not len(lon):
+        return []
+    gx, gy = pixel_position(lon, lat, zoom, tile_px)
+    ix = np.floor(gx).astype(np.int64)
+    iy = np.floor(gy).astype(np.int64)
+    keys: set[tuple[int, int]] = set()
+    for dx in (0, 1):
+        for dy in (0, 1):
+            tx = (ix + dx) // tile_px
+            ty = (iy + dy) // tile_px
+            pairs = np.unique(np.stack([tx, ty], axis=1), axis=0)
+            keys.update((int(a), int(b)) for a, b in pairs)
+    return sorted(keys)
+
+
+def sample_points(
+    inverse: Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]],
+    points_i: np.ndarray,
+    points_j: np.ndarray,
+    cell_m: float,
+    unit_m: float,
+    levels: Sequence[LevelSource],
+    coverage: Mapping[tuple[int, int], int] | None = None,
+) -> GridResult:
+    """Heights and sources of grid points given by their whole indices (I, J) from the
+    system's origin: each point at x = I * cell, y = J * cell, mapped by `inverse` to degrees
+    and sampled from the levels, finest first, as `build_grid` does. Every step works on each
+    point alone, so a point gets the same bits whichever other points are sampled with it.
+    Each level loads only the tiles its open points read. `figures` holds the points per
+    level and the most elevation tiles held at once."""
+    if not levels:
+        raise CitybakeError("no elevation level to sample the points from")
+    xs = np.asarray(points_i, dtype=np.int64).astype(np.float64) * cell_m
+    ys = np.asarray(points_j, dtype=np.int64).astype(np.float64) * cell_m
+    lon, lat = inverse(xs, ys)
+    heights = np.full(lon.shape, np.nan)
+    sources = np.zeros(lon.shape, dtype=np.int64)
+    per_level: dict[str, int] = {}
+    tiles_loaded: dict[str, int] = {}
+    held = 0
+    open_points = np.arange(len(lon))
+    for spec in levels:
+        if not len(open_points):
+            break
+        keys = needed_tiles(lon[open_points], lat[open_points], spec.zoom, spec.tile_px)
+        if spec.asked is not None:
+            for key in keys:
+                if key not in spec.asked:
+                    raise FetchTooSmall(
+                        f"level {spec.name or spec.zoom} needs tile {spec.zoom}/{key[0]}/{key[1]}, "
+                        "which the fetch did not ask for"
+                    )
+        tiles = spec.load(keys)
+        held = max(held, len(tiles))
+        tiles_loaded[spec.name or f"z{spec.zoom}"] = len(tiles)
+        level = Level(spec.zoom, spec.tile_px, tiles, spec.source, spec.name, None)
+        values = sample_level(lon[open_points], lat[open_points], level)
+        del tiles, level
+        found = np.isfinite(values)
+        taken = open_points[found]
+        heights[taken] = values[found]
+        if spec.source is not None:
+            sources[taken] = spec.source
+        else:
+            if coverage is None:
+                raise CitybakeError(f"level {spec.name} needs the coverage of its sources")
+            sources[taken] = coverage_sources(lon[taken], lat[taken], coverage)
+        per_level[spec.name or f"z{spec.zoom}"] = int(found.sum())
+        open_points = open_points[~found]
+    unlisted = (sources == 0) & ~np.isnan(heights)
+    missing = np.isnan(heights) | unlisted
+    heights[missing] = 0.0
+    units = round_units(heights, unit_m)
+    units[missing] = 0
+    sources[missing] = 0
+    return GridResult(
+        heights=units,
+        sources=sources,
+        figures={
+            "points_by_level": per_level,
+            "points_without_data": int(missing.sum()),
+            "points_with_data_but_no_listed_source": int(unlisted.sum()),
+            "tiles_loaded": tiles_loaded,
+            "tiles_held_at_most": held,
+        },
+    )
+
+
+def zoom12_tiles(lon: np.ndarray, lat: np.ndarray) -> np.ndarray:
+    """The zoom-12 tile (x, y) of every point, as rows of an int64 array."""
+    gx, gy = pixel_position(lon, lat, 12, 1)
+    return np.stack(
+        [np.floor(gx + 0.5).astype(np.int64), np.floor(gy + 0.5).astype(np.int64)], axis=1
+    )
+
+
+def coverage_sources(
+    lon: np.ndarray, lat: np.ndarray, coverage: Mapping[tuple[int, int], int]
+) -> np.ndarray:
+    """The source index each point's zoom-12 tile gives (0 where it lists none)."""
+    if not len(lon):
+        return np.zeros(0, dtype=np.int64)
+    tiles = zoom12_tiles(lon, lat)
+    unique, inverse = np.unique(tiles, axis=0, return_inverse=True)
+    index = np.array([coverage.get((int(x), int(y)), 0) for x, y in unique], dtype=np.int64)
+    return index[inverse.reshape(-1)]
 
 
 def build_grid(
-    projection: LocalProjection,
+    projection: AreaProjection,
     cell_m: float,
     unit_m: float,
     levels: Sequence[Level | Callable[[], Level]],
@@ -133,13 +287,10 @@ def build_grid(
     is None."""
     if not levels:
         raise CitybakeError("no elevation level to build the grid from")
-    points_x, points_y = grid_points(projection.width_m, projection.height_m, cell_m)
-    xs = np.arange(points_x, dtype=np.float64) * cell_m
-    ys = np.arange(points_y, dtype=np.float64) * cell_m
-    lon_row = projection.west + xs / projection.m_x
-    lat_col = projection.south + ys / projection.m_y
-    lon = np.tile(lon_row, points_y)
-    lat = np.repeat(lat_col, points_x)
+    i0, j0, points_x, points_y = grid_over(projection.extent, cell_m)
+    xs = (i0 + np.arange(points_x, dtype=np.float64)) * cell_m
+    ys = (j0 + np.arange(points_y, dtype=np.float64)) * cell_m
+    lon, lat = projection.inverse(np.tile(xs, points_y), np.repeat(ys, points_x))
     heights = np.full(lon.shape, np.nan)
     sources = np.zeros(lon.shape, dtype=np.int64)
     per_level: dict[str, int] = {}
@@ -180,6 +331,7 @@ def build_grid(
         heights=units.reshape(points_y, points_x),
         sources=sources.reshape(points_y, points_x),
         figures={
+            "first_point": [i0, j0],
             "points_x": points_x,
             "points_y": points_y,
             "points_by_level": per_level,

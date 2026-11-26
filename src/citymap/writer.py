@@ -23,8 +23,12 @@ from citymap.schema import (
     HEADER_KEY,
     LAYER_COLUMNS,
     LIST_COLUMNS,
+    NULLABLE_COLUMNS,
+    PIECE_NAMES,
     REQUIRED_HEADER,
     layer_name,
+    tile_error,
+    tile_grid_error,
 )
 from citymap.types import LayerArrays
 
@@ -75,6 +79,32 @@ def _check(layer: LayerArrays) -> None:
     for column in layer.columns:
         if column in lists:
             raise CitymapError(f"layer {name}: list column {column} given as values")
+    _check_pieces(layer, name, n)
+
+
+def _check_pieces(layer: LayerArrays, name: str, n: int) -> None:
+    """The line piece columns come all four or none, `line_key` as np.uint64; only
+    `line_key` and `piece_start_dm` may be null, and only together."""
+    pieces = [column for column in PIECE_NAMES if column in layer.columns]
+    if pieces and len(pieces) != len(PIECE_NAMES):
+        raise CitymapError(
+            f"layer {name}: the line piece columns {', '.join(PIECE_NAMES)} go together"
+        )
+    for column, mask in layer.nulls.items():
+        if column not in NULLABLE_COLUMNS or column not in layer.columns:
+            raise CitymapError(f"layer {name}: column {column} cannot be null")
+        if len(mask) != n:
+            raise CitymapError(f"layer {name}: the nulls of {column} need one value per feature")
+    if not pieces:
+        return
+    if np.asarray(layer.columns["line_key"]).dtype != np.uint64:
+        raise CitymapError(f"layer {name}: line_key must be np.uint64")
+    key, distance = (
+        np.asarray(layer.nulls.get(c, np.zeros(n, dtype=bool)), dtype=bool)
+        for c in NULLABLE_COLUMNS
+    )
+    if not np.array_equal(key, distance):
+        raise CitymapError(f"layer {name}: line_key and piece_start_dm must be null together")
 
 
 def _table(layer: LayerArrays, start: int, end: int, schema: pa.Schema) -> pa.Table:
@@ -109,6 +139,10 @@ def _table(layer: LayerArrays, start: int, end: int, schema: pa.Schema) -> pa.Ta
     for field in schema:
         if field.name in data:
             arrays.append(data[field.name])
+        elif field.name in layer.nulls:
+            mask = np.asarray(layer.nulls[field.name][start:end], dtype=bool)
+            values = layer.columns[field.name][start:end]
+            arrays.append(pa.array(values, type=field.type, mask=mask))
         elif field.name in layer.columns:
             arrays.append(pa.array(layer.columns[field.name][start:end], type=field.type))
         elif field.name in layer.lists:
@@ -148,6 +182,10 @@ def city_bytes(
     missing = [k for k in REQUIRED_HEADER if k not in header]
     if missing:
         raise CitymapError(f"header fields missing: {', '.join(missing)}")
+    # a tile file's `tile` and a joined file's `tile_grid` as the readers check them
+    problem = tile_grid_error(dict(header)) or tile_error(dict(header))
+    if problem is not None:
+        raise CitymapError(problem)
     if not 0 < zstd_level <= 19:
         raise CitymapError(f"zstd level {zstd_level} is outside 1 to 19")
     ordered = sorted(layers, key=lambda layer: layer.code)
@@ -156,6 +194,15 @@ def city_bytes(
         raise CitymapError("a layer is given twice")
     for layer in ordered:
         _check(layer)
+    # a file holds the line piece columns in every line layer it has, or in none
+    line_layers = [
+        layer.code
+        for layer in ordered
+        if any(c.name in PIECE_NAMES for c in LAYER_COLUMNS.get(layer.code, ()))
+    ]
+    cut_layers = [layer.code for layer in ordered if PIECE_NAMES[0] in layer.columns]
+    if cut_layers and cut_layers != line_layers:
+        raise CitymapError("the line piece columns go in every line layer of a file or in none")
     schema = _schema(ordered)
     leaf_paths = [
         f"{f.name}.list.element" if f.name in LIST_COLUMNS or pa.types.is_list(f.type) else f.name

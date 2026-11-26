@@ -5,11 +5,11 @@ import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { CityFileError } from './reader.js'
-import { readTerrain, dumpTerrain, decodeBlock, blockPoints, terrainBlocks, isTerrainFile } from './terrain.js'
+import { readTerrain, dumpTerrain, decodeBlock, blockPoints, terrainBlocks, blockGrid, gridOver, isTerrainFile, terrainTileProblem, terrainTileMismatch, tilePoints } from './terrain.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const golden = join(here, '..', 'testdata', 'golden')
-const NAMES = ['handmade', 'full']
+const NAMES = ['handmade', 'full', 'tile_point', 'tile_grid', 'tile_west', 'tile_east']
 
 async function load (name) {
   return new Uint8Array(await readFile(join(golden, `${name}.terrain.parquet`)))
@@ -41,11 +41,16 @@ test('decoding a block', () => {
   assert.deepEqual([...decodeBlock([100, 2, 5, -1], 2, 2)], [100, 102, 105, 104])
 })
 
-test('last block narrower', () => {
+test('last block narrower: blocks counted from the origin', () => {
   assert.equal(blockPoints(2000, 5), 400)
-  const blocks = terrainBlocks(2002, 3, 400)
+  // a 10 km area around its anchor at 5 m: i from -1000 to 1000
+  const grid = gridOver([-5000, -5000, 5000, 5000], 5)
+  assert.deepEqual(grid, { i0: -1000, j0: -1000, pointsX: 2001, pointsY: 2001 })
+  assert.deepEqual(blockGrid(-1000, -1000, 2001, 2001, 400), { first: [-3, -3], blocksX: 6, blocksY: 6 })
+  const blocks = terrainBlocks(-1000, -1000, 2001, 3, 400)
   assert.equal(blocks.length, 6)
-  assert.deepEqual(blocks[5], { number: 5, x0: 2000, y0: 0, nx: 2, ny: 3 })
+  assert.deepEqual(blocks[0], { number: 0, x0: 0, y0: 0, nx: 200, ny: 3 })
+  assert.deepEqual(blocks[5], { number: 5, x0: 1800, y0: 0, nx: 201, ny: 3 })
   assert.throws(() => blockPoints(2000, 3), CityFileError)
 })
 
@@ -122,4 +127,53 @@ test('dump.mjs prints a terrain dump and refuses a damaged terrain file with exi
   assert.equal(result.status, 1)
   assert.equal(result.stdout, '')
   assert.equal(result.stderr.split('\n').length, 2)
+})
+
+// ------------------------------------------------------------------------ terrain tiles
+
+test('a terrain tile of 10 m at 5 m: its closed square in one block', async () => {
+  const terrain = await readTerrain(buffer(await load('tile_point')))
+  assert.deepEqual(terrain.header.tile, { mode: 'point', size_m: 10, i: -2, j: 3 })
+  assert.deepEqual(terrain.header.first_point, [-4, 6])
+  assert.equal(terrain.pointsX, 3)
+  assert.equal(terrain.rowGroups.length, 1)
+  assert.equal(tilePoints(1000, 5), 200)
+  assert.throws(() => tilePoints(1000, 3), /does not divide the tile edge/)
+})
+
+test('golden neighbours share their border column', async () => {
+  const west = await readTerrain(buffer(await load('tile_west')))
+  const east = await readTerrain(buffer(await load('tile_east')))
+  for (let row = 0; row < 3; row++) {
+    assert.equal(west.heights[row * 3 + 2], east.heights[row * 3])
+    assert.equal(west.sources[row * 3 + 2], east.sources[row * 3])
+  }
+})
+
+test('Tile header checked: the reader refuses what does not fit the tile', () => {
+  const good = {
+    tile: { mode: 'point', size_m: 10, i: 2, j: 0 },
+    extent_m: [20, 0, 30, 10],
+    cell_m: 5,
+    block_m: 10,
+    first_point: [4, 0],
+    points_x: 3,
+    points_y: 3,
+    blocks_x: 1,
+    block_min: [2, 0]
+  }
+  assert.equal(terrainTileProblem(good), null)
+  assert.match(terrainTileProblem({ ...good, first_point: [6, 0] }), /first_point/)
+  assert.match(terrainTileProblem({ ...good, points_x: 2 }), /points_x/)
+  assert.match(terrainTileProblem({ ...good, tile: { mode: 'grid', size_m: 10, i: 2, j: 0 } }), /tile\.strip/)
+  assert.match(terrainTileProblem({ ...good, cell_m: 3 }), /does not divide/)
+})
+
+test('Tile of the same place; Neighbouring tile', () => {
+  const system = { projection: 'transverse-mercator', ellipsoid: 'WGS84', longitude_of_origin: 139.75, latitude_of_origin: 35.68, scale_factor: 1 }
+  const city = { system, tile: { mode: 'point', size_m: 1000, i: 3, j: -1, corner: [30000, -10000] } }
+  const terrain = { system: { ...system }, tile: { mode: 'point', size_m: 1000, i: 3, j: -1 } }
+  assert.equal(terrainTileMismatch(terrain, city), null)
+  assert.equal(terrainTileMismatch({ ...terrain, tile: { ...terrain.tile, i: 4 } }, city), 'tile.i')
+  assert.equal(terrainTileMismatch({ ...terrain, system: { ...system, longitude_of_origin: 135.5 } }, city), 'system')
 })

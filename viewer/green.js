@@ -1,11 +1,14 @@
 // Green areas and template trees. Park and grass are drawn in one colour, forest in a
-// darker one. Trees are placed in forest by the format's rule, which uses 32-bit integer
-// arithmetic only, so every reader places the same trees: for grid cell (i, j) of the
-// tree spacing S, h = mix32(i·73856093 xor j·19349663), the candidate stands at
-// x = i·S + floor((h mod 65536)·S / 65536), y = j·S + floor(floor(h / 65536)·S / 65536),
-// and becomes a tree when it lies inside a forest polygon by the even-odd rule over all its
-// rings; its size factor is 0.8 + 0.4·(mix32(h) mod 1024) / 1024. Pure functions over the
-// reader's arrays, so they are tested under Node.
+// darker one. Template trees are the viewer's own rule, not part of the file format: the
+// grid step S in units comes from `?treestep=` (params.js), counted from the file's
+// coordinate origin. The rule uses 32-bit integer arithmetic only: for grid cell (i, j),
+// negative ones included, h = mix32((i·73856093 mod 2^32) xor (j·19349663 mod 2^32)), the
+// candidate stands at x = i·S + floor((h mod 65536)·S / 65536),
+// y = j·S + floor(floor(h / 65536)·S / 65536), and becomes a tree when it lies inside a
+// forest polygon by the even-odd rule over all its rings and no clearance leaves it out;
+// its size factor is 0.8 + 0.4·(mix32(h) mod 1024) / 1024. The trees mapped in the data
+// (the `trees` layer) are not drawn. Pure functions over the reader's arrays, so they are
+// tested under Node.
 
 import { polygonsOf } from './mesh.js'
 import { waterAreaGeometry } from './water.js'
@@ -24,7 +27,7 @@ export function mix32 (h) {
   return h >>> 0
 }
 
-/** The candidate tree of cell (i, j) for a spacing in units: { x, y, size }. */
+/** The candidate tree of cell (i, j) for a grid step in units: { x, y, size }. */
 export function treeCandidate (i, j, spacing) {
   const h = mix32((Math.imul(i, 73856093) ^ Math.imul(j, 19349663)) >>> 0)
   const x = i * spacing + Math.floor(((h & 0xffff) * spacing) / 65536)
@@ -40,7 +43,7 @@ export function greenGeometry (layer, features, unit, forest) {
 
 // The rings of one feature as arrays of integer points, with their edges bucketed by the
 // grid row of the tree spacing, so that a candidate meets only the edges of its row.
-function ringIndex (layer, f, spacing) {
+function ringIndex (layer, f, spacing, oy = 0) {
   const edges = []
   for (const polygon of polygonsOf(layer, f)) {
     for (const part of [polygon.outer, ...polygon.holes]) {
@@ -54,8 +57,8 @@ function ringIndex (layer, f, spacing) {
   }
   const rows = new Map()
   for (const e of edges) {
-    const lo = Math.floor(Math.min(e[1], e[3]) / spacing)
-    const hi = Math.floor(Math.max(e[1], e[3]) / spacing)
+    const lo = Math.floor((Math.min(e[1], e[3]) + oy) / spacing)
+    const hi = Math.floor((Math.max(e[1], e[3]) + oy) / spacing)
     for (let r = lo; r <= hi; r++) {
       if (!rows.has(r)) rows.set(r, [])
       rows.get(r).push(e)
@@ -78,11 +81,14 @@ function inside (px, py, edges) {
 }
 
 /**
- * The trees of the forest features among `features`: [{ x, y, size }] in units, in cell
- * order per feature. `clear(x, y)` (in units) returns true where a tree must not stand.
+ * The trees of the forest features among `features`: [{ x, y, size, i, j }] in units, in
+ * the order of their grid cells (j, then i). `clear(x, y)` (in units) returns true where a
+ * tree must not stand. `origin`: the scene origin in units, by which the coordinates are
+ * moved; the grid is counted from the system's origin whatever it is.
  */
-export function placeTrees (layer, features, spacing, clear = () => false) {
+export function placeTrees (layer, features, spacing, clear = () => false, origin = [0, 0]) {
   const trees = []
+  const [ox, oy] = origin
   for (const f of features) {
     if (layer.kind[f] !== FOREST) continue
     let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity
@@ -92,18 +98,22 @@ export function placeTrees (layer, features, spacing, clear = () => false) {
       x0 = Math.min(x0, layer.x[v]); x1 = Math.max(x1, layer.x[v])
       y0 = Math.min(y0, layer.y[v]); y1 = Math.max(y1, layer.y[v])
     }
-    const rows = ringIndex(layer, f, spacing)
-    for (let j = Math.floor(y0 / spacing); j <= Math.floor(y1 / spacing); j++) {
+    // the grid counted from the system's origin: the scene origin is added back for the
+    // cells and taken off the candidates again
+    const rows = ringIndex(layer, f, spacing, oy)
+    for (let j = Math.floor((y0 + oy) / spacing); j <= Math.floor((y1 + oy) / spacing); j++) {
       const edges = rows.get(j)
       if (!edges) continue
-      for (let i = Math.floor(x0 / spacing); i <= Math.floor(x1 / spacing); i++) {
-        const c = treeCandidate(i, j, spacing)
+      for (let i = Math.floor((x0 + ox) / spacing); i <= Math.floor((x1 + ox) / spacing); i++) {
+        const cell = treeCandidate(i, j, spacing)
+        const c = { x: cell.x - ox, y: cell.y - oy, size: cell.size, i, j }
         if (c.x < x0 || c.x > x1 || c.y < y0 || c.y > y1) continue
         if (inside(c.x, c.y, edges) && !clear(c.x, c.y)) trees.push(c)
       }
     }
   }
-  return trees
+  // in the order of their cells, whatever the order of the forest pieces
+  return trees.sort((p, q) => p.j - q.j || p.i - q.i)
 }
 
 // The test against drawn ribbons lives with the ribbons; it is offered here as well.

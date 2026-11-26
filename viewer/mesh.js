@@ -105,6 +105,39 @@ export function buildingGeometry (layer, features, unit, mode = 'default', bases
   }
 }
 
+export const SQUARE_M = 2000
+
+/**
+ * The features of a layer grouped by the 2 000 m square of the system's origin that holds
+ * the centre of their bounding box (half the sum of their extremes, rounded down, in units;
+ * `origin` the scene origin in units, added back), in order of the squares (south to north,
+ * then west to east) and of the features within each: a list of [square, feature indices].
+ * The same buildings give the same groups from a tile set and from its joined file.
+ */
+export function featuresBySquare (layer, unit, origin = [0, 0]) {
+  const side = Math.round(SQUARE_M / unit)
+  const groups = new Map()
+  for (let f = 0; f < layer.featureCount; f++) {
+    let x0 = Infinity; let x1 = -Infinity; let y0 = Infinity; let y1 = -Infinity
+    for (let v = layer.vertexOffsets[layer.partOffsets[f]]; v < layer.vertexOffsets[layer.partOffsets[f + 1]]; v++) {
+      const x = layer.x[v]; const y = layer.y[v]
+      if (x < x0) x0 = x
+      if (x > x1) x1 = x
+      if (y < y0) y0 = y
+      if (y > y1) y1 = y
+    }
+    const cx = Math.floor((x0 + x1 + 2 * origin[0]) / 2)
+    const cy = Math.floor((y0 + y1 + 2 * origin[1]) / 2)
+    const key = `${Math.floor(cx / side)},${Math.floor(cy / side)}`
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(f)
+  }
+  const square = key => key.split(',').map(Number)
+  return [...groups.entries()]
+    .map(([key, features]) => [square(key), features])
+    .sort((a, b) => a[0][1] - b[0][1] || a[0][0] - b[0][0])
+}
+
 // The features of a layer grouped by block, in file order: Map block -> feature indices.
 export function featuresByBlock (layer) {
   const groups = new Map()
