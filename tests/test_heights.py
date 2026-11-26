@@ -9,8 +9,18 @@ import random
 import numpy as np
 import pytest
 
+from citybake import ieeemath
 from citybake.errors import CitybakeError
-from citybake.heights import HeightLine, HeightResult, cumulative, is_one_way, set_heights
+from citybake.heights import (
+    HeightLine,
+    HeightResult,
+    cumulative,
+    cumulative_many,
+    insert_points,
+    is_one_way,
+    positions_many,
+    set_heights,
+)
 from citybake.settings import BakeSettings, HeightSettings
 
 S = HeightSettings()
@@ -468,6 +478,92 @@ def test_no_ramp_on_a_free_line_is_steeper_than_its_grade(seed: int) -> None:
     result = set_heights([line(points, spans)], S)
     assert max_grade(result, 0) <= S.grade_trunk_primary + 1e-9
     assert result.counts["nodes where a ramp did not fit"] == 0
+
+
+# ------------------------------------------------------- lengths and positions of many lines
+
+
+def positions_per_line(given: np.ndarray, coords: np.ndarray, index: np.ndarray) -> np.ndarray:
+    """The positions of one line as the bake computed them line by line before change 35."""
+    along = cumulative(given)
+    out = np.zeros(len(coords), dtype=np.float64)
+    if len(coords) == 0:
+        return out
+    out[index] = along
+    image = np.full(len(coords), -1, dtype=np.int64)
+    image[index] = index
+    before = np.maximum.accumulate(image)
+    inserted = np.flatnonzero(image < 0)
+    if len(inserted):
+        base = before[inserted]
+        dx = coords[inserted, 0] - coords[base, 0]
+        dy = coords[inserted, 1] - coords[base, 1]
+        out[inserted] = out[base] + ieeemath.norm(dx, dy)
+    return out
+
+
+def random_lines(seed: int) -> list[np.ndarray]:
+    """Lines of 1 to 5 000 vertices, most of them short, in metres off any grid."""
+    rng = np.random.default_rng(seed)
+    sizes = np.concatenate([rng.integers(1, 12, 300), rng.integers(12, 200, 30), [5000, 2, 1]])
+    rng.shuffle(sizes)
+    lines: list[np.ndarray] = []
+    for n in sizes.tolist():
+        start = rng.uniform(-7000.0, 7000.0, 2)
+        steps = rng.normal(0.0, 40.0, (n - 1, 2))
+        lines.append(np.vstack([start, start + np.cumsum(steps, axis=0)]))
+    return lines
+
+
+def flat(lines: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+    offsets = np.concatenate([[0], np.cumsum([len(x) for x in lines])]).astype(np.int64)
+    return np.concatenate(lines), offsets
+
+
+def bits(values: np.ndarray) -> list[int]:
+    return np.ascontiguousarray(values, dtype=np.float64).view(np.uint64).tolist()
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_cumulative_many_has_the_bits_of_cumulative(seed: int) -> None:
+    lines = random_lines(seed)
+    coords, offsets = flat(lines)
+    many = cumulative_many(coords, offsets)
+    for i, x in enumerate(lines):
+        assert bits(many[offsets[i] : offsets[i + 1]]) == bits(cumulative(x))
+    # one running sum over all lines minus each line's start rounds otherwise, so this test
+    # tells the two apart
+    running = np.concatenate([[0.0], np.cumsum(ieeemath.norm(*np.diff(coords, axis=0).T))])
+    naive = running - np.repeat(running[offsets[:-1]], np.diff(offsets))
+    assert bits(naive) != bits(many)
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_positions_many_has_the_bits_of_each_line(seed: int) -> None:
+    rng = np.random.default_rng(100 + seed)
+    given = random_lines(seed)
+    written: list[np.ndarray] = []
+    index: list[np.ndarray] = []
+    for x in given:
+        wanted = rng.uniform(0.0, cumulative(x)[-1], rng.integers(0, 4)) if len(x) > 1 else []
+        new, new_index = insert_points(x, list(wanted))
+        written.append(new)
+        index.append(new_index)
+    given_flat, given_offsets = flat(given)
+    written_flat, written_offsets = flat(written)
+    flat_index = np.concatenate(index) + np.repeat(written_offsets[:-1], np.diff(given_offsets))
+    many = positions_many(given_flat, given_offsets, written_flat, written_offsets, flat_index)
+    assert len(written_flat) > len(given_flat)  # vertices were inserted
+    for i in range(len(given)):
+        expected = positions_per_line(given[i], written[i], index[i])
+        assert bits(many[written_offsets[i] : written_offsets[i + 1]]) == bits(expected)
+
+
+def test_positions_many_refuses_a_line_that_starts_with_an_inserted_vertex() -> None:
+    given = np.array([[0.0, 0.0], [10.0, 0.0]])
+    written = np.array([[1.0, 0.0], [0.0, 0.0], [10.0, 0.0]])
+    with pytest.raises(ValueError, match="first"):
+        positions_many(given, np.array([0, 2]), written, np.array([0, 3]), np.array([1, 2]))
 
 
 # ------------------------------------------------------------------------------- settings

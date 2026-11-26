@@ -229,6 +229,24 @@ def cumulative(coords: np.ndarray) -> np.ndarray:
     return np.concatenate([[0.0], np.cumsum(ieeemath.norm(*np.diff(coords, axis=0).T))])
 
 
+def cumulative_many(coords: np.ndarray, offsets: np.ndarray) -> np.ndarray:
+    """`cumulative` of every line at once, line i being `coords[offsets[i] : offsets[i + 1]]`.
+    Lines of the same number of vertices are summed together, one line per row of a table,
+    so that each line's lengths are added one after the other from its first vertex, as
+    `cumulative` adds them: every value has the same bits. (One running sum over all lines
+    minus each line's start would round otherwise.)"""
+    out = np.zeros(len(coords))
+    if len(coords) < 2:
+        return out
+    step = ieeemath.norm(*np.diff(coords, axis=0).T)  # the steps between two lines go unused
+    firsts = offsets[:-1]
+    counts = np.diff(offsets)
+    for n in np.unique(counts[counts > 1]).tolist():
+        rows = firsts[counts == n][:, None]
+        out[rows + np.arange(1, n)] = np.cumsum(step[rows + np.arange(n - 1)], axis=1)
+    return out
+
+
 @dataclass
 class _Graph:
     """Vertices of all lines joined into nodes through connectors; edges in line order,
@@ -898,10 +916,10 @@ def set_heights(lines: list[HeightLine], s: HeightSettings) -> HeightResult:
     out_spans: list[list[Span]] = []
     out_index: list[np.ndarray] = []
     out_z: list[np.ndarray] = []
-    out_along: list[np.ndarray] = []
     z_vertex = z_node[g.node]
     z_vertex[_flat_walkways(g)] = 0.0
     moving = np.add.reduceat(np.abs(z_vertex) > 1e-9, g.offsets[:-1]) > 0
+    lengths = cumulative_many(np.concatenate([x.coords for x in lines]), g.offsets)
     for i, line in enumerate(lines):
         n = len(line.coords)
         first = int(g.offsets[i])
@@ -911,7 +929,7 @@ def set_heights(lines: list[HeightLine], s: HeightSettings) -> HeightResult:
             e0 = int(g.first_edge[i])
             targets = g.target[e0 : e0 + n - 1]
             categories = g.category[e0 : e0 + n - 1]
-            along = cumulative(line.coords)
+            along = lengths[first : first + n]
             knees = _knees(along, z, targets, categories, line.grade)
             if knees:
                 new, index = insert_points(line.coords, knees)
@@ -924,33 +942,59 @@ def set_heights(lines: list[HeightLine], s: HeightSettings) -> HeightResult:
         out_spans.append(line.spans)
         out_index.append(composed)
         out_z.append(z)
-        out_along.append(positions(given[i].coords, line.coords, composed))
+
+    # the written lines and the given ones as flat arrays, each vertex of a given line with
+    # the flat index of its written vertex
+    written = np.concatenate(out_coords)
+    starts = np.concatenate([[0], np.cumsum([len(x) for x in out_coords])]).astype(np.int64)
+    given_coords = np.concatenate([x.coords for x in given])
+    given_starts = np.concatenate([[0], np.cumsum([len(x.coords) for x in given])])
+    flat_index = np.concatenate(out_index) + np.repeat(starts[:-1], np.diff(given_starts))
+    along_given = positions_many(given_coords, given_starts, written, starts, flat_index)
+    bounds = list(zip(starts[:-1].tolist(), starts[1:].tolist(), strict=True))
+    out_along = [along_given[a:b] for a, b in bounds]
+
+    written_lengths = cumulative_many(written, starts)
     short = 0
     for c in crossings:
-        upper = _height_along(out_coords[c.upper_line], out_z[c.upper_line], c.upper_s)
-        lower = _height_along(out_coords[c.lower_line], out_z[c.lower_line], c.lower_s)
+        a, b = bounds[c.upper_line]
+        upper = _height_along(written_lengths[a:b], out_z[c.upper_line], c.upper_s)
+        a, b = bounds[c.lower_line]
+        lower = _height_along(written_lengths[a:b], out_z[c.lower_line], c.lower_s)
         if upper - lower < c.need - 0.05:
             short += 1
     counts["clearances short"] = short
     return HeightResult(out_coords, out_spans, out_index, out_z, counts, out_along)
 
 
-def _height_along(coords: np.ndarray, z: np.ndarray, s: float) -> float:
-    """The height at a position along a line, linear between its vertices."""
-    return float(np.interp(s, cumulative(coords), z))
+def _height_along(along: np.ndarray, z: np.ndarray, s: float) -> float:
+    """The height at a position along a line (its running lengths `along`), linear between
+    its vertices."""
+    return float(np.interp(s, along, z))
 
 
-def positions(given: np.ndarray, coords: np.ndarray, index: np.ndarray) -> np.ndarray:
-    """The position of every vertex of `coords` along the line `given`, whose vertex v is
-    `coords[index[v]]`: a given vertex its running length along `given`, any other vertex
-    the position of the given vertex before it plus its distance from that vertex."""
-    along = cumulative(given)
+def positions_many(
+    given: np.ndarray,
+    given_offsets: np.ndarray,
+    coords: np.ndarray,
+    offsets: np.ndarray,
+    index: np.ndarray,
+) -> np.ndarray:
+    """The position of every vertex of the lines `coords` (line i from `offsets[i]`) along
+    the lines `given` (line i from `given_offsets[i]`), the vertex v of the given lines being
+    `coords[index[v]]`: a given vertex its running length along its given line, any other
+    vertex the position of the given vertex before it plus its distance from that vertex.
+    Every line's first vertex must be a given vertex (vertices are inserted only inside an
+    edge), so the given vertex before an inserted one lies on its own line."""
     out = np.zeros(len(coords), dtype=np.float64)
     if len(coords) == 0:
         return out
-    out[index] = along
+    out[index] = cumulative_many(given, given_offsets)
     image = np.full(len(coords), -1, dtype=np.int64)
     image[index] = index
+    firsts = offsets[:-1][np.diff(offsets) > 0]
+    if np.any(image[firsts] < 0):
+        raise ValueError("a line's first vertex is not a given vertex")
     before = np.maximum.accumulate(image)
     inserted = np.flatnonzero(image < 0)
     if len(inserted):
