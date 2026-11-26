@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import zlib
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
@@ -149,13 +150,21 @@ def _list_parts(column: pa.ChunkedArray, where: str, name: str) -> tuple[np.ndar
     return offsets - offsets[0], values[offsets[0] : offsets[-1]] if len(offsets) else values
 
 
+def layer_columns(schema: pa.Schema, code: int) -> list[LayerColumn]:
+    """The columns of a layer that a file's schema holds: those of the layer's code that
+    are in the schema."""
+    return [c for c in LAYER_COLUMNS.get(code, ()) if schema.get_field_index(c.name) >= 0]
+
+
 def _read_group(
-    parquet: pq.ParquetFile, index: int, info: RowGroupInfo, schema: pa.Schema
+    parquet: pq.ParquetFile,
+    index: int,
+    info: RowGroupInfo,
+    schema: pa.Schema,
+    wanted: Collection[str] | None = None,
 ) -> dict[str, Any]:
     where = f"row group {index} (layer {layer_name(info.layer)}, block {info.block})"
-    present: list[LayerColumn] = [
-        c for c in LAYER_COLUMNS.get(info.layer, ()) if schema.get_field_index(c.name) >= 0
-    ]
+    present = layer_columns(schema, info.layer)
     for column in present:
         found = schema.field(schema.get_field_index(column.name)).type
         if column.is_list != pa.types.is_list(found):
@@ -164,6 +173,10 @@ def _read_group(
     pieces = [name for name in known if name in PIECE_NAMES]
     if pieces and len(pieces) != len(PIECE_NAMES):
         raise CityFileError("the line piece columns are not all four", where)
+    if wanted is not None:
+        present = [c for c in present if c.name in wanted]
+        known = [c.name for c in present]
+        pieces = [name for name in known if name in PIECE_NAMES]
     table = parquet.read_row_group(index, columns=[*COMMON_NAMES, *known])
     rows = table.num_rows
     layer = table.column("layer").to_numpy().astype(np.int64)
@@ -206,7 +219,11 @@ def _read_group(
             lists[name] = (np.diff(list_offsets), values)
         else:
             columns[name] = column.to_numpy()
-    if pieces and not np.array_equal(nulls["line_key"], nulls["piece_start_dm"]):
+    if (
+        "line_key" in nulls
+        and "piece_start_dm" in nulls
+        and not np.array_equal(nulls["line_key"], nulls["piece_start_dm"])
+    ):
         raise CityFileError(
             "a line piece has a key without a distance or a distance without a key", where
         )
@@ -319,21 +336,31 @@ def _allowed_leaves() -> dict[str, tuple[int, ...]]:
     return allowed
 
 
-def read_city(source: Path | bytes) -> CityFile:
-    """Read a whole city file. Raises `CityFileError` for any damage."""
+def read_city(
+    source: Path | bytes,
+    layers: Collection[str] | None = None,
+    columns: Collection[str] | None = None,
+) -> CityFile:
+    """Read a city file, whole by default. Raises `CityFileError` for any damage. With
+    `layers` (names) only those layers are decoded, and with `columns` only those of a
+    layer's own columns (its geometry always); the header, every row group's checks against
+    it and the CRC-32 of every row group are checked as for a whole read, and `row_groups`
+    lists every row group."""
     try:
         data = source if isinstance(source, bytes) else Path(source).read_bytes()
     except OSError as error:
         raise CityFileError(f"cannot read {source}: {error}") from error
     try:
-        return _read(data)
+        return _read(data, layers, columns)
     except CityFileError:
         raise
     except Exception as error:  # noqa: BLE001 - nothing but CityFileError may leave
         raise CityFileError(f"damaged file ({type(error).__name__}: {error})") from error
 
 
-def _read(data: bytes) -> CityFile:
+def _read(
+    data: bytes, layers: Collection[str] | None = None, columns: Collection[str] | None = None
+) -> CityFile:
     size = len(data)
     if size < 12 or data[:4] != b"PAR1" or data[-4:] != b"PAR1":
         raise CityFileError("not a Parquet file")
@@ -353,6 +380,8 @@ def _read(data: bytes) -> CityFile:
     _check_schema(schema)
     pieces: dict[int, list[dict[str, Any]]] = {}
     for index, info in enumerate(groups):
-        pieces.setdefault(info.layer, []).append(_read_group(parquet, index, info, schema))
-    layers = {layer_name(code): _assemble(code, pieces[code]) for code in sorted(pieces)}
-    return CityFile(header=header, layers=layers, row_groups=groups)
+        if layers is not None and layer_name(info.layer) not in layers:
+            continue
+        pieces.setdefault(info.layer, []).append(_read_group(parquet, index, info, schema, columns))
+    found = {layer_name(code): _assemble(code, pieces[code]) for code in sorted(pieces)}
+    return CityFile(header=header, layers=found, row_groups=groups)

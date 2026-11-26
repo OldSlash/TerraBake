@@ -21,7 +21,7 @@ import zlib
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import numpy as np
 import pyarrow as pa
@@ -31,7 +31,7 @@ from citymap.dump import dump_value, header_lines
 from citymap.errors import CityFileError, CitymapError
 from citymap.footer import rebuild_footer
 from citymap.schema import MAX_GROUP_BYTES, MAX_HEADER_BYTES, MAX_ROW_GROUPS, place_error
-from citymap.writer import chunk_range
+from citymap.writer import ByteSink, chunk_range
 
 FORMAT = "cityterrain"
 FORMAT_VERSION = 0
@@ -263,6 +263,143 @@ def _source_entries(sources: Sequence[Mapping[str, Any]], counts: np.ndarray) ->
     return out
 
 
+def _check_values(heights: np.ndarray, sources: np.ndarray, listed: int) -> None:
+    if np.any(sources < 0) or np.any(sources > listed):
+        raise CitymapError("a point's source is outside the header's list")
+    if np.any(np.abs(heights) >= MAX_HEIGHT):
+        raise CitymapError("a height is beyond ±2^30 units")
+    if np.any(heights[sources == 0] != 0):
+        raise CitymapError("a point without a source must have height 0")
+
+
+class TerrainWriter:
+    """A terrain file written into a binary stream block by block: give every block of the
+    layout (`blocks`, in number order) through `write_block`, then `close`. The header's
+    sources need every field but `points`, which is counted from the blocks. The bytes are
+    those `terrain_bytes` gives for the whole grid."""
+
+    def __init__(
+        self,
+        stream: BinaryIO,
+        header: Mapping[str, Any],
+        points_x: int,
+        points_y: int,
+        zstd_level: int = DEFAULT_ZSTD_LEVEL,
+    ) -> None:
+        missing = [k for k in REQUIRED_HEADER if k not in header]
+        if missing:
+            raise CitymapError(f"header fields missing: {', '.join(missing)}")
+        if not 0 < zstd_level <= 19:
+            raise CitymapError(f"zstd level {zstd_level} is outside 1 to 19")
+        self.listed = list(header["sources"])
+        if len(self.listed) > MAX_SOURCES:
+            raise CitymapError(f"{len(self.listed)} sources are over the limit of {MAX_SOURCES}")
+        for source in self.listed:
+            absent = [f for f in SOURCE_FIELDS if f != "points" and f not in source]
+            if absent:
+                raise CitymapError(f"source {source.get('key')!r} lacks {', '.join(absent)}")
+        k = block_points(float(header["block_m"]), float(header["cell_m"]))
+        i0, j0, want_x, want_y = grid_over(header["extent_m"], float(header["cell_m"]))
+        if (want_x, want_y) != (points_x, points_y):
+            raise CitymapError(
+                f"a grid of {points_x} x {points_y} points does not cover the extent "
+                f"with {want_x} x {want_y}"
+            )
+        full = dict(header)
+        full["first_point"] = [i0, j0]
+        full["points_x"] = int(points_x)
+        full["points_y"] = int(points_y)
+        if "tile" in header:
+            tile = header["tile"]
+            full["block_min"] = [tile.get("i"), tile.get("j")] if isinstance(tile, dict) else None
+            full["blocks_x"] = 1
+            problem = tile_problem(full)
+            if problem is not None:
+                raise CitymapError(problem)
+        else:
+            first, blocks_x, _ = block_grid(i0, j0, points_x, points_y, k)
+            full["block_min"] = [first[0], first[1]]
+            full["blocks_x"] = blocks_x
+        self.full = full
+        self.zstd_level = zstd_level
+        self.blocks = _layout(full, points_x, points_y)
+        self.counts = np.zeros(len(self.listed) + 1, dtype=np.int64)
+        self.groups: list[dict[str, int]] = []
+        self.schema = pa.schema(FIELDS)
+        self._sink = ByteSink(stream)
+        self._writer = pq.ParquetWriter(
+            self._sink,
+            self.schema,
+            compression="zstd",
+            compression_level=zstd_level,
+            use_dictionary=False,
+            column_encoding={
+                "block": "PLAIN",
+                "heights.list.element": "PLAIN",
+                "sources.list.element": "PLAIN",
+            },
+            write_page_checksum=True,
+        )
+
+    def write_block(self, heights: np.ndarray, sources: np.ndarray) -> None:
+        """The next block of the layout: its heights and sources, row j from the south."""
+        if len(self.groups) >= len(self.blocks):
+            raise CitymapError("more blocks than the grid has")
+        number, rows, cols = self.blocks[len(self.groups)]
+        heights = np.asarray(heights)
+        sources = np.asarray(sources)
+        shape = (rows.stop - rows.start, cols.stop - cols.start)
+        if heights.shape != shape or sources.shape != shape:
+            raise CitymapError(f"block {number} needs {shape[1]} x {shape[0]} points")
+        _check_values(heights, sources, len(self.listed))
+        self.counts += np.bincount(sources.ravel().astype(np.int64), minlength=len(self.listed) + 1)
+        stored = encode_block(heights)
+        table = pa.Table.from_arrays(
+            [
+                pa.array([number], type=pa.int32()),
+                pa.array([stored.astype(np.int32)], type=FIELDS[1].type),
+                pa.array([sources.ravel().astype(np.int8)], type=FIELDS[2].type),
+            ],
+            schema=self.schema,
+        )
+        before = self._sink.tell()
+        self._sink.mark()
+        self._writer.write_table(table, row_group_size=1)
+        after = self._sink.tell()
+        self.groups.append(
+            {
+                "block": number,
+                "rows": 1,
+                "start": before,
+                "length": after - before,
+                "crc32": self._sink.crc,
+            }
+        )
+
+    def close(self) -> dict[str, Any]:
+        """Finish the file with its header; return the header as written."""
+        if len(self.groups) != len(self.blocks):
+            raise CitymapError(f"{len(self.groups)} of {len(self.blocks)} blocks written")
+        full = dict(self.full)
+        full["format"] = FORMAT
+        full["format_version"] = FORMAT_VERSION
+        full["sources"] = _source_entries(self.listed, self.counts)
+        full["row_groups"] = self.groups
+        settings = dict(full.get("settings", {}))
+        settings["zstd_level"] = self.zstd_level
+        full["settings"] = settings
+        self._writer.add_key_value_metadata({HEADER_KEY: json.dumps(full, sort_keys=True).encode()})
+        self._writer.close()
+        return full
+
+
+def check_ranges(metadata: Any, groups: Sequence[Mapping[str, int]]) -> None:
+    """The byte ranges recorded while writing must be the ones the file's metadata states."""
+    for index, group in enumerate(groups):
+        if chunk_range(metadata.row_group(index)) != (group["start"], group["length"]):
+            raise CitymapError(f"row group {index}: recorded range differs from the metadata")
+
+
 def terrain_bytes(
     header: Mapping[str, Any],
     heights: np.ndarray,
@@ -287,88 +424,15 @@ def terrain_bytes(
         absent = [f for f in SOURCE_FIELDS if f != "points" and f not in source]
         if absent:
             raise CitymapError(f"source {source.get('key')!r} lacks {', '.join(absent)}")
-    if np.any(sources < 0) or np.any(sources > len(listed)):
-        raise CitymapError("a point's source is outside the header's list")
-    if np.any(np.abs(heights) >= MAX_HEIGHT):
-        raise CitymapError("a height is beyond ±2^30 units")
-    if np.any(heights[sources == 0] != 0):
-        raise CitymapError("a point without a source must have height 0")
-    k = block_points(float(header["block_m"]), float(header["cell_m"]))
+    _check_values(heights, sources, len(listed))
     points_y, points_x = heights.shape
-    i0, j0, want_x, want_y = grid_over(header["extent_m"], float(header["cell_m"]))
-    if (want_x, want_y) != (points_x, points_y):
-        raise CitymapError(
-            f"a grid of {points_x} x {points_y} points does not cover the extent "
-            f"with {want_x} x {want_y}"
-        )
-    full = dict(header)
-    full["first_point"] = [i0, j0]
-    full["points_x"] = int(points_x)
-    full["points_y"] = int(points_y)
-    if "tile" in header:
-        tile = header["tile"]
-        full["block_min"] = [tile.get("i"), tile.get("j")] if isinstance(tile, dict) else None
-        full["blocks_x"] = 1
-        problem = tile_problem(full)
-        if problem is not None:
-            raise CitymapError(problem)
-    else:
-        first, blocks_x, _ = block_grid(i0, j0, points_x, points_y, k)
-        full["block_min"] = [first[0], first[1]]
-        full["blocks_x"] = blocks_x
-    counts = np.bincount(sources.ravel().astype(np.int64), minlength=len(listed) + 1)
     sink = io.BytesIO()
-    schema = pa.schema(FIELDS)
-    writer = pq.ParquetWriter(
-        sink,
-        schema,
-        compression="zstd",
-        compression_level=zstd_level,
-        use_dictionary=False,
-        column_encoding={
-            "block": "PLAIN",
-            "heights.list.element": "PLAIN",
-            "sources.list.element": "PLAIN",
-        },
-        write_page_checksum=True,
-    )
-    groups: list[dict[str, int]] = []
-    for number, rows, cols in _layout(full, points_x, points_y):
-        stored = encode_block(heights[rows, cols])
-        table = pa.Table.from_arrays(
-            [
-                pa.array([number], type=pa.int32()),
-                pa.array([stored.astype(np.int32)], type=FIELDS[1].type),
-                pa.array([sources[rows, cols].ravel().astype(np.int8)], type=FIELDS[2].type),
-            ],
-            schema=schema,
-        )
-        before = sink.tell()
-        writer.write_table(table, row_group_size=1)
-        after = sink.tell()
-        groups.append(
-            {
-                "block": number,
-                "rows": 1,
-                "start": before,
-                "length": after - before,
-                "crc32": zlib.crc32(sink.getbuffer()[before:after]),
-            }
-        )
-    full["format"] = FORMAT
-    full["format_version"] = FORMAT_VERSION
-    full["sources"] = _source_entries(listed, counts)
-    full["row_groups"] = groups
-    settings = dict(full.get("settings", {}))
-    settings["zstd_level"] = zstd_level
-    full["settings"] = settings
-    writer.add_key_value_metadata({HEADER_KEY: json.dumps(full, sort_keys=True).encode()})
-    writer.close()
+    writer = TerrainWriter(sink, header, points_x, points_y, zstd_level)
+    for _, rows, cols in writer.blocks:
+        writer.write_block(heights[rows, cols], sources[rows, cols])
+    full = writer.close()
     data = sink.getvalue()
-    metadata = pq.ParquetFile(pa.BufferReader(data)).metadata
-    for index, group in enumerate(groups):
-        if chunk_range(metadata.row_group(index)) != (group["start"], group["length"]):
-            raise CitymapError(f"row group {index}: recorded range differs from the metadata")
+    check_ranges(pq.ParquetFile(pa.BufferReader(data)).metadata, full["row_groups"])
     return data
 
 

@@ -68,7 +68,8 @@ checks by reading the imports of every module.
 - Depends on: NumPy and pyarrow (Parquet).
 - Must not depend on: `citybake`, `citybake_cli`, Shapely, DuckDB, the network.
 - Modules: `schema` (names, layer codes, columns, limits, defaults), `types`
-  (`LayerArrays`, `CityFile`, `RowGroupInfo`), `writer` (`city_bytes`, `write_city`),
+  (`LayerArrays`, `CityFile`, `RowGroupInfo`), `writer` (`CityWriter`, which writes a
+  file into a stream one row group at a time, and `city_bytes` and `write_city` over it),
   `footer` (the footer checked and rebuilt before pyarrow reads it), `reader`
   (`read_city`), `dump` (the canonical dump), `errors` (`CitymapError`, `CityFileError`),
   and `terrain` (the terrain file: constants, writer, reader and dump; it shares the
@@ -731,6 +732,27 @@ layers.
   depends on the id files. The joined id file lists per layer, in file order, a joined
   line's id and a merged polygon's smallest id; `--ids` needs the id file of every tile.
 
+  The join goes through disk in three passes over the tiles in the set's order, one tile
+  at a time (`citybake_cli.join`). Pass 1 checks every tile as before and decodes only its
+  line and polygon layers (the lines' piece columns alone, `read_city`'s `layers` and
+  `columns`): per line layer every key with the last tile holding a piece of it, and per
+  polygon layer the groups of pieces sharing border stretches with each group's root (its
+  smallest row) and last tile (about 16 bytes per keyed piece, plus the border stretches).
+  Pass 2 reads the tiles again, whole: a building, tree or road point, an uncut line and a
+  polygon alone in its group is final at once; the pieces of a key or a group wait in
+  memory, with their rows, sources and ids, until the group's last tile is read, and are
+  then joined by the rules above (`citybake.tiles.join`: `join_line_keys`,
+  `merge_polygon_group`, `polygon_roots`, the same code as the join in memory). Each final
+  feature gets its block and the keys of the format's order (`block_keys`), its first input
+  row and its position inside a merged group, and goes with its credit and id into a spill
+  file per layer in `data/baked/.<area>.join-partial/` (pickled records per block, their
+  offsets held), removed on success and on failure. Pass 3 writes the file with
+  `CityWriter` per layer and per block in the file's order: the block's records read back,
+  sorted by the Morton code inside the block, the first input row and the position, which
+  is the stable order of the join in memory, and written as one row group; the id file
+  line by line beside it, and the header last. Held at once: one tile, the pieces still
+  waiting and one block.
+
   The notice (`<area>.NOTICE.txt`): the ODbL notice with its link, the credit line, each
   source with its licence, its counts as first source and as named source per layer (the
   first-source counts add up to the features per layer) and the rule above, the release,
@@ -750,8 +772,9 @@ layers.
   under `memory` the peak of Arrow's allocator during the join, the process's peak
   resident and private memory as the operating system counts them
   (`process_peak_resident`, `process_peak_private`; a join inside a bake counts the bake)
-  and, with `--trace-memory` only, Python's tracemalloc peak (`tracemalloc_peak`); and,
-  after a bake with `[output] join`, the set's report as `tile_set_report`.
+  and, with `--trace-memory` only, Python's tracemalloc peak (`tracemalloc_peak`), and the
+  most line and polygon pieces kept waiting at once (`most_pieces_waiting`); and, after a
+  bake with `[output] join`, the set's report as `tile_set_report`.
 - Line pieces: the segment, water line and wall layers may add four columns, all four or
   none: `line_key` (unsigned 64-bit), `piece_start_dm` (unsigned 32-bit), `cut_start` and
   `cut_end` (unsigned 8-bit). A tile file holds them in every line layer it has; a file
@@ -822,15 +845,30 @@ layers.
 - `citymap.write_city(path, header, layers)` and `citymap.city_bytes(...)`: write a city
   file from `LayerArrays` (features already in file order, grouped by block); the writer
   adds `format`, `format_version`, `layers`, `row_groups` and `settings.zstd_level`.
-- `citymap.read_city(path or bytes) -> CityFile`: the header, each layer as flat arrays
-  (per feature its block, kind and offset into its parts; per part its role and offset
-  into its vertices; absolute x and y in units), and the row groups.
+- `citymap.CityWriter(stream, layers, zstd_level)`: the same file written into a binary
+  stream one row group at a time: `write(layer)` takes features of one layer in file order
+  (layers in code order, each block of a layer once), each row group's byte range and
+  CRC-32 taken from the bytes as they pass to the stream; `close(header)` puts the header
+  into the footer and returns it as written. `layers` are `LayerSpec`s, each layer's code
+  and the names of its columns, which fix the schema. `city_bytes` is this writer over a
+  buffer, so both give the same bytes. `citymap.verify_file(path, row_groups)` checks the
+  recorded ranges and CRC-32 against a written file one row group at a time.
+- `citymap.read_city(path or bytes, layers=None, columns=None) -> CityFile`: the header,
+  each layer as flat arrays (per feature its block, kind and offset into its parts; per
+  part its role and offset into its vertices; absolute x and y in units), and the row
+  groups. With `layers` only those layers are decoded and with `columns` only those of a
+  layer's own columns (the geometry always); the header and every row group's range and
+  CRC-32 are checked as for a whole read.
 - `citymap.dump(city) -> str`: the canonical dump. `citybake dump <file>` prints it.
 - `citymap.terrain_bytes(header, heights, sources)` and `citymap.write_terrain(path, ...)`:
   write a terrain file from the whole grid (two arrays of `points_y` rows of `points_x`
   points, south row first); the writer splits it into blocks, counts the points per
   source and adds `format`, `format_version`, `points_x`, `points_y`, `blocks_x`,
-  `row_groups` and `settings.zstd_level`.
+  `row_groups` and `settings.zstd_level`. `citymap.TerrainWriter(stream, header, points_x,
+  points_y)` writes the same file block by block (`blocks` lists them in number order,
+  `write_block` takes the next block's heights and sources with the checks of the whole
+  grid, `close` adds the header with the counted sources); `terrain_bytes` is this writer
+  over a buffer.
 - `citymap.read_terrain(path or bytes) -> TerrainFile` (header, `heights`, `sources`, row
   groups), `citymap.terrain_dump(terrain) -> str`, and `citymap.is_terrain(bytes)`, which
   tells the two kinds of file apart by their header key; `citybake dump` and
@@ -1538,7 +1576,16 @@ tiles alone a joined terrain file.
   counted apart. Sources are those the tiles list, in the table's order; counts and credits
   recomputed. Writes `<area>.terrain.parquet`, `<area>.terrain.NOTICE.txt` and
   `<area>.terrain.report.json`; with `keep_tiles = false` the bake then removes the set's
-  terrain tiles, notice, report and index part. Joining across strips is refused.
+  terrain tiles, notice, report and index part. Joining across strips is refused. The join
+  takes two passes over the tiles in (j, i) order: the first checks every tile (SHA-256,
+  system), takes its sources in order of first appearance and compares every point it
+  shares with a tile read before against the edges kept of those tiles (the north row of
+  each tile of the row before, the east column of each tile of its own row), naming the
+  first point that differs in the tile's row-major order; the second fills the joined grid
+  one row of blocks at a time from the tiles that touch it and writes each block
+  (`TerrainWriter`), summing the counts row by row. Held at once: one row of blocks and the
+  edges kept (estimate for a 100 km wide set with blocks of 2 km at 5 m: 400 × 20 001
+  points, about 140 MB, against the whole grid before).
 
 ## Inspection
 
@@ -1888,6 +1935,7 @@ the reference), of planar length in degrees, and of length in the area's project
 | 2026-11-25 | Grid tiles of every area share one folder per strip, which refuses another release, settings, layers, edge or tool version, and a tile with other bytes | A strip holds tiles that are the same from every area; a difference is a fault to find, not to hide |
 | 2026-11-25 | A side file of sources per tile | The city file holds neither ids nor sources; a join from the tiles alone must recompute the credits and their counts |
 | 2026-11-25 | The join holds the whole set in memory and runs one layer after the other | A 10 × 10 km area's single file was 5.65 MB (Tokyo, measured 2026-11-24); the 100 km set is not joined in this change |
+| 2026-11-26 | The join goes through disk in three passes, a tile, the waiting pieces and a block at a time; the terrain join a row of blocks at a time | The join's memory grew with the set (the 100 × 100 km Bangkok set was never joined); the order keys reproduce the join in memory, so every file keeps its bytes |
 | 2026-11-25 | Polygons are merged across tiles by one union per group of pieces sharing a border stretch, then cleaned with grid-line vertices protected and not simplified again | Pieces only touch along borders and every vertex is a whole unit, so the union adds and moves no vertex; simplifying again could move a polygon up to twice the tolerance from the unsimplified one and make it depend on the tile size beyond the bound |
 | 2026-11-25 | A merged polygon or joined line is counted under the first source of its piece of smallest Overture id when the tiles' id files give the ids, else under its first piece in the order of the tiles; the report and notice name the rule | The side files hold no ids, and ids are written only on request; the rule changes the notice's counts only, never the city file |
 | 2026-11-25 | Ties of the joined file's order are broken by the first piece in the order of the tiles, not by Overture id | The joined file must not depend on whether the set was baked with `--ids`; for buildings and points the two orders are the same, since features of one box centre lie in one tile whose order breaks ties by id |

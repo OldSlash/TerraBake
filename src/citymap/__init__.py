@@ -7,6 +7,7 @@ from citymap.errors import CityFileError, CitymapError
 from citymap.reader import read_city
 from citymap.terrain import (
     TerrainFile,
+    TerrainWriter,
     is_terrain,
     read_terrain,
     terrain_bytes,
@@ -14,16 +15,19 @@ from citymap.terrain import (
     write_terrain,
 )
 from citymap.types import CityFile, LayerArrays, ListValues, RowGroupInfo
-from citymap.writer import city_bytes, write_city
+from citymap.writer import CityWriter, LayerSpec, city_bytes, verify_file, write_city
 
 __all__ = [
     "CityFile",
     "CityFileError",
+    "CityWriter",
     "CitymapError",
     "LayerArrays",
+    "LayerSpec",
     "ListValues",
     "RowGroupInfo",
     "TerrainFile",
+    "TerrainWriter",
     "__version__",
     "city_bytes",
     "dump",
@@ -32,6 +36,7 @@ __all__ = [
     "read_terrain",
     "terrain_bytes",
     "terrain_dump",
+    "verify_file",
     "write_city",
     "write_terrain",
 ]
