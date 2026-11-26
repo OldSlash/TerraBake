@@ -61,6 +61,7 @@ from citybake.timing import StepTimer
 from citybake_cli import __version__
 from citybake_cli.errors import CliError
 from citybake_cli.fetch import measuring_pool
+from citybake_cli.process_memory import process_memory
 from citybake_cli.tile_bake import (
     DBCL_URL,
     ODBL_URL,
@@ -585,17 +586,20 @@ def build_joined(
     tool_source: str,
     write_ids: bool,
     set_report: Mapping[str, Any] | None = None,
+    trace_memory: bool = False,
 ) -> Joined:
     """Read, check and join an area's tiles; the joined file's bytes, report, notice and ids.
-    Writes nothing."""
+    Writes nothing. Python's allocations are traced only with `trace_memory`."""
     from citybake_cli.bake import stats_of
 
     timer = StepTimer()
     started = time.perf_counter()
-    tracing = tracemalloc.is_tracing()
-    if not tracing:
+    tracing = trace_memory and not tracemalloc.is_tracing()
+    if tracing:
         tracemalloc.start()
-    tracemalloc.reset_peak()
+    if trace_memory:
+        tracemalloc.reset_peak()
+    traced: dict[str, int] = {}
     previous = pa.default_memory_pool()
     pool = measuring_pool(previous)
     pa.set_memory_pool(pool)
@@ -609,12 +613,14 @@ def build_joined(
         del read
         with timer.step("encode"):
             data = city_bytes(header, layers, zstd_level=int(header["settings"]["zstd_level"]))
-        _, peak = tracemalloc.get_traced_memory()
+        if trace_memory:
+            traced["tracemalloc_peak"] = int(tracemalloc.get_traced_memory()[1])
     finally:
         pa.set_memory_pool(previous)
-        if not tracing:
+        if tracing:
             tracemalloc.stop()
     total = time.perf_counter() - started
+    process = process_memory()
     sources = totals.result(table)
     rule = FIRST_BY_ID if with_ids else FIRST_BY_TILE
     report: dict[str, Any] = {
@@ -650,9 +656,21 @@ def build_joined(
         },
         "total_seconds": round(total, 3),
         "memory": {
-            "tracemalloc_peak": int(peak),
+            **traced,
             "arrow_pool_peak": int(pool.max_memory() or 0),
-            "note": "the join's peaks in Python's tracemalloc and in Arrow's allocator",
+            "process_peak_resident": process["peak_resident"],
+            "process_peak_private": process["peak_private"],
+            "note": (
+                "the join's peak in Arrow's allocator; the process's peaks as the operating "
+                "system counts them (resident: working set on Windows, resident set on Linux; "
+                "private: private bytes on Windows), null where the system gives none, a join "
+                "inside a bake counting the bake"
+                + (
+                    "; with --trace-memory the join's peak in Python's tracemalloc"
+                    if traced
+                    else ""
+                )
+            ),
         },
     }
     if set_report is not None:
@@ -706,11 +724,14 @@ def join_area(
     write_ids: bool = False,
     log: Callable[[str], None] = print,
     set_report: Mapping[str, Any] | None = None,
+    trace_memory: bool = False,
 ) -> tuple[Path, dict[str, Any]]:
     """Join an area's tiles under `baked` (`data/baked/`) into its joined file; return the
     file's path and the join's report."""
     tiles = find_set(baked, key, mode)
-    joined = build_joined(tiles, baked, table, attribution, tool_source, write_ids, set_report)
+    joined = build_joined(
+        tiles, baked, table, attribution, tool_source, write_ids, set_report, trace_memory
+    )
     path = write_joined(baked, key, joined)
     for name, entry in joined.report["layers"].items():
         log(f"{key} {name}: {entry['features_in_tiles']} in the tiles, {entry['written']} written")
@@ -728,6 +749,7 @@ def run_join(
     write_ids: bool = False,
     log: Callable[[str], None] = print,
     terrain_settings_path: Path | None = None,
+    trace_memory: bool = False,
 ) -> Path:
     """`citybake join <area>`: the tiles of the area in the bake settings' tile mode, the
     city tiles into the joined city file and, when the set holds terrain tiles, those into
@@ -750,6 +772,7 @@ def run_join(
             settings.tool_source,
             write_ids,
             log,
+            trace_memory=trace_memory,
         )
     if terrain:
         from citybake_cli.terrain_bake import load_source_table

@@ -134,11 +134,13 @@ def run_bake(
     write_ids: bool = False,
     log: Any = print,
     areas_dir: Path | None = None,
+    trace_memory: bool = False,
 ) -> Path:
     """Bake one area by tiles; return its set folder (point mode) or `data/baked/grid/`
     (grid mode), or with `[output] join` the joined file. The outline comes from the area
     file in `areas_dir` when it holds the area, else from the outline the fetch recorded,
-    else from the fetch's box."""
+    else from the fetch's box. With `trace_memory` the bake, and its join with `[output]
+    join`, trace Python's allocations for their reports."""
     from citybake_cli.areas import area_tiles
     from citybake_cli.tile_bake import area_of_fetch, bake_area
 
@@ -171,6 +173,7 @@ def run_bake(
         layers=wanted,
         write_ids=write_ids,
         log=log,
+        trace_memory=trace_memory,
     )
     for name, entry in report["layers"].items():
         log(
@@ -195,6 +198,7 @@ def run_bake(
         write_ids=write_ids,
         log=log,
         set_report=report,
+        trace_memory=trace_memory,
     )
     if not settings.output.keep_tiles:
         remove_city_tiles(baked, area_key, settings, table, attribution)

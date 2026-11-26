@@ -200,7 +200,19 @@ def _configure_bake(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--settings", type=Path, default=Path("bake.toml"), help="bake settings (bake.toml)"
     )
+    _add_trace_memory(parser)
     _add_dirs(parser)
+
+
+def _add_trace_memory(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--trace-memory",
+        action="store_true",
+        help=(
+            "trace Python's allocations and give their peaks in the report (slows the run "
+            "several times; the files written do not change)"
+        ),
+    )
 
 
 def _run_bake(args: argparse.Namespace) -> int:
@@ -215,6 +227,7 @@ def _run_bake(args: argparse.Namespace) -> int:
             layers=layers,
             write_ids=args.ids,
             areas_dir=args.areas_dir,
+            trace_memory=args.trace_memory,
         )
     return 0
 
@@ -237,6 +250,7 @@ def _configure_join(parser: argparse.ArgumentParser) -> None:
         default=Path("terrain.toml"),
         help="terrain settings whose [grid] block_m the joined terrain file takes (terrain.toml)",
     )
+    _add_trace_memory(parser)
     _add_dirs(parser)
 
 
@@ -250,6 +264,7 @@ def _run_join(args: argparse.Namespace) -> int:
             args.settings,
             write_ids=args.ids,
             terrain_settings_path=args.terrain_settings,
+            trace_memory=args.trace_memory,
         )
     return 0
 

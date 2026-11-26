@@ -465,7 +465,10 @@ def test_report_counts_and_sizes_add_up(fetched: dict[str, Path]) -> None:
         "encode",
     ):
         assert name in r["steps_seconds"]
-    assert r["memory"]["tracemalloc_peak"] > 0
+    memory = r["memory"]
+    assert "tracemalloc_peak" not in memory  # traced only with --trace-memory
+    assert {"arrow_pool_peak", "process_peak_resident", "process_peak_private"} <= set(memory)
+    assert memory["process_peak_resident"] is None or memory["process_peak_resident"] > 0
 
 
 def test_stats_of_every_tile_agree_with_the_index(
