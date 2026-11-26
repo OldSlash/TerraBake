@@ -123,8 +123,8 @@ checks by reading the imports of every module.
   figures.
 - Must not depend on: anything that the libraries would need to import back.
 - Now: `--version`, `--help`, `--debug` and these subcommands:
-  - `citybake bake <area>... | --all [--layers L,...] [--ids] [--settings bake.toml]`:
-    the area's newest fetch, checked against its manifest (every file's SHA-256, every
+  - `citybake bake <area>... | --all [--layers L,...] [--ids] [--settings bake.toml]
+    [--trace-memory]`: the area's newest fetch, checked against its manifest (every file's SHA-256, every
     column the layers read, and a fetched box that holds the area's tiles widened by the
     margin), baked by tiles, chunk after chunk, into the area's tile set: in point mode
     `data/baked/<area>/` (`tiles/<i>_<j>.city.parquet`, `tiles/<i>_<j>.sources.parquet`,
@@ -137,8 +137,13 @@ checks by reading the imports of every module.
     part, keeping every other file and part (terrain tiles), and removes a folder that is
     left empty. In grid mode such a bake is refused before reading when the area's tiles lie
     in more than one strip, and removing its tiles keeps those another area of the strip
-    lists; the strip's index and notice then name the areas left.
-  - `citybake join <area>... | --all [--ids] [--settings bake.toml]`: the tiles of an area
+    lists; the strip's index and notice then name the areas left. With `--trace-memory` the
+    bake traces Python's allocations (`tracemalloc`) and its report gives their peaks, per
+    chunk and for the set; a join in the bake is traced too. The tracer hooks every
+    allocation and slows the bake about 3.5 times (Tokyo's set, 2026-11-26: 131.5 s against
+    37.8 s); no file but the report depends on it.
+  - `citybake join <area>... | --all [--ids] [--settings bake.toml] [--trace-memory]`: the
+    tiles of an area
     already baked, from its point set (`data/baked/<area>/`) or from its tiles in its grid
     strip (`data/baked/grid/<strip>/`, by `[tiles] mode` of the settings), joined into
     `data/baked/<area>.city.parquet` with `<area>.NOTICE.txt`, `<area>.report.json` and,
@@ -147,7 +152,8 @@ checks by reading the imports of every module.
     than one strip; a set of another tool version; a tile or side file that is missing or
     whose SHA-256 differs from the index; a tile header naming another tile, system,
     release, tile header settings or tool version than the index; a block edge that is not
-    a whole number of tile edges; with `--ids`, a tile without its id file.
+    a whole number of tile edges; with `--ids`, a tile without its id file. With
+    `--trace-memory` the join's report also gives Python's allocation peak.
   - `citybake stats <file>`: the size figures of a city file (the report's `sizes`).
   - `citybake dump <file>`: the canonical dump.
   - `citybake fetch <area>... | --all [--force] [--source DIR] [--catalog URL]`: reads the
@@ -739,8 +745,11 @@ layers.
   pieces on shared borders, the groups merged, the polygons they gave, the groups kept
   unmerged and the pieces copied; `sizes` as `citybake stats` prints them for the joined
   file; `sources`; the time of each step (read, join, blocks, encode), the total time and
-  the peaks of Python's tracemalloc and Arrow's allocator during the join; and, after a
-  bake with `[output] join`, the set's report as `tile_set_report`.
+  under `memory` the peak of Arrow's allocator during the join, the process's peak
+  resident and private memory as the operating system counts them
+  (`process_peak_resident`, `process_peak_private`; a join inside a bake counts the bake)
+  and, with `--trace-memory` only, Python's tracemalloc peak (`tracemalloc_peak`); and,
+  after a bake with `[output] join`, the set's report as `tile_set_report`.
 - Line pieces: the segment, water line and wall layers may add four columns, all four or
   none: `line_key` (unsigned 64-bit), `piece_start_dm` (unsigned 32-bit), `cut_start` and
   `cut_end` (unsigned 8-bit). A tile file holds them in every line layer it has; a file
@@ -1287,9 +1296,20 @@ of an area exists only as the join of its tiles.
   their km², chunks, fetched box, outline, km², largest overhang); per chunk its columns and
   rows of tiles, tiles, per raw type the row groups and rows read, the rows written per
   layer, its segment network (segments and the height rules' counts), the warning's
-  estimate, its time and memory peaks; the warning's figures beside the measured largest
-  chunk peak and total time; step times; peaks (the largest chunk's, of tracemalloc and
-  Arrow's allocator); settings (every table), release, tool version, layers baked; sources.
+  estimate, its time and memory (its Arrow peak, the process's resident memory after the
+  chunk, `resident_after`, and its peak so far, `peak_resident_so_far`); the warning's
+  figures beside the measured peak and total time; step times; memory (the largest chunk's
+  Arrow peak and the process's peak resident and private memory, `process_peak_resident`
+  and `process_peak_private`); with `--trace-memory` also Python's tracemalloc peak of every
+  chunk and the largest of them (`tracemalloc_peak`); settings (every table), release, tool
+  version, layers baked; sources. The process's memory comes from the operating system
+  (`citybake_cli.process_memory`, standard library only): on Windows the working set and
+  its peak and the peak of private bytes (`GetProcessMemoryInfo`), on Linux the resident
+  set (`/proc/self/statm`) and its peak (`getrusage`), with no private peak; null elsewhere.
+  The system keeps one peak per process and never lowers it, so a chunk gives the peak so
+  far beside the resident memory after it, its own objects released. Measured on Tokyo's
+  set (2026-11-26): peak working set 1.30 GB, peak private bytes 2.20 GB, resident memory
+  after the four chunks 0.35, 0.41, 0.47 and 0.52 GB.
   Sums of floating-point numbers that reach the report (water areas, wall lengths) are taken
   with `math.fsum`, which does not depend on the order NumPy chooses.
 - **Notice** (`NOTICE.txt` of a set or strip): the ODbL notice with its link; that each tile
@@ -1580,8 +1600,9 @@ the reference), of planar length in degrees, and of length in the area's project
   as they were and removes the partial folder.
 - The report of a set (Bake, Report) gives the size warning's figures (km², tiles, chunks,
   estimated memory per chunk and time, distortion, with their source) under `estimate`,
-  beside `measured`: the largest chunk's tracemalloc peak and the total time; and every
-  chunk's estimate beside its own time and peaks.
+  beside `measured`: the process's peak resident memory (and with `--trace-memory` the
+  largest chunk's tracemalloc peak, the figure the estimates were calibrated from) and the
+  total time; and every chunk's estimate beside its own time and memory.
 - **The size warning** (`citybake_cli.warning`). Before a fetch's first request and before
   a bake reads its first raw row, the command prints for each area one line to standard
   error, `citybake: warning: area <name>: ...`, and goes on; no area is refused for its
@@ -1847,3 +1868,5 @@ the reference), of planar length in degrees, and of length in the area's project
 | 2026-11-25 | Ties of the joined file's order are broken by the first piece in the order of the tiles, not by Overture id | The joined file must not depend on whether the set was baked with `--ids`; for buildings and points the two orders are the same, since features of one box centre lie in one tile whose order breaks ties by id |
 | 2026-11-25 | A joined line loses its key only when its key gives one row from the line's start to an own end | A part of a line wholly outside the set cannot be seen in the tiles; a row that does not begin at distance 0 keeps its key and distance |
 | 2026-11-25 | After a join in the bake without `keep_tiles`, a grid strip keeps the tiles other areas list | Grid tiles are shared by every area of a strip |
+| 2026-11-26 | Python's allocations are traced only with `--trace-memory`; the reports always give the process's memory as the operating system counts it | The tracer slowed Tokyo's bake from 37.8 to 131.5 s and sees Python's allocator only; a flag rather than a setting, as `bake.toml` goes into the notice and the index |
+| 2026-11-26 | The two height searches stay on NumPy arrays, and the JSON copies of a segment are parsed row by row | Measured without the tracer: on lists copied from the arrays the eight searches of Tokyo's set took 1.7 to 1.8 s against 1.2 s, as they visit few nodes; one parse per column saved at most 0.2 s of Tokyo's 38 s and raised the peak of a segments bake by about 0.07 GB, the parsed connectors of a chunk held at once |

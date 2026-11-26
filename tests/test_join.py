@@ -468,11 +468,39 @@ def small_setup(root: Path, **output: bool) -> dict[str, Any]:
     return {"data": data, "areas": areas, "settings": settings}
 
 
-def bake_small(setup: dict[str, Any], key: str = "small") -> int:
+def bake_small(setup: dict[str, Any], key: str = "small", *extra: str) -> int:
     return main(
         ["bake", key, "--data-dir", str(setup["data"]), "--areas-dir", str(setup["areas"])]
-        + ["--settings", str(setup["settings"])]
+        + ["--settings", str(setup["settings"]), *extra]
     )
+
+
+def test_joined_in_the_bake_traced(tmp_path: Path) -> None:
+    """Scenario: Joined in the bake."""
+    setup = small_setup(tmp_path, join=True, keep_tiles=True)
+    assert bake_small(setup, "small", "--trace-memory") == 0
+    report = json.loads((setup["data"] / "baked" / "small.report.json").read_text("utf-8"))
+    assert report["memory"]["tracemalloc_peak"] > 0
+    assert report["tile_set_report"]["memory"]["tracemalloc_peak"] > 0
+    assert report["memory"]["arrow_pool_peak"] >= 0
+
+
+def test_join_traced_on_request(tokyo: dict[str, Any], tmp_path: Path) -> None:
+    """Python's allocations are traced in a join only with --trace-memory; the joined file,
+    its notice and its id file have the same bytes either way."""
+    data = tmp_path / "data"
+    shutil.copytree(tokyo["folder"], data / "baked" / "tokyo")
+    common = ["--data-dir", str(data), "--settings", str(REPO / "bake.toml"), "--ids"]
+    assert main(["join", "tokyo", *common, "--trace-memory"]) == 0
+    for name in ("tokyo.city.parquet", "tokyo.NOTICE.txt", "tokyo.ids.tsv"):
+        assert (data / "baked" / name).read_bytes() == (tokyo["baked"] / name).read_bytes()
+    traced = json.loads((data / "baked" / "tokyo.report.json").read_text(encoding="utf-8"))
+    assert traced["memory"]["tracemalloc_peak"] > 0
+    assert "tracemalloc_peak" not in tokyo["report"]["memory"]
+    for report in (traced, tokyo["report"]):
+        memory = report["memory"]
+        if memory["process_peak_resident"] is not None:
+            assert memory["process_peak_resident"] > 0
 
 
 def test_joined_file_with_the_tiles_kept(tmp_path: Path) -> None:

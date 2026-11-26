@@ -43,7 +43,7 @@ def folders(tmp_path: Path) -> tuple[Path, Path]:
                 **report,
                 "steps_seconds": {"read": 1.5},
                 "total_seconds": 3.0,
-                "memory": {"tracemalloc_peak": 5},
+                "memory": {"process_peak_resident": 5, "tracemalloc_peak": 5},
                 "figures": {"segments": {"placement_error_m": 0.02}},
             }
         ),

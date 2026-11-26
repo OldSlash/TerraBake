@@ -60,6 +60,7 @@ from citybake_cli import __version__
 from citybake_cli.areas import Area, area_tiles
 from citybake_cli.errors import CliError
 from citybake_cli.fetch import covers, fetch_region, measuring_pool, outline_record
+from citybake_cli.process_memory import process_memory
 from citybake_cli.raw_read import ReadFigures, joined_raw, raw_from_table, read_region, region_box
 from citybake_cli.tile_set import (
     CITY,
@@ -482,6 +483,17 @@ def check_strip(
 
 # ------------------------------------------------------------------------------ the bake
 
+MEMORY_NOTE = (
+    "the largest peak of a chunk in Arrow's allocator; the process's peaks as the operating "
+    "system counts them (resident: working set on Windows, resident set on Linux; private: "
+    "private bytes on Windows), null where the system gives none"
+)
+TRACED_NOTE = "; with --trace-memory the largest peak of a chunk in Python's tracemalloc"
+
+
+def _mib(value: int | None) -> str:
+    return "unknown" if value is None else f"{value / 2**20:.0f} MiB"
+
 
 @dataclass
 class TileRecord:
@@ -505,6 +517,7 @@ class SetBake:
     table: Mapping[str, Credit]
     attribution: Mapping[str, str]
     log: Callable[[str], None] = print
+    trace_memory: bool = False
     totals: dict[str, LayerTotals] = field(default_factory=dict)
     sizes: SizeTotals = field(default_factory=SizeTotals)
     sources: SourceTotals = field(default_factory=SourceTotals)
@@ -599,21 +612,26 @@ class SetBake:
         )
 
     def run(self, chunks: Sequence[Chunk], estimates: Mapping[str, Any]) -> dict[str, Any]:
-        """Bake every chunk into the partial folder; return the report."""
+        """Bake every chunk into the partial folder; return the report. Python's allocations
+        are traced only with `trace_memory`: the tracer slows the bake several times."""
         timer = StepTimer()
         started = time.perf_counter()
         previous = pa.default_memory_pool()
-        tracemalloc.start()
+        tracing = self.trace_memory and not tracemalloc.is_tracing()
+        if tracing:
+            tracemalloc.start()
         try:
             for number, chunk in enumerate(chunks):
                 self._chunk(number, chunk, timer, previous)
         finally:
-            tracemalloc.stop()
+            if tracing:
+                tracemalloc.stop()
             pa.set_memory_pool(previous)
         return self._report(chunks, timer, time.perf_counter() - started, estimates)
 
     def _chunk(self, number: int, chunk: Chunk, timer: StepTimer, previous: pa.MemoryPool) -> None:
-        tracemalloc.reset_peak()
+        if self.trace_memory:
+            tracemalloc.reset_peak()
         pool = measuring_pool(previous)
         pa.set_memory_pool(pool)
         t0 = time.perf_counter()
@@ -635,7 +653,9 @@ class SetBake:
         for name, layer in result.layers.items():
             self.totals.setdefault(name, LayerTotals()).add(layer, deduplicated(name))
         seconds = time.perf_counter() - t0
-        _, peak = tracemalloc.get_traced_memory()
+        traced: dict[str, int] = {}
+        if self.trace_memory:
+            traced["tracemalloc_peak"] = int(tracemalloc.get_traced_memory()[1])
         memory, estimated_seconds = chunk.estimate(margin)
         entry: dict[str, Any] = {
             "number": number,
@@ -652,15 +672,21 @@ class SetBake:
             },
             "estimate": {"memory_bytes": round(memory), "seconds": round(estimated_seconds, 1)},
             "total_seconds": round(seconds, 3),
-            "memory": {
-                "tracemalloc_peak": int(peak),
-                "arrow_pool_peak": int(pool.max_memory() or 0),
-            },
+        }
+        del result
+        # after the chunk's own objects are gone: what the bake keeps between chunks
+        process = process_memory()
+        entry["memory"] = {
+            **traced,
+            "arrow_pool_peak": int(pool.max_memory() or 0),
+            "resident_after": process["resident"],
+            "peak_resident_so_far": process["peak_resident"],
         }
         self.chunk_entries.append(entry)
         self.log(
             f"{self.area.key}: chunk {number + 1}, {len(chunk.tiles)} tiles, {seconds:.1f} s, "
-            f"peak {peak / 2**20:.0f} MiB"
+            f"resident {_mib(process['resident'])}, peak so far {_mib(process['peak_resident'])}"
+            + (f", tracemalloc peak {_mib(traced['tracemalloc_peak'])}" if traced else "")
         )
 
     # -------------------------------------------------------------------- the report
@@ -693,8 +719,22 @@ class SetBake:
         estimates: Mapping[str, Any],
     ) -> dict[str, Any]:
         accounting, figures = self.layer_figures()
-        peaks = [c["memory"]["tracemalloc_peak"] for c in self.chunk_entries]
         arrow = [c["memory"]["arrow_pool_peak"] for c in self.chunk_entries]
+        process = process_memory()
+        memory: dict[str, Any] = {}
+        measured: dict[str, Any] = {"process_peak_resident": process["peak_resident"]}
+        if self.trace_memory:
+            peak = max((c["memory"]["tracemalloc_peak"] for c in self.chunk_entries), default=0)
+            memory["tracemalloc_peak"] = peak
+            measured["largest_chunk_tracemalloc_peak"] = peak
+        memory.update(
+            {
+                "arrow_pool_peak": max(arrow, default=0),
+                "process_peak_resident": process["peak_resident"],
+                "process_peak_private": process["peak_private"],
+                "note": MEMORY_NOTE + (TRACED_NOTE if self.trace_memory else ""),
+            }
+        )
         grids = {c.grid.strip: c.grid for c in chunks}
         overhangs = [r.entry["overhang_m"] for r in self.records]
         return {
@@ -724,24 +764,14 @@ class SetBake:
             "sizes": self.sizes.result(self.tiles_km2()),
             "chunks": self.chunk_entries,
             "estimate": dict(estimates),
-            "measured": {
-                "memory": {"largest_chunk_tracemalloc_peak": max(peaks, default=0)},
-                "total_seconds": round(total, 3),
-            },
+            "measured": {"memory": measured, "total_seconds": round(total, 3)},
             "steps_seconds": {
                 name: round(timer.seconds[name], 4)
                 for name in ("read", *STEP_ORDER)
                 if name in timer.seconds
             },
             "total_seconds": round(total, 3),
-            "memory": {
-                "tracemalloc_peak": max(peaks, default=0),
-                "arrow_pool_peak": max(arrow, default=0),
-                "note": (
-                    "the largest peak of a chunk, in Python's tracemalloc and in Arrow's "
-                    "allocator; not resident size"
-                ),
-            },
+            "memory": memory,
             "sources": self.sources.result(self.table),
         }
 
@@ -968,18 +998,30 @@ def bake_area(
     layers: Sequence[str] | None = None,
     write_ids: bool = False,
     log: Callable[[str], None] = print,
+    trace_memory: bool = False,
 ) -> tuple[Path, dict[str, Any]]:
     """Bake an area from a fetch folder (a release folder with its manifest) into tiles
     under `baked` (`data/baked/`); return the set folder (point mode) or the grid folder,
     and the report. Checks the fetch's cover and the set's index before reading any raw
-    row, prints the size warning, and leaves the set or strips as they were on a failure."""
+    row, prints the size warning, and leaves the set or strips as they were on a failure.
+    With `trace_memory` the report also gives Python's allocation peaks."""
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     wanted = list(LAYERS) if not layers else list(layers)
     tiles = settings.tiles
     found = area_tiles(area, tiles, settings.unit_m)
     check_cover(area, folder, manifest, settings)
     bake = SetBake(
-        area, folder, manifest, baked, settings, wanted, write_ids, table, attribution, log
+        area,
+        folder,
+        manifest,
+        baked,
+        settings,
+        wanted,
+        write_ids,
+        table,
+        attribution,
+        log,
+        trace_memory,
     )
     if tiles.mode == "point":
         check_index(set_folder(baked, area.key), found[0][0], settings, f"area {area.key}")
