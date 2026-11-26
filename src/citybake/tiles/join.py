@@ -56,7 +56,7 @@ import shapely
 from shapely.errors import GEOSException
 
 from citybake import ieeemath
-from citybake.blocks import BlockGrid, assign_blocks, sort_order
+from citybake.blocks import BlockGrid, assign_blocks, order_keys, sort_order
 from citybake.errors import CitybakeError
 from citybake.geometry import (
     POLYGON,
@@ -352,11 +352,11 @@ class _Lines:
             runs.append(run)
         return runs
 
-    def join(self) -> JoinedLayer:
-        src = self.src
-        uncut = np.flatnonzero(~self.keyed)
+    def built(self, rows: Sequence[int]) -> list[tuple[int, _Run, bool]]:
+        """The keyed rows given joined key by key, keys in ascending order: per joined row
+        its key, its run and whether it is the line joined at every cut."""
         groups: dict[int, list[int]] = defaultdict(list)
-        for row in np.flatnonzero(self.keyed).tolist():
+        for row in rows:
             groups[int(self.key[row])].append(int(row))
         built: list[tuple[int, _Run, bool]] = []
         for key in sorted(groups):
@@ -370,6 +370,12 @@ class _Lines:
                     and int(self.cut_end[end]) == CUT_NONE
                 )
                 built.append((key, run, whole))
+        return built
+
+    def join(self) -> JoinedLayer:
+        src = self.src
+        uncut = np.flatnonzero(~self.keyed)
+        built = self.built(np.flatnonzero(self.keyed).tolist())
         copied = take_layer(src, uncut)
         joined = self._assemble(built)
         layer = concat_layers(src.code, [copied, joined])
@@ -472,6 +478,37 @@ class _Lines:
             lists=lists,
             nulls={"line_key": whole.copy(), "piece_start_dm": whole.copy()},
         )
+
+
+@dataclass
+class KeysJoined:
+    """Line pieces of complete keys joined: the joined rows, per row its pieces (rows of
+    the pieces given) and the counts the layer's figures add up."""
+
+    layer: LayerArrays
+    pieces: list[list[int]]
+    joints: int
+    part_joints: int
+    whole: int
+    cut: int
+
+
+def join_line_keys(src: LayerArrays, unit_m: float) -> KeysJoined:
+    """Every piece of some keys of a line layer (every piece of each key, in the order of the
+    tiles) joined as `join_layer` joins them, key by key; the joined rows in key order."""
+    lines = _Lines(src, unit_m)
+    if not lines.keyed.all():
+        raise CitybakeError("a line piece to join has no key")
+    built = lines.built(list(range(src.feature_count)))
+    whole = sum(1 for _, _, w in built if w)
+    return KeysJoined(
+        lines._assemble(built),  # pyright: ignore[reportPrivateUsage]
+        [run.pieces for _, run, _ in built],
+        lines.joints,
+        lines.part_joints,
+        whole,
+        len(built) - whole,
+    )
 
 
 def _list_values(rows: list[np.ndarray]) -> ListValues:
@@ -607,6 +644,62 @@ def _merge_group(layer: LayerArrays, rows: list[int], edge: int) -> _Merged | No
     )
 
 
+Edge = tuple[int, int, int, int, int, int, int]
+
+
+def polygon_roots(found: Sequence[Edge]) -> dict[int, int]:
+    """Per polygon piece with an edge on a tile border (`border_edges`, rows numbered over
+    the set) the smallest row of its group: two pieces of one kind in two tiles sharing a
+    stretch of positive length of the border between them belong together, through any
+    number of tiles, as `join_layer` groups them."""
+    parent: dict[int, int] = {}
+
+    def find(item: int) -> int:
+        root = item
+        while parent.setdefault(root, root) != root:
+            root = parent[root]
+        while parent[item] != root:
+            parent[item], item = root, parent[item]
+        return root
+
+    by_line: dict[tuple[int, int, int], list[tuple[int, int, int, int]]] = defaultdict(list)
+    for axis, line, kind, lo, hi, side, row in found:
+        by_line[(axis, line, kind)].append((lo, hi, side, row))
+        find(row)
+    for key in sorted(by_line):
+        active: list[tuple[int, int, int]] = []  # (to, side, row)
+        for lo, hi, side, row in sorted(by_line[key]):
+            active = [entry for entry in active if entry[0] > lo]
+            for _, other_side, other in active:
+                if other_side != side:
+                    ra, rb = find(other), find(row)
+                    if ra != rb:
+                        parent[max(ra, rb)] = min(ra, rb)
+            active.append((hi, side, row))
+    return {row: find(row) for row in parent}
+
+
+def merge_polygon_group(src: LayerArrays, edge: int) -> tuple[LayerArrays, list[list[int]]] | None:
+    """The pieces of one group (rows in the order of the tiles) merged as `join_layer` merges
+    a group: the polygons, each of the kind of the group's first piece, and per polygon its
+    pieces (rows of `src`); None when the union fails or gives an invalid ring."""
+    result = _merge_group(src, list(range(src.feature_count)), edge)
+    if result is None:
+        return None
+    count = len(result.owners)
+    layer = LayerArrays(
+        code=src.code,
+        block=np.zeros(count, dtype=np.int64),
+        kind=np.full(count, int(src.kind[0]), dtype=np.int64),
+        part_offsets=offsets_from_counts(result.ring_counts),
+        vertex_offsets=offsets_from_counts(result.vertex_counts),
+        x=result.x,
+        y=result.y,
+        roles=result.roles,
+    )
+    return layer, result.owners
+
+
 def _join_polygons(
     src: LayerArrays, tile_i: np.ndarray, tile_j: np.ndarray, edge: int
 ) -> JoinedLayer:
@@ -711,6 +804,26 @@ def join_layer(
         )
         return _join_polygons(src, tile_i, tile_j, edge)
     raise CitybakeError(f"no join rule for layer code {code}")
+
+
+def block_keys(
+    layer: LayerArrays, grid: BlockGrid
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Per feature of a joined layer its block (the whole-map block for one wider or taller
+    than a block) and the keys of the format's order, each the feature's own: whether it
+    lies in the whole-map block, the block's Morton code, the Morton code inside the block.
+    Sorting by these and then by the ties of `in_blocks` gives `in_blocks`' order."""
+    geometry = FlatGeometry(
+        source_index=np.arange(layer.feature_count, dtype=np.int64),
+        part_offsets=np.asarray(layer.part_offsets, dtype=np.int64),
+        vertex_offsets=np.asarray(layer.vertex_offsets, dtype=np.int64),
+        x=np.asarray(layer.x, dtype=np.int64),
+        y=np.asarray(layer.y, dtype=np.int64),
+        roles=np.asarray(layer.roles, dtype=np.uint8),
+    )
+    index, bx, by, cx, cy = assign_blocks(geometry, grid)
+    whole, code, local = order_keys(index, bx, by, cx, cy, grid)
+    return np.asarray(index, dtype=np.int64), whole, code, local
 
 
 def in_blocks(

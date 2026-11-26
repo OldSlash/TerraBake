@@ -78,6 +78,18 @@ def size_figures(
     """Bytes per layer and per column, raw and stored, and per feature, vertex and km² of the
     file's extent (a tile's own square)."""
     metadata = pq.ParquetFile(pa.BufferReader(data)).metadata
+    return size_figures_of(metadata, len(data), city_vertices, city_features, header)
+
+
+def size_figures_of(
+    metadata: Any,
+    size: int,
+    city_vertices: dict[str, int],
+    city_features: dict[str, int],
+    header: dict[str, Any],
+) -> dict[str, Any]:
+    """`size_figures` of a file of `size` bytes from its Parquet metadata, without its
+    bytes."""
     layers: dict[str, dict[str, Any]] = {}
     stored_total = 0
     for index, group in enumerate(header["row_groups"]):
@@ -107,13 +119,13 @@ def size_figures(
         return round(entry["stored"] / entry[key], 3)
 
     return {
-        "file_bytes": len(data),
-        "header_bytes": len(data) - stored_total,
+        "file_bytes": size,
+        "header_bytes": size - stored_total,
         "layers": layers,
         "bytes_per_building": per("buildings", "features"),
         "bytes_per_building_vertex": per("buildings", "vertices"),
         "bytes_per_line_vertex": per("segments", "vertices"),
-        "bytes_per_km2": round(len(data) / km2, 1),
+        "bytes_per_km2": round(size / km2, 1),
     }
 
 

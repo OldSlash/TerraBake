@@ -113,12 +113,27 @@ def sort_order(
     """The file order: blocks along the Morton curve, the whole-map block last; inside a
     block the Morton curve of the box centres' offsets from the block's corner (from the
     grid's corner for the whole-map block); ties by `keys`."""
+    whole, block_code, local = order_keys(index, bx, by, cx, cy, grid)
+    return np.lexsort((keys, local, block_code, whole))
+
+
+def order_keys(
+    index: np.ndarray,
+    bx: np.ndarray,
+    by: np.ndarray,
+    cx: np.ndarray,
+    cy: np.ndarray,
+    grid: BlockGrid,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Per feature the keys of the file order, each the feature's own: whether it lies in
+    the whole-map block, its block's Morton code, and the Morton code of its box centre's
+    offset from the block's corner."""
     whole = index == WHOLE_MAP
     b = grid.block_units
     corner_x = (grid.first[0] + np.where(whole, 0, bx)) * b
     corner_y = (grid.first[1] + np.where(whole, 0, by)) * b
     local = morton(np.maximum(cx - corner_x, 0), np.maximum(cy - corner_y, 0))
-    return np.lexsort((keys, local, morton(bx, by), whole))
+    return whole, morton(bx, by), local
 
 
 def block_order(
