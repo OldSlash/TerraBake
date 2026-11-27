@@ -66,8 +66,9 @@ file, and each of its elevation sources keeps its own licence.
   grid points it gave, and holds a credit line built from those credits. The credits are
   not written by hand: they come from one table in the tool,
   `src/citybake_cli/terrain_sources.toml`, worded as each producer asks (GSI's terms of
-  use, the U.S. Geological Survey's credit page, the licence of the Copernicus DEM), with
-  the page each wording follows.
+  use, the U.S. Geological Survey's credit page, the licence of the Copernicus DEM, the
+  Environment Agency's page of its LIDAR terrain model of England), with the page each
+  wording follows.
 - Beside a set's `index.json` the tool writes `terrain.NOTICE.txt`, covering every terrain
   tile the index lists, and beside a joined terrain file `<area>.terrain.NOTICE.txt`: each
   source with its licence, credit, kind and point count (each point counted once), anything
@@ -78,6 +79,27 @@ file, and each of its elevation sources keeps its own licence.
   joined terrain file with its own notice next to it.
 - A map shown with terrain credits the city files' sources and the terrain files' sources,
   where the people who see it look for credits.
+
+## Commercial use
+
+The files may go into a commercial product, under the duties above. The tool ships every
+licence and credit with the data it bakes (headers and notice files); the product that
+shows the data shows the credits, where its users look for credits (a credits screen or a
+menu is enough; the map itself need not carry them).
+
+- City files and tiles: ODbL 1.0 allows commercial use; its share-alike is met by handing
+  on the files open with their notices, as said above.
+- Terrain from the Environment Agency's LIDAR terrain model of England (source
+  `ukengland`): the Open Government Licence v3.0 allows commercial use, also inside a
+  product. Its duties: the Environment Agency's credit, where possible a link to the
+  licence, and no suggestion of official status or endorsement. It asks no share-alike.
+- Terrain through Mapterhorn: Mapterhorn states the licences of its sources, but none of
+  its own for the tiles it makes from them, and nothing about commercial use of those tiles.
+  Before a commercial release that ships terrain from Mapterhorn's tiles, either get
+  Mapterhorn's confirmation in writing or take the heights from the sources themselves.
+- Every other elevation source keeps the licence its entry in
+  `src/citybake_cli/terrain_sources.toml` names; check it before a commercial release that
+  ships it.
 
 ## No map data in this repository
 

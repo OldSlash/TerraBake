@@ -1258,15 +1258,18 @@ def run_join(
     log: Callable[[str], None] = print,
     terrain_settings_path: Path | None = None,
     trace_memory: bool = False,
+    baked_dir: Path | None = None,
 ) -> Path:
     """`citybake join <area>`: the tiles of the area in the bake settings' tile mode, the
     city tiles into the joined city file and, when the set holds terrain tiles, those into
-    the joined terrain file. A set with terrain tiles and no city tiles joins its terrain."""
+    the joined terrain file. A set with terrain tiles and no city tiles joins its terrain.
+    `baked_dir` is the folder of the tiles and the joined files, `<data_dir>/baked` by
+    default."""
     from citybake_cli.bake import load_attribution, load_settings
     from citybake_cli.terrain_join import has_terrain, join_terrain
 
     settings = load_settings(settings_path)
-    baked = data_dir / "baked"
+    baked = baked_dir if baked_dir is not None else data_dir / "baked"
     terrain = has_terrain(baked, area_key, settings.tiles.mode)
     path: Path | None = None
     if not terrain or _has_city(baked, area_key, settings.tiles.mode):

@@ -21,6 +21,16 @@ def _add_dirs(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_baked_dir(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--baked-dir",
+        type=Path,
+        default=None,
+        help="folder of the baked files (default: <data-dir>/baked); the raw data stays in "
+        "<data-dir>/raw",
+    )
+
+
 def _area_keys(args: argparse.Namespace) -> list[str]:
     keys: list[str] = list(args.areas)
     if args.all:
@@ -211,6 +221,7 @@ def _configure_bake(parser: argparse.ArgumentParser) -> None:
         ),
     )
     _add_dirs(parser)
+    _add_baked_dir(parser)
 
 
 def _add_trace_memory(parser: argparse.ArgumentParser) -> None:
@@ -238,6 +249,7 @@ def _run_bake(args: argparse.Namespace) -> int:
             areas_dir=args.areas_dir,
             trace_memory=args.trace_memory,
             workers=args.workers,
+            baked_dir=args.baked_dir,
         )
     return 0
 
@@ -262,6 +274,7 @@ def _configure_join(parser: argparse.ArgumentParser) -> None:
     )
     _add_trace_memory(parser)
     _add_dirs(parser)
+    _add_baked_dir(parser)
 
 
 def _run_join(args: argparse.Namespace) -> int:
@@ -275,6 +288,7 @@ def _run_join(args: argparse.Namespace) -> int:
             write_ids=args.ids,
             terrain_settings_path=args.terrain_settings,
             trace_memory=args.trace_memory,
+            baked_dir=args.baked_dir,
         )
     return 0
 
@@ -292,6 +306,7 @@ def _configure_bake_terrain(parser: argparse.ArgumentParser) -> None:
         help="bake settings: [tiles], [output] and the tool's source (bake.toml)",
     )
     _add_dirs(parser)
+    _add_baked_dir(parser)
 
 
 def _run_bake_terrain(args: argparse.Namespace) -> int:
@@ -300,7 +315,14 @@ def _run_bake_terrain(args: argparse.Namespace) -> int:
 
     settings = load_terrain_settings(args.settings)
     for key in _area_keys(args):
-        run_terrain_bake(key, args.data_dir, settings, args.bake_settings, areas_dir=args.areas_dir)
+        run_terrain_bake(
+            key,
+            args.data_dir,
+            settings,
+            args.bake_settings,
+            areas_dir=args.areas_dir,
+            baked_dir=args.baked_dir,
+        )
     return 0
 
 
@@ -322,6 +344,31 @@ def _run_stats(args: argparse.Namespace) -> int:
     figures = terrain_stats_of(data) if is_terrain(data) else stats_of(data)
     sys.stdout.write(json.dumps(figures, indent=1) + chr(10))
     return 0
+
+
+def _configure_serve(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--port", type=int, default=8000, help="port (8000)")
+    parser.add_argument(
+        "--bind", default="127.0.0.1", help="loopback address to listen on (127.0.0.1)"
+    )
+    parser.add_argument(
+        "--areas-dir",
+        type=Path,
+        action="append",
+        default=None,
+        help="an area folder; give it again for more (areas and data/areas-extra)",
+    )
+    parser.add_argument(
+        "--data-dir", type=Path, default=Path("data"), help="folder of local data (data)"
+    )
+
+
+def _run_serve(args: argparse.Namespace) -> int:
+    from citybake_cli.serve import serve
+
+    return serve(
+        port=args.port, bind=args.bind, area_folders=args.areas_dir, data_dir=args.data_dir
+    )
 
 
 COMMANDS: tuple[Command, ...] = (
@@ -372,5 +419,11 @@ COMMANDS: tuple[Command, ...] = (
         help="print the size figures of a city file or a terrain file",
         configure=_configure_stats,
         run=_run_stats,
+    ),
+    Command(
+        name="serve",
+        help="serve the repository and the bake API on a loopback address",
+        configure=_configure_serve,
+        run=_run_serve,
     ),
 )

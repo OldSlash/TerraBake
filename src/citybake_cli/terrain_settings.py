@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from citybake.settings import SettingInfo, SettingRule
 from citybake_cli.errors import CliError
 
 PROVIDER_NAMES = ("gsi", "mapterhorn")
@@ -195,7 +196,8 @@ def terrain_settings_from(data: Mapping[str, Any]) -> TerrainSettings:
     requests = _keys(data["requests"], "requests", ("at_a_time", "timeout_s"))
     cell = _positive(grid["cell_m"], "grid.cell_m")
     block = _positive(grid["block_m"], "grid.block_m")
-    k = round(block / cell)
+    ratio = block / cell
+    k = round(ratio) if math.isfinite(ratio) else 0  # a spacing too small to divide by
     if k < 1 or abs(k * cell - block) > 1e-9 * block:
         raise CliError(
             f"terrain settings: grid.block_m {block:g} is not a whole multiple of "
@@ -213,6 +215,82 @@ def terrain_settings_from(data: Mapping[str, Any]) -> TerrainSettings:
         timeout_s=_positive(requests["timeout_s"], "requests.timeout_s"),
         providers=tuple(_provider(p, i) for i, p in enumerate(providers)),
     )
+
+
+REQUIRED: dict[str, Any] = {"when_left_out": None, "may_be_left_out": False}
+
+# The description of every key of `terrain.toml` (`citybake.settings.SettingInfo`); every key
+# is required.
+TERRAIN_SETTINGS: tuple[SettingInfo, ...] = (
+    SettingInfo(
+        "grid.cell_m",
+        "number",
+        "distance between grid points, counted from the system's origin",
+        "m",
+        minimum=0.0,
+        minimum_open=True,
+        in_header=True,
+        **REQUIRED,
+    ),
+    SettingInfo(
+        "grid.height_unit_m",
+        "number",
+        "heights are stored as whole multiples of this",
+        "m",
+        minimum=0.0,
+        minimum_open=True,
+        in_header=True,
+        **REQUIRED,
+    ),
+    SettingInfo(
+        "grid.block_m",
+        "number",
+        "edge of a square block of points of a joined terrain file",
+        "m",
+        minimum=0.0,
+        minimum_open=True,
+        in_header=True,
+        **REQUIRED,
+    ),
+    SettingInfo(
+        "grid.zstd_level",
+        "whole",
+        "zstd level of the terrain file",
+        minimum=1,
+        maximum=19,
+        in_header=True,
+        **REQUIRED,
+    ),
+    SettingInfo(
+        "requests.at_a_time",
+        "whole",
+        "tile requests sent at the same time",
+        minimum=1,
+        maximum=32,
+        **REQUIRED,
+    ),
+    SettingInfo(
+        "requests.timeout_s",
+        "number",
+        "seconds before a request without an answer counts as a network error",
+        "s",
+        minimum=0.0,
+        minimum_open=True,
+        **REQUIRED,
+    ),
+    SettingInfo(
+        "providers",
+        "providers",
+        "elevation providers in order: the first whose boxes hold an area's box is used",
+        **REQUIRED,
+    ),
+)
+
+TERRAIN_RULES: tuple[SettingRule, ...] = (
+    SettingRule(
+        ("grid.block_m", "grid.cell_m"), "the block edge must be a whole multiple of the spacing"
+    ),
+)
 
 
 def load_terrain_settings(path: Path) -> TerrainSettings:
