@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from citybake.settings import SettingInfo, SettingRule
 from citybake_cli.errors import CliError
 
 # AWS error names of a transient failure, as pyarrow writes them into an OSError's text
@@ -133,6 +134,73 @@ def fetch_settings_from(data: Mapping[str, Any]) -> FetchSettings:
             for key in TIMEOUT_KEYS
         },
     )
+
+
+_DEFAULT = FetchSettings()
+
+# The description of every key of `fetch.toml` (`citybake.settings.SettingInfo`).
+FETCH_SETTINGS: tuple[SettingInfo, ...] = (
+    SettingInfo(
+        "retries.client_attempts",
+        "whole",
+        "attempts per request to the bucket by the S3 client",
+        minimum=1,
+        when_left_out=_DEFAULT.client_attempts,
+    ),
+    SettingInfo(
+        "retries.type_retries",
+        "whole",
+        "reads of one type again after a network error",
+        minimum=0,
+        when_left_out=_DEFAULT.type_retries,
+    ),
+    SettingInfo(
+        "retries.catalog_retries",
+        "whole",
+        "reads of the release catalogue again after a network error",
+        minimum=0,
+        when_left_out=_DEFAULT.catalog_retries,
+    ),
+    SettingInfo(
+        "retries.pauses_s",
+        "numbers",
+        "seconds before retry 1, 2, 3 and so on; the last pause repeats",
+        "s",
+        minimum=0.0,
+        when_left_out=list(_DEFAULT.pauses_s),
+    ),
+    SettingInfo(
+        "timeouts.catalog_s",
+        "number",
+        "seconds for the catalogue read; 0 for no limit",
+        "s",
+        minimum=0.0,
+        when_left_out=_DEFAULT.catalog_s,
+    ),
+    SettingInfo(
+        "timeouts.s3_connect_s",
+        "number",
+        "seconds for the S3 client to connect; 0 for the client's own",
+        "s",
+        minimum=0.0,
+        when_left_out=_DEFAULT.s3_connect_s,
+    ),
+    SettingInfo(
+        "timeouts.s3_request_s",
+        "number",
+        "seconds for the S3 client to finish a request; 0 for the client's own",
+        "s",
+        minimum=0.0,
+        when_left_out=_DEFAULT.s3_request_s,
+    ),
+)
+
+FETCH_RULES: tuple[SettingRule, ...] = (
+    SettingRule(
+        ("retries.pauses_s", "retries.type_retries", "retries.catalog_retries"),
+        "there must be at least one pause when there are retries",
+    ),
+)
 
 
 def load_fetch_settings(path: Path, *, required: bool) -> FetchSettings:

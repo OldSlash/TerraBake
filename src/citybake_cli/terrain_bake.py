@@ -660,7 +660,8 @@ def set_notice_text(
         lines.append(f"  credit: {source['credit']}")
         if entry.get("duties"):
             lines.append(f"  also: {entry['duties']}")
-        lines.append(f"  worded after: {entry['page']}")
+        own_date = f" (read on {entry['read']})" if entry.get("read") else ""
+        lines.append(f"  worded after: {entry['page']}{own_date}")
     provider = part["provider"]
     lines += [
         f"- points without data (height 0): {counts.without_data}",
@@ -694,12 +695,14 @@ def set_notice_text(
             f"Box of area {key} (west, south, east, north, degrees): "
             + ", ".join(f"{float(v)}" for v in box)
         )
+    dated = any(table_entry(table, str(s["key"]))[1].get("read") for s in sources)
     lines += [
         "",
         "How these files were made:",
         f"- tool: citybake {part['tool']['version']}; its source: {tool_source or 'not stated'}",
         f"- settings: {json.dumps(part['settings'], sort_keys=True)}",
-        f"- credits worded after the pages above, read on {table_read}",
+        f"- credits worded after the pages above, read on {table_read}"
+        + (", or on the date a source gives" if dated else ""),
         "",
     ]
     return "\n".join(lines)
@@ -905,10 +908,12 @@ def run_terrain_bake(
     log: Callable[[str], None] = print,
     areas_dir: Path | None = None,
     chunk: int | None = None,
+    baked_dir: Path | None = None,
 ) -> Path:
     """Bake the terrain of one area as tiles beside its city tiles; with `[output] join`
     also the joined terrain file. Return the set folder, the strip folder, or the joined
-    file."""
+    file. `baked_dir` is the output folder, `<data_dir>/baked` by default; the terrain
+    fetch stays in `<data_dir>/raw`."""
     from citybake_cli.bake import load_settings
 
     bake = load_settings(bake_settings)
@@ -931,7 +936,7 @@ def run_terrain_bake(
     folder = latest_terrain(data_dir, area_key)
     table, table_read = load_source_table()
     fetch = open_fetch(folder, table)
-    baked = data_dir / "baked"
+    baked = baked_dir if baked_dir is not None else data_dir / "baked"
     last: Path = baked
     for grid, tiles in found:
         bake_grid_tiles(

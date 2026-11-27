@@ -1,0 +1,168 @@
+# Spec Delta
+
+## Purpose
+
+A local HTTP server that serves the repository's files as the viewer needs them and an API
+through which a page reads the settings, the area files and the presets, checks a run,
+starts it, follows it and stops it.
+
+## ADDED Requirements
+
+### Requirement: Serve command
+
+`citybake serve [--port N] [--bind ADDRESS] [--areas-dir DIR]... [--data-dir DIR]` SHALL
+start the server at the repository root, port 8000 and address 127.0.0.1 by default, and
+print the address of the viewer. `--areas-dir` may be given more than once; the area
+folders are `areas/` and `data/areas-extra/` by default.
+
+#### Scenario: Default start
+
+- **WHEN** `citybake serve` is run at the repository root
+- **THEN** it prints `http://127.0.0.1:8000/viewer/index.html` and answers there
+
+### Requirement: Loopback address only
+
+The server SHALL listen only on a loopback address; any other address SHALL be refused at
+start, naming it, with exit code 2.
+
+#### Scenario: Address of the network card
+
+- **WHEN** `citybake serve --bind 0.0.0.0` is run
+- **THEN** it exits with code 2 and a message that the server listens on a loopback
+  address only
+
+### Requirement: Files served as the standard server serves them
+
+Outside `/api/`, the server SHALL answer every request as `python -m http.server` at the
+repository root answers it: the same files, the same folder listings, the same status
+codes, so that the viewer works the same under both.
+
+#### Scenario: Folder listing
+
+- **WHEN** `/data/baked/` is asked of both servers over the same folder
+- **THEN** both answer with the same listing, and the viewer lists the same maps
+
+#### Scenario: Screenshots unchanged
+
+- **WHEN** every named view is shot with the page served by `citybake serve` and compared
+  with the accepted pictures of the last change that drew them
+- **THEN** no pixel differs
+
+### Requirement: Requests only from the server's own page
+
+A request SHALL be refused with status 403, naming the cause, when its `Host` is not a
+loopback name or address with the server's port, or when it asks to change anything (any
+method but `GET` and `HEAD`) with an `Origin` that is not the server's own or without
+JSON as its content type. The API SHALL send no header that lets other sites read it.
+
+#### Scenario: Another site posts a run
+
+- **WHEN** a page of another site in the same browser sends a run to the API
+- **THEN** the server answers 403, and no run starts
+
+#### Scenario: A name that points to the loopback address
+
+- **WHEN** a request arrives with `Host: example.test:8000`
+- **THEN** the server answers 403
+
+### Requirement: Answers of the API
+
+Every answer of the API SHALL be JSON. A refused request SHALL answer with a status of 400
+or above and an object holding the message and, when the message concerns a setting, its
+path.
+
+#### Scenario: Refused setting
+
+- **WHEN** a check asks for `bake.tiles.chunk = 0`
+- **THEN** the answer is 400 with the checks' message and the path `bake.tiles.chunk`
+
+### Requirement: Settings in the API
+
+The API SHALL give the description of every setting and command option with the values of
+the shipped files, as `bake-settings-description` defines them.
+
+#### Scenario: Settings read
+
+- **WHEN** the page asks for the settings
+- **THEN** it gets every key of the three files and every option of the five commands,
+  each with its description and value
+
+### Requirement: Area files in the API
+
+The API SHALL list the area files of every area folder (folder, key, name, outline as the
+file gives it, and the area's box), give one, and write or remove one in a folder under
+`data/`. An area SHALL be written only when the area checks accept it, as a file those
+checks read back to the same area. A key SHALL be lower-case letters, digits and hyphens.
+`areas/` SHALL be read only.
+
+#### Scenario: New area from a point
+
+- **WHEN** the page writes the area `lisbon-centre` of `data/areas-extra/` with the anchor
+  -9.139, 38.722 and the size 6000 × 6000 m
+- **THEN** `data/areas-extra/lisbon-centre.toml` holds `anchor = [-9.139, 38.722]` and
+  `size_m = [6000, 6000]`, and reading it back gives the same area
+
+#### Scenario: Test area written
+
+- **WHEN** the page asks to write `tokyo` of `areas/`
+- **THEN** the answer is 403 and the file is unchanged
+
+### Requirement: Presets in the API
+
+The API SHALL list the presets, give one, and save or remove one, saving only a preset that
+`bake-presets` accepts.
+
+#### Scenario: Preset saved and listed
+
+- **WHEN** the page saves the preset `graph` with `bake.segments.graph = true`
+- **THEN** `data/presets/graph.toml` holds it and the list of presets names `graph`
+
+### Requirement: Check before a run
+
+The API SHALL check a run without starting it, for area files or for an area given in the
+request and not yet written, and answer per area: its outline, its tiles' squares and the
+fetch region in degrees, its tiles per grid, its chunks, the size warning line the commands
+print, whether the newest fetch and terrain fetch cover the region and which release and
+date they are, and which outputs the run would replace.
+
+#### Scenario: Wider margin than fetched
+
+- **WHEN** Tokyo, fetched with the shipped margin of 3000 m, is checked with
+  `bake.tiles.margin_m = 6000`
+- **THEN** the answer says that the newest fetch does not cover the region and that the
+  fetch step needs `force`
+
+#### Scenario: Area not yet written
+
+- **WHEN** a check gives an area inline with the anchor -9.139, 38.722 and the size
+  2000 × 2000 m, and 1 km tiles in point mode
+- **THEN** the answer holds its outline, the four squares of its tiles and its fetch region
+  in degrees, and no area file is written
+
+#### Scenario: Set that would be replaced
+
+- **WHEN** Tokyo is checked with the output folder `data/baked/` that holds its set
+- **THEN** the answer names `data/baked/tokyo/` as an output the run replaces
+
+### Requirement: Elevation sources without credit named
+
+The check of a run SHALL name, per area with a terrain fetch, the elevation sources that
+fetch names (Mapterhorn's sources over the region, or the sources of GSI's levels) and those
+of them that the table of elevation credits lacks, on which a terrain bake stops.
+
+#### Scenario: Elevation source without credit
+
+- **WHEN** an area's newest terrain fetch names the sources `glo30`, `ukengland` and one the
+  table does not hold, and a run with `bake-terrain` is checked
+- **THEN** the answer lists the three sources and names the third as without credit
+
+### Requirement: Runs in the API
+
+The API SHALL start a run as `bake-runs` defines it and answer with its name, list the
+runs, give a run's state and steps, give its output from a byte offset on, and stop a run.
+
+#### Scenario: Output followed
+
+- **WHEN** the page asks for a running run's output from offset 0 and then from the offset
+  the answer gave
+- **THEN** the second answer holds only the output written since the first

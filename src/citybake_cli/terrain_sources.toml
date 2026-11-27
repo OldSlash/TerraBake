@@ -7,7 +7,8 @@
 # Per source: name, producer, kind (bare-earth: the ground without buildings and trees;
 # surface: roofs and treetops included), datum (what a height is measured from), licence,
 # credit (the words that go into the attribution), duties (anything else the licence asks
-# of whoever hands the file on; may be empty), and page (where the wording comes from).
+# of whoever hands the file on; may be empty), and page (where the wording comes from); an
+# entry read later than the table gives its own `read` date.
 
 read = "2026-11-24"
 
@@ -85,6 +86,18 @@ licence = "Public domain (U.S. Government work)"
 credit = "Credit: U.S. Geological Survey"
 duties = ""
 page = "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits"
+
+[sources."ukengland"]
+name = "Environment Agency LIDAR Composite Digital Terrain Model, 1 m, through Mapterhorn"
+producer = "Environment Agency"
+kind = "bare-earth"
+datum = "Ordnance Datum Newlyn, through OSTN15"
+resolution_m = 1.0
+licence = "Open Government Licence v3.0"
+credit = "© Environment Agency copyright and/or database right 2022. All rights reserved."
+duties = "Where possible, link to the Open Government Licence v3.0 (https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/). Do not suggest any official status, or that the Environment Agency endorses the use of the data."
+page = "https://environment.data.gov.uk/dataset/13787b9a-26a4-4775-8523-806d13af58fc"
+read = "2026-11-27"
 
 [sources."glo30"]
 name = "Copernicus DEM GLO-30, through Mapterhorn"

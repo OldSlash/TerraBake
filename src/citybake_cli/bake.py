@@ -148,13 +148,16 @@ def run_bake(
     areas_dir: Path | None = None,
     trace_memory: bool = False,
     workers: int = 1,
+    baked_dir: Path | None = None,
 ) -> Path:
     """Bake one area by tiles; return its set folder (point mode) or `data/baked/grid/`
     (grid mode), or with `[output] join` the joined file. The outline comes from the area
     file in `areas_dir` when it holds the area, else from the outline the fetch recorded,
     else from the fetch's box. With `trace_memory` the bake, and its join with `[output]
     join`, trace Python's allocations for their reports. With `workers` above 1 that many
-    chunks are baked at once in separate processes; the files do not change."""
+    chunks are baked at once in separate processes; the files do not change. `baked_dir`
+    is the output folder, `<data_dir>/baked` by default; the raw data stays in
+    `<data_dir>/raw`."""
     if workers < 1:
         raise CliError(f"--workers must be 1 or more, not {workers}")
     from citybake_cli.areas import area_tiles
@@ -178,7 +181,7 @@ def run_bake(
             )
     check_input(folder, manifest, wanted)
     table, attribution = load_attribution()
-    baked = data_dir / "baked"
+    baked = baked_dir if baked_dir is not None else data_dir / "baked"
     path, report = bake_area(
         area,
         folder,

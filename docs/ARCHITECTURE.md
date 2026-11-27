@@ -124,8 +124,13 @@ checks by reading the imports of every module.
   figures.
 - Must not depend on: anything that the libraries would need to import back.
 - Now: `--version`, `--help`, `--debug` and these subcommands:
+  - `--baked-dir DIR` of `bake`, `join` and `bake-terrain` (default `<data-dir>/baked`):
+    the folder every baked file is read from and written to; the raw data stays in
+    `<data-dir>/raw`, shared by every output folder. Every `data/baked/` below is that
+    folder. Without the option each command writes what it wrote before, where it wrote it.
+  - `python -m citybake_cli` runs the command line as `citybake` does (`__main__.py`).
   - `citybake bake <area>... | --all [--layers L,...] [--ids] [--settings bake.toml]
-    [--trace-memory] [--workers N]`: the area's newest fetch, checked against its manifest (every file's SHA-256, every
+    [--trace-memory] [--workers N] [--baked-dir DIR]`: the area's newest fetch, checked against its manifest (every file's SHA-256, every
     column the layers read, and a fetched box that holds the area's tiles widened by the
     margin), baked by tiles, chunk after chunk, into the area's tile set: in point mode
     `data/baked/<area>/` (`tiles/<i>_<j>.city.parquet`, `tiles/<i>_<j>.sources.parquet`,
@@ -1459,6 +1464,87 @@ of an area exists only as the join of its tiles.
   recursively, every file by SHA-256 and the reports without their times, memory peaks and
   `placement_error_m`.
 
+## Runs
+
+`citybake_cli.runs` runs the five steps for chosen areas and settings, for the bake server.
+
+- **A run** names its areas, each by its area folder and key (folders of the server's list,
+  so areas of `areas/` and of `data/areas-extra/` go in one run); its steps, any of fetch,
+  fetch-terrain, bake, bake-terrain and join, always in that order, each step for every area
+  before the next step; a preset or none; changes and keys left out on top of it; command
+  options; and an output folder under the data folder (`data/baked/` by default).
+- **Checked as a whole first**: steps, areas (the area checks, in the tile mode of the run's
+  settings), the merged settings (the libraries' checks, and with a terrain step the rule
+  that the terrain spacing divides the tile edge), the options and the output folder. A
+  refusal names its cause, and nothing is written.
+- **Every step is the command itself**: `<python> -m citybake_cli <step> <area>` with the
+  run's settings files, the area's folder, the output folder and the options, in the
+  repository root, as a child process with its output (standard output and error together)
+  appended to the run's log. The command line stays the only path that bakes: a run and the
+  recorded command give the same files, a step that crashes leaves the server running, and a
+  step's memory goes back to the system when it ends.
+- **The record**, `data/runs/<run>/` (`<UTC date>-<UTC time>-<n>`): `run.json` (the request,
+  the state, and per step the command as a person types it, its arguments, state, start,
+  end, seconds, exit code, the outputs it wrote, the reports it wrote and, when it failed,
+  the last 20 lines of its output), `bake.toml`, `fetch.toml` and `terrain.toml` as merged,
+  the area files under `areas/<folder>/`, `commands.txt`, `log.txt` (each command after a
+  `$ ` line, each end as `[exit <code> after <s> s]`) and `reports/<step>/` with copies of
+  every report and fetch manifest the step wrote, taken when it ended (a later bake of the
+  area replaces the originals). Outputs and reports are the known files of the step's area
+  written since the step started.
+- **One run at a time**, in the order asked for; a failed step ends its run as failed and the
+  steps after it are skipped. When the server starts, a run its records show as waiting or
+  running is marked interrupted and does not start again.
+- **Stop**: a waiting run is taken out of the queue; a running one has its step's process
+  tree ended (`taskkill /PID <pid> /T /F` on Windows; on other systems the step runs in a
+  session of its own and its process group gets `SIGKILL`), so that the worker processes of
+  `--workers` end too. Workers write no file (the parent writes every tile), so a stop leaves
+  at most a step's partial folder, which the next run of that step removes; a stop while a
+  point set's tiles are moved into place can leave tiles its index does not list by SHA-256,
+  which a join and the viewer refuse, naming the tile, until the area is baked again. The
+  server stops the running run before it exits.
+
+## The bake server
+
+`citybake serve [--port N] [--bind ADDRESS] [--areas-dir DIR]... [--data-dir DIR]`
+(`citybake_cli.serve`) serves the repository root on `127.0.0.1:8000` by default and prints
+the viewer's address. The area folders are `areas/` and `data/areas-extra/` unless
+`--areas-dir` is given (once per folder); a folder under the data folder is writable, any
+other read only.
+
+- **Files as the standard server serves them.** The handler is Python's
+  `SimpleHTTPRequestHandler` with the checks below and the API; outside `/api/` the parent
+  class answers, so files, listings and status codes are those of `python -m http.server`
+  (a test compares them) and the viewer works the same under both.
+- **Loopback only.** Any address that is not a loopback address is refused at start, exit
+  code 2. Every request whose `Host` is not `localhost`, `127.0.0.1` or `[::1]` with the
+  server's port is answered 403, which keeps a page of another site from reaching the server
+  through a name that resolves to the loopback address. A request that changes anything (any
+  method but `GET` and `HEAD`) needs `Origin` of the server itself and
+  `Content-Type: application/json`, which a page of another site cannot send without asking
+  the browser first; the server sends no CORS header, so it never agrees. Names of areas and
+  presets are lower-case letters, digits and hyphens; writes go under the data folder only.
+- **The API**, all JSON; a refusal answers 400 or above with `error` and, when it concerns
+  settings, their `paths`:
+
+  | Method and path | What it does |
+  |---|---|
+  | `GET /api/info` | tool and version, data folder, area folders and which are writable, shipped settings files, the five steps |
+  | `GET /api/settings` | every key of the three files with its description, value and whether the file gives it; the rules; the command options |
+  | `GET /api/areas`, `GET`/`PUT`/`DELETE /api/areas/<folder>/<key>` | area files (`<folder>` the folder's place in the list); a written area is checked by the area checks and read back to the same area |
+  | `GET /api/presets`, `GET`/`PUT`/`DELETE /api/presets/<name>` | presets, a saved one checked against the shipped files |
+  | `POST /api/check` | a run checked, not started: per area (from its file, or given inline and not written) the outline, the tiles' squares and the fetch region in degrees through the inverse of the tiles' system, tiles, chunks, the size warning line, whether the newest fetch and terrain fetch cover it and which they are, and the outputs the run would replace |
+  | `POST /api/runs`, `GET /api/runs`, `GET /api/runs/<run>` | start a run, list the runs newest first, one run's record |
+  | `GET /api/runs/<run>/log?from=N` | the run's output from byte N, cut at a whole UTF-8 character, and the next offset |
+  | `POST /api/runs/<run>/stop` | stop a waiting or running run |
+
+  The check also names the elevation sources of the newest terrain fetch (Mapterhorn's
+  sources over the region, or GSI's levels) and those of them the table of elevation
+  credits lacks, on which the terrain bake would stop. The check reads no network: whether a
+  newer Overture release exists is known only when the fetch step asks the catalogue.
+  Polling requests are not logged to the console.
+- **Ctrl+C** stops the running run (Runs) and ends the server.
+
 ## Fetch
 
 - **The region.** The fetch takes the area's tiles by `[tiles]` of the bake settings
@@ -1610,8 +1696,12 @@ tiles alone a joined terrain file.
   listed for the zoom-12 tiles of its points (Copernicus GLO-30 is listed everywhere as the
   world's filler). Credit, licence, kind, datum and the page each wording follows come from
   `src/citybake_cli/terrain_sources.toml` (keys may end in `*` for a source split into
-  parts); a source missing from it stops the bake. The attribution is the sources' credits
-  in the table's order, each once. Nothing in a tile's header depends on the area.
+  parts); a source missing from it stops the bake. The table holds GSI's levels, the
+  USGS's 3DEP sources, the Environment Agency's LIDAR terrain model of England
+  (`ukengland`) and Copernicus GLO-30 (Mapterhorn's attribution list names 151 sources).
+  The table's `read` is the date its pages were read; an entry read later gives its own
+  `read`, which a notice prints beside the entry's page. The attribution is the sources'
+  credits in the table's order, each once. Nothing in a tile's header depends on the area.
 - **Outputs of a set**: `<i>_<j>.terrain.parquet` beside the city tiles
   (`data/baked/<area>/tiles/` in point mode, `data/baked/grid/<strip>/` in grid mode),
   written into `.terrain.partial/` and moved into place when every border agrees; the
@@ -1694,6 +1784,36 @@ the reference), of planar length in degrees, and of length in the area's project
   and `[timeouts]` (`catalog_s`, `s3_connect_s`, `s3_request_s`; 0 means no limit of our
   own). Every key may be left out, and without the file the defaults hold; a wrong value
   or an unknown key stops the fetch before any network access.
+- The description of the settings, for programs: every key of `bake.toml`
+  (`citybake.settings.BAKE_SETTINGS`), `fetch.toml` (`citybake_cli.retries.FETCH_SETTINGS`)
+  and `terrain.toml` (`citybake_cli.terrain_settings.TERRAIN_SETTINGS`) as a
+  `SettingInfo`: its place in the file, kind (number, whole number, true or false, one of a
+  list, a list of names, a table of numbers by name, text, a list of numbers, the providers),
+  unit, bounds, choices, the value the checks use when it is left out, whether the checks
+  require it, whether it goes into a file's header, and a line of help; the rules that tie
+  keys together as `SettingRule`s with the keys they tie. The options of the five commands
+  that a run can set are described the same way in `citybake_cli.options`. The checks stay
+  the only judges; tests drive every bound and choice through them and read the options'
+  defaults from the parsers. `citybake_cli.setting_paths` names a key across the three
+  files by a path with the file in front (`bake.tiles.margin_m`; a name of a table of
+  numbers one step further, `bake.buildings.class_height_m.tower`), refuses a path no
+  description knows (the checks of `[format]`, `[buildings]` and `[segments]` pass over
+  unknown keys) and a value of the wrong kind, applies changes and keys left out to the
+  parsed files, and gives every key with its value and whether the file gives it.
+- Presets (`citybake_cli.presets`): `data/presets/<name>.toml` holds only what differs
+  from the shipped files: keys set under the tables `bake`, `fetch` and `terrain` (their
+  paths below the file, a name of a table of numbers a key of that table), `unset`, a list
+  of paths of keys left out ("every class" is `bake.segments.road_classes` left out, never
+  a list of every class, since the header writes the two differently), and command options
+  under `options.<command>`. A run's settings are the shipped files, then the preset's
+  changes, then the run's own, each later one replacing what it names; a key nothing names
+  stays as the shipped file has it, given or left out. A preset is checked when it is saved
+  and again when a run uses it. Names are lower-case letters, digits and hyphens. Presets
+  are under `data/` and never committed.
+- `citybake_cli.tomlwrite`: the writer of the TOML the project's files use (the standard
+  library only reads TOML): tables, text, true and false, whole numbers, floats by `repr`,
+  lists, inline tables in lists and arrays of tables. Every text written is read back with
+  `tomllib` and compared, kind and value, before it replaces a file.
 - `src/citybake_cli/attribution.toml`: the credit of every source dataset.
 - `terrain.toml`: `[grid]` (spacing 5 m, height unit 0.1 m, block edge 2 km, zstd level),
   `[requests]` (requests at a time, timeout) and `[[providers]]` in order (name, coverage
