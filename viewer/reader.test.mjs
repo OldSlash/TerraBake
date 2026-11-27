@@ -10,7 +10,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const golden = join(here, '..', 'testdata', 'golden')
 const damagedDir = join(here, '..', 'testdata', 'damaged')
 const TILE_NAMES = ['tile_point', 'tile_grid', 'tile_handmade']
-const NAMES = ['handmade', 'full', 'buildings', 'segments', 'water', 'green', 'walls', 'land_use', 'road_points', ...TILE_NAMES, 'joined']
+const NAMES = ['handmade', 'full', 'buildings', 'segments', 'water', 'green', 'walls', 'land_use', 'road_points', ...TILE_NAMES, 'joined', 'graph', 'tile_graph']
 
 async function load (name) {
   const data = await readFile(join(golden, `${name}.city.parquet`))
@@ -83,6 +83,35 @@ test('a span outside its feature is refused', async () => {
   const data = await readFile(join(here, '..', 'testdata', 'damaged', 'spans-outside.city.parquet'))
   await assert.rejects(readCity(buffer(new Uint8Array(data))), error => error instanceof CityFileError && error.message.includes("a span lies outside its feature's vertices"))
 })
+
+test('the road graph reads back: node vertices and numbers per row', async () => {
+  const city = await readCity(buffer(await load('graph')))
+  const segments = city.layers.find(l => l.name === 'segments')
+  assert.deepEqual(segments.columns.node_vertex[0], [0, 1, 2])
+  assert.deepEqual(segments.columns.node[2], [2, 4])
+  assert.deepEqual(segments.columns.node[3], [5, 5])
+  const plain = city.layers.find(l => l.name === 'segments')
+  assert.ok(plain.columns.node)
+  const without = (await readCity(buffer(await load('segments')))).layers.find(l => l.name === 'segments')
+  assert.equal(without.columns.node, undefined)
+  assert.equal(without.columns.node_vertex, undefined)
+})
+
+const GRAPH_REFUSALS = {
+  'node-outside': "a node lies outside its feature's vertices",
+  'node-order': 'node vertices are not in increasing order',
+  'node-lengths': 'node vertices and node numbers differ in length',
+  'node-alone': 'columns are not both there',
+  'node-negative': 'a node number is negative',
+  'node-gap': 'do not first appear as 0, 1, 2'
+}
+
+for (const [variant, message] of Object.entries(GRAPH_REFUSALS)) {
+  test(`the damaged graph variant ${variant} is refused`, async () => {
+    const data = await readFile(join(damagedDir, `graph-${variant}.city.parquet`))
+    await assert.rejects(readCity(buffer(new Uint8Array(data))), error => error instanceof CityFileError && error.message.includes(message))
+  })
+}
 
 test('heights of the wrong length are refused', async () => {
   const data = await readFile(join(here, '..', 'testdata', 'damaged', 'heights-wrong.city.parquet'))

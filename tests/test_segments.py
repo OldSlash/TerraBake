@@ -701,3 +701,107 @@ def test_steep_ramps_are_listed() -> None:
     steep = h["steeper_ramps"]
     assert h["ramps_steeper_than_allowed"] == len(steep) == 1
     assert steep[0]["id"] == "s002" and steep[0]["grade"] == pytest.approx(6.5 / 20, rel=0.01)
+
+
+# --------------------------------------------------------------------------- road graph
+
+GRAPH = BakeSettings(
+    tolerances_m={"buildings": 0.3, "segments": 1.0, "water": 1.0, "green": 2.0},
+    segments=SegmentSettings(graph=True),
+)
+
+
+def line_m(points: list[tuple[float, float]]) -> LineString:
+    """A line in degrees through points given in metres from the box's south-west corner."""
+    xy = np.array(points, dtype=np.float64)
+    lon, lat = PROJECTION.inverse(xy[:, 0], xy[:, 1])
+    return LineString(np.column_stack([lon, lat]))
+
+
+def connectors(*entries: tuple[str, float]) -> str:
+    return json.dumps([{"connector_id": c, "at": at} for c, at in entries])
+
+
+def nodes_of(out: Any, feature: int) -> list[tuple[int, int]]:
+    return list(
+        zip(
+            out.lists["node_vertex"].of(feature).tolist(),
+            out.lists["node_key"].of(feature).tolist(),
+            strict=True,
+        )
+    )
+
+
+def middle_and_side() -> list[dict[str, Any]]:
+    return [
+        seg(
+            1,
+            east_line(500, 100, 500, vertices=5),
+            connectors_json=connectors(("a", 0.0), ("m", 0.5), ("b", 1.0)),
+        ),
+        seg(
+            2,
+            line_m([(300, 500), (300, 700)]),
+            connectors_json=connectors(("m", 0.0), ("s", 1.0)),
+        ),
+    ]
+
+
+def test_connector_on_a_straight_stretch_with_the_graph() -> None:
+    out = bake(middle_and_side(), GRAPH)
+    assert np.round(vertices_of(out, 0)[:, 0], 1).tolist() == [100, 300, 500]
+    road, side = nodes_of(out, 0), nodes_of(out, 1)
+    assert [v for v, _ in road] == [0, 1, 2] and [v for v, _ in side] == [0, 1]
+    assert road[1][1] == side[0][1]  # one node where the side road joins
+    assert len({k for _, k in road + side}) == 4
+    graph = out.figures["graph"]
+    assert graph["vertices_added_for_nodes"] == 1
+    assert graph["node_references_in_segments"] == 5
+    assert graph["connectors_off_their_vertex"] == 0
+
+
+def test_connector_on_a_straight_stretch_without_the_graph() -> None:
+    out = bake(middle_and_side())
+    assert np.round(vertices_of(out, 0)[:, 0], 1).tolist() == [100, 500]
+    assert set(out.lists) == {"spans", "zs"}
+    assert "graph" not in out.figures
+    assert "connectors_joined_on_a_vertex" not in out.network
+
+
+def test_connector_at_a_ramp_end() -> None:
+    knee = 1000 - 6.5 / 0.06  # where the ramp to the bridge starts
+    rows = [
+        seg(
+            1,
+            line_m([(100, 500), (knee, 500), (1000, 500)]),
+            connectors_json=connectors(("w", 0.0), ("k", (knee - 100) / 900), ("a", 1.0)),
+        ),
+        seg(
+            2,
+            east_line(500, 1000, 1300),
+            road_flags_json=flags((["is_bridge"], None)),
+            level_rules_json=values((1, None)),
+            connectors_json=connectors(("a", 0.0), ("e", 1.0)),
+        ),
+    ]
+    out = bake(rows, GRAPH)
+    xs = np.round(vertices_of(out, 0)[:, 0], 1).tolist()
+    assert xs == [100, round(knee, 1), 1000]  # one vertex at the knee: the ramp's and the node's
+    assert [v for v, _ in nodes_of(out, 0)] == [0, 1, 2]
+    assert (out.lists["zs"].of(0) / 10).tolist() == [0, 0, 6.5]
+
+
+def test_two_connectors_on_one_vertex_are_one_node() -> None:
+    rows = [
+        seg(1, east_line(500, 100, 500), connectors_json=connectors(("a", 0.0), ("b", 1.0))),
+        seg(2, east_line(500, 500, 900), connectors_json=connectors(("c", 0.0), ("d", 1.0))),
+        seg(
+            3, line_m([(500, 500), (500, 900)]), connectors_json=connectors(("b", 0.0), ("c", 0.0))
+        ),
+    ]
+    out = bake(rows, GRAPH)
+    end_of_first = nodes_of(out, 0)[-1][1]
+    start_of_second = nodes_of(out, 1)[0][1]
+    assert end_of_first == start_of_second == nodes_of(out, 2)[0][1]
+    assert len(nodes_of(out, 2)) == 1
+    assert out.network["connectors_joined_on_a_vertex"] == 1

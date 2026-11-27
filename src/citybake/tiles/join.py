@@ -74,7 +74,7 @@ from citybake.geometry import (
 from citybake.tiles.cut import CUT_ADDED, CUT_NONE, merge_spans
 from citybake.tiles.tiling import BUILDING_LAYERS, LINE_LAYERS, POINT_LAYERS, POLYGON_LAYERS
 from citymap import LayerArrays, ListValues
-from citymap.schema import LAYER_NAMES, NULLABLE_COLUMNS, PIECE_NAMES, SPAN_FIELDS
+from citymap.schema import GRAPH_COLUMNS, LAYER_NAMES, NULLABLE_COLUMNS, PIECE_NAMES, SPAN_FIELDS
 
 GRID_SIZE = 1.0  # the unit grid for GEOS
 PART_DISTANCE_DM = 1.0  # how far a next part's distance may fall short of the end before
@@ -209,6 +209,8 @@ class _Run:
     count: int
     dropped: list[int] = field(default_factory=list)
     joints: list[int] = field(default_factory=list)
+    # the road graph: rows of (vertex in the row's numbering, node), when the layer has it
+    nodes: list[np.ndarray] = field(default_factory=list)
 
     def last_point(self) -> tuple[int, int, int]:
         return int(self.xs[-1][-1]), int(self.ys[-1][-1]), int(self.zs[-1][-1])
@@ -265,6 +267,19 @@ class _Lines:
         if spans is None:
             return np.zeros((0, SPAN_FIELDS), dtype=np.int64)
         return np.asarray(spans.of(row), dtype=np.int64).reshape(-1, SPAN_FIELDS)
+
+    def _nodes(self, row: int) -> np.ndarray:
+        """A piece's node references as rows of (vertex, node); none without the graph."""
+        vertices = self.src.lists.get(GRAPH_COLUMNS[0])
+        numbers = self.src.lists.get(GRAPH_COLUMNS[1])
+        if vertices is None or numbers is None:
+            return np.zeros((0, 2), dtype=np.int64)
+        return np.column_stack(
+            [
+                np.asarray(vertices.of(row), dtype=np.int64),
+                np.asarray(numbers.of(row), dtype=np.int64),
+            ]
+        )
 
     def _length_dm(self, x: np.ndarray, y: np.ndarray) -> float:
         """A piece's length in decimetres, its edges added one after the other."""
@@ -345,6 +360,9 @@ class _Lines:
             spans = spans.copy()
             spans[:, 2:] += offset
             run.spans.append(spans)
+            nodes = self._nodes(row).copy()
+            nodes[:, 0] += offset
+            run.nodes.append(nodes)
             run.pieces.append(row)
             last = row
             last_length = self._length_dm(x, y)
@@ -406,6 +424,8 @@ class _Lines:
         vertex_counts: list[int] = []
         span_rows: list[np.ndarray] = []
         z_rows: list[np.ndarray] = []
+        node_vertex_rows: list[np.ndarray] = []
+        node_rows: list[np.ndarray] = []
         firsts: list[int] = []
         lasts: list[int] = []
         keys: list[int] = []
@@ -429,6 +449,24 @@ class _Lines:
                 spans = spans.copy()
                 spans[:, 2] = new_index[spans[:, 2]]
                 spans[:, 3] = new_index[spans[:, 3]]
+            nodes = np.concatenate(run.nodes) if run.nodes else np.zeros((0, 2), dtype=np.int64)
+            if len(nodes):
+                if not keep[nodes[:, 0]].all():
+                    raise CitybakeError(
+                        f"layer {LAYER_NAMES.get(code, code)}: a node lies on a point a cut added"
+                    )
+                nodes = nodes[np.lexsort((nodes[:, 1], nodes[:, 0]))]
+                # a node on a joint vertex comes from both pieces: held once
+                once = np.r_[True, np.any(nodes[1:] != nodes[:-1], axis=1)]
+                nodes = nodes[once]
+                if np.any(nodes[1:, 0] == nodes[:-1, 0]):
+                    raise CitybakeError(
+                        f"layer {LAYER_NAMES.get(code, code)}: two nodes on one vertex of a "
+                        "joined line"
+                    )
+                nodes = np.column_stack([new_index[nodes[:, 0]], nodes[:, 1]])
+            node_vertex_rows.append(nodes[:, 0])
+            node_rows.append(nodes[:, 1])
             part_of = np.repeat(np.arange(len(run.part_sizes)), run.part_sizes)
             sizes = np.bincount(part_of[keep], minlength=len(run.part_sizes))
             xs.append(x[keep])
@@ -464,6 +502,9 @@ class _Lines:
             lists["spans"] = _list_values(span_rows)
         if "zs" in src.lists:
             lists["zs"] = _list_values(z_rows)
+        if GRAPH_COLUMNS[0] in src.lists:
+            lists[GRAPH_COLUMNS[0]] = _list_values(node_vertex_rows)
+            lists[GRAPH_COLUMNS[1]] = _list_values(node_rows)
         x_all = np.concatenate(xs)
         return LayerArrays(
             code=code,

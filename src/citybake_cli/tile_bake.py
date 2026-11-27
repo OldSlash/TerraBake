@@ -37,6 +37,7 @@ import pyarrow.parquet as pq
 
 from citybake.errors import CitybakeError
 from citybake.figures import combine, finish
+from citybake.graph import finish_graph_figures
 from citybake.layers import LAYERS, columns_of, raw_types
 from citybake.layers.base import RawLayer
 from citybake.pipeline import (
@@ -1036,6 +1037,9 @@ class SetBake:
             if LAYERS[name].CODE in POLYGON_LAYERS:
                 tolerance = self.settings.tolerance(LAYERS[name].TOLERANCE_KEY)
                 done = finish_polygon_figures(done, tolerance)
+            in_tiles = done.get("in_tiles", {})
+            if isinstance(in_tiles, dict) and "graph" in in_tiles:
+                done["in_tiles"] = {**in_tiles, "graph": finish_graph_figures(in_tiles["graph"])}
             figures[name] = done
         return accounting, figures
 

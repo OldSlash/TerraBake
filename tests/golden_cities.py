@@ -950,6 +950,129 @@ JOINED_VARIANTS = {
 }
 
 
+def graph_city() -> tuple[dict[str, Any], list[LayerArrays]]:
+    """Segments with the road graph: a road with a node in its middle ending at a junction
+    of three segments, a one-way road from that junction, a loop whose first and last vertex
+    are one node, a rail line, and a row of two parts."""
+    header = base_header()
+    features = [
+        (0, 1, [(0, [(0, 0), (100, 0), (200, 0)])]),  # nodes 0, 1, 2; 2 the junction
+        (0, 1, [(0, [(200, 0), (300, 0)])]),  # from the junction to node 3
+        (0, 1, [(0, [(200, 0), (200, 100)])]),  # one way, from the junction to node 4
+        (0, 1, [(0, [(400, 0), (500, 0), (500, 100), (400, 0)])]),  # a loop: node 5 twice
+        (0, 2, [(0, [(0, 200), (300, 200)])]),  # rail, nodes 6 and 7
+        (0, 1, [(0, [(0, 400), (100, 400)]), (0, [(200, 400), (300, 400)])]),  # two parts
+    ]
+    segments = layer(2, features)
+    segments.columns = {
+        "class": np.array([6, 6, 6, 9, 1, 6], dtype=np.uint8),
+        "subclass": np.array([0, 0, 0, 0, 0, 0], dtype=np.uint8),
+        "oneway": np.array([False, False, True, False, False, False]),
+    }
+    segments.lists = {
+        "spans": listed([[], [], [], [], [], []]),
+        "zs": listed([[], [], [], [], [], []]),
+        "node_vertex": listed([[0, 1, 2], [0, 1], [0, 1], [0, 3], [0, 1], [0, 1, 2, 3]]),
+        "node": listed([[0, 1, 2], [2, 3], [2, 4], [5, 5], [6, 7], [8, 9, 10, 11]]),
+    }
+    return header, [segments]
+
+
+def graph_bytes() -> bytes:
+    header, layers = graph_city()
+    return city_bytes(header, layers, zstd_level=19)
+
+
+def tile_graph_city() -> tuple[dict[str, Any], list[LayerArrays]]:
+    """The point-mode tile (0, 0) of 1 000 m with the road graph: a road cut at its vertex on
+    the west border, its first node there; an uncut road from that same point, holding the
+    same node by its first vertex; and a road cut at an added point on the east border, with
+    no node there."""
+    tile = {"mode": "point", "size_m": 1000.0, "i": 0, "j": 0, "corner": [0, 0]}
+    header = tile_header(
+        (10.0, 50.0),
+        0.1,
+        tile,
+        [0.0, 0.0, 1000.0, 1000.0],
+        [10.0, 49.99999916171993, 10.013950428907501, 50.008990448946875],
+    )
+    segments = layer(
+        2,
+        [
+            (0, 1, [(0, [(0, 5000), (3000, 5000)])]),
+            (0, 1, [(0, [(0, 5000), (2000, 7000)])]),
+            (0, 1, [(0, [(6000, 2000), (10000, 2000)])]),
+        ],
+    )
+    segments.columns = {
+        "class": np.array([5, 6, 5], dtype=np.uint8),
+        "subclass": np.array([0, 0, 0], dtype=np.uint8),
+        "oneway": np.array([False, False, False]),
+    }
+    segments.lists = {
+        "spans": listed([[], [], []]),
+        "zs": listed([[], [], []]),
+        "node_vertex": listed([[0, 1], [0, 1], [0]]),
+        "node": listed([[0, 1], [0, 2], [3]]),
+    }
+    with_pieces(
+        segments,
+        [(1234567890123456789, 2500, 2, 0), (None, None, 0, 0), (987654321098765432, 0, 0, 1)],
+    )
+    return header, [segments]
+
+
+def tile_graph_bytes() -> bytes:
+    header, layers = tile_graph_city()
+    return city_bytes(header, layers, zstd_level=19)
+
+
+def _graph_variant(variant: str) -> tuple[dict[str, Any], list[LayerArrays]]:
+    header, layers = graph_city()
+    lists = layers[0].lists
+    rows = {
+        "node_vertex": [[0, 1, 2], [0, 1], [0, 1], [0, 3], [0, 1], [0, 1, 2, 3]],
+        "node": [[0, 1, 2], [2, 3], [2, 4], [5, 5], [6, 7], [8, 9, 10, 11]],
+    }
+    if variant == "node-outside":
+        rows["node_vertex"][0] = [0, 1, 3]  # the road has three vertices, 0 to 2
+    elif variant == "node-order":
+        rows["node_vertex"][0] = [0, 2, 1]
+    elif variant == "node-lengths":
+        rows["node"][0] = [0, 1]
+    elif variant == "node-negative":
+        rows["node"][0] = [0, 1, -2]
+    elif variant == "node-gap":
+        rows["node"][0] = [0, 2, 1]
+    if variant == "node-alone":
+        del lists["node"]
+        lists["node_vertex"] = listed(rows["node_vertex"])
+    else:
+        lists["node_vertex"] = listed(rows["node_vertex"])
+        lists["node"] = listed(rows["node"])
+    return header, layers
+
+
+GRAPH_VARIANTS = (
+    "node-outside",
+    "node-order",
+    "node-lengths",
+    "node-alone",
+    "node-negative",
+    "node-gap",
+)
+
+
+def graph_variant_bytes(variant: str) -> bytes:
+    """A damaged variant of the golden file with a graph, as the writer writes it: a node
+    past its row's last vertex (`node-outside`), node vertices out of order (`node-order`),
+    fewer numbers than vertices in a row (`node-lengths`), `node_vertex` without `node`
+    (`node-alone`), a negative number (`node-negative`), numbers that do not first appear as
+    0, 1, 2 (`node-gap`)."""
+    header, layers = _graph_variant(variant)
+    return city_bytes(header, layers, zstd_level=19)
+
+
 def joined_variant_bytes(variant: str) -> bytes:
     """A damaged variant of the golden joined file, its header changed after writing:
     `both-objects` (a `tile` object beside `tile_grid`), `extent-off-tiles` (the east edge
@@ -974,7 +1097,11 @@ def write_golden_files() -> None:
     (GOLDEN / "tile_grid.city.parquet").write_bytes(tile_grid_bytes())
     (GOLDEN / "tile_handmade.city.parquet").write_bytes(tile_handmade_bytes())
     (GOLDEN / "joined.city.parquet").write_bytes(joined_bytes())
+    (GOLDEN / "graph.city.parquet").write_bytes(graph_bytes())
+    (GOLDEN / "tile_graph.city.parquet").write_bytes(tile_graph_bytes())
     DAMAGED.mkdir(parents=True, exist_ok=True)
+    for variant in GRAPH_VARIANTS:
+        (DAMAGED / f"graph-{variant}.city.parquet").write_bytes(graph_variant_bytes(variant))
     (DAMAGED / "spans-outside.city.parquet").write_bytes(spans_outside_bytes())
     (DAMAGED / "heights-wrong.city.parquet").write_bytes(heights_wrong_bytes())
     for name in TILE_NAMES:

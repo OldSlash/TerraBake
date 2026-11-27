@@ -24,7 +24,7 @@ export const CUT_CODES = { 0: 'line end', 1: 'cut at an added point', 2: 'cut at
 // 'u32' (an unsigned 32-bit Number) or 'u64' (an unsigned 64-bit BigInt).
 export const LAYER_COLUMNS = {
   1: { height_dm: 'int', min_height_dm: 'int', height_source: 'int', has_parts: 'bool' },
-  2: { class: 'int', subclass: 'int', spans: 'list', zs: 'list', oneway: 'bool', ...PIECE },
+  2: { class: 'int', subclass: 'int', spans: 'list', zs: 'list', oneway: 'bool', ...PIECE, node_vertex: 'list', node: 'list' },
   4: { ...PIECE },
   7: { height_dm: 'int', height_source: 'int', ...PIECE },
   9: { marking: 'int' }
@@ -46,6 +46,10 @@ export const MARKINGS = { 0: 'unknown', 1: 'none', 2: 'marked', 3: 'zebra', 4: '
 export const WALL_KINDS = { 0: 'unknown', 1: 'wall', 2: 'retaining_wall', 3: 'city_wall' }
 export const WATER_LINE_KINDS = { 0: 'unknown', 1: 'river', 2: 'stream', 3: 'canal', 4: 'drain', 5: 'ditch', 6: 'other' }
 export const SPAN_FIELDS = 4
+// The road graph's columns of the segment layer, both or neither: per row the vertex of each
+// of its nodes (strictly increasing) and the node's number, from 0 in the order the nodes
+// first appear in the file.
+export const GRAPH_COLUMNS = ['node_vertex', 'node']
 
 export const MAX_HEADER_BYTES = 1 << 20
 export const MAX_ROW_GROUPS = 1000000
@@ -387,6 +391,8 @@ async function readGroup (buffer, metadata, info, known, pieces) {
   if (rows.length !== info.rows) throw new CityFileError('row count differs from the data', where)
   const pieceColumns = known.filter(name => PIECE_COLUMNS.includes(name))
   if (pieceColumns.length && pieceColumns.length !== PIECE_COLUMNS.length) throw new CityFileError('the line piece columns are not all four', where)
+  const graphColumns = known.filter(name => GRAPH_COLUMNS.includes(name))
+  if (graphColumns.length && graphColumns.length !== GRAPH_COLUMNS.length) throw new CityFileError("the road graph's columns are not both there", where)
   for (const row of rows) {
     if (row.layer !== info.layer || row.block !== info.block) throw new CityFileError('rows of another layer or block', where)
     for (const name of LISTS) {
@@ -433,6 +439,32 @@ async function readGroup (buffer, metadata, info, known, pieces) {
     }
     if (pieceColumns.length && (row.line_key === null || row.line_key === undefined) !== (row.piece_start_dm === null || row.piece_start_dm === undefined)) {
       throw new CityFileError('a line piece has a key without a distance or a distance without a key', where)
+    }
+    if (graphColumns.length) checkNodes(row.node_vertex.map(num), row.node.map(num), xs.length, where)
+  }
+}
+
+// Per feature as many node numbers as node vertices; the vertices strictly increasing and
+// each a vertex of the feature; no negative number.
+function checkNodes (vertices, numbers, count, where) {
+  if (vertices.length !== numbers.length) throw new CityFileError("a feature's node vertices and node numbers differ in length", where)
+  for (let i = 0; i < vertices.length; i++) {
+    if (vertices[i] < 0 || vertices[i] >= count) throw new CityFileError("a node lies outside its feature's vertices", where)
+    if (i > 0 && vertices[i] <= vertices[i - 1]) throw new CityFileError("a feature's node vertices are not in increasing order", where)
+  }
+  if (numbers.some(n => n < 0)) throw new CityFileError('a node number is negative', where)
+}
+
+// The node numbers of a file, row by row in file order, first appear as 0, 1, 2 and so on.
+function checkNumbering (layer) {
+  const numbers = layer.columns.node
+  if (!numbers) return
+  const seen = new Set()
+  for (const list of numbers) {
+    for (const n of list) {
+      if (seen.has(n)) continue
+      if (n !== seen.size) throw new CityFileError("the road graph's node numbers do not first appear as 0, 1, 2 and so on")
+      seen.add(n)
     }
   }
 }
@@ -508,6 +540,7 @@ async function read (buffer) {
     await readGroup(buffer, metadata, info, known, byLayer.get(info.layer).pieces)
   }
   const layers = [...byLayer.keys()].sort((a, b) => a - b).map(code => assemble(code, byLayer.get(code).pieces))
+  for (const layer of layers) checkNumbering(layer)
   return { header, layers, rowGroups: groups }
 }
 

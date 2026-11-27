@@ -29,6 +29,7 @@ import numpy as np
 from citybake.errors import CitybakeError
 from citybake.figures import Area, combine
 from citybake.geometry import FlatGeometry, take_features
+from citybake.graph import NODE, NODE_KEY, check_nodes, tile_graph_figures
 from citybake.layers import LAYERS
 from citybake.layers.base import KEPT, LayerOutput, RawLayer
 from citybake.layers.whole import polygon_tile_figures
@@ -253,7 +254,10 @@ def _tile_figures(
     if code in LINE_LAYERS:
         cut = layer.nulls.get("line_key")
         pieces = int((~cut).sum()) if cut is not None else 0
-        return {"rows": layer.feature_count, "pieces": pieces}
+        figures = {"rows": layer.feature_count, "pieces": pieces}
+        if NODE in layer.lists:
+            figures["graph"] = tile_graph_figures(layer, grid.edge)
+        return figures
     if code in POLYGON_LAYERS:
         module = LAYERS[name]
         counts = result.polygons.get(name, {})
@@ -305,6 +309,8 @@ def bake_chunk(
         outputs[name] = out
         with timer.step("cut"):
             whole, numbers = area_layer(out, raw, region)
+            if NODE_KEY in whole.layer.lists:
+                check_nodes(whole.layer, grid.edge, out.node_ids, grid.unit_m)
         taken[name] = numbers
         if whole.layer.feature_count:
             area_layers.append(whole)

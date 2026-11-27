@@ -57,7 +57,8 @@ CUT_VERTEX = 2  # a cut at a vertex of the line lying on the border
 KEY_BYTES = 8
 COORDINATE_LIMIT = 1 << 29  # |x|, |y| below this keep every product of the cut in 64 bits
 DISTANCE_LIMIT_DM = (1 << 32) - 1  # the distance column is unsigned 32-bit
-LINE_LISTS = ("spans", "zs")
+LINE_LISTS = ("spans", "zs", "node_vertex", "node_key")
+NODE_LISTS = ("node_vertex", "node_key")  # the road graph's references, both or neither
 
 
 # ------------------------------------------------------------------------- the cut function
@@ -400,11 +401,14 @@ def cut_lines(
     has_z = z is not None
     z_all = z if z is not None else np.zeros(len(x), dtype=np.int64)
     spans = layer.lists.get("spans")
+    has_nodes = NODE_LISTS[0] in layer.lists
+    if has_nodes != (NODE_LISTS[1] in layer.lists):
+        raise CitybakeError("a line layer to cut needs both node lists or neither")
     features = layer.feature_count
     if np.any(np.diff(layer.vertex_offsets) < 2):
         raise CitybakeError("every part of a line to cut needs two vertices at least")
     if features == 0:
-        return _assemble([], [], has_z, spans is not None)
+        return _assemble([], [], has_z, spans is not None, has_nodes)
     if along is None:
         along = stored_positions(layer, unit_m)
     elif len(along) != len(x):
@@ -440,7 +444,7 @@ def cut_lines(
             for row in rows:
                 row.key = key
             pieces += rows
-    return _assemble(whole, pieces, has_z, spans is not None)
+    return _assemble(whole, pieces, has_z, spans is not None, has_nodes)
 
 
 @dataclass
@@ -457,6 +461,8 @@ class _Row:
     cut_end: int = CUT_NONE
     spans: np.ndarray | None = None
     zs: np.ndarray | None = None
+    node_vertex: np.ndarray | None = None
+    node_key: np.ndarray | None = None
 
 
 def _whole_row(layer: LayerArrays, f: int, tile: tuple[int, int], spans: ListValues | None) -> _Row:
@@ -466,13 +472,17 @@ def _whole_row(layer: LayerArrays, f: int, tile: tuple[int, int], spans: ListVal
         a, b = int(layer.vertex_offsets[p]), int(layer.vertex_offsets[p + 1])
         parts.append((layer.x[a:b].astype(np.int64), layer.y[a:b].astype(np.int64)))
     zs = layer.lists.get("zs")
-    return _Row(
+    row = _Row(
         tile=tile,
         source=f,
         parts=parts,
         spans=None if spans is None else merge_spans(spans.of(f)).reshape(-1),
         zs=None if zs is None else np.asarray(zs.of(f), dtype=np.int64),
     )
+    if NODE_LISTS[0] in layer.lists:
+        row.node_vertex = np.asarray(layer.lists[NODE_LISTS[0]].of(f), dtype=np.int64)
+        row.node_key = np.asarray(layer.lists[NODE_LISTS[1]].of(f), dtype=np.int64)
+    return row
 
 
 def _edge_owners(refined: _Refined, a: int, b: int, edge: int) -> tuple[np.ndarray, np.ndarray]:
@@ -536,20 +546,27 @@ def _cut_feature(
     # per kept point the last stored vertex at or before it (a cut point lies on an edge, so
     # that is the edge's first vertex, in the same part)
     before = np.maximum.accumulate(np.where(stored >= 0, np.arange(len(kept)), -1))
+    # the kept position of every vertex of the feature (-1: not kept)
+    where = np.full(int(layer.vertex_offsets[layer.part_offsets[f + 1]]) - feature_vertex0, -1)
+    vertices = refined.vertex[lo:hi][kept]
+    original = vertices >= 0
+    where[vertices[original] - feature_vertex0] = np.flatnonzero(original)
     # spans in kept positions
     merged = None
     if spans is not None:
         merged = merge_spans(spans.of(f))
         if len(merged):
-            where = np.full(
-                int(layer.vertex_offsets[layer.part_offsets[f + 1]]) - feature_vertex0, -1
-            )
-            vertices = refined.vertex[lo:hi][kept]
-            original = vertices >= 0
-            where[vertices[original] - feature_vertex0] = np.flatnonzero(original)
             merged = merged.copy()
             merged[:, 2] = where[merged[:, 2]]
             merged[:, 3] = where[merged[:, 3]]
+    # node references in kept positions: a node lies on a vertex of the line, never on a point
+    # the cut adds
+    node_at = node_keys = None
+    if NODE_LISTS[0] in layer.lists:
+        node_at = where[np.asarray(layer.lists[NODE_LISTS[0]].of(f), dtype=np.int64)]
+        node_keys = np.asarray(layer.lists[NODE_LISTS[1]].of(f), dtype=np.int64)
+        if np.any(node_at < 0):
+            raise CitybakeError("a node of a line to cut is not on one of its vertices")
     rows: list[_Row] = []
     for s, e, tile, start, end in found:
         first, last = int(kept_index[s - lo]), int(kept_index[e - lo])
@@ -575,6 +592,10 @@ def _cut_feature(
         )
         if merged is not None:
             row.spans = piece_spans(merged, first, last, start, end).reshape(-1)
+        if node_at is not None and node_keys is not None:
+            inside = (node_at >= first) & (node_at <= last)
+            row.node_vertex = node_at[inside] - first
+            row.node_key = node_keys[inside]
         if "zs" in layer.lists:
             heights = refined.z[lo:hi][kept][first : last + 1]
             row.zs = heights.copy() if np.any(heights != 0) else np.zeros(0, dtype=np.int64)
@@ -582,13 +603,23 @@ def _cut_feature(
     return rows
 
 
-def _assemble(whole: list[_Row], pieces: list[_Row], has_z: bool, has_spans: bool) -> LinePieces:
+def _assemble(
+    whole: list[_Row], pieces: list[_Row], has_z: bool, has_spans: bool, has_nodes: bool = False
+) -> LinePieces:
     rows = whole + pieces
     part_counts = np.array([len(r.parts) for r in rows], dtype=np.int64)
     vertex_counts = np.array([len(px) for r in rows for px, _ in r.parts], dtype=np.int64)
     xs = [px for r in rows for px, _ in r.parts]
     ys = [py for r in rows for _, py in r.parts]
     lists: dict[str, ListValues] = {}
+    if has_nodes:
+        empty = np.zeros(0, np.int64)
+        lists[NODE_LISTS[0]] = _list_values(
+            [r.node_vertex if r.node_vertex is not None else empty for r in rows]
+        )
+        lists[NODE_LISTS[1]] = _list_values(
+            [r.node_key if r.node_key is not None else empty for r in rows]
+        )
     if has_spans:
         lists["spans"] = _list_values(
             [r.spans if r.spans is not None else np.zeros(0, np.int64) for r in rows]

@@ -31,6 +31,7 @@ import numpy as np
 from citybake.blocks import box_extents, morton
 from citybake.errors import CitybakeError
 from citybake.geometry import FlatGeometry, take_features
+from citybake.graph import NODE, NODE_KEY, number_nodes
 from citybake.tiles.clip import AreaPolygons, clip_tile
 from citybake.tiles.cut import LinePieces, check_coordinates, cut_lines
 from citybake.tiles.grid import TileGrid
@@ -305,6 +306,11 @@ def _ordered(
     local = morton(np.maximum(cx - corner[0], 0), np.maximum(cy - corner[1], 0))
     order = np.lexsort((rows.distance, rows.ids, local))
     geometry = take_features(rows.geometry, order)
+    lists = {name: values.take(order) for name, values in rows.lists.items()}
+    if NODE_KEY in lists:
+        # the road graph: node keys become the tile's own node numbers, in order of first
+        # appearance; the keys stay inside the bake
+        lists[NODE] = number_nodes(lists.pop(NODE_KEY))
     layer = LayerArrays(
         code=rows.code,
         block=np.zeros(len(order), dtype=np.int64),
@@ -315,7 +321,7 @@ def _ordered(
         y=geometry.y,
         roles=geometry.roles,
         columns={name: values[order] for name, values in rows.columns.items()},
-        lists={name: values.take(order) for name, values in rows.lists.items()},
+        lists=lists,
         nulls={name: values[order] for name, values in rows.nulls.items()},
     )
     return layer, rows.ids[order].tolist(), [rows.sources[n] for n in order.tolist()]

@@ -173,6 +173,21 @@ test('Road across three tiles', () => {
   assert.deepEqual([layer.cutStart[0], layer.cutEnd[0]], [0, 0])
 })
 
+test('the merge leaves the road graph columns out', () => {
+  const tiles = [
+    segmentTile([{ parts: [[[5000, 0], [10000, 0]]], key: 4, start: 0, cs: 0, ce: 2 }]),
+    segmentTile([{ parts: [[[10000, 0], [14000, 0]]], key: 4, start: 5000, cs: 2, ce: 0 }])
+  ]
+  tiles[0].layers[0].columns.node_vertex = [[0, 1]]
+  tiles[0].layers[0].columns.node = [[0, 1]]
+  tiles[1].layers[0].columns.node_vertex = [[0, 1]]
+  tiles[1].layers[0].columns.node = [[0, 1]]
+  const [layer] = mergeLayers(tiles)
+  assert.equal(layer.featureCount, 1)
+  assert.equal(layer.columns.node, undefined)
+  assert.equal(layer.columns.node_vertex, undefined)
+})
+
 test('Bridge starting on a border', () => {
   const tiles = [
     segmentTile([{ parts: [[[5000, 0], [10000, 0]]], key: 3, start: 0, cs: 0, ce: 2, spans: [1, 0, 1, 1], zs: [0, 65] }]),

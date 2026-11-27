@@ -615,3 +615,52 @@ def test_one_way_needs_an_unconditional_backward_restriction() -> None:
     assert not is_one_way(bicycles)
     assert not is_one_way(None)
     assert not is_one_way("not json")
+
+
+# ---------------------------------------------------------------- connectors handed on
+
+
+def connector_vertices(result: HeightResult, i: int) -> dict[str, tuple[float, float]]:
+    """Each connector of line i at the coordinates of the vertex it was given."""
+    return {
+        cid: (float(result.coords[i][v, 0]), float(result.coords[i][v, 1]))
+        for cid, v, _ in result.connectors[i]
+    }
+
+
+def test_connectors_on_the_vertices_the_graph_joined() -> None:
+    road = line(straight(0, 100), connectors=[("a", 0.0), ("m", 0.5), ("b", 1.0)])
+    side = line([(50, 0), (50, 80)], connectors=[("m", 0.0), ("s", 1.0)])
+    result = set_heights([road, side], S)
+    assert [(c, v) for c, v, _ in result.connectors[0]] == [("a", 0), ("m", 5), ("b", 10)]
+    assert [(c, v) for c, v, _ in result.connectors[1]] == [("m", 0), ("s", 1)]
+    assert connector_vertices(result, 0)["m"] == connector_vertices(result, 1)["m"] == (50, 0)
+    assert all(off < 1e-9 for i in (0, 1) for *_, off in result.connectors[i])
+
+
+def test_connector_kept_through_a_hump() -> None:
+    viaduct = line(
+        straight(-2500, 2500, 100.0),
+        [(BRIDGE, 0, 0, 50), (ORDER, 1, 0, 50)],
+        connectors=[("w", 0.0), ("mid", 0.5), ("e", 1.0)],
+        grade=S.grade_motorway,
+    )
+    rail = line([(50, -100), (50, 100)], clearance=S.clearance_rail_m, grade=S.grade_rail)
+    result = set_heights([viaduct, rail], S)
+    assert result.counts["crossing vertices inserted"] == 1
+    found = connector_vertices(result, 0)
+    assert found == {"w": (-2500, 0), "mid": (0, 0), "e": (2500, 0)}
+    last = len(result.coords[0]) - 1
+    assert [v for c, v, _ in result.connectors[0] if c == "e"] == [last]
+
+
+def test_connector_kept_through_an_inserted_ramp_end() -> None:
+    lines = approach_and_deck(200, S.grade_trunk_primary)
+    lines[0].connectors.append(("c-mid", 0.9))  # a node of this line alone, at x = -20
+    result = set_heights(lines, S)
+    assert len(result.coords[0]) == len(lines[0].coords) + 1  # the ramp end near -108 m
+    found = connector_vertices(result, 0)
+    assert found["c-mid"] == (-20, 0) and found["c-deck"] == (0, 0)
+    mid = next(v for c, v, _ in result.connectors[0] if c == "c-mid")
+    assert mid == 19  # vertex 18 of the given line, after the ramp end before it
+    assert result.z[0][mid] == pytest.approx(z_at(result, 0, -20))

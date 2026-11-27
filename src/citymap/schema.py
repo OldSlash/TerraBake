@@ -111,7 +111,9 @@ LAYER_COLUMNS: dict[int, tuple[LayerColumn, ...]] = {
     # segments: the class code (road or rail table by `kind`), the subclass code, the
     # spans as a flat list of (kind, value, first vertex, last vertex) per span, the height
     # of every vertex in decimetres (empty when every height is 0) and the one-way flag;
-    # the kind code (road or rail) is the common column `kind`; and the line piece columns.
+    # the kind code (road or rail) is the common column `kind`; the line piece columns; and,
+    # with the road graph (both or neither, GRAPH_COLUMNS), the vertex of each node on the
+    # row and the node's number in the file.
     2: (
         LayerColumn("class", pa.uint8()),
         LayerColumn("subclass", pa.uint8()),
@@ -119,6 +121,8 @@ LAYER_COLUMNS: dict[int, tuple[LayerColumn, ...]] = {
         LayerColumn("zs", LIST_INT32),
         LayerColumn("oneway", pa.bool_()),
         *PIECE_COLUMNS,
+        LayerColumn("node_vertex", LIST_INT32),
+        LayerColumn("node", LIST_INT32),
     ),
     # water lines: only the line piece columns; the kind is the common column `kind`.
     4: PIECE_COLUMNS,
@@ -133,6 +137,11 @@ LAYER_COLUMNS: dict[int, tuple[LayerColumn, ...]] = {
     # point's kind (crossing, stop, give way) is the common column `kind`.
     9: (LayerColumn("marking", pa.uint8()),),
 }
+
+# The road graph's columns of the segment layer, both or neither: per row the vertex of
+# each of its nodes (strictly increasing) and the node's number, from 0 in the order the
+# nodes first appear in the file.
+GRAPH_COLUMNS = ("node_vertex", "node")
 
 # Code tables of the building layer
 HEIGHT_SOURCES = {0: "unknown", 1: "measured", 2: "floors", 3: "class default", 4: "fallback"}

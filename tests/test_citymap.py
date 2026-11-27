@@ -31,9 +31,12 @@ from citymap.schema import HEADER_KEY, HEIGHT_SOURCES, LAND_USE_KINDS, LAYER_NAM
 from golden_cities import (
     DAMAGED,
     GOLDEN,
+    GRAPH_VARIANTS,
     buildings_bytes,
     full_bytes,
     full_city,
+    graph_bytes,
+    graph_variant_bytes,
     green_bytes,
     handmade_bytes,
     heights_wrong_bytes,
@@ -44,6 +47,7 @@ from golden_cities import (
     segments_bytes,
     segments_city,
     spans_outside_bytes,
+    tile_graph_bytes,
     tile_grid_bytes,
     tile_handmade_bytes,
     tile_point_bytes,
@@ -65,6 +69,8 @@ GOLDEN_NAMES = [
     "tile_grid",
     "tile_handmade",
     "joined",
+    "graph",
+    "tile_graph",
 ]
 
 
@@ -169,6 +175,8 @@ def test_writer_bytes_for_the_golden_cities_do_not_change() -> None:
     assert tile_point_bytes() == (GOLDEN / "tile_point.city.parquet").read_bytes()
     assert tile_grid_bytes() == (GOLDEN / "tile_grid.city.parquet").read_bytes()
     assert joined_bytes() == (GOLDEN / "joined.city.parquet").read_bytes()
+    assert graph_bytes() == (GOLDEN / "graph.city.parquet").read_bytes()
+    assert tile_graph_bytes() == (GOLDEN / "tile_graph.city.parquet").read_bytes()
 
 
 def test_green_clearing_and_trees_read_back() -> None:
@@ -319,6 +327,44 @@ def test_stored_file_with_a_span_outside_is_refused() -> None:
     assert data == spans_outside_bytes()
     with pytest.raises(CityFileError, match="a span lies outside its feature's vertices"):
         read_city(data)
+
+
+def test_graph_read_back() -> None:
+    """Scenario: Graph read back; Scenario: Nodes in the dump."""
+    segments = read_city(GOLDEN / "graph.city.parquet").layers["segments"]
+    assert segments.lists["node_vertex"].of(0).tolist() == [0, 1, 2]
+    assert segments.lists["node"].of(0).tolist() == [0, 1, 2]
+    assert segments.lists["node"].of(3).tolist() == [5, 5]  # the loop's one node
+    lines = dump(read_city(GOLDEN / "graph.city.parquet")).splitlines()
+    assert "attr node 0 1 2" in lines and "attr node_vertex 0 1 2" in lines
+
+
+def test_file_without_a_graph() -> None:
+    """Scenario: File without a graph."""
+    segments = read_city(GOLDEN / "segments.city.parquet").layers["segments"]
+    assert "node_vertex" not in segments.lists and "node" not in segments.lists
+
+
+GRAPH_REFUSALS = {
+    "node-outside": "a node lies outside its feature's vertices",
+    "node-order": "node vertices are not in increasing order",
+    "node-lengths": "node vertices and node numbers differ in length",
+    "node-alone": "columns are not both there",
+    "node-negative": "a node number is negative",
+    "node-gap": "do not first appear as 0, 1, 2",
+}
+
+
+@pytest.mark.parametrize("variant", GRAPH_VARIANTS)
+def test_damaged_graph_variants_are_refused(variant: str) -> None:
+    """Scenario: Node off its row; One column alone; Gap in the numbers; Both readers
+    reject a gap."""
+    data = (DAMAGED / f"graph-{variant}.city.parquet").read_bytes()
+    assert data == graph_variant_bytes(variant)
+    with pytest.raises(CityFileError, match=GRAPH_REFUSALS[variant]) as raised:
+        read_city(data)
+    if variant != "node-gap":
+        assert "row group 0" in str(raised.value)
 
 
 def test_writer_refuses_inconsistent_list_columns() -> None:
