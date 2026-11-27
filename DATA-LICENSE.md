@@ -24,13 +24,10 @@ https://opendatacommons.org/licenses/odbl/1-0/, whether or not it is ever publis
   of the tool is).
 - A city file is never encrypted or locked: any Parquet reader opens it. Whoever hands a
   city file on, for example inside a game, hands it on in that open form with its
-  `<area>.NOTICE.txt` next to it. The file itself is then the copy of the whole database
-  that ODbL's share-alike asks to be offered (section 4.6 of the licence).
+  `<area>.NOTICE.txt` next to it.
 - Whoever shows a map drawn from a baked file to other people gives its credit line and
   that the data is under ODbL where those people look for credits: in a corner of the
-  map, on a start or credits screen, or in a menu. Whoever shows such a map without
-  handing on the file (a video, a stream, a page drawn on a server) offers the file
-  separately, for example by a download link.
+  map, on a start or credits screen, or in a menu.
 
 Some source datasets carry their own licence next to ODbL, for example CC BY 4.0. Their
 credit is part of the line the tool builds.
@@ -87,8 +84,8 @@ licence and credit with the data it bakes (headers and notice files); the produc
 shows the data shows the credits, where its users look for credits (a credits screen or a
 menu is enough; the map itself need not carry them).
 
-- City files and tiles: ODbL 1.0 allows commercial use; its share-alike is met by handing
-  on the files open with their notices, as said above.
+- City files and tiles: ODbL 1.0 allows commercial use; the files are handed on open with
+  their notices, as said above.
 - Terrain from the Environment Agency's LIDAR terrain model of England (source
   `ukengland`): the Open Government Licence v3.0 allows commercial use, also inside a
   product. Its duties: the Environment Agency's credit, where possible a link to the
