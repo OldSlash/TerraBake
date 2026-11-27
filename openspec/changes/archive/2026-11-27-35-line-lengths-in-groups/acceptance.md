@@ -67,10 +67,28 @@ they left it: `ruff format --check` exit 0 (432 files already formatted), `ruff 
 seam checks on the baked sets included), `node --test "viewer/**/*.test.mjs"` exit 0 (310
 passed). `openspec validate 35-line-lengths-in-groups --strict --no-interactive`: valid.
 
+## Grid mode (checked after the merge)
+
+On 2026-11-27, on `lean-bake` at `93b8fed` (this change's merge), on the same machine. The
+grid strips in `data/baked/grid/` (strip 135: the Osaka and Kobe test shapes; strip 139: the
+Tokyo one; 1 km tiles, no ids) had been baked on 2026-11-26 by the code before change 29, so
+they are a reference for changes 29 to 35 at once. They were moved to
+`data/baked-before/35-line-lengths-in-groups/grid/` and baked again with
+`citybake bake --all --settings data/grid-test/bake-grid.toml --areas-dir data/grid-test/areas`
+(12.8 s for the three areas). `tools/compare_bakes.py` against the moved strips: "equal"
+(every tile, side file, index and notice of both strips; the reports without their run
+figures).
+
+`pytest tests/test_seams.py tests/test_conformance.py -k "grid or same_tiles_from_two_areas"`:
+31 passed in 102 s. This covers the borders and the buildings counted once on `grid/135` and
+`grid/139`, the two readers on each of their 19 city tiles (9 and 10) and on the golden grid file, and a
+grid diamond against its larger grid area on the six areas.
+
 ## Not tested (task 5.3)
 
 - Linux, and any machine other than this one: the times are this machine's, two runs each.
-- Grid mode: the sets compared are point sets.
+- Grid mode in a joined file, and grid strips of the 100 × 100 km Bangkok area: neither is
+  baked; the strips compared are the three test shapes above.
 - The 100 × 100 km Bangkok area: not baked again.
 - Terrain files: the change does not touch them.
 - The joined files: not joined again; the tiles they are joined from did not change.
