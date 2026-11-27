@@ -136,6 +136,9 @@ class LayerOutput:
     # figures of everything the layer was given, not of features: the segment network of a
     # chunk; listed per chunk, never added up over a set
     network: dict[str, Any] = field(default_factory=dict)
+    # the segment layer with the road graph: the connector ids behind each node key, for
+    # the messages of the graph's checks
+    node_ids: dict[int, list[str]] = field(default_factory=dict)
 
     @property
     def read(self) -> int:

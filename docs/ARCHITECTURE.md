@@ -16,8 +16,8 @@ look at the result.
 Inside: fetching the raw data of an area, the bake rules, the city file format with its
 writer and reader, and a minimal browser viewer.
 
-Outside: a game or game engine, a renderer meant to last, building parts, a road graph,
-partial loading and levels of detail. Those are candidates for a later version. Terrain is
+Outside: a game or game engine, a renderer meant to last, building parts, routing on the road
+graph (the graph itself is an option of the bake), partial loading and levels of detail. Those are candidates for a later version. Terrain is
 not in the city file; since change 18 it is an optional file of its own beside it, and
 since change 28 a terrain tile beside each city tile of a set (see "The terrain file" and
 "Terrain").
@@ -643,7 +643,19 @@ layers.
   prints a list as its values in order. Segments carry, besides class, subclass and
   spans (kinds 1 bridge, 2 tunnel, 3 order, 4 width, 5 indoor, 6 covered), the height of
   every vertex in decimetres (`zs`, empty when every height is 0) and a one-way flag
-  (`oneway`).
+  (`oneway`). With the road graph they also carry `node_vertex` and `node` (lists of
+  integers, both or neither): the vertex of each node of the row, counted over its vertices
+  as spans are and strictly increasing, and the node's number in the file, from 0 in the
+  order the nodes first appear (rows in file order, nodes in stored order), so that one
+  graph gives one set of numbers. Both readers refuse one column without the other, two lists
+  of different lengths in a row, a node vertex outside the row or out of order, a negative
+  number, and numbers that do not first appear as 0, 1, 2 and so on. The dump prints them as
+  any list column. An edge is the stretch of a part between two consecutive nodes; a stretch
+  from a node to a cut end goes on in the piece of the same key in the neighbouring tile.
+  Across tiles, a node on a tile grid line is known by its x and y, which the bake keeps
+  unique; not by its height, since the rows meeting at a node may hold it at different
+  heights (a footway on the ground beside a deck's ramp, a portal). The viewer reads the
+  columns, draws nothing from them and leaves them out when it merges tiles.
 - Tile files (`openspec/specs/city-file-format/spec.md`): a city file holding one tile of
   the grid, with a `tile` object in its header: `mode` (`point`, the tiles of an area's
   anchor system, or `grid`, the tiles of a 1° longitude strip), `strip` (grid mode only:
@@ -710,6 +722,11 @@ layers.
     to an own end (code 0) is the line joined at every cut: null key and distance, both
     codes 0; any other row keeps its key, the distance of its first piece and the codes at
     its ends;
+  - the road graph, when the segments carry it: as each tile is read, its node numbers
+    become ids of the set (a node on a tile grid line by its x and y, any other by its tile
+    and number there); a joined row carries the nodes of its pieces at the vertices
+    holding them, a node at a joint once (a point a cut added never holds one); the joined
+    file numbers its nodes anew as it writes the blocks in order, from 0 by first appearance;
   - polygons: pieces of one layer and kind in two tiles that share a stretch of positive
     length of the border between them are grouped, through any number of tiles, and each
     group merged by one union on the unit grid; the merged polygons are cleaned with every
@@ -1044,6 +1061,13 @@ random lines back by key, distance and cut codes and gets every line as it was, 
 merged; on Tokyo's segments, water lines and walls cut at 500 m it gives every line back whose
 pieces all lie in the area's tiles (measured on 2026-11-25 on the city file baked that day).
 
+With the road graph, a segment's node references (each a vertex of the line and a node key)
+go to every piece holding the vertex, counted from the piece's first vertex: a node on a vertex
+at a cut of code 2 is the last node of one piece and the first of the other, and a point the cut
+adds never holds one. When a tile's rows are in their order, its node keys become node numbers
+from 0 by first appearance (rows in file order, nodes by vertex); the keys are not written, so
+a tile's numbers depend on its own rows only, whatever the chunks or workers.
+
 Areas (water areas, green areas, land use) arrive rounded at full detail and repaired. Each ring
 of a feature overlapping a tile is clipped against the tile's four border lines one after the
 other (Sutherland–Hodgman) in integers; every crossing comes from the one cut function applied
@@ -1238,6 +1262,28 @@ of an area exists only as the join of its tiles.
   end is protected: simplification works between protected vertices (each vertex carries
   its index through GEOS as Z) and cleaning keeps them. Spans are kept whole with the segment; the cut trims them to each piece. Most segments
   have no rules; they pass as whole arrays, the rest one by one.
+- **Road graph** (`citybake.graph`, with `[segments] graph = true`; off by default, and then
+  nothing below happens and the files keep their bytes): every connector a kept segment names
+  is a node, on the vertex the height rules joined it to; connectors one line holds on one
+  vertex are one node, through any number of lines, keyed by the smallest of their 64-bit keys
+  (`line_key` of the connector id; two ids with one key stop the bake). Those vertices are
+  protected through simplification like span ends. The layer gives each segment its node
+  vertices and keys; the tiles cut and number them. Before the cut, every node of the chunk's
+  network on a tile grid line (x or y a whole multiple of the tile edge) is checked: two
+  nodes at one x and y there stop the bake, naming both connectors, so that across tiles such
+  a node is known by its x and y. A node's height is that of each row's vertex and may differ
+  between the rows meeting there (the height rules put a footway on the ground beside a
+  ramp), and a connector the data puts on slightly different points of two segments is one
+  node at two points (three such nodes in the five test areas and Kobe, 0.1 to 2.0 m apart,
+  none on a grid line). Edges are not stored: an edge is the
+  stretch of a row's part between two consecutive nodes, its length that of the stored
+  vertices, its direction from `oneway`. The report gives per set, from the whole segments,
+  the node references, the vertices kept for nodes (kept vertices with the nodes protected
+  less those without), references lost with a part or dropped on a vertex another node holds,
+  and the connectors farther than one unit along the line from their vertex with the largest
+  distance; and from the tiles the nodes (a node two tiles hold once), the references, the
+  edges (consecutive nodes of a part, and a row's last node before a cut, where the edge
+  leaves the tile) and the nodes on grid lines, each point once.
 - **Heights** (`citybake.heights`, values in `[heights]` of `bake.toml`): Overture has
   no elevation of decks or tunnels, so every vertex of a segment gets a height derived
   by rules, on the whole network a chunk read (its tiles widened by the margin), before any cut, in metres from the anchor. Targets
@@ -1253,7 +1299,10 @@ of an area exists only as the join of its tiles.
   the lower line's height there counts its own humps that reach it. Until 2026-11-26 the
   whole stretch was raised, so a crossing 4 km away moved a deck's height at a chunk border
   of Bangkok's 100 km set by 0.5 to 2 m. Vertices are joined into nodes through
-  the JSON copy of `connectors`. A deck that runs on through a node keeps its height
+  the JSON copy of `connectors`: each connector goes to the vertex nearest its position
+  along the line, and the vertices of one connector are one node. The result hands on, per
+  line, each connector with that vertex in the written coordinates (ramp ends inserted) and
+  the distance along the line from its stated position, for the road graph. A deck that runs on through a node keeps its height
   there (a road or rail deck its own, over a footway deck). Pins: portals (a tunnel
   meeting anything else but a footway deck) at −6.5 m; junctions of three or more ground
   edges, nodes between open and ground edges, the end of a road or rail deck or of a

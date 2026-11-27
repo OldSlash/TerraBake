@@ -69,6 +69,7 @@ import pyarrow.parquet as pq
 
 from citybake.blocks import BlockGrid
 from citybake.errors import CitybakeError
+from citybake.graph import renumbered, with_identities
 from citybake.pipeline import LICENSE, Credit, TileSource, attribution_line, credited
 from citybake.settings import BakeSettings
 from citybake.tiles import TileGrid, edge_units
@@ -721,6 +722,9 @@ class _Join:
         self.groups: dict[int, dict[int, list[_Pieces]]] = {}
         self.waiting = 0
         self.most_waiting = 0
+        # the road graph: every node of the set by its identity (x and y on a tile
+        # grid line, else its tile and number there), to the id the join carries
+        self.node_ids: dict[tuple[int, ...], int] = {}
 
     def run(self) -> None:
         for number, entry in enumerate(self.tiles.entries):
@@ -730,7 +734,7 @@ class _Join:
                 name = layer_name(code)
                 start = self.offset.get(code, 0)
                 self.offset[code] = start + count
-                layer = tile.city.layers[name]
+                layer = with_identities(tile.city.layers[name], self.edge, number, self.node_ids)
                 self._spec(code, layer)
                 ids = None if tile.ids is None else tile.ids.get(name, [])
                 pieces = _Pieces(
@@ -1034,8 +1038,9 @@ def _write_file(
             for code in spill.layers():
                 name = layer_name(code)
                 count = 0
+                node_numbers: dict[int, int] = {}
                 for _, layer, ids in spill.block_features(code):
-                    writer.write(layer)
+                    writer.write(renumbered(layer, node_numbers))
                     vertices[name] = vertices.get(name, 0) + len(layer.x)
                     if ids_out is not None and ids is not None:
                         for identifier in ids:

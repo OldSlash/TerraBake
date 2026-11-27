@@ -60,8 +60,10 @@ school = 10.0
 
 # Road and rail classes to bake (the format's class tables); leave a key out to bake every
 # class. A segment whose class the data does not give, or gives outside the table, has the
-# class "unknown".
+# class "unknown". `graph = true` also bakes the road graph: every connector a node on the
+# segments' vertices (the columns `node_vertex` and `node`); off when left out.
 [segments]
+# graph = false
 road_classes = [
     "unknown", "motorway", "trunk", "primary", "secondary", "tertiary", "residential",
     "living_street", "unclassified", "service", "pedestrian", "footway", "steps", "path",

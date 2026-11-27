@@ -32,6 +32,7 @@ from citymap.schema import (
     COMMON_NAMES,
     FORMAT,
     FORMAT_VERSION,
+    GRAPH_COLUMNS,
     HEADER_KEY,
     LAYER_COLUMNS,
     MAX_GROUP_BYTES,
@@ -173,6 +174,9 @@ def _read_group(
     pieces = [name for name in known if name in PIECE_NAMES]
     if pieces and len(pieces) != len(PIECE_NAMES):
         raise CityFileError("the line piece columns are not all four", where)
+    graph = [name for name in known if name in GRAPH_COLUMNS]
+    if graph and len(graph) != len(GRAPH_COLUMNS):
+        raise CityFileError("the road graph's columns are not both there", where)
     if wanted is not None:
         present = [c for c in present if c.name in wanted]
         known = [c.name for c in present]
@@ -231,6 +235,8 @@ def _read_group(
         _check_spans(*lists["spans"], counts, where)
     if "zs" in lists:
         _check_heights(lists["zs"][0], counts, where)
+    if GRAPH_COLUMNS[0] in lists and GRAPH_COLUMNS[1] in lists:
+        _check_nodes(lists[GRAPH_COLUMNS[0]], lists[GRAPH_COLUMNS[1]], counts, where)
     return {
         "block": block,
         "kind": table.column("kind").to_numpy().astype(np.int64),
@@ -279,6 +285,45 @@ def _check_heights(counts: np.ndarray, vertices: np.ndarray, where: str) -> None
     """A feature's heights are none (every vertex on the ground) or one per vertex."""
     if np.any((counts != 0) & (counts != vertices)):
         raise CityFileError("a feature's heights are neither empty nor one per vertex", where)
+
+
+def _check_nodes(
+    at: tuple[np.ndarray, np.ndarray],
+    numbers: tuple[np.ndarray, np.ndarray],
+    vertices: np.ndarray,
+    where: str,
+) -> None:
+    """Per feature as many node numbers as node vertices; the vertices strictly increasing
+    and each a vertex of the feature; no negative number."""
+    at_counts, at_values = at
+    number_counts, number_values = numbers
+    if not np.array_equal(at_counts, number_counts):
+        raise CityFileError("a feature's node vertices and node numbers differ in length", where)
+    if len(at_values) == 0:
+        return
+    feature = np.repeat(np.arange(len(at_counts)), at_counts)
+    if np.any(at_values < 0) or np.any(at_values >= vertices[feature]):
+        raise CityFileError("a node lies outside its feature's vertices", where)
+    same = feature[1:] == feature[:-1]
+    if np.any(same & (at_values[1:] <= at_values[:-1])):
+        raise CityFileError("a feature's node vertices are not in increasing order", where)
+    if np.any(number_values < 0):
+        raise CityFileError("a node number is negative", where)
+
+
+def _check_numbering(layer: LayerArrays) -> None:
+    """The node numbers of the file, row by row in file order, first appear as 0, 1, 2 and
+    so on."""
+    numbers = layer.lists.get(GRAPH_COLUMNS[1])
+    if numbers is None or len(numbers.values) == 0:
+        return
+    values = np.asarray(numbers.values, dtype=np.int64)
+    _, first = np.unique(values, return_index=True)
+    order = values[np.sort(first)]
+    if not np.array_equal(order, np.arange(len(order), dtype=np.int64)):
+        raise CityFileError(
+            "the road graph's node numbers do not first appear as 0, 1, 2 and so on"
+        )
 
 
 def _assemble(code: int, pieces: list[dict[str, Any]]) -> LayerArrays:
@@ -384,4 +429,6 @@ def _read(
             continue
         pieces.setdefault(info.layer, []).append(_read_group(parquet, index, info, schema, columns))
     found = {layer_name(code): _assemble(code, pieces[code]) for code in sorted(pieces)}
+    for layer in found.values():
+        _check_numbering(layer)
     return CityFile(header=header, layers=found, row_groups=groups)

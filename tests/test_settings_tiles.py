@@ -137,6 +137,26 @@ def test_bad_tile_or_output_setting_names_the_key(tables: dict[str, Any], key: s
         BakeSettings.from_mapping(with_tables(**tables))
 
 
+def test_graph_named_in_the_header_only_when_on() -> None:
+    off = BakeSettings.from_mapping(shipped())
+    assert off.segments.graph is False
+    assert "graph" not in off.header_dict()["segments"]
+    assert set(off.header_dict()["segments"]) == {"road_classes", "rail_classes"}
+    on = BakeSettings.from_mapping(with_tables(segments={"graph": True}))
+    assert on.segments.graph is True
+    assert on.header_dict()["segments"]["graph"] is True
+    unchanged = {k: v for k, v in on.header_dict()["segments"].items() if k != "graph"}
+    assert unchanged == off.header_dict()["segments"]
+    explicit_off = BakeSettings.from_mapping(with_tables(segments={"graph": False}))
+    assert explicit_off.header_dict() == off.header_dict()
+
+
+@pytest.mark.parametrize("value", ["yes", 1, 0])
+def test_graph_must_be_a_boolean(value: Any) -> None:
+    with pytest.raises(CitybakeError, match=r"segments\.graph"):
+        BakeSettings.from_mapping(with_tables(segments={"graph": value}))
+
+
 def test_header_settings_without_tiles_and_output() -> None:
     settings = BakeSettings.from_mapping(
         with_tables(tiles={"margin_m": 6000.0, "chunk": 2}, output={"join": True})

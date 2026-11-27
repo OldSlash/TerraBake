@@ -176,8 +176,12 @@ export function tileProblem (header, entry, set, byteLength, sha256) {
 
 const LINE_LAYERS = new Set(['segments', 'water_lines', 'walls'])
 const PIECE_NAMES = ['line_key', 'piece_start_dm', 'cut_start', 'cut_end']
+// The road graph's columns: the viewer draws nothing from them, so the merge leaves them out
+// (its node numbers are per file, and a set's pieces would carry the numbers of their tiles).
+const GRAPH_NAMES = ['node_vertex', 'node']
 
-// One feature of a layer as plain arrays: its parts as [xs, ys], roles, kind and columns.
+// One feature of a layer as plain arrays: its parts as [xs, ys], roles, kind and columns
+// (without the road graph's).
 function featureOf (layer, f) {
   const parts = []
   const roles = []
@@ -188,7 +192,9 @@ function featureOf (layer, f) {
     roles.push(layer.roles[p])
   }
   const columns = {}
-  for (const name of Object.keys(layer.columns)) columns[name] = layer.columns[name][f]
+  for (const name of Object.keys(layer.columns)) {
+    if (!GRAPH_NAMES.includes(name)) columns[name] = layer.columns[name][f]
+  }
   return { kind: layer.kind[f], block: layer.block[f], parts, roles, columns }
 }
 
@@ -434,7 +440,7 @@ export function mergeLayers (cities, origin = [0, 0]) {
     for (const layer of city.layers) {
       if (!byName.has(layer.name)) byName.set(layer.name, { code: layer.code, unit, features: [], columns: new Set() })
       const entry = byName.get(layer.name)
-      for (const c of Object.keys(layer.columns)) entry.columns.add(c)
+      for (const c of Object.keys(layer.columns)) if (!GRAPH_NAMES.includes(c)) entry.columns.add(c)
       for (let f = 0; f < layer.featureCount; f++) {
         const feature = featureOf(layer, f)
         feature.parts = feature.parts.map(([xs, ys]) => [xs.map(x => x - origin[0]), ys.map(y => y - origin[1])])

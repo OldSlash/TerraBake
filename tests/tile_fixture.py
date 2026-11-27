@@ -74,6 +74,9 @@ class Row:
     columns: dict[str, int | None] = field(default_factory=dict)
     spans: list[tuple[int, int, int, int]] = field(default_factory=list)
     zs: list[int] = field(default_factory=list)
+    # the road graph's lists of a segment row (`node_vertex` and `node`), when the layer has
+    # them
+    nodes: dict[str, list[int]] = field(default_factory=dict)
 
 
 def rows_of(layer: LayerArrays) -> list[Row]:
@@ -99,6 +102,11 @@ def rows_of(layer: LayerArrays) -> list[Row]:
                 columns=columns,
                 spans=[tuple(spans[k : k + 4]) for k in range(0, len(spans), 4)],  # pyright: ignore[reportArgumentType]
                 zs=layer.lists["zs"].of(f).tolist() if "zs" in layer.lists else [],
+                nodes={
+                    name: layer.lists[name].of(f).tolist()
+                    for name in ("node_vertex", "node")
+                    if name in layer.lists
+                },
             )
         )
     return out

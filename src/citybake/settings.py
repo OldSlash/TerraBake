@@ -47,10 +47,12 @@ class BuildingSettings:
 
 @dataclass(frozen=True)
 class SegmentSettings:
-    """The road and rail classes to bake; None means every class."""
+    """The road and rail classes to bake (None means every class), and whether the road graph
+    is baked: the connectors as nodes on the segments' vertices."""
 
     road_classes: tuple[str, ...] | None = None
     rail_classes: tuple[str, ...] | None = None
+    graph: bool = False
 
 
 def _classes(
@@ -359,6 +361,8 @@ class BakeSettings:
                 "rail_classes": "all"
                 if self.segments.rail_classes is None
                 else list(self.segments.rail_classes),
+                # named only when on, so that a bake without the graph keeps its bytes
+                **({"graph": True} if self.segments.graph else {}),
             },
         }
 
@@ -413,9 +417,13 @@ class BakeSettings:
         seg = data.get("segments", {})
         if not isinstance(seg, Mapping):
             raise CitybakeError("bake settings: [segments] must be a table")
+        graph = seg.get("graph", False)
+        if not isinstance(graph, bool):
+            raise CitybakeError("bake settings: segments.graph must be true or false")
         segments = SegmentSettings(
             road_classes=_classes(seg, "road_classes", ROAD_CLASSES),
             rail_classes=_classes(seg, "rail_classes", RAIL_CLASSES),
+            graph=graph,
         )
         g = data.get("green", {})
         if not isinstance(g, Mapping):

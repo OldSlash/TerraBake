@@ -37,6 +37,7 @@ from citybake.geometry import (
     ranges,
     round_half_away,
 )
+from citybake.graph import NODE_KEY, NODE_VERTEX, NodeKeys, node_keys
 from citybake.heights import (
     HeightLine,
     clearance_of,
@@ -62,6 +63,7 @@ from citybake.spans import (
     rules_of,
     spans_of,
 )
+from citybake.tiles.cut import line_key
 from citybake.timing import StepTimer
 from citymap import ListValues
 from citymap.schema import RAIL_CLASSES, ROAD_CLASSES, SPAN_FIELDS, SUBCLASSES
@@ -116,6 +118,9 @@ class _Lines:
     # boundaries to check: feature, vertex over the feature's vertices, exact x and y
     checks: list[tuple[int, int, float, float]] = field(default_factory=list)
     source: list[int] = field(default_factory=list)  # per feature: its candidate number
+    # with the graph: feature, vertex over the feature's vertices, node key (signed), and the
+    # distance in metres from the connector's stated position to its vertex
+    nodes: list[tuple[int, int, int, float]] = field(default_factory=list)
 
 
 def class_code(name: object, kind: int) -> int | None:
@@ -282,6 +287,8 @@ def bake(
         line_z = heights.z
         line_along = heights.along
         spans_by_line = {i: spans for i, spans in enumerate(heights.spans) if spans}
+        graph_on = s.graph
+        keys = node_keys(heights.connectors, line_key) if graph_on else NodeKeys()
         checks_by_line = {
             i: [(int(heights.new_index[i][v]), ex, ey) for v, ex, ey in found]
             for i, found in checks_by_line.items()
@@ -307,9 +314,13 @@ def bake(
             lines.part_feature.append(feature)
             lines.spans += [(feature, span) for span in spans_by_line.get(i, [])]
             lines.checks += [(feature, v, ex, ey) for v, ex, ey in checks_by_line.get(i, [])]
+            if graph_on:
+                lines.nodes += [
+                    (feature, v, keys.of_id[cid], off) for cid, v, off in heights.connectors[i]
+                ]
             lines.source.append(i)
 
-    finished = _finish(lines, settings.tolerance(NAME), unit, timer)
+    finished = _finish(lines, settings.tolerance(NAME), unit, timer, graph_on)
     geometry, span_lists, kept = finished.geometry, finished.spans, finished.kept
     given = np.array(lines.source, dtype=np.int64)
     short = np.ones(len(given), dtype=bool)
@@ -383,9 +394,19 @@ def bake(
             "has_heights": has_heights,
             "oneway": oneway,
             "span_lists": span_lists,
+            "graph": finished.graph,
         },
     )
 
+    lists = {"spans": span_lists, "zs": zs}
+    network: dict[str, Any] = {
+        "segments": count,
+        "heights": dict(sorted(heights.counts.items())),
+    }
+    if finished.graph is not None:
+        lists[NODE_VERTEX] = finished.graph.vertex
+        lists[NODE_KEY] = finished.graph.key
+        network["connectors_joined_on_a_vertex"] = keys.joined
     return LayerOutput(
         name=NAME,
         code=CODE,
@@ -394,12 +415,10 @@ def bake(
         columns={"class": class_codes, "subclass": subclass_codes, "oneway": oneway},
         reasons=reasons,
         drop_reasons=DROP_REASONS,
-        lists={"spans": span_lists, "zs": zs},
+        lists=lists,
         summarise=summarise,
-        network={
-            "segments": count,
-            "heights": dict(sorted(heights.counts.items())),
-        },
+        network=network,
+        node_ids=keys.ids,
     )
 
 
@@ -548,12 +567,28 @@ def _slope_changes(coords: np.ndarray, z: np.ndarray, offsets: np.ndarray) -> np
 
 
 @dataclass
+class _Nodes:
+    """The road graph of the kept features: per feature its node vertices and node keys (list
+    columns, by vertex), and per kept feature the vertices the nodes added, the references
+    lost with a part, the references dropped because another node holds the same vertex,
+    and the distance of every reference's connector from its vertex."""
+
+    vertex: ListValues
+    key: ListValues
+    added: np.ndarray
+    lost: np.ndarray
+    shared: np.ndarray
+    off_feature: np.ndarray
+    off_m: np.ndarray
+
+
+@dataclass
 class _Finished:
     """The lines after simplify, round, clean and validate: the geometry, the spans as a list
     column, the number of each kept feature among `lines.source`, and per kept feature whether
     it is kept unsimplified, how many of its spans were lost with a part and the distances of
-    its checked boundaries from their exact positions; and the height in metres of every
-    output vertex."""
+    its checked boundaries from their exact positions; the height in metres of every output
+    vertex; and with the graph its nodes."""
 
     geometry: FlatGeometry
     spans: ListValues
@@ -562,11 +597,63 @@ class _Finished:
     spans_lost: np.ndarray
     errors: list[list[float]]
     z: np.ndarray
+    graph: _Nodes | None = None
 
 
-def _finish(lines: _Lines, tolerance: float, unit: float, timer: StepTimer) -> _Finished:
-    """Simplify, round, clean and validate every line, mapping span vertices, heights and
-    checked boundaries through each step."""
+def _empty_nodes(features: int) -> _Nodes:
+    zero = np.zeros(0, dtype=np.int64)
+    none = ListValues(np.zeros(features + 1, dtype=np.int64), zero)
+    counts = np.zeros(features, dtype=np.int64)
+    return _Nodes(none, none, counts, counts, counts, zero, np.zeros(0, dtype=np.float64))
+
+
+def _node_lists(
+    lines: _Lines,
+    vertex0: np.ndarray,
+    where: np.ndarray,
+    new_number: np.ndarray,
+    kept: int,
+    added: np.ndarray,
+) -> _Nodes:
+    """The node references mapped to the kept vertices, sorted by vertex within each feature;
+    one node per vertex (the smallest key) where two connectors' nodes meet on one."""
+    if not lines.nodes:
+        out = _empty_nodes(kept)
+        out.added = added
+        return out
+    feature = np.array([n[0] for n in lines.nodes], dtype=np.int64)
+    vertex = np.array([n[1] for n in lines.nodes], dtype=np.int64)
+    key = np.array([n[2] for n in lines.nodes], dtype=np.int64)
+    off = np.array([n[3] for n in lines.nodes], dtype=np.float64)
+    position = where[vertex0[feature] + vertex]
+    owner = new_number[feature]
+    lost = np.bincount(owner[(owner >= 0) & (position < 0)], minlength=kept).astype(np.int64)
+    alive = (owner >= 0) & (position >= 0)
+    nf, nv, nk, no = owner[alive], position[alive], key[alive], off[alive]
+    order = np.lexsort((nk, nv, nf))
+    nf, nv, nk, no = nf[order], nv[order], nk[order], no[order]
+    same_place = np.concatenate([[False], (nf[1:] == nf[:-1]) & (nv[1:] == nv[:-1])])
+    same_key = np.concatenate([[False], nk[1:] == nk[:-1]])
+    shared = np.bincount(nf[same_place & ~same_key], minlength=kept).astype(np.int64)
+    first = ~same_place
+    counts = np.bincount(nf[first], minlength=kept).astype(np.int64)
+    return _Nodes(
+        vertex=ListValues(offsets_from_counts(counts), nv[first]),
+        key=ListValues(offsets_from_counts(counts), nk[first]),
+        added=added,
+        lost=lost,
+        shared=shared,
+        off_feature=nf,
+        off_m=no,
+    )
+
+
+def _finish(
+    lines: _Lines, tolerance: float, unit: float, timer: StepTimer, graph: bool = False
+) -> _Finished:
+    """Simplify, round, clean and validate every line, mapping span vertices, heights,
+    checked boundaries and, with the graph, node vertices (kept like span ends) through each
+    step."""
     features = len(lines.source)
     if not lines.part_coords:
         empty = FlatGeometry(
@@ -586,6 +673,7 @@ def _finish(lines: _Lines, tolerance: float, unit: float, timer: StepTimer) -> _
             zero,
             [],
             np.zeros(0, np.float64),
+            _empty_nodes(0) if graph else None,
         )
     coords = np.concatenate(lines.part_coords)
     z_all = np.concatenate(lines.part_z)
@@ -607,8 +695,18 @@ def _finish(lines: _Lines, tolerance: float, unit: float, timer: StepTimer) -> _
     if len(check_vertex):
         protected[vertex0[check_feature] + check_vertex] = True
     protected |= _slope_changes(coords, z_all, offsets)
+    without_nodes = protected
+    if graph and lines.nodes:
+        without_nodes = protected.copy()
+        node_feature = np.array([n[0] for n in lines.nodes], dtype=np.int64)
+        node_vertex = np.array([n[1] for n in lines.nodes], dtype=np.int64)
+        protected[vertex0[node_feature] + node_vertex] = True
     with timer.step("simplify"):
         keep = _simplify_keep(coords, offsets, protected, tolerance)
+        added_vertices = np.zeros(len(coords), dtype=np.int64)
+        if graph and lines.nodes:
+            keep_without = _simplify_keep(coords, offsets, without_nodes, tolerance)
+            added_vertices = keep.astype(np.int64) - keep_without.astype(np.int64)
     with timer.step("round"):
         simplified = _form(coords, offsets, keep, protected, unit)
         plain = _form(coords, offsets, np.ones(len(coords), dtype=bool), protected, unit)
@@ -680,8 +778,14 @@ def _finish(lines: _Lines, tolerance: float, unit: float, timer: StepTimer) -> _
         roles=np.zeros(len(good), dtype=np.uint8),
         along=along_all[source],
     )
+    nodes = None
+    if graph:
+        vertex_feature = part_feature[np.repeat(np.arange(len(offsets) - 1), np.diff(offsets))]
+        added = np.bincount(vertex_feature, weights=added_vertices, minlength=features)
+        added_kept = added[kept].astype(np.int64)
+        nodes = _node_lists(lines, vertex0, where, new_number, len(kept), added_kept)
     return _Finished(
-        geometry, span_values, kept, use_plain[kept], spans_lost, errors, z_all[source]
+        geometry, span_values, kept, use_plain[kept], spans_lost, errors, z_all[source], nodes
     )
 
 
@@ -692,6 +796,71 @@ def placement_bound(unit: float) -> float:
 
 
 def _segment_figures(
+    owned: np.ndarray,
+    *,
+    labels: Any,
+    span_kinds: Any,
+    by_line: Any,
+    spans_lost: Any,
+    plain: Any,
+    errors: Any,
+    z: Any,
+    parts: Any,
+    outside_table: Any,
+    subclass_from: Any,
+    unit: Any,
+    vertices_after: Any,
+    geometry: Any,
+    allowed: Any,
+    ids: Any,
+    has_heights: Any,
+    oneway: Any,
+    span_lists: Any,
+    graph: Any = None,
+) -> dict[str, Any]:
+    out = _segment_figures_base(
+        owned,
+        labels=labels,
+        span_kinds=span_kinds,
+        by_line=by_line,
+        spans_lost=spans_lost,
+        plain=plain,
+        errors=errors,
+        z=z,
+        parts=parts,
+        outside_table=outside_table,
+        subclass_from=subclass_from,
+        unit=unit,
+        vertices_after=vertices_after,
+        geometry=geometry,
+        allowed=allowed,
+        ids=ids,
+        has_heights=has_heights,
+        oneway=oneway,
+        span_lists=span_lists,
+    )
+    if graph is not None:
+        out["graph"] = _graph_figures(owned, graph, float(unit))
+    return out
+
+
+def _graph_figures(owned: np.ndarray, nodes: _Nodes, unit: float) -> dict[str, Any]:
+    """The road graph figures of the owned whole segments: references, the vertices kept for
+    nodes, references lost or shared, and how far connectors lie from their vertices."""
+    references = np.diff(np.asarray(nodes.vertex.offsets, dtype=np.int64))
+    mine = owned[nodes.off_feature] if len(nodes.off_feature) else np.zeros(0, dtype=bool)
+    off = nodes.off_m[mine]
+    return {
+        "node_references_in_segments": int(references[owned].sum()),
+        "vertices_added_for_nodes": int(nodes.added[owned].sum()),
+        "references_lost_with_a_part": int(nodes.lost[owned].sum()),
+        "references_on_a_vertex_of_another_node": int(nodes.shared[owned].sum()),
+        "connectors_off_their_vertex": int((off > unit).sum()),
+        "connector_distance_m": Values(off, ERRORS, round(unit, 4)),
+    }
+
+
+def _segment_figures_base(
     owned: np.ndarray,
     *,
     labels: Any,

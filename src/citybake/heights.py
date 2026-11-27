@@ -99,6 +99,9 @@ class HeightResult:
     z: list[np.ndarray]
     counts: Counter[str]
     along: list[np.ndarray] = field(default_factory=lambda: [])
+    # per line: (connector id, its vertex in `coords`, metres along the line between the
+    # connector's stated position and that vertex), in the order the line names them
+    connectors: list[list[tuple[str, int, float]]] = field(default_factory=lambda: [])
 
 
 # ----------------------------------------------------------------------------- classes
@@ -266,6 +269,12 @@ class _Graph:
     grade: np.ndarray
     light: np.ndarray  # per edge: of a footway, path, cycleway or steps
     steps: np.ndarray  # per edge: of steps
+    # per connector named by a line, in line order: its line, its global vertex, its id and
+    # the distance along the line from its stated position to that vertex
+    conn_line: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int64))
+    conn_vertex: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int64))
+    conn_id: list[str] = field(default_factory=lambda: [])
+    conn_off: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.float64))
 
 
 def _graph(lines: list[HeightLine], s: HeightSettings) -> _Graph:
@@ -294,6 +303,8 @@ def _graph(lines: list[HeightLine], s: HeightSettings) -> _Graph:
             c_at.append(at)
     pairs_a = np.zeros(0, dtype=np.int64)
     pairs_b = np.zeros(0, dtype=np.int64)
+    conn_vertex = np.zeros(0, dtype=np.int64)
+    conn_off = np.zeros(0, dtype=np.float64)
     if c_line:
         cl = np.array(c_line, dtype=np.int64)
         at = np.array(c_at, dtype=np.float64)
@@ -308,6 +319,8 @@ def _graph(lines: list[HeightLine], s: HeightSettings) -> _Graph:
         nearer = np.abs(keyed[left] - wanted) <= np.abs(keyed[right] - wanted)
         vertex = np.where(nearer, left, right)
         vertex = np.where(at <= 0.0, first_v, np.where(at >= 1.0, last_v, vertex))
+        conn_vertex = vertex.astype(np.int64)
+        conn_off = np.abs(keyed[vertex] - wanted)
         _, group = np.unique(np.array(c_id, dtype=object), return_inverse=True)
         order = np.argsort(group, kind="stable")
         group, vertex = group[order], vertex[order]
@@ -336,6 +349,10 @@ def _graph(lines: list[HeightLine], s: HeightSettings) -> _Graph:
         grade=grade,
         light=light,
         steps=steps,
+        conn_line=np.array(c_line, dtype=np.int64),
+        conn_vertex=conn_vertex,
+        conn_id=c_id,
+        conn_off=conn_off,
     )
 
 
@@ -916,6 +933,8 @@ def set_heights(lines: list[HeightLine], s: HeightSettings) -> HeightResult:
     out_spans: list[list[Span]] = []
     out_index: list[np.ndarray] = []
     out_z: list[np.ndarray] = []
+    out_connectors: list[list[tuple[str, int, float]]] = []
+    conn_first = np.searchsorted(g.conn_line, np.arange(len(lines) + 1), side="left")
     z_vertex = z_node[g.node]
     z_vertex[_flat_walkways(g)] = 0.0
     moving = np.add.reduceat(np.abs(z_vertex) > 1e-9, g.offsets[:-1]) > 0
@@ -942,6 +961,13 @@ def set_heights(lines: list[HeightLine], s: HeightSettings) -> HeightResult:
         out_spans.append(line.spans)
         out_index.append(composed)
         out_z.append(z)
+        c0, c1 = int(conn_first[i]), int(conn_first[i + 1])
+        out_connectors.append(
+            [
+                (g.conn_id[c], int(index[int(g.conn_vertex[c]) - first]), float(g.conn_off[c]))
+                for c in range(c0, c1)
+            ]
+        )
 
     # the written lines and the given ones as flat arrays, each vertex of a given line with
     # the flat index of its written vertex
@@ -964,7 +990,7 @@ def set_heights(lines: list[HeightLine], s: HeightSettings) -> HeightResult:
         if upper - lower < c.need - 0.05:
             short += 1
     counts["clearances short"] = short
-    return HeightResult(out_coords, out_spans, out_index, out_z, counts, out_along)
+    return HeightResult(out_coords, out_spans, out_index, out_z, counts, out_along, out_connectors)
 
 
 def _height_along(along: np.ndarray, z: np.ndarray, s: float) -> float:
