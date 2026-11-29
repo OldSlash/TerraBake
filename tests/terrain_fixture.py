@@ -22,6 +22,126 @@ from PIL import Image
 
 from citybake_cli.pmtiles import tile_id
 
+
+def write_city_tiles(baked: Any, area: Any, tiles: Any, unit_m: float = 0.1) -> None:
+    """City tiles without any feature for every tile of an area (by `tiles`, the `[tiles]`
+    settings), where the city bake would put them: the terrain fetch and bake read the anchors
+    of the city files, and these hold none. A tile that already exists is kept."""
+    from pathlib import Path
+
+    from citybake.tiles import tile_header
+    from citybake_cli.areas import area_tiles
+    from citybake_cli.tile_set import CITY, relative_tile, set_folder, strip_folder
+    from citymap import city_bytes
+
+    for grid, cells in area_tiles(area, tiles, unit_m):
+        folder = (
+            set_folder(Path(baked), area.key)
+            if grid.mode == "point"
+            else strip_folder(Path(baked), int(grid.strip or 0))
+        )
+        for i, j in cells:
+            path = folder / relative_tile(grid.mode, i, j, CITY)
+            if path.exists():
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            header = tile_header(
+                grid,
+                i,
+                j,
+                release="2099-01-01.0",
+                license="ODbL-1.0",
+                attribution="test",
+                tool={"name": "citybake", "version": "test"},
+                settings={},
+            )
+            path.write_bytes(city_bytes(header, []))
+
+
+def _deck(grid: Any, i: int, j: int, block: int) -> Any:
+    """The segment layer of one deck piece in tile (i, j): from the ground at the tile's
+    centre to a cut at 8 m on its east border."""
+    from citymap import LayerArrays, ListValues
+
+    x0, y0 = grid.corner(i, j)
+    half = grid.edge // 2
+
+    def lists(values: list[int]) -> ListValues:
+        return ListValues(np.array([0, len(values)]), np.array(values, dtype=np.int64))
+
+    return LayerArrays(
+        code=2,
+        block=np.full(1, block, dtype=np.int64),
+        kind=np.ones(1, dtype=np.int64),
+        part_offsets=np.array([0, 1]),
+        vertex_offsets=np.array([0, 2]),
+        x=np.array([x0 + half, x0 + grid.edge], dtype=np.int64),
+        y=np.array([y0 + half, y0 + half], dtype=np.int64),
+        roles=np.zeros(1, dtype=np.uint8),
+        columns={
+            "class": np.array([3], dtype=np.uint8),
+            "subclass": np.zeros(1, dtype=np.uint8),
+            "oneway": np.zeros(1, dtype=bool),
+            "line_key": np.array([77], dtype=np.uint64),
+            "piece_start_dm": np.array([0], dtype=np.uint32),
+            "cut_start": np.zeros(1, dtype=np.uint8),
+            "cut_end": np.ones(1, dtype=np.uint8),
+        },
+        lists={"spans": lists([1, 0, 0, 1]), "zs": lists([0, 80])},
+        nulls={"line_key": np.zeros(1, dtype=bool), "piece_start_dm": np.zeros(1, dtype=bool)},
+    )
+
+
+def _test_header(grid: Any, i: int, j: int) -> dict[str, Any]:
+    from citybake.tiles import tile_header
+
+    return tile_header(
+        grid,
+        i,
+        j,
+        release="2099-01-01.0",
+        license="ODbL-1.0",
+        attribution="test",
+        tool={"name": "citybake", "version": "test"},
+        settings={},
+    )
+
+
+def deck_tile_bytes(grid: Any, i: int, j: int, beyond: tuple[int, int, int]) -> bytes:
+    """A city tile holding one deck piece, from the ground at the tile's centre to a cut at 8 m
+    on its east border, and the anchor beyond that cut in `cut_anchors`: `beyond` gives the
+    distance in centimetres and the anchor's x and y less the cut point's, in units."""
+    from citymap import city_bytes
+
+    header = _test_header(grid, i, j)
+    header["cut_anchors"] = list(beyond)
+    return city_bytes(header, [_deck(grid, i, j, 0)])
+
+
+def joined_deck_bytes(
+    grid: Any, tiles: list[tuple[int, int]], i: int, j: int, beyond: tuple[int, int, int]
+) -> bytes:
+    """A joined city file of a point set of `tiles` (blocks of one tile edge), holding the
+    deck piece of tile (i, j) (`deck_tile_bytes`) as the join leaves it at the set's border,
+    with its anchor in `cut_anchors`."""
+    from citymap import city_bytes
+
+    i0, j0 = min(t[0] for t in tiles), min(t[1] for t in tiles)
+    i1, j1 = max(t[0] for t in tiles), max(t[1] for t in tiles)
+    size = float(grid.size_m)
+    header = _test_header(grid, i0, j0)
+    del header["tile"]
+    header.update(
+        tile_grid={"mode": "point", "size_m": size},
+        extent_m=[i0 * size, j0 * size, (i1 + 1) * size, (j1 + 1) * size],
+        block_min=[i0, j0],
+        blocks_x=i1 - i0 + 1,
+        cut_anchors=list(beyond),
+    )
+    block = (j - j0) * (i1 - i0 + 1) + (i - i0)
+    return city_bytes(header, [_deck(grid, i, j, block)])
+
+
 Heights = Callable[[np.ndarray, np.ndarray], np.ndarray]  # (lon, lat) -> metres or NaN
 
 

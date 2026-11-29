@@ -31,8 +31,8 @@ Spans of one kind and value that overlap or meet are merged first (on every line
 to every piece holding a stretch of it, trimmed to the piece; at a cut of code 2 every span
 beginning or ending exactly at that vertex is also written in both pieces as a span of that
 vertex alone. An added point takes the height interpolated at the exact crossing from its
-edge's two ends, in decimetres with halves away from zero; a piece whose heights are all 0
-stores none.
+edge's two ends, in decimetres with halves away from zero, and 1 or −1 where that gives 0
+while an end of its edge is off the ground; a piece whose heights are all 0 stores none.
 """
 
 from __future__ import annotations
@@ -134,8 +134,10 @@ def heights_at(
 ) -> np.ndarray:
     """The height at an edge's exact crossing with a border line, from the heights of its two
     ends in decimetres, halves away from zero: zp + (zq − zp)(border − p) / (q − p) along the
-    crossing's axis (`p_on`, `q_on` the ends' coordinates across the line). The same for Q to
-    P. An end on the line gives its own height."""
+    crossing's axis (`p_on`, `q_on` the ends' coordinates across the line). Where that gives 0
+    and an end is not at height 0, the crossing is not on the ground: 1 or −1, the sign of the
+    exact height, or of the nearer end's when that height is exactly 0 (1 when both ends are
+    as near). The same for Q to P. An end on the line gives its own height."""
     p_on = np.asarray(p_on, dtype=np.int64)
     q_on = np.asarray(q_on, dtype=np.int64)
     zp = np.asarray(zp, dtype=np.int64)
@@ -145,6 +147,12 @@ def heights_at(
     crossing = (p_on != line) & (q_on != line)
     numerator = zp * span + (zq - zp) * (line - p_on)
     z = divide_half_away(numerator, np.where(crossing, span, 1))
+    exact_sign = np.sign(numerator) * np.sign(span)
+    near_p = np.abs(line - p_on)
+    near_q = np.abs(q_on - line)
+    nearer_sign = np.where(near_p < near_q, np.sign(zp), np.where(near_q < near_p, np.sign(zq), 1))
+    lifted = crossing & (z == 0) & ((zp != 0) | (zq != 0))
+    z = np.where(lifted, np.where(exact_sign != 0, exact_sign, nearer_sign), z)
     return np.where(p_on == line, zp, np.where(q_on == line, zq, z))
 
 

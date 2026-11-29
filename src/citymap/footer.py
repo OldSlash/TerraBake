@@ -15,7 +15,7 @@ import struct
 from dataclasses import dataclass
 from typing import Any
 
-from citymap.errors import CityFileError
+from citymap.errors import CityFileError, CitymapError
 
 _MAX_DEPTH = 32
 _MAX_LIST = 10_000_000
@@ -29,6 +29,33 @@ _REQUIRED, _OPTIONAL, _REPEATED = 0, 1, 2
 _ENCODINGS = {0, 2, 3, 4, 5, 6, 7, 8, 9}
 _CODECS = {0, 1, 2, 3, 4, 5, 6, 7}
 _CONVERTED = {3, 11, 12, 13, 14, 15, 16, 17, 18}  # LIST, UINT_8..64, INT_8..64
+
+
+def _key_value(key: bytes, value: bytes) -> bytes:
+    """A key-value entry of the footer's metadata in Thrift's compact protocol, without its
+    stop byte: field 1 (the key) and field 2 (the value), both binary."""
+    return b"\x18" + _varint(len(key)) + key + b"\x18" + _varint(len(value)) + value
+
+
+def replace_key_value(data: bytes, key: bytes, old: bytes, new: bytes) -> bytes:
+    """A Parquet file's bytes with the value of one key-value entry of its footer's metadata
+    replaced: the bytes before the footer kept, the footer's other bytes kept, its length
+    written again. Serializing the footer anew with the new value gives the same bytes, since
+    a compact-protocol string is its length and its bytes and nothing else counts them."""
+    size = len(data)
+    if size < 12 or data[-4:] != b"PAR1":
+        raise CitymapError("not a Parquet file")
+    length = int.from_bytes(data[-8:-4], "little")
+    start = size - 8 - length
+    if length < 2 or start < 4:
+        raise CitymapError("the footer length is out of range")
+    footer = data[start : size - 8]
+    entry = _key_value(key, old)
+    at = footer.find(entry)
+    if at < 0 or footer.find(entry, at + 1) >= 0:
+        raise CitymapError(f"the footer does not hold the entry {key.decode()!r} once")
+    rebuilt = footer[:at] + _key_value(key, new) + footer[at + len(entry) :]
+    return data[:start] + rebuilt + len(rebuilt).to_bytes(4, "little") + b"PAR1"
 
 
 @dataclass

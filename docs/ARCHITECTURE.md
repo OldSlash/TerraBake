@@ -196,7 +196,8 @@ checks by reading the imports of every module.
   and how to read them back: paths, `index.json`, side files of sources, id files), `join`
   (the join of a set: finding and checking its tiles, the credits of the joined features
   from the side files, the joined header, report, notice and id file, and the removal of a
-  set's city files after a join in the bake), `bake`
+  set's city files after a join in the bake), `anchors` (the anchors beyond the cut ends of
+  a city file as points and terrain grid cells, for the terrain bake), `bake`
   (the command's entry: the settings, the input checks, the size figures of a file),
   `inspect_data`, `commands` (the subcommand list), `main`, `terrain_settings`
   (`terrain.toml`), `terrain_fetch`, `pmtiles` (a reader of PMTiles version 3 for
@@ -385,13 +386,30 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   colour darkened by 0.8.
   A building stands at the lowest ground height under its vertices; walls and trees
   stand on the ground at each vertex and position. Road and rail bodies are lifted by a
-  base per vertex. Anchors lie on the ground: vertices at height 0 in the file, tunnel
-  mouths (where a tunnel edge meets one that is not), and a part's first and last vertex
-  unless they lie inside a tunnel (a line cut at the map's box inside a tunnel ends on the
-  hill above it); a part with no anchor keeps its two ends. A run of vertices between two
-  anchors takes their heights, the file's surface as for the level roads, interpolated by
-  length, so decks run straight over valleys, start where the roads end and trench floors
-  are straight; beyond the outermost anchors the base holds that anchor's height. Piers
+  base per vertex. Anchors lie on the ground, by the format's rule (`groundAnchors`, the
+  bake's `ground_anchors`, both tested on `testdata/anchors/lines.json`): vertices at height
+  0 in the file, tunnel mouths (where a tunnel edge meets one that is not), and a part's
+  first and last vertex unless they lie inside a tunnel (a line cut at the map's box inside
+  a tunnel ends on the hill above it); a part with no anchor keeps its two ends. A cut end
+  whose height is not 0 is no anchor: the line goes on beyond it, and the anchor the file
+  holds beyond it (`cut_anchors`, handed to each row by `reader.js` as `anchorStart` and
+  `anchorEnd`) counts as one at its distance in centimetres beyond the cut point, its height
+  taken by the bilinear rule from the four grid points the terrain file holds for its cell
+  (`Ground.anchorHeight`; the drawn file's surface where it holds none); −1, 0, 0 leaves
+  the part to its own anchors, and so do a file without the field and an anchor whose
+  terrain is not baked (its four sources −1: `anchorPoints` gives null, its known points
+  first where a cell appears twice); an anchor of source 0 (the provider has no data, as
+  over the sea) is at 0 m, as the grid draws it. A row the file lists
+  in `anchorless_rows` (`layer.anchorless`: its line holds no ground anchor in the baked
+  tiles) and that has no anchor of the rule takes its own ends as anchors, as the whole
+  line's first and last vertex are. A run of vertices
+  between two anchors takes their heights, the file's surface as for the level roads,
+  interpolated by length, so decks run straight over valleys, start where the roads end and
+  trench floors are straight, and a tile opened alone gives its decks the bases of the
+  whole line; beyond the outermost anchors the base holds that anchor's height. With a
+  terrain file the page compares the cells of the city file's anchors (its cut point moved
+  by the anchor's x and y) with the terrain file's `anchor_cells`, and on a different number
+  or cell fails naming the file and `citybake bake-terrain`. Piers
   reach from a deck's underside to the ground mesh under them. Ground markings lie on the
   level roads with their pulls. View targets lie on the ground. The terrain's credit is
   in the terrain file and its notice, not on the page.
@@ -408,8 +426,16 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   (`Ground.tileRanges`), every node placed from its index in that grid, so two neighbours'
   border nodes are the same numbers; `?terrainstep=` must also divide the tile edge.
   Change 27 already joins the loaded pieces of a cut line into one line, so bases, anchors
-  and level roads see whole lines; a cut end on the edge of the loaded tiles keeps the end
-  rule. The page's state names the index, the terrain tiles loaded and their source keys,
+  and level roads see whole lines; the merge keeps the stored anchor of a cut end it leaves
+  open (on the edge of the loaded tiles) and drops it where it joins two pieces, so a deck
+  leaving the loaded tiles takes the anchor its tile holds and the base it has with its
+  neighbour loaded, and a cut end on the ground keeps the end rule; a merged row is listed,
+  as the join lists it, when one of its pieces was and it has a cut end and an end of its
+  own. `tools/dump.mjs --merged` prints the anchors kept and the rows listed
+  (`anchorless`), and `--bases <index.json>` compares, for every tile of
+  a point set read alone with its terrain tile, the base of each road and rail vertex with
+  the base the set's joined city and terrain files give it. The terrain tiles' anchor points
+  are merged with their grids. The page's state names the index, the terrain tiles loaded and their source keys,
   and the terrain credit from the loaded tiles, each once, in the order of the set's.
   A window that moves loads the terrain tiles around the new target too.
 - `markings.js`: road markings, drawn only with `?markings=1` or the markings switch
@@ -755,6 +781,37 @@ layers.
   whatever features reach past it; the writer refuses the same headers. An edge of a water, green or land use polygon whose two ends lie on the
   same border line of its tile is the tile's border, not a shore or an outline; no column
   marks it.
+- Ground anchors and `cut_anchors` (`openspec/specs/city-file-format/spec.md`): the ground
+  anchors of a part of a road or rail line are its vertices at height 0, its tunnel mouths
+  (a vertex between an edge in a tunnel span and one outside it), and its first and last
+  vertex where the edge at it lies outside a tunnel span; a part with none of these has its
+  first and last vertex as anchors. The anchors of a cut line are those of the line the
+  tiles of the output folder hold: its pieces of one key joined at their cut points, a
+  point the cut added between two pieces not a vertex of it, and a cut end off the ground at
+  the edge of those tiles no end anchor. A file whose segment layer holds a cut end (code 1
+  or 2) at a vertex whose height is not 0 holds the header field `cut_anchors`, a list of
+  integers, three per such cut end, in the file order of the rows and within a row the start
+  before the end: the distance in centimetres (halves away from zero) from the cut point to
+  the nearest ground anchor of that line at or beyond the cut, along its stored vertices, and
+  that anchor's x and y less the cut point's in units; −1, 0, 0 where the line holds no
+  anchor at or beyond it (it leaves the baked tiles off the ground, or runs into a tunnel to
+  its own end). A file holding rows of a line with no ground anchor but its first and last
+  vertex (a line in a tunnel all the way), rows with a cut end and an end of their own,
+  lists them in `anchorless_rows`, their numbers in ascending order; a reader takes the own
+  ends of a listed row as anchors, and the cut ends of such a line hold its ends in their
+  directions. A reader finds the cut end each triple belongs to from the cut codes and the
+  heights alone. A file without such a cut end or row holds neither field and keeps its
+  bytes. Both readers and the writer refuse a `cut_anchors` that is not a list of integers,
+  does not hold three integers per cut end, holds a distance below −1 or −1 with a point
+  other than 0, 0, holds a different number of cut ends than the segment layer has off the
+  ground, or is given in a file without one, and an `anchorless_rows` that is not a list of
+  integers in ascending order without repeats or names a row the segment layer does not
+  hold, one without a cut end or one cut at both ends; a file without the fields reads as one
+  baked before they existed, its cut ends without an anchor beyond. A read of other layers
+  checks the fields' shape only. The dump prints them as any header list (`header
+  cut_anchors.0 41997`, `header anchorless_rows.0 4`). A joined file holds both for the cut
+  ends left at the set's border, each with the integers of the tile piece whose cut end it
+  is, and the rows built from listed pieces that keep a cut end and an end of their own.
 - Joined files (`openspec/specs/city-file-format/spec.md`): a city file joined from the
   tiles of one set has no `tile` object and holds `tile_grid` in its header: `mode`
   (`point` or `grid`), `strip` (grid mode only) and `size_m` (the tile edge in metres, a
@@ -852,6 +909,15 @@ layers.
   line by line beside it, and the header last. Held at once: one tile, the pieces still
   waiting and one block.
 
+  Pass 2 also keeps, from every tile's `cut_anchors`, the three integers of each cut end off
+  the ground by the line's key, its cut point and its side, which a joined row keeps at its
+  ends. Pass 3 gives the joined file `cut_anchors` for the cut ends left at the set's border,
+  in the file's order, each with the integers of the tile piece whose cut end it is; a cut
+  the join closes has none, and a set without such a cut end (or whose tiles were baked
+  before the field existed) gets no field. It keeps too the own ends of the tiles' listed
+  rows (`anchorless_rows`) by the same identity, and lists a joined row that has a cut end
+  and an end of its own when that end is one of them.
+
   The notice (`<area>.NOTICE.txt`): the ODbL notice with its link, the credit line, each
   source with its licence, its counts as first source and as named source per layer (the
   first-source counts add up to the features per layer) and the rule above, the release,
@@ -925,7 +991,23 @@ layers.
   by both tiles that share it. It holds one block, number 0, with every point: `block_m` the
   tile edge, `blocks_x` 1, `block_min` the tile's (i, j). Its `box` is the box of the
   tile's four corners and it has no `area`, so a grid tile has the same bytes from any area;
-  its `sources` and `attribution` are those of its own points. Both readers refuse a tile
+  its `sources` and `attribution` are those of its own points and of its anchor points (a
+  source only these use listed with `points` 0). Where its city tile's `cut_anchors` holds
+  an anchor (a distance of 0 or more), it holds per such anchor, in that order,
+  `anchor_cells` (two integers: the I and J of the grid point (I, J), the anchor's x and y
+  in metres over `cell_m` rounded down), `anchor_heights` and `anchor_sources` (four each,
+  in height units and as `sources` rows hold them, for the points (I, J), (I + 1, J), (I,
+  J + 1) and (I + 1, J + 1)), equal to those grid points of the terrain tile that holds
+  them; else none of the three. An anchor where no terrain is baked holds the source −1 and
+  the height 0 for its four points (`citymap.terrain.NOT_BAKED`; −1 for some points only is
+  refused) and reads as no anchor beyond; source 0 stays a point the provider has no data
+  for, at 0 m.
+  The cells let a reader of the tile pair tell which anchors
+  the terrain tile answers. Both readers refuse some but not all of
+  the three, lists of different lengths or of a length that is not a multiple of four, cells
+  not two per anchor, a source above the number of the header's sources and a point of
+  source 0 whose height is not 0. A joined terrain file holds them for the anchors of its
+  joined city file. Both readers refuse a tile
   whose mode, strip, spacing, first point, points, extent or block fields do not fit its
   tile. A reader matches a terrain tile to a city tile by `system` and the five `tile`
   fields. A joined terrain file is an area's terrain file over the joined city file's
@@ -1135,11 +1217,36 @@ never carries a span boundary, so a span across it is split there. At a cut of c
 beginning or ending exactly at that vertex is also written in both pieces as a span of that
 vertex alone, so that each tile knows whether, for example, a bridge begins at its border. An
 added point's height is the exact fraction z_P + (z_Q − z_P)(X − P_x) / (Q_x − P_x) of the
-decimetre heights of its edge's two ends, rounded with halves away from zero; a vertex of the
-line keeps its height; a piece whose heights are all 0 stores none. A test joins the pieces of
+decimetre heights of its edge's two ends, rounded with halves away from zero; where that gives 0
+while an end of the edge is off the ground it takes 1 or −1 (the sign of the exact height, or of
+the nearer end's when that is exactly 0, 1 when both are as near), so that a cut point on the
+ground is one where the line lies on the ground, and the joined line, which drops the point,
+loses no anchor; a vertex of the line keeps its height; a piece whose heights are all 0 stores
+none. A test joins the pieces of
 random lines back by key, distance and cut codes and gets every line as it was, its equal spans
 merged; on Tokyo's segments, water lines and walls cut at 500 m it gives every line back whose
 pieces all lie in the area's tiles (measured on 2026-11-25 on the city file baked that day).
+
+For a road or rail piece's cut end whose height is not 0, the anchor beyond it comes from the
+line the tiles hold (`citybake.tiles.seams`): each tile's segment rows with a cut end off the
+ground become `Piece`s (key, distance, ends with their point, height, cut code and whether
+the edge there is in a tunnel, length, first and last own anchor by the format's rule,
+`rule_anchors`, its cut ends off the ground not ends); `resolve` joins pieces of one key and
+strip at their cut points off the ground (the same point, height and code; of two, the
+nearest in distance at or after the piece's own), and from each cut end walks the joined
+line outward to the first anchor: a tunnel mouth at a cut point (the edge before it and the
+edge after it differ) or a piece's own first or last anchor. The distance is summed along
+the stored vertices in the walk's order (`ieeemath.norm` of whole differences times the
+unit, in centimetres with halves away from zero), so any set of pieces holding the line
+gives the same integers; the anchor's point less the cut point's; −1, 0, 0 where the walk
+leaves the pieces before an anchor. A line with no anchor anywhere is anchored at its two
+ends there: each cut end takes the end in its direction, and the rows of it with an end of
+their own are listed (`anchorless_rows`). A walk only ever passes through pieces with a cut
+end off the ground: it stops at the first vertex at height 0, and a cut point off the ground
+is off the ground in both pieces. Each chunk writes its tiles with the anchors of the lines
+through its own tiles; the bake completes the seams after its last chunk (see Bake). A tile
+writes `cut_anchors` in the order of its rows and only when it has such a cut end; a tile
+whose cut ends all lie on the ground keeps its bytes.
 
 With the road graph, a segment's node references (each a vertex of the line and a node key)
 go to every piece holding the vertex, counted from the piece's first vertex: a node on a vertex
@@ -1300,11 +1407,33 @@ of an area exists only as the join of its tiles.
   `data/baked/grid/.<area>.partial/`). When every chunk is done the set's previous city files
   (city tiles, their side and id files, `NOTICE.txt`, `report.json`) are removed, the new
   ones moved in, and then the common fields and the city part of `index.json` written
-  through a temporary file and a rename; terrain files and the index's other parts stay. In
-  grid mode a tile the strip already holds must have the same bytes, or the bake stops
-  before moving anything, naming the tile and both SHA-256; the strip's index adds the
-  area's tiles and its entry, and its notice is rebuilt from every tile it holds. A failure
-  removes the partial folder and leaves the set or strips as they were.
+  through a temporary file and a rename; terrain files and the index's other parts stay,
+  but for the terrain tiles of a strip whose anchors the bake's last step brought up to date
+  (see "The city bake's last step in a strip" under the terrain). In
+  grid mode a tile the strip already holds must have the same bytes but for its seams (the
+  same bytes before the footer and the same header but for `cut_anchors` and
+  `anchorless_rows`, once the seams of both are complete), or the bake stops before moving
+  anything, naming the tile and both SHA-256; the strip's index adds the area's tiles and
+  its entry, and its notice is rebuilt from every tile it holds. A failure removes the
+  partial folder and leaves the set or strips as they were.
+- **Seams**: each chunk returns the pieces of its tiles with a cut end off the ground
+  (`citybake.tiles.seams.Piece`, a few numbers each, kept by the main process until the
+  last chunk) and writes its tiles with the anchors of the lines through its own tiles.
+  After the last chunk (`SetBake.complete_seams`, the report's step `seams_after`) all
+  pieces are resolved together; in grid mode the strip's tiles of other bakes that those
+  lines enter are read too (their segment layer only), one after another while a line
+  leaves the pieces read off the ground into a tile the strip holds, and only the lines
+  through this bake's tiles are resolved, the other cut ends of those tiles kept. A tile
+  whose `cut_anchors` or `anchorless_rows` change gets only its footer written again
+  (`citymap.writer.rewrite_header`: the header's value replaced in the footer's key-value
+  metadata, its length written again, the bytes before the footer kept), which gives the
+  bytes of the tile written whole with that header; its index entry and the report's sizes
+  follow. A tile of another bake goes through the partial folder with its new header and
+  replaces the strip's when the bake is placed. So a tile's bytes depend only on the tiles
+  of the output folder, not on the chunks, the margin, the workers or the order of the
+  bakes (measured: Tokyo's 43 tiles that differed between one chunk and four had the same
+  bytes before their footer, and rewriting the 100 footers in place and hashing them took
+  0.36 s and 0.34 s, 2026-11-28, this machine).
 - **Tile header**: `citybake.tiles.tile_header`: the unit, the tile edge as `block_m`, the
   grid's `system`, `extent_m` the tile's own square, `box` the box in degrees of its corners,
   `block_min`, `blocks_x`, `tile`, the release, `ODbL-1.0`, the credit line built from the
@@ -1720,11 +1849,19 @@ other read only.
 The ground's heights come from elevation tiles, not from Overture, and go into terrain
 files of their own beside the city files; the city bake does not read them. Terrain is
 baked in the same tiles and system as the city: a terrain tile per city tile, and from the
-tiles alone a joined terrain file.
+tiles alone a joined terrain file. The terrain bake runs after the city bake: it reads the
+anchors beyond the cut ends of the area's city files (`cut_anchors`;
+`citybake_cli.anchors`: the cut point moved by the anchor's x and y, and its grid cell (I,
+J), the point in units over the spacing in units rounded down, whose four grid points (I,
+J), (I + 1, J), (I, J + 1), (I + 1, J + 1) surround it), from the city tiles in the set or
+strip folder, or from the joined city file where the tiles are gone; without either it
+stops before any write, naming the area and `citybake bake`. Every anchor lies in a baked
+city tile, so the fetch of the area's tiles holds its points, or, in a strip, another
+area's terrain tile does; the terrain fetch reads no city file.
 
 - **Tiles**: the terrain bake finds the area's tiles itself, by the city bake's rule and
-  the `[tiles]` settings of `bake.toml` (`citybake_cli.areas.area_tiles`), and does not read
-  the city set. A terrain tile covers its tile's closed square: (n / `cell_m` + 1)² points,
+  the `[tiles]` settings of `bake.toml` (`citybake_cli.areas.area_tiles`), and reads of the
+  city set only its anchors. A terrain tile covers its tile's closed square: (n / `cell_m` + 1)² points,
   201 × 201 for 1 km at 5 m, both borders included, so a border's points are held by both
   tiles. `cell_m` must divide the tile edge; the bake refuses otherwise before it reads
   anything. A point lies at x = I · `cell_m`, y = J · `cell_m` from its whole indices from
@@ -1772,11 +1909,45 @@ tiles alone a joined terrain file.
   (`LevelSource`), so the elevation tiles held at once depend on the chunk, not the area;
   tiles under a chunk border are decoded twice. A tile the fetch neither stored nor
   recorded as absent stops the bake, naming `citybake fetch-terrain <area> --force`.
+- **Anchor points**: per chunk the four grid points of every anchor of its city tiles are
+  sampled once, from their whole indices, as grid points are (the same function of the
+  same point, so an anchor's points equal those of the terrain tile holding them), and
+  written into the terrain tile beside the city tile in the order of its `cut_anchors`:
+  `anchor_cells` (I and J per anchor), `anchor_heights` and `anchor_sources` (four each, as
+  `heights` and `sources` hold them); a tile whose city tile holds no anchor holds none of
+  the three. In a strip, the points of an anchor the fetch does not cover are taken, with
+  their sources, from the terrain tile of the strip that holds them (another area's,
+  `HeldTerrain`, which reads a tile when a cell asks for it and keeps the last 16); a source
+  the fetch does not list comes with the header entry that tile gives it. Where no terrain
+  tile holds them (that area's terrain is not baked), the four points are written as not
+  baked, source −1 and height 0 (`NO_TERRAIN`); an anchor never stops the bake. As its last
+  step, a terrain bake in a strip brings up to date every other terrain tile that no longer
+  answers its city tile's anchors (the city bake of a neighbour completed that tile's seams)
+  or holds an anchor in a tile this bake wrote, whose points it takes again
+  (`refresh_other_tiles`, `anchor_header_changes`): an anchor keeps the points the header
+  holds unless they lie in a tile of this bake or are not baked, a source only new points
+  use is added after the others with `points` 0, and only its footer is written again; the
+  index's entries are counted from the files as always. Points not baked are thus filled
+  in by the terrain bake of the area holding them, whichever area is baked first. The
+  report counts the anchor points (`points.around_anchors`), the anchor cells without
+  terrain (`anchor_cells_without_terrain`) and the other areas' tiles rewritten
+  (`tiles_brought_up_to_date`); the log names the tiles without terrain.
+- **The city bake's last step in a strip**: after the seams, the terrain tile beside every
+  city tile the bake wrote or rewrote, where the strip holds one that no longer answers that
+  city tile's anchors, gets its header written again by the same rule
+  (`answer_city_tiles`), the new anchors' points from the strip's terrain tiles or as not
+  baked; it goes through the partial folder with the city tiles, and the strip index's
+  terrain part gets those tiles' size, SHA-256 and credit line, and, when one lists a source
+  more, the part's credit line and `terrain.NOTICE.txt` from the tiles' headers and the
+  entries' point counts (`terrain_part_after_headers`). A city bake of a neighbour without
+  terrain thus leaves no terrain tile that the viewer refuses. A point set's city bake
+  leaves its terrain tiles alone: its own terrain bake follows it.
 - **Shared borders compared**: after each chunk the bake compares the border rows of each
   new tile with those of every neighbour written, heights and source keys, and stops on a
   difference naming both tiles and the point, before anything is moved into place.
-- **Sources and credits per tile**: a tile lists the sources of its own points. GSI's
-  points take their level's source; a level no point of the tile took is left out.
+- **Sources and credits per tile**: a tile lists the sources of its own points and of its
+  anchor points; a source only anchor points use is listed with `points` 0 and credited.
+  GSI's points take their level's source; a level no point of the tile took is left out.
   Mapterhorn's tiles do not say which source gave a pixel, so each point takes the finest
   source the coverage index lists for its zoom-12 tile, and a tile credits every source
   listed for the zoom-12 tiles of its points (Copernicus GLO-30 is listed everywhere as the
@@ -1819,8 +1990,15 @@ tiles alone a joined terrain file.
   the set's system, blocks of `[grid] block_m` (a whole multiple of the tile edge, else
   refused) counted from the origin, `tile_grid` in the header. Each point from the tiles
   holding it, which must agree; a point no tile holds gets height 0 and source 0 and is
-  counted apart. Sources are those the tiles list, in the table's order; counts and credits
-  recomputed. Writes `<area>.terrain.parquet`, `<area>.terrain.NOTICE.txt` and
+  counted apart. It holds the anchor points of the joined city file's `cut_anchors`, in that
+  order, each anchor's four points from a terrain tile holding an anchor in the same cell,
+  else (the bake's join after `keep_tiles = false` removed the city tiles, so the terrain
+  tiles hold none) sampled from the fetch as grid points are, or as not baked (source −1)
+  where the fetch does not cover them either; `citybake join` of a set has its city tiles,
+  and writes a joined anchor no terrain tile holds as not baked, never stopping. A cell's
+  points from baked terrain come before those not baked. Sources are those the tiles and
+  the anchor points list, in the table's
+  order; counts and credits recomputed. Writes `<area>.terrain.parquet`, `<area>.terrain.NOTICE.txt` and
   `<area>.terrain.report.json`; with `keep_tiles = false` the bake then removes the set's
   terrain tiles, notice, report and index part. Joining across strips is refused. The join
   takes two passes over the tiles in (j, i) order: the first checks every tile (SHA-256,
@@ -2062,6 +2240,48 @@ the reference), of planar length in degrees, and of length in the area's project
   east edge is not on a tile border, and a tile edge of 1 500 m with blocks of 2 000 m;
   both readers refuse each with their format error, the same message in both, and the
   conformance test compares both readers' dumps of the joined file.
+- The golden tile with anchors, `tile_anchors.city.parquet`, and the terrain tile beside
+  it, `tile_anchors.terrain.parquet`, each with its dump written by hand: the point-mode
+  tile (0, 0) of 10 m at 0.1 m beside the golden terrain tiles `tile_west` (the same grid)
+  and `tile_east`; a deck cut off the ground at both ends, its end's anchor in the east
+  tile, whose four points the terrain tile holds as `tile_east` holds them; a road whose
+  end at a vertex on the north border (code 2) lies off the ground; a rail line cut inside
+  a tunnel with no anchor beyond (−1, 0, 0); a road cut on the ground; a rail line in a
+  tunnel all the way, its row listed in `anchorless_rows`, its cut end's anchor the line's
+  last vertex in the east tile; and an anchor north of the tile whose two outer points come
+  from a coarser source listed with `points` 0. Its damaged variants in `testdata/damaged/`
+  (`tests/golden_cities.py`): `cut_anchors` three integers too few, a distance of −2, −1
+  with a point other than 0, 0, the field in a file without a cut end off the ground,
+  `anchorless_rows` out of order, naming a row past the layer and naming a row cut at both
+  ends; of the terrain tile, derived by
+  `tests/golden_terrains.py`: `anchor_heights` without `anchor_sources`, lists of different
+  lengths, a length not a multiple of four, cells not two per anchor, a source past the
+  header's list and a point of source 0 with a height. Both readers refuse each with their
+  format error. `testdata/anchors/lines.json` holds lines with their ground anchors that the
+  bake's tests and the viewer's tests both check the anchor rule against.
+- Anchors (`tests/test_cut_anchors.py`, `tests/test_join_anchors.py`, the anchor tests of
+  `tests/test_terrain_bake.py` and the viewer's): the anchors the seams give decks crossing
+  borders, across three tiles, leaving the baked tiles (−1, 0, 0), into a tunnel to their
+  end, a tunnel all the way (its ends, its rows listed), two pieces off the ground in one
+  tile, cut ends on the ground only, a deck across a chunk border (any split of the pieces
+  into two groups resolved apart gives the anchors of the whole); a point the cut adds where
+  its edge leaves the ground taking ±1 dm; a header written again with the bytes of the file
+  written whole; a grid tile baked for two areas in other chunks the same but for its
+  seams; two areas baked into one strip in either order with the same bytes, the first
+  area's edge tile completed by the second; a viaduct leaving a set, one leaving and coming
+  back and a tunnel leaving it, through the join; anchor points equal to the neighbour's
+  grid points, taken from another area's terrain tile in a strip past the fetch with its
+  sources (a source the fetch does not list credited), of source −1 where no terrain is
+  baked and filled in by that area's terrain bake, past the fetch of a point set as not
+  baked, brought up to date in that area's terrain tile by a neighbour's terrain bake and by
+  a neighbour's city bake without terrain (a source it adds credited in the strip's index and
+  notice), in the joined terrain file with and without the city tiles; an anchor not baked
+  read as none by the viewer, one of source 0 at 0 m; the source −1 refused for some points of
+  an anchor only, below −1 or with a height. On every set in
+  `data/baked/` with terrain tiles
+  (`tests/test_baked_anchors.py`): each terrain tile's anchor cells are its city tile's,
+  every anchor lying in a tile of the set has that tile's four points, and every city
+  tile's `cut_anchors` and `anchorless_rows` are those of the lines through the set's tiles.
 - Damaged input: every truncation of the golden files, a changed byte in each row group,
   absurd counts, an oversized header, seeded random damage and arbitrary bytes; both
   readers must give a value or their format error, nothing else.
@@ -2264,3 +2484,8 @@ the reference), of planar length in degrees, and of length in the area's project
 | 2026-11-26 | The two height searches stay on NumPy arrays, and the JSON copies of a segment are parsed row by row | Measured without the tracer: on lists copied from the arrays the eight searches of Tokyo's set took 1.7 to 1.8 s against 1.2 s, as they visit few nodes; one parse per column saved at most 0.2 s of Tokyo's 38 s and raised the peak of a segments bake by about 0.07 GB, the parsed connectors of a chunk held at once |
 | 2026-11-28 | A source or dataset the credit tables lack no longer stops a bake: it is credited from the provider's listing or by its name, and none of its data is dropped | The owner's rule: the credit is what the licence or the provider gives; a missing table entry is no reason to bake nothing |
 | 2026-11-28 | The bake panel is a page mode of the viewer on a 2D canvas over Natural Earth's GeoJSON, fetched once by the command line | No map service sees the places looked at; GeoJSON needs no reader; the 3D scene stays as it is |
+| 2026-11-28 | The ground anchor rule of road and rail lines belongs to the city file format; a cut end off the ground carries, in the header's `cut_anchors`, the distance in centimetres and the offset of the nearest anchor beyond it, and the terrain tile beside it the four grid points around that anchor with their sources and cell | A tile read alone and the loaded tiles' edge drew decks dipping to the ground at the cut; a game reading the files must take the same anchors; header fields are free where absent, so tiles without such a cut end keep their bytes; four points, not one height, give the same height as a loaded neighbour's grid by the same bilinear rule; the cells catch a terrain tile older than its city tile; decimetres left Kobe's steep decks 1.65 cm off |
+| 2026-11-28 | The anchors are those of the line the tiles of the output folder hold, completed after the chunks; only the header of a tile is written again when they change, also another bake's tile in a strip | A chunk knows exact heights only on its tiles and 200 m around: anchors from its own network made Tokyo's tiles differ between one chunk and four (43 tiles, 140 cut ends); a limit on the distance kept a tile reproducible but left its worst errors (Tokyo 39.5 m at 5 km); a list beside the tiles would leave a tile unable to draw itself, and anchors from the loaded tiles would change a deck as neighbours load; measured on a model of the seams, a tile alone met its set's bases within 1.0 mm in the six areas |
+| 2026-11-28 | A line without any ground anchor in the baked tiles lists its rows with an end of their own in `anchorless_rows`; a point the cut adds where its edge leaves the ground takes ±1 dm | A piece cannot tell alone whether the rest of its line touches the ground (Boston kept 298 vertices up to 8.4 m off without the list); a cut point at 0 between a vertex on the ground and one off it anchored the piece while the joined line, which drops the point, did not (1.43 m in Tokyo) |
+| 2026-11-28 | A file without `cut_anchors` or `anchorless_rows` reads as before, its cut ends without an anchor beyond; a set whose tiles hold neither joins without them | Files baked before the fields existed stay readable; only a file holding a field is checked against its cut ends and rows |
+| 2026-11-29 | An anchor never stops a bake: points from another area's terrain keep their source, credited; where no terrain is baked they hold the source −1, read as no anchor beyond; every bake ends by bringing the strip's terrain tiles up to date | A neighbour without terrain, or with a source this fetch lacks, is no reason to bake nothing; source 0 is a point the provider has no data for, drawn at 0 m (Kobe's 9 anchors over its port), so terrain not baked needs a mark of its own |

@@ -350,6 +350,117 @@ def tile_error(header: dict[str, Any]) -> str | None:
     return None
 
 
+CUT_ANCHORS = "cut_anchors"
+ANCHORLESS_ROWS = "anchorless_rows"
+NO_ANCHOR = (-1, 0, 0)  # a cut end whose line holds no ground anchor at or beyond it
+
+
+def cut_anchors_error(header: dict[str, Any]) -> str | None:
+    """What is wrong with the shape of a header's `cut_anchors`, or None (also when it is
+    absent): a list of integers, three per cut end off the ground (the distance in
+    centimetres to the ground anchor at or beyond the cut, then its x and y less the cut
+    point's), a distance of −1 or more, and −1 only with the point 0, 0."""
+    if CUT_ANCHORS not in header:
+        return None
+    values: Any = header[CUT_ANCHORS]
+    if not isinstance(values, list) or not values:
+        return "cut_anchors is not a list of integers"
+    items: list[Any] = values  # pyright: ignore[reportUnknownVariableType]
+    if not all(_integral(v) for v in items):
+        return "cut_anchors is not a list of integers"
+    if len(items) % 3:
+        return "cut_anchors does not hold three integers per cut end"
+    for k in range(0, len(items), 3):
+        distance, dx, dy = (int(v) for v in items[k : k + 3])
+        if distance < -1:
+            return f"cut_anchors holds the distance {distance}, below -1"
+        if distance == -1 and (dx, dy) != (0, 0):
+            return "cut_anchors holds -1 (no anchor beyond) with a point other than 0, 0"
+    return None
+
+
+def off_ground_cut_ends(
+    cut_start: Any, cut_end: Any, zs_offsets: Any, zs_values: Any
+) -> list[tuple[int, int]]:
+    """The cut ends (code 1 or 2) of a segment layer whose vertex has a height other than 0,
+    as (row, 0 for its start or 1 for its end), in file order, the start before the end: per
+    row its cut codes and its heights (none stored: every height 0). The order of
+    `cut_anchors`."""
+    found: list[tuple[int, int]] = []
+    starts = [int(v) for v in cut_start]
+    ends = [int(v) for v in cut_end]
+    offsets = [int(v) for v in zs_offsets] if zs_offsets is not None else None
+    for row, (start, end) in enumerate(zip(starts, ends, strict=True)):
+        if not start and not end:
+            continue
+        if offsets is None or offsets[row + 1] == offsets[row]:
+            continue
+        a, b = offsets[row], offsets[row + 1]
+        if start and int(zs_values[a]) != 0:
+            found.append((row, 0))
+        if end and int(zs_values[b - 1]) != 0:
+            found.append((row, 1))
+    return found
+
+
+def cut_ends_off_ground(cut_start: Any, cut_end: Any, zs_offsets: Any, zs_values: Any) -> int:
+    """How many cut ends off the ground a segment layer holds (`off_ground_cut_ends`)."""
+    return len(off_ground_cut_ends(cut_start, cut_end, zs_offsets, zs_values))
+
+
+def cut_anchors_count_error(header: dict[str, Any], off_ground: int) -> str | None:
+    """`cut_anchors` against the segment layer's cut ends off the ground: three integers
+    each, and no field without one. A file without the field reads as one baked before the
+    field existed: its cut ends have no anchor beyond."""
+    values: Any = header.get(CUT_ANCHORS)
+    if values is None:
+        return None
+    held = len(values) // 3  # pyright: ignore[reportUnknownArgumentType]
+    if off_ground == 0:
+        return "cut_anchors is given in a file without a cut end off the ground"
+    if held != off_ground:
+        return f"cut_anchors holds {held} cut ends, the segment layer {off_ground} off the ground"
+    return None
+
+
+def anchorless_rows_error(header: dict[str, Any]) -> str | None:
+    """What is wrong with the shape of a header's `anchorless_rows`, or None (also when it is
+    absent): a list of row numbers (integers from 0), ascending without repeats."""
+    if ANCHORLESS_ROWS not in header:
+        return None
+    values: Any = header[ANCHORLESS_ROWS]
+    if not isinstance(values, list) or not values:
+        return "anchorless_rows is not a list of integers"
+    items: list[Any] = values  # pyright: ignore[reportUnknownVariableType]
+    if not all(_integral(v) for v in items):
+        return "anchorless_rows is not a list of integers"
+    rows = [int(v) for v in items]
+    if rows[0] < 0:
+        return f"anchorless_rows holds the row {rows[0]}, below 0"
+    if any(b <= a for a, b in zip(rows, rows[1:], strict=False)):
+        return "anchorless_rows is not in ascending order without repeats"
+    return None
+
+
+def anchorless_rows_count_error(header: dict[str, Any], cut_start: Any, cut_end: Any) -> str | None:
+    """`anchorless_rows` against the segment layer (its rows' cut codes, none without the
+    layer): every listed row held by the layer, with a cut end and an end of its own."""
+    values: Any = header.get(ANCHORLESS_ROWS)
+    if values is None:
+        return None
+    starts = [] if cut_start is None else [int(v) for v in cut_start]
+    ends = [] if cut_end is None else [int(v) for v in cut_end]
+    for value in values:  # pyright: ignore[reportUnknownVariableType]
+        row = int(value)  # pyright: ignore[reportUnknownArgumentType]
+        if row >= len(starts):
+            return f"anchorless_rows names row {row}, and the segment layer holds {len(starts)}"
+        if not starts[row] and not ends[row]:
+            return f"anchorless_rows names row {row}, which has no cut end"
+        if starts[row] and ends[row]:
+            return f"anchorless_rows names row {row}, which is cut at both ends"
+    return None
+
+
 def tile_grid_error(header: dict[str, Any]) -> str | None:
     """What is wrong with a joined file's `tile_grid` object, or None; None too for a file
     without one, which is not a joined file. A joined file holds no `tile`; its tile edge is

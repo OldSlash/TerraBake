@@ -521,16 +521,28 @@ def file_differences(
     b: Path,
     patterns: Sequence[str] = ("*.city.parquet", "*.sources.parquet"),
     subset: bool = False,
+    but_seams: bool = False,
 ) -> list[str]:
     """Every tile or side file whose SHA-256 differs between two folders, by relative path;
-    with `subset` only the files of `a` are compared, and `b` may hold more. For a city
-    file that differs, the first line of the two canonical dumps that differs."""
+    with `subset` only the files of `a` are compared, and `b` may hold more; with
+    `but_seams` two city files that differ only in the anchors at their seams count as the
+    same (`citybake_cli.tile_bake.same_but_seams`). For a city file that differs, the first
+    line of the two canonical dumps that differs."""
+    from citybake_cli.tile_bake import same_but_seams
+
     left, right = file_hashes(a, patterns), file_hashes(b, patterns)
     names = sorted(left) if subset else sorted(set(left) | set(right))
     problems: list[str] = []
     for name in names:
         if name not in left or name not in right:
             problems.append(f"{name}: only in {a if name in left else b}")
+        elif (
+            but_seams
+            and left[name] != right[name]
+            and name.endswith(".city.parquet")
+            and same_but_seams((a / name).read_bytes(), (b / name).read_bytes())
+        ):
+            continue
         elif left[name] != right[name]:
             problem = f"{name}: SHA-256 {left[name]} and {right[name]}"
             if name.endswith(".city.parquet"):

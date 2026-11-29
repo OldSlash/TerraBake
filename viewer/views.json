@@ -139,6 +139,26 @@
      "tilt": 55
     }
    },
+   "viaduct-edge": {
+    "landmark": {
+     "type": "segment",
+     "searched": "รถไฟฟ้าบีทีเอส สายสุขุมวิท",
+     "id": "0ba9ef98-8035-4321-9cc9-a44a5a7796e6",
+     "name": "รถไฟฟ้าบีทีเอส สายสุขุมวิท",
+     "name_en": "BTS Sukhumvit Line",
+     "lon": 100.56569222153294,
+     "lat": 13.733261363464555,
+     "target": "nearest point",
+     "metres_from_reference": 36
+    },
+    "cam": {
+     "lon": 100.565692,
+     "lat": 13.733261,
+     "distance": 600,
+     "heading": 90,
+     "tilt": 60
+    }
+   },
    "old-town": {
     "landmark": {
      "type": "land_use",
@@ -405,6 +425,26 @@
      "tilt": 50
     }
    },
+   "viaduct-edge": {
+    "landmark": {
+     "type": "segment",
+     "searched": "日暮里・舎人ライナー",
+     "id": "51153f1a-a146-4080-b5ba-22f27693aacf",
+     "name": "日暮里・舎人ライナー",
+     "name_en": "Nippori-Toneri Liner",
+     "lon": 139.77145139022713,
+     "lat": 35.73006113791872,
+     "target": "nearest point",
+     "metres_from_reference": 0
+    },
+    "cam": {
+     "lon": 139.771451,
+     "lat": 35.730061,
+     "distance": 600,
+     "heading": 0,
+     "tilt": 60
+    }
+   },
    "seam-expressway": {
     "landmark": {
      "type": "segment",
@@ -629,6 +669,26 @@
      "distance": 250,
      "heading": 0,
      "tilt": 50
+    }
+   },
+   "viaduct-edge": {
+    "landmark": {
+     "type": "segment",
+     "searched": "山陽新幹線",
+     "id": "4239fd6f-8433-4bef-84d9-a404e45c710a",
+     "name": "山陽新幹線",
+     "name_en": null,
+     "lon": 135.45377371940805,
+     "lat": 34.73106141424966,
+     "target": "nearest point",
+     "metres_from_reference": 0
+    },
+    "cam": {
+     "lon": 135.453774,
+     "lat": 34.731061,
+     "distance": 600,
+     "heading": 0,
+     "tilt": 60
     }
    },
    "seam-river": {

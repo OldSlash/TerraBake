@@ -45,9 +45,17 @@ columns in every line layer:
   edges on the west and south borders; an uncut drain and a canal piece whose key, above
   2^63, is stored as a signed 64-bit pattern.
 
+- `tile_anchors`: the point-mode tile (0, 0) of 10 m at a unit of 0.1 m beside the golden
+  terrain tiles: a deck cut off the ground at both ends, its end's anchor in the tile east of
+  it; a road whose end at a vertex on the north border (code 2) lies off the ground; a rail
+  line cut inside a tunnel with no anchor beyond; a road cut on the ground; and
+  `cut_anchors` for the four cut ends off the ground.
+
 Their damaged variants, kept in testdata/damaged/: a row with a key and no distance, a
 header whose `tile.i` is 2 while the corner stays, and a header whose `extent_m` reaches one
-tile edge past the tile's east border.
+tile edge past the tile's east border. Of `tile_anchors` also: `cut_anchors` with three
+integers too few, with a distance of −2, with −1 and a point other than 0, 0, and the field
+in a file without a cut end off the ground.
 
 The golden joined file holds what a set of tiles joined into one file holds, with the
 `tile_grid` header object and the line piece columns in every line layer:
@@ -659,6 +667,130 @@ def tile_grid_bytes() -> bytes:
     return city_bytes(header, layers, zstd_level=19)
 
 
+def tile_anchors_city() -> tuple[dict[str, Any], list[LayerArrays]]:
+    """The point-mode tile (0, 0) of 10 m at a unit of 0.1 m, beside the golden terrain tile
+    with anchors and the terrain tiles `tile_west` (the same tile) and `tile_east` (1, 0):
+    x and y from 0 to 100 units. Its segment rows, in this order, `cut_anchors`, three
+    integers per cut end off the ground, and `anchorless_rows`:
+
+    - a deck at height 50 cut at added points on the west and on the east border; its line
+      runs from the ground at (−30, 20) up to (−10, 20) and from (110, 20) down to the
+      ground at (130, 60). Beyond its start: 300 cm, (−30, 0); beyond its end: 10 units to
+      (110, 20) and √2000 units to (130, 60), 547.2 cm rounded to 547, (30, 40), a point in
+      the east tile whose four grid points are those of `tile_east`.
+    - a road from the ground at its own start rising to height 30 at its vertex on the north
+      border (code 2), going on down to the ground at (60, 130): 300 cm, (0, 30).
+    - a rail line from the ground into a tunnel at its vertex (20, 30), cut inside the tunnel
+      at an added point on the south border at height −40, ending inside the tunnel: no
+      anchor beyond, −1, 0, 0.
+    - a road on the ground cut at the west border: a cut end on the ground holds no anchor.
+    - a rail line in a tunnel all the way from its own start at (80, 50) to its own end at
+      (140, 50) in the east tile, cut at the east border: its line holds no ground anchor,
+      so it is anchored at its two ends; row 4 is listed, and its cut end's anchor is the
+      line's last vertex, 400 cm, (40, 0), in the cell of the deck's end anchor.
+    """
+    tile = {"mode": "point", "size_m": 10.0, "i": 0, "j": 0, "corner": [0, 0]}
+    header = tile_header(
+        (10.0, 50.0),
+        0.1,
+        tile,
+        [0.0, 0.0, 10.0, 10.0],
+        [10.0, 49.99999999991709, 10.000139478534557, 50.000089904559694],
+    )
+    header["cut_anchors"] = ANCHORS
+    header["anchorless_rows"] = [4]
+    segments = layer(
+        2,
+        [
+            (0, 1, [(0, [(0, 20), (50, 20), (100, 20)])]),
+            (0, 1, [(0, [(60, 60), (60, 80), (60, 100)])]),
+            (0, 2, [(0, [(20, 60), (20, 30), (20, 0)])]),
+            (0, 1, [(0, [(0, 90), (40, 90)])]),
+            (0, 2, [(0, [(80, 50), (100, 50)])]),
+        ],
+    )
+    segments.columns = {
+        "class": np.array([3, 6, 1, 6, 1], dtype=np.uint8),
+        "subclass": np.array([0, 0, 0, 0, 0], dtype=np.uint8),
+        "oneway": np.array([False, False, False, True, False]),
+    }
+    segments.lists = {
+        "spans": listed([[1, 0, 0, 2], [1, 0, 1, 2], [2, 0, 1, 2], [], [2, 0, 0, 1]]),
+        "zs": listed([[50, 50, 50], [0, 15, 30], [0, 0, -40], [], [-60, -60]]),
+    }
+    with_pieces(
+        segments,
+        [
+            (11068046444225730969, 30, 1, 1),
+            (5764607523034234880, 0, 0, 2),
+            (13835058055282163712, 0, 0, 1),
+            (3074457345618258602, 120, 1, 0),
+            (9223372036854775808, 0, 0, 1),
+        ],
+    )
+    return header, [segments]
+
+
+# the golden tile's `cut_anchors`: the deck's start and end, the road's end, the rail line's
+# end and the tunnel's end
+ANCHORS = [300, -30, 0, 547, 30, 40, 300, 0, 30, -1, 0, 0, 400, 40, 0]
+
+
+def tile_anchors_bytes() -> bytes:
+    header, layers = tile_anchors_city()
+    return city_bytes(header, layers, zstd_level=19)
+
+
+def _no_cut_end_off_the_ground(table: pa.Table) -> pa.Table:
+    """Every height of the segment rows taken away: the cut ends lie on the ground."""
+    index = table.schema.get_field_index("zs")
+    empty = pa.array([[] for _ in range(table.num_rows)], type=table.schema.field(index).type)
+    return table.set_column(index, table.schema.field(index), empty)
+
+
+def _set_header(name: str, values: list[int]) -> Callable[[dict[str, Any]], None]:
+    def change(header: dict[str, Any]) -> None:
+        header[name] = values
+
+    return change
+
+
+ANCHOR_VARIANTS = [
+    "anchors-too-few",
+    "distance-below",
+    "none-with-a-point",
+    "field-without-end",
+    "rows-out-of-order",
+    "row-past-the-layer",
+    "row-cut-at-both-ends",
+]
+
+
+def anchor_variant_bytes(variant: str) -> bytes:
+    """A damaged variant of the golden tile with anchors, its header or rows changed after
+    writing: `anchors-too-few` (three integers too few: four cut ends for the five off the
+    ground), `distance-below` (a distance of −2), `none-with-a-point` (−1 with the point
+    5, 0), `field-without-end` (the fields kept while every height is gone, so that no cut
+    end lies off the ground), `rows-out-of-order` (`anchorless_rows` 4, 2),
+    `row-past-the-layer` (row 9 of five) and `row-cut-at-both-ends` (row 0, the deck)."""
+    data = tile_anchors_bytes()
+    values = list(ANCHORS)
+    if variant == "anchors-too-few":
+        return rewrite_city(data, header_change=_set_header("cut_anchors", values[:12]))
+    if variant == "distance-below":
+        return rewrite_city(data, header_change=_set_header("cut_anchors", [-2, *values[1:]]))
+    if variant == "none-with-a-point":
+        none = [*values[:9], -1, 5, 0, *values[12:]]
+        return rewrite_city(data, header_change=_set_header("cut_anchors", none))
+    if variant == "rows-out-of-order":
+        return rewrite_city(data, header_change=_set_header("anchorless_rows", [4, 2]))
+    if variant == "row-past-the-layer":
+        return rewrite_city(data, header_change=_set_header("anchorless_rows", [9]))
+    if variant == "row-cut-at-both-ends":
+        return rewrite_city(data, header_change=_set_header("anchorless_rows", [0]))
+    return rewrite_city(data, table_change=_no_cut_end_off_the_ground)
+
+
 def tile_handmade_bytes(
     tile_i: int = -2, canal_distance: int | None = 800, east_m: float = -1000.0
 ) -> bytes:
@@ -783,8 +915,12 @@ def _extent_disagrees(header: dict[str, Any]) -> None:
     header["extent_m"][2] += header["tile"]["size_m"]
 
 
-TILE_WRITTEN = {"tile_point": tile_point_bytes, "tile_grid": tile_grid_bytes}
-TILE_NAMES = ["tile_point", "tile_grid", "tile_handmade"]
+TILE_WRITTEN = {
+    "tile_point": tile_point_bytes,
+    "tile_grid": tile_grid_bytes,
+    "tile_anchors": tile_anchors_bytes,
+}
+TILE_NAMES = ["tile_point", "tile_grid", "tile_handmade", "tile_anchors"]
 TILE_VARIANTS = ["key-without-distance", "corner-disagrees", "extent-disagrees"]
 
 
@@ -1099,7 +1235,11 @@ def write_golden_files() -> None:
     (GOLDEN / "joined.city.parquet").write_bytes(joined_bytes())
     (GOLDEN / "graph.city.parquet").write_bytes(graph_bytes())
     (GOLDEN / "tile_graph.city.parquet").write_bytes(tile_graph_bytes())
+    (GOLDEN / "tile_anchors.city.parquet").write_bytes(tile_anchors_bytes())
     DAMAGED.mkdir(parents=True, exist_ok=True)
+    for variant in ANCHOR_VARIANTS:
+        path = DAMAGED / f"tile_anchors-{variant}.city.parquet"
+        path.write_bytes(anchor_variant_bytes(variant))
     for variant in GRAPH_VARIANTS:
         (DAMAGED / f"graph-{variant}.city.parquet").write_bytes(graph_variant_bytes(variant))
     (DAMAGED / "spans-outside.city.parquet").write_bytes(spans_outside_bytes())

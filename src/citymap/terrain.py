@@ -385,6 +385,9 @@ class TerrainWriter:
         full["format_version"] = FORMAT_VERSION
         full["sources"] = _source_entries(self.listed, self.counts)
         full["row_groups"] = self.groups
+        problem = anchor_fields_error(full)
+        if problem is not None:
+            raise CitymapError(problem)
         settings = dict(full.get("settings", {}))
         settings["zstd_level"] = self.zstd_level
         full["settings"] = settings
@@ -514,7 +517,63 @@ def _header(metadata: Any) -> dict[str, Any]:
             raise CityFileError(f"source {index + 1} in the header is incomplete")
         if not _is_int(source["points"]) or source["points"] < 0:
             raise CityFileError(f"source {index + 1} has no point count")
+    problem = anchor_fields_error(header)
+    if problem is not None:
+        raise CityFileError(problem)
     return header
+
+
+ANCHOR_FIELDS = ("anchor_cells", "anchor_heights", "anchor_sources")
+MAX_HEIGHT_UNITS = 1 << 30
+NOT_BAKED = -1
+"""The source of an anchor's four points where no terrain is baked, at height 0: a reader
+takes such an anchor as no anchor beyond. Source 0 stays a point the provider has no data
+for, of height 0."""
+
+
+def anchor_fields_error(header: Mapping[str, Any]) -> str | None:
+    """What is wrong with a terrain header's anchor points, or None (also when it holds
+    none): `anchor_cells`, `anchor_heights` and `anchor_sources` all or none; lists of
+    integers, four heights and four sources per anchor and two cells; a source within the
+    header's list, or −1 (`NOT_BAKED`) for all four points of an anchor; and a point of
+    source 0 or −1 at height 0."""
+    given = [name for name in ANCHOR_FIELDS if name in header]
+    if not given:
+        return None
+    missing = [name for name in ANCHOR_FIELDS if name not in header]
+    if missing:
+        return f"the header holds {', '.join(given)} without {', '.join(missing)}"
+    values: dict[str, list[int]] = {}
+    for name in ANCHOR_FIELDS:
+        found: Any = header[name]
+        if (
+            not isinstance(found, list) or not found or not all(_is_int(v) for v in found)  # pyright: ignore[reportUnknownVariableType]
+        ):
+            return f"{name} is not a list of integers"
+        values[name] = [int(v) for v in found]  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
+    heights, sources, cells = (
+        values["anchor_heights"],
+        values["anchor_sources"],
+        values["anchor_cells"],
+    )
+    if len(heights) != len(sources):
+        return "anchor_heights and anchor_sources differ in length"
+    if len(heights) % 4:
+        return "anchor_heights does not hold four points per anchor"
+    if len(cells) != len(heights) // 2:
+        return "anchor_cells does not hold two integers per anchor"
+    listed: Any = header.get("sources")
+    count = len(listed) if isinstance(listed, list) else 0  # pyright: ignore[reportUnknownArgumentType]
+    for n, (height, source) in enumerate(zip(heights, sources, strict=True)):
+        if not NOT_BAKED <= source <= count:
+            return f"anchor_sources holds {source}, outside the header's {count} sources"
+        if (source == NOT_BAKED) != (sources[n - n % 4] == NOT_BAKED):
+            return "anchor_sources holds -1 for some but not all four points of an anchor"
+        if source <= 0 and height != 0:
+            return f"anchor_heights holds a height for a point of anchor_sources {source}"
+        if abs(height) >= MAX_HEIGHT_UNITS:
+            return "anchor_heights holds a height beyond ±2^30 units"
+    return None
 
 
 def read_terrain(source: Path | bytes) -> TerrainFile:

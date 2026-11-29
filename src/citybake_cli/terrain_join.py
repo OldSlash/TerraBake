@@ -6,7 +6,11 @@ The joined grid covers the smallest rectangle of whole tiles holding the area's 
 (a whole multiple of the tile edge) counted from the origin, and the set's `tile_grid` in
 its header. Every point comes from the tiles that hold it, which must all agree; a point no
 tile holds gets height 0 and source 0 and is counted apart. Sources are those the tiles
-list, in the table's order; credits and counts are recomputed from the joined points.
+list, in the table's order; credits and counts are recomputed from the joined points. The
+anchors of the joined city file beside it (the cut ends left at the set's border) take the
+four grid points of a terrain tile holding an anchor in the same cell, or, after a bake that
+removed the city tiles, the points the terrain bake samples from its fetch; an anchor neither
+gives takes four points of source −1, as a terrain tile does where no terrain is baked.
 """
 
 from __future__ import annotations
@@ -14,7 +18,7 @@ from __future__ import annotations
 import hashlib
 import os
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +41,7 @@ from citybake_cli.terrain_bake import (
 )
 from citybake_cli.terrain_settings import TerrainSettings
 from citybake_cli.tile_set import (
+    CITY,
     COMMON_FIELDS,
     GRID,
     INDEX,
@@ -47,9 +52,9 @@ from citybake_cli.tile_set import (
     set_folder,
     write_index,
 )
-from citymap import TerrainFile, TerrainWriter, read_terrain
+from citymap import TerrainFile, TerrainWriter, read_city, read_terrain
 from citymap.errors import CitymapError
-from citymap.terrain import SUFFIX, check_ranges, tile_points
+from citymap.terrain import NOT_BAKED, SUFFIX, check_ranges, tile_points
 
 
 def _grid_of(index: Mapping[str, Any], where: str) -> TileGrid:
@@ -146,6 +151,73 @@ def _read_tile(
     return terrain
 
 
+AnchorPoints = tuple[list[int], list[str | None], list[dict[str, Any]]]
+"""The four grid points of an anchor cell: their heights in height units, their source keys
+('' for a point without data, None where no terrain is baked) and the header entries of those
+sources ({} for none)."""
+
+Sampler = Callable[[Sequence[tuple[int, int]]], list[AnchorPoints]]
+"""The terrain bake's sampling of anchor cells from its fetch."""
+
+
+NO_POINTS: AnchorPoints = ([0, 0, 0, 0], [None, None, None, None], [{}, {}, {}, {}])
+"""An anchor cell whose four points no terrain tile holds: written with the source −1."""
+
+
+def _keep_anchor_points(
+    header: Mapping[str, Any], held: dict[tuple[int, int], AnchorPoints]
+) -> None:
+    """The anchor points a terrain tile holds, by cell, its sources as keys; a cell's points
+    from baked terrain before those where none is baked."""
+    cells = header.get("anchor_cells") or []
+    heights = header.get("anchor_heights") or []
+    local = header.get("anchor_sources") or []
+    listed = header.get("sources") or []
+    for n in range(len(cells) // 2):
+        cell = (int(cells[2 * n]), int(cells[2 * n + 1]))
+        four = [int(s) for s in local[4 * n : 4 * n + 4]]
+        if four[0] == NOT_BAKED:
+            held.setdefault(cell, NO_POINTS)
+            continue
+        keys: list[str | None] = [str(listed[s - 1]["key"]) if s else "" for s in four]
+        entries = [
+            {f: v for f, v in listed[s - 1].items() if f != "points"} if s else {} for s in four
+        ]
+        if cell not in held or held[cell][1][0] is None:
+            held[cell] = ([int(v) for v in heights[4 * n : 4 * n + 4]], keys, entries)
+
+
+def _joined_anchor_points(
+    baked: Path,
+    key: str,
+    cell_m: float,
+    held: Mapping[tuple[int, int], AnchorPoints],
+    sampler: Sampler | None,
+    where: str,
+) -> tuple[list[tuple[int, int]], list[AnchorPoints]]:
+    """The cells and points of the joined city file's anchors, in the order of its
+    `cut_anchors`: from the terrain tiles, else from `sampler`, else as not baked."""
+    from citybake_cli.anchors import anchor_cells, anchor_points, cell_units
+
+    path = baked / f"{key}{CITY}"
+    if not path.is_file():
+        return [], []
+    try:
+        city = read_city(path.read_bytes(), layers=["segments"])
+    except (OSError, CitymapError) as error:
+        raise CliError(f"{where}: cannot read the anchors of {path}: {error}") from error
+    unit = float(city.header["unit_m"])
+    cells = anchor_cells(anchor_points(city), cell_units(cell_m, unit))
+    missing = sorted({c for c in cells if c not in held})
+    found: dict[tuple[int, int], AnchorPoints] = {c: held[c] for c in cells if c in held}
+    if missing:
+        if sampler is None:
+            found.update((c, NO_POINTS) for c in missing)
+        else:
+            found.update(zip(missing, sampler(missing), strict=True))
+    return cells, [found[c] for c in cells]
+
+
 def join_terrain(
     baked: Path,
     key: str,
@@ -155,9 +227,13 @@ def join_terrain(
     table_read: str,
     tool_source: str = "",
     log: Callable[[str], None] = print,
+    sampler: Sampler | None = None,
 ) -> Path:
     """Join an area's terrain tiles into `<area>.terrain.parquet` with its notice and
-    report; return the joined file's path.
+    report; return the joined file's path. The joined file holds the anchor points of the
+    joined city file beside it, each from a terrain tile holding an anchor in the same cell,
+    or from `sampler` (the terrain bake's own sampling of the fetch) when no tile holds one,
+    else as not baked (source −1).
 
     Two passes over the tiles in (j, i) order. The first checks every tile, takes its
     sources (the keys in order of first appearance) and checks every point it shares with a
@@ -195,6 +271,7 @@ def join_terrain(
     names: list[str] = []
     sources: dict[str, dict[str, Any]] = {}
     unit: float | None = None
+    held_anchors: dict[tuple[int, int], AnchorPoints] = {}
 
     def local_of(terrain: TerrainFile) -> np.ndarray:
         local = np.zeros(len(terrain.header["sources"]) + 1, dtype=np.int64)
@@ -246,6 +323,16 @@ def join_terrain(
             )
         edges_north[i] = (h[k].copy(), s[k].copy())
         edges_east[i] = (h[:, k].copy(), s[:, k].copy())
+        _keep_anchor_points(header, held_anchors)
+    # the anchors of the joined city file: from the tiles, else sampled
+    anchor_cells_, anchor_points_ = _joined_anchor_points(
+        baked, key, cell, held_anchors, sampler, where
+    )
+    for _, keys_, entries in anchor_points_:
+        for source_key, entry in zip(keys_, entries, strict=True):
+            if source_key and source_key not in names:
+                names.append(source_key)
+                sources[source_key] = dict(entry)
     listed_sources = ordered_sources(table, sources)
     order = [str(s["key"]) for s in listed_sources]
     remap = np.zeros(len(names) + 1, dtype=np.int64)
@@ -275,6 +362,15 @@ def join_terrain(
             "block_m": settings.block_m,
         },
     }
+    if anchor_cells_:
+        position = {source_key: n for n, source_key in enumerate(order, start=1)}
+        header["anchor_cells"] = [int(v) for c in anchor_cells_ for v in c]
+        header["anchor_heights"] = [int(v) for h, _, _ in anchor_points_ for v in h]
+        header["anchor_sources"] = [
+            position[k_] if k_ else (0 if k_ == "" else NOT_BAKED)
+            for _, keys_, _ in anchor_points_
+            for k_ in keys_
+        ]
     path = baked / f"{key}{SUFFIX}"
     written = path.with_name(path.name + ".tmp")
     # pass 2: one row of blocks at a time

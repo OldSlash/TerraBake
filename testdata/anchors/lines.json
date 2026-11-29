@@ -1,0 +1,65 @@
+{
+  "about": "Parts of whole road or rail lines with their ground anchors, read by the bake's tests and the viewer's tests. Per line: its heights in decimetres, one per vertex; its spans as the city file holds them (kind, value, first vertex, last vertex; kind 1 bridge, 2 tunnel); and the vertices that are its ground anchors.",
+  "lines": [
+    {
+      "name": "Bridge between two roads on the ground",
+      "z": [0, 0, 33, 65, 65, 65, 33, 0, 0],
+      "spans": [[1, 0, 2, 6]],
+      "anchors": [0, 1, 7, 8]
+    },
+    {
+      "name": "Line ending inside a tunnel",
+      "z": [0, 0, 0, 0, 0, -20, -40, -60, -80, -90],
+      "spans": [[2, 0, 4, 9]],
+      "anchors": [0, 1, 2, 3, 4]
+    },
+    {
+      "name": "Part without any anchor",
+      "z": [-30, -50, -30],
+      "spans": [[2, 0, 0, 2]],
+      "anchors": [0, 2]
+    },
+    {
+      "name": "Tunnel all the way",
+      "z": [-80, -80, -80, -80, -80],
+      "spans": [[2, 0, 0, 4]],
+      "anchors": [0, 4]
+    },
+    {
+      "name": "Tunnel with its mouths off the ground",
+      "z": [5, 5, -20, -20, 5, 5],
+      "spans": [[2, 0, 1, 4]],
+      "anchors": [0, 1, 4, 5]
+    },
+    {
+      "name": "Deck whose ends are off the ground",
+      "z": [40, 50, 40],
+      "spans": [[1, 0, 0, 2]],
+      "anchors": [0, 2]
+    },
+    {
+      "name": "Line beginning inside a tunnel",
+      "z": [-50, -40, 0, 0],
+      "spans": [[2, 0, 0, 2]],
+      "anchors": [2, 3]
+    },
+    {
+      "name": "Line on the ground",
+      "z": [0, 0, 0],
+      "spans": [],
+      "anchors": [0, 1, 2]
+    },
+    {
+      "name": "Tunnel span of one vertex",
+      "z": [30, 40, 50],
+      "spans": [[2, 0, 1, 1]],
+      "anchors": [0, 2]
+    },
+    {
+      "name": "Vertex at height 0 inside a tunnel",
+      "z": [-10, 0, -10],
+      "spans": [[2, 0, 0, 2]],
+      "anchors": [1]
+    }
+  ]
+}

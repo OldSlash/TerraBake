@@ -36,9 +36,12 @@ from citybake.layers.whole import polygon_tile_figures
 from citybake.projection import AreaProjection
 from citybake.settings import BakeSettings
 from citybake.tiles import AreaLayer, TileGrid, TileResult, cut_area, line_key, tile_header
+from citybake.tiles.seams import Piece, TileId, header_changes, pieces_of, resolve, tile_fields
 from citybake.tiles.tiling import BUILDING_LAYERS, LINE_LAYERS, POINT_LAYERS, POLYGON_LAYERS
 from citybake.timing import StepTimer
 from citymap import LayerArrays
+
+SEGMENT_CODE = 2
 
 STEP_ORDER = (
     "decode",
@@ -54,7 +57,9 @@ STEP_ORDER = (
     "validate",
     "wind",
     "cut",
+    "seams",
     "encode",
+    "seams_after",
 )
 
 LICENSE = "ODbL-1.0"
@@ -182,9 +187,18 @@ class ChunkLayer:
 
 @dataclass
 class ChunkResult:
+    """A chunk's tiles, its layers' accounting, and the pieces of its tiles with a cut end
+    off the ground, for the seams after the last chunk."""
+
     tiles: list[TileOutput]
     layers: dict[str, ChunkLayer]
     timer: StepTimer
+    seams: list[Piece] = field(default_factory=list)
+
+
+def tile_id(grid: TileGrid, i: int, j: int) -> TileId:
+    """A tile among the tiles of an output folder: its strip in grid mode, and its i and j."""
+    return (grid.strip if grid.mode == "grid" else None, i, j)
 
 
 def keys_of(ids: np.ndarray, cache: dict[str, int] | None = None) -> np.ndarray:
@@ -325,6 +339,18 @@ def bake_chunk(
             area_layers.append(whole)
     with timer.step("cut"):
         results = cut_area(grid, area_layers, data.tiles)
+    with timer.step("seams"):
+        # the anchors of the cut ends off the ground on the lines through the chunk's tiles;
+        # the seams after the last chunk complete those whose line leaves the chunk
+        seams: list[Piece] = []
+        by_tile: dict[TileId, list[Piece]] = {}
+        for result in results:
+            segments = next((a for a in result.layers if a.code == SEGMENT_CODE), None)
+            if segments is not None:
+                found = pieces_of(segments, tile_id(grid, result.i, result.j), grid.unit_m)
+                by_tile[tile_id(grid, result.i, result.j)] = found
+                seams += found
+        chunk_seams = resolve(seams)
     datasets_of: dict[str, list[tuple[str, ...]]] = {}
     first_of: dict[str, np.ndarray] = {}
     written: dict[str, np.ndarray] = {
@@ -385,6 +411,11 @@ def bake_chunk(
             tool=tool,
             settings=header_settings,
         )
+        here = tile_id(grid, result.i, result.j)
+        anchors, rows = tile_fields(by_tile.get(here, []), chunk_seams, here)
+        for name, value in header_changes(anchors, rows).items():
+            if value is not None:
+                header[name] = value
         tiles.append(
             TileOutput(
                 result.i,
@@ -431,7 +462,7 @@ def bake_chunk(
             if raw.last_reader is None
             else raw.last_reader[out.geometry.source_index],
         )
-    return ChunkResult(tiles, chunk_layers, timer)
+    return ChunkResult(tiles, chunk_layers, timer, seams)
 
 
 def deduplicated(name: str) -> bool:

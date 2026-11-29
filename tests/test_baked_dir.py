@@ -5,12 +5,14 @@ from __future__ import annotations
 import importlib.util
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from types import ModuleType
 
+from citybake.settings import BakeSettings
 from citybake_cli import __version__
 from citybake_cli.main import main
-from terrain_fixture import TileServer
+from terrain_fixture import TileServer, write_city_tiles
 from test_terrain_bake import JAPAN, bake_file, fetch, serve_japan, settings_text, write_areas
 from tile_bake_fixture import (
     Place,
@@ -99,10 +101,14 @@ def test_terrain_into_another_folder(tmp_path: Path) -> None:
         terrain = tmp_path / "terrain.toml"
         terrain.write_text(settings_text(server.base), encoding="utf-8")
         common = ["--data-dir", str(tmp_path), "--areas-dir", str(areas)]
-        common += ["--settings", str(terrain), "--bake-settings", str(bake_file(tmp_path))]
+        settings_path = bake_file(tmp_path)
+        common += ["--settings", str(terrain), "--bake-settings", str(settings_path)]
+        city = BakeSettings.from_mapping(tomllib.loads(settings_path.read_text(encoding="utf-8")))
         other = tmp_path / "other"
+        write_city_tiles(other, JAPAN, city.tiles, city.unit_m)
         assert main(["bake-terrain", JAPAN.key, *common, "--baked-dir", str(other)]) == 0
         assert not (tmp_path / "baked").exists()
+        write_city_tiles(tmp_path / "baked", JAPAN, city.tiles, city.unit_m)
         assert main(["bake-terrain", JAPAN.key, *common]) == 0
     finally:
         server.close()

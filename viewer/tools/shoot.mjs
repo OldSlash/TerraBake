@@ -13,7 +13,8 @@
 //            --markings (road markings drawn)  --set (the area's tile set, `set` in
 //            views.json, instead of its joined file; the same picture names; with
 //            --terrain on its terrain tiles)  --tiles (the borders of the loaded tiles
-//            drawn, &tiles=1)
+//            drawn, &tiles=1)  --file <path> (that city file instead, a tile of the set
+//            for one; the view's camera given as &cam=, since a tile names no area)
 //
 // --compare counts the pixels that differ from the accepted image of the same name, over
 // the whole picture; any difference fails the view. With --set the counters box is left
@@ -39,7 +40,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 export const VIEWPORT = { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false }
 
 export function parseArgs (argv) {
-  const args = { all: false, area: null, view: null, colour: 'default', layers: null, hide: null, base: 'http://localhost:8000', browser: null, run: null, timeout: 60, compare: null, repeat: true, terrain: false, markings: false, set: false, tiles: false }
+  const args = { all: false, area: null, view: null, colour: 'default', layers: null, hide: null, base: 'http://localhost:8000', browser: null, run: null, timeout: 60, compare: null, repeat: true, terrain: false, markings: false, set: false, tiles: false, file: null }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     const value = () => {
@@ -62,9 +63,11 @@ export function parseArgs (argv) {
     else if (a === '--markings') args.markings = true
     else if (a === '--set') args.set = true
     else if (a === '--tiles') args.tiles = true
+    else if (a === '--file') args.file = value()
     else throw new Error(`unknown option ${a}`)
   }
   if (!args.all && !args.area) throw new Error('give --all or --area <name>')
+  if (args.file && (!args.area || args.set)) throw new Error('--file needs --area and no --set')
   return args
 }
 
@@ -74,11 +77,11 @@ export function plan (views, args, fileExists) {
   const shots = []
   for (const [area, entry] of Object.entries(views)) {
     if (args.area && area !== args.area) continue
-    const file = args.set ? entry.set : entry.file
+    const file = args.file || (args.set ? entry.set : entry.file)
     if (!file || !fileExists(file)) continue
     for (const view of Object.keys(entry.views)) {
       if (args.view && view !== args.view) continue
-      shots.push({ area, view, file })
+      shots.push(args.file ? { area, view, file, cam: entry.views[view].cam } : { area, view, file })
     }
   }
   return shots
@@ -89,7 +92,10 @@ export function shotName (shot, args) {
 }
 
 export function shotUrl (shot, args) {
-  const params = new URLSearchParams({ file: shot.file, view: shot.view, still: '1' })
+  const c = shot.cam
+  const params = c
+    ? new URLSearchParams({ file: shot.file, cam: [c.lon, c.lat, c.distance, c.heading, c.tilt].join(','), still: '1' })
+    : new URLSearchParams({ file: shot.file, view: shot.view, still: '1' })
   if (args.colour !== 'default') params.set('colour', args.colour)
   if (args.layers) params.set('layers', args.layers)
   if (args.hide) params.set('hide', args.hide)

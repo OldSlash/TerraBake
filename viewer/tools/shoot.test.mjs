@@ -80,6 +80,20 @@ test('Views of the sets', () => {
   assert.equal(url.searchParams.get('tiles'), '1')
 })
 
+test('a tile shot alone: --file with the view\'s camera, its terrain tile beside it', () => {
+  const cam = { lon: 139.77145, lat: 35.73006, distance: 600, heading: 0, tilt: 60 }
+  const tokyo = { tokyo: { file: '/data/baked/tokyo.city.parquet', views: { 'viaduct-edge': { cam } } } }
+  const args = parseArgs(['--area', 'tokyo', '--view', 'viaduct-edge', '--terrain', '--file', '/data/baked/tokyo/tiles/1_4.city.parquet'])
+  const [shot] = plan(tokyo, args, () => true)
+  assert.equal(shot.file, '/data/baked/tokyo/tiles/1_4.city.parquet')
+  const url = new URL(shotUrl(shot, args))
+  assert.equal(url.searchParams.get('cam'), '139.77145,35.73006,600,0,60')
+  assert.equal(url.searchParams.get('view'), null)
+  assert.equal(url.searchParams.get('terrain'), '1')
+  assert.equal(terrainFileOf(shot), '/data/baked/tokyo/tiles/1_4.terrain.parquet')
+  assert.throws(() => parseArgs(['--all', '--file', 'x.city.parquet']), /--file needs --area/)
+})
+
 test('Set with terrain shot: the index of the set with terrain=1', () => {
   const args = parseArgs(['--area', 'kamikochi', '--set', '--terrain'])
   assert.equal(args.set, true)

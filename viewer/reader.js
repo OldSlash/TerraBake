@@ -112,13 +112,110 @@ function readHeader (metadata) {
   if (!header || typeof header !== 'object' || Array.isArray(header)) throw new CityFileError('header is not a JSON object')
   if (header.format !== FORMAT) throw new CityFileError(`not a city file: format is ${JSON.stringify(header.format)}`)
   if (header.format_version !== FORMAT_VERSION) throw new CityFileError(`format version ${JSON.stringify(header.format_version)} is not supported`)
-  const problem = placeError(header) || tileGridError(header) || tileError(header)
+  const problem = placeError(header) || tileGridError(header) || tileError(header) || cutAnchorsError(header) || anchorlessRowsError(header)
   if (problem) throw new CityFileError(problem)
   return header
 }
 
 const finite = v => typeof v === 'number' && Number.isFinite(v)
 const whole = v => Number.isInteger(v)
+
+export const CUT_ANCHORS = 'cut_anchors'
+export const ANCHORLESS_ROWS = 'anchorless_rows'
+
+/** What is wrong with the shape of a header's `cut_anchors`, or null (also when it is
+ * absent): a list of integers, three per cut end off the ground (the distance in
+ * centimetres to the ground anchor at or beyond the cut, its x and y less the cut point's),
+ * a distance of −1 or more, and −1 only with the point 0, 0. The same checks as the Python
+ * reader. */
+export function cutAnchorsError (header) {
+  if (!(CUT_ANCHORS in header)) return null
+  const values = header[CUT_ANCHORS]
+  if (!Array.isArray(values) || !values.length || !values.every(whole)) return 'cut_anchors is not a list of integers'
+  if (values.length % 3) return 'cut_anchors does not hold three integers per cut end'
+  for (let k = 0; k < values.length; k += 3) {
+    if (values[k] < -1) return `cut_anchors holds the distance ${values[k]}, below -1`
+    if (values[k] === -1 && (values[k + 1] !== 0 || values[k + 2] !== 0)) return 'cut_anchors holds -1 (no anchor beyond) with a point other than 0, 0'
+  }
+  return null
+}
+
+/** The cut ends (code 1 or 2) of a segment layer whose vertex has a height other than 0, as
+ * [row, 0 for its start or 1 for its end], in file order, the start before the end: the
+ * order of `cut_anchors`. */
+export function offGroundCutEnds (layer) {
+  const out = []
+  const starts = layer.columns.cut_start
+  const ends = layer.columns.cut_end
+  const zs = layer.columns.zs
+  if (!starts || !ends || !zs) return out
+  for (let f = 0; f < layer.featureCount; f++) {
+    const z = zs[f]
+    if ((!num(starts[f]) && !num(ends[f])) || !z || !z.length) continue
+    if (num(starts[f]) && Number(z[0]) !== 0) out.push([f, 0])
+    if (num(ends[f]) && Number(z[z.length - 1]) !== 0) out.push([f, 1])
+  }
+  return out
+}
+
+/** The header's `cut_anchors` against the segment layer's cut ends off the ground; a file
+ * without the field reads as one baked before it existed. */
+export function cutAnchorsCountError (header, offGround) {
+  const values = header[CUT_ANCHORS]
+  if (values === undefined) return null
+  if (offGround === 0) return 'cut_anchors is given in a file without a cut end off the ground'
+  if (values.length / 3 !== offGround) return `cut_anchors holds ${values.length / 3} cut ends, the segment layer ${offGround} off the ground`
+  return null
+}
+
+/** What is wrong with the shape of a header's `anchorless_rows`, or null (also when it is
+ * absent): row numbers from 0, ascending without repeats. */
+export function anchorlessRowsError (header) {
+  if (!(ANCHORLESS_ROWS in header)) return null
+  const rows = header[ANCHORLESS_ROWS]
+  if (!Array.isArray(rows) || !rows.length || !rows.every(whole)) return 'anchorless_rows is not a list of integers'
+  if (rows[0] < 0) return `anchorless_rows holds the row ${rows[0]}, below 0`
+  for (let k = 1; k < rows.length; k++) {
+    if (rows[k] <= rows[k - 1]) return 'anchorless_rows is not in ascending order without repeats'
+  }
+  return null
+}
+
+/** `anchorless_rows` against the segment layer: every listed row held by it, with a cut end
+ * and an end of its own. */
+export function anchorlessRowsCountError (header, layer) {
+  const rows = header[ANCHORLESS_ROWS]
+  if (rows === undefined) return null
+  const count = layer ? layer.featureCount : 0
+  const starts = layer && layer.columns.cut_start
+  const ends = layer && layer.columns.cut_end
+  for (const row of rows) {
+    if (row >= count || !starts || !ends) return `anchorless_rows names row ${row}, and the segment layer holds ${count}`
+    const s = num(starts[row])
+    const e = num(ends[row])
+    if (!s && !e) return `anchorless_rows names row ${row}, which has no cut end`
+    if (s && e) return `anchorless_rows names row ${row}, which is cut at both ends`
+  }
+  return null
+}
+
+/** Each segment row's anchor beyond its start and its end, [distance cm, dx, dy] or null
+ * (`layer.anchorStart`, `layer.anchorEnd`), and whether its line has no ground anchor, so
+ * that its own ends are anchors (`layer.anchorless`). */
+export function attachCutAnchors (layer, header) {
+  layer.anchorStart = new Array(layer.featureCount).fill(null)
+  layer.anchorEnd = new Array(layer.featureCount).fill(null)
+  layer.anchorless = new Array(layer.featureCount).fill(false)
+  for (const row of header[ANCHORLESS_ROWS] || []) layer.anchorless[row] = true
+  const values = header[CUT_ANCHORS]
+  if (!values) return layer
+  offGroundCutEnds(layer).forEach(([f, side], n) => {
+    const triple = values.slice(3 * n, 3 * n + 3)
+    if (side === 0) layer.anchorStart[f] = triple
+    else layer.anchorEnd[f] = triple
+  })
+  return layer
+}
 
 /** What is wrong with the header's coordinate system, extent or block grid, naming the
  * field, or null; the same checks as the Python reader. A file baked before the anchored
@@ -541,6 +638,10 @@ async function read (buffer) {
   }
   const layers = [...byLayer.keys()].sort((a, b) => a - b).map(code => assemble(code, byLayer.get(code).pieces))
   for (const layer of layers) checkNumbering(layer)
+  const segments = layers.find(layer => layer.code === 2)
+  const problem = cutAnchorsCountError(header, segments ? offGroundCutEnds(segments).length : 0) || anchorlessRowsCountError(header, segments)
+  if (problem) throw new CityFileError(problem)
+  if (segments) attachCutAnchors(segments, header)
   return { header, layers, rowGroups: groups }
 }
 
