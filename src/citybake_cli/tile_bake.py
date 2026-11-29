@@ -53,6 +53,7 @@ from citybake.pipeline import (
     TileSource,
     attribution_line,
     bake_chunk,
+    credit_of,
     credited,
     deduplicated,
     finish_polygon_figures,
@@ -423,7 +424,7 @@ class SourceTotals:
         found = set(self.first) | set(self.named)
         out: dict[str, dict[str, Any]] = {}
         for dataset in credited(found, table):
-            credit = table[dataset]
+            credit = credit_of(dataset, table)
             first = self.first.get(dataset, {})
             named = self.named.get(dataset, {})
             layers = sorted(set(first) | set(named), key=layer_code)
@@ -1134,7 +1135,7 @@ def notice_text(
     attribution: Mapping[str, str],
 ) -> str:
     """The notice of a set or strip folder over every tile it holds."""
-    line = attribution_line(release, overture, [table[d] for d in sources])
+    line = attribution_line(release, overture, [credit_of(d, table) for d in sources])
     lines = [
         f"NOTICE for {title}",
         "",

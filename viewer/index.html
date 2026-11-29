@@ -25,6 +25,64 @@
   #maps .note { margin: 8px 0 0; color: #555; }
   #classes { position: fixed; top: 8px; right: 8px; max-height: 70vh; overflow: auto; padding: 4px 8px; background: rgba(255,255,255,.9); color: #222; border-radius: 4px; }
   #classes label { display: block; white-space: nowrap; }
+  #new-area { position: fixed; left: 8px; bottom: 8px; padding: 4px 8px; border: 1px solid #888; border-radius: 4px; background: rgba(255,255,255,.92); color: #222; font: inherit; cursor: pointer; }
+  #bake-row { margin: 0 0 8px; }
+  #panel { position: fixed; inset: 0; display: flex; background: #eef0ee; color: #222; }
+  #panel[hidden] { display: none; }
+  #panel-side { width: 520px; max-width: 48%; flex: none; overflow: auto; box-sizing: border-box; padding: 6px 12px 24px; background: #fff; border-right: 1px solid #bbb; }
+  #panel-head { display: flex; align-items: baseline; gap: 12px; }
+  #panel-head h1 { margin: 4px 0; font-size: 18px; }
+  #panel h2 { margin: 14px 0 6px; font-size: 15px; border-bottom: 1px solid #ddd; }
+  #panel h3 { margin: 10px 0 4px; font-size: 13px; color: #444; }
+  #panel .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 3px 0; }
+  #panel .row > label:first-child { min-width: 70px; color: #444; }
+  #panel input[type=text], #panel select, #panel textarea { font: 12px ui-monospace, monospace; padding: 2px 4px; }
+  #panel textarea { width: 100%; box-sizing: border-box; }
+  #panel .block { margin: 4px 0 8px; }
+  #panel .note { color: #555; font-size: 12px; }
+  #panel .unit { color: #666; font-size: 12px; }
+  #panel .error-line { color: #a00; font-size: 12px; }
+  #panel .error-line:empty, #panel .ok-line:empty { display: none; }
+  #panel .warning-line { color: #8a5a00; font-size: 12px; }
+  #panel .ok-line { color: #176317; font-size: 12px; }
+  #panel .choice { white-space: nowrap; }
+  #panel .names { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 12px; }
+  #panel .field { padding: 4px 6px; margin: 2px 0; border-left: 3px solid transparent; }
+  #panel .field.mark-own { border-left-color: #d0342c; background: #fff6f5; }
+  #panel .field.mark-preset { border-left-color: #2b6cb0; background: #f3f7fc; }
+  #panel .field.refused { outline: 1px solid #c00; }
+  #panel .field-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  #panel .field-name { font-weight: 600; font-family: ui-monospace, monospace; font-size: 12px; }
+  #panel .help, #panel .rule { color: #666; font-size: 11px; }
+  #panel .rule { font-style: italic; }
+  #panel .mark { font-size: 11px; padding: 0 4px; border-radius: 3px; color: #fff; }
+  #panel .mark-own { background: #d0342c; }
+  #panel .mark-preset { background: #2b6cb0; }
+  #panel .refused-mark { background: #900; }
+  #panel span.mark-none { display: none; }
+  #panel .small { font-size: 11px; padding: 0 5px; }
+  #panel details.group { margin: 2px 0; border: 1px solid #e3e3e3; border-radius: 3px; padding: 2px 6px; }
+  #panel details.group > summary { cursor: pointer; display: flex; gap: 6px; align-items: center; }
+  #panel .table-row { display: flex; gap: 6px; align-items: center; margin: 1px 0; }
+  #panel .table-row.mark-own .row-name { color: #d0342c; }
+  #panel .table-row.mark-preset .row-name { color: #2b6cb0; }
+  #panel .row-name { min-width: 90px; font: 12px ui-monospace, monospace; }
+  #panel table.steps { border-collapse: collapse; font-size: 12px; margin: 4px 0; }
+  #panel table.steps th, #panel table.steps td { padding: 1px 8px 1px 0; text-align: left; }
+  #panel td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  #panel .state-done, #panel .run-state.state-done { color: #176317; }
+  #panel .state-failed, #panel .run-state.state-failed { color: #a00; }
+  #panel .state-stopped, #panel .state-interrupted { color: #8a5a00; }
+  #panel .state-running { color: #2b6cb0; font-weight: 600; }
+  #panel #run-log { max-height: 260px; overflow: auto; background: #f6f6f6; border: 1px solid #ddd; padding: 4px 6px; font: 11px/1.3 ui-monospace, monospace; white-space: pre-wrap; }
+  #panel pre.commands { font: 11px/1.3 ui-monospace, monospace; white-space: pre-wrap; background: #f6f6f6; padding: 4px 6px; user-select: all; }
+  #panel #runs-list { margin: 0; padding-left: 16px; font-size: 12px; }
+  #panel #changed-list { margin: 2px 0 6px; padding-left: 16px; font-size: 12px; }
+  #panel-map { position: relative; flex: 1; min-width: 0; }
+  #basemap { position: absolute; inset: 0; cursor: crosshair; }
+  #basemap-status { position: absolute; top: 30%; left: 10%; right: 10%; padding: 14px; background: rgba(255,255,255,.96); border: 1px solid #bbb; border-radius: 4px; }
+  #basemap-hint { position: absolute; left: 8px; bottom: 6px; padding: 2px 6px; background: rgba(255,255,255,.85); border-radius: 3px; font-size: 12px; color: #333; }
+  #basemap-hint:empty { display: none; }
 </style>
 <script type="importmap">
 { "imports": { "three": "./vendor/three/three.module.js" } }
@@ -35,7 +93,10 @@
 <div id="counters">loading…</div>
 <div id="legend" hidden></div>
 <details id="classes" hidden></details>
+<button id="new-area" type="button" title="Open the bake panel with the camera's target as the point" hidden>New area here</button>
+<div id="panel" hidden></div>
 <div id="maps" hidden>
+  <p id="bake-row" hidden><a id="bake-open" href="?bake=1">Bake an area…</a> <span class="note">(the bake panel of <code>citybake serve</code>)</span></p>
   <form id="dir-form"><label for="dir">Folder</label><input id="dir" type="text" spellcheck="false" autocomplete="off" placeholder="a link to a folder of city files"><button type="submit">Open</button></form>
   <ul id="entries"></ul>
   <p id="empty" class="note" hidden>No city files in this folder. Bake one with <code>citybake bake &lt;area&gt;</code>.</p>

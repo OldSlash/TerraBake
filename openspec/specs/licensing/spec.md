@@ -83,16 +83,6 @@ credit line SHALL be written by hand.
   also buildings from a second dataset
 - **THEN** the first tile's attribution credits OpenStreetMap alone and the second's both
 
-### Requirement: Unknown dataset stops the bake
-
-When a kept feature names a dataset that the attribution table does not hold, the bake
-SHALL stop before writing, naming the dataset.
-
-#### Scenario: New source in a release
-
-- **WHEN** a release adds a building dataset missing from the table
-- **THEN** the bake exits with code 1 and names that dataset
-
 ### Requirement: Notice file next to each city file
 
 The bake SHALL write a notice with the ODbL notice and its link, each source with its
@@ -215,3 +205,17 @@ beside the entry's page. A notice of sources without such a date SHALL not chang
 
 - **WHEN** the terrain of Boston is baked again
 - **THEN** its notice is the same text as before this change
+
+### Requirement: Unknown dataset credited by its name
+
+When a kept feature names a dataset that the attribution table does not hold, the bake
+SHALL NOT stop: it SHALL credit the dataset by its name as the data gives it, through
+Overture, after the table's datasets, and the notice SHALL say that the table has no entry
+for it. No feature SHALL be dropped for it.
+
+#### Scenario: New source in a release
+
+- **WHEN** a release adds a building dataset missing from the table
+- **THEN** the bake writes its files, the attribution of a tile holding such a building
+  ends with that dataset's name "(through Overture Maps)", and the notice names the dataset
+  as not in the attribution table

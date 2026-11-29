@@ -62,15 +62,19 @@ class SettingsError(CliError):
 @dataclass(frozen=True)
 class ShippedFiles:
     """The settings files a run starts from: `bake.toml`, `fetch.toml` (which may be
-    missing: its defaults then hold) and `terrain.toml`."""
+    missing: its defaults then hold) and `terrain.toml`; and `basemap.toml`, which only the
+    run of the base map's fetch reads, as shipped."""
 
     bake: Path
     fetch: Path
     terrain: Path
+    basemap: Path | None = None
 
     @classmethod
     def at(cls, root: Path) -> ShippedFiles:
-        return cls(root / "bake.toml", root / "fetch.toml", root / "terrain.toml")
+        return cls(
+            root / "bake.toml", root / "fetch.toml", root / "terrain.toml", root / "basemap.toml"
+        )
 
     def read(self) -> dict[str, dict[str, Any]]:
         out: dict[str, dict[str, Any]] = {}
@@ -196,6 +200,17 @@ def check_kind(info: SettingInfo, value: Any, path: str, name: str | None = None
         raise SettingsError(f"{path} must be {what}, not {value!r}", [path])
 
 
+def _as_written(info: SettingInfo, value: Any, name: str | None) -> Any:
+    """A number of a `number` kind as a float, as the shipped files write it: JSON gives a
+    page's 60.0 as 60, which TOML would write as a whole number."""
+    kind = "number" if name is not None else info.kind
+    if kind == "number":
+        return float(value)
+    if kind == "number_table":
+        return {k: float(v) for k, v in value.items()}
+    return value
+
+
 def apply(
     mappings: Mapping[str, Mapping[str, Any]],
     changes: Mapping[str, Any],
@@ -221,7 +236,8 @@ def apply(
     out = {file: copy.deepcopy(dict(mappings.get(file, {}))) for file in FILES}
     for path, value in changes.items():
         file, rest = path.split(".", 1)
-        _set(out[file], rest, value)
+        _, info, name = find(path)
+        _set(out[file], rest, _as_written(info, value, name))
     for path in unset:
         file, rest = path.split(".", 1)
         _remove(out[file], rest)

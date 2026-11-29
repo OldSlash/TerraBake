@@ -84,13 +84,42 @@ def load_source_table() -> tuple[dict[str, dict[str, Any]], str]:
 
 def table_entry(table: dict[str, dict[str, Any]], key: str) -> tuple[int, dict[str, Any]]:
     """The position and entry of a source: its own key, else the first pattern it matches.
-    A source the table lacks stops the bake."""
+    A source the table lacks never stops the bake: it comes after the table's sources and is
+    credited from the provider's own listing of it (`listed_source`)."""
     for position, (name, entry) in enumerate(table.items()):
         if name == key or (name.endswith("*") and fnmatch.fnmatchcase(key, name)):
             return position, entry
-    raise CliError(
-        f"elevation source {key!r} is not in terrain_sources.toml; add its credit before baking"
-    )
+    return len(table), {"listed": True}
+
+
+LISTED_DATUM = "not stated by the provider"
+
+
+def listed_source(manifest: Mapping[str, Any], key: str) -> dict[str, Any]:
+    """A source the table of credits lacks, as the provider lists it: Mapterhorn's coverage
+    index gives its name, producer, licence, resolution and website; for a GSI level only
+    the provider is known. Its kind is taken as bare earth, the provider's terrain."""
+    coverage = manifest.get("coverage")
+    listing: Mapping[str, Any] = {}
+    if isinstance(coverage, Mapping):
+        found = coverage.get("sources", {}).get(key)  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+        if isinstance(found, Mapping):
+            listing = found  # pyright: ignore[reportUnknownVariableType]
+    provider = str(manifest.get("provider", {}).get("name", "the provider"))
+    name = str(listing.get("name") or key)
+    producer = str(listing.get("producer") or provider)
+    licence = str(listing.get("license") or "") or "not stated by the provider"
+    credit = f"{name} by {producer}" + (f", {listing['license']}" if listing.get("license") else "")
+    resolution = listing.get("resolution")
+    return {
+        "name": name,
+        "producer": producer,
+        "kind": "bare-earth",
+        "resolution_m": float(resolution) if isinstance(resolution, int | float) else 0.0,
+        "datum": LISTED_DATUM,
+        "licence": licence,
+        "credit": credit,
+    }
 
 
 # ---------------------------------------------------------------------------- decoding
@@ -260,6 +289,8 @@ def source_entry(
 ) -> dict[str, Any]:
     """A source as a terrain header lists it, without its point count."""
     _, entry = table_entry(table, key)
+    if entry.get("listed"):
+        return {"key": key, **listed_source(manifest, key)}
     resolution = entry.get("resolution_m")
     if resolution is None:
         resolution = float(manifest["coverage"]["sources"][key]["resolution"])
@@ -660,6 +691,12 @@ def set_notice_text(
         lines.append(f"  credit: {source['credit']}")
         if entry.get("duties"):
             lines.append(f"  also: {entry['duties']}")
+        if entry.get("listed"):
+            lines.append(
+                "  credited from the provider's listing of its sources; the table of credits "
+                "has no entry for it"
+            )
+            continue
         own_date = f" (read on {entry['read']})" if entry.get("read") else ""
         lines.append(f"  worded after: {entry['page']}{own_date}")
     provider = part["provider"]

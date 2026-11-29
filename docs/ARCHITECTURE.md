@@ -181,6 +181,10 @@ checks by reading the imports of every module.
     notice, report and index part; with `[output] join` also the joined terrain file
     (see Terrain). `citybake join` joins a set's terrain tiles too when its index has a
     terrain part (`--terrain-settings terrain.toml` for the joined file's blocks).
+  - `citybake fetch-basemap [--force] [--settings basemap.toml] [--fetch-settings
+    fetch.toml] [--data-dir DIR]`: the coarse map of the world for the bake panel into
+    `data/basemap/<source>-<version>/` (see Base map).
+  - `citybake serve`: the repository and the bake API (see The bake server).
 - Modules: `areas` (area files, their outlines and the tiles of an area), `overture`
   (catalogue, bucket, the ten types), `fetch`, `raw_read` (the rows of a fetched file whose
   box overlaps a region, by row group statistics and then by row, one group at a time,
@@ -198,7 +202,9 @@ checks by reading the imports of every module.
   (`terrain.toml`), `terrain_fetch`, `pmtiles` (a reader of PMTiles version 3 for
   Mapterhorn's coverage index), `terrain_bake` (terrain tiles by chunks, shared borders,
   the set's terrain part, notice and report) and `terrain_join` (the joined terrain file
-  from the tiles, and the removal of terrain tiles after a join); the SQL of the fetch (one
+  from the tiles, and the removal of terrain tiles after a join), `basemap` (the base map's
+  settings, fetch, checks and newest folder), `options`, `setting_paths`, `presets`,
+  `runs` and `serve` (the bake server); the SQL of the fetch (one
   file per type)
   and of the inspection lives in `citybake_cli/sql/`.
 
@@ -440,8 +446,77 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   `?cam=` and of a named view is in degrees; `cameraPose` turns it into the map's metres
   with `projection.js`, a JavaScript copy of the bake's forward transverse Mercator on
   JavaScript's own `Math` (it reaches no file; its tests hold it within 1 mm of the
-  bake's projection at Tokyo's box corners). Without `?cam=` and without an overview view
-  the camera aims at the centre of `extent_m`. No vertex of a file is converted.
+  bake's projection at Tokyo's box corners); the inverse beside it, the bake's inverse
+  series, turns the camera's target back into degrees for "New area here", held within
+  1 mm of the bake's inverse at the corners of Tokyo's box. Without `?cam=` and without an
+  overview view the camera aims at the centre of `extent_m`. No vertex of a file is
+  converted.
+- The bake panel (`?bake=1`), a page mode of its own like the folder list, drawn only when
+  `GET /api/info` of the page's own server answers as `citybake serve` does; under another
+  server `?bake=1` shows a message naming `citybake serve`, and with `?still=1` nothing of
+  it is drawn. Under the bake server the folder list shows "Bake an area…" and a shown map
+  the button "New area here" in its bottom-left corner (clear of the back button, the
+  counters and the switches), which opens the panel with the camera's target as the point:
+  the target in the file's metres goes back to degrees through `projection.js`'s inverse.
+  Neither is drawn with `?still=1` or under another server, so screenshots do not change.
+  The panel's address is `?bake=1` with `&area=<folder>/<key>` (an area chosen),
+  `&anchor=<longitude>,<latitude>` (a point not yet saved) and `&run=<run>` (a run shown);
+  `params.js` reads and writes them (`panelSearch`), the browser's back button and a reload
+  reopen the same panel. The page's part is `panel.js` (plain DOM, no framework), the logic
+  four pure modules tested under Node:
+  - `point.js`: a point typed into two fields (latitude −90 to 90, longitude −180 to 180,
+    each field refusing its own wrong value) or pasted: a pair latitude first as map sites
+    copy it, with or without `°` and hemisphere letters, degrees with minutes and seconds,
+    links of openstreetmap.org (`#map=` or `mlat` and `mlon`) and Google Maps (`@`, `q=`,
+    `ll=`), `geo:`. A bare pair whose first number cannot be a latitude is refused, never
+    swapped; letters on both numbers decide which is which in any order. The point is shown
+    back with hemisphere letters (`35.68500° N, 139.75300° E`) and a link that opens it on
+    openstreetmap.org in a new tab; the page sends nothing to another site. The area file
+    takes it as `anchor = [longitude, latitude]`.
+  - `area.js`: the area of the panel and its file: a rectangle around the point (10 000 ×
+    10 000 m by default), a box, or a polygon pasted as GeoJSON or clicked point by point,
+    the point its anchor; an area of a read-only folder (`areas/`) is shown read only and
+    copied as a new area under a writable folder (`data/areas-extra/`), its file as it was
+    with the new name while nothing else changed. Also the viewer links of a run's outputs
+    (a set's index, a joined file, a strip's index; `&terrain=1` where the run or an earlier
+    bake wrote its terrain), the step a stopped or failed run ended in, and its commands.
+  - `form.js`: the settings form as a model of three layers per path: the shipped value
+    (given in the file, or left out), the preset's change, the form's own change; the value
+    shown is the last one present. From it come the marks (the preset's, the form's own),
+    the resets (a value, a table, the whole form, back to the shipped value with the
+    preset's change), the run's request (the preset's name and the own changes and `unset`
+    paths against it; an untouched form asks for no change), and the preset to save (the
+    preset's changes with the own ones on top). A table of numbers by name changes row by
+    row (`bake.buildings.class_height_m.tower`), so rows nobody changed stay as the layer
+    below has them; "every class" is the class list left out. Every field comes from the
+    server's description, so no setting is named in the viewer's code; the providers are
+    edited as the TOML text of `terrain.toml` (a reader and writer of that subset). A
+    refusal of the server goes on the field of each path it names, a row's on its table, and
+    each rule is shown beside the fields it ties. The Node tests run on
+    `testdata/viewer/settings.json`, the server's answer for the shipped files, which a
+    Python test keeps equal to it (`tests/viewer_fixture.py` writes it again).
+  - `basemap.js`: the base map (see Base map) on a 2D canvas in Web Mercator: every
+    feature projected once when loaded, each polygon or line part with its box; the files of
+    1:50 million while the view is 2 000 km across or wider, those of 1:10 million below it,
+    loaded the first time they are needed (`FINE_BELOW_M`); culling by boxes; the point
+    under a click; places labelled by rank and then population, more of them the narrower
+    the view, a label left out where it would cover one kept already. Drawn over it: the
+    area's outline, its tiles' squares and its fetch region as the server's check gives
+    them in degrees (asked 300 ms after the last change of the area or the settings, so the
+    page never computes tiles), the boxes of the other areas, and the point. three.js is
+    not used for it.
+  The panel holds the area (choose, point, outline, save or copy), the run (the steps, all
+  five by default and in the server's order, the output folder, the check: tiles, chunks,
+  the size warning, whether the newest fetch and terrain fetch cover the area with `force`
+  offered beside the step, and the outputs a run would replace, which must be confirmed
+  before the start; then the run's steps with their state, seconds and exit code, its log
+  from the offset of the last answer once a second, a stop after a confirmation, the step a
+  stopped run ended in, its commands ready to copy and a viewer link per output), the
+  settings form with the presets (apply one, save the form as one, remove one) and the
+  options of the five commands, and the earlier runs newest first. Without a base map it
+  says so and offers a run of `fetch-basemap`. The state of the panel is kept in
+  `window.viewerState.panel` (area, check, run, request, base map view and its times) and
+  the page is marked `panel` once drawn.
 - `folders.js`: the folder list, pure functions tested under Node. A folder is read from
   the listing its server answers with (an HTML page with one link per entry, as Python's
   `http.server` writes it): the `href` of every `<a>`, decoded, counts when it names
@@ -1395,8 +1470,9 @@ of an area exists only as the join of its tiles.
   (address and date read are in it), keyed by the dataset names found in `sources`. Each
   tile's credit line is Overture with its release, then each dataset its own features'
   sources name, in the table's order; the set's notice and the joined file's credit come from
-  the side files. A dataset missing from the table stops the
-  bake before anything is written.
+  the side files. A dataset missing from the table does not stop the bake and none of its
+  features is dropped: it is credited by its name as the data gives it, "(through Overture
+  Maps)", after the table's datasets, and the notice says the table has no entry for it.
 - **Report** (`report.json` of a point set, `data/baked/grid/<area>.report.json` of a grid
   run): per layer the raw features read, written and dropped by reason, `outside the tiles`
   among the reasons, counted once per raw feature by its 64-bit key however many chunks read
@@ -1472,7 +1548,10 @@ of an area exists only as the join of its tiles.
   so areas of `areas/` and of `data/areas-extra/` go in one run); its steps, any of fetch,
   fetch-terrain, bake, bake-terrain and join, always in that order, each step for every area
   before the next step; a preset or none; changes and keys left out on top of it; command
-  options; and an output folder under the data folder (`data/baked/` by default).
+  options; and an output folder under the data folder (`data/baked/` by default). The
+  base map's fetch is a run of its own: the single step `fetch-basemap` with no area, its
+  record holding the shipped `basemap.toml` beside the three settings files and its
+  output the base map's folder; any other step or an area beside it is refused.
 - **Checked as a whole first**: steps, areas (the area checks, in the tile mode of the run's
   settings), the merged settings (the libraries' checks, and with a terrain step the rule
   that the terrain spacing divides the tile edge), the options and the output folder. A
@@ -1529,7 +1608,8 @@ other read only.
 
   | Method and path | What it does |
   |---|---|
-  | `GET /api/info` | tool and version, data folder, area folders and which are writable, shipped settings files, the five steps |
+  | `GET /api/info` | tool and version, data folder, area folders and which are writable, shipped settings files (`basemap.toml` among them), the five steps and the base map's step |
+  | `GET /api/basemap` | the newest complete base map and the file of each kind at each scale, coarse first, or `null`; the shipped base map settings |
   | `GET /api/settings` | every key of the three files with its description, value and whether the file gives it; the rules; the command options |
   | `GET /api/areas`, `GET`/`PUT`/`DELETE /api/areas/<folder>/<key>` | area files (`<folder>` the folder's place in the list); a written area is checked by the area checks and read back to the same area |
   | `GET /api/presets`, `GET`/`PUT`/`DELETE /api/presets/<name>` | presets, a saved one checked against the shipped files |
@@ -1538,9 +1618,15 @@ other read only.
   | `GET /api/runs/<run>/log?from=N` | the run's output from byte N, cut at a whole UTF-8 character, and the next offset |
   | `POST /api/runs/<run>/stop` | stop a waiting or running run |
 
+  A setting of the kind `number` (and every number of a table of numbers by name) is
+  written as a float into a run's or a preset's file, as the shipped files write it, since
+  JSON gives a page's 60.0 as 60. The viewer's bake panel is the page that uses this API
+  (see The viewer).
+
   The check also names the elevation sources of the newest terrain fetch (Mapterhorn's
   sources over the region, or GSI's levels) and those of them the table of elevation
-  credits lacks, on which the terrain bake would stop. The check reads no network: whether a
+  credits lacks, which the terrain bake credits from the provider's listing. The check reads
+  no network: whether a
   newer Overture release exists is known only when the fetch step asks the catalogue.
   Polling requests are not logged to the console.
 - **Ctrl+C** stops the running run (Runs) and ends the server.
@@ -1696,9 +1782,14 @@ tiles alone a joined terrain file.
   listed for the zoom-12 tiles of its points (Copernicus GLO-30 is listed everywhere as the
   world's filler). Credit, licence, kind, datum and the page each wording follows come from
   `src/citybake_cli/terrain_sources.toml` (keys may end in `*` for a source split into
-  parts); a source missing from it stops the bake. The table holds GSI's levels, the
-  USGS's 3DEP sources, the Environment Agency's LIDAR terrain model of England
-  (`ukengland`) and Copernicus GLO-30 (Mapterhorn's attribution list names 151 sources).
+  parts). A source missing from it never stops the bake and its points are kept: it is
+  credited from the provider's own listing (Mapterhorn's coverage index: name, producer,
+  licence, resolution; its kind taken as bare earth, its datum as not stated), after the
+  table's sources, and the notice says the table has no entry for it. The table holds GSI's
+  levels, the USGS's 3DEP sources, the Environment Agency's LIDAR terrain model of England
+  (`ukengland`), Copernicus GLO-30 and Portugal's LiDAR models (`pt`, credited as CC BY 4.0
+  itself asks, since the listing gives no wording; Mapterhorn's attribution list names 151
+  sources).
   The table's `read` is the date its pages were read; an entry read later gives its own
   `read`, which a notice prints beside the entry's page. The attribution is the sources'
   credits in the table's order, each once. Nothing in a tile's header depends on the area.
@@ -1741,6 +1832,42 @@ tiles alone a joined terrain file.
   (`TerrainWriter`), summing the counts row by row. Held at once: one row of blocks and the
   edges kept (estimate for a 100 km wide set with blocks of 2 km at 5 m: 400 × 20 001
   points, about 140 MB, against the whole grid before).
+
+## Base map
+
+A coarse map of the whole world, kept on this machine, on which the bake panel of the viewer
+shows where an area lies and takes a point by a click, without any map service on the
+network. It is never baked, never in a city or terrain file and never in a screenshot of a
+map.
+
+- **Source**: Natural Earth's vector map in GeoJSON, from its repository at the tag of the
+  version `basemap.toml` names (5.1.2 as shipped). Natural Earth is in the public domain
+  and asks for no credit; its files give longitude and latitude (`CRS84`). Ten files: land,
+  lakes, rivers with lake centre lines, country borders on land and populated places
+  (`name`, `scalerank`, `pop_max` per place), each at 1:50 million (`50m`) and 1:10 million
+  (`10m`). GeoJSON is read with Python's `json` and the page's `JSON.parse`, so no reader is
+  added; Natural Earth's zipped shapefiles would need one.
+- **`citybake fetch-basemap [--force] [--settings basemap.toml] [--fetch-settings fetch.toml]
+  [--data-dir DIR]`** (`citybake_cli.basemap`): every file into
+  `data/basemap/.<source>-<version>.partial/`, one request at a time with User-Agent
+  `citybake/<version>` and nothing else that identifies anyone, a timeout, a reset
+  connection, HTTP 429 or 5xx retried after the pauses of `[retries]` in `fetch.toml`
+  (`type_retries` times), any other answer stopping the fetch naming the file. Each file is
+  checked before the folder is renamed to `<source>-<version>/`: a GeoJSON feature
+  collection, every position a longitude from −180 to 180 and a latitude from −90 to 90,
+  polygons for land and lakes, lines for rivers and borders, points with a `name` for
+  places. On any error the partial folder is removed, so no folder of that version is left.
+  A folder whose manifest lists every file the settings name, with a SHA-256 its file still
+  has, is kept and nothing is sent, unless `--force`.
+- **Manifest** (`manifest.json`): source, version, address template, time of the fetch,
+  tool, the settings and retry settings, per file its scale, kind, name, address, bytes,
+  SHA-256, `ETag`, `Last-Modified` and features, and the run's requests, seconds and
+  retries. Fetched on this machine on 2026-11-28: 34 676 536 bytes in 7.1 s, 4 950 458 of
+  them at 1:50 million.
+- **Through the server**: `GET /api/basemap` names the newest folder whose manifest is
+  written and whose files have the bytes it lists, and per scale (coarse first) the file of
+  each kind, or `null`; a run of the single step `fetch-basemap`, with no area, runs the
+  command with the shipped `basemap.toml` copied into the run's record (see Runs).
 
 ## Inspection
 
@@ -1820,6 +1947,10 @@ the reference), of planar length in degrees, and of length in the area's project
   boxes, address template, and GSI's levels or Mapterhorn's zooms, coverage index and
   version list). Every key is required and checked before any network access. The grid
   goes into each terrain file's header, the whole file into each terrain manifest.
+- `basemap.toml`: `[source]` (name, version, address template with `{version}` and
+  `{file}`), `[requests]` (timeout) and `[scales.50m]` and `[scales.10m]`, each naming the
+  file of the kinds land, lakes, rivers, borders and places. Every key is required, an
+  unknown key or scale stops the command before any network access, naming it.
 
 ## Platform and running
 
@@ -2131,3 +2262,5 @@ the reference), of planar length in degrees, and of length in the area's project
 | 2026-11-25 | After a join in the bake without `keep_tiles`, a grid strip keeps the tiles other areas list | Grid tiles are shared by every area of a strip |
 | 2026-11-26 | Python's allocations are traced only with `--trace-memory`; the reports always give the process's memory as the operating system counts it | The tracer slowed Tokyo's bake from 37.8 to 131.5 s and sees Python's allocator only; a flag rather than a setting, as `bake.toml` goes into the notice and the index |
 | 2026-11-26 | The two height searches stay on NumPy arrays, and the JSON copies of a segment are parsed row by row | Measured without the tracer: on lists copied from the arrays the eight searches of Tokyo's set took 1.7 to 1.8 s against 1.2 s, as they visit few nodes; one parse per column saved at most 0.2 s of Tokyo's 38 s and raised the peak of a segments bake by about 0.07 GB, the parsed connectors of a chunk held at once |
+| 2026-11-28 | A source or dataset the credit tables lack no longer stops a bake: it is credited from the provider's listing or by its name, and none of its data is dropped | The owner's rule: the credit is what the licence or the provider gives; a missing table entry is no reason to bake nothing |
+| 2026-11-28 | The bake panel is a page mode of the viewer on a 2D canvas over Natural Earth's GeoJSON, fetched once by the command line | No map service sees the places looked at; GeoJSON needs no reader; the 3D scene stays as it is |

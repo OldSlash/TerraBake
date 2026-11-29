@@ -29,7 +29,7 @@ from citybake import CitybakeError
 from citybake_cli import __version__
 from citybake_cli.areas import Area, area_from_mapping, load_area
 from citybake_cli.errors import CliError
-from citybake_cli.options import STEPS, description
+from citybake_cli.options import BASEMAP_STEP, STEPS, description
 from citybake_cli.presets import (
     Preset,
     check_name,
@@ -131,9 +131,25 @@ class Api:
                 "bake": posix(self.shipped.bake.relative_to(self.root)),
                 "fetch": posix(self.shipped.fetch.relative_to(self.root)),
                 "terrain": posix(self.shipped.terrain.relative_to(self.root)),
+                "basemap": posix(self.runner.basemap_path().relative_to(self.root)),
             },
             "steps": list(STEPS),
+            "basemap_step": BASEMAP_STEP,
         }
+
+    def basemap(self) -> dict[str, Any]:
+        """Where the newest complete base map lies and which file holds each kind at each
+        scale (coarse first), or None; and the shipped base map settings, or why they are
+        refused."""
+        from citybake_cli.basemap import basemap_answer
+
+        out: dict[str, Any] = {"basemap": basemap_answer(self.root / self.data_dir, self.root)}
+        try:
+            out["settings"] = self.runner.basemap_settings().as_dict()
+        except CliError as error:
+            out["settings"] = None
+            out["settings_error"] = str(error)
+        return out
 
     def settings(self) -> dict[str, Any]:
         return {
@@ -437,17 +453,12 @@ def _fetched_sources(manifest: Mapping[str, Any]) -> list[str]:
 
 
 def _uncredited(sources: Sequence[str]) -> list[str]:
-    """The sources the table of elevation credits lacks: a terrain bake stops on them."""
+    """The sources the table of elevation credits lacks: a terrain bake credits them from the
+    provider's listing of its sources."""
     from citybake_cli.terrain_bake import load_source_table, table_entry
 
     table, _ = load_source_table()
-    out: list[str] = []
-    for key in sources:
-        try:
-            table_entry(table, key)
-        except CliError:
-            out.append(key)
-    return out
+    return [key for key in sources if table_entry(table, key)[1].get("listed")]
 
 
 def _same_area(a: Area, b: Area) -> bool:
@@ -531,6 +542,8 @@ class Handler(SimpleHTTPRequestHandler):
             return api.info()
         if method == "GET" and s == ["settings"]:
             return api.settings()
+        if method == "GET" and s == ["basemap"]:
+            return api.basemap()
         if s[:1] == ["areas"]:
             if method == "GET" and n == 1:
                 return api.areas()

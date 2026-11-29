@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from shapely.geometry import LineString
 
 from citybake_cli.main import main
 from tile_bake_fixture import (
@@ -17,8 +18,8 @@ from tile_bake_fixture import (
     fetched,
     hashes,
     rich_rows,
+    road,
     settings_file,
-    source,
     write_area,
 )
 
@@ -71,19 +72,12 @@ def test_same_set_with_four_workers(tokyo: dict[str, Path]) -> None:
 
 
 def test_a_worker_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """Scenario: A worker fails. A building of a dataset the attribution table does not know
-    stops the bake of its chunk in a worker."""
+    """Scenario: A worker fails. A road reaching to a quarter of the world away lies past the
+    coordinates a cut can take, which stops the bake of its chunk in a worker."""
     place = Place()
     rows = rich_rows(place)
-    rows["building"].append(
-        {
-            "id": "b-unknown",
-            "geometry": place.rect(1400, 1400, 1420, 1420),
-            "subtype": "residential",
-            "class": "house",
-            "sources": source("Example Survey 2099", "b-unknown"),
-        }
-    )
+    start = place.at(1400, 1400)
+    rows["segment"].append(road("s-far", LineString([start, (TOKYO[0] + 89.99, 0.0)])))
     the_area = area("small", TOKYO, 4000)
     data = fetched(tmp_path, [the_area], rows)
     areas = write_area(
@@ -98,6 +92,6 @@ def test_a_worker_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> N
     code = main(["bake", "small", *common, "--workers", "3"])
     assert code == 1
     err = capsys.readouterr().err
-    assert "Example Survey 2099" in err and "chunk " in err
+    assert "coordinates must lie within" in err and "chunk " in err
     assert hashes(folder) == before
     assert not (data / "baked" / ".small.partial").exists()

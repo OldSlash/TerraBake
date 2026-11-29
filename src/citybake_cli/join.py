@@ -70,7 +70,14 @@ import pyarrow.parquet as pq
 from citybake.blocks import BlockGrid
 from citybake.errors import CitybakeError
 from citybake.graph import renumbered, with_identities
-from citybake.pipeline import LICENSE, Credit, TileSource, attribution_line, credited
+from citybake.pipeline import (
+    LICENSE,
+    Credit,
+    TileSource,
+    attribution_line,
+    credit_of,
+    credited,
+)
 from citybake.settings import BakeSettings
 from citybake.tiles import TileGrid, edge_units
 from citybake.tiles.join import (
@@ -898,7 +905,7 @@ def _header(
     extent_m, _ = _extent(tiles)
     release = str(tiles.city["release"])
     datasets = credited(named, table)
-    line = attribution_line(release, overture, [table[d] for d in datasets])
+    line = attribution_line(release, overture, [credit_of(d, table) for d in datasets])
     tile_grid: dict[str, Any] = {"mode": tiles.mode}
     if tiles.strip is not None:
         tile_grid["strip"] = tiles.strip
