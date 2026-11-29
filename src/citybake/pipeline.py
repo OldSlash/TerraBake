@@ -83,14 +83,23 @@ def attribution_line(release: str, overture: str, credits: Sequence[Credit]) -> 
 
 
 def credited(datasets: set[str], table: Mapping[str, Credit]) -> list[str]:
-    """The datasets in the attribution table's order; one missing from it stops the bake."""
-    unknown = sorted(d for d in datasets if d not in table)
-    if unknown:
-        raise CitybakeError(
-            f"dataset {', '.join(repr(d) for d in unknown)} is not in the attribution table; "
-            "add its credit as Overture's attribution page words it"
-        )
-    return [name for name in table if name in datasets]
+    """The datasets in the attribution table's order, then those it lacks by name. A missing
+    entry never stops the bake: such a dataset is credited by its name (`credit_of`)."""
+    return [name for name in table if name in datasets] + sorted(
+        d for d in datasets if d not in table
+    )
+
+
+def credit_of(dataset: str, table: Mapping[str, Credit]) -> Credit:
+    """A dataset's credit: the table's, or for one the table lacks its name as the data gives
+    it, credited through Overture."""
+    found = table.get(dataset)
+    if found is not None:
+        return found
+    return Credit(
+        f"{dataset} (through Overture Maps)",
+        "as Overture's attribution page gives it; not in the attribution table",
+    )
 
 
 @dataclass
@@ -363,7 +372,9 @@ def bake_chunk(
                     tile_trees[name], {"tiles_km2": Area(2 * grid.edge * grid.edge, grid.unit_m)}
                 )
         datasets = credited(named, table)
-        line = attribution_line(data.release, overture_credit, [table[d] for d in datasets])
+        line = attribution_line(
+            data.release, overture_credit, [credit_of(d, table) for d in datasets]
+        )
         header = tile_header(
             grid,
             result.i,

@@ -1,6 +1,7 @@
 # How each source dataset of Overture data is credited, mirrored from Overture's
 # attribution page. The keys are the dataset names as they appear in the data's
-# `sources[].dataset`. A dataset that a bake finds and this table lacks stops the bake.
+# `sources[].dataset`. A dataset that a bake finds and this table lacks does not stop the
+# bake: it is credited by its name as the data gives it, through Overture, after these.
 # The order here is the order of the credits in a city file's attribution line.
 
 page = "https://docs.overturemaps.org/attribution/"

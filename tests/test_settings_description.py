@@ -226,7 +226,7 @@ def flags_of(command: str, capsys: pytest.CaptureFixture[str]) -> set[str]:
     return set(re.findall(r"(--[a-z][a-z-]*)", capsys.readouterr().out)) - RUN_FLAGS
 
 
-@pytest.mark.parametrize("command", STEPS)
+@pytest.mark.parametrize("command", [*STEPS, "fetch-basemap"])
 def test_options_are_the_commands_own(command: str, capsys: pytest.CaptureFixture[str]) -> None:
     """Every option a run can set is described, with the parser's own default."""
     import argparse

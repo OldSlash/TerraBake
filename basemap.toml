@@ -1,0 +1,37 @@
+# Settings of `citybake fetch-basemap` (another file with `--settings`): the coarse map of the
+# world on which the bake panel of the viewer shows where an area lies. It is fetched once into
+# data/basemap/<source>-<version>/ with a manifest, and is never baked or committed. Natural
+# Earth (https://www.naturalearthdata.com) is in the public domain. Network retries follow
+# `[retries]` of fetch.toml. Every key is required; a wrong value or an unknown key stops the
+# command before any network access.
+
+[source]
+# Name of the source, lower-case letters, digits and hyphens; with the version it names the
+# folder of the base map.
+name = "natural-earth"
+# Version of the source, the tag of its repository.
+version = "5.1.2"
+# Address of each file: {version} and {file} are replaced.
+url = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v{version}/geojson/{file}"
+
+[requests]
+# Seconds before a request without an answer counts as a network error.
+timeout_s = 120
+
+# The files of each scale, by kind: land and lakes hold polygons, rivers and borders lines,
+# places points with a name. The scales are 50m (1:50 million, the whole world at once) and
+# 10m (1:10 million, loaded when a view is narrow), every kind at both.
+
+[scales.50m]
+land = "ne_50m_land.geojson"
+lakes = "ne_50m_lakes.geojson"
+rivers = "ne_50m_rivers_lake_centerlines.geojson"
+borders = "ne_50m_admin_0_boundary_lines_land.geojson"
+places = "ne_50m_populated_places_simple.geojson"
+
+[scales.10m]
+land = "ne_10m_land.geojson"
+lakes = "ne_10m_lakes.geojson"
+rivers = "ne_10m_rivers_lake_centerlines.geojson"
+borders = "ne_10m_admin_0_boundary_lines_land.geojson"
+places = "ne_10m_populated_places_simple.geojson"

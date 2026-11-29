@@ -159,6 +159,38 @@ def _run_fetch_terrain(args: argparse.Namespace) -> int:
     return 0
 
 
+def _configure_fetch_basemap(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--force", action="store_true", help="fetch again although the base map is complete"
+    )
+    parser.add_argument(
+        "--settings",
+        type=Path,
+        default=Path("basemap.toml"),
+        help="source, version and files (basemap.toml)",
+    )
+    parser.add_argument(
+        "--fetch-settings",
+        type=Path,
+        default=None,
+        help="retry settings (fetch.toml; without the file, the defaults)",
+    )
+    parser.add_argument(
+        "--data-dir", type=Path, default=Path("data"), help="folder of local data (data)"
+    )
+
+
+def _run_fetch_basemap(args: argparse.Namespace) -> int:
+    from citybake_cli.basemap import fetch_basemap, load_basemap_settings
+    from citybake_cli.retries import load_fetch_settings
+
+    settings = load_basemap_settings(args.settings)
+    given: Path | None = args.fetch_settings
+    fetch_settings = load_fetch_settings(given or Path("fetch.toml"), required=given is not None)
+    fetch_basemap(settings, fetch_settings, data_dir=args.data_dir, force=args.force)
+    return 0
+
+
 def _configure_inspect(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("areas", nargs="*", help="area names, as in areas/<name>.toml")
     parser.add_argument("--all", action="store_true", help="inspect every area in the areas folder")
@@ -383,6 +415,12 @@ COMMANDS: tuple[Command, ...] = (
         help="fetch the elevation tiles of areas from the provider their box falls in",
         configure=_configure_fetch_terrain,
         run=_run_fetch_terrain,
+    ),
+    Command(
+        name="fetch-basemap",
+        help="fetch the coarse map of the world on which the bake panel shows an area",
+        configure=_configure_fetch_basemap,
+        run=_run_fetch_basemap,
     ),
     Command(
         name="inspect",

@@ -178,8 +178,13 @@ def test_missing_column_stops_naming_release_file_and_column(
     assert not (fetched["data"] / "baked").exists()
 
 
-def test_unknown_dataset_stops_the_bake(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    rows = [b(1, square_m(100, 100, 20), dataset="Example Survey 2099")]
+def test_unknown_dataset_credited_by_its_name(tmp_path: Path) -> None:
+    """Scenario: New source in a release. A dataset the attribution table lacks does not
+    stop the bake: it is credited by its name, through Overture, after the table's."""
+    rows = [
+        b(1, square_m(100, 100, 20), dataset="Example Survey 2099"),
+        b(2, square_m(150, 100, 20)),
+    ]
     source = write_release(tmp_path / "bucket", RELEASE, {"building": rows})
     areas = write_areas(tmp_path / "areas")
     fetch(
@@ -192,10 +197,18 @@ def test_unknown_dataset_stops_the_bake(tmp_path: Path, capsys: pytest.CaptureFi
     code = main(
         ["bake", "one", "--data-dir", str(tmp_path / "data"), "--settings", str(REPO / "bake.toml")]
     )
-    assert code == 1
-    assert "Example Survey 2099" in capsys.readouterr().err
-    assert not (tmp_path / "data" / "baked" / "one").exists()
-    assert not (tmp_path / "data" / "baked" / ".one.partial").exists()
+    assert code == 0
+    folder = tmp_path / "data" / "baked" / "one"
+    credits = [
+        read_city(p.read_bytes()).header["attribution"]
+        for p in sorted((folder / "tiles").glob("*.city.parquet"))
+    ]
+    assert any(
+        line.endswith("© OpenStreetMap contributors; Example Survey 2099 (through Overture Maps)")
+        for line in credits
+    ), credits
+    notice = (folder / "NOTICE.txt").read_text(encoding="utf-8")
+    assert "Example Survey 2099" in notice and "not in the attribution table" in notice
 
 
 def test_header_without_tree_spacing_and_only_green_keys(fetched: dict[str, Path]) -> None:

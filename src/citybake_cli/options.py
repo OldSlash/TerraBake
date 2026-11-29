@@ -18,6 +18,8 @@ from citybake_cli.errors import CliError
 from citybake_cli.overture import BUCKET, CATALOG_URL
 
 STEPS = ("fetch", "fetch-terrain", "bake", "bake-terrain", "join")
+# a run of its own: this step alone, with no area
+BASEMAP_STEP = "fetch-basemap"
 
 
 @dataclass(frozen=True)
@@ -105,6 +107,11 @@ OPTIONS: dict[str, tuple[OptionInfo, ...]] = {
             "trace Python's allocations for the report (several times slower)",
         ),
     ),
+    BASEMAP_STEP: (
+        OptionInfo(
+            "force", "--force", "bool", False, "fetch again although the base map is complete"
+        ),
+    ),
 }
 
 
@@ -151,7 +158,7 @@ def check_options(given: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
         raise CliError("options must be a table of commands")
     unknown = sorted(set(given) - set(OPTIONS))
     if unknown:
-        raise CliError(f"options: no command {', '.join(unknown)}; commands: {', '.join(STEPS)}")
+        raise CliError(f"options: no command {', '.join(unknown)}; commands: {', '.join(OPTIONS)}")
     out: dict[str, dict[str, Any]] = {}
     for command, options in OPTIONS.items():
         values = given.get(command, {})
@@ -192,4 +199,5 @@ def option_arguments(command: str, values: Mapping[str, Any]) -> list[str]:
 
 
 def description() -> dict[str, list[dict[str, Any]]]:
-    return {command: [o.as_dict() for o in options] for command, options in OPTIONS.items()}
+    """The options of the five steps (the base map's fetch is a run of its own)."""
+    return {command: [o.as_dict() for o in OPTIONS[command]] for command in STEPS}

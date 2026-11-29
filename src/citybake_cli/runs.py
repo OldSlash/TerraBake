@@ -32,7 +32,7 @@ from typing import Any
 from citybake_cli import __version__
 from citybake_cli.areas import Area, area_from_mapping, area_tiles, load_area, ring_in_degrees
 from citybake_cli.errors import CliError
-from citybake_cli.options import STEPS, option_arguments
+from citybake_cli.options import BASEMAP_STEP, STEPS, option_arguments
 from citybake_cli.presets import NAME, check_name, load_preset, run_mappings, run_options
 from citybake_cli.setting_paths import Checked, SettingsError, ShippedFiles, check_settings
 from citybake_cli.tomlwrite import write_toml
@@ -269,6 +269,15 @@ class Runner:
 
     # ------------------------------------------------------------------ checks
 
+    def basemap_path(self) -> Path:
+        return self.shipped.basemap or (self.root / "basemap.toml")
+
+    def basemap_settings(self) -> Any:
+        """The shipped base map settings, checked (a refusal names the key)."""
+        from citybake_cli.basemap import load_basemap_settings
+
+        return load_basemap_settings(self.basemap_path())
+
     def area_of(self, ref: AreaRef, mode: str) -> Area:
         if ref.inline is not None:
             key = check_name(ref.key or "new-area", "area")
@@ -282,12 +291,21 @@ class Runner:
     def prepare(self, request: RunRequest, *, for_check: bool = False) -> Prepared:
         """Check a run as a whole before its first step: steps, areas, settings, options and
         the output folder; refuse it, naming the cause, before anything is written."""
-        unknown = [s for s in request.steps if s not in STEPS]
+        unknown = [s for s in request.steps if s not in STEPS and s != BASEMAP_STEP]
         if unknown:
-            raise CliError(f"no step {', '.join(unknown)}; steps: {', '.join(STEPS)}")
+            raise CliError(
+                f"no step {', '.join(unknown)}; steps: {', '.join(STEPS)}, or {BASEMAP_STEP} alone"
+            )
         if not request.steps and not for_check:
             raise CliError("a run needs at least one step")
-        if not request.areas:
+        basemap = BASEMAP_STEP in request.steps
+        if basemap:
+            if request.steps != [BASEMAP_STEP]:
+                raise CliError(f"{BASEMAP_STEP} is a run of its own, without other steps")
+            if request.areas:
+                raise CliError(f"a run of {BASEMAP_STEP} takes no area")
+            self.basemap_settings()
+        elif not request.areas:
             raise CliError("a run needs at least one area")
         preset = load_preset(self.root / self.data_dir, request.preset) if request.preset else None
         mappings = run_mappings(self.shipped.read(), preset, request.changes, request.unset)
@@ -311,6 +329,19 @@ class Runner:
     def steps_of(self, prepared: Prepared, folder: Path) -> list[Step]:
         """Every command of a run, step by step and area by area."""
         files = {name: posix(folder / f"{name}.toml") for name in ("bake", "fetch", "terrain")}
+        if prepared.request.steps == [BASEMAP_STEP]:
+            dirs = [] if posix(self.data_dir) == "data" else ["--data-dir", posix(self.data_dir)]
+            options = option_arguments(BASEMAP_STEP, prepared.options.get(BASEMAP_STEP, {}))
+            argv = (
+                BASEMAP_STEP,
+                "--settings",
+                posix(folder / "basemap.toml"),
+                "--fetch-settings",
+                files["fetch"],
+                *dirs,
+                *options,
+            )
+            return [Step(BASEMAP_STEP, "", "", argv)]
         baked = (
             []
             if prepared.baked_dir == self.data_dir / "baked"
@@ -392,6 +423,10 @@ class Runner:
             target = self.root / folder / "areas" / ref.folder / f"{area.key}.toml"
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
+        settings_files = ["bake", "fetch", "terrain"]
+        if BASEMAP_STEP in request.steps:
+            shutil.copyfile(self.basemap_path(), self.root / folder / "basemap.toml")
+            settings_files.append("basemap")
         steps = self.steps_of(prepared, folder)
         (self.root / folder / "commands.txt").write_text(
             "".join(s.command() + "\n" for s in steps), encoding="utf-8", newline="\n"
@@ -405,9 +440,7 @@ class Runner:
             "ended": None,
             "tool": f"citybake {__version__}",
             "request": prepared.request.as_dict(),
-            "settings_files": {
-                f: posix(folder / f"{f}.toml") for f in ("bake", "fetch", "terrain")
-            },
+            "settings_files": {f: posix(folder / f"{f}.toml") for f in settings_files},
             "baked_dir": posix(prepared.baked_dir),
             "steps": [
                 {
@@ -661,7 +694,9 @@ class Runner:
         raw = self.data_dir / "raw" / step.key
         key = step.key
         candidates: list[Path]
-        if step.step == "fetch":
+        if step.step == BASEMAP_STEP:
+            candidates = list((root / self.data_dir / "basemap").glob("*/manifest.json"))
+        elif step.step == "fetch":
             candidates = list((root / raw).glob("*/manifest.json"))
         elif step.step == "fetch-terrain":
             candidates = list((root / raw / "terrain").glob("*/manifest.json"))
@@ -694,7 +729,10 @@ class Runner:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(path, target)
                 reports.append(posix(target.relative_to(root)))
-            if step.step in ("fetch", "fetch-terrain") and path.name == "manifest.json":
+            if (
+                step.step in ("fetch", "fetch-terrain", BASEMAP_STEP)
+                and path.name == "manifest.json"
+            ):
                 outputs.append(posix(relative.parent))
         return outputs, reports
 

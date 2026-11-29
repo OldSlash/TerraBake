@@ -494,15 +494,24 @@ def test_surface_model_marked(server: TileServer, tmp_path: Path) -> None:
 
 
 def test_new_source_in_mapterhorn(server: TileServer, tmp_path: Path) -> None:
-    serve_boston(server, {"zz9": 2.0})
+    """Scenario: New source in Mapterhorn. A source the table of credits lacks does not stop
+    the bake: it is credited from Mapterhorn's listing of it, after the table's sources."""
+    serve_boston(server, {"zz9": 2.0, "glo30": 30.0})
     fetch(server, tmp_path, BOSTON)
-    with pytest.raises(CliError, match="'zz9'"):
-        bake(server, tmp_path, BOSTON)
-    assert (
-        not list((tmp_path / "baked").rglob("*.terrain.parquet"))
-        if (tmp_path / "baked").exists()
-        else True
-    )
+    folder = bake(server, tmp_path, BOSTON)
+    for tile in tiles_in(folder).values():
+        keys = [s["key"] for s in tile.header["sources"]]
+        assert keys == ["glo30", "zz9"]
+        listed = tile.header["sources"][1]
+        assert listed["name"] == "Example zz9"
+        assert listed["producer"] == "Example producer"
+        assert listed["licence"] == "Example licence"
+        assert listed["kind"] == "bare-earth"
+        assert listed["resolution_m"] == 2.0
+        assert "Example zz9 by Example producer, Example licence" in tile.header["attribution"]
+        assert set(tile.sources.ravel().tolist()) == {2}
+    notice = (folder / "terrain.NOTICE.txt").read_text(encoding="utf-8")
+    assert "the table of credits has no entry for it" in notice
 
 
 def test_tile_inside_one_zoom12_tile(server: TileServer, tmp_path: Path) -> None:
