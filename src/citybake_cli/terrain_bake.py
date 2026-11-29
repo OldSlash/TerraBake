@@ -25,6 +25,7 @@ import shutil
 import statistics
 import time
 import tomllib
+from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib.resources import files
@@ -46,6 +47,7 @@ from citybake_cli.errors import CliError
 from citybake_cli.terrain_fetch import latest_terrain
 from citybake_cli.terrain_settings import TerrainSettings
 from citybake_cli.tile_set import (
+    CITY,
     COMMON_FIELDS,
     GRID,
     INDEX,
@@ -62,7 +64,8 @@ from citybake_cli.tile_set import (
 from citybake_cli.warning import chunks_of
 from citymap import read_terrain, terrain_bytes
 from citymap.errors import CitymapError
-from citymap.terrain import SUFFIX, tile_points
+from citymap.terrain import NOT_BAKED, SUFFIX, tile_points
+from citymap.writer import file_header, rewrite_header
 
 GSI_TILE_PX = 256
 MAPTERHORN_TILE_PX = 512
@@ -427,6 +430,192 @@ def tile_header(
     }
 
 
+CellPoints = tuple[list[int], list[dict[str, Any] | None]]
+"""The four grid points of an anchor cell, in the order (i, j), (i + 1, j), (i, j + 1),
+(i + 1, j + 1): their heights in height units and their sources' header entries without
+`points` (None for a point without data)."""
+
+NO_TERRAIN: CellPoints = ([0, 0, 0, 0], [None, None, None, None])
+"""The points of an anchor cell that no terrain tile holds and no fetch covers (that area's
+terrain is not baked), told apart by identity: written as height 0 and source −1
+(`citymap.terrain.NOT_BAKED`), which a reader takes as no anchor beyond; the terrain bake of
+the tile that holds the cell fills them in."""
+
+
+def without_terrain(points: CellPoints) -> bool:
+    """Whether an anchor cell's points are those of a tile whose terrain is not baked."""
+    return points is NO_TERRAIN
+
+
+class HeldTerrain:
+    """The grid points around anchor cells as the terrain tiles of a set or strip folder hold
+    them: those of the tile whose closed square holds the cell, from `fresh` when this bake
+    wrote it, else the folder's file. A tile is read when a cell asks for it; the last few
+    read are kept."""
+
+    KEEP = 16
+
+    def __init__(
+        self,
+        folder: Path,
+        mode: str,
+        k: int,
+        fresh: Mapping[tuple[int, int], Path] | None = None,
+    ) -> None:
+        self.folder = folder
+        self.mode = mode
+        self.k = k
+        self.fresh = dict(fresh or {})
+        self._read: OrderedDict[tuple[int, int], Any] = OrderedDict()
+
+    def holder(self, cell: tuple[int, int]) -> tuple[int, int]:
+        """The tile whose closed square holds a cell's four points."""
+        return (cell[0] // self.k, cell[1] // self.k)
+
+    def _tile(self, tile: tuple[int, int]) -> Any:
+        if tile in self._read:
+            self._read.move_to_end(tile)
+            return self._read[tile]
+        path = self.fresh.get(tile) or self.folder / relative_tile(
+            self.mode, tile[0], tile[1], SUFFIX
+        )
+        terrain = None
+        if path.is_file():
+            try:
+                terrain = read_terrain(path.read_bytes())
+            except (OSError, CitymapError) as error:
+                raise CliError(f"cannot read the terrain tile {path}: {error}") from error
+        self._read[tile] = terrain
+        if len(self._read) > self.KEEP:
+            self._read.popitem(last=False)
+        return terrain
+
+    def points(self, cell: tuple[int, int]) -> CellPoints | None:
+        """A cell's four points, or None when no terrain tile holds them."""
+        terrain = self._tile(self.holder(cell))
+        if terrain is None:
+            return None
+        i, j = cell
+        i0, j0 = (int(v) for v in terrain.header["first_point"])
+        listed = terrain.header["sources"]
+        heights: list[int] = []
+        entries: list[dict[str, Any] | None] = []
+        for di, dj in ((0, 0), (1, 0), (0, 1), (1, 1)):
+            heights.append(int(terrain.heights[j + dj - j0, i + di - i0]))
+            source = int(terrain.sources[j + dj - j0, i + di - i0])
+            entries.append(
+                None
+                if source == 0
+                else {f: v for f, v in listed[source - 1].items() if f != "points"}
+            )
+        return heights, entries
+
+
+@dataclass
+class AnchorSample:
+    """The four grid points of each anchor cell, four per cell in the order of
+    `cell_points`: their heights, their sources as positions plus one in `keys` (the fetch's
+    keys, then the keys that only points taken from other terrain tiles name, whose header
+    entries are `entries`; −1 where no terrain is baked), for a Mapterhorn fetch the zoom-12
+    tile of each point, and the cells that neither the fetch nor a terrain tile holds."""
+
+    heights: np.ndarray
+    sources: np.ndarray
+    keys: list[str]
+    entries: dict[str, dict[str, Any]]
+    z12: np.ndarray | None
+    without: list[tuple[int, int]]
+
+
+def sample_anchor_points(
+    fetch: Fetch,
+    grid: TileGrid,
+    cells: Sequence[tuple[int, int]],
+    settings: TerrainSettings,
+    held: HeldTerrain | None = None,
+) -> AnchorSample:
+    """The four grid points of each anchor cell, sampled as grid points are. A cell the fetch
+    does not cover takes its points, with their sources, from the terrain tile that holds
+    them (`held`); without one its points are those of a tile whose terrain is not baked
+    (source −1, height 0), and the bake goes on."""
+    from citybake_cli.anchors import cell_points
+
+    keys = list(fetch.keys)
+    entries: dict[str, dict[str, Any]] = {}
+    without: list[tuple[int, int]] = []
+    if not cells:
+        empty = np.zeros(0, dtype=np.int64)
+        return AnchorSample(empty, empty, keys, entries, None, without)
+    pi, pj = cell_points(cells)
+
+    def sampled(i: np.ndarray, j: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        result = sample_points(
+            grid.tm.inverse,
+            i,
+            j,
+            settings.cell_m,
+            settings.height_unit_m,
+            fetch.levels,
+            fetch.coverage,
+        )
+        return np.asarray(result.heights, dtype=np.int64), np.asarray(result.sources, np.int64)
+
+    try:
+        heights, sources = sampled(pi, pj)
+    except FetchTooSmall:
+        parts_h: list[np.ndarray] = []
+        parts_s: list[np.ndarray] = []
+        for n, cell in enumerate(cells):
+            try:
+                h, s = sampled(pi[4 * n : 4 * n + 4], pj[4 * n : 4 * n + 4])
+            except FetchTooSmall:
+                copied = held.points(cell) if held is not None else None
+                if copied is None:
+                    without.append(cell)
+                    h = np.zeros(4, dtype=np.int64)
+                    s = np.full(4, NOT_BAKED, dtype=np.int64)
+                    parts_h.append(h)
+                    parts_s.append(s)
+                    continue
+                numbers: list[int] = []
+                for entry in copied[1]:
+                    if entry is None:
+                        numbers.append(0)
+                        continue
+                    key = str(entry["key"])
+                    if key not in keys:
+                        # a source the fetch does not list: credited from the tile's header
+                        keys.append(key)
+                        entries[key] = entry
+                    numbers.append(keys.index(key) + 1)
+                h = np.array(copied[0], dtype=np.int64)
+                s = np.array(numbers, dtype=np.int64)
+            parts_h.append(h)
+            parts_s.append(s)
+        heights, sources = np.concatenate(parts_h), np.concatenate(parts_s)
+    z12: np.ndarray | None = None
+    if not fetch.gsi:
+        lon, lat = grid.tm.inverse(
+            pi.astype(np.float64) * settings.cell_m, pj.astype(np.float64) * settings.cell_m
+        )
+        z12 = zoom12_tiles(lon, lat).reshape(-1, 2)
+    return AnchorSample(heights, sources, keys, entries, z12, without)
+
+
+def anchor_fields(
+    cells: Sequence[tuple[int, int]], heights: np.ndarray, local: np.ndarray
+) -> dict[str, list[int]]:
+    """The terrain header's `anchor_cells`, `anchor_heights` and `anchor_sources`, or none
+    without an anchor."""
+    if not cells:
+        return {}
+    return {
+        "anchor_cells": [int(v) for c in cells for v in c],
+        "anchor_heights": [int(v) for v in heights.tolist()],
+        "anchor_sources": [int(v) for v in local.tolist()],
+    }
+
+
 def bake_chunk_tiles(
     fetch: Fetch,
     grid: TileGrid,
@@ -434,9 +623,16 @@ def bake_chunk_tiles(
     settings: TerrainSettings,
     table: dict[str, dict[str, Any]],
     figures: dict[str, Any],
+    anchors: Mapping[tuple[int, int], Sequence[tuple[int, int]]] | None = None,
+    held: HeldTerrain | None = None,
 ) -> list[TileTerrain]:
     """The terrain tiles of one chunk: every grid point of the chunk's tiles sampled once,
-    then each tile's closed square cut out, credited and encoded."""
+    then each tile's closed square cut out, credited and encoded; with the four grid points
+    around each anchor of the city tile beside it (`anchors`, its cells per tile in the
+    order of its `cut_anchors`), sampled as grid points are, or taken with their sources from
+    the terrain tile that holds them where the fetch does not cover them (`held`), or without
+    data where neither does."""
+    anchors = anchors or {}
     k = tile_points(float(grid.size_m), settings.cell_m)
     i0 = min(i for i, _ in tiles)
     i1 = max(i for i, _ in tiles)
@@ -480,26 +676,58 @@ def bake_chunk_tiles(
             big_i.astype(np.float64) * settings.cell_m, big_j.astype(np.float64) * settings.cell_m
         )
         z12 = zoom12_tiles(lon, lat).reshape(ny, nx, 2)
+    # the anchors of the chunk's city tiles: their four grid points each, sampled once
+    order = [(i, j) for i, j in tiles if anchors.get((i, j))]
+    all_cells = [c for tile in order for c in anchors[tile]]
+    sample = sample_anchor_points(fetch, grid, all_cells, settings, held)
+    a_heights, a_sources, a_z12 = sample.heights, sample.sources, sample.z12
+    all_keys = sample.keys  # the fetch's keys, then those only copied anchor points name
+    if sample.without:
+        figures.setdefault("anchors_without_terrain", []).extend(sample.without)
+    first_of: dict[tuple[int, int], int] = {}
+    start = 0
+    for tile in order:
+        first_of[tile] = start
+        start += 4 * len(anchors[tile])
+    if all_cells:
+        figures["anchor_points"] = figures.get("anchor_points", 0) + 4 * len(all_cells)
     out: list[TileTerrain] = []
     for i, j in tiles:
         rows = slice((j - j0) * k, (j - j0) * k + k + 1)
         cols = slice((i - i0) * k, (i - i0) * k + k + 1)
         h = heights[rows, cols]
         s = sources[rows, cols]
+        tile_cells = list(anchors.get((i, j), []))
+        span = slice(first_of.get((i, j), 0), first_of.get((i, j), 0) + 4 * len(tile_cells))
+        ah, asrc = a_heights[span], a_sources[span]
         if fetch.gsi:
-            used = sorted({int(v) for v in np.unique(s) if v > 0})
-            keys = [fetch.keys[v - 1] for v in used]
+            used = sorted({int(v) for v in np.unique(s) if v > 0} | {int(v) for v in asrc if v > 0})
+            keys = [all_keys[v - 1] for v in used]
         else:
             assert z12 is not None
             cells = np.unique(z12[rows, cols].reshape(-1, 2), axis=0)
             named = {key for x, y in cells for key in fetch.listed.get((int(x), int(y)), [])}
-            keys = [key for key in fetch.keys if key in named]
-        remap = np.zeros(len(fetch.keys) + 1, dtype=np.int64)
+            if tile_cells and a_z12 is not None:
+                for x, y in np.unique(a_z12[span], axis=0).tolist():
+                    named.update(fetch.listed.get((int(x), int(y)), []))
+            # an anchor's points taken from another terrain tile name their own sources
+            named.update(all_keys[int(v) - 1] for v in asrc.tolist() if v > 0)
+            keys = [key for key in all_keys if key in named]
+        remap = np.zeros(len(all_keys) + 1, dtype=np.int64)
         for position, key in enumerate(keys, start=1):
-            remap[fetch.keys.index(key) + 1] = position
+            remap[all_keys.index(key) + 1] = position
         local = remap[s]
-        entries = [source_entry(table, fetch.manifest, key) for key in keys]
+        entries = [
+            dict(sample.entries[key])
+            if key in sample.entries
+            else source_entry(table, fetch.manifest, key)
+            for key in keys
+        ]
         header = tile_header(grid, i, j, settings, entries, fetch.manifest)
+        # an anchor where no terrain is baked keeps its source −1
+        header.update(
+            anchor_fields(tile_cells, ah, np.where(asrc < 0, asrc, remap[np.maximum(asrc, 0)]))
+        )
         try:
             data = terrain_bytes(header, h, local, zstd_level=settings.zstd_level)
         except CitymapError as error:
@@ -749,6 +977,276 @@ def _area_box(area: Area) -> list[float]:
     return [float(v) for v in area.box.as_list()]
 
 
+def city_tile_anchors(
+    folder: Path,
+    mode: str,
+    tiles: Sequence[tuple[int, int]],
+    settings: TerrainSettings,
+    bake: BakeSettings,
+) -> dict[tuple[int, int], list[tuple[int, int]]]:
+    """The anchor cells of each city tile of `tiles` that lies in the set or strip folder,
+    in the order of its `cut_anchors`; a tile without a city file (removed after a join)
+    holds none."""
+    from citybake_cli.anchors import anchor_cells, cell_units, read_anchor_points
+
+    cell = cell_units(settings.cell_m, bake.unit_m)
+    out: dict[tuple[int, int], list[tuple[int, int]]] = {}
+    for i, j in tiles:
+        path = folder / relative_tile(mode, i, j, CITY)
+        if path.is_file():
+            cells = anchor_cells(read_anchor_points(path), cell)
+            if cells:
+                out[(i, j)] = cells
+    return out
+
+
+def header_anchor_points(header: Mapping[str, Any]) -> dict[tuple[int, int], CellPoints]:
+    """The anchor points a terrain header holds, by cell, their sources as header entries;
+    `NO_TERRAIN` for an anchor whose terrain is not baked (sources −1)."""
+    cells = header.get("anchor_cells") or []
+    heights = header.get("anchor_heights") or []
+    local = header.get("anchor_sources") or []
+    listed = header.get("sources") or []
+    out: dict[tuple[int, int], CellPoints] = {}
+    for n in range(len(cells) // 2):
+        cell = (int(cells[2 * n]), int(cells[2 * n + 1]))
+        if int(local[4 * n]) == NOT_BAKED:
+            out.setdefault(cell, NO_TERRAIN)
+            continue
+        entries: list[dict[str, Any] | None] = [
+            None if int(s) == 0 else {f: v for f, v in listed[int(s) - 1].items() if f != "points"}
+            for s in local[4 * n : 4 * n + 4]
+        ]
+        out.setdefault(cell, ([int(v) for v in heights[4 * n : 4 * n + 4]], entries))
+    return out
+
+
+def anchor_header_changes(
+    header: Mapping[str, Any],
+    cells: Sequence[tuple[int, int]],
+    held: HeldTerrain,
+    retake: Callable[[tuple[int, int]], bool] = lambda _: False,
+) -> tuple[dict[str, Any] | None, list[tuple[int, int]]]:
+    """The header fields that make a terrain tile answer its city tile's anchor cells
+    (`cells`, in the order of its `cut_anchors`), None when it already does; and the cells
+    that no terrain tile holds. A cell keeps the points the header holds for it, unless
+    `retake` asks for it or its terrain was not baked; else it takes those of the terrain
+    tile holding it (`held`), else four points of source −1 at height 0. A source only the
+    new points name is listed after the header's, with `points` 0, so that the grid's
+    sources keep their numbers and the bytes before the footer stay."""
+    old = header_anchor_points(header)
+    sources: list[dict[str, Any]] = [dict(s) for s in header["sources"]]
+    keys = [str(s["key"]) for s in sources]
+    taken: dict[tuple[int, int], CellPoints] = {}
+    missing: list[tuple[int, int]] = []
+    heights: list[int] = []
+    numbers: list[int] = []
+    for cell in cells:
+        if cell not in taken:
+            got = old.get(cell)
+            if got is None or retake(cell) or without_terrain(got):
+                got = held.points(cell)
+                if got is None:
+                    got = NO_TERRAIN
+                    missing.append(cell)
+            taken[cell] = got
+        if without_terrain(taken[cell]):
+            heights += [0, 0, 0, 0]
+            numbers += [NOT_BAKED] * 4
+            continue
+        for height, entry in zip(*taken[cell], strict=True):
+            heights.append(height)
+            if entry is None:
+                numbers.append(0)
+                continue
+            key = str(entry["key"])
+            if key not in keys:
+                sources.append({**entry, "points": 0})
+                keys.append(key)
+            numbers.append(keys.index(key) + 1)
+    new: dict[str, Any] = {
+        "anchor_cells": [int(v) for c in cells for v in c] or None,
+        "anchor_heights": heights or None,
+        "anchor_sources": numbers or None,
+    }
+    if len(sources) == len(header["sources"]) and all(
+        header.get(name) == value for name, value in new.items()
+    ):
+        return None, missing
+    return {**new, "sources": sources, "attribution": attribution_of(sources)}, missing
+
+
+def _rewritten(path: Path, data: bytes, changes: Mapping[str, Any]) -> bytes:
+    """A terrain tile's bytes with its header's anchors changed, read back."""
+    from citymap.terrain import HEADER_KEY as TERRAIN_KEY
+
+    try:
+        new = rewrite_header(data, changes, TERRAIN_KEY)
+        read_terrain(new)
+    except CitymapError as error:
+        raise CliError(f"terrain tile {path}: its anchors cannot be written: {error}") from error
+    return new
+
+
+def refresh_other_tiles(
+    folder: Path,
+    partial: Path,
+    mode: str,
+    k: int,
+    tiles: Sequence[tuple[int, int]],
+    settings: TerrainSettings,
+    bake: BakeSettings,
+) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    """The last step of a terrain bake in a strip: the terrain tiles of other areas whose city
+    tile's anchors they no longer answer (a neighbour's city bake completed those tiles'
+    seams), or which hold an anchor in a tile this bake wrote (`tiles`, in `partial`), whose
+    points they take again from it; their header alone written again into `partial`.
+    Returns the tiles written and the anchor cells of the strip that no terrain tile holds."""
+    from citybake_cli.anchors import anchor_cells, cell_units, read_anchor_points
+    from citymap.terrain import HEADER_KEY as TERRAIN_KEY
+
+    unit = cell_units(settings.cell_m, bake.unit_m)
+    mine = set(tiles)
+    held = HeldTerrain(
+        folder, mode, k, {(i, j): partial / relative_tile(mode, i, j, SUFFIX) for i, j in mine}
+    )
+    out: list[tuple[int, int]] = []
+    without: list[tuple[int, int]] = []
+    for path in sorted(tiles_folder(folder, mode).glob("*" + SUFFIX)):
+        i, j = (int(v) for v in path.name.removesuffix(SUFFIX).split("_"))
+        if (i, j) in mine:
+            continue
+        city = folder / relative_tile(mode, i, j, CITY)
+        cells = anchor_cells(read_anchor_points(city), unit) if city.is_file() else []
+        data = path.read_bytes()
+        header, _ = file_header(data, TERRAIN_KEY)
+        changes, missing = anchor_header_changes(
+            header, cells, held, lambda cell: held.holder(cell) in mine
+        )
+        without += missing
+        if changes is None:
+            continue
+        (partial / relative_tile(mode, i, j, SUFFIX)).write_bytes(_rewritten(path, data, changes))
+        out.append((i, j))
+    return out, without
+
+
+def answer_city_tiles(
+    folder: Path, mode: str, city_tiles: Mapping[tuple[int, int], Path], unit_m: float, out: Path
+) -> dict[tuple[int, int], bytes]:
+    """The last step of a city bake: the terrain tile beside each of `city_tiles` (the new
+    city file of each tile), where the folder holds one that no longer answers that city
+    file's anchors, its header alone written again into `out`, the anchors' points taken from
+    the folder's terrain tiles, or as not baked (source −1) where none holds them. Returns
+    the new bytes
+    by tile."""
+    from citybake_cli.anchors import anchor_cells, cell_units, read_anchor_points
+    from citymap.terrain import HEADER_KEY as TERRAIN_KEY
+
+    written: dict[tuple[int, int], bytes] = {}
+    held: HeldTerrain | None = None
+    for (i, j), city in sorted(city_tiles.items(), key=lambda t: (t[0][1], t[0][0])):
+        path = folder / relative_tile(mode, i, j, SUFFIX)
+        if not path.is_file():
+            continue
+        data = path.read_bytes()
+        header, _ = file_header(data, TERRAIN_KEY)
+        cell_m = float(header["cell_m"])
+        if held is None:
+            held = HeldTerrain(folder, mode, tile_points(float(header["tile"]["size_m"]), cell_m))
+        cells = anchor_cells(read_anchor_points(city), cell_units(cell_m, unit_m))
+        changes, _ = anchor_header_changes(header, cells, held)
+        if changes is None:
+            continue
+        new = _rewritten(path, data, changes)
+        target = out / relative_tile(mode, i, j, SUFFIX)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(new)
+        written[(i, j)] = new
+    return written
+
+
+def terrain_part_after_headers(
+    folder: Path,
+    index: Mapping[str, Any],
+    written: Mapping[tuple[int, int], bytes],
+    tool_source: str,
+) -> tuple[dict[str, Any], str | None]:
+    """The terrain part of a folder's index once the headers of some of its tiles were
+    written again (`written`, their new bytes): their entries' size, SHA-256 and credit; and
+    when one of them lists a source more, that source in its entry's point counts with 0, the
+    part's credit line from the sources of every tile, and the terrain notice's new text
+    (else None)."""
+    from citymap.terrain import HEADER_KEY as TERRAIN_KEY
+
+    part: dict[str, Any] = dict(index[TERRAIN_PART])
+    entries = [dict(e) for e in part.get("tiles", [])]
+    grew = False
+    for entry in entries:
+        data = written.get((int(entry["i"]), int(entry["j"])))
+        if data is None:
+            continue
+        header, _ = file_header(data, TERRAIN_KEY)
+        entry["bytes"] = len(data)
+        entry["sha256"] = _sha256(data)
+        entry["credit"] = header["attribution"]
+        points = dict(entry["points"])
+        for source in header["sources"]:
+            if source["key"] not in points:
+                points[source["key"]] = 0
+                grew = True
+        entry["points"] = points
+    part["tiles"] = entries
+    if not grew:
+        return part, None
+    table, table_read = load_source_table()
+    sources: dict[str, dict[str, Any]] = {}
+    counts = SetCounts()
+    for entry in entries:
+        data = written.get((int(entry["i"]), int(entry["j"])))
+        header, _ = file_header(
+            data if data is not None else (folder / entry["file"]).read_bytes(), TERRAIN_KEY
+        )
+        for source in header["sources"]:
+            sources.setdefault(source["key"], {f: v for f, v in source.items() if f != "points"})
+        for key, n in entry["points"].items():
+            counts.by_source[key] = counts.by_source.get(key, 0) + int(n)
+        counts.without_data += int(entry["without_data"])
+        counts.total += sum(int(n) for n in entry["points"].values()) + int(entry["without_data"])
+    listed = ordered_sources(table, sources)
+    part["attribution"] = attribution_of(listed)
+    common = {
+        name: index[name]
+        for name in ("mode", "system", "strip", "anchor", "size_m")
+        if name in index
+    }
+    if common["mode"] == "point":
+        name, boxes = folder.name, {part["area"]["key"]: part["area"]["box"]}
+    else:
+        name = f"strip {common['strip']}"
+        boxes = {key: area["box"] for key, area in part.get("areas", {}).items()}
+    notice = set_notice_text(
+        name, part, counts, listed, common, boxes, tool_source, table, table_read
+    )
+    return part, notice
+
+
+def has_city_files(
+    baked: Path, key: str, found: Sequence[tuple[TileGrid, Sequence[tuple[int, int]]]]
+) -> bool:
+    """Whether an area has city tiles or its joined city file in the output folder."""
+    if (baked / f"{key}{CITY}").is_file():
+        return True
+    for grid, tiles in found:
+        mode = grid.mode
+        folder = (
+            set_folder(baked, key) if mode == "point" else strip_folder(baked, int(grid.strip))  # pyright: ignore[reportArgumentType]
+        )
+        if any((folder / relative_tile(mode, i, j, CITY)).is_file() for i, j in tiles):
+            return True
+    return False
+
+
 def bake_grid_tiles(
     area: Area,
     grid: TileGrid,
@@ -787,10 +1285,25 @@ def bake_grid_tiles(
     seen: set[tuple[tuple[int, int], tuple[int, int]]] = set()
     compared = 0
     chunks = chunks_of(grid, list(tiles), chunk or bake.tiles.chunk)
+    anchors = city_tile_anchors(folder, mode, tiles, settings, bake)
+    # an anchor the fetch does not cover (in a strip, in another area's tile): its points
+    # from the terrain tile of the strip that holds them, else as not baked (source −1)
+    around = HeldTerrain(folder, mode, k) if mode == GRID else None
+    without: list[tuple[int, int]] = []
+
     try:
         for number, piece in enumerate(chunks):
             clock = time.perf_counter()
-            baked_tiles = bake_chunk_tiles(fetch, grid, piece.tiles, settings, table, figures)
+            baked_tiles = bake_chunk_tiles(
+                fetch,
+                grid,
+                piece.tiles,
+                settings,
+                table,
+                figures,
+                anchors,
+                around,
+            )
             steps["sample and encode"] += time.perf_counter() - clock
             clock = time.perf_counter()
             for tile in baked_tiles:
@@ -824,12 +1337,21 @@ def bake_grid_tiles(
             log(
                 f"{area.key}: terrain chunk {number + 1} of {len(chunks)}, {len(piece.tiles)} tiles"
             )
+        without += figures.get("anchors_without_terrain", [])
+        # the last step, in a strip: the terrain tiles of other areas whose city tiles' seams
+        # changed, or whose anchors lie in this bake's tiles
+        refreshed: list[tuple[int, int]] = []
+        if mode == GRID:
+            refreshed, others_without = refresh_other_tiles(
+                folder, partial, mode, k, tiles, settings, bake
+            )
+            without += others_without
         # into place: the area's terrain tiles replace those of an earlier bake
         target.mkdir(parents=True, exist_ok=True)
         if mode == "point":
             for old in sorted(target.glob("*" + SUFFIX)):
                 old.unlink()
-        for i, j in tiles:
+        for i, j in [*tiles, *refreshed]:
             name = tile_stem(i, j) + SUFFIX
             os.replace(
                 (partial / TILES / name) if mode == "point" else (partial / name), target / name
@@ -908,7 +1430,13 @@ def bake_grid_tiles(
             "by_source": dict(sorted(counts.by_source.items())),
             "without_data": counts.without_data,
             "by_level": figures.get("points_by_level", {}),
+            # the four grid points sampled for each anchor beyond a cut of the city tiles
+            "around_anchors": figures.get("anchor_points", 0),
         },
+        # the anchor cells of the folder's tiles that lie where no terrain is baked: their
+        # points of source −1 until the terrain bake of the area holding them
+        "anchor_cells_without_terrain": len(set(without)),
+        "tiles_brought_up_to_date": len(refreshed),
         "heights_m": {
             "lowest": None if counts.lowest is None else round(counts.lowest, 2),
             "highest": None if counts.highest is None else round(counts.highest, 2),
@@ -934,6 +1462,16 @@ def bake_grid_tiles(
         f"{area.key}: {len(tiles)} terrain tiles in {target} ({sum(sizes)} bytes, "
         f"{compared} borders compared, {report['total_seconds']:.1f} s)"
     )
+    if refreshed:
+        log(f"{area.key}: the anchors of {len(refreshed)} terrain tiles of other areas updated")
+    if without:
+        holders = sorted({(i // k, j // k) for i, j in without}, key=lambda t: (t[1], t[0]))
+        log(
+            f"{area.key}: {len(set(without))} anchor cells lie in tiles without terrain "
+            f"({', '.join(f'{i}_{j}' for i, j in holders[:5])}"
+            f"{', ...' if len(holders) > 5 else ''}); they stay without ground until "
+            "the terrain of the area holding them is baked"
+        )
     return report
 
 
@@ -970,10 +1508,15 @@ def run_terrain_bake(
             f"area {area_key}: in grid mode its tiles lie in strips {strips}, and output.join "
             "joins the tiles of one strip only"
         )
+    baked = baked_dir if baked_dir is not None else data_dir / "baked"
+    if not has_city_files(baked, area_key, found):
+        raise CliError(
+            f"area {area_key}: no city tiles and no joined city file in {baked}; the terrain "
+            f"bake takes the anchors of the city files: run `citybake bake {area_key}` first"
+        )
     folder = latest_terrain(data_dir, area_key)
     table, table_read = load_source_table()
     fetch = open_fetch(folder, table)
-    baked = baked_dir if baked_dir is not None else data_dir / "baked"
     last: Path = baked
     for grid, tiles in found:
         bake_grid_tiles(
@@ -986,10 +1529,51 @@ def run_terrain_bake(
         )
     if not bake.output.join:
         return last
-    from citybake_cli.terrain_join import join_terrain, remove_terrain_tiles
+    from citybake_cli.terrain_join import AnchorPoints, join_terrain, remove_terrain_tiles
+
+    grid = found[0][0]
+    held = (
+        HeldTerrain(
+            strip_folder(baked, int(grid.strip)),  # pyright: ignore[reportArgumentType]
+            grid.mode,
+            tile_points(float(grid.size_m), settings.cell_m),
+        )
+        if grid.mode == GRID
+        else None
+    )
+
+    def sampler(cells: Sequence[tuple[int, int]]) -> list[AnchorPoints]:
+        sample = sample_anchor_points(fetch, grid, cells, settings, held)
+        out: list[AnchorPoints] = []
+        for n in range(len(cells)):
+            points = [int(s) for s in sample.sources[4 * n : 4 * n + 4].tolist()]
+            # '' for a point without data, None where no terrain is baked (source −1)
+            keys: list[str | None] = [
+                sample.keys[s - 1] if s > 0 else ("" if s == 0 else None) for s in points
+            ]
+            entries = [
+                (
+                    dict(sample.entries[k])
+                    if k in sample.entries
+                    else source_entry(table, fetch.manifest, k)
+                )
+                if k
+                else {}
+                for k in keys
+            ]
+            out.append(([int(v) for v in sample.heights[4 * n : 4 * n + 4]], keys, entries))
+        return out
 
     joined = join_terrain(
-        baked, area_key, bake.tiles.mode, settings, table, table_read, bake.tool_source, log
+        baked,
+        area_key,
+        bake.tiles.mode,
+        settings,
+        table,
+        table_read,
+        bake.tool_source,
+        log,
+        sampler=sampler,
     )
     if not bake.output.keep_tiles:
         remove_terrain_tiles(

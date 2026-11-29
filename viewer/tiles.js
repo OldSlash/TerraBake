@@ -195,7 +195,12 @@ function featureOf (layer, f) {
   for (const name of Object.keys(layer.columns)) {
     if (!GRAPH_NAMES.includes(name)) columns[name] = layer.columns[name][f]
   }
-  return { kind: layer.kind[f], block: layer.block[f], parts, roles, columns }
+  // the anchors the file holds beyond the row's cut ends off the ground (reader.js)
+  const anchorStart = layer.anchorStart ? layer.anchorStart[f] : null
+  const anchorEnd = layer.anchorEnd ? layer.anchorEnd[f] : null
+  // a row whose line has no ground anchor: its own ends are its anchors
+  const anchorless = Boolean(layer.anchorless && layer.anchorless[f])
+  return { kind: layer.kind[f], block: layer.block[f], parts, roles, columns, anchorStart, anchorEnd, anchorless }
 }
 
 /** Spans (rows of kind, value, first, last) with those of one kind and value that overlap
@@ -332,6 +337,12 @@ export function joinPieces (pieces, unit) {
       zs: zsAll.some(z => z !== 0) ? zsAll : [],
       cutStart: whole ? 0 : first.columns.cut_start,
       cutEnd: whole ? 0 : end.columns.cut_end,
+      // a cut end the join leaves open keeps the anchor its piece holds; one it closes has none
+      anchorStart: whole ? null : (first.anchorStart || null),
+      anchorEnd: whole ? null : (end.anchorEnd || null),
+      // listed, as the join lists it, when one of its pieces was and it has a cut end and an
+      // end of its own: its line has no ground anchor
+      anchorless: !whole && Boolean(first.columns.cut_start) !== Boolean(end.columns.cut_end) && r.pieces.some(piece => piece.anchorless),
       whole
     }
   })
@@ -399,6 +410,11 @@ function layerOf (code, name, features, columnNames) {
     roles: new Uint8Array(parts),
     cutStart: new Uint8Array(parts),
     cutEnd: new Uint8Array(parts),
+    // per part the stored anchor beyond its first and last vertex, [distance dm, dx, dy]
+    anchorStart: new Array(parts).fill(null),
+    anchorEnd: new Array(parts).fill(null),
+    // per feature: its line has no ground anchor, so its own ends are anchors
+    anchorless: features.map(f => Boolean(f.anchorless)),
     columns: {}
   }
   for (const c of columnNames) layer.columns[c] = new Array(features.length)
@@ -414,6 +430,8 @@ function layerOf (code, name, features, columnNames) {
       layer.roles[p] = f.roles[k]
       layer.cutStart[p] = f.cutStarts ? f.cutStarts[k] : 0
       layer.cutEnd[p] = f.cutEnds ? f.cutEnds[k] : 0
+      layer.anchorStart[p] = f.anchorStarts ? f.anchorStarts[k] : null
+      layer.anchorEnd[p] = f.anchorEnds ? f.anchorEnds[k] : null
       layer.x.set(xs, v)
       layer.y.set(ys, v)
       v += xs.length
@@ -490,9 +508,13 @@ function joinLayer (features, unit) {
       const parts = row.parts.length
       const cutStarts = new Array(parts).fill(0)
       const cutEnds = new Array(parts).fill(0)
+      const anchorStarts = new Array(parts).fill(null)
+      const anchorEnds = new Array(parts).fill(null)
       cutStarts[0] = row.cutStart
       cutEnds[parts - 1] = row.cutEnd
-      out.push({ kind: first.kind, block: 0, parts: row.parts, roles: new Array(parts).fill(0), columns, at: first.at, cutStarts, cutEnds })
+      anchorStarts[0] = row.anchorStart
+      anchorEnds[parts - 1] = row.anchorEnd
+      out.push({ kind: first.kind, block: 0, parts: row.parts, roles: new Array(parts).fill(0), columns, at: first.at, cutStarts, cutEnds, anchorStarts, anchorEnds, anchorless: row.anchorless })
     }
   }
   return out

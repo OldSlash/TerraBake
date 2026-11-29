@@ -1,9 +1,15 @@
 // Tests of viewer/drape.js: node --test "viewer/**/*.test.mjs"
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Ground, cutToGround, liftToGround, buildingBases, segmentBases, levelLine, mergeTerrainTiles, terrainBorderProblem, LEVEL, FACE_COLOUR } from './drape.js'
-import { segmentGeometry } from './segments.js'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { Ground, cutToGround, liftToGround, buildingBases, segmentBases, levelLine, mergeTerrainTiles, terrainBorderProblem, groundAnchors, LEVEL, FACE_COLOUR } from './drape.js'
+import { segmentGeometry, edgeStates } from './segments.js'
 import { buildingGeometry } from './mesh.js'
+
+// lines with their ground anchors, which the bake's tests read too
+const LINES = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'testdata', 'anchors', 'lines.json'), 'utf8')).lines
 
 // A terrain grid from a height function of x, y in metres, at a spacing, in 0.1 m units,
 // its first point at (i0, j0) * cell from the origin.
@@ -204,6 +210,124 @@ test('a part all in a tunnel keeps its two ends as anchors', () => {
   const bases = segmentBases(layer, 0, 0.1, ground)
   assert.ok(Math.abs(bases[0] - ground.heightAt(20, 100)) < 1e-6)
   assert.ok(Math.abs(bases[2] - ground.heightAt(180, 100)) < 1e-6)
+})
+
+test('the anchor rule on the lines the bake\'s tests read: the same anchors', () => {
+  for (const line of LINES) {
+    const n = line.z.length
+    const edges = edgeStates({ partOffsets: [0, 1], vertexOffsets: [0, n], columns: { spans: [line.spans.flat()] } }, 0)
+    assert.deepEqual(groundAnchors(n, v => line.z[v], e => edges[e].tunnel), line.anchors, line.name)
+  }
+})
+
+test('Cut end on a deck: the cut end off the ground is no anchor', () => {
+  const ground = new Ground(terrain(valley), 20)
+  const layer = layerOf([[[60, 100], [100, 100]]], { zs: [[0, 60]] })
+  layer.cutStart = [0]
+  layer.cutEnd = [1] // cut at an added point, no anchor beyond stored (a file without the field)
+  const bases = segmentBases(layer, 0, 0.1, ground)
+  // its one anchor is its start: the deck holds that base to its cut end
+  assert.ok(Math.abs(bases[1] - ground.surfaceAt(60, 100)) < 1e-6)
+})
+
+// The ground 20 m outside a valley whose floor (0 m) runs from x = 100 to 680 m, rising to
+// 35 m at x = 700 m.
+const valleyFloor = x => (x <= 80 ? 20 : x <= 100 ? 100 - x : x < 680 ? 0 : x <= 700 ? 1.75 * (x - 680) : 35)
+
+test('Tile opened alone: a deck leaving its tile off the ground takes the bases of the whole line', () => {
+  // the whole line, as the joined file holds it: from the ground at x = 40 m up onto a deck
+  // 20 m high at x = 60 m, along the deck to x = 680 m, down to the ground at x = 700 m
+  const joinedGround = new Ground(terrain(valleyFloor, 5, 800), 10)
+  const whole = layerOf([[[40, 100], [60, 100], [680, 100], [700, 100]]], { zs: [[0, 200, 200, 0]], class: [3], spans: [[1, 0, 0, 3]] })
+  const wholeBases = segmentBases(whole, 0, 0.1, joinedGround)
+  // tile (0, 0) of 100 m alone with its terrain tile: the piece cut at the tile's east border,
+  // its anchor 600 m beyond, at (700, 100) m in the cell (140, 20) of 5 m
+  const tile = terrain(valleyFloor, 5, 100)
+  tile.header.anchor_cells = [140, 20]
+  tile.header.anchor_heights = [[140, 20], [141, 20], [140, 21], [141, 21]].map(([i, j]) => Math.round(valleyFloor(i * 5, j * 5) * 10))
+  const alone = new Ground(tile, 10)
+  const piece = layerOf([[[40, 100], [60, 100], [100, 100]]], { zs: [[0, 200, 200]], class: [3], spans: [[1, 0, 0, 2]] })
+  Object.assign(piece, { cutStart: [0], cutEnd: [1], anchorStart: [null], anchorEnd: [[60000, 6000, 0]] })
+  const bases = segmentBases(piece, 0, 0.1, alone)
+  assert.ok(Math.abs(bases[0] - wholeBases[0]) < 0.01 && Math.abs(bases[1] - wholeBases[1]) < 0.01)
+  // the whole line at the cut point, 60 m along it: between its anchors at 0 and 660 m
+  const atCut = wholeBases[0] + (60 / 660) * (wholeBases[3] - wholeBases[0])
+  assert.ok(Math.abs(bases[2] - atCut) < 0.01, `base at the cut ${bases[2]}, not ${atCut}`)
+  assert.ok(bases[2] > 20, 'the deck does not dip toward the valley at the border')
+  // without the anchor beyond, the piece would hold its start's height to the cut
+  const unanchored = segmentBases({ ...piece, anchorEnd: [null] }, 0, 0.1, alone)
+  assert.ok(Math.abs(unanchored[2] - wholeBases[0]) < 1e-6)
+})
+
+test('Anchor where no terrain is baked: four points of source -1 count as no anchor beyond', () => {
+  // the piece of the test above, its anchor beyond in a tile whose terrain is not baked: its
+  // four points of source -1 at height 0
+  const tile = terrain(valleyFloor, 5, 100)
+  Object.assign(tile.header, { anchor_cells: [140, 20], anchor_heights: [0, 0, 0, 0], anchor_sources: [-1, -1, -1, -1] })
+  const alone = new Ground(tile, 10)
+  assert.equal(alone.anchorHeight(7000, 1000, 0.1), null)
+  const piece = layerOf([[[40, 100], [60, 100], [100, 100]]], { zs: [[0, 200, 200]], class: [3], spans: [[1, 0, 0, 2]] })
+  Object.assign(piece, { cutStart: [0], cutEnd: [1], anchorStart: [null], anchorEnd: [[60000, 6000, 0]] })
+  const bases = segmentBases(piece, 0, 0.1, alone)
+  // the base of the mark of no anchor beyond: the start's height held to the cut, not 0
+  const marked = segmentBases({ ...piece, anchorEnd: [[-1, 0, 0]] }, 0, 0.1, alone)
+  assert.deepEqual(Array.from(bases), Array.from(marked))
+  assert.ok(Math.abs(bases[2] - alone.surfaceAt(40, 100)) < 1e-6)
+  // points the provider has no data for (source 0) are heights of 0, as on the grid: the
+  // anchor counts, bilinear as before
+  tile.header.anchor_heights = [350, 0, 0, 0]
+  tile.header.anchor_sources = [1, 0, 0, 0]
+  assert.ok(Math.abs(new Ground(tile, 10).anchorHeight(7000, 1000, 0.1) - 35) < 1e-9)
+  tile.header.anchor_heights = [0, 0, 0, 0]
+  tile.header.anchor_sources = [0, 0, 0, 0]
+  assert.equal(new Ground(tile, 10).anchorHeight(7000, 1000, 0.1), 0)
+})
+
+test('Tunnel piece opened alone: a listed row is anchored at its own end and the anchor beyond', () => {
+  // a rail line in a tunnel all the way, under ground rising 5 cm per metre east, from its own
+  // start at x = 20 m to its own end at x = 300 m; the piece in tile (0, 0) of 100 m ends at
+  // its cut at x = 100 m, the anchor beyond it the line's last vertex, 200 m beyond
+  const slope = x => 10 + 0.05 * x
+  const joinedGround = new Ground(terrain(slope, 5, 400), 10)
+  const whole = layerOf([[[20, 100], [100, 100], [300, 100]]], { zs: [[-80, -80, -80]], class: [3], spans: [[2, 0, 0, 2]] })
+  const wholeBases = segmentBases(whole, 0, 0.1, joinedGround)
+  // the whole line has no anchor: its first and last vertex are
+  assert.ok(Math.abs(wholeBases[0] - slope(20)) < 1e-6 && Math.abs(wholeBases[2] - slope(300)) < 1e-6)
+  const tile = terrain(slope, 5, 100)
+  tile.header.anchor_cells = [60, 20]
+  tile.header.anchor_heights = [[60, 20], [61, 20], [60, 21], [61, 21]].map(([i, j]) => Math.round(slope(i * 5) * 10))
+  const alone = new Ground(tile, 10)
+  const piece = layerOf([[[20, 100], [100, 100]]], { zs: [[-80, -80]], class: [3], spans: [[2, 0, 0, 1]] })
+  Object.assign(piece, { cutStart: [0], cutEnd: [1], anchorStart: [null], anchorEnd: [[20000, 2000, 0]], anchorless: [true] })
+  const bases = segmentBases(piece, 0, 0.1, alone)
+  assert.ok(Math.abs(bases[0] - wholeBases[0]) < 0.01, `base at the own end ${bases[0]}`)
+  assert.ok(Math.abs(bases[1] - wholeBases[1]) < 0.01, `base at the cut ${bases[1]}, not ${wholeBases[1]}`)
+  // not listed, the piece would hold the height of its one anchor beyond, its own end in the
+  // tunnel being none
+  const unlisted = segmentBases({ ...piece, anchorless: [false] }, 0, 0.1, alone)
+  assert.ok(Math.abs(unlisted[0] - slope(300)) < 0.01)
+})
+
+test('Anchor in a loaded neighbour: its height from the four stored points is the neighbour\'s surface height', () => {
+  const tiles = tilesOf(hill)
+  const west = tiles.find(t => t.i === 0 && t.j === 0).terrain
+  const east = tiles.find(t => t.i === 1 && t.j === 0).terrain
+  // an anchor at (137.3, 42.1) m in tile (1, 0), cell (27, 8) of 5 m, in units of 0.1 m
+  const point = [1373, 421]
+  const cell = [Math.floor(point[0] / 50), Math.floor(point[1] / 50)]
+  const [ei, ej] = east.header.first_point
+  const at = (i, j) => east.heights[(j - ej) * east.pointsX + (i - ei)]
+  west.header.anchor_cells = cell
+  west.header.anchor_heights = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([di, dj]) => at(cell[0] + di, cell[1] + dj))
+  const loaded = new Ground(mergeTerrainTiles(tiles, 100), 20)
+  const truth = loaded.surfaceAt(137.3, 42.1)
+  assert.ok(Math.abs(new Ground(west, 20).anchorHeight(point[0], point[1], 0.1) - truth) < 1e-3)
+  // the anchor points travel with the merged tiles, and a moved scene origin changes nothing
+  assert.ok(Math.abs(loaded.anchorHeight(point[0], point[1], 0.1) - truth) < 1e-3)
+  const moved = new Ground(west, 20, [50, 30])
+  assert.ok(Math.abs(moved.anchorHeight(point[0] - 500, point[1] - 300, 0.1) - truth) < 1e-3)
+  // a cell the terrain holds no points for: the drawn file's own surface
+  assert.equal(loaded.anchorHeight(500, 500, 0.1), loaded.surfaceAt(50, 50))
 })
 
 test('shade: level ground keeps its colour, slopes away from the sun are darker', () => {

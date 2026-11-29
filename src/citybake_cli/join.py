@@ -132,7 +132,14 @@ from citymap import (
     read_city,
     verify_file,
 )
-from citymap.schema import LAYER_CODES, PIECE_NAMES, layer_name
+from citymap.schema import (
+    ANCHORLESS_ROWS,
+    CUT_ANCHORS,
+    LAYER_CODES,
+    PIECE_NAMES,
+    layer_name,
+    off_ground_cut_ends,
+)
 
 FIRST_BY_ID = "the first source of its piece of smallest Overture id, from the tiles' id files"
 FIRST_BY_TILE = (
@@ -710,6 +717,83 @@ def _alone(count: int) -> list[list[int]]:
     return [[n] for n in range(count)]
 
 
+SEGMENT_CODE = 2
+
+
+def _cut_end_rows(layer: LayerArrays) -> list[tuple[int, int]]:
+    """The cut ends off the ground of a segment layer, (row, side), in file order."""
+    if "cut_start" not in layer.columns:
+        return []
+    zs = layer.lists.get("zs")
+    return off_ground_cut_ends(
+        layer.columns["cut_start"],
+        layer.columns["cut_end"],
+        None if zs is None else zs.offsets,
+        None if zs is None else zs.values,
+    )
+
+
+def _cut_end_identity(layer: LayerArrays, row: int, side: int) -> tuple[int, int, int, int]:
+    """A cut end by its line's key, its cut point and its side: the same in a tile and in the
+    joined file, whose rows keep their end points."""
+    first = int(layer.vertex_offsets[int(layer.part_offsets[row])])
+    last = int(layer.vertex_offsets[int(layer.part_offsets[row + 1])]) - 1
+    v = first if side == 0 else last
+    key = int(np.asarray(layer.columns["line_key"], dtype=np.uint64)[row])
+    return key, int(layer.x[v]), int(layer.y[v]), side
+
+
+def joined_cut_anchors(
+    layer: LayerArrays, anchors: Mapping[tuple[int, int, int, int], Sequence[int]]
+) -> list[int]:
+    """The `cut_anchors` of rows of a joined segment layer in file order: each cut end left
+    at the set's border with the integers of the tile piece whose cut end it is. A set whose
+    tiles hold no `cut_anchors` (baked before the field existed) gives none, as its join did
+    then."""
+    out: list[int] = []
+    if not anchors:
+        return out
+    for row, side in _cut_end_rows(layer):
+        identity = _cut_end_identity(layer, row, side)
+        found = anchors.get(identity)
+        if found is None:
+            raise CitybakeError(
+                f"a cut end off the ground of the joined segments (key {identity[0]}) has no "
+                "anchor in the tiles"
+            )
+        out += [int(v) for v in found]
+    return out
+
+
+def _own_end_identities(layer: LayerArrays, row: int) -> list[tuple[int, int, int, int]]:
+    """The ends of a row that are its line's own (cut code 0), by `_cut_end_identity`."""
+    out: list[tuple[int, int, int, int]] = []
+    if int(layer.columns["cut_start"][row]) == 0:
+        out.append(_cut_end_identity(layer, row, 0))
+    if int(layer.columns["cut_end"][row]) == 0:
+        out.append(_cut_end_identity(layer, row, 1))
+    return out
+
+
+def joined_anchorless_rows(
+    layer: LayerArrays, ends: set[tuple[int, int, int, int]], offset: int
+) -> list[int]:
+    """The rows of a block of a joined segment layer, numbered from `offset`, that have a cut
+    end and an end of their own that a tile's listed row of a line without a ground anchor
+    has: the joined file's `anchorless_rows`."""
+    out: list[int] = []
+    if not ends or "cut_start" not in layer.columns:
+        return out
+    for row in range(layer.feature_count):
+        start = int(layer.columns["cut_start"][row])
+        end = int(layer.columns["cut_end"][row])
+        if bool(start) == bool(end):
+            continue
+        if any(identity in ends for identity in _own_end_identities(layer, row)):
+            out.append(offset + row)
+    return out
+
+
 class _Join:
     """Pass 2: the tiles read again in the set's order, whole; features that need no join
     are final at once, the pieces of a group wait until the group's last tile is read and
@@ -732,11 +816,18 @@ class _Join:
         # the road graph: every node of the set by its identity (x and y on a tile
         # grid line, else its tile and number there), to the id the join carries
         self.node_ids: dict[tuple[int, ...], int] = {}
+        # the anchor beyond every cut end off the ground of the tiles, by its line's key,
+        # its cut point and its side (0 start, 1 end): the joined file takes those of the
+        # cut ends left at the set's border
+        self.anchors: dict[tuple[int, int, int, int], list[int]] = {}
+        # the own ends of the tiles' listed rows of lines without a ground anchor
+        self.anchorless: set[tuple[int, int, int, int]] = set()
 
     def run(self) -> None:
         for number, entry in enumerate(self.tiles.entries):
             with self.timer.step("read"):
                 tile = read_tile(self.tiles, entry, self.plan.with_ids)
+            self._keep_anchors(tile.city)
             for code, count in tile.rows.items():
                 name = layer_name(code)
                 start = self.offset.get(code, 0)
@@ -750,6 +841,20 @@ class _Join:
                 self._take(code, number, pieces)
             self.most_waiting = max(self.most_waiting, self.waiting)
             self._complete(number)
+
+    def _keep_anchors(self, city: CityFile) -> None:
+        values = city.header.get(CUT_ANCHORS)
+        segments = city.layers.get(layer_name(SEGMENT_CODE))
+        if segments is None:
+            return
+        for row in city.header.get(ANCHORLESS_ROWS) or []:
+            self.anchorless.update(_own_end_identities(segments, int(row)))
+        if not values:
+            return
+        for n, (row, side) in enumerate(_cut_end_rows(segments)):
+            self.anchors.setdefault(
+                _cut_end_identity(segments, row, side), values[3 * n : 3 * n + 3]
+            )
 
     def _spec(self, code: int, layer: LayerArrays) -> None:
         spec = LayerSpec.of(layer)
@@ -1029,13 +1134,19 @@ def _write_file(
     header: Mapping[str, Any],
     path: Path,
     ids_path: Path | None,
+    anchors: Mapping[tuple[int, int, int, int], Sequence[int]] | None = None,
+    anchorless: set[tuple[int, int, int, int]] | None = None,
 ) -> tuple[dict[str, Any], dict[str, int], dict[str, int]]:
     """Pass 3: per layer in code order, per block in the file's order, the block's features
     read back from the spill, put in the format's order and written as one row group; the
-    header last. Returns the header as written and the vertices and features per layer."""
+    header last, with the anchors of the segments' cut ends left at the set's border and the
+    rows of lines without a ground anchor. Returns the header as written and the vertices and
+    features per layer."""
     zstd_level = int(header["settings"]["zstd_level"])
     vertices: dict[str, int] = {}
     features: dict[str, int] = {}
+    cut_anchors: list[int] = []
+    anchorless_rows: list[int] = []
     ids_out = None if ids_path is None else ids_path.open("w", encoding="utf-8", newline="\n")
     try:
         if ids_out is not None:
@@ -1046,8 +1157,13 @@ def _write_file(
                 name = layer_name(code)
                 count = 0
                 node_numbers: dict[int, int] = {}
+                rows = 0
                 for _, layer, ids in spill.block_features(code):
                     writer.write(renumbered(layer, node_numbers))
+                    if code == SEGMENT_CODE:
+                        cut_anchors += joined_cut_anchors(layer, anchors or {})
+                        anchorless_rows += joined_anchorless_rows(layer, anchorless or set(), rows)
+                    rows += layer.feature_count
                     vertices[name] = vertices.get(name, 0) + len(layer.x)
                     if ids_out is not None and ids is not None:
                         for identifier in ids:
@@ -1056,8 +1172,12 @@ def _write_file(
                     else:
                         count += layer.feature_count
                 features[name] = count
+            if cut_anchors:
+                header = {**header, CUT_ANCHORS: cut_anchors}
+            if anchorless_rows:
+                header = {**header, ANCHORLESS_ROWS: anchorless_rows}
             full = writer.close(header)
-    except CitymapError as error:
+    except (CitymapError, CitybakeError) as error:
         raise CliError(f"area {tiles.key}: the joined file cannot be written: {error}") from error
     finally:
         if ids_out is not None:
@@ -1112,7 +1232,9 @@ def build_joined(
         path = partial / f"{tiles.key}{CITY}"
         ids_path = partial / f"{tiles.key}{IDS}" if write_ids else None
         with timer.step("encode"):
-            full, vertices, features = _write_file(tiles, spill, join.specs, header, path, ids_path)
+            full, vertices, features = _write_file(
+                tiles, spill, join.specs, header, path, ids_path, join.anchors, join.anchorless
+            )
         for spilled in spill.files.values():
             spilled.unlink()
         if trace_memory:

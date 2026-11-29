@@ -7,6 +7,7 @@ import {
 } from './tiles.js'
 import { cameraPose } from './params.js'
 import { forwardOf } from './projection.js'
+import { Ground, segmentBases } from './drape.js'
 
 const SYSTEM = { ellipsoid: 'WGS84', latitude_of_origin: 35.685, longitude_of_origin: 139.753, projection: 'transverse-mercator', scale_factor: 1 }
 const UNIT = 0.1
@@ -171,6 +172,65 @@ test('Road across three tiles', () => {
   assert.equal(layer.columns.line_key[0], null)
   assert.equal(layer.columns.piece_start_dm[0], null)
   assert.deepEqual([layer.cutStart[0], layer.cutEnd[0]], [0, 0])
+})
+
+// A deck across x = 10 000 units (1 km) as the bake cuts it: from the ground at x = 5 000 up
+// to 15 m at x = 7 000, on the deck to x = 13 000, down to the ground at x = 16 000; each
+// piece's cut end at the added point (10 000, 5 000) holds the anchor beyond it.
+function deckTiles () {
+  const west = segmentTile([{ parts: [[[5000, 5000], [7000, 5000], [10000, 5000]]], key: 8, start: 0, cs: 0, ce: 1, spans: [1, 0, 0, 2], zs: [0, 150, 150] }])
+  const east = segmentTile([{ parts: [[[10000, 5000], [13000, 5000], [16000, 5000]]], key: 8, start: 5000, cs: 1, ce: 0, spans: [1, 0, 0, 2], zs: [150, 150, 0] }])
+  west.layers[0].anchorStart = [null]
+  west.layers[0].anchorEnd = [[60000, 6000, 0]]
+  east.layers[0].anchorStart = [[50000, -5000, 0]]
+  east.layers[0].anchorEnd = [null]
+  return [west, east]
+}
+
+test('the merge keeps the anchor of a cut end it leaves open and drops it at a joint', () => {
+  const [west, east] = deckTiles()
+  const [alone] = mergeLayers([west])
+  assert.deepEqual([alone.anchorStart[0], alone.anchorEnd[0]], [null, [60000, 6000, 0]])
+  const [both] = mergeLayers([west, east])
+  assert.equal(both.featureCount, 1)
+  assert.deepEqual(verticesOf(both, 0), [[[5000, 5000], [7000, 5000], [13000, 5000], [16000, 5000]]])
+  assert.deepEqual([both.anchorStart[0], both.anchorEnd[0]], [null, null])
+})
+
+test('a merged row is listed as the join lists it: a listed piece, a cut end and an own end', () => {
+  const [west, east] = deckTiles()
+  west.layers[0].anchorless = [true]
+  east.layers[0].anchorless = [false]
+  const [alone] = mergeLayers([west])
+  assert.deepEqual(alone.anchorless, [true])
+  // joined with its neighbour the row is the whole line: no cut end, not listed
+  const [both] = mergeLayers([west, east])
+  assert.deepEqual(both.anchorless, [false])
+  const [other] = mergeLayers([east])
+  assert.deepEqual(other.anchorless, [false])
+})
+
+test('Deck without its neighbour: its base takes the anchor its tile holds, as with the neighbour loaded', () => {
+  // ground rising 1 m per 100 m east, with a valley 20 m deep at the tile border
+  const ground = x => 30 + 0.01 * x - 20 * Math.max(0, 1 - Math.abs(x - 1000) / 250)
+  const k = 401 // a grid of 5 m over x and y from 0 to 2 km
+  const heights = new Int32Array(k * k)
+  for (let j = 0; j < k; j++) for (let i = 0; i < k; i++) heights[j * k + i] = Math.round(ground(i * 5) * 10)
+  const grid = { header: { cell_m: 5, height_unit_m: 0.1, first_point: [0, 0] }, pointsX: k, pointsY: k, heights }
+  const loaded = new Ground(grid, 20)
+  const [west, east] = deckTiles()
+  // with the west tile alone, its terrain holds the four points of the landing's cell (320, 100)
+  const cell = [Math.floor(16000 / 50), Math.floor(5000 / 50)]
+  const alone = new Ground({ ...grid, header: { ...grid.header, anchor_cells: cell, anchor_heights: [[0, 0], [1, 0], [0, 1], [1, 1]].map(([di, dj]) => heights[(cell[1] + dj) * k + cell[0] + di]) } }, 20)
+  const [one] = mergeLayers([west])
+  const [two] = mergeLayers([west, east])
+  const bases = segmentBases(one, 0, UNIT, alone)
+  const joined = segmentBases(two, 0, UNIT, loaded)
+  assert.ok(Math.abs(bases[0] - joined[0]) < 0.01 && Math.abs(bases[1] - joined[1]) < 0.01)
+  // the cut point, 500 m along the whole line of 1 100 m
+  const atCut = joined[0] + (500 / 1100) * (joined[3] - joined[0])
+  assert.ok(Math.abs(bases[2] - atCut) < 0.01, `base at the cut ${bases[2]}, not ${atCut}`)
+  assert.ok(bases[2] > ground(1000) + 10, 'not on the valley floor at the border')
 })
 
 test('the merge leaves the road graph columns out', () => {

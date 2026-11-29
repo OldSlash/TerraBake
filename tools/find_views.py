@@ -56,6 +56,12 @@ VIEWS: dict[
             (900, 330, 55),
         ),
         "canals": ((100.54100, 13.75100), [("water", "Khlong Saen Saep")], (900, 90, 55)),
+        # a viaduct leaving the area off the ground: the Sukhumvit line at the east border
+        "viaduct-edge": (
+            (100.5655, 13.7330),
+            [("segment", "รถไฟฟ้าบีทีเอส สายสุขุมวิท"), ("segment", "BTS Sukhumvit Line")],
+            (600, 90, 60),
+        ),
         "old-town": (
             (100.49274, 13.74635),
             [
@@ -113,6 +119,13 @@ VIEWS: dict[
         ),
         # road markings, close: 250 m from the landmark
         "markings": ((139.7631, 35.6729), [("segment", "晴海通り")], (250, 315, 50)),
+        # a viaduct leaving the area off the ground: the Nippori-Toneri Liner at the north
+        # border
+        "viaduct-edge": (
+            (139.77145, 35.73006),
+            [("segment", "日暮里・舎人ライナー"), ("segment", "Nippori-Toneri Liner")],
+            (600, 0, 60),
+        ),
     },
     "osaka": {
         "nakanoshima": ((135.49737, 34.68987), [("land", "Nakanoshima")], (2200, 0, 50)),
@@ -147,6 +160,12 @@ VIEWS: dict[
             (135.50157, 34.66903),
             [("water", "Dotonbori River"), ("water", "道頓堀川")],
             (250, 0, 50),
+        ),
+        # a viaduct leaving the area off the ground: the Sanyo Shinkansen at the north border
+        "viaduct-edge": (
+            (135.45377, 34.73106),
+            [("segment", "山陽新幹線"), ("segment", "Sanyo Shinkansen")],
+            (600, 0, 60),
         ),
     },
     "kamikochi": {

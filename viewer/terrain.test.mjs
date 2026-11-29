@@ -4,12 +4,12 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { CityFileError } from './reader.js'
-import { readTerrain, dumpTerrain, decodeBlock, blockPoints, terrainBlocks, blockGrid, gridOver, isTerrainFile, terrainTileProblem, terrainTileMismatch, tilePoints } from './terrain.js'
+import { CityFileError, readCity } from './reader.js'
+import { readTerrain, dumpTerrain, decodeBlock, blockPoints, terrainBlocks, blockGrid, gridOver, isTerrainFile, terrainTileProblem, terrainTileMismatch, tilePoints, anchorFieldsError, cityAnchorCells, terrainAnchorProblem, anchorPoints } from './terrain.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const golden = join(here, '..', 'testdata', 'golden')
-const NAMES = ['handmade', 'full', 'tile_point', 'tile_grid', 'tile_west', 'tile_east']
+const NAMES = ['handmade', 'full', 'tile_point', 'tile_grid', 'tile_west', 'tile_east', 'tile_anchors']
 
 async function load (name) {
   return new Uint8Array(await readFile(join(golden, `${name}.terrain.parquet`)))
@@ -176,4 +176,62 @@ test('Tile of the same place; Neighbouring tile', () => {
   assert.equal(terrainTileMismatch(terrain, city), null)
   assert.equal(terrainTileMismatch({ ...terrain, tile: { ...terrain.tile, i: 4 } }, city), 'tile.i')
   assert.equal(terrainTileMismatch({ ...terrain, system: { ...system, longitude_of_origin: 135.5 } }, city), 'system')
+})
+
+// -------------------------------------------------------------------- anchor points
+
+const cityTile = async name => readCity(buffer(new Uint8Array(await readFile(join(golden, `${name}.city.parquet`)))))
+
+test('the golden terrain tile answers its city tile\'s anchors; one points are those of the east tile', async () => {
+  const city = await cityTile('tile_anchors')
+  const terrain = await readTerrain(buffer(await load('tile_anchors')))
+  assert.deepEqual(cityAnchorCells(city, terrain.header.cell_m), [[-1, 0], [2, 1], [1, 2], [2, 1]])
+  assert.equal(terrainAnchorProblem(city, terrain.header), null)
+  const east = await readTerrain(buffer(await load('tile_east')))
+  const [i0, j0] = east.header.first_point
+  const at = (i, j) => east.heights[(j - j0) * east.pointsX + (i - i0)] * east.header.height_unit_m
+  assert.deepEqual(anchorPoints(terrain.header).get('2,1'), [at(2, 1), at(3, 1), at(2, 2), at(3, 2)])
+})
+
+test('Anchor where no terrain is known: a cell of sources -1 is null, its known points first', () => {
+  const header = { height_unit_m: 0.1, sources: [{}, {}], anchor_cells: [5, 6, 5, 6, 7, 8], anchor_heights: [0, 0, 0, 0, 10, 20, 30, 40, 50, 0, 0, 0], anchor_sources: [-1, -1, -1, -1, 1, 1, 1, 1, 2, 0, 0, 0] }
+  assert.equal(anchorFieldsError(header), null)
+  const points = anchorPoints(header)
+  assert.deepEqual(points.get('5,6'), [1, 2, 3, 4])
+  // points without data from the provider (source 0) are heights of 0, as on the grid
+  assert.deepEqual(points.get('7,8'), [5, 0, 0, 0])
+  const alone = { ...header, anchor_cells: [5, 6], anchor_heights: [0, 0, 0, 0], anchor_sources: [-1, -1, -1, -1] }
+  assert.equal(anchorPoints(alone).get('5,6'), null)
+  assert.equal(anchorPoints({ ...alone, anchor_sources: [0, 0, 0, 0] }).get('5,6').join(), '0,0,0,0')
+  // -1 for some points only, below -1, or with a height: refused
+  assert.equal(anchorFieldsError({ ...alone, anchor_sources: [-1, -1, 0, -1] }), 'anchor_sources holds -1 for some but not all four points of an anchor')
+  assert.equal(anchorFieldsError({ ...alone, anchor_sources: [-2, -2, -2, -2] }), "anchor_sources holds -2, outside the header's 2 sources")
+  assert.equal(anchorFieldsError({ ...alone, anchor_heights: [5, 0, 0, 0] }), 'anchor_heights holds a height for a point of anchor_sources -1')
+})
+
+test('Terrain tile older than its city tile: one anchor more in the city tile is caught', async () => {
+  const city = await cityTile('tile_anchors')
+  const terrain = await readTerrain(buffer(await load('tile_anchors')))
+  const older = { ...terrain.header, anchor_cells: terrain.header.anchor_cells.slice(0, 6), anchor_heights: terrain.header.anchor_heights.slice(0, 12), anchor_sources: terrain.header.anchor_sources.slice(0, 12) }
+  assert.equal(terrainAnchorProblem(city, older), 'the city file holds 4 anchors beyond its cuts and its terrain file 3')
+  const moved = { ...terrain.header, anchor_cells: [-1, 0, 2, 1, 1, 3, 2, 1] }
+  assert.equal(terrainAnchorProblem(city, moved), 'anchor 3 lies in the cell 1, 2 and the terrain file holds 1, 3')
+  // a terrain tile baked before the anchors, beside a city tile without them: nothing to answer
+  assert.equal(terrainAnchorProblem(await cityTile('tile_point'), (await readTerrain(buffer(await load('tile_point')))).header), null)
+})
+
+test('every refusal of the anchor points, as the Python reader gives it', async () => {
+  const header = (await readTerrain(buffer(await load('tile_anchors')))).header
+  const without = name => { const h = { ...header }; delete h[name]; return h }
+  assert.equal(anchorFieldsError(header), null)
+  assert.equal(anchorFieldsError(without('anchor_sources')), 'the header holds anchor_cells, anchor_heights without anchor_sources')
+  assert.equal(anchorFieldsError({ ...header, anchor_heights: [...header.anchor_heights, 1, 2, 3, 4] }), 'anchor_heights and anchor_sources differ in length')
+  assert.equal(anchorFieldsError({ ...header, anchor_heights: header.anchor_heights.slice(0, -1), anchor_sources: header.anchor_sources.slice(0, -1) }), 'anchor_heights does not hold four points per anchor')
+  assert.equal(anchorFieldsError({ ...header, anchor_cells: header.anchor_cells.slice(0, -1) }), 'anchor_cells does not hold two integers per anchor')
+  assert.equal(anchorFieldsError({ ...header, anchor_sources: [3, ...header.anchor_sources.slice(1)] }), "anchor_sources holds 3, outside the header's 2 sources")
+  const heights = [...header.anchor_heights]
+  heights[6] = 5 // its source is 0
+  assert.equal(anchorFieldsError({ ...header, anchor_heights: heights }), 'anchor_heights holds a height for a point of anchor_sources 0')
+  assert.equal(anchorFieldsError({ ...header, anchor_cells: [] }), 'anchor_cells is not a list of integers')
+  assert.equal(anchorFieldsError({ ...header, anchor_heights: header.anchor_heights.map(h => h + 0.5) }), 'anchor_heights is not a list of integers')
 })

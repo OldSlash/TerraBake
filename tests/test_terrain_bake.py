@@ -16,10 +16,10 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from citybake.settings import TileSettings
+from citybake.settings import BakeSettings, TileSettings
 from citybake.terrain import round_units
 from citybake.tiles.grid import TileGrid
-from citybake_cli.areas import Area, Box
+from citybake_cli.areas import Area, Box, area_tiles
 from citybake_cli.errors import CliError
 from citybake_cli.terrain_bake import (
     bake_chunk_tiles,
@@ -30,15 +30,19 @@ from citybake_cli.terrain_bake import (
 )
 from citybake_cli.terrain_join import join_terrain, remove_terrain_tiles
 from citybake_cli.terrain_settings import terrain_settings_from
+from citybake_cli.tile_set import CITY, relative_tile, set_folder
 from citymap import read_terrain
 from terrain_fixture import (
     TileServer,
     coverage_json,
+    deck_tile_bytes,
     gsi_png,
+    joined_deck_bytes,
     pmtiles,
     terrarium_webp,
     tile_lonlat,
     tiles_over,
+    write_city_tiles,
 )
 from test_terrain_fetch import BOSTON, JAPAN, NOW, box_of, run, settings_text, slope
 from tile_bake_fixture import settings_file, shipped_settings
@@ -144,11 +148,14 @@ def bake(
     **tiles: Any,
 ) -> Path:
     areas = write_areas(tmp_path, area)
+    settings_path = bake_file(tmp_path, **tiles)
+    city = BakeSettings.from_mapping(tomllib.loads(settings_path.read_text(encoding="utf-8")))
+    write_city_tiles(tmp_path / "baked", area, city.tiles, city.unit_m)
     return run_terrain_bake(
         area.key,
         tmp_path,
         terrain or settings(server),
-        bake_file(tmp_path, **tiles),
+        settings_path,
         log=lambda _: None,
         areas_dir=areas,
         chunk=chunk,
@@ -276,11 +283,13 @@ def test_other_chunk_size(server: TileServer, tmp_path: Path) -> None:
     fetch(server, tmp_path, WIDE)
     folder = bake(server, tmp_path, WIDE, chunk=2)
     small = {
-        p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (folder / "tiles").glob("*")
+        p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in (folder / "tiles").glob("*.terrain.parquet")
     }
     folder = bake(server, tmp_path, WIDE, chunk=8)
     large = {
-        p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (folder / "tiles").glob("*")
+        p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in (folder / "tiles").glob("*.terrain.parquet")
     }
     assert small == large and len(small) == 100
 
@@ -299,7 +308,7 @@ def test_spacing_that_does_not_divide_the_tile(server: TileServer, tmp_path: Pat
     ):
         bake(server, tmp_path, JAPAN, terrain=terrain)
     assert server.requests == []
-    assert not (tmp_path / "baked").exists()
+    assert not list((tmp_path / "baked").rglob("*.terrain.parquet"))
 
 
 def test_difference_found(
@@ -420,11 +429,12 @@ def test_set_baked_with_another_tile_edge(server: TileServer, tmp_path: Path) ->
     fetch(server, tmp_path, JAPAN)
     folder = bake(server, tmp_path, JAPAN)
     before = (folder / "index.json").read_bytes()
-    terrain_before = {p.name: p.read_bytes() for p in (folder / "tiles").glob("*")}
+    terrain_before = {p.name: p.read_bytes() for p in (folder / "tiles").glob("*.terrain.parquet")}
     with pytest.raises(CliError, match=r"tile edge \(size_m\) 100\.0.*50\.0"):
         bake(server, tmp_path, JAPAN, size_m=50.0)
     assert (folder / "index.json").read_bytes() == before
-    assert {p.name: p.read_bytes() for p in (folder / "tiles").glob("*")} == terrain_before
+    after = {p.name: p.read_bytes() for p in (folder / "tiles").glob("*.terrain.parquet")}
+    assert after == terrain_before
 
 
 def test_two_bakes_give_the_same_bytes(server: TileServer, tmp_path: Path) -> None:
@@ -452,7 +462,7 @@ def test_tile_changed_after_the_fetch(server: TileServer, tmp_path: Path) -> Non
     tile.write_bytes(tile.read_bytes() + b"x")
     with pytest.raises(CliError, match=tile.name):
         bake(server, tmp_path, JAPAN)
-    assert not (tmp_path / "baked").exists()
+    assert not list((tmp_path / "baked").rglob("*.terrain.parquet"))
 
 
 def test_no_terrain_fetched(server: TileServer, tmp_path: Path) -> None:
@@ -589,10 +599,12 @@ def test_another_fetch_date(server: TileServer, tmp_path: Path) -> None:
     )
     bake(server, tmp_path, JAPAN, mode="grid")
     strip = tmp_path / "baked" / "grid" / "139"
-    before = {p.name: p.read_bytes() for p in strip.iterdir()}
+    terrain = [p for p in strip.iterdir() if not p.name.endswith(".city.parquet")]
+    before = {p.name: p.read_bytes() for p in terrain}
     with pytest.raises(CliError, match="fetch date '2099-01-02'.*'2099-01-03'"):
         bake(server, tmp_path, NEXT, mode="grid")
-    assert {p.name: p.read_bytes() for p in strip.iterdir()} == before
+    after = [p for p in strip.iterdir() if not p.name.endswith(".city.parquet")]
+    assert {p.name: p.read_bytes() for p in after} == before
 
 
 # ------------------------------------------------------------------------------- join
@@ -689,6 +701,296 @@ def test_join_in_the_bake_without_keeping_the_tiles(server: TileServer, tmp_path
     assert (tmp_path / "baked" / f"{JAPAN.key}.terrain.NOTICE.txt").is_file()
     folder = tmp_path / "baked" / JAPAN.key
     assert not folder.exists() or not list(folder.rglob("*.terrain.parquet"))
+
+
+# ------------------------------------------------------------------- anchor points
+
+
+def deck_in(baked: Path, area: Area, tiles: TileSettings, tile: tuple[int, int], dx: int) -> Any:
+    """Tile `tile` of the area's city files in `baked` replaced by a deck cut off the ground at
+    its east border, its anchor `dx` units east of the cut; the other tiles empty. Returns the
+    anchor's grid cell of 5 m and the tile grid."""
+    write_city_tiles(baked, area, tiles)
+    [(grid, _)] = area_tiles(area, tiles, 0.1)
+    folder = set_folder(baked, area.key) if tiles.mode == "point" else baked / "grid" / "139"
+    path = folder / relative_tile(tiles.mode, tile[0], tile[1], CITY)
+    path.write_bytes(deck_tile_bytes(grid, tile[0], tile[1], (10 * abs(dx), dx, 0)))
+    x0, y0 = grid.corner(*tile)
+    return ((x0 + grid.edge + dx) // 50, (y0 + grid.edge // 2) // 50), grid
+
+
+def points_of(terrain: Any, cell: tuple[int, int]) -> tuple[list[int], list[str]]:
+    """The heights and source keys of a cell's four grid points in a terrain tile's grid."""
+    i0, j0 = terrain.header["first_point"]
+    keys = key_grid(terrain)
+    out_h, out_k = [], []
+    for di, dj in ((0, 0), (1, 0), (0, 1), (1, 1)):
+        r, c = cell[1] + dj - j0, cell[0] + di - i0
+        out_h.append(int(terrain.heights[r, c]))
+        out_k.append(str(keys[r, c]))
+    return out_h, out_k
+
+
+def anchor_points_of(terrain: Any) -> tuple[list[int], list[str | None]]:
+    """A terrain header's anchor heights and their source keys ('' without data, None where
+    no terrain is baked)."""
+    names = [""] + [s["key"] for s in terrain.header["sources"]]
+    return terrain.header["anchor_heights"], [
+        names[s] if s >= 0 else None for s in terrain.header["anchor_sources"]
+    ]
+
+
+POINT_TILES = TileSettings(size_m=TILE_M)
+
+
+def test_anchor_inside_the_area(server: TileServer, tmp_path: Path) -> None:
+    """Scenarios: Anchor inside the area; Anchor in the neighbouring tile (a bake)."""
+    serve_japan(server)
+    fetch(server, tmp_path, JAPAN)
+    cell, _ = deck_in(tmp_path / "baked", JAPAN, POINT_TILES, (-1, 0), 300)
+    folder = bake(server, tmp_path, JAPAN)
+    found = tiles_in(folder)
+    west, east = found[(-1, 0)], found[(0, 0)]
+    assert west.header["anchor_cells"] == list(cell)
+    assert anchor_points_of(west) == points_of(east, cell)
+    others = [t for k, t in found.items() if k != (-1, 0)]
+    assert all("anchor_cells" not in t.header for t in others)
+    report = json.loads((folder / "terrain.report.json").read_text(encoding="utf-8"))
+    assert report["points"]["around_anchors"] == 4
+
+
+def grid_pair(server: TileServer, tmp_path: Path) -> tuple[Path, Any, tuple[int, int], Any]:
+    """Tokyo's tiny area and the area east of it in one strip, with their city tiles and
+    terrain fetched (each over its own tiles): the strip folder, the tile settings, the tile
+    of the tiny area at its east edge and the tile of the next area east of it."""
+    serve_japan(server, (139.7490, 35.6795, 139.7560, 35.6820))
+    grid_tiles = TileSettings(mode="grid", size_m=TILE_M)
+    baked = tmp_path / "baked"
+    [(_, cells)] = area_tiles(JAPAN, grid_tiles, 0.1)
+    [(_, next_cells)] = area_tiles(NEXT, grid_tiles, 0.1)
+    write_city_tiles(baked, NEXT, grid_tiles)
+    write_city_tiles(baked, JAPAN, grid_tiles)
+    east = max(cells)
+    beyond = (east[0] + 1, east[1])
+    assert beyond in next_cells and beyond not in cells
+    run(server, tmp_path, [JAPAN], tiles=grid_tiles)
+    run(server, tmp_path, [NEXT], tiles=grid_tiles)
+    return baked / "grid" / "139", grid_tiles, east, beyond
+
+
+def test_anchor_in_another_areas_tile(server: TileServer, tmp_path: Path) -> None:
+    """Scenario: Anchor in another area's tile: the tiny area's edge tile holds a deck whose
+    anchor lies 60 m into the next area's tile; its four points are those of the next area's
+    terrain tile (here the tiny area's fetch covers them too; `far_pair` puts an anchor past
+    it)."""
+    strip, grid_tiles, east, beyond = grid_pair(server, tmp_path)
+    bake(server, tmp_path, NEXT, mode="grid")
+    cell, _ = deck_in(tmp_path / "baked", JAPAN, grid_tiles, east, 600)
+    bake(server, tmp_path, JAPAN, mode="grid")
+    near = read_terrain(strip / relative_tile("grid", east[0], east[1], ".terrain.parquet"))
+    there = read_terrain(strip / relative_tile("grid", beyond[0], beyond[1], ".terrain.parquet"))
+    assert near.header["anchor_cells"] == list(cell)
+    assert anchor_points_of(near) == points_of(there, cell)
+
+
+def test_neighbour_area_baked_later(server: TileServer, tmp_path: Path) -> None:
+    """Scenario: Neighbour area baked later: the tiny area's terrain baked while its edge tile
+    has no anchor beyond; the next area's city bake completes that seam (the deck's anchor in
+    its tile), and its terrain bake brings the tiny area's terrain tile up to date, only its
+    header changed."""
+    strip, grid_tiles, east, beyond = grid_pair(server, tmp_path)
+    bake(server, tmp_path, JAPAN, mode="grid")
+    path = strip / relative_tile("grid", east[0], east[1], ".terrain.parquet")
+    before = path.read_bytes()
+    assert "anchor_cells" not in read_terrain(before).header
+    # the seams of the next area's city bake: the edge tile's deck now holds its anchor
+    cell, _ = deck_in(tmp_path / "baked", JAPAN, grid_tiles, east, 600)
+    bake(server, tmp_path, NEXT, mode="grid")
+    after = read_terrain(path)
+    there = read_terrain(strip / relative_tile("grid", beyond[0], beyond[1], ".terrain.parquet"))
+    assert after.header["anchor_cells"] == list(cell)
+    assert anchor_points_of(after) == points_of(there, cell)
+    now = path.read_bytes()
+    start = len(before) - 8 - int.from_bytes(before[-8:-4], "little")
+    assert now[:start] == before[:start]  # only its header written again
+    index = json.loads((strip / "index.json").read_text(encoding="utf-8"))
+    entry = next(e for e in index["terrain"]["tiles"] if (e["i"], e["j"]) == east)
+    assert entry["sha256"] == hashlib.sha256(now).hexdigest()
+
+
+# a tiny box 3 km east of the tiny area in Tokyo, past its terrain fetch
+FAR = Area(
+    "far-tokyo",
+    "A tiny box 3 km east of the first",
+    Box(139.7835, 35.6800, 139.7855, 35.6815),
+    (139.7845, 35.68075),
+    (150.0, 120.0),
+)
+
+
+def far_pair(
+    server: TileServer, tmp_path: Path
+) -> tuple[Path, tuple[int, int], tuple[int, int], tuple[int, int]]:
+    """The tiny area and the far one in one strip with their city tiles and terrain fetched,
+    the tiny area's edge tile holding a deck whose anchor lies in the far area's first tile,
+    past the tiny area's fetch: the strip folder, the edge tile, the anchor's cell and the
+    far area's tile that holds it."""
+    serve_japan(server, (139.7490, 35.6795, 139.7870, 35.6820))
+    grid_tiles = TileSettings(mode="grid", size_m=TILE_M)
+    baked = tmp_path / "baked"
+    [(grid, cells)] = area_tiles(JAPAN, grid_tiles, 0.1)
+    [(far_grid, far_cells)] = area_tiles(FAR, grid_tiles, 0.1)
+    assert far_grid.strip == grid.strip
+    write_city_tiles(baked, FAR, grid_tiles)
+    east = max(cells)
+    target = min(c for c in far_cells if c[1] == east[1])
+    dx = (target[0] - east[0] - 1) * grid.edge + grid.edge // 2
+    cell, _ = deck_in(baked, JAPAN, grid_tiles, east, dx)
+    run(server, tmp_path, [JAPAN], tiles=grid_tiles)
+    run(server, tmp_path, [FAR], tiles=grid_tiles)
+    return baked / "grid" / str(grid.strip), east, cell, target
+
+
+def test_anchor_where_no_terrain_is_baked(server: TileServer, tmp_path: Path) -> None:
+    """Scenarios: Anchor where no terrain is baked; Neighbour's terrain baked later: the tiny
+    area's edge tile holds a deck landing in a tile of the far area, whose terrain is not
+    baked and which the tiny area's fetch does not cover; the bake goes on with the anchor's
+    four points without data, and the far area's terrain bake fills them in, only the header
+    of the tiny area's tile written again."""
+    strip, east, cell, beyond = far_pair(server, tmp_path)
+    bake(server, tmp_path, JAPAN, mode="grid")
+    path = strip / relative_tile("grid", east[0], east[1], ".terrain.parquet")
+    before = path.read_bytes()
+    near = read_terrain(before)
+    assert near.header["anchor_cells"] == list(cell)
+    assert anchor_points_of(near) == ([0, 0, 0, 0], [None, None, None, None])
+    assert near.header["anchor_sources"] == [-1, -1, -1, -1]
+    report = json.loads((strip / "terrain.report.json").read_text(encoding="utf-8"))
+    assert report["anchor_cells_without_terrain"] == 1
+    bake(server, tmp_path, FAR, mode="grid")
+    there = read_terrain(strip / relative_tile("grid", beyond[0], beyond[1], ".terrain.parquet"))
+    now = path.read_bytes()
+    assert anchor_points_of(read_terrain(now)) == points_of(there, cell)
+    start = len(before) - 8 - int.from_bytes(before[-8:-4], "little")
+    assert now[:start] == before[:start]  # only its header written again
+    entry = next(e for e in index_of(strip)["terrain"]["tiles"] if (e["i"], e["j"]) == east)
+    assert entry["sha256"] == hashlib.sha256(now).hexdigest()
+    report = json.loads((strip / "terrain.report.json").read_text(encoding="utf-8"))
+    assert report["anchor_cells_without_terrain"] == 0
+    assert report["tiles_brought_up_to_date"] == 1
+
+
+def test_anchor_from_a_source_this_fetch_lacks(server: TileServer, tmp_path: Path) -> None:
+    """Scenario: Anchor from a source this fetch lacks: the far area's terrain tile names its
+    sources otherwise than the tiny area's fetch; the tiny area's edge tile takes the anchor's
+    points with those sources, lists them with `points` 0 and credits them."""
+    from citybake_cli.terrain_bake import attribution_of
+    from citymap.terrain import HEADER_KEY as TERRAIN_KEY
+    from citymap.writer import rewrite_header
+
+    strip, east, cell, beyond = far_pair(server, tmp_path)
+    bake(server, tmp_path, FAR, mode="grid")
+    there_path = strip / relative_tile("grid", beyond[0], beyond[1], ".terrain.parquet")
+    data = there_path.read_bytes()
+    sources = [dict(s) for s in read_terrain(data).header["sources"]]
+    for n, source in enumerate(sources):
+        source.update(key=f"elsewhere-{n}", name=f"Elsewhere {n}", credit=f"Elsewhere data {n}")
+    changes = {"sources": sources, "attribution": attribution_of(sources)}
+    there_path.write_bytes(rewrite_header(data, changes, TERRAIN_KEY))
+    bake(server, tmp_path, JAPAN, mode="grid")
+    near = read_terrain(strip / relative_tile("grid", east[0], east[1], ".terrain.parquet"))
+    heights, keys = anchor_points_of(near)
+    assert (heights, keys) == points_of(read_terrain(there_path), cell)
+    assert keys and all(k is not None and k.startswith("elsewhere-") for k in keys)
+    listed = {s["key"]: s for s in near.header["sources"]}
+    for key in set(keys):
+        assert listed[key]["points"] == 0
+        assert listed[key]["credit"] in near.header["attribution"]
+
+
+def test_anchor_past_the_fetch_in_a_point_set(server: TileServer, tmp_path: Path) -> None:
+    """A point set whose city tile holds an anchor past its terrain fetch (3 km past the area):
+    the bake goes on, the anchor's points without data."""
+    serve_japan(server)
+    fetch(server, tmp_path, JAPAN)
+    cell, _ = deck_in(tmp_path / "baked", JAPAN, POINT_TILES, (0, 0), 30_000)
+    folder = bake(server, tmp_path, JAPAN)
+    tile = read_terrain(folder / "tiles" / "0_0.terrain.parquet")
+    assert tile.header["anchor_cells"] == list(cell)
+    assert anchor_points_of(tile) == ([0, 0, 0, 0], [None, None, None, None])
+
+
+def test_terrain_baked_before_the_city(server: TileServer, tmp_path: Path) -> None:
+    """Scenario: Terrain baked before the city."""
+    serve_japan(server)
+    fetch(server, tmp_path, JAPAN)
+    with pytest.raises(CliError, match=r"tiny-tokyo.*`citybake bake tiny-tokyo`"):
+        run_terrain_bake(
+            JAPAN.key,
+            tmp_path,
+            settings(server),
+            bake_file(tmp_path),
+            log=lambda _: None,
+            areas_dir=write_areas(tmp_path, JAPAN),
+        )
+    assert not (tmp_path / "baked").exists() or not list((tmp_path / "baked").rglob("*.parquet"))
+
+
+def test_city_tiles_removed_by_the_bakes_join(server: TileServer, tmp_path: Path) -> None:
+    """Scenario: City tiles removed by the bake's join: the terrain tiles hold no anchor, the
+    joined terrain file samples the joined city file's anchor from the fetch, as a terrain
+    tile beside the city tile would hold it."""
+    west, south, east, north = box_of(JAPAN)
+    serve_japan(server, (west, south, east + 0.005, north))
+    # the set as the bake leaves it with its tiles: the deck's tile holds the anchor
+    kept = tmp_path / "kept"
+    kept.mkdir()
+    # the deck's anchor 30 m east of the area, inside the fetch's sampling margin
+    cell, grid = deck_in(kept / "baked", JAPAN, POINT_TILES, (0, 0), 300)
+    run(server, kept, [JAPAN], tiles=POINT_TILES)
+    beside = read_terrain(bake(server, kept, JAPAN) / "tiles" / "0_0.terrain.parquet")
+    # the same area whose city tiles the join removed: its joined city file alone
+    baked = tmp_path / "baked"
+    baked.mkdir()
+    tiles = [(-1, -1), (0, -1), (-1, 0), (0, 0)]
+    (baked / f"{JAPAN.key}.city.parquet").write_bytes(
+        joined_deck_bytes(grid, tiles, 0, 0, (3000, 300, 0))
+    )
+    run(server, tmp_path, [JAPAN], tiles=POINT_TILES)
+    path = run_terrain_bake(
+        JAPAN.key,
+        tmp_path,
+        settings(server),
+        bake_file(tmp_path, output={"join": True, "keep_tiles": False}),
+        log=lambda _: None,
+        areas_dir=write_areas(tmp_path, JAPAN),
+    )
+    joined = read_terrain(path)
+    assert joined.header["anchor_cells"] == list(cell)
+    assert anchor_points_of(joined) == anchor_points_of(beside)
+    assert not list(baked.rglob("*.terrain.parquet"))[1:]  # the joined file alone
+
+
+def test_joined_terrain_of_a_viaduct_leaving_the_set(server: TileServer, tmp_path: Path) -> None:
+    """Scenario: Viaduct leaving the set (the joined terrain file): the anchor of the joined
+    city file's cut end at the east border, as its east terrain tile holds it."""
+    west, south, east, north = box_of(JAPAN)
+    serve_japan(server, (west, south, east + 0.005, north))
+    baked = tmp_path / "baked"
+    cell, grid = deck_in(baked, JAPAN, POINT_TILES, (0, 0), 300)
+    run(server, tmp_path, [JAPAN], tiles=POINT_TILES)
+    folder = bake(server, tmp_path, JAPAN)
+    tiles = [(-1, -1), (0, -1), (-1, 0), (0, 0)]
+    (baked / f"{JAPAN.key}.city.parquet").write_bytes(
+        joined_deck_bytes(grid, tiles, 0, 0, (3000, 300, 0))
+    )
+    path = join_terrain(baked, JAPAN.key, "point", settings(server), *_table(), log=lambda _: None)
+    joined = read_terrain(path)
+    tile = read_terrain(folder / "tiles" / "0_0.terrain.parquet")
+    assert joined.header["anchor_cells"] == tile.header["anchor_cells"] == list(cell)
+    assert anchor_points_of(joined) == anchor_points_of(tile)
+    names = {s["key"]: s["points"] for s in joined.header["sources"]}
+    assert set(anchor_points_of(joined)[1]) <= set(names)
 
 
 def test_terrain_tiles_removed_keep_the_city_part(server: TileServer, tmp_path: Path) -> None:

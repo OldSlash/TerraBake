@@ -16,6 +16,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from citymap.errors import CitymapError
+from citymap.footer import replace_key_value
 from citymap.schema import (
     COMMON_FIELDS,
     DEFAULT_ZSTD_LEVEL,
@@ -27,11 +28,18 @@ from citymap.schema import (
     NULLABLE_COLUMNS,
     PIECE_NAMES,
     REQUIRED_HEADER,
+    anchorless_rows_count_error,
+    anchorless_rows_error,
+    cut_anchors_count_error,
+    cut_anchors_error,
+    cut_ends_off_ground,
     layer_name,
     tile_error,
     tile_grid_error,
 )
 from citymap.types import LayerArrays
+
+SEGMENT_CODE = 2
 
 
 @dataclass(frozen=True)
@@ -82,8 +90,15 @@ def _check_header(header: Mapping[str, Any], zstd_level: int) -> None:
     missing = [k for k in REQUIRED_HEADER if k not in header]
     if missing:
         raise CitymapError(f"header fields missing: {', '.join(missing)}")
-    # a tile file's `tile` and a joined file's `tile_grid` as the readers check them
-    problem = tile_grid_error(dict(header)) or tile_error(dict(header))
+    # a tile file's `tile`, a joined file's `tile_grid`, `cut_anchors` and `anchorless_rows`
+    # as the readers check them
+    given = dict(header)
+    problem = (
+        tile_grid_error(given)
+        or tile_error(given)
+        or cut_anchors_error(given)
+        or anchorless_rows_error(given)
+    )
     if problem is not None:
         raise CitymapError(problem)
     _check_level(zstd_level)
@@ -292,6 +307,10 @@ class CityWriter:
         self.groups: list[dict[str, int]] = []
         self._codes = [layer.code for layer in self.layers]
         self._written: set[tuple[int, int]] = set()
+        self._off_ground = 0  # cut ends off the ground of the segment layer written
+        # the cut codes of the segment layer's rows written, in file order
+        self._cut_start: list[int] = []
+        self._cut_end: list[int] = []
 
     def write(self, layer: LayerArrays) -> None:
         """Features of one layer, in file order, grouped by block; a block of a layer may
@@ -301,6 +320,16 @@ class CityWriter:
         if self.groups and layer.code < self.groups[-1]["layer"]:
             raise CitymapError("layers must come in order of their code")
         _check(layer)
+        if layer.code == SEGMENT_CODE and "cut_start" in layer.columns:
+            zs = layer.lists.get("zs")
+            self._off_ground += cut_ends_off_ground(
+                layer.columns["cut_start"],
+                layer.columns["cut_end"],
+                None if zs is None else zs.offsets,
+                None if zs is None else zs.values,
+            )
+            self._cut_start += [int(v) for v in layer.columns["cut_start"]]
+            self._cut_end += [int(v) for v in layer.columns["cut_end"]]
         for start, end in _runs(layer.block):
             block = int(layer.block[start])
             if (layer.code, block) in self._written:
@@ -327,6 +356,12 @@ class CityWriter:
         """Put the header with the row group list into the file's footer and finish the
         file; return the header as written."""
         _check_header(header, self.zstd_level)
+        given = dict(header)
+        problem = cut_anchors_count_error(given, self._off_ground) or anchorless_rows_count_error(
+            given, self._cut_start, self._cut_end
+        )
+        if problem is not None:
+            raise CitymapError(problem)
         full = dict(header)
         full["format"] = FORMAT
         full["format_version"] = FORMAT_VERSION
@@ -338,6 +373,38 @@ class CityWriter:
         self._writer.add_key_value_metadata({HEADER_KEY: json.dumps(full, sort_keys=True).encode()})
         self._writer.close()
         return full
+
+
+def file_header(data: bytes, key: bytes = HEADER_KEY) -> tuple[dict[str, Any], bytes]:
+    """The header of a file written by this package as it stands in its footer: the parsed
+    object and its bytes."""
+    metadata = pq.ParquetFile(pa.BufferReader(data)).metadata.metadata or {}
+    raw = metadata.get(key)
+    if raw is None:
+        raise CitymapError(f"the file holds no {key.decode()!r} header")
+    return json.loads(raw), bytes(raw)
+
+
+def rewrite_header(
+    data: bytes, changes: Mapping[str, Any | None], key: bytes = HEADER_KEY
+) -> bytes:
+    """A file's bytes with header fields set (a value of None leaves the field out) and only
+    its footer written again: the bytes of a file written whole with that header. The caller
+    answers for the fields' agreement with the file's layers."""
+    header, raw = file_header(data, key)
+    for name, value in changes.items():
+        if value is None:
+            header.pop(name, None)
+        else:
+            header[name] = value
+    if key == HEADER_KEY:
+        problem = cut_anchors_error(header) or anchorless_rows_error(header)
+        if problem is not None:
+            raise CitymapError(problem)
+    text = json.dumps(header, sort_keys=True).encode()
+    if text == raw:
+        return data
+    return replace_key_value(data, key, raw, text)
 
 
 def city_bytes(

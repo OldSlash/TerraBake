@@ -27,7 +27,7 @@ import { WATER_LINE_KINDS } from './reader.js'
 import { parseParams, findView, cameraPose, layerDrawn, checkTerrainStep, checkTileStep, terrainMismatch, treeGrid } from './params.js'
 import { forwardOf, inverseOf } from './projection.js'
 import { bakeServerInfo, showPanel } from './panel.js'
-import { readTerrain, terrainTileMismatch } from './terrain.js'
+import { readTerrain, terrainTileMismatch, terrainAnchorProblem } from './terrain.js'
 import { Ground, cutToGround, liftToGround, buildingBases, segmentBases, levelLine, mergeTerrainTiles, terrainBorderProblem, LEVEL, FACE_COLOUR } from './drape.js'
 import { markingGeometry } from './markings.js'
 import { HEIGHT_SOURCES } from './reader.js'
@@ -417,13 +417,17 @@ function keyboardFlight (camera, controls, onMove) {
   }
 }
 
-// The terrain file named by ?terrain=, checked against the city file it is to lie under.
-async function loadTerrain (params, header) {
+// The terrain file named by ?terrain=, checked against the city file it is to lie under:
+// its system and extent, and the cells of the anchors beyond the city file's cuts.
+async function loadTerrain (params, city) {
+  const header = city.header
   const response = await fetch(params.terrain)
   if (!response.ok) throw new Error(`cannot load the terrain file ${params.terrain}: HTTP ${response.status}`)
   const terrain = await readTerrain(await response.arrayBuffer())
   const field = terrainMismatch(header, terrain.header)
   if (field) throw new Error(`the terrain file ${params.terrain} does not belong to this city file: ${field} differs`)
+  const anchors = terrainAnchorProblem(city, terrain.header)
+  if (anchors) throw new Error(`the terrain file ${params.terrain} does not answer its city file's anchors (${anchors}); bake the terrain again with \`citybake bake-terrain\``)
   checkTerrainStep(params.terrainStep, terrain.header.cell_m)
   return terrain
 }
@@ -453,6 +457,8 @@ async function loadTerrainTiles (link, set, chosen, cities, step, held = new Map
     }
     const field = terrainTileMismatch(terrain.header, cities[n].header)
     if (field) throw new SetError(`the terrain tile ${file} does not belong to its city tile: ${field} differs`)
+    const anchors = terrainAnchorProblem(cities[n], terrain.header)
+    if (anchors) throw new SetError(`the terrain tile ${file} does not answer the anchors of its city tile (${anchors}); bake the terrain again with \`citybake bake-terrain\``)
     checkTerrainStep(step, terrain.header.cell_m)
     return { i: entry.i, j: entry.j, terrain, credit: item.credit }
   }))
@@ -918,7 +924,7 @@ async function main () {
     surface = new Ground(mergeTerrainTiles(terrainTiles, index.sizeM), params.terrainStep, originM(origin))
     state.terrain = setTerrainState(params.file, index, terrainTiles)
   } else if (params.terrain) {
-    const terrain = await loadTerrain(params, header)
+    const terrain = await loadTerrain(params, cities[0])
     surface = new Ground(terrain, params.terrainStep, originM(origin))
     state.terrain = { file: params.terrain, sources: terrain.header.sources.map(s => s.key) }
   }

@@ -235,9 +235,16 @@ def test_ramp_from_outside_the_area(ramps: dict[str, Any]) -> None:
     # the ramp of 39 m at 3.5 % starts 1 114 m before the viaduct, at x = 886 m: at the
     # area's edge it is 114 m along
     assert edge.zs[-1] / 10 == pytest.approx(114.3 * 0.035, abs=0.5)
-    small = hashes(ramps["small"] / "tiles", "0_0.*")
-    large = hashes(ramps["large"] / "tiles", "0_0.*")
-    assert small == large  # as deep inside a larger area
+    # as deep inside a larger area, but for the anchor at its seam: the small area holds no
+    # tile beyond its edge, the large one the viaduct's landing
+    from citybake_cli.tile_bake import same_but_seams
+
+    small = (ramps["small"] / "tiles" / "0_0.city.parquet").read_bytes()
+    large = (ramps["large"] / "tiles" / "0_0.city.parquet").read_bytes()
+    assert same_but_seams(small, large)
+    assert hashes(ramps["small"] / "tiles", "0_0.sources.*") == hashes(
+        ramps["large"] / "tiles", "0_0.sources.*"
+    )
 
 
 def test_heights_before_clipping(ramps: dict[str, Any]) -> None:

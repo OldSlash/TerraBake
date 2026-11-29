@@ -6,14 +6,16 @@ rows whose box overlaps the chunk's tiles widened by the margin are read, and th
 every other type whose box overlaps the tiles (`citybake_cli.raw_read`); `citybake.pipeline`
 bakes them into the chunk's tiles. Every tile is encoded and written with its side file of
 sources (and with `--ids` its id file) into a partial folder; the outcomes, figures, credits
-and sizes of the chunks are put together as they come. When every chunk is done the set's
-previous city files are replaced by the new ones, and then the common fields and the city
-part of `index.json`; terrain files and the index's other parts stay. A failure leaves the
-set or strip folder as it was and no partial folder behind.
+and sizes of the chunks are put together as they come. When every chunk is done the anchors
+at the seams are completed over every tile of the output folder (`SetBake.complete_seams`),
+only the header of a tile whose anchors change written again; then the set's previous city
+files are replaced by the new ones, and then the common fields and the city part of
+`index.json`; terrain files and the index's other parts stay. A failure leaves the set or
+strip folder as it was and no partial folder behind.
 
-What a tile holds depends on its square, the fetch and the settings alone; nothing of the run
-(the margin, the chunk size, the output choice, the layers, times) goes into a tile. Nothing
-runs in parallel, and every order is fixed, so the same fetch, area file and settings give
+What a tile holds depends on its square, the fetch, the settings and the tiles baked around
+it alone; nothing of the run (the margin, the chunk size, the output choice, the layers,
+times) goes into a tile. Every order is fixed, so the same fetch, area file and settings give
 the same bytes on every run.
 """
 
@@ -57,9 +59,21 @@ from citybake.pipeline import (
     credited,
     deduplicated,
     finish_polygon_figures,
+    tile_id,
 )
 from citybake.settings import BakeSettings
 from citybake.tiles import TileGrid
+from citybake.tiles.seams import (
+    Piece,
+    TileId,
+    header_changes,
+    merged_fields,
+    open_ends,
+    pieces_of,
+    resolve,
+    tile_fields,
+    tiles_across,
+)
 from citybake.tiles.tiling import POLYGON_LAYERS
 from citybake.timing import StepTimer
 from citybake_cli import __version__
@@ -75,6 +89,12 @@ from citybake_cli.raw_read import (
     raw_from_table,
     read_region,
     region_box,
+)
+from citybake_cli.terrain_bake import (
+    TERRAIN_NOTICE,
+    TERRAIN_PART,
+    answer_city_tiles,
+    terrain_part_after_headers,
 )
 from citybake_cli.tile_set import (
     CITY,
@@ -98,8 +118,9 @@ from citybake_cli.tile_set import (
     write_index_streamed,
 )
 from citybake_cli.warning import Chunk, area_chunks, warn
-from citymap import city_bytes
-from citymap.schema import HEADER_KEY, layer_name
+from citymap import CitymapError, city_bytes, read_city
+from citymap.schema import ANCHORLESS_ROWS, CUT_ANCHORS, HEADER_KEY, layer_name
+from citymap.writer import file_header, rewrite_header
 
 ODBL_URL = "https://opendatacommons.org/licenses/odbl/1-0/"
 DBCL_URL = "https://opendatacommons.org/licenses/dbcl/1-0/"
@@ -349,6 +370,12 @@ class SizeTotals:
     layers: dict[str, dict[str, Any]] = field(default_factory=dict)
     tile_bytes: list[int] = field(default_factory=list)
     empty: int = 0
+
+    def resize(self, before: int, after: int) -> None:
+        """A tile whose header was written again: its bytes `before` and `after`."""
+        self.file_bytes += after - before
+        self.header_bytes += after - before
+        self.tile_bytes[self.tile_bytes.index(before)] = after
 
     def add(self, figures: Mapping[str, Any], sources: int, features: int) -> None:
         self.file_bytes += int(figures["file_bytes"])
@@ -625,6 +652,23 @@ def _mib(value: int | None) -> str:
     return "unknown" if value is None else f"{value / 2**20:.0f} MiB"
 
 
+def _footer_start(data: bytes) -> int:
+    return len(data) - 8 - int.from_bytes(data[-8:-4], "little")
+
+
+def same_but_seams(old: bytes, new: bytes) -> bool:
+    """Whether two city files are one tile whose seams may differ: the same bytes before
+    the footer and the same header but for `cut_anchors` and `anchorless_rows`."""
+    if old[: _footer_start(old)] != new[: _footer_start(new)]:
+        return False
+    a, _ = file_header(old)
+    b, _ = file_header(new)
+    for header in (a, b):
+        header.pop(CUT_ANCHORS, None)
+        header.pop(ANCHORLESS_ROWS, None)
+    return a == b
+
+
 @dataclass
 class EncodedTile:
     """A tile encoded: its file's and side file's bytes, its id file's text (with ids), and
@@ -691,6 +735,7 @@ class ChunkWork:
     arrow_peak: int
     traced: dict[str, int]
     worker: dict[str, Any] | None
+    seams: list[Piece] = field(default_factory=list)
 
 
 def work_chunk(job: ChunkJob, number: int, timer: StepTimer) -> ChunkWork:
@@ -729,6 +774,7 @@ def work_chunk(job: ChunkJob, number: int, timer: StepTimer) -> ChunkWork:
         int(pool.max_memory() or 0),
         {},
         None,
+        result.seams,
     )
 
 
@@ -802,6 +848,15 @@ class SetBake:
     boxes: ReadBoxes | None = None
     store: FigureStore | None = None
     worker_peaks: dict[int, dict[str, Any]] = field(default_factory=dict)
+    # the seams: the pieces of the bake's tiles with a cut end off the ground, each tile's
+    # `cut_anchors` and `anchorless_rows` as written, the grid tiles its strip already holds
+    # (checked once the seams are complete), and the strip's other tiles the seams rewrote
+    pieces: list[Piece] = field(default_factory=list)
+    seam_fields: dict[TileId, tuple[list[int], list[int]]] = field(default_factory=dict)
+    held: list[tuple[TileGrid, TileId, Path]] = field(default_factory=list)
+    others: dict[TileId, dict[str, Any]] = field(default_factory=dict)
+    # in a strip, the terrain tiles whose anchors the bake brought up to date: their bytes
+    terrain: dict[TileId, bytes] = field(default_factory=dict)
 
     @property
     def mode(self) -> str:
@@ -846,8 +901,8 @@ class SetBake:
 
     def place_tile(self, grid: TileGrid, tile: EncodedTile) -> None:
         """Write an encoded tile, its side file and its id file into the partial folder and
-        account for it; in grid mode, stop when the strip already holds the tile with other
-        bytes."""
+        account for it; in grid mode, note a tile the strip already holds, to check once the
+        seams are complete."""
         from citybake_cli.bake import size_figures
 
         data, side = tile.data, tile.side
@@ -856,13 +911,7 @@ class SetBake:
         if self.mode == "grid":
             held = self.final_tile_dir(grid) / (stem + CITY)
             if held.is_file():
-                other = hashlib.sha256(held.read_bytes()).hexdigest()
-                if other != digest:
-                    raise CliError(
-                        f"strip {grid.strip}: tile {stem} baked for area {self.area.key} has "
-                        f"SHA-256 {digest}, and the strip holds it with SHA-256 {other} in "
-                        f"{held}; a grid tile must have the same bytes from every area"
-                    )
+                self.held.append((grid, tile_id(grid, tile.i, tile.j), held))
         target = self.tile_dir(grid)
         target.mkdir(parents=True, exist_ok=True)
         (target / (stem + CITY)).write_bytes(data)
@@ -872,6 +921,10 @@ class SetBake:
         vertices, features = tile.vertices, tile.features
         metadata = pq.ParquetFile(pa.BufferReader(data)).metadata.metadata or {}
         written_header = json.loads(metadata[HEADER_KEY])
+        self.seam_fields[tile_id(grid, tile.i, tile.j)] = (
+            list(written_header.get(CUT_ANCHORS, [])),
+            list(written_header.get(ANCHORLESS_ROWS, [])),
+        )
         self.sizes.add(
             size_figures(data, vertices, features, written_header),
             len(side),
@@ -933,6 +986,7 @@ class SetBake:
         job = self.job(chunks)
         if self.workers > 1:
             self._in_workers(job, chunks, timer)
+            self.complete_seams(timer)
             return self._report(chunks, timer, time.perf_counter() - started, estimates)
         tracing = self.trace_memory and not tracemalloc.is_tracing()
         if tracing:
@@ -948,7 +1002,161 @@ class SetBake:
             if tracing:
                 tracemalloc.stop()
             pa.set_memory_pool(previous)
+        self.complete_seams(timer)
         return self._report(chunks, timer, time.perf_counter() - started, estimates)
+
+    # --------------------------------------------------------------------- the seams
+
+    def complete_seams(self, timer: StepTimer) -> None:
+        """Give every cut end off the ground of the bake's tiles its anchor on the line
+        through every tile of the output folder, rewriting only the header of a tile whose
+        `cut_anchors` or `anchorless_rows` change; in grid mode the strips' other tiles that
+        those lines enter are read (their segment layer), and rewritten through the partial
+        folder when their anchors change. Then a tile a strip already holds is checked."""
+        with timer.step("seams_after"):
+            mine = {tile_id(r.grid, r.i, r.j): r for r in self.records}
+            pieces = list(self.pieces)
+            loaded: dict[TileId, tuple[Path, list[Piece], tuple[list[int], list[int]]]] = {}
+            if self.mode == "grid":
+                self._load_others(set(mine), pieces, loaded)
+            final = resolve(pieces, set(mine))
+            by_tile: dict[TileId, list[Piece]] = {}
+            for piece in pieces:
+                by_tile.setdefault(piece.tile, []).append(piece)
+            for tile, record in mine.items():
+                fields = tile_fields(by_tile.get(tile, []), final, tile)
+                if fields != self.seam_fields.get(tile, ([], [])):
+                    self._rewrite_mine(record, tile, fields)
+            for tile, (path, found, held) in sorted(loaded.items()):
+                fields = merged_fields(found, final, tile, held)
+                if fields != held:
+                    self._rewrite_other(tile, path, fields)
+        if self.mode == "grid":
+            self._check_held()
+            with timer.step("seams_after"):
+                self._answer_terrain()
+
+    def _answer_terrain(self) -> None:
+        """The last step in a strip: the terrain tile beside every city tile the bake wrote or
+        rewrote, where the strip holds one that no longer answers that tile's anchors, its
+        header alone written again into the partial folder (`terrain_bake.answer_city_tiles`),
+        to replace it when the bake is placed."""
+        by_strip: dict[int, dict[tuple[int, int], Path]] = {}
+        for record in self.records:
+            strip = int(record.grid.strip)  # pyright: ignore[reportArgumentType]
+            path = self.tile_dir(record.grid) / (tile_stem(record.i, record.j) + CITY)
+            by_strip.setdefault(strip, {})[(record.i, record.j)] = path
+        for strip, i, j in self.others:
+            path = self.partial() / str(int(strip)) / (tile_stem(i, j) + CITY)  # pyright: ignore[reportArgumentType]
+            by_strip.setdefault(int(strip), {})[(i, j)] = path  # pyright: ignore[reportArgumentType]
+        for strip, tiles in sorted(by_strip.items()):
+            written = answer_city_tiles(
+                strip_folder(self.baked, strip),
+                GRID,
+                tiles,
+                self.settings.unit_m,
+                self.partial() / str(strip),
+            )
+            for (i, j), data in written.items():
+                self.terrain[(strip, i, j)] = data
+        if self.terrain:
+            self.log(
+                f"{self.area.key}: the anchors of {len(self.terrain)} terrain tiles of the strip "
+                "updated to their city tiles"
+            )
+
+    def _load_others(
+        self,
+        mine: set[TileId],
+        pieces: list[Piece],
+        loaded: dict[TileId, tuple[Path, list[Piece], tuple[list[int], list[int]]]],
+    ) -> None:
+        """The strips' tiles, not baked now, that the lines through the bake's tiles enter:
+        read one after another, as long as such a line leaves the tiles read off the
+        ground into a tile the strip holds."""
+        grids = {r.grid.strip: r.grid for r in self.records}
+        while True:
+            wanted: set[TileId] = set()
+            for piece, side in open_ends(pieces, mine):
+                grid = grids[piece.tile[0]]
+                for tile in tiles_across(grid, piece, side):
+                    if tile not in mine and tile not in loaded:
+                        wanted.add(tile)
+            found_any = False
+            for tile in sorted(wanted):
+                strip, i, j = tile
+                path = strip_folder(self.baked, int(strip)) / (tile_stem(i, j) + CITY)  # pyright: ignore[reportArgumentType]
+                if not path.is_file():
+                    loaded[tile] = (path, [], ([], []))  # nothing there: not asked again
+                    continue
+                try:
+                    city = read_city(path.read_bytes(), layers=["segments"])
+                except (OSError, CitymapError) as error:
+                    raise CliError(f"cannot read the seams of {path}: {error}") from error
+                segments = city.layers.get("segments")
+                found = [] if segments is None else pieces_of(segments, tile, grids[strip].unit_m)
+                held = (
+                    list(city.header.get(CUT_ANCHORS, [])),
+                    list(city.header.get(ANCHORLESS_ROWS, [])),
+                )
+                loaded[tile] = (path, found, held)
+                pieces += found
+                found_any = True
+            if not found_any:
+                for tile in [t for t, (p, _, _) in loaded.items() if not p.is_file()]:
+                    del loaded[tile]
+                return
+
+    def _rewrite_mine(
+        self, record: TileRecord, tile: TileId, fields: tuple[list[int], list[int]]
+    ) -> None:
+        """A tile of the bake with its seams completed: its header written again in the
+        partial folder, its index entry and the sizes brought up to date."""
+        path = self.tile_dir(record.grid) / (tile_stem(record.i, record.j) + CITY)
+        data = path.read_bytes()
+        try:
+            new = rewrite_header(data, header_changes(*fields))
+        except CitymapError as error:
+            raise CliError(f"tile {path.name}: the seams cannot be written: {error}") from error
+        path.write_bytes(new)
+        (entry,) = list(self.entries([record]))
+        entry["bytes"] = len(new)
+        entry["sha256"] = hashlib.sha256(new).hexdigest()
+        line = (json.dumps(entry, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
+        with self.entries_file().open("ab") as out:
+            record.offset = out.tell()
+            out.write(line)
+        self.sizes.resize(len(data), len(new))
+        self.seam_fields[tile] = fields
+
+    def _rewrite_other(self, tile: TileId, path: Path, fields: tuple[list[int], list[int]]) -> None:
+        """A tile of a strip that another bake wrote, with its seams completed: written with
+        its new header into the partial folder, to replace it when the bake is placed."""
+        data = path.read_bytes()
+        try:
+            new = rewrite_header(data, header_changes(*fields))
+        except CitymapError as error:
+            raise CliError(f"tile {path}: the seams cannot be written: {error}") from error
+        strip, i, j = tile
+        target = self.partial() / str(int(strip))  # pyright: ignore[reportArgumentType]
+        target.mkdir(parents=True, exist_ok=True)
+        (target / (tile_stem(i, j) + CITY)).write_bytes(new)
+        self.others[tile] = {"bytes": len(new), "sha256": hashlib.sha256(new).hexdigest()}
+
+    def _check_held(self) -> None:
+        """Every tile of the bake that its strip already holds: the same bytes before the
+        footer and the same header but for the seams, or the bake stops."""
+        for grid, tile, held in self.held:
+            stem = tile_stem(tile[1], tile[2])
+            new = (self.tile_dir(grid) / (stem + CITY)).read_bytes()
+            old = held.read_bytes()
+            if not same_but_seams(old, new):
+                raise CliError(
+                    f"strip {grid.strip}: tile {stem} baked for area {self.area.key} has "
+                    f"SHA-256 {hashlib.sha256(new).hexdigest()}, and the strip holds it with "
+                    f"SHA-256 {hashlib.sha256(old).hexdigest()} in {held}; a grid tile must have "
+                    "the same bytes from every area but for the anchors at its seams"
+                )
 
     def _in_workers(self, job: ChunkJob, chunks: Sequence[Chunk], timer: StepTimer) -> None:
         """The chunks baked by a pool of `spawn` processes, handed out in baking order; the
@@ -970,6 +1178,7 @@ class SetBake:
         entry in the report."""
         for tile in work.tiles:
             self.place_tile(chunk.grid, tile)
+        self.pieces += work.seams
         for name, layer in work.layers.items():
             totals = self.totals.setdefault(name, LayerTotals(store=self.store))
             totals.add(layer, deduplicated(name), number)
@@ -1264,14 +1473,23 @@ def place_strips(bake: SetBake) -> list[Path]:
         folder.mkdir(parents=True, exist_ok=True)
         source = partial / str(strip)
         for path in sorted(source.iterdir()):
-            target = folder / path.name
-            if path.name.endswith(CITY) and target.is_file():
-                continue  # the same bytes, checked when the tile was written
-            path.replace(target)
+            # a tile the strip holds is replaced: the same tile, its seams completed (checked)
+            path.replace(folder / path.name)
         index = read_index(folder) or {}
         kept = {k: v for k, v in index.items() if k in other_parts(index)}
+        written = {(i, j): data for (s, i, j), data in bake.terrain.items() if s == strip}
+        if written and TERRAIN_PART in kept:
+            # the terrain tiles whose anchors the bake brought up to date: their entries
+            kept[TERRAIN_PART], terrain_notice = terrain_part_after_headers(
+                folder, index, written, bake.settings.tool_source
+            )
+            if terrain_notice is not None:
+                (folder / TERRAIN_NOTICE).write_text(terrain_notice, encoding="utf-8", newline="\n")
         old: dict[str, Any] = index.get(CITY_PART) or {}
         entries = {(int(e["i"]), int(e["j"])): e for e in old.get("tiles", [])}
+        for (other_strip, i, j), figures in bake.others.items():
+            if other_strip == strip and (i, j) in entries:
+                entries[(i, j)] = {**entries[(i, j)], **figures}
         for entry in bake.entries(records):
             entries[(int(entry["i"]), int(entry["j"]))] = entry
         city = _city_part(bake, list(entries.values()))
