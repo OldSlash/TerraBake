@@ -12,10 +12,21 @@ import pytest
 
 from citybake.terrain import LevelSource, sample_points
 from citybake.tiles.grid import TileGrid
+from citybake_cli.anchors import anchor_cells, cell_units
 from citymap import CityFileError, CitymapError, read_terrain, terrain_bytes, terrain_dump
 from citymap.terrain import tile_problem
 from golden_cities import GOLDEN
-from golden_terrains import TILE_FILES, tile_east_bytes, tile_header, tile_west_bytes
+from golden_terrains import (
+    ANCHOR_VARIANTS,
+    TILE_FILES,
+    TILE_WEST_HEIGHTS,
+    TILE_WEST_SOURCES,
+    anchor_variant_bytes,
+    anchors_header,
+    tile_east_bytes,
+    tile_header,
+    tile_west_bytes,
+)
 from handmade_parquet import Column, assemble
 
 TILE_NAMES = list(TILE_FILES)
@@ -202,14 +213,112 @@ def test_terrain_tile_variants_rejected(name: str) -> None:
 
 
 def write_variants(folder: Path) -> list[str]:
-    """Write every damaged variant of every golden tile, for the viewer's test."""
+    """Write every damaged variant of every golden tile, the anchor point variants among
+    them, for the viewer's test."""
     names = []
     for name in TILE_NAMES:
         for what, data in _variants(name).items():
             file = f"{name}-{what.replace(' ', '-').replace('/', '')}.terrain.parquet"
             (folder / file).write_bytes(data)
             names.append(file)
+    for variant in ANCHOR_VARIANTS:
+        file = f"tile_anchors-{variant}.terrain.parquet"
+        (folder / file).write_bytes(anchor_variant_bytes(variant))
+        names.append(file)
     return names
+
+
+# ------------------------------------------------------------------------- anchor points
+
+
+@pytest.mark.parametrize("variant", list(ANCHOR_VARIANTS))
+def test_anchor_point_variants_rejected(variant: str) -> None:
+    """Scenario: Anchor point variants rejected (the Python reader; the viewer's in Node)."""
+    with pytest.raises(CityFileError, match="anchor_"):
+        read_terrain(anchor_variant_bytes(variant))
+
+
+def test_heights_without_sources() -> None:
+    """Scenario: Heights without sources."""
+    with pytest.raises(CityFileError, match="without anchor_sources"):
+        read_terrain(anchor_variant_bytes("heights-without-sources"))
+
+
+def test_the_writer_refuses_damaged_anchor_points() -> None:
+    heights, sources = np.array(TILE_WEST_HEIGHTS), np.array(TILE_WEST_SOURCES)
+    for variant in ANCHOR_VARIANTS:
+        header = anchors_header()
+        ANCHOR_VARIANTS[variant](header)
+        with pytest.raises(CitymapError, match="anchor_"):
+            terrain_bytes(header, heights, sources)
+
+
+def test_anchor_points_in_the_dump() -> None:
+    """Scenario: Anchor points in the dump."""
+    header = anchors_header()
+    for name in ("anchor_cells", "anchor_heights", "anchor_sources"):
+        header[name] = header[name][: 2 if name == "anchor_cells" else 4]
+    text = terrain_dump(
+        read_terrain(
+            terrain_bytes(header, np.array(TILE_WEST_HEIGHTS), np.array(TILE_WEST_SOURCES))
+        )
+    )
+    lines = [line for line in text.splitlines() if line.startswith("header anchor_")]
+    assert lines == [
+        "header anchor_cells.0 -1",
+        "header anchor_cells.1 0",
+        *(f"header anchor_heights.{n} {h}" for n, h in enumerate([9, 10, 19, 20])),
+        *(f"header anchor_sources.{n} 1" for n in range(4)),
+    ]
+
+
+def test_anchor_where_no_terrain_is_known() -> None:
+    """Scenarios: Anchor where no terrain is known; Anchor over the sea; Not baked for one
+    point only: an anchor of sources -1 at height 0 is written, read and dumped as written;
+    sources 0 stay points without data; -1 for one point only is refused."""
+    header = anchors_header()
+    header["anchor_heights"] = [0, 0, 0, 0, *header["anchor_heights"][4:]]
+    header["anchor_sources"] = [-1, -1, -1, -1, *header["anchor_sources"][4:]]
+    data = terrain_bytes(header, np.array(TILE_WEST_HEIGHTS), np.array(TILE_WEST_SOURCES))
+    terrain = read_terrain(data)
+    assert terrain.header["anchor_sources"][:4] == [-1, -1, -1, -1]
+    assert "header anchor_sources.0 -1" in terrain_dump(terrain).splitlines()
+    header["anchor_sources"] = [0, 0, 0, 0, *header["anchor_sources"][4:]]
+    terrain_bytes(header, np.array(TILE_WEST_HEIGHTS), np.array(TILE_WEST_SOURCES))
+    header["anchor_sources"] = [-1, -1, 0, -1, *header["anchor_sources"][4:]]
+    with pytest.raises(CitymapError, match="-1 for some but not all four points"):
+        terrain_bytes(header, np.array(TILE_WEST_HEIGHTS), np.array(TILE_WEST_SOURCES))
+
+
+def test_anchor_in_the_neighbouring_tile() -> None:
+    """Scenarios: Anchor in the neighbouring tile; Cell of an anchor; Golden tile with
+    anchors reads as written (its terrain tile)."""
+    beside = read_terrain(GOLDEN / "tile_anchors.terrain.parquet")
+    east = read_terrain(GOLDEN / "tile_east.terrain.parquet")
+    header = beside.header
+    assert header["anchor_cells"][2:4] == [2, 1]  # the deck's landing at (130, 60) units
+    i0, j0 = east.first_point
+    points = [(2, 1), (3, 1), (2, 2), (3, 2)]
+    assert header["anchor_heights"][4:8] == [int(east.heights[j - j0, i - i0]) for i, j in points]
+    names = [""] + [s["key"] for s in header["sources"]]
+    east_names = [""] + [s["key"] for s in east.header["sources"]]
+    assert [names[s] for s in header["anchor_sources"][4:8]] == [
+        east_names[int(east.sources[j - j0, i - i0])] for i, j in points
+    ]
+    # the spec's example: an anchor at x = 1 012.3 m, y = 487.6 m on a grid of 5 m, in units
+    # of 0.1 m
+    assert anchor_cells([(10_123, 4_876)], cell_units(5.0, 0.1)) == [(202, 97)]
+
+
+def test_anchor_from_another_source() -> None:
+    """Scenarios: Anchor from another source; Point counts add up."""
+    terrain = read_terrain(GOLDEN / "tile_anchors.terrain.parquet")
+    sources = terrain.header["sources"]
+    assert [(s["key"], s["points"]) for s in sources] == [("fine", 8), ("coarse", 0)]
+    assert 2 in terrain.header["anchor_sources"]
+    assert terrain.header["attribution"] == "Example credit for fine; Example credit for coarse"
+    no_source = int(np.count_nonzero(terrain.sources == 0))
+    assert sum(s["points"] for s in sources) + no_source == terrain.points_x * terrain.points_y
 
 
 # ------------------------------------------------------------------------------- sampling

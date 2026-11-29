@@ -12,8 +12,8 @@ credit of every height, a notice and a report.
 `citybake bake-terrain <area>... | --all` SHALL read the newest folder under
 `data/raw/<area>/terrain/`, check every stored tile against the manifest's SHA-256, and
 write the area's terrain as "Terrain output of a set" and "Joined terrain file from the
-tiles" say. It SHALL neither read nor change a city file or the city part of a set's
-`index.json`.
+tiles" say. It SHALL read the anchors of the area's city files and SHALL not change a city
+file or the city part of a set's `index.json`.
 
 #### Scenario: Tile changed after the fetch
 
@@ -76,9 +76,10 @@ such points.
 ### Requirement: Source kind and credit from a table
 
 Each source used SHALL be looked up in the tool's table of elevation sources, which
-gives its credit worded as its producer asks, its licence, its kind (bare earth or
-surface) and its vertical datum. The file's `attribution` SHALL be built from the credits
-of the sources used, in the table's order. No credit SHALL be written by hand elsewhere.
+gives its credit worded as its producer asks or, where the producer states no wording, as
+its licence asks, its licence, its kind (bare earth or surface) and its vertical datum. The
+file's `attribution` SHALL be built from the credits of the sources used, in the table's
+order, a source the table lacks after them. No credit SHALL be written by hand elsewhere.
 
 #### Scenario: Bangkok's surface model marked
 
@@ -86,16 +87,12 @@ of the sources used, in the table's order. No credit SHALL be written by hand el
 - **THEN** that source's kind in the file is `surface` and the attribution carries the
   Copernicus credit as the table words it
 
-### Requirement: Unknown elevation source stops the terrain bake
+#### Scenario: Portugal's source credited as its licence asks
 
-When a used source is missing from the table, the terrain bake SHALL stop before writing
-and name the source.
-
-#### Scenario: New source in Mapterhorn
-
-- **WHEN** the manifest names a Mapterhorn source that the table does not hold, and points
-  of the box come from it
-- **THEN** the command exits with code 1 and names that source
+- **WHEN** an area in Lisbon takes points from Mapterhorn's source `pt` (Direção-Geral do
+  Território, CC BY 4.0)
+- **THEN** the attribution names the producer, the licence with its link and that the
+  heights were changed, as CC BY 4.0 asks
 
 ### Requirement: Terrain settings recorded
 
@@ -359,3 +356,128 @@ the set's index; the terrain reports SHALL be equal once their step times are le
 - **THEN** every terrain tile, joined terrain file and terrain notice has the same SHA-256
   on both, the terrain parts of the indexes are equal, and the reports are equal without
   their step times
+
+### Requirement: Terrain joined block by block
+
+The terrain join SHALL hold the points of one block of the joined grid at a time, besides
+the edge rows of the tiles already read that a later tile shares, and SHALL write the
+joined terrain file block by block. The joined terrain file, its notice and its report but
+for run figures SHALL NOT depend on this.
+
+#### Scenario: Same joined terrain as before
+
+- **WHEN** the terrain tiles of each test area and Kobe are joined by this change's code
+  and by the code before it
+- **THEN** every joined terrain file and notice has the same SHA-256, and the reports are
+  equal once their run times are left out
+
+#### Scenario: Neighbours still checked
+
+- **WHEN** one terrain tile of a synthetic set disagrees with its neighbour at a shared
+  edge point in another block of the joined grid
+- **THEN** the join exits with code 1, names the tile and the point, and writes nothing
+
+### Requirement: Unknown elevation source credited from the provider's listing
+
+When a used source is missing from the table, the terrain bake SHALL NOT stop: it SHALL
+credit the source from the provider's own listing of it (for Mapterhorn its coverage
+index's name, producer, licence and resolution), its kind taken as bare earth and its datum
+as not stated, list it after the table's sources, and say in the notice that the table of
+credits has no entry for it. The source's points SHALL stay as the fetch gives them.
+
+#### Scenario: New source in Mapterhorn
+
+- **WHEN** the manifest names a Mapterhorn source that the table does not hold, and points
+  of the box come from it
+- **THEN** the bake writes the tiles, each listing that source after the table's sources
+  with the name, producer and licence of Mapterhorn's listing, its credit in the
+  attribution, and the notice says the table has no entry for it
+
+### Requirement: Grid points around the anchors
+
+For each anchor of the city tile beside a terrain tile, the terrain bake SHALL write into the
+terrain tile the four grid points around it, equal to those grid points of the terrain tile
+that holds them: sampled as grid points are, from their whole indices, by the finest level
+that covers them, where the fetch covers them; else taken with their sources from the
+terrain tile of the strip that holds them.
+
+#### Scenario: Anchor inside the area
+
+- **WHEN** an anchor lies in a neighbouring tile of the area
+- **THEN** its four points have the heights and sources of the same grid points in that
+  neighbour's terrain tile
+
+#### Scenario: Anchor in another area's tile
+
+- **WHEN** an anchor of a grid tile lies in a tile of the strip that another area baked with
+  its terrain, past this area's fetch
+- **THEN** its four points are those of that area's terrain tile
+
+### Requirement: An anchor never stops the terrain bake
+
+A point's source that the fetch does not list SHALL be listed with the header entry the
+terrain tile holding the point gives it. Where neither the fetch nor a terrain tile holds an
+anchor's points, they SHALL be written as not baked (source −1, height 0) and the bake SHALL
+go on, its report counting those anchor cells and its log naming the tiles holding them.
+
+#### Scenario: Anchor from a source this fetch lacks
+
+- **WHEN** the terrain tile of another area that holds an anchor's points names a source this
+  area's fetch does not list
+- **THEN** the terrain tile beside the anchor's city tile lists that source with `points` 0 as
+  the other tile's header gives it, its anchor points name it, and its credit line credits it
+
+#### Scenario: Anchor where no terrain is baked
+
+- **WHEN** an anchor of a grid tile lies in a tile of the strip whose area has city tiles but
+  no terrain, past this area's fetch
+- **THEN** the bake writes every tile, the anchor's four points hold the source −1 and the
+  height 0, and the report gives `anchor_cells_without_terrain` 1
+
+### Requirement: Terrain tiles of other areas brought up to date
+
+As its last step, the terrain bake SHALL rewrite the header of every other terrain tile in the
+strip that no longer answers its city tile's anchors, or that holds an anchor in a tile this
+bake wrote, whose four points it takes again from that tile; the bytes before its footer
+kept and its index entry updated. Points not baked SHALL thus be filled in by the terrain
+bake of the area holding them, whichever area is baked first.
+
+#### Scenario: Neighbour area baked later
+
+- **WHEN** an area is baked into a strip beside another area's tiles, its city bake completes
+  the seams of the other area's edge tiles, and its terrain is baked
+- **THEN** the other area's terrain tiles beside those city tiles answer their anchors again,
+  and only their headers have changed
+
+#### Scenario: Neighbour's terrain baked later
+
+- **WHEN** a terrain tile holds an anchor of source −1 in another area's tile, and that
+  area's terrain is then baked
+- **THEN** the terrain tile's anchor holds the four points of that area's new terrain tile,
+  only its header has changed, the strip's index gives its new SHA-256, and the report gives
+  `tiles_brought_up_to_date` 1
+
+### Requirement: Anchors of the joined terrain file
+
+The joined terrain file SHALL take the anchors of the joined city file, each anchor's four
+points from a terrain tile holding an anchor in the same grid cell, or, in the terrain bake,
+taken as "Grid points around the anchors" says when no terrain tile holds one, and as not
+baked (source −1) when the join alone finds none.
+
+#### Scenario: City tiles removed by the bake's join
+
+- **WHEN** an area is baked with `[output] join = true` and `keep_tiles = false`, so that its
+  city tiles are gone when its terrain is baked
+- **THEN** the terrain tiles hold no anchor points, and the joined terrain file holds the
+  anchor points of the joined city file, sampled from the fetch
+
+### Requirement: Terrain bake needs the city files
+
+The terrain bake SHALL stop before writing, naming the area and `citybake bake`, when the
+area has neither its city tiles nor its joined city file in the output folder.
+
+#### Scenario: Terrain baked before the city
+
+- **WHEN** `citybake bake-terrain tokyo` runs on an output folder without Tokyo's city set or
+  joined city file
+- **THEN** the command exits with code 1, names Tokyo and `citybake bake`, and writes nothing

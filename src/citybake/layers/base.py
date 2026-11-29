@@ -39,12 +39,14 @@ class RawLayer:
 
     `values` holds the columns the layer reads. Source datasets come as `first_dataset`
     (the dataset of each row's first source entry) and as pairs (`source_rows`,
-    `source_datasets`) for every source entry.
+    `source_datasets`) for every source entry. `last_reader`, when the bake of a set gives
+    it, is per row the last chunk in baking order that reads the row.
     """
 
     values: dict[str, np.ndarray]
     source_rows: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int64))
     source_datasets: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=object))
+    last_reader: np.ndarray | None = None
 
     @property
     def rows(self) -> int:
@@ -96,6 +98,19 @@ def no_figures(_: np.ndarray) -> dict[str, Any]:
     return {}
 
 
+@dataclass(frozen=True)
+class Figures:
+    """The figures of any subset of a layer's features (`owned`, a mask over them): a
+    function defined at a module's top level and the per-feature data it reads, given as
+    keywords. Both can be sent to another process, where a closure could not."""
+
+    function: Callable[..., dict[str, Any]]
+    data: dict[str, Any]
+
+    def __call__(self, owned: np.ndarray) -> dict[str, Any]:
+        return self.function(owned, **self.data)
+
+
 KEPT = ""  # the outcome of a raw row given as a whole feature
 
 
@@ -116,11 +131,14 @@ class LayerOutput:
     lists: dict[str, ListValues] = field(default_factory=dict)
     labels: dict[str, np.ndarray] = field(default_factory=dict)
     tallies: dict[str, np.ndarray] = field(default_factory=dict)
-    summarise: Callable[[np.ndarray], dict[str, Any]] = no_figures
+    summarise: Callable[[np.ndarray], dict[str, Any]] = no_figures  # `Figures` in the layers
     tolerance_m: float = 0.0
     # figures of everything the layer was given, not of features: the segment network of a
     # chunk; listed per chunk, never added up over a set
     network: dict[str, Any] = field(default_factory=dict)
+    # the segment layer with the road graph: the connector ids behind each node key, for
+    # the messages of the graph's checks
+    node_ids: dict[int, list[str]] = field(default_factory=dict)
 
     @property
     def read(self) -> int:

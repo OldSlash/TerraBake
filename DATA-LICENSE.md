@@ -24,13 +24,10 @@ https://opendatacommons.org/licenses/odbl/1-0/, whether or not it is ever publis
   of the tool is).
 - A city file is never encrypted or locked: any Parquet reader opens it. Whoever hands a
   city file on, for example inside a game, hands it on in that open form with its
-  `<area>.NOTICE.txt` next to it. The file itself is then the copy of the whole database
-  that ODbL's share-alike asks to be offered (section 4.6 of the licence).
+  `<area>.NOTICE.txt` next to it.
 - Whoever shows a map drawn from a baked file to other people gives its credit line and
   that the data is under ODbL where those people look for credits: in a corner of the
-  map, on a start or credits screen, or in a menu. Whoever shows such a map without
-  handing on the file (a video, a stream, a page drawn on a server) offers the file
-  separately, for example by a download link.
+  map, on a start or credits screen, or in a menu.
 
 Some source datasets carry their own licence next to ODbL, for example CC BY 4.0. Their
 credit is part of the line the tool builds.
@@ -66,8 +63,9 @@ file, and each of its elevation sources keeps its own licence.
   grid points it gave, and holds a credit line built from those credits. The credits are
   not written by hand: they come from one table in the tool,
   `src/citybake_cli/terrain_sources.toml`, worded as each producer asks (GSI's terms of
-  use, the U.S. Geological Survey's credit page, the licence of the Copernicus DEM), with
-  the page each wording follows.
+  use, the U.S. Geological Survey's credit page, the licence of the Copernicus DEM, the
+  Environment Agency's page of its LIDAR terrain model of England), with the page each
+  wording follows.
 - Beside a set's `index.json` the tool writes `terrain.NOTICE.txt`, covering every terrain
   tile the index lists, and beside a joined terrain file `<area>.terrain.NOTICE.txt`: each
   source with its licence, credit, kind and point count (each point counted once), anything
@@ -78,6 +76,27 @@ file, and each of its elevation sources keeps its own licence.
   joined terrain file with its own notice next to it.
 - A map shown with terrain credits the city files' sources and the terrain files' sources,
   where the people who see it look for credits.
+
+## Commercial use
+
+The files may go into a commercial product, under the duties above. The tool ships every
+licence and credit with the data it bakes (headers and notice files); the product that
+shows the data shows the credits, where its users look for credits (a credits screen or a
+menu is enough; the map itself need not carry them).
+
+- City files and tiles: ODbL 1.0 allows commercial use; the files are handed on open with
+  their notices, as said above.
+- Terrain from the Environment Agency's LIDAR terrain model of England (source
+  `ukengland`): the Open Government Licence v3.0 allows commercial use, also inside a
+  product. Its duties: the Environment Agency's credit, where possible a link to the
+  licence, and no suggestion of official status or endorsement. It asks no share-alike.
+- Terrain through Mapterhorn: Mapterhorn states the licences of its sources, but none of
+  its own for the tiles it makes from them, and nothing about commercial use of those tiles.
+  Before a commercial release that ships terrain from Mapterhorn's tiles, either get
+  Mapterhorn's confirmation in writing or take the heights from the sources themselves.
+- Every other elevation source keeps the licence its entry in
+  `src/citybake_cli/terrain_sources.toml` names; check it before a commercial release that
+  ships it.
 
 ## No map data in this repository
 

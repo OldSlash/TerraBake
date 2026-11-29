@@ -30,6 +30,11 @@
 //                                          forest, a whole number of the file's units,
 //                                          counted from the file's coordinate origin; the
 //                                          grid is the viewer's, never read from the file
+//   ?bake=1                                the bake panel (only under `citybake serve`)
+//   &area=data/areas-extra/tokyo-wide      an area chosen: its folder and key
+//   &anchor=139.753,35.685                 a point not yet saved, longitude first as in an
+//                                          area file
+//   &run=20261127-153012-1                 a run shown
 
 import { folderLink } from './folders.js'
 import { isIndexLink, DEFAULT_WINDOW_M } from './tiles.js'
@@ -98,6 +103,43 @@ export function parseCamera (text) {
   return { lon, lat, distance, heading, tilt }
 }
 
+const RUN = /^\d{8}-\d{6}-\d+$/
+const KEY = /^[a-z0-9][a-z0-9-]*$/
+
+/** `<folder>/<key>` of an area: the folder as the server lists it, the key after the last
+ * slash. */
+export function parseAreaRef (text) {
+  const cut = text.lastIndexOf('/')
+  const folder = text.slice(0, cut)
+  const key = text.slice(cut + 1)
+  if (cut <= 0 || !KEY.test(key) || folder.split('/').some(p => p === '' || p === '.' || p === '..')) throw new ParamError(`area must be <folder>/<key>, the key lower-case letters, digits and hyphens (got "${text}")`)
+  return { folder, key }
+}
+
+/** `<longitude>,<latitude>` of a point, longitude first as in an area file's anchor. */
+export function parseAnchor (text) {
+  const parts = text.split(',')
+  const numbers = parts.map(p => p.trim() === '' ? NaN : Number(p))
+  if (parts.length !== 2 || !numbers.every(Number.isFinite)) throw new ParamError(`anchor must be <longitude>,<latitude> (got "${text}")`)
+  const [lon, lat] = numbers
+  if (lon < -180 || lon > 180 || lat < -90 || lat > 90) throw new ParamError(`anchor ${text}: the longitude comes first, from −180 to 180, then the latitude, from −90 to 90`)
+  return { lon, lat }
+}
+
+// a parameter's value with the characters an address keeps as they are left unescaped
+function keep (value) {
+  return encodeURIComponent(value).replace(/%2F/gi, '/').replace(/%2C/gi, ',')
+}
+
+/** The address of the bake panel: `?bake=1` with the area, the point and the run shown. */
+export function panelSearch ({ area = null, anchor = null, run = null } = {}) {
+  let out = '?bake=1'
+  if (area) out += `&area=${keep(`${area.folder}/${area.key}`)}`
+  if (anchor) out += `&anchor=${keep(`${anchor.lon},${anchor.lat}`)}`
+  if (run) out += `&run=${keep(run)}`
+  return out
+}
+
 export function parseParams (search) {
   const params = new URLSearchParams(search)
   const dir = params.get('dir')
@@ -118,8 +160,23 @@ export function parseParams (search) {
     markings: params.get('markings') === '1',
     set: false,
     window: DEFAULT_WINDOW_M,
-    tiles: params.get('tiles') === '1'
+    tiles: params.get('tiles') === '1',
+    bake: params.get('bake') === '1',
+    area: null,
+    anchor: null,
+    run: null
   }
+  const area = params.get('area')
+  if (area !== null) result.area = parseAreaRef(area)
+  const anchor = params.get('anchor')
+  if (anchor !== null) result.anchor = parseAnchor(anchor)
+  const run = params.get('run')
+  if (run !== null) {
+    if (!RUN.test(run)) throw new ParamError(`run must name a run as <date>-<time>-<n> (got "${run}")`)
+    result.run = run
+  }
+  if ((result.area || result.anchor || result.run) && !result.bake) throw new ParamError('area, anchor and run are addresses of the bake panel: give bake=1')
+  if (result.bake && result.file) throw new ParamError('give bake=1 or file, not both')
   result.set = Boolean(result.file && isIndexLink(result.file))
   const windowText = params.get('window')
   if (windowText !== null) {

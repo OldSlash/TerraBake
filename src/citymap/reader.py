@@ -4,9 +4,10 @@ Every check the format asks for runs before the data it guards is decoded: the h
 size, the row group count, rows, list values and uncompressed size against the limits,
 the byte range and CRC-32 of each row group, the column types, the consistency of the
 lists, the line piece columns (all four or none, key and distance null together), a tile
-file's `tile` object and `extent_m`, and a joined file's `tile_grid` object, its extent and
-its block edge. Any damage raises `CityFileError`, naming the row group where it can; no
-other exception leaves `read_city`.
+file's `tile` object and `extent_m`, a joined file's `tile_grid` object, its extent and
+its block edge, and `cut_anchors` against the segment layer's cut ends off the ground (when
+the segment layer is read whole). Any damage raises `CityFileError`, naming the row group
+where it can; no other exception leaves `read_city`.
 
 The line piece columns `line_key` and `piece_start_dm` may be null: `LayerArrays.nulls`
 gives their null masks, and `line_key` is read as np.uint64 without passing through floating
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import json
 import zlib
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +33,7 @@ from citymap.schema import (
     COMMON_NAMES,
     FORMAT,
     FORMAT_VERSION,
+    GRAPH_COLUMNS,
     HEADER_KEY,
     LAYER_COLUMNS,
     MAX_GROUP_BYTES,
@@ -42,6 +45,11 @@ from citymap.schema import (
     PIECE_NAMES,
     SPAN_FIELDS,
     LayerColumn,
+    anchorless_rows_count_error,
+    anchorless_rows_error,
+    cut_anchors_count_error,
+    cut_anchors_error,
+    cut_ends_off_ground,
     layer_name,
     place_error,
     tile_error,
@@ -74,7 +82,13 @@ def _header(metadata: Any) -> dict[str, Any]:
         raise CityFileError(f"not a city file: format is {header.get('format')!r}")
     if header.get("format_version") != FORMAT_VERSION:
         raise CityFileError(f"format version {header.get('format_version')!r} is not supported")
-    problem = place_error(header) or tile_grid_error(header) or tile_error(header)
+    problem = (
+        place_error(header)
+        or tile_grid_error(header)
+        or tile_error(header)
+        or cut_anchors_error(header)
+        or anchorless_rows_error(header)
+    )
     if problem is not None:
         raise CityFileError(problem)
     return header
@@ -149,13 +163,21 @@ def _list_parts(column: pa.ChunkedArray, where: str, name: str) -> tuple[np.ndar
     return offsets - offsets[0], values[offsets[0] : offsets[-1]] if len(offsets) else values
 
 
+def layer_columns(schema: pa.Schema, code: int) -> list[LayerColumn]:
+    """The columns of a layer that a file's schema holds: those of the layer's code that
+    are in the schema."""
+    return [c for c in LAYER_COLUMNS.get(code, ()) if schema.get_field_index(c.name) >= 0]
+
+
 def _read_group(
-    parquet: pq.ParquetFile, index: int, info: RowGroupInfo, schema: pa.Schema
+    parquet: pq.ParquetFile,
+    index: int,
+    info: RowGroupInfo,
+    schema: pa.Schema,
+    wanted: Collection[str] | None = None,
 ) -> dict[str, Any]:
     where = f"row group {index} (layer {layer_name(info.layer)}, block {info.block})"
-    present: list[LayerColumn] = [
-        c for c in LAYER_COLUMNS.get(info.layer, ()) if schema.get_field_index(c.name) >= 0
-    ]
+    present = layer_columns(schema, info.layer)
     for column in present:
         found = schema.field(schema.get_field_index(column.name)).type
         if column.is_list != pa.types.is_list(found):
@@ -164,6 +186,13 @@ def _read_group(
     pieces = [name for name in known if name in PIECE_NAMES]
     if pieces and len(pieces) != len(PIECE_NAMES):
         raise CityFileError("the line piece columns are not all four", where)
+    graph = [name for name in known if name in GRAPH_COLUMNS]
+    if graph and len(graph) != len(GRAPH_COLUMNS):
+        raise CityFileError("the road graph's columns are not both there", where)
+    if wanted is not None:
+        present = [c for c in present if c.name in wanted]
+        known = [c.name for c in present]
+        pieces = [name for name in known if name in PIECE_NAMES]
     table = parquet.read_row_group(index, columns=[*COMMON_NAMES, *known])
     rows = table.num_rows
     layer = table.column("layer").to_numpy().astype(np.int64)
@@ -206,7 +235,11 @@ def _read_group(
             lists[name] = (np.diff(list_offsets), values)
         else:
             columns[name] = column.to_numpy()
-    if pieces and not np.array_equal(nulls["line_key"], nulls["piece_start_dm"]):
+    if (
+        "line_key" in nulls
+        and "piece_start_dm" in nulls
+        and not np.array_equal(nulls["line_key"], nulls["piece_start_dm"])
+    ):
         raise CityFileError(
             "a line piece has a key without a distance or a distance without a key", where
         )
@@ -214,6 +247,8 @@ def _read_group(
         _check_spans(*lists["spans"], counts, where)
     if "zs" in lists:
         _check_heights(lists["zs"][0], counts, where)
+    if GRAPH_COLUMNS[0] in lists and GRAPH_COLUMNS[1] in lists:
+        _check_nodes(lists[GRAPH_COLUMNS[0]], lists[GRAPH_COLUMNS[1]], counts, where)
     return {
         "block": block,
         "kind": table.column("kind").to_numpy().astype(np.int64),
@@ -262,6 +297,45 @@ def _check_heights(counts: np.ndarray, vertices: np.ndarray, where: str) -> None
     """A feature's heights are none (every vertex on the ground) or one per vertex."""
     if np.any((counts != 0) & (counts != vertices)):
         raise CityFileError("a feature's heights are neither empty nor one per vertex", where)
+
+
+def _check_nodes(
+    at: tuple[np.ndarray, np.ndarray],
+    numbers: tuple[np.ndarray, np.ndarray],
+    vertices: np.ndarray,
+    where: str,
+) -> None:
+    """Per feature as many node numbers as node vertices; the vertices strictly increasing
+    and each a vertex of the feature; no negative number."""
+    at_counts, at_values = at
+    number_counts, number_values = numbers
+    if not np.array_equal(at_counts, number_counts):
+        raise CityFileError("a feature's node vertices and node numbers differ in length", where)
+    if len(at_values) == 0:
+        return
+    feature = np.repeat(np.arange(len(at_counts)), at_counts)
+    if np.any(at_values < 0) or np.any(at_values >= vertices[feature]):
+        raise CityFileError("a node lies outside its feature's vertices", where)
+    same = feature[1:] == feature[:-1]
+    if np.any(same & (at_values[1:] <= at_values[:-1])):
+        raise CityFileError("a feature's node vertices are not in increasing order", where)
+    if np.any(number_values < 0):
+        raise CityFileError("a node number is negative", where)
+
+
+def _check_numbering(layer: LayerArrays) -> None:
+    """The node numbers of the file, row by row in file order, first appear as 0, 1, 2 and
+    so on."""
+    numbers = layer.lists.get(GRAPH_COLUMNS[1])
+    if numbers is None or len(numbers.values) == 0:
+        return
+    values = np.asarray(numbers.values, dtype=np.int64)
+    _, first = np.unique(values, return_index=True)
+    order = values[np.sort(first)]
+    if not np.array_equal(order, np.arange(len(order), dtype=np.int64)):
+        raise CityFileError(
+            "the road graph's node numbers do not first appear as 0, 1, 2 and so on"
+        )
 
 
 def _assemble(code: int, pieces: list[dict[str, Any]]) -> LayerArrays:
@@ -319,21 +393,31 @@ def _allowed_leaves() -> dict[str, tuple[int, ...]]:
     return allowed
 
 
-def read_city(source: Path | bytes) -> CityFile:
-    """Read a whole city file. Raises `CityFileError` for any damage."""
+def read_city(
+    source: Path | bytes,
+    layers: Collection[str] | None = None,
+    columns: Collection[str] | None = None,
+) -> CityFile:
+    """Read a city file, whole by default. Raises `CityFileError` for any damage. With
+    `layers` (names) only those layers are decoded, and with `columns` only those of a
+    layer's own columns (its geometry always); the header, every row group's checks against
+    it and the CRC-32 of every row group are checked as for a whole read, and `row_groups`
+    lists every row group."""
     try:
         data = source if isinstance(source, bytes) else Path(source).read_bytes()
     except OSError as error:
         raise CityFileError(f"cannot read {source}: {error}") from error
     try:
-        return _read(data)
+        return _read(data, layers, columns)
     except CityFileError:
         raise
     except Exception as error:  # noqa: BLE001 - nothing but CityFileError may leave
         raise CityFileError(f"damaged file ({type(error).__name__}: {error})") from error
 
 
-def _read(data: bytes) -> CityFile:
+def _read(
+    data: bytes, layers: Collection[str] | None = None, columns: Collection[str] | None = None
+) -> CityFile:
     size = len(data)
     if size < 12 or data[:4] != b"PAR1" or data[-4:] != b"PAR1":
         raise CityFileError("not a Parquet file")
@@ -353,6 +437,37 @@ def _read(data: bytes) -> CityFile:
     _check_schema(schema)
     pieces: dict[int, list[dict[str, Any]]] = {}
     for index, info in enumerate(groups):
-        pieces.setdefault(info.layer, []).append(_read_group(parquet, index, info, schema))
-    layers = {layer_name(code): _assemble(code, pieces[code]) for code in sorted(pieces)}
-    return CityFile(header=header, layers=layers, row_groups=groups)
+        if layers is not None and layer_name(info.layer) not in layers:
+            continue
+        pieces.setdefault(info.layer, []).append(_read_group(parquet, index, info, schema, columns))
+    found = {layer_name(code): _assemble(code, pieces[code]) for code in sorted(pieces)}
+    for layer in found.values():
+        _check_numbering(layer)
+    if columns is None and (layers is None or SEGMENTS in layers):
+        _check_cut_anchors(header, found.get(SEGMENTS))
+    return CityFile(header=header, layers=found, row_groups=groups)
+
+
+SEGMENTS = "segments"
+
+
+def _check_cut_anchors(header: dict[str, Any], segments: LayerArrays | None) -> None:
+    """The header's `cut_anchors` against the segment layer's cut ends off the ground, and
+    its `anchorless_rows` against the layer's rows."""
+    off_ground = 0
+    starts: Any = None
+    ends: Any = None
+    if segments is not None and "cut_start" in segments.columns:
+        starts, ends = segments.columns["cut_start"], segments.columns["cut_end"]
+        zs = segments.lists.get("zs")
+        off_ground = cut_ends_off_ground(
+            starts,
+            ends,
+            None if zs is None else zs.offsets,
+            None if zs is None else zs.values,
+        )
+    problem = cut_anchors_count_error(header, off_ground) or anchorless_rows_count_error(
+        header, starts, ends
+    )
+    if problem is not None:
+        raise CityFileError(problem)

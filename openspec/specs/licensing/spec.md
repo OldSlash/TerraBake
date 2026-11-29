@@ -23,9 +23,8 @@ own code.
 `DATA-LICENSE.md` SHALL state that the code is under the code licence, that every file
 the tool bakes from Overture Maps data is a database under ODbL 1.0 carrying the credits
 of its sources, and that the repository holds no map data. It SHALL also state that a
-city file is never encrypted or locked and is handed on with its notice next to it, the
-file itself being the copy that ODbL's share-alike asks to be offered, and where a map
-drawn from a baked file is credited when shown to other people.
+city file is never encrypted or locked and is handed on with its notice next to it, and
+where a map drawn from a baked file is credited when shown to other people.
 
 #### Scenario: Statement complete
 
@@ -37,10 +36,8 @@ drawn from a baked file is credited when shown to other people.
 
 - **WHEN** `DATA-LICENSE.md` is read
 - **THEN** it says that city files are never encrypted or locked, that whoever hands one
-  on hands it on open with its notice, that the file itself is then the copy share-alike
-  asks to be offered, that a shown map is credited where its viewers look for credits (a
-  corner of the map, a start or credits screen, a menu), and that a map shown without the
-  file (a video, a stream, a page drawn on a server) comes with an offer of the file
+  on hands it on open with its notice, and that a shown map is credited where its viewers
+  look for credits (a corner of the map, a start or credits screen, a menu)
 
 ### Requirement: Readme states both licences
 
@@ -85,16 +82,6 @@ credit line SHALL be written by hand.
 - **WHEN** one tile of a set holds only buildings from OpenStreetMap and its neighbour
   also buildings from a second dataset
 - **THEN** the first tile's attribution credits OpenStreetMap alone and the second's both
-
-### Requirement: Unknown dataset stops the bake
-
-When a kept feature names a dataset that the attribution table does not hold, the bake
-SHALL stop before writing, naming the dataset.
-
-#### Scenario: New source in a release
-
-- **WHEN** a release adds a building dataset missing from the table
-- **THEN** the bake exits with code 1 and names that dataset
 
 ### Requirement: Notice file next to each city file
 
@@ -187,3 +174,48 @@ own credit line in its header, that a set is handed on with its `NOTICE.txt` and
 - **WHEN** `DATA-LICENSE.md` is read
 - **THEN** it describes tiles and tile sets as above and names where their credits are
   found
+
+### Requirement: Commercial use in the data licence statement
+
+`DATA-LICENSE.md` SHALL state what commercial use the baked files allow: that the tool ships
+every licence and credit with the data and the product that shows the data shows the
+credits where its users look for them; what ODbL allows for city files and tiles; what
+each elevation licence checked allows; and what is not yet settled, naming it.
+
+#### Scenario: Statement on commercial use
+
+- **WHEN** `DATA-LICENSE.md` is read
+- **THEN** it says that city files may go into a commercial product under ODbL's duties,
+  that England's terrain may under the Open Government Licence v3.0 with its credit, and
+  that Mapterhorn states no licence of its own for its tiles
+
+### Requirement: Date of reading per elevation entry
+
+An entry of the table of elevation credits SHALL be able to give the date its wording was
+read, when it was read after the date of the table; a terrain notice SHALL give that date
+beside the entry's page. A notice of sources without such a date SHALL not change.
+
+#### Scenario: London's terrain notice
+
+- **WHEN** the terrain of central London is baked, whose points come from `ukengland`
+- **THEN** its notice gives the Environment Agency's credit and licence, the duties of the
+  Open Government Licence, and the page of the wording with the date it was read
+
+#### Scenario: Boston's terrain notice
+
+- **WHEN** the terrain of Boston is baked again
+- **THEN** its notice is the same text as before this change
+
+### Requirement: Unknown dataset credited by its name
+
+When a kept feature names a dataset that the attribution table does not hold, the bake
+SHALL NOT stop: it SHALL credit the dataset by its name as the data gives it, through
+Overture, after the table's datasets, and the notice SHALL say that the table has no entry
+for it. No feature SHALL be dropped for it.
+
+#### Scenario: New source in a release
+
+- **WHEN** a release adds a building dataset missing from the table
+- **THEN** the bake writes its files, the attribution of a tile holding such a building
+  ends with that dataset's name "(through Overture Maps)", and the notice names the dataset
+  as not in the attribution table

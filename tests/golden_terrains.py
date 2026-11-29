@@ -138,6 +138,8 @@ def full_bytes() -> bytes:
 # - `tile_west`: point-mode tile (0, 0), assembled from the spec without the writer.
 # - `tile_east`: point-mode tile (1, 0), by the writer; its west column is `tile_west`'s
 #   east column (heights 12, 13, 0, sources 1, 1, 0).
+# - `tile_anchors`: point-mode tile (0, 0), by the writer: `tile_west`'s grid and the anchor
+#   points of the golden city tile with anchors, one anchor's points those of `tile_east`.
 
 POINT_SYSTEM = {
     "projection": "transverse-mercator",
@@ -233,11 +235,113 @@ def tile_east_bytes() -> bytes:
     return terrain_bytes(header, heights, sources, zstd_level=19)
 
 
+def anchors_header() -> dict[str, Any]:
+    """The header of the terrain tile beside the golden city tile with anchors
+    (`golden_cities.tile_anchors_city`): tile (0, 0), and per anchor of the city tile with a
+    distance of 0 or more, in its order, the cell and the four grid points (i, j), (i + 1, j),
+    (i, j + 1), (i + 1, j + 1) with their sources:
+
+    - (−30, 20) units, cell (−1, 0): two points west of the tile (9 and 19) and the tile's own
+      (0, 0) and (0, 1), 10 and 20;
+    - (130, 60), cell (2, 1): the points of `tile_east` 13, 42, 0 (no source) and 44;
+    - (60, 130), cell (1, 2): the tile's own (1, 2) and (2, 2), 31 and 0 (no source), and two
+      points north of it, 41 and 42, from a coarser source that only these points use, listed
+      with `points` 0 and credited;
+    - (140, 50), cell (2, 1), the tunnel's last vertex: the same four points of `tile_east`.
+    """
+    return tile_header(
+        0,
+        0,
+        WEST_BOX,
+        attribution="Example credit for fine; Example credit for coarse",
+        sources=[
+            _source("fine", 5.0, "bare-earth", None),
+            _source("coarse", 30.0, "surface", None),
+        ],
+        anchor_cells=[-1, 0, 2, 1, 1, 2, 2, 1],
+        anchor_heights=[9, 10, 19, 20, 13, 42, 0, 44, 31, 0, 41, 42, 13, 42, 0, 44],
+        anchor_sources=[1, 1, 1, 1, 1, 1, 0, 1, 1, 0, 2, 2, 1, 1, 0, 1],
+    )
+
+
+TILE_WEST_HEIGHTS = [[10, 11, 12], [20, 21, 13], [30, 31, 0]]
+TILE_WEST_SOURCES = [[1, 1, 1], [1, 1, 1], [1, 1, 0]]
+
+
+def tile_anchors_bytes() -> bytes:
+    """The terrain tile (0, 0) with anchor points, by the writer: `tile_west`'s grid."""
+    heights, sources = np.array(TILE_WEST_HEIGHTS), np.array(TILE_WEST_SOURCES)
+    return terrain_bytes(anchors_header(), heights, sources, zstd_level=19)
+
+
+def _without(header: dict[str, Any], name: str) -> None:
+    del header[name]
+
+
+ANCHOR_VARIANTS: dict[str, Any] = {
+    # anchor_heights without anchor_sources
+    "heights-without-sources": lambda h: _without(h, "anchor_sources"),
+    # four heights more than sources
+    "lengths-differ": lambda h: h.update(anchor_heights=[*h["anchor_heights"], 1, 2, 3, 4]),
+    # a length that is not a multiple of four, in both lists
+    "not-four-per-anchor": lambda h: h.update(
+        anchor_heights=h["anchor_heights"][:-1], anchor_sources=h["anchor_sources"][:-1]
+    ),
+    # cells not two per anchor
+    "cells-not-two": lambda h: h.update(anchor_cells=h["anchor_cells"][:-1]),
+    # a source past the header's two
+    "source-past-the-list": lambda h: h.update(anchor_sources=[3, *h["anchor_sources"][1:]]),
+    # a point of source 0 with a height
+    "height-without-source": lambda h: h.update(
+        anchor_heights=[*h["anchor_heights"][:6], 5, *h["anchor_heights"][7:]]
+    ),
+    # a source below -1, the source of an anchor where no terrain is baked
+    "source-below-not-baked": lambda h: h.update(anchor_sources=[-2, *h["anchor_sources"][1:]]),
+    # -1 (no terrain baked) for one point of an anchor only
+    "not-baked-for-one-point": lambda h: h.update(
+        anchor_heights=[0, *h["anchor_heights"][1:]],
+        anchor_sources=[-1, *h["anchor_sources"][1:]],
+    ),
+    # an anchor where no terrain is baked, with a height
+    "height-not-baked": lambda h: h.update(
+        anchor_heights=[5, 0, 0, 0, *h["anchor_heights"][4:]],
+        anchor_sources=[-1, -1, -1, -1, *h["anchor_sources"][4:]],
+    ),
+}
+
+
+def anchor_variant_bytes(variant: str) -> bytes:
+    """A damaged variant of the terrain tile with anchor points, assembled without the writer
+    (which refuses them): its grid as `tile_west` stores it, its header changed."""
+    header = {
+        **anchors_header(),
+        "format": "cityterrain",
+        "format_version": 0,
+        "first_point": [0, 0],
+        "points_x": 3,
+        "points_y": 3,
+        "block_min": [0, 0],
+        "blocks_x": 1,
+    }
+    header["sources"] = [
+        {**header["sources"][0], "points": 8},
+        {**header["sources"][1], "points": 0},
+    ]
+    ANCHOR_VARIANTS[variant](header)
+    columns = [
+        Column("block", [0]),
+        Column("heights", [[10, 1, 1, 10, 1, -8, 10, 1, -31]]),
+        Column("sources", [[v for row in TILE_WEST_SOURCES for v in row]], "int8"),
+    ]
+    return assemble(header, [(None, 0, columns)], key=b"cityterrain")
+
+
 TILE_FILES = {
     "tile_point": tile_point_bytes,
     "tile_grid": tile_grid_bytes,
     "tile_west": tile_west_bytes,
     "tile_east": tile_east_bytes,
+    "tile_anchors": tile_anchors_bytes,
 }
 
 

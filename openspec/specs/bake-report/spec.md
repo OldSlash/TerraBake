@@ -49,9 +49,11 @@ median and largest tile and the count of tiles without features.
 
 ### Requirement: Run figures
 
-The report SHALL give the time of each step, the peak memory as seen by Python's and
-Arrow's allocators, the settings used, the release and the tool version. For a tile set
-it SHALL also give each chunk's tiles, raw rows read, time and Python memory peak.
+The report SHALL give the time of each step, the process's peak memory as the operating
+system counts it, the peak of Arrow's allocator, the settings used, the release and the
+tool version. For a tile set it SHALL also give each chunk's tiles, raw rows read, time,
+the process's resident memory after the chunk and its peak so far. On a system whose
+memory figures the tool cannot read, those figures SHALL be null.
 
 #### Scenario: Steps timed
 
@@ -61,8 +63,16 @@ it SHALL also give each chunk's tiles, raw rows read, time and Python memory pea
 #### Scenario: Chunks timed
 
 - **WHEN** the run section of a set baked in four chunks is read
-- **THEN** it lists the four chunks with their tiles, rows read, seconds and peaks, and
-  the largest peak equals the set's peak
+- **THEN** it lists the four chunks with their tiles, rows read, seconds, resident memory
+  after the chunk and peak so far; the peaks so far never fall from one chunk to the next,
+  and none is above the set's peak
+
+#### Scenario: Memory of the process
+
+- **WHEN** Tokyo's point set is baked on Windows without `--trace-memory`
+- **THEN** the report gives the process's peak working set and peak private bytes, every
+  chunk gives the resident memory after it and the peak so far, and no figure of Python's
+  allocation tracer appears
 
 ### Requirement: Sizes of an existing file
 
@@ -224,3 +234,41 @@ time.
 
 - **WHEN** the report of Tokyo's set is read
 - **THEN** it gives the estimate of about 0.37 GB and 74 s beside the measured peak and time
+
+### Requirement: Python allocations traced on request
+
+`citybake bake` and `citybake join` SHALL trace Python's allocations only when run with
+`--trace-memory`, and their reports SHALL then also give the tracer's peak for the run
+and, for a tile set, for each chunk. A bake with `[output] join` SHALL pass the flag on
+to its join. Tracing SHALL NOT change any byte of any file the commands write but the
+report.
+
+#### Scenario: Traced bake
+
+- **WHEN** Tokyo's point set is baked once with `--trace-memory` and once without
+- **THEN** every tile, side file, the index and the notice have the same SHA-256 in both
+  sets, and only the traced report gives the tracer's peaks
+
+#### Scenario: Joined in the bake
+
+- **WHEN** an area is baked with `[output] join = true` and `--trace-memory`
+- **THEN** the joined file's report gives the tracer's peak of the join
+
+### Requirement: Graph figures
+
+With the graph on, the report of a set SHALL give the nodes, the node references in the
+rows, the edges, the vertices kept only because they hold a node, the nodes on tile grid
+lines (each once however many tiles hold it), and the connectors whose position along
+their segment lies more than one unit from their vertex, with the largest such distance.
+
+#### Scenario: Nodes on a border counted once
+
+- **WHEN** a node lies on the border of two tiles of a set
+- **THEN** the set's figures count it once among the nodes and once among the nodes on
+  grid lines
+
+#### Scenario: Graph off
+
+- **WHEN** a set is baked with the graph off
+- **THEN** its report holds no graph figures and the same bytes as before this change, run
+  times and memory peaks aside

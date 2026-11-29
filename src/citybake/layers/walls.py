@@ -29,7 +29,7 @@ from citybake.geometry import (
     FlatGeometry,
     densify,
 )
-from citybake.layers.base import KEPT, LayerOutput, RawLayer
+from citybake.layers.base import KEPT, Figures, LayerOutput, RawLayer
 from citybake.layers.whole import whole_lines
 from citybake.projection import AreaProjection
 from citybake.settings import BakeSettings, WallSettings
@@ -141,27 +141,18 @@ def bake(
     parts = np.diff(geometry.part_offsets)
     names = {code: WALL_KINDS[code] for code in KIND_BY_CLASS.values()}
 
-    def summarise(owned: np.ndarray) -> dict[str, Any]:
-        k_of, s_of = out_kind[owned], out_source[owned]
-        return {
-            "written_by_kind": {names[k]: int((k_of == k).sum()) for k in names},
-            "length_km_by_kind": {
-                names[k]: math.fsum(lengths[owned][k_of == k].tolist()) / 1000 for k in names
-            },
-            "by_kind_and_height_source": {
-                names[k]: {
-                    HEIGHT_SOURCES[s]: int(((k_of == k) & (s_of == s)).sum())
-                    for s in (MEASURED, CLASS_DEFAULT)
-                }
-                for k in names
-            },
-            "height_source": {
-                HEIGHT_SOURCES[s]: int((s_of == s).sum()) for s in (MEASURED, CLASS_DEFAULT)
-            },
-            "polygons_as_outlines": int(as_outline[owned].sum()),
-            "with_several_parts": int((parts[owned] > 1).sum()),
-            "kept_unsimplified": int(fallback[owned].sum()),
-        }
+    summarise = Figures(
+        _wall_figures,
+        {
+            "out_kind": out_kind,
+            "out_source": out_source,
+            "names": names,
+            "lengths": lengths,
+            "as_outline": as_outline,
+            "parts": parts,
+            "fallback": fallback,
+        },
+    )
 
     return LayerOutput(
         name=NAME,
@@ -177,3 +168,36 @@ def bake(
         labels={"read_by_class_and_type": read_by},
         summarise=summarise,
     )
+
+
+def _wall_figures(
+    owned: np.ndarray,
+    *,
+    out_kind: Any,
+    out_source: Any,
+    names: Any,
+    lengths: Any,
+    as_outline: Any,
+    parts: Any,
+    fallback: Any,
+) -> dict[str, Any]:
+    k_of, s_of = out_kind[owned], out_source[owned]
+    return {
+        "written_by_kind": {names[k]: int((k_of == k).sum()) for k in names},
+        "length_km_by_kind": {
+            names[k]: math.fsum(lengths[owned][k_of == k].tolist()) / 1000 for k in names
+        },
+        "by_kind_and_height_source": {
+            names[k]: {
+                HEIGHT_SOURCES[s]: int(((k_of == k) & (s_of == s)).sum())
+                for s in (MEASURED, CLASS_DEFAULT)
+            }
+            for k in names
+        },
+        "height_source": {
+            HEIGHT_SOURCES[s]: int((s_of == s).sum()) for s in (MEASURED, CLASS_DEFAULT)
+        },
+        "polygons_as_outlines": int(as_outline[owned].sum()),
+        "with_several_parts": int((parts[owned] > 1).sum()),
+        "kept_unsimplified": int(fallback[owned].sum()),
+    }

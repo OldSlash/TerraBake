@@ -20,7 +20,7 @@ import shapely
 
 from citybake.figures import counts
 from citybake.geometry import FlatGeometry, offsets_from_counts, round_half_away
-from citybake.layers.base import KEPT, LayerOutput, RawLayer
+from citybake.layers.base import KEPT, Figures, LayerOutput, RawLayer
 from citybake.projection import AreaProjection
 from citybake.settings import BakeSettings
 from citybake.timing import StepTimer
@@ -154,19 +154,10 @@ def bake(
         dtype=object,
     )
 
-    def summarise(owned: np.ndarray) -> dict[str, Any]:
-        mine = crossing & owned
-        return {
-            "written_by_kind": {
-                ROAD_POINT_KINDS[k]: int((kind[owned] == k).sum()) for k in KIND_BY_CLASS.values()
-            },
-            "crossings_by_marking": {
-                MARKINGS[m]: int((marking[mine] == m).sum()) for m in sorted(MARKINGS)
-            },
-            "crossing_markings_values_as_other": counts(
-                v for v in other_value[owned].tolist() if v is not None
-            ),
-        }
+    summarise = Figures(
+        _road_point_figures,
+        {"crossing": crossing, "kind": kind, "marking": marking, "other_value": other_value},
+    )
 
     return LayerOutput(
         name=NAME,
@@ -179,3 +170,20 @@ def bake(
         labels={"read_by_class": np.asarray(read_by_class, dtype=object)},
         summarise=summarise,
     )
+
+
+def _road_point_figures(
+    owned: np.ndarray, *, crossing: Any, kind: Any, marking: Any, other_value: Any
+) -> dict[str, Any]:
+    mine = crossing & owned
+    return {
+        "written_by_kind": {
+            ROAD_POINT_KINDS[k]: int((kind[owned] == k).sum()) for k in KIND_BY_CLASS.values()
+        },
+        "crossings_by_marking": {
+            MARKINGS[m]: int((marking[mine] == m).sum()) for m in sorted(MARKINGS)
+        },
+        "crossing_markings_values_as_other": counts(
+            v for v in other_value[owned].tolist() if v is not None
+        ),
+    }

@@ -4,6 +4,8 @@
 // to its folder's list. A tile set (?file=…/index.json) is drawn from its tiles merged into
 // one layer per name (tiles.js), every vertex less one scene origin; a set wider than
 // ?window= is loaded around the camera's target and loaded again when the target moves.
+// Under `citybake serve` the folder list offers the bake panel (?bake=1, panel.js) and a
+// map the button "New area here"; neither is drawn with ?still=1 or under another server.
 //
 // Drawing order (renderOrder, the table in order.js): the openings of trenches into the
 // stencil buffer; the ground, writing depth (pushed back by polygon offset) except where a
@@ -23,8 +25,9 @@ import { landUseGeometry, surfaceClearance } from './landuse.js'
 import { ORDER } from './order.js'
 import { WATER_LINE_KINDS } from './reader.js'
 import { parseParams, findView, cameraPose, layerDrawn, checkTerrainStep, checkTileStep, terrainMismatch, treeGrid } from './params.js'
-import { forwardOf } from './projection.js'
-import { readTerrain, terrainTileMismatch } from './terrain.js'
+import { forwardOf, inverseOf } from './projection.js'
+import { bakeServerInfo, showPanel } from './panel.js'
+import { readTerrain, terrainTileMismatch, terrainAnchorProblem } from './terrain.js'
 import { Ground, cutToGround, liftToGround, buildingBases, segmentBases, levelLine, mergeTerrainTiles, terrainBorderProblem, LEVEL, FACE_COLOUR } from './drape.js'
 import { markingGeometry } from './markings.js'
 import { HEIGHT_SOURCES } from './reader.js'
@@ -414,13 +417,17 @@ function keyboardFlight (camera, controls, onMove) {
   }
 }
 
-// The terrain file named by ?terrain=, checked against the city file it is to lie under.
-async function loadTerrain (params, header) {
+// The terrain file named by ?terrain=, checked against the city file it is to lie under:
+// its system and extent, and the cells of the anchors beyond the city file's cuts.
+async function loadTerrain (params, city) {
+  const header = city.header
   const response = await fetch(params.terrain)
   if (!response.ok) throw new Error(`cannot load the terrain file ${params.terrain}: HTTP ${response.status}`)
   const terrain = await readTerrain(await response.arrayBuffer())
   const field = terrainMismatch(header, terrain.header)
   if (field) throw new Error(`the terrain file ${params.terrain} does not belong to this city file: ${field} differs`)
+  const anchors = terrainAnchorProblem(city, terrain.header)
+  if (anchors) throw new Error(`the terrain file ${params.terrain} does not answer its city file's anchors (${anchors}); bake the terrain again with \`citybake bake-terrain\``)
   checkTerrainStep(params.terrainStep, terrain.header.cell_m)
   return terrain
 }
@@ -450,6 +457,8 @@ async function loadTerrainTiles (link, set, chosen, cities, step, held = new Map
     }
     const field = terrainTileMismatch(terrain.header, cities[n].header)
     if (field) throw new SetError(`the terrain tile ${file} does not belong to its city tile: ${field} differs`)
+    const anchors = terrainAnchorProblem(cities[n], terrain.header)
+    if (anchors) throw new SetError(`the terrain tile ${file} does not answer the anchors of its city tile (${anchors}); bake the terrain again with \`citybake bake-terrain\``)
     checkTerrainStep(step, terrain.header.cell_m)
     return { i: entry.i, j: entry.j, terrain, credit: item.credit }
   }))
@@ -559,6 +568,45 @@ async function showList (params) {
       if (answer.ok && length !== null && Number.isFinite(Number(length))) cell.textContent = sizeText(Number(length))
     }).catch(() => {})
   }
+  // the bake panel's button, only under the bake server and never in a screenshot
+  if (!params.still) {
+    const info = await bakeServerInfo()
+    if (info) {
+      $('bake-row').hidden = false
+      state.bakeServer = true
+    }
+  }
+}
+
+// The bake panel (?bake=1), drawn only under `citybake serve` and never with ?still=1.
+async function bakePanel (params) {
+  $('counters').hidden = true
+  if (params.still) throw new Error('the bake panel is not drawn with still=1')
+  const info = await bakeServerInfo()
+  if (!info) throw new Error('Baking from the page needs the bake server: run `citybake serve` at the repository root and open the address it prints. This server only serves files.')
+  state.bakeServer = true
+  await showPanel($('panel'), info, params, state)
+  state.state = 'panel'
+  root.dataset.state = 'panel'
+}
+
+// "New area here" on a shown map under the bake server: the panel with the camera's target
+// as the point, in degrees through the inverse of the file's system. Bottom-left, clear of
+// the back button, the counters and the switches; never drawn with ?still=1.
+async function showNewArea (params, targetOf, system) {
+  if (params.still) return
+  const info = await bakeServerInfo()
+  if (!info) return
+  state.bakeServer = true
+  const inverse = inverseOf(system)
+  const button = $('new-area')
+  button.hidden = false
+  button.addEventListener('click', () => {
+    const [x, y] = targetOf()
+    const [lon, lat] = inverse(x, y)
+    const r = v => Math.round(v * 1e7) / 1e7
+    window.location.assign(`${window.location.pathname}?bake=1&anchor=${r(lon)},${r(lat)}`)
+  })
 }
 
 // The file named by ?file=, or, without it, the folder list and a file dropped onto it.
@@ -789,6 +837,7 @@ function disposeGroup (group) {
 
 async function main () {
   const params = parseParams(window.location.search)
+  if (params.bake) return bakePanel(params)
   const views = await loadViews()
   // a set: its index by its link; a file: its bytes by its link or dropped
   let index = null
@@ -875,7 +924,7 @@ async function main () {
     surface = new Ground(mergeTerrainTiles(terrainTiles, index.sizeM), params.terrainStep, originM(origin))
     state.terrain = setTerrainState(params.file, index, terrainTiles)
   } else if (params.terrain) {
-    const terrain = await loadTerrain(params, header)
+    const terrain = await loadTerrain(params, cities[0])
     surface = new Ground(terrain, params.terrainStep, originM(origin))
     state.terrain = { file: params.terrain, sources: terrain.header.sources.map(s => s.key) }
   }
@@ -1023,6 +1072,12 @@ async function main () {
     requestAnimationFrame(() => {
       state.state = 'ready'
       root.dataset.state = 'ready'
+      // the camera's target in metres from the system's origin, at the time of the click
+      const targetOf = () => {
+        const [cx, cy] = originM(origin)
+        return [controls.target.x + cx, -controls.target.z + cy]
+      }
+      showNewArea(params, targetOf, system).catch(fail)
     })
   })
 }

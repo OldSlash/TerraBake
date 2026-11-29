@@ -24,7 +24,7 @@ export const CUT_CODES = { 0: 'line end', 1: 'cut at an added point', 2: 'cut at
 // 'u32' (an unsigned 32-bit Number) or 'u64' (an unsigned 64-bit BigInt).
 export const LAYER_COLUMNS = {
   1: { height_dm: 'int', min_height_dm: 'int', height_source: 'int', has_parts: 'bool' },
-  2: { class: 'int', subclass: 'int', spans: 'list', zs: 'list', oneway: 'bool', ...PIECE },
+  2: { class: 'int', subclass: 'int', spans: 'list', zs: 'list', oneway: 'bool', ...PIECE, node_vertex: 'list', node: 'list' },
   4: { ...PIECE },
   7: { height_dm: 'int', height_source: 'int', ...PIECE },
   9: { marking: 'int' }
@@ -46,6 +46,10 @@ export const MARKINGS = { 0: 'unknown', 1: 'none', 2: 'marked', 3: 'zebra', 4: '
 export const WALL_KINDS = { 0: 'unknown', 1: 'wall', 2: 'retaining_wall', 3: 'city_wall' }
 export const WATER_LINE_KINDS = { 0: 'unknown', 1: 'river', 2: 'stream', 3: 'canal', 4: 'drain', 5: 'ditch', 6: 'other' }
 export const SPAN_FIELDS = 4
+// The road graph's columns of the segment layer, both or neither: per row the vertex of each
+// of its nodes (strictly increasing) and the node's number, from 0 in the order the nodes
+// first appear in the file.
+export const GRAPH_COLUMNS = ['node_vertex', 'node']
 
 export const MAX_HEADER_BYTES = 1 << 20
 export const MAX_ROW_GROUPS = 1000000
@@ -108,13 +112,110 @@ function readHeader (metadata) {
   if (!header || typeof header !== 'object' || Array.isArray(header)) throw new CityFileError('header is not a JSON object')
   if (header.format !== FORMAT) throw new CityFileError(`not a city file: format is ${JSON.stringify(header.format)}`)
   if (header.format_version !== FORMAT_VERSION) throw new CityFileError(`format version ${JSON.stringify(header.format_version)} is not supported`)
-  const problem = placeError(header) || tileGridError(header) || tileError(header)
+  const problem = placeError(header) || tileGridError(header) || tileError(header) || cutAnchorsError(header) || anchorlessRowsError(header)
   if (problem) throw new CityFileError(problem)
   return header
 }
 
 const finite = v => typeof v === 'number' && Number.isFinite(v)
 const whole = v => Number.isInteger(v)
+
+export const CUT_ANCHORS = 'cut_anchors'
+export const ANCHORLESS_ROWS = 'anchorless_rows'
+
+/** What is wrong with the shape of a header's `cut_anchors`, or null (also when it is
+ * absent): a list of integers, three per cut end off the ground (the distance in
+ * centimetres to the ground anchor at or beyond the cut, its x and y less the cut point's),
+ * a distance of −1 or more, and −1 only with the point 0, 0. The same checks as the Python
+ * reader. */
+export function cutAnchorsError (header) {
+  if (!(CUT_ANCHORS in header)) return null
+  const values = header[CUT_ANCHORS]
+  if (!Array.isArray(values) || !values.length || !values.every(whole)) return 'cut_anchors is not a list of integers'
+  if (values.length % 3) return 'cut_anchors does not hold three integers per cut end'
+  for (let k = 0; k < values.length; k += 3) {
+    if (values[k] < -1) return `cut_anchors holds the distance ${values[k]}, below -1`
+    if (values[k] === -1 && (values[k + 1] !== 0 || values[k + 2] !== 0)) return 'cut_anchors holds -1 (no anchor beyond) with a point other than 0, 0'
+  }
+  return null
+}
+
+/** The cut ends (code 1 or 2) of a segment layer whose vertex has a height other than 0, as
+ * [row, 0 for its start or 1 for its end], in file order, the start before the end: the
+ * order of `cut_anchors`. */
+export function offGroundCutEnds (layer) {
+  const out = []
+  const starts = layer.columns.cut_start
+  const ends = layer.columns.cut_end
+  const zs = layer.columns.zs
+  if (!starts || !ends || !zs) return out
+  for (let f = 0; f < layer.featureCount; f++) {
+    const z = zs[f]
+    if ((!num(starts[f]) && !num(ends[f])) || !z || !z.length) continue
+    if (num(starts[f]) && Number(z[0]) !== 0) out.push([f, 0])
+    if (num(ends[f]) && Number(z[z.length - 1]) !== 0) out.push([f, 1])
+  }
+  return out
+}
+
+/** The header's `cut_anchors` against the segment layer's cut ends off the ground; a file
+ * without the field reads as one baked before it existed. */
+export function cutAnchorsCountError (header, offGround) {
+  const values = header[CUT_ANCHORS]
+  if (values === undefined) return null
+  if (offGround === 0) return 'cut_anchors is given in a file without a cut end off the ground'
+  if (values.length / 3 !== offGround) return `cut_anchors holds ${values.length / 3} cut ends, the segment layer ${offGround} off the ground`
+  return null
+}
+
+/** What is wrong with the shape of a header's `anchorless_rows`, or null (also when it is
+ * absent): row numbers from 0, ascending without repeats. */
+export function anchorlessRowsError (header) {
+  if (!(ANCHORLESS_ROWS in header)) return null
+  const rows = header[ANCHORLESS_ROWS]
+  if (!Array.isArray(rows) || !rows.length || !rows.every(whole)) return 'anchorless_rows is not a list of integers'
+  if (rows[0] < 0) return `anchorless_rows holds the row ${rows[0]}, below 0`
+  for (let k = 1; k < rows.length; k++) {
+    if (rows[k] <= rows[k - 1]) return 'anchorless_rows is not in ascending order without repeats'
+  }
+  return null
+}
+
+/** `anchorless_rows` against the segment layer: every listed row held by it, with a cut end
+ * and an end of its own. */
+export function anchorlessRowsCountError (header, layer) {
+  const rows = header[ANCHORLESS_ROWS]
+  if (rows === undefined) return null
+  const count = layer ? layer.featureCount : 0
+  const starts = layer && layer.columns.cut_start
+  const ends = layer && layer.columns.cut_end
+  for (const row of rows) {
+    if (row >= count || !starts || !ends) return `anchorless_rows names row ${row}, and the segment layer holds ${count}`
+    const s = num(starts[row])
+    const e = num(ends[row])
+    if (!s && !e) return `anchorless_rows names row ${row}, which has no cut end`
+    if (s && e) return `anchorless_rows names row ${row}, which is cut at both ends`
+  }
+  return null
+}
+
+/** Each segment row's anchor beyond its start and its end, [distance cm, dx, dy] or null
+ * (`layer.anchorStart`, `layer.anchorEnd`), and whether its line has no ground anchor, so
+ * that its own ends are anchors (`layer.anchorless`). */
+export function attachCutAnchors (layer, header) {
+  layer.anchorStart = new Array(layer.featureCount).fill(null)
+  layer.anchorEnd = new Array(layer.featureCount).fill(null)
+  layer.anchorless = new Array(layer.featureCount).fill(false)
+  for (const row of header[ANCHORLESS_ROWS] || []) layer.anchorless[row] = true
+  const values = header[CUT_ANCHORS]
+  if (!values) return layer
+  offGroundCutEnds(layer).forEach(([f, side], n) => {
+    const triple = values.slice(3 * n, 3 * n + 3)
+    if (side === 0) layer.anchorStart[f] = triple
+    else layer.anchorEnd[f] = triple
+  })
+  return layer
+}
 
 /** What is wrong with the header's coordinate system, extent or block grid, naming the
  * field, or null; the same checks as the Python reader. A file baked before the anchored
@@ -387,6 +488,8 @@ async function readGroup (buffer, metadata, info, known, pieces) {
   if (rows.length !== info.rows) throw new CityFileError('row count differs from the data', where)
   const pieceColumns = known.filter(name => PIECE_COLUMNS.includes(name))
   if (pieceColumns.length && pieceColumns.length !== PIECE_COLUMNS.length) throw new CityFileError('the line piece columns are not all four', where)
+  const graphColumns = known.filter(name => GRAPH_COLUMNS.includes(name))
+  if (graphColumns.length && graphColumns.length !== GRAPH_COLUMNS.length) throw new CityFileError("the road graph's columns are not both there", where)
   for (const row of rows) {
     if (row.layer !== info.layer || row.block !== info.block) throw new CityFileError('rows of another layer or block', where)
     for (const name of LISTS) {
@@ -433,6 +536,32 @@ async function readGroup (buffer, metadata, info, known, pieces) {
     }
     if (pieceColumns.length && (row.line_key === null || row.line_key === undefined) !== (row.piece_start_dm === null || row.piece_start_dm === undefined)) {
       throw new CityFileError('a line piece has a key without a distance or a distance without a key', where)
+    }
+    if (graphColumns.length) checkNodes(row.node_vertex.map(num), row.node.map(num), xs.length, where)
+  }
+}
+
+// Per feature as many node numbers as node vertices; the vertices strictly increasing and
+// each a vertex of the feature; no negative number.
+function checkNodes (vertices, numbers, count, where) {
+  if (vertices.length !== numbers.length) throw new CityFileError("a feature's node vertices and node numbers differ in length", where)
+  for (let i = 0; i < vertices.length; i++) {
+    if (vertices[i] < 0 || vertices[i] >= count) throw new CityFileError("a node lies outside its feature's vertices", where)
+    if (i > 0 && vertices[i] <= vertices[i - 1]) throw new CityFileError("a feature's node vertices are not in increasing order", where)
+  }
+  if (numbers.some(n => n < 0)) throw new CityFileError('a node number is negative', where)
+}
+
+// The node numbers of a file, row by row in file order, first appear as 0, 1, 2 and so on.
+function checkNumbering (layer) {
+  const numbers = layer.columns.node
+  if (!numbers) return
+  const seen = new Set()
+  for (const list of numbers) {
+    for (const n of list) {
+      if (seen.has(n)) continue
+      if (n !== seen.size) throw new CityFileError("the road graph's node numbers do not first appear as 0, 1, 2 and so on")
+      seen.add(n)
     }
   }
 }
@@ -508,6 +637,11 @@ async function read (buffer) {
     await readGroup(buffer, metadata, info, known, byLayer.get(info.layer).pieces)
   }
   const layers = [...byLayer.keys()].sort((a, b) => a - b).map(code => assemble(code, byLayer.get(code).pieces))
+  for (const layer of layers) checkNumbering(layer)
+  const segments = layers.find(layer => layer.code === 2)
+  const problem = cutAnchorsCountError(header, segments ? offGroundCutEnds(segments).length : 0) || anchorlessRowsCountError(header, segments)
+  if (problem) throw new CityFileError(problem)
+  if (segments) attachCutAnchors(segments, header)
   return { header, layers, rowGroups: groups }
 }
 

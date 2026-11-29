@@ -4,13 +4,13 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { readCity, dumpCity, dumpValue, crc32, CityFileError, WALL_KINDS, HEIGHT_SOURCES, LAND_USE_KINDS, placeError, tileError, tileGridError, PIECE_COLUMNS } from './reader.js'
+import { readCity, dumpCity, dumpValue, crc32, CityFileError, WALL_KINDS, HEIGHT_SOURCES, LAND_USE_KINDS, placeError, tileError, tileGridError, PIECE_COLUMNS, cutAnchorsError, cutAnchorsCountError, offGroundCutEnds, anchorlessRowsError, anchorlessRowsCountError } from './reader.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const golden = join(here, '..', 'testdata', 'golden')
 const damagedDir = join(here, '..', 'testdata', 'damaged')
-const TILE_NAMES = ['tile_point', 'tile_grid', 'tile_handmade']
-const NAMES = ['handmade', 'full', 'buildings', 'segments', 'water', 'green', 'walls', 'land_use', 'road_points', ...TILE_NAMES, 'joined']
+const TILE_NAMES = ['tile_point', 'tile_grid', 'tile_handmade', 'tile_anchors']
+const NAMES = ['handmade', 'full', 'buildings', 'segments', 'water', 'green', 'walls', 'land_use', 'road_points', ...TILE_NAMES, 'joined', 'graph', 'tile_graph']
 
 async function load (name) {
   const data = await readFile(join(golden, `${name}.city.parquet`))
@@ -83,6 +83,35 @@ test('a span outside its feature is refused', async () => {
   const data = await readFile(join(here, '..', 'testdata', 'damaged', 'spans-outside.city.parquet'))
   await assert.rejects(readCity(buffer(new Uint8Array(data))), error => error instanceof CityFileError && error.message.includes("a span lies outside its feature's vertices"))
 })
+
+test('the road graph reads back: node vertices and numbers per row', async () => {
+  const city = await readCity(buffer(await load('graph')))
+  const segments = city.layers.find(l => l.name === 'segments')
+  assert.deepEqual(segments.columns.node_vertex[0], [0, 1, 2])
+  assert.deepEqual(segments.columns.node[2], [2, 4])
+  assert.deepEqual(segments.columns.node[3], [5, 5])
+  const plain = city.layers.find(l => l.name === 'segments')
+  assert.ok(plain.columns.node)
+  const without = (await readCity(buffer(await load('segments')))).layers.find(l => l.name === 'segments')
+  assert.equal(without.columns.node, undefined)
+  assert.equal(without.columns.node_vertex, undefined)
+})
+
+const GRAPH_REFUSALS = {
+  'node-outside': "a node lies outside its feature's vertices",
+  'node-order': 'node vertices are not in increasing order',
+  'node-lengths': 'node vertices and node numbers differ in length',
+  'node-alone': 'columns are not both there',
+  'node-negative': 'a node number is negative',
+  'node-gap': 'do not first appear as 0, 1, 2'
+}
+
+for (const [variant, message] of Object.entries(GRAPH_REFUSALS)) {
+  test(`the damaged graph variant ${variant} is refused`, async () => {
+    const data = await readFile(join(damagedDir, `graph-${variant}.city.parquet`))
+    await assert.rejects(readCity(buffer(new Uint8Array(data))), error => error instanceof CityFileError && error.message.includes(message))
+  })
+}
 
 test('heights of the wrong length are refused', async () => {
   const data = await readFile(join(here, '..', 'testdata', 'damaged', 'heights-wrong.city.parquet'))
@@ -600,4 +629,80 @@ test('line leaving the set and coming back: two rows of one key', async () => {
   const lines = layerOf(await city('joined'), 'water_lines')
   assert.deepEqual(piece(lines, 1), [11400714819323198485n, 0, 0, 1])
   assert.deepEqual(piece(lines, 2), [11400714819323198485n, 11810, 1, 0])
+})
+
+// ------------------------------------------------------------------------- cut anchors
+
+const ANCHOR_VARIANTS = {
+  'anchors-too-few': /^cut_anchors holds 4 cut ends, the segment layer 5 off the ground$/,
+  'distance-below': /^cut_anchors holds the distance -2, below -1$/,
+  'none-with-a-point': /^cut_anchors holds -1 \(no anchor beyond\) with a point other than 0, 0$/,
+  'field-without-end': /^cut_anchors is given in a file without a cut end off the ground$/,
+  'rows-out-of-order': /^anchorless_rows is not in ascending order without repeats$/,
+  'row-past-the-layer': /^anchorless_rows names row 9, and the segment layer holds 5$/,
+  'row-cut-at-both-ends': /^anchorless_rows names row 0, which is cut at both ends$/
+}
+
+test('golden tile with anchors: each cut end off the ground gets its three integers', async () => {
+  const segments = layerOf(await city('tile_anchors'), 'segments')
+  assert.deepEqual(offGroundCutEnds(segments), [[0, 0], [0, 1], [1, 1], [2, 1], [4, 1]])
+  assert.deepEqual(segments.anchorStart, [[300, -30, 0], null, null, null, null])
+  assert.deepEqual(segments.anchorEnd, [[547, 30, 40], [300, 0, 30], [-1, 0, 0], null, [400, 40, 0]])
+  // the tunnel's row is listed: its line holds no ground anchor
+  assert.deepEqual(segments.anchorless, [false, false, false, false, true])
+})
+
+test('every refusal of anchorless_rows, as the Python reader gives it', () => {
+  const shape = v => anchorlessRowsError({ anchorless_rows: v })
+  assert.equal(anchorlessRowsError({}), null)
+  assert.equal(shape([4]), null)
+  for (const bad of ['4', [], [4.5], { 0: 4 }]) assert.equal(shape(bad), 'anchorless_rows is not a list of integers')
+  assert.equal(shape([-1]), 'anchorless_rows holds the row -1, below 0')
+  assert.equal(shape([4, 4]), 'anchorless_rows is not in ascending order without repeats')
+  const layer = { featureCount: 3, columns: { cut_start: [1, 0, 0], cut_end: [1, 1, 0] } }
+  assert.equal(anchorlessRowsCountError({ anchorless_rows: [1] }, layer), null)
+  assert.equal(anchorlessRowsCountError({ anchorless_rows: [0] }, layer), 'anchorless_rows names row 0, which is cut at both ends')
+  assert.equal(anchorlessRowsCountError({ anchorless_rows: [2] }, layer), 'anchorless_rows names row 2, which has no cut end')
+  assert.equal(anchorlessRowsCountError({ anchorless_rows: [3] }, layer), 'anchorless_rows names row 3, and the segment layer holds 3')
+  assert.equal(anchorlessRowsCountError({ anchorless_rows: [0] }, null), 'anchorless_rows names row 0, and the segment layer holds 0')
+})
+
+test('a file without the field reads as before: no anchor beyond any cut end', async () => {
+  const c = await city('tile_point')
+  assert.equal(c.header.cut_anchors, undefined)
+  const segments = layerOf(c, 'segments')
+  assert.ok(offGroundCutEnds(segments).length > 0) // a rail deck cut off the ground
+  assert.ok(segments.anchorStart.every(a => a === null) && segments.anchorEnd.every(a => a === null))
+})
+
+for (const [variant, message] of Object.entries(ANCHOR_VARIANTS)) {
+  test(`cut anchor variant ${variant} is refused with the format error`, async () => {
+    const data = new Uint8Array(await readFile(join(damagedDir, `tile_anchors-${variant}.city.parquet`)))
+    await assert.rejects(readCity(buffer(data)), error => error instanceof CityFileError && message.test(error.message))
+  })
+}
+
+test('every refusal of cut_anchors, as the Python reader gives it', () => {
+  const values = [300, -30, 0, 547, 30, 40, 300, 0, 30, -1, 0, 0]
+  const shape = v => cutAnchorsError({ cut_anchors: v })
+  assert.equal(cutAnchorsError({}), null)
+  assert.equal(shape(values), null)
+  for (const bad of ['30', [], [30.5, -30, 0], [30, null, 0], { 0: 30 }]) assert.equal(shape(bad), 'cut_anchors is not a list of integers')
+  assert.equal(shape(values.slice(0, 11)), 'cut_anchors does not hold three integers per cut end')
+  assert.equal(shape([-2, ...values.slice(1)]), 'cut_anchors holds the distance -2, below -1')
+  assert.equal(shape([...values.slice(0, 9), -1, 0, 7]), 'cut_anchors holds -1 (no anchor beyond) with a point other than 0, 0')
+  const header = { cut_anchors: values }
+  assert.equal(cutAnchorsCountError(header, 4), null)
+  assert.equal(cutAnchorsCountError(header, 5), 'cut_anchors holds 4 cut ends, the segment layer 5 off the ground')
+  assert.equal(cutAnchorsCountError(header, 0), 'cut_anchors is given in a file without a cut end off the ground')
+  assert.equal(cutAnchorsCountError({}, 3), null)
+})
+
+test('anchors in the dump: a header line per integer', async () => {
+  const text = dumpCity(await city('tile_anchors'))
+  const lines = text.split('\n').filter(line => line.startsWith('header cut_anchors.'))
+  assert.equal(lines.length, 15)
+  assert.ok(lines.includes('header cut_anchors.3 547') && lines.includes('header cut_anchors.9 -1'))
+  assert.ok(text.split('\n').includes('header anchorless_rows.0 4'))
+  assert.equal(text, (await readFile(join(golden, 'tile_anchors.dump'))).toString('utf8'))
 })

@@ -424,8 +424,10 @@ def test_same_tiles_from_two_areas(key: str, tmp_path: Path) -> None:
     settings = shipped_settings(tiles={"mode": "grid", "size_m": 1000.0})
     bake(fetch, around(key, the_area.anchor, 6000.0), tmp_path / "large", settings, "the 6 km area")
     bake(fetch, diamond(key, the_area.anchor, 2500.0), tmp_path / "diamond", settings)
+    # baked into two folders: the diamond's tiles the same as the larger area's but for the
+    # anchors of cut ends whose line leaves the diamond's tiles
     problems = file_differences(
-        tmp_path / "diamond" / "grid", tmp_path / "large" / "grid", subset=True
+        tmp_path / "diamond" / "grid", tmp_path / "large" / "grid", subset=True, but_seams=True
     )
     assert problems == [], "\n".join(problems)
 

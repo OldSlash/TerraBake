@@ -157,6 +157,30 @@ def test_same_tiles_from_two_areas(tmp_path: Path) -> None:
     assert hashes(tmp_path / "large" / "grid", "*_*.*.parquet") == big
 
 
+def test_same_graph_tiles_from_two_areas_and_chunks(tmp_path: Path) -> None:
+    """Scenario: Same tile from two bakes (node numbers per tile)."""
+    whole = shipped_settings(tiles=GRID, segments={"graph": True})
+    one_by_one = shipped_settings(tiles={**GRID, "chunk": 1}, segments={"graph": True})
+    large = area("six", TOKYO, 6000)
+    place = Place()
+    corners = [place.at(x, y) for x, y in ((0, -2500), (2500, 0), (0, 2500), (-2500, 0))]
+    diamond = area_from_mapping(
+        "diamond", {"name": "Diamond", "polygon": [list(c) for c in corners]}
+    )
+    data = fetched(tmp_path, [large], rich_rows(place), settings=whole)
+    bake_into(data, "six", large, tmp_path / "large", whole)
+    bake_into(data, "six", diamond, tmp_path / "diamond", one_by_one)
+    big = hashes(tmp_path / "large" / "grid", "*_*.city.parquet")
+    small = hashes(tmp_path / "diamond" / "grid", "*_*.city.parquet")
+    assert small and set(small) < set(big)
+    assert all(big[name] == digest for name, digest in small.items())
+    with_nodes = 0
+    for name in small:
+        layer = read_city(tmp_path / "diamond" / "grid" / name).layers.get("segments")
+        with_nodes += layer is not None and len(layer.lists["node"].values) > 0
+    assert with_nodes > 0
+
+
 def test_grid_area(tmp_path: Path) -> None:
     """Scenario: Grid area."""
     settings = shipped_settings(tiles=GRID)

@@ -7,14 +7,16 @@ import io
 import json
 import zlib
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
 from citymap.errors import CitymapError
+from citymap.footer import replace_key_value
 from citymap.schema import (
     COMMON_FIELDS,
     DEFAULT_ZSTD_LEVEL,
@@ -26,14 +28,35 @@ from citymap.schema import (
     NULLABLE_COLUMNS,
     PIECE_NAMES,
     REQUIRED_HEADER,
+    anchorless_rows_count_error,
+    anchorless_rows_error,
+    cut_anchors_count_error,
+    cut_anchors_error,
+    cut_ends_off_ground,
     layer_name,
     tile_error,
     tile_grid_error,
 )
 from citymap.types import LayerArrays
 
+SEGMENT_CODE = 2
 
-def _schema(layers: Sequence[LayerArrays]) -> pa.Schema:
+
+@dataclass(frozen=True)
+class LayerSpec:
+    """What a file's schema needs of one layer: its code and the names of its columns and
+    list columns."""
+
+    code: int
+    columns: tuple[str, ...]
+    lists: tuple[str, ...]
+
+    @classmethod
+    def of(cls, layer: LayerArrays) -> LayerSpec:
+        return cls(layer.code, tuple(layer.columns), tuple(layer.lists))
+
+
+def _schema(layers: Sequence[LayerSpec]) -> pa.Schema:
     extra: dict[str, pa.DataType] = {}
     for layer in layers:
         known = {c.name: c.type for c in LAYER_COLUMNS.get(layer.code, ())}
@@ -46,6 +69,44 @@ def _schema(layers: Sequence[LayerArrays]) -> pa.Schema:
     fields = list(COMMON_FIELDS)
     fields += [pa.field(name, extra[name], nullable=True) for name in sorted(extra)]
     return pa.schema(fields)
+
+
+def _check_layers(layers: Sequence[LayerSpec]) -> None:
+    """Each layer once; the line piece columns in every line layer of a file or in none."""
+    codes = [layer.code for layer in layers]
+    if len(set(codes)) != len(codes):
+        raise CitymapError("a layer is given twice")
+    line_layers = [
+        layer.code
+        for layer in layers
+        if any(c.name in PIECE_NAMES for c in LAYER_COLUMNS.get(layer.code, ()))
+    ]
+    cut_layers = [layer.code for layer in layers if PIECE_NAMES[0] in layer.columns]
+    if cut_layers and cut_layers != line_layers:
+        raise CitymapError("the line piece columns go in every line layer of a file or in none")
+
+
+def _check_header(header: Mapping[str, Any], zstd_level: int) -> None:
+    missing = [k for k in REQUIRED_HEADER if k not in header]
+    if missing:
+        raise CitymapError(f"header fields missing: {', '.join(missing)}")
+    # a tile file's `tile`, a joined file's `tile_grid`, `cut_anchors` and `anchorless_rows`
+    # as the readers check them
+    given = dict(header)
+    problem = (
+        tile_grid_error(given)
+        or tile_error(given)
+        or cut_anchors_error(given)
+        or anchorless_rows_error(given)
+    )
+    if problem is not None:
+        raise CitymapError(problem)
+    _check_level(zstd_level)
+
+
+def _check_level(zstd_level: int) -> None:
+    if not 0 < zstd_level <= 19:
+        raise CitymapError(f"zstd level {zstd_level} is outside 1 to 19")
 
 
 def _check(layer: LayerArrays) -> None:
@@ -174,78 +235,197 @@ def _runs(block: np.ndarray) -> list[tuple[int, int]]:
     return list(zip(starts.tolist(), ends.tolist(), strict=True))
 
 
+class ByteSink:
+    """A file-like sink around a binary stream that counts the bytes written through it and
+    keeps the CRC-32 of those written since the last `mark`."""
+
+    def __init__(self, raw: BinaryIO) -> None:
+        self.raw = raw
+        self.position = 0
+        self.crc = 0
+
+    def write(self, data: Any) -> int:
+        view = memoryview(data)
+        self.raw.write(view)
+        self.position += view.nbytes
+        self.crc = zlib.crc32(view, self.crc)
+        return view.nbytes
+
+    def mark(self) -> None:
+        self.crc = 0
+
+    def tell(self) -> int:
+        return self.position
+
+    def flush(self) -> None:
+        self.raw.flush()
+
+    def close(self) -> None:
+        """The stream stays open: its owner closes it."""
+
+    @property
+    def closed(self) -> bool:
+        return False
+
+    def writable(self) -> bool:
+        return True
+
+
+class CityWriter:
+    """A city file written into a binary stream one row group at a time: give each layer's
+    features in code order, in file order and grouped by block, through `write` (a layer may
+    come in several calls, each block in one), then `close` with the header. The bytes are
+    those `city_bytes` gives for the same layers and header."""
+
+    def __init__(
+        self,
+        stream: BinaryIO,
+        layers: Sequence[LayerSpec],
+        zstd_level: int = DEFAULT_ZSTD_LEVEL,
+    ) -> None:
+        _check_level(zstd_level)
+        self.layers = sorted(layers, key=lambda layer: layer.code)
+        _check_layers(self.layers)
+        self.schema = _schema(self.layers)
+        self.zstd_level = zstd_level
+        leaf_paths = [
+            f"{f.name}.list.element"
+            if f.name in LIST_COLUMNS or pa.types.is_list(f.type)
+            else f.name
+            for f in self.schema
+        ]
+        self._sink = ByteSink(stream)
+        self._writer = pq.ParquetWriter(
+            self._sink,
+            self.schema,
+            compression="zstd",
+            compression_level=zstd_level,
+            use_dictionary=False,
+            column_encoding=dict.fromkeys(leaf_paths, "PLAIN"),
+            write_page_checksum=True,
+        )
+        self.groups: list[dict[str, int]] = []
+        self._codes = [layer.code for layer in self.layers]
+        self._written: set[tuple[int, int]] = set()
+        self._off_ground = 0  # cut ends off the ground of the segment layer written
+        # the cut codes of the segment layer's rows written, in file order
+        self._cut_start: list[int] = []
+        self._cut_end: list[int] = []
+
+    def write(self, layer: LayerArrays) -> None:
+        """Features of one layer, in file order, grouped by block; a block of a layer may
+        not come twice."""
+        if layer.code not in self._codes:
+            raise CitymapError(f"layer {layer_name(layer.code)} is not one of the file's layers")
+        if self.groups and layer.code < self.groups[-1]["layer"]:
+            raise CitymapError("layers must come in order of their code")
+        _check(layer)
+        if layer.code == SEGMENT_CODE and "cut_start" in layer.columns:
+            zs = layer.lists.get("zs")
+            self._off_ground += cut_ends_off_ground(
+                layer.columns["cut_start"],
+                layer.columns["cut_end"],
+                None if zs is None else zs.offsets,
+                None if zs is None else zs.values,
+            )
+            self._cut_start += [int(v) for v in layer.columns["cut_start"]]
+            self._cut_end += [int(v) for v in layer.columns["cut_end"]]
+        for start, end in _runs(layer.block):
+            block = int(layer.block[start])
+            if (layer.code, block) in self._written:
+                raise CitymapError("the features of one block must follow each other")
+            self._written.add((layer.code, block))
+            before = self._sink.tell()
+            self._sink.mark()
+            self._writer.write_table(
+                _table(layer, start, end, self.schema), row_group_size=end - start
+            )
+            after = self._sink.tell()
+            self.groups.append(
+                {
+                    "layer": layer.code,
+                    "block": block,
+                    "rows": end - start,
+                    "start": before,
+                    "length": after - before,
+                    "crc32": self._sink.crc,
+                }
+            )
+
+    def close(self, header: Mapping[str, Any]) -> dict[str, Any]:
+        """Put the header with the row group list into the file's footer and finish the
+        file; return the header as written."""
+        _check_header(header, self.zstd_level)
+        given = dict(header)
+        problem = cut_anchors_count_error(given, self._off_ground) or anchorless_rows_count_error(
+            given, self._cut_start, self._cut_end
+        )
+        if problem is not None:
+            raise CitymapError(problem)
+        full = dict(header)
+        full["format"] = FORMAT
+        full["format_version"] = FORMAT_VERSION
+        full["layers"] = {layer_name(code): code for code in self._codes}
+        full["row_groups"] = self.groups
+        settings = dict(full.get("settings", {}))
+        settings["zstd_level"] = self.zstd_level
+        full["settings"] = settings
+        self._writer.add_key_value_metadata({HEADER_KEY: json.dumps(full, sort_keys=True).encode()})
+        self._writer.close()
+        return full
+
+
+def file_header(data: bytes, key: bytes = HEADER_KEY) -> tuple[dict[str, Any], bytes]:
+    """The header of a file written by this package as it stands in its footer: the parsed
+    object and its bytes."""
+    metadata = pq.ParquetFile(pa.BufferReader(data)).metadata.metadata or {}
+    raw = metadata.get(key)
+    if raw is None:
+        raise CitymapError(f"the file holds no {key.decode()!r} header")
+    return json.loads(raw), bytes(raw)
+
+
+def rewrite_header(
+    data: bytes, changes: Mapping[str, Any | None], key: bytes = HEADER_KEY
+) -> bytes:
+    """A file's bytes with header fields set (a value of None leaves the field out) and only
+    its footer written again: the bytes of a file written whole with that header. The caller
+    answers for the fields' agreement with the file's layers."""
+    header, raw = file_header(data, key)
+    for name, value in changes.items():
+        if value is None:
+            header.pop(name, None)
+        else:
+            header[name] = value
+    if key == HEADER_KEY:
+        problem = cut_anchors_error(header) or anchorless_rows_error(header)
+        if problem is not None:
+            raise CitymapError(problem)
+    text = json.dumps(header, sort_keys=True).encode()
+    if text == raw:
+        return data
+    return replace_key_value(data, key, raw, text)
+
+
 def city_bytes(
     header: Mapping[str, Any], layers: Sequence[LayerArrays], zstd_level: int = DEFAULT_ZSTD_LEVEL
 ) -> bytes:
     """The bytes of a city file. Layers are written in order of their code; within a
     layer the features must already be in file order, grouped by block."""
-    missing = [k for k in REQUIRED_HEADER if k not in header]
-    if missing:
-        raise CitymapError(f"header fields missing: {', '.join(missing)}")
-    # a tile file's `tile` and a joined file's `tile_grid` as the readers check them
-    problem = tile_grid_error(dict(header)) or tile_error(dict(header))
-    if problem is not None:
-        raise CitymapError(problem)
-    if not 0 < zstd_level <= 19:
-        raise CitymapError(f"zstd level {zstd_level} is outside 1 to 19")
+    _check_header(header, zstd_level)
     ordered = sorted(layers, key=lambda layer: layer.code)
-    codes = [layer.code for layer in ordered]
-    if len(set(codes)) != len(codes):
+    specs = [LayerSpec.of(layer) for layer in ordered]
+    if len({s.code for s in specs}) != len(specs):
         raise CitymapError("a layer is given twice")
     for layer in ordered:
         _check(layer)
-    # a file holds the line piece columns in every line layer it has, or in none
-    line_layers = [
-        layer.code
-        for layer in ordered
-        if any(c.name in PIECE_NAMES for c in LAYER_COLUMNS.get(layer.code, ()))
-    ]
-    cut_layers = [layer.code for layer in ordered if PIECE_NAMES[0] in layer.columns]
-    if cut_layers and cut_layers != line_layers:
-        raise CitymapError("the line piece columns go in every line layer of a file or in none")
-    schema = _schema(ordered)
-    leaf_paths = [
-        f"{f.name}.list.element" if f.name in LIST_COLUMNS or pa.types.is_list(f.type) else f.name
-        for f in schema
-    ]
     sink = io.BytesIO()
-    writer = pq.ParquetWriter(
-        sink,
-        schema,
-        compression="zstd",
-        compression_level=zstd_level,
-        use_dictionary=False,
-        column_encoding=dict.fromkeys(leaf_paths, "PLAIN"),
-        write_page_checksum=True,
-    )
-    groups: list[dict[str, int]] = []
+    writer = CityWriter(sink, specs, zstd_level)
     for layer in ordered:
-        for start, end in _runs(layer.block):
-            before = sink.tell()
-            writer.write_table(_table(layer, start, end, schema), row_group_size=end - start)
-            after = sink.tell()
-            groups.append(
-                {
-                    "layer": layer.code,
-                    "block": int(layer.block[start]),
-                    "rows": end - start,
-                    "start": before,
-                    "length": after - before,
-                    "crc32": zlib.crc32(sink.getbuffer()[before:after]),
-                }
-            )
-    full = dict(header)
-    full["format"] = FORMAT
-    full["format_version"] = FORMAT_VERSION
-    full["layers"] = {layer_name(layer.code): layer.code for layer in ordered}
-    full["row_groups"] = groups
-    settings = dict(full.get("settings", {}))
-    settings["zstd_level"] = zstd_level
-    full["settings"] = settings
-    writer.add_key_value_metadata({HEADER_KEY: json.dumps(full, sort_keys=True).encode()})
-    writer.close()
+        writer.write(layer)
+    full = writer.close(header)
     data = sink.getvalue()
-    _verify_ranges(data, groups)
+    _verify_ranges(data, full["row_groups"])
     return data
 
 
@@ -259,6 +439,20 @@ def _verify_ranges(data: bytes, groups: list[dict[str, int]]) -> None:
             raise CitymapError(f"row group {index}: recorded range differs from the metadata")
         if zlib.crc32(data[start : start + length]) != group["crc32"]:
             raise CitymapError(f"row group {index}: checksum taken before the bytes were final")
+
+
+def verify_file(path: Path, groups: list[dict[str, int]]) -> None:
+    """`_verify_ranges` of a city file written into a file: each row group's range against
+    the file's metadata and its CRC-32 against the bytes on disk, one group at a time."""
+    metadata = pq.ParquetFile(path).metadata
+    with path.open("rb") as stream:
+        for index, group in enumerate(groups):
+            start, length = chunk_range(metadata.row_group(index))
+            if (start, length) != (group["start"], group["length"]):
+                raise CitymapError(f"row group {index}: recorded range differs from the metadata")
+            stream.seek(start)
+            if zlib.crc32(stream.read(length)) != group["crc32"]:
+                raise CitymapError(f"row group {index}: checksum taken before the bytes were final")
 
 
 def chunk_range(row_group: Any) -> tuple[int, int]:

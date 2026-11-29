@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -234,9 +235,16 @@ def test_ramp_from_outside_the_area(ramps: dict[str, Any]) -> None:
     # the ramp of 39 m at 3.5 % starts 1 114 m before the viaduct, at x = 886 m: at the
     # area's edge it is 114 m along
     assert edge.zs[-1] / 10 == pytest.approx(114.3 * 0.035, abs=0.5)
-    small = hashes(ramps["small"] / "tiles", "0_0.*")
-    large = hashes(ramps["large"] / "tiles", "0_0.*")
-    assert small == large  # as deep inside a larger area
+    # as deep inside a larger area, but for the anchor at its seam: the small area holds no
+    # tile beyond its edge, the large one the viaduct's landing
+    from citybake_cli.tile_bake import same_but_seams
+
+    small = (ramps["small"] / "tiles" / "0_0.city.parquet").read_bytes()
+    large = (ramps["large"] / "tiles" / "0_0.city.parquet").read_bytes()
+    assert same_but_seams(small, large)
+    assert hashes(ramps["small"] / "tiles", "0_0.sources.*") == hashes(
+        ramps["large"] / "tiles", "0_0.sources.*"
+    )
 
 
 def test_heights_before_clipping(ramps: dict[str, Any]) -> None:
@@ -711,6 +719,15 @@ def test_steps_timed(tokyo: dict[str, Any]) -> None:
     assert all(v >= 0 for v in tokyo["report"]["steps_seconds"].values())
 
 
+def test_nothing_waits_at_the_end(tokyo: dict[str, Any]) -> None:
+    """Scenario: Nothing waits at the end."""
+    chunks = tokyo["report"]["chunks"]
+    waiting = [(c["memory"]["waiting_rows"], c["memory"]["waiting_features"]) for c in chunks]
+    assert waiting[-1] == (0, 0)
+    assert all(rows >= 0 and features >= 0 for rows, features in waiting)
+    assert any(rows > 0 for rows, _ in waiting)
+
+
 def test_chunks_timed(tokyo: dict[str, Any]) -> None:
     """Scenario: Chunks timed."""
     report = tokyo["report"]
@@ -719,9 +736,58 @@ def test_chunks_timed(tokyo: dict[str, Any]) -> None:
     for chunk in chunks:
         assert chunk["tiles"] == 25
         assert chunk["read"]["building"]["rows"] >= 0 and chunk["read"]["segment"]["rows"] > 0
-        assert chunk["total_seconds"] > 0 and chunk["memory"]["tracemalloc_peak"] > 0
-    peak = max(c["memory"]["tracemalloc_peak"] for c in chunks)
-    assert report["memory"]["tracemalloc_peak"] == peak
+        assert chunk["total_seconds"] > 0
+        assert set(chunk["memory"]) == {
+            "arrow_pool_peak",
+            "resident_after",
+            "peak_resident_so_far",
+            "waiting_rows",
+            "waiting_features",
+        }
+    memory = report["memory"]
+    assert "tracemalloc_peak" not in memory
+    if memory["process_peak_resident"] is None:
+        pytest.skip("no reader of the process's memory on this system")
+    so_far = [c["memory"]["peak_resident_so_far"] for c in chunks]
+    assert so_far == sorted(so_far) and so_far[-1] <= memory["process_peak_resident"]
+    assert all(
+        0 < c["memory"]["resident_after"] <= c["memory"]["peak_resident_so_far"] for c in chunks
+    )
+
+
+def test_memory_of_the_process(tokyo: dict[str, Any]) -> None:
+    """Scenario: Memory of the process."""
+    memory = tokyo["report"]["memory"]
+    assert memory["arrow_pool_peak"] == max(
+        c["memory"]["arrow_pool_peak"] for c in tokyo["report"]["chunks"]
+    )
+    if sys.platform != "win32":
+        pytest.skip("the scenario names Windows")
+    assert memory["process_peak_resident"] > 0 and memory["process_peak_private"] > 0
+    assert "tracemalloc_peak" not in memory
+    assert "largest_chunk_tracemalloc_peak" not in tokyo["report"]["measured"]["memory"]
+
+
+def test_traced_bake(small: dict[str, Any]) -> None:
+    """Scenario: Traced bake. Every tile, side file, the index and the notice keep their
+    bytes with --trace-memory, and only the traced report gives the tracer's peaks."""
+    folder = small["data"] / "baked" / "small"
+    plain_files = hashes(folder, "*")
+    plain = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    assert run_small(small, "--trace-memory") == 0
+    traced_files = hashes(folder, "*")
+    traced = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    del plain_files["report.json"], traced_files["report.json"]
+    assert traced_files == plain_files
+    assert any(name.endswith(".sources.parquet") for name in plain_files)
+    assert {"index.json", "NOTICE.txt"} <= set(plain_files)
+    assert "tracemalloc_peak" not in plain["memory"]
+    assert all("tracemalloc_peak" not in c["memory"] for c in plain["chunks"])
+    assert "largest_chunk_tracemalloc_peak" not in plain["measured"]["memory"]
+    peaks = [c["memory"]["tracemalloc_peak"] for c in traced["chunks"]]
+    assert len(peaks) == 4 and all(p > 0 for p in peaks)
+    assert traced["memory"]["tracemalloc_peak"] == max(peaks)
+    assert traced["measured"]["memory"]["largest_chunk_tracemalloc_peak"] == max(peaks)
 
 
 def test_stats_of_a_tile(tokyo: dict[str, Any], capsys: pytest.CaptureFixture[str]) -> None:
@@ -759,9 +825,7 @@ def test_estimate_checked(tokyo: dict[str, Any]) -> None:
     assert (estimate["km2"], estimate["tiles"], estimate["chunks"]) == (100.0, 100, 4)
     assert estimate["distortion_cm_per_km"] == pytest.approx(0.03, abs=0.005)
     measured = report["measured"]
-    assert (
-        measured["memory"]["largest_chunk_tracemalloc_peak"] == report["memory"]["tracemalloc_peak"]
-    )
+    assert measured["memory"]["process_peak_resident"] == report["memory"]["process_peak_resident"]
     assert measured["total_seconds"] == report["total_seconds"] > 0
 
 

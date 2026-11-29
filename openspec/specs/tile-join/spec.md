@@ -192,3 +192,80 @@ time and memory peaks of the join, and the SHA-256 of the index it was joined fr
 - **WHEN** the join report of a set is read
 - **THEN** for every line layer the pieces in the tiles minus the pieces joined away equal
   the rows written
+
+### Requirement: Join in bounded memory
+
+The join SHALL read the tiles one at a time, SHALL keep in memory only the pieces of the
+groups whose last tile is not read yet, besides what decides which pieces belong together,
+and SHALL write the joined file block by block. Its report SHALL give the most pieces kept
+waiting at once. The joined file, its notice, its id file and its report but for run
+figures SHALL NOT depend on this.
+
+#### Scenario: Same joined files as before
+
+- **WHEN** the sets of each test area and Kobe are joined by this change's code and by the
+  code before it, with and without `--ids`
+- **THEN** every joined file, notice and id file has the same SHA-256, and the reports are
+  equal once their run times and memory figures are left out
+
+#### Scenario: Bangkok 100 × 100 km joined
+
+- **WHEN** the 100 × 100 km point set around Bangkok's anchor is joined
+- **THEN** the join finishes on the owner's machine, and its report gives the process's
+  peak memory and the most pieces kept waiting
+
+#### Scenario: A river through many tiles
+
+- **WHEN** a synthetic set holds a line cut into pieces in twenty tiles of one column and a
+  lake merged from four tiles
+- **THEN** the joined file equals the one joined with every tile in memory, and the most
+  pieces kept waiting is at most the river's and the lake's pieces together
+
+### Requirement: Nodes joined
+
+The join SHALL carry every node of the pieces into the joined rows, at the vertex that
+holds it there. A node held by both pieces at a joint SHALL be held once. Nodes of
+different tiles on one tile grid line at the same x and y SHALL become one node, whatever
+their heights;
+every other node SHALL stay apart. The joined file SHALL number its nodes anew, from 0 in
+the order they first appear in it.
+
+#### Scenario: Road across three tiles with a junction on a border
+
+- **WHEN** a road cut into three pieces has a connector on a border vertex where a side
+  road in the other tile ends, and the set is joined
+- **THEN** the joined road holds that node once, the side road holds the same number on
+  its end, and the file's numbers run from 0 without a gap
+
+#### Scenario: Set without a graph
+
+- **WHEN** a set baked with the graph off is joined
+- **THEN** the joined file has no graph columns and the same bytes as a join before this
+  change
+
+### Requirement: Cut anchors joined
+
+The join SHALL write into the joined file's `cut_anchors` the three integers of every cut
+end that needs an anchor and is left at the set's border, taken from the tile whose piece it
+is, in the joined file's order, and none for a cut it closes; and into its `anchorless_rows`
+its rows built from listed pieces that have a cut end and an end of their own.
+
+#### Scenario: Line leaving and coming back
+
+- **WHEN** a viaduct leaves the set at its east border at height 80 and comes back across
+  it farther north
+- **THEN** the joined file holds two rows of its key, and `cut_anchors` holds the integers of
+  the leaving end and of the returning start, in the rows' order
+
+#### Scenario: Tunnel leaving the set
+
+- **WHEN** a rail line in a tunnel all the way starts inside the set and leaves it at its
+  border
+- **THEN** the joined file lists its row in `anchorless_rows`, and its cut end holds its own
+  cut point at distance 0 as its anchor
+
+#### Scenario: Set without cut ends that need an anchor
+
+- **WHEN** no piece of a set has a cut end that needs an anchor
+- **THEN** the joined file holds neither field and has the bytes the join gave before this
+  change

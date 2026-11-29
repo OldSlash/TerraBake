@@ -10,7 +10,7 @@ import numpy as np
 import shapely
 
 from citybake.geometry import FlatGeometry, offsets_from_counts, round_half_away
-from citybake.layers.base import KEPT, LayerOutput, RawLayer
+from citybake.layers.base import KEPT, Figures, LayerOutput, RawLayer
 from citybake.projection import AreaProjection
 from citybake.settings import BakeSettings
 from citybake.timing import StepTimer
@@ -46,8 +46,7 @@ def bake(
         roles=np.zeros(n, dtype=np.uint8),
     )
 
-    def summarise(owned: np.ndarray) -> dict[str, Any]:
-        return {"written": int(owned.sum())}
+    summarise = Figures(_tree_figures, {})
 
     return LayerOutput(
         name=NAME,
@@ -60,3 +59,7 @@ def bake(
         tallies={"mapped_points": tree},
         summarise=summarise,
     )
+
+
+def _tree_figures(owned: np.ndarray) -> dict[str, Any]:
+    return {"written": int(owned.sum())}

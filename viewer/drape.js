@@ -11,6 +11,7 @@
 // so its points lie at whole multiples of the step from that corner.
 
 import { edgeStates, miters } from './segments.js'
+import { anchorPoints } from './terrain.js'
 
 export class Ground {
   /**
@@ -29,6 +30,9 @@ export class Ground {
     const [i0, j0] = terrain.header.first_point
     this.x0 = i0 * cell - origin[0]
     this.y0 = j0 * cell - origin[1]
+    this.origin = origin
+    // the four grid points of each anchor beyond a cut that the terrain holds, by cell
+    this.anchors = anchorPoints(terrain.header)
     this.grid = { heights: terrain.heights, pointsX: terrain.pointsX, pointsY: terrain.pointsY }
     // a grid merged from the terrain tiles of a set: the tiles it was built from
     this.tiles = terrain.tiles || null
@@ -97,6 +101,29 @@ export class Ground {
     const at = (i, j) => heights[j * pointsX + i] * this.unit
     const south = at(i0, j0) * (1 - fx) + at(i1, j0) * fx
     const north = at(i0, j1) * (1 - fx) + at(i1, j1) * fx
+    return south * (1 - fy) + north * fy
+  }
+
+  /**
+   * The ground height at an anchor beyond a cut, given in the file's units less the scene
+   * origin: bilinear in the four grid points the terrain holds for its cell (the cell its
+   * point falls in, from its whole units), the rule of `surfaceAt`; the drawn file's surface
+   * there when the terrain holds no points for it; null when no terrain is baked where it
+   * lies (its four sources −1), so that it counts as no anchor.
+   */
+  anchorHeight (x, y, unit) {
+    const per = Math.round(this.cell / unit)
+    const ax = x + Math.round(this.origin[0] / unit)
+    const ay = y + Math.round(this.origin[1] / unit)
+    const i = Math.floor(ax / per)
+    const j = Math.floor(ay / per)
+    const points = this.anchors.get(`${i},${j}`)
+    if (points === null) return null
+    if (!points) return this.surfaceAt(x * unit, y * unit)
+    const fx = (ax - i * per) / per
+    const fy = (ay - j * per) / per
+    const south = points[0] * (1 - fx) + points[1] * fx
+    const north = points[2] * (1 - fx) + points[3] * fx
     return south * (1 - fy) + north * fy
   }
 
@@ -263,8 +290,14 @@ export function mergeTerrainTiles (tiles, sizeM) {
       }
     }
   }
+  // the anchor points every tile holds, in the order of the tiles
+  const anchorCells = tiles.flatMap(t => t.terrain.header.anchor_cells || [])
+  const anchorHeights = tiles.flatMap(t => t.terrain.header.anchor_heights || [])
+  // each tile's sources by its own numbers: only whether a point's terrain is baked (−1 not)
+  // is read from them
+  const anchorSources = tiles.flatMap(t => t.terrain.header.anchor_sources || [])
   return {
-    header: { cell_m: cell, height_unit_m: unit, first_point: [i0 * k, j0 * k] },
+    header: { cell_m: cell, height_unit_m: unit, first_point: [i0 * k, j0 * k], anchor_cells: anchorCells, anchor_heights: anchorHeights, anchor_sources: anchorSources },
     heights,
     sources,
     pointsX,
@@ -495,6 +528,37 @@ export function buildingBases (layer, unit, ground) {
 }
 
 /**
+ * The vertices of one part of a road or rail line that the anchor rule of the city file
+ * format names, as indices from the part's first vertex: a vertex at height 0, a tunnel
+ * mouth (a vertex between an edge in a tunnel span and one outside it), and the part's first
+ * or last vertex when the edge at it lies outside a tunnel span. `height(v)` is vertex v's
+ * height in the file, `tunnel(e)` whether the edge from vertex e to e + 1 lies in a tunnel
+ * span, `open(v)` whether an end is no anchor (a cut end off the ground).
+ */
+function ruleAnchors (count, height, tunnel, open = () => false) {
+  const found = []
+  for (let v = 0; v < count; v++) {
+    const before = v > 0 && tunnel(v - 1)
+    const after = v < count - 1 && tunnel(v)
+    const mouth = v > 0 && v < count - 1 && before !== after
+    const end = (v === 0 || v === count - 1) && !before && !after && !open(v)
+    if (height(v) === 0 || mouth || end) found.push(v)
+  }
+  return found
+}
+
+/**
+ * The ground anchors of one part of a whole road or rail line, as indices from its first
+ * vertex: the vertices `ruleAnchors` names, or its first and last vertex when it names none.
+ * The bake finds the same anchors (`citybake.tiles.cut.ground_anchors`).
+ */
+export function groundAnchors (count, height, tunnel) {
+  const found = ruleAnchors(count, height, tunnel)
+  if (found.length) return found
+  return count > 1 ? [0, count - 1] : [0]
+}
+
+/**
  * The base of every vertex of a road or rail feature (m), over all its parts. Anchors lie on
  * the ground: vertices at height 0 in the file, tunnel mouths (a vertex between a tunnel
  * edge and an edge that is not one, where the line enters a hill at ground level), and a
@@ -502,8 +566,11 @@ export function buildingBases (layer, unit, ground) {
  * map's box, and a line cut inside a tunnel ends on the hill above it), so that features
  * meeting there agree. A run of vertices between two anchors takes the anchors' heights
  * interpolated by length along the line; vertices beyond the outermost anchors take that
- * anchor's height. A part without any anchor is anchored at both ends. An anchor's height
- * is the terrain file's surface height (`surfaceAt`), the one level roads take.
+ * anchor's height. A part without any anchor is anchored at both ends. A cut end off the
+ * ground is no anchor: the anchor its file holds beyond it is (`anchorStart`, `anchorEnd`, its
+ * distance in centimetres), and a row whose line has no ground anchor (`anchorless`) is
+ * anchored at its own ends. An anchor's height is the terrain file's surface height
+ * (`surfaceAt`), the one level roads take.
  */
 export function segmentBases (layer, f, unit, ground) {
   const v0 = layer.vertexOffsets[layer.partOffsets[f]]
@@ -511,6 +578,7 @@ export function segmentBases (layer, f, unit, ground) {
   const zs = layer.columns.zs ? layer.columns.zs[f] : null
   const flat = !zs || zs.length !== n
   const edges = edgeStates(layer, f)
+  const anchorless = Boolean(layer.anchorless && layer.anchorless[f])
   const out = new Float64Array(n)
   for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
     const a = layer.vertexOffsets[p] - v0
@@ -523,31 +591,56 @@ export function segmentBases (layer, f, unit, ground) {
     }
     // edge e (vertex e to e + 1) of this part lies in a tunnel
     const tunnel = e => e >= a && e < b - 1 && Boolean(edges[e] && edges[e].tunnel)
-    let anchors = []
-    for (let v = a; v < b; v++) {
-      const before = v > a && tunnel(v - 1)
-      const after = v < b - 1 && tunnel(v)
-      const mouth = v > a && v < b - 1 && before !== after
-      const end = (v === a || v === b - 1) && !before && !after
-      if (flat || Number(zs[v]) === 0 || mouth || end) anchors.push(v)
-    }
-    if (!anchors.length) anchors = b - 1 > a ? [a, b - 1] : [a]
-    // the terrain file's surface, the height the level roads take, so that decks meet them
+    // a cut end off the ground is no anchor: the line goes on beyond it
+    const cutStart = !flat && layer.cutStart && layer.cutStart[p] && Number(zs[a]) !== 0
+    const cutEnd = !flat && layer.cutEnd && layer.cutEnd[p] && Number(zs[b - 1]) !== 0
     const groundOf = v => ground.surfaceAt(layer.x[v0 + v] * unit, layer.y[v0 + v] * unit)
-    for (let v = a; v < anchors[0]; v++) out[v] = groundOf(anchors[0])
-    const lastAnchor = anchors[anchors.length - 1]
-    for (let v = lastAnchor + 1; v < b; v++) out[v] = groundOf(lastAnchor)
-    for (let k = 0; k < anchors.length; k++) {
-      const from = anchors[k]
-      out[from] = groundOf(from)
-      if (k + 1 === anchors.length) break
-      const to = anchors[k + 1]
-      const h0 = groundOf(from)
-      const h1 = groundOf(to)
-      const length = along[to - a] - along[from - a]
-      for (let v = from + 1; v < to; v++) {
-        const t = length > 0 ? (along[v - a] - along[from - a]) / length : 0
-        out[v] = h0 + t * (h1 - h0)
+    // anchors as { at: metres along the part, h: ground height }
+    const anchors = []
+    // the stored anchor beyond the start, at its distance (centimetres) before the cut point
+    const beforeStart = cutStart && layer.anchorStart ? layer.anchorStart[p] : null
+    if (beforeStart && beforeStart[0] >= 0) {
+      const h = ground.anchorHeight(layer.x[v0 + a] + beforeStart[1], layer.y[v0 + a] + beforeStart[2], unit)
+      // an anchor where no terrain is baked counts as no anchor beyond
+      if (h !== null) anchors.push({ at: -beforeStart[0] / 100, h })
+    }
+    const height = k => flat ? 0 : Number(zs[a + k])
+    const open = k => (k === 0 && cutStart) || (k === b - 1 - a && cutEnd)
+    const rule = ruleAnchors(b - a, height, k => tunnel(a + k), open)
+    for (const k of rule) anchors.push({ at: along[k], h: groundOf(a + k), v: a + k })
+    // a row whose line has no ground anchor: its own ends (no cut) are its anchors
+    if (anchorless && !rule.length) {
+      const own = []
+      if (!(layer.cutStart && layer.cutStart[p])) own.push(0)
+      if (!(layer.cutEnd && layer.cutEnd[p]) && b - 1 > a) own.push(b - 1 - a)
+      for (const k of own) anchors.push({ at: along[k], h: groundOf(a + k), v: a + k })
+    }
+    const beyondEnd = cutEnd && layer.anchorEnd ? layer.anchorEnd[p] : null
+    if (beyondEnd && beyondEnd[0] >= 0) {
+      const h = ground.anchorHeight(layer.x[v0 + b - 1] + beyondEnd[1], layer.y[v0 + b - 1] + beyondEnd[2], unit)
+      if (h !== null) anchors.push({ at: along[b - 1 - a] + beyondEnd[0] / 100, h })
+    }
+    anchors.sort((p, q) => p.at - q.at)
+    if (!anchors.length) {
+      for (const v of (b - 1 > a ? [a, b - 1] : [a])) anchors.push({ at: along[v - a], h: groundOf(v), v })
+    }
+    // the terrain file's surface, the height the level roads take, so that decks meet them;
+    // beyond the outermost anchors the base holds their height
+    for (let v = a; v < b; v++) {
+      const s = along[v - a]
+      let k = 0
+      while (k < anchors.length && anchors[k].at <= s) k++
+      if (k === 0) out[v] = anchors[0].h
+      else if (k === anchors.length) out[v] = anchors[anchors.length - 1].h
+      else {
+        const from = anchors[k - 1]
+        const to = anchors[k]
+        if (from.v === v) out[v] = from.h
+        else {
+          const length = to.at - from.at
+          const t = length > 0 ? (s - from.at) / length : 0
+          out[v] = from.h + t * (to.h - from.h)
+        }
       }
     }
   }

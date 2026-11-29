@@ -1,0 +1,107 @@
+citymap-dump 0
+header attribution "© Example contributors"
+header block_m 2000
+header block_min.0 0
+header block_min.1 0
+header blocks_x 1
+header box.0 10
+header box.1 50
+header box.2 f64:4024333333333333
+header box.3 f64:40490ccccccccccd
+header extent_m.0 0
+header extent_m.1 0
+header extent_m.2 2000
+header extent_m.3 2000
+header format "citymap"
+header format_version 0
+header layers.segments 2
+header license "ODbL-1.0"
+header release "2099-01-01.0"
+header row_groups.0.block 0
+header row_groups.0.crc32 3992767919
+header row_groups.0.layer 2
+header row_groups.0.length 1218
+header row_groups.0.rows 6
+header row_groups.0.start 4
+header settings.zstd_level 19
+header system.ellipsoid "WGS84"
+header system.latitude_of_origin 50
+header system.longitude_of_origin 10
+header system.projection "transverse-mercator"
+header system.scale_factor 1
+header tool.name "citybake"
+header tool.version "0.1.0"
+header unit_m f64:3fb999999999999a
+layer segments 2 6
+feature 0 block 0 kind 1
+attr class 6
+attr node 0 1 2
+attr node_vertex 0 1 2
+attr oneway false
+attr spans
+attr subclass 0
+attr zs
+part outer 3
+vertex 0 0
+vertex 100 0
+vertex 200 0
+feature 1 block 0 kind 1
+attr class 6
+attr node 2 3
+attr node_vertex 0 1
+attr oneway false
+attr spans
+attr subclass 0
+attr zs
+part outer 2
+vertex 200 0
+vertex 300 0
+feature 2 block 0 kind 1
+attr class 6
+attr node 2 4
+attr node_vertex 0 1
+attr oneway true
+attr spans
+attr subclass 0
+attr zs
+part outer 2
+vertex 200 0
+vertex 200 100
+feature 3 block 0 kind 1
+attr class 9
+attr node 5 5
+attr node_vertex 0 3
+attr oneway false
+attr spans
+attr subclass 0
+attr zs
+part outer 4
+vertex 400 0
+vertex 500 0
+vertex 500 100
+vertex 400 0
+feature 4 block 0 kind 2
+attr class 1
+attr node 6 7
+attr node_vertex 0 1
+attr oneway false
+attr spans
+attr subclass 0
+attr zs
+part outer 2
+vertex 0 200
+vertex 300 200
+feature 5 block 0 kind 1
+attr class 6
+attr node 8 9 10 11
+attr node_vertex 0 1 2 3
+attr oneway false
+attr spans
+attr subclass 0
+attr zs
+part outer 2
+vertex 0 400
+vertex 100 400
+part outer 2
+vertex 200 400
+vertex 300 400

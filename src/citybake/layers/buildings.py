@@ -27,7 +27,7 @@ from citybake.geometry import (
     round_half_away,
     simple_parts,
 )
-from citybake.layers.base import KEPT, LayerOutput, RawLayer
+from citybake.layers.base import KEPT, Figures, LayerOutput, RawLayer
 from citybake.projection import AreaProjection
 from citybake.settings import BakeSettings
 from citybake.timing import StepTimer
@@ -277,27 +277,21 @@ def bake(
     before_of_kept = vertices_before[kept_index]
     fell_back = fallback[kept_index]
 
-    def summarise(owned: np.ndarray) -> dict[str, Any]:
-        used = Counter(
-            str(c)
-            for c, src in zip(classes[owned], source[owned].tolist(), strict=True)
-            if src == SOURCE_CLASS
-        )
-        return {
-            "height_source": {
-                SOURCE_NAMES[code]: int((source[owned] == code).sum())
-                for code in sorted(SOURCE_NAMES)
-            },
-            "data_source": counts(str(d) for d in first[owned]),
-            "class_default_used": dict(sorted(used.items())),
-            "group": {str(code): int((kind[owned] == code).sum()) for code in range(10)},
-            "holes_closed": int(holes_of_kept[owned].sum()),
-            "kept_unsimplified": int(fell_back[owned].sum()),
-            "with_parts": int(has_parts[owned].sum()),
-            "with_lower_height": int((min_height_dm[owned] > 0).sum()),
-            "vertices_before_simplification": Values(before_of_kept[owned].astype(np.float64)),
-            "vertices_after_simplification": Values(vertices_after[owned].astype(np.float64)),
-        }
+    summarise = Figures(
+        _building_figures,
+        {
+            "classes": classes,
+            "source": source,
+            "first": first,
+            "kind": kind,
+            "holes_of_kept": holes_of_kept,
+            "fell_back": fell_back,
+            "has_parts": has_parts,
+            "min_height_dm": min_height_dm,
+            "before_of_kept": before_of_kept,
+            "vertices_after": vertices_after,
+        },
+    )
 
     return LayerOutput(
         name=NAME,
@@ -319,3 +313,38 @@ def bake(
 def vertex_figures(values: np.ndarray) -> dict[str, float]:
     """Median, mean and 95th percentile of per-feature vertex counts."""
     return summary(values)
+
+
+def _building_figures(
+    owned: np.ndarray,
+    *,
+    classes: Any,
+    source: Any,
+    first: Any,
+    kind: Any,
+    holes_of_kept: Any,
+    fell_back: Any,
+    has_parts: Any,
+    min_height_dm: Any,
+    before_of_kept: Any,
+    vertices_after: Any,
+) -> dict[str, Any]:
+    used = Counter(
+        str(c)
+        for c, src in zip(classes[owned], source[owned].tolist(), strict=True)
+        if src == SOURCE_CLASS
+    )
+    return {
+        "height_source": {
+            SOURCE_NAMES[code]: int((source[owned] == code).sum()) for code in sorted(SOURCE_NAMES)
+        },
+        "data_source": counts(str(d) for d in first[owned]),
+        "class_default_used": dict(sorted(used.items())),
+        "group": {str(code): int((kind[owned] == code).sum()) for code in range(10)},
+        "holes_closed": int(holes_of_kept[owned].sum()),
+        "kept_unsimplified": int(fell_back[owned].sum()),
+        "with_parts": int(has_parts[owned].sum()),
+        "with_lower_height": int((min_height_dm[owned] > 0).sum()),
+        "vertices_before_simplification": Values(before_of_kept[owned].astype(np.float64)),
+        "vertices_after_simplification": Values(vertices_after[owned].astype(np.float64)),
+    }

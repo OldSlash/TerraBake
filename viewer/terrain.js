@@ -184,7 +184,89 @@ function readHeader (metadata) {
     if (!source || typeof source !== 'object' || SOURCE_FIELDS.some(f => !(f in source))) throw new CityFileError(`source ${index + 1} in the header is incomplete`)
     if (!isInt(source.points) || source.points < 0) throw new CityFileError(`source ${index + 1} has no point count`)
   })
+  const anchors = anchorFieldsError(header)
+  if (anchors) throw new CityFileError(anchors)
   return header
+}
+
+export const ANCHOR_FIELDS = ['anchor_cells', 'anchor_heights', 'anchor_sources']
+/** The source of an anchor's four points where no terrain is baked, at height 0. */
+export const NOT_BAKED = -1
+
+/** What is wrong with a terrain header's anchor points, or null (also when it holds none):
+ * `anchor_cells`, `anchor_heights` and `anchor_sources` all or none; lists of integers, four
+ * heights and four sources per anchor and two cells; a source within the header's list, or
+ * −1 for all four points of an anchor; and a point of source 0 or −1 at height 0. The same
+ * checks as the Python reader. */
+export function anchorFieldsError (header) {
+  const given = ANCHOR_FIELDS.filter(name => name in header)
+  if (!given.length) return null
+  const missing = ANCHOR_FIELDS.filter(name => !(name in header))
+  if (missing.length) return `the header holds ${given.join(', ')} without ${missing.join(', ')}`
+  for (const name of ANCHOR_FIELDS) {
+    const values = header[name]
+    if (!Array.isArray(values) || !values.length || !values.every(isInt)) return `${name} is not a list of integers`
+  }
+  const heights = header.anchor_heights
+  const sources = header.anchor_sources
+  const cells = header.anchor_cells
+  if (heights.length !== sources.length) return 'anchor_heights and anchor_sources differ in length'
+  if (heights.length % 4) return 'anchor_heights does not hold four points per anchor'
+  if (cells.length !== heights.length / 2) return 'anchor_cells does not hold two integers per anchor'
+  const count = Array.isArray(header.sources) ? header.sources.length : 0
+  for (let n = 0; n < heights.length; n++) {
+    if (sources[n] < NOT_BAKED || sources[n] > count) return `anchor_sources holds ${sources[n]}, outside the header's ${count} sources`
+    if ((sources[n] === NOT_BAKED) !== (sources[n - (n % 4)] === NOT_BAKED)) return 'anchor_sources holds -1 for some but not all four points of an anchor'
+    if (sources[n] <= 0 && heights[n] !== 0) return `anchor_heights holds a height for a point of anchor_sources ${sources[n]}`
+    if (Math.abs(heights[n]) >= 2 ** 30) return 'anchor_heights holds a height beyond ±2^30 units'
+  }
+  return null
+}
+
+/** The grid cells of a city file's anchors beyond its cut ends (what readCity returns), in
+ * the order of its `cut_anchors`, leaving out the ends without one: the cut point plus the
+ * anchor's offset, in units, over the spacing in units, rounded down. */
+export function cityAnchorCells (city, cellM) {
+  const segments = city.layers.find(layer => layer.code === 2)
+  const out = []
+  if (!segments || !segments.anchorStart) return out
+  const per = Math.round(cellM / city.header.unit_m)
+  for (let f = 0; f < segments.featureCount; f++) {
+    for (const [triple, v] of [[segments.anchorStart[f], segments.vertexOffsets[segments.partOffsets[f]]], [segments.anchorEnd[f], segments.vertexOffsets[segments.partOffsets[f + 1]] - 1]]) {
+      if (!triple || triple[0] < 0) continue
+      out.push([Math.floor((segments.x[v] + triple[1]) / per), Math.floor((segments.y[v] + triple[2]) / per)])
+    }
+  }
+  return out
+}
+
+/** Whether a terrain file answers its city file's anchors: the cells it holds, in order,
+ * are those of the city file's anchors. A message naming what differs, or null. */
+export function terrainAnchorProblem (city, terrainHeader) {
+  const want = cityAnchorCells(city, terrainHeader.cell_m)
+  const cells = terrainHeader.anchor_cells || []
+  if (cells.length / 2 !== want.length) return `the city file holds ${want.length} anchors beyond its cuts and its terrain file ${cells.length / 2}`
+  for (let n = 0; n < want.length; n++) {
+    if (cells[2 * n] !== want[n][0] || cells[2 * n + 1] !== want[n][1]) return `anchor ${n + 1} lies in the cell ${want[n].join(', ')} and the terrain file holds ${cells[2 * n]}, ${cells[2 * n + 1]}`
+  }
+  return null
+}
+
+/** The anchor points of a terrain header by cell ("I,J"): the four heights in metres in the
+ * order (I, J), (I + 1, J), (I, J + 1), (I + 1, J + 1); null for a cell whose terrain is not
+ * baked (its four sources −1). A cell's known points come before those not baked. */
+export function anchorPoints (header) {
+  const out = new Map()
+  const cells = header.anchor_cells || []
+  const sources = header.anchor_sources || []
+  const unit = header.height_unit_m
+  for (let n = 0; n < cells.length / 2; n++) {
+    const unbaked = sources[4 * n] === NOT_BAKED
+    const heights = unbaked ? null : header.anchor_heights.slice(4 * n, 4 * n + 4).map(h => h * unit)
+    const key = `${cells[2 * n]},${cells[2 * n + 1]}`
+    if (!out.has(key) || out.get(key) === null) out.set(key, heights)
+  }
+  return out
 }
 
 async function readColumn (buffer, metadata, index, name, where) {

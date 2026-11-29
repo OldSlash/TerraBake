@@ -4,14 +4,50 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { parseParams, parseCamera, findView, cameraPose, ParamError, checkTerrainStep, checkTileStep, terrainMismatch, treeGrid } from './params.js'
+import { parseParams, parseCamera, findView, cameraPose, ParamError, checkTerrainStep, checkTileStep, terrainMismatch, treeGrid, panelSearch } from './params.js'
 import { forwardOf } from './projection.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const views = JSON.parse(readFileSync(join(here, 'views.json'), 'utf8'))
 
 test('defaults when nothing is given', () => {
-  assert.deepEqual(parseParams(''), { file: null, dir: null, view: null, cam: null, layers: null, colour: 'default', hide: [], tunnels: false, indoor: false, still: false, terrain: null, terrainStep: 20, treeStep: 20, markings: false, set: false, window: 10000, tiles: false })
+  assert.deepEqual(parseParams(''), { file: null, dir: null, view: null, cam: null, layers: null, colour: 'default', hide: [], tunnels: false, indoor: false, still: false, terrain: null, terrainStep: 20, treeStep: 20, markings: false, set: false, window: 10000, tiles: false, bake: false, area: null, anchor: null, run: null })
+})
+
+test('Addresses of the panel parse and are written back unchanged', () => {
+  const addresses = [
+    '?bake=1',
+    '?bake=1&area=areas/tokyo',
+    '?bake=1&area=data/areas-extra/tokyo-wide',
+    '?bake=1&anchor=139.753,35.685',
+    '?bake=1&anchor=-71.06,42.36',
+    '?bake=1&run=20261127-153012-1',
+    '?bake=1&area=areas/kamikochi&run=20261127-153012-12',
+    '?bake=1&anchor=-9.1427,38.7106&run=20261128-101500-2'
+  ]
+  for (const address of addresses) {
+    const p = parseParams(address)
+    assert.equal(p.bake, true)
+    assert.equal(panelSearch(p), address, address)
+  }
+  const p = parseParams('?bake=1&area=data/areas-extra/tokyo-wide&run=20261127-153012-1')
+  assert.deepEqual(p.area, { folder: 'data/areas-extra', key: 'tokyo-wide' })
+  assert.equal(p.run, '20261127-153012-1')
+  assert.deepEqual(parseParams('?bake=1&anchor=139.753,35.685').anchor, { lon: 139.753, lat: 35.685 })
+  // an escaped address reads the same
+  assert.deepEqual(parseParams('?bake=1&area=data%2Fareas-extra%2Ftokyo-wide').area, { folder: 'data/areas-extra', key: 'tokyo-wide' })
+})
+
+test('wrong addresses of the panel are refused', () => {
+  assert.throws(() => parseParams('?area=areas/tokyo'), /give bake=1/)
+  assert.throws(() => parseParams('?bake=1&file=/data/baked/tokyo.city.parquet'), /not both/)
+  assert.throws(() => parseParams('?bake=1&area=tokyo'), /<folder>\/<key>/)
+  assert.throws(() => parseParams('?bake=1&area=areas/Tokyo'), /lower-case/)
+  assert.throws(() => parseParams('?bake=1&area=../x/tokyo'), /<folder>\/<key>/)
+  assert.throws(() => parseParams('?bake=1&anchor=35.685'), /<longitude>,<latitude>/)
+  // latitude first is refused, not swapped
+  assert.throws(() => parseParams('?bake=1&anchor=35.685,139.753'), /longitude comes first/)
+  assert.throws(() => parseParams('?bake=1&run=latest'), /run must name a run/)
 })
 
 test('a folder to list is read with its trailing slash, its link kept as given', () => {

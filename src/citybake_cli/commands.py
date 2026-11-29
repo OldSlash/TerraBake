@@ -21,6 +21,16 @@ def _add_dirs(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_baked_dir(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--baked-dir",
+        type=Path,
+        default=None,
+        help="folder of the baked files (default: <data-dir>/baked); the raw data stays in "
+        "<data-dir>/raw",
+    )
+
+
 def _area_keys(args: argparse.Namespace) -> list[str]:
     keys: list[str] = list(args.areas)
     if args.all:
@@ -149,6 +159,38 @@ def _run_fetch_terrain(args: argparse.Namespace) -> int:
     return 0
 
 
+def _configure_fetch_basemap(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--force", action="store_true", help="fetch again although the base map is complete"
+    )
+    parser.add_argument(
+        "--settings",
+        type=Path,
+        default=Path("basemap.toml"),
+        help="source, version and files (basemap.toml)",
+    )
+    parser.add_argument(
+        "--fetch-settings",
+        type=Path,
+        default=None,
+        help="retry settings (fetch.toml; without the file, the defaults)",
+    )
+    parser.add_argument(
+        "--data-dir", type=Path, default=Path("data"), help="folder of local data (data)"
+    )
+
+
+def _run_fetch_basemap(args: argparse.Namespace) -> int:
+    from citybake_cli.basemap import fetch_basemap, load_basemap_settings
+    from citybake_cli.retries import load_fetch_settings
+
+    settings = load_basemap_settings(args.settings)
+    given: Path | None = args.fetch_settings
+    fetch_settings = load_fetch_settings(given or Path("fetch.toml"), required=given is not None)
+    fetch_basemap(settings, fetch_settings, data_dir=args.data_dir, force=args.force)
+    return 0
+
+
 def _configure_inspect(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("areas", nargs="*", help="area names, as in areas/<name>.toml")
     parser.add_argument("--all", action="store_true", help="inspect every area in the areas folder")
@@ -200,7 +242,29 @@ def _configure_bake(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--settings", type=Path, default=Path("bake.toml"), help="bake settings (bake.toml)"
     )
+    _add_trace_memory(parser)
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        help=(
+            "bake this many chunks at once in separate processes (1: one process); each "
+            "worker holds a chunk, and the files written do not change"
+        ),
+    )
     _add_dirs(parser)
+    _add_baked_dir(parser)
+
+
+def _add_trace_memory(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--trace-memory",
+        action="store_true",
+        help=(
+            "trace Python's allocations and give their peaks in the report (slows the run "
+            "several times; the files written do not change)"
+        ),
+    )
 
 
 def _run_bake(args: argparse.Namespace) -> int:
@@ -215,6 +279,9 @@ def _run_bake(args: argparse.Namespace) -> int:
             layers=layers,
             write_ids=args.ids,
             areas_dir=args.areas_dir,
+            trace_memory=args.trace_memory,
+            workers=args.workers,
+            baked_dir=args.baked_dir,
         )
     return 0
 
@@ -237,7 +304,9 @@ def _configure_join(parser: argparse.ArgumentParser) -> None:
         default=Path("terrain.toml"),
         help="terrain settings whose [grid] block_m the joined terrain file takes (terrain.toml)",
     )
+    _add_trace_memory(parser)
     _add_dirs(parser)
+    _add_baked_dir(parser)
 
 
 def _run_join(args: argparse.Namespace) -> int:
@@ -250,6 +319,8 @@ def _run_join(args: argparse.Namespace) -> int:
             args.settings,
             write_ids=args.ids,
             terrain_settings_path=args.terrain_settings,
+            trace_memory=args.trace_memory,
+            baked_dir=args.baked_dir,
         )
     return 0
 
@@ -267,6 +338,7 @@ def _configure_bake_terrain(parser: argparse.ArgumentParser) -> None:
         help="bake settings: [tiles], [output] and the tool's source (bake.toml)",
     )
     _add_dirs(parser)
+    _add_baked_dir(parser)
 
 
 def _run_bake_terrain(args: argparse.Namespace) -> int:
@@ -275,7 +347,14 @@ def _run_bake_terrain(args: argparse.Namespace) -> int:
 
     settings = load_terrain_settings(args.settings)
     for key in _area_keys(args):
-        run_terrain_bake(key, args.data_dir, settings, args.bake_settings, areas_dir=args.areas_dir)
+        run_terrain_bake(
+            key,
+            args.data_dir,
+            settings,
+            args.bake_settings,
+            areas_dir=args.areas_dir,
+            baked_dir=args.baked_dir,
+        )
     return 0
 
 
@@ -299,6 +378,31 @@ def _run_stats(args: argparse.Namespace) -> int:
     return 0
 
 
+def _configure_serve(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--port", type=int, default=8000, help="port (8000)")
+    parser.add_argument(
+        "--bind", default="127.0.0.1", help="loopback address to listen on (127.0.0.1)"
+    )
+    parser.add_argument(
+        "--areas-dir",
+        type=Path,
+        action="append",
+        default=None,
+        help="an area folder; give it again for more (areas and data/areas-extra)",
+    )
+    parser.add_argument(
+        "--data-dir", type=Path, default=Path("data"), help="folder of local data (data)"
+    )
+
+
+def _run_serve(args: argparse.Namespace) -> int:
+    from citybake_cli.serve import serve
+
+    return serve(
+        port=args.port, bind=args.bind, area_folders=args.areas_dir, data_dir=args.data_dir
+    )
+
+
 COMMANDS: tuple[Command, ...] = (
     Command(
         name="fetch",
@@ -311,6 +415,12 @@ COMMANDS: tuple[Command, ...] = (
         help="fetch the elevation tiles of areas from the provider their box falls in",
         configure=_configure_fetch_terrain,
         run=_run_fetch_terrain,
+    ),
+    Command(
+        name="fetch-basemap",
+        help="fetch the coarse map of the world on which the bake panel shows an area",
+        configure=_configure_fetch_basemap,
+        run=_run_fetch_basemap,
     ),
     Command(
         name="inspect",
@@ -347,5 +457,11 @@ COMMANDS: tuple[Command, ...] = (
         help="print the size figures of a city file or a terrain file",
         configure=_configure_stats,
         run=_run_stats,
+    ),
+    Command(
+        name="serve",
+        help="serve the repository and the bake API on a loopback address",
+        configure=_configure_serve,
+        run=_run_serve,
     ),
 )

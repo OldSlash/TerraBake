@@ -47,10 +47,12 @@ class BuildingSettings:
 
 @dataclass(frozen=True)
 class SegmentSettings:
-    """The road and rail classes to bake; None means every class."""
+    """The road and rail classes to bake (None means every class), and whether the road graph
+    is baked: the connectors as nodes on the segments' vertices."""
 
     road_classes: tuple[str, ...] | None = None
     rail_classes: tuple[str, ...] | None = None
+    graph: bool = False
 
 
 def _classes(
@@ -359,6 +361,8 @@ class BakeSettings:
                 "rail_classes": "all"
                 if self.segments.rail_classes is None
                 else list(self.segments.rail_classes),
+                # named only when on, so that a bake without the graph keeps its bytes
+                **({"graph": True} if self.segments.graph else {}),
             },
         }
 
@@ -413,9 +417,13 @@ class BakeSettings:
         seg = data.get("segments", {})
         if not isinstance(seg, Mapping):
             raise CitybakeError("bake settings: [segments] must be a table")
+        graph = seg.get("graph", False)
+        if not isinstance(graph, bool):
+            raise CitybakeError("bake settings: segments.graph must be true or false")
         segments = SegmentSettings(
             road_classes=_classes(seg, "road_classes", ROAD_CLASSES),
             rail_classes=_classes(seg, "rail_classes", RAIL_CLASSES),
+            graph=graph,
         )
         g = data.get("green", {})
         if not isinstance(g, Mapping):
@@ -457,3 +465,338 @@ class BakeSettings:
             output=output,
             tool_source=str(tool_source),
         )
+
+
+# ---------------------------------------------------------------------- the description
+
+LEFT_OUT_REQUIRED = None  # the value of `when_left_out` for a key the checks require
+
+
+@dataclass(frozen=True)
+class SettingInfo:
+    """One key of a settings file, described for a program.
+
+    `path` is the key's place in its file (`tiles.margin_m`). `kind` is one of `number`,
+    `whole`, `bool`, `choice` (one of `choices`), `names` (a list of `choices`),
+    `number_table` (a table of numbers by name), `text`, `numbers` (a list of numbers) and
+    `providers` (the terrain providers as a whole). `minimum` is the lowest value the checks
+    accept, or with `minimum_open` the value they accept everything above; `maximum` the
+    highest. `when_left_out` is the value the checks use for a key the file leaves out;
+    `may_be_left_out` False marks a key the checks require. `in_header` marks a key written
+    into the header of every city or terrain file."""
+
+    path: str
+    kind: str
+    help: str
+    unit: str = ""
+    minimum: float | None = None
+    minimum_open: bool = False
+    maximum: float | None = None
+    choices: tuple[str, ...] = ()
+    when_left_out: Any = None
+    may_be_left_out: bool = True
+    in_header: bool = False
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "path": self.path,
+            "kind": self.kind,
+            "help": self.help,
+            "unit": self.unit,
+            "minimum": self.minimum,
+            "minimum_open": self.minimum_open,
+            "maximum": self.maximum,
+            "choices": list(self.choices),
+            "when_left_out": self.when_left_out,
+            "may_be_left_out": self.may_be_left_out,
+            "in_header": self.in_header,
+        }
+
+
+@dataclass(frozen=True)
+class SettingRule:
+    """A rule that ties settings together, in words, with the paths it ties."""
+
+    paths: tuple[str, ...]
+    text: str
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"paths": list(self.paths), "text": self.text}
+
+
+def _height(name: str, help_text: str, unit: str = "m", open_minimum: bool = False) -> SettingInfo:
+    return SettingInfo(
+        f"heights.{name}",
+        "number",
+        help_text,
+        unit,
+        minimum=0.0,
+        minimum_open=open_minimum,
+        when_left_out=getattr(HeightSettings(), name),
+        in_header=True,
+    )
+
+
+_DEFAULT_TILES = TileSettings()
+_DEFAULT_BUILDINGS = BuildingSettings()
+_DEFAULT_WALLS = WallSettings()
+
+BAKE_SETTINGS: tuple[SettingInfo, ...] = (
+    SettingInfo(
+        "format.unit_m",
+        "number",
+        "coordinate unit",
+        "m",
+        0.0,
+        True,
+        when_left_out=0.1,
+        in_header=True,
+    ),
+    SettingInfo(
+        "format.block_m",
+        "number",
+        "block edge of a joined file",
+        "m",
+        0.0,
+        True,
+        when_left_out=2000.0,
+        in_header=True,
+    ),
+    SettingInfo(
+        "format.zstd_level",
+        "whole",
+        "zstd level; at most 19 for the browser's reader",
+        "",
+        1,
+        False,
+        19,
+        when_left_out=19,
+        in_header=True,
+    ),
+    SettingInfo(
+        "tiles.mode",
+        "choice",
+        "point: tiles counted from the area's anchor; grid: the world's strips of 1°",
+        choices=MODES,
+        when_left_out=_DEFAULT_TILES.mode,
+    ),
+    SettingInfo(
+        "tiles.size_m",
+        "number",
+        "tile edge, a whole number of coordinate units",
+        "m",
+        0.0,
+        True,
+        when_left_out=_DEFAULT_TILES.size_m,
+    ),
+    SettingInfo(
+        "tiles.margin_m",
+        "number",
+        "around a chunk's tiles for the road network, and around the area for the fetch",
+        "m",
+        0.0,
+        when_left_out=_DEFAULT_TILES.margin_m,
+    ),
+    SettingInfo(
+        "tiles.chunk",
+        "whole",
+        "tiles per chunk side",
+        "tiles",
+        1,
+        when_left_out=_DEFAULT_TILES.chunk,
+    ),
+    SettingInfo(
+        "output.join", "bool", "also write one joined file of the area", when_left_out=False
+    ),
+    SettingInfo(
+        "output.keep_tiles",
+        "bool",
+        "with join, keep the tile set beside the joined file",
+        when_left_out=False,
+    ),
+    *(
+        SettingInfo(
+            f"tolerance_m.{layer}",
+            "number",
+            f"simplification tolerance of {layer}",
+            "m",
+            0.0,
+            when_left_out=LEFT_OUT_REQUIRED,
+            may_be_left_out=False,
+            in_header=True,
+        )
+        for layer in LAYERS
+    ),
+    SettingInfo(
+        "tolerance_m.land_use",
+        "number",
+        "simplification tolerance of land use",
+        "m",
+        0.0,
+        when_left_out=OPTIONAL_TOLERANCES["land_use"],
+        in_header=True,
+    ),
+    SettingInfo(
+        "buildings.min_area_m2",
+        "number",
+        "smaller footprints are dropped",
+        "m²",
+        0.0,
+        when_left_out=_DEFAULT_BUILDINGS.min_area_m2,
+        in_header=True,
+    ),
+    SettingInfo(
+        "buildings.min_hole_area_m2",
+        "number",
+        "smaller holes are closed",
+        "m²",
+        0.0,
+        when_left_out=_DEFAULT_BUILDINGS.min_hole_area_m2,
+        in_header=True,
+    ),
+    SettingInfo(
+        "buildings.floor_height_m",
+        "number",
+        "height from a floor count",
+        "m",
+        0.0,
+        when_left_out=_DEFAULT_BUILDINGS.floor_height_m,
+        in_header=True,
+    ),
+    SettingInfo(
+        "buildings.fallback_height_m",
+        "number",
+        "height when nothing else is known",
+        "m",
+        0.0,
+        when_left_out=_DEFAULT_BUILDINGS.fallback_height_m,
+        in_header=True,
+    ),
+    SettingInfo(
+        "buildings.class_height_m",
+        "number_table",
+        "height by building class when the data has neither a height nor floors",
+        "m",
+        0.0,
+        when_left_out={},
+        in_header=True,
+    ),
+    SettingInfo(
+        "segments.graph",
+        "bool",
+        "also bake the road graph: every connector a node on the segments' vertices",
+        when_left_out=False,
+        in_header=True,
+    ),
+    SettingInfo(
+        "segments.road_classes",
+        "names",
+        "road classes to bake; left out: every class",
+        choices=tuple(ROAD_CLASSES.values()),
+        when_left_out=None,
+        in_header=True,
+    ),
+    SettingInfo(
+        "segments.rail_classes",
+        "names",
+        "rail classes to bake; left out: every class",
+        choices=tuple(RAIL_CLASSES.values()),
+        when_left_out=None,
+        in_header=True,
+    ),
+    SettingInfo(
+        "green.forest_source",
+        "choice",
+        "forest from land_cover (ESA WorldCover), land (OpenStreetMap) or both",
+        choices=FOREST_SOURCES,
+        when_left_out=GreenSettings().forest_source,
+        in_header=True,
+    ),
+    SettingInfo(
+        "green.land_cover_level",
+        "whole",
+        "the min_zoom of the land cover level used; 8 is the finer one",
+        "",
+        0,
+        when_left_out=GreenSettings().land_cover_level,
+        in_header=True,
+    ),
+    _height("height_per_level_m", "a deck per level above 0: road clearance plus deck"),
+    _height("low_bridge_m", "a bridge without a level that crosses nothing lower"),
+    _height("tunnel_depth_per_level_m", "a tunnel below the ground per level below 0"),
+    _height("open_depth_per_level_m", "an open approach (level below 0, no tunnel) per level"),
+    _height("portal_depth_m", "the road where a tunnel starts: its roof meets the ground"),
+    _height("deck_thickness_m", "deck of roads and rail"),
+    _height("light_deck_thickness_m", "deck of footways, paths, cycleways and steps"),
+    _height("clearance_road_m", "under a deck, over a road"),
+    _height("clearance_rail_m", "over rail (overhead line)"),
+    _height("clearance_light_m", "over footways, paths, cycleways and steps"),
+    _height("grade_motorway", "highest grade of motorways", "", True),
+    _height("grade_motorway_link", "highest grade of motorway links", "", True),
+    _height("grade_trunk_primary", "highest grade of trunk and primary roads", "", True),
+    _height("grade_road", "highest grade of other roads", "", True),
+    _height("grade_rail", "highest grade of rail", "", True),
+    _height("grade_light", "highest grade of footways, paths and cycleways", "", True),
+    _height("grade_steps", "highest grade of steps", "", True),
+    _height("reach_m", "how far along the network a height bound travels", "m", True),
+    SettingInfo(
+        "walls.tolerance_m",
+        "number",
+        "simplification of wall lines",
+        "m",
+        0.0,
+        when_left_out=_DEFAULT_WALLS.tolerance_m,
+        in_header=True,
+    ),
+    SettingInfo(
+        "walls.wall_m",
+        "number",
+        "height of a wall the data gives none for",
+        "m",
+        0.0,
+        True,
+        when_left_out=_DEFAULT_WALLS.wall_m,
+        in_header=True,
+    ),
+    SettingInfo(
+        "walls.retaining_wall_m",
+        "number",
+        "height of a retaining wall",
+        "m",
+        0.0,
+        True,
+        when_left_out=_DEFAULT_WALLS.retaining_wall_m,
+        in_header=True,
+    ),
+    SettingInfo(
+        "walls.city_wall_m",
+        "number",
+        "height of a city wall",
+        "m",
+        0.0,
+        True,
+        when_left_out=_DEFAULT_WALLS.city_wall_m,
+        in_header=True,
+    ),
+    SettingInfo(
+        "tool.source",
+        "text",
+        "where the tool's source can be found, for the notices",
+        when_left_out="",
+    ),
+)
+
+BAKE_RULES: tuple[SettingRule, ...] = (
+    SettingRule(
+        ("tiles.margin_m", "heights.reach_m"),
+        "the margin must be at least twice the reach of the height rules",
+    ),
+    SettingRule(
+        ("tiles.size_m", "format.unit_m"),
+        "the tile edge must be a whole number of coordinate units",
+    ),
+    SettingRule(
+        ("format.block_m", "tiles.size_m", "output.join"),
+        "with join, the block edge must be a whole number of tile edges",
+    ),
+)

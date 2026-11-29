@@ -25,7 +25,7 @@ from citybake.geometry import (
     POLYGON,
     densify,
 )
-from citybake.layers.base import KEPT, LayerOutput, RawLayer
+from citybake.layers.base import KEPT, Figures, LayerOutput, RawLayer
 from citybake.layers.whole import twice_areas, whole_polygons
 from citybake.projection import AreaProjection
 from citybake.settings import BakeSettings
@@ -127,16 +127,16 @@ def bake(
         [GREEN_KINDS[int(k)] if k > 0 else None for k in kind.tolist()], dtype=object
     )
 
-    def summarise(owned: np.ndarray) -> dict[str, Any]:
-        return {
+    summarise = Figures(
+        _green_figures,
+        {
             "forest_source": settings.green.forest_source,
-            "written_by_kind": {
-                GREEN_KINDS[code]: int((out_kind[owned] == code).sum())
-                for code in (PARK, GRASS, FOREST)
-            },
-            "repaired_before_merge": int(repaired[owned].sum()),
-            "area_km2_inputs": Area(int(areas[owned].sum()), unit),
-        }
+            "out_kind": out_kind,
+            "repaired": repaired,
+            "areas": areas,
+            "unit": unit,
+        },
+    )
 
     return LayerOutput(
         name=NAME,
@@ -182,3 +182,17 @@ def tile_figures(layer: LayerArrays, unit: float) -> dict[str, Any]:
         lawn = shapely.union_all(shapes[np.isin(kind, (PARK, GRASS))], grid_size=1.0)
         overlap = float(shapely.area(shapely.intersection(forest, lawn, grid_size=1.0)))
     return {"forest_over_park_or_grass_km2": overlap * unit * unit / 1e6}
+
+
+def _green_figures(
+    owned: np.ndarray, *, forest_source: Any, out_kind: Any, repaired: Any, areas: Any, unit: Any
+) -> dict[str, Any]:
+    return {
+        "forest_source": forest_source,
+        "written_by_kind": {
+            GREEN_KINDS[code]: int((out_kind[owned] == code).sum())
+            for code in (PARK, GRASS, FOREST)
+        },
+        "repaired_before_merge": int(repaired[owned].sum()),
+        "area_km2_inputs": Area(int(areas[owned].sum()), unit),
+    }

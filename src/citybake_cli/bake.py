@@ -78,6 +78,18 @@ def size_figures(
     """Bytes per layer and per column, raw and stored, and per feature, vertex and km² of the
     file's extent (a tile's own square)."""
     metadata = pq.ParquetFile(pa.BufferReader(data)).metadata
+    return size_figures_of(metadata, len(data), city_vertices, city_features, header)
+
+
+def size_figures_of(
+    metadata: Any,
+    size: int,
+    city_vertices: dict[str, int],
+    city_features: dict[str, int],
+    header: dict[str, Any],
+) -> dict[str, Any]:
+    """`size_figures` of a file of `size` bytes from its Parquet metadata, without its
+    bytes."""
     layers: dict[str, dict[str, Any]] = {}
     stored_total = 0
     for index, group in enumerate(header["row_groups"]):
@@ -107,13 +119,13 @@ def size_figures(
         return round(entry["stored"] / entry[key], 3)
 
     return {
-        "file_bytes": len(data),
-        "header_bytes": len(data) - stored_total,
+        "file_bytes": size,
+        "header_bytes": size - stored_total,
         "layers": layers,
         "bytes_per_building": per("buildings", "features"),
         "bytes_per_building_vertex": per("buildings", "vertices"),
         "bytes_per_line_vertex": per("segments", "vertices"),
-        "bytes_per_km2": round(len(data) / km2, 1),
+        "bytes_per_km2": round(size / km2, 1),
     }
 
 
@@ -134,11 +146,20 @@ def run_bake(
     write_ids: bool = False,
     log: Any = print,
     areas_dir: Path | None = None,
+    trace_memory: bool = False,
+    workers: int = 1,
+    baked_dir: Path | None = None,
 ) -> Path:
     """Bake one area by tiles; return its set folder (point mode) or `data/baked/grid/`
     (grid mode), or with `[output] join` the joined file. The outline comes from the area
     file in `areas_dir` when it holds the area, else from the outline the fetch recorded,
-    else from the fetch's box."""
+    else from the fetch's box. With `trace_memory` the bake, and its join with `[output]
+    join`, trace Python's allocations for their reports. With `workers` above 1 that many
+    chunks are baked at once in separate processes; the files do not change. `baked_dir`
+    is the output folder, `<data_dir>/baked` by default; the raw data stays in
+    `<data_dir>/raw`."""
+    if workers < 1:
+        raise CliError(f"--workers must be 1 or more, not {workers}")
     from citybake_cli.areas import area_tiles
     from citybake_cli.tile_bake import area_of_fetch, bake_area
 
@@ -160,7 +181,7 @@ def run_bake(
             )
     check_input(folder, manifest, wanted)
     table, attribution = load_attribution()
-    baked = data_dir / "baked"
+    baked = baked_dir if baked_dir is not None else data_dir / "baked"
     path, report = bake_area(
         area,
         folder,
@@ -171,6 +192,8 @@ def run_bake(
         layers=wanted,
         write_ids=write_ids,
         log=log,
+        trace_memory=trace_memory,
+        workers=workers,
     )
     for name, entry in report["layers"].items():
         log(
@@ -195,6 +218,7 @@ def run_bake(
         write_ids=write_ids,
         log=log,
         set_report=report,
+        trace_memory=trace_memory,
     )
     if not settings.output.keep_tiles:
         remove_city_tiles(baked, area_key, settings, table, attribution)

@@ -9,8 +9,18 @@ import random
 import numpy as np
 import pytest
 
+from citybake import ieeemath
 from citybake.errors import CitybakeError
-from citybake.heights import HeightLine, HeightResult, cumulative, is_one_way, set_heights
+from citybake.heights import (
+    HeightLine,
+    HeightResult,
+    cumulative,
+    cumulative_many,
+    insert_points,
+    is_one_way,
+    positions_many,
+    set_heights,
+)
 from citybake.settings import BakeSettings, HeightSettings
 
 S = HeightSettings()
@@ -470,6 +480,92 @@ def test_no_ramp_on_a_free_line_is_steeper_than_its_grade(seed: int) -> None:
     assert result.counts["nodes where a ramp did not fit"] == 0
 
 
+# ------------------------------------------------------- lengths and positions of many lines
+
+
+def positions_per_line(given: np.ndarray, coords: np.ndarray, index: np.ndarray) -> np.ndarray:
+    """The positions of one line as the bake computed them line by line before change 35."""
+    along = cumulative(given)
+    out = np.zeros(len(coords), dtype=np.float64)
+    if len(coords) == 0:
+        return out
+    out[index] = along
+    image = np.full(len(coords), -1, dtype=np.int64)
+    image[index] = index
+    before = np.maximum.accumulate(image)
+    inserted = np.flatnonzero(image < 0)
+    if len(inserted):
+        base = before[inserted]
+        dx = coords[inserted, 0] - coords[base, 0]
+        dy = coords[inserted, 1] - coords[base, 1]
+        out[inserted] = out[base] + ieeemath.norm(dx, dy)
+    return out
+
+
+def random_lines(seed: int) -> list[np.ndarray]:
+    """Lines of 1 to 5 000 vertices, most of them short, in metres off any grid."""
+    rng = np.random.default_rng(seed)
+    sizes = np.concatenate([rng.integers(1, 12, 300), rng.integers(12, 200, 30), [5000, 2, 1]])
+    rng.shuffle(sizes)
+    lines: list[np.ndarray] = []
+    for n in sizes.tolist():
+        start = rng.uniform(-7000.0, 7000.0, 2)
+        steps = rng.normal(0.0, 40.0, (n - 1, 2))
+        lines.append(np.vstack([start, start + np.cumsum(steps, axis=0)]))
+    return lines
+
+
+def flat(lines: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+    offsets = np.concatenate([[0], np.cumsum([len(x) for x in lines])]).astype(np.int64)
+    return np.concatenate(lines), offsets
+
+
+def bits(values: np.ndarray) -> list[int]:
+    return np.ascontiguousarray(values, dtype=np.float64).view(np.uint64).tolist()
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_cumulative_many_has_the_bits_of_cumulative(seed: int) -> None:
+    lines = random_lines(seed)
+    coords, offsets = flat(lines)
+    many = cumulative_many(coords, offsets)
+    for i, x in enumerate(lines):
+        assert bits(many[offsets[i] : offsets[i + 1]]) == bits(cumulative(x))
+    # one running sum over all lines minus each line's start rounds otherwise, so this test
+    # tells the two apart
+    running = np.concatenate([[0.0], np.cumsum(ieeemath.norm(*np.diff(coords, axis=0).T))])
+    naive = running - np.repeat(running[offsets[:-1]], np.diff(offsets))
+    assert bits(naive) != bits(many)
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_positions_many_has_the_bits_of_each_line(seed: int) -> None:
+    rng = np.random.default_rng(100 + seed)
+    given = random_lines(seed)
+    written: list[np.ndarray] = []
+    index: list[np.ndarray] = []
+    for x in given:
+        wanted = rng.uniform(0.0, cumulative(x)[-1], rng.integers(0, 4)) if len(x) > 1 else []
+        new, new_index = insert_points(x, list(wanted))
+        written.append(new)
+        index.append(new_index)
+    given_flat, given_offsets = flat(given)
+    written_flat, written_offsets = flat(written)
+    flat_index = np.concatenate(index) + np.repeat(written_offsets[:-1], np.diff(given_offsets))
+    many = positions_many(given_flat, given_offsets, written_flat, written_offsets, flat_index)
+    assert len(written_flat) > len(given_flat)  # vertices were inserted
+    for i in range(len(given)):
+        expected = positions_per_line(given[i], written[i], index[i])
+        assert bits(many[written_offsets[i] : written_offsets[i + 1]]) == bits(expected)
+
+
+def test_positions_many_refuses_a_line_that_starts_with_an_inserted_vertex() -> None:
+    given = np.array([[0.0, 0.0], [10.0, 0.0]])
+    written = np.array([[1.0, 0.0], [0.0, 0.0], [10.0, 0.0]])
+    with pytest.raises(ValueError, match="first"):
+        positions_many(given, np.array([0, 2]), written, np.array([0, 3]), np.array([1, 2]))
+
+
 # ------------------------------------------------------------------------------- settings
 
 
@@ -519,3 +615,52 @@ def test_one_way_needs_an_unconditional_backward_restriction() -> None:
     assert not is_one_way(bicycles)
     assert not is_one_way(None)
     assert not is_one_way("not json")
+
+
+# ---------------------------------------------------------------- connectors handed on
+
+
+def connector_vertices(result: HeightResult, i: int) -> dict[str, tuple[float, float]]:
+    """Each connector of line i at the coordinates of the vertex it was given."""
+    return {
+        cid: (float(result.coords[i][v, 0]), float(result.coords[i][v, 1]))
+        for cid, v, _ in result.connectors[i]
+    }
+
+
+def test_connectors_on_the_vertices_the_graph_joined() -> None:
+    road = line(straight(0, 100), connectors=[("a", 0.0), ("m", 0.5), ("b", 1.0)])
+    side = line([(50, 0), (50, 80)], connectors=[("m", 0.0), ("s", 1.0)])
+    result = set_heights([road, side], S)
+    assert [(c, v) for c, v, _ in result.connectors[0]] == [("a", 0), ("m", 5), ("b", 10)]
+    assert [(c, v) for c, v, _ in result.connectors[1]] == [("m", 0), ("s", 1)]
+    assert connector_vertices(result, 0)["m"] == connector_vertices(result, 1)["m"] == (50, 0)
+    assert all(off < 1e-9 for i in (0, 1) for *_, off in result.connectors[i])
+
+
+def test_connector_kept_through_a_hump() -> None:
+    viaduct = line(
+        straight(-2500, 2500, 100.0),
+        [(BRIDGE, 0, 0, 50), (ORDER, 1, 0, 50)],
+        connectors=[("w", 0.0), ("mid", 0.5), ("e", 1.0)],
+        grade=S.grade_motorway,
+    )
+    rail = line([(50, -100), (50, 100)], clearance=S.clearance_rail_m, grade=S.grade_rail)
+    result = set_heights([viaduct, rail], S)
+    assert result.counts["crossing vertices inserted"] == 1
+    found = connector_vertices(result, 0)
+    assert found == {"w": (-2500, 0), "mid": (0, 0), "e": (2500, 0)}
+    last = len(result.coords[0]) - 1
+    assert [v for c, v, _ in result.connectors[0] if c == "e"] == [last]
+
+
+def test_connector_kept_through_an_inserted_ramp_end() -> None:
+    lines = approach_and_deck(200, S.grade_trunk_primary)
+    lines[0].connectors.append(("c-mid", 0.9))  # a node of this line alone, at x = -20
+    result = set_heights(lines, S)
+    assert len(result.coords[0]) == len(lines[0].coords) + 1  # the ramp end near -108 m
+    found = connector_vertices(result, 0)
+    assert found["c-mid"] == (-20, 0) and found["c-deck"] == (0, 0)
+    mid = next(v for c, v, _ in result.connectors[0] if c == "c-mid")
+    assert mid == 19  # vertex 18 of the given line, after the ramp end before it
+    assert result.z[0][mid] == pytest.approx(z_at(result, 0, -20))
