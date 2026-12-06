@@ -9,7 +9,7 @@ from typing import Any
 
 import numpy as np
 
-from citymap.schema import DECIMAL_COLUMNS, LAYER_COLUMNS
+from citymap.schema import DECIMAL_COLUMNS, LAYER_COLUMNS, ROLE_NAMES
 from citymap.types import CityFile
 
 _SHORT_ESCAPES = {
@@ -117,7 +117,7 @@ def dump_lines(city: CityFile) -> Iterator[str]:
                     yield f"attr {name} {dump_value(columns[name][feature])}"
             for part in range(part_offsets[feature], part_offsets[feature + 1]):
                 first, last = vertex_offsets[part], vertex_offsets[part + 1]
-                yield f"part {'hole' if roles[part] == 1 else 'outer'} {last - first}"
+                yield f"part {ROLE_NAMES.get(roles[part], 'outer')} {last - first}"
                 for v in range(first, last):
                     yield f"vertex {xs[v]} {ys[v]}"
 

@@ -28,7 +28,7 @@ import os
 import shutil
 import time
 import tracemalloc
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -40,7 +40,7 @@ import pyarrow.parquet as pq
 from citybake.errors import CitybakeError
 from citybake.figures import combine, finish
 from citybake.graph import finish_graph_figures
-from citybake.layers import LAYERS, columns_of, raw_types
+from citybake.layers import LAYERS, columns_of, default_layers, raw_types
 from citybake.layers.base import RawLayer
 from citybake.pipeline import (
     OUTSIDE,
@@ -685,6 +685,7 @@ class EncodedTile:
     attribution: str
     datasets: list[str]
     sources: list[TileSource]
+    infrastructure_overhang: int | None = None
 
 
 def encode_tile(tile: TileOutput, zstd_level: int, write_ids: bool) -> EncodedTile:
@@ -702,6 +703,7 @@ def encode_tile(tile: TileOutput, zstd_level: int, write_ids: bool) -> EncodedTi
         str(tile.header["attribution"]),
         list(tile.datasets),
         list(tile.sources),
+        tile.infrastructure_overhang,
     )
 
 
@@ -821,6 +823,14 @@ class TileRecord:
     j: int
     overhang_m: float
     offset: int
+    infrastructure_overhang_m: float | None = None
+
+
+def infrastructure_overhang_m(overhangs: Iterable[float | None]) -> float | None:
+    """The largest infrastructure overhang of the tiles that report one, None when none does
+    (the bake has no infrastructure layer)."""
+    given = [v for v in overhangs if v is not None]
+    return max(given) if given else None
 
 
 @dataclass
@@ -934,6 +944,11 @@ class SetBake:
         for source in tile.sources:
             self.sources.add(names[source.layer], source.first_dataset, source.datasets)
         overhang = round(tile.overhang * self.settings.unit_m, 4)
+        infrastructure = (
+            None
+            if tile.infrastructure_overhang is None
+            else round(tile.infrastructure_overhang * self.settings.unit_m, 4)
+        )
         entry = {
             "i": tile.i,
             "j": tile.j,
@@ -950,12 +965,14 @@ class SetBake:
                 "sha256": hashlib.sha256(side).hexdigest(),
             },
         }
+        if infrastructure is not None:
+            entry["infrastructure_overhang_m"] = infrastructure
         # the entry waits in the partial folder until the index is written
         line = (json.dumps(entry, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
         with self.entries_file().open("ab") as out:
             offset = out.tell()
             out.write(line)
-        self.records.append(TileRecord(grid, tile.i, tile.j, overhang, offset))
+        self.records.append(TileRecord(grid, tile.i, tile.j, overhang, offset, infrastructure))
 
     def job(self, chunks: Sequence[Chunk]) -> ChunkJob:
         """What the bake of a chunk needs, the same in every process."""
@@ -1289,6 +1306,12 @@ class SetBake:
             )
         grids = {c.grid.strip: c.grid for c in chunks}
         overhangs = [r.overhang_m for r in self.records]
+        infrastructure = infrastructure_overhang_m(
+            r.infrastructure_overhang_m for r in self.records
+        )
+        set_figures: dict[str, Any] = {}
+        if infrastructure is not None:
+            set_figures["infrastructure_overhang_m"] = infrastructure
         return {
             "area": self.area.key,
             "name": self.area.name,
@@ -1310,6 +1333,7 @@ class SetBake:
                 "outline": outline_record(self.area),
                 "km2": round(self.area.km2(), 4),
                 "overhang_m": max(overhangs, default=0.0),
+                **set_figures,
             },
             "layers": accounting,
             "figures": figures,
@@ -1407,7 +1431,7 @@ def _sources_of_folder(folder: Path, entries: Sequence[Mapping[str, Any]]) -> So
 
 def _city_part(bake: SetBake, entries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """The city part of an index over the given tile entries, sorted by (j, i)."""
-    return {
+    part: dict[str, Any] = {
         "release": bake.release,
         "settings": bake.settings.header_dict(),
         "layers": list(bake.layers),
@@ -1415,6 +1439,10 @@ def _city_part(bake: SetBake, entries: Sequence[Mapping[str, Any]]) -> dict[str,
         "overhang_m": max((e["overhang_m"] for e in entries), default=0.0),
         "tiles": sorted(entries, key=lambda e: (e["j"], e["i"])),
     }
+    infrastructure = infrastructure_overhang_m(e.get("infrastructure_overhang_m") for e in entries)
+    if infrastructure is not None:
+        part["infrastructure_overhang_m"] = infrastructure
+    return part
 
 
 def place_point_set(bake: SetBake) -> Path:
@@ -1449,6 +1477,9 @@ def place_point_set(bake: SetBake) -> Path:
             "box": list(bake.manifest["box"]),
         }
     )
+    infrastructure = infrastructure_overhang_m(r.infrastructure_overhang_m for r in records)
+    if infrastructure is not None:
+        city["infrastructure_overhang_m"] = infrastructure
     write_index_streamed(
         folder,
         {**kept, **_common(grid, bake.settings), CITY_PART: city},
@@ -1574,7 +1605,7 @@ def bake_area(
     row, prints the size warning, and leaves the set or strips as they were on a failure.
     With `trace_memory` the report also gives Python's allocation peaks."""
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
-    wanted = list(LAYERS) if not layers else list(layers)
+    wanted = list(layers) if layers else default_layers(settings)
     tiles = settings.tiles
     found = area_tiles(area, tiles, settings.unit_m)
     check_cover(area, folder, manifest, settings)

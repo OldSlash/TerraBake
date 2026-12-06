@@ -30,9 +30,12 @@ from citymap.dump import dump_value
 from citymap.schema import (
     HEADER_KEY,
     HEIGHT_SOURCES,
+    INFRASTRUCTURE_CLASSES,
+    INFRASTRUCTURE_TYPES,
     LAND_USE_KINDS,
     LAYER_COLUMNS,
     LAYER_NAMES,
+    ROLE_NAMES,
     TERRAIN_POINT_KINDS,
     WALL_KINDS,
 )
@@ -48,6 +51,7 @@ from golden_cities import (
     green_bytes,
     handmade_bytes,
     heights_wrong_bytes,
+    infrastructure_bytes,
     joined_bytes,
     land_use_bytes,
     layer,
@@ -76,6 +80,7 @@ GOLDEN_NAMES = [
     "land_use",
     "road_points",
     "terrain",
+    "infrastructure",
     "tile_point",
     "tile_grid",
     "tile_handmade",
@@ -184,6 +189,7 @@ def test_writer_bytes_for_the_golden_cities_do_not_change() -> None:
     assert land_use_bytes() == (GOLDEN / "land_use.city.parquet").read_bytes()
     assert road_points_bytes() == (GOLDEN / "road_points.city.parquet").read_bytes()
     assert terrain_bytes() == (GOLDEN / "terrain.city.parquet").read_bytes()
+    assert infrastructure_bytes() == (GOLDEN / "infrastructure.city.parquet").read_bytes()
     assert tile_point_bytes() == (GOLDEN / "tile_point.city.parquet").read_bytes()
     assert tile_grid_bytes() == (GOLDEN / "tile_grid.city.parquet").read_bytes()
     assert joined_bytes() == (GOLDEN / "joined.city.parquet").read_bytes()
@@ -668,3 +674,105 @@ def test_arbitrary_bytes_give_the_format_error(seed: int) -> None:
         if rng.random() < 0.5:
             blob = b"PAR1" + blob + struct.pack("<I", rng.randrange(1 << 32)) + b"PAR1"
         assert read_or_format_error(blob) == "error"
+
+
+# ------------------------------------------------------------------ infrastructure
+
+
+def test_infrastructure_tables_match_the_spec() -> None:
+    assert LAYER_NAMES[11] == "infrastructure"
+    assert ROLE_NAMES == {0: "outer", 1: "hole", 2: "line", 3: "point"}
+    # the height of the building layer's column, and no other column
+    building_height = next(c for c in LAYER_COLUMNS[1] if c.name == "height_dm")
+    assert LAYER_COLUMNS[11] == (building_height,)
+    assert len(INFRASTRUCTURE_TYPES) == 18 and list(INFRASTRUCTURE_TYPES) == sorted(
+        INFRASTRUCTURE_TYPES
+    )
+    assert sorted(INFRASTRUCTURE_CLASSES) == list(range(1, 146))
+    spec = {
+        1: ("aerialway", "other"),
+        3: ("aerialway", "cable_car"),
+        5: ("aerialway", "pylon"),
+        7: ("airport", "other"),
+        14: ("airport", "runway"),
+        19: ("barrier", "other"),
+        29: ("barrier", "fence"),
+        44: ("barrier", "toll_booth"),
+        45: ("bridge", "other"),
+        48: ("bridge", "bridge"),
+        49: ("bridge", "bridge_support"),
+        54: ("bridge", "viaduct"),
+        57: ("communication", "communication_tower"),
+        60: ("emergency", "fire_hydrant"),
+        63: ("manhole", "manhole"),
+        68: ("pedestrian", "bench"),
+        76: ("pier", "pier"),
+        86: ("power", "power_line"),
+        88: ("power", "power_tower"),
+        92: ("power", "transformer"),
+        94: ("quay", "quay"),
+        97: ("recreation", "roller_coaster"),
+        99: ("tower", "bell_tower"),
+        110: ("transit", "bus_stop"),
+        116: ("transit", "platform"),
+        126: ("transportation", "street_lamp"),
+        135: ("utility", "water_tower"),
+        139: ("waste_management", "waste_disposal"),
+        140: ("water", "other"),
+        145: ("water", "weir"),
+    }
+    for code, pair in spec.items():
+        assert INFRASTRUCTURE_CLASSES[code] == pair
+    # every type's first code is its "other"
+    firsts = {
+        t: min(c for c, (t2, _) in INFRASTRUCTURE_CLASSES.items() if t2 == t)
+        for t in INFRASTRUCTURE_TYPES
+    }
+    assert all(INFRASTRUCTURE_CLASSES[c] == (t, "other") for t, c in firsts.items())
+
+
+def test_infrastructure_read_back_and_layer_absent() -> None:
+    city = read_city(GOLDEN / "infrastructure.city.parquet")
+    layer = city.layers["infrastructure"]
+    assert layer.code == 11 and layer.kind.tolist() == [88, 86, 48, 110, 200]
+    assert list(layer.columns) == ["height_dm"] and layer.columns["height_dm"].tolist() == [
+        420,
+        0,
+        0,
+        0,
+        0,
+    ]
+    assert np.diff(layer.part_offsets).tolist() == [1, 2, 2, 1, 1]
+    assert layer.roles.tolist() == [3, 2, 2, 0, 1, 3, 2]
+    # the power tower at (500, 700), 42.0 m
+    assert (int(layer.x[0]), int(layer.y[0])) == (500, 700)
+    # a kind past the table is returned as it is
+    assert 200 not in INFRASTRUCTURE_CLASSES
+    assert "infrastructure" not in read_city(GOLDEN / "walls.city.parquet").layers
+
+
+def test_infrastructure_parts_in_the_dump() -> None:
+    lines = dump(read_city(GOLDEN / "infrastructure.city.parquet")).splitlines()
+    first = lines.index("layer infrastructure 11 5")
+    assert lines[first + 1 : first + 5] == [
+        "feature 0 block 0 kind 88",
+        "attr height_dm 420",
+        "part point 1",
+        "vertex 500 700",
+    ]
+    assert lines.count("part line 3") == 1 and lines.count("part hole 4") == 1
+
+
+@pytest.mark.parametrize(
+    ("variant", "where", "message"),
+    [
+        ("point-and-line", "row group 0 (layer infrastructure, block 0)", "mixes point, line"),
+        ("line-in-land-use", "row group 0 (layer land_use, block 0)", "role other than 0 or 1"),
+    ],
+)
+def test_infrastructure_damage_is_refused(variant: str, where: str, message: str) -> None:
+    data = (DAMAGED / f"infrastructure-{variant}.city.parquet").read_bytes()
+    assert data == infrastructure_bytes(variant)
+    with pytest.raises(CityFileError, match=message) as error:
+        read_city(data)
+    assert where in str(error.value)

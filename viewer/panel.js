@@ -446,7 +446,7 @@ export async function showPanel (container, info, params, state) {
       }
     }
     const leftOut = f.may_be_left_out && f.kind !== 'number_table'
-      ? el('label', { class: 'choice left-out' }, el('input', { type: 'checkbox', checked: !v.given, onchange: e => change(() => { if (e.target.checked) P.form.leaveOut(path); else P.form.set(path, v.value === null || v.value === undefined ? defaultFor(f) : v.value) })() }), f.kind === 'names' ? ' every class' : ' left out')
+      ? el('label', { class: 'choice left-out' }, el('input', { type: 'checkbox', checked: !v.given, onchange: e => change(() => { if (e.target.checked) P.form.leaveOut(path); else P.form.set(path, v.value === null || v.value === undefined ? defaultFor(f) : v.value) })() }), f.kind === 'names' ? (f.when_left_out === null ? ' every class' : ' none') : ' left out')
       : null
     let control
     const disabled = !v.given && f.kind !== 'number_table'
@@ -461,7 +461,8 @@ export async function showPanel (container, info, params, state) {
         const chosen = new Set(Array.isArray(v.value) ? v.value : [])
         control = el('div', { class: 'names' }, ...f.choices.map(c => el('label', { class: 'choice' }, el('input', {
           type: 'checkbox',
-          checked: v.given ? chosen.has(c) : true,
+          // left out: every class, unless the setting says it means none (infrastructure types)
+          checked: v.given || f.when_left_out !== null ? chosen.has(c) : true,
           disabled,
           onchange: e => change(() => {
             const next = new Set(chosen)

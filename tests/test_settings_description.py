@@ -20,6 +20,7 @@ from citybake.settings import (
     BAKE_SETTINGS,
     GREEN_KEYS,
     HEIGHT_KEYS,
+    INFRASTRUCTURE_KEYS,
     LAYERS,
     OPTIONAL_TOLERANCES,
     OUTPUT_KEYS,
@@ -70,6 +71,7 @@ def accepted_bake_keys() -> set[str]:
     keys |= {f"green.{k}" for k in GREEN_KEYS}
     keys |= {f"heights.{k}" for k in HEIGHT_KEYS}
     keys |= {f"walls.{k}" for k in WALL_KEYS}
+    keys |= {f"infrastructure.{k}" for k in INFRASTRUCTURE_KEYS}
     return keys | {"tool.source"}
 
 
@@ -246,8 +248,8 @@ def test_layers_and_workers_of_the_bake() -> None:
     layers = next(o for o in OPTIONS["bake"] if o.name == "layers")
     workers = next(o for o in OPTIONS["bake"] if o.name == "workers")
     assert layers.choices == tuple(BAKED_LAYERS)
-    assert len(layers.choices) == 10
-    assert layers.choices[-1] == "terrain_points"
+    assert len(layers.choices) == 11
+    assert layers.choices[-2:] == ("terrain_points", "infrastructure")
     assert layers.default is None
     assert (workers.kind, workers.minimum, workers.default) == ("whole", 1, 1)
 
