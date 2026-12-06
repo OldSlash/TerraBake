@@ -1,0 +1,311 @@
+# The viewer: what is drawn
+
+Meshes and layers of the viewer, the terrain draping, road markings and the drawing
+order. The page, the reader and the address parameters are in [viewer.md](viewer.md).
+Every module named here is pure functions tested under Node, except `main.js`, which
+builds the three.js meshes from their buffers. Widths, heights and colours in the viewer's
+tables are starting values, judged from pictures.
+
+## Roads and rail
+
+`segments.js` (`segmentGeometry`) builds the road and rail geometry.
+
+- Width: each segment is a strip along its line, as wide as its width span or its
+  class's width in a table of the viewer (`segmentStyle`: motorway 20 m down to path
+  1.5 m, rail 3 to 4 m), half that width where the segment is one-way (`halfWidth`),
+  because two carriageways are two one-way segments, which overlapped at full width (336
+  of Tokyo's 339 motorway segments are one-way). Joins are mitred (`miters`, the mitre
+  limited to 2.5 half widths).
+- Stretches: the edges of a part are grouped into stretches of the same state (tunnel,
+  bridge, indoor or covered, width span, and place); every vertex stands at the height the
+  file gives it (`zs`), and each stretch is drawn one of three ways by its heights:
+  - On the ground (both ends at 0): a flat strip. All of them go into one buffer whose
+    triangles are sorted by level (the `order` span) and then class rank, so that one draw
+    keeps the order separate meshes had: the fragments of one draw are written in
+    primitive order. On the test areas' views, one mesh per class took 12 to 76 draw calls
+    per view and one buffer per kind of draw 9 to 44 (measured on this machine; the count
+    grows with the layers drawn).
+  - Above the ground: a body with its top at the file's heights and sides. A bridge
+    span's top is tinted a quarter toward brown (`bridgeTint`) and has an underside the
+    deck thickness of the file's height settings below the top (`deck_thickness_m` 1.5 m,
+    `light_deck_thickness_m` 0.6 m for footways, paths, cycleways and steps; the viewer's
+    own values when the header holds none) and, on roads and footways, a parapet of 1 m on
+    each edge (rail decks have none: the tracks of a viaduct are separate lines side by
+    side). A raised road or rail stretch without a bridge span (a ramp) has sides down to
+    the ground, while a raised footway, path, cycleway or steps stretch is always a thin
+    deck, open below.
+  - Below the ground outside a tunnel span: a trench, its floor at the file's heights
+    between two walls up to the ground, closed by a dark portal face where it meets a
+    tunnel span or ends more than 5 cm below the ground, with a strip at height 0 over it
+    that opens the ground (see the drawing order).
+  Bodies, trenches and portals share one buffer, drawn flat-shaded like the buildings.
+- Piers (`placePiers`): piers stand under each bridge span whose underside is more than
+  3 m up, every 30 m along roads, 12 m along rail and 15 m along footways from the span's
+  first vertex, unless the position lies on a lower ribbon (`ribbonClearance`, the test
+  that keeps trees off roads); one instanced box, as tall as the underside, 1.5 m along
+  the deck (1.2 m on rail) and 40 % of the deck wide (at least 2 m). The rule uses the
+  file alone, so every load places the same piers; it stays in the viewer and is not
+  stored, since a game builds its own structures from the heights and widths.
+- Tunnels, indoor, classes: tunnel stretches are hidden; with `?tunnels=1` or the switch
+  they show as translucent ribbons (opacity 0.45) at height 0 that buildings still hide.
+  Indoor and covered stretches are left out unless `?indoor=1`, which draws them as a
+  strip at their height, never below the ground. Classes (and the groups road and rail)
+  can be hidden with `?hide=` or the switches of the "Roads and rail" panel; a switch
+  rebuilds the index buffers from a class id per triangle (`visibleIndex`), so the number
+  of draws stays the same.
+
+## Water, green and template trees
+
+- `water.js`: water polygons triangulated with their holes (islands stay open), water
+  lines as ribbons as wide as their kind (river 12 m, canal 6 m, stream 3 m, drain and
+  ditch 1.5 m), one water colour. Polygons of every flat layer (water, green, land use,
+  flat structures) and roofs are triangulated by three.js's `ShapeUtils.triangulateShape`
+  with each outer ring and the holes that follow it (`polygonsOf` in `mesh.js`).
+- `green.js`: park and grass in one colour, forest in a darker one, and the template
+  trees. The template trees are the viewer's own rule, not part of the format and never
+  stored, so the file stays small:
+  - The grid step S comes from `?treestep=` (metres, 20 m by default, a whole number of
+    the file's units; `params.js` turns it into units and refuses any other value),
+    counted from the file's coordinate origin, so files that share a coordinate system
+    share one grid.
+  - In 32-bit integers only (`treeCandidate`): for grid cell (i, j), negative ones
+    included, h = mix32((i·73856093 mod 2³²) xor (j·19349663 mod 2³²)) (`mix32`, the
+    MurmurHash3 finaliser), a candidate at i·S + ⌊(h mod 65536)·S / 65536⌋,
+    j·S + ⌊⌊h / 65536⌋·S / 65536⌋, kept when it lies in a forest polygon by the even-odd
+    rule over its rings (edges bucketed by grid row, `placeTrees`), with a size of 0.8 +
+    0.4·(mix32(h) mod 1024) / 1024.
+  - The viewer also leaves out a tree on a drawn road, rail or trail ribbon (its half
+    width), on a water line ribbon, on water or in a building (grids of edges and polygons:
+    `ribbonClearance`, `polygonClearance`).
+  - Trees are one `InstancedMesh` of a cone on a trunk, 8 m tall at size 1. The rule has
+    no second copy; the viewer's tests pin the candidates of a few cells as fixed numbers.
+  The mapped trees of the `trees` layer are read but not drawn, and so are the points of
+  the `terrain_points` layer.
+
+## Land use, walls and infrastructure
+
+- `landuse.js`: land use as flat surfaces with holes open, one colour per kind
+  (residential, commercial and industrial share one; rock grey, scree a lighter grey,
+  glacier white), in two meshes: the base kinds under park, grass and forest, the surface
+  kinds (sport, playground, plaza, parking) over the forest; within a mesh a higher kind
+  code is drawn later. The viewer leaves out a template tree on a surface kind whether
+  land use is drawn or not (`surfaceClearance`).
+- `walls.js`: walls as thin bodies standing on the ground along their lines
+  (`wallGeometry`): a top at the wall's height, two sides to the ground, end faces on an
+  open line, and a miter at every vertex (a closed line joins its last edge to its
+  first). A wall without a height above 0 is not drawn. As wide as the kind's width in a
+  table of the viewer (wall 0.4 m, retaining wall 0.8 m, city wall 2.5 m); stone for city
+  walls, concrete otherwise; flat-shaded like the buildings, all in one draw. A cliff is no
+  body (`cliffGeometry`): it is a dark rock-coloured band 2 m wide lying on the ground
+  along its line, a flat layer cut to the terrain when there is one, in one draw of its
+  own.
+- `infrastructure.js`: the large structures of the infrastructure layer and nothing else
+  (`infrastructureGeometry`). Areas of the types bridge, pier and quay and of the class
+  platform are flat polygons with their holes open, in one colour per type, a flat layer
+  cut to the terrain (drawn over water, under the ground ribbons); lines of the types power
+  and aerialway are thin ribbons (0.6 and 0.5 m wide) hanging 18 and 10 m above the
+  ground; points of the classes power tower and pylon and of the type tower are square
+  columns 1.6 m wide, as high as the data states, else 30 m (power tower), 20 m (pylon) or
+  25 m (tower); lines and columns are flat-shaded like the buildings and lifted onto the
+  terrain. Every other feature (benches, lamps, bollards, hydrants, signs, power poles,
+  airport surfaces, ...) is read and counted and draws nothing: the viewer only shows the
+  file. The counters are `window.viewerState.infrastructure` (`read`, `areas`, `lines`,
+  `towers`, `not_drawn`); `?layers=` names `infrastructure` to draw it.
+
+## Buildings
+
+`mesh.js` (`buildingGeometry`): each building is its outline extruded from its lower
+height (`min_height_dm`, at most its height) to its height (`height_dm`, 10 m when the
+column is missing): two triangles per ring edge for the walls (holes get inner walls) and
+a flat roof triangulated with its holes left open. No normals are stored: the material
+shades each face flat. Colours are per vertex: walls and roofs a grey that brightens with
+height up to 150 m, or with `?colour=height-source` one colour per height source (roofs
+lighter), with a legend. The buildings are drawn in one indexed geometry per 2 000 m
+square of the system's origin that holds their box centre (`featuresBySquare`, see
+[viewer.md](viewer.md#reader-and-tile-sets)).
+
+## Terrain
+
+- `terrain.js`: the viewer's reader of terrain files (`readTerrain`), written from the
+  terrain format spec, sharing `reader.js`'s footer checks, Parquet and zstd libraries;
+  `tools/dump.mjs` prints either kind of file by its header key.
+- `drape.js`: the map on the terrain, used only with `?terrain=1` (the terrain file
+  beside the city file), `?terrain=<path>` or the terrain switch (which loads the page
+  again). The terrain file's `system` and `extent_m` must equal the city file's
+  (`terrainMismatch`), else the page fails naming the field.
+
+### The ground mesh and the flat layers
+
+- The ground (`Ground`) is a mesh of points every `?terrainstep=` metres (20 by default,
+  a whole multiple of the file's spacing; 501 × 501 points for a 10 km box), starting at
+  the terrain grid's first point, at heights sampled bilinearly from the file, each
+  square split along its south-west to north-east diagonal; `heightAt` gives that
+  surface's height anywhere, `surfaceAt` the file's own surface (bilinear in its grid,
+  clamped at its edges).
+- Flat layers (land use, green, water, cliff bands, flat structures, trench openings,
+  ghost tunnels) are cut along the squares and diagonals (`cutToGround`, each triangle
+  clipped to every square it meets and then to each half of it) and every vertex takes
+  the mesh's height, so they lie on the ground mesh exactly and the drawing order and
+  stencil work unchanged; triangles keep their order and class. They are cut rather than
+  drawn into a texture on the ground: a 10 km box at 1 m per pixel is 10 000² pixels,
+  400 MB as RGBA (computed), and a coarser texture blurs the roads, while cut layers keep
+  their colours, order and the stencil openings.
+- Shade: being unlit, the ground and flat layers carry the slope's shade in their
+  colours: a factor from the slope over one mesh step on each side and the scene's sun
+  (`shadeAt`), 1 + 1.2·(facing − facing on level ground), within 0.45 and 1.2, so 1 on
+  level ground (flat cities look as without terrain), taken at the mesh's nodes; a flat
+  layer's vertex takes the drawn ground's shade at its point (the nodes' shades
+  interpolated over the mesh triangle holding it, `meshShadeAt`), which is affine in each
+  triangle, so a polygon cut in pieces is shaded as the whole polygon and as the ground
+  under it.
+
+### Level roads
+
+Road and rail stretches on the ground are not cut: `levelLine` makes each level across at
+the terrain file's surface height under its centre line, because on mountain roads the
+draped mesh leans far more than the road: on Kobe's mountain roads the 1 m data leans 3.5
+to 3.7 % across the road and the 20 m mesh 34 to 54 %; the file's surface is 3 to 5 cm
+off the 1 m data at the centre line, the mesh about 1 m; and a 5 m mesh drew 37.6 million
+triangles at 1 frame per second (measured on this machine).
+
+- Points: `levelLine` adds points every 5 m on an edge where the surface or the mesh
+  leaves the edge's straight line by more than 0.1 m (decided per edge, so ribbons and
+  markings share the points; `LEVEL.spacing`, `LEVEL.bend`).
+- Pull: each vertex carries a pull, the most the mesh rises above the road across its
+  section (left edge, centre, right edge) and the neighbouring ones, plus 0.3 m
+  (`LEVEL.margin`). The vertex shader (`pulledMaterial` in `main.js`) moves it toward the
+  camera along its line of sight by the pull over the sine of that line's angle above the
+  horizon (at least 0.25), never more than half its distance from the camera: the pixel
+  stays, the depth test against the ground changes, so the slope a road lies on does not
+  hide it while hills farther along the line of sight still do; the ribbons write no
+  depth, so nothing else is affected. Roads are pulled rather than carved into the ground,
+  since carving needs the ground clipped by every road outline, for which the viewer has
+  no polygon clipping, while a pull keeps every pixel and changes only the depth test.
+- Faces: where a ribbon's edge lies more than 0.2 m above or below the mesh, a cut or
+  fill face reaches to it, in the ground's colour darkened by 0.8 (`LEVEL.face`,
+  `LEVEL.faceShade`).
+
+### Standing things and anchors
+
+- A building stands at the lowest ground height under its vertices (`buildingBases`);
+  walls, power lines, towers and trees stand on the ground at each vertex and position
+  (`liftToGround`). Piers reach from a deck's underside to the ground mesh under them.
+  Ground markings lie on the level roads with their pulls. View targets lie on the
+  ground. The terrain's credit is in the terrain file and its notice, not on the page.
+- Road and rail bodies are lifted by a base per vertex (`segmentBases`). Anchors lie on
+  the ground, by the format's rule (`groundAnchors`, the bake's `ground_anchors` in
+  `citybake.tiles.seams`, both tested on `testdata/anchors/lines.json`): vertices at
+  height 0 in the file, tunnel mouths (where a tunnel edge meets one that is not), and a
+  part's first and last vertex unless they lie inside a tunnel, because a line cut at the
+  map's box inside a tunnel ends on the hill above it (Kobe's Shinkansen, tunnel to
+  viaduct to tunnel, was drawn about 170 m above its station with that end as an anchor);
+  a part with no anchor keeps its two ends.
+- Cut ends: a cut end whose height is not 0 is no anchor: the line goes on beyond it, and
+  the anchor the file holds beyond it (`cut_anchors`, handed to each row by `reader.js` as
+  `anchorStart` and `anchorEnd`) counts as one at its distance in centimetres beyond the
+  cut point, its height taken by the bilinear rule from the four grid points the terrain
+  file holds for its cell (`Ground.anchorHeight`; the drawn file's surface where it holds
+  none); −1, 0, 0 leaves the part to its own anchors, and so do a file without the field
+  and an anchor whose terrain is not baked (its four sources −1: `anchorPoints` gives
+  null, its known points first where a cell appears twice); an anchor of source 0 (the
+  provider has no data, as over the sea) is at 0 m, as the grid draws it. A row the file
+  lists in `anchorless_rows` (`layer.anchorless`: its line holds no ground anchor in the
+  baked tiles) and that has no anchor of the rule takes its own ends as anchors, as the
+  whole line's first and last vertex are.
+- Bases: a run of vertices between two anchors takes their heights, the file's surface
+  as for the level roads, interpolated by length, so decks run straight over valleys
+  (bases from the ground under each vertex would bend a bridge down into the valley it
+  crosses), start where the roads end and trench floors are straight, and a tile opened
+  alone gives its decks the bases of the whole line; beyond the outermost anchors the
+  base holds that anchor's height.
+- Anchor cells: with a terrain file the page compares the cells of the city file's
+  anchors (its cut point moved by the anchor's x and y) with the terrain file's
+  `anchor_cells` (`terrainAnchorProblem`), and on a different number or cell fails naming
+  the file and `citybake bake-terrain`.
+
+### Terrain of a tile set
+
+- A tile set with `?terrain=1` takes the terrain tile beside each loaded city tile, as
+  the index's terrain part lists it (a set without one fails naming `citybake
+  bake-terrain`): each checked against the index (bytes, SHA-256) and against its city
+  tile (`system` and the `tile` fields mode, strip, size_m, i and j;
+  `terrainTileMismatch`), and every border two loaded tiles share compared, heights and
+  source keys (`terrainBorderProblem`), failing on a difference with both tiles named.
+- `mergeTerrainTiles` puts them into one grid over the rectangle of the loaded tiles (a
+  tile of the rectangle not loaded takes the nearest loaded tile's nearest points, so the
+  ground continues its edges); the ground's heights, the file's surface and the shade are
+  looked up in it, so nothing near a tile edge depends on the tile it belongs to, and a
+  set's ground equals its joined file's. The terrain tiles' anchor points are merged with
+  their grids. The ground is drawn as one mesh per terrain tile (`Ground.tileRanges`),
+  every node placed from its index in that grid, so two neighbours' border nodes are the
+  same numbers; `?terrainstep=` must also divide the tile edge.
+- The merge of the city tiles joins the loaded pieces of a cut line into one line (see
+  [viewer.md](viewer.md#reader-and-tile-sets)), so bases, anchors and level roads see
+  whole lines; it keeps the stored anchor of a cut end it leaves open (on the edge of the
+  loaded tiles) and drops it where it joins two pieces, so a deck leaving the loaded tiles
+  takes the anchor its tile holds and the base it has with its neighbour loaded, and a cut
+  end on the ground keeps the end rule; a merged row is listed, as the join lists it, when
+  one of its pieces was and it has a cut end and an end of its own.
+- `tools/dump.mjs --merged` prints the anchors kept and the rows listed (`anchorless`),
+  and `--bases <index.json>` compares, for every tile of a point set read alone with its
+  terrain tile, the base of each road and rail vertex with the base the set's joined city
+  and terrain files give it. The page's state names the index, the terrain tiles loaded
+  and their source keys, and the terrain credit from the loaded tiles, each once, in the
+  order of the set's (`terrainCredit`). A window that moves loads the terrain tiles around
+  the new target too.
+
+## Road markings
+
+`markings.js` (`markingGeometry`): road markings, drawn only with `?markings=1` or the
+markings switch (which loads the page again), by a rule over the file and not stored: the
+lines follow the stored segments and their drawn width, as the piers do, a game draws its
+own, and with markings off unless asked every accepted picture stays valid. The values
+are in `MARKING_STYLE`.
+
+- Marked stretches (`markedStretches`): roads of the classes motorway, trunk, primary,
+  secondary, tertiary, residential and unclassified (links included), outside tunnel,
+  indoor and covered stretches, on the ground or on decks and in trenches; a stretch
+  holds the edges of one width and one place (on the ground or not).
+- Lines along the road (`laneCount`, `lineOffsets`): lanes per direction are the drawn
+  half width (the whole width when one-way) over a lane width of 3.25 m, rounded down, at
+  least 1, since Overture holds no lane counts (its draft for lanes is on hold); a two-way
+  stretch 5.5 m wide or more gets a centre line, solid on trunk, primary and secondary
+  roads, dashed on the others; lanes of one direction are separated by dashed lines;
+  motorway, trunk and primary roads get solid edge lines 0.25 m inside their edges. Lines
+  are 0.15 m wide, dashes 5 m with 5 m gaps (`dashes`), counted along the centre line
+  (`lineLengths`).
+- At the road points (`stretchFinder`): the nearest marked centre line within its half
+  width plus 1 m is the road. Crossings with marking 2 to 8 get a crosswalk across its
+  whole drawn width, 4 m along it: stripes 0.45 m wide every 0.9 m for marked, zebra and
+  ladder; a bar 0.3 m wide along each side for ladder and lines, dashed (1 m) or dotted
+  (0.3 m) bars for dashes and dots; a filled area for surface. Stops get a solid line
+  0.45 m wide across the whole street, give-ways a dashed one (0.6 m dashes): the side of
+  the approach would need the driving side, which neither the data nor the area files
+  hold. A point far from any marked road draws nothing and is counted.
+- Drawing: markings are the road's colour darkened to 55 %, since the map draws roads in
+  light colours. Ground markings are one mesh after the ground ribbons (on the level
+  roads with their pulls when terrain is shown), deck markings one mesh 0.03 m above the
+  deck tops, tested against the depth buffer and pulled forward by polygon offset: two
+  draws.
+
+## Drawing order
+
+The table is `order.js` (`ORDER`, three.js `renderOrder`).
+
+- First the trench openings, without colour or depth, writing 1 into the stencil buffer
+  (the renderer is created with one).
+- Then the ground, with polygon offset, writing depth wherever the stencil is not 1, so
+  nothing below the ground shows except in a trench. Only the ground writes depth before
+  the trenches, so only it needs the stencil test, and no hole is merged into it or
+  triangulated.
+- Then the base kinds of land use, park and grass, forest, the surface kinds of land use,
+  the cliff bands, water polygons and water lines, the flat structures of the
+  infrastructure layer, the ground ribbons and the ground markings, all without writing
+  depth; then the tile borders with `?tiles=1`; then the ghost tunnels when shown. A ray
+  that meets the ground cannot meet anything behind it, so flat layers need only an order
+  among themselves.
+- Then buildings, trees, walls, power lines and towers, decks, ramps, trenches, portals
+  and piers with the depth buffer, and the deck markings after them.
+
+Roads and rail take four draws whatever the number of classes (openings, ground ribbons,
+bodies, piers), five with the ghost tunnels.
