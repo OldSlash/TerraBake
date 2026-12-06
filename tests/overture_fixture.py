@@ -73,7 +73,8 @@ COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("basic_category", "VARCHAR"),
         ("taxonomy", 'STRUCT("primary" VARCHAR, hierarchy VARCHAR[], alternates VARCHAR[])'),
     ],
-    "land": COMMON + [("names", NAMES), ("subtype", "VARCHAR"), ("class", "VARCHAR")],
+    "land": COMMON
+    + [("names", NAMES), ("subtype", "VARCHAR"), ("class", "VARCHAR"), ("elevation", "INTEGER")],
     "land_cover": COMMON
     + [
         ("subtype", "VARCHAR"),

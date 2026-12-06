@@ -768,6 +768,55 @@
     "value": 6.0
    },
    {
+    "path": "bake.infrastructure.types",
+    "kind": "names",
+    "help": "infrastructure types to bake into the infrastructure layer; left out: none",
+    "unit": "",
+    "minimum": null,
+    "minimum_open": false,
+    "maximum": null,
+    "choices": [
+     "aerialway",
+     "airport",
+     "barrier",
+     "bridge",
+     "communication",
+     "emergency",
+     "manhole",
+     "pedestrian",
+     "pier",
+     "power",
+     "quay",
+     "recreation",
+     "tower",
+     "transit",
+     "transportation",
+     "utility",
+     "waste_management",
+     "water"
+    ],
+    "when_left_out": [],
+    "may_be_left_out": true,
+    "in_header": true,
+    "given": false,
+    "value": []
+   },
+   {
+    "path": "bake.infrastructure.tolerance_m",
+    "kind": "number",
+    "help": "simplification of infrastructure lines and areas, with types chosen",
+    "unit": "m",
+    "minimum": 0.0,
+    "minimum_open": false,
+    "maximum": null,
+    "choices": [],
+    "when_left_out": 0.5,
+    "may_be_left_out": true,
+    "in_header": true,
+    "given": false,
+    "value": 0.5
+   },
+   {
     "path": "bake.tool.source",
     "kind": "text",
     "help": "where the tool's source can be found, for the notices",
@@ -1186,7 +1235,9 @@
      "trees",
      "walls",
      "land_use",
-     "road_points"
+     "road_points",
+     "terrain_points",
+     "infrastructure"
     ],
     "minimum": null,
     "may_be_none": true

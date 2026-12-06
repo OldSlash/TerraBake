@@ -13,7 +13,7 @@ from typing import Any
 
 from citybake.errors import CitybakeError
 from citybake.tiles.grid import MODES, edge_units
-from citymap.schema import RAIL_CLASSES, ROAD_CLASSES
+from citymap.schema import INFRASTRUCTURE_TYPES, RAIL_CLASSES, ROAD_CLASSES
 
 LAYERS = ("buildings", "segments", "water", "green")
 # tolerances a settings file may leave out, with their defaults
@@ -196,6 +196,54 @@ def _walls(data: Mapping[str, Any]) -> WallSettings:
 
 
 @dataclass(frozen=True)
+class InfrastructureSettings:
+    """The infrastructure to bake (`citybake.layers.infrastructure`): the types of Overture's
+    `infrastructure` (`citymap.schema.INFRASTRUCTURE_TYPES`), none by default, and the
+    simplification tolerance of its lines and areas. With no type the layer is not baked and
+    the header does not name the setting."""
+
+    types: tuple[str, ...] = ()
+    tolerance_m: float = 0.5
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"types": list(self.types), "tolerance_m": self.tolerance_m}
+
+
+INFRASTRUCTURE_KEYS = tuple(InfrastructureSettings.__dataclass_fields__)
+
+
+def _infrastructure(data: Mapping[str, Any]) -> InfrastructureSettings:
+    table = data.get("infrastructure", {})
+    if not isinstance(table, Mapping):
+        raise CitybakeError("bake settings: [infrastructure] must be a table")
+    unknown = sorted(set(table) - set(INFRASTRUCTURE_KEYS))
+    if unknown:
+        raise CitybakeError(
+            "bake settings: unknown keys in infrastructure: "
+            + ", ".join(f"infrastructure.{key}" for key in unknown)
+        )
+    chosen = table.get("types", [])
+    if not isinstance(chosen, list) or any(not isinstance(name, str) for name in chosen):  # pyright: ignore[reportUnknownVariableType]
+        raise CitybakeError("bake settings: infrastructure.types must be a list of type names")
+    names: list[str] = list(chosen)  # pyright: ignore[reportUnknownArgumentType]
+    unlisted = [name for name in names if name not in INFRASTRUCTURE_TYPES]
+    if unlisted:
+        raise CitybakeError(
+            f"bake settings: infrastructure.types names {', '.join(repr(n) for n in unlisted)}; "
+            f"the types are {', '.join(INFRASTRUCTURE_TYPES)}"
+        )
+    defaults = InfrastructureSettings()
+    tolerance = (
+        _number(table, "tolerance_m", "infrastructure")
+        if "tolerance_m" in table
+        else defaults.tolerance_m
+    )
+    return InfrastructureSettings(
+        types=tuple(name for name in INFRASTRUCTURE_TYPES if name in names), tolerance_m=tolerance
+    )
+
+
+@dataclass(frozen=True)
 class TileSettings:
     """How an area is cut into tiles and baked (`[tiles]`): the mode (`point`: tiles counted
     from the area's anchor; `grid`: tiles of the world's strips of 1°), the tile edge in
@@ -312,6 +360,7 @@ class BakeSettings:
     green: GreenSettings = field(default_factory=GreenSettings)
     heights: HeightSettings = field(default_factory=HeightSettings)
     walls: WallSettings = field(default_factory=WallSettings)
+    infrastructure: InfrastructureSettings = field(default_factory=InfrastructureSettings)
     tiles: TileSettings = field(default_factory=TileSettings)
     output: OutputSettings = field(default_factory=OutputSettings)
     tool_source: str = ""
@@ -364,6 +413,12 @@ class BakeSettings:
                 # named only when on, so that a bake without the graph keeps its bytes
                 **({"graph": True} if self.segments.graph else {}),
             },
+            # named only when types are chosen, so that a bake without them keeps its bytes
+            **(
+                {"infrastructure": self.infrastructure.as_dict()}
+                if self.infrastructure.types
+                else {}
+            ),
         }
 
     @classmethod
@@ -461,6 +516,7 @@ class BakeSettings:
             green=green,
             heights=heights,
             walls=_walls(data),
+            infrastructure=_infrastructure(data),
             tiles=tiles,
             output=output,
             tool_source=str(tool_source),
@@ -540,6 +596,7 @@ def _height(name: str, help_text: str, unit: str = "m", open_minimum: bool = Fal
 _DEFAULT_TILES = TileSettings()
 _DEFAULT_BUILDINGS = BuildingSettings()
 _DEFAULT_WALLS = WallSettings()
+_DEFAULT_INFRASTRUCTURE = InfrastructureSettings()
 
 BAKE_SETTINGS: tuple[SettingInfo, ...] = (
     SettingInfo(
@@ -776,6 +833,23 @@ BAKE_SETTINGS: tuple[SettingInfo, ...] = (
         0.0,
         True,
         when_left_out=_DEFAULT_WALLS.city_wall_m,
+        in_header=True,
+    ),
+    SettingInfo(
+        "infrastructure.types",
+        "names",
+        "infrastructure types to bake into the infrastructure layer; left out: none",
+        choices=INFRASTRUCTURE_TYPES,
+        when_left_out=[],
+        in_header=True,
+    ),
+    SettingInfo(
+        "infrastructure.tolerance_m",
+        "number",
+        "simplification of infrastructure lines and areas, with types chosen",
+        "m",
+        0.0,
+        when_left_out=_DEFAULT_INFRASTRUCTURE.tolerance_m,
         in_header=True,
     ),
     SettingInfo(

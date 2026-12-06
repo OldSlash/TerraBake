@@ -2,14 +2,16 @@
 
 What each layer does at a tile's edge:
 
-- buildings (code 1): whole and once, in the tile owning the centre of their bounding box (half
-  the sum of the extremes rounded down, as for blocks); a building may reach past its tile, and
-  each tile reports the largest such overhang in units;
+- buildings (code 1) and infrastructure (code 11): whole and once, in the tile owning the centre
+  of their bounding box (half the sum of the extremes rounded down, as for blocks); a feature may
+  reach past its tile, and each tile reports the largest such overhang in units, the buildings'
+  and, when an infrastructure layer is given, the infrastructure's apart;
 - segments, water lines and walls (codes 2, 4, 7): cut at every border (`citybake.tiles.cut`);
 - water areas, green areas and land use (codes 3, 5, 8): clipped to the tile, merged (water
   areas all together, green areas and land use per kind) and simplified with the border kept
   (`citybake.tiles.clip`);
-- trees and road points (codes 6, 9): unchanged, in the tile owning their vertex.
+- trees, road points and terrain points (codes 6, 9, 10): unchanged, in the tile owning
+  their vertex.
 
 A tile holds one block, index 0. Its features follow the Morton curve of their box centre
 counted from the tile's corner (`citybake.blocks.morton`), ties broken by Overture id and then
@@ -36,12 +38,12 @@ from citybake.tiles.clip import AreaPolygons, clip_tile
 from citybake.tiles.cut import LinePieces, check_coordinates, cut_lines
 from citybake.tiles.grid import TileGrid
 from citymap import LayerArrays, ListValues
-from citymap.schema import LAYER_NAMES, PIECE_NAMES
+from citymap.schema import INFRASTRUCTURE, LAYER_NAMES, PIECE_NAMES
 
-BUILDING_LAYERS = (1,)
+BUILDING_LAYERS = (1, 11)  # whole features by the centre of their box: buildings, infrastructure
 LINE_LAYERS = (2, 4, 7)
 POLYGON_LAYERS = {3: False, 5: True, 8: True}  # code: merged per kind (else all together)
-POINT_LAYERS = (6, 9)
+POINT_LAYERS = (6, 9, 10)
 
 Tile = tuple[int, int]
 
@@ -82,6 +84,7 @@ class TileResult:
     sources: dict[str, list[list[int]]] = field(default_factory=dict)
     overhang: int = 0
     polygons: dict[str, dict[str, int]] = field(default_factory=dict)
+    infrastructure_overhang: int | None = None  # None: no infrastructure layer was given
 
 
 @dataclass
@@ -354,11 +357,16 @@ def cut_area(
         raise CitybakeError("a tile is asked for twice")
     per_layer: list[tuple[int, dict[Tile, _Rows]]] = []
     overhang: dict[Tile, int] = {}
+    infrastructure_overhang: dict[Tile, int] | None = None
     polygon_counts: dict[Tile, dict[str, dict[str, int]]] = {tile: {} for tile in order}
     for area in sorted(layers, key=lambda a: a.code):
         code = area.code
         if code in BUILDING_LAYERS:
-            rows, overhang = _buildings(area, grid, wanted)
+            rows, found = _buildings(area, grid, wanted)
+            if code == INFRASTRUCTURE:
+                infrastructure_overhang = found
+            else:
+                overhang = found
         elif code in LINE_LAYERS:
             rows = _lines(area, grid, wanted)
         elif code in POINT_LAYERS:
@@ -371,7 +379,13 @@ def cut_area(
     results: list[TileResult] = []
     for tile in order:
         result = TileResult(
-            tile[0], tile[1], overhang=overhang.get(tile, 0), polygons=polygon_counts[tile]
+            tile[0],
+            tile[1],
+            overhang=overhang.get(tile, 0),
+            polygons=polygon_counts[tile],
+            infrastructure_overhang=(
+                None if infrastructure_overhang is None else infrastructure_overhang.get(tile, 0)
+            ),
         )
         corner = grid.corner(*tile)
         for code, rows in per_layer:

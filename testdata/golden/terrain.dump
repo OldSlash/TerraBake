@@ -1,0 +1,96 @@
+citymap-dump 0
+header attribution "© Example contributors"
+header block_m 200
+header block_min.0 -1
+header block_min.1 -1
+header blocks_x 2
+header box.0 10
+header box.1 50
+header box.2 f64:4024333333333333
+header box.3 f64:40490ccccccccccd
+header extent_m.0 -200
+header extent_m.1 -200
+header extent_m.2 200
+header extent_m.3 200
+header format "citymap"
+header format_version 0
+header layers.land_use 8
+header layers.terrain_points 10
+header layers.walls 7
+header license "ODbL-1.0"
+header release "2099-01-01.0"
+header row_groups.0.block 3
+header row_groups.0.crc32 1970268822
+header row_groups.0.layer 7
+header row_groups.0.length 813
+header row_groups.0.rows 1
+header row_groups.0.start 4
+header row_groups.1.block 0
+header row_groups.1.crc32 617882175
+header row_groups.1.layer 8
+header row_groups.1.length 773
+header row_groups.1.rows 1
+header row_groups.1.start 817
+header row_groups.2.block 1
+header row_groups.2.crc32 2786134657
+header row_groups.2.layer 8
+header row_groups.2.length 774
+header row_groups.2.rows 1
+header row_groups.2.start 1590
+header row_groups.3.block 2
+header row_groups.3.crc32 1936147904
+header row_groups.3.layer 8
+header row_groups.3.length 782
+header row_groups.3.rows 1
+header row_groups.3.start 2364
+header row_groups.4.block -1
+header row_groups.4.crc32 762998170
+header row_groups.4.layer 10
+header row_groups.4.length 799
+header row_groups.4.rows 2
+header row_groups.4.start 3146
+header settings.zstd_level 19
+header system.ellipsoid "WGS84"
+header system.latitude_of_origin 50
+header system.longitude_of_origin 10
+header system.projection "transverse-mercator"
+header system.scale_factor 1
+header tool.name "citybake"
+header tool.version "0.1.0"
+header unit_m f64:3fb999999999999a
+layer walls 7 1
+feature 0 block 3 kind 4
+attr height_dm 0
+attr height_source 0
+part outer 3
+vertex 100 1500
+vertex 900 1600
+vertex 1500 1400
+layer land_use 8 3
+feature 0 block 0 kind 21
+part outer 4
+vertex -1800 -1800
+vertex -1200 -1800
+vertex -1200 -1200
+vertex -1800 -1200
+feature 1 block 1 kind 22
+part outer 4
+vertex 200 -1800
+vertex 900 -1800
+vertex 900 -1000
+vertex 200 -1000
+feature 2 block 2 kind 23
+part outer 4
+vertex -1700 300
+vertex -300 300
+vertex -300 1700
+vertex -1700 1700
+layer terrain_points 10 2
+feature 0 block -1 kind 1
+attr zs 31900
+part outer 1
+vertex 1200 -300
+feature 1 block -1 kind 2
+attr zs
+part outer 1
+vertex -400 800

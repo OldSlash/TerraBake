@@ -1,7 +1,8 @@
 """The registry of layers. A new layer is a new module here and one entry in `LAYERS`.
 
-A module may read several raw types (`RAW_TYPES`, with `COLUMNS_BY_TYPE`). No layer is
-switched by the settings: `--layers` chooses the layers of a bake."""
+A module may read several raw types (`RAW_TYPES`, with `COLUMNS_BY_TYPE`). `--layers`
+chooses the layers of a bake; with none named, every layer is baked and the infrastructure
+layer only when the settings choose types (`default_layers`)."""
 
 from __future__ import annotations
 
@@ -10,14 +11,17 @@ from types import ModuleType
 from citybake.layers import (
     buildings,
     green_areas,
+    infrastructure,
     land_use,
     road_points,
     segments,
+    terrain_points,
     trees,
     walls,
     water_areas,
     water_lines,
 )
+from citybake.settings import BakeSettings
 
 LAYERS: dict[str, ModuleType] = {
     buildings.NAME: buildings,
@@ -29,7 +33,15 @@ LAYERS: dict[str, ModuleType] = {
     walls.NAME: walls,
     land_use.NAME: land_use,
     road_points.NAME: road_points,
+    terrain_points.NAME: terrain_points,
+    infrastructure.NAME: infrastructure,
 }
+
+
+def default_layers(settings: BakeSettings) -> list[str]:
+    """The layers a bake takes when `--layers` names none: every layer, the infrastructure
+    layer only when the settings choose infrastructure types."""
+    return [name for name in LAYERS if name != infrastructure.NAME or settings.infrastructure.types]
 
 
 def raw_types(module: ModuleType) -> tuple[str, ...]:

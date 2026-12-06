@@ -166,7 +166,7 @@ def test_settings_read(client: Client) -> None:
     assert status == 200
     paths = {v["path"] for file in data["files"].values() for v in file}
     assert "bake.tiles.margin_m" in paths and "terrain.grid.cell_m" in paths
-    assert len(data["files"]["bake"]) == 47
+    assert len(data["files"]["bake"]) == 49
     assert sorted(data["options"]) == sorted(
         ["fetch", "fetch-terrain", "bake", "bake-terrain", "join"]
     )

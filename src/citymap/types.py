@@ -50,7 +50,7 @@ class LayerArrays:
     vertex_offsets: np.ndarray  # per part: its first vertex
     x: np.ndarray
     y: np.ndarray
-    roles: np.ndarray  # per part: 0 outer, 1 hole
+    roles: np.ndarray  # per part: 0 outer, 1 hole; infrastructure also 2 line, 3 point
     columns: dict[str, np.ndarray] = field(default_factory=dict)
     lists: dict[str, ListValues] = field(default_factory=dict)
     nulls: dict[str, np.ndarray] = field(default_factory=dict)

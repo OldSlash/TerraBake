@@ -365,10 +365,10 @@ colour otherwise, shaded like the buildings, using the depth buffer, in one draw
 ### Requirement: Land use drawn
 
 The viewer SHALL draw land use as flat surfaces with holes open, one colour per kind from
-its table, with residential, commercial and industrial in one shared colour. Base kinds
-(all but sport, playground, plaza and parking) SHALL be drawn after the ground and before
-the green layer; the surface kinds after the forest and before water; all without writing
-depth, in two draw calls.
+its table, with residential, commercial and industrial in one shared colour, rock grey,
+scree a lighter grey and glacier white. Base kinds (all but sport, playground, plaza and
+parking) SHALL be drawn after the ground and before the green layer; the surface kinds after
+the forest and before water; all without writing depth, in two draw calls.
 
 #### Scenario: Pitch in a park
 
@@ -379,6 +379,11 @@ depth, in two draw calls.
 
 - **WHEN** a park lies inside school grounds
 - **THEN** the park's colour shows over the school's
+
+#### Scenario: Scree above the forest
+
+- **WHEN** a scree polygon lies above the tree line
+- **THEN** it shows in its light grey, not in the ground colour or the sand colour
 
 ### Requirement: No trees on open surfaces
 
@@ -1726,3 +1731,74 @@ terrain file), SHALL leave the part to its own anchors; and the own ends of a ro
   `anchorless_rows`, is opened with its terrain tile
 - **THEN** its base runs between the ground heights at the line's first vertex and at the
   anchor beyond its cut, as in the joined file
+
+### Requirement: Cliffs drawn on the ground
+
+The viewer SHALL draw each wall of kind cliff not as a body but as a dark rock-coloured
+band 2 m wide lying on the ground along its line, on the terrain when it is drawn, without
+writing depth, after the land use surfaces and before water.
+
+#### Scenario: Cliff in a mountain area
+
+- **WHEN** Kamikōchi is drawn with terrain
+- **THEN** each cliff shows as a dark band on the slope along its line, and no wall body
+  stands there
+
+### Requirement: Terrain points read, not drawn
+
+The viewer SHALL read the `terrain_points` layer and draw nothing from it.
+
+#### Scenario: File with terrain points
+
+- **WHEN** a file with terrain points is loaded
+- **THEN** the page loads without error and draws no mark for them
+
+### Requirement: Infrastructure read
+
+The viewer SHALL read the `infrastructure` layer, with the readers' checks of its roles, and
+a file without the layer SHALL draw the same picture as before the layer existed.
+
+#### Scenario: File without infrastructure
+
+- **WHEN** a file baked without infrastructure is loaded
+- **THEN** the picture equals the one drawn before this requirement, and the page loads
+  without error
+
+### Requirement: Large infrastructure drawn
+
+The viewer SHALL draw from the infrastructure layer areas of the types bridge, pier and quay
+and of the class platform as flat polygons, and lines of the types power and aerialway as
+thin ribbons raised above the ground.
+
+#### Scenario: Bridge outline and power line
+
+- **WHEN** a file with the types bridge and power is loaded
+- **THEN** its bridge outlines are drawn as flat polygons and its power lines as raised
+  ribbons
+
+### Requirement: Towers drawn as columns
+
+The viewer SHALL draw points of the classes power_tower and pylon and of the type tower as
+thin columns, of the stated height or, where none is stated, a starting height.
+
+#### Scenario: Power tower with a height
+
+- **WHEN** a power tower states a height of 42 m
+- **THEN** its column is 42 m high
+
+### Requirement: Small infrastructure not drawn
+
+The viewer SHALL read and count every infrastructure feature outside the two requirements
+above and SHALL draw nothing for it. `?layers=` SHALL name the layer `infrastructure` to
+draw it, as for any layer.
+
+#### Scenario: Street furniture not drawn
+
+- **WHEN** a file with the types pedestrian and transportation is loaded
+- **THEN** the page loads, the counters show the infrastructure features read, and no mesh is
+  added for them
+
+#### Scenario: Layer left out of `?layers=`
+
+- **WHEN** a file with infrastructure is loaded with `?layers=buildings`
+- **THEN** no infrastructure is drawn

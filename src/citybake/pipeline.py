@@ -30,7 +30,7 @@ from citybake.errors import CitybakeError
 from citybake.figures import Area, combine
 from citybake.geometry import FlatGeometry, take_features
 from citybake.graph import NODE, NODE_KEY, check_nodes, tile_graph_figures
-from citybake.layers import LAYERS
+from citybake.layers import LAYERS, default_layers
 from citybake.layers.base import KEPT, LayerOutput, RawLayer
 from citybake.layers.whole import polygon_tile_figures
 from citybake.projection import AreaProjection
@@ -144,7 +144,8 @@ class TileSource:
 class TileOutput:
     """One tile ready for the writer: its header, its layers, per layer the Overture id
     standing for each row, its sources in file order, the datasets it credits (in the
-    table's order), and the largest building overhang in units."""
+    table's order), the largest building overhang in units and, when the bake has an
+    infrastructure layer, the largest infrastructure overhang."""
 
     i: int
     j: int
@@ -154,6 +155,7 @@ class TileOutput:
     sources: list[TileSource]
     datasets: list[str]
     overhang: int
+    infrastructure_overhang: int | None = None  # None: the bake has no infrastructure layer
 
     @property
     def features(self) -> dict[str, int]:
@@ -309,7 +311,7 @@ def bake_chunk(
 ) -> ChunkResult:
     """Bake the given layers of one chunk into its tiles."""
     timer = timer or StepTimer()
-    wanted = list(LAYERS) if layers is None else list(layers)
+    wanted = default_layers(settings) if layers is None else list(layers)
     unknown = [name for name in wanted if name not in LAYERS]
     if unknown:
         raise CitybakeError(f"no layer named {', '.join(unknown)}; layers: {', '.join(LAYERS)}")
@@ -426,6 +428,7 @@ def bake_chunk(
                 sources,
                 datasets,
                 result.overhang,
+                result.infrastructure_overhang,
             )
         )
     chunk_layers: dict[str, ChunkLayer] = {}

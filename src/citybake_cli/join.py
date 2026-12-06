@@ -1491,6 +1491,15 @@ def remove_city_tiles(
     city["tiles"] = entries
     city["areas"] = dict(sorted(areas.items()))
     city["overhang_m"] = max((float(e["overhang_m"]) for e in entries), default=0.0)
+    given = [
+        float(e["infrastructure_overhang_m"])
+        for e in entries
+        if e.get("infrastructure_overhang_m") is not None
+    ]
+    if given:
+        city["infrastructure_overhang_m"] = max(given)
+    else:
+        city.pop("infrastructure_overhang_m", None)
     text = strip_notice(
         folder,
         int(tile_set.index["strip"]),

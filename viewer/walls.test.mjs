@@ -4,10 +4,12 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { readCity } from './reader.js'
-import { wallGeometry, wallStyle, STONE } from './walls.js'
+import { readCity, WALL_KINDS } from './reader.js'
+import { cliffGeometry, wallGeometry, wallStyle, CLIFF_COLOUR, CLIFF_WIDTH_M, STONE } from './walls.js'
 import { CONCRETE } from './segments.js'
 import { layerDrawn } from './params.js'
+import { Ground, cutToGround } from './drape.js'
+import { ORDER } from './order.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -88,6 +90,66 @@ test('walls are drawn unless ?layers= leaves them out', () => {
   assert.equal(layerDrawn(['buildings', 'segments', 'water', 'green'], 'walls'), false)
   assert.equal(layerDrawn(['water'], 'water_lines'), true)
   assert.equal(layerDrawn(['green'], 'green_areas'), true)
+})
+
+async function goldenCliff () {
+  const data = await readFile(join(here, '..', 'testdata', 'golden', 'terrain.city.parquet'))
+  const city = await readCity(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength))
+  return { layer: city.layers.find(l => l.name === 'walls'), unit: city.header.unit_m }
+}
+
+// the cliff of the golden file, in metres: (10, 150), (90, 160), (150, 140)
+const CLIFF_LINE = [[10, 150], [90, 160], [150, 140]]
+
+/** The distance in metres from (x, y) to the nearest edge of the cliff line. */
+function fromCliff (x, y) {
+  let best = Infinity
+  for (let i = 0; i < CLIFF_LINE.length - 1; i++) {
+    const [ax, ay] = CLIFF_LINE[i]
+    const [bx, by] = CLIFF_LINE[i + 1]
+    const t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2)))
+    best = Math.min(best, Math.hypot(x - ax - t * (bx - ax), y - ay - t * (by - ay)))
+  }
+  return best
+}
+
+test('a cliff on flat ground: no body, a dark band 2 m wide on the ground along its line', async () => {
+  const { layer, unit } = await goldenCliff()
+  assert.equal(WALL_KINDS[layer.kind[0]], 'cliff')
+  assert.equal(wallGeometry(layer, [0], unit).triangles, 0)
+  const band = cliffGeometry(layer, [0], unit)
+  assert.equal(band.cliffs, 1)
+  // two edges, a quad each
+  assert.equal(band.triangles, 4)
+  const all = vertices(band)
+  assert.ok(all.every(v => v.c.join() === CLIFF_COLOUR.join() && v.p[1] === 0))
+  assert.equal(CLIFF_WIDTH_M, 2)
+  // the ends 1 m to each side; the bend's miter a little further out
+  assert.ok(all.every(v => fromCliff(v.p[0], -v.p[2]) > 0.999 && fromCliff(v.p[0], -v.p[2]) < 1.2))
+  // the other walls are not bands
+  const { layer: walls, unit: wallUnit } = await goldenWalls()
+  assert.equal(cliffGeometry(walls, [0, 1, 2, 3], wallUnit).triangles, 0)
+})
+
+test('a cliff on terrain: the band lies on the slope, after the land use surfaces and before water', async () => {
+  const { layer, unit } = await goldenCliff()
+  const cell = 5
+  const size = 200
+  const points = size / cell + 1
+  const slope = (x, y) => 1500 + 0.6 * y - 0.1 * x
+  const heights = new Int32Array(points * points)
+  for (let j = 0; j < points; j++) for (let i = 0; i < points; i++) heights[j * points + i] = Math.round(slope(i * cell, j * cell) * 10)
+  const ground = new Ground({ header: { cell_m: cell, height_unit_m: 0.1, first_point: [0, 0] }, pointsX: points, pointsY: points, heights }, 20)
+  const flat = cliffGeometry(layer, [0], unit)
+  const draped = cutToGround(flat, ground)
+  assert.ok(draped.triangles >= flat.triangles)
+  for (let v = 0; v < draped.positions.length; v += 3) {
+    const x = draped.positions[v]
+    const y = -draped.positions[v + 2]
+    assert.ok(Math.abs(draped.positions[v + 1] - ground.heightAt(x, y)) < 1e-3)
+    assert.ok(fromCliff(x, y) < 1.2)
+  }
+  assert.ok(ORDER.landUseSurface < ORDER.cliffs && ORDER.cliffs < ORDER.water)
 })
 
 test('Wall cut by a border', () => {

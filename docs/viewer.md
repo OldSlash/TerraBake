@@ -1,0 +1,221 @@
+# The viewer
+
+A separate part in `viewer/` that imports nothing from `src/`, has no build step and no
+package installation, and runs from any static web server (`python -m http.server` at
+the repository root): it is static files with vendored libraries and an import map
+(`index.html` maps `three` to `vendor/three/three.module.js`), no bundler, so nothing is
+installed or built. Libraries are copied into `viewer/vendor/` with their licence and a
+`source.json` (name, version, source, integrity, changes): hyparquet 1.33.1 (Parquet),
+fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all MIT.
+
+What is drawn (meshes, terrain, markings, the drawing order) is in
+[viewer-drawing.md](viewer-drawing.md); the bake panel (`?bake=1`) is in
+[viewer-panel.md](viewer-panel.md).
+
+## Reader and tile sets
+
+- `reader.js`: the viewer's own reader, an ES module that runs unchanged in a browser
+  and under Node, written from the format spec; `tools/dump.mjs` prints the canonical
+  dump with it, and with `--merged` what the viewer draws from a file or a set's index
+  (its layers merged as below, coordinates from the system's origin).
+- `tiles.js`: tile sets, pure functions tested under Node.
+  - Opening a set: `?file=…/index.json` opens a set (a point set or one grid strip); a
+    dropped index is refused, since its tiles are fetched from beside it. Each tile is
+    fetched from the index's `file` for it, relative to the index's link, and must have the
+    index's bytes, SHA-256, `tile` object (mode, strip, edge, i, j), `system` and `unit_m`,
+    or the page fails naming the tile and the field (`tileProblem`).
+  - The window (`loadedWhole`, `chooseTiles`, `windowMoved`): a set whose tiles span no
+    more than `?window=` metres (10 000 by default, `DEFAULT_WINDOW_M`) east to west and
+    south to north is loaded whole; a larger one is loaded around the camera's target (the
+    tiles whose centres lie within half the window of it, at most 121 tiles of 1 km), and
+    loaded again when the target has moved more than a quarter of the window: tiles held
+    are kept, the new ones fetched, the layers merged and the meshes built anew, the camera
+    moved by the change of origin, and the old picture removed only then.
+  - The scene origin (`sceneOrigin`, `fileOrigin`): a tile corner, (N·⌊(i₀ + i₁ + 1) / 2⌋,
+    N·⌊(j₀ + j₁ + 1) / 2⌋) in units over the loaded tiles (over a joined file's tiles of
+    its `extent_m`; a tile file's own tile; else the system's origin), taken off every
+    vertex while the integers are merged, so the GPU never sees a strip's millions of
+    metres and a point two tiles share takes the same position bit for bit; no mesh has a
+    transform of its own.
+  - The merge (`mergeLayers`, `joinPieces`, `mergeSpans`, `compareFeatures`): the loaded
+    tiles' layers are merged into one layer per name in the reader's form, so a set takes
+    the draw calls of one file. The pieces of one `line_key` are joined in order of
+    `piece_start_dm` as the join of the bake joins them (a point the cut added dropped, a
+    vertex on the border kept once, spans of one vertex at a joint dropped and equal spans
+    merged, heights kept, parts rebuilt at their own ends; pieces of equal distance in the
+    order that continues the row), with each part's cut codes at its first and last
+    vertex. Every layer is put in one order of its features' content (vertices, parts,
+    kind, columns), single files too, so that a set loaded whole and its joined file give
+    the same buffers. The road graph's columns (`node_vertex`, `node`) are left out: the
+    viewer draws nothing from them, and their node numbers are per file. Polygons stay in
+    their pieces, which meet at shared border points.
+  - The credit (`setCredit`): built from the loaded tiles' attribution lines (Overture
+    once, then every other credit once in an order that keeps every line's order) and kept
+    with the index's link and SHA-256 and the loaded tiles in `window.viewerState`.
+  - Drawing a set as its joined file: at a cut end left after joining (its neighbouring
+    piece not loaded) nothing is drawn as an end: no portal unless a span of that vertex
+    alone says a tunnel begins there, no wall end face. Buildings are drawn in one mesh per
+    2 000 m square of the system's origin that holds their box centre (`featuresBySquare`
+    in `mesh.js`); template trees are counted on the grid from the system's origin whatever
+    the scene origin and placed in the order of their cells; dashes are counted along the
+    centre line from the line's first vertex, from its `piece_start_dm` when it begins at a
+    cut end, every line beside it taking its dash ends at the same places.
+
+## The page
+
+- `index.html` and `main.js`: the page.
+  - The folder list: without `?file=` it lists a folder of city files (`folders.js`): the
+    folder link of `?dir=`, or `default_dir` of `settings.json`, shown in a field where
+    another link can be typed (Enter sets `?dir=` to it as typed). The link is relative to
+    the page or a full link to any server that lists the folder and lets other sites read
+    it (`Access-Control-Allow-Origin`; a refusal and an unreachable server give the same
+    error). The list holds an up link, the subfolders, and every map with its size (one
+    `HEAD` request each) and a "with terrain" link when its terrain file lies beside it;
+    every entry is a link to the page's own address for it (`?dir=…`, `?file=…`,
+    `&terrain=1`), so the browser's back button and new tabs work. The list also reads each
+    subfolder's listing: one holding an `index.json` with a city part is listed as a tile
+    set, after a city file of the same name, with its number of tiles and their size, and
+    leads back to the folder that holds the set's folder. The page is marked `list` once
+    the list is drawn; a file can still be dropped onto it.
+  - A map: the page loads the file named by `?file=` or dropped onto it, reads it with
+    `reader.js`, and shows any read error on the page and in the console. It refuses a file
+    without `system` and `extent_m`, draws a ground plane over the area's extent and the
+    layers (see [viewer-drawing.md](viewer-drawing.md)). For a set the ground plane covers
+    the rectangle of whole tiles holding the loaded tiles; `?cam=` and named views go
+    through the index's `system`, less the scene origin; a point set takes the views of the
+    area its folder is named after, and `?view=` on a strip is refused naming `cam`. With
+    `?terrain=1` a set is drawn on its terrain tiles (see `drape.js`); `?terrain=<path>` is
+    refused for a set.
+  - Back to the list: while a map is shown, the button "← Maps" in the top-left corner
+    (the counters move to its right) and the Escape key load the list of the folder the
+    `?file=` link points into, in the link's form, or the page without parameters for a
+    dropped file; no view option is carried. With `?still=1` the button is not drawn and
+    nothing moves, so screenshots do not change.
+  - The camera: a three.js perspective camera with a 45° field of view, moved with the
+    mouse (`MapControls`: pan, zoom and tilt, the tilt stopped 0.02 rad above the horizon)
+    and flown with W, A, S, D (forward, left, back, right) and Q, E (down, up) at a speed in
+    metres per second equal to the camera's height, at least 20. Without `?cam=` and without
+    an overview view of the area it aims at the centre of the ground plane from 1.4 times
+    its diagonal, heading 315° and tilted 45°. The near plane is a thousandth of the
+    camera's distance to its target (at least 1 m) and the far plane twenty times it (at
+    least 50 km), set every frame.
+  - No credit: the page draws no credit line, licence link or file hash, in any mode,
+    because the viewer and its screenshots stay on this machine, where ODbL owes no notice;
+    the credit is in every file's header and its notice, and the hash in
+    `window.viewerState` and `shots.json`. The SHA-256 of the loaded city file is kept in
+    `window.viewerState.sha256` for the tools.
+  - The counters: the box at the top shows the frame rate, draw calls, triangles and the
+    bytes of geometry uploaded.
+  - `?tiles=1` draws the loaded tiles' borders (a joined file's tile grid over its
+    extent), each shared border once (`borderLines`), as one line mesh over the flat layers
+    without writing depth, 0.05 m above the plane, or with terrain 0.3 m above the ground
+    in pieces of at most 20 m.
+
+- `params.js`: the address of a view, parsed without browser APIs (`parseParams`).
+  `?view=<name>` takes a named view of the file's area from `views.json`;
+  `?cam=lon,lat,distance,heading,tilt` places the camera explicitly (target in degrees,
+  distance in metres above 0, heading the direction the camera looks in degrees clockwise
+  from north, tilt in degrees from straight down, 0 to 89); `view` and `cam` together are
+  refused. `?layers=a,b` limits the layers drawn (`water` names both water layers, `green`
+  the green areas); `?still=1` is the screenshot mode: it keeps changing numbers and the
+  switches off the screen. An unknown view is an error that names the views that exist.
+  `?dir=<folder link>` names the folder to list when no file is given. `?treestep=<metres>`
+  sets the grid of the template trees (20 m by default); `treeGrid` turns it into the
+  file's units and refuses a step that is not a whole number of them. `?terrainstep=`
+  (20 m by default) must be a whole multiple of the terrain file's spacing
+  (`checkTerrainStep`) and, on a set, divide the tile edge (`checkTileStep`). The other
+  switches are `?colour=height-source`, `?hide=`, `?tunnels=1`, `?indoor=1`,
+  `?markings=1` and `?window=`.
+  - The projection: the target of `?cam=` and of a named view is in degrees;
+    `cameraPose` turns it into the map's metres with `projection.js` (`forwardOf`), a
+    JavaScript copy of the bake's forward transverse Mercator on JavaScript's own `Math`
+    (its tests hold it within 1 mm of the bake's projection at Tokyo's box corners); the
+    inverse beside it (`inverseOf`), the bake's inverse series, turns the camera's target
+    back into degrees for "New area here", held within 1 mm of the bake's inverse at the
+    corners of Tokyo's box. Only a camera given in degrees is converted, and it reaches no
+    file: no vertex of a file is converted, since a file holds coordinates ready to draw.
+    `cameraPose` places the camera at the distance from the target along the heading and
+    tilt; with terrain the target stands on the ground under it.
+
+- `folders.js`: the folder list, pure functions tested under Node. A folder is read from
+  the listing its server answers with (an HTML page with one link per entry, as Python's
+  `http.server` writes it; `readListing`): the `href` of every `<a>`, decoded, counts when
+  it names something directly inside the folder (no other `/`, no `?`, `#` or `:`, not
+  starting with a dot); a trailing `/` makes a folder, `.city.parquet` a map, and
+  `<name>.terrain.parquet` marks the map `<name>` as having terrain (a tile set whose index
+  has a terrain part is marked the same way); everything else is left out, each name
+  counts once, and folders and maps are sorted by name without regard to case. Links keep
+  the folder link's form: a relative link (taken relative to the viewer page) gives
+  relative links, a full one full links, so the viewer adds no host, port or path of its
+  own. The parent (`parentLink`) drops the link's last segment, or adds `../` when it is
+  `.` or `..`, and there is none at a server's root.
+- `settings.json`: the viewer's settings, one JSON object. `default_dir` is the folder
+  listed when neither `?file=` nor `?dir=` is given, `../data/baked/` as shipped (beside
+  `viewer/`, where `citybake bake` writes, under any host, port or path); a missing file
+  or key means the same, a value that is not a non-empty string fails the page naming the
+  file.
+
+- The ready mark: `document.documentElement.dataset.state` (and `window.viewerState`)
+  is `loading` until the file is read, the meshes are built and the first frame with
+  them is drawn, then `ready`; on any error it is `failed`, with the message. The folder
+  list sets it to `list` (and `window.viewerState.list` to the folder, its folders and
+  its maps). `window.viewerState` also holds the counters, the WebGL renderer, the camera
+  and the file's SHA-256.
+- `views.json`: the named views of every area, written by `tools/find_views.py` from the
+  fetched data. Each area has an `overview` (aimed at the area's anchor from 1.25 times
+  its diagonal, heading 315°, that is from the south-east, at a 45° tilt) and one view per
+  landmark of its checklist. A landmark is found by its exact primary or English name
+  among the candidates of its view, the match nearest to a reference point is taken, and
+  the view records its name, type and Overture id. The camera target is the centre of the
+  feature's bounding box when that centre lies inside the polygon, and otherwise the
+  feature's point nearest to the reference point: a road or rail segment can run for
+  kilometres, and its box centre can lie far from it (on Bangkok's elevated rail, 2.4 km
+  from the line it belongs to).
+
+## Screenshots and visual acceptance
+
+`node viewer/tools/shoot.mjs` takes the pictures by which a change that alters what is
+drawn is judged. It finds an installed Edge or Chrome (`--browser`, the environment
+variable `CITYMAP_BROWSER`, or the usual install paths), starts it without a window on a
+temporary profile, and talks to it over the DevTools protocol with Node's own WebSocket
+and fetch (`tools/cdp.mjs`); nothing is installed, so there is no browser-automation
+package to install or licence-check. For each view it sets a viewport of 1600 × 1000 at
+scale 1, opens the page with `?still=1`, waits for the ready mark (60 s by default,
+`--timeout`), takes a PNG, and records console errors, the counters, the time to ready
+and the WebGL renderer. If the page fails for lack of WebGL it starts the browser again
+with the software renderer (SwiftShader). `tools/png.mjs` decodes the PNG itself with
+Node's zlib and runs two checks: not blank (at least 64 colours and no colour on more
+than 95 % of the pixels) and the same pixels after a reload. `--compare <folder>` also
+counts the pixels that differ from accepted images of the same names over the whole
+picture (nothing on it is left out, since the page draws no credit or hash); any
+difference fails the view. `shots.json` records, per shot, the SHA-256 of the city file
+the page read (from `window.viewerState`) and, with terrain, of the terrain file (on a
+set, the terrain tiles loaded and their source keys): that, not text on the picture, ties
+a picture to its file. Pictures go to `data/screens/<run>/` with a `shots.json`; the tool
+exits with 1 when any view fails.
+
+`--set` opens each view on the area's tile set (`set` in `viewer/views.json`) instead of
+its joined file, under the same picture names, and records the index, its SHA-256 and the
+tiles loaded; with `--compare` it leaves the counters box out (its rectangle read from the
+page), since a set's polygon pieces take other numbers of triangles than its joined
+file's polygons, and the draw calls are compared from `shots.json`. `--tiles` adds
+`&tiles=1`.
+
+The views include one corner view per landmark that crosses a tile border
+(`tools/find_views.py`: the landmark's crossings with the 1 km grid lines within 1.5 km of
+a reference point, the one with most others within 250 m, aimed at the nearest tile corner
+four of the area's tiles share, from 600 m at a tilt of 55°, heading 30°): Tokyo
+`seam-expressway`, Boston `seam-river` and `seam-harbour`, Bangkok and Osaka `seam-river`,
+Kamikōchi `seam-switchback`. Two terrain corner views aim at the tile corner nearest the
+target of a named view, from 500 m at a tilt of 55°, heading 30°, so that four terrain
+tiles meet in the middle of the frame: Kamikōchi `slope-corner` (from `slope-road`) and
+Boston `hill-corner` (from `boston-common`).
+
+The pictures are then looked at, each one, and judged against fifteen general checks
+(something drawn, no text over the map besides the counters, the right file's hash in
+the record, no flicker, no seams, buildings standing right, plausible heights, holes
+open, clean box edges, layers lining up, continuous ribbons, drawing order, same picture
+twice, landmark in place, no errors) and the items of its area. Each such change writes
+`acceptance.md` in its change folder with one row per view. Pictures stay out of git;
+accepted ones are kept in `data/screens/accepted/<change>/` and compared with when a later
+change draws the same layers.

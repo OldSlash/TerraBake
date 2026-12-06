@@ -30,11 +30,23 @@ LAYER_NAMES: dict[int, str] = {
     7: "walls",
     8: "land_use",
     9: "road_points",
+    10: "terrain_points",
+    11: "infrastructure",
 }
 LAYER_CODES = {name: code for code, name in LAYER_NAMES.items()}
+TERRAIN_POINTS = 10
+INFRASTRUCTURE = 11
+# Layers whose every feature lies in the whole-map block of a file that has one, whatever
+# block holds its vertex: they are few, and one row group costs less than one per block.
+WHOLE_MAP_LAYERS = (TERRAIN_POINTS,)
 
 ROLE_OUTER = 0
 ROLE_HOLE = 1
+# The infrastructure layer alone also holds lines and points; every other layer holds only
+# rings (outer and hole) or, for line layers, parts of role outer.
+ROLE_LINE = 2
+ROLE_POINT = 3
+ROLE_NAMES = {ROLE_OUTER: "outer", ROLE_HOLE: "hole", ROLE_LINE: "line", ROLE_POINT: "point"}
 
 # Limits a reader checks before it decodes anything they bound.
 MAX_HEADER_BYTES = 1 << 20
@@ -136,6 +148,14 @@ LAYER_COLUMNS: dict[int, tuple[LayerColumn, ...]] = {
     # road points: the kind of marking a crossing has (0 for stops and give-ways); the
     # point's kind (crossing, stop, give way) is the common column `kind`.
     9: (LayerColumn("marking", pa.uint8()),),
+    # terrain points: the elevation the data states, in decimetres above sea level, as the
+    # one value of `zs` (the segment layer's list type), or none; the point's kind is the
+    # common column `kind`.
+    10: (LayerColumn("zs", LIST_INT32),),
+    # infrastructure: the height the data states, in decimetres, as the building layer's
+    # (0 when not stated); the class code (INFRASTRUCTURE_CLASSES) is the common column `kind`
+    # and the geometry is given by the roles of the parts.
+    11: (LayerColumn("height_dm", pa.uint16()),),
 }
 
 # The road graph's columns of the segment layer, both or neither: per row the vertex of
@@ -217,7 +237,7 @@ SPAN_FIELDS = 4  # kind, value, first vertex, last vertex
 GREEN_KINDS = {0: "unknown", 1: "park", 2: "grass", 3: "forest"}
 
 # Code table of the wall layer (its heights use the height source codes above)
-WALL_KINDS = {0: "unknown", 1: "wall", 2: "retaining_wall", 3: "city_wall"}
+WALL_KINDS = {0: "unknown", 1: "wall", 2: "retaining_wall", 3: "city_wall", 4: "cliff"}
 
 # Code table of the land use layer (it adds no column; the kind is the common column)
 LAND_USE_KINDS = {
@@ -242,6 +262,9 @@ LAND_USE_KINDS = {
     18: "shrub",
     19: "sand",
     20: "wetland",
+    21: "rock",
+    22: "scree",
+    23: "glacier",
 }
 
 # Code tables of the road point layer
@@ -257,6 +280,194 @@ MARKINGS = {
     7: "dots",
     8: "surface",
     9: "other",
+}
+
+# Code table of the terrain point layer (its elevation is `zs`)
+TERRAIN_POINT_KINDS = {
+    0: "other",
+    1: "peak",
+    2: "saddle",
+    3: "volcano",
+    4: "hill",
+    5: "cliff",
+    6: "cave_entrance",
+    7: "rock",
+}
+
+# Class table of the infrastructure layer: per type (Overture's subtype, in the order of the
+# codes) its classes. Codes run from 1 in this order, a type's first code being its "other"
+# code, then its classes as listed; 0 is unknown.
+INFRASTRUCTURE_OTHER = "other"
+INFRASTRUCTURE_TABLE: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "aerialway",
+        ("aerialway_station", "cable_car", "chair_lift", "pylon", "zip_line"),
+    ),
+    (
+        "airport",
+        (
+            "airport",
+            "airport_gate",
+            "apron",
+            "helipad",
+            "heliport",
+            "international_airport",
+            "runway",
+            "seaplane_airport",
+            "stopway",
+            "taxilane",
+            "taxiway",
+        ),
+    ),
+    (
+        "barrier",
+        (
+            "barrier",
+            "block",
+            "bollard",
+            "bump_gate",
+            "cable_barrier",
+            "chain",
+            "cycle_barrier",
+            "ditch",
+            "entrance",
+            "fence",
+            "full-height_turnstile",
+            "gate",
+            "guard_rail",
+            "hampshire_gate",
+            "handrail",
+            "hedge",
+            "height_restrictor",
+            "jersey_barrier",
+            "kerb",
+            "lift_gate",
+            "planter",
+            "sally_port",
+            "stile",
+            "swing_gate",
+            "toll_booth",
+        ),
+    ),
+    (
+        "bridge",
+        (
+            "aqueduct",
+            "boardwalk",
+            "bridge",
+            "bridge_support",
+            "cantilever",
+            "covered",
+            "movable",
+            "trestle",
+            "viaduct",
+        ),
+    ),
+    ("communication", ("communication_line", "communication_tower", "mobile_phone_tower")),
+    ("emergency", ("fire_hydrant",)),
+    ("manhole", ("drain", "manhole", "sewer")),
+    (
+        "pedestrian",
+        (
+            "artwork",
+            "atm",
+            "bench",
+            "information",
+            "pedestrian_crossing",
+            "post_box",
+            "toilets",
+            "vending_machine",
+            "viewpoint",
+        ),
+    ),
+    ("pier", ("pier",)),
+    (
+        "power",
+        (
+            "cable",
+            "catenary_mast",
+            "connection",
+            "generator",
+            "insulator",
+            "minor_line",
+            "plant",
+            "portal",
+            "power_line",
+            "power_pole",
+            "power_tower",
+            "substation",
+            "switch",
+            "terminal",
+            "transformer",
+        ),
+    ),
+    ("quay", ("quay",)),
+    ("recreation", ("camp_site", "roller_coaster")),
+    (
+        "tower",
+        ("bell_tower", "defensive", "lighting", "minaret", "observation", "siren", "watchtower"),
+    ),
+    (
+        "transit",
+        (
+            "bicycle_parking",
+            "bicycle_rental",
+            "bus_station",
+            "bus_stop",
+            "ferry_terminal",
+            "motorcycle_parking",
+            "parking",
+            "parking_entrance",
+            "parking_space",
+            "platform",
+            "railway_halt",
+            "railway_station",
+            "stop_position",
+            "subway_station",
+        ),
+    ),
+    (
+        "transportation",
+        (
+            "charging_station",
+            "milestone",
+            "motorway_junction",
+            "street_cabinet",
+            "street_lamp",
+            "traffic_signals",
+        ),
+    ),
+    (
+        "utility",
+        (
+            "gasometer",
+            "pipeline",
+            "reservoir_covered",
+            "silo",
+            "storage_tank",
+            "utility_pole",
+            "water_tower",
+        ),
+    ),
+    ("waste_management", ("recycling", "waste_basket", "waste_disposal")),
+    ("water", ("breakwater", "dam", "drinking_water", "fountain", "weir")),
+)
+INFRASTRUCTURE_TYPES: tuple[str, ...] = tuple(name for name, _ in INFRASTRUCTURE_TABLE)
+
+
+def _infrastructure_classes() -> dict[int, tuple[str, str]]:
+    codes: dict[int, tuple[str, str]] = {}
+    for type_name, classes in INFRASTRUCTURE_TABLE:
+        for class_name in (INFRASTRUCTURE_OTHER, *classes):
+            codes[len(codes) + 1] = (type_name, class_name)
+    return codes
+
+
+# code -> (type, class); every code belongs to one type
+INFRASTRUCTURE_CLASSES: dict[int, tuple[str, str]] = _infrastructure_classes()
+# (type, class) -> code; a pair the table lacks has its type's "other" code
+INFRASTRUCTURE_CODES: dict[tuple[str, str], int] = {
+    pair: code for code, pair in INFRASTRUCTURE_CLASSES.items()
 }
 
 # Header fields the caller of the writer must give; the writer adds the rest.
