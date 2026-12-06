@@ -9,8 +9,11 @@ import { decompress } from './vendor/fzstd/index.mjs'
 
 export const FORMAT = 'citymap'
 export const FORMAT_VERSION = 0
-export const LAYER_NAMES = { 1: 'buildings', 2: 'segments', 3: 'water_areas', 4: 'water_lines', 5: 'green_areas', 6: 'trees', 7: 'walls', 8: 'land_use', 9: 'road_points', 10: 'terrain_points' }
+export const LAYER_NAMES = { 1: 'buildings', 2: 'segments', 3: 'water_areas', 4: 'water_lines', 5: 'green_areas', 6: 'trees', 7: 'walls', 8: 'land_use', 9: 'road_points', 10: 'terrain_points', 11: 'infrastructure' }
 export const TERRAIN_POINTS = 10
+export const INFRASTRUCTURE = 11
+// Part roles: 0 outer and 1 hole in every layer; 2 line and 3 point in the infrastructure layer only
+export const ROLE_NAMES = { 0: 'outer', 1: 'hole', 2: 'line', 3: 'point' }
 // The line piece columns the segment, water line and wall layers may add, all four or none
 // (a tile file holds them in every line layer; a line layer without them holds lines that
 // were not cut). `line_key` is an unsigned 64-bit key, read as a BigInt; it and
@@ -30,7 +33,38 @@ export const LAYER_COLUMNS = {
   7: { height_dm: 'int', height_source: 'int', ...PIECE },
   9: { marking: 'int' },
   // terrain points: the stated elevation in decimetres above sea level, one value or none
-  10: { zs: 'list' }
+  10: { zs: 'list' },
+  // infrastructure: the stated height in decimetres, 0 when not stated
+  11: { height_dm: 'int' }
+}
+// The infrastructure class table, written from the spec: per type (Overture's subtype, in the
+// order of the codes) its classes; codes run from 1, a type's first code its "other", then its
+// classes as listed.
+const INFRASTRUCTURE_TABLE = [
+  ['aerialway', ['aerialway_station', 'cable_car', 'chair_lift', 'pylon', 'zip_line']],
+  ['airport', ['airport', 'airport_gate', 'apron', 'helipad', 'heliport', 'international_airport', 'runway', 'seaplane_airport', 'stopway', 'taxilane', 'taxiway']],
+  ['barrier', ['barrier', 'block', 'bollard', 'bump_gate', 'cable_barrier', 'chain', 'cycle_barrier', 'ditch', 'entrance', 'fence', 'full-height_turnstile', 'gate', 'guard_rail', 'hampshire_gate', 'handrail', 'hedge', 'height_restrictor', 'jersey_barrier', 'kerb', 'lift_gate', 'planter', 'sally_port', 'stile', 'swing_gate', 'toll_booth']],
+  ['bridge', ['aqueduct', 'boardwalk', 'bridge', 'bridge_support', 'cantilever', 'covered', 'movable', 'trestle', 'viaduct']],
+  ['communication', ['communication_line', 'communication_tower', 'mobile_phone_tower']],
+  ['emergency', ['fire_hydrant']],
+  ['manhole', ['drain', 'manhole', 'sewer']],
+  ['pedestrian', ['artwork', 'atm', 'bench', 'information', 'pedestrian_crossing', 'post_box', 'toilets', 'vending_machine', 'viewpoint']],
+  ['pier', ['pier']],
+  ['power', ['cable', 'catenary_mast', 'connection', 'generator', 'insulator', 'minor_line', 'plant', 'portal', 'power_line', 'power_pole', 'power_tower', 'substation', 'switch', 'terminal', 'transformer']],
+  ['quay', ['quay']],
+  ['recreation', ['camp_site', 'roller_coaster']],
+  ['tower', ['bell_tower', 'defensive', 'lighting', 'minaret', 'observation', 'siren', 'watchtower']],
+  ['transit', ['bicycle_parking', 'bicycle_rental', 'bus_station', 'bus_stop', 'ferry_terminal', 'motorcycle_parking', 'parking', 'parking_entrance', 'parking_space', 'platform', 'railway_halt', 'railway_station', 'stop_position', 'subway_station']],
+  ['transportation', ['charging_station', 'milestone', 'motorway_junction', 'street_cabinet', 'street_lamp', 'traffic_signals']],
+  ['utility', ['gasometer', 'pipeline', 'reservoir_covered', 'silo', 'storage_tank', 'utility_pole', 'water_tower']],
+  ['waste_management', ['recycling', 'waste_basket', 'waste_disposal']],
+  ['water', ['breakwater', 'dam', 'drinking_water', 'fountain', 'weir']]
+]
+export const INFRASTRUCTURE_TYPES = INFRASTRUCTURE_TABLE.map(([type]) => type)
+// code -> [type, class]; every code belongs to one type; a code past the table is returned as it is
+export const INFRASTRUCTURE_CLASSES = {}
+for (const [type, classes] of INFRASTRUCTURE_TABLE) {
+  for (const name of ['other', ...classes]) INFRASTRUCTURE_CLASSES[Object.keys(INFRASTRUCTURE_CLASSES).length + 1] = [type, name]
 }
 export const HEIGHT_SOURCES = { 0: 'unknown', 1: 'measured', 2: 'floors', 3: 'class default', 4: 'fallback' }
 export const SEGMENT_KINDS = { 0: 'unknown', 1: 'road', 2: 'rail' }
@@ -503,7 +537,12 @@ async function readGroup (buffer, metadata, info, known, pieces) {
     if (sizes.length !== roles.length) throw new CityFileError('part sizes and roles differ in length', where)
     if (xs.length !== ys.length) throw new CityFileError('xs and ys differ in length', where)
     if (sizes.length < 1 || sizes.some(s => !isInt(s) || s < 1)) throw new CityFileError('a feature without parts or a part without vertices', where)
-    if (roles.some(r => r !== 0 && r !== 1)) throw new CityFileError('a part role other than 0 or 1', where)
+    if (info.layer === INFRASTRUCTURE) {
+      if (roles.some(r => !(r in ROLE_NAMES))) throw new CityFileError('a part role other than 0, 1, 2 or 3', where)
+      checkInfrastructure(roles, sizes, where)
+    } else if (roles.some(r => r !== 0 && r !== 1)) {
+      throw new CityFileError('a part role other than 0 or 1', where)
+    }
     if (sizes.reduce((a, b) => a + b, 0) !== xs.length) throw new CityFileError('part sizes do not add up to the vertices', where)
     if (xs[0] !== 0 || ys[0] !== 0) throw new CityFileError("a feature's first vertex is not at (x0, y0)", where)
     pieces.block.push(row.block)
@@ -544,6 +583,17 @@ async function readGroup (buffer, metadata, info, known, pieces) {
     }
     if (graphColumns.length) checkNodes(row.node_vertex.map(num), row.node.map(num), xs.length, where)
   }
+}
+
+// One geometry per infrastructure row: a point (one part of role point with one vertex), lines
+// (every part of role line with two or more vertices) or rings (roles outer and hole).
+function checkInfrastructure (roles, sizes, where) {
+  const points = roles.filter(r => r === 3).length
+  const lines = roles.filter(r => r === 2).length
+  const rings = roles.length - points - lines
+  if ((points > 0) + (lines > 0) + (rings > 0) > 1) throw new CityFileError('an infrastructure row mixes point, line and ring parts', where)
+  if (points > 1 || sizes.some((s, i) => roles[i] === 3 && s !== 1)) throw new CityFileError('an infrastructure point is not one part of one vertex', where)
+  if (sizes.some((s, i) => roles[i] === 2 && s < 2)) throw new CityFileError('an infrastructure line part has fewer than two vertices', where)
 }
 
 // Per feature as many node numbers as node vertices; the vertices strictly increasing and
@@ -730,7 +780,7 @@ export function dumpCity (city) {
       for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
         const first = layer.vertexOffsets[p]
         const last = layer.vertexOffsets[p + 1]
-        lines.push(`part ${layer.roles[p] === 1 ? 'hole' : 'outer'} ${last - first}`)
+        lines.push(`part ${ROLE_NAMES[layer.roles[p]] || 'outer'} ${last - first}`)
         for (let v = first; v < last; v++) lines.push(`vertex ${layer.x[v]} ${layer.y[v]}`)
       }
     }

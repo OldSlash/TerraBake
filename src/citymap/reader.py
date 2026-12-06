@@ -35,6 +35,7 @@ from citymap.schema import (
     FORMAT_VERSION,
     GRAPH_COLUMNS,
     HEADER_KEY,
+    INFRASTRUCTURE,
     LAYER_COLUMNS,
     MAX_GROUP_BYTES,
     MAX_HEADER_BYTES,
@@ -43,6 +44,8 @@ from citymap.schema import (
     MAX_ROWS_PER_GROUP,
     NULLABLE_COLUMNS,
     PIECE_NAMES,
+    ROLE_LINE,
+    ROLE_POINT,
     SPAN_FIELDS,
     TERRAIN_POINTS,
     LayerColumn,
@@ -210,7 +213,11 @@ def _read_group(
         raise CityFileError("xs and ys differ in length", where)
     if np.any(np.diff(size_offsets) < 1) or np.any(sizes < 1):
         raise CityFileError("a feature without parts or a part without vertices", where)
-    if np.any(np.isin(roles, [0, 1], invert=True)):
+    if info.layer == INFRASTRUCTURE:
+        if np.any(np.isin(roles, [0, 1, ROLE_LINE, ROLE_POINT], invert=True)):
+            raise CityFileError("a part role other than 0, 1, 2 or 3", where)
+        _check_infrastructure(roles, size_offsets, sizes, where)
+    elif np.any(np.isin(roles, [0, 1], invert=True)):
         raise CityFileError("a part role other than 0 or 1", where)
     part_sum = np.add.reduceat(sizes, size_offsets[:-1]) if rows else np.zeros(0, np.int64)
     if not np.array_equal(part_sum, np.diff(x_offsets)):
@@ -282,6 +289,31 @@ def _nullable(column: pa.ChunkedArray, name: str, where: str) -> tuple[np.ndarra
     if values.dtype != expected:
         raise CityFileError(f"column {name} has type {array.type}", where)
     return values, mask
+
+
+def _check_infrastructure(
+    roles: np.ndarray, part_offsets: np.ndarray, sizes: np.ndarray, where: str
+) -> None:
+    """One geometry per infrastructure row: a point (one part of role point with one vertex),
+    lines (every part of role line with two or more vertices) or rings (parts of role outer
+    and hole)."""
+    features = len(part_offsets) - 1
+    feature = np.repeat(np.arange(features), np.diff(part_offsets))
+    points = roles == ROLE_POINT
+    lines = roles == ROLE_LINE
+    rings = roles < ROLE_LINE
+    kinds = [
+        np.bincount(feature, weights=part, minlength=features) > 0
+        for part in (points, lines, rings)
+    ]
+    if np.any(np.sum(kinds, axis=0) > 1):
+        raise CityFileError("an infrastructure row mixes point, line and ring parts", where)
+    if np.any(np.bincount(feature, weights=points, minlength=features) > 1) or np.any(
+        sizes[points] != 1
+    ):
+        raise CityFileError("an infrastructure point is not one part of one vertex", where)
+    if np.any(sizes[lines] < 2):
+        raise CityFileError("an infrastructure line part has fewer than two vertices", where)
 
 
 def _check_spans(counts: np.ndarray, values: np.ndarray, vertices: np.ndarray, where: str) -> None:

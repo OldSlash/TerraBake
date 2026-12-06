@@ -13,7 +13,7 @@
 import { readFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
-import { readCity, dumpCity, dumpValue, byCodePoint, CityFileError } from '../reader.js'
+import { readCity, dumpCity, dumpValue, byCodePoint, CityFileError, ROLE_NAMES } from '../reader.js'
 import { readTerrain, dumpTerrain, isTerrainFile, terrainAnchorProblem } from '../terrain.js'
 import { readIndex, sceneOrigin, fileOrigin, mergeLayers, tileProblem, isIndexLink } from '../tiles.js'
 import { Ground, segmentBases } from '../drape.js'
@@ -52,7 +52,7 @@ function dumpMerged (layers, origin) {
       for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
         const first = layer.vertexOffsets[p]
         const last = layer.vertexOffsets[p + 1]
-        lines.push(`part ${layer.roles[p] === 1 ? 'hole' : 'outer'} ${last - first} cut ${layer.cutStart ? layer.cutStart[p] : 0} ${layer.cutEnd ? layer.cutEnd[p] : 0}`)
+        lines.push(`part ${ROLE_NAMES[layer.roles[p]] || 'outer'} ${last - first} cut ${layer.cutStart ? layer.cutStart[p] : 0} ${layer.cutEnd ? layer.cutEnd[p] : 0}`)
         // the anchors kept beyond the part's open cut ends off the ground
         if (layer.anchorStart && layer.anchorStart[p]) lines.push(`anchor start ${layer.anchorStart[p].join(' ')}`)
         if (layer.anchorEnd && layer.anchorEnd[p]) lines.push(`anchor end ${layer.anchorEnd[p].join(' ')}`)

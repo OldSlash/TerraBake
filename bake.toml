@@ -117,6 +117,19 @@ wall_m = 2.0
 retaining_wall_m = 1.0
 city_wall_m = 6.0
 
+# Infrastructure by type: points, lines and areas of Overture's `infrastructure` that no other
+# layer takes (walls, crossings, stops, give-ways and parking areas keep their layers; the
+# bridge lines are the segments'), baked into one layer, each feature whole in the tile
+# owning the centre of its box. None is chosen: with no type the layer is not baked and no
+# file changes. Uncomment the section and keep the types wanted.
+# [infrastructure]
+# types = [
+#     "aerialway", "airport", "barrier", "bridge", "communication", "emergency", "manhole",
+#     "pedestrian", "pier", "power", "quay", "recreation", "tower", "transit",
+#     "transportation", "utility", "waste_management", "water",
+# ]
+# tolerance_m = 0.5   # simplification of the lines and areas, written with the types
+
 [tool]
 # Where the tool's source can be found; written into every notice file.
 source = "not published yet"

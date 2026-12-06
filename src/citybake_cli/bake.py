@@ -22,7 +22,7 @@ from typing import Any
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from citybake.layers import LAYERS, columns_of, raw_types
+from citybake.layers import LAYERS, columns_of, default_layers, raw_types
 from citybake.pipeline import Credit
 from citybake.settings import BakeSettings
 from citybake_cli.errors import CliError
@@ -166,7 +166,7 @@ def run_bake(
     settings = load_settings(settings_path)
     folder = latest_fetch(data_dir, area_key)
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
-    wanted = list(LAYERS) if not layers else layers
+    wanted = list(layers) if layers else default_layers(settings)
     unknown = [name for name in wanted if name not in LAYERS]
     if unknown:
         raise CliError(f"no layer named {', '.join(unknown)}; layers: {', '.join(LAYERS)}")

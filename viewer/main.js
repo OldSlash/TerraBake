@@ -21,6 +21,7 @@ import { segmentGeometry, ribbonPieces, visibleIndex, hiddenIds, DECK_THICKNESS_
 import { greenGeometry, placeTrees, ribbonClearance, polygonClearance, TREE_HEIGHT_M, TREE_COLOUR, TRUNK_COLOUR } from './green.js'
 import { waterAreaGeometry, waterLineGeometry, WATER_LINE_WIDTH } from './water.js'
 import { cliffGeometry, wallGeometry } from './walls.js'
+import { infrastructureGeometry } from './infrastructure.js'
 import { landUseGeometry, surfaceClearance } from './landuse.js'
 import { ORDER } from './order.js'
 import { WATER_LINE_KINDS } from './reader.js'
@@ -722,7 +723,7 @@ function buildMap (layers, header, unit, origin, surface, params, extent, border
   const add = mesh => group.add(mesh)
   add(ground(extent, surface))
   const wanted = params.layers
-  const result = { group, geometryBytes: 0, segments: null, markings: null, trees: null, walls: null }
+  const result = { group, geometryBytes: 0, segments: null, markings: null, trees: null, walls: null, infrastructure: null }
   const layerOf = name => layers.find(l => l.name === name)
   // a flat layer's buffer, cut to the ground when there is terrain
   const onGround = data => (surface && data.triangles ? cutToGround(data, surface) : data)
@@ -832,6 +833,28 @@ function buildMap (layers, header, unit, origin, surface, params, extent, border
       result.geometryBytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
     }
     result.walls = data.walls
+  }
+  const infrastructure = layerOf('infrastructure')
+  if (infrastructure && layerDrawn(wanted, 'infrastructure')) {
+    // only the large structures are drawn (infrastructure.js); the rest is read and counted
+    const built = infrastructureGeometry(infrastructure, unit)
+    const flat = onGround(built.flat)
+    if (flat.triangles) {
+      const mesh = new THREE.Mesh(geometryOf(flat), flatMaterial())
+      mesh.renderOrder = ORDER.infrastructure
+      add(mesh)
+      result.geometryBytes += flat.positions.byteLength + flat.colours.byteLength + flat.index.byteLength
+    }
+    for (const part of [built.lines, built.towers]) {
+      const data = surface && part.triangles ? liftToGround(part, surface) : part
+      if (!data.triangles) continue
+      const material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide })
+      const mesh = new THREE.Mesh(geometryOf(data), material)
+      mesh.renderOrder = ORDER.buildings
+      add(mesh)
+      result.geometryBytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
+    }
+    result.infrastructure = built.counts
   }
   if (params.tiles && borders && borders.length) add(borderMesh(borders, unit, surface))
   return result
@@ -959,6 +982,7 @@ async function main () {
     if (map.markings) state.markings = map.markings
     if (map.trees !== null) state.trees = map.trees
     if (map.walls !== null) state.walls = map.walls
+    if (map.infrastructure !== null) state.infrastructure = map.infrastructure
   }
   record()
   if (map.segments && !params.still) showClassSwitches(map.segments, params)

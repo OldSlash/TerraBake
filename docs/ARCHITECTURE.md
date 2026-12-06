@@ -103,15 +103,16 @@ checks by reading the imports of every module.
   joined features put into blocks),
   `layers/` (one module per layer: `buildings`, `segments`, `water_areas` and `water_lines`,
   the last two sharing their rules in `water`; `green_areas`; `trees`; `walls`; `land_use`;
-  `road_points`; `terrain_points`; `whole` holds the steps that finish lines and polygons whole), `errors`. A
+  `road_points`; `terrain_points`; `infrastructure`; `whole` holds the steps that finish lines and polygons whole), `errors`. A
   layer gives whole features: lines simplified, rounded and cleaned whole with their spans
   and heights; polygons repaired and rounded at full detail, unsimplified and unmerged;
   buildings and points finished. It gives, for every raw row, its outcome (not taken, given
   whole, or dropped with a reason), labels for the figures that count rows, and a function
   that gives its figures for any subset of its features. A layer module may read several raw
   types (`RAW_TYPES` with `COLUMNS_BY_TYPE`; the command line concatenates them with a
-  `raw_type` column). No layer is switched by the settings: `--layers` chooses the layers of
-  a bake.
+  `raw_type` column). No layer is switched by the settings but one: `--layers` chooses the
+  layers of a bake, and the infrastructure layer is in the default layers only when
+  `[infrastructure] types` names a type.
 
 ### `citybake_cli`: the command `citybake`
 
@@ -347,6 +348,18 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   stone for city walls, concrete otherwise; flat-shaded like the buildings, all in one
   draw. A cliff is no body: it is a dark rock-coloured band 2 m wide lying on the ground
   along its line, a flat layer cut to the terrain when there is one, in one draw of its own.
+- `infrastructure.js`: the large structures of the infrastructure layer and nothing else.
+  Areas of the types bridge, pier and quay and of the class platform are flat polygons with
+  their holes open, in one colour per type, a flat layer cut to the terrain (drawn over water,
+  under the ground ribbons); lines of the types power and aerialway are thin ribbons (0.6 and
+  0.5 m wide) hanging 18 and 10 m above the ground; points of the classes power tower and
+  pylon and of the type tower are square columns 1.6 m wide, as high as the data states, else
+  30 m (power tower), 20 m (pylon) or 25 m (tower); lines and columns are flat-shaded like the
+  buildings and lifted onto the terrain. Every other feature (benches, lamps, bollards,
+  hydrants, signs, power poles, airport surfaces, ...) is read and counted and draws nothing:
+  the viewer only shows the file. The counters are `window.viewerState.infrastructure`
+  (`read`, `areas`, `lines`, `towers`, `not_drawn`); `?layers=` names `infrastructure` to
+  draw it. Heights, widths and colours are starting values, judged from pictures.
 - `mesh.js`: the building meshes, pure functions tested under Node. Each building is its
   outline extruded from its lower height to its height: two triangles per ring edge for
   the walls (holes get inner walls) and a flat roof triangulated with its holes left
@@ -567,9 +580,10 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   stencil buffer (the renderer is created with one); then the ground, with polygon offset,
   writing depth wherever the stencil is not 1, so nothing below the ground shows except
   in a trench; then the base kinds of land use, park and grass, forest, the surface
-  kinds of land use, the cliff bands, water polygons and water lines, and the ground ribbons, all
+  kinds of land use, the cliff bands, water polygons and water lines, the flat structures of
+  the infrastructure layer, and the ground ribbons, all
   without writing depth (the table is `order.js`); then the ghost tunnels when shown; then
-  buildings, walls, decks, ramps, trenches, portals and piers with the depth buffer. A ray that
+  buildings, walls, power lines and towers, decks, ramps, trenches, portals and piers with the depth buffer. A ray that
   meets the ground cannot meet anything behind it, so flat layers need only an order
   among themselves. Roads and rail take four draws whatever the number of classes
   (openings, ground ribbons, bodies, piers), five with the ghost tunnels. The near plane
@@ -696,9 +710,11 @@ layers.
 - `index.json` of a set or strip: the fields common to every part (`mode`; `system`;
   `anchor` in point mode or `strip` in grid mode; `size_m`, the tile edge; `unit_m`) and one
   part per kind of tile. The `city` part holds the `release`, the tile header `settings`,
-  the `layers`, the `tool` with its version, the largest building overhang `overhang_m`, and
+  the `layers`, the `tool` with its version, the largest building overhang `overhang_m` (and,
+  only when the bake has the infrastructure layer, the largest infrastructure overhang
+  `infrastructure_overhang_m`), and
   per tile (sorted by j, then i) its `i`, `j`, `file`, `bytes`, `sha256`, `features` per
-  layer, `overhang_m`, its credit line `credit`, its `datasets` in the attribution table's
+  layer, `overhang_m` (and `infrastructure_overhang_m` under the same condition), its credit line `credit`, its `datasets` in the attribution table's
   order and its side file (`sources`: `file`, `bytes`, `sha256`). A point set's city part
   also holds the `area` (key and name), `margin_m`, `chunk`, `output` and the fetched `box`;
   a strip's holds `areas`, per area its name, fetched box, margin, chunk, output choice and
@@ -752,7 +768,23 @@ layers.
   above sea level, or empty when it states none; both readers refuse a terrain point whose
   `zs` holds more than one value, naming the row group). In a file with a whole-map block
   every terrain point lies in it, whatever block holds its vertex, so that a reader finds
-  all of them in one row group; a tile file holds them in its one block. The
+  all of them in one row group; a tile file holds them in its one block.
+  11 `infrastructure` (points, lines and areas of Overture's infrastructure that no other
+  layer takes, chosen per bake by type; the part roles say the geometry: 0 outer and 1 hole
+  as in every layer, and in this layer only 2 line and 3 point; a row is one point (one part
+  of one vertex), or lines (every part with two or more vertices), or rings; both readers
+  refuse a row that mixes them, and a role 2 or 3 in any other layer, naming the row group;
+  `height_dm`, the building layer's column, holds the height the data states, 0 when it
+  states none; the dump writes `part line <n>` and `part point <n>`). Its `kind` is a class
+  code from one table of 145 codes in which each code belongs to one type, a type's first
+  code being its "other" (`citymap.schema.INFRASTRUCTURE_CLASSES`: 1 to 6 aerialway, 7 to 18
+  airport, 19 to 44 barrier, 45 to 54 bridge, 55 to 58 communication, 59 and 60 emergency,
+  61 to 64 manhole, 65 to 74 pedestrian, 75 and 76 pier, 77 to 92 power, 93 and 94 quay,
+  95 to 97 recreation, 98 to 105 tower, 106 to 120 transit, 121 to 127 transportation,
+  128 to 135 utility, 136 to 139 waste management, 140 to 145 water; for instance 3 cable car,
+  48 bridge, 49 bridge support, 86 power line, 88 power tower, 116 platform); a reader
+  returns a code the table does not hold as it is. Present only in a file baked with
+  `[infrastructure] types` chosen. The
   header holds no grid of template trees; that grid is the viewer's. Height source
   codes, for buildings and walls: 0 unknown, 1 measured, 2 floors, 3 class default,
   4 fallback. A layer column is an
@@ -858,7 +890,9 @@ layers.
   release and licence of the tiles, the tool that joined them, and an attribution line
   built from the joined features. What the join does per layer:
 
-  - buildings, trees, road points and terrain points are copied from their tiles;
+  - buildings, trees, road points, terrain points and infrastructure are copied from their
+    tiles; an infrastructure feature wider than a block goes into the whole-map block as a
+    building does;
   - lines: a row without a key is copied; the pieces of one key are taken in order of
     distance; a piece ending on a cut and the next starting with the same code at the same
     point and height are joined (a point added by the cut, code 1, dropped; a vertex on the
@@ -1305,7 +1339,10 @@ simplified again in each tile).
 Buildings stay whole and once, in the tile owning the centre of their bounding box (half the
 sum of the extremes rounded down, as for blocks); a building may reach past its tile, and each
 tile reports the largest such overhang in units (Tokyo at 1 km: 165.5 m, Osaka 278.0 m;
-measured as above). Road points and trees go unchanged to the tile owning their vertex.
+measured as above). Infrastructure features (code 11: points, lines and areas) follow the same
+rule, whole and once, never cut or clipped, and each tile reports their largest overhang
+apart (`infrastructure_overhang_m`), only when the bake has the layer. Road points and trees go
+unchanged to the tile owning their vertex.
 
 Each tile's layers come in the writer's form: one block, index 0; features along the Morton
 curve of their box centre counted from the tile's corner, ties broken by Overture id and then by
@@ -1625,6 +1662,25 @@ of an area exists only as the join of its tiles.
   terrain file. Each point goes to the tile that owns it. The report gives rows read by
   subtype and class, points written by kind, those with an elevation by kind and in all,
   and the classes of kind 0.
+- **Infrastructure** (`citybake.layers.infrastructure`, reading `infrastructure`): the
+  features whose subtype is one of the types of `[infrastructure] types` (none by default: the
+  layer is then not baked, is not in the default layers, and the files, headers and reports hold
+  no trace of it), points, lines and areas together, each kept with its geometry (a point one
+  part of one vertex of role point, a line parts of role line, an area rings of role outer and
+  hole; a multi-geometry is one feature with several parts; a MultiPoint is dropped and
+  counted). What other layers take stays theirs and is counted as left to them, per rule, not
+  as a drop: barriers of class wall, retaining wall and city wall (walls), transportation
+  features of class crossing, stop and give way (road points), transit areas of class parking
+  (land use) and bridge features given as lines other than class bridge support (the segment
+  layer's decks: they are copies of the roads and rail on the decks, so the type `bridge` adds
+  the outlines and supports). Lines and areas are simplified with `[infrastructure]
+  tolerance_m` (0.5 m), rounded, cleaned and validated like other lines and polygons. The kind is the class code of the
+  format's table, the type's "other" code for a class the table lacks (counted by type and
+  class in the figures); `height_dm` is the data's height in decimetres, 0 when it states none.
+  Each feature goes whole to the tile owning the centre of its box and is joined as buildings
+  are. The report gives rows read by type and geometry, rows left to other layers, features
+  written by type and geometry, with a height, with several parts, and the classes that took an
+  "other" code.
 - **Attribution**: `citybake_cli/attribution.toml` mirrors Overture's attribution page
   (address and date read are in it), keyed by the dataset names found in `sources`. Each
   tile's credit line is Overture with its release, then each dataset its own features'
@@ -1654,11 +1710,15 @@ of an area exists only as the join of its tiles.
   and level and forest over park or grass); the tree, wall, land use, road point and
   terrain point figures as before (read by class, subtype or geometry type, written and dropped by reason, wall
   lengths by kind, the subtypes and classes of land use kind 0, crossings by marking and the
-  `crossing:markings` values counted as other); sizes summed over the tiles (per layer and
+  `crossing:markings` values counted as other; the infrastructure layer's rows read by type
+  and geometry, those left to other layers by rule, features written by type and geometry, those
+  with a height, with several parts, and the classes that took their type's "other" code);
+  sizes summed over the tiles (per layer and
   column, raw and stored, header bytes, bytes per building, building vertex, line vertex and
   km² of the tiles; the smallest, median and largest tile; the tiles without features; the
   side files' bytes); the set (mode, systems, tile edge, unit, margin, chunk size, tiles and
-  their km², chunks, fetched box, outline, km², largest overhang); per chunk its columns and
+  their km², chunks, fetched box, outline, km², largest overhang and, with an infrastructure
+  layer, the largest infrastructure overhang `infrastructure_overhang_m`); per chunk its columns and
   rows of tiles, tiles, per raw type the row groups and rows read, the rows written per
   layer, its segment network (segments and the height rules' counts), the warning's
   estimate, its time and memory (its Arrow peak, the process's resident memory after the
