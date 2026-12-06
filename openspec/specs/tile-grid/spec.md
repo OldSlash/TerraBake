@@ -131,11 +131,12 @@ to its neighbours, and every corner to exactly one tile.
 
 ### Requirement: Points in the tile that owns them
 
-Road points and trees SHALL each go, unchanged, to the one tile that owns their vertex.
+Road points, trees and terrain points SHALL each go, unchanged, to the one tile that owns
+their vertex.
 
 #### Scenario: Every point once
 
-- **WHEN** an area's road points and trees are tiled
+- **WHEN** an area's road points, trees and terrain points are tiled
 - **THEN** each appears in exactly one tile, at its own coordinates
 
 ### Requirement: Buildings whole by the centre of their box

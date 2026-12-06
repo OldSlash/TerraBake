@@ -9,7 +9,8 @@ What each layer does at a tile's edge:
 - water areas, green areas and land use (codes 3, 5, 8): clipped to the tile, merged (water
   areas all together, green areas and land use per kind) and simplified with the border kept
   (`citybake.tiles.clip`);
-- trees and road points (codes 6, 9): unchanged, in the tile owning their vertex.
+- trees, road points and terrain points (codes 6, 9, 10): unchanged, in the tile owning
+  their vertex.
 
 A tile holds one block, index 0. Its features follow the Morton curve of their box centre
 counted from the tile's corner (`citybake.blocks.morton`), ties broken by Overture id and then
@@ -41,7 +42,7 @@ from citymap.schema import LAYER_NAMES, PIECE_NAMES
 BUILDING_LAYERS = (1,)
 LINE_LAYERS = (2, 4, 7)
 POLYGON_LAYERS = {3: False, 5: True, 8: True}  # code: merged per kind (else all together)
-POINT_LAYERS = (6, 9)
+POINT_LAYERS = (6, 9, 10)
 
 Tile = tuple[int, int]
 

@@ -1,13 +1,17 @@
-"""The `walls` layer: Overture's walls, retaining walls and city walls as lines with a height.
+"""The `walls` layer: Overture's walls, retaining walls and city walls as lines with a height,
+and cliffs as lines along the top of a rock wall.
 
 Kept: `infrastructure` features of subtype barrier with class wall, retaining_wall or
-city_wall; every other feature of the type is skipped and not counted. Points are dropped
-and counted. A wall given as a polygon becomes the outlines of its rings, each ring one
-part. Lines are simplified, rounded and cleaned whole like other lines; the tiles cut them.
+city_wall, and `land` features of subtype physical with class cliff; every other feature of
+these types is skipped and not counted. A wall given as a point is dropped and counted; a
+cliff given as a point is the terrain point layer's and is not counted here. A wall or cliff
+given as a polygon becomes the outlines of its rings, each ring one part. Lines are
+simplified, rounded and cleaned whole like other lines; the tiles cut them.
 
 Heights come from the data and the wall's kind alone: the data's height where it is above
 0 (source "measured"), otherwise the kind's height from the settings (source "class
-default"). Where a wall stands does not change its height.
+default"). Where a wall stands does not change its height. A cliff has height 0 and source
+"unknown" whatever its data states: its height is the terrain's.
 """
 
 from __future__ import annotations
@@ -38,8 +42,13 @@ from citymap.schema import HEIGHT_SOURCES, WALL_KINDS
 
 NAME = "walls"
 CODE = 7
-RAW_TYPE = "infrastructure"
-COLUMNS = ("id", "geometry_wkb", "subtype", "class", "height", "sources")
+RAW_TYPES = ("infrastructure", "land")
+RAW_TYPE = RAW_TYPES[0]
+COLUMNS_BY_TYPE = {
+    "infrastructure": ("id", "geometry_wkb", "subtype", "class", "height", "sources"),
+    "land": ("id", "geometry_wkb", "subtype", "class", "sources"),
+}
+COLUMNS = COLUMNS_BY_TYPE["infrastructure"]
 
 DROP_POINT = "point"
 DROP_REASONS = (DROP_POINT, DROP_WRONG_TYPE, DROP_INVALID)
@@ -50,7 +59,9 @@ KIND_BY_CLASS = {
     "retaining_wall": KIND_CODES["retaining_wall"],
     "city_wall": KIND_CODES["city_wall"],
 }
+CLIFF = KIND_CODES["cliff"]  # `land` of subtype physical and class cliff
 SOURCE_CODES = {name: code for code, name in HEIGHT_SOURCES.items()}
+UNKNOWN = SOURCE_CODES["unknown"]
 MEASURED = SOURCE_CODES["measured"]
 CLASS_DEFAULT = SOURCE_CODES["class default"]
 MAX_DM = np.iinfo(np.uint16).max
@@ -62,7 +73,17 @@ def default_height_m(kind: int, walls: WallSettings) -> float:
         KIND_CODES["wall"]: walls.wall_m,
         KIND_CODES["retaining_wall"]: walls.retaining_wall_m,
         KIND_CODES["city_wall"]: walls.city_wall_m,
+        CLIFF: 0.0,
     }[kind]
+
+
+def kind_of(raw_type: object, subtype: object, cls: object) -> int:
+    """The wall kind of a raw row, or -1 for a row the layer does not take."""
+    if raw_type == "land":
+        return CLIFF if subtype == "physical" and cls == "cliff" else -1
+    if subtype == "barrier" and isinstance(cls, str) and cls in KIND_BY_CLASS:
+        return KIND_BY_CLASS[cls]
+    return -1
 
 
 def lengths_m(geometry: FlatGeometry, unit: float) -> np.ndarray:
@@ -89,17 +110,21 @@ def bake(
     with timer.step("decode"):
         subtype = raw.text("subtype")
         cls = raw.text("class")
-        kept_class = np.array(
-            [s == "barrier" and c in KIND_BY_CLASS for s, c in zip(subtype, cls, strict=True)],
-            dtype=bool,
+        raw_type = raw.text("raw_type") if "raw_type" in raw.values else np.full(raw.rows, RAW_TYPE)
+        row_kind = np.array(
+            [kind_of(t, s, c) for t, s, c in zip(raw_type, subtype, cls, strict=True)],
+            dtype=np.int64,
         )
-        rows = np.flatnonzero(kept_class)
-        reasons[rows] = KEPT
+        rows = np.flatnonzero(row_kind >= 0)
         geometries = shapely.from_wkb(raw.column("geometry_wkb")[rows])
         types = shapely.get_type_id(geometries)
+        point = np.isin(types, (0, 4))
+        # a cliff given as a point is the terrain point layer's: not taken, not counted
+        taken = ~(point & (row_kind[rows] == CLIFF))
+        rows, geometries, types, point = rows[taken], geometries[taken], types[taken], point[taken]
+        reasons[rows] = KEPT
         line = np.isin(types, (LINESTRING, MULTILINESTRING))
         polygon = np.isin(types, (POLYGON, MULTIPOLYGON))
-        point = np.isin(types, (0, 4))
         reasons[rows[point]] = DROP_POINT
         reasons[rows[~line & ~polygon & ~point]] = DROP_WRONG_TYPE
         read_by = np.full(raw.rows, None, dtype=object)
@@ -113,13 +138,14 @@ def bake(
         rows = rows[usable]
         outlines = outlines[usable]
         polygon = polygon[usable]
-        kind = np.array([KIND_BY_CLASS[c] for c in cls[rows]], dtype=np.int64)
+        kind = row_kind[rows]
     with timer.step("heights"):
         height_m = (
             raw.number("height")[rows] if "height" in raw.values else np.full(len(rows), np.nan)
         )
-        measured = np.isfinite(height_m) & (height_m > 0)
-        source = np.where(measured, MEASURED, CLASS_DEFAULT)
+        cliff = kind == CLIFF
+        measured = np.isfinite(height_m) & (height_m > 0) & ~cliff
+        source = np.where(measured, MEASURED, np.where(cliff, UNKNOWN, CLASS_DEFAULT))
         defaults = np.array([default_height_m(k, walls_settings) for k in kind.tolist()])
         metres = np.where(measured, height_m, defaults)
         height_dm = np.clip(np.floor(np.nan_to_num(metres) * 10 + 0.5), 0, MAX_DM)
@@ -139,7 +165,7 @@ def bake(
     geometry.source_index = rows[index]
     lengths = lengths_m(geometry, settings.unit_m)
     parts = np.diff(geometry.part_offsets)
-    names = {code: WALL_KINDS[code] for code in KIND_BY_CLASS.values()}
+    names = {code: WALL_KINDS[code] for code in (*KIND_BY_CLASS.values(), CLIFF)}
 
     summarise = Figures(
         _wall_figures,
@@ -190,12 +216,12 @@ def _wall_figures(
         "by_kind_and_height_source": {
             names[k]: {
                 HEIGHT_SOURCES[s]: int(((k_of == k) & (s_of == s)).sum())
-                for s in (MEASURED, CLASS_DEFAULT)
+                for s in (UNKNOWN, MEASURED, CLASS_DEFAULT)
             }
             for k in names
         },
         "height_source": {
-            HEIGHT_SOURCES[s]: int((s_of == s).sum()) for s in (MEASURED, CLASS_DEFAULT)
+            HEIGHT_SOURCES[s]: int((s_of == s).sum()) for s in (UNKNOWN, MEASURED, CLASS_DEFAULT)
         },
         "polygons_as_outlines": int(as_outline[owned].sum()),
         "with_several_parts": int((parts[owned] > 1).sum()),

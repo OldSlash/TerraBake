@@ -246,7 +246,8 @@ def test_layers_and_workers_of_the_bake() -> None:
     layers = next(o for o in OPTIONS["bake"] if o.name == "layers")
     workers = next(o for o in OPTIONS["bake"] if o.name == "workers")
     assert layers.choices == tuple(BAKED_LAYERS)
-    assert len(layers.choices) == 9
+    assert len(layers.choices) == 10
+    assert layers.choices[-1] == "terrain_points"
     assert layers.default is None
     assert (workers.kind, workers.minimum, workers.default) == ("whole", 1, 1)
 

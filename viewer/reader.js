@@ -9,7 +9,8 @@ import { decompress } from './vendor/fzstd/index.mjs'
 
 export const FORMAT = 'citymap'
 export const FORMAT_VERSION = 0
-export const LAYER_NAMES = { 1: 'buildings', 2: 'segments', 3: 'water_areas', 4: 'water_lines', 5: 'green_areas', 6: 'trees', 7: 'walls', 8: 'land_use', 9: 'road_points' }
+export const LAYER_NAMES = { 1: 'buildings', 2: 'segments', 3: 'water_areas', 4: 'water_lines', 5: 'green_areas', 6: 'trees', 7: 'walls', 8: 'land_use', 9: 'road_points', 10: 'terrain_points' }
+export const TERRAIN_POINTS = 10
 // The line piece columns the segment, water line and wall layers may add, all four or none
 // (a tile file holds them in every line layer; a line layer without them holds lines that
 // were not cut). `line_key` is an unsigned 64-bit key, read as a BigInt; it and
@@ -27,7 +28,9 @@ export const LAYER_COLUMNS = {
   2: { class: 'int', subclass: 'int', spans: 'list', zs: 'list', oneway: 'bool', ...PIECE, node_vertex: 'list', node: 'list' },
   4: { ...PIECE },
   7: { height_dm: 'int', height_source: 'int', ...PIECE },
-  9: { marking: 'int' }
+  9: { marking: 'int' },
+  // terrain points: the stated elevation in decimetres above sea level, one value or none
+  10: { zs: 'list' }
 }
 export const HEIGHT_SOURCES = { 0: 'unknown', 1: 'measured', 2: 'floors', 3: 'class default', 4: 'fallback' }
 export const SEGMENT_KINDS = { 0: 'unknown', 1: 'road', 2: 'rail' }
@@ -39,11 +42,12 @@ export const SUBCLASSES = { 0: 'none', 1: 'link', 2: 'sidewalk', 3: 'crosswalk',
 export const SPAN_KINDS = { 1: 'bridge', 2: 'tunnel', 3: 'order', 4: 'width', 5: 'indoor', 6: 'covered' }
 export const GREEN_KINDS = { 0: 'unknown', 1: 'park', 2: 'grass', 3: 'forest' }
 export const LAND_USE_KINDS = {
-  0: 'other', 1: 'residential', 2: 'commercial', 3: 'industrial', 4: 'education', 5: 'medical', 6: 'religious', 7: 'cemetery', 8: 'sport', 9: 'playground', 10: 'plaza', 11: 'parking', 12: 'construction', 13: 'garden', 14: 'transport', 15: 'military', 16: 'entertainment', 17: 'agriculture', 18: 'shrub', 19: 'sand', 20: 'wetland'
+  0: 'other', 1: 'residential', 2: 'commercial', 3: 'industrial', 4: 'education', 5: 'medical', 6: 'religious', 7: 'cemetery', 8: 'sport', 9: 'playground', 10: 'plaza', 11: 'parking', 12: 'construction', 13: 'garden', 14: 'transport', 15: 'military', 16: 'entertainment', 17: 'agriculture', 18: 'shrub', 19: 'sand', 20: 'wetland', 21: 'rock', 22: 'scree', 23: 'glacier'
 }
+export const TERRAIN_POINT_KINDS = { 0: 'other', 1: 'peak', 2: 'saddle', 3: 'volcano', 4: 'hill', 5: 'cliff', 6: 'cave_entrance', 7: 'rock' }
 export const ROAD_POINT_KINDS = { 0: 'unknown', 1: 'crossing', 2: 'stop', 3: 'give_way' }
 export const MARKINGS = { 0: 'unknown', 1: 'none', 2: 'marked', 3: 'zebra', 4: 'ladder', 5: 'lines', 6: 'dashes', 7: 'dots', 8: 'surface', 9: 'other' }
-export const WALL_KINDS = { 0: 'unknown', 1: 'wall', 2: 'retaining_wall', 3: 'city_wall' }
+export const WALL_KINDS = { 0: 'unknown', 1: 'wall', 2: 'retaining_wall', 3: 'city_wall', 4: 'cliff' }
 export const WATER_LINE_KINDS = { 0: 'unknown', 1: 'river', 2: 'stream', 3: 'canal', 4: 'drain', 5: 'ditch', 6: 'other' }
 export const SPAN_FIELDS = 4
 // The road graph's columns of the segment layer, both or neither: per row the vertex of each
@@ -521,6 +525,7 @@ async function readGroup (buffer, metadata, info, known, pieces) {
         if (!Array.isArray(value) || value.some(v => !isInt(num(v)))) throw new CityFileError(`column ${name} is not a list of integers`, where)
         const list = value.map(num)
         if (name === 'spans') checkSpans(list, xs.length, where)
+        if (name === 'zs' && info.layer === TERRAIN_POINTS && list.length > 1) throw new CityFileError('a terrain point holds more than one elevation', where)
         if (name === 'zs' && list.length !== 0 && list.length !== xs.length) throw new CityFileError("a feature's heights are neither empty nor one per vertex", where)
         ;(pieces.columns[name] ||= []).push(list)
       } else if (type === 'u64') {

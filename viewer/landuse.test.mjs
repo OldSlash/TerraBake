@@ -4,7 +4,8 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { readCity } from './reader.js'
+import { readCity, LAND_USE_KINDS } from './reader.js'
+import { GROUND_COLOUR } from './drape.js'
 import { landUseGeometry, groupFeatures, surfaceClearance, LAND_USE_COLOURS, isSurface } from './landuse.js'
 import { placeTrees } from './green.js'
 import { ORDER } from './order.js'
@@ -63,6 +64,23 @@ test('groups in kind order; a cemetery keeps its hole; one colour for built land
   assert.ok(Math.abs(area - (100 * 100 - 60 * 40)) < 1e-3)
   assert.deepEqual(LAND_USE_COLOURS.residential, LAND_USE_COLOURS.commercial)
   assert.deepEqual(LAND_USE_COLOURS.commercial, LAND_USE_COLOURS.industrial)
+})
+
+test('scree above the forest: rock grey, scree a lighter grey, glacier white, every kind a colour', async () => {
+  for (const name of Object.values(LAND_USE_KINDS)) assert.ok(LAND_USE_COLOURS[name], name)
+  const grey = c => Math.max(...c) - Math.min(...c) <= 6
+  const { rock, scree, glacier, sand } = LAND_USE_COLOURS
+  assert.ok(grey(rock) && grey(scree))
+  assert.ok(scree.every((c, i) => c > rock[i]) && glacier.every((c, i) => c > scree[i]))
+  assert.ok(glacier.every(c => c >= 245))
+  assert.notDeepEqual(scree, sand)
+  assert.notDeepEqual(scree, GROUND_COLOUR)
+  const data = await readFile(join(here, '..', 'testdata', 'golden', 'terrain.city.parquet'))
+  const city = await readCity(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength))
+  const layer = city.layers.find(l => l.name === 'land_use')
+  const base = landUseGeometry(layer, all(layer), city.header.unit_m, false)
+  assert.deepEqual(colours(base), new Set([rock.join(), scree.join(), glacier.join()]))
+  assert.equal(landUseGeometry(layer, all(layer), city.header.unit_m, true).triangles, 0)
 })
 
 test('playground in forest: no tree on the playground, trees in the forest around it', async () => {

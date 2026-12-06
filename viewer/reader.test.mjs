@@ -4,13 +4,13 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { readCity, dumpCity, dumpValue, crc32, CityFileError, WALL_KINDS, HEIGHT_SOURCES, LAND_USE_KINDS, placeError, tileError, tileGridError, PIECE_COLUMNS, cutAnchorsError, cutAnchorsCountError, offGroundCutEnds, anchorlessRowsError, anchorlessRowsCountError } from './reader.js'
+import { readCity, dumpCity, dumpValue, crc32, CityFileError, WALL_KINDS, HEIGHT_SOURCES, LAND_USE_KINDS, LAYER_NAMES, LAYER_COLUMNS, TERRAIN_POINT_KINDS, placeError, tileError, tileGridError, PIECE_COLUMNS, cutAnchorsError, cutAnchorsCountError, offGroundCutEnds, anchorlessRowsError, anchorlessRowsCountError } from './reader.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const golden = join(here, '..', 'testdata', 'golden')
 const damagedDir = join(here, '..', 'testdata', 'damaged')
 const TILE_NAMES = ['tile_point', 'tile_grid', 'tile_handmade', 'tile_anchors']
-const NAMES = ['handmade', 'full', 'buildings', 'segments', 'water', 'green', 'walls', 'land_use', 'road_points', ...TILE_NAMES, 'joined', 'graph', 'tile_graph']
+const NAMES = ['handmade', 'full', 'buildings', 'segments', 'water', 'green', 'walls', 'land_use', 'road_points', 'terrain', ...TILE_NAMES, 'joined', 'graph', 'tile_graph']
 
 async function load (name) {
   const data = await readFile(join(golden, `${name}.city.parquet`))
@@ -219,7 +219,37 @@ test('road points read back, zebra and an unknown marking code, layer absent els
 
 test('a layer code no table holds is read as layer<code>', async () => {
   const city = await readCity(buffer(await load('full')))
-  assert.ok(city.layers.some(l => l.name === 'layer10' && l.code === 10))
+  assert.ok(city.layers.some(l => l.name === 'layer99' && l.code === 99))
+})
+
+test('terrain tables match the spec', () => {
+  assert.equal(LAYER_NAMES[10], 'terrain_points')
+  assert.deepEqual(LAYER_COLUMNS[10], { zs: 'list' })
+  assert.deepEqual(TERRAIN_POINT_KINDS, { 0: 'other', 1: 'peak', 2: 'saddle', 3: 'volcano', 4: 'hill', 5: 'cliff', 6: 'cave_entrance', 7: 'rock' })
+  assert.deepEqual([21, 22, 23].map(k => LAND_USE_KINDS[k]), ['rock', 'scree', 'glacier'])
+  assert.equal(WALL_KINDS[4], 'cliff')
+})
+
+test('terrain points read back in the whole-map block, a cliff and rock kinds, layer absent elsewhere', async () => {
+  const city = await readCity(buffer(await load('terrain')))
+  const points = city.layers.find(l => l.name === 'terrain_points')
+  assert.equal(points.code, 10)
+  assert.deepEqual([...points.kind], [1, 2])
+  assert.deepEqual([points.x[0], points.y[0]], [1200, -300])
+  assert.deepEqual(points.columns.zs, [[31900], []])
+  assert.deepEqual([...points.block], [-1, -1])
+  const walls = city.layers.find(l => l.name === 'walls')
+  assert.deepEqual([[...walls.kind], walls.columns.height_dm, walls.columns.height_source], [[4], [0], [0]])
+  const landUse = city.layers.find(l => l.name === 'land_use')
+  assert.deepEqual(Array.from(landUse.kind, k => LAND_USE_KINDS[k]), ['rock', 'scree', 'glacier'])
+  assert.ok(dumpCity(city).includes('feature 1 block -1 kind 2\nattr zs\n'))
+  const plain = await readCity(buffer(await load('walls')))
+  assert.equal(plain.layers.find(l => l.name === 'terrain_points'), undefined)
+})
+
+test('a terrain point with two elevations is refused, naming the row group', async () => {
+  const data = await readFile(join(damagedDir, 'terrain-two-elevations.city.parquet'))
+  await assert.rejects(readCity(buffer(new Uint8Array(data))), error => error instanceof CityFileError && error.message.includes('more than one elevation') && error.message.includes('row group 4 (layer terrain_points, block -1)'))
 })
 
 test('a file baked before the anchored system is refused, naming system', () => {

@@ -20,7 +20,7 @@ import { buildingGeometry, featuresBySquare, SOURCE_COLOURS } from './mesh.js'
 import { segmentGeometry, ribbonPieces, visibleIndex, hiddenIds, DECK_THICKNESS_M, LIGHT_DECK_THICKNESS_M } from './segments.js'
 import { greenGeometry, placeTrees, ribbonClearance, polygonClearance, TREE_HEIGHT_M, TREE_COLOUR, TRUNK_COLOUR } from './green.js'
 import { waterAreaGeometry, waterLineGeometry, WATER_LINE_WIDTH } from './water.js'
-import { wallGeometry } from './walls.js'
+import { cliffGeometry, wallGeometry } from './walls.js'
 import { landUseGeometry, surfaceClearance } from './landuse.js'
 import { ORDER } from './order.js'
 import { WATER_LINE_KINDS } from './reader.js'
@@ -813,7 +813,16 @@ function buildMap (layers, header, unit, origin, surface, params, extent, border
   }
   const walls = layerOf('walls')
   if (walls && layerDrawn(wanted, 'walls')) {
-    const built = wallGeometry(walls, Array.from({ length: walls.featureCount }, (_, f) => f), unit)
+    const every = Array.from({ length: walls.featureCount }, (_, f) => f)
+    // cliffs: a band on the ground, drawn like a flat layer
+    const cliffs = onGround(cliffGeometry(walls, every, unit))
+    if (cliffs.triangles) {
+      const mesh = new THREE.Mesh(geometryOf(cliffs), flatMaterial())
+      mesh.renderOrder = ORDER.cliffs
+      add(mesh)
+      result.geometryBytes += cliffs.positions.byteLength + cliffs.colours.byteLength + cliffs.index.byteLength
+    }
+    const built = wallGeometry(walls, every, unit)
     const data = surface && built.triangles ? liftToGround(built, surface) : built
     if (data.triangles) {
       const material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide })

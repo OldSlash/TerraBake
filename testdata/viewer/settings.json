@@ -1186,7 +1186,8 @@
      "trees",
      "walls",
      "land_use",
-     "road_points"
+     "road_points",
+     "terrain_points"
     ],
     "minimum": null,
     "may_be_none": true

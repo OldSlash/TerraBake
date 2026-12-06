@@ -13,6 +13,7 @@ from citybake.layers import (
     land_use,
     road_points,
     segments,
+    terrain_points,
     trees,
     walls,
     water_areas,
@@ -29,6 +30,7 @@ LAYERS: dict[str, ModuleType] = {
     walls.NAME: walls,
     land_use.NAME: land_use,
     road_points.NAME: road_points,
+    terrain_points.NAME: terrain_points,
 }
 
 

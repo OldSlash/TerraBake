@@ -5,9 +5,9 @@ size, the row group count, rows, list values and uncompressed size against the l
 the byte range and CRC-32 of each row group, the column types, the consistency of the
 lists, the line piece columns (all four or none, key and distance null together), a tile
 file's `tile` object and `extent_m`, a joined file's `tile_grid` object, its extent and
-its block edge, and `cut_anchors` against the segment layer's cut ends off the ground (when
-the segment layer is read whole). Any damage raises `CityFileError`, naming the row group
-where it can; no other exception leaves `read_city`.
+its block edge, `cut_anchors` against the segment layer's cut ends off the ground (when
+the segment layer is read whole), and at most one elevation per terrain point. Any damage
+raises `CityFileError`, naming the row group where it can; no other exception leaves `read_city`.
 
 The line piece columns `line_key` and `piece_start_dm` may be null: `LayerArrays.nulls`
 gives their null masks, and `line_key` is read as np.uint64 without passing through floating
@@ -44,6 +44,7 @@ from citymap.schema import (
     NULLABLE_COLUMNS,
     PIECE_NAMES,
     SPAN_FIELDS,
+    TERRAIN_POINTS,
     LayerColumn,
     anchorless_rows_count_error,
     anchorless_rows_error,
@@ -245,6 +246,8 @@ def _read_group(
         )
     if "spans" in lists:
         _check_spans(*lists["spans"], counts, where)
+    if "zs" in lists and info.layer == TERRAIN_POINTS and np.any(lists["zs"][0] > 1):
+        raise CityFileError("a terrain point holds more than one elevation", where)
     if "zs" in lists:
         _check_heights(lists["zs"][0], counts, where)
     if GRAPH_COLUMNS[0] in lists and GRAPH_COLUMNS[1] in lists:

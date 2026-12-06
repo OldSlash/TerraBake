@@ -30,8 +30,13 @@ LAYER_NAMES: dict[int, str] = {
     7: "walls",
     8: "land_use",
     9: "road_points",
+    10: "terrain_points",
 }
 LAYER_CODES = {name: code for code, name in LAYER_NAMES.items()}
+TERRAIN_POINTS = 10
+# Layers whose every feature lies in the whole-map block of a file that has one, whatever
+# block holds its vertex: they are few, and one row group costs less than one per block.
+WHOLE_MAP_LAYERS = (TERRAIN_POINTS,)
 
 ROLE_OUTER = 0
 ROLE_HOLE = 1
@@ -136,6 +141,10 @@ LAYER_COLUMNS: dict[int, tuple[LayerColumn, ...]] = {
     # road points: the kind of marking a crossing has (0 for stops and give-ways); the
     # point's kind (crossing, stop, give way) is the common column `kind`.
     9: (LayerColumn("marking", pa.uint8()),),
+    # terrain points: the elevation the data states, in decimetres above sea level, as the
+    # one value of `zs` (the segment layer's list type), or none; the point's kind is the
+    # common column `kind`.
+    10: (LayerColumn("zs", LIST_INT32),),
 }
 
 # The road graph's columns of the segment layer, both or neither: per row the vertex of
@@ -217,7 +226,7 @@ SPAN_FIELDS = 4  # kind, value, first vertex, last vertex
 GREEN_KINDS = {0: "unknown", 1: "park", 2: "grass", 3: "forest"}
 
 # Code table of the wall layer (its heights use the height source codes above)
-WALL_KINDS = {0: "unknown", 1: "wall", 2: "retaining_wall", 3: "city_wall"}
+WALL_KINDS = {0: "unknown", 1: "wall", 2: "retaining_wall", 3: "city_wall", 4: "cliff"}
 
 # Code table of the land use layer (it adds no column; the kind is the common column)
 LAND_USE_KINDS = {
@@ -242,6 +251,9 @@ LAND_USE_KINDS = {
     18: "shrub",
     19: "sand",
     20: "wetland",
+    21: "rock",
+    22: "scree",
+    23: "glacier",
 }
 
 # Code tables of the road point layer
@@ -257,6 +269,18 @@ MARKINGS = {
     7: "dots",
     8: "surface",
     9: "other",
+}
+
+# Code table of the terrain point layer (its elevation is `zs`)
+TERRAIN_POINT_KINDS = {
+    0: "other",
+    1: "peak",
+    2: "saddle",
+    3: "volcano",
+    4: "hill",
+    5: "cliff",
+    6: "cave_entrance",
+    7: "rock",
 }
 
 # Header fields the caller of the writer must give; the writer adds the rest.

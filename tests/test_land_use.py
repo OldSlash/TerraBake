@@ -159,11 +159,45 @@ def test_open_land_from_land() -> None:
     out = baked(rows)
     assert kinds_by_id(out, rows) == {
         "shrub": "shrub",
-        "rock": "sand",
+        "rock": "rock",
         "beach": "sand",
         "marsh": "wetland",
     }
     assert out.figures["skipped"] == {"not land use": 1}
+
+
+@pytest.mark.parametrize(
+    ("subtype", "cls", "kind"),
+    [
+        ("rock", "bare_rock", "rock"),
+        ("rock", "rock", "rock"),
+        ("rock", "stone", "rock"),
+        ("rock", "scree", "scree"),
+        ("rock", "shingle", "scree"),
+        ("rock", "boulder_field", "rock"),  # a class the table does not name
+        ("glacier", "glacier", "glacier"),
+        ("sand", "beach", "sand"),
+    ],
+)
+def test_rock_scree_and_glacier_by_class(subtype: str, cls: str, kind: str) -> None:
+    rows = [row("land", "a", box_m(100, 100, 300, 300), subtype, cls)]
+    assert kinds_by_id(baked(rows), rows) == {"a": kind}
+
+
+def test_terrain_points_and_lines_are_not_drops_of_land_use() -> None:
+    lon, lat = PROJECTION.inverse(np.array([100.0, 300.0]), np.array([100.0, 100.0]))
+    edge = LineString(zip(lon, lat, strict=True))
+    rows = [
+        row("land", "peak", point_m(50, 50), "physical", "peak"),
+        row("land", "stone", point_m(60, 60), "rock", "stone"),
+        row("land", "cliff", edge, "physical", "cliff"),
+        row("land", "rock-line", edge, "rock", "bare_rock"),
+        row("land", "ice-line", edge, "glacier", "glacier"),  # not a terrain subtype: dropped
+    ]
+    out = baked(rows)
+    assert out.geometry.feature_count == 0
+    assert out.read == 1 and out.dropped["line"] == 1 and out.dropped["point"] == 0
+    assert out.figures["skipped"] == {"as terrain points and walls": 4}
 
 
 def test_a_track_given_as_a_line_is_dropped_and_counted() -> None:

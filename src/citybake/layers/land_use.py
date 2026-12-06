@@ -1,9 +1,12 @@
 """The `land_use` layer: what the ground between buildings is used for, one kind per use.
 
 Sources: every `land_use` feature the green layer does not take (it keeps the subtype park
-and the class grass), the `land` subtypes shrub, sand, rock and wetland, and the parking
-polygons of `infrastructure` (subtype transit, class parking). Other rows of those types
-are skipped and not counted. Points and lines of a kept kind are dropped and counted. Each
+and the class grass), the `land` subtypes shrub, sand, wetland, rock (kind scree for the
+classes scree and shingle, rock for any other) and glacier, and the parking polygons of
+`infrastructure` (subtype transit, class parking). Other rows of those types are skipped and
+not counted. Points and lines of `land` subtypes physical and rock are left to the terrain
+point and wall layers and not counted; other points and lines of a kept kind are dropped
+and counted. Each
 polygon is repaired, rounded at full detail and given whole with its kind; each tile merges
 the pieces of each kind on its own, never with another kind, and simplifies them with the
 land use tolerance (`citybake.tiles.clip`). A merged polygon is credited to every input
@@ -54,6 +57,7 @@ DROP_REASONS = (DROP_POINT, DROP_LINE, DROP_WRONG_TYPE, DROP_INVALID)
 K = {name: code for code, name in LAND_USE_KINDS.items()}
 GREEN = -1  # left to the green layer
 SKIP = -2  # not a land use kind
+TERRAIN = -3  # a point or line of `land` physical or rock: the terrain point and wall layers'
 
 # land use subtypes that give one kind whatever the class
 BY_SUBTYPE: dict[str, int] = {
@@ -87,9 +91,19 @@ DEVELOPED: dict[str, int] = {
 LAND: dict[str, int] = {
     "shrub": K["shrub"],
     "sand": K["sand"],
-    "rock": K["sand"],
+    "rock": K["rock"],
     "wetland": K["wetland"],
+    "glacier": K["glacier"],
 }
+SCREE_CLASSES = ("scree", "shingle")  # classes of `land` subtype rock of kind scree
+TERRAIN_SUBTYPES = ("physical", "rock")  # whose points and lines other layers take
+
+
+def land_kind(subtype: object, cls: object) -> int:
+    """The kind of a `land` feature, SKIP for a subtype of no land use kind."""
+    if subtype == "rock" and cls in SCREE_CLASSES:
+        return K["scree"]
+    return LAND.get(subtype, SKIP) if isinstance(subtype, str) else SKIP
 
 
 def land_use_kind(subtype: object, cls: object) -> int:
@@ -115,7 +129,7 @@ def kinds_of(raw: RawLayer) -> np.ndarray:
         if t == "land_use":
             kind[n] = land_use_kind(st, c)
         elif t == "land":
-            kind[n] = LAND.get(st, SKIP) if isinstance(st, str) else SKIP
+            kind[n] = land_kind(st, c)
         elif t == "infrastructure" and st == "transit" and c == "parking":
             kind[n] = K["parking"]
     return kind
@@ -130,10 +144,23 @@ def bake(
         types = shapely.get_type_id(geometries)
     with timer.step("filter"):
         kind = kinds_of(raw)
-        candidate = kind >= 0
         polygon = np.isin(types, (POLYGON, MULTIPOLYGON))
         line = np.isin(types, (LINESTRING, MULTILINESTRING))
         point = np.isin(types, (0, 4))
+        land_type = raw.text("raw_type") if "raw_type" in raw.values else None
+        terrain = (
+            np.array(
+                [
+                    t == "land" and st in TERRAIN_SUBTYPES
+                    for t, st in zip(land_type, raw.text("subtype"), strict=True)
+                ],
+                dtype=bool,
+            )
+            if land_type is not None
+            else np.zeros(raw.rows, dtype=bool)
+        )
+        kind[terrain & (line | point)] = TERRAIN
+        candidate = kind >= 0
         reasons[candidate] = KEPT
         reasons[candidate & ~polygon & ~line & ~point] = DROP_WRONG_TYPE
         reasons[candidate & line] = DROP_LINE
@@ -166,7 +193,13 @@ def bake(
     )
     skipped = np.array(
         [
-            "as green" if k == GREEN else "not land use" if k == SKIP else None
+            "as green"
+            if k == GREEN
+            else "not land use"
+            if k == SKIP
+            else "as terrain points and walls"
+            if k == TERRAIN
+            else None
             for k in kind.tolist()
         ],
         dtype=object,

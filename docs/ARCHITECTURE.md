@@ -103,7 +103,7 @@ checks by reading the imports of every module.
   joined features put into blocks),
   `layers/` (one module per layer: `buildings`, `segments`, `water_areas` and `water_lines`,
   the last two sharing their rules in `water`; `green_areas`; `trees`; `walls`; `land_use`;
-  `road_points`; `whole` holds the steps that finish lines and polygons whole), `errors`. A
+  `road_points`; `terrain_points`; `whole` holds the steps that finish lines and polygons whole), `errors`. A
   layer gives whole features: lines simplified, rounded and cleaned whole with their spans
   and heights; polygons repaired and rounded at full detail, unsimplified and unmerged;
   buildings and points finished. It gives, for every raw row, its outcome (not taken, given
@@ -332,9 +332,11 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   or trail ribbon (its half width), on water or in a building (grids of edges and
   polygons). Trees are one `InstancedMesh` of a cone on a trunk, 8 m tall at size 1. The
   rule has no second copy; the viewer's tests pin the candidates of a few cells as fixed
-  numbers. The mapped trees of the `trees` layer are read but not drawn.
+  numbers. The mapped trees of the `trees` layer are read but not drawn, and so are the
+  points of the `terrain_points` layer.
 - `landuse.js`: land use as flat surfaces with holes open, one colour per kind
-  (residential, commercial and industrial share one), in two meshes: the base kinds
+  (residential, commercial and industrial share one; rock grey, scree a lighter grey,
+  glacier white), in two meshes: the base kinds
   under park, grass and forest, the surface kinds (sport, playground, plaza, parking)
   over the forest; within a mesh a higher kind code is drawn later. The viewer leaves
   out a template tree on a surface kind whether land use is drawn or not.
@@ -343,7 +345,8 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   every vertex (a closed line joins its last edge to its first). As wide as the kind's
   width in a table of the viewer (wall 0.4 m, retaining wall 0.8 m, city wall 2.5 m);
   stone for city walls, concrete otherwise; flat-shaded like the buildings, all in one
-  draw.
+  draw. A cliff is no body: it is a dark rock-coloured band 2 m wide lying on the ground
+  along its line, a flat layer cut to the terrain when there is one, in one draw of its own.
 - `mesh.js`: the building meshes, pure functions tested under Node. Each building is its
   outline extruded from its lower height to its height: two triangles per ring edge for
   the walls (holes get inner walls) and a flat roof triangulated with its holes left
@@ -564,7 +567,7 @@ fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all M
   stencil buffer (the renderer is created with one); then the ground, with polygon offset,
   writing depth wherever the stencil is not 1, so nothing below the ground shows except
   in a trench; then the base kinds of land use, park and grass, forest, the surface
-  kinds of land use, water polygons and water lines, and the ground ribbons, all
+  kinds of land use, the cliff bands, water polygons and water lines, and the ground ribbons, all
   without writing depth (the table is `order.js`); then the ghost tunnels when shown; then
   buildings, walls, decks, ramps, trenches, portals and piers with the depth buffer. A ray that
   meets the ground cannot meet anything behind it, so flat layers need only an order
@@ -733,20 +736,30 @@ layers.
 - Layers and their codes: 1 `buildings`, 2 `segments` (roads and rail), 3 `water_areas`,
   4 `water_lines`, 5 `green_areas` (kind 1 park, 2 grass, 3 forest), 6 `trees` (the trees
   the data maps one by one, one vertex each, kind 0), 7 `walls`
-  (kind 1 wall, 2 retaining wall, 3 city wall; lines, a wall mapped as an area as its
-  rings' outlines; `height_dm` and `height_source` with the building layer's types),
+  (kind 1 wall, 2 retaining wall, 3 city wall, 4 cliff; lines, a wall mapped as an area as
+  its rings' outlines; `height_dm` and `height_source` with the building layer's types; a
+  cliff has height 0 and source 0, its height being the terrain's),
   8 `land_use` (polygons with holes, no column of its own; kinds 0 other, 1 residential,
   2 commercial, 3 industrial, 4 education, 5 medical, 6 religious, 7 cemetery, 8 sport,
   9 playground, 10 plaza, 11 parking, 12 construction, 13 garden, 14 transport,
-  15 military, 16 entertainment, 17 agriculture, 18 shrub, 19 sand, 20 wetland),
+  15 military, 16 entertainment, 17 agriculture, 18 shrub, 19 sand, 20 wetland, 21 rock,
+  22 scree, 23 glacier),
   9 `road_points` (one vertex each; kinds 1 crossing, 2 stop, 3 give way; column
   `marking`: 0 unknown, 1 none, 2 marked without a stated kind, 3 zebra, 4 ladder,
-  5 lines, 6 dashes, 7 dots, 8 surface, 9 other). The
+  5 lines, 6 dashes, 7 dots, 8 surface, 9 other), 10 `terrain_points` (one vertex each;
+  kinds 0 other, 1 peak, 2 saddle, 3 volcano, 4 hill, 5 cliff, 6 cave entrance, 7 rock;
+  column `zs`, a list of integers holding the elevation the data states in decimetres
+  above sea level, or empty when it states none; both readers refuse a terrain point whose
+  `zs` holds more than one value, naming the row group). In a file with a whole-map block
+  every terrain point lies in it, whatever block holds its vertex, so that a reader finds
+  all of them in one row group; a tile file holds them in its one block. The
   header holds no grid of template trees; that grid is the viewer's. Height source
   codes, for buildings and walls: 0 unknown, 1 measured, 2 floors, 3 class default,
   4 fallback. A layer column is an
-  integer, a boolean, or a list of integers (the segments' `spans` and `zs`); the dump
-  prints a list as its values in order. Segments carry, besides class, subclass and
+  integer, a boolean, or a list of integers (the segments' `spans` and `zs`, the terrain
+  points' `zs`); the dump prints a list as its values in order, an empty one as the
+  column's name alone. `zs` means a height above the ground per vertex in the segment
+  layer and an elevation above sea level, one value or none, in the terrain point layer. Segments carry, besides class, subclass and
   spans (kinds 1 bridge, 2 tunnel, 3 order, 4 width, 5 indoor, 6 covered), the height of
   every vertex in decimetres (`zs`, empty when every height is 0) and a one-way flag
   (`oneway`). With the road graph they also carry `node_vertex` and `node` (lists of
@@ -845,7 +858,7 @@ layers.
   release and licence of the tiles, the tool that joined them, and an attribution line
   built from the joined features. What the join does per layer:
 
-  - buildings, trees and road points are copied from their tiles;
+  - buildings, trees, road points and terrain points are copied from their tiles;
   - lines: a row without a key is copied; the pieces of one key are taken in order of
     distance; a piece ending on a cut and the next starting with the same code at the same
     point and height are joined (a point added by the cut, code 1, dropped; a vertex on the
@@ -871,11 +884,12 @@ layers.
     group whose union fails or gives an invalid ring is kept as its pieces and counted; a
     piece with no shared stretch is copied.
 
-  Then every layer's features go into blocks of `block_m` counted from the origin and into
+  Then every layer's features go into blocks of `block_m` counted from the origin (every
+  terrain point into the whole-map block, `citymap.schema.WHOLE_MAP_LAYERS`) and into
   the format's order; ties of the Morton order, which the format breaks by Overture id, are
   broken by the first piece of each feature in the order of the tiles (by j, then i) and of
-  the rows in a tile. A building, tree or road point lies in the tile of its box centre or
-  vertex, so features of equal centres come from one tile, whose order breaks ties by
+  the rows in a tile. A building, tree, road point or terrain point lies in the tile of its
+  box centre or vertex, so features of equal centres come from one tile, whose order breaks ties by
   Overture id.
 
   Credits come from the tiles' side files of sources: a joined feature credits every
@@ -894,7 +908,7 @@ layers.
   `columns`): per line layer every key with the last tile holding a piece of it, and per
   polygon layer the groups of pieces sharing border stretches with each group's root (its
   smallest row) and last tile (about 16 bytes per keyed piece, plus the border stretches).
-  Pass 2 reads the tiles again, whole: a building, tree or road point, an uncut line and a
+  Pass 2 reads the tiles again, whole: a building, tree, road point or terrain point, an uncut line and a
   polygon alone in its group is final at once; the pieces of a key or a group wait in
   memory, with their rows, sources and ids, until the group's last tile is read, and are
   then joined by the rules above (`citybake.tiles.join`: `join_line_keys`,
@@ -1562,13 +1576,16 @@ of an area exists only as the join of its tiles.
   feature of one vertex, kind 0, written whenever the bake includes the layer; each point
   goes to the tile that owns it. An area whose data has no tree points (Kamikōchi) gets the
   layer with no features.
-- **Walls** (`citybake.layers.walls`, reading `infrastructure`): barriers of class wall,
-  retaining wall and city wall;
-  other infrastructure is skipped and not counted, points are dropped. A polygon becomes
+- **Walls** (`citybake.layers.walls`, reading `infrastructure` and `land`): barriers of
+  class wall, retaining wall and city wall, and `land` of subtype physical and class cliff
+  (kind 4 cliff, the line along the top of a rock wall);
+  other rows of both types are skipped and not counted, wall points are dropped, cliff
+  points are the terrain point layer's and are not counted here. A polygon becomes
   its rings' outlines; lines are simplified whole with `[walls] tolerance_m`; the tiles cut them.
   The height is the data's where it is above 0, otherwise the kind's height from
   `[walls]`; where a wall stands never changes it, so the palace and castle walls, mapped
-  as retaining walls without a height, are as low as any retaining wall.
+  as retaining walls without a height, are as low as any retaining wall. A cliff has
+  height 0 and source unknown whatever its data states: its height is the terrain's.
 - **Land use** (`citybake.layers.land_use`, reading `land_use`, `land` and
   `infrastructure`): every land use feature the green layer does not take (it keeps
   the subtype park and the class grass), by a table of subtype and class: residential;
@@ -1579,9 +1596,12 @@ of an area exists only as the join of its tiles.
   plaza; horticulture as garden; transportation as transport; military;
   entertainment and campground as entertainment; agriculture and aquaculture as
   agriculture; any other subtype as kind 0, listed in the report. From `land` the
-  subtypes shrub, sand and rock (as sand) and wetland; from `infrastructure` the
+  subtypes shrub, sand, wetland, rock (scree for the classes scree and shingle, rock
+  otherwise) and glacier; from `infrastructure` the
   parking polygons (transit, parking). Other rows are skipped and not counted; points
-  and lines of a kept kind are dropped. Each polygon is repaired and rounded whole with its
+  and lines of a kept kind are dropped, except the points and lines of `land` subtypes
+  physical and rock, which belong to the terrain point and wall layers and are neither
+  taken nor counted here. Each polygon is repaired and rounded whole with its
   kind; each tile merges each kind on its own and simplifies it with `[tolerance_m]
   land_use` (2.0 m when left out); a pitch inside a school is two features.
 - **Road points** (`citybake.layers.road_points`, reading `infrastructure`): points of
@@ -1595,6 +1615,16 @@ of an area exists only as the join of its tiles.
   using the first part of a value with `;`; stops and give-ways have marking 0. The
   report gives rows read by class, points written by kind, crossings by marking and the
   `crossing:markings` values counted as other.
+- **Terrain points** (`citybake.layers.terrain_points`, reading `land`): the points of
+  subtype physical by class (peak, saddle, volcano, hill, cliff, cave entrance: kinds 1
+  to 6; any other class kind 0, counted by class) and every point of subtype rock (kind
+  7), one vertex each; lines and polygons of these subtypes are the wall and land use
+  layers' and other rows of `land` are skipped, neither counted. The stated `elevation`
+  (whole metres above sea level in the data) becomes the one value of `zs` in decimetres,
+  halves away from zero; a point without one has an empty `zs`. Nothing is read from the
+  terrain file. Each point goes to the tile that owns it. The report gives rows read by
+  subtype and class, points written by kind, those with an elevation by kind and in all,
+  and the classes of kind 0.
 - **Attribution**: `citybake_cli/attribution.toml` mirrors Overture's attribution page
   (address and date read are in it), keyed by the dataset names found in `sources`. Each
   tile's credit line is Overture with its release, then each dataset its own features'
@@ -1621,8 +1651,8 @@ of an area exists only as the join of its tiles.
   dropped, their area and perimeter, the tiles' area, and whether the areas are consistent:
   the polygons in the tiles cover no more than their inputs, give or take their perimeter
   times the tolerance, and no more than the tiles; for the green layer also the forest source
-  and level and forest over park or grass); the tree, wall, land use and road point figures
-  as before (read by class, subtype or geometry type, written and dropped by reason, wall
+  and level and forest over park or grass); the tree, wall, land use, road point and
+  terrain point figures as before (read by class, subtype or geometry type, written and dropped by reason, wall
   lengths by kind, the subtypes and classes of land use kind 0, crossings by marking and the
   `crossing:markings` values counted as other); sizes summed over the tiles (per layer and
   column, raw and stored, header bytes, bytes per building, building vertex, line vertex and
@@ -2207,8 +2237,12 @@ the reference), of planar length in degrees, and of length in the area's project
   `handmade.city.parquet`, assembled byte by byte from the spec by
   `tests/handmade_parquet.py` without pyarrow or the writer, and `full.city.parquet`,
   written by the writer, covering every header field, holes, several outer rings, the
-  whole-map block, an unknown code and an unknown layer. A test fails when the writer's
-  bytes for the golden city change: that is a format change and goes through the spec.
+  whole-map block, an unknown code and an unknown layer (code 99), and
+  `terrain.city.parquet`, written by the writer: a peak with an elevation and a saddle
+  without one in the whole-map block, a cliff in the wall layer and a land use polygon of
+  each of the kinds rock, scree and glacier, with a damaged variant in `testdata/damaged/`
+  whose terrain point holds two elevations. A test fails when the writer's
+  bytes for a golden city change: that is a format change and goes through the spec.
 - Golden tile files in `testdata/golden/`, each with its dump written by hand:
   `tile_point.city.parquet` (the point-mode tile (−2, −3) of 1 000 m) and
   `tile_grid.city.parquet` (the grid-mode tile (3, −4) of 500 m in strip 139, south of the
