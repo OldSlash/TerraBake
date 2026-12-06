@@ -5,9 +5,10 @@ system: a feature's block has column floor(x / B) and row floor(y / B) of the ce
 bounding box, in units. The grid starts at the block of the extent's south-west corner
 (`BlockGrid.first`, the header's `block_min`); a block's index is
 (row - first row) * columns + (column - first column). Each feature goes whole into its
-block; a feature wider or taller than a block goes into the block of the whole map
-(index -1). Blocks follow the Morton curve of their column and row counted from the first
-block, the whole-map block last; inside a block features follow the Morton curve of their
+block; a feature wider or taller than a block, and every feature of a layer the format
+keeps whole (terrain points), goes into the block of the whole map (index -1). Blocks
+follow the Morton curve of their column and row counted from the first block, the
+whole-map block last; inside a block features follow the Morton curve of their
 box centre's offset from the block's corner, ties broken by a stable key (the Overture id).
 """
 
@@ -84,17 +85,18 @@ class BlockGrid:
 
 
 def assign_blocks(
-    geometry: FlatGeometry, grid: BlockGrid
+    geometry: FlatGeometry, grid: BlockGrid, whole_map: bool = False
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Per feature: block index (-1 for the whole map), block column and row counted from
     the grid's first block, and the box centre. A centre that rounding put just past the
-    extent's edge stays in the edge's block."""
+    extent's edge stays in the edge's block. With `whole_map` every feature goes into the
+    whole-map block (a layer of `citymap.schema.WHOLE_MAP_LAYERS`)."""
     cx, cy, width, height = box_extents(geometry)
     b = grid.block_units
     c0, r0 = grid.first
     bx = np.clip(cx // b - c0, 0, grid.columns - 1)
     by = np.clip(cy // b - r0, 0, grid.rows - 1)
-    whole = (width > b) | (height > b)
+    whole = (width > b) | (height > b) | whole_map
     index = np.where(whole, WHOLE_MAP, by * grid.columns + bx)
     bx = np.where(whole, 0, bx)
     by = np.where(whole, 0, by)

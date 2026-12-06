@@ -1,13 +1,17 @@
 // Walls as thin bodies standing on the ground along their lines: a top at the wall's
 // height, two sides down to the ground and, at the ends of an open line, two end faces.
 // As wide as the kind's width in the table below; stone for city walls, concrete
-// otherwise. All walls go into one geometry. Pure functions over the reader's arrays, so
+// otherwise. All walls go into one geometry. Cliffs are not bodies: each is a dark band
+// 2 m wide lying on the ground along its line, drawn with the flat layers. Pure functions over the reader's arrays, so
 // they are tested under Node.
 
-import { CONCRETE, miters, newBuffer, pack } from './segments.js'
+import { CONCRETE, lineRibbon, miters, newBuffer, pack } from './segments.js'
 import { WALL_KINDS } from './reader.js'
 
 export const STONE = [168, 160, 144]
+// A cliff is no body: a dark rock band on the ground along its line
+export const CLIFF_COLOUR = [96, 92, 88]
+export const CLIFF_WIDTH_M = 2
 // Width in metres per wall kind: starting values, judged from pictures
 export const WALL_WIDTH_M = { unknown: 0.4, wall: 0.4, retaining_wall: 0.8, city_wall: 2.5 }
 
@@ -67,11 +71,15 @@ function body (buffer, xs, ys, half, height, colour, ends = [true, true]) {
   }
 }
 
-/** The bodies of the given walls: { positions, colours, index, triangles, walls }. */
+const isCliff = (layer, f) => WALL_KINDS[layer.kind[f]] === 'cliff'
+
+/** The bodies of the given walls, cliffs left out: { positions, colours, index, triangles,
+ * walls }. */
 export function wallGeometry (layer, features, unit) {
   const buffer = newBuffer()
   let walls = 0
   for (const f of features) {
+    if (isCliff(layer, f)) continue
     const height = layer.columns.height_dm ? layer.columns.height_dm[f] / 10 : 0
     if (!(height > 0)) continue
     const { width, colour } = wallStyle(layer, f)
@@ -91,4 +99,29 @@ export function wallGeometry (layer, features, unit) {
     walls++
   }
   return { ...pack(buffer), walls }
+}
+
+/** The cliffs among the given walls as flat bands on the plane, CLIFF_WIDTH_M wide along
+ * each part: { positions, colours, index, triangles, cliffs }. Drawn like a flat layer:
+ * cut to the ground when there is terrain, without writing depth. */
+export function cliffGeometry (layer, features, unit) {
+  const buffer = newBuffer()
+  let cliffs = 0
+  for (const f of features) {
+    if (!isCliff(layer, f)) continue
+    for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
+      const xs = []
+      const ys = []
+      for (let v = layer.vertexOffsets[p]; v < layer.vertexOffsets[p + 1]; v++) {
+        const x = layer.x[v] * unit
+        const y = layer.y[v] * unit
+        if (xs.length && x === xs[xs.length - 1] && y === ys[ys.length - 1]) continue
+        xs.push(x)
+        ys.push(y)
+      }
+      if (xs.length >= 2) lineRibbon(buffer, xs, ys, CLIFF_WIDTH_M / 2, 0, CLIFF_COLOUR)
+    }
+    cliffs++
+  }
+  return { ...pack(buffer), cliffs }
 }

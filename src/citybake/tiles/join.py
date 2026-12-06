@@ -2,7 +2,8 @@
 
 What the join does per layer:
 
-- Buildings, trees and road points (codes 1, 6, 9) are copied: each lies in one tile.
+- Buildings, trees, road points and terrain points (codes 1, 6, 9, 10) are copied: each lies
+  in one tile.
 - Lines (segments, water lines, walls; codes 2, 4, 7). A row without a key is a line that was
   not cut and is copied. The pieces of one key are taken in order of distance. Where a piece
   ends on a cut (code 1 or 2) and the next starts with the same code at the same point and
@@ -37,7 +38,8 @@ Every joined feature lists the input rows it was made from, numbered over the ti
 order they are given and then by row, so that the caller can credit it and give its id.
 
 Blocks: the joined features of a layer go into the blocks of the file's block grid by the
-centre of their bounding box, and into the format's order (`citybake.blocks`); ties, which
+centre of their bounding box (terrain points all into the whole-map block), and into the
+format's order (`citybake.blocks`); ties, which
 the format breaks by Overture id, are broken by the first input row of each feature in the
 order of the tiles. A building, tree or road point lies in the tile holding the centre of its
 box, so features of equal centres come from one tile, whose order already breaks ties by
@@ -74,7 +76,14 @@ from citybake.geometry import (
 from citybake.tiles.cut import CUT_ADDED, CUT_NONE, merge_spans
 from citybake.tiles.tiling import BUILDING_LAYERS, LINE_LAYERS, POINT_LAYERS, POLYGON_LAYERS
 from citymap import LayerArrays, ListValues
-from citymap.schema import GRAPH_COLUMNS, LAYER_NAMES, NULLABLE_COLUMNS, PIECE_NAMES, SPAN_FIELDS
+from citymap.schema import (
+    GRAPH_COLUMNS,
+    LAYER_NAMES,
+    NULLABLE_COLUMNS,
+    PIECE_NAMES,
+    SPAN_FIELDS,
+    WHOLE_MAP_LAYERS,
+)
 
 GRID_SIZE = 1.0  # the unit grid for GEOS
 PART_DISTANCE_DM = 1.0  # how far a next part's distance may fall short of the end before
@@ -862,7 +871,7 @@ def block_keys(
         y=np.asarray(layer.y, dtype=np.int64),
         roles=np.asarray(layer.roles, dtype=np.uint8),
     )
-    index, bx, by, cx, cy = assign_blocks(geometry, grid)
+    index, bx, by, cx, cy = assign_blocks(geometry, grid, layer.code in WHOLE_MAP_LAYERS)
     whole, code, local = order_keys(index, bx, by, cx, cy, grid)
     return np.asarray(index, dtype=np.int64), whole, code, local
 
@@ -880,7 +889,7 @@ def in_blocks(
         y=np.asarray(layer.y, dtype=np.int64),
         roles=np.asarray(layer.roles, dtype=np.uint8),
     )
-    index, bx, by, cx, cy = assign_blocks(geometry, grid)
+    index, bx, by, cx, cy = assign_blocks(geometry, grid, layer.code in WHOLE_MAP_LAYERS)
     order = sort_order(index, bx, by, cx, cy, grid, np.asarray(ties, dtype=np.int64))
     out = take_layer(layer, order)
     out.block = np.asarray(index, dtype=np.int64)[order]

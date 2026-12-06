@@ -27,7 +27,15 @@ from citymap import (
     read_city,
 )
 from citymap.dump import dump_value
-from citymap.schema import HEADER_KEY, HEIGHT_SOURCES, LAND_USE_KINDS, LAYER_NAMES, WALL_KINDS
+from citymap.schema import (
+    HEADER_KEY,
+    HEIGHT_SOURCES,
+    LAND_USE_KINDS,
+    LAYER_COLUMNS,
+    LAYER_NAMES,
+    TERRAIN_POINT_KINDS,
+    WALL_KINDS,
+)
 from golden_cities import (
     DAMAGED,
     GOLDEN,
@@ -47,10 +55,12 @@ from golden_cities import (
     segments_bytes,
     segments_city,
     spans_outside_bytes,
+    terrain_bytes,
     tile_graph_bytes,
     tile_grid_bytes,
     tile_handmade_bytes,
     tile_point_bytes,
+    two_elevations_bytes,
     walls_bytes,
     water_bytes,
 )
@@ -65,6 +75,7 @@ GOLDEN_NAMES = [
     "walls",
     "land_use",
     "road_points",
+    "terrain",
     "tile_point",
     "tile_grid",
     "tile_handmade",
@@ -111,9 +122,9 @@ def test_hand_built_city_reads_back_with_every_header_fact() -> None:
     ):
         assert key in city.header
     assert city.header["license"] == "ODbL-1.0"
-    assert list(city.layers) == ["buildings", "segments", "layer10"]
+    assert list(city.layers) == ["buildings", "segments", "layer99"]
     for written in layers:
-        name = {1: "buildings", 2: "segments", 10: "layer10"}[written.code]
+        name = {1: "buildings", 2: "segments", 99: "layer99"}[written.code]
         assert same_layer(city.layers[name], written)
 
 
@@ -172,6 +183,7 @@ def test_writer_bytes_for_the_golden_cities_do_not_change() -> None:
     assert walls_bytes() == (GOLDEN / "walls.city.parquet").read_bytes()
     assert land_use_bytes() == (GOLDEN / "land_use.city.parquet").read_bytes()
     assert road_points_bytes() == (GOLDEN / "road_points.city.parquet").read_bytes()
+    assert terrain_bytes() == (GOLDEN / "terrain.city.parquet").read_bytes()
     assert tile_point_bytes() == (GOLDEN / "tile_point.city.parquet").read_bytes()
     assert tile_grid_bytes() == (GOLDEN / "tile_grid.city.parquet").read_bytes()
     assert joined_bytes() == (GOLDEN / "joined.city.parquet").read_bytes()
@@ -245,6 +257,70 @@ def test_zebra_and_unknown_marking_in_the_dump() -> None:
     first = lines.index("layer road_points 9 7")
     assert lines[first + 1 : first + 3] == ["feature 0 block 0 kind 1", "attr marking 3"]
     assert "attr marking 12" in lines
+
+
+def test_terrain_tables_match_the_spec() -> None:
+    assert LAYER_NAMES[10] == "terrain_points"
+    # the elevation in the segment layer's list column `zs`, and no other column
+    segment_zs = next(c for c in LAYER_COLUMNS[2] if c.name == "zs")
+    assert LAYER_COLUMNS[10] == (segment_zs,)
+    assert TERRAIN_POINT_KINDS == {
+        0: "other",
+        1: "peak",
+        2: "saddle",
+        3: "volcano",
+        4: "hill",
+        5: "cliff",
+        6: "cave_entrance",
+        7: "rock",
+    }
+    assert {k: LAND_USE_KINDS[k] for k in (19, 20, 21, 22, 23)} == {
+        19: "sand",
+        20: "wetland",
+        21: "rock",
+        22: "scree",
+        23: "glacier",
+    }
+    assert sorted(LAND_USE_KINDS) == list(range(24))
+    assert WALL_KINDS == {0: "unknown", 1: "wall", 2: "retaining_wall", 3: "city_wall", 4: "cliff"}
+
+
+def test_terrain_points_read_back_and_layer_absent() -> None:
+    city = read_city(GOLDEN / "terrain.city.parquet")
+    points = city.layers["terrain_points"]
+    assert points.code == 10 and points.kind.tolist() == [1, 2]
+    assert np.diff(points.part_offsets).tolist() == [1, 1]
+    assert (int(points.x[0]), int(points.y[0])) == (1200, -300)
+    assert points.lists["zs"].of(0).tolist() == [31900]  # 3 190 m
+    assert points.lists["zs"].of(1).tolist() == []  # no elevation stated
+    # both in the whole-map block, one row group, whatever block holds their vertex
+    assert points.block.tolist() == [-1, -1]
+    assert [(g.layer, g.block) for g in city.row_groups if g.layer == 10] == [(10, -1)]
+    assert "terrain_points" not in read_city(GOLDEN / "walls.city.parquet").layers
+
+
+def test_saddle_without_an_elevation_in_the_dump() -> None:
+    lines = dump(read_city(GOLDEN / "terrain.city.parquet")).splitlines()
+    first = lines.index("layer terrain_points 10 2")
+    assert lines[first + 5 : first + 7] == ["feature 1 block -1 kind 2", "attr zs"]
+
+
+def test_cliff_and_rock_kinds_read_back() -> None:
+    city = read_city(GOLDEN / "terrain.city.parquet")
+    walls = city.layers["walls"]
+    assert walls.kind.tolist() == [4]
+    assert walls.columns["height_dm"].tolist() == [0]
+    assert walls.columns["height_source"].tolist() == [0]
+    names = [LAND_USE_KINDS[k] for k in city.layers["land_use"].kind.tolist()]
+    assert names == ["rock", "scree", "glacier"]
+
+
+def test_terrain_point_with_two_elevations_is_refused() -> None:
+    data = (DAMAGED / "terrain-two-elevations.city.parquet").read_bytes()
+    assert data == two_elevations_bytes()
+    with pytest.raises(CityFileError, match="more than one elevation") as error:
+        read_city(data)
+    assert "row group 4 (layer terrain_points, block -1)" in str(error.value)
 
 
 def test_cemetery_read_back() -> None:

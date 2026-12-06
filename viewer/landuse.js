@@ -1,7 +1,8 @@
 // Land use as flat surfaces with their holes open, one colour per kind, in two groups:
 // the base kinds lie under park, grass and forest; the surface kinds (sport, playground,
 // plaza, parking) over them. Within a group a higher kind code is drawn later. Residential,
-// commercial and industrial share one colour. Pure functions over the reader's arrays, so
+// commercial and industrial share one colour; rock is grey, scree a lighter grey, glacier
+// white. Pure functions over the reader's arrays, so
 // they are tested under Node.
 
 import { waterAreaGeometry } from './water.js'
@@ -31,7 +32,10 @@ export const LAND_USE_COLOURS = {
   agriculture: [234, 232, 194],
   shrub: [194, 214, 170],
   sand: [238, 228, 194],
-  wetland: [184, 212, 206]
+  wetland: [184, 212, 206],
+  rock: [170, 168, 164],
+  scree: [202, 200, 196],
+  glacier: [250, 252, 255]
 }
 export const SURFACE_KINDS = new Set(['sport', 'playground', 'plaza', 'parking'])
 

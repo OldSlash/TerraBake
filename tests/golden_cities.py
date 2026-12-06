@@ -6,7 +6,7 @@ written by hand. No map data is in them.
 - `full`: written by the writer: every header field and a field no reader knows, an
   empty object and an empty list in the header, a building with a hole, one with two
   outer rings, one in the whole-map block, a code no table holds, two blocks, a lines
-  layer with a two-part line, and a layer whose code no reader knows.
+  layer with a two-part line, and a layer whose code no reader knows (99).
 - `buildings`: one building of each height source, with and without parts and a lower
   height.
 - `segments`: roads and rail with overlapping spans, a negative order, a width, a rail
@@ -24,6 +24,11 @@ written by hand. No map data is in them.
 - `road_points`: a residential road and, in the road point layer, crossings marked zebra,
   none and ladder, a crossing whose marking code no table holds, a stop, a give-way and a
   point of unknown kind.
+- `terrain`: a cliff in the wall layer (kind 4, height 0, source unknown), a land use
+  polygon of each of the kinds rock, scree and glacier, and in the terrain point layer a
+  peak at 3 190 m and a saddle without an elevation, both in the whole-map block of a file
+  of four blocks. Its damaged variant, kept in testdata/damaged/, gives the peak two
+  elevations.
 
 The golden tile files hold one tile each, with the `tile` header object and the line piece
 columns in every line layer:
@@ -208,7 +213,7 @@ def full_city() -> tuple[dict[str, Any], list[LayerArrays]]:
             (0, 6, [(0, [(100, 0), (200, 0)]), (0, [(300, 0), (400, -20)])]),
         ],
     )
-    unknown = layer(10, [(0, 0, [(0, [(5, 5), (6, 6)])])])
+    unknown = layer(99, [(0, 0, [(0, [(5, 5), (6, 6)])])])
     return header, [buildings, roads, unknown]
 
 
@@ -400,6 +405,64 @@ def road_points_city() -> tuple[dict[str, Any], list[LayerArrays]]:
 
 def road_points_bytes() -> bytes:
     header, layers = road_points_city()
+    return city_bytes(header, layers, zstd_level=19)
+
+
+def terrain_city(two_elevations: bool = False) -> tuple[dict[str, Any], list[LayerArrays]]:
+    """Terrain features: a cliff in the wall layer, a land use polygon of each of the kinds
+    rock, scree and glacier, and in the terrain point layer a peak with an elevation and a
+    saddle without one, both in the whole-map block of a file of four blocks. With
+    `two_elevations` the peak holds two (the damaged variant)."""
+    header = {
+        **base_header(),
+        "extent_m": [-200.0, -200.0, 200.0, 200.0],
+        "block_m": 200.0,
+        "block_min": [-1, -1],
+        "blocks_x": 2,
+    }
+    walls = layer(7, [(3, 4, [(0, [(100, 1500), (900, 1600), (1500, 1400)])])])
+    walls.columns = {
+        "height_dm": np.array([0], dtype=np.uint16),
+        "height_source": np.array([0], dtype=np.uint8),
+    }
+
+    def square(x0: int, y0: int, x1: int, y1: int) -> list[tuple[int, int]]:
+        return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+    land_use = layer(
+        8,
+        [
+            (0, 21, [(0, square(-1800, -1800, -1200, -1200))]),  # bare rock
+            (1, 22, [(0, square(200, -1800, 900, -1000))]),  # scree
+            (2, 23, [(0, square(-1700, 300, -300, 1700))]),  # glacier
+        ],
+    )
+    points = layer(
+        10,
+        [
+            (-1, 1, [(0, [(1200, -300)])]),  # peak, 3 190 m
+            (-1, 2, [(0, [(-400, 800)])]),  # saddle, no elevation
+        ],
+    )
+    peak = [31900, 31800] if two_elevations else [31900]
+    points.lists = {
+        "zs": ListValues(
+            offsets=np.array([0, len(peak), len(peak)], dtype=np.int64),
+            values=np.array(peak, dtype=np.int64),
+        )
+    }
+    return header, [walls, land_use, points]
+
+
+def terrain_bytes() -> bytes:
+    header, layers = terrain_city()
+    return city_bytes(header, layers, zstd_level=19)
+
+
+def two_elevations_bytes() -> bytes:
+    """The terrain city with a peak holding two elevations: the writer takes it, both
+    readers refuse it."""
+    header, layers = terrain_city(two_elevations=True)
     return city_bytes(header, layers, zstd_level=19)
 
 
@@ -1229,6 +1292,7 @@ def write_golden_files() -> None:
     (GOLDEN / "walls.city.parquet").write_bytes(walls_bytes())
     (GOLDEN / "land_use.city.parquet").write_bytes(land_use_bytes())
     (GOLDEN / "road_points.city.parquet").write_bytes(road_points_bytes())
+    (GOLDEN / "terrain.city.parquet").write_bytes(terrain_bytes())
     (GOLDEN / "tile_point.city.parquet").write_bytes(tile_point_bytes())
     (GOLDEN / "tile_grid.city.parquet").write_bytes(tile_grid_bytes())
     (GOLDEN / "tile_handmade.city.parquet").write_bytes(tile_handmade_bytes())
@@ -1244,6 +1308,7 @@ def write_golden_files() -> None:
         (DAMAGED / f"graph-{variant}.city.parquet").write_bytes(graph_variant_bytes(variant))
     (DAMAGED / "spans-outside.city.parquet").write_bytes(spans_outside_bytes())
     (DAMAGED / "heights-wrong.city.parquet").write_bytes(heights_wrong_bytes())
+    (DAMAGED / "terrain-two-elevations.city.parquet").write_bytes(two_elevations_bytes())
     for name in TILE_NAMES:
         for variant in TILE_VARIANTS:
             path = DAMAGED / f"{name}-{variant}.city.parquet"

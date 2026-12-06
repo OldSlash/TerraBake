@@ -49,13 +49,25 @@ def box_m(x0: float, y0: float, x1: float, y1: float) -> Polygon:
 
 
 def wall(id: str, geometry: Any, cls: str = "wall", height: float | None = None) -> dict:
-    return {"id": id, "geometry": geometry, "subtype": "barrier", "class": cls, "height": height}
+    return {
+        "raw_type": "infrastructure",
+        "id": id,
+        "geometry": geometry,
+        "subtype": "barrier",
+        "class": cls,
+        "height": height,
+    }
+
+
+def cliff(id: str, geometry: Any, subtype: str = "physical", cls: str = "cliff") -> dict:
+    """A row of `land` (it has no height column)."""
+    return {"raw_type": "land", "id": id, "geometry": geometry, "subtype": subtype, "class": cls}
 
 
 def raw_of(rows: list[dict[str, Any]]) -> RawLayer:
     values = {
         name: np.array([r.get(name) for r in rows], dtype=object)
-        for name in ("id", "subtype", "class", "height")
+        for name in ("raw_type", "id", "subtype", "class", "height")
     }
     values["geometry_wkb"] = np.array([shapely.to_wkb(r["geometry"]) for r in rows], dtype=object)
     return RawLayer(values=values)
@@ -78,9 +90,48 @@ def by_id(out: LayerOutput, rows: list[dict[str, Any]]) -> dict[str, tuple[int, 
     }
 
 
-def test_the_layer_is_registered_with_code_7_and_reads_infrastructure_alone() -> None:
+def test_the_layer_is_registered_with_code_7_and_reads_infrastructure_and_land() -> None:
     assert LAYERS["walls"].CODE == 7
-    assert raw_types(LAYERS["walls"]) == ("infrastructure",)
+    assert raw_types(LAYERS["walls"]) == ("infrastructure", "land")
+
+
+def test_cliff_line_kept_with_height_0_and_source_unknown() -> None:
+    rows = [cliff("c1", line_m((500, 500), (600, 520), (700, 500)))]
+    out = baked(rows)
+    assert by_id(out, rows) == {"c1": (4, 0, 0)}
+    assert out.figures["written_by_kind"]["cliff"] == 1
+    assert out.figures["height_source"]["unknown"] == 1
+
+
+def test_cliff_polygon_as_its_outline() -> None:
+    rows = [cliff("c1", box_m(500, 500, 540, 520))]
+    out = baked(rows)
+    assert by_id(out, rows) == {"c1": (4, 0, 0)}
+    assert out.geometry.part_count == 1 and out.figures["polygons_as_outlines"] == 1
+
+
+def test_cliff_point_left_to_the_terrain_points_and_not_counted() -> None:
+    rows = [
+        cliff("c1", Point(degrees([(500, 500)])[0])),
+        wall("p1", Point(degrees([(600, 600)])[0])),
+    ]
+    out = baked(rows)
+    assert out.geometry.feature_count == 0
+    assert out.read == 1 and out.dropped["point"] == 1  # the wall point only
+    assert out.reasons[0] is None
+
+
+def test_other_land_skipped_and_a_cliff_height_ignored() -> None:
+    edge = line_m((500, 500), (600, 500))
+    rows = [
+        {**cliff("c1", edge), "height": 25.0},  # a height stated on a cliff: still 0, unknown
+        cliff("v1", edge, cls="valley"),
+        cliff("r1", edge, subtype="rock", cls="bare_rock"),
+        {**wall("x1", edge), "raw_type": "land"},  # a barrier class in `land`: not a wall
+    ]
+    out = baked(rows)
+    assert by_id(out, rows) == {"c1": (4, 0, 0)}
+    assert out.read == 1 and sum(out.dropped.values()) == 0
 
 
 def test_fence_skipped() -> None:
@@ -188,8 +239,13 @@ def test_walls_accounted_for() -> None:
     assert written + sum(out.dropped.values()) == out.read
     sources = out.figures["height_source"]
     assert sum(sources.values()) == written
-    assert sources == {HEIGHT_SOURCES[1]: 1, HEIGHT_SOURCES[3]: 3}
-    assert out.figures["written_by_kind"] == {"wall": 2, "retaining_wall": 1, "city_wall": 1}
+    assert sources == {HEIGHT_SOURCES[0]: 0, HEIGHT_SOURCES[1]: 1, HEIGHT_SOURCES[3]: 3}
+    assert out.figures["written_by_kind"] == {
+        "wall": 2,
+        "retaining_wall": 1,
+        "city_wall": 1,
+        "cliff": 0,
+    }
     assert out.figures["read_by_class_and_type"] == {
         "city_wall/line": 1,
         "retaining_wall/line": 1,
@@ -222,6 +278,15 @@ def test_walls_baked_by_the_command_from_fetched_files(tmp_path: Path) -> None:
                 "subtype": "barrier",
                 "class": "fence",
                 "geometry": LineString([(10.007, 20.009), (10.009, 20.009)]),
+                "sources": osm_source(),
+            },
+        ],
+        "land": [
+            {
+                "id": "l-cliff",
+                "subtype": "physical",
+                "class": "cliff",
+                "geometry": LineString([(10.002, 20.006), (10.004, 20.007)]),
                 "sources": osm_source(),
             },
         ],
@@ -259,4 +324,8 @@ def test_walls_baked_by_the_command_from_fetched_files(tmp_path: Path) -> None:
                     int(walls.columns["height_dm"][f]),
                     int(walls.columns["height_source"][f]),
                 )
-    assert found == {"i-wall": (1, 20, DEFAULT), "i-garden": (2, 15, found["i-garden"][2])}
+    assert found == {
+        "i-wall": (1, 20, DEFAULT),
+        "i-garden": (2, 15, found["i-garden"][2]),
+        "l-cliff": (4, 0, 0),
+    }
