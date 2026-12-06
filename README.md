@@ -14,29 +14,39 @@ Data: ODbL 1.0
 
 ## What this is
 
-3DMap (a working name) bakes open map data into tiles of small binary files, any area as a
-set of tiles, or one file per area joined from them, and draws them as a navigable 3D map:
-extruded building footprints, roads, rail, bridges and water. The data is [Overture Maps](https://overturemaps.org/). The work is a proof of concept: the
-format and the bake are libraries; the command `citybake` is a thin layer over them.
+3DMap (a working name) bakes the open map data of an area into small binary files and
+draws them as a navigable 3D map. The data is [Overture Maps](https://overturemaps.org/).
+The format and the bake are libraries meant to go into a game later; the command
+`citybake` is a thin layer over them, and the browser viewer only shows the result.
 
-- `src/citymap/`: the city file format (types, writer, reader).
-- `src/citybake/`: the bake rules, as a library with no file or network access.
-- `src/citybake_cli/`: the command `citybake`.
+- **Areas.** An area is a small TOML file: a point and a size, a box, or a polygon
+  (`areas/`). Five test areas ship with it: Bangkok, Tokyo, Osaka, Kamikōchi and Boston.
+  No area is refused for its size; the bake warns what a large one costs.
+- **Layers.** Buildings with heights, roads and rail with bridges, tunnels, ramps and
+  per-vertex heights, water areas and lines, parks, grass and forest, mapped trees, walls
+  and cliffs, land use (rock, scree and glacier among its kinds), road points (crossings,
+  stops, give-ways), terrain points (summits and passes with their elevation) and,
+  chosen by type in the settings, infrastructure.
+- **Tiles.** Every bake works by square tiles (1 km by default). A set of tiles is the
+  area's bake; the tiles can be joined into one city file of the area. Tiles of the same
+  place are the same bytes from every area.
+- **Terrain.** Elevation tiles (GSI for Japan, Mapterhorn elsewhere) are sampled into a
+  grid of heights, written as a terrain file beside the city file, one terrain tile
+  beside each city tile.
+- **Viewer.** `viewer/` is a static page with no build step. It reads a city file or a
+  tile set with its own reader, draws it with three.js, drapes it on the terrain when
+  asked, and has a panel that starts bakes on a local `citybake serve`.
 
-- `viewer/`: a minimal browser viewer, static files with no build step, that reads a
-  city file with its own reader and draws it; `viewer/tools/shoot.mjs` takes the
-  screenshots by which changes are judged.
+```text
+src/citymap/       the city and terrain file formats: types, writer, reader
+src/citybake/      the bake rules, a library with no file or network access
+src/citybake_cli/  the command `citybake`: fetch, bake, join, serve, ...
+viewer/            the browser viewer; viewer/tools/shoot.mjs takes its screenshots
+openspec/specs/    the specs of what the project does
+```
 
-How the parts fit is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The specs are in
-`openspec/specs/`.
-
-## Status
-
-The proof of concept is complete: five areas (Bangkok, Tokyo, Osaka, Kamikōchi, Boston)
-bake into city files with buildings, roads and rail with bridges and tunnels, water,
-parks, grass and forest; two readers agree on every file; the viewer draws them with
-template trees in forest. The result, with its numbers and the open decisions,
-is in [docs/reports/POC-result.md](docs/reports/POC-result.md).
+How the parts fit is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), which links one
+document per topic.
 
 ## Install and check
 
@@ -57,5 +67,24 @@ npm install --prefix .tools/pyright pyright@1.1.414
 .\.venv\Scripts\python.exe -m pytest
 node --test "viewer/**/*.test.mjs"
 ```
+
+## Use
+
+Fetch an area's raw data, bake it into tiles, join the tiles into one file, and open it in
+the viewer (`.\.venv\Scripts\citybake.exe --help` lists every command, and each command has
+its own `--help`):
+
+```powershell
+.\.venv\Scripts\citybake.exe fetch tokyo
+.\.venv\Scripts\citybake.exe bake tokyo
+.\.venv\Scripts\citybake.exe join tokyo
+.\.venv\Scripts\python.exe -m http.server 8000 --bind 127.0.0.1
+```
+
+Then open `http://localhost:8000/viewer/index.html`: the page lists the folder of baked
+files, and `?file=/data/baked/tokyo.city.parquet` opens one. For terrain, run `fetch-terrain tokyo`
+before the bake and `bake-terrain tokyo` after it, both before the join, and add
+`&terrain=1`. To bake from the browser instead, run `citybake serve` in place of
+`http.server` and open `?bake=1`. Settings are in `bake.toml`, `fetch.toml`, `terrain.toml` and `basemap.toml`.
 
 Third-party licences are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

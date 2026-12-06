@@ -1,0 +1,193 @@
+# The city file
+
+- City file: a Parquet file with our schema. Two forms were measured on the five areas, a
+  container of our own and Parquet (`docs/reports/M1-format.md`, measured on this machine
+  from release `2026-11-18.0`), against a rule fixed before the measurement: the container
+  only if it were at most half the size of the Parquet file on both Tokyo and Osaka, or the
+  Parquet file failed to open in DuckDB or took more than a second to read back. The
+  container was 20 to 40 % smaller in the dense areas, never half the size (smallest ratio
+  0.61 on Tokyo, 0.60 on Osaka); every Parquet file opened in DuckDB with the same rows and
+  coordinates, and the slowest read back in 0.060 s.
+- The city file format (`openspec/specs/city-file-format/spec.md`): one Parquet file
+  `<area>.city.parquet`, one row per feature of every layer, one row group per layer and
+  block. Common columns `layer`, `block` (-1 for the whole-map block), `kind`, `x0`,
+  `y0`, `part_sizes`, `part_roles`, `xs`, `ys` (lists relative to the first vertex);
+  each layer may add its own columns, null in other layers' rows. Coordinates are
+  integers in units counted from the origin of the file's coordinate system, the area's
+  anchor, negative west and south of it; a reader takes them as they are and converts no
+  vertex to another system. The header is one JSON object under the key `citymap` in the
+  file's key-value metadata: place and units (`unit_m`, `block_m`; `system`, the
+  coordinate system: `projection` `transverse-mercator` (EPSG method 9807), `ellipsoid`
+  `WGS84`, `longitude_of_origin` and `latitude_of_origin` (the anchor), `scale_factor` 1,
+  no false easting or northing; `extent_m`, the area in metres from the origin; `box`,
+  the box the data was fetched for, in degrees; `block_min` and `blocks_x`, the block
+  grid counted from the origin), provenance
+  (`release`, `license`, `attribution`, `tool`, `settings`) and contents (`layers`,
+  `row_groups` with each group's byte range and CRC-32). The format carries its own CRC-32
+  per row group because the browser's reader does not check Parquet's page checksums (the
+  writer writes those too). Written with zstd at level 19, PLAIN encoding, no dictionary;
+  defaults unit 0.1 m and block edge 2 km. Blocks are counted from the origin, not from the
+  extent's corner, so that the blocks of an area's file and of its tiles line up; the block
+  edge is a setting (`[format] block_m`), and what a 2 km block costs against larger ones is
+  measured in [bake.md](bake.md).
+- Writing (`citymap.writer`): the file's columns are the nine common ones, then every
+  column of its layers sorted by name, null in the rows of a layer without it (common types:
+  `layer` int8, `block` int32, `kind` int16, `x0` and `y0` int32, `part_sizes`, `xs` and
+  `ys` lists of int32, `part_roles` a list of int8). `CityWriter.write` takes a layer's
+  features in file order; layers come in code order, and each run of one block becomes one
+  row group, a block coming once per layer. The bytes go to the stream through a counting
+  sink (`ByteSink`) that takes the CRC-32 of each row group's bytes as they pass, from its
+  first column chunk over the total stored size of its chunks. `close` checks the header as
+  the readers do (`tile`, `tile_grid`, `cut_anchors` and `anchorless_rows` against the rows
+  written), adds `format`, `format_version`, `layers`, `row_groups` and
+  `settings.zstd_level`, and stores the header as JSON with sorted keys. `city_bytes` checks
+  the recorded ranges and CRC-32s against the finished bytes, `verify_file` against a file
+  on disk. `rewrite_header` sets header fields of a written file and writes only its footer
+  again, which gives the bytes of the file written whole with that header (the bake adds
+  `cut_anchors` and `anchorless_rows` this way once its seams are complete).
+- Reading (`citymap.reader.read_city`): the magic bytes and footer length; the footer
+  checked and rebuilt (`citymap.footer.rebuild_footer`, see
+  [reports.md](reports.md#errors-and-reports)); the physical type of every known column; the header against the
+  [limits of the format](../openspec/specs/city-file-format/spec.md) (header size, row
+  groups, rows and list values per group, uncompressed size); every row group's range and
+  CRC-32 against the header before it is decoded; then each row group decoded and checked
+  (types, list consistency, piece columns, roles, the road graph's numbering, at most one
+  elevation per terrain point), and `cut_anchors` and `anchorless_rows` against the segment
+  layer when that layer is read whole. Any exception inside the read leaves it as
+  `CityFileError`.
+- Layers and their codes: 1 `buildings`, 2 `segments` (roads and rail), 3 `water_areas`,
+  4 `water_lines`, 5 `green_areas` (kind 1 park, 2 grass, 3 forest), 6 `trees` (the trees
+  the data maps one by one, one vertex each, kind 0), 7 `walls`
+  (kind 1 wall, 2 retaining wall, 3 city wall, 4 cliff; lines, a wall mapped as an area as
+  its rings' outlines; `height_dm` and `height_source` with the building layer's types; a
+  cliff has height 0 and source 0, its height being the terrain's),
+  8 `land_use` (polygons with holes, no column of its own; kinds 0 other, 1 residential,
+  2 commercial, 3 industrial, 4 education, 5 medical, 6 religious, 7 cemetery, 8 sport,
+  9 playground, 10 plaza, 11 parking, 12 construction, 13 garden, 14 transport,
+  15 military, 16 entertainment, 17 agriculture, 18 shrub, 19 sand, 20 wetland, 21 rock,
+  22 scree, 23 glacier),
+  9 `road_points` (one vertex each; kinds 1 crossing, 2 stop, 3 give way; column
+  `marking`: 0 unknown, 1 none, 2 marked without a stated kind, 3 zebra, 4 ladder,
+  5 lines, 6 dashes, 7 dots, 8 surface, 9 other), 10 `terrain_points` (one vertex each;
+  kinds 0 other, 1 peak, 2 saddle, 3 volcano, 4 hill, 5 cliff, 6 cave entrance, 7 rock;
+  column `zs`, a list of integers holding the elevation the data states in decimetres
+  above sea level, or empty when it states none; both readers refuse a terrain point whose
+  `zs` holds more than one value, naming the row group). In a file with a whole-map block
+  every terrain point lies in it, whatever block holds its vertex, so that a reader finds
+  all of them in one row group; a tile file holds them in its one block.
+  11 `infrastructure` (points, lines and areas of Overture's infrastructure that no other
+  layer takes, chosen per bake by type; the part roles say the geometry: 0 outer and 1 hole
+  as in every layer, and in this layer only 2 line and 3 point; a row is one point (one part
+  of one vertex), or lines (every part with two or more vertices), or rings; both readers
+  refuse a row that mixes them, and a role 2 or 3 in any other layer, naming the row group;
+  `height_dm`, the building layer's column, holds the height the data states, 0 when it
+  states none; the dump writes `part line <n>` and `part point <n>`). Its `kind` is a class
+  code from one table of 145 codes in which each code belongs to one type, a type's first
+  code being its "other" (`citymap.schema.INFRASTRUCTURE_CLASSES`: 1 to 6 aerialway, 7 to 18
+  airport, 19 to 44 barrier, 45 to 54 bridge, 55 to 58 communication, 59 and 60 emergency,
+  61 to 64 manhole, 65 to 74 pedestrian, 75 and 76 pier, 77 to 92 power, 93 and 94 quay,
+  95 to 97 recreation, 98 to 105 tower, 106 to 120 transit, 121 to 127 transportation,
+  128 to 135 utility, 136 to 139 waste management, 140 to 145 water; for instance 3 cable car,
+  48 bridge, 49 bridge support, 86 power line, 88 power tower, 116 platform); a reader
+  returns a code the table does not hold as it is. Present only in a file baked with
+  `[infrastructure] types` chosen. The
+  header holds no grid of template trees; that grid is the viewer's. Height source
+  codes, for buildings and walls: 0 unknown, 1 measured, 2 floors, 3 class default,
+  4 fallback. A layer column is an
+  integer, a boolean, or a list of integers (the segments' `spans` and `zs`, the terrain
+  points' `zs`); the dump prints a list as its values in order, an empty one as the
+  column's name alone. `zs` means a height above the ground per vertex in the segment
+  layer and an elevation above sea level, one value or none, in the terrain point layer. Segments carry, besides class, subclass and
+  spans (kinds 1 bridge, 2 tunnel, 3 order, 4 width, 5 indoor, 6 covered), the height of
+  every vertex in decimetres (`zs`, empty when every height is 0) and a one-way flag
+  (`oneway`). With the road graph they also carry `node_vertex` and `node` (lists of
+  integers, both or neither): the vertex of each node of the row, counted over its vertices
+  as spans are and strictly increasing, and the node's number in the file, from 0 in the
+  order the nodes first appear (rows in file order, nodes in stored order), so that one
+  graph gives one set of numbers. Both readers refuse one column without the other, two lists
+  of different lengths in a row, a node vertex outside the row or out of order, a negative
+  number, and numbers that do not first appear as 0, 1, 2 and so on. The dump prints them as
+  any list column. An edge is the stretch of a part between two consecutive nodes; a stretch
+  from a node to a cut end goes on in the piece of the same key in the neighbouring tile.
+  Across tiles, a node on a tile grid line is known by its x and y, which the bake keeps
+  unique; not by its height, since the rows meeting at a node may hold it at different
+  heights (a footway on the ground beside a deck's ramp, a portal). The viewer reads the
+  columns, draws nothing from them and leaves them out when it merges tiles.
+- Tile files (`openspec/specs/city-file-format/spec.md`): a city file holding one tile of
+  the grid, with a `tile` object in its header: `mode` (`point`, the tiles of an area's
+  anchor system, or `grid`, the tiles of a 1° longitude strip), `strip` (grid mode only:
+  strip k, whose system has its origin at longitude k + 0.5° on the equator), `size_m`
+  (the tile edge in metres, a whole number of units), `i`, `j` and `corner` (the tile's
+  south-west corner in units, i and j times the edge, so that a reader places a tile
+  without arithmetic). Coordinates are counted from the system's origin as in every city
+  file: the south-west corner of tile (−2, 3) of 1 000 m is stored as (−20 000, 30 000) at
+  0.1 m. A tile file holds one block, index 0, that is the tile (`block_m` the edge,
+  `block_min` [i, j], `blocks_x` 1, `extent_m` the tile's square in metres) and no
+  whole-map block; a building reaching past the tile is in block 0. The header holds
+  nothing that depends on the area the tile was baked for: no `area`, and as `box` the box
+  of the tile's four corners in degrees. Both readers refuse a mode other than `point` and `grid`, a grid tile without an integer
+  strip, an edge that is not a whole number of units (`size_m` × (1 / `unit_m`), as the
+  bake scales metres), a corner that is not i and j times the edge, and an `extent_m` other
+  than the tile's square [i · n, j · n, (i + 1) · n, (j + 1) · n] for the edge n in metres,
+  whatever features reach past it; the writer refuses the same headers. An edge of a water, green or land use polygon whose two ends lie on the
+  same border line of its tile is the tile's border, not a shore or an outline; no column
+  marks it.
+- Ground anchors and `cut_anchors` (`openspec/specs/city-file-format/spec.md`): the ground
+  anchors of a part of a road or rail line are its vertices at height 0, its tunnel mouths
+  (a vertex between an edge in a tunnel span and one outside it), and its first and last
+  vertex where the edge at it lies outside a tunnel span; a part with none of these has its
+  first and last vertex as anchors. The anchors of a cut line are those of the line the
+  tiles of the output folder hold: its pieces of one key joined at their cut points, a
+  point the cut added between two pieces not a vertex of it, and a cut end off the ground at
+  the edge of those tiles no end anchor. A file whose segment layer holds a cut end (code 1
+  or 2) at a vertex whose height is not 0 holds the header field `cut_anchors`, a list of
+  integers, three per such cut end, in the file order of the rows and within a row the start
+  before the end: the distance in centimetres (halves away from zero) from the cut point to
+  the nearest ground anchor of that line at or beyond the cut, along its stored vertices, and
+  that anchor's x and y less the cut point's in units; −1, 0, 0 where the line holds no
+  anchor at or beyond it (it leaves the baked tiles off the ground, or runs into a tunnel to
+  its own end). A file holding rows of a line with no ground anchor but its first and last
+  vertex (a line in a tunnel all the way), rows with a cut end and an end of their own,
+  lists them in `anchorless_rows`, their numbers in ascending order; a reader takes the own
+  ends of a listed row as anchors, and the cut ends of such a line hold its ends in their
+  directions. A reader finds the cut end each triple belongs to from the cut codes and the
+  heights alone. A file without such a cut end or row holds neither field and keeps its
+  bytes, since a header field that is absent costs nothing. The rule belongs to the format
+  because a game reading the files must take the same anchors as the viewer: without them a
+  tile read alone, and the edge of the loaded tiles, drew decks dipping to the ground at the
+  cut. The distance is in centimetres because decimetres left Kobe's steep decks 1.65 cm off
+  the joined set. `anchorless_rows` is needed because a piece cannot tell alone whether the
+  rest of its line touches the ground: without the list Boston's set kept 298 vertices up to
+  8.4 m off the ground. Both readers and the writer refuse a `cut_anchors` that is not a list of integers,
+  does not hold three integers per cut end, holds a distance below −1 or −1 with a point
+  other than 0, 0, holds a different number of cut ends than the segment layer has off the
+  ground, or is given in a file without one, and an `anchorless_rows` that is not a list of
+  integers in ascending order without repeats or names a row the segment layer does not
+  hold, one without a cut end or one cut at both ends. A file whose segment layer has cut
+  ends off the ground and that holds neither field is accepted and read with those cut ends
+  without an anchor beyond, so that files written without the fields stay readable; only a
+  file holding a field is checked against its cut ends and rows. A read of other layers
+  checks the fields' shape only. The dump prints them as any header list (`header
+  cut_anchors.0 41997`, `header anchorless_rows.0 4`). A joined file holds both for the cut
+  ends left at the set's border, each with the integers of the tile piece whose cut end it
+  is, and the rows built from listed pieces that keep a cut end and an end of their own.
+
+- Line pieces: the segment, water line and wall layers may add four columns, all four or
+  none: `line_key` (unsigned 64-bit), `piece_start_dm` (unsigned 32-bit), `cut_start` and
+  `cut_end` (unsigned 8-bit). A tile file and a joined file hold them in every line layer
+  they have; a line layer without them holds lines that were not cut, so a file without
+  them is valid and the golden area files keep their bytes.
+  A cut line is one row per piece, one part each, with its key, the distance of the
+  piece's first vertex from the line's start in decimetres, and per end a code: 0 the
+  line's own end, 1 a cut at an added point, 2 a cut at a vertex of the line. A line that
+  was not cut has a null key and distance and both codes 0. A span of one vertex lies at a
+  cut end of code 2 and says that a span of its kind and value begins or ends exactly
+  there: inside the piece when the piece also holds a longer such span reaching that
+  vertex, otherwise in the neighbouring tile. Readers refuse a row where exactly one of
+  key and distance is null, naming the row group, and a layer with only some of the four
+  columns, and read the key without floating point: `citymap.read_city` gives it as
+  `np.uint64` in `LayerArrays.columns`, with the null masks of key and distance in
+  `LayerArrays.nulls` (the value under a null is 0), the writer takes them the same way,
+  and `viewer/reader.js` gives the key as a BigInt and a null as `null`. The dump prints
+  the four as `attr` lines like any layer column, a null as `null`, and the key in decimal
+  at any size, where the `f64:` notation would not be exact.
