@@ -47,8 +47,12 @@ levels = [
 name = "mapterhorn"
 boxes = [[-180.0, -85.0511, 180.0, 85.0511]]
 url = "https://tiles.mapterhorn.com/{z}/{x}/{y}.webp"
-# Zoom asked for; where a tile is missing, the coarser tile that holds it, down to min_zoom.
-zoom = 15
+# The finest zoom the provider serves; the fetch never chooses a finer one.
+max_zoom = 16
+# Left out, `zoom` lets the fetch choose the zoom: the coarsest, from min_zoom to max_zoom,
+# whose pixel is at most half of the larger of `grid.cell_m` and the finest source's
+# resolution over the area. Give `zoom = <whole number>` to set it by hand instead.
+# Where a tile is missing, the coarser tile that holds it is taken, down to min_zoom.
 min_zoom = 12
 coverage_index = "https://download.mapterhorn.com/coverage-index.pmtiles"
 version = "https://download.mapterhorn.com/download_urls.json"

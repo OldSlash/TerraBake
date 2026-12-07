@@ -5,7 +5,7 @@
 // followed, stopped and its outputs opened. Plain DOM; the logic lives in the pure modules
 // (point.js, form.js, area.js, basemap.js), tested under Node.
 
-import { FormModel, FormError, parseValue, providersText } from './form.js'
+import { FormModel, FormError, parseValue, providersText, spacingAdvice, finerAreas, zoomNote } from './form.js'
 import { parsePoint, parseLatitude, parseLongitude, formatPoint, checkLink, PointError } from './point.js'
 import { newArea, areaFromEntry, areaFile, polygonFromGeoJSON, runOutputs, endedIn, runCommands, AreaError } from './area.js'
 import { panelSearch } from './params.js'
@@ -544,8 +544,27 @@ export async function showPanel (container, info, params, state) {
         el('span', { class: 'unit', text: [field.unit, bounds(field)].filter(Boolean).join(' · ') })),
       control,
       el('div', { class: 'help', text: field.help }),
+      ...(path === 'terrain.grid.cell_m' ? spacingRows(view.value) : []),
       ...rules,
       error ? el('div', { class: 'error-line', text: error }) : null)
+  }
+
+  /** Beside `terrain.grid.cell_m`: per area of the last check the spacing its terrain data
+   * carries, with a control that takes it; the field is marked where it is finer, and the run
+   * stays startable. */
+  function spacingRows (cell) {
+    if (!P.check || !P.check.ok) return []
+    const advice = spacingAdvice(P.check.answer.areas, typeof cell === 'number' ? cell : null)
+    if (!advice.length) return []
+    const finer = finerAreas(advice)
+    const rows = advice.map(a => {
+      if (a.none) return el('div', { class: 'note spacing-advice', 'data-area': a.key, text: `${a.name}: no recommended spacing: ${a.reason}` })
+      const take = cell === a.spacing ? null : el('button', { type: 'button', class: 'small take-spacing', onclick: () => { P.form.set('terrain.grid.cell_m', a.spacing); afterForm('terrain.grid.cell_m') }, text: `take ${a.spacing} m` })
+      return el('div', { class: `${a.finer ? 'warning-line' : 'note'} spacing-advice`, 'data-area': a.key },
+        `${a.name}: recommended ${a.spacing} m from ${a.source} (${a.resolution} m)${a.finer ? `; ${cell} m is finer than this data` : ''} `, take)
+    })
+    if (finer.length) rows.unshift(el('div', { class: 'warning-line', id: 'spacing-finer', text: `finer than the data of ${finer.map(a => `${a.name} (${a.source}, ${a.resolution} m)`).join(', ')}; the run can still start` }))
+    return rows
   }
 
   function optionRow (command, option) {
@@ -720,13 +739,22 @@ export async function showPanel (container, info, params, state) {
     }
     const terrain = a.terrain_fetch
     if (P.steps.has('fetch-terrain') || P.steps.has('bake-terrain')) {
-      if (!terrain) lines.push(el('div', { class: 'note', text: 'terrain: nothing fetched yet' }))
+      if (!terrain) lines.push(el('div', { class: 'note', text: 'terrain: nothing fetched yet; the first terrain fetch gives a recommended spacing' }))
       else if (terrain.error) lines.push(el('div', { class: 'warning-line', text: `terrain: ${terrain.error}` }))
       else {
         const force = P.form.optionView('fetch-terrain', 'force').value
         const not = P.steps.has('fetch-terrain') ? 'does not cover the area; the fetch-terrain step fetches it again' : 'does not cover the area by its manifest; add the fetch-terrain step'
         lines.push(el('div', { class: terrain.covers ? 'note' : 'warning-line', id: 'terrain-fetch' }, `terrain: fetch of ${terrain.date} ${terrain.covers ? 'covers the area' : not}`,
           P.steps.has('fetch-terrain') ? el('label', { class: 'choice' }, el('input', { type: 'checkbox', checked: force, onchange: e => { P.form.setOption('fetch-terrain', 'force', e.target.checked); renderSettings(); renderRun() } }), ' force') : null))
+        const zoom = zoomNote(terrain)
+        if (zoom) {
+          lines.push(el('div', { class: zoom.differs ? 'warning-line' : 'note', id: 'terrain-zoom', text: `terrain: the run would fetch ${zoom.text}` }))
+          if (zoom.needsForce) {
+            const forced = P.form.optionView('fetch-terrain', 'force').value
+            lines.push(el('div', { class: 'warning-line', id: 'terrain-needs-force' }, `terrain: ${zoom.forceText} `,
+              P.steps.has('fetch-terrain') ? el('label', { class: 'choice' }, el('input', { type: 'checkbox', id: 'force-terrain-zoom', checked: forced, onchange: e => { P.form.setOption('fetch-terrain', 'force', e.target.checked); renderSettings(); renderRun() } }), ' force') : ' (add the fetch-terrain step)'))
+          }
+        }
         if (terrain.uncredited_sources && terrain.uncredited_sources.length) lines.push(el('div', { class: 'note', id: 'listed-sources', text: `elevation sources not in the table of credits, credited from the provider's listing: ${terrain.uncredited_sources.join(', ')}` }))
       }
     }

@@ -179,7 +179,10 @@
 - The terrain fetch and bake (`tests/test_terrain_fetch.py`, `tests/test_terrain_bake.py`)
   run against a local tile server with synthetic tiles; the terrain file format, tiles and
   grid sampling in `tests/test_terrain.py`, `tests/test_terrain_tiles.py` and
-  `tests/test_terrain_grid.py`.
+  `tests/test_terrain_grid.py`. The zoom the fetch chooses and the recommended spacing are
+  pure functions tested in `tests/test_terrain_spacing.py` (and, against the tile server, in
+  `tests/test_terrain_fetch.py`); the warning for a spacing finer than the data and the
+  report's `finer_than_data` in `tests/test_terrain_warning.py`.
 - Runs, the bake server and the base map: `tests/test_runs.py` (runs of the five steps as
   child processes, their records, the queue and the stop), `tests/test_serve.py` (the files
   served, the checks of every request and the API), `tests/test_presets.py`,

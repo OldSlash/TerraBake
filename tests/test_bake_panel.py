@@ -95,3 +95,45 @@ def test_test_area_copied(tmp_path: Path) -> None:
     original = tomllib.loads(before.decode("utf-8"))
     assert data == {**original, "name": "Tokyo wide"}
     assert (root / "areas" / "tokyo.toml").read_bytes() == before
+
+
+def test_recommendation_taken_is_written_as_a_float(tmp_path: Path) -> None:
+    """Scenario: Recommendation taken (the form sends 1; the run's terrain.toml holds 1.0)."""
+    root = make_root(tmp_path / "root")
+    runner = fake_runner(root, "pass")
+    try:
+        name = runner.submit(
+            RunRequest(
+                [AreaRef("areas", "one")], ["bake-terrain"], changes={"terrain.grid.cell_m": 1}
+            )
+        )
+        assert wait_for(runner, name, (DONE,))["state"] == DONE
+        text = (root / "data" / "runs" / name / "terrain.toml").read_text(encoding="utf-8")
+    finally:
+        runner.close()
+    assert "cell_m = 1.0" in text
+    assert tomllib.loads(text)["grid"]["cell_m"] == 1.0
+
+
+def test_hand_zoom_in_the_providers_reaches_the_run(tmp_path: Path) -> None:
+    """Scenario: Hand zoom coarser than the rule (the providers' text with zoom = 15)."""
+    root = make_root(tmp_path / "root")
+    providers = tomllib.loads((REPO / "terrain.toml").read_text(encoding="utf-8"))["providers"]
+    providers[1]["zoom"] = 15
+    runner = fake_runner(root, "pass")
+    try:
+        name = runner.submit(
+            RunRequest(
+                [AreaRef("areas", "one")],
+                ["fetch-terrain"],
+                changes={"terrain.providers": providers},
+            )
+        )
+        assert wait_for(runner, name, (DONE,))["state"] == DONE
+        written = tomllib.loads(
+            (root / "data" / "runs" / name / "terrain.toml").read_text(encoding="utf-8")
+        )
+    finally:
+        runner.close()
+    mapterhorn = written["providers"][1]
+    assert (mapterhorn["zoom"], mapterhorn["max_zoom"], mapterhorn["min_zoom"]) == (15, 16, 12)

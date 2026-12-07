@@ -16,6 +16,7 @@ gives takes four points of source −1, as a terrain tile does where no terrain 
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -467,6 +468,16 @@ def join_terrain(
         for piece in iter(lambda: stream.read(1 << 20), b""):
             digest.update(piece)
     file_bytes = written.stat().st_size
+    # the sources coarser than the spacing, from the set's report, with the joined file's counts
+    try:
+        set_report = json.loads((folder / TERRAIN_REPORT).read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        set_report = {}
+    finer = [
+        {**entry, "points": counts.by_source[entry["source"]]}
+        for entry in set_report.get("finer_than_data", [])
+        if counts.by_source.get(entry["source"], 0) > 0
+    ]
     report = {
         "area": key,
         "from": {
@@ -488,6 +499,7 @@ def join_terrain(
             "lowest": None if counts.lowest is None else round(counts.lowest, 2),
             "highest": None if counts.highest is None else round(counts.highest, 2),
         },
+        "finer_than_data": finer,
         "total_seconds": round(time.perf_counter() - started, 3),
     }
     texts = {

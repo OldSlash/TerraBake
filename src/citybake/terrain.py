@@ -204,6 +204,7 @@ def sample_points(
     heights = np.full(lon.shape, np.nan)
     sources = np.zeros(lon.shape, dtype=np.int64)
     per_level: dict[str, int] = {}
+    source_levels: dict[str, dict[int, int]] = {}
     tiles_loaded: dict[str, int] = {}
     held = 0
     open_points = np.arange(len(lon))
@@ -234,6 +235,10 @@ def sample_points(
                 raise CitybakeError(f"level {spec.name} needs the coverage of its sources")
             sources[taken] = coverage_sources(lon[taken], lat[taken], coverage)
         per_level[spec.name or f"z{spec.zoom}"] = int(found.sum())
+        listed, counted = np.unique(sources[taken], return_counts=True)
+        source_levels[spec.name or f"z{spec.zoom}"] = {
+            int(s): int(n) for s, n in zip(listed.tolist(), counted.tolist(), strict=True) if s > 0
+        }
         open_points = open_points[~found]
     unlisted = (sources == 0) & ~np.isnan(heights)
     missing = np.isnan(heights) | unlisted
@@ -246,6 +251,7 @@ def sample_points(
         sources=sources,
         figures={
             "points_by_level": per_level,
+            "points_by_level_and_source": source_levels,
             "points_without_data": int(missing.sum()),
             "points_with_data_but_no_listed_source": int(unlisted.sum()),
             "tiles_loaded": tiles_loaded,

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { FormModel, FormError, parseValue, parseProviders, providersText, same } from './form.js'
+import { FormModel, FormError, parseValue, parseProviders, providersText, same, spacingAdvice, finerAreas, zoomNote } from './form.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const SETTINGS = JSON.parse(readFileSync(join(here, '..', 'testdata', 'viewer', 'settings.json'), 'utf8'))
@@ -184,4 +184,87 @@ test('the providers as TOML text and back', () => {
   assert.throws(() => parseProviders('name = "x"'), /before the first \[\[providers\]\]/)
   assert.throws(() => parseProviders('[[providers]]\nname = "x\n'), /line 2/)
   assert.throws(() => parseProviders('[grid]\ncell_m = 5'), /only \[\[providers\]\]/)
+})
+
+// ----------------------------------------------------- the terrain fetch's advice
+
+const fetchOf = (spacing, source, resolution) => ({ recommendation: { spacing_m: spacing, source, resolution_m: resolution } })
+const BOSTON = { key: 'boston', name: 'Boston', terrain_fetch: fetchOf(1, 'us1lb', 1) }
+const BANGKOK = { key: 'bangkok', name: 'Bangkok', terrain_fetch: fetchOf(40, 'glo30', 30) }
+
+test("Two areas: each area's recommendation beside the field, the finer marked", () => {
+  const advice = spacingAdvice([BOSTON, BANGKOK], 5)
+  assert.deepEqual(advice.map(a => [a.key, a.spacing, a.source, a.resolution, a.finer, a.none]), [
+    ['boston', 1, 'us1lb', 1, false, false],
+    ['bangkok', 40, 'glo30', 30, true, false]
+  ])
+  assert.deepEqual(finerAreas(advice).map(a => a.key), ['bangkok'])
+})
+
+test('Recommendation taken: the field holds the value, marked as changed, the file gets 1.0', () => {
+  const form = model()
+  const [boston] = spacingAdvice([BOSTON], 5)
+  form.set('terrain.grid.cell_m', boston.spacing)
+  assert.equal(form.view('terrain.grid.cell_m').value, 1)
+  assert.equal(form.view('terrain.grid.cell_m').mark, 'own')
+  assert.deepEqual(form.request().changes, { 'terrain.grid.cell_m': 1 })
+  assert.deepEqual(finerAreas(spacingAdvice([BOSTON], form.view('terrain.grid.cell_m').value)), [])
+})
+
+test('a spacing finer than the data never makes the form refuse', () => {
+  const form = model()
+  form.set('terrain.grid.cell_m', 5)
+  form.set('terrain.grid.cell_m', 2)
+  assert.deepEqual(form.request().changes, { 'terrain.grid.cell_m': 2 })
+  assert.equal(finerAreas(spacingAdvice([BANGKOK], 2)).length, 1)
+  assert.equal(finerAreas(spacingAdvice([BANGKOK], 40)).length, 0)
+})
+
+test('an area without a terrain fetch is shown as having none', () => {
+  const [none, failed, old] = spacingAdvice([
+    { key: 'one', name: 'One', terrain_fetch: null },
+    { key: 'two', terrain_fetch: { error: 'broken manifest' } },
+    { key: 'three', terrain_fetch: { recommendation: null } }
+  ], 5)
+  assert.equal(none.none, true)
+  assert.match(none.reason, /first terrain fetch/)
+  assert.equal(failed.name, 'two')
+  assert.match(failed.reason, /broken manifest/)
+  assert.match(old.reason, /recorded none/)
+  assert.deepEqual(finerAreas([none, failed, old]), [])
+})
+
+test('Finer spacing after a fetch: the zoom needed and the force', () => {
+  const note = zoomNote({ zoom: { asked: 16, set_by_hand: false, rule: 16 }, needs_force: { asked: 15, now: 16 } })
+  assert.equal(note.asked, 16)
+  assert.equal(note.byHand, false)
+  assert.equal(note.differs, false)
+  assert.match(note.forceText, /asked for zoom 15.*give zoom 16.*needs force/)
+  assert.equal(zoomNote({ zoom: { asked: 15, set_by_hand: false, rule: 15 }, needs_force: null }).needsForce, null)
+})
+
+test("Hand zoom coarser than the rule: shown beside the rule's", () => {
+  const note = zoomNote({ zoom: { asked: 15, set_by_hand: true, rule: 16 }, needs_force: null })
+  assert.equal(note.byHand, true)
+  assert.equal(note.differs, true)
+  assert.equal(note.text, 'zoom 15 set by hand; the rule gives 16')
+  const same = zoomNote({ zoom: { asked: 16, set_by_hand: true, rule: 16 } })
+  assert.equal(same.differs, false)
+  assert.equal(same.text, 'zoom 16 set by hand')
+  assert.equal(zoomNote({ zoom: { asked: 15, set_by_hand: true, rule: null } }).differs, false)
+  assert.equal(zoomNote(null), null)
+  assert.equal(zoomNote({ recommendation: null }), null)
+})
+
+test("the providers' text with zoom set by hand reads back with it", () => {
+  const form = model()
+  const providers = form.view('terrain.providers').value
+  const mapterhorn = providers.find(p => p.name === 'mapterhorn')
+  assert.equal(mapterhorn.max_zoom, 16)
+  assert.equal('zoom' in mapterhorn, false)
+  const text = providersText(providers).replace('max_zoom = 16', 'zoom = 15\nmax_zoom = 16')
+  const typed = parseProviders(text)
+  assert.equal(typed.find(p => p.name === 'mapterhorn').zoom, 15)
+  form.set('terrain.providers', typed)
+  assert.equal(form.view('terrain.providers').mark, 'own')
 })

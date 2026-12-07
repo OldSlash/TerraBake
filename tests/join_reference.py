@@ -448,6 +448,15 @@ def reference_join_terrain(
         joined_file=path.name,
         outside=outside,
     )
+    try:
+        set_report = json.loads((folder / TERRAIN_REPORT).read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        set_report = {}
+    finer = [
+        {**entry, "points": counts.by_source[entry["source"]]}
+        for entry in set_report.get("finer_than_data", [])
+        if counts.by_source.get(entry["source"], 0) > 0
+    ]
     report = {
         "area": key,
         "from": {
@@ -469,6 +478,7 @@ def reference_join_terrain(
             "lowest": None if counts.lowest is None else round(counts.lowest, 2),
             "highest": None if counts.highest is None else round(counts.highest, 2),
         },
+        "finer_than_data": finer,
         "total_seconds": round(time.perf_counter() - started, 3),
     }
     texts = {

@@ -51,7 +51,11 @@ another area's terrain tile does; the terrain fetch reads no city file.
   (`Region.tiles_at`, `citybake.terrain.tile_range`). The manifest names the tiles it covers
   (`area_tiles`: mode, tile edge, per grid its system, strip and tiles). `fetch-terrain`
   skips an area fetched the same day only when that fetch has the same mode and tile edge
-  and names every tile the area now needs (`covers`), and fetches it again otherwise.
+  and names every tile the area now needs (`covers`), and fetches it again otherwise; so it
+  does when a Mapterhorn fetch of the same day asked for a coarser zoom than the current
+  settings give (`asked_coarser`, worked out from the coverage and region its manifest
+  records; a manifest without a recorded zoom counts as asked at the finest zoom of its
+  stored tiles).
 - **GSI**: 256 px PNG tiles of every level the settings list (DEM1A at zoom 17, DEM5A,
   DEM5B and DEM5C at 15, DEM10B at 14) over the region, addressed by layer, z, x and y in
   the settings' URL. A pixel is x = 2¹⁶R + 2⁸G + B: x · 0.01 m below 2²³, (x − 2²⁴) · 0.01 m
@@ -59,10 +63,34 @@ another area's terrain tile does; the terrain fetch reads no city file.
   recorded as absent: DEM1A is missing at Tokyo's palace and in all of Osaka, and DEM5A has
   holes.
 - **Mapterhorn**: 512 px Terrarium tiles in lossless WebP, h = 256R + G + B/256 − 32768 m
-  (`terrain_bake.decode_terrarium`), asked at `zoom` (15). For each 404 the fetch asks the
+  (`terrain_bake.decode_terrarium`), asked at the zoom the provider's `zoom` sets by hand or,
+  when it gives none, the zoom the fetch chooses (below). For each 404 the fetch asks the
   tile of the next coarser zoom that holds it (x and y halved), down to `min_zoom` (12); a
   404 at `min_zoom` stops the area. The version (`download_urls.json`) goes into the
   manifest.
+- **Mapterhorn's zoom** (`choose_zoom`, `citybake.terrain_spacing.chosen_zoom`): the provider
+  gives `max_zoom`, the finest zoom it serves (16), and may give `zoom`. A `zoom` is used as
+  it is, however fine the spacing. Without one the fetch takes the coarsest zoom from
+  `min_zoom` to `max_zoom` whose pixel, 2π · 6 378 137 m · cos φ / (512 · 2^z), at the
+  latitude φ of the region nearest the equator (`pixel_m`, `nearest_equator`; the cosine from
+  `citybake.ieeemath`, so the same on every system), is at most half of the larger of
+  `grid.cell_m` and the finest resolution the coverage index lists over the region, and
+  `max_zoom` where none is: a grid point is mixed from four pixels, so the pixel must be well
+  within the spacing, and tiles finer than half a coarse source's own resolution hold
+  nothing more. Where `max_zoom` is given the manifest also records the rule's zoom. The
+  manifest holds `zoom`: the zoom asked for, whether it was set by hand, the rule's zoom; the
+  fetch prints the same in one line per area.
+- **Recommended spacing** (`recommendation`): per source of the fetch the larger of its
+  resolution and the pixel of the provider's finest tiles for it (Mapterhorn: the sources of
+  the coverage over the region, the pixel of `max_zoom`, or of `zoom` where `max_zoom` is
+  not given; GSI: the levels of which at least one tile was stored, resolution from the table
+  of elevation sources, the pixel of the level's zoom in 256 px tiles), and of those the
+  finest, with its source. The recommended spacing is the smallest whole multiple of 0.5 m at
+  or above it that divides the tile edge (`recommended_spacing_m`): 0.5, 1, 2, 2.5, 4, 5, 8,
+  10, 12.5, 20, 25, 40, 50 m and so on for 1 000 m tiles. The manifest's `recommendation`
+  holds the finest source, its resolution, the spacing for the tile edge fetched and every
+  source's resolution and pixel, so that the check of a run can work the rounding out again
+  for another tile edge (`spacing_for`). The fetch prints it in one line per area.
 - **Mapterhorn's coverage index** is a PMTiles archive of version 3, downloaded whole and
   read in memory by `citybake_cli.pmtiles.PMTiles`: the fixed header, root and leaf
   directories (plain or gzip) of variable-length integers, the tile ids along the Hilbert
@@ -78,7 +106,8 @@ another area's terrain tile does; the terrain fetch reads no city file.
 - **Fetch output**: the tiles as received under `tiles/<level>/<z>/<x>/<y>.<png|webp>` and
   `manifest.json` (area, box, region, tiles covered, provider and version, date and time,
   tool, settings, every stored tile with its SHA-256, size, `ETag` and `Last-Modified`,
-  every absent tile, the coverage, and the run's requests, seconds and retries), in
+  every absent tile, the coverage, the zoom (Mapterhorn), the recommended spacing and the
+  run's requests, seconds and retries), in
   `data/raw/<area>/terrain/<date>/` (the day of the fetch in UTC). Written into
   `.<date>.partial/` and renamed when complete; on any error the partial folder is removed.
 
@@ -95,6 +124,20 @@ Python 3.14 on Windows and Linux; its licence, MIT-CMU, is on the allowed list o
   finest first: GSI's in the settings' order, Mapterhorn's zooms from the highest. A tile is
   decoded to metres when a point needs it, and refused when its size in pixels is not the
   provider's.
+- **Spacing finer than the data** (`finer_than_data`): per source that gave grid points,
+  its resolution (the table of elevation sources, or Mapterhorn's coverage) and the pixel of
+  the coarsest stored tile its points were sampled from (at the latitude of the fetched
+  region nearest the equator). A source whose resolution or pixel is coarser than
+  `grid.cell_m` gets one line on standard error, `citybake: warning:`, with its points, and
+  an entry in the report's `finer_than_data` (an empty list when there is none; the joined
+  file's report holds the entries with its own counts). The entry says whether a fetch made
+  now would ask for a finer zoom than the stored tiles hold and would give finer tiles than
+  the source's own resolution (the line then names `citybake fetch-terrain <area> --force`),
+  and whether the settings set the zoom by hand (the line then names the rule's zoom); for
+  Mapterhorn it also gives the zoom held, the zoom now and the rule's, and the rule that
+  gives a point its source (the finest its zoom-12 tile lists, so where a fine source covers
+  only part of such a tile the coarse part is not named). The warning never stops the bake
+  and changes no file but the report.
 - **Chunks** (`bake_chunk_tiles`): the tiles go in the city bake's chunks (`[tiles] chunk`,
   8 × 8 by default); per chunk every grid point of the rectangle of the chunk's tiles is
   sampled once and each tile's square cut out.

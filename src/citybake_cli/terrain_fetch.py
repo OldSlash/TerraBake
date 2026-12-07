@@ -23,7 +23,7 @@ import shutil
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,6 +33,15 @@ import numpy as np
 
 from citybake.settings import TileSettings
 from citybake.terrain import metres_per_degree, tile_range
+from citybake.terrain_spacing import (
+    GSI_TILE_PX,
+    MAPTERHORN_TILE_PX,
+    chosen_zoom,
+    data_resolution_m,
+    nearest_equator,
+    pixel_m,
+    recommended_spacing_m,
+)
 from citybake.tiles.grid import TileGrid
 from citybake_cli import __version__ as tool_version
 from citybake_cli.areas import Area, area_tiles
@@ -266,6 +275,127 @@ def covers(manifest: dict[str, Any], region: Region) -> bool:
     )
 
 
+@dataclass(frozen=True)
+class ZoomChoice:
+    """The zoom a Mapterhorn fetch asks for, whether `zoom` of the settings set it by hand,
+    and the zoom the rule gives (None where the provider gives no `max_zoom`)."""
+
+    asked: int
+    by_hand: bool
+    rule: int | None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"asked": self.asked, "set_by_hand": self.by_hand, "rule": self.rule}
+
+    def line(self) -> str:
+        how = "set by hand" if self.by_hand else "chosen"
+        rule = "" if self.rule is None else f", the rule gives {self.rule}"
+        return f"zoom {self.asked} {how}{rule}"
+
+
+def finest_resolution_m(sources: Mapping[str, Mapping[str, Any]]) -> float:
+    """The finest resolution a coverage index lists, in metres; 0 where it lists none."""
+    found = [
+        float(s["resolution"])
+        for s in sources.values()
+        if isinstance(s.get("resolution"), int | float) and not isinstance(s["resolution"], bool)
+    ]
+    return min(found) if found else 0.0
+
+
+def choose_zoom(provider: Provider, cell_m: float, finest_m: float, lat: float) -> ZoomChoice:
+    """The zoom a fetch with these settings asks for over a region whose finest source has
+    `finest_m` and whose latitude nearest the equator is `lat`."""
+    rule = (
+        None
+        if provider.max_zoom is None
+        else chosen_zoom(cell_m, finest_m, lat, provider.min_zoom, provider.max_zoom)
+    )
+    if provider.zoom is not None:
+        return ZoomChoice(provider.zoom, True, rule)
+    assert rule is not None  # the settings hold zoom or max_zoom
+    return ZoomChoice(rule, False, rule)
+
+
+def held_zoom(manifest: Mapping[str, Any]) -> int | None:
+    """The zoom a Mapterhorn fetch asked for, from its manifest: the recorded one, else the
+    finest zoom of its stored tiles."""
+    recorded = manifest.get("zoom")
+    if isinstance(recorded, Mapping) and isinstance(recorded.get("asked"), int):
+        return int(recorded["asked"])  # pyright: ignore[reportUnknownArgumentType]
+    zooms = [int(t["zoom"]) for t in manifest.get("tiles", []) if isinstance(t, Mapping)]
+    return max(zooms) if zooms else None
+
+
+def zoom_now(manifest: Mapping[str, Any], settings: TerrainSettings) -> ZoomChoice | None:
+    """The zoom a fetch with the current settings would ask for over the region of a
+    Mapterhorn manifest, from the coverage it recorded; None for any other manifest."""
+    provider = next((p for p in settings.providers if p.name == "mapterhorn"), None)
+    coverage = manifest.get("coverage")
+    region = manifest.get("region")
+    if (
+        provider is None
+        or manifest.get("provider", {}).get("name") != "mapterhorn"
+        or not isinstance(coverage, Mapping)
+        or not isinstance(region, list)
+        or len(region) != 4  # pyright: ignore[reportUnknownArgumentType]
+    ):
+        return None
+    lat = nearest_equator(float(region[1]), float(region[3]))  # pyright: ignore[reportUnknownArgumentType]
+    finest = finest_resolution_m(coverage.get("sources", {}))  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]
+    return choose_zoom(provider, settings.cell_m, finest, lat)
+
+
+def asked_coarser(manifest: Mapping[str, Any], settings: TerrainSettings) -> tuple[int, int] | None:
+    """(the zoom the manifest's fetch asked for, the zoom the current settings give) where the
+    first is the coarser, else None."""
+    now = zoom_now(manifest, settings)
+    held = held_zoom(manifest)
+    if now is None or held is None or held >= now.asked:
+        return None
+    return held, now.asked
+
+
+def recommendation(
+    sources: Mapping[str, tuple[float, float]], edge_m: float
+) -> dict[str, Any] | None:
+    """The data resolution of an area and the spacing recommended for tiles of `edge_m`, from
+    `sources` (key: resolution, pixel of the provider's finest tiles for it): per source the
+    larger of the two, the finest of those with its source, None where no source is known."""
+    if not sources:
+        return None
+    per_source = {
+        key: {
+            "resolution_m": resolution,
+            "pixel_m": pixel,
+            "data_resolution_m": data_resolution_m(resolution, pixel),
+        }
+        for key, (resolution, pixel) in sorted(sources.items())
+    }
+    finest = min(per_source, key=lambda k: (per_source[k]["data_resolution_m"], k))
+    data = per_source[finest]["data_resolution_m"]
+    return {
+        "source": finest,
+        "data_resolution_m": data,
+        "tile_edge_m": edge_m,
+        "spacing_m": recommended_spacing_m(data, edge_m),
+        "sources": per_source,
+    }
+
+
+def spacing_for(manifest: Mapping[str, Any], edge_m: float) -> dict[str, Any] | None:
+    """The recommendation a manifest holds, with the rounding worked out again for tiles of
+    `edge_m`; None for a manifest without one."""
+    held = manifest.get("recommendation")
+    if not isinstance(held, Mapping) or not isinstance(held.get("sources"), Mapping):
+        return None
+    sources = {
+        str(k): (float(v["resolution_m"]), float(v["pixel_m"]))  # pyright: ignore[reportUnknownArgumentType]
+        for k, v in held["sources"].items()  # pyright: ignore[reportUnknownVariableType, reportUnknownMemberType]
+    }
+    return recommendation(sources, edge_m)
+
+
 def _fetch_gsi(run: _Run, area: Area, region: Region, provider: Provider) -> dict[str, Any]:
     wanted = [
         Wanted(
@@ -285,7 +415,22 @@ def _fetch_gsi(run: _Run, area: Area, region: Region, provider: Provider) -> dic
         run.log(
             f"{area.key}: GSI {level.layer} z{level.zoom}: {len(here)} tiles, {len(missing)} absent"
         )
-    return {"version": None, "tiles": stored, "absent": absent}
+    from citybake_cli.terrain_bake import load_source_table, table_entry  # noqa: PLC0415
+
+    table, _ = load_source_table()
+    box = region.box()
+    lat = nearest_equator(box[1], box[3])
+    found: dict[str, tuple[float, float]] = {}
+    for level in provider.levels:  # a level counts only where a tile of it was stored
+        if any(t["level"] == level.layer for t in stored):
+            resolution = float(table_entry(table, level.source)[1].get("resolution_m", 0.0))
+            found[level.source] = (resolution, pixel_m(level.zoom, lat, GSI_TILE_PX))
+    return {
+        "version": None,
+        "tiles": stored,
+        "absent": absent,
+        "recommendation": recommendation(found, float(region.tiles["size_m"])),
+    }
 
 
 def _fetch_mapterhorn(run: _Run, area: Area, region: Region, provider: Provider) -> dict[str, Any]:
@@ -322,9 +467,13 @@ def _fetch_mapterhorn(run: _Run, area: Area, region: Region, provider: Provider)
                     "website": meta.get("website"),
                 },
             )
+    box = region.box()
+    lat = nearest_equator(box[1], box[3])
+    choice = choose_zoom(provider, run.settings.cell_m, finest_resolution_m(sources), lat)
+    run.log(f"{area.key}: Mapterhorn {choice.line()}")
     stored: list[dict[str, Any]] = []
     absent: list[Wanted] = []
-    zoom = provider.zoom
+    zoom = choice.asked
     wanted = [
         Wanted("mapterhorn", zoom, x, y, provider.url.format(z=zoom, x=x, y=y))
         for x, y in region.tiles_at(zoom)
@@ -346,10 +495,20 @@ def _fetch_mapterhorn(run: _Run, area: Area, region: Region, provider: Provider)
             Wanted("mapterhorn", z, x, y, provider.url.format(z=z, x=x, y=y))
             for z, x, y in sorted(parents)
         ]
+    tile_zoom = zoom if provider.max_zoom is None else provider.max_zoom
+    found = {
+        key: (
+            float(meta["resolution"]) if isinstance(meta.get("resolution"), int | float) else 0.0,
+            pixel_m(tile_zoom, lat, MAPTERHORN_TILE_PX),
+        )
+        for key, meta in sources.items()
+    }
     return {
         "version": version,
         "tiles": stored,
         "absent": absent,
+        "zoom": choice.as_dict(),
+        "recommendation": recommendation(found, float(region.tiles["size_m"])),
         "coverage": {
             "index": provider.coverage_index,
             "etag": index_reply.etag,
@@ -406,12 +565,20 @@ def fetch_terrain(
                 held = json.loads((final / "manifest.json").read_text(encoding="utf-8"))
             except OSError, ValueError:
                 held = {}
-            if covers(held, region):
+            coarser = asked_coarser(held, settings) if covers(held, region) else None
+            if covers(held, region) and coarser is None:
                 log(f"{area.key}: terrain of {date} already fetched; --force fetches it again")
                 continue
-            log(
-                f"{area.key}: the terrain of {date} does not cover the area's tiles; fetching again"
-            )
+            if coarser is None:
+                log(
+                    f"{area.key}: the terrain of {date} does not cover the area's tiles; "
+                    "fetching again"
+                )
+            else:
+                log(
+                    f"{area.key}: the terrain of {date} asked for zoom {coarser[0]}, the settings "
+                    f"give zoom {coarser[1]}; fetching again"
+                )
         partial = root / f".{date}.partial"
         if partial.exists():
             shutil.rmtree(partial)
@@ -446,6 +613,9 @@ def fetch_terrain(
                     "retries": sorted(run.retries, key=lambda r: (r["type"], r["attempt"])),
                 },
             }
+            if "zoom" in result:
+                manifest["zoom"] = result["zoom"]
+            manifest["recommendation"] = result["recommendation"]
             if "coverage" in result:
                 manifest["coverage"] = result["coverage"]
             (partial / "manifest.json").write_text(
@@ -458,5 +628,14 @@ def fetch_terrain(
             shutil.rmtree(partial, ignore_errors=True)
             raise
         log(f"{area.key}: {len(result['tiles'])} tiles in {final}")
+        advice = result["recommendation"]
+        if advice is None:
+            log(f"{area.key}: no source found, no spacing recommended")
+        else:
+            log(
+                f"{area.key}: recommended spacing {advice['spacing_m']:g} m from "
+                f"{advice['source']} ({advice['data_resolution_m']:g} m) for tiles of "
+                f"{advice['tile_edge_m']:g} m"
+            )
         written.append(final)
     return written
