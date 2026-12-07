@@ -321,6 +321,111 @@ def test_sources_without_credit(client: Client, root: Path) -> None:
     assert terrain["covers"] is False
 
 
+def mapterhorn_manifest(
+    root: Path,
+    key: str,
+    sources: dict[str, float],
+    asked: int,
+    lat: float = 42.3,
+    by_hand: bool = False,
+    rule: int | None = None,
+) -> None:
+    """The manifest of a Mapterhorn terrain fetch as the fetch writes it: its coverage, the
+    zoom asked for and the recommendation worked out from the pixel of zoom 16 at `lat`."""
+    from citybake.terrain_spacing import pixel_m
+    from citybake_cli.terrain_fetch import recommendation
+
+    folder = root / "data" / "raw" / key / "terrain" / "2026-11-27"
+    folder.mkdir(parents=True, exist_ok=True)
+    found = {k: (r, pixel_m(16, lat)) for k, r in sources.items()}
+    manifest = {
+        "provider": {"name": "mapterhorn"},
+        "region": [-71.1, lat, -71.0, lat + 0.1],
+        "tiles": [{"level": "mapterhorn", "zoom": asked}],
+        "coverage": {"sources": {k: {"resolution": r} for k, r in sources.items()}, "tiles": {}},
+        "zoom": {"asked": asked, "set_by_hand": by_hand, "rule": rule},
+        "recommendation": recommendation(found, 1000.0),
+    }
+    (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+
+def check_terrain(client: Client, changes: dict[str, Any] | None = None) -> dict[str, Any]:
+    run = {"areas": [{"folder": "areas", "key": "one"}], "steps": ["fetch-terrain", "bake-terrain"]}
+    status, data = client.json("POST", "/api/check", {**run, "changes": changes or {}})
+    assert status == 200, data
+    return data["areas"][0]["terrain_fetch"]
+
+
+def test_boston_at_one_metre(client: Client, root: Path) -> None:
+    """Scenario: Boston at one metre."""
+    mapterhorn_manifest(root, "one", {"us1lb": 1.0, "glo30": 30.0}, asked=16, rule=16)
+    terrain = check_terrain(client, {"terrain.grid.cell_m": 1.0})
+    advice = terrain["recommendation"]
+    assert (advice["spacing_m"], advice["source"], advice["resolution_m"]) == (1.0, "us1lb", 1.0)
+    assert advice["finer"] is False and advice["tile_edge_m"] == 1000.0
+
+
+def test_bangkok_at_the_shipped_spacing(client: Client, root: Path) -> None:
+    """Scenario: Bangkok at the shipped spacing: finer than the data, and the run can start."""
+    mapterhorn_manifest(root, "one", {"glo30": 30.0}, asked=13, lat=13.5, rule=13)
+    terrain = check_terrain(client)
+    advice = terrain["recommendation"]
+    assert (advice["spacing_m"], advice["source"], advice["resolution_m"]) == (40.0, "glo30", 30.0)
+    assert advice["finer"] is True
+    assert terrain["needs_force"] is None
+
+
+def test_area_without_a_terrain_fetch(client: Client) -> None:
+    """Scenario: Area without a terrain fetch."""
+    assert check_terrain(client) is None
+
+
+def test_fetch_without_a_recorded_recommendation(client: Client, root: Path) -> None:
+    mapterhorn_manifest(root, "one", {"glo30": 30.0}, asked=13, lat=13.5, rule=13)
+    path = root / "data" / "raw" / "one" / "terrain" / "2026-11-27" / "manifest.json"
+    held = json.loads(path.read_text(encoding="utf-8"))
+    del held["recommendation"], held["zoom"]
+    path.write_text(json.dumps(held), encoding="utf-8")
+    terrain = check_terrain(client)
+    assert terrain["recommendation"] is None
+
+
+def test_spacing_made_finer_than_the_fetch(client: Client, root: Path) -> None:
+    """Scenario: Spacing made finer than the fetch."""
+    mapterhorn_manifest(root, "one", {"us1lb": 1.0}, asked=15, rule=15)
+    terrain = check_terrain(client, {"terrain.grid.cell_m": 1.0})
+    assert terrain["needs_force"] == {"asked": 15, "now": 16}
+    assert terrain["zoom"] == {"asked": 16, "set_by_hand": False, "rule": 16}
+
+
+def test_the_fetch_matches_the_settings(client: Client, root: Path) -> None:
+    mapterhorn_manifest(root, "one", {"us1lb": 1.0}, asked=15, rule=15)
+    terrain = check_terrain(client)
+    assert terrain["needs_force"] is None
+    assert terrain["zoom"] == {"asked": 15, "set_by_hand": False, "rule": 15}
+
+
+def test_zoom_set_by_hand_in_the_check(client: Client, root: Path) -> None:
+    """Scenario: Zoom set by hand."""
+    mapterhorn_manifest(root, "one", {"us1lb": 1.0}, asked=15, by_hand=True, rule=16)
+    providers = tomllib.loads((REPO / "terrain.toml").read_text(encoding="utf-8"))["providers"]
+    providers[1]["zoom"] = 15
+    terrain = check_terrain(client, {"terrain.grid.cell_m": 1.0, "terrain.providers": providers})
+    assert terrain["zoom"] == {"asked": 15, "set_by_hand": True, "rule": 16}
+    assert terrain["needs_force"] is None
+
+
+def test_gsi_fetch_has_no_zoom(client: Client, root: Path) -> None:
+    folder = root / "data" / "raw" / "one" / "terrain" / "2026-11-27"
+    folder.mkdir(parents=True)
+    (folder / "manifest.json").write_text(
+        json.dumps({"provider": {"name": "gsi"}, "tiles": []}), encoding="utf-8"
+    )
+    terrain = check_terrain(client)
+    assert "zoom" not in terrain and "needs_force" not in terrain
+    assert terrain["recommendation"] is None
+
+
 # --------------------------------------------------------------------- the runs
 
 PRINTER = (

@@ -346,6 +346,7 @@ class Api:
                 "covers": terrain_covers(manifest, region),
                 "sources": sources,
                 "uncredited_sources": _uncredited(sources),
+                **_terrain_spacing(manifest, checked.terrain, float(tiles.size_m)),
             }
         except CliError as error:
             entry["terrain_fetch"] = (
@@ -431,6 +432,34 @@ class Api:
             return {"state": self.runner.stop(name)}
         except CliError as error:
             raise ApiError(409, str(error)) from error
+
+
+def _terrain_spacing(manifest: Mapping[str, Any], terrain: Any, edge_m: float) -> dict[str, Any]:
+    """What a terrain fetch says about the run's spacing: the spacing recommended for tiles of
+    `edge_m` with its source and resolution and whether `cell_m` is finer (None for a fetch
+    that recorded none); for a Mapterhorn fetch the zoom the run's settings would fetch at,
+    whether it is set by hand and the rule's zoom, and the zooms when the fetch asked for a
+    coarser one than the settings give, so that the fetch step needs `force`."""
+    from citybake_cli.terrain_fetch import asked_coarser, spacing_for, zoom_now
+
+    found = spacing_for(manifest, edge_m)
+    out: dict[str, Any] = {
+        "recommendation": None
+        if found is None
+        else {
+            "spacing_m": found["spacing_m"],
+            "source": found["source"],
+            "resolution_m": found["data_resolution_m"],
+            "tile_edge_m": edge_m,
+            "finer": terrain.cell_m < found["spacing_m"],
+        }
+    }
+    now = zoom_now(manifest, terrain)
+    if now is not None:
+        out["zoom"] = now.as_dict()
+        coarser = asked_coarser(manifest, terrain)
+        out["needs_force"] = None if coarser is None else {"asked": coarser[0], "now": coarser[1]}
+    return out
 
 
 def _fetched_sources(manifest: Mapping[str, Any]) -> list[str]:

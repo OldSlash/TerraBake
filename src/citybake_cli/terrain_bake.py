@@ -23,6 +23,7 @@ import json
 import os
 import shutil
 import statistics
+import sys
 import time
 import tomllib
 from collections import OrderedDict
@@ -40,11 +41,12 @@ from PIL import Image
 from citybake.errors import CitybakeError
 from citybake.settings import BakeSettings
 from citybake.terrain import FetchTooSmall, LevelSource, sample_points, zoom12_tiles
+from citybake.terrain_spacing import nearest_equator, pixel_m
 from citybake.tiles.grid import TileGrid
 from citybake_cli import __version__
 from citybake_cli.areas import Area, area_tiles, load_area
 from citybake_cli.errors import CliError
-from citybake_cli.terrain_fetch import latest_terrain
+from citybake_cli.terrain_fetch import held_zoom, latest_terrain, zoom_now
 from citybake_cli.terrain_settings import TerrainSettings
 from citybake_cli.tile_set import (
     CITY,
@@ -665,6 +667,11 @@ def bake_chunk_tiles(
     for name, count in level_tiles.items():
         loaded = figures.setdefault("tiles_loaded", {})
         loaded[name] = loaded.get(name, 0) + count
+    by_source: dict[str, dict[int, int]] = result.figures["points_by_level_and_source"]  # pyright: ignore[reportAssignmentType]
+    for name, found in by_source.items():
+        for number, count in found.items():
+            mine = figures.setdefault("source_levels", {}).setdefault(fetch.keys[number - 1], {})
+            mine[name] = mine.get(name, 0) + count
     figures["tiles_held_at_most"] = max(
         figures.get("tiles_held_at_most", 0), result.figures["tiles_held_at_most"]
     )
@@ -734,6 +741,109 @@ def bake_chunk_tiles(
             raise CliError(f"terrain tile ({i}, {j}): {error}") from error
         out.append(TileTerrain(i, j, data, header, _borders(h, s)))
     return out
+
+
+# ------------------------------------------------------------- spacing finer than the data
+
+SOURCE_RULE = (
+    "a Mapterhorn point takes the finest source its zoom-12 tile lists, so where a fine "
+    "source covers only part of such a tile the coarse part is not named"
+)
+
+
+def finer_than_data(
+    fetch: Fetch,
+    settings: TerrainSettings,
+    table: dict[str, dict[str, Any]],
+    points: Mapping[str, int],
+    source_levels: Mapping[str, Mapping[str, int]],
+) -> list[dict[str, Any]]:
+    """The sources that gave grid points and are coarser than `cell_m`: a source whose
+    resolution is, or whose coarsest fetched tile a point of it was sampled from has a pixel
+    (at the latitude of the fetched region nearest the equator) that is. Per source its
+    resolution, that pixel (None where no tile is known), its points, whether a terrain fetch
+    made now would ask for a finer zoom than the stored tiles hold and would give finer tiles
+    than the source's own resolution, and whether the current settings set the zoom by hand;
+    for Mapterhorn also the zoom held, the zoom the settings give now and the rule's."""
+    manifest = fetch.manifest
+    region = manifest.get("region")
+    lat = nearest_equator(float(region[1]), float(region[3])) if region else 0.0
+    level_of = {level.name: level for level in fetch.levels}
+    held = None if fetch.gsi else held_zoom(manifest)
+    now = None if fetch.gsi else zoom_now(manifest, settings)
+    found: list[dict[str, Any]] = []
+    for key in sorted(points):
+        count = int(points[key])
+        if count <= 0:
+            continue
+        resolution = float(source_entry(table, manifest, key).get("resolution_m") or 0.0)
+        pixels = [
+            pixel_m(level_of[name].zoom, lat, level_of[name].tile_px)
+            for name in source_levels.get(key, {})
+            if name in level_of
+        ]
+        pixel = max(pixels) if pixels else None
+        if not (resolution > settings.cell_m or (pixel is not None and pixel > settings.cell_m)):
+            continue
+        finer = (
+            now is not None
+            and held is not None
+            and now.asked > held
+            and pixel is not None
+            and pixel > resolution
+        )
+        entry: dict[str, Any] = {
+            "source": key,
+            "resolution_m": resolution,
+            "pixel_m": pixel,
+            "points": count,
+            "new_fetch_finer": finer,
+            "zoom_by_hand": bool(now is not None and now.by_hand),
+        }
+        if now is not None:
+            entry.update(
+                zoom_held=held, zoom_now=now.asked, zoom_rule=now.rule, source_rule=SOURCE_RULE
+            )
+        found.append(entry)
+    return found
+
+
+def finer_than_data_lines(
+    area_key: str, cell_m: float, entries: Sequence[Mapping[str, Any]]
+) -> list[str]:
+    """One warning line per source of `finer_than_data`."""
+    lines: list[str] = []
+    for entry in entries:
+        pixel = entry["pixel_m"]
+        tiles = "" if pixel is None else f", tiles of {pixel:.2f} m"
+        line = (
+            f"{area_key}: {entry['points']} points from {entry['source']} "
+            f"({entry['resolution_m']:g} m{tiles}) are coarser than grid.cell_m {cell_m:g} m"
+        )
+        if entry["new_fetch_finer"]:
+            hand = " (set by hand)" if entry["zoom_by_hand"] else ""
+            line += (
+                f"; `citybake fetch-terrain {area_key} --force` would fetch zoom "
+                f"{entry['zoom_now']}{hand}"
+            )
+        elif (
+            entry["zoom_by_hand"]
+            and entry.get("zoom_rule") is not None
+            and entry.get("zoom_held") is not None
+            and entry["zoom_rule"] > entry["zoom_held"]
+            and pixel is not None
+            and pixel > entry["resolution_m"]
+        ):
+            line += (
+                f"; zoom {entry['zoom_held']} is set by hand, the rule gives {entry['zoom_rule']}"
+            )
+        lines.append(line)
+    return lines
+
+
+def warn(line: str) -> None:
+    """A warning on standard error; the bake goes on."""
+    print(f"citybake: warning: {line}", file=sys.stderr, flush=True)
 
 
 # --------------------------------------------------------------------- set and index
@@ -1416,6 +1526,9 @@ def bake_grid_tiles(
         table,
         table_read,
     )
+    finer = finer_than_data(
+        fetch, settings, table, counts.by_source, figures.get("source_levels", {})
+    )
     report: dict[str, Any] = {
         "area": area.key,
         "mode": mode,
@@ -1441,6 +1554,7 @@ def bake_grid_tiles(
             "lowest": None if counts.lowest is None else round(counts.lowest, 2),
             "highest": None if counts.highest is None else round(counts.highest, 2),
         },
+        "finer_than_data": finer,
         "elevation_tiles": {
             "decoded": {name: store.decoded for name, store in fetch.stores.items()},
             "held_at_most": figures.get("tiles_held_at_most", 0),
@@ -1462,6 +1576,8 @@ def bake_grid_tiles(
         f"{area.key}: {len(tiles)} terrain tiles in {target} ({sum(sizes)} bytes, "
         f"{compared} borders compared, {report['total_seconds']:.1f} s)"
     )
+    for line in finer_than_data_lines(area.key, settings.cell_m, finer):
+        warn(line)
     if refreshed:
         log(f"{area.key}: the anchors of {len(refreshed)} terrain tiles of other areas updated")
     if without:

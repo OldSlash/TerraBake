@@ -384,6 +384,46 @@ export function parseValue (field, text) {
   }
 }
 
+// ------------------------------------------------------- the terrain fetch's advice
+
+/** What the terrain fetches of a check answer's areas say about the spacing `cell`: per area its
+ * recommended spacing with the source and its resolution and whether `cell` is finer than it,
+ * or why it has none (no terrain fetch yet, an error, a fetch that recorded none). A finer
+ * spacing is marked, never refused. */
+export function spacingAdvice (areas, cell) {
+  return (areas || []).map(a => {
+    const terrain = a.terrain_fetch
+    const found = terrain && terrain.recommendation
+    const out = { key: a.key, name: a.name || a.key }
+    if (found) {
+      return { ...out, none: false, spacing: found.spacing_m, source: found.source, resolution: found.resolution_m, finer: typeof cell === 'number' && cell < found.spacing_m }
+    }
+    const reason = !terrain
+      ? 'no terrain fetch yet; the first terrain fetch gives one'
+      : terrain.error ? terrain.error : 'its terrain fetch recorded none; fetch the terrain again'
+    return { ...out, none: true, reason, finer: false }
+  })
+}
+
+/** The areas of `spacingAdvice` that `cell` is finer than. */
+export function finerAreas (advice) {
+  return advice.filter(a => !a.none && a.finer)
+}
+
+/** What a check says about the zoom of an area's Mapterhorn terrain fetch: the zoom the run's
+ * settings would fetch at, whether it is set by hand, the rule's zoom where it differs from a
+ * hand zoom, and the zooms of a fetch that asked for a coarser one than the settings give (the
+ * fetch step then needs `force`). Null for a fetch of another provider or none. */
+export function zoomNote (terrain) {
+  if (!terrain || !terrain.zoom) return null
+  const zoom = terrain.zoom
+  const differs = zoom.set_by_hand && zoom.rule !== null && zoom.rule !== undefined && zoom.rule !== zoom.asked
+  const forced = terrain.needs_force || null
+  let text = `zoom ${zoom.asked} ${zoom.set_by_hand ? 'set by hand' : 'chosen by the rule'}`
+  if (differs) text += `; the rule gives ${zoom.rule}`
+  return { asked: zoom.asked, byHand: Boolean(zoom.set_by_hand), rule: zoom.rule ?? null, differs, needsForce: forced, text, forceText: forced ? `the fetch asked for zoom ${forced.asked}, the run's settings give zoom ${forced.now}; the fetch-terrain step needs force` : null }
+}
+
 // ------------------------------------------------------------------ providers as TOML
 
 function tomlString (s) {

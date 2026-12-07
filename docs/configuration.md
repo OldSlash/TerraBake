@@ -82,8 +82,11 @@
 - `areas/<name>.toml`: the area files ([data-layout.md](data-layout.md)).
 - `terrain.toml`: `[grid]` (spacing 5 m, height unit 0.1 m, block edge 2 km, zstd level),
   `[requests]` (requests at a time, timeout) and `[[providers]]` in order (name, coverage
-  boxes, address template, and GSI's levels or Mapterhorn's zooms, coverage index and
-  version list). Every key is required and checked before any network access, and an
+  boxes, address template, and GSI's levels or Mapterhorn's `min_zoom`, `max_zoom` (the
+  finest zoom it serves, 16), the optional `zoom` that sets the zoom to fetch at by hand,
+  coverage index and version list; Mapterhorn needs `zoom`, `max_zoom` or both, and the
+  fetch chooses the zoom when `zoom` is left out, [terrain.md](terrain.md)). Every other key
+  is required and checked before any network access, and an
   unknown key stops the command, naming it (`citybake_cli.terrain_settings`). The grid
   goes into each terrain file's header, the whole file into each terrain manifest.
 - `basemap.toml`: `[source]` (name, version, address template with `{version}` and

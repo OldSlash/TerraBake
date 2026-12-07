@@ -8,6 +8,7 @@ import json
 import tomllib
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -17,7 +18,13 @@ from citybake_cli import __version__
 from citybake_cli.areas import Area, Box, load_area
 from citybake_cli.errors import CliError
 from citybake_cli.retries import FetchSettings
-from citybake_cli.terrain_fetch import fetch_terrain, fetched_region, latest_terrain
+from citybake_cli.terrain_fetch import (
+    fetch_terrain,
+    fetched_region,
+    held_zoom,
+    latest_terrain,
+    spacing_for,
+)
 from citybake_cli.terrain_settings import load_terrain_settings, terrain_settings_from
 from terrain_fixture import (
     TileServer,
@@ -49,10 +56,12 @@ NOW = dt.datetime(2099, 1, 2, 3, 4, 5, tzinfo=dt.UTC)
 QUICK = FetchSettings(type_retries=3, pauses_s=(0.0,))
 
 
-def settings_text(base: str, gsi_only: bool = False) -> str:
+def settings_text(
+    base: str, gsi_only: bool = False, zoom_keys: str = "zoom = 15", cell_m: float = 5.0
+) -> str:
     text = f"""
 [grid]
-cell_m = 5.0
+cell_m = {cell_m}
 height_unit_m = 0.1
 block_m = 2000.0
 zstd_level = 19
@@ -77,7 +86,7 @@ levels = [
 name = "mapterhorn"
 boxes = [[-180.0, -85.0511, 180.0, 85.0511]]
 url = "{base}/mt/{{z}}/{{x}}/{{y}}.webp"
-zoom = 15
+{zoom_keys}
 min_zoom = 12
 coverage_index = "{base}/mt/coverage-index.pmtiles"
 version = "{base}/mt/download_urls.json"
@@ -105,11 +114,15 @@ def serve_gsi(server: TileServer, box: tuple[float, float, float, float]) -> Non
 
 
 def serve_mapterhorn(
-    server: TileServer, box: tuple[float, float, float, float], zooms: list[int]
+    server: TileServer,
+    box: tuple[float, float, float, float],
+    zooms: list[int],
+    listed: dict[str, float] | None = None,
 ) -> None:
     server.routes["/mt/download_urls.json"] = json.dumps({"version": "9.9.9", "items": []}).encode()
     index = {
-        (12, x, y): coverage_json({"fine": 1.0, "glo30": 30.0}) for x, y in tiles_over(box, 12)
+        (12, x, y): coverage_json(listed or {"fine": 1.0, "glo30": 30.0})
+        for x, y in tiles_over(box, 12)
     }
     server.routes["/mt/coverage-index.pmtiles"] = pmtiles(index)
     for zoom in zooms:
@@ -124,9 +137,9 @@ def run(
     areas: list[Area],
     tiles: TileSettings = TILES,
     now: Callable[[], dt.datetime] = lambda: NOW,
-    **kw: object,
+    **kw: Any,
 ) -> list[Path]:
-    settings = terrain_settings_from(tomllib.loads(settings_text(server.base, **kw)))  # type: ignore[arg-type]
+    settings = terrain_settings_from(tomllib.loads(settings_text(server.base, **kw)))
     return fetch_terrain(
         areas,
         data_dir=tmp_path,
@@ -341,3 +354,239 @@ def test_the_project_settings_read() -> None:
     assert settings.provider_for(tokyo).name == "gsi"  # type: ignore[union-attr]
     assert settings.provider_for(boston).name == "mapterhorn"  # type: ignore[union-attr]
     assert settings.provider_for(bangkok).name == "mapterhorn"  # type: ignore[union-attr]
+
+
+def mapterhorn(text: str) -> object:
+    settings = terrain_settings_from(tomllib.loads(text))
+    return next(p for p in settings.providers if p.name == "mapterhorn")
+
+
+def test_the_shipped_mapterhorn_provider() -> None:
+    settings = load_terrain_settings(Path(__file__).resolve().parents[1] / "terrain.toml")
+    provider = next(p for p in settings.providers if p.name == "mapterhorn")
+    assert (provider.min_zoom, provider.max_zoom, provider.zoom) == (12, 16, None)
+    kept = provider.as_dict()
+    assert kept["max_zoom"] == 16 and "zoom" not in kept
+
+
+def test_zoom_without_max_zoom_is_read_as_before() -> None:
+    provider = mapterhorn(settings_text("http://127.0.0.1:1"))
+    assert (provider.min_zoom, provider.max_zoom, provider.zoom) == (12, None, 15)  # type: ignore[attr-defined]
+    kept = provider.as_dict()  # type: ignore[attr-defined]
+    assert kept["zoom"] == 15 and "max_zoom" not in kept
+
+
+def test_zoom_and_max_zoom_together() -> None:
+    text = settings_text("http://127.0.0.1:1").replace("zoom = 15\n", "zoom = 15\nmax_zoom = 16\n")
+    provider = mapterhorn(text)
+    assert (provider.zoom, provider.max_zoom) == (15, 16)  # type: ignore[attr-defined]
+    kept = provider.as_dict()  # type: ignore[attr-defined]
+    assert kept["zoom"] == 15 and kept["max_zoom"] == 16
+
+
+def test_neither_zoom_nor_max_zoom() -> None:
+    text = settings_text("http://127.0.0.1:1").replace("zoom = 15\n", "")
+    with pytest.raises(CliError, match=r"providers\[1\] needs zoom .* or max_zoom"):
+        terrain_settings_from(tomllib.loads(text))
+
+
+def test_min_zoom_above_zoom_or_max_zoom() -> None:
+    base = settings_text("http://127.0.0.1:1")
+    for text in (
+        base.replace("min_zoom = 12", "min_zoom = 16"),
+        base.replace("zoom = 15\n", "max_zoom = 13\n").replace("min_zoom = 12", "min_zoom = 14"),
+    ):
+        with pytest.raises(CliError, match="zoom must be a whole number from"):
+            terrain_settings_from(tomllib.loads(text))
+    with pytest.raises(CliError, match="max_zoom must be a whole number from 12 to 22"):
+        terrain_settings_from(tomllib.loads(base.replace("zoom = 15\n", "max_zoom = 11\n")))
+
+
+def test_unknown_provider_key_is_named() -> None:
+    text = settings_text("http://127.0.0.1:1").replace("zoom = 15\n", "zoom = 15\nspare = 1\n")
+    with pytest.raises(CliError, match=r"unknown key providers\[1\].spare"):
+        terrain_settings_from(tomllib.loads(text))
+
+
+# ------------------------------------------------------------------ zoom and spacing
+
+BANGKOK = Area(
+    "tiny-bangkok",
+    "A tiny box in Bangkok",
+    Box(100.5000, 13.7500, 100.5020, 13.7515),
+    (100.5010, 13.75075),
+    (150.0, 120.0),
+)
+LISBON = Area(
+    "tiny-lisbon",
+    "A tiny box in Lisbon",
+    Box(-9.1400, 38.7100, -9.1380, 38.7115),
+    (-9.1390, 38.71075),
+    (150.0, 120.0),
+)
+MAX16 = "max_zoom = 16"
+KM = TileSettings(size_m=1000.0)
+
+
+def wide(area: Area) -> tuple[float, float, float, float]:
+    """The area's box widened for tiles of 1 000 m, so that the server holds every tile."""
+    w, s, e, n = box_of(area)
+    return w - 0.03, s - 0.03, e + 0.03, n + 0.03
+
+
+def zoom_of(folder: Path) -> dict:
+    return manifest(folder)["zoom"]
+
+
+def test_zoom_chosen_in_boston(server: TileServer, tmp_path: Path) -> None:
+    serve_mapterhorn(server, box_of(BOSTON), zooms=[12, 15])
+    [folder] = run(server, tmp_path, [BOSTON], zoom_keys=MAX16)
+    assert zoom_of(folder) == {"asked": 15, "set_by_hand": False, "rule": 15}
+    assert {t["zoom"] for t in manifest(folder)["tiles"]} == {15}
+
+
+def test_one_metre_in_boston(server: TileServer, tmp_path: Path) -> None:
+    serve_mapterhorn(server, box_of(BOSTON), zooms=[12, 16])
+    [folder] = run(server, tmp_path, [BOSTON], zoom_keys=MAX16, cell_m=1.0)
+    assert zoom_of(folder) == {"asked": 16, "set_by_hand": False, "rule": 16}
+
+
+def test_coarse_source_in_bangkok(server: TileServer, tmp_path: Path) -> None:
+    serve_mapterhorn(server, box_of(BANGKOK), zooms=[12], listed={"glo30": 30.0})
+    [folder] = run(server, tmp_path, [BANGKOK], zoom_keys=MAX16)
+    assert zoom_of(folder) == {"asked": 13, "set_by_hand": False, "rule": 13}
+    m = manifest(folder)
+    assert {t["zoom"] for t in m["tiles"]} == {12}
+    assert {a["zoom"] for a in m["absent"]} == {13}
+
+
+def test_zoom_set_by_hand(server: TileServer, tmp_path: Path) -> None:
+    serve_mapterhorn(server, box_of(BOSTON), zooms=[12, 15, 16])
+    [folder] = run(server, tmp_path, [BOSTON], zoom_keys="zoom = 15\nmax_zoom = 16", cell_m=1.0)
+    assert zoom_of(folder) == {"asked": 15, "set_by_hand": True, "rule": 16}
+    assert {t["zoom"] for t in manifest(folder)["tiles"]} == {15}
+
+
+def test_zoom_by_hand_without_max_zoom(server: TileServer, tmp_path: Path) -> None:
+    serve_mapterhorn(server, box_of(BOSTON), zooms=[12, 15])
+    [folder] = run(server, tmp_path, [BOSTON])
+    assert zoom_of(folder) == {"asked": 15, "set_by_hand": True, "rule": None}
+
+
+def test_the_fetch_prints_the_zoom(server: TileServer, tmp_path: Path) -> None:
+    serve_mapterhorn(server, box_of(BOSTON), zooms=[12, 15, 16])
+    lines: list[str] = []
+    settings = terrain_settings_from(
+        tomllib.loads(settings_text(server.base, zoom_keys="zoom = 15\nmax_zoom = 16", cell_m=1.0))
+    )
+    fetch_terrain(
+        [BOSTON],
+        data_dir=tmp_path,
+        settings=settings,
+        fetch_settings=QUICK,
+        tiles=TILES,
+        now=lambda: NOW,
+        sleep=lambda _: None,
+        log=lines.append,
+    )
+    assert any("zoom 15 set by hand, the rule gives 16" in line for line in lines)
+    assert any("recommended spacing 1 m from fine" in line for line in lines)
+
+
+def advice(folder: Path) -> dict:
+    return manifest(folder)["recommendation"]
+
+
+def test_recommendation_boston(server: TileServer, tmp_path: Path) -> None:
+    serve_mapterhorn(server, wide(BOSTON), zooms=[12, 15])
+    [folder] = run(server, tmp_path, [BOSTON], tiles=KM, zoom_keys=MAX16)
+    found = advice(folder)
+    assert (found["source"], found["spacing_m"], found["tile_edge_m"]) == ("fine", 1.0, 1000.0)
+    assert found["data_resolution_m"] == 1.0  # the pixel of zoom 16 there is 0.88 m
+    assert found["sources"]["fine"]["pixel_m"] == pytest.approx(0.88, abs=0.01)
+    assert found["sources"]["glo30"]["data_resolution_m"] == 30.0
+
+
+def test_recommendation_lisbon_finer_than_the_tiles(server: TileServer, tmp_path: Path) -> None:
+    serve_mapterhorn(server, wide(LISBON), zooms=[12, 15], listed={"pt": 0.5})
+    [folder] = run(server, tmp_path, [LISBON], tiles=KM, zoom_keys=MAX16)
+    found = advice(folder)
+    assert (found["source"], found["spacing_m"]) == ("pt", 1.0)
+    assert found["data_resolution_m"] == pytest.approx(0.93, abs=0.01)  # the pixel, not 0.5
+
+
+def test_recommendation_bangkok_rounded_to_the_tile_edge(
+    server: TileServer, tmp_path: Path
+) -> None:
+    serve_mapterhorn(server, wide(BANGKOK), zooms=[12], listed={"glo30": 30.0})
+    [folder] = run(server, tmp_path, [BANGKOK], tiles=KM, zoom_keys=MAX16)
+    found = advice(folder)
+    assert (found["source"], found["spacing_m"], found["data_resolution_m"]) == (
+        "glo30",
+        40.0,
+        30.0,
+    )
+
+
+def test_recommendation_gsi_level_absent(server: TileServer, tmp_path: Path) -> None:
+    serve_gsi(server, wide(JAPAN))  # DEM5A and DEM10B tiles, none of DEM1A
+    [folder] = run(server, tmp_path, [JAPAN], tiles=KM)
+    found = advice(folder)
+    assert (found["source"], found["spacing_m"]) == ("gsi-dem5a", 5.0)
+    assert set(found["sources"]) == {"gsi-dem5a", "gsi-dem10b"}
+
+
+def test_the_rounding_is_worked_out_again_for_another_edge(
+    server: TileServer, tmp_path: Path
+) -> None:
+    serve_mapterhorn(server, wide(BANGKOK), zooms=[12], listed={"glo30": 30.0})
+    [folder] = run(server, tmp_path, [BANGKOK], tiles=KM, zoom_keys=MAX16)
+    held = manifest(folder)
+    assert spacing_for(held, 1000.0)["spacing_m"] == 40.0  # type: ignore[index]
+    assert spacing_for(held, 600.0)["spacing_m"] == 30.0  # type: ignore[index]
+    assert spacing_for({}, 1000.0) is None
+
+
+def test_spacing_made_finer_after_a_fetch(server: TileServer, tmp_path: Path) -> None:
+    serve_mapterhorn(server, box_of(BOSTON), zooms=[12, 15, 16])
+    run(server, tmp_path, [BOSTON], zoom_keys=MAX16)
+    assert run(server, tmp_path, [BOSTON], zoom_keys=MAX16) == []  # same settings: kept
+    [folder] = run(server, tmp_path, [BOSTON], zoom_keys=MAX16, cell_m=1.0)
+    assert zoom_of(folder)["asked"] == 16
+
+
+def test_zoom_by_hand_made_coarser_is_not_fetched_again(server: TileServer, tmp_path: Path) -> None:
+    serve_mapterhorn(server, box_of(BOSTON), zooms=[12, 15, 16])
+    run(server, tmp_path, [BOSTON], zoom_keys=MAX16, cell_m=1.0)
+    assert run(server, tmp_path, [BOSTON], zoom_keys="zoom = 15\nmax_zoom = 16", cell_m=1.0) == []
+
+
+def test_old_manifest_without_a_recorded_zoom(server: TileServer, tmp_path: Path) -> None:
+    serve_mapterhorn(server, box_of(BOSTON), zooms=[12, 15, 16])
+    [folder] = run(server, tmp_path, [BOSTON])  # zoom 15 by hand
+    held = manifest(folder)
+    for key in ("zoom", "recommendation"):
+        del held[key]
+    (folder / "manifest.json").write_text(json.dumps(held), encoding="utf-8")
+    assert held_zoom(held) == 15  # the finest zoom of its stored tiles
+    assert run(server, tmp_path, [BOSTON], zoom_keys=MAX16) == []  # the rule gives 15
+    [again] = run(server, tmp_path, [BOSTON], zoom_keys=MAX16, cell_m=1.0)  # now 16
+    assert zoom_of(again)["asked"] == 16
+
+
+def test_old_coarse_manifest_is_fetched_again_once(server: TileServer, tmp_path: Path) -> None:
+    serve_mapterhorn(server, box_of(BANGKOK), zooms=[12], listed={"glo30": 30.0})
+    [folder] = run(server, tmp_path, [BANGKOK])  # zoom 15 by hand, stored 12
+    held = manifest(folder)
+    del held["zoom"]
+    (folder / "manifest.json").write_text(json.dumps(held), encoding="utf-8")
+    [again] = run(server, tmp_path, [BANGKOK], zoom_keys=MAX16)  # stored 12 < the rule's 13
+    assert zoom_of(again)["asked"] == 13
+    assert run(server, tmp_path, [BANGKOK], zoom_keys=MAX16) == []
+
+
+def test_a_gsi_fetch_is_never_coarser_than_the_settings(server: TileServer, tmp_path: Path) -> None:
+    serve_gsi(server, box_of(JAPAN))
+    run(server, tmp_path, [JAPAN])
+    assert "zoom" not in manifest(latest_terrain(tmp_path, "tiny-tokyo"))
+    assert run(server, tmp_path, [JAPAN], cell_m=1.0) == []

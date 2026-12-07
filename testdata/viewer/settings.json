@@ -951,7 +951,7 @@
    {
     "path": "terrain.grid.cell_m",
     "kind": "number",
-    "help": "distance between grid points, counted from the system's origin",
+    "help": "distance between grid points, counted from the system's origin; the terrain fetch gives a recommended spacing per area, and a finer spacing is warned about, never refused",
     "unit": "m",
     "minimum": 0.0,
     "minimum_open": true,
@@ -1102,7 +1102,7 @@
        ]
       ],
       "url": "https://tiles.mapterhorn.com/{z}/{x}/{y}.webp",
-      "zoom": 15,
+      "max_zoom": 16,
       "min_zoom": 12,
       "coverage_index": "https://download.mapterhorn.com/coverage-index.pmtiles",
       "version": "https://download.mapterhorn.com/download_urls.json"

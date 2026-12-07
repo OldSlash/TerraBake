@@ -31,7 +31,8 @@ class Provider:
     boxes: tuple[tuple[float, float, float, float], ...]
     url: str
     levels: tuple[Level, ...] = ()
-    zoom: int = 0
+    zoom: int | None = None  # set by hand; None: the fetch chooses it
+    max_zoom: int | None = None  # the finest zoom the provider serves
     min_zoom: int = 0
     coverage_index: str = ""
     version: str = ""
@@ -51,8 +52,11 @@ class Provider:
                 {"layer": v.layer, "zoom": v.zoom, "source": v.source} for v in self.levels
             ]
         else:
+            if self.zoom is not None:
+                out["zoom"] = self.zoom
+            if self.max_zoom is not None:
+                out["max_zoom"] = self.max_zoom
             out.update(
-                zoom=self.zoom,
                 min_zoom=self.min_zoom,
                 coverage_index=self.coverage_index,
                 version=self.version,
@@ -177,14 +181,29 @@ def _provider(table: Any, index: int) -> Provider:
             url=_url(table["url"], f"{where}.url", ("layer", "z", "x", "y")),
             levels=tuple(parsed),
         )
-    _keys(table, where, ("name", "boxes", "url", "zoom", "min_zoom", "coverage_index", "version"))
-    zoom = _whole(table["zoom"], f"{where}.zoom", 12, 22)
+    required = ("name", "boxes", "url", "min_zoom", "coverage_index", "version")
+    unknown = sorted(set(table) - set(required) - {"zoom", "max_zoom"})
+    if unknown:
+        raise CliError(f"terrain settings: unknown key {where}.{unknown[0]}")
+    if "zoom" not in table and "max_zoom" not in table:
+        raise CliError(
+            f"terrain settings: {where} needs zoom (the zoom to fetch at) or max_zoom "
+            "(the finest zoom the provider serves), or both"
+        )
+    _keys({k: table[k] for k in table if k in required}, where, required)
+    min_zoom = _whole(table["min_zoom"], f"{where}.min_zoom", 12, 22)
+    zoom = max_zoom = None
+    if "zoom" in table:
+        zoom = _whole(table["zoom"], f"{where}.zoom", min_zoom, 22)
+    if "max_zoom" in table:
+        max_zoom = _whole(table["max_zoom"], f"{where}.max_zoom", min_zoom, 22)
     return Provider(
         name="mapterhorn",
         boxes=_boxes(table["boxes"], f"{where}.boxes"),
         url=_url(table["url"], f"{where}.url", ("z", "x", "y")),
         zoom=zoom,
-        min_zoom=_whole(table["min_zoom"], f"{where}.min_zoom", 12, zoom),
+        max_zoom=max_zoom,
+        min_zoom=min_zoom,
         coverage_index=_text(table["coverage_index"], f"{where}.coverage_index"),
         version=_text(table["version"], f"{where}.version"),
     )
@@ -225,7 +244,9 @@ TERRAIN_SETTINGS: tuple[SettingInfo, ...] = (
     SettingInfo(
         "grid.cell_m",
         "number",
-        "distance between grid points, counted from the system's origin",
+        "distance between grid points, counted from the system's origin; the terrain fetch "
+        "gives a recommended spacing per area, and a finer spacing is warned about, never "
+        "refused",
         "m",
         minimum=0.0,
         minimum_open=True,
