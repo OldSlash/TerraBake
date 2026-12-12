@@ -6,9 +6,9 @@ use arrow_array::{
     builder::{Int8Builder, Int32Builder, ListBuilder},
     types::{Int8Type, Int32Type},
 };
-use arrow_schema::{DataType as D, Field, Schema};
+use arrow_schema::{DataType as D, Field};
 use pipeline::*;
-use std::{io::Cursor, sync::Arc};
+use std::{collections::VecDeque, io::Cursor, sync::Arc};
 
 const SOURCES: &str = include_str!("../src/citybake_cli/terrain_sources.toml");
 type Sample = (i32, i8);
@@ -60,6 +60,7 @@ struct Level {
     source: i8,
     files: HashMap<Q, Option<PathBuf>>,
     cache: HashMap<Q, Vec<f32>>,
+    order: VecDeque<Q>,
 }
 impl Level {
     fn sample(&mut self, frac: P) -> Result<Option<f64>> {
@@ -77,14 +78,15 @@ impl Level {
             else {
                 return Ok(None);
             };
-            if self.cache.len() >= 32 && !self.cache.contains_key(&tile) {
-                self.cache.clear();
-            }
-            let pixels = match self.cache.entry(tile) {
-                std::collections::hash_map::Entry::Occupied(o) => o.into_mut(),
-                std::collections::hash_map::Entry::Vacant(o) => {
-                    o.insert(decode(path, self.px == 256)?)
+            let pixels = if let Some(pixels) = self.cache.get(&tile) {
+                pixels
+            } else {
+                let pixels = decode(path, self.px == 256)?;
+                if self.order.len() == 32 {
+                    self.cache.remove(&self.order.pop_front().unwrap());
                 }
+                self.order.push_back(tile);
+                self.cache.entry(tile).or_insert(pixels)
             };
             let [x, y] = p.map(|a| a.rem_euclid(self.px));
             *a = pixels[(y * self.px + x) as usize] as f64;
@@ -255,6 +257,7 @@ impl Fetch {
                 px: if gsi { 256 } else { 512 },
                 files,
                 cache: HashMap::new(),
+                order: VecDeque::new(),
             });
         }
         if !gsi {
@@ -384,9 +387,21 @@ struct Raster {
     origin: Q,
     w: usize,
     h: usize,
-    values: Vec<Sample>,
+    heights: Vec<i32>,
+    // -1 marks a gap in a sparse join. Zero is a real sample with no provider.
+    sources: Vec<i8>,
 }
 impl Raster {
+    fn merge(&mut self, at: usize, (height, source): Sample) -> Result<()> {
+        ensure!(
+            self.sources[at] < 0 || (self.heights[at], self.sources[at]) == (height, source),
+            "terrain seam mismatch"
+        );
+        self.heights[at] = height;
+        self.sources[at] = source;
+        Ok(())
+    }
+
     fn encode(
         &self,
         mut h: Value,
@@ -397,8 +412,8 @@ impl Raster {
     ) -> Result<Vec<u8>> {
         let tile = h["tile"].is_object();
         let mut counts = vec![0; sources.len() + 1];
-        for &(_, src) in &self.values {
-            counts[src as usize] += 1;
+        for &src in &self.sources {
+            counts[src.max(0) as usize] += 1;
         }
         let mut table = vec![];
         let mut index = vec![0i8; counts.len()];
@@ -454,11 +469,7 @@ impl Raster {
         let last = if tile { first } else { owner([x1, y1], k) };
         h["block_min"] = json!(first);
         h["blocks_x"] = json!(last[0] - first[0] + 1);
-        let schema = Arc::new(Schema::new(vec![
-            Field::new("block", D::Int32, false),
-            Field::new("heights", codec::list(D::Int32), false),
-            Field::new("sources", codec::list(D::Int8), false),
-        ]));
+        let schema = codec::terrain_schema();
         let mut enc = codec::Encoder::new(schema.clone(), level)?;
         let mut block = 0;
         for j in first[1]..=last[1] {
@@ -478,7 +489,9 @@ impl Raster {
                     let start = (i * k).max(x0);
                     let mut left = prev;
                     for x in start..=if tile { x1 } else { ((i + 1) * k - 1).min(x1) } {
-                        let (v, src) = self.values[(y - y0) as usize * self.w + (x - x0) as usize];
+                        let at = (y - y0) as usize * self.w + (x - x0) as usize;
+                        let v = self.heights[at];
+                        let src = self.sources[at].max(0);
                         if x == start {
                             prev = v;
                         }
@@ -514,10 +527,12 @@ fn config(args: &Args) -> Result<Value> {
     } else {
         &args.terrain_settings
     };
-    let t = read_toml(file.as_deref().unwrap_or(Path::new("terrain.toml")))?;
-    let s = &t["grid"];
+    let mut t = read_toml(file.as_deref().unwrap_or(Path::new("terrain.toml")))?;
+    let s = &mut t["grid"];
     for k in ["cell_m", "height_unit_m", "block_m"] {
-        ensure!(num(&s[k])? > 0., "bad terrain {k}");
+        let value = num(&s[k])?;
+        ensure!(value > 0., "bad terrain {k}");
+        s[k] = json!(value);
     }
     ensure!(
         s["zstd_level"]
@@ -776,7 +791,8 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
                 origin: o,
                 w,
                 h: w,
-                values: Vec::with_capacity(w * w),
+                heights: Vec::with_capacity(w * w),
+                sources: Vec::with_capacity(w * w),
             };
             for j in 0..=k {
                 check(cancel)?;
@@ -788,7 +804,8 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
                     if !(j == k && north || i == k && (east || j == k && ne || j == 0 && se)) {
                         samples[v.1 as usize] += 1;
                     }
-                    raster.values.push(v);
+                    raster.heights.push(v.0);
+                    raster.sources.push(v.1);
                 }
             }
             let cells = anchors(
@@ -924,6 +941,87 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
     stage.publish(&root, obsolete)?;
     Ok(report)
 }
+fn merge_sources(
+    v: &Value,
+    sources: &mut Vec<Value>,
+    held: &mut BTreeMap<Q, [Sample; 4]>,
+) -> Result<Vec<i8>> {
+    let mut index = vec![0];
+    for src in v["sources"].as_array().context("sources")? {
+        let pos = sources
+            .iter()
+            .position(|s: &Value| s["key"] == src["key"])
+            .unwrap_or_else(|| {
+                sources.push(src.clone());
+                sources.len() - 1
+            });
+        ensure!(pos < 127, "too many joined sources");
+        index.push(pos as i8 + 1);
+    }
+    if let Some(cells) = v["anchor_cells"].as_array() {
+        let hs = v["anchor_heights"].as_array().context("anchor heights")?;
+        let src = v["anchor_sources"].as_array().context("anchor sources")?;
+        ensure!(
+            cells.len().is_multiple_of(2) && hs.len() == cells.len() * 2 && src.len() == hs.len(),
+            "bad terrain anchors"
+        );
+        for (i, pos) in cells.as_chunks::<2>().0.iter().enumerate() {
+            let pos = [num(&pos[0])? as i32, num(&pos[1])? as i32];
+            let mut values = [(0, -1); 4];
+            for (j, p) in values.iter_mut().enumerate() {
+                let at = 4 * i + j;
+                let s = num(&src[at])? as i32;
+                if s >= 0 {
+                    *p = (
+                        num(&hs[at])? as i32,
+                        *index.get(s as usize).context("bad anchor source")?,
+                    );
+                }
+            }
+            if values.iter().all(|v| v.1 >= 0) {
+                held.insert(pos, values);
+            }
+        }
+    }
+    Ok(index)
+}
+
+fn merge_samples(
+    raster: &mut Raster,
+    b: &RecordBatch,
+    t: Q,
+    lo: Q,
+    k: i32,
+    index: &[i8],
+) -> Result<()> {
+    let z = codec::values::<Int32Type>(b, "heights", 0)?;
+    let src = codec::values::<Int8Type>(b, "sources", 0)?;
+    let n = k as usize + 1;
+    ensure!(z.len() == n * n && z.len() == src.len(), "terrain size");
+    let mut prev = 0i32;
+    for j in 0..n {
+        let mut left = prev;
+        for i in 0..n {
+            let p = j * n + i;
+            left = left.checked_add(z[p]).context("height overflow")?;
+            if i == 0 {
+                prev = left;
+            }
+            let dest = ((t[1] - lo[1]) as usize * (n - 1) + j) * raster.w
+                + (t[0] - lo[0]) as usize * (n - 1)
+                + i;
+            let value = (
+                left,
+                *index
+                    .get(src[p] as usize)
+                    .context("invalid terrain source")?,
+            );
+            raster.merge(dest, value)?;
+        }
+    }
+    Ok(())
+}
+
 pub fn join(
     args: &Args,
     s: &Value,
@@ -940,7 +1038,6 @@ pub fn join(
     let mut raw = None;
     let mut h = Value::Null;
     let mut held = BTreeMap::<Q, [Sample; 4]>::new();
-    let mut seen = vec![];
     for &t in ts {
         check(cancel)?;
         let path = home
@@ -955,6 +1052,7 @@ pub fn join(
         let k = (g.size / num(&v["cell_m"])?).round() as i32;
         ensure!(
             (1..=7070).contains(&k)
+                && v["tool"]["version"] == env!("CARGO_PKG_VERSION")
                 && v["tile"]["i"] == t[0]
                 && v["tile"]["j"] == t[1]
                 && v["system"] == g.system()
@@ -974,84 +1072,17 @@ pub fn join(
                 origin: lo.map(|v| v * k),
                 w,
                 h: height,
-                values: vec![(0, 0); w * height],
+                heights: vec![0; w * height],
+                sources: vec![-1; w * height],
             });
-            seen = vec![false; w * height];
         }
         for k in ["cell_m", "provider", "height_unit_m", "block_m"] {
             ensure!(v[k] == h[k], "incompatible terrain {k}");
         }
         let raster = raw.as_mut().unwrap();
-        let mut index = vec![0];
-        for src in v["sources"].as_array().context("sources")? {
-            let pos = sources
-                .iter()
-                .position(|s: &Value| s["key"] == src["key"])
-                .unwrap_or_else(|| {
-                    sources.push(src.clone());
-                    sources.len() - 1
-                });
-            ensure!(pos < 127, "too many joined sources");
-            index.push(pos as i8 + 1);
-        }
-        if let Some(cells) = v["anchor_cells"].as_array() {
-            let hs = v["anchor_heights"].as_array().context("anchor heights")?;
-            let src = v["anchor_sources"].as_array().context("anchor sources")?;
-            ensure!(
-                cells.len().is_multiple_of(2)
-                    && hs.len() == cells.len() * 2
-                    && src.len() == hs.len(),
-                "bad terrain anchors"
-            );
-            for (i, pos) in cells.as_chunks::<2>().0.iter().enumerate() {
-                let pos = [num(&pos[0])? as i32, num(&pos[1])? as i32];
-                let mut values = [(0, -1); 4];
-                for (j, p) in values.iter_mut().enumerate() {
-                    let at = 4 * i + j;
-                    let s = num(&src[at])? as i32;
-                    if s >= 0 {
-                        *p = (
-                            num(&hs[at])? as i32,
-                            *index.get(s as usize).context("bad anchor source")?,
-                        );
-                    }
-                }
-                if values.iter().all(|v| v.1 >= 0) {
-                    held.insert(pos, values);
-                }
-            }
-        }
+        let index = merge_sources(&v, &mut sources, &mut held)?;
         let b = reader.build()?.next().context("empty terrain")??;
-        let z = codec::values::<Int32Type>(&b, "heights", 0)?;
-        let src = codec::values::<Int8Type>(&b, "sources", 0)?;
-        let n = k as usize + 1;
-        ensure!(z.len() == n * n && z.len() == src.len(), "terrain size");
-        let mut prev = 0i32;
-        for j in 0..n {
-            let mut left = prev;
-            for i in 0..n {
-                let p = j * n + i;
-                left = left.checked_add(z[p]).context("height overflow")?;
-                if i == 0 {
-                    prev = left;
-                }
-                let dest = ((t[1] - lo[1]) as usize * (n - 1) + j) * raster.w
-                    + (t[0] - lo[0]) as usize * (n - 1)
-                    + i;
-                let value = (
-                    left,
-                    *index
-                        .get(src[p] as usize)
-                        .context("invalid terrain source")?,
-                );
-                ensure!(
-                    !seen[dest] || raster.values[dest] == value,
-                    "terrain seam mismatch"
-                );
-                seen[dest] = true;
-                raster.values[dest] = value;
-            }
-        }
+        merge_samples(raster, &b, t, lo, k, &index)?;
     }
     let raster = raw.context("no terrain")?;
     let ext = g.extent(lo, hi, 0.);
@@ -1077,8 +1108,8 @@ pub fn join(
         .map(|pos| (pos, held.get(&pos).copied().unwrap_or([(0, -1); 4])))
         .collect::<Vec<_>>();
     let mut by_index = vec![0usize; sources.len() + 1];
-    for (&(_, i), &exists) in raster.values.iter().zip(&seen) {
-        if exists {
+    for &i in &raster.sources {
+        if i >= 0 {
             by_index[i as usize] += 1;
         }
     }
@@ -1095,6 +1126,8 @@ pub fn join(
         &extra,
         u128::MAX,
     )?;
+    let points = raster.sources.len();
+    drop(raster);
     fs::write(out.join(format!("{name}.terrain.parquet")), &data)?;
     let (sizes, _) = analysis::summarize(data, false, cancel)?;
     let definition = if args.areas_path().join(format!("{name}.toml")).is_file() {
@@ -1118,12 +1151,60 @@ pub fn join(
             config: s,
             counts: &counts,
             total,
-            outside: Some(seen.len() - total),
+            outside: Some(points - total),
         }
         .text()?,
     )?;
     json_file(
         &out.join(format!("{name}.terrain.report.json")),
-        &json!({"area":name,"tiles":ts.len(),"points":raster.values.len(),"sizes":sizes,"memory":report::memory(),"tool":tool(),"settings":opt,"total_seconds":clock.elapsed().as_secs_f64()}),
+        &json!({"area":name,"tiles":ts.len(),"points":points,"sizes":sizes,"memory":report::memory(),"tool":tool(),"settings":opt,"total_seconds":clock.elapsed().as_secs_f64()}),
     )
+}
+
+#[test]
+fn sample_across_cached_tiles() -> Result<()> {
+    let dir = tempfile::tempdir_in("target")?;
+    let path = dir.path().join("dem.png");
+    let mut png = png::Encoder::new(fs::File::create(&path)?, 256, 256);
+    png.set_color(png::ColorType::Rgb);
+    png.write_header()?
+        .write_image_data(&vec![1; 256 * 256 * 3])?;
+    let mut level = Level {
+        zoom: 8,
+        px: 256,
+        source: 1,
+        files: (0..128).map(|x| ([x, 0], Some(path.clone()))).collect(),
+        cache: HashMap::new(),
+        order: VecDeque::new(),
+    };
+    let mut misses = 0;
+    for i in 0..128 {
+        for x in (i - 7).max(0)..=i {
+            misses += usize::from(!level.cache.contains_key(&[x, 0]));
+            let point = [(x as f64 + 0.5) / 256., 0.5 / 256.];
+            assert_eq!(level.sample(point)?, Some(657.93_f32 as f64));
+            assert!(level.cache.len() <= 32);
+        }
+    }
+    assert_eq!(misses, 128);
+    Ok(())
+}
+
+#[test]
+fn sparse_join_distinguishes_unseen_from_missing_provider() -> Result<()> {
+    let mut raster = Raster {
+        origin: [0, 0],
+        w: 3,
+        h: 1,
+        heights: vec![0; 3],
+        sources: vec![-1; 3],
+    };
+    raster.merge(0, (0, 0))?;
+    raster.merge(2, (12, 1))?;
+    raster.merge(2, (12, 1))?;
+    assert_eq!(raster.sources, [0, -1, 1]);
+    assert!(raster.merge(0, (1, 0)).is_err());
+    assert!(raster.merge(2, (12, 0)).is_err());
+    assert_eq!(raster.heights, [0, 0, 12]);
+    Ok(())
 }

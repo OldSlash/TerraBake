@@ -53,13 +53,17 @@ impl Writer {
         self.write(&mut array, None)
     }
 
-    pub fn finish(mut self, metadata: Option<(&str, &str)>) -> Result<Vec<u8>> {
+    pub fn finish<T>(
+        mut self,
+        metadata: Option<(&str, &str)>,
+        consume: impl FnOnce(&[u8]) -> Result<T>,
+    ) -> Result<T> {
         let strings = if let Some((k, v)) = metadata {
             Some((CString::new(k)?, CString::new(v)?))
         } else {
             None
         };
-        Ok(self.write(ptr::null_mut(), strings)?.to_vec())
+        consume(self.write(ptr::null_mut(), strings)?)
     }
 
     fn write(

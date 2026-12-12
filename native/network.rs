@@ -75,175 +75,171 @@ fn insert(
     }
     (a, d, ids)
 }
-pub fn parse(
-    mut row: Row,
-    raw: &[P],
-    g: &Grid,
-    s: &Value,
-    [sub, class, subclass]: [&str; 3],
-    fields: [&str; 5],
-) -> Result<Option<Segment>> {
-    let rail = sub == "rail";
-    if !rail && sub != "road" {
-        return Ok(None);
-    }
-    row.kind = if rail { 2 } else { 1 };
-    let group = if rail { "rail" } else { "roads" };
-    let c = index(group, class);
-    if let Some(classes) =
-        s["segments"][if rail { "rail_classes" } else { "road_classes" }].as_array()
-        && !classes.contains(&CLASSES[group][c as usize])
-    {
-        return Ok(None);
-    }
-    let mut road = Road {
-        class: c,
-        subclass: index("subclass", subclass),
-        ..Road::default()
+pub struct Attributes<'a> {
+    pub subtype: &'a str,
+    pub class: &'a str,
+    pub subclass: &'a str,
+    pub flags: &'a str,
+    pub levels: &'a str,
+    pub widths: &'a str,
+    pub connectors: &'a str,
+    pub access: &'a str,
+}
+
+type SpanRule = (i32, i32, f64, f64);
+
+fn entries(text: &str) -> impl Iterator<Item = (Value, f64, f64)> {
+    let values = if text.is_empty() {
+        Vec::new()
+    } else {
+        serde_json::from_str::<Vec<Value>>(text).unwrap_or_default()
     };
-    let mut rules = vec![];
-    let mut connectors = vec![];
-    for (which, text) in fields.into_iter().enumerate() {
-        if text.is_empty() {
-            continue;
-        }
-        let Ok(entries) = serde_json::from_str::<Vec<Value>>(text) else {
+    values.into_iter().filter_map(|entry| {
+        let [a, b] = pair(&entry["between"]).unwrap_or([0., 1.]);
+        (a >= 0. && b <= 1. && b > a).then_some((entry, a, b))
+    })
+}
+
+fn span_rules(fields: &Attributes, road: &mut Road) -> Vec<SpanRule> {
+    let mut rules = Vec::new();
+    for (entry, a, b) in entries(fields.flags) {
+        let Some(flags) = entry["values"].as_array() else {
             continue;
         };
-        for e in entries {
-            let [a, b] = pair(&e["between"]).unwrap_or([0., 1.]);
-            if a < 0. || b > 1. || b <= a {
-                continue;
-            }
-            match which {
-                0 => {
-                    if let Some(flags) = e["values"].as_array() {
-                        for flag in flags {
-                            let kind = match flag.as_str().unwrap_or("") {
-                                "is_bridge" => 1,
-                                "is_tunnel" => 2,
-                                "is_indoor" => 5,
-                                "is_covered" => 6,
-                                "is_link" => {
-                                    if road.subclass == 0 {
-                                        road.subclass = 1;
-                                    }
-                                    continue;
-                                }
-                                _ => continue,
-                            };
-                            rules.push((kind, 0, a, b));
-                        }
+        for flag in flags {
+            let kind = match flag.as_str().unwrap_or("") {
+                "is_bridge" => 1,
+                "is_tunnel" => 2,
+                "is_indoor" => 5,
+                "is_covered" => 6,
+                "is_link" => {
+                    if road.subclass == 0 {
+                        road.subclass = 1;
                     }
+                    continue;
                 }
-                1 | 2 => {
-                    if let Some(v) = e["value"].as_f64() {
-                        if which == 2 {
-                            rules.push((4, (v * 10.).round() as i32, a, b));
-                        } else if v.fract() == 0. {
-                            rules.push((3, v as i32, a, b));
-                        }
-                    }
-                }
-                3 => {
-                    if let (Some(id), Some(at)) = (e["connector_id"].as_str(), e["at"].as_f64()) {
-                        connectors.push((at, key(id)));
-                    }
-                }
-                _ => {
-                    let w = &e["when"];
-                    road.oneway |= !rail
-                        && e["access_type"] == "denied"
-                        && e["between"].is_null()
-                        && w["heading"] == "backward"
-                        && ["mode", "vehicle", "during", "using", "recognized"]
-                            .iter()
-                            .all(|&k| w[k].is_null());
-                }
-            }
-        }
-    }
-    let raw = dense(raw);
-    if raw.len() < 2 {
-        return Ok(None);
-    }
-    let mut pts = raw.iter().map(|&p| g.forward(p)).collect::<Vec<_>>();
-    let mut inserted = 0;
-    let mut placed = 0;
-    if !rules.is_empty() {
-        let d = cumulative(&raw, distance);
-        let total = *d.last().unwrap();
-        // Snap in projected metres, preferring the edge's first endpoint
-        // when a boundary lies within one unit of both vertices.
-        let mut fractions = rules.iter().flat_map(|r| [r.2, r.3]).collect::<Vec<_>>();
-        fractions.sort_by(f64::total_cmp);
-        fractions.dedup();
-        let mut new = vec![];
-        let mut found = HashMap::new();
-        let mut cursor = 0;
-        for f in fractions {
-            let distance = f * total;
-            let i = d
-                .partition_point(|&x| x <= distance)
-                .saturating_sub(1)
-                .min(d.len() - 2);
-            while cursor <= i {
-                new.push(pts[cursor]);
-                cursor += 1;
-            }
-            let t = if d[i + 1] > d[i] {
-                (distance - d[i]) / (d[i + 1] - d[i])
-            } else {
-                0.
+                _ => continue,
             };
-            let point = lerp(pts[i], pts[i + 1], t);
-            let index = if f == 0. {
-                0
-            } else if f == 1. {
-                new.len()
-            } else if len(point, pts[i]) <= g.unit {
-                new.len() - 1
-            } else if len(point, pts[i + 1]) <= g.unit {
-                new.len()
-            } else {
-                if len(point, *new.last().unwrap()) > g.unit {
-                    new.push(point);
-                }
-                new.len() - 1
-            };
-            found.insert(f.to_bits(), index);
-        }
-        new.extend_from_slice(&pts[cursor..]);
-        inserted = new.len() - pts.len();
-        // The endpoints exist independently of any rule.
-        placed = found
-            .keys()
-            .filter(|&&bits| {
-                let x = f64::from_bits(bits);
-                x > 0. && x < 1.
-            })
-            .count()
-            - inserted;
-        pts = new;
-        for (kind, v, a, b) in rules {
-            let i = found[&a.to_bits()];
-            let j = found[&b.to_bits()];
-            if i < j {
-                road.spans.extend([kind, v, i as i32, j as i32]);
-            }
+            rules.push((kind, 0, a, b));
         }
     }
-    let d = cumulative(&pts, len);
+    for (entry, a, b) in entries(fields.levels) {
+        if let Some(v) = entry["value"].as_f64()
+            && v.fract() == 0.
+        {
+            rules.push((3, v as i32, a, b));
+        }
+    }
+    for (entry, a, b) in entries(fields.widths) {
+        if let Some(v) = entry["value"].as_f64() {
+            rules.push((4, (v * 10.).round() as i32, a, b));
+        }
+    }
+    rules
+}
+
+fn one_way(access: &str) -> bool {
+    entries(access).any(|(e, _, _)| {
+        let w = &e["when"];
+        e["access_type"] == "denied"
+            && e["between"].is_null()
+            && w["heading"] == "backward"
+            && ["mode", "vehicle", "during", "using", "recognized"]
+                .iter()
+                .all(|&k| w[k].is_null())
+    })
+}
+
+fn connectors(text: &str, distances: &[f64], total: f64) -> Vec<(usize, u64)> {
+    // Keep the segment's compact pairs separate from the temporary JSON buffer.
+    let fields = entries(text);
+    let mut nodes = Vec::with_capacity(fields.size_hint().1.unwrap_or_default());
+    for (entry, _, _) in fields {
+        if let (Some(id), Some(at)) = (entry["connector_id"].as_str(), entry["at"].as_f64()) {
+            nodes.push((nearest(distances, at * total), key(id)));
+        }
+    }
+    nodes
+}
+
+fn place_spans(
+    raw: &[P],
+    pts: &mut Vec<P>,
+    unit: f64,
+    rules: Vec<SpanRule>,
+    road: &mut Road,
+) -> (usize, usize) {
+    if rules.is_empty() {
+        return (0, 0);
+    }
+    let d = cumulative(raw, distance);
     let total = *d.last().unwrap();
-    if total == 0. {
-        return Ok(None);
+    // Snap in projected metres, preferring the edge's first endpoint
+    // when a boundary lies within one unit of both vertices.
+    let mut fractions = rules.iter().flat_map(|r| [r.2, r.3]).collect::<Vec<_>>();
+    fractions.sort_by(f64::total_cmp);
+    fractions.dedup();
+    let mut new = vec![];
+    let mut found = HashMap::new();
+    let mut cursor = 0;
+    for f in fractions {
+        let distance = f * total;
+        let i = d
+            .partition_point(|&x| x <= distance)
+            .saturating_sub(1)
+            .min(d.len() - 2);
+        while cursor <= i {
+            new.push(pts[cursor]);
+            cursor += 1;
+        }
+        let t = if d[i + 1] > d[i] {
+            (distance - d[i]) / (d[i + 1] - d[i])
+        } else {
+            0.
+        };
+        let point = lerp(pts[i], pts[i + 1], t);
+        let index = if f == 0. {
+            0
+        } else if f == 1. {
+            new.len()
+        } else if len(point, pts[i]) <= unit {
+            new.len() - 1
+        } else if len(point, pts[i + 1]) <= unit {
+            new.len()
+        } else {
+            if len(point, *new.last().unwrap()) > unit {
+                new.push(point);
+            }
+            new.len() - 1
+        };
+        found.insert(f.to_bits(), index);
     }
-    let connectors = connectors
-        .into_iter()
-        .map(|(at, id)| (nearest(&d, at * total), id))
-        .collect();
+    new.extend_from_slice(&pts[cursor..]);
+    let inserted = new.len() - pts.len();
+    // The endpoints exist independently of any rule.
+    let placed = found
+        .keys()
+        .filter(|&&bits| {
+            let x = f64::from_bits(bits);
+            x > 0. && x < 1.
+        })
+        .count()
+        - inserted;
+    *pts = new;
+    for (kind, v, a, b) in rules {
+        let i = found[&a.to_bits()];
+        let j = found[&b.to_bits()];
+        if i < j {
+            road.spans.extend([kind, v, i as i32, j as i32]);
+        }
+    }
+
+    (inserted, placed)
+}
+
+fn road_edges(road: &Road, s: &Value, count: usize) -> Vec<Edge> {
     let h = |k| setting(s, k);
-    let mut edges = vec![Edge::default(); pts.len() - 1];
+    let mut edges = vec![Edge::default(); count];
     for r in road.spans.as_chunks::<4>().0 {
         for e in &mut edges[r[2] as usize..r[3] as usize] {
             match r[0] {
@@ -273,6 +269,49 @@ pub fn parse(
             (GROUND, 0.)
         };
     }
+
+    edges
+}
+
+pub fn parse(mut row: Row, raw: &[P], g: &Grid, s: &Value, fields: &Attributes) -> Option<Segment> {
+    let sub = fields.subtype;
+    let rail = sub == "rail";
+    if !rail && sub != "road" {
+        return None;
+    }
+    row.kind = if rail { 2 } else { 1 };
+    let group = if rail { "rail" } else { "roads" };
+    let c = index(group, fields.class);
+    if let Some(classes) =
+        s["segments"][if rail { "rail_classes" } else { "road_classes" }].as_array()
+        && !classes.contains(&CLASSES[group][c as usize])
+    {
+        return None;
+    }
+    let mut road = Road {
+        class: c,
+        subclass: index("subclass", fields.subclass),
+        ..Road::default()
+    };
+
+    road.oneway = !rail && one_way(fields.access);
+    let rules = span_rules(fields, &mut road);
+    let raw = dense(raw);
+    if raw.len() < 2 {
+        return None;
+    }
+    let mut pts = raw.iter().map(|&p| g.forward(p)).collect::<Vec<_>>();
+
+    let (inserted, placed) = place_spans(&raw, &mut pts, g.unit, rules, &mut road);
+    let d = cumulative(&pts, len);
+    let total = *d.last().unwrap();
+    if total == 0. {
+        return None;
+    }
+
+    let connectors = connectors(fields.connectors, &d, total);
+    let edges = road_edges(&road, s, pts.len() - 1);
+    let h = |k| setting(s, k);
     let steps = !rail && c == 12;
     let light = !rail && matches!(c, 11..=13 | 15);
     let grade = h(if rail {
@@ -288,7 +327,7 @@ pub fn parse(
         }
     });
     row.road = Some(Box::new(road));
-    Ok(Some(Segment {
+    Some(Segment {
         row,
         pts,
         edges,
@@ -312,7 +351,7 @@ pub fn parse(
         } else {
             "deck_thickness_m"
         }),
-    }))
+    })
 }
 fn remap(l: &mut Segment, ids: &[usize]) {
     for s in l.row.road.as_mut().unwrap().spans.as_chunks_mut::<4>().0 {

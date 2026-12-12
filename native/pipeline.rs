@@ -281,6 +281,314 @@ fn neighbours(rows: &mut lines::SeamRows, g: &Grid, dir: &Path, cancel: &AtomicB
     }
     Ok(())
 }
+struct CityBake<'a> {
+    name: &'a str,
+    area: &'a Value,
+    fetch: [f64; 4],
+    start: Instant,
+    verified: f64,
+    args: &'a Args,
+    config: &'a Value,
+    settings: Value,
+    release: &'a str,
+    layers: &'a [i8],
+    files: &'a [(&'static str, PathBuf)],
+    cancel: &'a AtomicBool,
+}
+
+#[derive(Default)]
+struct OutputSizes {
+    total: usize,
+    side: u64,
+    empty: usize,
+    lengths: BTreeMap<(Option<i32>, Q), usize>,
+    columns: Value,
+}
+
+impl CityBake<'_> {
+    fn transform(&self, g: &Grid, ts: &[Q]) -> Result<(Tiles, report::Chunk, f64)> {
+        let clock = Instant::now();
+        let mut tiles = ts.iter().map(|&t| (t, vec![])).collect::<Tiles>();
+        let stats = raw::run(
+            self.files,
+            &mut tiles,
+            g,
+            self.config,
+            self.layers,
+            self.cancel,
+        )?;
+        for (&t, rows) in &mut tiles {
+            sort(rows, t.map(|v| v * g.n));
+        }
+        Ok((tiles, stats, clock.elapsed().as_secs_f64()))
+    }
+
+    fn encode(&self, g: &Grid, t: Q, rows: &[Row], path: &Path) -> Result<(Q, usize, u64, Value)> {
+        let release = self.release;
+        let settings = &self.settings;
+        let graph = settings["segments"]["graph"] == true;
+        let level = settings["zstd_level"].as_i64().unwrap() as i32;
+        check(self.cancel)?;
+        let ext = g.extent(t, t, 0.);
+        let h = json!({
+            "unit_m": g.unit, "block_m": g.size, "system": g.system(),
+            "extent_m": ext, "box": g.bbox(ext), "block_min": t,
+            "blocks_x": 1, "tile": g.tile(t), "release": release,
+            "license": "ODbL-1.0", "attribution": credit(release,&datasets(rows)),
+            "tool": producer(), "settings": settings
+        });
+        let bytes = codec::city(rows, h, graph, level)?;
+        let p = path.join(stem(t));
+        fs::write(p.with_extension("city.parquet"), &bytes)?;
+        let mut other = codec::write_sources(rows, &p.with_extension("sources.parquet"))?;
+        if self.args.ids {
+            ids(&p.with_extension("ids.tsv"), rows)?;
+            other += p.with_extension("ids.tsv").metadata()?.len();
+        }
+        Ok((t, bytes.len(), other, report::encoded(bytes, rows)?))
+    }
+
+    fn reconcile(
+        &self,
+        g: &Grid,
+        mut chains: lines::SeamRows,
+        path: &Path,
+        dest: &Path,
+        sizes: &mut OutputSizes,
+    ) -> Result<()> {
+        let old = dest.join(g.folder());
+        if g.strip.is_some() && old.is_dir() {
+            neighbours(&mut chains, g, &old, self.cancel)?;
+        }
+        let seams = lines::seams(&chains, g.unit);
+        for (&t, rows) in &chains {
+            if rows.is_empty() {
+                continue;
+            }
+            check(self.cancel)?;
+            let f = path.join(stem(t)).with_extension("city.parquet");
+            if f.exists() {
+                // Fresh headers never contain seams. Existing neighbours may
+                // still need old seam metadata removed.
+                let Some(seam) = seams.get(&t) else {
+                    continue;
+                };
+                let delta = codec::set_seams(&f, &f, Some(seam))?;
+                let n = sizes.lengths.get_mut(&(g.strip, t)).unwrap();
+                *n = n.checked_add_signed(delta).context("invalid seam")?;
+                sizes.total = sizes
+                    .total
+                    .checked_add_signed(delta)
+                    .context("bad tile length")?;
+            } else {
+                codec::set_seams(&old.join(f.file_name().unwrap()), &f, seams.get(&t))?;
+            }
+        }
+
+        Ok(())
+    }
+
+    fn write_grid(
+        &self,
+        g: &Grid,
+        ts: &[Q],
+        out: &Path,
+        dest: &Path,
+        result: &mut BakeResult,
+    ) -> Result<()> {
+        let args = self.args;
+        let s = self.config;
+        let graph = s["segments"]["graph"] == true;
+        let size = s["tiles"]["chunk"].as_u64().unwrap() as usize;
+        let sizes = &mut result.sizes;
+        let path = out.join(g.folder());
+        fs::create_dir_all(&path)?;
+        let mut chains = lines::SeamRows::new();
+        let parts = chunks(ts, size);
+        for batch in parts.chunks(args.workers) {
+            let timer = Instant::now();
+            let mut tiles = Tiles::new();
+            let processed = batch
+                .par_iter()
+                .map(|ts| self.transform(g, ts))
+                .collect::<Result<Vec<_>>>()?;
+            for (mut chunk, stats, elapsed) in processed {
+                result.accounting.chunk(stats, &chunk, g, s, elapsed)?;
+                if graph {
+                    for rows in chunk.values_mut() {
+                        number_nodes(rows)
+                    }
+                }
+                sizes.empty += chunk.values().filter(|r| r.is_empty()).count();
+                tiles.extend(chunk);
+            }
+            result.transform += timer.elapsed().as_secs_f64();
+            let timer = Instant::now();
+            result.count += tiles.len();
+            for rows in tiles.values() {
+                for r in rows {
+                    *result.counts.entry(r.name()).or_insert(0usize) += 1;
+                    result.datasets.extend(r.sources.iter().cloned());
+                    if g.strip.is_none() {
+                        result.credits.add(r);
+                    }
+                }
+            }
+            let written = tiles
+                .par_iter()
+                .map(|(&t, rows)| self.encode(g, t, rows, &path))
+                .collect::<Result<Vec<_>>>()?;
+            for (t, bytes, other, stats) in written {
+                sizes.total += bytes;
+                sizes.side += other;
+                sizes.lengths.insert((g.strip, t), bytes);
+                report::accumulate(&mut sizes.columns, &stats);
+            }
+            for (t, rows) in tiles {
+                chains.insert(t, lines::retain(rows));
+            }
+            result.encoded += timer.elapsed().as_secs_f64();
+        }
+        let timer = Instant::now();
+
+        self.reconcile(g, chains, &path, dest, sizes)?;
+        result.encoded += timer.elapsed().as_secs_f64();
+        if g.strip.is_some() && !args.ids {
+            for &t in ts {
+                result.obsolete.push(
+                    dest.join(g.folder())
+                        .join(stem(t))
+                        .with_extension("ids.tsv"),
+                );
+            }
+        }
+
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct BakeResult {
+    sizes: OutputSizes,
+    transform: f64,
+    encoded: f64,
+    count: usize,
+    counts: BTreeMap<&'static str, usize>,
+    datasets: BTreeSet<String>,
+    credits: notice::Counts,
+    accounting: report::Set,
+    obsolete: Vec<PathBuf>,
+}
+
+impl CityBake<'_> {
+    fn write_metadata(
+        &self,
+        result: BakeResult,
+        grids: &[(Grid, Vec<Q>)],
+        info: &mut Value,
+        out: &Path,
+        dest: &Path,
+    ) -> Result<(Value, Vec<PathBuf>)> {
+        let grid = &grids[0].0;
+        let args = self.args;
+        let s = self.config;
+        let name = self.name;
+        let release = self.release;
+        let settings = &self.settings;
+        let selected = self.layers;
+        let BakeResult {
+            sizes:
+                OutputSizes {
+                    total: total_bytes,
+                    side,
+                    empty,
+                    lengths,
+                    columns,
+                },
+            transform,
+            encoded,
+            count,
+            counts,
+            datasets: mut datasets_all,
+            credits,
+            accounting,
+            mut obsolete,
+        } = result;
+        let mut sizes = report::sizes(
+            columns,
+            total_bytes,
+            count as f64 * grid.size * grid.size / 1e6,
+        );
+        sizes["side_files_bytes"] = json!(side);
+        sizes["tiles"] = report::tile_sizes(lengths.into_values().collect(), empty);
+        let mut report = json!({
+            "name":self.area["name"],"tool":tool(),"sizes":sizes,
+            "layers_baked":selected.iter().map(|&l|LAYERS[l as usize]).collect::<Vec<_>>(),
+            "set":{"mode":grid.mode(),"fetched_box":self.fetch,"margin_m":s["tiles"]["margin_m"],"chunk":s["tiles"]["chunk"],"systems":grids.iter().map(|(g,ts)|{
+                let [lo,hi]=bounds(ts.iter().copied());
+                json!({"system":g.system(),"strip":g.strip,"tiles":ts.len(),"extent_m":g.extent(lo,hi,0.)})
+            }).collect::<Vec<_>>()},
+            "area":name,"release":release,"tiles":count,"rows":counts,
+            "bytes":total_bytes,"workers":args.workers,"settings":s,
+            "seconds":{"verify":self.verified,"transform":transform,"encode":encoded,"total":self.start.elapsed().as_secs_f64()}
+        });
+        report["steps_seconds"] =
+            json!({"verify":self.verified,"transform":transform,"encode":encoded});
+        report["total_seconds"] = report["seconds"]["total"].clone();
+        accounting.finish(&mut report, selected, grid);
+        if args.trace_memory {
+            report["process_peak_working_set_bytes"] = json!(peak_working_set());
+        }
+        let mut releases = BTreeSet::from([release.to_string()]);
+        if grid.strip.is_none() {
+            info["city"] = json!({
+                "release":release,"settings":settings,
+                "layers":selected.iter().map(|&v|LAYERS[v as usize]).collect::<Vec<_>>(),
+                "tool":producer(),"margin_m":s["tiles"]["margin_m"],"chunk":s["tiles"]["chunk"],"output":s["output"],"datasets":ordered(&datasets_all)
+            });
+            json_file(&out.join("report.json"), &report)?;
+            if dest.join("tiles").is_dir() {
+                for p in fs::read_dir(dest.join("tiles"))? {
+                    let p = p?.path();
+                    if [".city.parquet", ".sources.parquet", ".ids.tsv"]
+                        .iter()
+                        .any(|s| tile_name(&p, s))
+                    {
+                        obsolete.push(p);
+                    }
+                }
+            }
+        } else {
+            for (set, k) in [(&mut releases, "releases"), (&mut datasets_all, "datasets")] {
+                if let Some(v) = info["city"][k].as_array() {
+                    set.extend(v.iter().filter_map(|a| a.as_str().map(str::to_owned)));
+                }
+            }
+            info["city"] = json!({"releases":releases,"datasets":ordered(&datasets_all)});
+            json_file(&out.join(format!("{name}.report.json")), &report)?;
+        }
+        let attribution = if grid.strip.is_some() {
+            notice::grid(&releases, &datasets_all, s)
+        } else {
+            notice::City {
+                key: name,
+                name: self.area["name"].as_str().unwrap_or(name),
+                release,
+                names: &datasets_all,
+                grid,
+                report: &report,
+                settings,
+                config: s,
+                count,
+            }
+            .text(&credits, None)?
+        };
+        fs::write(out.join("NOTICE.txt"), attribution)?;
+        json_file(&out.join("set.json"), info)?;
+        Ok((report, obsolete))
+    }
+}
+
 pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<Value> {
     let start = Instant::now();
     let root = args.out();
@@ -302,11 +610,7 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
     let selected = args.layers(s)?;
     let join = s["output"]["join"] == true;
     ensure!(!join || grids.len() == 1, "a join needs a single strip");
-    let graph = s["segments"]["graph"] == true;
     let margin = num(&s["tiles"]["margin_m"])?;
-    let size = s["tiles"]["chunk"].as_u64().unwrap() as usize;
-    let level = s["format"]["zstd_level"].as_i64().unwrap() as i32;
-    let settings = header_settings(s);
     let fetch: [f64; 4] = serde_json::from_value(m["box"].clone())?;
     for (g, ts) in &grids {
         let [lo, hi] = bounds(ts.iter().copied());
@@ -321,201 +625,26 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
     let verified = start.elapsed().as_secs_f64();
     let stage = Stage::new(&root)?;
     let out = folder(&stage.0, name, grid);
-    let mut datasets_all = BTreeSet::new();
-    let mut credits = notice::Counts::default();
-    let mut count = 0;
-    let mut counts = BTreeMap::new();
-    let mut obsolete = vec![];
-    let mut transform = 0.;
-    let mut encoded = 0.;
-    let mut total_bytes = 0usize;
-    let mut accounting = report::Set::default();
-    let mut columns = json!({});
-    let mut lengths = BTreeMap::new();
-    let mut side = 0u64;
-    let mut empty = 0;
-    for (g, ts) in &grids {
-        let path = out.join(g.folder());
-        fs::create_dir_all(&path)?;
-        let mut chains = lines::SeamRows::new();
-        let parts = chunks(ts, size);
-        for batch in parts.chunks(args.workers) {
-            let timer = Instant::now();
-            let mut tiles = Tiles::new();
-            let processed = batch
-                .par_iter()
-                .map(|ts| -> Result<_> {
-                    let clock = Instant::now();
-                    let mut tiles = ts.iter().map(|&t| (t, vec![])).collect::<Tiles>();
-                    let stats = raw::run(&files, &mut tiles, g, s, &selected, cancel)?;
-                    for (&t, rows) in &mut tiles {
-                        sort(rows, t.map(|v| v * g.n));
-                    }
-                    Ok((tiles, stats, clock.elapsed().as_secs_f64()))
-                })
-                .collect::<Result<Vec<_>>>()?;
-            for (mut chunk, stats, elapsed) in processed {
-                accounting.chunk(stats, &chunk, g, s, elapsed)?;
-                if graph {
-                    for rows in chunk.values_mut() {
-                        number_nodes(rows)
-                    }
-                }
-                empty += chunk.values().filter(|r| r.is_empty()).count();
-                tiles.extend(chunk);
-            }
-            transform += timer.elapsed().as_secs_f64();
-            let timer = Instant::now();
-            count += tiles.len();
-            for rows in tiles.values() {
-                for r in rows {
-                    *counts.entry(r.name()).or_insert(0usize) += 1;
-                    datasets_all.extend(r.sources.iter().cloned());
-                    if grid.strip.is_none() {
-                        credits.add(r);
-                    }
-                }
-            }
-            let written = tiles
-                .par_iter()
-                .map(|(&t, rows)| -> Result<_> {
-                    check(cancel)?;
-                    let ext = g.extent(t, t, 0.);
-                    let h = json!({
-                        "unit_m": g.unit, "block_m": g.size, "system": g.system(),
-                        "extent_m": ext, "box": g.bbox(ext), "block_min": t,
-                        "blocks_x": 1, "tile": g.tile(t), "release": release,
-                        "license": "ODbL-1.0", "attribution": credit(release,&datasets(rows)),
-                        "tool": producer(), "settings": settings
-                    });
-                    let bytes = codec::city(rows, h, graph, level)?;
-                    let p = path.join(stem(t));
-                    fs::write(p.with_extension("city.parquet"), &bytes)?;
-                    let sources = codec::sources(rows)?;
-                    let mut other = sources.len() as u64;
-                    fs::write(p.with_extension("sources.parquet"), sources)?;
-                    if args.ids {
-                        ids(&p.with_extension("ids.tsv"), rows)?;
-                        other += p.with_extension("ids.tsv").metadata()?.len();
-                    }
-                    Ok((t, bytes.len(), other, report::encoded(bytes, rows)?))
-                })
-                .collect::<Result<Vec<_>>>()?;
-            for (t, bytes, other, stats) in written {
-                total_bytes += bytes;
-                side += other;
-                lengths.insert((g.strip, t), bytes);
-                report::accumulate(&mut columns, &stats);
-            }
-            for (t, rows) in tiles {
-                chains.insert(t, lines::retain(rows));
-            }
-            encoded += timer.elapsed().as_secs_f64();
-        }
-        let timer = Instant::now();
-        let old = dest.join(g.folder());
-        if g.strip.is_some() && old.is_dir() {
-            neighbours(&mut chains, g, &old, cancel)?;
-        }
-        let seams = lines::seams(&chains, g.unit);
-        for (&t, rows) in &chains {
-            if rows.is_empty() {
-                continue;
-            }
-            check(cancel)?;
-            let f = path.join(stem(t)).with_extension("city.parquet");
-            if f.exists() {
-                let delta = codec::set_seams(&f, &f, seams.get(&t))?;
-                let n = lengths.get_mut(&(g.strip, t)).unwrap();
-                *n = n.checked_add_signed(delta).context("invalid seam")?;
-                total_bytes = total_bytes
-                    .checked_add_signed(delta)
-                    .context("bad tile length")?;
-            } else {
-                codec::set_seams(&old.join(f.file_name().unwrap()), &f, seams.get(&t))?;
-            }
-        }
-        encoded += timer.elapsed().as_secs_f64();
-        if g.strip.is_some() && !args.ids {
-            for &t in ts {
-                obsolete.push(
-                    dest.join(g.folder())
-                        .join(stem(t))
-                        .with_extension("ids.tsv"),
-                );
-            }
-        }
-    }
-    let mut sizes = report::sizes(
-        columns,
-        total_bytes,
-        count as f64 * grid.size * grid.size / 1e6,
-    );
-    sizes["side_files_bytes"] = json!(side);
-    sizes["tiles"] = report::tile_sizes(lengths.into_values().collect(), empty);
-    let mut report = json!({
-        "name":area["name"],"tool":tool(),"sizes":sizes,
-        "layers_baked":selected.iter().map(|&l|LAYERS[l as usize]).collect::<Vec<_>>(),
-        "set":{"mode":grid.mode(),"fetched_box":fetch,"margin_m":margin,"chunk":size,"systems":grids.iter().map(|(g,ts)|{
-            let [lo,hi]=bounds(ts.iter().copied());
-            json!({"system":g.system(),"strip":g.strip,"tiles":ts.len(),"extent_m":g.extent(lo,hi,0.)})
-        }).collect::<Vec<_>>()},
-        "area":name,"release":release,"tiles":count,"rows":counts,
-        "bytes":total_bytes,"workers":args.workers,"settings":s,
-        "seconds":{"verify":verified,"transform":transform,"encode":encoded,"total":start.elapsed().as_secs_f64()}
-    });
-    report["steps_seconds"] = json!({"verify":verified,"transform":transform,"encode":encoded});
-    report["total_seconds"] = report["seconds"]["total"].clone();
-    accounting.finish(&mut report, &selected, grid);
-    if args.trace_memory {
-        report["process_peak_working_set_bytes"] = json!(peak_working_set());
-    }
-    let mut releases = BTreeSet::from([release.to_string()]);
-    if grid.strip.is_none() {
-        info["city"] = json!({
-            "release":release,"settings":settings,
-            "layers":selected.iter().map(|&v|LAYERS[v as usize]).collect::<Vec<_>>(),
-            "tool":producer(),"margin_m":margin,"chunk":size,"output":s["output"],"datasets":ordered(&datasets_all)
-        });
-        json_file(&out.join("report.json"), &report)?;
-        if dest.join("tiles").is_dir() {
-            for p in fs::read_dir(dest.join("tiles"))? {
-                let p = p?.path();
-                if [".city.parquet", ".sources.parquet", ".ids.tsv"]
-                    .iter()
-                    .any(|s| tile_name(&p, s))
-                {
-                    obsolete.push(p);
-                }
-            }
-        }
-    } else {
-        for (set, k) in [(&mut releases, "releases"), (&mut datasets_all, "datasets")] {
-            if let Some(v) = info["city"][k].as_array() {
-                set.extend(v.iter().filter_map(|a| a.as_str().map(str::to_owned)));
-            }
-        }
-        info["city"] = json!({"releases":releases,"datasets":ordered(&datasets_all)});
-        json_file(&out.join(format!("{name}.report.json")), &report)?;
-    }
-    let attribution = if grid.strip.is_some() {
-        notice::grid(&releases, &datasets_all, s)
-    } else {
-        notice::City {
-            key: name,
-            name: area["name"].as_str().unwrap_or(name),
-            release,
-            names: &datasets_all,
-            grid,
-            report: &report,
-            settings: &settings,
-            config: s,
-            count,
-        }
-        .text(&credits, None)?
+    let bake = CityBake {
+        name,
+        area: &area,
+        fetch,
+        start,
+        verified,
+        args,
+        config: s,
+        settings: header_settings(s),
+        release,
+        layers: &selected,
+        files: &files,
+        cancel,
     };
-    fs::write(out.join("NOTICE.txt"), attribution)?;
-    json_file(&out.join("set.json"), &info)?;
+    let mut result = BakeResult::default();
+    result.sizes.columns = json!({});
+    for (g, ts) in &grids {
+        bake.write_grid(g, ts, &out, &dest, &mut result)?;
+    }
+    let (report, mut obsolete) = bake.write_metadata(result, &grids, &mut info, &out, &dest)?;
     if join {
         let (g, ts) = &grids[0];
         join::city(args, s, name, (g, ts), &out, &stage.0, cancel)?;

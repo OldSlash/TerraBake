@@ -195,6 +195,43 @@ fn settings(args: &Args) -> Result<Value> {
     Ok(s)
 }
 
+// TOML distinguishes 2000 from 2000.0. Physical settings have one on-disk type.
+fn normalize_measures(s: &mut Value) -> Result<()> {
+    for section in [
+        "format",
+        "tiles",
+        "heights",
+        "tolerance_m",
+        "walls",
+        "buildings",
+        "infrastructure",
+    ] {
+        for (key, value) in s[section]
+            .as_object_mut()
+            .context("invalid settings section")?
+        {
+            match (section, key.as_str()) {
+                ("format", "zstd_level")
+                | ("tiles", "mode" | "chunk")
+                | ("infrastructure", "types") => {}
+                ("buildings", "class_height_m") => {
+                    for height in value
+                        .as_object_mut()
+                        .context("invalid building classes")?
+                        .values_mut()
+                    {
+                        *height = json!(num(height)?);
+                    }
+                }
+                _ => {
+                    *value = json!(num(value).with_context(|| format!("invalid {section}.{key}"))?)
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn validate_settings(s: &mut Value) -> Result<()> {
     let mut defaults: Value = toml::from_str(include_str!("../bake.toml"))?;
     defaults["buildings"]["class_height_m"] = json!({});
@@ -237,6 +274,7 @@ fn validate_settings(s: &mut Value) -> Result<()> {
             section.entry(name.clone()).or_insert_with(|| v.clone());
         }
     }
+    normalize_measures(s)?;
     for k in ["join", "keep_tiles"] {
         ensure!(s["output"][k].is_boolean(), "invalid output.{k}");
     }

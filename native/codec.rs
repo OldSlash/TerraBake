@@ -172,7 +172,10 @@ impl Encoder {
         h["row_groups"] = Value::Array(self.groups);
         h["format"] = json!(kind);
         h["format_version"] = json!(0);
-        self.writer.finish(Some((kind, &canonical::header(&h)?)))
+        self.writer
+            .finish(Some((kind, &canonical::header(&h)?)), |data| {
+                Ok(data.to_vec())
+            })
     }
 }
 pub fn city(rows: &[Row], mut h: Value, graph: bool, level: i32) -> Result<Vec<u8>> {
@@ -187,7 +190,7 @@ pub fn city(rows: &[Row], mut h: Value, graph: bool, level: i32) -> Result<Vec<u
     }
     enc.finish(h, "citymap")
 }
-pub fn sources(rows: &[Row]) -> Result<Vec<u8>> {
+pub fn write_sources(rows: &[Row], path: &Path) -> Result<u64> {
     let mut counts = [0u32; 12];
     let mut ds =
         ListBuilder::new(StringBuilder::new()).with_field(Field::new("item", D::Utf8, true));
@@ -230,7 +233,69 @@ pub fn sources(rows: &[Row]) -> Result<Vec<u8>> {
     ])?;
     let mut writer = Writer::new(b.schema(), None)?;
     writer.push(b)?;
-    writer.finish(None)
+    writer.finish(None, |data| {
+        fs::write(path, data)?;
+        Ok(data.len() as u64)
+    })
+}
+
+pub fn terrain_schema() -> Arc<Schema> {
+    Arc::new(Schema::new(vec![
+        Field::new("block", D::Int32, false),
+        Field::new("heights", list(D::Int32), false),
+        Field::new("sources", list(D::Int8), false),
+    ]))
+}
+
+fn validate_header(h: &Value, actual: &Schema) -> Result<()> {
+    let system = &h["system"];
+    ensure!(
+        system["projection"] == "transverse-mercator"
+            && system["ellipsoid"] == "WGS84"
+            && num(&system["scale_factor"])? > 0.,
+        "unsupported coordinate system"
+    );
+    for key in ["longitude_of_origin", "latitude_of_origin"] {
+        num(&system[key]).with_context(|| format!("invalid system.{key}"))?;
+    }
+    let [w, s, e, n]: [f64; 4] =
+        serde_json::from_value(h["extent_m"].clone()).context("invalid extent_m")?;
+    ensure!(w < e && s < n, "invalid extent");
+    let _: Q = serde_json::from_value(h["block_min"].clone()).context("invalid block_min")?;
+    ensure!(
+        h["blocks_x"].as_u64().is_some_and(|x| x > 0) && num(&h["block_m"])? > 0.,
+        "invalid block grid"
+    );
+    let required = if h["format"] == "citymap" {
+        ensure!(
+            num(&h["unit_m"])? > 0. && h["layers"].is_object(),
+            "invalid city header"
+        );
+        // Version zero allows optional columns and future layer codes.
+        schema(&[], false)
+    } else {
+        let _: Q =
+            serde_json::from_value(h["first_point"].clone()).context("invalid first_point")?;
+        ensure!(
+            num(&h["cell_m"])? > 0.
+                && num(&h["height_unit_m"])? > 0.
+                && h["sources"].is_array()
+                && ["points_x", "points_y"]
+                    .iter()
+                    .all(|&k| h[k].as_u64().is_some_and(|n| n > 0)),
+            "invalid terrain header"
+        );
+        terrain_schema()
+    };
+    for f in required.fields() {
+        let column = actual.field_with_name(f.name())?;
+        ensure!(
+            column.data_type() == f.data_type() && !column.is_nullable(),
+            "invalid map column {}",
+            f.name()
+        );
+    }
+    Ok(())
 }
 
 pub fn inspect(data: Bytes) -> Result<(Value, Reader<Bytes>)> {
@@ -250,13 +315,37 @@ pub fn inspect(data: Bytes) -> Result<(Value, Reader<Bytes>)> {
         h["format"] == kv.key && h["format_version"] == 0,
         "unsupported format"
     );
+    validate_header(&h, reader.schema())?;
     let groups = h["row_groups"].as_array().context("row_groups")?;
     ensure!(
         groups.len() == meta.num_row_groups() && groups.len() <= 1_000_000,
         "bad group count"
     );
+    if h["format"] == "cityterrain" {
+        ensure!(
+            !groups.is_empty() && (!h["tile"].is_object() || groups.len() == 1),
+            "invalid terrain block count"
+        );
+    }
     let mut prev = 4;
-    for (g, m) in groups.iter().zip(meta.row_groups()) {
+    for (index, (g, m)) in groups.iter().zip(meta.row_groups()).enumerate() {
+        ensure!(g["block"].is_i64(), "invalid group block");
+        if h["format"] == "citymap" {
+            ensure!(
+                g["layer"].as_i64().is_some_and(|n| i8::try_from(n).is_ok())
+                    && h["layers"]
+                        .as_object()
+                        .unwrap()
+                        .values()
+                        .any(|v| *v == g["layer"]),
+                "invalid group layer"
+            );
+        } else {
+            ensure!(
+                m.num_rows() == 1 && g["block"] == index,
+                "invalid terrain group"
+            );
+        }
         let start = m
             .columns()
             .iter()

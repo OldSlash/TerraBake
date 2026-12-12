@@ -198,7 +198,8 @@ pub fn summarize(data: Vec<u8>, dump: bool, cancel: &AtomicBool) -> Result<(Valu
         let mut hi = i32::MIN;
         let mut total = 0;
         let mut counts = vec![0i64; h["sources"].as_array().context("sources")?.len() + 1];
-        for batch in reader.build()? {
+        // A single terrain row holds a full block of samples.
+        for batch in reader.with_batch_size(1).build()? {
             check(cancel)?;
             let b = batch?;
             for i in 0..b.num_rows() {

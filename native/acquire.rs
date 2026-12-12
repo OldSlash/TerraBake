@@ -428,6 +428,19 @@ pub fn fetch(args: &Args, s: &Value, areas: &[String], cancel: &AtomicBool) -> R
                 contains(serde_json::from_value(old["box"].clone())?, bbox),
                 "area {name} exceeds fetch, use --force"
             );
+            ensure!(
+                old["area"] == *name && old["release"] == release,
+                "foreign raw cache for {name}"
+            );
+            for (_, ty, _) in TYPES {
+                ensure!(
+                    old["types"][ty].is_object(),
+                    "missing {ty} in manifest for {name}, fetch again with --force"
+                );
+            }
+            raw::files(&dir, &old, &[], cancel).with_context(|| {
+                format!("invalid raw cache for {name}, fetch again with --force")
+            })?;
             continue;
         }
         let tmp = web::staging(&dir)?;

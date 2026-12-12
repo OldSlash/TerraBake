@@ -1,6 +1,6 @@
 //! Shared HTTP policy and publication of complete download directories.
 use super::*;
-use reqwest::blocking::Client;
+use reqwest::Client;
 use sha2::{Digest, Sha256};
 use std::{
     sync::Mutex,
@@ -120,6 +120,7 @@ pub struct Reply {
 }
 pub struct Web<'a> {
     client: Client,
+    runtime: tokio::runtime::Runtime,
     pub cfg: Value,
     log: Mutex<Vec<Value>>,
     pub cancel: &'a AtomicBool,
@@ -165,15 +166,17 @@ impl<'a> Web<'a> {
                 "invalid timeout"
             )
         }
-        let mut builder = Client::builder()
-            .user_agent(concat!("citybake-native/", env!("CARGO_PKG_VERSION")))
-            .timeout(None);
+        let mut builder =
+            Client::builder().user_agent(concat!("citybake-native/", env!("CARGO_PKG_VERSION")));
         let connect = num(&cfg["timeouts"]["s3_connect_s"])?;
         if connect > 0. {
             builder = builder.connect_timeout(Duration::from_secs_f64(connect))
         }
         Ok(Self {
             client: builder.build()?,
+            runtime: tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?,
             cfg,
             log: Mutex::new(vec![]),
             cancel,
@@ -183,6 +186,35 @@ impl<'a> Web<'a> {
         let mut l = self.log.lock().unwrap().clone();
         l.sort_by_key(|v| (v["type"].to_string(), v["attempt"].as_u64()));
         json!(l)
+    }
+    // Keep one in-flight future across timer ticks. Dropping it cancels both
+    // the wait for headers and the body read, without a detached worker.
+    fn request(&self, req: reqwest::RequestBuilder) -> Result<reqwest::Result<Reply>> {
+        self.runtime.block_on(async {
+            let mut pending = std::pin::pin!(async {
+                let res = req.send().await?;
+                let status = res.status().as_u16();
+                if status != 404 {
+                    res.error_for_status_ref()?;
+                }
+                let field = |k: &str| json!(res.headers().get(k).and_then(|s| s.to_str().ok()));
+                Ok(Reply {
+                    etag: field("etag"),
+                    modified: field("last-modified"),
+                    status,
+                    bytes: res.bytes().await?,
+                })
+            });
+            loop {
+                check(self.cancel)?;
+                if let Ok(result) =
+                    tokio::time::timeout(Duration::from_millis(50), pending.as_mut()).await
+                {
+                    check(self.cancel)?;
+                    return Ok(result);
+                }
+            }
+        })
     }
     pub fn get(
         &self,
@@ -210,28 +242,14 @@ impl<'a> Web<'a> {
         let mut attempt = 0;
         loop {
             check(self.cancel)?;
-            let result = (|| -> reqwest::Result<Reply> {
-                let mut req = self.client.get(parsed.clone());
-                if !timeout.is_zero() {
-                    req = req.timeout(timeout)
-                }
-                if let Some((a, b)) = range {
-                    req = req.header("Range", format!("bytes={a}-{b}"))
-                }
-                let res = req.send()?;
-                let status = res.status().as_u16();
-                if status != 404 {
-                    res.error_for_status_ref()?;
-                }
-                let field = |k: &str| json!(res.headers().get(k).and_then(|s| s.to_str().ok()));
-                Ok(Reply {
-                    etag: field("etag"),
-                    modified: field("last-modified"),
-                    status,
-                    bytes: res.bytes()?,
-                })
-            })();
-            match result {
+            let mut req = self.client.get(parsed.clone());
+            if !timeout.is_zero() {
+                req = req.timeout(timeout)
+            }
+            if let Some((a, b)) = range {
+                req = req.header("Range", format!("bytes={a}-{b}"))
+            }
+            match self.request(req)? {
                 Ok(v) => {
                     if let Some((a, b)) = range {
                         ensure!(

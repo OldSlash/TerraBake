@@ -79,8 +79,8 @@ impl Queue {
                         let result =
                             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| task.work()));
                         let state = match result {
-                            _ if task.cancel.load(Ordering::Relaxed) => "stopped",
                             Ok(Ok(())) => "done",
+                            Ok(Err(_)) if task.cancel.load(Ordering::Relaxed) => "stopped",
                             Ok(Err(e)) => {
                                 task.record["error"] = json!(format!("{e:#}"));
                                 "failed"
@@ -149,11 +149,8 @@ impl Queue {
         if r["state"] == "waiting" {
             finish(&mut r, "stopped");
             save(&self.path(name)?, &r)?
-        } else {
-            while self.tokens.lock().unwrap().contains_key(name) {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
         }
+        // The worker owns the final status. Keep the HTTP loop available for polling.
         Ok(json!({"state":self.get(name)?["state"]}))
     }
     pub fn log(&self, name: &str, from: usize) -> Result<Value> {
@@ -321,10 +318,10 @@ impl Task {
             writeln!(log, "{body}\n[exit {code} after {time:.1} s]")?;
             let baked = PathBuf::from(string(&self.record["baked_dir"])?);
             let step = &mut self.record["steps"][i];
-            let state = if self.cancel.load(Ordering::Relaxed) {
-                "stopped"
-            } else if ok {
+            let state = if ok {
                 "done"
+            } else if self.cancel.load(Ordering::Relaxed) {
+                "stopped"
             } else {
                 "failed"
             };

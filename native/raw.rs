@@ -140,6 +140,30 @@ fn zoom(b: &RecordBatch, i: usize) -> Option<i64> {
     }
     Some(a.as_any().downcast_ref::<Int32Array>()?.value(i).into())
 }
+fn land(sub: &str, c: &str, point: bool, forest: &Value) -> (i8, i16) {
+    match sub {
+        "tree" if point => (6, 0),
+        "grass" => (5, 2),
+        "forest" if forest != "land_cover" => (5, 3),
+        "physical" if point => (
+            10,
+            match c {
+                "peak" => 1,
+                "saddle" => 2,
+                "volcano" => 3,
+                "hill" => 4,
+                "cliff" => 5,
+                "cave_entrance" => 6,
+                _ => 0,
+            },
+        ),
+        "physical" if c == "cliff" => (7, 4),
+        "rock" if point => (10, 7),
+        "rock" if matches!(c, "scree" | "shingle") => (8, 22),
+        _ if code("land", sub) > 0 => (8, code("land", sub)),
+        _ => (0, 0),
+    }
+}
 fn classify(
     ty: &str,
     sub: &str,
@@ -194,28 +218,7 @@ fn classify(
         {
             (5, 3)
         }
-        "land" => match sub {
-            "tree" if point => (6, 0),
-            "grass" => (5, 2),
-            "forest" if forest != "land_cover" => (5, 3),
-            "physical" if point => (
-                10,
-                match c {
-                    "peak" => 1,
-                    "saddle" => 2,
-                    "volcano" => 3,
-                    "hill" => 4,
-                    "cliff" => 5,
-                    "cave_entrance" => 6,
-                    _ => 0,
-                },
-            ),
-            "physical" if c == "cliff" => (7, 4),
-            "rock" if point => (10, 7),
-            "rock" if matches!(c, "scree" | "shingle") => (8, 22),
-            _ if code("land", sub) > 0 => (8, code("land", sub)),
-            _ => (0, 0),
-        },
+        "land" => land(sub, c, point, forest),
         "infrastructure" => match (sub, c) {
             ("barrier", "wall") => (7, 1),
             ("barrier", "retaining_wall") => (7, 2),
@@ -253,29 +256,94 @@ struct Chunk<'a> {
     roads: Vec<network::Segment>,
     stats: report::Chunk,
 }
+#[derive(Clone, Copy)]
+struct Feature<'a> {
+    batch: &'a RecordBatch,
+    index: usize,
+}
+impl<'a> Feature<'a> {
+    fn text(self, key: &str) -> &'a str {
+        self.batch
+            .column_by_name(key)
+            .map_or("", |a| string(a, self.index))
+    }
+    fn flag(self, key: &str) -> bool {
+        array::<BooleanArray>(self.batch, key)
+            .is_some_and(|a| a.is_valid(self.index) && a.value(self.index))
+    }
+    fn number(self, key: &str) -> Option<f64> {
+        let i = self.index;
+        let a = self.batch.column_by_name(key)?;
+        if a.is_null(i) {
+            return None;
+        }
+        if let Some(v) = a.as_any().downcast_ref::<Float64Array>() {
+            return Some(v.value(i));
+        }
+        a.as_any()
+            .downcast_ref::<Int32Array>()
+            .map(|v| v.value(i) as f64)
+    }
+    fn attributes(self) -> network::Attributes<'a> {
+        let subtype = self.text("subtype");
+        network::Attributes {
+            subtype,
+            class: self.text("class"),
+            subclass: self.text("subclass"),
+            flags: self.text(if subtype == "rail" {
+                "rail_flags_json"
+            } else {
+                "road_flags_json"
+            }),
+            levels: self.text("level_rules_json"),
+            widths: self.text("width_rules_json"),
+            connectors: self.text("connectors_json"),
+            access: self.text("access_restrictions_json"),
+        }
+    }
+    fn set_height(self, r: &mut Row, s: &Value) -> Result<()> {
+        let (layer, kind) = (r.layer, r.kind);
+        let c = self.text("class");
+        let bld = &s["buildings"];
+        let dm = |v: f64| (v * 10.).round() as u16;
+        let h = self.number("height").unwrap_or(0.);
+        if layer == 1 {
+            let floors = self.number("num_floors").unwrap_or(0.);
+            let (height, source) = if h > 0. {
+                (h, 1)
+            } else if floors > 0. {
+                (floors * num(&bld["floor_height_m"])?, 2)
+            } else if let Some(x) = bld["class_height_m"][c].as_f64() {
+                (x, 3)
+            } else {
+                (num(&bld["fallback_height_m"])?, 4)
+            };
+            r.height = dm(height);
+            r.min = dm(self.number("min_height").unwrap_or(0.));
+            r.has_parts = self.flag("has_parts");
+            r.source = source;
+        } else if layer == 7 && kind != 4 {
+            let k = ["", "wall_m", "retaining_wall_m", "city_wall_m"][kind as usize];
+            r.height = dm(if h > 0. { h } else { num(&s["walls"][k])? });
+            r.source = if h > 0. { 1 } else { 3 };
+        } else if layer == 11 {
+            r.height = dm(h);
+        }
+
+        Ok(())
+    }
+}
+
 impl Chunk<'_> {
     fn row(&mut self, ty: &str, b: &RecordBatch, i: usize) -> Result<()> {
-        let text = |k: &str| b.column_by_name(k).map_or("", |a| string(a, i));
-        let flag = |k| array::<BooleanArray>(b, k).is_some_and(|a| a.is_valid(i) && a.value(i));
-        let val = |k| -> Option<f64> {
-            let a = b.column_by_name(k)?;
-            if a.is_null(i) {
-                return None;
-            }
-            if let Some(v) = a.as_any().downcast_ref::<Float64Array>() {
-                return Some(v.value(i));
-            }
-            a.as_any()
-                .downcast_ref::<Int32Array>()
-                .map(|v| v.value(i) as f64)
-        };
-        let id = text("id");
-        if ty == "building" && flag("is_underground") {
+        let feature = Feature { batch: b, index: i };
+        let id = feature.text("id");
+        if ty == "building" && feature.flag("is_underground") {
             self.stats.input(1, id, "underground", 0);
             return Ok(());
         }
-        let sub = text("subtype");
-        let c = text("class");
+        let sub = feature.text("subtype");
+        let c = feature.text("class");
         let a = array::<BinaryArray>(b, "geometry_wkb").context("expected geometry_wkb")?;
         if a.is_null(i) {
             for (t, possible) in TYPES {
@@ -292,6 +360,44 @@ impl Chunk<'_> {
         let shape = Geometry::new_from_wkb(a.value(i))?;
         let ty_g = shape.geometry_type()?;
         let (layer, kind) = classify(ty, sub, c, ty_g, self.s, b, i);
+
+        self.excluded_layers(ty, sub, layer, id);
+        if !self.layers.contains(&layer) {
+            return Ok(());
+        }
+        if shape.is_empty()? {
+            self.stats.input(layer, id, "invalid geometry", 0);
+            return Ok(());
+        }
+        let reason = match layer {
+            1 | 3 | 5 | 8 if !matches!(ty_g, G::Polygon | G::MultiPolygon) => "wrong geometry type",
+            2 if sub != "road" && sub != "rail" => "ferry route",
+            2 | 4 if !matches!(ty_g, G::LineString | G::MultiLineString) => "wrong geometry type",
+            6 | 9 | 10 if ty_g != G::Point => "wrong geometry type",
+            _ => "outside the tiles",
+        };
+        self.stats.input(layer, id, reason, 0);
+        let mut r = Row {
+            layer,
+            kind,
+            id: id.into(),
+            sources: sources(b, i)?,
+            ..Row::default()
+        };
+
+        if layer == 2 {
+            return self.segments(r, &shape, &feature.attributes(), reason);
+        }
+        feature.set_height(&mut r, self.s)?;
+        match (layer, ty_g) {
+            (6 | 9 | 10 | 11, G::Point) => self.point(r, &shape, feature),
+            (4 | 7, _) | (11, G::LineString | G::MultiLineString) => self.line(r, &shape),
+            (1 | 3 | 5 | 8 | 11, G::Polygon | G::MultiPolygon) => self.polygons(r, &shape, ty),
+            _ => Ok(()),
+        }
+    }
+
+    fn excluded_layers(&mut self, ty: &str, sub: &str, layer: i8, id: &str) {
         if ty == "land_cover"
             && sub == "forest"
             && self.layers.contains(&5)
@@ -313,190 +419,141 @@ impl Chunk<'_> {
                 }
             }
         }
-        if !self.layers.contains(&layer) {
-            return Ok(());
+    }
+
+    fn segments(
+        &mut self,
+        r: Row,
+        shape: &Geometry,
+        fields: &network::Attributes,
+        reason: &str,
+    ) -> Result<()> {
+        let prev = self.roads.len();
+        for part in parts(shape, G::LineString)? {
+            if let Some(seg) = network::parse(r.clone(), &coords(&part)?, self.g, self.s, fields) {
+                self.roads.push(seg);
+            }
         }
-        if shape.is_empty()? {
-            self.stats.input(layer, id, "invalid geometry", 0);
-            return Ok(());
+        if self.roads.len() == prev && reason == "outside the tiles" {
+            self.stats
+                .replace_reason("class excluded or no length after rounding")
         }
-        let reason = match layer {
-            1 | 3 | 5 | 8 if !matches!(ty_g, G::Polygon | G::MultiPolygon) => "wrong geometry type",
-            2 if sub != "road" && sub != "rail" => "ferry route",
-            2 | 4 if !matches!(ty_g, G::LineString | G::MultiLineString) => "wrong geometry type",
-            6 | 9 | 10 if ty_g != G::Point => "wrong geometry type",
-            _ => "outside the tiles",
-        };
-        self.stats.input(layer, id, reason, 0);
-        let mut r = Row {
-            layer,
-            kind,
-            id: text("id").into(),
-            sources: sources(b, i)?,
-            ..Row::default()
-        };
-        let g = self.g;
-        let s = self.s;
+        Ok(())
+    }
+
+    fn point(&mut self, mut r: Row, shape: &Geometry, feature: Feature) -> Result<()> {
+        let (layer, kind, g) = (r.layer, r.kind, self.g);
         let scale = g.unit.recip();
-        if layer == 2 {
-            let prev = self.roads.len();
-            for part in parts(&shape, G::LineString)? {
-                if let Some(seg) = network::parse(
-                    r.clone(),
-                    &coords(&part)?,
-                    g,
-                    s,
-                    [sub, c, text("subclass")],
-                    [
-                        text(if sub == "rail" {
-                            "rail_flags_json"
-                        } else {
-                            "road_flags_json"
-                        }),
-                        text("level_rules_json"),
-                        text("width_rules_json"),
-                        text("connectors_json"),
-                        text("access_restrictions_json"),
-                    ],
-                )? {
-                    self.roads.push(seg);
+        if layer == 9 && kind == 1 {
+            r.marking = marking(feature.batch, feature.index);
+        }
+        if layer == 10
+            && let Some(v) = feature.number("elevation")
+        {
+            r.zs.push((v * 10.).round() as i32);
+        }
+        r.parts.push(Part {
+            role: if layer == 11 { 3 } else { 0 },
+            pts: vec![quant(g.forward([shape.get_x()?, shape.get_y()?]), scale)],
+        });
+        r.store(self.tiles, g.n);
+
+        Ok(())
+    }
+
+    fn line(&mut self, mut r: Row, shape: &Geometry) -> Result<()> {
+        let (layer, g, s) = (r.layer, self.g, self.s);
+        let tol = match layer {
+            4 => num(&s["tolerance_m"]["water"])?,
+            7 => num(&s["walls"]["tolerance_m"])?,
+            _ => num(&s["infrastructure"]["tolerance_m"])?,
+        };
+        let mut raw = vec![];
+        for p in parts(shape, G::LineString)? {
+            raw.push(coords(&p)?);
+        }
+        if layer == 7 {
+            for p in parts(shape, G::Polygon)? {
+                raw.push(coords(&p.get_exterior_ring()?)?);
+                for k in 0..p.get_num_interior_rings()? {
+                    raw.push(coords(&p.get_interior_ring_n(k)?)?);
                 }
             }
-            if self.roads.len() == prev && reason == "outside the tiles" {
-                self.stats
-                    .replace_reason("class excluded or no length after rounding")
-            }
-            return Ok(());
         }
-        let bld = &s["buildings"];
-        let dm = |v: f64| (v * 10.).round() as u16;
-        let h = val("height").unwrap_or(0.);
-        if layer == 1 {
-            let floors = val("num_floors").unwrap_or(0.);
-            let (height, source) = if h > 0. {
-                (h, 1)
-            } else if floors > 0. {
-                (floors * num(&bld["floor_height_m"])?, 2)
-            } else if let Some(x) = bld["class_height_m"][c].as_f64() {
-                (x, 3)
-            } else {
-                (num(&bld["fallback_height_m"])?, 4)
-            };
-            r.height = dm(height);
-            r.min = dm(val("min_height").unwrap_or(0.));
-            r.has_parts = flag("has_parts");
-            r.source = source;
-        } else if layer == 7 && kind != 4 {
-            let k = ["", "wall_m", "retaining_wall_m", "city_wall_m"][kind as usize];
-            r.height = dm(if h > 0. { h } else { num(&s["walls"][k])? });
-            r.source = if h > 0. { 1 } else { 3 };
-        } else if layer == 11 {
-            r.height = dm(h);
+        let mut along = vec![];
+        for a in raw {
+            let pts = dense(&a)
+                .into_iter()
+                .map(|p| g.forward(p))
+                .collect::<Vec<_>>();
+            along.extend(lines::finish(&mut r, &pts, &[], g, tol, 0.).0);
         }
-        if ty_g == G::Point && matches!(layer, 6 | 9 | 10 | 11) {
-            if layer == 9 && kind == 1 {
-                r.marking = marking(b, i);
+        if layer == 11 {
+            for p in &mut r.parts {
+                p.role = 2;
             }
-            if layer == 10
-                && let Some(v) = val("elevation")
-            {
-                r.zs.push((v * 10.).round() as i32);
-            }
-            r.parts.push(Part {
-                role: if layer == 11 { 3 } else { 0 },
-                pts: vec![quant(g.forward([shape.get_x()?, shape.get_y()?]), scale)],
-            });
             r.store(self.tiles, g.n);
-        } else if matches!(layer, 4 | 7)
-            || layer == 11 && matches!(ty_g, G::LineString | G::MultiLineString)
-        {
-            let tol = match layer {
-                4 => num(&s["tolerance_m"]["water"])?,
-                7 => num(&s["walls"]["tolerance_m"])?,
-                _ => num(&s["infrastructure"]["tolerance_m"])?,
-            };
-            let mut raw = vec![];
-            for p in parts(&shape, G::LineString)? {
-                raw.push(coords(&p)?);
+        } else {
+            lines::cut(self.tiles, g, r, &along);
+        }
+
+        Ok(())
+    }
+
+    fn polygons(&mut self, mut r: Row, shape: &Geometry, ty: &str) -> Result<()> {
+        let (layer, g, s) = (r.layer, self.g, self.s);
+        let bld = &s["buildings"];
+        let scale = g.unit.recip();
+        let (min, hole) = if layer == 1 {
+            (num(&bld["min_area_m2"])?, num(&bld["min_hole_area_m2"])?)
+        } else {
+            (0., 0.)
+        };
+        let polys = projected(shape, g, min, hole)?;
+        if polys.is_empty() {
+            self.stats
+                .replace_reason("below minimum area or invalid geometry");
+        }
+        if layer == 1 {
+            let mut n = 0;
+            for p in &polys {
+                n += p
+                    .get_num_coordinates()?
+                    .saturating_sub(1 + p.get_num_interior_rings()?);
             }
-            if layer == 7 {
-                for p in parts(&shape, G::Polygon)? {
-                    raw.push(coords(&p.get_exterior_ring()?)?);
-                    for k in 0..p.get_num_interior_rings()? {
-                        raw.push(coords(&p.get_interior_ring_n(k)?)?);
-                    }
-                }
-            }
-            let mut along = vec![];
-            for a in raw {
-                let pts = dense(&a)
-                    .into_iter()
-                    .map(|p| g.forward(p))
-                    .collect::<Vec<_>>();
-                along.extend(lines::finish(&mut r, &pts, &[], g, tol, 0.).0);
-            }
-            if layer == 11 {
-                for p in &mut r.parts {
-                    p.role = 2;
-                }
-                r.store(self.tiles, g.n);
+            self.stats.before(n);
+        }
+        if layer == 1 || layer == 11 {
+            let tol = if layer == 1 {
+                num(&s["tolerance_m"]["buildings"])?
             } else {
-                lines::cut(self.tiles, g, r, &along);
-            }
-        } else if matches!(layer, 1 | 3 | 5 | 8 | 11)
-            && matches!(ty_g, G::Polygon | G::MultiPolygon)
-        {
-            let (min, hole) = if layer == 1 {
-                (num(&bld["min_area_m2"])?, num(&bld["min_hole_area_m2"])?)
-            } else {
-                (0., 0.)
+                num(&s["infrastructure"]["tolerance_m"])?
             };
-            let polys = projected(&shape, g, min, hole)?;
-            if polys.is_empty() {
-                self.stats
-                    .replace_reason("below minimum area or invalid geometry");
-            }
-            if layer == 1 {
-                let mut n = 0;
+            for simple in [true, false] {
+                r.parts.clear();
                 for p in &polys {
-                    n += p
-                        .get_num_coordinates()?
-                        .saturating_sub(1 + p.get_num_interior_rings()?);
-                }
-                self.stats.before(n);
-            }
-            if layer == 1 || layer == 11 {
-                let tol = if layer == 1 {
-                    num(&s["tolerance_m"]["buildings"])?
-                } else {
-                    num(&s["infrastructure"]["tolerance_m"])?
-                };
-                for simple in [true, false] {
-                    r.parts.clear();
-                    for p in &polys {
-                        let mut dst = vec![];
-                        if simple && tol > 0. {
-                            for part in parts(&p.simplify(tol)?, G::Polygon)? {
-                                dst.extend(rings(&part, scale, 0., None)?);
-                            }
-                        } else {
-                            dst = rings(p, scale, 0., None)?;
+                    let mut dst = vec![];
+                    if simple && tol > 0. {
+                        for part in parts(&p.simplify(tol)?, G::Polygon)? {
+                            dst.extend(rings(&part, scale, 0., None)?);
                         }
-                        if dst.is_empty() {
-                            r.parts.clear();
-                            break;
-                        }
-                        r.parts.extend(dst);
+                    } else {
+                        dst = rings(p, scale, 0., None)?;
                     }
-                    if !r.parts.is_empty() {
+                    if dst.is_empty() {
+                        r.parts.clear();
                         break;
                     }
+                    r.parts.extend(dst);
                 }
-                r.store(self.tiles, g.n);
-            } else {
-                for p in polys {
-                    self.areas.add(self.tiles, g, &r, p, ty)?;
+                if !r.parts.is_empty() {
+                    break;
                 }
+            }
+            r.store(self.tiles, g.n);
+        } else {
+            for p in polys {
+                self.areas.add(self.tiles, g, &r, p, ty)?;
             }
         }
         Ok(())

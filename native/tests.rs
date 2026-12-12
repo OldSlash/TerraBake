@@ -72,11 +72,17 @@ fn cuts_keep_original_vertex_and_find_remote_anchor() -> Result<()> {
     Ok(())
 }
 
+fn city_header() -> Value {
+    let g = Grid::new([0., 0.], None, &settings_fixture()).unwrap();
+    json!({"system": g.system(), "extent_m": [0,0,1000,1000], "unit_m": g.unit,
+        "block_m": 1000, "block_min": [0,0], "blocks_x": 1})
+}
+
 #[test]
 fn graph_round_trip_and_corruption() -> Result<()> {
     let mut rows = vec![segment()];
     number_nodes(&mut rows);
-    let mut bytes = codec::city(&rows, json!({}), true, 3)?;
+    let mut bytes = codec::city(&rows, city_header(), true, 3)?;
     let (h, reloaded) = read_city(bytes.clone())?;
     let r = &reloaded[0];
     assert_eq!(r.road.as_ref().unwrap().nodes, [(0, 0), (1, 1), (2, 0)]);
@@ -118,7 +124,7 @@ fn raw_integrity_and_rollback() -> Result<()> {
 fn abi_lifecycle_and_partial_copy() -> Result<()> {
     let tmp = pipeline::Stage::new(Path::new("target"))?;
     let p = tmp.0.join("карта.parquet");
-    let data = codec::city(&[segment()], json!({}), true, 1)?;
+    let data = codec::city(&[segment()], city_header(), true, 1)?;
     fs::write(&p, &data)?;
     assert_eq!(ffi::cb_abi_version(), 1);
     let input = format!("load\0{}", p.display());
@@ -204,6 +210,8 @@ fn set_report_tracks_features_across_chunks() -> Result<()> {
     }
     let mut r = json!({"rows":{"segments":2},"tiles":3,"settings":s});
     set.finish(&mut r, &[2], &g);
+    assert!(r["estimate"]["key"].is_null());
+    assert_eq!(r["estimate"]["tiles"], 3);
     let roads = &r["layers"]["segments"];
     assert_eq!(roads["read"], 2);
     assert_eq!(roads["written"], 1);
@@ -266,7 +274,7 @@ fn reject_mismatched_arrow_schema() -> Result<()> {
     let other = RecordBatch::new_empty(Arc::new(arrow_schema::Schema::empty()));
     assert!(writer.push(other).is_err());
     writer.push(batch)?;
-    let data = writer.finish(None)?;
+    let data = writer.finish(None, |data| Ok(data.to_vec()))?;
     assert!(data.starts_with(b"PAR1") && data.ends_with(b"PAR1"));
     Ok(())
 }

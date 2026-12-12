@@ -543,34 +543,35 @@ fn plan(args: &Args, name: &str, root: &Path, dir: &Path, cancel: &AtomicBool) -
     web::publish(tmp, dir)?;
     Ok(plan)
 }
-fn complete(baked: &Path, [strip, i, j]: Tile, release: &str, settings: &Value, edge: f64) -> bool {
+fn complete(
+    baked: &Path,
+    [strip, i, j]: Tile,
+    release: &str,
+    settings: &Value,
+    config: &Value,
+) -> bool {
+    let Ok(grid) = Grid::new([strip as f64 + 0.5, 0.], Some(strip), config) else {
+        return false;
+    };
     let path = baked
         .join("grid")
         .join(strip.to_string())
-        .join(format!("{i}_{j}.city.parquet"));
-    let Ok(f) = fs::File::open(path) else {
+        .join(format!("{i}_{j}"));
+    let Ok(data) = fs::read(path.with_extension("city.parquet")) else {
         return false;
     };
-    let Ok(meta) = parquet::file::metadata::ParquetMetaDataReader::new().parse_and_finish(&f)
-    else {
+    let Ok((h, _)) = codec::inspect(data.into()) else {
         return false;
     };
-    let Some(h) = meta
-        .file_metadata()
-        .key_value_metadata()
-        .and_then(|a| a.iter().find(|p| p.key == "citymap"))
-        .and_then(|p| p.value.as_ref())
-        .and_then(|t| serde_json::from_str::<Value>(t).ok())
-    else {
-        return false;
-    };
-    h["release"] == release
+    h["format"] == "citymap"
+        && h["release"] == release
         && h["settings"] == *settings
         && h["tool"]["version"] == tool()["version"]
-        && h["tile"]["size_m"].as_f64() == Some(edge)
-        && h["tile"]["strip"] == strip
-        && h["tile"]["i"] == i
-        && h["tile"]["j"] == j
+        && h["tile"] == grid.tile([i, j])
+        && h["system"] == grid.system()
+        && h["unit_m"].as_f64() == Some(grid.unit)
+        && h["extent_m"] == json!(grid.extent([i, j], [i, j], 0.))
+        && join::read_sources(&path, &h, None).is_ok()
 }
 fn execute(args: &Args, root: &Path, dir: &Path, cancel: &AtomicBool) -> Result<Value> {
     ensure!(args.pieces != Some(0), "--pieces must be positive");
@@ -578,7 +579,6 @@ fn execute(args: &Args, root: &Path, dir: &Path, cancel: &AtomicBool) -> Result<
     let w = &plan["world"];
     let s = settings_of(&fs::read_to_string(dir.join("bake.toml"))?, w)?;
     let wanted = pipeline::header_settings(&s);
-    let edge = num(&w["tile_m"])?;
     let release = leaf(string(&plan["release"])?)?;
     let mut a = args.clone();
     a.data_dir = root.to_owned();
@@ -623,7 +623,7 @@ fn execute(args: &Args, root: &Path, dir: &Path, cancel: &AtomicBool) -> Result<
             ts.len() as u64 == p["tiles"].as_u64().context("bad tile count")?,
             "piece changed"
         );
-        let present = |t: Tile| complete(&baked, t, release, &wanted, edge);
+        let present = |t: Tile| complete(&baked, t, release, &wanted, &s);
         let missing = ts
             .iter()
             .copied()
@@ -642,10 +642,10 @@ fn execute(args: &Args, root: &Path, dir: &Path, cancel: &AtomicBool) -> Result<
                     fs2::available_space(root)? as f64 >= need,
                     "not enough free space for {key} including reserve"
                 );
-                a.command = "fetch".into();
-                a.settings = a.fetch_settings.clone();
-                acquire::fetch(&a, &s, &[key.to_owned()], cancel)?;
             }
+            a.command = "fetch".into();
+            a.settings = a.fetch_settings.clone();
+            acquire::fetch(&a, &s, &[key.to_owned()], cancel)?;
             let mut chunks = vec![];
             for (g, ts) in grids(&area, &s)? {
                 for chunk in pipeline::chunks(&ts, num(&s["tiles"]["chunk"])? as usize) {
@@ -682,6 +682,7 @@ fn execute(args: &Args, root: &Path, dir: &Path, cancel: &AtomicBool) -> Result<
                 "incomplete publication for {key}"
             );
         }
+        check(cancel)?;
         if !args.keep_raw
             && raw.is_dir()
             && !raw.is_symlink()

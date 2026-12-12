@@ -90,9 +90,13 @@ Keep the area definition available for the display name and grid selection.
   peak as a top-level field. Windows counters include the host in a game.
   Python allocator tracing does not apply to Rust. See the
   [comparison](reports/native-workflows.md) for diagnostic differences.
-- `load <path>` writes binary Parquet to stdout. It checks the map envelope,
-  version, row group ranges and checksums. It accepts city and terrain files.
-  It does not print JSON or decode the whole file into managed objects.
+- `load <path>` writes binary Parquet to stdout. It checks the map version,
+  coordinate system, extent, block grid, required column types, group ranges
+  and checksums. It accepts empty city tiles. These checks cover the envelope
+  and stored pages. Use `dump` to decode geometry or terrain samples.
+- `join` verifies the layer and per-layer index of every source and ID,
+  checks the tool version and compares point tiles with their set descriptor.
+  Rebuild damaged tiles from the original fetch before retrying a join.
 
 ## Downloads, planning and the panel
 
@@ -101,7 +105,9 @@ footer statistics in parallel, then streams compressed groups that can
 intersect the requested areas into a temporary Parquet file. Multiple areas
 share this scan. Native DuckDB applies the embedded project SQL to produce the
 ten sorted tables. Each completed area gets its plans and checksums. A fetch
-can reuse a covering release. Use `--force` for replacement. Configure
+can reuse a covering release after verifying the area, release, required tables
+and SHA-256 checksums. An incomplete cache fails in place. Use `--force`
+to fetch a replacement. Configure
 timeouts and retry budgets in `fetch.toml`. Terrain uses GSI in Japan and
 Mapterhorn elsewhere with the providers and resolutions in `terrain.toml`.
 
@@ -117,7 +123,9 @@ Review the plan in `data/world/plans/valley/plan.json` before running.
 Use `--country`, `--cells`, `--tiles` and `--skip-tiles` to select work.
 Omitting selection requests the configured world coverage. The native
 footer index has its own JSON cache. Resuming validates the tiles against
-the recorded release, grid and settings. Use `--again` to force a new bake.
+the recorded release, grid and settings. It verifies each stored group CRC
+and checks each source table before skipping a tile or cleaning up raw files.
+Incomplete tiles are baked again. Use `--again` to force a new bake.
 The panel serves local assets, data, settings and job history under the
 working directory. It runs one queued workflow at a time in process.
 It requires a loopback address and validates browser origins and file paths.
@@ -216,16 +224,20 @@ the Python schema by `native/tests/reference_tables.py`.
 One worker is the default. More workers can keep several chunks in memory.
 Completed chunks are encoded immediately. The seam pass retains elevated line
 pieces and updates metadata without re-encoding the data pages. Elevation
-decoding caches up to 32 raster tiles per level. City join assembles decoded
-rows in memory, and terrain join allocates a rectangular raster with a limit
-of 100 million points. A full-file load retains the file until release and
+decoding retains up to 32 raster tiles per level and evicts the oldest first.
+City join assembles decoded rows in memory. Terrain join allocates five bytes
+per point for the rectangular raster, limited to 100 million points. This
+excludes input buffers and Parquet encoding. A full-file load retains the file until release and
 the managed copy requires additional memory. For streaming, load individual
 tiles and release them promptly.
 
 Writes stage beside their destination. Cancellation is cooperative, including
-between network requests, retry waits, chunks, batches and terrain rows.
-An in-flight network call or SQL query can finish before a stop takes effect. The final publish step can finish
-after a late cancellation. Each area publishes separately. A failed file move
+while waiting for HTTP headers and bodies, during retry waits and between
+chunks, batches and terrain rows. A pending HTTP operation checks cancellation
+at 50 ms intervals. This interval does not bound total job shutdown time.
+Panel stop returns the latest state. Poll the run until it reaches a terminal
+state. SQL, filesystem operations and a final publication already in progress
+can finish after a cancellation request. Each area publishes separately. A failed file move
 triggers rollback. A multi-file replacement is not crash-atomic. Avoid
 concurrent writes to the same set from other processes. Load a newly baked set
 after its write completes.

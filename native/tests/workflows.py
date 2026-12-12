@@ -11,7 +11,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import pyarrow as pa
 import pyarrow.parquet as pq
+from abi import FAILED, READY, bind
 from byte_parity import compare_files
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
@@ -105,6 +107,32 @@ def world(base):
     assert run(*job, "--again", "--workers", "2")["baked"] == 2
     next((native / "world/baked").rglob("*.city.parquet")).unlink()
     assert run(*job)["baked"] == 1
+    tile = next(
+        p
+        for p in (native / "world/baked").rglob("*.city.parquet")
+        if pq.read_metadata(p).num_rows > 0
+    )
+    source = tile.with_name(tile.name.replace(".city.", ".sources."))
+    original, companion = tile.read_bytes(), source.read_bytes()
+    source.unlink()
+    assert run(*job, "--keep-raw")["baked"] == 1
+    assert source.read_bytes() == companion
+    source.write_bytes(b"invalid parquet")
+    assert run(*job, "--keep-raw")["baked"] == 1
+    assert source.read_bytes() == companion
+    offset = json.loads(pq.read_metadata(tile).metadata[b"citymap"])["row_groups"][0]["start"]
+    damaged = bytearray(original)
+    damaged[offset] ^= 1
+    tile.write_bytes(damaged)
+    raw = next((native / "world/raw").glob("trial-*/*/building.parquet"))
+    content = raw.read_bytes()
+    raw.unlink()
+    run(*job, fail=True)
+    assert (raw.parent / "manifest.json").exists() and tile.read_bytes() == damaged
+    raw.write_bytes(content)
+    assert run(*job)["baked"] == 1
+    assert tile.read_bytes() == original
+    assert run(*job)["baked"] == 0
     cells = root / "cells.txt"
     cells.write_text("139.5 35.5\n")
     for name, options in [
@@ -203,6 +231,89 @@ class Bucket(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
+def check_jobs():
+    dll = bind(exe.with_name("citybake_native.dll"))
+
+    def start(*args):
+        data = b"\0".join(str(a).encode() for a in args)
+        job = dll.cb_start(data, len(data))
+        assert job
+        return job
+
+    def wait(job, expected):
+        deadline = time.monotonic() + 2
+        while dll.cb_poll(job) == 0:
+            assert time.monotonic() < deadline
+            time.sleep(0.002)
+        assert dll.cb_poll(job) == expected
+        assert dll.cb_release(job) == READY
+
+    for suffix, tag in [("city", b"citymap"), ("terrain", b"cityterrain")]:
+        sample = pq.ParquetFile(f"testdata/golden/full.{suffix}.parquet")
+        header = json.loads(sample.metadata.metadata[tag])
+        header["row_groups"] = []
+        path = root / f"empty.{suffix}.parquet"
+        for schema, h in [
+            (pa.schema([("unrelated", pa.int32())]), header),
+            (sample.schema_arrow, {**header, "system": None}),
+            (sample.schema_arrow, {**header, "extent_m": [0, 0, 0, 0]}),
+        ]:
+            with pq.ParquetWriter(path, schema.with_metadata({tag: json.dumps(h).encode()})):
+                pass
+            run("load", path, fail=True)
+            wait(start("load", path), FAILED)
+        if suffix == "city":
+            with pq.ParquetWriter(
+                path, sample.schema_arrow.with_metadata({tag: json.dumps(header).encode()})
+            ):
+                pass
+            wait(start("load", path), READY)
+
+    def check_stall(body):
+        seen, resume = threading.Event(), threading.Event()
+
+        class Stalled(BaseHTTPRequestHandler):
+            def do_GET(self):
+                if body:
+                    self.send_response(200)
+                    self.send_header("Content-Length", "1000")
+                    self.end_headers()
+                    self.wfile.write(b"<")
+                seen.set()
+                resume.wait(10)
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Stalled) as http:
+            threading.Thread(target=http.serve_forever, daemon=True).start()
+            try:
+                job = start(
+                    "fetch",
+                    "demo",
+                    "--areas-dir",
+                    root / "areas",
+                    "--data-dir",
+                    root / "stall",
+                    "--release",
+                    fixture.RELEASE,
+                    "--source",
+                    f"http://127.0.0.1:{http.server_port}/bucket",
+                )
+                assert seen.wait(5)
+                before = time.monotonic()
+                dll.cb_cancel(job)
+                wait(job, 3)
+                # A second writer must be admitted while the first server is stalled.
+                wait(start("bake", "no-such-area", "--data-dir", root / "stall"), FAILED)
+                print(
+                    "cancel and reuse (body, seconds)", body, time.monotonic() - before, flush=True
+                )
+            finally:
+                resume.set()
+                http.shutdown()
+
+    check_stall(False)
+    check_stall(True)
+
+
 def release(base):
     area = fixture.area("demo", fixture.TOKYO, 2000)
     fixture.fetched(root, [area], fixture.rich_rows(fixture.Place()))
@@ -238,6 +349,20 @@ def release(base):
     print("Overture matched", len(m["types"]), Bucket.ranges, flush=True)
     assert len(m["types"]) == 10
     old = (native / dest / "manifest.json").read_bytes()
+    building = native / dest / "building.parquet"
+    original = building.read_bytes()
+    building.unlink()
+    run(*fetch, fail=True)
+    assert not building.exists() and (native / dest / "manifest.json").read_bytes() == old
+    building.write_bytes(original[:-1])
+    run(*fetch, fail=True)
+    building.write_bytes(original)
+    bad = json.loads(old)
+    del bad["types"]["building"]
+    (native / dest / "manifest.json").write_text(json.dumps(bad))
+    run(*fetch, fail=True)
+    (native / dest / "manifest.json").write_bytes(old)
+    assert run(*fetch) == []
     run(*fetch[:-1], str(root / "missing"), "--force", fail=True)
     assert (native / dest / "manifest.json").read_bytes() == old
     run("bake", "demo", *opts)
@@ -381,6 +506,7 @@ def main():
         base = f"http://127.0.0.1:{http.server_port}"
         try:
             release(base)
+            check_jobs()
             elevation()
             world(base)
         finally:

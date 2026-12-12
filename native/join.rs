@@ -1,14 +1,66 @@
 use super::*;
-use arrow_array::{Array, ListArray, StringArray};
+use arrow_array::{Array, ListArray, StringArray, UInt8Array, UInt32Array};
+use arrow_schema::DataType;
 use geos::{Geom, Geometry, GeometryTypes};
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder as Reader;
 use pipeline::*;
 
 pub fn read(p: &Path, with_ids: bool) -> Result<(Value, Vec<Row>)> {
     let (h, mut rows) = read_city(fs::read(p.with_extension("city.parquet"))?)?;
+    read_sources(p, &h, Some(&mut rows))?;
+    if with_ids {
+        read_ids(p, &mut rows)?;
+    }
+    Ok((h, rows))
+}
+
+fn read_ids(p: &Path, rows: &mut [Row]) -> Result<()> {
+    let txt = fs::read_to_string(p.with_extension("ids.tsv"))?;
+    let mut ids = txt.lines();
+    ensure!(ids.next() == Some("layer\tindex\tid"), "wrong id header");
+    let mut counts = [0u32; LAYERS.len()];
+    for row in rows {
+        let mut fields = ids.next().context("missing id")?.split('\t');
+        let count = &mut counts[row.layer as usize];
+        ensure!(fields.next() == Some(row.name()), "wrong id layer");
+        let index = fields.next().context("missing id index")?.parse::<u32>()?;
+        ensure!(index == *count, "wrong id index for {}", row.name());
+        row.id = fields.next().context("missing identifier")?.into();
+        ensure!(fields.next().is_none(), "extra id fields");
+        *count += 1;
+    }
+    ensure!(ids.next().is_none(), "extra ids");
+    Ok(())
+}
+
+// A resume needs the same key and dataset checks as a join, without allocating geometry.
+pub(super) fn read_sources(p: &Path, h: &Value, mut rows: Option<&mut [Row]>) -> Result<()> {
+    let mut counts = [0u32; LAYERS.len()];
+    let groups = h["row_groups"].as_array().context("missing row groups")?;
+    let mut expected = groups
+        .iter()
+        .flat_map(|g| std::iter::repeat_n(&g["layer"], g["rows"].as_u64().unwrap() as usize));
     let mut off = 0;
-    for b in Reader::try_new(fs::File::open(p.with_extension("sources.parquet"))?)?.build()? {
+    let reader = Reader::try_new(fs::File::open(p.with_extension("sources.parquet"))?)?;
+    let schema = reader.schema();
+    for (name, kind) in [
+        ("layer", DataType::UInt8),
+        ("index", DataType::UInt32),
+        ("first_dataset", DataType::Utf8),
+    ] {
+        ensure!(
+            schema.field_with_name(name)?.data_type() == &kind,
+            "invalid source column {name}"
+        );
+    }
+    ensure!(
+        matches!(schema.field_with_name("datasets")?.data_type(), DataType::List(f) if f.data_type()==&DataType::Utf8),
+        "invalid datasets column"
+    );
+    for b in reader.build()? {
         let b = b?;
+        let layers = codec::array::<UInt8Array>(&b, "layer").context("bad source layer")?;
+        let indices = codec::array::<UInt32Array>(&b, "index").context("bad source index")?;
         let lists = codec::array::<ListArray>(&b, "datasets").context("missing datasets")?;
         let sources = lists
             .values()
@@ -17,35 +69,50 @@ pub fn read(p: &Path, with_ids: bool) -> Result<(Value, Vec<Row>)> {
             .context("bad source type")?;
         let first =
             codec::array::<StringArray>(&b, "first_dataset").context("missing first dataset")?;
+        ensure!(
+            layers.null_count() + indices.null_count() + lists.null_count() + sources.null_count()
+                == 0,
+            "null source key or dataset"
+        );
         for (i, w) in lists.value_offsets().windows(2).enumerate() {
-            let row = rows.get_mut(off).context("excess sources")?;
-            let mut names = (w[0]..w[1])
-                .map(|j| sources.value(j as usize).to_owned())
-                .collect::<Vec<_>>();
-            if !first.is_null(i) {
-                let pos = names
-                    .iter()
-                    .position(|name| name == first.value(i))
-                    .context("first dataset absent from source list")?;
-                names.swap(0, pos);
+            let layer = layers.value(i);
+            let count = counts
+                .get_mut(layer as usize)
+                .context("unknown source layer")?;
+            ensure!(
+                *expected.next().context("excess sources")? == layer && indices.value(i) == *count,
+                "wrong source key at row {off}"
+            );
+            *count += 1;
+            let names = (w[0]..w[1]).map(|j| sources.value(j as usize));
+            let pos = if first.is_valid(i) {
+                Some(
+                    names
+                        .clone()
+                        .position(|name| name == first.value(i))
+                        .context("first dataset absent from source list")?,
+                )
+            } else {
+                None
+            };
+            if let Some(ref mut rows) = rows {
+                let row = rows.get_mut(off).context("excess sources")?;
+                ensure!(row.layer as u8 == layer, "wrong row layer");
+                let mut names: Vec<_> = names.map(str::to_owned).collect();
+                if let Some(pos) = pos {
+                    names.swap(0, pos);
+                }
+                row.sources = names.into();
             }
-            row.sources = names.into();
             off += 1;
         }
     }
-    ensure!(off == rows.len(), "missing sources in {}", p.display());
-    if with_ids {
-        let txt = fs::read_to_string(p.with_extension("ids.tsv"))?;
-        let mut ids = txt.lines().skip(1);
-        for r in &mut rows {
-            let line = ids.next().context("missing id")?;
-            let mut fields = line.split('\t');
-            ensure!(fields.next() == Some(r.name()), "wrong id layer");
-            r.id = fields.nth(1).context("id")?.into();
-        }
-        ensure!(ids.next().is_none(), "extra ids");
-    }
-    Ok((h, rows))
+    ensure!(
+        expected.next().is_none() && rows.is_none_or(|r| r.len() == off),
+        "missing sources in {}",
+        p.display()
+    );
+    Ok(())
 }
 
 fn extend(a: &mut Row, mut b: Row, joint: u8) {
@@ -212,6 +279,29 @@ fn polygons(src: Vec<Piece>, n: i32) -> Result<Vec<Piece>> {
     }
     Ok(out)
 }
+fn validate_tile(header: &Value, g: &Grid, t: Q, set: &Value) -> Result<()> {
+    ensure!(
+        header["tile"] == g.tile(t)
+            && header["system"] == g.system()
+            && num(&header["unit_m"])? == g.unit,
+        "incompatible tile {t:?}"
+    );
+    ensure!(
+        header["tool"]["version"] == env!("CARGO_PKG_VERSION"),
+        "unsupported tool at {t:?}"
+    );
+    if g.strip.is_none() {
+        for k in ["release", "settings"] {
+            ensure!(header[k] == set["city"][k], "set {k} mismatch at {t:?}");
+        }
+        ensure!(
+            header["tool"]["version"] == set["city"]["tool"]["version"],
+            "set tool mismatch at {t:?}"
+        );
+    }
+    Ok(())
+}
+
 pub fn city(
     args: &Args,
     s: &Value,
@@ -223,6 +313,7 @@ pub fn city(
 ) -> Result<()> {
     let clock = std::time::Instant::now();
     let dir = folder.join(g.folder());
+    let set = read_json(&folder.join("set.json"))?;
     let mut all = vec![];
     let mut polys = vec![];
     let mut keys = BTreeMap::<_, Vec<_>>::new();
@@ -240,12 +331,7 @@ pub fn city(
         check(cancel)?;
         let path = dir.join(stem(t));
         let (header, rows) = read(&path, with_ids).with_context(|| path.display().to_string())?;
-        ensure!(
-            header["tile"] == g.tile(t)
-                && header["system"] == g.system()
-                && num(&header["unit_m"])? == g.unit,
-            "incompatible tile {t:?}"
-        );
+        validate_tile(&header, g, t, &set)?;
         if h.is_null() {
             h = header.clone();
             graph = h["settings"]["segments"]["graph"] == true;
@@ -371,7 +457,6 @@ pub fn city(
         Value::Null
     };
     if g.strip.is_none() {
-        let set = read_json(&folder.join("set.json"))?;
         for k in ["margin_m", "chunk"] {
             report["set"][k] = set["city"][k].clone();
         }

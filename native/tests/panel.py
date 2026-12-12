@@ -5,7 +5,9 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -54,6 +56,36 @@ def wait(name):
     raise AssertionError("job did not finish")
 
 
+def check_stop(req):
+    # Keep the first job inside a live request until both cancellations have
+    # completed. A tiny local bake can finish publishing before stop arrives.
+    seen, resume = threading.Event(), threading.Event()
+
+    class Catalogue(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.set()
+            resume.wait(15)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Catalogue) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            options = {"fetch": {"catalog": f"http://127.0.0.1:{server.server_port}/catalog"}}
+            active = call("runs", {**req, "steps": ["fetch"], "options": options}, "POST")["run"]
+            assert seen.wait(5)
+            queued = call("runs", {**req, "steps": ["bake"]}, "POST")["run"]
+            assert call("runs/" + queued)["state"] == "waiting"
+            call("runs/" + queued + "/stop", {}, "POST")
+            assert wait(queued)["state"] == "stopped"
+            before = time.monotonic()
+            call("runs/" + active + "/stop", {}, "POST")
+            assert call("info")["steps"]
+            assert wait(active)["state"] == "stopped"
+            assert time.monotonic() - before < 3
+        finally:
+            resume.set()
+            server.shutdown()
+
+
 def exercise():
     with urlopen(base + "/viewer/index.html", timeout=10) as page:
         assert b"html" in page.read()
@@ -96,9 +128,7 @@ def exercise():
         "POST",
     )["run"]
     assert wait(bad)["state"] == "failed"
-    again = call("runs", {**req, "steps": ["bake"]}, "POST")["run"]
-    call("runs/" + again + "/stop", {}, "POST")
-    assert wait(again)["state"] == "stopped"
+    check_stop(req)
     call("presets/mine", {}, "DELETE")
     call("areas/1/test", {}, "DELETE")
     call("areas/1/test", status=404)

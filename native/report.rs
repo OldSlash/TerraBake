@@ -3,6 +3,23 @@
 use super::*;
 use analysis::round;
 use std::collections::HashSet;
+#[derive(serde::Serialize)]
+struct Estimate<'a> {
+    key: Option<&'a str>,
+    km2: f64,
+    tiles: u64,
+    chunks: usize,
+    chunk: Option<u64>,
+    margin_m: Option<f64>,
+    unit_m: f64,
+    size_m: f64,
+    chunk_bytes: f64,
+    seconds: f64,
+    farthest_m: f64,
+    distortion_cm_per_km: f64,
+    source: &'static str,
+}
+
 fn add(v: &mut Value, k: &str, n: i64) {
     v[k] = json!(v[k].as_i64().unwrap_or(0) + n);
 }
@@ -192,106 +209,108 @@ impl Set {
             }
         }
         for r in tiles.values().flatten() {
-            let f = &mut self.figures[r.name()];
-            let count = r.points().count();
-            add(&mut f["by_kind"], &r.kind.to_string(), 1);
-            for src in r.sources.iter() {
-                *self.sources.entry(src.clone()).or_default() += 1
-            }
-            if matches!(r.layer, 1 | 7) {
-                add(
-                    &mut f["height_source"],
-                    ["unknown", "measured", "floors", "class default", "fallback"]
-                        [r.source as usize],
-                    1,
-                );
-            }
-            if r.layer == 1 {
-                for src in r.sources.iter() {
-                    add(&mut f["data_source"], src, 1)
-                }
-                self.after.push(count);
-                add(f, "with_parts", r.has_parts as i64);
-                add(f, "with_lower_height", (r.min > 0) as i64);
-            }
-            if r.layer == 9 && r.kind == 1 {
-                add(&mut f["crossings_by_marking"], &r.marking.to_string(), 1)
-            }
-            if r.layer == 7 {
-                let len_m: f64 = r
-                    .parts
-                    .iter()
-                    .flat_map(|p| p.pts.windows(2))
-                    .map(|w| len(xy(w[0]), xy(w[1])) * g.unit)
-                    .sum();
-                let k = r.kind.to_string();
-                f["length_m"][&k] = json!(f["length_m"][&k].as_f64().unwrap_or(0.) + len_m)
-            }
-            if matches!(r.layer, 3 | 5 | 8) {
-                let area: f64 = r
-                    .parts
-                    .iter()
-                    .map(|p| {
-                        let a: i128 = p
-                            .pts
-                            .iter()
-                            .zip(p.pts.iter().cycle().skip(1))
-                            .map(|(a, b)| a[0] as i128 * b[1] as i128 - a[1] as i128 * b[0] as i128)
-                            .sum();
-                        a.abs() as f64 * (if p.role == 1 { -0.5 } else { 0.5 }) * g.unit * g.unit
-                    })
-                    .sum();
-                let k = r.kind.to_string();
-                f["area_m2"][&k] = json!(f["area_m2"][&k].as_f64().unwrap_or(0.) + area)
-            }
-            if let Some(road) = r.road.as_ref() {
-                let class = CLASSES[if r.kind == 2 { "rail" } else { "roads" }]
-                    [road.class as usize]
-                    .as_str()
-                    .unwrap_or("unknown");
-                add(&mut f["pieces_by_class"], class, 1);
-                if road.oneway {
-                    add(&mut f["oneway_pieces"], class, 1)
-                }
-                if !r.zs.is_empty() {
-                    add(&mut f["pieces_with_heights"], class, 1)
-                }
-                for sp in road.spans.as_chunks::<4>().0 {
-                    add(&mut f["span_pieces"], &sp[0].to_string(), 1)
-                }
-                self.lines.push(count);
-                if s["segments"]["graph"] == true {
-                    let graph = &mut self.figures["graph"];
-                    add(graph, "references", road.nodes.len() as i64);
-                    let leaves = road
-                        .nodes
-                        .last()
-                        .is_some_and(|&(i, _)| r.cuts[1] != 0 && i + 1 < count);
-                    add(
-                        graph,
-                        "edges",
-                        road.nodes.len().saturating_sub(1) as i64 + i64::from(leaves),
-                    );
-                    for &(i, id) in &road.nodes {
-                        self.nodes.insert((g.strip, id));
-                        if r.points()
-                            .nth(i)
-                            .is_some_and(|p| p.iter().any(|a| a % g.n == 0))
-                        {
-                            self.borders.insert((g.strip, id));
-                        }
-                    }
-                }
-            }
-            if !matches!(r.layer, 3 | 5 | 8) {
-                self.inputs[r.layer as usize]
-                    .entry(key(&r.id))
-                    .or_default()
-                    .0 = "";
-            }
+            self.feature(r, g, s["segments"]["graph"] == true);
         }
         Ok(())
     }
+    fn feature(&mut self, r: &Row, g: &Grid, graph_enabled: bool) {
+        let f = &mut self.figures[r.name()];
+        let count = r.points().count();
+        add(&mut f["by_kind"], &r.kind.to_string(), 1);
+        for src in r.sources.iter() {
+            *self.sources.entry(src.clone()).or_default() += 1
+        }
+        if matches!(r.layer, 1 | 7) {
+            add(
+                &mut f["height_source"],
+                ["unknown", "measured", "floors", "class default", "fallback"][r.source as usize],
+                1,
+            );
+        }
+        if r.layer == 1 {
+            for src in r.sources.iter() {
+                add(&mut f["data_source"], src, 1)
+            }
+            self.after.push(count);
+            add(f, "with_parts", r.has_parts as i64);
+            add(f, "with_lower_height", (r.min > 0) as i64);
+        }
+        if r.layer == 9 && r.kind == 1 {
+            add(&mut f["crossings_by_marking"], &r.marking.to_string(), 1)
+        }
+        if r.layer == 7 {
+            let len_m: f64 = r
+                .parts
+                .iter()
+                .flat_map(|p| p.pts.windows(2))
+                .map(|w| len(xy(w[0]), xy(w[1])) * g.unit)
+                .sum();
+            let k = r.kind.to_string();
+            f["length_m"][&k] = json!(f["length_m"][&k].as_f64().unwrap_or(0.) + len_m)
+        }
+        if matches!(r.layer, 3 | 5 | 8) {
+            let area: f64 = r
+                .parts
+                .iter()
+                .map(|p| {
+                    let a: i128 = p
+                        .pts
+                        .iter()
+                        .zip(p.pts.iter().cycle().skip(1))
+                        .map(|(a, b)| a[0] as i128 * b[1] as i128 - a[1] as i128 * b[0] as i128)
+                        .sum();
+                    a.abs() as f64 * (if p.role == 1 { -0.5 } else { 0.5 }) * g.unit * g.unit
+                })
+                .sum();
+            let k = r.kind.to_string();
+            f["area_m2"][&k] = json!(f["area_m2"][&k].as_f64().unwrap_or(0.) + area)
+        }
+        if let Some(road) = r.road.as_ref() {
+            let class = CLASSES[if r.kind == 2 { "rail" } else { "roads" }][road.class as usize]
+                .as_str()
+                .unwrap_or("unknown");
+            add(&mut f["pieces_by_class"], class, 1);
+            if road.oneway {
+                add(&mut f["oneway_pieces"], class, 1)
+            }
+            if !r.zs.is_empty() {
+                add(&mut f["pieces_with_heights"], class, 1)
+            }
+            for sp in road.spans.as_chunks::<4>().0 {
+                add(&mut f["span_pieces"], &sp[0].to_string(), 1)
+            }
+            self.lines.push(count);
+            if graph_enabled {
+                let graph = &mut self.figures["graph"];
+                add(graph, "references", road.nodes.len() as i64);
+                let leaves = road
+                    .nodes
+                    .last()
+                    .is_some_and(|&(i, _)| r.cuts[1] != 0 && i + 1 < count);
+                add(
+                    graph,
+                    "edges",
+                    road.nodes.len().saturating_sub(1) as i64 + i64::from(leaves),
+                );
+                for &(i, id) in &road.nodes {
+                    self.nodes.insert((g.strip, id));
+                    if r.points()
+                        .nth(i)
+                        .is_some_and(|p| p.iter().any(|a| a % g.n == 0))
+                    {
+                        self.borders.insert((g.strip, id));
+                    }
+                }
+            }
+        }
+        if !matches!(r.layer, 3 | 5 | 8) {
+            self.inputs[r.layer as usize]
+                .entry(key(&r.id))
+                .or_default()
+                .0 = "";
+        }
+    }
+
     pub fn finish(mut self, out: &mut Value, selected: &[i8], g: &Grid) {
         let mut layers = json!({});
         for &l in selected {
@@ -338,7 +357,24 @@ impl Set {
             let audit = json!({"nodes":graph["nodes"],"edges":graph["edges"],"node_references":graph["references"],"nodes_on_grid_lines":graph["nodes_on_grid"]});
             self.figures["segments"]["in_tiles"]["graph"] = audit;
         }
-        out["estimate"] = json!({"key":out["area"],"km2":out["tiles"].as_u64().unwrap() as f64*g.size*g.size/1e6,"tiles":out["tiles"],"chunks":self.records.len(),"chunk":out["settings"]["tiles"]["chunk"],"margin_m":out["settings"]["tiles"]["margin_m"],"unit_m":g.unit,"size_m":g.size,"chunk_bytes":self.peak*1e6,"seconds":self.seconds,"farthest_m":self.far,"distortion_cm_per_km":50000.*(self.far/6371000.).powi(2),"source":"Osaka reference"});
+        let tiles = out["tiles"].as_u64().unwrap();
+        let layout = &out["settings"]["tiles"];
+        let estimate = Estimate {
+            key: out["area"].as_str(),
+            km2: tiles as f64 * g.size * g.size / 1e6,
+            tiles,
+            chunks: self.records.len(),
+            chunk: layout["chunk"].as_u64(),
+            margin_m: layout["margin_m"].as_f64(),
+            unit_m: g.unit,
+            size_m: g.size,
+            chunk_bytes: self.peak * 1e6,
+            seconds: self.seconds,
+            farthest_m: self.far,
+            distortion_cm_per_km: 50000. * (self.far / 6371000.).powi(2),
+            source: "Osaka reference",
+        };
+        out["estimate"] = json!(estimate);
         out["memory"] = memory();
         out["measured"] = json!({"seconds":out["total_seconds"],"chunk_peak_bytes":self.records.last().map(|c|&c["memory"]["process_peak_resident"])});
         out["chunks"] = Value::Array(self.records);
