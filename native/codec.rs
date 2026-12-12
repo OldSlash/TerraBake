@@ -2,12 +2,9 @@
 use super::*;
 use arrow_array::{builder::*, *};
 use arrow_schema::{DataType as D, Field, Schema};
+use arrow_writer::Writer;
 use bytes::Bytes;
-use parquet::{
-    arrow::{ArrowWriter, arrow_reader::ParquetRecordBatchReaderBuilder as Reader},
-    basic::Encoding,
-    file::properties::{EnabledStatistics, WriterProperties},
-};
+use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder as Reader;
 use std::sync::Arc;
 
 fn element(d: D) -> Arc<Field> {
@@ -144,31 +141,27 @@ fn batch(s: Arc<Schema>, rows: &[Row]) -> Result<RecordBatch> {
     Ok(RecordBatch::try_new(s, cols)?)
 }
 pub struct Encoder {
-    writer: ArrowWriter<Vec<u8>>,
+    writer: Writer,
     groups: Vec<Value>,
-    level: i32,
+    offset: usize,
 }
 impl Encoder {
     pub fn new(s: Arc<Schema>, level: i32) -> Result<Self> {
         ensure!((1..=19).contains(&level), "invalid compression level");
-        let props = WriterProperties::builder()
-            .set_offset_index_disabled(true)
-            .set_dictionary_enabled(false)
-            .set_encoding(Encoding::PLAIN)
-            .set_statistics_enabled(EnabledStatistics::Chunk)
-            .set_max_row_group_size(10_000_000)
-            .build();
         Ok(Self {
-            writer: ArrowWriter::try_new(Vec::new(), s, Some(props))?,
+            writer: Writer::new(s, Some(level))?,
             groups: vec![],
-            level,
+            offset: 4, // PAR1
         })
     }
     pub fn push(&mut self, b: RecordBatch, block: i32, layer: Option<i8>) -> Result<()> {
-        let w = &mut self.writer;
-        w.write(&b)?;
-        w.flush()?;
-        let mut g = json!({"block":block,"rows":b.num_rows()});
+        let rows = b.num_rows();
+        let data = self.writer.push(b)?;
+        let start = self.offset;
+        let stored = data.get(start..).context("missing group bytes")?;
+        let mut g = json!({"block":block,"rows":rows,"start":start,"length":stored.len(),
+            "crc32":crc32fast::hash(stored)});
+        self.offset = data.len();
         if let Some(l) = layer {
             g["layer"] = json!(l);
         }
@@ -179,7 +172,7 @@ impl Encoder {
         h["row_groups"] = Value::Array(self.groups);
         h["format"] = json!(kind);
         h["format_version"] = json!(0);
-        pack(self.writer.into_inner()?, Some(h), self.level)
+        self.writer.finish(Some((kind, &canonical::header(&h)?)))
     }
 }
 pub fn city(rows: &[Row], mut h: Value, graph: bool, level: i32) -> Result<Vec<u8>> {
@@ -197,7 +190,7 @@ pub fn city(rows: &[Row], mut h: Value, graph: bool, level: i32) -> Result<Vec<u
 pub fn sources(rows: &[Row]) -> Result<Vec<u8>> {
     let mut counts = [0u32; 12];
     let mut ds =
-        ListBuilder::new(StringBuilder::new()).with_field(Field::new("element", D::Utf8, true));
+        ListBuilder::new(StringBuilder::new()).with_field(Field::new("item", D::Utf8, true));
     let mut names = vec![];
     for r in rows {
         // Keep the representative first source independent of the sorted list.
@@ -235,9 +228,9 @@ pub fn sources(rows: &[Row]) -> Result<Vec<u8>> {
         ),
         ("datasets", Arc::new(ds.finish()), true),
     ])?;
-    let mut w = Encoder::new(b.schema(), 3)?.writer;
-    w.write(&b)?;
-    pack(w.into_inner()?, None, 3)
+    let mut writer = Writer::new(b.schema(), None)?;
+    writer.push(b)?;
+    writer.finish(None)
 }
 
 pub fn inspect(data: Bytes) -> Result<(Value, Reader<Bytes>)> {
@@ -414,80 +407,6 @@ pub fn decode(b: &RecordBatch, i: usize) -> Result<Row> {
     Ok(r)
 }
 
-// Arrow's streaming codec allocates a full high-level Zstd window for each tiny
-// page. Only transcode our own PLAIN v1 output. Passing known lengths to a single
-// bulk context also lets us checksum each page and each final stored row group.
-#[allow(deprecated)]
-fn pack(input: Vec<u8>, mut header: Option<Value>, level: i32) -> Result<Vec<u8>> {
-    use parquet::{
-        format::{CompressionCodec, FileMetaData, KeyValue, PageHeader, PageType},
-        thrift::TSerializable,
-    };
-    use thrift::protocol::{TCompactInputProtocol as In, TCompactOutputProtocol as Out};
-    let end = input.len() - 8;
-    let len = u32::from_le_bytes(input[end..end + 4].try_into()?) as usize;
-    let mut meta = FileMetaData::read_from_in_protocol(&mut In::new(&input[end - len..end]))?;
-    let mut out = Vec::with_capacity(input.len() / 2);
-    out.extend(b"PAR1");
-    let mut z = zstd::bulk::Compressor::new(level)?;
-    let mut compressed = Vec::new();
-    for (i, rg) in meta.row_groups.iter_mut().enumerate() {
-        let start = out.len();
-        rg.file_offset = Some(start as i64);
-        rg.total_byte_size = 0;
-        for col in &mut rg.columns {
-            let m = col.meta_data.as_mut().context("missing metadata")?;
-            ensure!(
-                m.dictionary_page_offset.is_none()
-                    && m.codec == CompressionCodec::UNCOMPRESSED
-                    && col.offset_index_offset.is_none(),
-                "expected plain pages"
-            );
-            let pos = m.data_page_offset as usize;
-            let mut data = &input[pos..pos + m.total_compressed_size as usize];
-            m.data_page_offset = out.len() as i64;
-            m.total_uncompressed_size = 0;
-            m.codec = CompressionCodec::ZSTD;
-            while !data.is_empty() {
-                let mut h = PageHeader::read_from_in_protocol(&mut In::new(&mut data))?;
-                ensure!(h.type_ == PageType::DATA_PAGE, "expected v1 data");
-                let (raw, rest) = data.split_at(h.uncompressed_page_size as usize);
-                data = rest;
-                compressed.clear();
-                compressed.reserve(zstd::zstd_safe::compress_bound(raw.len()));
-                z.compress_to_buffer(raw, &mut compressed)?;
-                h.compressed_page_size = compressed.len() as i32;
-                h.crc = Some(crc32fast::hash(&compressed) as i32);
-                let before = out.len();
-                h.write_to_out_protocol(&mut Out::new(&mut out))?;
-                m.total_uncompressed_size += (out.len() - before + raw.len()) as i64;
-                out.extend_from_slice(&compressed);
-            }
-            m.total_compressed_size = out.len() as i64 - m.data_page_offset;
-            rg.total_byte_size += m.total_uncompressed_size;
-        }
-        rg.total_compressed_size = Some((out.len() - start) as i64);
-        if let Some(h) = &mut header {
-            let g = &mut h["row_groups"][i];
-            g["start"] = json!(start);
-            g["length"] = json!(out.len() - start);
-            g["crc32"] = json!(crc32fast::hash(&out[start..]));
-        }
-    }
-    if let Some(h) = header {
-        let txt = h.to_string();
-        ensure!(txt.len() <= 1 << 20, "header too large");
-        meta.key_value_metadata
-            .get_or_insert_default()
-            .push(KeyValue::new(h["format"].as_str().unwrap().to_owned(), txt));
-    }
-    let start = out.len();
-    meta.write_to_out_protocol(&mut Out::new(&mut out))?;
-    out.extend(((out.len() - start) as u32).to_le_bytes());
-    out.extend(b"PAR1");
-    Ok(out)
-}
-
 // Seams are known only after the last neighbouring chunk has been processed.
 // Change just the map metadata, preserving page bytes, offsets and group CRCs.
 #[allow(deprecated)]
@@ -518,8 +437,7 @@ pub fn set_seams(path: &Path, out: &Path, seams: Option<&lines::Seams>) -> Resul
     if h == old {
         return Ok(0);
     }
-    let text = h.to_string();
-    ensure!(text.len() <= 1 << 20, "header too large");
+    let text = canonical::header(&h)?;
     kv.value = Some(text);
     input.truncate(start);
     meta.write_to_out_protocol(&mut Out::new(&mut input))?;

@@ -32,7 +32,12 @@ pub fn header_settings(s: &Value) -> Value {
     out
 }
 pub fn json_file(p: &Path, v: &Value) -> Result<()> {
-    Ok(fs::write(p, serde_json::to_vec_pretty(v)?)?)
+    let data = if p.ends_with("set.json") {
+        canonical::set(v)?
+    } else {
+        serde_json::to_vec_pretty(v)?
+    };
+    Ok(fs::write(p, data)?)
 }
 pub fn read_json(p: &Path) -> Result<Value> {
     Ok(serde_json::from_slice(
@@ -50,31 +55,6 @@ pub fn ids(p: &Path, rows: &[Row]) -> Result<()> {
     }
     f.flush()?;
     Ok(())
-}
-pub fn notice(release: &str, names: &BTreeSet<String>, s: &Value) -> String {
-    let mut text = format!(
-        "{}\n\nThis database is made from Overture Maps data, release {release}. It is available under the Open Database License (ODbL) 1.0.\nhttps://opendatacommons.org/licenses/odbl/1-0/\nIndividual contents are licensed under the Database Contents License.\nhttps://opendatacommons.org/licenses/dbcl/1-0/\nKeep this notice with the database.\n\n",
-        credit(release, names)
-    );
-    for n in ordered(names) {
-        let v = &CREDITS["datasets"][n];
-        text.push_str(&format!(
-            "{} ({}) {}\n{}\n",
-            n,
-            v["licence"].as_str().unwrap_or("via Overture"),
-            v["credit"].as_str().unwrap_or(n),
-            v["url"]
-                .as_str()
-                .unwrap_or("https://docs.overturemaps.org/attribution/")
-        ));
-    }
-    text.push_str(&format!(
-        "Baked by {}\nTool source {}\nSettings {}\n",
-        tool(),
-        s["tool"]["source"],
-        header_settings(s)
-    ));
-    text
 }
 pub fn common(g: &Grid) -> Value {
     let mut m = json!({"mode":g.mode(),"unit_m":g.unit,"size_m":g.size});
@@ -342,6 +322,7 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
     let stage = Stage::new(&root)?;
     let out = folder(&stage.0, name, grid);
     let mut datasets_all = BTreeSet::new();
+    let mut credits = notice::Counts::default();
     let mut count = 0;
     let mut counts = BTreeMap::new();
     let mut obsolete = vec![];
@@ -390,6 +371,9 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
                 for r in rows {
                     *counts.entry(r.name()).or_insert(0usize) += 1;
                     datasets_all.extend(r.sources.iter().cloned());
+                    if grid.strip.is_none() {
+                        credits.add(r);
+                    }
                 }
             }
             let written = tiles
@@ -402,7 +386,7 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
                         "extent_m": ext, "box": g.bbox(ext), "block_min": t,
                         "blocks_x": 1, "tile": g.tile(t), "release": release,
                         "license": "ODbL-1.0", "attribution": credit(release,&datasets(rows)),
-                        "tool": tool(), "settings": settings
+                        "tool": producer(), "settings": settings
                     });
                     let bytes = codec::city(rows, h, graph, level)?;
                     let p = path.join(stem(t));
@@ -472,7 +456,7 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
     let mut report = json!({
         "name":area["name"],"tool":tool(),"sizes":sizes,
         "layers_baked":selected.iter().map(|&l|LAYERS[l as usize]).collect::<Vec<_>>(),
-        "set":{"mode":grid.mode(),"systems":grids.iter().map(|(g,ts)|{
+        "set":{"mode":grid.mode(),"fetched_box":fetch,"margin_m":margin,"chunk":size,"systems":grids.iter().map(|(g,ts)|{
             let [lo,hi]=bounds(ts.iter().copied());
             json!({"system":g.system(),"strip":g.strip,"tiles":ts.len(),"extent_m":g.extent(lo,hi,0.)})
         }).collect::<Vec<_>>()},
@@ -491,7 +475,7 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
         info["city"] = json!({
             "release":release,"settings":settings,
             "layers":selected.iter().map(|&v|LAYERS[v as usize]).collect::<Vec<_>>(),
-            "tool":tool(),"margin_m":margin,"chunk":size,"output":s["output"],"datasets":ordered(&datasets_all)
+            "tool":producer(),"margin_m":margin,"chunk":size,"output":s["output"],"datasets":ordered(&datasets_all)
         });
         json_file(&out.join("report.json"), &report)?;
         if dest.join("tiles").is_dir() {
@@ -514,14 +498,23 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
         info["city"] = json!({"releases":releases,"datasets":ordered(&datasets_all)});
         json_file(&out.join(format!("{name}.report.json")), &report)?;
     }
-    fs::write(
-        out.join("NOTICE.txt"),
-        notice(
-            &releases.into_iter().collect::<Vec<_>>().join(", "),
-            &datasets_all,
-            s,
-        ),
-    )?;
+    let attribution = if grid.strip.is_some() {
+        notice::grid(&releases, &datasets_all, s)
+    } else {
+        notice::City {
+            key: name,
+            name: area["name"].as_str().unwrap_or(name),
+            release,
+            names: &datasets_all,
+            grid,
+            report: &report,
+            settings: &settings,
+            config: s,
+            count,
+        }
+        .text(&credits, None)?
+    };
+    fs::write(out.join("NOTICE.txt"), attribution)?;
     json_file(&out.join("set.json"), &info)?;
     if join {
         let (g, ts) = &grids[0];

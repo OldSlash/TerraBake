@@ -18,7 +18,8 @@ The [Rust CLI and Unity plugin](docs/native.md) run the complete map workflow on
 Windows x64, from fetching and planning through city and terrain tiles, joins,
 inspection and the local web panel. The staged runtime works without Python.
 The original Python commands remain available. See the
-[paired measurements and reader checks](docs/reports/native-workflows.md).
+[byte comparison and updated timings](docs/reports/native-byte-parity.md)
+and [workflow checks](docs/reports/native-workflows.md).
 
 ## What this is
 

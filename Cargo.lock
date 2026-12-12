@@ -183,6 +183,9 @@ name = "arrow-schema"
 version = "57.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1a1c956458f2c82e89aefc0213e76e41ef75bad8dffa21928e5601e80c9bf139"
+dependencies = [
+ "bitflags",
+]
 
 [[package]]
 name = "arrow-select"
@@ -321,6 +324,7 @@ dependencies = [
  "arrow-array",
  "arrow-schema",
  "bytes",
+ "cc",
  "chrono",
  "clap",
  "crc32fast",
@@ -342,7 +346,7 @@ dependencies = [
  "tiny_http",
  "toml",
  "url",
- "zstd",
+ "zmij",
 ]
 
 [[package]]

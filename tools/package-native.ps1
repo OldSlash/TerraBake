@@ -9,7 +9,10 @@ foreach ($file in @("target/release/citybake_native.dll", "target/release/cityba
     Copy-Item -LiteralPath $file -Destination $Output
 }
 Copy-Item -Path ".tools/geos/shapely.libs/*.dll" -Destination $Output
-New-Item -ItemType Directory -Force "$Output/licenses" | Out-Null
+Copy-Item -LiteralPath ".tools/arrow/pyarrow/arrow.dll", ".tools/arrow/pyarrow/parquet.dll" -Destination $Output
+Copy-Item -Path ".tools/arrow/pyarrow.libs/*.dll" -Destination $Output
+New-Item -ItemType Directory -Force "$Output/licenses/arrow" | Out-Null
+Copy-Item -Path ".tools/arrow/pyarrow-*.dist-info/licenses/*" -Recurse -Force -Destination "$Output/licenses/arrow"
 Copy-Item -Path ".tools/geos/shapely-*.dist-info/licenses/*" -Recurse -Force -Destination "$Output/licenses"
 
 Copy-Item -LiteralPath ".tools/duckdb/DUCKDB-LICENSE.txt" -Destination "$Output/licenses"

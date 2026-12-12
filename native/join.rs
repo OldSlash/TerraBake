@@ -15,12 +15,21 @@ pub fn read(p: &Path, with_ids: bool) -> Result<(Value, Vec<Row>)> {
             .as_any()
             .downcast_ref::<StringArray>()
             .context("bad source type")?;
-        for w in lists.value_offsets().windows(2) {
+        let first =
+            codec::array::<StringArray>(&b, "first_dataset").context("missing first dataset")?;
+        for (i, w) in lists.value_offsets().windows(2).enumerate() {
             let row = rows.get_mut(off).context("excess sources")?;
-            row.sources = (w[0]..w[1])
+            let mut names = (w[0]..w[1])
                 .map(|j| sources.value(j as usize).to_owned())
-                .collect::<Vec<_>>()
-                .into();
+                .collect::<Vec<_>>();
+            if !first.is_null(i) {
+                let pos = names
+                    .iter()
+                    .position(|name| name == first.value(i))
+                    .context("first dataset absent from source list")?;
+                names.swap(0, pos);
+            }
+            row.sources = names.into();
             off += 1;
         }
     }
@@ -84,25 +93,29 @@ fn extend(a: &mut Row, mut b: Row, joint: u8) {
     }
     a.cuts[1] = b.cuts[1];
 }
-fn weld(mut pieces: Vec<Row>) -> Vec<Row> {
-    pieces.sort_by_key(Row::distance);
-    let mut runs = Vec::<Row>::new();
-    for r in pieces {
-        if let Some(prev) = runs.last_mut() {
+// The reference breaks Morton ties by the earliest contributing tile row.
+// Keep this independent of the representative ID and geometry traversal.
+type Piece = (usize, Row);
+fn weld(mut pieces: Vec<Piece>) -> Vec<Piece> {
+    pieces.sort_by_key(|(_, r)| r.distance());
+    let mut runs = Vec::<Piece>::new();
+    for (position, r) in pieces {
+        if let Some((first, prev)) = runs.last_mut() {
             let code = prev.cuts[1];
             if code == r.cuts[0]
                 && (code == 0
                     || prev.points().last() == r.points().next()
                         && prev.zs.last().copied().unwrap_or(0) == r.z(0))
             {
+                *first = (*first).min(position);
                 extend(prev, r, code);
                 continue;
             }
         }
-        runs.push(r);
+        runs.push((position, r));
     }
-    if runs.len() == 1 && runs[0].distance() == 0 && runs[0].cuts == [0, 0] {
-        runs[0].line = None;
+    if runs.len() == 1 && runs[0].1.distance() == 0 && runs[0].1.cuts == [0, 0] {
+        runs[0].1.line = None;
     }
     runs
 }
@@ -119,7 +132,7 @@ fn shape(r: &Row) -> Result<Geometry> {
         r.parts[1..].iter().map(ring).collect::<Result<Vec<_>>>()?,
     )?)
 }
-fn polygons(src: Vec<Row>, n: i32) -> Result<Vec<Row>> {
+fn polygons(src: Vec<Piece>, n: i32) -> Result<Vec<Piece>> {
     // Only connected components sharing a positive length of a tile border can merge.
     let mut linked = BTreeMap::<_, Vec<(i32, i32, usize, bool)>>::new();
     let mut parent: Vec<_> = (0..src.len()).collect();
@@ -130,7 +143,7 @@ fn polygons(src: Vec<Row>, n: i32) -> Result<Vec<Row>> {
         }
         i
     }
-    for (i, r) in src.iter().enumerate() {
+    for (i, (_, r)) in src.iter().enumerate() {
         for part in &r.parts {
             for (a, b) in part.pts.iter().zip(part.pts.iter().cycle().skip(1)) {
                 for k in 0..2 {
@@ -151,7 +164,7 @@ fn polygons(src: Vec<Row>, n: i32) -> Result<Vec<Row>> {
             }
         }
     }
-    let mut groups = BTreeMap::<_, Vec<Row>>::new();
+    let mut groups = BTreeMap::<_, Vec<Piece>>::new();
     for (i, row) in src.into_iter().enumerate() {
         groups.entry(find(&mut parent, i)).or_default().push(row);
     }
@@ -161,13 +174,31 @@ fn polygons(src: Vec<Row>, n: i32) -> Result<Vec<Row>> {
             out.push(group.pop().unwrap());
             continue;
         }
-        let parts = group.iter().map(shape).collect::<Result<Vec<_>>>()?;
+        let parts = group
+            .iter()
+            .map(|(_, r)| shape(r))
+            .collect::<Result<Vec<_>>>()?;
         let Ok(union) = Geometry::create_geometry_collection(parts)?.unary_union_prec(1.) else {
             out.extend(group);
             continue;
         };
-        let mut row = group.iter().min_by_key(|r| &r.id).unwrap().clone();
-        row.sources = datasets(&group).into_iter().collect::<Vec<_>>().into();
+        let first = group[0].0;
+        let mut row = group
+            .iter()
+            .min_by_key(|(i, r)| (&r.id, *i))
+            .unwrap()
+            .1
+            .clone();
+        let mut names = group
+            .iter()
+            .flat_map(|(_, r)| r.sources.iter().cloned())
+            .collect::<BTreeSet<_>>();
+        let mut sources = Vec::with_capacity(names.len());
+        if let Some(name) = row.sources.first() {
+            sources.push(names.take(name).unwrap());
+        }
+        sources.extend(names);
+        row.sources = sources.into();
         let mut merged = vec![];
         for p in geometry::parts(&union, GeometryTypes::Polygon)? {
             row.parts = geometry::rings(&p, 1., 0., Some(([0, 0], -n)))?;
@@ -175,7 +206,7 @@ fn polygons(src: Vec<Row>, n: i32) -> Result<Vec<Row>> {
                 merged.clear();
                 break;
             }
-            merged.push(row.clone());
+            merged.push((first, row.clone()));
         }
         out.extend(if merged.is_empty() { group } else { merged });
     }
@@ -203,7 +234,8 @@ pub fn city(
     ensure!(!args.ids || with_ids, "missing tile ids");
     let mut borders = HashMap::new();
     let mut ts = ts.to_vec();
-    ts.sort_unstable();
+    ts.sort_unstable_by_key(|&[i, j]| (j, i));
+    let mut position = 0;
     for (i, &t) in ts.iter().enumerate() {
         check(cancel)?;
         let path = dir.join(stem(t));
@@ -241,12 +273,13 @@ pub fn city(
                 }
             }
             if let Some((k, _)) = r.line {
-                keys.entry((r.layer, k)).or_default().push(r);
+                keys.entry((r.layer, k)).or_default().push((position, r));
             } else if matches!(r.layer, 3 | 5 | 8) {
-                polys.push(r);
+                polys.push((position, r));
             } else {
-                all.push(r);
+                all.push((position, r));
             }
+            position += 1;
         }
     }
     for v in keys.into_values() {
@@ -264,7 +297,7 @@ pub fn city(
     let first = owner(lo.map(|x| x * g.n), n);
     let last = owner(hi.map(|x| (x + 1) * g.n), n);
     let nx = last[0] - first[0] + 1;
-    for r in &mut all {
+    for (_, r) in &mut all {
         let bb = bounds(r.points());
         let p = owner(center(bb), n);
         r.block = if r.layer == 10 || (0..2).any(|k| bb[1][k] - bb[0][k] > n) {
@@ -274,7 +307,7 @@ pub fn city(
                 - first[0]
         };
     }
-    all.sort_by_cached_key(|r| {
+    all.sort_by_cached_key(|(position, r)| {
         let b = r.block.max(0);
         let k = [b % nx, b / nx];
         let origin = [(first[0] + k[0]) * n, (first[1] + k[1]) * n];
@@ -283,9 +316,10 @@ pub fn city(
             r.block < 0,
             morton(k, [0, 0]),
             morton(r.location(), origin),
-            r.id.clone(),
+            *position,
         )
     });
+    let mut all = all.into_iter().map(|(_, r)| r).collect::<Vec<_>>();
     number_nodes(&mut all);
     let mut grid = g.tile(lo);
     for k in ["corner", "i", "j"] {
@@ -297,7 +331,7 @@ pub fn city(
         "tile_grid":grid, "unit_m":g.unit, "block_m":block, "block_min":first, "blocks_x":nx,
         "system":g.system(),"extent_m":extent,"box":g.bbox(extent),"release":release,
         "area":area_label(args,name)?,"settings":h["settings"],"attribution":credit(&release,&names),
-        "license":"ODbL-1.0","tool":tool()
+        "license":"ODbL-1.0","tool":producer()
     });
     let kept = all
         .iter()
@@ -322,10 +356,40 @@ pub fn city(
     if args.ids {
         ids(&out.join(format!("{name}.ids.tsv")), &all)?;
     }
-    fs::write(
-        out.join(format!("{name}.NOTICE.txt")),
-        notice(&release, &names, s),
-    )?;
+    let mut credits = notice::Counts::default();
+    for row in &all {
+        credits.add(row);
+    }
+    let path = folder.join(if g.strip.is_some() {
+        format!("{name}.report.json")
+    } else {
+        "report.json".into()
+    });
+    let mut report = if path.is_file() {
+        read_json(&path)?
+    } else {
+        Value::Null
+    };
+    if g.strip.is_none() {
+        let set = read_json(&folder.join("set.json"))?;
+        for k in ["margin_m", "chunk"] {
+            report["set"][k] = set["city"][k].clone();
+        }
+    }
+    let label = area_label(args, name)?;
+    let attribution = notice::City {
+        key: name,
+        name: label["name"].as_str().unwrap_or(name),
+        release: &release,
+        names: &names,
+        grid: g,
+        report: &report,
+        settings: &h["settings"],
+        config: s,
+        count: ts.len(),
+    }
+    .text(&credits, Some((extent, with_ids)))?;
+    fs::write(out.join(format!("{name}.NOTICE.txt")), attribution)?;
     let n = bytes.len();
     let sizes = report::sizes(
         report::encoded(bytes, &all)?,
@@ -373,7 +437,7 @@ pub fn run(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<Va
         city(args, s, name, (&g, &ts), &home, &stage.0, cancel)?;
     }
     if !set["terrain"].is_null() {
-        terrain::join(args, name, &g, &ts, &home, &stage.0, cancel)?;
+        terrain::join(args, s, name, (&g, &ts), &home, &stage.0, cancel)?;
     }
     check(cancel)?;
     let obsolete = if !args.ids && !set["city"].is_null() {

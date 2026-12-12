@@ -1,0 +1,238 @@
+//! Attribution follows the delivered datasets and their first source per layer.
+use super::*;
+use std::fmt::Write;
+
+const LICENSE: &str = "https://opendatacommons.org/licenses/odbl/1-0/
+Any rights in individual contents of the database are licensed under the Database
+Contents License: https://opendatacommons.org/licenses/dbcl/1-0/";
+const TILE_CREDIT: &str =
+    "Each tile carries its own credit line, built from the sources of its own features, in
+its header (attribution). Hand the tiles on with this notice and set.json; a tile
+handed on alone goes with this notice.";
+
+#[derive(Default)]
+pub struct Counts(BTreeMap<String, BTreeMap<i8, [usize; 2]>>);
+impl Counts {
+    pub fn add(&mut self, row: &Row) {
+        for (i, name) in row.sources.iter().enumerate() {
+            if !self.0.contains_key(name) {
+                self.0.insert(name.clone(), BTreeMap::new());
+            }
+            let c = self.0.get_mut(name).unwrap().entry(row.layer).or_default();
+            c[0] += usize::from(i == 0);
+            c[1] += 1;
+        }
+    }
+}
+
+fn sources(names: &BTreeSet<String>, counts: Option<&Counts>) -> String {
+    let mut text = String::new();
+    for n in ordered(names) {
+        let entry = &CREDITS["datasets"][n];
+        let license = entry["licence"]
+            .as_str()
+            .unwrap_or("as Overture's attribution page gives it; not in the attribution table");
+        writeln!(text, "- {n} ({license}): {}", dataset_credit(n)).unwrap();
+        if let Some(counts) = counts {
+            let fields = |i: usize| {
+                counts.0[n]
+                    .iter()
+                    .map(|(&k, c)| format!("{} {}", LAYERS[k as usize], c[i]))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            writeln!(
+                text,
+                "  first source of: {}; named by: {}",
+                fields(0),
+                fields(1)
+            )
+            .unwrap();
+        }
+        if let Some(url) = entry["url"].as_str().filter(|u| !u.is_empty()) {
+            writeln!(text, "  {url}").unwrap();
+        }
+    }
+    text
+}
+
+pub fn tool_source(s: &Value) -> &str {
+    s["tool"]["source"]
+        .as_str()
+        .filter(|x| !x.is_empty())
+        .unwrap_or("not stated")
+}
+fn wording() -> String {
+    format!(
+        "- credits worded after {}, read on {}\n",
+        CREDITS["page"].as_str().unwrap(),
+        CREDITS["read"].as_str().unwrap()
+    )
+}
+
+pub fn grid(releases: &BTreeSet<String>, names: &BTreeSet<String>, s: &Value) -> String {
+    let label = format!(
+        "release{} {}",
+        if releases.len() > 1 { "s" } else { "" },
+        releases.iter().cloned().collect::<Vec<_>>().join(", ")
+    );
+    let mut line = format!("{} ({label})", CREDITS["overture"].as_str().unwrap());
+    for n in ordered(names) {
+        write!(line, "; {}", dataset_credit(n)).unwrap();
+    }
+    format!(
+        "NOTICE for the grid tiles
+
+These files are databases made from Overture Maps data, {label}. Each tile
+(<strip>/<i>_<j>.city.parquet) is a database made available under the Open Database
+License (ODbL) 1.0:
+{LICENSE}
+
+{TILE_CREDIT}
+
+Credit line over every release and dataset baked into the grid:
+{line}
+
+Datasets baked into the grid, each with its licence and credit:
+{}
+Overture Maps {label}
+How these files were made:
+- tool: citybake; its source: {}
+- each tile's header names the release, the settings and the tool version it was
+  baked with
+{}",
+        sources(names, None),
+        tool_source(s),
+        wording()
+    )
+}
+
+pub struct City<'a> {
+    pub key: &'a str,
+    pub name: &'a str,
+    pub release: &'a str,
+    pub names: &'a BTreeSet<String>,
+    pub grid: &'a Grid,
+    pub report: &'a Value,
+    pub settings: &'a Value,
+    pub config: &'a Value,
+    pub count: usize,
+}
+impl City<'_> {
+    pub fn text(&self, counts: &Counts, join: Option<([f64; 4], bool)>) -> Result<String> {
+        let Self {
+            key,
+            name,
+            release,
+            names,
+            grid,
+            report,
+            settings,
+            config,
+            count,
+        } = *self;
+        let line = credit(release, names);
+        let mut options = settings.clone();
+        options["tiles"] = json!({"mode":grid.mode(),"size_m":grid.size,"margin_m":report["set"]["margin_m"],"chunk":report["set"]["chunk"]});
+        let place = if let Some(strip) = grid.strip {
+            format!(
+                "of the world's strip {strip} (longitudes {strip} to {} degrees), in the transverse Mercator of the strip",
+                strip + 1
+            )
+        } else {
+            format!(
+                "counted from the anchor {}, {} (degrees), in the transverse Mercator of the anchor",
+                canonical::float(grid.anchor[0]),
+                canonical::float(grid.anchor[1])
+            )
+        };
+        let title = format!("area {key} ({name})");
+        let size = canonical::general(grid.size);
+        let (intro, desc, how) = if let Some((extent, ids)) = join {
+            let rule = if ids {
+                "the first source of its piece of smallest Overture id, from the tiles' id files"
+            } else {
+                "the first source of its first piece in the order of the tiles (by j, then i) and of the rows in a tile; the set has no id files, which alone name the Overture ids"
+            };
+            let dir = grid
+                .strip
+                .map_or_else(|| key.to_string(), |k| format!("grid/{k}"));
+            let extent = extent
+                .iter()
+                .map(|v| canonical::general(*v))
+                .collect::<Vec<_>>()
+                .join(", ");
+            (
+                format!(
+                    "NOTICE for {key}.city.parquet, the joined city file of {title}
+
+This file is a database made from Overture Maps data, release {release}. It is made
+available under the Open Database License (ODbL) 1.0:
+{LICENSE}
+
+Credit line (also in the file's header, attribution), built from the sources of the
+joined features:
+{line}
+
+Sources. Each feature is counted under the dataset of its first source entry; a line
+or polygon joined from pieces of several tiles credits every dataset its pieces credit
+and is counted under {rule}. The counts of each layer add up to its features in the
+file. A dataset may also be named in further source entries, for example for a height."
+                ),
+                format!(
+                    "Joined from {count} tiles of {size} m {place} on WGS84, in {dir}/; extent (west, south, east, north, metres): {extent}"
+                ),
+                "this file was",
+            )
+        } else {
+            options["output"] = config["output"].clone();
+            (
+                format!(
+                    "NOTICE for the tile set of {title}
+
+These files are databases made from Overture Maps data, release {release}. Each tile
+(<i>_<j>.city.parquet) is a database made available under the Open Database License
+(ODbL) 1.0:
+{LICENSE}
+
+{TILE_CREDIT}
+
+Credit line over every tile:
+{line}
+
+Sources. Tile features are counted under the dataset of their first source entry; the
+counts of each layer add up to its features in the tiles. A dataset may also be named
+in further source entries, for example for a height."
+                ),
+                format!("Tiles: {count} of {size} m {place} on WGS84"),
+                "these files were",
+            )
+        };
+        let bounds = report["set"]["fetched_box"]
+            .as_array()
+            .map(|v| {
+                v.iter()
+                    .map(|v| canonical::float(v.as_f64().unwrap_or_default()))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_else(|| "?, ?, ?, ?".into());
+        Ok(format!(
+            "{intro}
+{}
+Overture release: {release}
+Area {key} ({name}); box of the fetched data (west, south, east, north, degrees): {bounds}
+{desc}
+
+How {how} made:
+- tool: citybake {}; its source: {}
+- settings: {}
+{}",
+            sources(names, Some(counts)),
+            env!("CARGO_PKG_VERSION"),
+            tool_source(config),
+            canonical::header(&options)?,
+            wording()
+        ))
+    }
+}

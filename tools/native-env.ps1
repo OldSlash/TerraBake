@@ -5,7 +5,7 @@ if (!$env:CARGO_HOME -and (Test-Path -LiteralPath '.tools/rust-cargo/registry'))
     $env:CARGO_HOME = "$PWD\.tools\rust-cargo"
 }
 $lib = Resolve-Path '.tools/geos/shapely.libs'
-$env:PATH = "$PWD\.tools\duckdb;$lib;$env:PATH"
+$env:PATH = "$PWD\.tools\arrow\pyarrow;$PWD\.tools\arrow\pyarrow.libs;$PWD\.tools\duckdb;$lib;$env:PATH"
 $env:GEOS_VERSION = '3.14.1'
 $env:GEOS_LIB_DIR = "$PWD\target\geos"
 New-Item -ItemType Directory -Force $env:GEOS_LIB_DIR | Out-Null

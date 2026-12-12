@@ -28,9 +28,10 @@ cargo clippy --locked --release --all-targets -- -D warnings
 ./tools/package-native.ps1
 ```
 
-The downloader verifies SHA-256 digests for DuckDB 2.0.1 and the Shapely
-2.2.0 Windows archive containing GEOS 3.14.1. It extracts the required
-libraries and licences to `.tools/duckdb` and `.tools/geos`. Only reference
+The downloader verifies SHA-256 digests for DuckDB 2.0.1, Shapely 2.2.0
+containing GEOS 3.14.1, and PyArrow 26.0.1 containing Arrow C++ and Parquet.
+The extracted native dependencies are in `.tools/duckdb`, `.tools/geos` and
+`.tools/arrow`. The C++ adapter builds with MSVC in C++20 mode. Only reference
 tests and comparisons require the [Python environment](../README.md#install-and-check).
 The lock file selects `idna_adapter` 1.0.0. Windows converts international
 host names with `IdnToAscii` before URL parsing. The package step checks
@@ -40,8 +41,8 @@ notice files also appear in the inventory.
 The environment script puts Cargo and MSVC on the session path, extracts the
 GEOS C exports and generates the import library in `target/geos`. It changes
 no global environment variables. The staging script uses Cargo's local cache.
-Keep the plugin, duckdb.dll, both GEOS libraries and the versioned C++ runtime DLL from
-`dist/citybake` together. The package includes the C header, managed wrapper,
+Keep all eight DLLs together, including `arrow.dll`, `parquet.dll` and the
+versioned Microsoft runtime libraries in `dist/citybake`. The package includes the C header, managed wrapper,
 licences, notice files, area definitions, static viewer and default settings. It contains no map data. Keep GEOS
 replaceable, preserve the notices and review redistribution terms before
 shipping a game. The staged program and plugin do not start Python.
@@ -190,6 +191,19 @@ and sources are separate. The same function decodes tiles during a city join.
 native hosts that already own a worker pool.
 
 ## Implementation and operating limits
+
+Rust hands batches to the same Parquet library as the Python reference through
+the Arrow C Data Interface. The build compiles the small adapter in
+`native/arrow_bridge.cpp`. Its input buffers are shared with Rust. The final
+file is copied into a Rust-owned buffer before the native writer is released.
+The map writer records CRCs over the stored groups, with statistics on each page.
+Source tables use dictionary encoding. Both engines write `citybake` into
+distributable files. Native run reports identify the backend as `citybake-native`.
+
+Run `.venv/Scripts/python.exe native/tests/byte_parity.py <reference> <native>`
+to check relative paths and distributable hashes. The paired benchmark plan
+also applies this check. Use `tools/compare_bakes.py` for the separate full
+comparison including diagnostic fields. See the [byte comparison and timings](reports/native-byte-parity.md).
 
 The native reader projects only required Parquet columns and skips raw row
 groups outside the chunk's bounding box. It verifies manifest SHA-256 values.

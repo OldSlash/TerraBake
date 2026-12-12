@@ -103,9 +103,10 @@ fn attributes(b: &RecordBatch, i: usize, r: &Row, out: &mut String) -> Result<()
     }
     Ok(())
 }
-pub fn round(v: f64, n: i32) -> f64 {
-    let d = 10f64.powi(n);
-    (v * d).round_ties_even() / d
+pub fn round(v: f64, n: usize) -> f64 {
+    // Scaling first can erase which side of a decimal midpoint the input
+    // occupied. Round the original binary value once, as Python does.
+    format!("{v:.n$}").parse().unwrap()
 }
 fn add(v: &mut Value, k: &str, n: i64) {
     v[k] = json!(v[k].as_i64().unwrap_or(0) + n)

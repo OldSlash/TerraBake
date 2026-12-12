@@ -78,13 +78,17 @@ def main(tag):
             f"compare {case}",
             [python, "native/tests/compare.py", root / "py", root / "rs", report],
             f"v=json.loads(Path({str(report)!r}).read_text());"
-            "assert v['tiles'] and not v['header_differences'] and not v['sidecar_differences'];"
+            "assert v['tiles']==v['sha256_matches']['city.parquet'];"
+            "assert not v['header_differences'] and not v['sidecar_differences'];"
             "assert all(not s.get('python_only') and not s.get('rust_only') "
             "for s in v['layers'].values())",
         )
 
     for area in ("kamikochi", "bangkok", "boston", "osaka", "tokyo"):
         pair(area, ["bake", area], f"{area}/set.json")
+        if area == "tokyo":
+            # Dense roads with equal Morton keys expose incorrect row tie breaks.
+            pair("tokyo-join", ["join", area], f"{area}.city.parquet")
         compare(area)
     for case, options in (
         ("graph", ["--settings", graph, "--ids"]),
@@ -94,6 +98,8 @@ def main(tag):
     ):
         folder = "grid" if case == "grid" else "kamikochi"
         pair(case, ["bake", "kamikochi", *options], f"{folder}/set.json")
+        if case == "grid":
+            pair("grid-join", ["join", "kamikochi", "--settings", grid], "kamikochi.city.parquet")
         if case == "roads":
             pair("roads-join", ["join", "kamikochi"], "kamikochi.city.parquet")
         compare(case)
@@ -156,18 +162,18 @@ def stage(output):
 
 def check_terrain(output):
     import numpy as np
+    from byte_parity import compare_files
 
     from citymap import read_terrain
 
     a, b = output / "terrain/py", output / "terrain/rs"
+    assert compare_files(a, b)["terrain.parquet"] == 10
     files = list(a.rglob("*.terrain.parquet"))
     assert len(files) == 10
     for f in files:
         x, y = read_terrain(f), read_terrain(b / f.relative_to(a))
         assert np.array_equal(x.heights, y.heights) and np.array_equal(x.sources, y.sources), f
-        for key in x.header.keys() | y.header.keys():
-            if key not in {"tool", "row_groups"}:
-                assert x.header.get(key) == y.header.get(key), (f, key)
+        assert x.header == y.header, f
 
 
 if __name__ == "__main__":

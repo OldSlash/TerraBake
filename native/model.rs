@@ -109,11 +109,17 @@ pub fn datasets(rows: &[Row]) -> BTreeSet<String> {
         .flat_map(|r| r.sources.iter().cloned())
         .collect()
 }
+pub fn dataset_credit(name: &str) -> std::borrow::Cow<'_, str> {
+    CREDITS["datasets"][name]["credit"]
+        .as_str()
+        .map(std::borrow::Cow::Borrowed)
+        .unwrap_or_else(|| format!("{name} (through Overture Maps)").into())
+}
 pub fn credit(release: &str, names: &BTreeSet<String>) -> String {
     let mut text = format!("© Overture Maps Foundation (release {release})");
     for n in ordered(names) {
         text.push_str("; ");
-        text.push_str(CREDITS["datasets"][n]["credit"].as_str().unwrap_or(n));
+        text.push_str(&dataset_credit(n));
     }
     text
 }

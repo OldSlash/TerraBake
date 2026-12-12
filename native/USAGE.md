@@ -42,8 +42,9 @@ the release and settings are reused.
 
 ## Integrate the plugin
 
-Copy all five DLLs into `Assets/Plugins/x86_64` and include `CityBake.cs` in
-the game. Deploy settings and areas into a writable application directory.
+Copy all eight DLLs into `Assets/Plugins/x86_64` and include `CityBake.cs` in
+the game. Keep the included versions of Arrow and Parquet together. The
+writer uses their native APIs without a Python interpreter. Deploy settings and areas into a writable application directory.
 Pass absolute paths for files and data. Use `WorldMaps.CityBake.FetchAsync`,
 `BakeAsync`, `LoadAsync` and `WorldAsync` with a cancellation token.
 `CommandAsync` accepts a command name followed by the token and arguments.

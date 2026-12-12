@@ -104,9 +104,8 @@ struct Fetch {
     coverage: HashMap<Q, (i8, u128)>,
     listed: u128,
 }
-fn source(key: &str, m: &Value, table: &Value) -> (usize, Value) {
-    let listing = &m["coverage"]["sources"][key];
-    let entry = table["sources"]
+fn table_entry<'a>(key: &str, table: &'a Value) -> Option<(&'a String, &'a Value)> {
+    table["sources"]
         .as_object()
         .unwrap()
         .iter()
@@ -115,7 +114,11 @@ fn source(key: &str, m: &Value, table: &Value) -> (usize, Value) {
                 || k.strip_suffix('*')
                     .is_some_and(|prefix| key.starts_with(prefix))
         })
-        .min_by_key(|(k, _)| SOURCES.find(&format!("[sources.\"{k}\"]")));
+        .min_by_key(|(k, _)| SOURCES.find(&format!("[sources.\"{k}\"]")))
+}
+fn source(key: &str, m: &Value, table: &Value) -> (usize, Value) {
+    let listing = &m["coverage"]["sources"][key];
+    let entry = table_entry(key, table);
     if let Some((name, e)) = entry {
         let mut v = json!({"key":key});
         for k in [
@@ -524,40 +527,178 @@ fn config(args: &Args) -> Result<Value> {
     );
     Ok(s.clone())
 }
-fn notice_text(h: &Value) -> String {
-    let mut v = format!(
-        "Terrain processed from {}\n{}\n",
-        h["provider"], h["attribution"]
-    );
-    let table: Value = toml::from_str(SOURCES).unwrap();
-    for entry in h["sources"].as_array().unwrap() {
-        v.push_str(&format!(
-            "{} ({}) {}\n",
-            entry["name"], entry["licence"], entry["credit"]
-        ));
-        let key = entry["key"].as_str().unwrap();
-        for (k, x) in table["sources"].as_object().unwrap() {
-            if k == key || k.strip_suffix('*').is_some_and(|p| key.starts_with(p)) {
-                v.push_str(&format!("{}\n{}\n", x["duties"], x["page"]));
+struct TerrainNotice<'a> {
+    name: &'a str,
+    grid: &'a Grid,
+    bounds: &'a Value,
+    part: &'a Value,
+    config: &'a Value,
+    counts: &'a Value,
+    total: usize,
+    outside: Option<usize>,
+}
+impl TerrainNotice<'_> {
+    fn text(&self) -> Result<String> {
+        use std::fmt::Write;
+        let Self {
+            name,
+            grid,
+            bounds,
+            part,
+            config,
+            counts,
+            total,
+            outside,
+        } = *self;
+        let global = grid.strip.is_some() && outside.is_none();
+        let title = if global {
+            "the terrain tiles of the grid".into()
+        } else if outside.is_some() {
+            format!("{name}.terrain.parquet")
+        } else {
+            format!("the terrain tiles of {name}")
+        };
+        let mut text = format!(
+            "NOTICE for {title}
+
+These files hold ground heights only, taken from the elevation sources below; they
+hold no Overture or OpenStreetMap data. Each source keeps its own licence. Hand them
+on with this notice next to them.
+
+Credit line:
+{}
+
+{}
+",
+            web::string(&part["attribution"])?,
+            if global {
+                "Sources of the terrain tiles of the grid:"
+            } else {
+                "Sources, with the grid points each one gave (each point counted once):"
+            }
+        );
+        let table: Value = toml::from_str(SOURCES)?;
+        let mut dated = false;
+        for src in part["sources"].as_array().context("sources")? {
+            let key = web::string(&src["key"])?;
+            let fields = |k: &str| src[k].as_str().unwrap_or_default();
+            writeln!(
+                text,
+                "- {key}: {} ({})\n  licence: {}",
+                fields("name"),
+                fields("producer"),
+                fields("licence")
+            )?;
+            write!(
+                text,
+                "  kind: {}; datum: {}",
+                fields("kind"),
+                fields("datum")
+            )?;
+            if !global {
+                write!(text, "; points: {}", counts[key].as_u64().unwrap_or(0))?;
+            }
+            writeln!(text, "\n  credit: {}", fields("credit"))?;
+            let Some((_, entry)) = table_entry(key, &table) else {
+                writeln!(
+                    text,
+                    "  credited from the provider's listing of its sources; the table of credits has no entry for it"
+                )?;
+                continue;
+            };
+            if let Some(d) = entry["duties"].as_str().filter(|s| !s.is_empty()) {
+                writeln!(text, "  also: {d}")?;
+            }
+            write!(text, "  worded after: {}", web::string(&entry["page"])?)?;
+            if let Some(date) = entry["read"].as_str() {
+                dated = true;
+                write!(text, " (read on {date})")?;
+            }
+            text.push('\n');
+        }
+        if !global {
+            writeln!(
+                text,
+                "- points without data (height 0): {}\n- points in all: {total}",
+                counts["none"].as_u64().unwrap_or(0)
+            )?;
+            if let Some(n) = outside.filter(|&n| n > 0) {
+                writeln!(
+                    text,
+                    "- points of the joined grid that no tile holds (height 0, no source): {n}"
+                )?;
             }
         }
+        let p = &part["provider"];
+        write!(text, "\nProvider: {}", web::string(&p["name"])?)?;
+        if let Some(v) = p["version"].as_str().filter(|v| !v.is_empty()) {
+            write!(text, " {v}")?;
+        }
+        writeln!(text, "\nFetched: {}", web::string(&p["fetched"])?)?;
+        let size = canonical::general(grid.size);
+        if global {
+            writeln!(
+                text,
+                "Tiles: grid mode, edge {size} m, in the transverse Mercator of the strip of each tile (its header names the system)"
+            )?;
+        } else if let Some(k) = grid.strip {
+            writeln!(
+                text,
+                "Tiles: grid mode, strip {k}, edge {size} m, in the transverse Mercator of central meridian {} (degrees) on WGS84",
+                grid.system()["longitude_of_origin"]
+            )?;
+        } else {
+            writeln!(
+                text,
+                "Tiles: point mode, edge {size} m, counted from the anchor {}, {} (degrees) in its transverse Mercator on WGS84",
+                canonical::float(grid.anchor[0]),
+                canonical::float(grid.anchor[1])
+            )?;
+        }
+        writeln!(
+            text,
+            "Grid: every {} m from the system's origin",
+            canonical::general(num(&part["settings"]["cell_m"])?)
+        )?;
+        if !global && let Some(b) = bounds.as_array() {
+            let values = b
+                .iter()
+                .map(|v| Ok(canonical::float(num(v)?)))
+                .collect::<Result<Vec<_>>>()?;
+            writeln!(
+                text,
+                "Box of area {name} (west, south, east, north, degrees): {}",
+                values.join(", ")
+            )?;
+        }
+        writeln!(
+            text,
+            "\nHow these files were made:
+- tool: citybake {}; its source: {}
+- settings: {}
+- credits worded after the pages above, read on {}{}",
+            env!("CARGO_PKG_VERSION"),
+            notice::tool_source(config),
+            canonical::header(&part["settings"])?,
+            web::string(&table["read"])?,
+            if dated {
+                ", or on the date a source gives"
+            } else {
+                ""
+            }
+        )?;
+        Ok(text)
     }
-    v
 }
 pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<Value> {
     let clock = std::time::Instant::now();
-    let mut lengths = vec![];
-    let mut min = i32::MAX;
-    let mut max = i32::MIN;
-    let mut samples = BTreeMap::new();
-    let mut anchors_total = 0usize;
-    let mut anchors_missing = 0usize;
     let opt = config(args)?;
     let cell = num(&opt["cell_m"])?;
     let unit = num(&opt["height_unit_m"])?;
     let (folder_raw, m) = raw::latest(&args.data_dir.join("raw").join(name).join("terrain"))?;
     let mut fetch = Fetch::open(&folder_raw, &m, cancel)?;
-    let grids = grids(&area(args, name, &m)?, s)?;
+    let definition = area(args, name, &m)?;
+    let grids = grids(&definition, s)?;
     let g = &grids[0].0;
     let root = args.out();
     let dest = folder(&root, name, g);
@@ -580,14 +721,54 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
             && (spacing as f64 * g.unit - cell).abs() < 1e-8,
         "terrain spacing must divide tile and be whole city units"
     );
-    let mut active = BTreeSet::new();
-    let mut total = 0;
+    let mut all_active = 0u128;
+    let mut all_samples = vec![0usize; fetch.sources.len() + 1];
+    let mut all_lengths = vec![];
+    let mut low = i32::MAX;
+    let mut high = i32::MIN;
+    let (mut anchors_total, mut anchors_missing) = (0usize, 0usize);
+    let make_report = |sources: &[Value],
+                       samples: &[usize],
+                       lengths: Vec<usize>,
+                       min: i32,
+                       max: i32,
+                       anchors: usize,
+                       missing: usize,
+                       active: u128| {
+        let mut counts = json!({"none":samples[0]});
+        let mut entries = vec![];
+        for (i, v) in sources.iter().enumerate() {
+            if active & (1u128 << (i + 1)) != 0 {
+                entries.push(v);
+                counts[v["key"].as_str().unwrap()] = json!(samples[i + 1]);
+            }
+        }
+        json!({"area":name,"mode":g.mode(),"provider":provider,"tiles":lengths.len(),"settings":opt,
+            "memory":report::memory(),"tool":tool(),"total_seconds":clock.elapsed().as_secs_f64(),
+            "points":samples.iter().sum::<usize>(),"points_by_source":counts,"sources":entries,
+            "heights_m":{"lowest":min as f64*unit,"highest":max as f64*unit},
+            "anchor_cells":anchors,"missing_anchor_cells":missing,
+            "sizes":{"file_bytes":lengths.iter().sum::<usize>(),"tiles":report::tile_sizes(lengths,0)}
+        })
+    };
     let mut obsolete = vec![];
     for (g, ts) in &grids {
         let dir = home.join(g.folder());
         fs::create_dir_all(&dir)?;
+        let mut samples = vec![0usize; all_samples.len()];
+        let mut lengths = Vec::with_capacity(ts.len());
+        let (mut min, mut max) = (i32::MAX, i32::MIN);
+        let (mut anchors_count, mut missing) = (0usize, 0usize);
+        let mut active = 0u128;
+        let present = ts.iter().copied().collect::<BTreeSet<_>>();
         for &t in ts {
             check(cancel)?;
+            // Shared points belong to the greatest (i,j) tile that contains them.
+            let [x, y] = t;
+            let east = present.contains(&[x + 1, y]);
+            let north = present.contains(&[x, y + 1]);
+            let ne = present.contains(&[x + 1, y + 1]);
+            let se = present.contains(&[x + 1, y - 1]);
             let o = t.map(|i| i * k);
             let w = k as usize + 1;
             fetch.listed = 0;
@@ -601,10 +782,12 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
                 check(cancel)?;
                 for i in 0..=k {
                     let v = fetch.sample(g, [o[0] + i, o[1] + j], cell, unit)?;
-                    active.insert(v.1);
+                    active |= 1u128 << v.1;
                     min = min.min(v.0);
                     max = max.max(v.0);
-                    *samples.entry(v.1).or_insert(0usize) += 1;
+                    if !(j == k && north || i == k && (east || j == k && ne || j == 0 && se)) {
+                        samples[v.1 as usize] += 1;
+                    }
                     raster.values.push(v);
                 }
             }
@@ -623,7 +806,7 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
                     match fetch.sample(g, p, cell, unit) {
                         Ok(sample) => {
                             *z = sample;
-                            active.insert(z.1);
+                            active |= 1u128 << z.1;
                         }
                         Err(e) if e.to_string().starts_with("fetch does not cover") => {
                             v = [(0, -1); 4];
@@ -632,14 +815,14 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
                         Err(e) => return Err(e),
                     }
                 }
-                anchors_total += 1;
-                anchors_missing += usize::from(v[0].1 < 0);
+                anchors_count += 1;
+                missing += usize::from(v[0].1 < 0);
                 extra.push((pos, v));
             }
             let ext = g.extent(t, t, 0.);
             let mut tile = g.tile(t);
             tile.as_object_mut().unwrap().remove("corner");
-            let h = json!({"system":g.system(),"tile":tile,"extent_m":ext,"box":g.bbox(ext),"cell_m":cell,"height_unit_m":unit,"block_m":g.size,"provider":provider,"tool":tool(),"settings":{"cell_m":cell,"height_unit_m":unit}});
+            let h = json!({"system":g.system(),"tile":tile,"extent_m":ext,"box":g.bbox(ext),"cell_m":cell,"height_unit_m":unit,"block_m":g.size,"provider":provider,"tool":producer(),"settings":{"cell_m":cell,"height_unit_m":unit}});
             let bytes = raster.encode(
                 h,
                 &fetch.sources,
@@ -647,31 +830,47 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
                 &extra,
                 fetch.listed,
             )?;
-            for index in 1..=fetch.sources.len() {
-                if fetch.listed & (1u128 << index) != 0 {
-                    active.insert(index as i8);
-                }
-            }
+            active |= fetch.listed;
             lengths.push(bytes.len());
             fs::write(dir.join(stem(t)).with_extension("terrain.parquet"), bytes)?;
-            total += 1;
+        }
+        for (sum, n) in all_samples.iter_mut().zip(&samples) {
+            *sum += n;
+        }
+        all_lengths.extend_from_slice(&lengths);
+        low = low.min(min);
+        high = high.max(max);
+        all_active |= active;
+        anchors_total += anchors_count;
+        anchors_missing += missing;
+        if g.strip.is_some() {
+            let part = make_report(
+                &fetch.sources,
+                &samples,
+                lengths,
+                min,
+                max,
+                anchors_count,
+                missing,
+                active,
+            );
+            json_file(&dir.join("terrain.report.json"), &part)?;
         }
     }
-    let mut counts = json!({"none":0});
-    for (k, n) in &samples {
-        let key = if *k == 0 {
-            "none"
-        } else {
-            web::string(&fetch.sources[*k as usize - 1]["key"])?
-        };
-        counts[key] = json!(n);
+    let report = make_report(
+        &fetch.sources,
+        &all_samples,
+        all_lengths,
+        low,
+        high,
+        anchors_total,
+        anchors_missing,
+        all_active,
+    );
+    if g.strip.is_none() {
+        json_file(&home.join("terrain.report.json"), &report)?;
     }
-    let mut entries = fetch
-        .sources
-        .into_iter()
-        .enumerate()
-        .filter_map(|(i, v)| active.contains(&(i as i8 + 1)).then_some(v))
-        .collect::<Vec<_>>();
+    let mut entries = report["sources"].as_array().unwrap().clone();
     if g.strip.is_some()
         && let Some(held) = info["terrain"]["sources"].as_array()
     {
@@ -681,23 +880,20 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
             }
         }
     }
-    info["terrain"] = json!({"provider":provider,"cell_m":cell,"height_unit_m":unit,"tool":tool(),"settings":opt,"attribution":credits(&entries),"sources":entries});
-    let report = json!({"area":name,"provider":provider,"tiles":total,"settings":opt,
-        "memory":report::memory(),"tool":tool(),"total_seconds":clock.elapsed().as_secs_f64(),
-        "points":samples.values().sum::<usize>(),"points_by_source":counts,"sources":entries,
-        "heights_m":{"lowest":min as f64*unit,"highest":max as f64*unit},
-        "anchor_cells":anchors_total,"missing_anchor_cells":anchors_missing,
-        "sizes":{"file_bytes":lengths.iter().sum::<usize>(),"tiles":report::tile_sizes(lengths,0)}
-    });
-    let file = if g.strip.is_none() {
-        "terrain.report.json".to_owned()
-    } else {
-        format!("{name}.terrain.report.json")
-    };
-    json_file(&home.join(&file), &report)?;
+    info["terrain"] = json!({"provider":provider,"cell_m":cell,"height_unit_m":unit,"tool":producer(),"settings":opt,"attribution":credits(&entries),"sources":entries});
     fs::write(
         home.join("terrain.NOTICE.txt"),
-        notice_text(&info["terrain"]),
+        TerrainNotice {
+            name,
+            grid: g,
+            bounds: &definition["box"],
+            part: &info["terrain"],
+            config: s,
+            counts: &report["points_by_source"],
+            total: all_samples.iter().sum(),
+            outside: None,
+        }
+        .text()?,
     )?;
     if g.strip.is_none() && dest.join("tiles").is_dir() {
         for entry in fs::read_dir(dest.join("tiles"))? {
@@ -709,7 +905,7 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
     }
     if s["output"]["join"] == true {
         ensure!(grids.len() == 1, "join requires a single strip");
-        join(args, name, g, &grids[0].1, &home, &stage.0, cancel)?;
+        join(args, s, name, (g, &grids[0].1), &home, &stage.0, cancel)?;
         if g.strip.is_none() && s["output"]["keep_tiles"] != true {
             info.as_object_mut().unwrap().remove("terrain");
             fs::remove_dir_all(&home)?;
@@ -730,9 +926,9 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
 }
 pub fn join(
     args: &Args,
+    s: &Value,
     name: &str,
-    g: &Grid,
-    ts: &[Q],
+    (g, ts): (&Grid, &[Q]),
     home: &Path,
     out: &Path,
     cancel: &AtomicBool,
@@ -868,7 +1064,7 @@ pub fn join(
     let header = json!({
         "area":area_label(args,name)?,"system":g.system(),"tile_grid":grid,
         "extent_m":ext,"box":g.bbox(ext),"cell_m":h["cell_m"],"height_unit_m":h["height_unit_m"],
-        "block_m":block,"provider":h["provider"],"tool":tool(),
+        "block_m":block,"provider":h["provider"],"tool":producer(),
         "settings":{"cell_m":h["cell_m"],"height_unit_m":h["height_unit_m"],"block_m":block}
     });
     let city = format!("{name}.city.parquet");
@@ -880,6 +1076,18 @@ pub fn join(
         .into_iter()
         .map(|pos| (pos, held.get(&pos).copied().unwrap_or([(0, -1); 4])))
         .collect::<Vec<_>>();
+    let mut by_index = vec![0usize; sources.len() + 1];
+    for (&(_, i), &exists) in raster.values.iter().zip(&seen) {
+        if exists {
+            by_index[i as usize] += 1;
+        }
+    }
+    let total = by_index.iter().sum();
+    let mut counts = json!({"none":by_index[0]});
+    for (src, n) in sources.iter().zip(by_index.into_iter().skip(1)) {
+        counts[web::string(&src["key"])?] = json!(n);
+    }
+    let settings = header["settings"].clone();
     let data = raster.encode(
         header,
         &sources,
@@ -889,11 +1097,30 @@ pub fn join(
     )?;
     fs::write(out.join(format!("{name}.terrain.parquet")), &data)?;
     let (sizes, _) = analysis::summarize(data, false, cancel)?;
+    let definition = if args.areas_path().join(format!("{name}.toml")).is_file() {
+        area(args, name, &Value::Null)?
+    } else {
+        Value::Null
+    };
+    let table = toml::from_str(SOURCES)?;
+    sources.sort_by_cached_key(|v| {
+        let k = v["key"].as_str().unwrap_or_default();
+        (source(k, &Value::Null, &table).0, k.to_owned())
+    });
+    let part = json!({"provider":h["provider"],"settings":settings,"attribution":credits(&sources),"sources":sources});
     fs::write(
         out.join(format!("{name}.terrain.NOTICE.txt")),
-        notice_text(
-            &json!({"provider":h["provider"],"attribution":credits(&sources),"sources":sources}),
-        ),
+        TerrainNotice {
+            name,
+            grid: g,
+            bounds: &definition["box"],
+            part: &part,
+            config: s,
+            counts: &counts,
+            total,
+            outside: Some(seen.len() - total),
+        }
+        .text()?,
     )?;
     json_file(
         &out.join(format!("{name}.terrain.report.json")),

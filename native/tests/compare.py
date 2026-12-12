@@ -1,4 +1,4 @@
-"""Compare decoded row multisets tile by tile, retaining multiplicity and vertex order."""
+"""Require identical files and compare decoded rows, retaining multiplicity and order."""
 
 import json
 import sys
@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 import pyarrow.parquet as pq
+from byte_parity import compare_files
 
 from citymap.reader import read_city
 
@@ -32,6 +33,7 @@ def rows(table):
 
 
 def compare(a, b):
+    hashes = compare_files(a, b)
     paths = {p.relative_to(a) for p in a.rglob("*.city.parquet")}
     if not paths or paths != {p.relative_to(b) for p in b.rglob("*.city.parquet")}:
         raise ValueError("different or empty tile sets")
@@ -41,8 +43,6 @@ def compare(a, b):
     for path in sorted(paths):
         x, y = read_city(a / path), read_city(b / path)
         for k in x.header.keys() | y.header.keys():
-            if k in {"row_groups", "tool"}:
-                continue
             if x.header.get(k) != y.header.get(k):
                 headers[k] += 1
         for ext in ("ids.tsv", "sources.parquet"):
@@ -70,6 +70,7 @@ def compare(a, b):
             c["different_groups"] += 1
     return {
         "tiles": len(paths),
+        "sha256_matches": hashes,
         "header_differences": headers,
         "sidecar_differences": sidecars,
         "layers": stats,

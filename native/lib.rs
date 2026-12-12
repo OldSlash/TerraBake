@@ -8,10 +8,13 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 mod areas;
+mod arrow_writer;
+mod canonical;
 mod codec;
 mod grid;
 mod math;
 mod model;
+mod notice;
 use grid::*;
 use model::*;
 pub use model::{Part, Road, Row};
@@ -322,6 +325,10 @@ fn validate_settings(s: &mut Value) -> Result<()> {
         ensure!(num(v)? > 0., "invalid height setting {k}");
     }
     Ok(())
+}
+// The on-disk format uses the shared product name. Diagnostics identify the backend.
+fn producer() -> Value {
+    json!({"name":"citybake","version":env!("CARGO_PKG_VERSION")})
 }
 fn tool() -> Value {
     json!({"name":"citybake-native","version":env!("CARGO_PKG_VERSION")})

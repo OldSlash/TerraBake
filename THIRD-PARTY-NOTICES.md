@@ -14,8 +14,11 @@ writes their versions, licence expressions and repository links to
 beside it. The two replaceable GEOS DLLs come from the Shapely wheel. Their
 licence is included as `licenses/LICENSE_GEOS`. The Windows package also includes the
 shared DuckDB 2.0.1 library from the [official release](https://github.com/duckdb/duckdb/releases/tag/v2.0.1)
-and its MIT licence in `licenses/DUCKDB-LICENSE.txt`. The packages listed
-below are used by the separate Python environment.
+and its MIT licence in `licenses/DUCKDB-LICENSE.txt`. Apache Arrow C++ and
+Parquet 26.0.1 come from the PyArrow Windows archive. Their Apache licence,
+bundled third-party terms and notices are in `licenses/arrow/LICENSE.txt`
+and `licenses/arrow/NOTICE.txt`. The versioned Microsoft runtime libraries
+come from the Shapely and PyArrow archives.
 
 ## Runtime packages
 

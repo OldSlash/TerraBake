@@ -1,5 +1,8 @@
 # Native map workflows on Windows x64
 
+These measurements used the earlier Parquet writer. See the
+[byte comparison and updated timings](native-byte-parity.md) for the shared writer.
+
 Measured on 12 December 2026 with Overture release `2026-11-18.0`, Python
 3.14.10, Rust 1.100.1 MSVC release, DuckDB 2.0.1 and GEOS 3.14.1. The
 [initial local bake study](rust-bake.md) covers the compression and seam

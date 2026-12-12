@@ -241,3 +241,39 @@ fn all_native_commands_and_invalid_area_inputs() -> Result<()> {
     assert!(areas::normalize(&json!({"name":"x","tiles":[[0,0,0],[0,0,0]]})).is_err());
     Ok(())
 }
+
+#[test]
+fn reference_json_formats() -> Result<()> {
+    let value = json!({"title":"© 水🌍\u{7f}","scale":[-0.0,1.0,1e-4,1.5e-5,-1e-5,1e-7,1e16]});
+    assert_eq!(
+        canonical::header(&value)?,
+        r#"{"scale": [-0.0, 1.0, 0.0001, 1.5e-05, -1e-05, 1e-07, 1e+16], "title": "\u00a9 \u6c34\ud83c\udf0d\u007f"}"#
+    );
+    assert_eq!(
+        canonical::set(&json!({"title":"©", "a":[]}))?,
+        "{\n \"a\": [],\n \"title\": \"©\"\n}\n".as_bytes()
+    );
+    Ok(())
+}
+
+#[test]
+fn reject_mismatched_arrow_schema() -> Result<()> {
+    use arrow_array::{ArrayRef, Int32Array, RecordBatch};
+    use std::sync::Arc;
+    let batch =
+        RecordBatch::try_from_iter([("n", Arc::new(Int32Array::from(vec![1])) as ArrayRef)])?;
+    let mut writer = arrow_writer::Writer::new(batch.schema(), None)?;
+    let other = RecordBatch::new_empty(Arc::new(arrow_schema::Schema::empty()));
+    assert!(writer.push(other).is_err());
+    writer.push(batch)?;
+    let data = writer.finish(None)?;
+    assert!(data.starts_with(b"PAR1") && data.ends_with(b"PAR1"));
+    Ok(())
+}
+
+#[test]
+fn stats_round_the_original_float() {
+    assert_eq!(analysis::round(14.9625, 3), 14.963);
+    assert_eq!(analysis::round(2.675, 2), 2.67);
+    assert_eq!(analysis::round(0.125, 2), 0.12);
+}

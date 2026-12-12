@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pyarrow.parquet as pq
+from byte_parity import compare_files
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
 import test_terrain_bake as tiles  # noqa: E402
@@ -319,7 +320,7 @@ def elevation():
             shutil.copytree(
                 ref / "baked" / a.key,
                 native / "baked" / a.key,
-                ignore=shutil.ignore_patterns("*.terrain.parquet"),
+                ignore=shutil.ignore_patterns("*.terrain.parquet", "*.json", "*.txt"),
             )
         if measure:
             compare_process(
@@ -339,7 +340,37 @@ def elevation():
             a = tiles.read_terrain(p)
             b = tiles.read_terrain(native / p.relative_to(ref))
             assert (a.heights == b.heights).all() and (a.sources == b.sources).all()
-        print("Both elevation providers matched", flush=True)
+        for area in areas:
+            # The Python fetch fixture fixes its date to 2099. Bake each engine
+            # from the actual native fetch, including the same date and credits.
+            paired = root / "paired"
+            shutil.copytree(native / "raw" / area.key, paired / "raw" / area.key)
+            tiles.bake(server, paired, area)
+            files = compare_files(paired / "baked" / area.key, native / "baked" / area.key)
+            assert files["terrain.parquet"]
+        grid = root / "grid-terrain"
+        grid.mkdir()
+        tiles.fetch(server, grid, tiles.JAPAN, mode="grid")
+        tiles.bake(server, grid, tiles.JAPAN, mode="grid")
+        tiles.write_city_tiles(
+            grid / "candidate", tiles.JAPAN, tiles.TileSettings(mode="grid", size_m=tiles.TILE_M)
+        )
+        run(
+            "bake-terrain",
+            tiles.JAPAN.key,
+            "--settings",
+            cfg,
+            "--data-dir",
+            grid,
+            "--baked-dir",
+            grid / "candidate",
+            "--bake-settings",
+            grid / "bake.toml",
+            "--areas-dir",
+            grid / "areas",
+        )
+        assert compare_files(grid / "baked", grid / "candidate")["terrain.parquet"]
+        print("Both elevation providers and the terrain grid matched", flush=True)
     finally:
         server.close()
 

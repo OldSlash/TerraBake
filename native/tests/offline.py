@@ -6,8 +6,10 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from byte_parity import compare_files
 from compare import compare
 
+from citybake_cli.join import join_area
 from citymap import read_city
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -46,6 +48,16 @@ def verify(exe, root):
             not s.get("python_only") and not s.get("rust_only") for s in stats["layers"].values()
         )
         subprocess.run([exe, "join", area.key, "--ids", *args], check=True)
+        join_area(
+            py,
+            area.key,
+            "point",
+            *fixture.load_attribution(),
+            tool_source=fixture.shipped_settings().tool_source,
+            write_ids=True,
+            log=lambda _: None,
+        )
+        assert compare_files(py, rs)["city.parquet"] == stats["tiles"] + 1
         assert (rs / "synthetic.ids.tsv").exists()
         joined = rs / "synthetic.city.parquet"
         assert read_city(joined).header["layers"]["segments"] == 2
@@ -53,6 +65,19 @@ def verify(exe, root):
         subprocess.run([exe, "bake", area.key, *args], check=True, stdout=subprocess.DEVNULL)
         assert not (rs / "synthetic.ids.tsv").exists()
         assert not list(rs.rglob("*.sources.parquet"))
+        no_ids = root / f"no-ids-{size}"
+        fixture.bake_into(data, area.key, area, no_ids, fixture.shipped_settings(tiles=options))
+        join_area(
+            no_ids,
+            area.key,
+            "point",
+            *fixture.load_attribution(),
+            tool_source=fixture.shipped_settings().tool_source,
+            log=lambda _: None,
+        )
+        for suffix in ("city.parquet", "NOTICE.txt"):
+            path = f"synthetic.{suffix}"
+            assert (rs / path).read_bytes() == (no_ids / path).read_bytes(), path
         before = joined.read_bytes()
         manifest = next((data / "raw" / area.key).glob("*/manifest.json"))
         original = manifest.read_bytes()
