@@ -1,0 +1,383 @@
+use super::*;
+use arrow_array::{Array, ListArray, StringArray};
+use geos::{Geom, Geometry, GeometryTypes};
+use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder as Reader;
+use pipeline::*;
+
+pub fn read(p: &Path, with_ids: bool) -> Result<(Value, Vec<Row>)> {
+    let (h, mut rows) = read_city(fs::read(p.with_extension("city.parquet"))?)?;
+    let mut off = 0;
+    for b in Reader::try_new(fs::File::open(p.with_extension("sources.parquet"))?)?.build()? {
+        let b = b?;
+        let lists = codec::array::<ListArray>(&b, "datasets").context("missing datasets")?;
+        let sources = lists
+            .values()
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .context("bad source type")?;
+        for w in lists.value_offsets().windows(2) {
+            let row = rows.get_mut(off).context("excess sources")?;
+            row.sources = (w[0]..w[1])
+                .map(|j| sources.value(j as usize).to_owned())
+                .collect::<Vec<_>>()
+                .into();
+            off += 1;
+        }
+    }
+    ensure!(off == rows.len(), "missing sources in {}", p.display());
+    if with_ids {
+        let txt = fs::read_to_string(p.with_extension("ids.tsv"))?;
+        let mut ids = txt.lines().skip(1);
+        for r in &mut rows {
+            let line = ids.next().context("missing id")?;
+            let mut fields = line.split('\t');
+            ensure!(fields.next() == Some(r.name()), "wrong id layer");
+            r.id = fields.nth(1).context("id")?.into();
+        }
+        ensure!(ids.next().is_none(), "extra ids");
+    }
+    Ok((h, rows))
+}
+
+fn extend(a: &mut Row, mut b: Row, joint: u8) {
+    let n = a.points().count();
+    let m = b.points().count();
+    let skip = usize::from(joint != 0);
+    let drop = usize::from(joint == 1);
+    if !a.zs.is_empty() || !b.zs.is_empty() {
+        a.zs.resize(n - drop, 0);
+        b.zs.resize(m, 0);
+        a.zs.extend(&b.zs[skip..]);
+    }
+    if joint == 0 {
+        a.parts.append(&mut b.parts);
+    } else {
+        let pts = &mut a.parts.last_mut().unwrap().pts;
+        if drop > 0 {
+            pts.pop();
+        }
+        pts.extend(&b.parts[0].pts[1..]);
+    }
+    if let (Some(x), Some(y)) = (&mut a.road, b.road) {
+        let off = n - skip;
+        for s in y.spans.as_chunks::<4>().0 {
+            x.spans
+                .extend([s[0], s[1], s[2] + off as i32, s[3] + off as i32]);
+        }
+        lines::merge_spans(&mut x.spans);
+        let mut v = vec![];
+        for s in x.spans.as_chunks::<4>().0 {
+            if joint != 0 && s[2] == s[3] && s[2] == off as i32 {
+                continue;
+            }
+            v.extend([
+                s[0],
+                s[1],
+                s[2] - i32::from(drop > 0 && s[2] as usize > off),
+                s[3] - i32::from(drop > 0 && s[3] as usize >= off),
+            ]);
+        }
+        x.spans = v;
+        x.nodes
+            .extend(y.nodes.into_iter().map(|(i, k)| (i + off - drop, k)));
+        x.nodes.dedup_by_key(|v| v.0);
+    }
+    a.cuts[1] = b.cuts[1];
+}
+fn weld(mut pieces: Vec<Row>) -> Vec<Row> {
+    pieces.sort_by_key(Row::distance);
+    let mut runs = Vec::<Row>::new();
+    for r in pieces {
+        if let Some(prev) = runs.last_mut() {
+            let code = prev.cuts[1];
+            if code == r.cuts[0]
+                && (code == 0
+                    || prev.points().last() == r.points().next()
+                        && prev.zs.last().copied().unwrap_or(0) == r.z(0))
+            {
+                extend(prev, r, code);
+                continue;
+            }
+        }
+        runs.push(r);
+    }
+    if runs.len() == 1 && runs[0].distance() == 0 && runs[0].cuts == [0, 0] {
+        runs[0].line = None;
+    }
+    runs
+}
+fn shape(r: &Row) -> Result<Geometry> {
+    let ring = |p: &Part| -> Result<Geometry> {
+        let mut v = p.pts.iter().copied().map(xy).collect::<Vec<_>>();
+        v.push(v[0]);
+        Ok(Geometry::create_linear_ring(geos::CoordSeq::new_from_vec(
+            &v,
+        )?)?)
+    };
+    Ok(Geometry::create_polygon(
+        ring(&r.parts[0])?,
+        r.parts[1..].iter().map(ring).collect::<Result<Vec<_>>>()?,
+    )?)
+}
+fn polygons(src: Vec<Row>, n: i32) -> Result<Vec<Row>> {
+    // Only connected components sharing a positive length of a tile border can merge.
+    let mut linked = BTreeMap::<_, Vec<(i32, i32, usize, bool)>>::new();
+    let mut parent: Vec<_> = (0..src.len()).collect();
+    fn find(p: &mut [usize], mut i: usize) -> usize {
+        while p[i] != i {
+            p[i] = p[p[i]];
+            i = p[i];
+        }
+        i
+    }
+    for (i, r) in src.iter().enumerate() {
+        for part in &r.parts {
+            for (a, b) in part.pts.iter().zip(part.pts.iter().cycle().skip(1)) {
+                for k in 0..2 {
+                    if a[k] == b[k] && a[k] % n == 0 {
+                        let (u, v) = (a[1 - k], b[1 - k]);
+                        let (lo, hi) = (u.min(v), u.max(v));
+                        let edges = linked.entry((r.layer, r.kind, k, a[k])).or_default();
+                        for &(x, y, j, side) in &*edges {
+                            if side != (u < v) && lo < y && hi > x {
+                                let a = find(&mut parent, i);
+                                let b = find(&mut parent, j);
+                                parent[a.max(b)] = a.min(b);
+                            }
+                        }
+                        edges.push((lo, hi, i, u < v));
+                    }
+                }
+            }
+        }
+    }
+    let mut groups = BTreeMap::<_, Vec<Row>>::new();
+    for (i, row) in src.into_iter().enumerate() {
+        groups.entry(find(&mut parent, i)).or_default().push(row);
+    }
+    let mut out = vec![];
+    for mut group in groups.into_values() {
+        if group.len() == 1 {
+            out.push(group.pop().unwrap());
+            continue;
+        }
+        let parts = group.iter().map(shape).collect::<Result<Vec<_>>>()?;
+        let Ok(union) = Geometry::create_geometry_collection(parts)?.unary_union_prec(1.) else {
+            out.extend(group);
+            continue;
+        };
+        let mut row = group.iter().min_by_key(|r| &r.id).unwrap().clone();
+        row.sources = datasets(&group).into_iter().collect::<Vec<_>>().into();
+        let mut merged = vec![];
+        for p in geometry::parts(&union, GeometryTypes::Polygon)? {
+            row.parts = geometry::rings(&p, 1., 0., Some(([0, 0], -n)))?;
+            if row.parts.is_empty() {
+                merged.clear();
+                break;
+            }
+            merged.push(row.clone());
+        }
+        out.extend(if merged.is_empty() { group } else { merged });
+    }
+    Ok(out)
+}
+pub fn city(
+    args: &Args,
+    s: &Value,
+    name: &str,
+    (g, ts): (&Grid, &[Q]),
+    folder: &Path,
+    out: &Path,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let dir = folder.join(g.folder());
+    let mut all = vec![];
+    let mut polys = vec![];
+    let mut keys = BTreeMap::<_, Vec<_>>::new();
+    let mut h = Value::Null;
+    let mut graph = false;
+    let with_ids = ts
+        .iter()
+        .all(|&t| dir.join(stem(t)).with_extension("ids.tsv").is_file());
+    ensure!(!args.ids || with_ids, "missing tile ids");
+    let mut borders = HashMap::new();
+    let mut ts = ts.to_vec();
+    ts.sort_unstable();
+    for (i, &t) in ts.iter().enumerate() {
+        check(cancel)?;
+        let path = dir.join(stem(t));
+        let (header, rows) = read(&path, with_ids).with_context(|| path.display().to_string())?;
+        ensure!(
+            header["tile"] == g.tile(t)
+                && header["system"] == g.system()
+                && num(&header["unit_m"])? == g.unit,
+            "incompatible tile {t:?}"
+        );
+        if h.is_null() {
+            h = header.clone();
+            graph = h["settings"]["segments"]["graph"] == true;
+        }
+        for k in ["settings", "release", "tool"] {
+            ensure!(header[k] == h[k], "mixed {k} at {t:?}");
+        }
+        let mut local = HashMap::new();
+        for r in &rows {
+            if let Some(road) = &r.road {
+                let pts: Vec<_> = r.points().collect();
+                for &(j, k) in &road.nodes {
+                    let p = pts[j];
+                    let id = (i as u64) << 32 | k;
+                    if p.iter().any(|a| a % g.n == 0) {
+                        local.insert(k, *borders.entry(p).or_insert(id));
+                    }
+                }
+            }
+        }
+        for mut r in rows {
+            if let Some(road) = &mut r.road {
+                for (_, k) in &mut road.nodes {
+                    *k = local.get(k).copied().unwrap_or((i as u64) << 32 | *k);
+                }
+            }
+            if let Some((k, _)) = r.line {
+                keys.entry((r.layer, k)).or_default().push(r);
+            } else if matches!(r.layer, 3 | 5 | 8) {
+                polys.push(r);
+            } else {
+                all.push(r);
+            }
+        }
+    }
+    for v in keys.into_values() {
+        all.extend(weld(v));
+    }
+    all.extend(polygons(polys, g.n)?);
+    let [lo, hi] = bounds(ts.iter().copied());
+    let extent = g.extent(lo, hi, 0.);
+    let block = num(&h["settings"]["block_m"])?;
+    ensure!(
+        block > 0. && block % g.size == 0.,
+        "block not divisible by tile size"
+    );
+    let n = (block / g.unit).round() as i32;
+    let first = owner(lo.map(|x| x * g.n), n);
+    let last = owner(hi.map(|x| (x + 1) * g.n), n);
+    let nx = last[0] - first[0] + 1;
+    for r in &mut all {
+        let bb = bounds(r.points());
+        let p = owner(center(bb), n);
+        r.block = if r.layer == 10 || (0..2).any(|k| bb[1][k] - bb[0][k] > n) {
+            -1
+        } else {
+            (p[1].clamp(first[1], last[1]) - first[1]) * nx + p[0].clamp(first[0], last[0])
+                - first[0]
+        };
+    }
+    all.sort_by_cached_key(|r| {
+        let b = r.block.max(0);
+        let k = [b % nx, b / nx];
+        let origin = [(first[0] + k[0]) * n, (first[1] + k[1]) * n];
+        (
+            r.layer,
+            r.block < 0,
+            morton(k, [0, 0]),
+            morton(r.location(), origin),
+            r.id.clone(),
+        )
+    });
+    number_nodes(&mut all);
+    let mut grid = g.tile(lo);
+    for k in ["corner", "i", "j"] {
+        grid.as_object_mut().unwrap().remove(k);
+    }
+    let names = datasets(&all);
+    let release = h["release"].as_str().context("missing release")?.to_owned();
+    let mut header = json!({
+        "tile_grid":grid, "unit_m":g.unit, "block_m":block, "block_min":first, "blocks_x":nx,
+        "system":g.system(),"extent_m":extent,"box":g.bbox(extent),"release":release,
+        "area":area_label(args,name)?,"settings":h["settings"],"attribution":credit(&release,&names),
+        "license":"ODbL-1.0","tool":tool()
+    });
+    let kept = all
+        .iter()
+        .filter(|r| r.layer == 2)
+        .enumerate()
+        .filter(|(_, r)| r.line.is_some() && !r.zs.is_empty())
+        .map(|(i, r)| (i, r.clone()))
+        .collect();
+    let tiles = lines::SeamRows::from([([0, 0], kept)]);
+    if let Some(seams) = lines::seams(&tiles, g.unit).get(&[0, 0]) {
+        seams.put(&mut header);
+    }
+
+    let bytes = codec::city(
+        &all,
+        header,
+        graph,
+        h["settings"]["zstd_level"].as_i64().context("zstd_level")? as i32,
+    )?;
+    check(cancel)?;
+    fs::write(out.join(format!("{name}.city.parquet")), &bytes)?;
+    if args.ids {
+        ids(&out.join(format!("{name}.ids.tsv")), &all)?;
+    }
+    fs::write(
+        out.join(format!("{name}.NOTICE.txt")),
+        notice(&release, &names, s),
+    )?;
+    json_file(
+        &out.join(format!("{name}.report.json")),
+        &json!({"area":name,"tiles":ts.len(),"rows":all.len(),"bytes":bytes.len(),"release":release}),
+    )?;
+    Ok(())
+}
+pub fn run(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<Value> {
+    let root = args.out();
+    let stage = Stage::new(&root)?;
+    let mut groups = if s["tiles"]["mode"] == "point" {
+        let dest = root.join(name);
+        let meta = read_json(&dest.join("set.json"))?;
+        let mut config = s.clone();
+        config["tiles"]["size_m"] = meta["size_m"].clone();
+        config["format"]["unit_m"] = meta["unit_m"].clone();
+        let grid = Grid::new(pair(&meta["anchor"])?, None, &config)?;
+        let mut ts = BTreeSet::new();
+        for e in fs::read_dir(dest.join("tiles"))? {
+            let file = e?.file_name();
+            let file = file.to_string_lossy();
+            if let Some(base) = file
+                .strip_suffix(".city.parquet")
+                .or_else(|| file.strip_suffix(".terrain.parquet"))
+                && let Some((a, b)) = base.split_once('_')
+            {
+                ts.insert([a.parse()?, b.parse()?]);
+            }
+        }
+        vec![(grid, ts.into_iter().collect())]
+    } else {
+        grids(&area(args, name, &Value::Null)?, s)?
+    };
+    ensure!(groups.len() == 1, "join needs a single strip");
+    let (g, ts) = groups.remove(0);
+    ensure!(!ts.is_empty(), "empty set");
+    let home = folder(&root, name, &g);
+    let set = read_json(&home.join("set.json"))?;
+    if !set["city"].is_null() {
+        city(args, s, name, (&g, &ts), &home, &stage.0, cancel)?;
+    }
+    if !set["terrain"].is_null() {
+        terrain::join(args, name, &g, &ts, &home, &stage.0, cancel)?;
+    }
+    check(cancel)?;
+    let obsolete = if !args.ids && !set["city"].is_null() {
+        vec![root.join(format!("{name}.ids.tsv"))]
+    } else {
+        vec![]
+    };
+    stage.publish(&root, obsolete)?;
+    let mut report = json!({"area":name,"tiles":ts.len()});
+    if args.trace_memory {
+        report["process_peak_working_set_bytes"] = json!(peak_working_set());
+    }
+    Ok(report)
+}

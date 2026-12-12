@@ -27,7 +27,7 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
-# Rust build output, for a later rewrite
+# Rust build output and generated GEOS import library
 /target/
 
 # Report pictures stay local: screenshots made for a report are kept on the owner's

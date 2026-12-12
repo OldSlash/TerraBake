@@ -12,6 +12,12 @@ as Overture's attribution page words it, for example "© OpenStreetMap contribut
 Data: ODbL 1.0
 ```
 
+## Native bake and Unity
+
+The [Rust CLI and Unity plugin](docs/native.md) bake local city and elevation
+extracts on Windows x64. The [paired measurements](docs/reports/rust-bake.md)
+cover the Python and Rust paths, including reader checks.
+
 ## What this is
 
 3DMap (a working name) bakes the open map data of an area into small binary files and

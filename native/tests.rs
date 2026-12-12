@@ -1,0 +1,185 @@
+use super::*;
+
+fn settings_fixture() -> Value {
+    toml::from_str(include_str!("../bake.toml")).unwrap()
+}
+
+#[test]
+fn python_projection_sample() -> Result<()> {
+    let g = Grid::new([137.64, 36.26], None, &settings_fixture())?;
+    assert_eq!(g.forward(g.anchor), [0., 0.]);
+    assert_eq!(
+        g.bbox([-1000., -1000., 0., 0.]),
+        [
+            137.62887242002404,
+            36.25098752998269,
+            137.64,
+            36.25999999999973
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn strips_and_signed_grid() -> Result<()> {
+    let mut s = settings_fixture();
+    s["tiles"]["mode"] = json!("grid");
+    let sets = grids(&json!({"tiles":[[-71,3,-2],[4,0,1],[4,0,1]]}), &s)?;
+    assert_eq!(sets.len(), 2);
+    assert_eq!(sets[0].0.anchor, [-70.5, 0.]);
+    assert_eq!(sets[1].1, [[0, 1]]);
+    assert_eq!(owner([-1, -10000], 10000), [-1, -1]);
+    assert_eq!(morton([1, 2], [0, 0]), 9);
+    assert_eq!(quant([0.25, -0.25], 10.), [3, -3]);
+    assert_eq!(geometry::crossing([-1, -3], [1, 0], 0, 0), [0, -2]);
+    assert_eq!(geometry::crossing([1, 0], [-1, -3], 0, 0), [0, -2]);
+    Ok(())
+}
+
+fn segment() -> Row {
+    Row {
+        layer: 2,
+        kind: 1,
+        parts: vec![Part {
+            role: 0,
+            pts: vec![[-10, 6], [0, 6], [10, 6]],
+        }],
+        road: Some(Box::new(Road {
+            nodes: vec![(0, 12), (1, 18), (2, 12)],
+            spans: vec![1, 0, 0, 2],
+            ..Road::default()
+        })),
+        zs: vec![0, 35, 0],
+        id: "crossing".into(),
+        ..Row::default()
+    }
+}
+
+#[test]
+fn cuts_keep_original_vertex_and_find_remote_anchor() -> Result<()> {
+    let g = Grid::new([0., 0.], None, &settings_fixture())?;
+    let mut tiles = Tiles::from([([-1, 0], vec![]), ([0, 0], vec![])]);
+    lines::cut(&mut tiles, &g, segment(), &[0., 1., 2.]);
+    assert_eq!(tiles[&[-1, 0]][0].cuts, [0, 2]);
+    assert_eq!(tiles[&[0, 0]][0].cuts, [2, 0]);
+    let chains = tiles
+        .into_iter()
+        .map(|(t, r)| (t, lines::retain(r)))
+        .collect();
+    let seams = lines::seams(&chains, g.unit);
+    assert_eq!(seams[&[-1, 0]].anchors, [100, 10, 0]);
+    assert_eq!(seams[&[0, 0]].anchors, [100, -10, 0]);
+    Ok(())
+}
+
+#[test]
+fn graph_round_trip_and_corruption() -> Result<()> {
+    let mut rows = vec![segment()];
+    number_nodes(&mut rows);
+    let mut bytes = codec::city(&rows, json!({}), true, 3)?;
+    let (h, reloaded) = read_city(bytes.clone())?;
+    let r = &reloaded[0];
+    assert_eq!(r.road.as_ref().unwrap().nodes, [(0, 0), (1, 1), (2, 0)]);
+    assert_eq!(r.zs, [0, 35, 0]);
+    assert_eq!(r.parts[0].pts, rows[0].parts[0].pts);
+    let pos = h["row_groups"][0]["start"].as_u64().unwrap() as usize;
+    bytes[pos] ^= 1;
+    assert!(
+        read_city(bytes)
+            .unwrap_err()
+            .to_string()
+            .contains("checksum")
+    );
+    assert!(read_city(b"PAR1".to_vec()).is_err());
+    Ok(())
+}
+
+#[test]
+fn raw_integrity_and_rollback() -> Result<()> {
+    let tmp = pipeline::Stage::new(Path::new("target"))?;
+    let p = tmp.0.join("old");
+    fs::write(&p, b"preserve")?;
+    let manifest = json!({"types":{"building":{"file":"building.parquet","sha256":"not-valid"}}});
+    fs::write(tmp.0.join("building.parquet"), b"corrupt")?;
+    let error = raw::files(&tmp.0, &manifest, &[1], &AtomicBool::new(false)).unwrap_err();
+    assert!(error.to_string().contains("SHA-256"));
+    let staged = pipeline::Stage::new(&tmp.0)?;
+    fs::create_dir(staged.0.join("old"))?;
+    fs::write(staged.0.join("old/new"), b"new")?;
+    let held = tmp.0.join("held");
+    fs::write(&held, b"held")?;
+    assert!(staged.publish(&tmp.0, vec![held.clone()]).is_err());
+    assert_eq!(fs::read(&held)?, b"held");
+    assert_eq!(fs::read(&p)?, b"preserve");
+    Ok(())
+}
+
+#[test]
+fn abi_lifecycle_and_partial_copy() -> Result<()> {
+    let tmp = pipeline::Stage::new(Path::new("target"))?;
+    let p = tmp.0.join("карта.parquet");
+    let data = codec::city(&[segment()], json!({}), true, 1)?;
+    fs::write(&p, &data)?;
+    assert_eq!(ffi::cb_abi_version(), 1);
+    let input = format!("load\0{}", p.display());
+    // SAFETY: the request buffer remains valid until cb_start returns.
+    let id = unsafe { ffi::cb_start(input.as_ptr(), input.len()) };
+    assert_ne!(id, 0);
+    let start = std::time::Instant::now();
+    while ffi::cb_poll(id) == 0 {
+        assert!(start.elapsed().as_secs() < 15);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(ffi::cb_poll(id), 1);
+    assert_eq!(ffi::cb_size(id), data.len() as u64);
+    let mut dst = [0; 7];
+    // SAFETY: dst is writable for its entire length.
+    let n = unsafe { ffi::cb_copy(id, (data.len() - 4) as u64, dst.as_mut_ptr(), dst.len()) };
+    assert_eq!(n, 4);
+    assert_eq!(&dst[..4], b"PAR1");
+    assert_eq!(ffi::cb_release(id), 1);
+    assert_eq!(ffi::cb_poll(id), -1);
+    assert_eq!(ffi::cb_cancel(id), -1);
+    assert_eq!(ffi::cb_release(id), -1);
+    Ok(())
+}
+
+#[test]
+fn cancellation_and_invalid_arguments() -> Result<()> {
+    let args = Args::try_parse_from(["cb", "bake", "city", "--workers", "0"])?;
+    assert!(run(&args, &AtomicBool::new(false)).is_err());
+    let args = Args::try_parse_from(["cb", "load", "unused"])?;
+    assert_eq!(
+        run(&args, &AtomicBool::new(true)).unwrap_err().to_string(),
+        "cancelled"
+    );
+    let args = Args::try_parse_from(["cb", "bake", "x", "--layers", "segments,segments"])?;
+    assert!(args.layers(&settings_fixture()).is_err());
+    Ok(())
+}
+
+#[test]
+fn settings_validate_defaults_and_reject_invalid_modes() -> Result<()> {
+    let mut minimal =
+        json!({"tolerance_m":{"buildings":0.3,"segments":1.0,"green":2.0,"water":1.0}});
+    validate_settings(&mut minimal)?;
+    assert_eq!(minimal["buildings"]["class_height_m"], json!({}));
+    assert_eq!(
+        pipeline::header_settings(&minimal)["segments"]["road_classes"],
+        "all"
+    );
+    for (section, k, v) in [
+        ("segments", "road_classes", json!(["bad road"])),
+        ("green", "forest_source", json!("unknown")),
+        ("output", "join", json!(1)),
+        ("tiles", "chunk", json!(0)),
+        ("format", "unit_m", json!(-1.0)),
+        ("heights", "reach_m", json!(2400.)),
+        ("walls", "unused", json!(2.)),
+    ] {
+        let mut invalid = settings_fixture();
+        invalid[section][k] = v;
+        assert!(validate_settings(&mut invalid).is_err(), "{section}.{k}");
+    }
+    Ok(())
+}

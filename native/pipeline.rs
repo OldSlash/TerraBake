@@ -1,0 +1,536 @@
+use super::*;
+use rayon::prelude::*;
+use std::{io::Write, time::Instant};
+pub fn header_settings(s: &Value) -> Value {
+    let mut out = s["format"].clone();
+    for k in [
+        "buildings",
+        "segments",
+        "tolerance_m",
+        "green",
+        "heights",
+        "walls",
+    ] {
+        out[k] = s[k].clone();
+    }
+    if s["segments"]["graph"] != true
+        && let Some(m) = out["segments"].as_object_mut()
+    {
+        m.remove("graph");
+    }
+    for k in ["road_classes", "rail_classes"] {
+        if out["segments"][k].is_null() {
+            out["segments"][k] = json!("all");
+        }
+    }
+    if s["infrastructure"]["types"]
+        .as_array()
+        .is_some_and(|a| !a.is_empty())
+    {
+        out["infrastructure"] = s["infrastructure"].clone();
+    }
+    out
+}
+pub fn json_file(p: &Path, v: &Value) -> Result<()> {
+    Ok(fs::write(p, serde_json::to_vec_pretty(v)?)?)
+}
+pub fn read_json(p: &Path) -> Result<Value> {
+    Ok(serde_json::from_slice(
+        &fs::read(p).with_context(|| p.display().to_string())?,
+    )?)
+}
+pub fn ids(p: &Path, rows: &[Row]) -> Result<()> {
+    let mut f = std::io::BufWriter::new(fs::File::create(p)?);
+    writeln!(f, "layer\tindex\tid")?;
+    let mut counts = [0; 12];
+    for r in rows {
+        let n = &mut counts[r.layer as usize];
+        writeln!(f, "{}\t{}\t{}", r.name(), n, r.id)?;
+        *n += 1;
+    }
+    f.flush()?;
+    Ok(())
+}
+pub fn notice(release: &str, names: &BTreeSet<String>, s: &Value) -> String {
+    let mut text = format!(
+        "{}\n\nThis database is made from Overture Maps data, release {release}. It is available under the Open Database License (ODbL) 1.0.\nhttps://opendatacommons.org/licenses/odbl/1-0/\nIndividual contents are licensed under the Database Contents License.\nhttps://opendatacommons.org/licenses/dbcl/1-0/\nKeep this notice with the database.\n\n",
+        credit(release, names)
+    );
+    for n in ordered(names) {
+        let v = &CREDITS["datasets"][n];
+        text.push_str(&format!(
+            "{} ({}) {}\n{}\n",
+            n,
+            v["licence"].as_str().unwrap_or("via Overture"),
+            v["credit"].as_str().unwrap_or(n),
+            v["url"]
+                .as_str()
+                .unwrap_or("https://docs.overturemaps.org/attribution/")
+        ));
+    }
+    text.push_str(&format!(
+        "Baked by {}\nTool source {}\nSettings {}\n",
+        tool(),
+        s["tool"]["source"],
+        header_settings(s)
+    ));
+    text
+}
+pub fn common(g: &Grid) -> Value {
+    let mut m = json!({"mode":g.mode(),"unit_m":g.unit,"size_m":g.size});
+    if g.strip.is_none() {
+        m["anchor"] = json!(g.anchor);
+        m["system"] = g.system();
+    }
+    m
+}
+pub fn folder(root: &Path, name: &str, g: &Grid) -> PathBuf {
+    root.join(if g.strip.is_some() { "grid" } else { name })
+}
+pub fn stem(t: Q) -> String {
+    format!("{}_{}", t[0], t[1])
+}
+
+// Staging is owned by this job alone. Never remove the user's output directory.
+pub struct Stage(pub PathBuf, std::cell::Cell<bool>);
+impl Stage {
+    pub fn new(root: &Path) -> Result<Self> {
+        static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        fs::create_dir_all(root)?;
+        let p = root.join(format!(
+            ".citybake-{}-{}",
+            std::process::id(),
+            SERIAL.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&p)?;
+        Ok(Self(p, std::cell::Cell::new(true)))
+    }
+    pub fn publish(&self, root: &Path, obsolete: Vec<PathBuf>) -> Result<()> {
+        fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+            for e in fs::read_dir(dir)? {
+                let p = e?.path();
+                if p.is_dir() {
+                    collect(&p, out)?
+                } else {
+                    out.push(p);
+                }
+            }
+            Ok(())
+        }
+        let mut files = vec![];
+        collect(&self.0, &mut files)?;
+        files.sort_by_key(|p| p.ends_with("set.json"));
+        let backup = self.0.join(".backup");
+        fs::create_dir(&backup)?;
+        let mut old = vec![];
+        let mut placed = vec![];
+        let result = (|| -> Result<()> {
+            for p in obsolete.into_iter().chain(
+                files
+                    .iter()
+                    .map(|src| root.join(src.strip_prefix(&self.0).unwrap())),
+            ) {
+                if p.is_file() {
+                    let save = backup.join(old.len().to_string());
+                    fs::rename(&p, &save)?;
+                    old.push((save, p));
+                }
+            }
+            for src in files {
+                let p = root.join(src.strip_prefix(&self.0)?);
+                fs::create_dir_all(p.parent().unwrap())?;
+                fs::rename(src, &p)?;
+                placed.push(p);
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            for p in placed {
+                let _ = fs::remove_file(p);
+            }
+            self.1.set(false);
+            let mut failed = vec![];
+            for (save, p) in old {
+                if fs::rename(&save, &p).is_err() {
+                    failed.push((save, p));
+                }
+            }
+            ensure!(
+                failed.is_empty(),
+                "restore these backups manually: {failed:?}"
+            );
+            self.1.set(true);
+        }
+        result
+    }
+}
+impl Drop for Stage {
+    fn drop(&mut self) {
+        if self.1.get() {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+}
+pub fn prior(path: &Path, g: &Grid) -> Result<Value> {
+    let p = path.join("set.json");
+    let common = common(g);
+    if !p.exists() {
+        if g.strip.is_some() && path.is_dir() {
+            ensure!(
+                !fs::read_dir(path)?.flatten().any(|e| e.path().is_dir()),
+                "grid without set.json"
+            );
+        }
+        return Ok(common);
+    }
+    let held = read_json(&p)?;
+    for (k, v) in common.as_object().unwrap() {
+        ensure!(held[k] == *v, "{} differs for {k}", p.display());
+    }
+    Ok(held)
+}
+fn chunks(ts: &[Q], size: usize) -> Vec<Vec<Q>> {
+    let [lo, hi] = bounds(ts.iter().copied());
+    let index = |x: i32, k: usize| {
+        let n = (hi[k] - lo[k] + 1) as usize;
+        let c = n.div_ceil(size);
+        let b = n / c;
+        let extra = n % c;
+        let i = (x - lo[k]) as usize;
+        if i < extra * (b + 1) {
+            i / (b + 1)
+        } else {
+            (i - extra) / b
+        }
+    };
+    let mut groups = BTreeMap::<_, Vec<Q>>::new();
+    for &t in ts {
+        groups
+            .entry((index(t[1], 1), index(t[0], 0)))
+            .or_default()
+            .push(t);
+    }
+    groups.into_values().collect()
+}
+pub fn area_label(args: &Args, name: &str) -> Result<Value> {
+    let p = args.areas_dir.join(format!("{name}.toml"));
+    let file = if p.is_file() {
+        read_toml(&p)?
+    } else {
+        Value::Null
+    };
+    Ok(json!({"key":name,"name":file["name"].as_str().unwrap_or(name)}))
+}
+pub fn area(args: &Args, name: &str, manifest: &Value) -> Result<Value> {
+    let p = args.areas_dir.join(format!("{name}.toml"));
+    if p.exists() {
+        return read_toml(&p);
+    }
+    if manifest["outline"].is_object() {
+        return Ok(manifest["outline"].clone());
+    }
+    ensure!(manifest["box"].is_array(), "missing area {name}");
+    Ok(json!({"box":manifest["box"]}))
+}
+pub fn tile_name(p: &Path, suffix: &str) -> bool {
+    p.file_name()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.strip_suffix(suffix))
+        .and_then(|s| s.split_once('_'))
+        .is_some_and(|(a, b)| a.parse::<i32>().is_ok() && b.parse::<i32>().is_ok())
+}
+// Follow cut ends into the existing grid, including neighbours of replaced
+// tiles. An old chain may split when a road disappears on rebake.
+fn neighbours(rows: &mut lines::SeamRows, g: &Grid, dir: &Path, cancel: &AtomicBool) -> Result<()> {
+    let mut pending = BTreeSet::new();
+    for &t in rows.keys() {
+        for i in -1..=1 {
+            for j in -1..=1 {
+                pending.insert([t[0] + i, t[1] + j]);
+            }
+        }
+    }
+    let mut visited = BTreeSet::new();
+    while let Some(t) = pending.pop_first() {
+        check(cancel)?;
+        if rows.contains_key(&t) || !visited.insert(t) {
+            continue;
+        }
+        let p = dir.join(stem(t)).with_extension("city.parquet");
+        if !p.exists() {
+            continue;
+        }
+        let (h, reader) = codec::inspect(fs::read(p)?.into())?;
+        ensure!(
+            h["tile"] == g.tile(t) && h["system"] == g.system(),
+            "incompatible neighbour"
+        );
+        let groups = h["row_groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| (r["layer"] == 2).then_some(i))
+            .collect();
+        let mut segments = vec![];
+        for b in reader.with_row_groups(groups).build()? {
+            let b = b?;
+            for i in 0..b.num_rows() {
+                segments.push(codec::decode(&b, i)?);
+            }
+        }
+        let kept = lines::retain(segments);
+        for (_, r) in &kept {
+            for side in 0..2 {
+                if r.cuts[side] == 0 || r.z(side * (r.zs.len() - 1)) == 0 {
+                    continue;
+                }
+                let p = if side == 0 {
+                    r.parts[0].pts[0]
+                } else {
+                    r.points().last().unwrap()
+                };
+                for i in 0..=1 {
+                    for j in 0..=1 {
+                        pending.insert(owner([p[0] - i, p[1] - j], g.n));
+                    }
+                }
+            }
+        }
+        rows.insert(t, kept);
+    }
+    Ok(())
+}
+pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<Value> {
+    let start = Instant::now();
+    let root = args.out();
+    let (raw, m) = raw::latest(&args.data_dir.join("raw").join(name))?;
+    let release = m["release"].as_str().context("release")?;
+    let area = area(args, name, &m)?;
+    let grids = grids(&area, s)?;
+    let grid = &grids[0].0;
+    let dest = folder(&root, name, grid);
+    let mut info = prior(&dest, grid)?;
+    let selected = args.layers(s)?;
+    let join = s["output"]["join"] == true;
+    ensure!(!join || grids.len() == 1, "a join needs a single strip");
+    let graph = s["segments"]["graph"] == true;
+    let margin = num(&s["tiles"]["margin_m"])?;
+    let size = s["tiles"]["chunk"].as_u64().unwrap() as usize;
+    let level = s["format"]["zstd_level"].as_i64().unwrap() as i32;
+    let settings = header_settings(s);
+    let fetch: [f64; 4] = serde_json::from_value(m["box"].clone())?;
+    for (g, ts) in &grids {
+        let [lo, hi] = bounds(ts.iter().copied());
+        let bb = g.bbox(g.extent(lo, hi, margin));
+        ensure!(
+            (0..2).all(|k| bb[k] >= fetch[k] - 1e-9 && bb[k + 2] <= fetch[k + 2] + 1e-9),
+            "fetch does not cover tiles and margin, fetch {name} again with --force"
+        );
+    }
+    let files =
+        raw::files(&raw, &m, &selected, cancel).with_context(|| format!("release {release}"))?;
+    let verified = start.elapsed().as_secs_f64();
+    let stage = Stage::new(&root)?;
+    let out = folder(&stage.0, name, grid);
+    let mut datasets_all = BTreeSet::new();
+    let mut count = 0;
+    let mut counts = BTreeMap::new();
+    let mut obsolete = vec![];
+    let mut transform = 0.;
+    let mut encoded = 0.;
+    let mut total_bytes = 0usize;
+    for (g, ts) in &grids {
+        let path = out.join(g.folder());
+        fs::create_dir_all(&path)?;
+        let mut chains = lines::SeamRows::new();
+        let parts = chunks(ts, size);
+        for batch in parts.chunks(args.workers) {
+            let timer = Instant::now();
+            let mut tiles = Tiles::new();
+            let processed = batch
+                .par_iter()
+                .map(|ts| -> Result<Tiles> {
+                    let mut tiles = ts.iter().map(|&t| (t, vec![])).collect::<Tiles>();
+                    raw::run(&files, &mut tiles, g, s, &selected, cancel)?;
+                    for (&t, rows) in &mut tiles {
+                        sort(rows, t.map(|v| v * g.n));
+                        if graph {
+                            number_nodes(rows);
+                        }
+                    }
+                    Ok(tiles)
+                })
+                .collect::<Result<Vec<_>>>()?;
+            for chunk in processed {
+                tiles.extend(chunk);
+            }
+            transform += timer.elapsed().as_secs_f64();
+            let timer = Instant::now();
+            count += tiles.len();
+            for rows in tiles.values() {
+                for r in rows {
+                    *counts.entry(r.name()).or_insert(0usize) += 1;
+                    datasets_all.extend(r.sources.iter().cloned());
+                }
+            }
+            total_bytes += tiles
+                .par_iter()
+                .map(|(&t, rows)| -> Result<usize> {
+                    check(cancel)?;
+                    let ext = g.extent(t, t, 0.);
+                    let h = json!({
+                        "unit_m": g.unit, "block_m": g.size, "system": g.system(),
+                        "extent_m": ext, "box": g.bbox(ext), "block_min": t,
+                        "blocks_x": 1, "tile": g.tile(t), "release": release,
+                        "license": "ODbL-1.0", "attribution": credit(release,&datasets(rows)),
+                        "tool": tool(), "settings": settings
+                    });
+                    let bytes = codec::city(rows, h, graph, level)?;
+                    let p = path.join(stem(t));
+                    fs::write(p.with_extension("city.parquet"), &bytes)?;
+                    fs::write(p.with_extension("sources.parquet"), codec::sources(rows)?)?;
+                    if args.ids {
+                        ids(&p.with_extension("ids.tsv"), rows)?;
+                    }
+                    Ok(bytes.len())
+                })
+                .sum::<Result<usize>>()?;
+            for (t, rows) in tiles {
+                chains.insert(t, lines::retain(rows));
+            }
+            encoded += timer.elapsed().as_secs_f64();
+        }
+        let timer = Instant::now();
+        let old = dest.join(g.folder());
+        if g.strip.is_some() && old.is_dir() {
+            neighbours(&mut chains, g, &old, cancel)?;
+        }
+        let seams = lines::seams(&chains, g.unit);
+        for (&t, rows) in &chains {
+            if rows.is_empty() {
+                continue;
+            }
+            check(cancel)?;
+            let f = path.join(stem(t)).with_extension("city.parquet");
+            if f.exists() {
+                total_bytes = total_bytes
+                    .checked_add_signed(codec::set_seams(&f, &f, seams.get(&t))?)
+                    .context("bad tile length")?;
+            } else {
+                codec::set_seams(&old.join(f.file_name().unwrap()), &f, seams.get(&t))?;
+            }
+        }
+        encoded += timer.elapsed().as_secs_f64();
+        if g.strip.is_some() && !args.ids {
+            for &t in ts {
+                obsolete.push(
+                    dest.join(g.folder())
+                        .join(stem(t))
+                        .with_extension("ids.tsv"),
+                );
+            }
+        }
+    }
+    let mut report = json!({
+        "area":name,"release":release,"tiles":count,"rows":counts,
+        "bytes":total_bytes,"workers":args.workers,"settings":s,
+        "seconds":{"verify":verified,"transform":transform,"encode":encoded,"total":start.elapsed().as_secs_f64()}
+    });
+    if args.trace_memory {
+        report["process_peak_working_set_bytes"] = json!(peak_working_set());
+    }
+    let mut releases = BTreeSet::from([release.to_string()]);
+    if grid.strip.is_none() {
+        info["city"] = json!({
+            "release":release,"settings":settings,
+            "layers":selected.iter().map(|&v|LAYERS[v as usize]).collect::<Vec<_>>(),
+            "tool":tool(),"margin_m":margin,"chunk":size,"output":s["output"],"datasets":ordered(&datasets_all)
+        });
+        json_file(&out.join("report.json"), &report)?;
+        if dest.join("tiles").is_dir() {
+            for p in fs::read_dir(dest.join("tiles"))? {
+                let p = p?.path();
+                if [".city.parquet", ".sources.parquet", ".ids.tsv"]
+                    .iter()
+                    .any(|s| tile_name(&p, s))
+                {
+                    obsolete.push(p);
+                }
+            }
+        }
+    } else {
+        for (set, k) in [(&mut releases, "releases"), (&mut datasets_all, "datasets")] {
+            if let Some(v) = info["city"][k].as_array() {
+                set.extend(v.iter().filter_map(|a| a.as_str().map(str::to_owned)));
+            }
+        }
+        info["city"] = json!({"releases":releases,"datasets":ordered(&datasets_all)});
+        json_file(&out.join(format!("{name}.report.json")), &report)?;
+    }
+    fs::write(
+        out.join("NOTICE.txt"),
+        notice(
+            &releases.into_iter().collect::<Vec<_>>().join(", "),
+            &datasets_all,
+            s,
+        ),
+    )?;
+    json_file(&out.join("set.json"), &info)?;
+    if join {
+        let (g, ts) = &grids[0];
+        join::city(args, s, name, (g, ts), &out, &stage.0, cancel)?;
+        if !args.ids {
+            obsolete.push(root.join(format!("{name}.ids.tsv")));
+        }
+        if grid.strip.is_none() && s["output"]["keep_tiles"] != true {
+            fs::remove_dir_all(&out)?;
+            for k in ["NOTICE.txt", "set.json", "report.json"] {
+                obsolete.push(dest.join(k));
+            }
+            if !info["terrain"].is_null() {
+                fs::create_dir_all(&out)?;
+                info.as_object_mut().unwrap().remove("city");
+                json_file(&out.join("set.json"), &info)?;
+            }
+        }
+    }
+    check(cancel)?;
+    stage.publish(&root, obsolete)?;
+    Ok(report)
+}
+
+// PROCESS_MEMORY_COUNTERS contains two DWORDs followed by eight SIZE_Ts.
+#[cfg(windows)]
+pub fn peak_working_set() -> Option<usize> {
+    #[repr(C)]
+    struct Counters {
+        size: u32,
+        faults: u32,
+        peak: usize,
+        rest: [usize; 7],
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        fn K32GetProcessMemoryInfo(
+            process: *mut std::ffi::c_void,
+            counters: *mut Counters,
+            size: u32,
+        ) -> i32;
+    }
+    let size = std::mem::size_of::<Counters>() as u32;
+    let mut c = Counters {
+        size,
+        faults: 0,
+        peak: 0,
+        rest: [0; 7],
+    };
+    // SAFETY: a valid pseudo-handle and a writable buffer matching the supplied size.
+    let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, size) };
+    (ok != 0).then_some(c.peak)
+}
+#[cfg(not(windows))]
+pub fn peak_working_set() -> Option<usize> {
+    None
+}
