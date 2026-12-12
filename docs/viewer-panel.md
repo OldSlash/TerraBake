@@ -29,7 +29,7 @@ The page mode `?bake=1` that drives the bake server (see [bake-server.md](bake-s
     the point its anchor; an area of a read-only folder (`areas/`) is shown read only and
     copied as a new area under a writable folder (`data/areas-extra/`), its file as it was
     with the new name while nothing else changed. Also the viewer links of a run's outputs
-    (a set's index, a joined file, a strip's index; `&terrain=1` where the run or an earlier
+    (a set's `set.json`, a joined file, a strip of the grid's `set.json`; `&terrain=1` where the run or an earlier
     bake wrote its terrain), the step a stopped or failed run ended in, and its commands.
   - `form.js`: the settings form as a model of three layers per path: the shipped value
     (given in the file, or left out), the preset's change, the form's own change; the value

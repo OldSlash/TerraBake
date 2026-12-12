@@ -55,8 +55,8 @@ const KAMIKOCHI_RUN = {
   name: '20261128-101500-1',
   state: 'done',
   steps: [
-    { step: 'bake', area: 'kamikochi', state: 'done', command: 'citybake bake kamikochi --settings data/runs/20261128-101500-1/bake.toml', outputs: ['data/baked/kamikochi/index.json'] },
-    { step: 'bake-terrain', area: 'kamikochi', state: 'done', command: 'citybake bake-terrain kamikochi --settings data/runs/20261128-101500-1/terrain.toml --bake-settings data/runs/20261128-101500-1/bake.toml', outputs: ['data/baked/kamikochi/index.json'] },
+    { step: 'bake', area: 'kamikochi', state: 'done', command: 'citybake bake kamikochi --settings data/runs/20261128-101500-1/bake.toml', outputs: ['data/baked/kamikochi/set.json'] },
+    { step: 'bake-terrain', area: 'kamikochi', state: 'done', command: 'citybake bake-terrain kamikochi --settings data/runs/20261128-101500-1/terrain.toml --bake-settings data/runs/20261128-101500-1/bake.toml', outputs: ['data/baked/kamikochi/set.json'] },
     { step: 'join', area: 'kamikochi', state: 'done', command: 'citybake join kamikochi --settings data/runs/20261128-101500-1/bake.toml --terrain-settings data/runs/20261128-101500-1/terrain.toml', outputs: ['data/baked/kamikochi.city.parquet', 'data/baked/kamikochi.terrain.parquet'] }
   ]
 }
@@ -67,11 +67,20 @@ test('Joined Kamikochi with terrain: a link with terrain=1', () => {
   assert.equal(joined.link, '?file=/data/baked/kamikochi.city.parquet')
   assert.equal(joined.terrainLink, '?file=/data/baked/kamikochi.city.parquet&terrain=1')
   const set = outputs.find(o => o.kind === 'set')
-  assert.equal(set.terrainLink, '?file=/data/baked/kamikochi/index.json&terrain=1')
+  assert.equal(set.terrainLink, '?file=/data/baked/kamikochi/set.json&terrain=1')
   assert.equal(outputs.length, 2)
-  const strip = runOutputs({ steps: [{ step: 'bake', state: 'done', outputs: ['data/baked/grid/139/index.json'] }] })
-  assert.deepEqual(strip.map(o => [o.kind, o.terrain]), [['strip', false]])
-  assert.equal(viewerLink('data/baked-api/tokyo/index.json'), '?file=/data/baked-api/tokyo/index.json')
+  assert.equal(set.link, '?file=/data/baked/kamikochi/set.json')
+})
+
+test('a strip of the grid: a link to the grid\'s set.json with the strip, terrain from the run or beside it', () => {
+  const strips = runOutputs({ steps: [{ step: 'bake', state: 'done', outputs: ['data/baked/grid/139', 'data/baked/grid/140'] }, { step: 'bake-terrain', state: 'done', outputs: ['data/baked/grid/140'] }] })
+  assert.deepEqual(strips.map(o => [o.kind, o.path, o.terrain]), [['strip', 'data/baked/grid/139', false], ['strip', 'data/baked/grid/140', true]])
+  assert.equal(strips[0].link, '?file=/data/baked/grid/set.json&strip=139')
+  assert.equal(strips[0].terrainLink, null)
+  assert.equal(strips[1].terrainLink, '?file=/data/baked/grid/set.json&strip=140&terrain=1')
+  const known = runOutputs({ steps: [{ step: 'bake', state: 'done', outputs: ['data/baked-api/grid/-3'] }] }, path => path === 'data/baked-api/grid/-3')
+  assert.equal(known[0].terrainLink, '?file=/data/baked-api/grid/set.json&strip=-3&terrain=1')
+  assert.equal(viewerLink('data/baked-api/tokyo/set.json'), '?file=/data/baked-api/tokyo/set.json')
 })
 
 test('Commands of a run and where a stopped run ended', () => {

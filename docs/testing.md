@@ -107,8 +107,8 @@
   sources (a source the fetch does not list credited), of source −1 where no terrain is
   baked and filled in by that area's terrain bake, past the fetch of a point set as not
   baked, brought up to date in that area's terrain tile by a neighbour's terrain bake and by
-  a neighbour's city bake without terrain (a source it adds credited in the strip's index and
-  notice), in the joined terrain file with and without the city tiles; an anchor not baked
+  a neighbour's city bake without terrain (a source it adds credited in the grid's
+  `set.json` and terrain notice), in the joined terrain file with and without the city tiles; an anchor not baked
   read as none by the viewer, one of source 0 at 0 m; the source −1 refused for some points
   of an anchor only, below −1 or with a height. On every set in `data/baked/` with terrain
   tiles (`tests/test_baked_anchors.py`): each terrain tile's anchor cells are its city
@@ -121,9 +121,9 @@
 - Conformance: `tests/test_conformance.py` dumps with both readers (`citybake dump` and
   `node viewer/tools/dump.mjs`) every golden file, every city and terrain file in
   `data/baked/` (the joined files among them) and the city and terrain tiles of every tile
-  set there: of each point set `data/baked/<area>/` and grid strip
-  `data/baked/grid/<strip>/` whose index has a city or terrain part, every tile when the
-  index lists at most 100, otherwise 100 drawn with a fixed seed (the same on every run),
+  set there: of each point set `data/baked/<area>/` whose `set.json` has a city or terrain
+  part, and of each grid strip `data/baked/grid/<strip>/` holding such tiles when the grid's
+  `set.json` has that part, every tile when the folder holds at most 100, otherwise 100 drawn with a fixed seed (the same on every run),
   and compares the bytes, naming the file by its path from the repository's root and the
   first differing line. Shown on a temporary folder (a set of 100 tiles, one of 10 000, a
   strip, a folder of terrain only) and on a planted difference of one vertex.
@@ -192,6 +192,19 @@
   `testdata/viewer/settings.json` is the server's settings description for the shipped
   files, which the form's Node tests read; `tests/test_viewer_fixture.py` checks that it
   equals the server's answer.
+- Areas of tiles and the world (`tests/test_area_tiles.py`, `tests/test_world_plan.py`,
+  `tests/test_world_run.py`, helpers in `tests/world_fixture.py`, `tests/test_check_seams.py`):
+  an area of `tiles` fetched and baked as exactly those tiles and its refusals; the plan on
+  a synthetic outline (land, a minor island, an excluded and a kept country) written where
+  the plan looks for it, so nothing is downloaded, and on synthetic releases: excluded
+  country, open sea, files of tiles and cells, skipped tiles, a country, refused lines and
+  codes, the split of a dense block, and every piece's computed download equal to what a
+  fetch of it reads; the run: two neighbouring pieces equal to one bake of their tiles,
+  stops during a step, a fetch and between pieces, a newer release in the catalogue, the
+  disk check, a second run of one data folder, a deleted tile and tiles of a newer release
+  baked again; `tools/check_seams.py` on two synthetic grid tiles holding a bridge cut at
+  their border, passing, failing on a changed anchor or a cut end that does not meet, and
+  open beside a missing tile.
 - The licences of the libraries in `viewer/vendor/` are checked by a test like the Python
   ones.
 - The viewer's modules are tested under Node without a browser (`viewer/*.test.mjs`: the

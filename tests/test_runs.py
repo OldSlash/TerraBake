@@ -127,7 +127,8 @@ def test_run_equals_the_typed_commands(
         assert (record / file).is_file(), file
     assert (record / "areas" / "data" / "areas-extra" / "two.toml").is_file()
     bake_two = data["steps"][3]
-    assert "data/baked/two/index.json" in bake_two["outputs"]
+    assert "data/baked/two/set.json" in bake_two["outputs"]
+    assert not any(o.endswith("index.json") for s in data["steps"] for o in s["outputs"])
     assert any(r.endswith("two/report.json") for r in bake_two["reports"])
     for report in bake_two["reports"]:
         assert (root / report).is_file()
@@ -148,6 +149,25 @@ def test_run_equals_the_typed_commands(
     for step in data["steps"]:
         assert main(step["argv"]) == 0, step["command"]
     assert compare_tool().compare(root / "data" / "baked", other / "data" / "baked") == []
+
+
+def test_grid_run_outputs_are_strip_folders(runner: Runner, release: dict[str, Path]) -> None:
+    """Scenario: Record of a run. A grid bake lists the strip folders it wrote, with no
+    extension, and no `set.json` or index."""
+    request = RunRequest(
+        [AreaRef("areas", "one")],
+        ["fetch", "bake"],
+        changes={"bake.tiles.mode": "grid"},
+        options=fetch_options(release),
+    )
+    name = runner.submit(request)
+    data = wait_for(runner, name, (DONE, FAILED, STOPPED))
+    assert data["state"] == DONE, data
+    bake = data["steps"][1]
+    assert bake["outputs"] == ["data/baked/grid/139"]
+    assert any(r.endswith("grid/one.report.json") for r in bake["reports"])
+    assert (runner.root / "data" / "baked" / "grid" / "139").is_dir()
+    assert (runner.root / "data" / "baked" / "grid" / "set.json").is_file()
 
 
 def test_fetch_does_not_cover_the_area(runner: Runner, release: dict[str, Path]) -> None:

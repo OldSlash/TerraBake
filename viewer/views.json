@@ -1,7 +1,7 @@
 {
  "bangkok": {
   "file": "/data/baked/bangkok.city.parquet",
-  "set": "/data/baked/bangkok/index.json",
+  "set": "/data/baked/bangkok/set.json",
   "box": [
    100.4738,
    13.6998,
@@ -207,7 +207,7 @@
  },
  "tokyo": {
   "file": "/data/baked/tokyo.city.parquet",
-  "set": "/data/baked/tokyo/index.json",
+  "set": "/data/baked/tokyo/set.json",
   "box": [
    139.6978,
    35.6399,
@@ -473,7 +473,7 @@
  },
  "osaka": {
   "file": "/data/baked/osaka.city.parquet",
-  "set": "/data/baked/osaka/index.json",
+  "set": "/data/baked/osaka/set.json",
   "box": [
    135.4504,
    34.6409,
@@ -719,7 +719,7 @@
  },
  "kamikochi": {
   "file": "/data/baked/kamikochi.city.parquet",
-  "set": "/data/baked/kamikochi/index.json",
+  "set": "/data/baked/kamikochi/set.json",
   "box": [
    137.5844,
    36.2149,
@@ -881,7 +881,7 @@
  },
  "boston": {
   "file": "/data/baked/boston.city.parquet",
-  "set": "/data/baked/boston/index.json",
+  "set": "/data/baked/boston/set.json",
   "box": [
    -71.1307,
    42.31,

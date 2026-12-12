@@ -74,7 +74,7 @@ def test_bake_and_join_into_another_folder(tmp_path: Path) -> None:
     assert main(["bake", "small", *common, "--baked-dir", str(other)]) == 0
     assert main(["join", "small", *common, "--baked-dir", str(other)]) == 0
     assert hashes(data / "baked") == before
-    assert (other / "small" / "index.json").is_file()
+    assert (other / "small" / "set.json").is_file()
     assert (other / "small.city.parquet").is_file()
     assert compare_tool().compare(data / "baked", other) == []
 

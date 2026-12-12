@@ -1,0 +1,172 @@
+# The world plan and run
+
+`citybake world plan` and `citybake world run` (`citybake_cli.world`) bake grid tiles of
+large parts of the world, up to all of its land, into one grid folder. The raw data of a
+whole release does not fit on the disk beside the output, and a run of days must survive a
+stop, so the tiles are grouped into pieces that are fetched, baked and cleared one at a
+time, and each piece is baked in steps placed in the grid as they are done.
+
+## Sizes
+
+- **Tile**: a grid tile of `world.toml` `[tiles] size_m` (4 000 m). It is what is chosen and
+  what is baked again. The plan bakes in grid mode with that edge whatever `[tiles]` of the
+  bake settings says.
+- **Cell**: `[cells] size_deg` (0.25°, about 28 km at the equator). Only a coarse step of
+  the land rule and of `--cells`; a cell stands for every tile that meets it.
+- **Piece**: a group of tiles fetched and cleared at once, whose download is at most
+  `[pieces] download_gb`.
+- **Step**: `[run] chunks_per_step` chunks of the bake (`[tiles] chunk` of the bake
+  settings) of one piece, baked as one grid bake of a list of tiles and placed in the grid
+  when done. A run stopped loses at most one step.
+
+## The plan
+
+`citybake world plan <name>` writes `data/world/plans/<name>/` and fetches no map data.
+
+- **Cells.** By default every cell of the world whose box, widened by `[cells]
+  coast_margin_deg` (0.05°, because the outline is coarse at the coast), meets the land or
+  the minor islands of the outline, unless the land it meets lies wholly in the excluded
+  countries (`[land] exclude`: Antarctica, Syria, Iraq). A cell holding land of another
+  country as well is taken whole. The outline is Natural Earth 5.1.2's `ne_10m_land`,
+  `ne_10m_minor_islands` and `ne_10m_admin_0_countries`, downloaded once into
+  `data/world/natural-earth-5.1.2/` with a manifest of their SHA-256; a country is named
+  by its `ADM0_A3` property, because `ISO_A3` is `-99` for France, Norway and 20 other
+  entries of version 5.1.2 (read on the file). The outline only chooses cells; nothing of
+  it enters a baked file, so it adds no credit.
+- **Choosing.** `--box W,S,E,N` (repeatable) keeps the land cells of the default rule that
+  share area with a box. `--country CODE` (repeatable) keeps the cells whose widened box
+  meets the outline of that country; the excluded countries do not apply to it, and an
+  unknown code stops the command, naming it, before anything is written. `--cells FILE` and
+  `--tiles FILE` add exactly the cells or tiles listed, land or not. Any of these four turns
+  the default rule off. `--skip-tiles FILE` removes the tiles it lists from any choice.
+- **Files of lines.** A tile file holds per line `strip i j` as in the tile file names, or
+  `longitude latitude` for the tile of the strip of that longitude holding the point. A
+  cell file holds the `longitude latitude` of a cell's south-west corner, which must lie on
+  the cell grid. `#` starts a comment. A line of neither form stops the command, naming the
+  file, the line number and the line.
+- **Tiles.** Per strip, the tiles that meet the union of the strip's cells
+  (`citybake.tiles.grid.tiles_of_outline`); a cell never crosses a strip's meridians.
+- **The release.** `--release ID`, else the newest the catalogue names. The plan writes
+  `catalog.json` naming it, and every fetch of the run takes the plan's release, so a
+  release that appears during a run of days is not taken.
+- **The footers.** Every fetch reads the footer of every file of the ten types (866 MB for
+  release 2026-11-18.0, measured) and the row groups whose `bbox` statistics meet one box
+  of its region. The plan reads the footers once into `data/world/footers/<release>/`
+  (`<type>.npz`: per row group the smallest `bbox.xmin`, the largest `bbox.xmax`, the
+  smallest `bbox.ymin`, the largest `bbox.ymax` and the compressed bytes; and the footer
+  bytes of the type), so the download of any group of tiles is computed exactly as the
+  fetch's filter chooses row groups, without fetching.
+- **Pieces.** The tiles are put in blocks of `[pieces] block_deg` (10°) by the longitude and
+  latitude of their centre. A block whose download is over the limit is halved along its
+  longer side (at its middle whole degree), down to `smallest_deg` (1°); a block of that
+  size still over the limit is kept and named in the summary. A piece's download is that
+  of one fetch of its tiles: the footers once and its row groups.
+- **Written.** `areas/<piece>.toml` (the piece as an area of `tiles`, [data-layout.md](
+  data-layout.md)), `plan.json` (release, choice, `world.toml` as it was, the pieces with
+  their block, tiles and download), `catalog.json`, `bake.toml` (the bake settings given
+  with `--settings`, copied), and `summary.txt`, which the command also prints: release,
+  tiles and km², cells, outline used, pieces and the download per piece and in total, and
+  the output size as an estimate from `[estimate]`. An existing plan is made again only
+  with `--force`. Everything is written into a partial folder renamed at the end.
+
+## The run
+
+`citybake world run <name>` goes through the plan's pieces in their order.
+
+- **Done tiles.** A tile is done when the grid holds its file and the header in the file's
+  footer names the plan's release, the current tile header settings and the current tool
+  version. No list of tiles is kept; a piece whose tiles are all done gets a marker
+  `done/<piece>` in the plan folder, so that a later run skips it without reading its tiles.
+- **A piece.** Its done tiles are read; with tiles left, the disk of `data/world/raw/` is
+  checked (free space at least the piece's download times `[run] raw_per_download`, plus
+  `keep_free_gb`, else the run stops before fetching, naming both figures); the piece is
+  fetched into `data/world/raw/<piece>/<release>/` unless a complete fetch of the release
+  is there (a stopped fetch leaves only a partial folder, which the next fetch removes);
+  then its missing tiles are baked step by step: the piece's tiles in the bake's chunks,
+  `chunks_per_step` chunks a step, each step a grid bake (`citybake_cli.tile_bake.bake_area`)
+  of an area of the step's missing tiles, whose report goes to
+  `<grid>/<piece>-s<step>.report.json`. When every tile is done, `data/world/raw/<piece>/`
+  is removed (unless `--keep-raw`) and the marker written. The run removes no other file.
+- **One run per data folder.** A run holds `data/world/run.lock` through the system's file
+  lock for as long as its process lives, since two runs would share the raw folder and the
+  fetch's work folder; a second run of the same data folder stops, saying so. The lock goes
+  with the process however it ends, so a run killed and started again is not held up. Trials
+  beside a run go into another `--data-dir`.
+- **Options.** `--pieces N` stops after N pieces with work; `--workers N` is the bake's;
+  `--baked-dir` is the grid's folder, `data/world/baked/` by default (the grid there takes
+  only tiles of the plan's edge).
+- **Stopped and started again.** A run stopped in a step loses that step; one stopped in a
+  fetch fetches the piece again. The seams step of every bake completes the anchors of the
+  cut ends against the tiles already in the grid, in any order, so the finished grid is the
+  same file by file as that of a run never stopped.
+- **Baking tiles again.** A plan of chosen tiles (`--tiles`), from another release
+  (`--release`), run into a grid that holds them, bakes them again: the grid replaces each,
+  and records the release in its `set.json`. Tiles the grid holds from the plan's own
+  release, settings and tool version count as done; `--again` bakes every tile of the plan
+  anyway, after clearing the plan's markers (a run with `--again` stopped and started again
+  with it bakes its tiles from the start), and the bake stops if one comes out with other
+  bytes than the tile it replaces. A tile of a newer release
+  beside older ones may not meet their lines across the border; the seams step completes
+  anchors only where the lines still meet.
+
+## The seams check
+
+`tools/check_seams.py <grid folder>` checks every border two tiles of a strip share: a cut
+end of a line in one tile meets a cut end of the same line at the same point in the
+neighbour, and the anchors stored in both headers (`cut_anchors`, `anchorless_rows`) equal
+those the lines of the strip's tiles give joined (`citybake.tiles.seams.resolve`). It
+covers the layers `segments`, `water_lines` and `walls`, reading only those layers and the
+piece columns, tile row after tile row: a meeting point is checked once every tile touching
+it is read, and a line's pieces are resolved and dropped once no cut end of theirs waits on
+an unread tile, so a strip is never held whole. A border whose neighbour is missing is
+counted as open, not as failing; an anchor that differs on a line with a cut end beside a
+missing tile is counted apart (`anchors_open`), since the line may go on in that tile.
+Borders between strips are not checked: strips are separate systems and no line is joined
+across them. It prints per strip and in all the tiles, the borders checked, open and
+failing, the cut ends checked and at open borders, those off the ground and their anchors
+equal or differing, and every failure with both tiles, the layer, the line key, the point
+and the stored and computed values; it exits 1 on a failure, 2 for a folder without the
+grid's `set.json`.
+
+## Measured
+
+On this machine (24 logical processors, 31 GB of memory), release 2026-11-18.0.
+
+- **The world's plan** (default rule, shipped settings): 269 025 cells, 9 622 086 tiles of
+  4 km, 153 953 376 km² of tiles, 399 pieces (none over 15 GB; 0.88 to 14.33 GB, median
+  1.72 GB), 1 152.67 GB to download of which 345.5 GB are footers; made in 862 s. Of the
+  pieces, 9 south of 60° S hold 292 tiles: cells where the land outline and the country
+  outline of Antarctica differ by a sliver.
+- **Boston** (4 080 km², 255 tiles, 4 pieces): the computed download, 5.07 GB, is what the
+  fetches read; a piece's fetch takes about 2 minutes, most of it the 866 MB of footers, so
+  a small piece costs its footers. Baking with 8 workers and chunk 8: 98 s; with 2 workers:
+  141 s at chunk 4, 170 s at chunk 2. Chunks of 2, 4 and 8 tiles and 1 or 4 chunks a step
+  give the same bytes. Peak per worker: 2.85 GB at chunk 8, 1.62 GB at chunk 4, 1.09 GB at
+  chunk 2; the parent process about 5 GB. Output 11.7 KB per km² of city tiles.
+- **Chunk and step**: with 4 km tiles the plan's bake settings take `[tiles] chunk = 4`,
+  and `chunks_per_step = 12` gives every worker a chunk in a step.
+
+## Japan
+
+`citybake world plan japan --country JPN` and `citybake world run japan --workers 6`, 4 km
+tiles, chunk 4, 12 chunks a step, release 2026-11-18.0, on this machine.
+
+- **Plan**: 1 082 cells, 45 436 tiles, 726 976 km² of tiles, 9 pieces of 210 to 23 208
+  tiles; 21.87 GB to download, of which 7.79 GB footers; the largest piece 9.91 GB. Made in
+  66 s with the footers read from the bucket.
+- **Run**: 2 h 29 min in all, stopped once during a fetch and once during a step and
+  started again each time; 22.02 GB downloaded (the computed 21.87 GB and a piece fetched
+  again after the stop). Fetching took most of the time, at about 3 MB/s for the large
+  piece's buildings; baking took 2 462 s of the step reports. The largest piece's raw data
+  was 13.9 GB on disk; every raw folder was removed at the piece's end.
+- **Memory**: a worker's chunk at most 4.13 GB resident; the run's process up to 21.7 GB
+  while its fetch ordered the large piece's 43 million buildings, and 0.8 to 2.9 GB in the
+  steps of a process that had not fetched.
+- **Output**: 45 436 tiles in 26 strips, none without a feature; 2.22 GB of city tiles,
+  0.33 GB of side files, 2.59 GB in the grid folder: 48.9 KB a tile, 3.06 KB per km².
+- **Read back**: every tile read with the reader, its side file and its credit line: no
+  failure; `set.json` and the notice list the release and the six datasets the tiles name.
+- **Seams** (`tools/check_seams.py`, 157 s): 87 295 borders, 7 154 open, 60 345 cut ends off
+  the ground with their anchors equal; one failing border: in strip 139 at 139.5° E,
+  36.09° N, a deck's line crosses the border of tiles −1_998 and 0_998 at points 0.9 m
+  apart in the two tiles.

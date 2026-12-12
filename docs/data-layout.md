@@ -18,7 +18,15 @@
   range; a size not above 0; an anchor out of range or outside the file's box; `size_m`
   beside a polygon; a polygon with fewer than three distinct points, a point out of range,
   180° of longitude or more across, or edges that cross (Shapely's `is_valid` in degrees).
-  No area is refused for its size: the size warning
+  For grid mode a file may instead give `tiles`, a list of `[strip, i, j]` grid tiles
+  (`tiles = [[139, 0, 0], [139, 1, 0]]`): the area's tiles are exactly those, at the tile
+  edge of the bake settings, and the fetch region and the bake take them as they take the
+  tiles of an outline. Such a file holds nothing but `name` and `tiles`; its box is the
+  strips' longitudes from pole to pole (no fetch takes it) and its area the tiles' count
+  times the edge squared. Refused, naming the area and `tiles`: point mode, `anchor`,
+  `size_m`, `polygon` or `box` beside it, an empty list, an entry that is not three whole
+  numbers, a strip outside −180 to 179, and a tile given twice. The world plan writes its
+  pieces in this form ([world.md](world.md)). No area is refused for its size: the size warning
   ([reports.md](reports.md#errors-and-reports)) says what it costs. The five test areas,
   Bangkok, Tokyo, Osaka, Kamikōchi and Boston, are each an `anchor` at their box's centre
   with a `size_m` of 10 × 10 km, and keep their box (for the terrain commands and the
@@ -38,7 +46,7 @@
   ordered by id alone holds the same columns; a reader does not depend on the order.
 - Next to them: `manifest.json`: area and name; `box`, the box fetched; `outline`, the
   area file's anchor (null for a polygon without one), size (null for a polygon), polygon
-  and box; `region`, the tile mode, tile edge, unit and margin the region was made from,
+  and box, or for an area of tiles its `tiles` and box; `region`, the tile mode, tile edge, unit and margin the region was made from,
   per grid the strip (grid mode), the range of tiles, their rectangle widened by the margin
   in metres and its box; release, catalogue, source, time of fetch, tool, DuckDB and
   pyarrow versions, the retry settings; for the run its areas, seconds, bytes read,
@@ -52,30 +60,37 @@
   `tiles/<i>_<j>.city.parquet` per tile of the area (a city file with a `tile` object,
   `extent_m` its own square, one block), `tiles/<i>_<j>.sources.parquet` beside it, with
   `--ids` `tiles/<i>_<j>.ids.tsv` (`layer`, `index`, `id` per feature in file order, a cut
-  line's id on each of its pieces, a merged polygon's smallest id), and `index.json`,
+  line's id on each of its pieces, a merged polygon's smallest id), and `set.json`,
   `NOTICE.txt` and `report.json`. A tile of the area that holds no feature is written too,
   with no layer. Terrain tiles of the same area (`<i>_<j>.terrain.parquet`,
   `terrain.NOTICE.txt`, `terrain.report.json`) may lie in the same folder; the city bake
-  never removes them.
+  never removes them. No file lists the tiles: they are the city files of `tiles/`, and a
+  tile's `i` and `j` are its file name.
 - Grid strips. Grid tiles of every area lie in `data/baked/grid/<strip>/`
   (`<strip>` the strip's number, from −180 to 179): `<i>_<j>.city.parquet` with the same
-  side files, one `index.json` and one `NOTICE.txt` per strip. A strip holds one release,
-  one set of tile header settings, one layer list, one tile edge and one tool version; a
-  tile baked again for another area has the same bytes. The report of a run is
+  side files, and with terrain the strip's `terrain.report.json`. The tiles of the strips
+  are the city files of their folders. `data/baked/grid/` holds one `set.json`, one
+  `NOTICE.txt` and, with terrain, one `terrain.NOTICE.txt` for all strips; a strip holds no
+  notice. Tiles of one strip may come from different releases, tile header settings or tool
+  versions, each tile's header saying which, and a tile baked again replaces the old one;
+  only the tile edge and the unit are the same everywhere, and a tile baked from the same
+  release, settings and tool version as the tile of that square already in the folder has
+  the same bytes but for its seams ([bake.md](bake.md)). The report of a run is
   `data/baked/grid/<area>.report.json`, since a run may write into several strips.
-- `index.json` of a set or strip: the fields common to every part (`mode`; `system`;
-  `anchor` in point mode or `strip` in grid mode; `size_m`, the tile edge; `unit_m`) and one
-  part per kind of tile. The `city` part holds the `release`, the tile header `settings`,
-  the `layers`, the `tool` with its version, the largest building overhang `overhang_m` (and,
-  only when the bake has the infrastructure layer, the largest infrastructure overhang
-  `infrastructure_overhang_m`), and
-  per tile (sorted by j, then i) its `i`, `j`, `file`, `bytes`, `sha256`, `features` per
-  layer, `overhang_m` (and `infrastructure_overhang_m` under the same condition), its credit line `credit`, its `datasets` in the attribution table's
-  order and its side file (`sources`: `file`, `bytes`, `sha256`). A point set's city part
-  also holds the `area` (key and name), `margin_m`, `chunk`, `output` and the fetched `box`;
-  a strip's holds `areas`, per area its name, fetched box, margin, chunk, output choice and
-  tiles. The index is written with sorted keys, an indent of one and a final newline, and
-  holds no time; each bake rewrites only the common fields and its own part.
+- `set.json` holds what does not grow with the number of tiles, and no tile, no area and no
+  time. The fields common to every part: `mode`; `size_m`, the tile edge; `unit_m`; and, in
+  point mode, `system` and `anchor` (the grid has one system per strip, which each tile's
+  header gives). One part per kind of tile. A point set's `city` part holds the `release`,
+  the tile header `settings`, the `layers`, the `tool` with its version, `margin_m`,
+  `chunk`, `output` and the `datasets` credited; the grid's holds the `releases` and the
+  `datasets` of its tiles. The `terrain` part, for a point set and for the grid, holds the
+  `provider` (name, version, fetch date), `cell_m`, `height_unit_m`, the terrain
+  `settings`, the `tool`, the `sources` used and their `attribution`. The city bake rewrites
+  only the common fields and the city part, the terrain bake only the common fields and the
+  terrain part. A point set is complete when its `set.json` has the city part: the bake
+  removes the part before its files move and writes it last. The file is written with
+  sorted keys, an indent of one and a final newline, through a temporary file and a
+  rename. A bake compares the tile edge and the unit with it before reading any raw row.
 - Side file of sources (`<i>_<j>.sources.parquet`): one row per feature of the tile, in file
   order (layers by code, then by index): `layer` (uint8, the layer code), `index` (uint32,
   the feature's index in its layer), `first_dataset` (string, the dataset of its first
@@ -89,3 +104,10 @@
   kilobytes per tile (an estimate).
 
 - Baked files: `data/baked/` (ignored by git).
+- The world: `data/world/` (ignored by git): `natural-earth-<version>/` (the outline that
+  chooses cells, with a manifest), `footers/<release>/<type>.npz` (the row groups'
+  statistics and bytes and the footer bytes of a release), `plans/<name>/` (`plan.json`,
+  `summary.txt`, `catalog.json`, `bake.toml`, `areas/<piece>.toml`, and a marker
+  `done/<piece>` per finished piece), `raw/<piece>/<release>/` (a piece's fetch, removed
+  when the piece is done), `run.lock` (held by a running run) and, by default, the grid in
+  `baked/grid/` ([world.md](world.md)).

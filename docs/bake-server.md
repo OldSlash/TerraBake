@@ -34,7 +34,11 @@
   `log.txt` (each command after a `$ ` line, each end as `[exit <code> after <s> s]`) and
   `reports/<step>/` with copies of every report and fetch manifest the step wrote, taken
   when it ended (a later bake of the area replaces the originals). Outputs and reports are
-  the known files of the step's area written since the step started (`Runner._collect`).
+  the known files of the step's area written since the step started (`Runner._collect`): a
+  point-mode bake's output is its `<baked dir>/<key>/set.json`, a grid-mode bake's one entry
+  per strip it wrote tiles in, the strip's folder `<baked dir>/grid/<strip>`, and a join's
+  the joined files. The panel links a `set.json` with `?file=`, a strip with `?file=` the
+  grid's `set.json` and `&strip=<strip>`, each with `&terrain=1` when it has terrain.
   `run.json` is written through a partial file and renamed, so a reader never sees half of
   it.
 - **One run at a time**, in the order asked for, by one worker thread; a failed step ends
@@ -46,9 +50,10 @@
   systems the step's process group gets `SIGKILL`), so that the worker processes of
   `--workers` end too. Workers write no file (the parent writes every tile), so a stop leaves
   at most a step's partial folder, which the next run of that step removes; a stop while a
-  point set's tiles are moved into place can leave tiles its index does not list by SHA-256,
-  which a join and the viewer refuse, naming the tile, until the area is baked again. When
-  the server exits it stops the running run and every waiting one (`Runner.close`).
+  point set's tiles are moved into place leaves its `set.json` without the city part the
+  bake removed first, which a join and the viewer refuse, saying the set has no city tiles,
+  until the area is baked again. When the server exits it stops the running run and every
+  waiting one (`Runner.close`).
 
 ## The bake server
 

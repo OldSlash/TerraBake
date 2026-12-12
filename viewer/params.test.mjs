@@ -11,7 +11,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const views = JSON.parse(readFileSync(join(here, 'views.json'), 'utf8'))
 
 test('defaults when nothing is given', () => {
-  assert.deepEqual(parseParams(''), { file: null, dir: null, view: null, cam: null, layers: null, colour: 'default', hide: [], tunnels: false, indoor: false, still: false, terrain: null, terrainStep: 20, treeStep: 20, markings: false, set: false, window: 10000, tiles: false, bake: false, area: null, anchor: null, run: null })
+  assert.deepEqual(parseParams(''), { file: null, dir: null, view: null, cam: null, layers: null, colour: 'default', hide: [], tunnels: false, indoor: false, still: false, terrain: null, terrainStep: 20, treeStep: 20, markings: false, set: false, strip: null, window: 10000, tiles: false, bake: false, area: null, anchor: null, run: null })
 })
 
 test('Addresses of the panel parse and are written back unchanged', () => {
@@ -218,8 +218,19 @@ test('same place as the bake: Tokyo box corners within 1 mm of the Python projec
   }
 })
 
-test('a tile set opened by its index, with the window and tile borders', () => {
-  const p = parseParams('?file=../data/baked/tokyo/index.json&window=5000&tiles=1')
+test('a strip of the grid opened by the grid\'s set.json with &strip=', () => {
+  const p = parseParams('?file=/data/baked/grid/set.json&strip=139&terrain=1')
+  assert.equal(p.set, true)
+  assert.equal(p.strip, '139')
+  assert.equal(p.terrain, 'tiles')
+  assert.equal(parseParams('?file=/data/baked/grid/set.json&strip=-3').strip, '-3')
+  assert.equal(parseParams('?file=../data/baked/tokyo/set.json').strip, null)
+  assert.throws(() => parseParams('?file=/data/baked/grid/set.json&strip=abc'), e => e instanceof ParamError && /strip/.test(e.message))
+  assert.throws(() => parseParams('?file=../data/baked/tokyo.city.parquet&strip=1'), e => e instanceof ParamError && /strip/.test(e.message))
+})
+
+test('a tile set opened by its set.json, with the window and tile borders', () => {
+  const p = parseParams('?file=../data/baked/tokyo/set.json&window=5000&tiles=1')
   assert.equal(p.set, true)
   assert.equal(p.window, 5000)
   assert.equal(p.tiles, true)
@@ -231,14 +242,14 @@ test('a tile set opened by its index, with the window and tile borders', () => {
 
 test('a window that is not a number of metres above 0 is refused, naming window', () => {
   for (const value of ['0', '-5', 'abc', '']) {
-    assert.throws(() => parseParams(`?file=../data/baked/tokyo/index.json&window=${value}`), e => e instanceof ParamError && /window/.test(e.message), value)
+    assert.throws(() => parseParams(`?file=../data/baked/tokyo/set.json&window=${value}`), e => e instanceof ParamError && /window/.test(e.message), value)
   }
 })
 
 test('Terrain asked for on a tile set: its terrain tiles, not a path', () => {
-  assert.equal(parseParams('?file=../data/baked/tokyo/index.json&terrain=1').terrain, 'tiles')
-  assert.throws(() => parseParams('?file=../data/baked/tokyo/index.json&terrain=/data/baked/tokyo.terrain.parquet'), e => e instanceof ParamError && /terrain/.test(e.message) && /terrain tiles/.test(e.message))
-  assert.equal(parseParams('?file=../data/baked/tokyo/index.json&terrain=0').terrain, null)
+  assert.equal(parseParams('?file=../data/baked/tokyo/set.json&terrain=1').terrain, 'tiles')
+  assert.throws(() => parseParams('?file=../data/baked/tokyo/set.json&terrain=/data/baked/tokyo.terrain.parquet'), e => e instanceof ParamError && /terrain/.test(e.message) && /terrain tiles/.test(e.message))
+  assert.equal(parseParams('?file=../data/baked/tokyo/set.json&terrain=0').terrain, null)
 })
 
 test('Step that does not divide the tile', () => {

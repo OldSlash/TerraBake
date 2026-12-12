@@ -1,7 +1,7 @@
 // Tests of the screenshot tool's options and plan, without a browser.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseArgs, plan, shotName, shotUrl, terrainFileOf } from './shoot.mjs'
+import { parseArgs, plan, setRecord, shotName, shotUrl, terrainFileOf } from './shoot.mjs'
 
 const views = {
   tokyo: { file: '/data/baked/tokyo.city.parquet', views: { overview: {}, 'palace-moats': {} } },
@@ -65,18 +65,18 @@ test('--markings asks the viewer for road markings', () => {
 
 test('Views of the sets', () => {
   const withSets = {
-    tokyo: { file: '/data/baked/tokyo.city.parquet', set: '/data/baked/tokyo/index.json', views: { overview: {}, 'palace-moats': {} } },
-    boston: { file: '/data/baked/boston.city.parquet', set: '/data/baked/boston/index.json', views: { overview: {} } }
+    tokyo: { file: '/data/baked/tokyo.city.parquet', set: '/data/baked/tokyo/set.json', views: { overview: {}, 'palace-moats': {} } },
+    boston: { file: '/data/baked/boston.city.parquet', set: '/data/baked/boston/set.json', views: { overview: {} } }
   }
   const args = parseArgs(['--all', '--set', '--tiles'])
   assert.equal(args.set, true)
   assert.equal(args.tiles, true)
   const shots = plan(withSets, args, file => file.includes('tokyo'))
-  assert.deepEqual(shots.map(s => [s.area, s.view, s.file]), [['tokyo', 'overview', '/data/baked/tokyo/index.json'], ['tokyo', 'palace-moats', '/data/baked/tokyo/index.json']])
+  assert.deepEqual(shots.map(s => [s.area, s.view, s.file]), [['tokyo', 'overview', '/data/baked/tokyo/set.json'], ['tokyo', 'palace-moats', '/data/baked/tokyo/set.json']])
   // the same picture names as the joined files' shots
   assert.equal(shotName(shots[1], args), 'tokyo-palace-moats.png')
   const url = new URL(shotUrl(shots[1], args))
-  assert.equal(url.searchParams.get('file'), '/data/baked/tokyo/index.json')
+  assert.equal(url.searchParams.get('file'), '/data/baked/tokyo/set.json')
   assert.equal(url.searchParams.get('tiles'), '1')
 })
 
@@ -94,11 +94,22 @@ test('a tile shot alone: --file with the view\'s camera, its terrain tile beside
   assert.throws(() => parseArgs(['--all', '--file', 'x.city.parquet']), /--file needs --area/)
 })
 
-test('Set with terrain shot: the index of the set with terrain=1', () => {
+test('Set with terrain shot: the set.json of the set with terrain=1', () => {
   const args = parseArgs(['--area', 'kamikochi', '--set', '--terrain'])
   assert.equal(args.set, true)
   assert.equal(args.terrain, true)
-  const url = new URL(shotUrl({ area: 'kamikochi', view: 'overview', file: '/data/baked/kamikochi/index.json' }, args))
-  assert.equal(url.searchParams.get('file'), '/data/baked/kamikochi/index.json')
+  const url = new URL(shotUrl({ area: 'kamikochi', view: 'overview', file: '/data/baked/kamikochi/set.json' }, args))
+  assert.equal(url.searchParams.get('file'), '/data/baked/kamikochi/set.json')
   assert.equal(url.searchParams.get('terrain'), '1')
+})
+
+test('shots.json records a set\'s set.json link, its SHA-256 and the tiles loaded', () => {
+  const loaded = Array.from({ length: 100 }, (_, n) => [n % 10 - 5, Math.floor(n / 10) - 5])
+  const viewer = { file: '/data/baked/kamikochi/set.json', sha256: 'ab12', tiles: { loaded }, terrain: { file: '/data/baked/kamikochi/set.json', tiles: 100, sources: ['gsi-dem5a'] } }
+  assert.deepEqual(setRecord(viewer, parseArgs(['--all', '--set'])), { setFile: '/data/baked/kamikochi/set.json', setSha256: 'ab12', tilesLoaded: 100 })
+  assert.deepEqual(setRecord(viewer, parseArgs(['--all', '--set', '--terrain'])), {
+    setFile: '/data/baked/kamikochi/set.json', setSha256: 'ab12', tilesLoaded: 100, terrainTilesLoaded: 100, terrainSources: ['gsi-dem5a']
+  })
+  // a page that failed has loaded nothing
+  assert.deepEqual(setRecord(null, parseArgs(['--all', '--set', '--terrain'])), { setFile: null, setSha256: null, tilesLoaded: null, terrainTilesLoaded: null, terrainSources: null })
 })

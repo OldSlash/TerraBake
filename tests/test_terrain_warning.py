@@ -172,14 +172,14 @@ def test_the_joined_report_holds_the_entry(server: TileServer, tmp_path: Path) -
 def test_the_warning_changes_no_file(
     server: TileServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A bake with and without a warning writes the same terrain files, notice and index."""
+    """A bake with and without a warning writes the same terrain files, notice and `set.json`."""
     serve_mapterhorn(server, box_of(BOSTON), [12], listed={"glo30": 30.0})
     run(server, tmp_path, [BOSTON], tiles=TILES, zoom_keys=MAX16)
     settings = terrain(server, zoom_keys=MAX16)
 
     def hashes(folder: Path) -> dict[str, str]:
         files = [*sorted((folder / "tiles").glob("*.terrain.parquet"))]
-        files += [folder / "terrain.NOTICE.txt", folder / "index.json"]
+        files += [folder / "terrain.NOTICE.txt", folder / "set.json"]
         return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
 
     folder = bake(server, tmp_path, BOSTON, terrain=settings)

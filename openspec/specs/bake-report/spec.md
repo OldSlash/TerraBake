@@ -87,7 +87,7 @@ included, without its report.
 #### Scenario: Stats of a tile
 
 - **WHEN** `citybake stats` is run on a tile of a set
-- **THEN** its file bytes equal that tile's bytes in the set's index
+- **THEN** its file bytes equal the size of that tile's file
 
 ### Requirement: Segment figures
 
@@ -239,14 +239,13 @@ time.
 
 `citybake bake` and `citybake join` SHALL trace Python's allocations only when run with
 `--trace-memory`, and their reports SHALL then also give the tracer's peak for the run
-and, for a tile set, for each chunk. A bake with `[output] join` SHALL pass the flag on
-to its join. Tracing SHALL NOT change any byte of any file the commands write but the
-report.
+and, for a tile set, for each chunk. A bake with `[output] join` SHALL pass the flag on to
+its join. Tracing SHALL NOT change any byte of any file the commands write but the report.
 
 #### Scenario: Traced bake
 
 - **WHEN** Tokyo's point set is baked once with `--trace-memory` and once without
-- **THEN** every tile, side file, the index and the notice have the same SHA-256 in both
+- **THEN** every tile, side file, `set.json` and the notice have the same SHA-256 in both
   sets, and only the traced report gives the tracer's peaks
 
 #### Scenario: Joined in the bake

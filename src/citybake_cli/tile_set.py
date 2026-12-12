@@ -2,18 +2,25 @@
 
 A point set of an area lives in `data/baked/<area>/`: `tiles/<i>_<j>.city.parquet` per tile,
 `tiles/<i>_<j>.sources.parquet` beside it (the side file of sources), with `--ids`
-`tiles/<i>_<j>.ids.tsv`, and `index.json`, `NOTICE.txt` and `report.json` in the set folder.
-Grid tiles of every area live in `data/baked/grid/<strip>/`: `<i>_<j>.city.parquet` with
-the same side files, one `index.json` and one `NOTICE.txt` per strip; the report of a run is
-`data/baked/grid/<area>.report.json`. Terrain tiles (`<i>_<j>.terrain.parquet`,
-`terrain.NOTICE.txt`, `terrain.report.json`) may live in the same folders; the city bake
-never removes them.
+`tiles/<i>_<j>.ids.tsv`, and `set.json`, `NOTICE.txt` and `report.json` in the set folder.
+Grid tiles of every area live in `data/baked/grid/<strip>/`: `<i>_<j>.city.parquet` with the
+same side files; `data/baked/grid/` holds one `set.json` and one `NOTICE.txt` for all strips,
+and the report of a run is `data/baked/grid/<area>.report.json`. Terrain tiles
+(`<i>_<j>.terrain.parquet`, `terrain.NOTICE.txt`, `terrain.report.json`) may live in the same
+folders; the city bake never removes them.
 
-`index.json` holds the fields common to every part of the set (`mode`, `system`, `anchor` in
-point mode or `strip` in grid mode, `size_m` the tile edge and `unit_m`) and one part per kind
-of tile, `city` among them; the city bake rewrites only the common fields and its own part,
-through a temporary file and a rename. It is written with sorted keys, an indent of one and
-a final newline, and holds no time, so that it can be compared byte for byte.
+No file lists the tiles. The tiles of a point set are the city files of its `tiles/` folder,
+those of a strip the city files of its folder, and a tile's i and j are its file name.
+
+`set.json` holds what does not grow with the number of tiles: the fields common to every
+part (`mode`, `size_m` the tile edge and `unit_m`; for a point set also `system` and
+`anchor`) and one part per kind of tile, `city` and `terrain`. The city part of a point set
+names the release, the tile header settings, the layers, the tool, the margin, the chunk, the
+output choice and the datasets credited; that of the grid names the releases and the datasets
+of its tiles. The city bake rewrites only the common fields and its own part, the terrain
+bake only the common fields and its own part, each through a temporary file and a rename.
+It is written with sorted keys, an indent of one and a final newline, and holds no time, so
+that it can be compared byte for byte.
 
 The side file of a tile is a Parquet file with one row per feature of the tile, in file
 order (layers by code, then by index): `layer` (the layer code, uint8), `index` (the
@@ -27,7 +34,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -35,9 +42,10 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from citybake.pipeline import TileSource
+from citybake.tiles import TileGrid
 from citybake_cli.errors import CliError
 
-INDEX = "index.json"
+SET = "set.json"
 NOTICE = "NOTICE.txt"
 REPORT = "report.json"
 TILES = "tiles"
@@ -45,8 +53,9 @@ GRID = "grid"
 CITY = ".city.parquet"
 SOURCES = ".sources.parquet"
 IDS = ".ids.tsv"
-COMMON_FIELDS = ("mode", "system", "anchor", "strip", "size_m", "unit_m")
+COMMON_FIELDS = ("mode", "system", "anchor", "size_m", "unit_m")
 CITY_PART = "city"
+TERRAIN_PART = "terrain"
 SOURCES_SCHEMA = pa.schema(
     [
         ("layer", pa.uint8()),
@@ -55,6 +64,14 @@ SOURCES_SCHEMA = pa.schema(
         ("datasets", pa.list_(pa.string())),
     ]
 )
+
+FIELD_NAMES = {
+    "mode": "the tile mode (mode)",
+    "anchor": "the anchor (anchor)",
+    "size_m": "the tile edge (size_m)",
+    "unit_m": "the coordinate unit (unit_m)",
+    "system": "the coordinate system (system)",
+}
 
 
 def tile_stem(i: int, j: int) -> str:
@@ -71,6 +88,16 @@ def strip_folder(baked: Path, strip: int) -> Path:
     return baked / GRID / str(int(strip))
 
 
+def grid_folder(baked: Path) -> Path:
+    """The grid folder: the strips, and the one `set.json` and notice of all of them."""
+    return baked / GRID
+
+
+def set_home(baked: Path, mode: str, area_key: str) -> Path:
+    """The folder that holds a set's `set.json`: the point set's folder, or the grid folder."""
+    return set_folder(baked, area_key) if mode == "point" else grid_folder(baked)
+
+
 def grid_report(baked: Path, area_key: str) -> Path:
     """The report of a grid bake of one area."""
     return baked / GRID / f"{area_key}.report.json"
@@ -83,19 +110,48 @@ def tiles_folder(folder: Path, mode: str) -> Path:
 
 
 def relative_tile(mode: str, i: int, j: int, suffix: str = CITY) -> str:
-    """A tile file's path relative to its set or strip folder, as the index names it."""
+    """A tile file's path relative to its set or strip folder."""
     name = tile_stem(i, j) + suffix
     return f"{TILES}/{name}" if mode == "point" else name
 
 
+def tile_places(folder: Path, mode: str, suffix: str = CITY) -> list[tuple[int, int]]:
+    """The (i, j) of every tile file with `suffix` that a set or strip folder holds, sorted
+    by j, then i; a file whose name is not a tile's is left out."""
+    where = tiles_folder(folder, mode)
+    found: list[tuple[int, int]] = []
+    if where.is_dir():
+        for path in where.glob("*" + suffix):
+            parts = path.name.removesuffix(suffix).split("_")
+            if len(parts) != 2:
+                continue
+            try:
+                found.append((int(parts[0]), int(parts[1])))
+            except ValueError:
+                continue
+    return sorted(found, key=lambda t: (t[1], t[0]))
+
+
+def strip_folders(baked: Path) -> list[tuple[int, Path]]:
+    """The strip folders of the grid, by strip number."""
+    root = grid_folder(baked)
+    found: list[tuple[int, Path]] = []
+    if root.is_dir():
+        for path in root.iterdir():
+            name = path.name
+            if path.is_dir() and name.lstrip("-").isdigit():
+                found.append((int(name), path))
+    return sorted(found)
+
+
 def json_text(data: Any) -> str:
-    """JSON as the indexes and reports are written: sorted keys, an indent of one."""
+    """JSON as the set files and reports are written: sorted keys, an indent of one."""
     return json.dumps(data, indent=1, ensure_ascii=False, sort_keys=True) + "\n"
 
 
-def read_index(folder: Path) -> dict[str, Any] | None:
-    """A set's or strip's index, or None when it has none."""
-    path = folder / INDEX
+def read_set(folder: Path) -> dict[str, Any] | None:
+    """A set's `set.json`, or None when the folder has none."""
+    path = folder / SET
     if not path.is_file():
         return None
     try:
@@ -107,59 +163,90 @@ def read_index(folder: Path) -> dict[str, Any] | None:
     return data  # pyright: ignore[reportUnknownVariableType]
 
 
-def write_index(folder: Path, index: Mapping[str, Any]) -> Path:
-    """Write an index through a temporary file and a rename."""
-    path = folder / INDEX
-    temporary = folder / (INDEX + ".tmp")
-    temporary.write_text(json_text(dict(index)), encoding="utf-8", newline="\n")
+def write_set(folder: Path, data: Mapping[str, Any]) -> Path:
+    """Write a `set.json` through a temporary file and a rename."""
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / SET
+    temporary = folder / (SET + ".tmp")
+    temporary.write_text(json_text(dict(data)), encoding="utf-8", newline="\n")
     os.replace(temporary, path)
     return path
 
 
-TILES_TOKEN = "\u0000the tile list of the index\u0000"  # never a value of an index
+def common_fields(grid: TileGrid, size_m: float, unit_m: float) -> dict[str, Any]:
+    """The fields every part of a `set.json` holds. A point set has one system and anchor;
+    the grid has one system per strip, which its tiles' headers give."""
+    if grid.mode == "point":
+        return {
+            "mode": "point",
+            "system": grid.system(),
+            "anchor": [grid.tm.lon0, grid.tm.lat0],
+            "size_m": size_m,
+            "unit_m": unit_m,
+        }
+    return {"mode": "grid", "size_m": size_m, "unit_m": unit_m}
 
 
-def streamed_index_text(
-    index: Mapping[str, Any], part: str, entries: Iterable[Mapping[str, Any]]
-) -> Iterator[str]:
-    """The text `json_text` gives for the index with `index[part]["tiles"]` the entries, in
-    pieces, one entry at a time: everything but the tile list is dumped as `json_text` dumps
-    it, and each entry as `json.dumps` with an indent of one at the list's depth, so that
-    only one entry is held at once."""
-    whole = {**index, part: {**index[part], "tiles": TILES_TOKEN}}
-    text = json_text(whole)
-    marker = json.dumps(TILES_TOKEN, ensure_ascii=False)
-    at = text.index(marker)
-    line = text[text.rfind("\n", 0, at) + 1 : at]
-    depth = len(line) - len(line.lstrip(" "))
-    inner = "\n" + " " * (depth + 1)
-    yield text[:at]
-    first = True
-    for entry in entries:
-        dumped = json.dumps(entry, indent=1, ensure_ascii=False, sort_keys=True)
-        yield ("[" if first else ",") + inner + dumped.replace("\n", inner)
-        first = False
-    yield "[]" if first else "\n" + " " * depth + "]"
-    yield text[at + len(marker) :]
+def check_common(folder: Path, held: Mapping[str, Any] | None, common: Mapping[str, Any]) -> None:
+    """Stop when a folder's `set.json` was written for other tiles than `common` names, naming
+    the field."""
+    if held is None:
+        return
+    for name in COMMON_FIELDS:
+        if name in held and name in common and held[name] != common[name]:
+            raise CliError(
+                f"{folder / SET} was written for {FIELD_NAMES[name]} "
+                f"{json.dumps(held[name], sort_keys=True)}, and this bake has "
+                f"{json.dumps(common[name], sort_keys=True)}; bake with the same [tiles] "
+                "settings or move the set away"
+            )
 
 
-def write_index_streamed(
-    folder: Path, index: Mapping[str, Any], part: str, entries: Iterable[Mapping[str, Any]]
-) -> Path:
-    """`write_index` of the index with `index[part]["tiles"]` the entries, written one entry
-    at a time (`streamed_index_text`); the same bytes."""
-    path = folder / INDEX
-    temporary = folder / (INDEX + ".tmp")
-    with temporary.open("w", encoding="utf-8", newline="\n") as out:
-        for piece in streamed_index_text(index, part, entries):
-            out.write(piece)
-    os.replace(temporary, path)
-    return path
+def has_parts(data: Mapping[str, Any]) -> bool:
+    """Whether a `set.json` holds a part (city, terrain) besides the common fields."""
+    return any(name not in COMMON_FIELDS for name in data)
 
 
-def other_parts(index: Mapping[str, Any]) -> list[str]:
-    """The parts of an index besides the city part (the terrain part, for one)."""
-    return sorted(k for k in index if k not in COMMON_FIELDS and k != CITY_PART)
+def set_part(
+    folder: Path, common: Mapping[str, Any], name: str, part: Mapping[str, Any] | None
+) -> None:
+    """Rewrite a folder's `set.json` with `common` and with the part `name` replaced by
+    `part` (removed for None), keeping every other part; no file is left when nothing but
+    the common fields remains."""
+    data = read_set(folder) or {}
+    data.update(common)
+    if part is None:
+        data.pop(name, None)
+    else:
+        data[name] = dict(part)
+    if has_parts(data):
+        write_set(folder, data)
+    else:
+        (folder / SET).unlink(missing_ok=True)
+
+
+def check_grid_folder(baked: Path, common: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Stop, before any raw row is read, when the grid folder's strips hold city tiles and it
+    has no `set.json`, or when its `set.json` has another tile edge or unit than `common`;
+    return the `set.json`."""
+    folder = grid_folder(baked)
+    data = read_set(folder)
+    if data is None:
+        for strip, path in strip_folders(baked):
+            if tile_places(path, "grid"):
+                raise CliError(
+                    f"strip {strip}: {path} holds city tiles and {folder} has no {SET}; the "
+                    "tiles were baked before the grid had one: bake into an empty folder"
+                )
+        return None
+    for name in ("size_m", "unit_m"):
+        if data.get(name) != common[name]:
+            raise CliError(
+                f"{folder / SET} was written for {FIELD_NAMES[name]} "
+                f"{json.dumps(data.get(name))}, and this bake has {json.dumps(common[name])}; "
+                "the tiles of the grid have one tile edge and one coordinate unit"
+            )
+    return data
 
 
 def sources_bytes(sources: Sequence[TileSource]) -> bytes:
@@ -203,20 +290,3 @@ def ids_text(ids: Mapping[str, Sequence[str]]) -> str:
         for index, identifier in enumerate(values)
     ]
     return "layer\tindex\tid\n" + "".join(line + "\n" for line in lines)
-
-
-def city_tiles(folder: Path) -> list[dict[str, Any]]:
-    """The city tiles a set or strip folder's index lists, each entry with `path`, the tile
-    file's path, and `sources_path`, its side file's; sorted by j, then i. An empty list when
-    the folder has no index or no city part."""
-    index = read_index(folder)
-    if index is None or CITY_PART not in index:
-        return []
-    city: dict[str, Any] = index[CITY_PART]
-    out: list[dict[str, Any]] = []
-    for entry in city.get("tiles", []):
-        tile = dict(entry)
-        tile["path"] = folder / str(entry["file"])
-        tile["sources_path"] = folder / str(entry["sources"]["file"])
-        out.append(tile)
-    return sorted(out, key=lambda t: (int(t["j"]), int(t["i"])))

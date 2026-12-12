@@ -8,7 +8,6 @@ is shown to fail on a copy of a set with one cut point moved."""
 
 from __future__ import annotations
 
-import hashlib
 import json
 import shutil
 import subprocess
@@ -29,16 +28,16 @@ def sets_with_joined_files() -> list[Path]:
     found: list[Path] = []
     if not BAKED.is_dir():
         return found
-    for index in sorted(BAKED.glob("*/index.json")):
-        data = json.loads(index.read_text(encoding="utf-8"))
-        joined = BAKED / f"{index.parent.name}.city.parquet"
+    for path in sorted(BAKED.glob("*/set.json")):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        joined = BAKED / f"{path.parent.name}.city.parquet"
         if data.get("mode") == "point" and "city" in data and joined.is_file():
-            found.append(index.parent)
+            found.append(path.parent)
     return found
 
 
 def merged_dump(path: Path) -> dict[str, str]:
-    """The viewer's merged dump of a file or a set's index, per layer name."""
+    """The viewer's merged dump of a file or a set's `set.json`, per layer name."""
     result = subprocess.run(
         [NODE, str(REPO / "viewer" / "tools" / "dump.mjs"), "--merged", str(path)],
         capture_output=True,
@@ -79,7 +78,7 @@ def differences(set_dump: dict[str, str], file_dump: dict[str, str]) -> list[str
 @pytest.mark.parametrize("folder", sets_with_joined_files(), ids=lambda p: p.name)
 def test_same_lines_as_the_joined_file(folder: Path) -> None:
     """Scenario: Same lines as the joined file."""
-    set_dump = merged_dump(folder / "index.json")
+    set_dump = merged_dump(folder / "set.json")
     file_dump = merged_dump(BAKED / f"{folder.name}.city.parquet")
     assert differences(set_dump, file_dump) == []
 
@@ -93,9 +92,7 @@ def test_a_moved_cut_point_is_found(tmp_path: Path) -> None:
     folder = folders[0]
     copy = tmp_path / folder.name
     shutil.copytree(folder, copy)
-    index = json.loads((copy / "index.json").read_text(encoding="utf-8"))
-    for entry in index["city"]["tiles"]:
-        path = copy / entry["file"]
+    for path in sorted((copy / "tiles").glob("*.city.parquet")):
         city = read_city(path)
         layer = city.layers.get("segments")
         if layer is None or "cut_end" not in layer.columns:
@@ -108,12 +105,8 @@ def test_a_moved_cut_point_is_found(tmp_path: Path) -> None:
         layer.y[last] += 1
         layer.x[last] += 1
         write_city(path, city.header, list(city.layers.values()))
-        data = path.read_bytes()
-        entry["bytes"] = len(data)
-        entry["sha256"] = hashlib.sha256(data).hexdigest()
         break
-    (copy / "index.json").write_text(json.dumps(index), encoding="utf-8")
     problems = differences(
-        merged_dump(copy / "index.json"), merged_dump(BAKED / f"{folder.name}.city.parquet")
+        merged_dump(copy / "set.json"), merged_dump(BAKED / f"{folder.name}.city.parquet")
     )
     assert problems and any("segments" in p for p in problems)

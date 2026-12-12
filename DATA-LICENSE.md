@@ -39,14 +39,16 @@ every area in `data/baked/grid/<strip>/`). Every tile (`<i>_<j>.city.parquet`) i
 database under ODbL 1.0 on its own.
 
 - Each tile carries its own credit line, built from the sources of its own features, and the
-  licence identifier `ODbL-1.0` in its header. The set's `index.json` repeats each tile's
-  credit line and the datasets it names; the side file beside each tile
+  licence identifier `ODbL-1.0` in its header; the side file beside each tile
   (`<i>_<j>.sources.parquet`) names the sources of each of its features.
-- A set is handed on with its `NOTICE.txt` and `index.json`. The notice holds the ODbL notice
+- A set is handed on with its `NOTICE.txt` and `set.json`. The notice holds the ODbL notice
   with its link, each source dataset with its licence and the features it is the source of
-  in the tiles, the Overture release, the boxes of the fetched data, and how the tiles were
-  made.
-- A tile handed on alone goes with the notice of its set (or of its strip).
+  in the tiles, the Overture release, the box of the fetched data, and how the tiles were
+  made. The grid tiles of all areas have one `NOTICE.txt` and one `set.json` in
+  `data/baked/grid/`: the notice credits every release and every dataset ever baked into the
+  grid, with its licence and credit, and counts no feature, since tiles of different
+  releases may lie side by side and each tile's header says which release it comes from.
+- A tile handed on alone goes with the notice of its set (or of the grid).
 - Everything said above of a city file holds for a tile: it is never encrypted or locked,
   and whoever shows a map drawn from tiles gives the credit lines of the tiles shown.
 
@@ -66,14 +68,16 @@ file, and each of its elevation sources keeps its own licence.
   use, the U.S. Geological Survey's credit page, the licence of the Copernicus DEM, the
   Environment Agency's page of its LIDAR terrain model of England), with the page each
   wording follows.
-- Beside a set's `index.json` the tool writes `terrain.NOTICE.txt`, covering every terrain
-  tile the index lists, and beside a joined terrain file `<area>.terrain.NOTICE.txt`: each
-  source with its licence, credit, kind and point count (each point counted once), anything
+- Beside a point set's `set.json` the tool writes `terrain.NOTICE.txt`, covering every
+  terrain tile of the set, and beside a joined terrain file `<area>.terrain.NOTICE.txt`:
+  each source with its licence, credit, kind and point count (each point counted once), anything
   else its licence asks (for the Copernicus DEM: the sentence that the Copernicus
   organisations incur no liability, and that later users are bound by the same
   obligations), the provider and the date of the fetch, the tiles and the area's box, and
-  how the files were made. A terrain tile is handed on with its set's terrain notice, a
-  joined terrain file with its own notice next to it.
+  how the files were made. The terrain tiles of the grid have one `terrain.NOTICE.txt` in
+  `data/baked/grid/` for all strips, crediting every source of its `set.json` with no point
+  count. A terrain tile is handed on with its set's terrain notice, a joined terrain file
+  with its own notice next to it.
 - A map shown with terrain credits the city files' sources and the terrain files' sources,
   where the people who see it look for credits.
 

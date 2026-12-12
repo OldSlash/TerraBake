@@ -4,7 +4,6 @@ synthetic fetches. No real map data."""
 
 from __future__ import annotations
 
-import hashlib
 import json
 import shutil
 from collections import Counter
@@ -21,8 +20,17 @@ from citybake.tiles.join import JoinedLayer, join_layer
 from citybake.tiles.tiling import AreaLayer, TileResult
 from citybake_cli.bake import load_attribution
 from citybake_cli.main import main
+from citybake_cli.tile_set import (
+    CITY_PART,
+    COMMON_FIELDS,
+    SOURCES,
+    read_sources,
+    set_part,
+    write_set,
+)
 from citymap import LayerArrays, read_city
 from seam_checks import canonical, coverage, file_hashes
+from set_files import read_set_json, tile_file, tile_files, tiles_of
 from tile_bake_fixture import (
     REPO,
     TOKYO,
@@ -70,8 +78,8 @@ def segment_layer(
 
 
 def tiles_around(first: int, last: int) -> list[tuple[int, int]]:
-    """The tiles from (first, first) to (last, last), by j, then i, as a set's index lists
-    them."""
+    """The tiles from (first, first) to (last, last), by j, then i, the order of a set's
+    tiles."""
     return [(i, j) for j in range(first, last + 1) for i in range(first, last + 1)]
 
 
@@ -255,7 +263,7 @@ def tokyo(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
         "baked": baked,
         "folder": folder,
         "set_before": before,
-        "index": json.loads((folder / "index.json").read_text(encoding="utf-8")),
+        "set": read_set_json(folder),
         "city": read_city(baked / "tokyo.city.parquet"),
         "report": json.loads((baked / "tokyo.report.json").read_text(encoding="utf-8")),
         "notice": (baked / "tokyo.NOTICE.txt").read_text(encoding="utf-8"),
@@ -263,8 +271,14 @@ def tokyo(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
     }
 
 
-def tiles_of(setup: dict[str, Any]) -> list[Any]:
-    return [read_city(setup["folder"] / e["file"]) for e in setup["index"]["city"]["tiles"]]
+def cities_of(folder: Path) -> list[Any]:
+    """Every city tile of a set's or strip's folder, read."""
+    return [read_city(path) for path in tile_files(folder)]
+
+
+def features_in(folder: Path, name: str) -> int:
+    """The features of a layer in every city tile of a folder."""
+    return sum(c.layers[name].feature_count for c in cities_of(folder) if name in c.layers)
 
 
 def test_join_after_a_bake(tokyo: dict[str, Any]) -> None:
@@ -289,7 +303,7 @@ def test_joined_test_area(tokyo: dict[str, Any]) -> None:
 def test_buildings_of_a_set(tokyo: dict[str, Any]) -> None:
     """Scenario: Buildings of a set."""
     in_tiles: Counter[Any] = Counter()
-    for city in tiles_of(tokyo):
+    for city in cities_of(tokyo["folder"]):
         if "buildings" in city.layers:
             in_tiles.update(canonical(r) for r in rows_of(city.layers["buildings"]))
     joined_rows = Counter(canonical(r) for r in rows_of(tokyo["city"].layers["buildings"]))
@@ -317,7 +331,12 @@ def test_counts_of_a_joined_file(tokyo: dict[str, Any]) -> None:
     features = {name: layer.feature_count for name, layer in city.layers.items()}
     assert first_source_counts(tokyo["notice"]) == features
     table, attribution = load_attribution()
-    in_tiles = {d for e in tokyo["index"]["city"]["tiles"] for d in e["datasets"]}
+    in_tiles = {
+        d
+        for i, j in tiles_of(tokyo["folder"])
+        for s in read_sources(tile_file(tokyo["folder"], i, j, SOURCES))
+        for d in (*s.datasets, *([s.first_dataset] if s.first_dataset else []))
+    }
     datasets = [d for d in table if d in in_tiles]
     assert datasets == ["OpenStreetMap", "Microsoft ML Buildings"]
     line = attribution_line(
@@ -331,21 +350,19 @@ def test_counts_of_a_joined_file(tokyo: dict[str, Any]) -> None:
 def test_pieces_accounted_for(tokyo: dict[str, Any]) -> None:
     """Scenario: Pieces accounted for."""
     report = tokyo["report"]["layers"]
-    tiles = tokyo["index"]["city"]["tiles"]
     for name in ("segments", "water_lines", "walls"):
         if name not in report:
             continue
         entry = report[name]
-        in_tiles = sum(e["features"].get(name, 0) for e in tiles)
+        in_tiles = features_in(tokyo["folder"], name)
         assert entry["features_in_tiles"] == in_tiles, name
         assert entry["features_in_tiles"] - entry["pieces_joined_away"] == entry["written"], name
         assert entry["written"] == tokyo["city"].layers[name].feature_count, name
         assert entry["adds_up"], name
     assert report["segments"]["pieces_joined_away"] > 0
-    assert (
-        tokyo["report"]["joined_from"]["index_sha256"]
-        == hashlib.sha256((tokyo["folder"] / "index.json").read_bytes()).hexdigest()
-    )
+    joined_from = tokyo["report"]["joined_from"]
+    assert joined_from["folder"] == "tokyo" and "index_sha256" not in joined_from
+    assert joined_from["tiles"] == len(tiles_of(tokyo["folder"]))
 
 
 def test_joined_ids(tokyo: dict[str, Any]) -> None:
@@ -370,7 +387,16 @@ def test_joined_ids(tokyo: dict[str, Any]) -> None:
 def test_lines_of_the_set_joined(tokyo: dict[str, Any]) -> None:
     """The 5 km road across six tiles and two chunks, and the viaduct, come back whole."""
     segments = rows_of(tokyo["city"].layers["segments"])
-    (road_row,) = [r for r in segments if r.parts == [[(-25_000, 5_000), (25_000, 5_000)]]]
+    # along a parallel, the road bends by about 0.35 m in the anchor's projection, and keeps
+    # the vertices of its edges crossing the lattice of `reach_m`
+    (road_row,) = [
+        r
+        for r in segments
+        if len(r.parts) == 1
+        and r.parts[0][0] == (-25_000, 5_000)
+        and r.parts[0][-1] == (25_000, 5_000)
+        and all(abs(y - 5_000) <= 5 for _, y in r.parts[0])
+    ]
     assert road_row.columns["line_key"] is None and road_row.columns["cut_end"] == 0
     (viaduct,) = [r for r in segments if r.parts == [[(-3_000, 15_000), (3_000, 15_000)]]]
     assert viaduct.zs == [65, 65] and viaduct.spans[0][0] == 1  # a bridge at 6.5 m
@@ -415,14 +441,15 @@ def test_no_set(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     )
     assert code == 1
     err = capsys.readouterr().err
-    assert "area nowhere" in err and "bake it first" in err
+    assert "area nowhere" in err and "bake it with `citybake bake nowhere`" in err
     assert not (tmp_path / "baked" / "nowhere.city.parquet").exists()
 
 
 def test_tile_changed_since_baking(
     tokyo: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Scenario: Tile changed since baking."""
+    """Scenario: Tile changed since baking: a byte of a tile changed, which the checksum of
+    its row group catches; the join is refused naming the area and the tile."""
     data = tmp_path / "data"
     shutil.copytree(tokyo["folder"], data / "baked" / "tokyo")
     tile = data / "baked" / "tokyo" / "tiles" / "0_0.city.parquet"
@@ -433,7 +460,7 @@ def test_tile_changed_since_baking(
     code = main(["join", "tokyo", "--data-dir", str(data), "--settings", str(REPO / "bake.toml")])
     assert code == 1
     err = capsys.readouterr().err
-    assert "tile 0_0" in err and "changed since the bake" in err
+    assert "area tokyo" in err and "tile 0_0" in err
     assert sorted(p.name for p in (data / "baked").iterdir()) == ["tokyo"]  # nothing written
 
 
@@ -444,15 +471,35 @@ def test_another_tool_version_refused(
     data = tmp_path / "data"
     folder = data / "baked" / "tokyo"
     shutil.copytree(tokyo["folder"], folder)
-    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
-    index["city"]["tool"]["version"] = "0.0.1"
-    (folder / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    held = read_set_json(folder)
+    held["city"]["tool"]["version"] = "0.0.1"
+    write_set(folder, held)
     capsys.readouterr()
     code = main(["join", "tokyo", "--data-dir", str(data), "--settings", str(REPO / "bake.toml")])
     assert code == 1
     err = capsys.readouterr().err
     assert "area tokyo" in err and "0.0.1" in err
     assert not (data / "baked" / "tokyo.city.parquet").exists()
+
+
+def test_move_stopped_halfway(
+    tokyo: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Scenario: Move stopped halfway: the set's city part taken out of `set.json` as the bake
+    takes it out before it moves the files, the files left in place, is refused, saying to
+    bake again."""
+    data = tmp_path / "data"
+    folder = data / "baked" / "tokyo"
+    shutil.copytree(tokyo["folder"], folder)
+    held = read_set_json(folder)
+    set_part(folder, {k: v for k, v in held.items() if k in COMMON_FIELDS}, CITY_PART, None)
+    assert tile_files(folder)  # the tiles are there
+    capsys.readouterr()
+    code = main(["join", "tokyo", "--data-dir", str(data), "--settings", str(REPO / "bake.toml")])
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "area tokyo" in err and "bake it with `citybake bake tokyo`" in err
+    assert sorted(p.name for p in (data / "baked").iterdir()) == ["tokyo"]  # nothing written
 
 
 # ------------------------------------------------------------------ the join in the bake
@@ -510,8 +557,8 @@ def test_joined_file_with_the_tiles_kept(tmp_path: Path) -> None:
     baked = setup["data"] / "baked"
     assert (baked / "small.city.parquet").is_file()
     assert len(list((baked / "small" / "tiles").glob("*.city.parquet"))) == 4
-    index = json.loads((baked / "small" / "index.json").read_text(encoding="utf-8"))
-    assert index["city"]["output"] == {"join": True, "keep_tiles": True}
+    held = read_set_json(baked / "small")
+    assert held["city"]["output"] == {"join": True, "keep_tiles": True}
     report = json.loads((baked / "small.report.json").read_text(encoding="utf-8"))
     assert report["tile_set_report"]["set"]["tiles"] == 4
 
@@ -534,21 +581,21 @@ def test_tiles_not_kept(tmp_path: Path) -> None:
 
 
 def fake_terrain(folder: Path) -> dict[str, str]:
-    """Terrain files and a terrain part of the index, as the terrain bake writes them."""
+    """Terrain files and a terrain part of `set.json`, as the terrain bake writes them."""
     tiles = folder / "tiles"
     tiles.mkdir(parents=True, exist_ok=True)
     (tiles / "0_0.terrain.parquet").write_bytes(b"terrain tile")
     (folder / "terrain.NOTICE.txt").write_text("terrain notice\n", encoding="utf-8")
     (folder / "terrain.report.json").write_text("{}\n", encoding="utf-8")
-    index = {
+    held = {
         "mode": "point",
         "system": GRID.system(),
         "anchor": list(TOKYO),
         "size_m": 1000.0,
         "unit_m": 0.1,
-        "terrain": {"provider": "synthetic", "tiles": [{"i": 0, "j": 0}]},
+        "terrain": {"provider": "synthetic"},
     }
-    (folder / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    write_set(folder, held)
     return file_hashes(folder, ["*terrain*"])
 
 
@@ -559,9 +606,16 @@ def test_terrain_tiles_stay(tmp_path: Path) -> None:
     terrain = fake_terrain(folder)
     assert bake_small(setup) == 0
     assert file_hashes(folder, ["*terrain*"]) == terrain
-    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
-    assert index["terrain"] == {"provider": "synthetic", "tiles": [{"i": 0, "j": 0}]}
-    assert "city" not in index
+    held = read_set_json(folder)
+    assert held["terrain"] == {"provider": "synthetic"}
+    assert "city" not in held
+    assert {k: held[k] for k in COMMON_FIELDS} == {
+        "mode": "point",
+        "system": GRID.system(),
+        "anchor": list(TOKYO),
+        "size_m": 1000.0,
+        "unit_m": 0.1,
+    }
     assert sorted(p.name for p in (folder / "tiles").iterdir()) == ["0_0.terrain.parquet"]
     assert not (folder / "NOTICE.txt").exists() and not (folder / "report.json").exists()
     assert (setup["data"] / "baked" / "small.city.parquet").is_file()
@@ -610,13 +664,36 @@ def test_join_of_a_grid_area(tmp_path: Path) -> None:
     assert main(["join", "grid-small", "--data-dir", str(data), "--settings", str(path)]) == 0
     city = read_city(data / "baked" / "grid-small.city.parquet")
     assert city.header["tile_grid"] == {"mode": "grid", "strip": 139, "size_m": 1000.0}
-    index = json.loads((data / "baked" / "grid" / "139" / "index.json").read_text("utf-8"))
+    strip = data / "baked" / "grid" / "139"
+    places = tiles_of(strip)
     n = 1000.0
-    i = [e["i"] for e in index["city"]["tiles"]]
-    j = [e["j"] for e in index["city"]["tiles"]]
+    i = [t[0] for t in places]
+    j = [t[1] for t in places]
     assert city.header["extent_m"] == [min(i) * n, min(j) * n, (max(i) + 1) * n, (max(j) + 1) * n]
-    in_tiles = sum(e["features"].get("buildings", 0) for e in index["city"]["tiles"])
+    in_tiles = features_in(strip, "buildings")
     assert city.layers["buildings"].feature_count == in_tiles > 0
+    report = json.loads((data / "baked" / "grid-small.report.json").read_text("utf-8"))
+    assert report["joined_from"]["folder"] == "grid/139"
+    assert report["joined_from"]["tiles"] == len(places)
+
+
+def test_grid_tile_missing(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Scenario: Grid tile missing: one tile of the area's outline removed from its strip."""
+    settings = shipped_settings(tiles=GRID_TILES)
+    the_area = area("grid-small", TOKYO, 2000)
+    data = fetched(tmp_path, [the_area], rich_rows(PLACE), settings=settings)
+    bake_into(data, "grid-small", the_area, data / "baked", settings)
+    strip = data / "baked" / "grid" / "139"
+    i, j = tiles_of(strip)[0]
+    tile_file(strip, i, j).unlink()
+    before = file_hashes(data / "baked", ["*"])
+    path = settings_file(tmp_path / "bake.toml", tiles=GRID_TILES)
+    capsys.readouterr()
+    assert main(["join", "grid-small", "--data-dir", str(data), "--settings", str(path)]) == 1
+    err = capsys.readouterr().err
+    assert "area grid-small" in err and f"tile {i}_{j}" in err and "missing" in err
+    assert file_hashes(data / "baked", ["*"]) == before  # nothing written
+    assert not (data / "baked" / "grid-small.city.parquet").exists()
 
 
 WEST = (135.3, 34.7)
@@ -624,8 +701,9 @@ EAST = (135.6, 34.7)
 
 
 def test_tiles_not_kept_in_a_strip(tmp_path: Path) -> None:
-    """In grid mode the tiles another area lists stay in the strip; the strip's index and
-    notice then name that area alone."""
+    """In grid mode a bake with `join` and without `keep_tiles` removes no tile: the grid's
+    tiles are shared by every area. The grid's one `set.json` and notice describe all its
+    tiles and list no area; a strip folder holds tiles alone."""
     settings = shipped_settings(tiles=GRID_TILES)
     rows = rich_rows(Place(WEST))
     rows["building"] += [
@@ -646,14 +724,17 @@ def test_tiles_not_kept_in_a_strip(tmp_path: Path) -> None:
     west_tiles = file_hashes(strip, ["*.city.parquet"])
     assert main(["bake", "east", *common, "--settings", str(drop)]) == 0
     assert (data / "baked" / "east.city.parquet").is_file()
-    assert file_hashes(strip, ["*.city.parquet"]) == west_tiles
-    index = json.loads((strip / "index.json").read_text(encoding="utf-8"))
-    assert sorted(index["city"]["areas"]) == ["west"]
-    assert len(index["city"]["tiles"]) == len(west_tiles)
-    notice = (strip / "NOTICE.txt").read_text(encoding="utf-8")
-    assert "Area west" in notice and "Area east" not in notice
-    assert not (data / "baked" / "grid" / "east.report.json").exists()
-    assert (data / "baked" / "grid" / "west.report.json").exists()
+    after = file_hashes(strip, ["*.city.parquet"])
+    assert {name: after[name] for name in west_tiles} == west_tiles
+    assert len(after) > len(west_tiles)  # the east area's tiles stay too
+    assert not (strip / "set.json").exists() and not (strip / "NOTICE.txt").exists()
+    grid = data / "baked" / "grid"
+    held = read_set_json(strip)
+    assert sorted(held) == ["city", "mode", "size_m", "unit_m"]
+    assert sorted(held["city"]) == ["datasets", "releases"]
+    notice = (grid / "NOTICE.txt").read_text(encoding="utf-8")
+    assert "Area west" not in notice and "Area east" not in notice
+    assert (grid / "east.report.json").exists() and (grid / "west.report.json").exists()
 
 
 # --------------------------------------------------------------- credits of merged polygons

@@ -4,16 +4,19 @@
 checks it, credits the joined features, writes the files, and after a bake with
 `[output] join` and without `keep_tiles` removes the set's city files.
 
-Where the tiles are: in point mode the area's set `data/baked/<area>/`; in grid mode the strip
-folder whose index lists the area (`data/baked/grid/<strip>/`), and only the area's own tiles
-there. The mode is `[tiles] mode` of the bake settings.
+Where the tiles are: in point mode every city tile of the area's set folder
+`data/baked/<area>/tiles/`; in grid mode the tiles of the area's outline, from its area file
+and the tile edge of the grid's `set.json`, in the one strip folder (`data/baked/grid/<strip>/`)
+they lie in. The mode is `[tiles] mode` of the bake settings. No file lists the tiles.
 
 Before anything is written the join refuses, naming the area and the cause: an area without a
-set; grid tiles of the area in more than one strip; a set baked by another tool version; a
-tile or side file that is missing or whose SHA-256 differs from the index; a tile whose header
-names another tile, system, release, tile header settings or tool version than the index; a
-block edge that is not a whole number of tile edges; and with `--ids` a tile without its id
-file. The join changes and removes no tile.
+set, or a point set whose `set.json` has no city part (a bake stopped while its files moved);
+grid tiles of the area in more than one strip; a tile of the area's outline that is missing; a
+set baked by another tool version; a tile or side file that is missing or damaged; a tile
+whose header names another tile or system, or another release or tile header settings than
+the set's (a point set's `set.json`, the first tile of a grid area); a block edge that is not
+a whole number of tile edges; and with `--ids` a tile without its id file. The join changes
+and removes no tile.
 
 The joined file's header: no `tile`; `tile_grid` (mode, strip in grid mode, tile edge);
 `extent_m` the smallest rectangle of whole tiles holding the set's tiles; `box` the smallest box
@@ -51,7 +54,6 @@ every run, the bytes of the join with every tile in memory.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import pickle
@@ -78,7 +80,7 @@ from citybake.pipeline import (
     credit_of,
     credited,
 )
-from citybake.settings import BakeSettings
+from citybake.settings import BakeSettings, TileSettings
 from citybake.tiles import TileGrid, edge_units
 from citybake.tiles.join import (
     Edge,
@@ -93,6 +95,7 @@ from citybake.tiles.join import (
 from citybake.tiles.tiling import LINE_LAYERS, POLYGON_LAYERS
 from citybake.timing import StepTimer
 from citybake_cli import __version__
+from citybake_cli.areas import Area, area_tiles, load_area
 from citybake_cli.errors import CliError
 from citybake_cli.fetch import measuring_pool
 from citybake_cli.process_memory import process_memory
@@ -102,26 +105,26 @@ from citybake_cli.tile_bake import (
     TOOL,
     SourceTotals,
     layer_code,
-    strip_notice,
 )
 from citybake_cli.tile_set import (
     CITY,
     CITY_PART,
-    GRID,
+    COMMON_FIELDS,
     IDS,
-    INDEX,
     NOTICE,
     REPORT,
     SOURCES,
     TILES,
+    grid_folder,
     grid_report,
-    other_parts,
-    read_index,
+    read_set,
     read_sources,
     relative_tile,
     set_folder,
+    set_part,
+    strip_folder,
+    tile_places,
     tile_stem,
-    write_index,
 )
 from citymap import (
     CityFile,
@@ -140,6 +143,7 @@ from citymap.schema import (
     layer_name,
     off_ground_cut_ends,
 )
+from citymap.writer import file_header
 
 FIRST_BY_ID = "the first source of its piece of smallest Overture id, from the tiles' id files"
 FIRST_BY_TILE = (
@@ -153,14 +157,14 @@ FIRST_BY_TILE = (
 
 @dataclass
 class TileSet:
-    """The tiles of one area as its set's or strip's index lists them."""
+    """The tiles of one area: its point set's folder, or its outline's tiles in a strip."""
 
     key: str
     name: str
     mode: str
     folder: Path
-    index: dict[str, Any]
-    index_sha256: str
+    home: Path
+    data: dict[str, Any]
     city: dict[str, Any]
     entries: list[dict[str, Any]]
     grid: TileGrid
@@ -170,7 +174,7 @@ class TileSet:
 
     @property
     def strip(self) -> int | None:
-        return None if self.mode == "point" else int(self.index["strip"])
+        return None if self.mode == "point" else int(self.grid.strip)  # pyright: ignore[reportArgumentType]
 
     def tile_path(self, entry: Mapping[str, Any], suffix: str = CITY) -> Path:
         return self.folder / relative_tile(self.mode, int(entry["i"]), int(entry["j"]), suffix)
@@ -183,108 +187,110 @@ class TileSet:
             return self.folder.name
 
 
-def _grid_of(index: Mapping[str, Any], where: str) -> TileGrid:
+def _entries(places: Sequence[tuple[int, int]]) -> list[dict[str, Any]]:
+    return [{"i": i, "j": j} for i, j in sorted(places, key=lambda t: (t[1], t[0]))]
+
+
+def _run_report(path: Path) -> dict[str, Any]:
+    """A bake's report beside its set, or nothing when there is none."""
     try:
-        if index["mode"] == "point":
-            grid = TileGrid.point(index["anchor"], index["size_m"], index["unit_m"])
-        else:
-            grid = TileGrid.grid(int(index["strip"]), index["size_m"], index["unit_m"])
-    except (KeyError, TypeError, ValueError, CitybakeError) as error:
-        raise CliError(f"{where}: the index does not describe its tiles: {error}") from error
-    if grid.system() != index.get("system"):
-        raise CliError(f"{where}: the index's system differs from the system of its tiles")
-    return grid
+        report = json.loads(path.read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        return {}
+    return report if isinstance(report, dict) else {}  # pyright: ignore[reportUnknownVariableType]
 
 
-def _index_sha256(folder: Path) -> str:
-    return hashlib.sha256((folder / INDEX).read_bytes()).hexdigest()
-
-
-def _by_tile(entries: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    return sorted((dict(e) for e in entries), key=lambda e: (int(e["j"]), int(e["i"])))
-
-
-def find_set(baked: Path, key: str, mode: str) -> TileSet:
-    """The tiles of an area: its point set, or its tiles in the one strip folder that lists
-    it. Refuses an area without them, and grid tiles in more than one strip."""
+def find_set(baked: Path, key: str, mode: str, area: Area | None = None) -> TileSet:
+    """The tiles of an area: every city tile of its point set's folder, or the tiles of its
+    outline (`area`) in the one strip they lie in. Refuses an area without them, a point set
+    whose `set.json` has no city part, grid tiles in more than one strip and a tile of the
+    outline that is missing."""
     if mode == "point":
         folder = set_folder(baked, key)
-        index = read_index(folder)
-        if index is None or CITY_PART not in index:
+        data = read_set(folder)
+        if data is None or CITY_PART not in data:
             raise CliError(
-                f"area {key} has no tile set in {folder}; bake it first with `citybake bake {key}`"
+                f"area {key} has no tile set in {folder}, or its bake was stopped while its "
+                f"files moved; bake it with `citybake bake {key}`"
             )
-        city: dict[str, Any] = index[CITY_PART]
-        area: dict[str, Any] = city.get("area") or {}
+        places = tile_places(folder, "point")
+        if not places:
+            raise CliError(f"area {key}: {folder} holds no city tile; bake it again")
+        report = _run_report(folder / REPORT)
+        city: dict[str, Any] = data[CITY_PART]
+        grid = _grid_of(data, f"area {key}")
         return TileSet(
             key=key,
-            name=str(area.get("name", key)),
+            name=str(report.get("name", key)),
             mode="point",
             folder=folder,
-            index=index,
-            index_sha256=_index_sha256(folder),
+            home=folder,
+            data=data,
             city=city,
-            entries=_by_tile(city.get("tiles", [])),
-            grid=_grid_of(index, f"area {key}"),
-            box=list(city.get("box", [])),
+            entries=_entries(places),
+            grid=grid,
+            box=[float(v) for v in (report.get("set") or {}).get("fetched_box", [])],
             margin_m=float(city.get("margin_m", 0.0)),
             chunk=int(city.get("chunk", 0)),
         )
-    root = baked / GRID
-    found: list[tuple[int, Path, dict[str, Any]]] = []
-    if root.is_dir():
-        for path in sorted(root.glob("*/" + INDEX)):
-            index = read_index(path.parent)
-            if index is None:
-                continue
-            part: dict[str, Any] = index.get(CITY_PART) or {}
-            if key in (part.get("areas") or {}):
-                found.append((int(index["strip"]), path.parent, index))
-    if not found:
+    root = grid_folder(baked)
+    data = read_set(root)
+    if data is None or CITY_PART not in data:
         raise CliError(
             f"area {key} has no grid tiles in {root}; bake it first with `citybake bake {key}`"
         )
+    if area is None:
+        raise CliError(f"area {key}: a grid join takes the area's tiles from its outline")
+    found = area_tiles(
+        area, TileSettings(mode="grid", size_m=float(data["size_m"])), float(data["unit_m"])
+    )
     if len(found) > 1:
-        found.sort(key=lambda f: f[0])
-        strips = " and ".join(str(strip) for strip, _, _ in found)
-        folders = ", ".join(str(folder) for _, folder, _ in found)
+        strips = " and ".join(str(g.strip) for g, _ in found)
         raise CliError(
-            f"area {key}: its grid tiles lie in strips {strips} ({folders}); a join takes the "
-            "tiles of one strip only"
+            f"area {key}: its grid tiles lie in strips {strips}; a join takes the tiles of "
+            "one strip only"
         )
-    strip, folder, index = found[0]
-    city = index[CITY_PART]
-    entry: dict[str, Any] = city["areas"][key]
-    own = {(int(i), int(j)) for i, j in entry.get("tiles", [])}
-    entries = [e for e in city.get("tiles", []) if (int(e["i"]), int(e["j"])) in own]
-    if len(entries) != len(own):
-        raise CliError(
-            f"area {key}: the index of strip {strip} in {folder} lists tiles of the area that "
-            "it does not describe; bake the area again"
-        )
+    grid, places = found[0]
+    strip = int(grid.strip)  # pyright: ignore[reportArgumentType]
+    folder = strip_folder(baked, strip)
+    for i, j in places:
+        if not (folder / relative_tile("grid", i, j)).is_file():
+            raise CliError(
+                f"area {key}: tile {tile_stem(i, j)} of the area's outline is missing "
+                f"({folder / relative_tile('grid', i, j)}); bake the area again"
+            )
+    first_i, first_j = min(places, key=lambda t: (t[1], t[0]))
+    first, _ = file_header((folder / relative_tile("grid", first_i, first_j)).read_bytes())
+    report = _run_report(grid_report(baked, key))
     return TileSet(
         key=key,
-        name=str(entry.get("name", key)),
+        name=area.name,
         mode="grid",
         folder=folder,
-        index=index,
-        index_sha256=_index_sha256(folder),
-        city=city,
-        entries=_by_tile(entries),
-        grid=_grid_of(index, f"area {key}, strip {strip}"),
-        box=list(entry.get("box", [])),
-        margin_m=float(entry.get("margin_m", 0.0)),
-        chunk=int(entry.get("chunk", 0)),
+        home=root,
+        data=data,
+        city={name: first.get(name) for name in ("release", "settings", "tool")},
+        entries=_entries(places),
+        grid=grid,
+        box=[float(v) for v in (report.get("set") or {}).get("fetched_box", [])],
+        margin_m=float((report.get("set") or {}).get("margin_m", 0.0)),
+        chunk=int((report.get("set") or {}).get("chunk", 0)),
     )
 
 
-def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+def _grid_of(data: Mapping[str, Any], where: str) -> TileGrid:
+    try:
+        grid = TileGrid.point(data["anchor"], data["size_m"], data["unit_m"])
+    except (KeyError, TypeError, ValueError, CitybakeError) as error:
+        raise CliError(f"{where}: set.json does not describe its tiles: {error}") from error
+    if grid.system() != data.get("system"):
+        raise CliError(f"{where}: the system of set.json differs from the system of its tiles")
+    return grid
 
 
 def check_set(tiles: TileSet) -> None:
-    """Refuse a set of another tool version, a missing tile or side file and one whose
-    SHA-256 differs from the index, and a block edge that is not a whole number of tiles."""
+    """Refuse a set of another tool version, a missing tile or side file, and a block edge
+    that is not a whole number of tiles."""
     tool: dict[str, Any] = tiles.city.get("tool") or {}
     if tool.get("version") != __version__:
         raise CliError(
@@ -293,25 +299,20 @@ def check_set(tiles: TileSet) -> None:
             f"citybake {__version__}; bake the area again"
         )
     if not tiles.entries:
-        raise CliError(f"area {tiles.key}: the index in {tiles.folder} lists no tile")
+        raise CliError(f"area {tiles.key}: {tiles.folder} holds no city tile")
     for entry in tiles.entries:
         stem = tile_stem(int(entry["i"]), int(entry["j"]))
-        for path, digest, what in (
-            (tiles.tile_path(entry), entry["sha256"], "tile"),
-            (tiles.tile_path(entry, SOURCES), entry["sources"]["sha256"], "the side file of tile"),
+        for path, what in (
+            (tiles.tile_path(entry), "tile"),
+            (tiles.tile_path(entry, SOURCES), "the side file of tile"),
         ):
             if not path.is_file():
                 raise CliError(
                     f"area {tiles.key}: {what} {stem} is missing ({path}); bake the area again"
                 )
-            if _sha256(path) != digest:
-                raise CliError(
-                    f"area {tiles.key}: {what} {stem} ({path}) has changed since the bake: its "
-                    f"SHA-256 differs from the index in {tiles.folder}; bake the area again"
-                )
     settings: dict[str, Any] = tiles.city.get("settings") or {}
-    unit = float(tiles.index["unit_m"])
-    size = float(tiles.index["size_m"])
+    unit = float(tiles.data["unit_m"])
+    size = float(tiles.data["size_m"])
     block = settings.get("block_m")
     try:
         whole = edge_units(float(block), unit) % edge_units(size, unit) == 0  # pyright: ignore[reportArgumentType]
@@ -357,7 +358,7 @@ def _layer_rows(city: CityFile) -> dict[int, int]:
 
 @dataclass
 class ReadTile:
-    """One tile as read and checked: its index entry, the file (whole or the layers asked
+    """One tile as read and checked: its place, the file (whole or the layers asked
     for), its rows per layer code, its sources per layer code in row order, and its ids per
     layer name when it has an id file."""
 
@@ -376,14 +377,18 @@ def read_tile(
     columns: Collection[str] | None = None,
 ) -> ReadTile:
     """One tile read (all layers, or the given layers and columns) and checked against the
-    index: its tile, system, release, tile header settings and tool version, its side file
+    set: its tile, system, release, tile header settings and tool version, its side file
     of sources against its features, and its id file."""
     release = tiles.city.get("release")
     settings = tiles.city.get("settings")
-    system = tiles.index.get("system")
+    system = tiles.grid.system()
     i, j = int(entry["i"]), int(entry["j"])
     where = f"area {tiles.key}, tile {tile_stem(i, j)}"
-    city = read_city(tiles.tile_path(entry), layers=layers, columns=columns)
+    path = tiles.tile_path(entry)
+    try:
+        city = read_city(path, layers=layers, columns=columns)
+    except CitymapError as error:
+        raise CliError(f"{where}: cannot read {path}: {error}; bake the area again") from error
     header = city.header
     tile: dict[str, Any] = header.get("tile") or {}
     expected = tiles.grid.tile_entry(i, j)
@@ -398,7 +403,7 @@ def read_tile(
         if held != wanted:
             raise CliError(
                 f"{where}: its header gives the {what} {json.dumps(held, sort_keys=True)}, "
-                f"and the index {json.dumps(wanted, sort_keys=True)}; bake the area again"
+                f"and the set {json.dumps(wanted, sort_keys=True)}; bake the area again"
             )
     rows = _layer_rows(city)
     listed = read_sources(tiles.tile_path(entry, SOURCES))
@@ -804,7 +809,7 @@ class _Join:
         self.plan = plan
         self.spill = spill
         self.timer = timer
-        self.unit = float(tiles.index["unit_m"])
+        self.unit = float(tiles.data["unit_m"])
         self.edge = tiles.grid.edge
         self.offset: dict[int, int] = {}
         self.specs: dict[int, LayerSpec] = {}
@@ -1005,7 +1010,7 @@ def _header(
 ) -> dict[str, Any]:
     """The joined file's header (without what the writer adds)."""
     settings: dict[str, Any] = dict(tiles.city["settings"])
-    unit = float(tiles.index["unit_m"])
+    unit = float(tiles.data["unit_m"])
     grid = tiles.grid
     extent_m, _ = _extent(tiles)
     release = str(tiles.city["release"])
@@ -1096,9 +1101,8 @@ def joined_notice_text(
         f"Area {tiles.key} ({tiles.name}); box of the fetched data (west, south, east, north, "
         f"degrees): {west}, {south}, {east}, {north}",
         f"Joined from {len(tiles.entries)} tiles of {tiles.grid.size_m:g} m {place} on "
-        f"{system['ellipsoid']}, listed in {tiles.where(baked)}/{INDEX} (SHA-256 "
-        f"{tiles.index_sha256}); extent (west, south, east, north, metres): "
-        + ", ".join(f"{v:g}" for v in header["extent_m"]),
+        f"{system['ellipsoid']}, in {tiles.where(baked)}/; extent (west, south, east, north, "
+        "metres): " + ", ".join(f"{v:g}" for v in header["extent_m"]),
         "",
         "How this file was made:",
         f"- tool: {TOOL['name']} {TOOL['version']}; its source: {tool_source or 'not stated'}",
@@ -1221,7 +1225,7 @@ def build_joined(
         shutil.rmtree(partial, ignore_errors=True)
         partial.mkdir(parents=True)
         settings: dict[str, Any] = dict(tiles.city["settings"])
-        unit = float(tiles.index["unit_m"])
+        unit = float(tiles.data["unit_m"])
         _, extent_units = _extent(tiles)
         blocks = BlockGrid.over(extent_units, edge_units(float(settings["block_m"]), unit))
         spill = _Spill(partial, blocks, plan.with_ids)
@@ -1261,8 +1265,7 @@ def build_joined(
         "joined_from": {
             "mode": tiles.mode,
             **({"strip": tiles.strip} if tiles.strip is not None else {}),
-            "index": f"{tiles.where(baked)}/{INDEX}",
-            "index_sha256": tiles.index_sha256,
+            "folder": tiles.where(baked),
             "tiles": len(tiles.entries),
             "size_m": tiles.grid.size_m,
             "unit_m": tiles.grid.unit_m,
@@ -1362,10 +1365,12 @@ def join_area(
     log: Callable[[str], None] = print,
     set_report: Mapping[str, Any] | None = None,
     trace_memory: bool = False,
+    area: Area | None = None,
 ) -> tuple[Path, dict[str, Any]]:
     """Join an area's tiles under `baked` (`data/baked/`) into its joined file; return the
-    file's path and the join's report."""
-    tiles = find_set(baked, key, mode)
+    file's path and the join's report. In grid mode the tiles are those of the area's outline
+    (`area`)."""
+    tiles = find_set(baked, key, mode, area)
     joined = build_joined(
         tiles, baked, table, attribution, tool_source, write_ids, set_report, trace_memory
     )
@@ -1379,6 +1384,22 @@ def join_area(
     return path, joined.report
 
 
+def area_of_join(key: str, data_dir: Path, areas_dir: Path | None, mode: str) -> Area | None:
+    """The area a join takes its name, box and (in grid mode) tiles from: its area file in
+    `areas_dir`, else the outline its latest fetch recorded; None when there is neither."""
+    from citybake_cli.fetch import latest_fetch
+    from citybake_cli.tile_bake import area_of_fetch
+
+    areas = areas_dir if areas_dir is not None else Path("areas")
+    if (areas / f"{key}.toml").is_file():
+        return load_area(areas, key, mode)
+    try:
+        manifest = json.loads((latest_fetch(data_dir, key) / "manifest.json").read_text("utf-8"))
+        return area_of_fetch(key, manifest, None, mode)
+    except CliError, OSError, ValueError, KeyError:
+        return None
+
+
 def run_join(
     area_key: str,
     data_dir: Path,
@@ -1388,31 +1409,41 @@ def run_join(
     terrain_settings_path: Path | None = None,
     trace_memory: bool = False,
     baked_dir: Path | None = None,
+    areas_dir: Path | None = None,
 ) -> Path:
     """`citybake join <area>`: the tiles of the area in the bake settings' tile mode, the
     city tiles into the joined city file and, when the set holds terrain tiles, those into
     the joined terrain file. A set with terrain tiles and no city tiles joins its terrain.
     `baked_dir` is the folder of the tiles and the joined files, `<data_dir>/baked` by
-    default."""
+    default; `areas_dir` the folder of the area files (`areas`), whose outline gives a grid
+    area's tiles."""
     from citybake_cli.bake import load_attribution, load_settings
     from citybake_cli.terrain_join import has_terrain, join_terrain
 
     settings = load_settings(settings_path)
     baked = baked_dir if baked_dir is not None else data_dir / "baked"
-    terrain = has_terrain(baked, area_key, settings.tiles.mode)
+    mode = settings.tiles.mode
+    area = area_of_join(area_key, data_dir, areas_dir, mode)
+    if mode == "grid" and area is None:
+        raise CliError(
+            f"area {area_key}: no area file in {areas_dir or Path('areas')} and no fetch; a grid "
+            "join takes the area's tiles from its outline"
+        )
+    terrain = has_terrain(baked, area_key, mode, area)
     path: Path | None = None
-    if not terrain or _has_city(baked, area_key, settings.tiles.mode):
+    if not terrain or _has_city(baked, area_key, mode, area):
         table, attribution = load_attribution()
         path, _ = join_area(
             baked,
             area_key,
-            settings.tiles.mode,
+            mode,
             table,
             attribution,
             settings.tool_source,
             write_ids,
             log,
             trace_memory=trace_memory,
+            area=area,
         )
     if terrain:
         from citybake_cli.terrain_bake import load_source_table
@@ -1423,21 +1454,22 @@ def run_join(
         joined = join_terrain(
             baked,
             area_key,
-            settings.tiles.mode,
+            mode,
             terrain_settings,
             terrain_table,
             table_read,
             settings.tool_source,
             log,
+            area=area,
         )
         path = path or joined
     assert path is not None
     return path
 
 
-def _has_city(baked: Path, key: str, mode: str) -> bool:
+def _has_city(baked: Path, key: str, mode: str, area: Area | None = None) -> bool:
     try:
-        find_set(baked, key, mode)
+        find_set(baked, key, mode, area)
     except CliError:
         return False
     return True
@@ -1446,83 +1478,30 @@ def _has_city(baked: Path, key: str, mode: str) -> bool:
 # ----------------------------------------------------------------- tiles not kept
 
 
-def remove_city_tiles(
-    baked: Path,
-    key: str,
-    settings: BakeSettings,
-    table: Mapping[str, Credit],
-    attribution: Mapping[str, str],
-) -> None:
-    """After a join in the bake without `keep_tiles`: remove the set's city files (tiles,
-    side files, id files, notice, report) and the index's city part, keeping every other
-    file and part; a folder left empty goes too. In grid mode the strip keeps the tiles
-    other areas list, and its notice is rebuilt from them."""
-    if settings.tiles.mode == "point":
-        folder = set_folder(baked, key)
-        tiles = folder / TILES
-        if tiles.is_dir():
-            for suffix in (CITY, SOURCES, IDS):
-                for path in sorted(tiles.glob("*" + suffix)):
-                    path.unlink()
-        for name in (NOTICE, REPORT):
-            (folder / name).unlink(missing_ok=True)
-        _drop_city_part(folder)
-        for empty in (tiles, folder):
-            if empty.is_dir() and not any(empty.iterdir()):
-                empty.rmdir()
-        return
-    tile_set = find_set(baked, key, "grid")
-    folder = tile_set.folder
-    city = dict(tile_set.city)
-    areas: dict[str, Any] = dict(city.get("areas") or {})
-    mine = {(int(i), int(j)) for i, j in areas.pop(key, {}).get("tiles", [])}
-    kept = {(int(i), int(j)) for entry in areas.values() for i, j in entry.get("tiles", [])}
-    for i, j in sorted(mine - kept):
+def remove_city_tiles(baked: Path, key: str, settings: BakeSettings) -> bool:
+    """After a join in the bake without `keep_tiles`: remove a point set's city files (tiles,
+    side files, id files, notice, report) and the city part of its `set.json`, keeping every
+    other file and part; a folder left empty goes too. The grid's tiles are shared by every
+    area, and nothing lists which area a tile belongs to, so they stay. Whether tiles were
+    removed."""
+    if settings.tiles.mode != "point":
+        return False
+    folder = set_folder(baked, key)
+    tiles = folder / TILES
+    if tiles.is_dir():
         for suffix in (CITY, SOURCES, IDS):
-            (folder / relative_tile("grid", i, j, suffix)).unlink(missing_ok=True)
-    grid_report(baked, key).unlink(missing_ok=True)
-    if not areas:
-        (folder / NOTICE).unlink(missing_ok=True)
-        _drop_city_part(folder)
-        if folder.is_dir() and not any(folder.iterdir()):
-            folder.rmdir()
-        return
-    entries = [e for e in city.get("tiles", []) if (int(e["i"]), int(e["j"])) in kept]
-    city["tiles"] = entries
-    city["areas"] = dict(sorted(areas.items()))
-    city["overhang_m"] = max((float(e["overhang_m"]) for e in entries), default=0.0)
-    given = [
-        float(e["infrastructure_overhang_m"])
-        for e in entries
-        if e.get("infrastructure_overhang_m") is not None
-    ]
-    if given:
-        city["infrastructure_overhang_m"] = max(given)
-    else:
-        city.pop("infrastructure_overhang_m", None)
-    text = strip_notice(
-        folder,
-        int(tile_set.index["strip"]),
-        city,
-        tile_set.grid,
-        str(city["release"]),
-        table,
-        attribution,
-        settings,
-    )
-    (folder / NOTICE).write_text(text, encoding="utf-8", newline="\n")
-    write_index(folder, {**tile_set.index, CITY_PART: city})
-
-
-def _drop_city_part(folder: Path) -> None:
-    """The index without its city part; no index when no other part is left."""
-    index = read_index(folder)
-    if index is None:
-        return
-    if other_parts(index):
-        write_index(folder, {k: v for k, v in index.items() if k != CITY_PART})
-    else:
-        (folder / INDEX).unlink(missing_ok=True)
+            for path in sorted(tiles.glob("*" + suffix)):
+                path.unlink()
+    for name in (NOTICE, REPORT):
+        (folder / name).unlink(missing_ok=True)
+    held = read_set(folder)
+    if held is not None:
+        common = {name: held[name] for name in COMMON_FIELDS if name in held}
+        set_part(folder, common, CITY_PART, None)
+    for empty in (tiles, folder):
+        if empty.is_dir() and not any(empty.iterdir()):
+            empty.rmdir()
+    return True
 
 
 __all__ = [

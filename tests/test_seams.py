@@ -70,12 +70,12 @@ from seam_checks import (
     near_a_corner,
     one_side_only,
     polygon_distances,
-    read_index,
     read_set,
     summarise_set,
     unions_by_kind,
     within_filled,
 )
+from set_files import is_strip, read_set_json, stored_folders
 from tile_bake_fixture import TOKYO, Place, area, fetched, rich_rows, shipped_settings
 from tile_fixture import Row, rows_of
 
@@ -88,14 +88,23 @@ SIZES_M = (500.0, 1000.0, 2000.0)
 
 
 def stored_sets(baked: Path = BAKED) -> list[Path]:
-    """Every point set and grid strip folder in data/baked/ whose index has a city part."""
-    found: list[Path] = []
-    if not baked.is_dir():
-        return found
-    for path in [*sorted(baked.glob("*/index.json")), *sorted(baked.glob("grid/*/index.json"))]:
-        if "city" in read_index(path.parent):
-            found.append(path.parent)
-    return found
+    """Every point set in data/baked/ whose `set.json` has a city part, and every grid strip
+    holding city tiles."""
+    return stored_folders(baked)
+
+
+def report_tiles(key: str, report: Mapping[str, Any], strip: int) -> list[tuple[int, int]]:
+    """The tiles of a grid area in one strip, from the outline its report records."""
+    from citybake.settings import TileSettings
+    from citybake_cli.tile_bake import area_of_fetch
+
+    held: dict[str, Any] = report["set"]
+    outline = area_of_fetch(key, {"outline": held["outline"], "name": key}, None, "grid")
+    tiles = TileSettings(mode="grid", size_m=float(held["size_m"]))
+    for grid, places in area_tiles(outline, tiles, float(held["unit_m"])):
+        if grid.strip == strip:
+            return places
+    return []
 
 
 def _name(path: Path) -> str:
@@ -114,22 +123,21 @@ def written_counts(
     """Per report of the set (one per area for a strip): the area, the report, the buildings
     it counts as written, and the buildings in the area's tiles."""
     summary = summary or summarise_set(folder)
-    index = read_index(folder)
-    city = index["city"]
-    if index["mode"] == "point":
-        reports = [
-            (str((city.get("area") or {}).get("key", folder.name)), folder / "report.json", None)
-        ]
+    if not is_strip(folder):
+        reports = [(folder.name, folder / "report.json")]
     else:
         reports = [
-            (key, folder.parent / f"{key}.report.json", entry["tiles"])
-            for key, entry in sorted((city.get("areas") or {}).items())
+            (path.name.removesuffix(".report.json"), path)
+            for path in sorted(folder.parent.glob("*.report.json"))
         ]
     out: list[tuple[str, Path, int, int]] = []
-    for key, path, tiles in reports:
+    for key, path in reports:
         if not path.is_file():
             continue
         report = json.loads(path.read_text(encoding="utf-8"))
+        tiles = None if not is_strip(folder) else report_tiles(key, report, int(folder.name))
+        if tiles is not None and not tiles:
+            continue
         layer = report["layers"].get("buildings")
         if layer is None:
             continue
@@ -171,9 +179,9 @@ def outlines_on_the_line(folder: Path) -> Callable[[Dispute], bool]:
     fetch: every such stretch must be covered by edges of that kind lying on the line (an
     outline on the border line), or be a crossing rounded onto a tile corner
     (`_rounded_onto_a_corner`)."""
-    index = read_index(folder)
-    if index.get("mode") != "point" or not (DATA / "raw" / folder.name).is_dir():
+    if is_strip(folder) or not (DATA / "raw" / folder.name).is_dir():
         return lambda _: False
+    index = read_set_json(folder)
     fetch = latest_fetch(DATA, folder.name)
     settings = BakeSettings.from_mapping(
         tomllib.loads((REPO / "bake.toml").read_text(encoding="utf-8"))
@@ -596,11 +604,13 @@ def test_a_polygon_stretch_off_a_corner_is_a_problem() -> None:
 def test_stored_sets_are_found(tmp_path: Path) -> None:
     """The stored-set checks find point sets and grid strips with a city part, and leave out
     folders without one."""
-    for folder, index in (
-        (tmp_path / "tokyo", {"mode": "point", "city": {}}),
-        (tmp_path / "grid" / "139", {"mode": "grid", "city": {}}),
-        (tmp_path / "boston", {"mode": "point", "terrain": {}}),
+    for folder, data, tile in (
+        (tmp_path / "tokyo", {"mode": "point", "city": {}}, "tiles/0_0.city.parquet"),
+        (tmp_path / "grid", {"mode": "grid", "city": {}}, "139/3_-4.city.parquet"),
+        (tmp_path / "boston", {"mode": "point", "terrain": {}}, "tiles/0_0.terrain.parquet"),
     ):
-        folder.mkdir(parents=True)
-        (folder / "index.json").write_text(json.dumps(index), encoding="utf-8")
+        (folder / tile).parent.mkdir(parents=True)
+        (folder / tile).write_bytes(b"")
+        (folder / "set.json").write_text(json.dumps(data), encoding="utf-8")
+    (tmp_path / "grid" / "140").mkdir()  # a strip without city tiles
     assert stored_sets(tmp_path) == [tmp_path / "tokyo", tmp_path / "grid" / "139"]

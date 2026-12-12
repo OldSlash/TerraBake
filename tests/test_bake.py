@@ -24,6 +24,7 @@ from citybake_cli.areas import load_area
 from citybake_cli.bake import stats_of
 from citybake_cli.fetch import fetch, latest_fetch
 from citybake_cli.main import main
+from citybake_cli.tile_set import tile_places
 from citymap import read_city
 from citymap.dump import dump
 from overture_fixture import osm_source, write_release
@@ -105,7 +106,7 @@ def outputs(fetched: dict[str, Path]) -> dict[str, Path]:
     return {
         "set": folder,
         "tiles": folder / "tiles",
-        "index": folder / "index.json",
+        "set_json": folder / "set.json",
         "report": folder / "report.json",
         "notice": folder / "NOTICE.txt",
     }
@@ -125,7 +126,8 @@ def tile_files(fetched: dict[str, Path]) -> list[Path]:
 def test_bake_writes_the_set_and_ids(fetched: dict[str, Path]) -> None:
     assert run(fetched, "--ids") == 0
     paths = outputs(fetched)
-    assert all(paths[k].is_file() for k in ("index", "report", "notice"))
+    assert all(paths[k].is_file() for k in ("set_json", "report", "notice"))
+    assert not (paths["set"] / "index.json").exists()
     tiles = tile_files(fetched)
     assert [p.name for p in tiles] == [
         f"{i}_{j}.city.parquet" for i, j in [(-1, -1), (-1, 0), (0, -1), (0, 0)]
@@ -442,8 +444,8 @@ def test_area_figures(tmp_path: Path, size: int, tiles: int) -> None:
     assert area["outline"]["size_m"] == [size, size]
     assert area["tiles"] == tiles and area["tiles_km2"] == tiles
     assert "reach_past_box_m" not in json.dumps(r)
-    index = json.loads((data / "baked" / "one" / "index.json").read_text(encoding="utf-8"))
-    assert index["anchor"] == [10.005, 20.005]
+    held = json.loads((data / "baked" / "one" / "set.json").read_text(encoding="utf-8"))
+    assert held["anchor"] == [10.005, 20.005]
     for path in sorted((data / "baked" / "one" / "tiles").glob("*.city.parquet")):
         city = read_city(path)
         i, j = city.header["tile"]["i"], city.header["tile"]["j"]
@@ -484,18 +486,18 @@ def test_report_counts_and_sizes_add_up(fetched: dict[str, Path]) -> None:
     assert memory["process_peak_resident"] is None or memory["process_peak_resident"] > 0
 
 
-def test_stats_of_every_tile_agree_with_the_index(
+def test_stats_of_every_tile_agree_with_the_file(
     fetched: dict[str, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert run(fetched) == 0
-    index = json.loads(outputs(fetched)["index"].read_text(encoding="utf-8"))
-    for entry in index["city"]["tiles"]:
-        path = outputs(fetched)["set"] / entry["file"]
+    tiles = tile_files(fetched)
+    assert len(tiles) == 4
+    for path in tiles:
         capsys.readouterr()
         assert main(["stats", str(path)]) == 0
         stats = json.loads(capsys.readouterr().out)
         assert stats == stats_of(path.read_bytes())
-        assert stats["file_bytes"] == entry["bytes"]
+        assert stats["file_bytes"] == path.stat().st_size
 
 
 def test_notice_holds_every_item_and_counts_add_up(fetched: dict[str, Path]) -> None:
@@ -511,7 +513,7 @@ def test_notice_holds_every_item_and_counts_add_up(fetched: dict[str, Path]) -> 
         "citybake 0.1.0",
         "settings:",
         "its source:",
-        "its header (attribution) and in index.json",
+        "its header (attribution). Hand the tiles on with this notice and set.json",
     ):
         assert item in text, item
     # how the files were made: the tool, the settings and the credits page, no summary in words
@@ -575,10 +577,10 @@ def test_baked_area_report_adds_up(raw_area: Callable[[str], Path], area: str) -
     for layer in r["layers"].values():
         assert layer["written"] + sum(layer["dropped"].values()) == layer["read"]
         assert layer["adds_up"]
-    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
-    for entry in index["city"]["tiles"]:
-        data = (folder / entry["file"]).read_bytes()
-        assert hashlib.sha256(data).hexdigest() == entry["sha256"]
+    held = json.loads((folder / "set.json").read_text(encoding="utf-8"))
+    assert held["city"]["release"] == r["release"]
+    assert set(held["city"]["datasets"]) == set(r["sources"])
+    assert len(tile_places(folder, "point")) == r["set"]["tiles"]
 
 
 def test_shapes_are_squares() -> None:

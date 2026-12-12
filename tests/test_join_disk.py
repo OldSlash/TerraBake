@@ -4,7 +4,6 @@ row groups into a file, and the terrain file block by block."""
 from __future__ import annotations
 
 import dataclasses
-import hashlib
 import json
 import shutil
 from collections.abc import Iterator
@@ -20,7 +19,6 @@ from citybake_cli.bake import load_attribution
 from citybake_cli.errors import CliError
 from citybake_cli.join import join_area
 from citybake_cli.terrain_join import join_terrain
-from citybake_cli.tile_set import write_index
 from citymap import (
     CityWriter,
     LayerSpec,
@@ -249,26 +247,17 @@ def _terrain_set(server: TileServer, tmp_path: Path) -> Path:
 
 
 def _rewrite_tile(folder: Path, i: int, j: int, change: Any) -> None:  # noqa: ANN401
-    """Write a terrain tile again with `change` applied to its heights, and its new SHA-256
-    into the index."""
+    """Write a terrain tile again with `change` applied to its heights."""
     path = folder / "tiles" / f"{i}_{j}.terrain.parquet"
     tile = read_terrain(path)
     heights = np.array(tile.heights, dtype=np.int64)
     change(heights)
     path.write_bytes(terrain_bytes(dict(tile.header), heights, tile.sources, zstd_level=19))
-    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
-    for entry in index["terrain"]["tiles"]:
-        if (entry["i"], entry["j"]) == (i, j):
-            entry["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
-    write_index(folder, index)
 
 
 def _drop_tile(folder: Path, i: int, j: int) -> None:
+    """Remove a terrain tile: no file lists the tiles, so the set has one tile less."""
     (folder / "tiles" / f"{i}_{j}.terrain.parquet").unlink()
-    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
-    part = index["terrain"]
-    part["tiles"] = [e for e in part["tiles"] if (e["i"], e["j"]) != (i, j)]
-    write_index(folder, index)
 
 
 def _both_joins(baked: Path, terrain: Any, tmp_path: Path) -> tuple[Path, Path]:  # noqa: ANN401
@@ -302,6 +291,7 @@ def test_terrain_with_a_missing_tile_joins_as_before(
         report.pop("total_seconds")
     assert reports[0] == reports[1]
     assert reports[0]["points"]["in_no_tile"] > 0
+    assert reports[0]["from"] == {"folder": WIDE.key, "tiles": reports[0]["from"]["tiles"]}
 
 
 def test_terrain_neighbours_still_checked(tile_server: TileServer, tmp_path: Path) -> None:

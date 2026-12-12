@@ -219,8 +219,11 @@ def run_bake(
         log=log,
         set_report=report,
         trace_memory=trace_memory,
+        area=area,
     )
     if not settings.output.keep_tiles:
-        remove_city_tiles(baked, area_key, settings, table, attribution)
-        log(f"{area_key}: the set's city files removed (output.keep_tiles is false)")
+        if remove_city_tiles(baked, area_key, settings):
+            log(f"{area_key}: the set's city files removed (output.keep_tiles is false)")
+        else:
+            log(f"{area_key}: the grid's tiles are shared by every area and stay")
     return joined

@@ -703,7 +703,7 @@ class Runner:
         else:
             folder = root / baked
             names = [
-                folder / key / "index.json",
+                folder / key / "set.json",
                 folder / key / "report.json",
                 folder / key / "terrain.report.json",
                 folder / f"{key}.city.parquet",
@@ -715,15 +715,20 @@ class Runner:
             if (folder / "grid").is_dir():
                 for strip in (folder / "grid").iterdir():
                     if strip.is_dir():
-                        names += [strip / "index.json", strip / "terrain.report.json"]
+                        names.append(strip / "terrain.report.json")
             candidates = names
         fresh = [p for p in candidates if p.is_file() and p.stat().st_mtime >= started - 0.5]
         outputs: list[str] = []
         reports: list[str] = []
         for path in sorted(fresh):
             relative = path.relative_to(root)
-            if path.name in ("index.json",) or path.suffix == ".parquet":
+            if path.name == "set.json" or path.suffix == ".parquet":
                 outputs.append(posix(relative))
+            for strip in _grid_strips(path):
+                output = posix(relative.parent / strip) if path.parent.name == "grid" else None
+                output = output or posix(relative.parent)
+                if output not in outputs:
+                    outputs.append(output)
             if path.name.endswith("report.json") or path.name == "manifest.json":
                 target = root / record.folder / "reports" / step.step / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -735,6 +740,21 @@ class Runner:
             ):
                 outputs.append(posix(relative.parent))
         return outputs, reports
+
+
+def _grid_strips(path: Path) -> list[str]:
+    """The strips a fresh grid output belongs to: those a grid bake's report names (its
+    `set.systems`), or the strip folder a strip's terrain report lies in."""
+    if path.name == "terrain.report.json" and path.parent.parent.name == "grid":
+        return [path.parent.name]
+    if path.parent.name == "grid" and path.name.endswith(".report.json"):
+        try:
+            report = json.loads(path.read_text(encoding="utf-8"))
+            systems = report["set"]["systems"]
+            return [str(int(entry["strip"])) for entry in systems if "strip" in entry]
+        except OSError, ValueError, KeyError, TypeError:
+            return []
+    return []
 
 
 def _run_order(name: str) -> tuple[str, int]:

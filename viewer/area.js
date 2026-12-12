@@ -91,14 +91,17 @@ export function ringBox (ring) {
   return [Math.min(...ring.map(p => p[0])), Math.min(...ring.map(p => p[1])), Math.max(...ring.map(p => p[0])), Math.max(...ring.map(p => p[1]))]
 }
 
-/** The viewer link of a file the server serves. */
-export function viewerLink (path, terrain = false) {
-  return `?file=${encodeURI('/' + path.replace(/^\/+/, ''))}${terrain ? '&terrain=1' : ''}`
+/** The viewer link of a file the server serves; for a strip of the grid, the link of the
+ * grid's set.json (`path` the strip's folder, `<baked dir>/grid/<k>`) with `&strip=<k>`. */
+export function viewerLink (path, terrain = false, strip = null) {
+  const file = strip === null ? path : `${path.replace(/\/[^/]+\/?$/, '')}/set.json`
+  return `?file=${encodeURI('/' + file.replace(/^\/+/, ''))}${strip === null ? '' : `&strip=${encodeURIComponent(strip)}`}${terrain ? '&terrain=1' : ''}`
 }
 
-/** The maps a run wrote, each once: a set's index, a joined city file, a strip's index;
- * `terrain` true where the run also wrote its terrain (the set's terrain tiles, the joined
- * terrain file beside it). `hasTerrain(path)` may say so for an output made before. */
+/** The maps a run wrote, each once: a point set's set.json, a joined city file, a strip of
+ * the grid (its folder, `<baked dir>/grid/<k>`); `terrain` true where the run also wrote
+ * its terrain (the set's terrain tiles, the joined terrain file beside it).
+ * `hasTerrain(path)` may say so for an output made before. */
 export function runOutputs (run, hasTerrain = () => false) {
   const written = new Set()
   for (const step of run.steps || []) for (const out of step.outputs || []) written.add(out)
@@ -106,8 +109,12 @@ export function runOutputs (run, hasTerrain = () => false) {
   const out = []
   for (const path of [...written].sort()) {
     let kind = null
-    if (/\/grid\/\d+\/index\.json$/.test(path)) kind = 'strip'
-    else if (/\/index\.json$/.test(path)) kind = 'set'
+    let strip = null
+    const stripMatch = /\/grid\/(-?\d+)$/.exec(path)
+    if (stripMatch) {
+      kind = 'strip'
+      strip = stripMatch[1]
+    } else if (/\/set\.json$/.test(path)) kind = 'set'
     else if (/\.city\.parquet$/.test(path)) kind = 'joined'
     if (!kind) continue
     let terrain
@@ -117,7 +124,7 @@ export function runOutputs (run, hasTerrain = () => false) {
     } else {
       terrain = terrainSteps.has(path) || hasTerrain(path)
     }
-    out.push({ kind, path, terrain, link: viewerLink(path), terrainLink: terrain ? viewerLink(path, true) : null })
+    out.push({ kind, path, terrain, link: viewerLink(path, false, strip), terrainLink: terrain ? viewerLink(path, true, strip) : null })
   }
   return out
 }

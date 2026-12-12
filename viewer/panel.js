@@ -868,15 +868,24 @@ export async function showPanel (container, info, params, state) {
     }
   }
 
-  // whether an output made before the run has terrain: a set's index with a terrain part,
-  // a joined file with its terrain file beside it
+  // whether an output made before the run has terrain: a point set's set.json with a terrain
+  // part, a strip of the grid when the grid's set.json has one and the strip's folder holds
+  // terrain tiles, a joined file with its terrain file beside it
   async function probeTerrain (run) {
     for (const step of run.steps) {
       for (const out of step.outputs || []) {
-        if (/\/index\.json$/.test(out) && !P.terrainKnown.has(out)) {
+        const strip = /^(.*\/grid)\/-?\d+$/.exec(out)
+        if ((strip || /\/set\.json$/.test(out)) && !P.terrainKnown.has(out)) {
           try {
-            const index = await (await fetch('/' + out, { cache: 'no-store' })).json()
-            if (index && index.terrain) P.terrainKnown.add(out)
+            const set = await (await fetch('/' + (strip ? `${strip[1]}/set.json` : out), { cache: 'no-store' })).json()
+            if (set && set.terrain) {
+              if (!strip) {
+                P.terrainKnown.add(out)
+              } else {
+                const listing = await (await fetch(`/${out}/`, { cache: 'no-store' })).text()
+                if (/\.terrain\.parquet/.test(listing)) P.terrainKnown.add(out)
+              }
+            }
           } catch {}
         }
         if (/\.city\.parquet$/.test(out)) {

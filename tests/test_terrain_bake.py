@@ -175,8 +175,22 @@ def key_grid(terrain: Any) -> np.ndarray:
     return keys[terrain.sources]
 
 
-def index_of(folder: Path) -> dict[str, Any]:
-    return json.loads((folder / "index.json").read_text(encoding="utf-8"))
+def set_of(home: Path) -> dict[str, Any]:
+    """The `set.json` of a point set's folder or of the grid folder."""
+    return json.loads((home / "set.json").read_text(encoding="utf-8"))
+
+
+def write_set_of(home: Path, data: dict[str, Any]) -> None:
+    (home / "set.json").write_text(json.dumps(data), encoding="utf-8")
+
+
+def snapshot(folder: Path, pattern: str = "*") -> dict[str, bytes]:
+    """The bytes of every file under a folder matching the pattern, by relative path."""
+    return {
+        p.relative_to(folder).as_posix(): p.read_bytes()
+        for p in sorted(folder.rglob(pattern))
+        if p.is_file()
+    }
 
 
 # ---------------------------------------------------------------------------- decoding
@@ -333,7 +347,7 @@ def test_difference_found(
     with pytest.raises(CliError, match=r"\(-1, 0\) and \(0, 0\) disagree .* I = 0, J = 5"):
         bake(server, tmp_path, JAPAN)
     folder = tmp_path / "baked" / JAPAN.key
-    assert not (folder / "index.json").exists()
+    assert not (folder / "set.json").exists()
     assert not list(folder.rglob("*.terrain.parquet"))
 
 
@@ -399,42 +413,80 @@ def test_owned_points_count_each_point_once() -> None:
     assert total == 65
 
 
-def test_index_matches_the_files(server: TileServer, tmp_path: Path) -> None:
-    """Scenario: Index matches the files; Terrain baked first (the terrain side)."""
-    serve_japan(server)
+COMMON = ("mode", "system", "anchor", "size_m", "unit_m")
+TERRAIN_PART_FIELDS = {
+    "provider",
+    "cell_m",
+    "height_unit_m",
+    "settings",
+    "tool",
+    "sources",
+    "attribution",
+}
+
+
+def test_set_json_holds_the_terrain_facts(server: TileServer, tmp_path: Path) -> None:
+    """Scenarios: Terrain facts of a set; Terrain baked first (the terrain side): `set.json`
+    of a point set holds the common fields and the terrain part, with no list of tiles and no
+    hash, and there is no index file."""
+    serve_japan(server, dem1a_east_of=139.7510)
     fetch(server, tmp_path, JAPAN)
     folder = bake(server, tmp_path, JAPAN)
-    index = index_of(folder)
+    data = set_of(folder)
     grid = TileGrid.point(JAPAN.anchor, TILE_M, 0.1)
     bake_settings = shipped_settings(tiles={"size_m": TILE_M})
-    assert {k: index[k] for k in ("mode", "system", "anchor", "size_m", "unit_m")} == common_fields(
-        grid, bake_settings
-    )
-    assert set(index) == {"mode", "system", "anchor", "size_m", "unit_m", "terrain"}
-    part = index["terrain"]
-    listed = {e["file"]: e for e in part["tiles"]}
-    on_disk = {f"tiles/{p.name}" for p in (folder / "tiles").glob("*.terrain.parquet")}
-    assert set(listed) == on_disk
-    for name, entry in listed.items():
-        data = (folder / name).read_bytes()
-        assert entry["sha256"] == hashlib.sha256(data).hexdigest()
-        assert entry["bytes"] == len(data)
+    assert {k: data[k] for k in COMMON} == common_fields(grid, bake_settings)
+    assert set(data) == {*COMMON, "terrain"}
+    part = data["terrain"]
+    assert set(part) == TERRAIN_PART_FIELDS
     assert part["provider"] == {"name": "gsi", "version": None, "fetched": "2099-01-02"}
-    assert part["area"]["key"] == JAPAN.key
+    assert part["cell_m"] == 5.0 and part["height_unit_m"] == 0.1
+    assert part["settings"] == json.loads(json.dumps(settings(server).grid()))
+    assert part["tool"]["name"] == "citybake" and part["tool"]["version"]
+    # the sources the tiles list, in the table's order, each without its point count
+    assert [s["key"] for s in part["sources"]] == ["gsi-dem1a", "gsi-dem5a"]
+    assert all("points" not in s for s in part["sources"])
+    assert part["attribution"] == "; ".join(dict.fromkeys(s["credit"] for s in part["sources"]))
+    from_tiles = {s["key"] for tile in tiles_in(folder).values() for s in tile.header["sources"]}
+    assert from_tiles == {s["key"] for s in part["sources"]}
+    text = (folder / "set.json").read_text(encoding="utf-8")
+    assert not any(word in text for word in ("sha256", '"tiles"', '"areas"', '"area"', ".parquet"))
+    assert not list(tmp_path.rglob("index.json"))
+    # the notice and the report stay in the set folder
+    assert (folder / "terrain.NOTICE.txt").is_file() and (folder / "terrain.report.json").is_file()
+    report = json.loads((folder / "terrain.report.json").read_text(encoding="utf-8"))
+    assert "tiles_in_folder" not in report and report["tiles"] == 4
 
 
-def test_set_baked_with_another_tile_edge(server: TileServer, tmp_path: Path) -> None:
-    """Scenario: Set baked with another tile edge."""
+@pytest.mark.parametrize(
+    ("wanted", "edit"),
+    [
+        pytest.param(r"tile edge \(size_m\) 100\.0.*50\.0", None, id="tile-edge"),
+        pytest.param(r"the anchor \(anchor\)", ("anchor", [139.0, 35.0]), id="anchor"),
+        pytest.param(r"coordinate unit \(unit_m\) 0\.5", ("unit_m", 0.5), id="unit"),
+    ],
+)
+def test_set_baked_with_another_tile_edge_anchor_or_unit(
+    server: TileServer, tmp_path: Path, wanted: str, edit: tuple[str, Any] | None
+) -> None:
+    """Scenario: Another tile edge (and the same for the anchor and the unit): the bake stops
+    naming the field and writes nothing."""
     serve_japan(server)
     fetch(server, tmp_path, JAPAN)
     folder = bake(server, tmp_path, JAPAN)
-    before = (folder / "index.json").read_bytes()
-    terrain_before = {p.name: p.read_bytes() for p in (folder / "tiles").glob("*.terrain.parquet")}
-    with pytest.raises(CliError, match=r"tile edge \(size_m\) 100\.0.*50\.0"):
-        bake(server, tmp_path, JAPAN, size_m=50.0)
-    assert (folder / "index.json").read_bytes() == before
-    after = {p.name: p.read_bytes() for p in (folder / "tiles").glob("*.terrain.parquet")}
-    assert after == terrain_before
+    if edit is not None:
+        data = set_of(folder)
+        data[edit[0]] = edit[1]
+        write_set_of(folder, data)
+    before = snapshot(folder)
+    other_edge: dict[str, Any] = {"size_m": 50.0} if edit is None else {}
+    with pytest.raises(CliError, match=wanted):
+        bake(server, tmp_path, JAPAN, **other_edge)
+    after = snapshot(folder)
+    # the city tiles of the other edge the test writes first are the only new files
+    assert {n: b for n, b in after.items() if n in before} == before
+    assert all(n.endswith(".city.parquet") for n in after if n not in before)
+    assert not any(n.endswith(".terrain.parquet") for n in after if n not in before)
 
 
 def test_two_bakes_give_the_same_bytes(server: TileServer, tmp_path: Path) -> None:
@@ -559,36 +611,115 @@ NEXT = Area(
 )
 
 
-def test_same_grid_tile_from_two_areas_and_the_strip_notice(
-    server: TileServer, tmp_path: Path
-) -> None:
-    """Scenarios: Same grid tile from two areas; Notice of a grid strip."""
-    serve_japan(server, (139.7490, 35.6795, 139.7545, 35.6820))
+GRID_BOX = (139.7490, 35.6795, 139.7545, 35.6820)
+# the fine DEM covers what lies east of here: the next area's tiles list it, the first's not
+FINE_EAST = 139.7527
+
+
+def grid_terrain(tmp_path: Path) -> Path:
+    return tmp_path / "baked" / "grid"
+
+
+def terrain_hashes(strip: Path) -> dict[str, str]:
+    return {
+        p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in strip.glob("*.terrain.parquet")
+    }
+
+
+def test_same_grid_tile_from_two_areas(server: TileServer, tmp_path: Path) -> None:
+    """Scenario: Same grid tile from two areas: a tile both areas hold has the same bytes
+    from the second bake."""
+    serve_japan(server, GRID_BOX)
     fetch(server, tmp_path, JAPAN, NEXT, mode="grid")
     bake(server, tmp_path, JAPAN, mode="grid")
     strip = tmp_path / "baked" / "grid" / "139"
-    first = {
-        p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in strip.glob("*.terrain.parquet")
-    }
+    first = terrain_hashes(strip)
     bake(server, tmp_path, NEXT, mode="grid")
-    second = {
-        p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in strip.glob("*.terrain.parquet")
-    }
+    second = terrain_hashes(strip)
     shared = set(first) & set(second)
     assert shared and all(first[n] == second[n] for n in shared)
     assert len(second) > len(first)
-    part = index_of(strip)["terrain"]
-    assert set(part["areas"]) == {JAPAN.key, NEXT.key}
-    notice = (strip / "terrain.NOTICE.txt").read_text(encoding="utf-8")
-    assert f"Box of area {JAPAN.key}" in notice and f"Box of area {NEXT.key}" in notice
-    assert "grid mode, strip 139" in notice
+
+
+def test_terrain_facts_of_the_grid(server: TileServer, tmp_path: Path) -> None:
+    """Scenarios: Terrain facts of a set (grid); Notice of a grid strip: one `set.json` and
+    one notice in the grid folder for every strip, neither naming a tile or an area, the
+    report in the strip folder counting the area's own tiles."""
+    serve_japan(server, GRID_BOX, dem1a_east_of=FINE_EAST)
+    fetch(server, tmp_path, JAPAN, NEXT, mode="grid")
+    bake(server, tmp_path, JAPAN, mode="grid")
+    root = grid_terrain(tmp_path)
+    strip = root / "139"
+    only_japan = set_of(root)["terrain"]["sources"]
+    bake(server, tmp_path, NEXT, mode="grid")
+    data = set_of(root)
+    assert data["mode"] == "grid" and data["size_m"] == TILE_M and data["unit_m"] == 0.1
+    assert set(data) == {"mode", "size_m", "unit_m", "city", "terrain"}
+    part = data["terrain"]
+    assert set(part) == TERRAIN_PART_FIELDS
+    assert part["provider"] == {"name": "gsi", "version": None, "fetched": "2099-01-02"}
+    # the grid's sources are those of both areas' tiles: the second area added one
+    keys = [s["key"] for s in part["sources"]]
+    assert keys == ["gsi-dem1a", "gsi-dem5a"] and [s["key"] for s in only_japan] == ["gsi-dem5a"]
+    text = (root / "set.json").read_text(encoding="utf-8")
+    assert not any(word in text for word in ("sha256", '"tiles"', '"areas"', ".parquet"))
+    # one notice for the grid, none in the strip, and no count, area or tile in it
+    notice = (root / "terrain.NOTICE.txt").read_text(encoding="utf-8")
+    assert not (strip / "terrain.NOTICE.txt").exists() and not (strip / "set.json").exists()
+    assert not list(root.glob("*/set.json")) and not list(tmp_path.rglob("index.json"))
+    for item in ("Credit line", "licence:", "Provider: gsi", "Fetched: 2099-01-02", "grid mode"):
+        assert item in notice
+    for source in part["sources"]:
+        assert source["credit"] in notice
+    assert not any(word in notice for word in ("points:", "Box of area", "points in all"))
+    assert not any(key in notice for key in (JAPAN.key, NEXT.key))
+    # the report of the last bake covers that area's own tiles only
     report = json.loads((strip / "terrain.report.json").read_text(encoding="utf-8"))
-    assert report["tiles_in_folder"] == len(second)
+    own = len(area_tiles(NEXT, TileSettings(mode="grid", size_m=TILE_M), 0.1)[0][1])
+    assert "tiles_in_folder" not in report and report["tiles"] == own
+    assert 0 < report["points"]["total"] <= own * 21 * 21 and len(terrain_hashes(strip)) > own
+    assert report["area"] == NEXT.key
+
+
+def test_grid_notice_is_the_same_in_either_order(server: TileServer, tmp_path: Path) -> None:
+    """Scenario: Either order (the terrain notice): two areas baked into empty grid folders
+    in one order and in the other leave the same terrain part and the same notice, which
+    credits the sources of both."""
+    serve_japan(server, GRID_BOX, dem1a_east_of=FINE_EAST)
+    fetch(server, tmp_path, JAPAN, NEXT, mode="grid")
+    bake(server, tmp_path, JAPAN, mode="grid")
+    bake(server, tmp_path, NEXT, mode="grid")
+    one = grid_terrain(tmp_path)
+    other_path = tmp_path / "other"
+    other_path.mkdir()
+    # the second order bakes into its own output folder from the same fetch
+    areas = write_areas(tmp_path, JAPAN, NEXT)
+    settings_path = bake_file(tmp_path, mode="grid")
+    city = BakeSettings.from_mapping(tomllib.loads(settings_path.read_text(encoding="utf-8")))
+    for area in (NEXT, JAPAN):
+        write_city_tiles(other_path, area, city.tiles, city.unit_m)
+        run_terrain_bake(
+            area.key,
+            tmp_path,
+            settings(server),
+            settings_path,
+            log=lambda _: None,
+            areas_dir=areas,
+            baked_dir=other_path,
+        )
+    other = other_path / "grid"
+    assert (one / "terrain.NOTICE.txt").read_bytes() == (other / "terrain.NOTICE.txt").read_bytes()
+    assert set_of(one)["terrain"] == set_of(other)["terrain"]
+    assert (one / "set.json").read_bytes() == (other / "set.json").read_bytes()
+    assert terrain_hashes(one / "139") == terrain_hashes(other / "139")
+    notice = (one / "terrain.NOTICE.txt").read_text(encoding="utf-8")
+    assert "gsi-dem1a" in notice and "gsi-dem5a" in notice
 
 
 def test_another_fetch_date(server: TileServer, tmp_path: Path) -> None:
-    """Scenario: Another fetch date."""
-    serve_japan(server, (139.7490, 35.6795, 139.7545, 35.6820))
+    """Scenario: Another fetch date: the grid's terrain part names one date; an area fetched
+    on another stops the bake naming it, and nothing is written."""
+    serve_japan(server, GRID_BOX)
     fetch(server, tmp_path, JAPAN, mode="grid")
     run(
         server,
@@ -598,13 +729,15 @@ def test_another_fetch_date(server: TileServer, tmp_path: Path) -> None:
         now=lambda: NOW + dt.timedelta(days=1),
     )
     bake(server, tmp_path, JAPAN, mode="grid")
-    strip = tmp_path / "baked" / "grid" / "139"
-    terrain = [p for p in strip.iterdir() if not p.name.endswith(".city.parquet")]
-    before = {p.name: p.read_bytes() for p in terrain}
+    root = grid_terrain(tmp_path)
+    assert set_of(root)["terrain"]["provider"]["fetched"] == "2099-01-02"
+    before = snapshot(root)
+    before_terrain = {n: b for n, b in before.items() if not n.endswith(".city.parquet")}
     with pytest.raises(CliError, match="fetch date '2099-01-02'.*'2099-01-03'"):
         bake(server, tmp_path, NEXT, mode="grid")
-    after = [p for p in strip.iterdir() if not p.name.endswith(".city.parquet")]
-    assert {p.name: p.read_bytes() for p in after} == before
+    after = snapshot(root)
+    assert {n: b for n, b in after.items() if not n.endswith(".city.parquet")} == before_terrain
+    assert not list(root.rglob(".terrain.partial"))
 
 
 # ------------------------------------------------------------------------------- join
@@ -634,6 +767,9 @@ def test_joined_grid_equals_the_tiles(server: TileServer, tmp_path: Path) -> Non
         (tmp_path / "baked" / f"{JAPAN.key}.terrain.report.json").read_text("utf-8")
     )
     assert report["points"]["in_no_tile"] == 0
+    # the tiles are the terrain files of the set's folder: no index, no hash of one
+    assert report["from"] == {"folder": JAPAN.key, "tiles": 4}
+    assert joined.header["area"] == {"key": JAPAN.key, "name": JAPAN.key}  # no area file given
 
 
 def _table() -> tuple[dict[str, dict[str, Any]], str]:
@@ -642,15 +778,31 @@ def _table() -> tuple[dict[str, dict[str, Any]], str]:
     return load_source_table()
 
 
+def test_point_join_names_the_area_it_is_given(server: TileServer, tmp_path: Path) -> None:
+    """The joined file's name and box come from the area when the join is given it."""
+    serve_japan(server)
+    fetch(server, tmp_path, JAPAN)
+    bake(server, tmp_path, JAPAN)
+    path = join_terrain(
+        tmp_path / "baked",
+        JAPAN.key,
+        "point",
+        settings(server),
+        *_table(),
+        log=lambda _: None,
+        area=JAPAN,
+    )
+    assert read_terrain(path).header["area"] == {"key": JAPAN.key, "name": JAPAN.name}
+    notice = (tmp_path / "baked" / f"{JAPAN.key}.terrain.NOTICE.txt").read_text(encoding="utf-8")
+    assert f"Box of area {JAPAN.key}" in notice
+
+
 def test_point_no_tile_holds(server: TileServer, tmp_path: Path) -> None:
     """Scenario: Point no tile holds."""
     serve_japan(server)
     fetch(server, tmp_path, JAPAN)
     folder = bake(server, tmp_path, JAPAN)
-    # an L: tile (0, 0) taken out of the set and its index
-    index = index_of(folder)
-    index["terrain"]["tiles"] = [t for t in index["terrain"]["tiles"] if (t["i"], t["j"]) != (0, 0)]
-    (folder / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    # an L: tile (0, 0) taken out of the set, which has no list of tiles to change
     (folder / "tiles" / "0_0.terrain.parquet").unlink()
     path = join_terrain(
         tmp_path / "baked", JAPAN.key, "point", settings(server), *_table(), log=lambda _: None
@@ -679,21 +831,143 @@ def test_block_edge_across_tiles(server: TileServer, tmp_path: Path) -> None:
     assert not (tmp_path / "baked" / f"{JAPAN.key}.terrain.parquet").exists()
 
 
+# a 200 m x 100 m area on the meridian 140: its tiles lie in strips 139 and 140
+SPLIT = Area(
+    "split-tokyo",
+    "An area on a strip border",
+    Box(139.9990, 35.6800, 140.0010, 35.6810),
+    (140.0, 35.6805),
+    (200.0, 100.0),
+)
+
+
 def test_tiles_of_two_strips(server: TileServer, tmp_path: Path) -> None:
-    """Scenario: Tiles of two strips."""
+    """Scenario: Tiles of two strips: the outline reaches two strips, and the join, which
+    takes one strip's tiles, stops naming both."""
     baked = tmp_path / "baked"
-    for strip in (139, 140):
-        folder = baked / "grid" / str(strip)
-        folder.mkdir(parents=True)
-        (folder / "index.json").write_text(
-            json.dumps({"mode": "grid", "strip": strip, "terrain": {"areas": {"split": {}}}}),
-            encoding="utf-8",
-        )
+    (baked / "grid").mkdir(parents=True)
+    write_set_of(
+        baked / "grid",
+        {
+            "mode": "grid",
+            "size_m": TILE_M,
+            "unit_m": 0.1,
+            "terrain": {"provider": {"name": "gsi", "version": None, "fetched": "2099-01-02"}},
+        },
+    )
     with pytest.raises(CliError, match="strips 139 and 140"):
-        join_terrain(baked, "split", "grid", settings(server), *_table(), log=lambda _: None)
+        join_terrain(
+            baked, SPLIT.key, "grid", settings(server), *_table(), log=lambda _: None, area=SPLIT
+        )
+    assert not list(baked.glob("*.terrain.parquet"))
+
+
+def strip_tiles(strip: Path) -> dict[tuple[int, int], Any]:
+    out = {}
+    for path in sorted(strip.glob("*.terrain.parquet")):
+        i, j = (int(v) for v in path.name.split(".")[0].split("_"))
+        out[(i, j)] = read_terrain(path)
+    return out
+
+
+def test_grid_join_takes_the_tiles_of_the_outline(server: TileServer, tmp_path: Path) -> None:
+    """Scenario: Grid join from the outline: the strip holds the terrain tiles of two areas;
+    the join of one covers the tiles of its outline only, which it takes from the area file,
+    and its report names the strip folder and no hash."""
+    serve_japan(server, GRID_BOX, dem1a_east_of=FINE_EAST)
+    fetch(server, tmp_path, JAPAN, NEXT, mode="grid")
+    bake(server, tmp_path, JAPAN, mode="grid")
+    bake(server, tmp_path, NEXT, mode="grid")
+    baked = tmp_path / "baked"
+    strip = baked / "grid" / "139"
+    held = strip_tiles(strip)
+    tiles_of = TileSettings(mode="grid", size_m=TILE_M)
+    for area in (JAPAN, NEXT):
+        [(grid, cells)] = area_tiles(area, tiles_of, 0.1)
+        assert 0 < len(cells) < len(held)
+        path = join_terrain(
+            baked,
+            area.key,
+            "grid",
+            settings(server),
+            *_table(),
+            log=lambda _: None,
+            area=area,
+        )
+        joined = read_terrain(path)
+        assert joined.header["tile_grid"] == {"mode": "grid", "strip": 139, "size_m": TILE_M}
+        assert joined.header["area"] == {"key": area.key, "name": area.name}
+        assert joined.header["extent_m"] == [
+            min(i for i, _ in cells) * TILE_M,
+            min(j for _, j in cells) * TILE_M,
+            (max(i for i, _ in cells) + 1) * TILE_M,
+            (max(j for _, j in cells) + 1) * TILE_M,
+        ]
+        i0, j0 = joined.header["first_point"]
+        keys = key_grid(joined)
+        for i, j in cells:
+            rows = slice(j * 20 - j0, j * 20 - j0 + 21)
+            cols = slice(i * 20 - i0, i * 20 - i0 + 21)
+            assert np.array_equal(joined.heights[rows, cols], held[(i, j)].heights)
+            assert np.array_equal(keys[rows, cols], key_grid(held[(i, j)]))
+        report = json.loads((baked / f"{area.key}.terrain.report.json").read_text(encoding="utf-8"))
+        assert report["from"] == {"folder": "grid/139", "tiles": len(cells)}
+        assert report["area"] == area.key
+        notice = (baked / f"{area.key}.terrain.NOTICE.txt").read_text(encoding="utf-8")
+        assert f"Box of area {area.key}" in notice and "strip 139" in notice
+    # the grid's own files are as the bakes left them: the join writes none of them
+    assert sorted(p.name for p in (baked / "grid").glob("*") if p.is_file()) == [
+        "set.json",
+        "terrain.NOTICE.txt",
+    ]
+
+
+def test_grid_join_stops_at_a_missing_terrain_tile(server: TileServer, tmp_path: Path) -> None:
+    """Scenario: Missing grid terrain tile: a tile of the area's outline without a terrain
+    file stops the join, naming it, and nothing is written."""
+    serve_japan(server, GRID_BOX)
+    fetch(server, tmp_path, JAPAN, mode="grid")
+    bake(server, tmp_path, JAPAN, mode="grid")
+    baked = tmp_path / "baked"
+    [(_, cells)] = area_tiles(JAPAN, TileSettings(mode="grid", size_m=TILE_M), 0.1)
+    i, j = cells[len(cells) // 2]
+    (baked / "grid" / "139" / f"{i}_{j}.terrain.parquet").unlink()
+    before = snapshot(baked)
+    with pytest.raises(CliError, match=rf"terrain tile {i}_{j} of the area's outline is missing"):
+        join_terrain(
+            baked, JAPAN.key, "grid", settings(server), *_table(), log=lambda _: None, area=JAPAN
+        )
+    assert snapshot(baked) == before
+    # without the area the grid join cannot name its tiles
+    with pytest.raises(CliError, match="takes the area's tiles from its outline"):
+        join_terrain(baked, JAPAN.key, "grid", settings(server), *_table(), log=lambda _: None)
+
+
+def test_point_set_without_a_terrain_part(server: TileServer, tmp_path: Path) -> None:
+    """Scenario: Point set without terrain part: terrain tiles beside a `set.json` that has no
+    terrain part (and a set with the part and no tile) are no terrain set; the join stops."""
+    serve_japan(server)
+    fetch(server, tmp_path, JAPAN)
+    folder = bake(server, tmp_path, JAPAN)
+    baked = tmp_path / "baked"
+    data = set_of(folder)
+    del data["terrain"]
+    write_set_of(folder, data)
+    before = snapshot(baked)
+    with pytest.raises(CliError, match=r"has no terrain tiles.*`citybake bake-terrain tiny-tokyo`"):
+        join_terrain(baked, JAPAN.key, "point", settings(server), *_table(), log=lambda _: None)
+    assert snapshot(baked) == before
+    for path in (folder / "tiles").glob("*.terrain.parquet"):
+        path.unlink()
+    write_set_of(folder, {**data, "terrain": {"cell_m": 5.0}})
+    with pytest.raises(CliError, match="has no terrain tiles"):
+        join_terrain(baked, JAPAN.key, "point", settings(server), *_table(), log=lambda _: None)
+    assert not list(baked.glob("*.terrain.parquet"))
 
 
 def test_join_in_the_bake_without_keeping_the_tiles(server: TileServer, tmp_path: Path) -> None:
+    """Scenario: keep_tiles false in point mode: the set's terrain tiles, notice, report and
+    terrain part go; the city tiles and the other parts of `set.json` stay."""
     serve_japan(server)
     fetch(server, tmp_path, JAPAN)
     path = bake(server, tmp_path, JAPAN, output={"join": True, "keep_tiles": False})
@@ -701,6 +975,52 @@ def test_join_in_the_bake_without_keeping_the_tiles(server: TileServer, tmp_path
     assert (tmp_path / "baked" / f"{JAPAN.key}.terrain.NOTICE.txt").is_file()
     folder = tmp_path / "baked" / JAPAN.key
     assert not folder.exists() or not list(folder.rglob("*.terrain.parquet"))
+    assert not (folder / "terrain.NOTICE.txt").exists()
+    assert not (folder / "terrain.report.json").exists()
+    assert not (folder / "set.json").exists()  # nothing but the common fields was left
+    assert len(list((folder / "tiles").glob("*.city.parquet"))) == 4
+
+
+def test_join_in_the_grid_bake_keeps_the_shared_tiles(server: TileServer, tmp_path: Path) -> None:
+    """Scenario: keep_tiles false in grid mode: the grid's terrain tiles are shared by every
+    area and stay, with the terrain part and notice of the grid."""
+    serve_japan(server, GRID_BOX)
+    fetch(server, tmp_path, JAPAN, NEXT, mode="grid")
+    bake(server, tmp_path, NEXT, mode="grid")
+    path = bake(server, tmp_path, JAPAN, mode="grid", output={"join": True, "keep_tiles": False})
+    baked = tmp_path / "baked"
+    assert path == baked / f"{JAPAN.key}.terrain.parquet" and path.is_file()
+    strip = baked / "grid" / "139"
+    held = {p.name for p in strip.glob("*.terrain.parquet")}
+    [(_, own)] = area_tiles(JAPAN, TileSettings(mode="grid", size_m=TILE_M), 0.1)
+    [(_, next_own)] = area_tiles(NEXT, TileSettings(mode="grid", size_m=TILE_M), 0.1)
+    assert held >= {f"{i}_{j}.terrain.parquet" for i, j in [*own, *next_own]}
+    assert "terrain" in set_of(baked / "grid") and (baked / "grid" / "terrain.NOTICE.txt").is_file()
+    assert (strip / "terrain.report.json").is_file()
+
+
+def test_terrain_tiles_removed_keep_the_city_part(server: TileServer, tmp_path: Path) -> None:
+    """Scenario: terrain tiles removed after a join: only the terrain part of `set.json`
+    goes; a grid's tiles are not removed."""
+    from citybake_cli.tile_set import CITY_PART, set_part
+
+    serve_japan(server)
+    fetch(server, tmp_path, JAPAN)
+    folder = bake(server, tmp_path, JAPAN)
+    data = set_of(folder)
+    common = {name: data[name] for name in COMMON}
+    set_part(folder, common, CITY_PART, {"datasets": ["OpenStreetMap"]})
+    assert set(set_of(folder)) == {*COMMON, "city", "terrain"}
+    remove_terrain_tiles(tmp_path / "baked", JAPAN.key, "grid")  # a grid's tiles stay
+    assert len(list(folder.rglob("*.terrain.parquet"))) == 4 and "terrain" in set_of(folder)
+    remove_terrain_tiles(tmp_path / "baked", JAPAN.key, "point")
+    after = set_of(folder)
+    assert "terrain" not in after and after["city"] == {"datasets": ["OpenStreetMap"]}
+    assert {name: after[name] for name in COMMON} == common
+    assert not list(folder.rglob("*.terrain.parquet"))
+    assert not (folder / "terrain.NOTICE.txt").exists()
+    assert not (folder / "terrain.report.json").exists()
+    assert len(list((folder / "tiles").glob("*.city.parquet"))) == 4
 
 
 # ------------------------------------------------------------------- anchor points
@@ -813,9 +1133,10 @@ def test_neighbour_area_baked_later(server: TileServer, tmp_path: Path) -> None:
     now = path.read_bytes()
     start = len(before) - 8 - int.from_bytes(before[-8:-4], "little")
     assert now[:start] == before[:start]  # only its header written again
-    index = json.loads((strip / "index.json").read_text(encoding="utf-8"))
-    entry = next(e for e in index["terrain"]["tiles"] if (e["i"], e["j"]) == east)
-    assert entry["sha256"] == hashlib.sha256(now).hexdigest()
+    report = json.loads((strip / "terrain.report.json").read_text(encoding="utf-8"))
+    assert report["tiles_brought_up_to_date"] == 1 and report["area"] == NEXT.key
+    # no list of tiles to bring up to date: the bake went by the files
+    assert not list(tmp_path.rglob("index.json"))
 
 
 # a tiny box 3 km east of the tiny area in Tokyo, past its terrain fetch
@@ -873,8 +1194,6 @@ def test_anchor_where_no_terrain_is_baked(server: TileServer, tmp_path: Path) ->
     assert anchor_points_of(read_terrain(now)) == points_of(there, cell)
     start = len(before) - 8 - int.from_bytes(before[-8:-4], "little")
     assert now[:start] == before[:start]  # only its header written again
-    entry = next(e for e in index_of(strip)["terrain"]["tiles"] if (e["i"], e["j"]) == east)
-    assert entry["sha256"] == hashlib.sha256(now).hexdigest()
     report = json.loads((strip / "terrain.report.json").read_text(encoding="utf-8"))
     assert report["anchor_cells_without_terrain"] == 0
     assert report["tiles_brought_up_to_date"] == 1
@@ -991,17 +1310,3 @@ def test_joined_terrain_of_a_viaduct_leaving_the_set(server: TileServer, tmp_pat
     assert anchor_points_of(joined) == anchor_points_of(tile)
     names = {s["key"]: s["points"] for s in joined.header["sources"]}
     assert set(anchor_points_of(joined)[1]) <= set(names)
-
-
-def test_terrain_tiles_removed_keep_the_city_part(server: TileServer, tmp_path: Path) -> None:
-    serve_japan(server)
-    fetch(server, tmp_path, JAPAN)
-    folder = bake(server, tmp_path, JAPAN)
-    index = index_of(folder)
-    index["city"] = {"tiles": []}
-    (folder / "index.json").write_text(json.dumps(index), encoding="utf-8")
-    remove_terrain_tiles(tmp_path / "baked", JAPAN.key, "point", settings(server), *_table())
-    after = index_of(folder)
-    assert "terrain" not in after and after["city"] == {"tiles": []}
-    assert not list(folder.rglob("*.terrain.parquet"))
-    assert not (folder / "terrain.NOTICE.txt").exists()

@@ -25,7 +25,7 @@ def test_every_area_has_views() -> None:
     assert sorted(VIEWS) == areas
     for area, entry in VIEWS.items():
         assert entry["file"] == f"/data/baked/{area}.city.parquet"
-        assert entry["set"] == f"/data/baked/{area}/index.json"
+        assert entry["set"] == f"/data/baked/{area}/set.json"
         assert entry["box"] == area_box(area)
         assert "overview" in entry["views"]
         assert len(entry["views"]) >= 2

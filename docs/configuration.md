@@ -34,8 +34,8 @@
   default false) and `keep_tiles` (keep the tile set beside the joined file, default
   false); with `join`, `[format] block_m` must be a whole number of tile edges. Both tables
   may be left out, and an unknown key in them stops the command, naming `tiles.<key>` or
-  `output.<key>`. The margin, the chunk size and the output choice go into a set's index
-  and report, never into a tile (`BakeSettings.header_dict()` is the header's form,
+  `output.<key>`. The margin, the chunk size and the output choice go into a point set's
+  `set.json` and the report, never into a tile (`BakeSettings.header_dict()` is the header's form,
   `as_dict()` the full one). Starting values, revisited from pictures. The library checks
   them. `citybake fetch` reads the same file (`--bake-settings`) for `[tiles]` and the unit;
   its `--margin` replaces `margin_m` for one fetch.
@@ -93,6 +93,14 @@
   `{file}`), `[requests]` (timeout) and `[scales.50m]` and `[scales.10m]`, each naming the
   file of the kinds land, lakes, rivers, borders and places. Every key is required, an
   unknown key or scale stops the command before any network access, naming it.
+- `world.toml` (`citybake world plan` and `run`, another file with `--world`): `[tiles]`
+  (the grid's tile edge), `[cells]` (cell edge in degrees, coast margin), `[land]` (the
+  outline's source, version, address template and three files, the property holding a
+  country's code, the excluded countries, the timeout), `[pieces]` (the download limit and
+  the block sizes), `[run]` (chunks per step, space kept free, raw bytes per byte
+  downloaded) and `[estimate]` (bytes per km² of the output, low and high). Every key is
+  required, an unknown key stops the command before any network access, naming it
+  (`citybake_cli.world`); [world.md](world.md).
 
 ## Platform and running
 

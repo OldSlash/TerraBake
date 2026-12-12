@@ -62,8 +62,15 @@ the tiles cut, clip and place them ([tiles.md](tiles.md)).
   0.1 m (`placement_bound`).
 - **Finishing** (`_finish`): every span end is protected, and so are the part ends, the
   checked boundaries, every vertex where the grade changes by more than 1e-4
-  (`_slope_changes`, so that heights stay linear between kept vertices) and, with the road
-  graph, every node vertex. Simplification works on the stretches between protected vertices
+  (`_slope_changes`, so that heights stay linear between kept vertices), both vertices of
+  every edge that crosses a line of the lattice of `[heights] reach_m` (1 400 m) in the
+  system's metres (`_lattice_crossings`) and, with the road graph, every node vertex. The
+  lattice keeps each stretch the simplifier works on within one cell: grade changes depend
+  on heights, which a chunk gets right only within `margin_m − reach_m` (at least
+  `reach_m`) of its tiles, and a stretch reaching farther would be simplified after heights
+  that differ from chunk to chunk, so that two chunks beside a border would leave the line
+  at different points. The lattice does not depend on the tile edge, so the
+  joined lines stay the same at every tile edge. Simplification works on the stretches between protected vertices
   (`_simplify_keep`: Douglas–Peucker on all stretches at once, each vertex carrying its
   index through GEOS as Z), then rounding and cleaning, which keeps protected vertices. A
   segment takes its unsimplified form when that keeps more of its parts; one with no part

@@ -2,8 +2,10 @@
 // so the same code is tested under Node.
 //
 //   ?file=/data/baked/tokyo.city.parquet   the city file
-//   ?file=/data/baked/tokyo/index.json     a tile set, by the link of its index
-//   ?window=10000                          metres of a tile set loaded around the camera's
+//   ?file=/data/baked/tokyo/set.json       a tile set, by the link of its set.json
+//   ?file=/data/baked/grid/set.json&strip=139
+//                                          one strip of the grid
+//   ?window=10000                         metres of a tile set loaded around the camera's
 //                                          target; a set no wider is loaded whole
 //   ?tiles=1                               the borders of the loaded tiles drawn (for a
 //                                          joined file, its tile grid)
@@ -37,7 +39,7 @@
 //   &run=20261127-153012-1                 a run shown
 
 import { folderLink } from './folders.js'
-import { isIndexLink, DEFAULT_WINDOW_M } from './tiles.js'
+import { isSetLink, DEFAULT_WINDOW_M } from './tiles.js'
 
 export class ParamError extends Error {}
 
@@ -159,6 +161,7 @@ export function parseParams (search) {
     treeStep: DEFAULT_TREE_STEP_M,
     markings: params.get('markings') === '1',
     set: false,
+    strip: null,
     window: DEFAULT_WINDOW_M,
     tiles: params.get('tiles') === '1',
     bake: params.get('bake') === '1',
@@ -177,7 +180,13 @@ export function parseParams (search) {
   }
   if ((result.area || result.anchor || result.run) && !result.bake) throw new ParamError('area, anchor and run are addresses of the bake panel: give bake=1')
   if (result.bake && result.file) throw new ParamError('give bake=1 or file, not both')
-  result.set = Boolean(result.file && isIndexLink(result.file))
+  result.set = Boolean(result.file && isSetLink(result.file))
+  const strip = params.get('strip')
+  if (strip !== null) {
+    if (!/^-?\d+$/.test(strip.trim())) throw new ParamError(`strip must be the number of a strip of the grid (got "${strip}")`)
+    if (!result.set) throw new ParamError('strip names a strip of the grid: give ?file= naming the grid\'s set.json')
+    result.strip = strip.trim()
+  }
   const windowText = params.get('window')
   if (windowText !== null) {
     const value = Number(windowText)
@@ -186,7 +195,7 @@ export function parseParams (search) {
   }
   const terrain = params.get('terrain')
   if (terrain !== null && terrain !== '' && terrain !== '0' && result.set) {
-    // a set's terrain is its terrain tiles, as its index lists them
+    // a set's terrain is its terrain tiles, beside its city tiles
     if (terrain !== '1') throw new ParamError('terrain: a tile set takes ?terrain=1 (the terrain tiles beside its city tiles), not a path')
     result.terrain = 'tiles'
   } else if (terrain !== null && terrain !== '' && terrain !== '0') {

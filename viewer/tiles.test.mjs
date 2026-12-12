@@ -2,9 +2,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  readIndex, tileLink, chooseTiles, windowMoved, sceneOrigin, fileOrigin, tileProblem, mergeLayers,
-  joinPieces, setCredit, borderLines, gridTiles, loadedWhole, SetError, DEFAULT_WINDOW_M, setArea, sceneCamera, setName
+  readSet, tileFolder, tileError, tilesOfListing, chooseTiles, windowMoved, sceneOrigin, fileOrigin, tileProblem, mergeLayers,
+  joinPieces, setCredit, borderLines, gridTiles, loadedWhole, SetError, DEFAULT_WINDOW_M, setArea, sceneCamera, setName, isSetLink
 } from './tiles.js'
+import { readListing } from './folders.js'
 import { cameraPose } from './params.js'
 import { forwardOf } from './projection.js'
 import { Ground, segmentBases } from './drape.js'
@@ -13,14 +14,15 @@ const SYSTEM = { ellipsoid: 'WGS84', latitude_of_origin: 35.685, longitude_of_or
 const UNIT = 0.1
 const N = 10000 // 1 km tiles in units
 
-function index (tiles, extra = {}) {
+// A point set's set.json as the bake writes it: no list of tiles.
+function setJson (extra = {}) {
   return {
     mode: 'point',
     anchor: [139.753, 35.685],
     size_m: 1000,
     unit_m: UNIT,
     system: SYSTEM,
-    city: { tiles: tiles.map(([i, j]) => ({ i, j, file: `tiles/${i}_${j}.city.parquet`, bytes: 100, sha256: 'ab', credit: '' })) },
+    city: { release: 'r', layers: [] },
     ...extra
   }
 }
@@ -31,61 +33,117 @@ function square (i0, i1, j0, j1) {
   return out
 }
 
-// ------------------------------------------------------------------------ the index
+// The page Python's http.server writes for a folder: one link per entry.
+function listingOf (names) {
+  return readListing(['<ul>', ...names.map(n => `<li><a href="${encodeURIComponent(n)}">${n}</a></li>`), '</ul>'].join('\n'))
+}
 
-test('an index without a city part is refused, naming citybake bake', () => {
-  assert.throws(() => readIndex({ mode: 'point', size_m: 1000, unit_m: 0.1, system: SYSTEM }), e => e instanceof SetError && /no city tiles/.test(e.message) && /citybake bake/.test(e.message))
+// The tiles of a set read as the viewer reads them: from the listing of its tile folder.
+function tilesOf (cells, set = readSet(setJson())) {
+  return tilesOfListing(listingOf(cells.map(([i, j]) => `${i}_${j}.city.parquet`)), tileFolder('/data/baked/tokyo/set.json', set))
+}
+
+// ------------------------------------------------------------------------ set.json
+
+test('a set.json without a city part is refused, naming citybake bake', () => {
+  const { city, ...bare } = setJson()
+  assert.ok(city)
+  assert.throws(() => readSet(bare), e => e instanceof SetError && /no city tiles/.test(e.message) && /citybake bake/.test(e.message))
 })
 
-test('the tiles of an index, with the edge in units', () => {
-  const set = readIndex(index(square(-5, 4, -5, 4)))
-  assert.equal(set.tiles.length, 100)
+test('the fields of a point set\'s set.json, with the edge in units and the terrain part noted', () => {
+  const set = readSet(setJson())
   assert.equal(set.edge, 10000)
-  assert.deepEqual(set.tiles[0], { i: -5, j: -5, file: 'tiles/-5_-5.city.parquet', bytes: 100, sha256: 'ab', credit: '' })
+  assert.equal(set.mode, 'point')
+  assert.equal(set.strip, null)
+  assert.deepEqual(set.system, SYSTEM)
+  assert.equal(set.hasTerrain, false)
+  assert.equal(readSet(setJson({ terrain: { cell_m: 5 } })).hasTerrain, true)
 })
 
-test('a tile link is taken relative to the index link', () => {
-  assert.equal(tileLink('../data/baked/tokyo/index.json', 'tiles/0_0.city.parquet'), '../data/baked/tokyo/tiles/0_0.city.parquet')
-  assert.equal(tileLink('/data/baked/tokyo/index.json', 'tiles/0_0.city.parquet'), '/data/baked/tokyo/tiles/0_0.city.parquet')
-  assert.equal(tileLink('https://maps.example.org/baked/boston/index.json', 'tiles/1_2.city.parquet'), 'https://maps.example.org/baked/boston/tiles/1_2.city.parquet')
+test('the grid\'s set.json is opened by a strip and holds no system', () => {
+  const grid = { mode: 'grid', size_m: 1000, unit_m: UNIT, city: { releases: [] } }
+  assert.throws(() => readSet(grid, '/data/baked/grid/set.json'), e => e instanceof SetError && /&strip=/.test(e.message))
+  const strip = readSet(grid, '/data/baked/grid/set.json', '139')
+  assert.equal(strip.strip, '139')
+  assert.equal(strip.system, null)
+  assert.throws(() => readSet(setJson(), 'set.json', '139'), e => e instanceof SetError && /point set/.test(e.message))
+})
+
+test('links of set.json', () => {
+  assert.ok(isSetLink('../data/baked/tokyo/set.json'))
+  assert.ok(isSetLink('set.json'))
+  assert.ok(!isSetLink('../data/baked/tokyo.city.parquet'))
+  assert.ok(!isSetLink('../data/baked/tokyo/tiles/0_0.city.parquet'))
+})
+
+test('a tile folder is beside the set.json, in the link\'s form', () => {
+  const point = readSet(setJson())
+  assert.equal(tileFolder('../data/baked/tokyo/set.json', point), '../data/baked/tokyo/tiles/')
+  assert.equal(tileFolder('https://maps.example.org/baked/boston/set.json', point), 'https://maps.example.org/baked/boston/tiles/')
+  const strip = readSet({ mode: 'grid', size_m: 1000, unit_m: UNIT, city: {} }, 'x', '139')
+  assert.equal(tileFolder('/data/baked/grid/set.json', strip), '/data/baked/grid/139/')
+  assert.equal(tileFolder('set.json', point), 'tiles/')
+})
+
+// ------------------------------------------------------------- tiles from a listing
+
+test('the tile names come from the listing of the folder, by j, then i', () => {
+  const tiles = tilesOfListing(listingOf(['1_0.city.parquet', '0_0.city.parquet', '-1_2.city.parquet', '0_-1.city.parquet', '0_0.terrain.parquet', '0_0.sources.parquet', '0_0.ids.tsv', 'NOTICE.txt', 'notes.city.parquet']))
+  assert.deepEqual(tiles.map(t => [t.i, t.j, t.file, t.terrainFile]), [
+    [0, -1, '0_-1.city.parquet', '0_-1.terrain.parquet'],
+    [0, 0, '0_0.city.parquet', '0_0.terrain.parquet'],
+    [1, 0, '1_0.city.parquet', '1_0.terrain.parquet'],
+    [-1, 2, '-1_2.city.parquet', '-1_2.terrain.parquet']
+  ])
+})
+
+test('a folder without city tiles is an error naming citybake bake', () => {
+  assert.throws(() => tilesOfListing(listingOf(['0_0.terrain.parquet', 'NOTICE.txt']), '../data/baked/tokyo/tiles/'),
+    e => e instanceof SetError && /holds no city tiles/.test(e.message) && /citybake bake/.test(e.message) && /tokyo\/tiles/.test(e.message))
 })
 
 // ------------------------------------------------------------------- choosing tiles
 
 test('Test area loaded whole', () => {
-  const set = readIndex(index(square(-5, 4, -5, 4)))
-  assert.ok(loadedWhole(set.tiles, set.sizeM, DEFAULT_WINDOW_M))
-  assert.equal(chooseTiles(set.tiles, set.sizeM, DEFAULT_WINDOW_M, [0, 0]).length, 100)
+  const set = readSet(setJson())
+  const tiles = tilesOf(square(-5, 4, -5, 4))
+  assert.equal(tiles.length, 100)
+  assert.ok(loadedWhole(tiles, set.sizeM, DEFAULT_WINDOW_M))
+  assert.equal(chooseTiles(tiles, set.sizeM, DEFAULT_WINDOW_M, [0, 0]).length, 100)
 })
 
 test('Smaller window', () => {
-  const set = readIndex(index(square(-5, 4, -5, 4)))
-  assert.ok(!loadedWhole(set.tiles, set.sizeM, 5000))
-  const chosen = chooseTiles(set.tiles, set.sizeM, 5000, [0, 0])
+  const set = readSet(setJson())
+  const tiles = tilesOf(square(-5, 4, -5, 4))
+  assert.ok(!loadedWhole(tiles, set.sizeM, 5000))
+  const chosen = chooseTiles(tiles, set.sizeM, 5000, [0, 0])
   // centres within 2.5 km of the anchor: -2.5 .. 2.5 km, five or six a side
   assert.ok(chosen.length < 100)
   assert.ok(chosen.every(t => Math.abs((t.i + 0.5) * 1000) <= 2500 && Math.abs((t.j + 0.5) * 1000) <= 2500))
 })
 
 test('a set of 100 x 100 tiles holds at most 121 tiles for any target', () => {
-  const set = readIndex(index(square(-50, 49, -50, 49)))
+  const set = readSet(setJson())
+  const tiles = tilesOf(square(-50, 49, -50, 49))
   let most = 0
   for (const x of [-50000, -12345, 0, 499, 500, 501, 7777, 49999]) {
     for (const y of [-50000, -3000, 0, 500, 2500.5, 49000]) {
-      const chosen = chooseTiles(set.tiles, set.sizeM, DEFAULT_WINDOW_M, [x, y])
+      const chosen = chooseTiles(tiles, set.sizeM, DEFAULT_WINDOW_M, [x, y])
       most = Math.max(most, chosen.length)
     }
   }
   assert.ok(most <= 121, `${most} tiles`)
-  assert.equal(chooseTiles(set.tiles, set.sizeM, DEFAULT_WINDOW_M, [500, 500]).length, 121)
+  assert.equal(chooseTiles(tiles, set.sizeM, DEFAULT_WINDOW_M, [500, 500]).length, 121)
 })
 
 test('Moving east', () => {
-  const set = readIndex(index(square(-50, 49, -50, 49)))
-  const before = chooseTiles(set.tiles, set.sizeM, DEFAULT_WINDOW_M, [0, 0])
+  const set = readSet(setJson())
+  const tiles = tilesOf(square(-50, 49, -50, 49))
+  const before = chooseTiles(tiles, set.sizeM, DEFAULT_WINDOW_M, [0, 0])
   assert.ok(!windowMoved([0, 0], [2400, 0], DEFAULT_WINDOW_M))
   assert.ok(windowMoved([0, 0], [20000, 0], DEFAULT_WINDOW_M))
-  const after = chooseTiles(set.tiles, set.sizeM, DEFAULT_WINDOW_M, [20000, 0])
+  const after = chooseTiles(tiles, set.sizeM, DEFAULT_WINDOW_M, [20000, 0])
   const old = new Set(before.map(t => `${t.i},${t.j}`))
   assert.ok(after.length > 0 && after.every(t => !old.has(`${t.i},${t.j}`)))
   assert.ok(after.every(t => Math.abs((t.i + 0.5) * 1000 - 20000) <= 5000))
@@ -94,8 +152,8 @@ test('Moving east', () => {
 // ---------------------------------------------------------------------- scene origin
 
 test('Set and joined file share it', () => {
-  const set = readIndex(index(square(-5, 4, -5, 4)))
-  assert.deepEqual(sceneOrigin(set.tiles, set.edge), [0, 0])
+  const set = readSet(setJson())
+  assert.deepEqual(sceneOrigin(tilesOf(square(-5, 4, -5, 4)), set.edge), [0, 0])
   const header = { unit_m: UNIT, tile_grid: { mode: 'point', size_m: 1000 }, extent_m: [-5000, -5000, 5000, 5000] }
   assert.deepEqual(fileOrigin(header), [0, 0])
   // a strip far from the equator: a tile corner among the tiles, not the system's origin
@@ -107,20 +165,39 @@ test('Set and joined file share it', () => {
 
 // -------------------------------------------------------------------- tiles checked
 
-test('Tile changed after the bake', () => {
-  const set = readIndex(index([[0, 0]]))
+test('a tile is checked by its own header against its file name and the set', () => {
+  const set = readSet(setJson())
+  const [entry] = tilesOf([[0, 0]])
   const header = { tile: { mode: 'point', i: 0, j: 0, size_m: 1000 }, system: SYSTEM, unit_m: UNIT }
-  assert.equal(tileProblem(header, set.tiles[0], set, 100, 'ab'), null)
-  assert.equal(tileProblem(header, set.tiles[0], set, 100, 'cd'), 'sha256')
-  assert.equal(tileProblem(header, set.tiles[0], set, 101, 'ab'), 'bytes')
+  assert.equal(tileProblem(header, entry, set), null)
+  assert.equal(tileProblem({ ...header, unit_m: 0.05 }, entry, set), 'unit_m')
+  assert.equal(tileProblem({ ...header, tile: { ...header.tile, size_m: 2000 } }, entry, set), 'tile')
+  assert.equal(tileProblem({ ...header, tile: { ...header.tile, mode: 'grid' } }, entry, set), 'tile')
+  assert.equal(tileProblem({ unit_m: UNIT, system: SYSTEM }, entry, set), 'tile')
 })
 
 test('Tile of another set', () => {
-  const set = readIndex(index([[0, 0]]))
+  const set = readSet(setJson())
+  const [entry] = tilesOf([[0, 0]])
   const osaka = { ...SYSTEM, latitude_of_origin: 34.69, longitude_of_origin: 135.5 }
   const header = { tile: { mode: 'point', i: 0, j: 0, size_m: 1000 }, system: osaka, unit_m: UNIT }
-  assert.equal(tileProblem(header, set.tiles[0], set, 100, 'ab'), 'system')
-  assert.equal(tileProblem({ ...header, system: SYSTEM, tile: { ...header.tile, i: 1 } }, set.tiles[0], set, 100, 'ab'), 'tile')
+  assert.equal(tileProblem(header, entry, set), 'system')
+  assert.equal(tileProblem({ ...header, system: SYSTEM, tile: { ...header.tile, i: 1 } }, entry, set), 'tile')
+  // the page's error names the tile and the field
+  const error = tileError('../data/baked/tokyo/tiles/0_0.city.parquet', '../data/baked/tokyo/set.json', 'system')
+  assert.ok(error instanceof SetError && error.message.includes('tiles/0_0.city.parquet') && error.message.includes('system'))
+})
+
+test('a strip\'s tiles are checked against the strip and the system of its first tile', () => {
+  const grid = { mode: 'grid', size_m: 1000, unit_m: UNIT, city: {} }
+  const strip = readSet(grid, 'set.json', '139')
+  const [entry] = tilesOfListing(listingOf(['0_3950.city.parquet']))
+  const header = { tile: { mode: 'grid', strip: 139, i: 0, j: 3950, size_m: 1000 }, system: SYSTEM, unit_m: UNIT }
+  assert.equal(tileProblem(header, entry, strip), null)
+  strip.system = SYSTEM // the system of the first tile read
+  assert.equal(tileProblem(header, entry, strip), null)
+  assert.equal(tileProblem({ ...header, tile: { ...header.tile, strip: 140 } }, entry, strip), 'tile')
+  assert.equal(tileProblem({ ...header, system: { ...SYSTEM, longitude_of_origin: 140 } }, entry, strip), 'system')
 })
 
 // ---------------------------------------------------------------- merging the layers
@@ -401,21 +478,21 @@ test('Named view on a set', () => {
   const a = cameraPose(sceneCamera(cam, forward, [0, 0]), forward)
   const b = cameraPose(sceneCamera(cam, forward, [1000, -2000]), forward)
   assert.deepEqual(a.position.map((v, k) => v - b.position[k]).map(v => Math.round(v * 1e6) / 1e6), [1000, 0, 2000])
-  assert.equal(setArea(readIndex(index([[0, 0]])), '../data/baked/tokyo/index.json', 'palace-moats'), 'tokyo')
-  assert.equal(setName('../data/baked/tokyo/index.json'), 'tokyo')
+  assert.equal(setArea(readSet(setJson()), '../data/baked/tokyo/set.json', 'palace-moats'), 'tokyo')
+  assert.equal(setName('../data/baked/tokyo/set.json'), 'tokyo')
 })
 
 test('View on a strip', () => {
-  const strip = readIndex(index([[0, 3950]], { mode: 'grid', strip: 139, anchor: undefined }))
-  assert.throws(() => setArea(strip, '../data/baked/grid/139/index.json', 'overview'), e => e instanceof SetError && /^cam/.test(e.message))
-  assert.equal(setArea(strip, '../data/baked/grid/139/index.json', null), null)
+  const strip = readSet({ mode: 'grid', size_m: 1000, unit_m: UNIT, city: {} }, '../data/baked/grid/set.json', '139')
+  assert.throws(() => setArea(strip, '../data/baked/grid/set.json', 'overview'), e => e instanceof SetError && /^cam/.test(e.message))
+  assert.equal(setArea(strip, '../data/baked/grid/set.json', null), null)
 })
 
-test('Two levels over the loaded tiles: each credit once, in the order of the set', async () => {
+test('Two levels over the loaded tiles: each credit once, in the order of the tiles', async () => {
   const { terrainCredit } = await import('./tiles.js')
   const dem1a = 'credit of DEM1A'
   const dem5a = 'credit of DEM5A'
-  assert.equal(terrainCredit(`${dem1a}; ${dem5a}`, [dem1a, `${dem1a}; ${dem5a}`, dem1a]), `${dem1a}; ${dem5a}`)
-  assert.equal(terrainCredit(`${dem1a}; ${dem5a}`, [dem5a, dem1a]), `${dem1a}; ${dem5a}`)
-  assert.equal(terrainCredit(`${dem1a}; ${dem5a}`, [dem1a]), dem1a)
+  assert.equal(terrainCredit([dem1a, `${dem1a}; ${dem5a}`, dem1a]), `${dem1a}; ${dem5a}`)
+  assert.equal(terrainCredit([dem5a, dem1a]), `${dem5a}; ${dem1a}`)
+  assert.equal(terrainCredit([dem1a]), dem1a)
 })

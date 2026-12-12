@@ -214,7 +214,9 @@ def covers(manifest: Mapping[str, Any], region: FetchRegion) -> bool:
 
 
 def outline_record(area: Area) -> dict[str, Any]:
-    """The area's outline as the manifest records it."""
+    """The area's outline as the manifest records it: an area of tiles as its tiles."""
+    if area.tiles is not None:
+        return {"tiles": [list(t) for t in area.tiles], "box": area.box.as_list()}
     polygon = area.polygon
     return {
         "anchor": list(area.anchor) if area.has_anchor else None,

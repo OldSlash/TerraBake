@@ -225,12 +225,12 @@ triangles at 1 frame per second (measured on this machine).
 
 ### Terrain of a tile set
 
-- A tile set with `?terrain=1` takes the terrain tile beside each loaded city tile, as
-  the index's terrain part lists it (a set without one fails naming `citybake
-  bake-terrain`): each checked against the index (bytes, SHA-256) and against its city
-  tile (`system` and the `tile` fields mode, strip, size_m, i and j;
-  `terrainTileMismatch`), and every border two loaded tiles share compared, heights and
-  source keys (`terrainBorderProblem`), failing on a difference with both tiles named.
+- A tile set with `?terrain=1` takes the terrain tile beside each loaded city tile
+  (`<i>_<j>.terrain.parquet` in the same folder; a set whose `set.json` has no terrain part
+  fails naming `citybake bake-terrain`, a tile that cannot be fetched fails naming it):
+  each checked against its city tile (`system` and the `tile` fields mode, strip, size_m, i
+  and j; `terrainTileMismatch`), and every border two loaded tiles share compared, heights
+  and source keys (`terrainBorderProblem`), failing on a difference with both tiles named.
 - `mergeTerrainTiles` puts them into one grid over the rectangle of the loaded tiles (a
   tile of the rectangle not loaded takes the nearest loaded tile's nearest points, so the
   ground continues its edges); the ground's heights, the file's surface and the shade are
@@ -247,12 +247,12 @@ triangles at 1 frame per second (measured on this machine).
   end on the ground keeps the end rule; a merged row is listed, as the join lists it, when
   one of its pieces was and it has a cut end and an end of its own.
 - `tools/dump.mjs --merged` prints the anchors kept and the rows listed (`anchorless`),
-  and `--bases <index.json>` compares, for every tile of a point set read alone with its
+  and `--bases <set.json>` compares, for every tile of a point set read alone with its
   terrain tile, the base of each road and rail vertex with the base the set's joined city
-  and terrain files give it. The page's state names the index, the terrain tiles loaded
-  and their source keys, and the terrain credit from the loaded tiles, each once, in the
-  order of the set's (`terrainCredit`). A window that moves loads the terrain tiles around
-  the new target too.
+  and terrain files give it. The page's state names the set's `set.json`, the terrain tiles
+  loaded and their source keys, and the terrain credit from the loaded tiles'
+  attributions, each once, in the order of the tiles by j, then i (`terrainCredit`). A
+  window that moves loads the terrain tiles around the new target too.
 
 ## Road markings
 

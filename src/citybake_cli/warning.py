@@ -182,7 +182,7 @@ def estimate(
     farthest = farthest_corner_m(found)
     return SizeEstimate(
         key=area.key,
-        km2=area.km2(),
+        km2=area.km2(tiles.size_m),
         tiles=sum(len(cells) for _, cells in found),
         chunks=len(chunks),
         size_m=tiles.size_m,

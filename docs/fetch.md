@@ -9,7 +9,7 @@ these files is in [bake.md](bake.md).
 - **The region** (`fetch_region`). The fetch takes the area's tiles by `[tiles]` of the bake
   settings (`--bake-settings`, default `bake.toml`; the unit from its `[format]`): in point
   mode the tiles of the anchor that meet the outline, in grid mode those of each strip it
-  reaches. The rectangle of those tiles (per strip in grid mode) is widened on every side by
+  reaches, or for an area given as `tiles` exactly the tiles it lists. The rectangle of those tiles (per strip in grid mode) is widened on every side by
   the margin, `[tiles] margin_m` or `--margin` for one fetch, and its edges are taken at
   points at most 100 m apart through the inverse of the tiles' system; the fetch takes the
   smallest box in degrees holding all those points. An edge straight in metres bends in

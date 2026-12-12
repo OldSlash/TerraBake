@@ -428,7 +428,7 @@ def main() -> int:
         width, height = place.size_m
         entry: dict[str, Any] = {
             "file": f"/data/baked/{area}.city.parquet",
-            "set": f"/data/baked/{area}/index.json",
+            "set": f"/data/baked/{area}/set.json",
             "box": box,
             "views": {
                 "overview": {

@@ -1,0 +1,64 @@
+# Settings of `citybake world plan` and `citybake world run` (another file with `--world`):
+# which tiles of the world are baked, how they are grouped into pieces that are fetched,
+# baked and cleared one at a time, and how a run guards the disk. Every key is required; a
+# wrong value or an unknown key stops the command before any network access.
+
+[tiles]
+# Edge of the grid tiles in metres; the plan bakes in grid mode with this edge, whatever
+# [tiles] of the bake settings says.
+size_m = 4000.0
+
+[cells]
+# Edge of a cell in degrees: the coarse step of the land rule and of `--cells`. A cell is
+# taken whole, with every tile that meets it.
+size_deg = 0.25
+# A cell is land when it lies within this many degrees of the land outline, which is coarse
+# at the coast.
+coast_margin_deg = 0.05
+
+[land]
+# The outline that chooses cells; it only chooses, and nothing of it enters a baked file.
+# Natural Earth (https://www.naturalearthdata.com) is in the public domain.
+name = "natural-earth"
+version = "5.1.2"
+# Address of each file: {version} and {file} are replaced.
+url = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v{version}/geojson/{file}"
+land = "ne_10m_land.geojson"
+minor_islands = "ne_10m_minor_islands.geojson"
+countries = "ne_10m_admin_0_countries.geojson"
+# The property of a country that holds its ISO 3166-1 alpha-3 code.
+country_field = "ADM0_A3"
+# Countries whose land is not baked by the default rule (Antarctica, Syria, Iraq). A cell
+# holding land of another country as well is baked whole.
+exclude = ["ATA", "SYR", "IRQ"]
+# Seconds before a request without an answer counts as a network error.
+timeout_s = 120
+
+[pieces]
+# The largest download of one piece in gigabytes (10^9 bytes), computed from the release's
+# footers: the row groups its fetch reads and every footer, which each fetch reads.
+download_gb = 15.0
+# Pieces start as blocks of this many degrees, halved while their download is over the
+# limit, down to `smallest_deg`; a block of that size still over the limit is kept and named
+# in the summary.
+block_deg = 10
+smallest_deg = 1
+
+[run]
+# Chunks of the bake (`[tiles] chunk` of the bake settings) baked and placed in the grid
+# at once; a run stopped loses at most one step. A step should hold at least as many chunks
+# as the run has workers, since one bake works on its own chunks only. With 4 km tiles give
+# the plan bake settings with `[tiles] chunk = 4` (a chunk of 16 km; measured worker peak
+# 1.6 GB on Boston against 2.9 GB with chunk 8).
+chunks_per_step = 12
+# Free space kept on the disk of the data folder, in gigabytes.
+keep_free_gb = 50.0
+# Bytes on disk of a piece's raw data per byte downloaded (an estimate: the 590 GB of the
+# ten fetched types of release 2026-11-18.0 take about 950 GB as the fetch writes them).
+raw_per_download = 1.7
+
+[estimate]
+# Bytes per km² of 4 km tiles, low and high (estimates from bakes of Kamikōchi, 2.7 KB, and
+# Bangkok, 12.4 KB, at 4 km); the summary's output size is these times the tiles' km².
+bytes_per_km2_low = 2700.0
+bytes_per_km2_high = 12400.0

@@ -1,5 +1,5 @@
 """The bake by tiles on synthetic fetches: chunks, heights over the margin, the tiles and
-their headers, credits and side files, the set's folder, index, notice and report.
+their headers, credits and side files, the set's folder, `set.json`, notice and report.
 
 Most scenarios read one synthetic bake of Tokyo's 10 x 10 km area in 1 km tiles (100 tiles
 in four chunks), made once for the module through the command with the shipped settings."""
@@ -30,7 +30,7 @@ from citybake_cli.bake import stats_of
 from citybake_cli.fetch import latest_fetch
 from citybake_cli.main import main
 from citybake_cli.raw_read import raw_from_table, read_region, region_box
-from citybake_cli.tile_set import read_sources
+from citybake_cli.tile_set import read_sources, tile_places
 from citybake_cli.warning import area_chunks, chunks_of
 from citymap import read_city
 from tile_bake_fixture import (
@@ -80,7 +80,7 @@ def tokyo(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
         "areas": areas,
         "folder": folder,
         "tiles": folder / "tiles",
-        "index": json.loads((folder / "index.json").read_text(encoding="utf-8")),
+        "set": json.loads((folder / "set.json").read_text(encoding="utf-8")),
         "report": json.loads((folder / "report.json").read_text(encoding="utf-8")),
         "notice": (folder / "NOTICE.txt").read_text(encoding="utf-8"),
     }
@@ -290,8 +290,9 @@ def test_chunks_of_2_and_8_tiles(tmp_path: Path) -> None:
 
 def test_test_area_in_1_km_tiles(tokyo: dict[str, Any]) -> None:
     """Scenario: Test area in 1 km tiles."""
-    found = sorted((e["i"], e["j"]) for e in tokyo["index"]["city"]["tiles"])
-    assert found == [(i, j) for i in range(-5, 5) for j in range(-5, 5)]
+    found = tile_places(tokyo["folder"], "point")
+    assert sorted(found) == [(i, j) for i in range(-5, 5) for j in range(-5, 5)]
+    assert found == sorted(found, key=lambda t: (t[1], t[0]))  # by j, then i
 
 
 def test_road_leaving_a_polygon_area(tmp_path: Path) -> None:
@@ -305,9 +306,12 @@ def test_road_leaving_a_polygon_area(tmp_path: Path) -> None:
     rows["segment"] = [road("s-out", PLACE.line((0, 200), (2500, 200)))]
     data = fetched(tmp_path, [the_area], rows)
     folder, _ = bake_into(data, "diamond", the_area, tmp_path / "baked")
-    # the road leaves the diamond at x = 1 300 m, in the middle of tile (1, 0)
+    # the road leaves the diamond at x = 1 300 m, in the middle of tile (1, 0); straight in
+    # degrees, it bends by under a unit in the anchor's projection, and the vertices kept at
+    # the lattice of `reach_m` (1 400 m) keep that bend
     (piece,) = piece_in(folder, 1, 0)
-    assert piece.parts[0][0] == (10_000, 2_000) and piece.parts[0][-1] == (20_000, 2_000)
+    (x0, y0), (x1, y1) = piece.parts[0][0], piece.parts[0][-1]
+    assert (x0, x1) == (10_000, 20_000) and abs(y0 - 2_000) <= 1 and abs(y1 - 2_000) <= 1
     assert not (folder / "tiles" / "2_0.city.parquet").exists()  # past the area's tiles
 
 
@@ -322,8 +326,9 @@ def test_header_settings_of_a_tile(tmp_path: Path) -> None:
         text = json.dumps(header["settings"])
         assert "margin" not in text and "chunk" not in text and "join" not in text
         assert "tiles" not in header["settings"] and "output" not in header["settings"]
-    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
-    assert index["city"]["margin_m"] == 6000.0 and index["city"]["chunk"] == 8
+    held = json.loads((folder / "set.json").read_text(encoding="utf-8"))
+    assert held["city"]["margin_m"] == 6000.0 and held["city"]["chunk"] == 8
+    assert "margin" not in json.dumps(held["city"]["settings"])
 
 
 def test_extent_of_a_tile(tokyo: dict[str, Any]) -> None:
@@ -339,10 +344,16 @@ def test_credit_of_one_tile(tokyo: dict[str, Any]) -> None:
     both = tile(tokyo, 0, 0).header["attribution"]
     assert "OpenStreetMap" in alone and "Microsoft" not in alone
     assert "OpenStreetMap" in both and "Microsoft" in both
-    entries = {(e["i"], e["j"]): e for e in tokyo["index"]["city"]["tiles"]}
-    assert entries[(-1, 0)]["datasets"] == ["OpenStreetMap"]
-    assert entries[(0, 0)]["datasets"] == ["OpenStreetMap", "Microsoft ML Buildings"]
-    assert entries[(0, 0)]["credit"] == both
+    # the tile's datasets are in its side file, no list outside the tiles holds them
+    assert side_datasets(tokyo, -1, 0) == {"OpenStreetMap"}
+    assert side_datasets(tokyo, 0, 0) == {"OpenStreetMap", "Microsoft ML Buildings"}
+
+
+def side_datasets(setup: dict[str, Any], i: int, j: int) -> set[str]:
+    sources = read_sources(setup["tiles"] / f"{i}_{j}.sources.parquet")
+    return {d for s in sources for d in s.datasets} | {
+        s.first_dataset for s in sources if s.first_dataset
+    }
 
 
 def test_side_file_agrees_with_the_header(tokyo: dict[str, Any]) -> None:
@@ -350,18 +361,19 @@ def test_side_file_agrees_with_the_header(tokyo: dict[str, Any]) -> None:
     from citybake_cli.bake import load_attribution
 
     table, _ = load_attribution()
-    for entry in tokyo["index"]["city"]["tiles"]:
-        city = read_city(tokyo["folder"] / entry["file"])
-        sources = read_sources(tokyo["folder"] / entry["sources"]["file"])
+    named_in_set: set[str] = set()
+    for i, j in tile_places(tokyo["folder"], "point"):
+        city = read_city(tokyo["tiles"] / f"{i}_{j}.city.parquet")
+        sources = read_sources(tokyo["tiles"] / f"{i}_{j}.sources.parquet")
         expected = [
             (layer.code, n) for layer in city.layers.values() for n in range(layer.feature_count)
         ]
         assert [(s.layer, s.index) for s in sources] == expected
-        named = {d for s in sources for d in s.datasets} | {
-            s.first_dataset for s in sources if s.first_dataset
-        }
+        named = side_datasets(tokyo, i, j)
         credited = {d for d in table if table[d].credit in city.header["attribution"]}
-        assert named == credited == set(entry["datasets"])
+        assert named == credited
+        named_in_set |= named
+    assert named_in_set == set(tokyo["set"]["city"]["datasets"])
 
 
 def test_side_file_matches(tokyo: dict[str, Any]) -> None:
@@ -442,47 +454,47 @@ def test_tokyo_baked(tokyo: dict[str, Any]) -> None:
     stems = sorted(f"{i}_{j}" for i in range(-5, 5) for j in range(-5, 5))
     assert names == sorted(f"{s}.city.parquet" for s in stems)
     assert sides == sorted(f"{s}.sources.parquet" for s in stems)
-    for name in ("index.json", "NOTICE.txt", "report.json"):
+    for name in ("set.json", "NOTICE.txt", "report.json"):
         assert (tokyo["folder"] / name).is_file()
+    assert not list(tokyo["folder"].rglob("index.json"))
 
 
 def fake_terrain(folder: Path, size_m: float = 1000.0) -> dict[str, str]:
-    """Terrain files and a terrain part as change 28 will write them, for the city bake to
-    keep."""
+    """Terrain files and a terrain part in `set.json`, for the city bake to keep."""
     tiles = folder / "tiles"
     tiles.mkdir(parents=True, exist_ok=True)
     (tiles / "0_0.terrain.parquet").write_bytes(b"terrain tile")
     (folder / "terrain.NOTICE.txt").write_text("terrain notice\n", encoding="utf-8")
     (folder / "terrain.report.json").write_text("{}\n", encoding="utf-8")
     grid = TileGrid.point(TOKYO, size_m, 0.1)
-    index = {
+    data = {
         "mode": "point",
         "system": grid.system(),
         "anchor": list(TOKYO),
         "size_m": size_m,
         "unit_m": 0.1,
-        "terrain": {"provider": "synthetic", "tiles": [{"i": 0, "j": 0}]},
+        "terrain": {"provider": "synthetic", "sources": ["synthetic"]},
     }
-    (folder / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    (folder / "set.json").write_text(json.dumps(data), encoding="utf-8")
     return hashes(folder, "*terrain*")
 
 
 def test_terrain_tiles_kept(small: dict[str, Any]) -> None:
     """Scenario: Terrain tiles kept."""
     folder = small["data"] / "baked" / "small"
-    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
+    before = json.loads((folder / "set.json").read_text(encoding="utf-8"))
     terrain = fake_terrain(folder)
-    index_now = json.loads((folder / "index.json").read_text(encoding="utf-8"))
-    index_now["city"] = index["city"]
-    (folder / "index.json").write_text(json.dumps(index_now), encoding="utf-8")
+    now = json.loads((folder / "set.json").read_text(encoding="utf-8"))
+    now["city"] = before["city"]
+    (folder / "set.json").write_text(json.dumps(now), encoding="utf-8")
     (folder / "tiles" / "0_0.city.parquet").write_bytes(b"an old city tile")
     assert run_small(small) == 0
     assert hashes(folder, "*terrain*") == terrain
-    after = json.loads((folder / "index.json").read_text(encoding="utf-8"))
-    assert after["terrain"] == {"provider": "synthetic", "tiles": [{"i": 0, "j": 0}]}
-    entry = next(e for e in after["city"]["tiles"] if (e["i"], e["j"]) == (0, 0))
-    data = (folder / "tiles" / "0_0.city.parquet").read_bytes()
-    assert hashlib.sha256(data).hexdigest() == entry["sha256"]
+    after = json.loads((folder / "set.json").read_text(encoding="utf-8"))
+    assert after["terrain"] == {"provider": "synthetic", "sources": ["synthetic"]}
+    assert after["city"] == before["city"]
+    assert (folder / "tiles" / "0_0.city.parquet").read_bytes() != b"an old city tile"
+    assert read_city(folder / "tiles" / "0_0.city.parquet").header["tile"]["i"] == 0
 
 
 def test_terrain_baked_first(tmp_path: Path) -> None:
@@ -492,9 +504,9 @@ def test_terrain_baked_first(tmp_path: Path) -> None:
     folder = tmp_path / "baked" / "first"
     terrain = fake_terrain(folder)
     bake_into(data, "first", the_area, tmp_path / "baked")
-    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
-    assert set(index) == {"mode", "system", "anchor", "size_m", "unit_m", "terrain", "city"}
-    assert index["terrain"] == {"provider": "synthetic", "tiles": [{"i": 0, "j": 0}]}
+    held = json.loads((folder / "set.json").read_text(encoding="utf-8"))
+    assert set(held) == {"mode", "system", "anchor", "size_m", "unit_m", "terrain", "city"}
+    assert held["terrain"] == {"provider": "synthetic", "sources": ["synthetic"]}
     assert hashes(folder, "*terrain*") == terrain
 
 
@@ -541,41 +553,79 @@ def test_failure_in_a_chunk(small: dict[str, Any], monkeypatch: pytest.MonkeyPat
     assert not (small["data"] / "baked" / ".small.partial").exists()
 
 
-def test_index_read(tokyo: dict[str, Any]) -> None:
-    """Scenario: Index read."""
-    index = tokyo["index"]
-    tiles = index["city"]["tiles"]
-    assert len(tiles) == 100
-    assert [(e["j"], e["i"]) for e in tiles] == sorted((e["j"], e["i"]) for e in tiles)
-    for entry in tiles:
-        data = (tokyo["folder"] / entry["file"]).read_bytes()
-        assert entry["bytes"] == len(data)
-        assert entry["sha256"] == hashlib.sha256(data).hexdigest()
-    assert (index["mode"], index["anchor"], index["size_m"], index["unit_m"]) == (
+def test_set_json_read(tokyo: dict[str, Any]) -> None:
+    """Scenario: Tokyo's set. `set.json` holds what the set was baked with, no tile, no area,
+    no time, with sorted keys."""
+    held = tokyo["set"]
+    assert set(held) == {"mode", "system", "anchor", "size_m", "unit_m", "city"}
+    assert (held["mode"], held["anchor"], held["size_m"], held["unit_m"]) == (
         "point",
         list(TOKYO),
         1000.0,
         0.1,
     )
-    city = index["city"]
+    assert held["system"] == TileGrid.point(TOKYO, 1000.0, 0.1).system()
+    city = held["city"]
+    assert set(city) == {
+        "release",
+        "settings",
+        "layers",
+        "tool",
+        "margin_m",
+        "chunk",
+        "output",
+        "datasets",
+    }
     assert city["release"] == RELEASE and city["margin_m"] == 3000.0 and city["chunk"] == 8
-    assert (
-        city["box"]
-        == json.loads((latest_fetch(tokyo["data"], "tokyo") / "manifest.json").read_text("utf-8"))[
-            "box"
-        ]
+    assert city["layers"] == tokyo["report"]["layers_baked"]
+    assert city["tool"] == tokyo["report"]["tool"]
+    assert city["settings"] == tile(tokyo, 0, 0).header["settings"]
+    assert set(city["datasets"]) == set(tokyo["report"]["sources"])
+    # no tile list, no sha256, no area or box, no time anywhere in it
+    text = (tokyo["folder"] / "set.json").read_text(encoding="utf-8")
+    assert text == json.dumps(held, indent=1, ensure_ascii=False, sort_keys=True) + "\n"
+    for word in ('"tiles"', "sha256", '"area"', '"box"', "seconds", "time", "date"):
+        assert word not in text, word
+    # the fetched box and the area's name are in the report
+    manifest = json.loads(
+        (latest_fetch(tokyo["data"], "tokyo") / "manifest.json").read_text(encoding="utf-8")
     )
-    text = (tokyo["folder"] / "index.json").read_text(encoding="utf-8")
-    assert text == json.dumps(index, indent=1, ensure_ascii=False, sort_keys=True) + "\n"
+    assert tokyo["report"]["set"]["fetched_box"] == list(manifest["box"])
+    assert tokyo["report"]["name"] == "Tokyo, around the Imperial Palace"
+
+
+def test_set_json_of_a_larger_set(tmp_path: Path) -> None:
+    """Scenario: A larger set. Two sets baked with the same settings from the same datasets,
+    of 36 and 100 tiles, have `set.json` files that differ only in the anchor and the
+    system."""
+    place = Place()
+    anchor = place.at(500, 0)
+    small = area("small", TOKYO, 6000)
+    large = area("large", anchor, 10_000)
+    data = fetched(tmp_path, [small, large], rich_rows(place))
+    folder_small, report_small = bake_into(data, "small", small, tmp_path / "small")
+    folder_large, report_large = bake_into(data, "large", large, tmp_path / "large")
+    assert report_small["set"]["tiles"] == 36 and report_large["set"]["tiles"] == 100
+    held_small = json.loads((folder_small / "set.json").read_text(encoding="utf-8"))
+    held_large = json.loads((folder_large / "set.json").read_text(encoding="utf-8"))
+    assert held_small["city"]["datasets"] == held_large["city"]["datasets"]
+    assert held_small["system"] != held_large["system"]
+    assert held_small["anchor"] != held_large["anchor"]
+    for held in (held_small, held_large):
+        del held["anchor"], held["system"]
+    assert held_small == held_large
+
+
+def test_no_index_anywhere(tokyo: dict[str, Any]) -> None:
+    """Scenario: No index. No command writes a list of tiles."""
+    assert not list(tokyo["root"].rglob("index.json"))
+    assert not list(tokyo["data"].joinpath("baked").rglob("index*"))
 
 
 def test_largest_overhang(tokyo: dict[str, Any]) -> None:
-    """Scenario: Largest overhang."""
-    city = tokyo["index"]["city"]
-    assert city["overhang_m"] == 377.0
-    entries = {(e["i"], e["j"]): e for e in city["tiles"]}
-    assert entries[(1, 2)]["overhang_m"] == 377.0
-    assert all(e["overhang_m"] < 377.0 for k, e in entries.items() if k != (1, 2))
+    """Scenario: Largest overhang. The report holds it; no file beside the tiles lists it."""
+    assert tokyo["report"]["set"]["overhang_m"] == 377.0
+    assert "overhang" not in (tokyo["folder"] / "set.json").read_text(encoding="utf-8")
 
 
 def test_bake_twice(tmp_path: Path) -> None:
@@ -607,7 +657,7 @@ def test_notice_complete(tokyo: dict[str, Any]) -> None:
         "its source:",
         "- settings: {",
         "- credits worded after https",
-        "index.json",
+        "set.json",
     ):
         assert item in text, item
     report = tokyo["report"]
@@ -622,7 +672,7 @@ def test_notice_complete(tokyo: dict[str, Any]) -> None:
 
 def test_bake_after_fetch(tokyo: dict[str, Any]) -> None:
     """Scenario: Bake after fetch."""
-    assert tokyo["index"]["city"]["release"] == RELEASE
+    assert tokyo["set"]["city"]["release"] == RELEASE
     assert tokyo["report"]["release"] == RELEASE
     assert f"release {RELEASE}" in tokyo["notice"]
     assert tile(tokyo, 0, 0).header["release"] == RELEASE
@@ -678,7 +728,9 @@ def test_road_in_two_chunks(tokyo: dict[str, Any]) -> None:
         r
         for i in range(-3, 3)
         for r in layer_rows(tokyo, i, 0, "segments")
-        if r.parts[0][0][1] == 5_000 and r.parts[0][-1][1] == 5_000
+        # a parallel bends by about 0.35 m over 2.5 km in the anchor's projection, and the
+        # vertices kept at the lattice of `reach_m` keep that bend
+        if abs(r.parts[0][0][1] - 5_000) <= 5 and abs(r.parts[0][-1][1] - 5_000) <= 5
     ]
     assert len(pieces) == 6 and len({r.columns["line_key"] for r in pieces}) == 1
     assert segments["rows_in_tiles"] > segments["written"]
@@ -704,7 +756,10 @@ def test_sizes_add_up(tokyo: dict[str, Any]) -> None:
     tiles = sizes["tiles"]
     assert tiles["count"] == 100
     assert tiles["smallest_bytes"] <= tiles["median_bytes"] <= tiles["largest_bytes"]
-    empty = sum(1 for e in tokyo["index"]["city"]["tiles"] if not e["features"])
+    empty = 0
+    for path in tokyo["tiles"].glob("*.city.parquet"):
+        if not sum(layer.feature_count for layer in read_city(path).layers.values()):
+            empty += 1
     assert tiles["without_features"] == empty > 0
 
 
@@ -769,7 +824,7 @@ def test_memory_of_the_process(tokyo: dict[str, Any]) -> None:
 
 
 def test_traced_bake(small: dict[str, Any]) -> None:
-    """Scenario: Traced bake. Every tile, side file, the index and the notice keep their
+    """Scenario: Traced bake. Every tile, side file, `set.json` and the notice keep their
     bytes with --trace-memory, and only the traced report gives the tracer's peaks."""
     folder = small["data"] / "baked" / "small"
     plain_files = hashes(folder, "*")
@@ -780,7 +835,8 @@ def test_traced_bake(small: dict[str, Any]) -> None:
     del plain_files["report.json"], traced_files["report.json"]
     assert traced_files == plain_files
     assert any(name.endswith(".sources.parquet") for name in plain_files)
-    assert {"index.json", "NOTICE.txt"} <= set(plain_files)
+    assert {"set.json", "NOTICE.txt"} <= set(plain_files)
+    assert "index.json" not in plain_files
     assert "tracemalloc_peak" not in plain["memory"]
     assert all("tracemalloc_peak" not in c["memory"] for c in plain["chunks"])
     assert "largest_chunk_tracemalloc_peak" not in plain["measured"]["memory"]
@@ -792,13 +848,13 @@ def test_traced_bake(small: dict[str, Any]) -> None:
 
 def test_stats_of_a_tile(tokyo: dict[str, Any], capsys: pytest.CaptureFixture[str]) -> None:
     """Scenario: Stats of a tile."""
-    entry = next(e for e in tokyo["index"]["city"]["tiles"] if (e["i"], e["j"]) == (0, 0))
-    path = tokyo["folder"] / entry["file"]
+    path = tokyo["tiles"] / "0_0.city.parquet"
+    size = path.stat().st_size
     capsys.readouterr()
     assert main(["stats", str(path)]) == 0
     stats = json.loads(capsys.readouterr().out)
-    assert stats["file_bytes"] == entry["bytes"] == stats_of(path.read_bytes())["file_bytes"]
-    assert stats["bytes_per_km2"] == round(entry["bytes"] / 1.0, 1)  # its own square
+    assert stats["file_bytes"] == size == stats_of(path.read_bytes())["file_bytes"]
+    assert stats["bytes_per_km2"] == round(size / 1.0, 1)  # its own square
 
 
 def test_areas_consistent(tokyo: dict[str, Any]) -> None:
