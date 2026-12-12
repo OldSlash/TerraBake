@@ -16,10 +16,17 @@ pub fn merge_spans(spans: &mut Vec<i32>) {
         }
     }
 }
-pub fn finish(r: &mut Row, a: &[P], z: &[f64], g: &Grid, tol: f64, reach: f64) -> Vec<f64> {
+pub fn finish(
+    r: &mut Row,
+    a: &[P],
+    z: &[f64],
+    g: &Grid,
+    tol: f64,
+    reach: f64,
+) -> (Vec<f64>, Vec<usize>) {
     let n = a.len();
     if n < 2 {
-        return vec![];
+        return (vec![], vec![]);
     }
     let mut mark = vec![false; n];
     mark[0] = true;
@@ -49,7 +56,7 @@ pub fn finish(r: &mut Row, a: &[P], z: &[f64], g: &Grid, tol: f64, reach: f64) -
     let mut ids = simplify(a, tol, &mark, false);
     clean(&q, &mut ids, &mark, false);
     if ids.len() < 2 || ids.iter().all(|&i| q[i] == q[0]) {
-        return vec![];
+        return (vec![], vec![]);
     }
     let mut along = vec![0.; n];
     for i in 1..n {
@@ -78,7 +85,7 @@ pub fn finish(r: &mut Row, a: &[P], z: &[f64], g: &Grid, tol: f64, reach: f64) -
         role: 0,
         pts: ids.iter().map(|&i| q[i]).collect(),
     });
-    ids.into_iter().map(|i| along[i]).collect()
+    (ids.iter().map(|&i| along[i]).collect(), ids)
 }
 #[derive(Clone, Copy)]
 struct Vertex {
@@ -111,7 +118,7 @@ fn added(a: Vertex, b: Vertex, k: usize, x: i32, unit: f64) -> (f64, Vertex) {
         },
     )
 }
-pub fn cut(tiles: &mut Tiles, g: &Grid, mut r: Row, along: &[f64]) {
+pub fn cut(tiles: &mut Tiles, g: &Grid, mut r: Row, along: &[f64]) -> bool {
     let n = g.n;
     let mut parts = std::mem::take(&mut r.parts);
     let mut offset = 0;
@@ -174,15 +181,17 @@ pub fn cut(tiles: &mut Tiles, g: &Grid, mut r: Row, along: &[f64]) {
         }
     }
     if runs.is_empty() {
-        return;
+        return false;
     }
     if runs.iter().all(|(t, c, _)| *t == runs[0].0 && *c == [0, 0]) {
         if let Some(rows) = tiles.get_mut(&runs[0].0) {
             r.parts = std::mem::take(&mut parts);
             rows.push(r);
+            return true;
         }
-        return;
+        return false;
     }
+    let mut written = false;
     let line = key(&r.id);
     for (tile, cuts, v) in runs {
         let Some(rows) = tiles.get_mut(&tile) else {
@@ -230,7 +239,9 @@ pub fn cut(tiles: &mut Tiles, g: &Grid, mut r: Row, along: &[f64]) {
             road.spans = spans.into_iter().flatten().collect();
         }
         rows.push(out);
+        written = true;
     }
+    written
 }
 
 #[derive(Default)]

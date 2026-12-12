@@ -77,11 +77,12 @@ each piece in steps placed in the grid as they are done. [world.md](world.md).
 
 ## Parts
 
-The Rust crate under `native/` reads the same manifests and writes the same map
-formats. Its CLI and C ABI share a bake engine. The DLL owns background workers
-and transfers results to the caller on demand. It can run without Python after
-the binary and GEOS runtime have been staged. The Python CLI supplies the
-fetches, world scheduling and inspection tools.
+The Rust crate under `native/` runs acquisition, world scheduling, inspection,
+city and terrain baking, joins, file analysis and the loopback panel. Its CLI and
+C ABI share the same implementation. The DLL owns background workers and
+transfers results to the caller on demand. The native distribution includes
+DuckDB and GEOS. The Rust build embeds the project SQL and attribution data.
+Python remains a separate reference implementation with compatible map files.
 
 One installable distribution, `citybake`, holds three packages under `src/`. They import
 each other in one direction only, `citybake_cli` → `citybake` → `citymap`, which a test
@@ -101,7 +102,7 @@ The modules of each package and their public functions are in [packages.md](pack
 | Topic | Document |
 |---|---|
 | Packages, modules, library functions, extension points | [packages.md](packages.md) |
-| Native offline bake, C ABI and Unity | [native.md](native.md) |
+| Native workflow, C ABI and Unity | [native.md](native.md) |
 | Areas, raw data, tile sets, strips, `set.json` and side files on disk | [data-layout.md](data-layout.md) |
 | The city file: layers, columns, tile files, line pieces, ground anchors | [city-file.md](city-file.md) |
 | The terrain file and terrain tile files | [terrain-file.md](terrain-file.md) |

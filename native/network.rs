@@ -19,6 +19,8 @@ pub struct Segment {
     pts: Vec<P>,
     edges: Vec<Edge>,
     grade: f64,
+    inserted: usize,
+    placed: usize,
     light: bool,
     steps: bool,
     connectors: Vec<(usize, u64)>,
@@ -166,6 +168,8 @@ pub fn parse(
         return Ok(None);
     }
     let mut pts = raw.iter().map(|&p| g.forward(p)).collect::<Vec<_>>();
+    let mut inserted = 0;
+    let mut placed = 0;
     if !rules.is_empty() {
         let d = cumulative(&raw, distance);
         let total = *d.last().unwrap();
@@ -210,6 +214,16 @@ pub fn parse(
             found.insert(f.to_bits(), index);
         }
         new.extend_from_slice(&pts[cursor..]);
+        inserted = new.len() - pts.len();
+        // The endpoints exist independently of any rule.
+        placed = found
+            .keys()
+            .filter(|&&bits| {
+                let x = f64::from_bits(bits);
+                x > 0. && x < 1.
+            })
+            .count()
+            - inserted;
         pts = new;
         for (kind, v, a, b) in rules {
             let i = found[&a.to_bits()];
@@ -279,6 +293,8 @@ pub fn parse(
         pts,
         edges,
         grade,
+        inserted,
+        placed,
         light,
         steps,
         connectors,
@@ -478,7 +494,13 @@ fn bound(nodes: &[Node], lines: &[Segment], limit: f64, heavy: bool, sign: f64) 
     }
     best
 }
-pub fn bake(mut lines: Vec<Segment>, g: &Grid, s: &Value, tiles: &mut Tiles) -> Result<()> {
+pub fn bake(
+    mut lines: Vec<Segment>,
+    g: &Grid,
+    s: &Value,
+    tiles: &mut Tiles,
+    stats: &mut report::Chunk,
+) -> Result<()> {
     lines.sort_unstable_by(|a, b| a.row.id.cmp(&b.row.id));
     let mut count = connect(&mut lines);
     if crossings(&mut lines) {
@@ -587,7 +609,7 @@ pub fn bake(mut lines: Vec<Segment>, g: &Grid, s: &Value, tiles: &mut Tiles) -> 
             road.nodes.dedup_by_key(|x| x.0);
         }
         remap(&mut l, &ids);
-        let along = lines::finish(
+        let (along, kept) = lines::finish(
             &mut l.row,
             &pts,
             &heights,
@@ -596,7 +618,13 @@ pub fn bake(mut lines: Vec<Segment>, g: &Grid, s: &Value, tiles: &mut Tiles) -> 
             reach,
         );
         if !along.is_empty() {
-            lines::cut(tiles, g, l.row, &along);
+            let mut summary = report::Segment::measure(&l.row, &kept, &heights, g.unit, l.grade);
+            summary.ramp_vertices = pts.len() - l.pts.len();
+            summary.inserted = l.inserted;
+            summary.placed = l.placed;
+            if lines::cut(tiles, g, l.row, &along) {
+                stats.segments.push(summary);
+            }
         }
     }
     Ok(())

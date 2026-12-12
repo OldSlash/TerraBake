@@ -15,6 +15,17 @@ path = "native/main.rs"
 
 [dependencies]
 anyhow = "1"
+chrono = "0.4"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "native-tls"] }
+quick-xml = { version = "0.38", features = ["serialize"] }
+serde = { version = "1", features = ["derive"] }
+tiny_http = "0.12"
+# Cargo.lock selects idna_adapter 1.0.0. web::request_url uses Windows IDN.
+url = "2"
+flate2 = "1"
+fs2 = "0.4"
+geographiclib-rs = { version = "0.2", default-features = false }
+tempfile = "3"
 arrow-array = "57"
 arrow-schema = "57"
 bytes = "1"

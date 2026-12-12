@@ -545,6 +545,13 @@ fn notice_text(h: &Value) -> String {
     v
 }
 pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<Value> {
+    let clock = std::time::Instant::now();
+    let mut lengths = vec![];
+    let mut min = i32::MAX;
+    let mut max = i32::MIN;
+    let mut samples = BTreeMap::new();
+    let mut anchors_total = 0usize;
+    let mut anchors_missing = 0usize;
     let opt = config(args)?;
     let cell = num(&opt["cell_m"])?;
     let unit = num(&opt["height_unit_m"])?;
@@ -595,6 +602,9 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
                 for i in 0..=k {
                     let v = fetch.sample(g, [o[0] + i, o[1] + j], cell, unit)?;
                     active.insert(v.1);
+                    min = min.min(v.0);
+                    max = max.max(v.0);
+                    *samples.entry(v.1).or_insert(0usize) += 1;
                     raster.values.push(v);
                 }
             }
@@ -622,6 +632,8 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
                         Err(e) => return Err(e),
                     }
                 }
+                anchors_total += 1;
+                anchors_missing += usize::from(v[0].1 < 0);
                 extra.push((pos, v));
             }
             let ext = g.extent(t, t, 0.);
@@ -640,9 +652,19 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
                     active.insert(index as i8);
                 }
             }
+            lengths.push(bytes.len());
             fs::write(dir.join(stem(t)).with_extension("terrain.parquet"), bytes)?;
             total += 1;
         }
+    }
+    let mut counts = json!({"none":0});
+    for (k, n) in &samples {
+        let key = if *k == 0 {
+            "none"
+        } else {
+            web::string(&fetch.sources[*k as usize - 1]["key"])?
+        };
+        counts[key] = json!(n);
     }
     let mut entries = fetch
         .sources
@@ -660,7 +682,13 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
         }
     }
     info["terrain"] = json!({"provider":provider,"cell_m":cell,"height_unit_m":unit,"tool":tool(),"settings":opt,"attribution":credits(&entries),"sources":entries});
-    let report = json!({"area":name,"provider":provider,"tiles":total,"settings":opt});
+    let report = json!({"area":name,"provider":provider,"tiles":total,"settings":opt,
+        "memory":report::memory(),"tool":tool(),"total_seconds":clock.elapsed().as_secs_f64(),
+        "points":samples.values().sum::<usize>(),"points_by_source":counts,"sources":entries,
+        "heights_m":{"lowest":min as f64*unit,"highest":max as f64*unit},
+        "anchor_cells":anchors_total,"missing_anchor_cells":anchors_missing,
+        "sizes":{"file_bytes":lengths.iter().sum::<usize>(),"tiles":report::tile_sizes(lengths,0)}
+    });
     let file = if g.strip.is_none() {
         "terrain.report.json".to_owned()
     } else {
@@ -709,6 +737,7 @@ pub fn join(
     out: &Path,
     cancel: &AtomicBool,
 ) -> Result<()> {
+    let clock = std::time::Instant::now();
     let opt = config(args)?;
     let [lo, hi] = bounds(ts.iter().copied());
     let mut sources = vec![];
@@ -858,7 +887,8 @@ pub fn join(
         &extra,
         u128::MAX,
     )?;
-    fs::write(out.join(format!("{name}.terrain.parquet")), data)?;
+    fs::write(out.join(format!("{name}.terrain.parquet")), &data)?;
+    let (sizes, _) = analysis::summarize(data, false, cancel)?;
     fs::write(
         out.join(format!("{name}.terrain.NOTICE.txt")),
         notice_text(
@@ -867,6 +897,6 @@ pub fn join(
     )?;
     json_file(
         &out.join(format!("{name}.terrain.report.json")),
-        &json!({"area":name,"tiles":ts.len(),"points":raster.values.len()}),
+        &json!({"area":name,"tiles":ts.len(),"points":raster.values.len(),"sizes":sizes,"memory":report::memory(),"tool":tool(),"settings":opt,"total_seconds":clock.elapsed().as_secs_f64()}),
     )
 }

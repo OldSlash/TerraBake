@@ -488,7 +488,13 @@ impl Areas {
         }
         Ok(())
     }
-    pub fn finish(self, tiles: &mut Tiles, g: &Grid, s: &Value) -> Result<()> {
+    pub fn finish(
+        self,
+        tiles: &mut Tiles,
+        g: &Grid,
+        s: &Value,
+        stats: &mut report::Chunk,
+    ) -> Result<()> {
         for ((t, layer, kind), mut pieces) in self.0 {
             pieces.sort_by(|a, b| a.3.cmp(&b.3).then_with(|| a.1.cmp(&b.1)));
             let tol = num(&s["tolerance_m"][match layer {
@@ -532,6 +538,7 @@ impl Areas {
                     }
                 }
             };
+            stats.merge(layer, kind, points.len(), separate);
             for (idx, p) in parts(&merged, G::Polygon)?.into_iter().enumerate() {
                 let mut owners = BTreeSet::new();
                 if separate {
@@ -556,7 +563,7 @@ impl Areas {
                 let standing = *owners.iter().min_by_key(|&&j| &ids[j].0).unwrap();
                 let id = ids[standing].0.clone();
                 let mut sources = ids[standing].1.to_vec();
-                for j in owners {
+                for &j in &owners {
                     for d in &*ids[j].1 {
                         if !sources.contains(d) {
                             sources.push(d.clone());
@@ -565,6 +572,9 @@ impl Areas {
                 }
                 let parts = rings(&p, 1., tol, Some((t.map(|i| i * g.n), g.n)))?;
                 if !parts.is_empty() {
+                    for j in owners {
+                        stats.input(layer, &ids[j].0, "", 0);
+                    }
                     tiles.get_mut(&t).unwrap().push(Row {
                         layer,
                         kind,

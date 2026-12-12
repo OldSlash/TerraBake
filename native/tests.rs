@@ -183,3 +183,61 @@ fn settings_validate_defaults_and_reject_invalid_modes() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn set_report_tracks_features_across_chunks() -> Result<()> {
+    let s = settings_fixture();
+    let g = Grid::new([137.64, 36.26], None, &s)?;
+    let mut set = report::Set::default();
+    for i in 0..3 {
+        let mut stats = report::Chunk::default();
+        stats.input(2, "road", "outside the tiles", 0);
+        stats.input(2, "ferry", "ferry route", 0);
+        let mut rows = vec![];
+        if i > 0 {
+            rows.push(Row {
+                id: "road".into(),
+                ..segment()
+            });
+        }
+        set.chunk(stats, &Tiles::from([([i, 0], rows)]), &g, &s, 0.)?;
+    }
+    let mut r = json!({"rows":{"segments":2},"tiles":3,"settings":s});
+    set.finish(&mut r, &[2], &g);
+    let roads = &r["layers"]["segments"];
+    assert_eq!(roads["read"], 2);
+    assert_eq!(roads["written"], 1);
+    assert_eq!(roads["dropped"], json!({"ferry route":1}));
+    assert_eq!(roads["rows_in_tiles"], 2);
+    assert!(r["figures"]["graph"].is_null());
+    assert_eq!(r["chunks"].as_array().unwrap().len(), 3);
+    assert_eq!(report::tile_sizes(vec![5, 9, 3, 10], 1)["median_bytes"], 7.);
+    Ok(())
+}
+
+#[test]
+fn all_native_commands_and_invalid_area_inputs() -> Result<()> {
+    for key in [
+        "fetch",
+        "fetch-basemap",
+        "fetch-terrain",
+        "bake",
+        "bake-terrain",
+        "join",
+        "inspect",
+        "dump",
+        "stats",
+        "world",
+        "load",
+        "serve",
+    ] {
+        let args = Args::try_parse_from(["citybake-rs", key])?;
+        assert!(run(&args, &AtomicBool::new(true)).is_err());
+    }
+    assert!(Args::try_parse_from(["cb", "fetch", "city", "--all"]).is_err());
+    assert!(safe_key("../home").is_err());
+    assert!(web::leaf("release/sub").is_err());
+    assert!(areas::normalize(&json!({"name":"x","box":[25,25,20,30]})).is_err());
+    assert!(areas::normalize(&json!({"name":"x","tiles":[[0,0,0],[0,0,0]]})).is_err());
+    Ok(())
+}

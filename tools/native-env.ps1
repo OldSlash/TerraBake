@@ -4,8 +4,8 @@ $env:PATH = "$HOME\.cargo\bin;$env:PATH"
 if (!$env:CARGO_HOME -and (Test-Path -LiteralPath '.tools/rust-cargo/registry')) {
     $env:CARGO_HOME = "$PWD\.tools\rust-cargo"
 }
-$lib = Resolve-Path '.venv/Lib/site-packages/shapely.libs'
-$env:PATH = "$lib;$env:PATH"
+$lib = Resolve-Path '.tools/geos/shapely.libs'
+$env:PATH = "$PWD\.tools\duckdb;$lib;$env:PATH"
 $env:GEOS_VERSION = '3.14.1'
 $env:GEOS_LIB_DIR = "$PWD\target\geos"
 New-Item -ItemType Directory -Force $env:GEOS_LIB_DIR | Out-Null
@@ -18,7 +18,7 @@ $sdk = Get-ChildItem "$kit\Lib" -Directory | Sort-Object Name -Descending | Sele
 $vc = (Resolve-Path "$bin\..\..\..").Path
 $env:PATH = "$bin;$kit\bin\$sdk\x64;$env:PATH"
 $env:INCLUDE = "$vc\include;$kit\Include\$sdk\ucrt;$kit\Include\$sdk\um;$kit\Include\$sdk\shared"
-$env:LIB = "$vc\lib\x64;$kit\Lib\$sdk\ucrt\x64;$kit\Lib\$sdk\um\x64"
+$env:LIB = "$PWD\.tools\duckdb;$vc\lib\x64;$kit\Lib\$sdk\ucrt\x64;$kit\Lib\$sdk\um\x64"
 $dll = Get-Item "$lib/geos_c-*.dll"
 $def = Join-Path $env:GEOS_LIB_DIR 'geos_c.def'
 $exports = & "$bin\dumpbin.exe" /exports $dll.FullName | ForEach-Object {

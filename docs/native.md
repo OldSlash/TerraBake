@@ -1,19 +1,25 @@
-# Native city and terrain bake
+# Native map workflow on Windows
 
 The Windows x64 crate produces `citybake-rs.exe`, `citybake_native.dll` and the
-`citybake_native` Rust library. They share code for reading local fetches,
-baking city and terrain tiles, joining sets and checking map files. Python
-continues to supply network fetches, world scheduling, inspection, the web
-panel and the reference bake. The browser viewer has its own independent reader.
+`citybake_native` Rust library. All three run the same Rust workflows for downloads,
+inspection, world plans, city and terrain baking, joins, reading and serving
+the local panel. Python remains available as a separate reference. The browser
+uses the existing JavaScript viewer with its independent reader.
+
+For a prebuilt distribution, unzip the entire folder to a writable location.
+Open PowerShell there and run `.\citybake-rs.exe serve`. Visit
+[the viewer](http://127.0.0.1:8000/viewer/index.html) and open the panel.
+Keep the DLLs next to the executable. No Python, Node, Rust installation or
+package manager is needed on that machine.
 
 ## Build and package
 
-Use the [pinned Python environment](../README.md#install-and-check) to supply
-Shapely's GEOS 3.14.1 binaries. Use Rust stable for x86_64-pc-windows-msvc,
+Use Rust stable for x86_64-pc-windows-msvc,
 Visual Studio C++ build tools, the Windows SDK and PowerShell 7. Run from the
 repository root. A first Cargo build needs access to the locked crates.
 
 ```powershell
+./tools/get-native-deps.ps1
 . ./tools/native-env.ps1
 cargo build --locked --release
 cargo test --locked --release
@@ -22,31 +28,45 @@ cargo clippy --locked --release --all-targets -- -D warnings
 ./tools/package-native.ps1
 ```
 
+The downloader verifies SHA-256 digests for DuckDB 2.0.1 and the Shapely
+2.2.0 Windows archive containing GEOS 3.14.1. It extracts the required
+libraries and licences to `.tools/duckdb` and `.tools/geos`. Only reference
+tests and comparisons require the [Python environment](../README.md#install-and-check).
+The lock file selects `idna_adapter` 1.0.0. Windows converts international
+host names with `IdnToAscii` before URL parsing. The package step checks
+runtime crates against the project's licence list. Build tools and their
+notice files also appear in the inventory.
+
 The environment script puts Cargo and MSVC on the session path, extracts the
 GEOS C exports and generates the import library in `target/geos`. It changes
 no global environment variables. The staging script uses Cargo's local cache.
-Keep the plugin, both GEOS libraries and the versioned C++ runtime DLL from
+Keep the plugin, duckdb.dll, both GEOS libraries and the versioned C++ runtime DLL from
 `dist/citybake` together. The package includes the C header, managed wrapper,
-licences, notice files and default settings. It contains no map data. Keep GEOS
+licences, notice files, area definitions, static viewer and default settings. It contains no map data. Keep GEOS
 replaceable, preserve the notices and review redistribution terms before
 shipping a game. The staged program and plugin do not start Python.
 
 ## Bake and read
 
-Run the following with the repository as the working directory. Choose a fresh
-output folder to keep the Python reference and earlier sets separate.
+In the repository, choose a fresh output folder to keep existing sets separate.
+In the unpacked distribution use `$exe = ".\citybake-rs.exe"` instead. A first
+fetch can transfer gigabytes. A local directory in the release layout also
+works with `--source DIR --release VERSION`.
 
 ```powershell
-.\.venv\Scripts\citybake.exe fetch kamikochi
 $exe = ".\dist\citybake\citybake-rs.exe"
+& $exe fetch kamikochi
+& $exe inspect kamikochi
 & $exe bake kamikochi --baked-dir data/native --ids --workers 2
+& $exe fetch-terrain kamikochi
+& $exe bake-terrain kamikochi --baked-dir data/native
 & $exe join kamikochi --baked-dir data/native
+& $exe stats data/native/kamikochi.city.parquet
+& $exe dump data/native/kamikochi.terrain.parquet
 & $exe bake kamikochi --layers segments --baked-dir data/roads --trace-memory
 ```
 
-For terrain, run `citybake fetch-terrain` for the same area, then
-`citybake-rs bake-terrain kamikochi --baked-dir data/native`. Run `join`
-again for the combined extent. Bake city first so elevation sampling can use
+Bake city first so elevation sampling can use
 remote anchors. Repeat terrain after changes to road cuts in an existing grid.
 Keep the area definition available for the display name and grid selection.
 
@@ -62,14 +82,44 @@ Keep the area definition available for the display name and grid selection.
   needing graph nodes and original feature identifiers. To include the optional
   eleventh layer, enable the types in `[infrastructure]`. A comma-separated
   `--layers` restricts the bake. Identifiers and dataset lists are side files.
-- A write returns a UTF-8 JSON array of reports in area order. Reports are
-  compact. The city report includes row totals, tile bytes and elapsed time
-  through encoding. `--trace-memory` adds Windows process peak working set in
-  bytes at this point. This includes host memory in a game. Use the Python
-  reports for detailed drop reasons, quality figures and phase diagnostics.
+- The city report records distinct input features and emitted rows separately.
+  It includes column and tile sizes, drop reasons, estimates, chunk reads,
+  timings and process memory. The terrain report covers source counts,
+  missing anchors and elevation bounds. `--trace-memory` adds the working set
+  peak as a top-level field. Windows counters include the host in a game.
+  Python allocator tracing does not apply to Rust. See the
+  [comparison](reports/native-workflows.md) for diagnostic differences.
 - `load <path>` writes binary Parquet to stdout. It checks the map envelope,
   version, row group ranges and checksums. It accepts city and terrain files.
   It does not print JSON or decode the whole file into managed objects.
+
+## Downloads, planning and the panel
+
+`fetch` resolves the catalogue and lists S3 objects anonymously. It reads
+footer statistics in parallel, then streams compressed groups that can
+intersect the requested areas into a temporary Parquet file. Multiple areas
+share this scan. Native DuckDB applies the embedded project SQL to produce the
+ten sorted tables. Each completed area gets its plans and checksums. A fetch
+can reuse a covering release. Use `--force` for replacement. Configure
+timeouts and retry budgets in `fetch.toml`. Terrain uses GSI in Japan and
+Mapterhorn elsewhere with the providers and resolutions in `terrain.toml`.
+
+```powershell
+& $exe fetch-basemap
+& $exe world plan valley --box "137.63,36.25,137.65,36.27"
+& $exe world run valley --pieces 1 --keep-raw
+& $exe world run valley
+& $exe serve --bind 127.0.0.1 --port 8000
+```
+
+Review the plan in `data/world/plans/valley/plan.json` before running.
+Use `--country`, `--cells`, `--tiles` and `--skip-tiles` to select work.
+Omitting selection requests the configured world coverage. The native
+footer index has its own JSON cache. Resuming validates the tiles against
+the recorded release, grid and settings. Use `--again` to force a new bake.
+The panel serves local assets, data, settings and job history under the
+working directory. It runs one queued workflow at a time in process.
+It requires a loopback address and validates browser origins and file paths.
 
 ## Unity and the C ABI
 
@@ -90,6 +140,11 @@ public static class MapJobs
     public static async Task<byte[]> BakeAndRead(string root, CancellationToken stop)
     {
         var output = Path.Combine(root, "native");
+        await CityBake.FetchAsync(stop, "kamikochi",
+            "--areas-dir", Path.Combine(root, "areas"),
+            "--bake-settings", Path.Combine(root, "bake.toml"),
+            "--settings", Path.Combine(root, "fetch.toml"),
+            "--data-dir", Path.Combine(root, "data"));
         await CityBake.BakeAsync(stop, "bake", "kamikochi",
             "--areas-dir", Path.Combine(root, "areas"),
             "--settings", Path.Combine(root, "bake.toml"),
@@ -100,6 +155,13 @@ public static class MapJobs
     }
 }
 ```
+
+Use `FetchTerrainAsync(token, area, ...)` to acquire elevation and
+`WorldAsync(token, "plan", name, ...)` or `WorldAsync(token, "run", name, ...)`
+for world jobs. `CommandAsync(command, token, ...)` returns text for any
+command that emits JSON or a dump. `RunAsync(token, command, ...)` returns
+the raw bytes. The original `BakeAsync` also expects the command in its
+argument list. Keep input paths and settings under application control.
 
 The wrapper polls on a Task, copies the result off the Unity thread, propagates
 native failures as exceptions and releases terminal jobs. Pass the returned
@@ -147,11 +209,12 @@ the managed copy requires additional memory. For streaming, load individual
 tiles and release them promptly.
 
 Writes stage beside their destination. Cancellation is cooperative, including
-between chunks, batches and terrain rows. The final publish step can finish
+between network requests, retry waits, chunks, batches and terrain rows.
+An in-flight network call or SQL query can finish before a stop takes effect. The final publish step can finish
 after a late cancellation. Each area publishes separately. A failed file move
 triggers rollback. A multi-file replacement is not crash-atomic. Avoid
 concurrent writes to the same set from other processes. Load a newly baked set
 after its write completes.
 
-See [measurements and verification](reports/rust-bake.md) for the exercised
+See [measurements and verification](reports/native-workflows.md) for the exercised
 configurations, comparison commands and platform limits.

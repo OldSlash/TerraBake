@@ -3,19 +3,48 @@ param([string]$Output = "dist/citybake")
 $ErrorActionPreference = "Stop"
 New-Item -Force -ItemType Directory $Output | Out-Null
 foreach ($file in @("target/release/citybake_native.dll", "target/release/citybake-rs.exe",
-    "native/citybake.h", "native/unity/CityBake.cs", "bake.toml", "terrain.toml",
+    "native/citybake.h", "native/unity/CityBake.cs", "native/USAGE.md", "bake.toml", "terrain.toml",
+    "fetch.toml", "basemap.toml", "world.toml", ".tools/duckdb/duckdb.dll",
     "LICENSE", "THIRD-PARTY-NOTICES.md", "DATA-LICENSE.md")) {
     Copy-Item -LiteralPath $file -Destination $Output
 }
-Copy-Item -Path ".venv/Lib/site-packages/shapely.libs/*.dll" -Destination $Output
+Copy-Item -Path ".tools/geos/shapely.libs/*.dll" -Destination $Output
 New-Item -ItemType Directory -Force "$Output/licenses" | Out-Null
-Copy-Item -Path ".venv/Lib/site-packages/shapely-*.dist-info/licenses/*" -Recurse -Force -Destination "$Output/licenses"
+Copy-Item -Path ".tools/geos/shapely-*.dist-info/licenses/*" -Recurse -Force -Destination "$Output/licenses"
 
+Copy-Item -LiteralPath ".tools/duckdb/DUCKDB-LICENSE.txt" -Destination "$Output/licenses"
+foreach ($folder in @("areas", "viewer")) {
+    foreach ($name in (git ls-files -- $folder)) {
+        if ($name -match '\.test\.mjs$|^viewer/tools/') { continue }
+        $file = Join-Path $Output $name
+        New-Item -ItemType Directory -Force (Split-Path -Parent $file) | Out-Null
+        Copy-Item -LiteralPath $name -Destination $file
+    }
+}
 # Include notices from exactly the packages resolved for this target. This
 # includes build dependencies, so a source rebuild has the same inventory.
 $metadata = cargo metadata --locked --offline --format-version 1 --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json
 if ($LASTEXITCODE) { throw "Cargo metadata failed. Build the release first." }
 $packages = $metadata.packages | Where-Object source | Sort-Object name, version
+# Verify runtime crates separately from build tools such as procedural macros.
+# Accept an OR choice when at least one option is on the project list. For
+# compound or unfamiliar expressions, require explicit review before staging.
+$runtime = cargo tree --locked --offline --target x86_64-pc-windows-msvc --prefix none --edges normal,no-proc-macro --format "{p}"
+if ($LASTEXITCODE) { throw "Cannot inspect runtime dependencies" }
+$allowed = @('MIT', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', '0BSD', 'ISC', 'Zlib', 'CC0-1.0', 'PSF-2.0', 'MIT-CMU')
+foreach ($crate in ($runtime | Sort-Object -Unique)) {
+    if ($crate -notmatch '^([^ ]+) v([^ ]+)') { throw "Cannot parse crate $crate" }
+    $name = $Matches[1]
+    $version = $Matches[2]
+    if ($name -eq 'citybake-native') { continue }
+    $record = $packages | Where-Object { $_.name -eq $name -and $_.version -eq $version }
+    if (!$record -or !$record.license) { throw "Missing licence for $crate" }
+    foreach ($part in ($record.license -split ' AND ')) {
+        if (!(($part -split ' OR |/') | Where-Object { $allowed -contains $_ })) {
+            throw "Review runtime dependency $crate ($($record.license))"
+        }
+    }
+}
 $packages | Select-Object name, version, license, repository | ConvertTo-Json |
     Set-Content -LiteralPath "$Output/licenses/crates.json" -Encoding UTF8
 foreach ($p in $packages) {

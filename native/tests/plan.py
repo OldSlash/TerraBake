@@ -1,6 +1,7 @@
 """Prepare a paired benchmark plan for the repository's local task queue."""
 
 import json
+import os
 import re
 import shutil
 import sys
@@ -35,7 +36,8 @@ def main(tag):
     )
     steps = []
     python = str(Path(".venv/Scripts/python.exe"))
-    native = "target/release/citybake-rs.exe"
+    native = os.getenv("CITYBAKE_EXE", "target/release/citybake-rs.exe")
+    data = os.getenv("CITYBAKE_DATA", "data")
 
     def step(name, run, check):
         steps.append(
@@ -61,6 +63,7 @@ def main(tag):
                     report,
                     *(["-m", "citybake_cli"] if key == "py" else []),
                     *args,
+                    *([] if "--data-dir" in args else ["--data-dir", data]),
                     "--baked-dir",
                     folder,
                 ],

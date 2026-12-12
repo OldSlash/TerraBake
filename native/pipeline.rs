@@ -189,7 +189,7 @@ pub fn prior(path: &Path, g: &Grid) -> Result<Value> {
     }
     Ok(held)
 }
-fn chunks(ts: &[Q], size: usize) -> Vec<Vec<Q>> {
+pub fn chunks(ts: &[Q], size: usize) -> Vec<Vec<Q>> {
     let [lo, hi] = bounds(ts.iter().copied());
     let index = |x: i32, k: usize| {
         let n = (hi[k] - lo[k] + 1) as usize;
@@ -213,7 +213,7 @@ fn chunks(ts: &[Q], size: usize) -> Vec<Vec<Q>> {
     groups.into_values().collect()
 }
 pub fn area_label(args: &Args, name: &str) -> Result<Value> {
-    let p = args.areas_dir.join(format!("{name}.toml"));
+    let p = args.areas_path().join(format!("{name}.toml"));
     let file = if p.is_file() {
         read_toml(&p)?
     } else {
@@ -222,9 +222,9 @@ pub fn area_label(args: &Args, name: &str) -> Result<Value> {
     Ok(json!({"key":name,"name":file["name"].as_str().unwrap_or(name)}))
 }
 pub fn area(args: &Args, name: &str, manifest: &Value) -> Result<Value> {
-    let p = args.areas_dir.join(format!("{name}.toml"));
+    let p = args.areas_path().join(format!("{name}.toml"));
     if p.exists() {
-        return read_toml(&p);
+        return areas::load(&p);
     }
     if manifest["outline"].is_object() {
         return Ok(manifest["outline"].clone());
@@ -304,7 +304,15 @@ fn neighbours(rows: &mut lines::SeamRows, g: &Grid, dir: &Path, cancel: &AtomicB
 pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<Value> {
     let start = Instant::now();
     let root = args.out();
-    let (raw, m) = raw::latest(&args.data_dir.join("raw").join(name))?;
+    let source = args.data_dir.join("raw").join(name);
+    let (raw, m) = if let Some(r) = &args.release {
+        let dir = source.join(web::leaf(r)?);
+        let manifest = read_json(&dir.join("manifest.json"))?;
+        ensure!(manifest["release"] == *r, "wrong release");
+        (dir, manifest)
+    } else {
+        raw::latest(&source)?
+    };
     let release = m["release"].as_str().context("release")?;
     let area = area(args, name, &m)?;
     let grids = grids(&area, s)?;
@@ -340,6 +348,11 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
     let mut transform = 0.;
     let mut encoded = 0.;
     let mut total_bytes = 0usize;
+    let mut accounting = report::Set::default();
+    let mut columns = json!({});
+    let mut lengths = BTreeMap::new();
+    let mut side = 0u64;
+    let mut empty = 0;
     for (g, ts) in &grids {
         let path = out.join(g.folder());
         fs::create_dir_all(&path)?;
@@ -350,19 +363,24 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
             let mut tiles = Tiles::new();
             let processed = batch
                 .par_iter()
-                .map(|ts| -> Result<Tiles> {
+                .map(|ts| -> Result<_> {
+                    let clock = Instant::now();
                     let mut tiles = ts.iter().map(|&t| (t, vec![])).collect::<Tiles>();
-                    raw::run(&files, &mut tiles, g, s, &selected, cancel)?;
+                    let stats = raw::run(&files, &mut tiles, g, s, &selected, cancel)?;
                     for (&t, rows) in &mut tiles {
                         sort(rows, t.map(|v| v * g.n));
-                        if graph {
-                            number_nodes(rows);
-                        }
                     }
-                    Ok(tiles)
+                    Ok((tiles, stats, clock.elapsed().as_secs_f64()))
                 })
                 .collect::<Result<Vec<_>>>()?;
-            for chunk in processed {
+            for (mut chunk, stats, elapsed) in processed {
+                accounting.chunk(stats, &chunk, g, s, elapsed)?;
+                if graph {
+                    for rows in chunk.values_mut() {
+                        number_nodes(rows)
+                    }
+                }
+                empty += chunk.values().filter(|r| r.is_empty()).count();
                 tiles.extend(chunk);
             }
             transform += timer.elapsed().as_secs_f64();
@@ -374,9 +392,9 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
                     datasets_all.extend(r.sources.iter().cloned());
                 }
             }
-            total_bytes += tiles
+            let written = tiles
                 .par_iter()
-                .map(|(&t, rows)| -> Result<usize> {
+                .map(|(&t, rows)| -> Result<_> {
                     check(cancel)?;
                     let ext = g.extent(t, t, 0.);
                     let h = json!({
@@ -389,13 +407,22 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
                     let bytes = codec::city(rows, h, graph, level)?;
                     let p = path.join(stem(t));
                     fs::write(p.with_extension("city.parquet"), &bytes)?;
-                    fs::write(p.with_extension("sources.parquet"), codec::sources(rows)?)?;
+                    let sources = codec::sources(rows)?;
+                    let mut other = sources.len() as u64;
+                    fs::write(p.with_extension("sources.parquet"), sources)?;
                     if args.ids {
                         ids(&p.with_extension("ids.tsv"), rows)?;
+                        other += p.with_extension("ids.tsv").metadata()?.len();
                     }
-                    Ok(bytes.len())
+                    Ok((t, bytes.len(), other, report::encoded(bytes, rows)?))
                 })
-                .sum::<Result<usize>>()?;
+                .collect::<Result<Vec<_>>>()?;
+            for (t, bytes, other, stats) in written {
+                total_bytes += bytes;
+                side += other;
+                lengths.insert((g.strip, t), bytes);
+                report::accumulate(&mut columns, &stats);
+            }
             for (t, rows) in tiles {
                 chains.insert(t, lines::retain(rows));
             }
@@ -414,8 +441,11 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
             check(cancel)?;
             let f = path.join(stem(t)).with_extension("city.parquet");
             if f.exists() {
+                let delta = codec::set_seams(&f, &f, seams.get(&t))?;
+                let n = lengths.get_mut(&(g.strip, t)).unwrap();
+                *n = n.checked_add_signed(delta).context("invalid seam")?;
                 total_bytes = total_bytes
-                    .checked_add_signed(codec::set_seams(&f, &f, seams.get(&t))?)
+                    .checked_add_signed(delta)
                     .context("bad tile length")?;
             } else {
                 codec::set_seams(&old.join(f.file_name().unwrap()), &f, seams.get(&t))?;
@@ -432,11 +462,27 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
             }
         }
     }
+    let mut sizes = report::sizes(
+        columns,
+        total_bytes,
+        count as f64 * grid.size * grid.size / 1e6,
+    );
+    sizes["side_files_bytes"] = json!(side);
+    sizes["tiles"] = report::tile_sizes(lengths.into_values().collect(), empty);
     let mut report = json!({
+        "name":area["name"],"tool":tool(),"sizes":sizes,
+        "layers_baked":selected.iter().map(|&l|LAYERS[l as usize]).collect::<Vec<_>>(),
+        "set":{"mode":grid.mode(),"systems":grids.iter().map(|(g,ts)|{
+            let [lo,hi]=bounds(ts.iter().copied());
+            json!({"system":g.system(),"strip":g.strip,"tiles":ts.len(),"extent_m":g.extent(lo,hi,0.)})
+        }).collect::<Vec<_>>()},
         "area":name,"release":release,"tiles":count,"rows":counts,
         "bytes":total_bytes,"workers":args.workers,"settings":s,
         "seconds":{"verify":verified,"transform":transform,"encode":encoded,"total":start.elapsed().as_secs_f64()}
     });
+    report["steps_seconds"] = json!({"verify":verified,"transform":transform,"encode":encoded});
+    report["total_seconds"] = report["seconds"]["total"].clone();
+    accounting.finish(&mut report, &selected, grid);
     if args.trace_memory {
         report["process_peak_working_set_bytes"] = json!(peak_working_set());
     }
@@ -502,7 +548,7 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
 
 // PROCESS_MEMORY_COUNTERS contains two DWORDs followed by eight SIZE_Ts.
 #[cfg(windows)]
-pub fn peak_working_set() -> Option<usize> {
+pub fn memory() -> [Option<usize>; 3] {
     #[repr(C)]
     struct Counters {
         size: u32,
@@ -528,9 +574,12 @@ pub fn peak_working_set() -> Option<usize> {
     };
     // SAFETY: a valid pseudo-handle and a writable buffer matching the supplied size.
     let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, size) };
-    (ok != 0).then_some(c.peak)
+    [c.rest[0], c.peak, c.rest[6]].map(|v| (ok != 0).then_some(v))
 }
 #[cfg(not(windows))]
+pub fn memory() -> [Option<usize>; 3] {
+    [None; 3]
+}
 pub fn peak_working_set() -> Option<usize> {
-    None
+    memory()[1]
 }

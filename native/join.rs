@@ -190,6 +190,7 @@ pub fn city(
     out: &Path,
     cancel: &AtomicBool,
 ) -> Result<()> {
+    let clock = std::time::Instant::now();
     let dir = folder.join(g.folder());
     let mut all = vec![];
     let mut polys = vec![];
@@ -325,9 +326,15 @@ pub fn city(
         out.join(format!("{name}.NOTICE.txt")),
         notice(&release, &names, s),
     )?;
+    let n = bytes.len();
+    let sizes = report::sizes(
+        report::encoded(bytes, &all)?,
+        n,
+        (extent[2] - extent[0]) * (extent[3] - extent[1]) / 1e6,
+    );
     json_file(
         &out.join(format!("{name}.report.json")),
-        &json!({"area":name,"tiles":ts.len(),"rows":all.len(),"bytes":bytes.len(),"release":release}),
+        &json!({"area":name,"tiles":ts.len(),"rows":all.len(),"bytes":n,"release":release,"sizes":sizes,"memory":report::memory(),"tool":tool(),"settings":s,"total_seconds":clock.elapsed().as_secs_f64()}),
     )?;
     Ok(())
 }

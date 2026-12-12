@@ -29,7 +29,30 @@ namespace WorldMaps
             return Encoding.UTF8.GetString(data);
         }
 
-        private static async Task<byte[]> RunAsync(CancellationToken token, params string[] arguments)
+        public static Task<string> FetchAsync(CancellationToken token, params string[] arguments)
+        {
+            return CommandAsync("fetch", token, arguments);
+        }
+
+        public static Task<string> FetchTerrainAsync(CancellationToken token, params string[] arguments)
+        {
+            return CommandAsync("fetch-terrain", token, arguments);
+        }
+
+        public static Task<string> WorldAsync(CancellationToken token, params string[] arguments)
+        {
+            return CommandAsync("world", token, arguments);
+        }
+
+        public static Task<string> CommandAsync(string command, CancellationToken token, params string[] arguments)
+        {
+            var argv = new string[arguments.Length + 1];
+            argv[0] = command;
+            Array.Copy(arguments, 0, argv, 1, arguments.Length);
+            return BakeAsync(token, argv);
+        }
+
+        public static async Task<byte[]> RunAsync(CancellationToken token, params string[] arguments)
         {
             token.ThrowIfCancellationRequested();
             if (cb_abi_version() != 1) throw new NotSupportedException("CityBake ABI mismatch");

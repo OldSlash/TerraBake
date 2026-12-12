@@ -11,17 +11,22 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 pub fn latest(root: &Path) -> Result<(PathBuf, Value)> {
-    let p = fs::read_dir(root)
-        .with_context(|| format!("fetch {} first", root.display()))?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            !p.file_name().unwrap().to_string_lossy().starts_with('.')
-                && p.join("manifest.json").is_file()
-        })
-        .max()
-        .context("no complete fetch")?;
-    let m = serde_json::from_slice(&fs::read(p.join("manifest.json"))?)?;
-    Ok((p, m))
+    let mut best = None;
+    for entry in fs::read_dir(root).with_context(|| format!("fetch {} first", root.display()))? {
+        let p = entry?.path();
+        if p.file_name().unwrap().to_string_lossy().starts_with('.')
+            || !p.join("manifest.json").is_file()
+        {
+            continue;
+        }
+        let m = pipeline::read_json(&p.join("manifest.json"))?;
+        let key = (m["fetched_at"].as_str().unwrap_or("").to_owned(), p);
+        if best.as_ref().is_none_or(|(k, _)| key > *k) {
+            best = Some((key, m))
+        }
+    }
+    let ((_, path), manifest) = best.context("no complete fetch")?;
+    Ok((path, manifest))
 }
 pub fn verify(path: &Path, meta: &Value) -> Result<()> {
     let mut digest = Sha256::new();
@@ -246,6 +251,7 @@ struct Chunk<'a> {
     layers: &'a [i8],
     areas: Areas,
     roads: Vec<network::Segment>,
+    stats: report::Chunk,
 }
 impl Chunk<'_> {
     fn row(&mut self, ty: &str, b: &RecordBatch, i: usize) -> Result<()> {
@@ -263,21 +269,65 @@ impl Chunk<'_> {
                 .downcast_ref::<Int32Array>()
                 .map(|v| v.value(i) as f64)
         };
+        let id = text("id");
         if ty == "building" && flag("is_underground") {
+            self.stats.input(1, id, "underground", 0);
             return Ok(());
         }
         let sub = text("subtype");
         let c = text("class");
         let a = array::<BinaryArray>(b, "geometry_wkb").context("expected geometry_wkb")?;
         if a.is_null(i) {
+            for (t, possible) in TYPES {
+                if t == ty {
+                    for &layer in possible {
+                        if self.layers.contains(&layer) {
+                            self.stats.input(layer, id, "missing geometry", 0)
+                        }
+                    }
+                }
+            }
             return Ok(());
         }
         let shape = Geometry::new_from_wkb(a.value(i))?;
         let ty_g = shape.geometry_type()?;
         let (layer, kind) = classify(ty, sub, c, ty_g, self.s, b, i);
-        if !self.layers.contains(&layer) || shape.is_empty()? {
+        if ty == "land_cover"
+            && sub == "forest"
+            && self.layers.contains(&5)
+            && self.s["green"]["forest_source"] != "land"
+            && layer != 5
+        {
+            self.stats.input(5, id, "coarser level", 0);
+        }
+        if ty == "water" {
+            for l in [3, 4] {
+                if l != layer && self.layers.contains(&l) {
+                    let reason = match layer {
+                        3 => "polygon (in water_areas)",
+                        4 => "line (in water_lines)",
+                        _ if sub == "physical" => "label only",
+                        _ => "point",
+                    };
+                    self.stats.input(l, id, reason, 0)
+                }
+            }
+        }
+        if !self.layers.contains(&layer) {
             return Ok(());
         }
+        if shape.is_empty()? {
+            self.stats.input(layer, id, "invalid geometry", 0);
+            return Ok(());
+        }
+        let reason = match layer {
+            1 | 3 | 5 | 8 if !matches!(ty_g, G::Polygon | G::MultiPolygon) => "wrong geometry type",
+            2 if sub != "road" && sub != "rail" => "ferry route",
+            2 | 4 if !matches!(ty_g, G::LineString | G::MultiLineString) => "wrong geometry type",
+            6 | 9 | 10 if ty_g != G::Point => "wrong geometry type",
+            _ => "outside the tiles",
+        };
+        self.stats.input(layer, id, reason, 0);
         let mut r = Row {
             layer,
             kind,
@@ -289,6 +339,7 @@ impl Chunk<'_> {
         let s = self.s;
         let scale = g.unit.recip();
         if layer == 2 {
+            let prev = self.roads.len();
             for part in parts(&shape, G::LineString)? {
                 if let Some(seg) = network::parse(
                     r.clone(),
@@ -310,6 +361,10 @@ impl Chunk<'_> {
                 )? {
                     self.roads.push(seg);
                 }
+            }
+            if self.roads.len() == prev && reason == "outside the tiles" {
+                self.stats
+                    .replace_reason("class excluded or no length after rounding")
             }
             return Ok(());
         }
@@ -378,7 +433,7 @@ impl Chunk<'_> {
                     .into_iter()
                     .map(|p| g.forward(p))
                     .collect::<Vec<_>>();
-                along.extend(lines::finish(&mut r, &pts, &[], g, tol, 0.));
+                along.extend(lines::finish(&mut r, &pts, &[], g, tol, 0.).0);
             }
             if layer == 11 {
                 for p in &mut r.parts {
@@ -397,6 +452,19 @@ impl Chunk<'_> {
                 (0., 0.)
             };
             let polys = projected(&shape, g, min, hole)?;
+            if polys.is_empty() {
+                self.stats
+                    .replace_reason("below minimum area or invalid geometry");
+            }
+            if layer == 1 {
+                let mut n = 0;
+                for p in &polys {
+                    n += p
+                        .get_num_coordinates()?
+                        .saturating_sub(1 + p.get_num_interior_rings()?);
+                }
+                self.stats.before(n);
+            }
             if layer == 1 || layer == 11 {
                 let tol = if layer == 1 {
                     num(&s["tolerance_m"]["buildings"])?
@@ -441,7 +509,7 @@ pub fn run(
     s: &Value,
     layers: &[i8],
     cancel: &AtomicBool,
-) -> Result<()> {
+) -> Result<report::Chunk> {
     let [lo, hi] = bounds(tiles.keys().copied());
     let mut chunk = Chunk {
         g,
@@ -450,6 +518,7 @@ pub fn run(
         layers,
         areas: Areas::default(),
         roads: vec![],
+        stats: report::Chunk::default(),
     };
     for (ty, path) in files {
         check(cancel)?;
@@ -499,7 +568,7 @@ pub fn run(
                 .index_of(k)
                 .with_context(|| format!("{ty}.parquet missing {k}"))?;
         }
-        let groups = reader
+        let groups: Vec<usize> = reader
             .metadata()
             .row_groups()
             .iter()
@@ -520,6 +589,13 @@ pub fn run(
             })
             .map(|(i, _)| i)
             .collect();
+        let mut rows = 0usize;
+        let total = reader.metadata().num_row_groups();
+        let scanned = groups.len();
+        let seen: i64 = groups
+            .iter()
+            .map(|&i| reader.metadata().row_group(i).num_rows())
+            .sum();
         let mask = ProjectionMask::leaves(
             reader.parquet_schema(),
             reader
@@ -557,15 +633,24 @@ pub fn run(
                     && ymin.value(i) <= north
                     && ymax.value(i) >= south
                 {
+                    rows += 1;
                     chunk
                         .row(ty, &b, i)
                         .with_context(|| format!("{} row {i}", path.display()))?;
                 }
             }
         }
+        chunk.stats.read[*ty] = json!({"rows":rows,"row_groups":total,"row_groups_read":scanned,"rows_in_groups_read":seen});
         if *ty == "segment" {
-            network::bake(std::mem::take(&mut chunk.roads), g, s, chunk.tiles)?;
+            network::bake(
+                std::mem::take(&mut chunk.roads),
+                g,
+                s,
+                chunk.tiles,
+                &mut chunk.stats,
+            )?;
         }
     }
-    chunk.areas.finish(chunk.tiles, g, s)
+    chunk.areas.finish(chunk.tiles, g, s, &mut chunk.stats)?;
+    Ok(chunk.stats)
 }

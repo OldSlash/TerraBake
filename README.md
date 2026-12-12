@@ -14,9 +14,11 @@ Data: ODbL 1.0
 
 ## Native bake and Unity
 
-The [Rust CLI and Unity plugin](docs/native.md) bake local city and elevation
-extracts on Windows x64. The [paired measurements](docs/reports/rust-bake.md)
-cover the Python and Rust paths, including reader checks.
+The [Rust CLI and Unity plugin](docs/native.md) run the complete map workflow on
+Windows x64, from fetching and planning through city and terrain tiles, joins,
+inspection and the local web panel. The staged runtime works without Python.
+The original Python commands remain available. See the
+[paired measurements and reader checks](docs/reports/native-workflows.md).
 
 ## What this is
 

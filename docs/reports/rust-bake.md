@@ -1,5 +1,8 @@
 # Rust bake comparison on Windows
 
+This records the initial local baker. See the [full workflow comparison](native-workflows.md)
+for the later release with network, planning, inspection and the panel.
+
 Measured 12 December 2026 on a Core i7-12700H, Windows x64 build 26300.
 The reference uses the project's Python 3.14.10 environment. The native
 binaries use Rust 1.100.1 MSVC, the locked crates and the same GEOS 3.14.1
@@ -191,7 +194,7 @@ x64 C# compiler and run it from the repository root with a fresh output path.
 The results cover Windows x64 and local inputs. No Unity Editor, IL2CPP,
 mobile player or physical energy meter was exercised. Real city geometry
 and controlled elevation fixtures serve different purposes. The terrain
-timings do not predict a full city elevation bake. The native reports are
-smaller than the Python diagnostics. Network acquisition and world scheduling
-still use Python. See [the native API](../native.md) for memory limits,
+timings do not predict a full city elevation bake. This earlier version used Python
+for network acquisition and world scheduling. Both are implemented in the
+[full Rust workflow](native-workflows.md). See [the native API](../native.md) for memory limits,
 cancellation semantics and grid rebaking.

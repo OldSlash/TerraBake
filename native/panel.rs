@@ -1,0 +1,444 @@
+//! Loopback-only static viewer and bake API. All worker execution is native.
+use super::*;
+use std::{
+    io::{Read, Write},
+    time::Duration,
+};
+use tiny_http::{Header, Request, Response, Server};
+use web::string;
+mod config;
+mod jobs;
+mod preview;
+const STEPS: [&str; 5] = ["fetch", "fetch-terrain", "bake", "bake-terrain", "join"];
+const BASE: &str = "fetch-basemap";
+const LIMIT: usize = 2_000_000;
+struct Api {
+    data: PathBuf,
+    folders: Vec<PathBuf>,
+    jobs: jobs::Queue,
+}
+fn valid(s: &str) -> Result<()> {
+    ensure!(
+        !s.is_empty()
+            && !s.starts_with('-')
+            && s.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'),
+        "invalid name"
+    );
+    Ok(())
+}
+fn only(v: &Value, keys: &[&str]) -> Result<()> {
+    for k in v.as_object().context("expected JSON object")?.keys() {
+        ensure!(keys.contains(&k.as_str()), "unknown field {k}")
+    }
+    Ok(())
+}
+fn posix(p: &Path) -> String {
+    p.to_string_lossy().replace('\\', "/")
+}
+fn under(base: &Path, p: &Path) -> Result<PathBuf> {
+    ensure!(
+        p.starts_with(base) && p != base && !p.is_absolute(),
+        "403 path must lie under {}",
+        base.display()
+    );
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        let std::path::Component::Normal(k) = c else {
+            bail!("403 invalid path")
+        };
+        let part = k.to_string_lossy();
+        ensure!(
+            !part.contains(':') && !part.ends_with(['.', ' ']),
+            "403 invalid path"
+        );
+        out.push(k);
+        ensure!(!out.is_symlink(), "403 symlinks forbidden");
+        if out.exists() {
+            let path = out.canonicalize()?;
+            ensure!(
+                path.starts_with(Path::new(".").canonicalize()?),
+                "403 outside served root"
+            )
+        }
+    }
+    Ok(out)
+}
+fn paths(p: &Path) -> Vec<PathBuf> {
+    let mut items = fs::read_dir(p)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok().map(|x| x.path()))
+        .filter(|f| !f.is_symlink())
+        .collect::<Vec<_>>();
+    items.sort();
+    items
+}
+fn atomic(path: &Path, b: &[u8]) -> Result<()> {
+    let d = path.parent().context("missing directory")?;
+    fs::create_dir_all(d)?;
+    let mut t = tempfile::NamedTempFile::new_in(d)?;
+    t.write_all(b)?;
+    // A concurrent reader or virus scanner can briefly hold the old name
+    // without delete sharing. Retry the same temp file, never truncate it.
+    for attempt in 0..=6 {
+        match t.persist(path) {
+            Ok(_) => break,
+            Err(e) if attempt < 6 && matches!(e.error.raw_os_error(), Some(5 | 32 | 33)) => {
+                t = e.file;
+                std::thread::sleep(Duration::from_millis(5 << attempt));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
+}
+impl Api {
+    fn folders(&self) -> Value {
+        json!(self.folders.iter().enumerate().map(|(i,p)|json!({"index":i,"path":posix(p),"writable":under(&self.data,p).is_ok()})).collect::<Vec<_>>())
+    }
+    fn info(&self) -> Value {
+        json!({"tool":"citybake","version":env!("CARGO_PKG_VERSION"),"server":"citybake serve","data_dir":posix(&self.data),"baked_dir":posix(&self.data.join("baked")),"area_folders":self.folders(),"settings_files":{"bake":"bake.toml","fetch":"fetch.toml","terrain":"terrain.toml","basemap":"basemap.toml"},"steps":STEPS,"basemap_step":BASE})
+    }
+    fn basemap(&self) -> Result<Value> {
+        let mut out = json!({"basemap":null,"settings":null});
+        match read_toml(Path::new("basemap.toml")) {
+            Ok(s) => out["settings"] = s,
+            Err(e) => out["settings_error"] = json!(e.to_string()),
+        }
+        let mut latest = String::new();
+        for dir in paths(&self.data.join("basemap")) {
+            if dir.file_name().unwrap().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let Ok(m) = pipeline::read_json(&dir.join("manifest.json")) else {
+                continue;
+            };
+            let Some(files) = m["files"].as_array().filter(|v| !v.is_empty()) else {
+                continue;
+            };
+            let Some(at) = m["fetched_at"].as_str() else {
+                continue;
+            };
+            if at < latest.as_str() {
+                continue;
+            }
+            let mut scales = vec![];
+            let mut ok = true;
+            for scale in ["50m", "10m"] {
+                let mut v = json!({"scale":scale,"files":{}});
+                let mut size = 0;
+                for t in files.iter().filter(|f| f["scale"] == scale) {
+                    let p = dir.join(web::leaf(string(&t["name"])?)?);
+                    let n = t["bytes"].as_u64().unwrap_or(0);
+                    if p.metadata().map(|m| m.len()).ok() != Some(n) {
+                        ok = false;
+                        break;
+                    }
+                    size += n;
+                    v["files"][string(&t["kind"])?] = json!(posix(&p))
+                }
+                if size > 0 {
+                    v["bytes"] = json!(size);
+                    scales.push(v)
+                }
+            }
+            if ok && !scales.is_empty() {
+                latest = at.into();
+                out["basemap"] = json!({"folder":posix(&dir),"source":m["source"],"version":m["version"],"fetched_at":at,"scales":scales})
+            }
+        }
+        Ok(out)
+    }
+    fn area(&self, i: usize, key: &str, method: &str, body: &Value) -> Result<Value> {
+        let folder = self.folders.get(i).context("404 unknown area folder")?;
+        valid(key)?;
+        let writable = under(&self.data, folder).is_ok();
+        let path = under(folder, &folder.join(format!("{key}.toml")))?;
+        if method != "GET" {
+            ensure!(writable, "403 area folder is read only");
+        }
+        if method == "PUT" {
+            only(body, &["name", "box", "anchor", "size_m", "polygon"])?;
+            areas::normalize(body)?;
+            atomic(&path, toml::to_string(body)?.as_bytes())?;
+        }
+        ensure!(path.is_file(), "404 unknown area {key}");
+        if method == "DELETE" {
+            fs::remove_file(&path)?;
+            return Ok(json!({"removed":posix(&path)}));
+        }
+        let mut out = json!({"folder":posix(folder),"index":i,"key":key,"writable":writable});
+        let result = (|| -> Result<()> {
+            out["file"] = read_toml(&path)?;
+            let a = areas::normalize(&out["file"])?;
+            let info = areas::preview(&a, &toml::from_str(include_str!("../bake.toml"))?)?;
+            for k in ["name", "anchor", "size_m", "box"] {
+                out[k] = info[k].clone()
+            }
+            Ok(())
+        })();
+        if let Err(e) = result {
+            out["error"] = json!(format!("{e:#}"))
+        }
+        Ok(out)
+    }
+    fn route(&self, method: &str, url: &str, body: &Value) -> Result<Value> {
+        let (path, query) = url.split_once('?').unwrap_or((url, ""));
+        let parts = path
+            .trim_matches('/')
+            .split('/')
+            .skip(1)
+            .collect::<Vec<_>>();
+        match (method, parts.as_slice()) {
+            ("GET", ["info"]) => Ok(self.info()),
+            ("GET", ["settings"]) => config::describe(),
+            ("GET", ["basemap"]) => self.basemap(),
+            ("GET", ["areas"]) => {
+                let mut entries = vec![];
+                for (i, folder) in self.folders.iter().enumerate() {
+                    for path in paths(folder) {
+                        if path.extension().is_some_and(|v| v == "toml")
+                            && let Some(k) = path.file_stem().and_then(|p| p.to_str())
+                            && let Ok(a) = self.area(i, k, "GET", body)
+                        {
+                            entries.push(a)
+                        }
+                    }
+                }
+                Ok(json!({"folders":self.folders(),"areas":entries}))
+            }
+            ("GET" | "PUT" | "DELETE", ["areas", i, key]) => {
+                self.area(i.parse().context("404 invalid folder")?, key, method, body)
+            }
+            ("GET", ["presets"]) => {
+                let mut presets = vec![];
+                for p in paths(&self.data.join("presets")) {
+                    if p.extension().is_some_and(|e| e == "toml")
+                        && let Some(k) = p.file_stem().and_then(|s| s.to_str())
+                        && valid(k).is_ok()
+                    {
+                        presets.push(
+                            config::preset(&self.data, k)
+                                .unwrap_or_else(|e| json!({"name":k,"error":e.to_string()})),
+                        )
+                    }
+                }
+                Ok(json!({"presets":presets}))
+            }
+            ("GET", ["presets", k]) => config::preset(&self.data, k),
+            ("PUT", ["presets", k]) => config::put_preset(&self.data, k, body),
+            ("DELETE", ["presets", k]) => {
+                let p = config::preset_path(&self.data, k)?;
+                ensure!(p.is_file(), "404 unknown preset");
+                fs::remove_file(p)?;
+                Ok(json!({"removed":k}))
+            }
+            ("POST", ["check"]) => preview::check_run(self, body),
+            ("POST", ["runs"]) => self.jobs.submit(self, body),
+            ("GET", ["runs"]) => Ok(self.jobs.list()),
+            ("GET", ["runs", name]) => self.jobs.get(name),
+            ("GET", ["runs", name, "log"]) => self.jobs.log(
+                name,
+                url::form_urlencoded::parse(query.as_bytes())
+                    .find(|(k, _)| k == "from")
+                    .and_then(|(_, v)| v.parse().ok())
+                    .unwrap_or(0),
+            ),
+            ("POST", ["runs", name, "stop"]) => self.jobs.stop(name),
+            _ => bail!("404 unknown API"),
+        }
+    }
+    fn http(&self, r: &mut Request, port: u16) -> Result<Answer> {
+        let get = matches!(r.method().as_str(), "GET" | "HEAD");
+        let header = |key: &'static str| {
+            r.headers()
+                .iter()
+                .find(|h| h.field.equiv(key))
+                .map(|h| h.value.as_str())
+                .unwrap_or("")
+        };
+        let allowed = |s: &str| {
+            ["localhost", "127.0.0.1", "[::1]"]
+                .iter()
+                .any(|h| s == format!("{h}:{port}") || port == 80 && s == *h)
+        };
+        ensure!(allowed(&header("Host").to_lowercase()), "403 invalid Host");
+        if !get {
+            ensure!(
+                header("Origin")
+                    .strip_prefix("http://")
+                    .is_some_and(allowed)
+                    && header("Content-Type")
+                        .split(';')
+                        .next()
+                        .unwrap()
+                        .trim()
+                        .eq_ignore_ascii_case("application/json"),
+                "403 expected same-origin JSON"
+            )
+        }
+        let url = r.url().to_owned();
+        let path = url.split('?').next().unwrap();
+        if path == "/api" || path.starts_with("/api/") {
+            ensure!(
+                r.body_length().unwrap_or(0) <= LIMIT,
+                "413 request too large"
+            );
+            let mut b = vec![];
+            if !get {
+                r.as_reader().take((LIMIT + 1) as u64).read_to_end(&mut b)?;
+                ensure!(b.len() <= LIMIT, "413 request too large")
+            }
+            let body = if b.is_empty() {
+                json!({})
+            } else {
+                serde_json::from_slice(&b)?
+            };
+            let result = self.route(if get { "GET" } else { r.method().as_str() }, &url, &body)?;
+            return Ok(Answer::Json(result));
+        }
+        ensure!(get, "404 unknown route");
+        let name = if matches!(path, "/" | "/viewer" | "/viewer/") {
+            "viewer/index.html".into()
+        } else {
+            url::form_urlencoded::parse(path.trim_start_matches('/').as_bytes())
+                .next()
+                .context("404 file")?
+                .0
+                .into_owned()
+        };
+        let p = under(Path::new(""), Path::new(&name))?;
+        ensure!(
+            p.starts_with("viewer")
+                || p.starts_with(&self.data)
+                || self.folders.iter().any(|f| p.starts_with(f))
+                || matches!(
+                    name.as_str(),
+                    "bake.toml"
+                        | "terrain.toml"
+                        | "fetch.toml"
+                        | "basemap.toml"
+                        | "DATA-LICENSE.md"
+                        | "THIRD-PARTY-NOTICES.md"
+                ),
+            "404 outside served content"
+        );
+        ensure!(p.is_file(), "404 no file");
+        let mime = match p.extension().and_then(|s| s.to_str()).unwrap_or("") {
+            "js" | "mjs" => "text/javascript",
+            "wasm" => "application/wasm",
+            "html" => "text/html; charset=utf-8",
+            "css" => "text/css",
+            "svg" => "image/svg+xml",
+            "json" | "geojson" => "application/json",
+            "png" => "image/png",
+            "webp" => "image/webp",
+            "toml" | "txt" | "md" | "tsv" => "text/plain; charset=utf-8",
+            _ => "application/octet-stream",
+        };
+        Ok(Answer::File(fs::File::open(p)?, mime))
+    }
+}
+enum Answer {
+    Json(Value),
+    File(fs::File, &'static str),
+}
+fn reply(req: Request, result: Result<Answer>) {
+    let content = |s: &str| Header::from_bytes("Content-Type", s).unwrap();
+    let cache = Header::from_bytes("Cache-Control", "no-store").unwrap();
+    let (status, v) = match result {
+        Ok(Answer::Json(v)) => (200, v),
+        Ok(Answer::File(f, mime)) => {
+            let _ = req.respond(
+                Response::from_file(f)
+                    .with_header(content(mime))
+                    .with_header(cache),
+            );
+            return;
+        }
+        Err(e) => {
+            let msg = format!("{e:#}");
+            let (status, err) = msg
+                .split_once(' ')
+                .and_then(|(a, b)| {
+                    a.parse::<u16>()
+                        .ok()
+                        .filter(|n| matches!(n, 400 | 403 | 404 | 409 | 413 | 500))
+                        .map(|n| (n, b))
+                })
+                .unwrap_or((400, msg.as_str()));
+            let paths = config::SCHEMA["files"]
+                .as_object()
+                .unwrap()
+                .values()
+                .flat_map(|a| a.as_array().unwrap())
+                .filter_map(|f| f["path"].as_str())
+                .filter(|p| err.contains(p) || err.contains(p.split_once('.').unwrap().1))
+                .collect::<Vec<_>>();
+            (status, json!({"error":err,"paths":paths}))
+        }
+    };
+    let _ = req.respond(
+        Response::from_data(v.to_string())
+            .with_status_code(status)
+            .with_header(content("application/json; charset=utf-8"))
+            .with_header(cache),
+    );
+}
+pub fn serve(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
+    let bind = if args.bind == "localhost" {
+        "127.0.0.1"
+    } else {
+        args.bind.trim_matches(['[', ']'])
+    };
+    let ip = bind.parse::<std::net::IpAddr>()?;
+    ensure!(ip.is_loopback(), "loopback only");
+    let relative = |p: &Path| -> Result<PathBuf> {
+        let path = if p.is_absolute() {
+            p.canonicalize()?
+                .strip_prefix(Path::new(".").canonicalize()?)?
+                .to_owned()
+        } else {
+            p.to_owned()
+        };
+        under(Path::new(""), &path)
+    };
+    let data = relative(&args.data_dir)?;
+    let folders = if args.areas_dir.is_empty() {
+        vec![PathBuf::from("areas"), data.join("areas-extra")]
+    } else {
+        args.areas_dir
+            .iter()
+            .map(|p| relative(p))
+            .collect::<Result<Vec<_>>>()?
+    };
+    let server = Server::http((ip, args.port)).map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    let addr = server.server_addr().to_ip().context("missing port")?;
+    let (jobs, thread) = jobs::Queue::new(&data)?;
+    let api = Api {
+        data,
+        folders,
+        jobs,
+    };
+    println!("citybake serve: http://{addr}/viewer/index.html");
+    std::io::stdout().flush()?;
+    let result = (|| -> Result<()> {
+        while !cancel.load(Ordering::Relaxed) {
+            if let Some(mut req) = server.recv_timeout(Duration::from_millis(100))? {
+                let response = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    api.http(&mut req, addr.port())
+                }))
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("500 request failed")));
+                reply(req, response);
+            }
+        }
+        Ok(())
+    })();
+    api.jobs.stop_all();
+    drop(api);
+    let _ = thread.join();
+    result?;
+    check(cancel)?;
+    Ok(vec![])
+}

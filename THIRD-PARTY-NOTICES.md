@@ -12,8 +12,10 @@ The Rust build locks dependencies in `Cargo.lock`. The Windows staging script
 writes their versions, licence expressions and repository links to
 `licenses/crates.json` and copies their available licence and notice files
 beside it. The two replaceable GEOS DLLs come from the Shapely wheel. Their
-licence is included as `licenses/LICENSE_GEOS`. The Python packages listed below
-are separate from the native runtime.
+licence is included as `licenses/LICENSE_GEOS`. The Windows package also includes the
+shared DuckDB 2.0.1 library from the [official release](https://github.com/duckdb/duckdb/releases/tag/v2.0.1)
+and its MIT licence in `licenses/DUCKDB-LICENSE.txt`. The packages listed
+below are used by the separate Python environment.
 
 ## Runtime packages
 

@@ -7,6 +7,7 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
+mod areas;
 mod codec;
 mod grid;
 mod math;
@@ -42,30 +43,48 @@ mod geometry;
 mod lines;
 mod network;
 mod raw;
+mod report;
 
+mod acquire;
+mod analysis;
+mod db;
+mod elevation;
 mod ffi;
+mod figures;
 mod join;
+mod panel;
 mod pipeline;
 mod terrain;
+mod web;
+mod world;
 use clap::Parser;
 
-#[derive(Parser, Debug)]
+#[derive(Parser, Debug, Clone)]
 #[command(
     name = "citybake-rs",
     version,
-    about = "Bake, join, or load local city and terrain maps"
+    about = "Fetch, plan, bake, inspect and serve city and terrain maps",
+    after_help = "Area commands accept one or more area names or --all.\n\
+    fetch [--release VERSION] [--source PATH_OR_URL] [--force]\n\
+    fetch-terrain | bake-terrain [--bake-settings FILE] [--settings FILE]\n\
+    bake [--layers LIST] [--ids] [--workers N] | join | inspect\n\
+    fetch-basemap [--settings FILE]\n\
+    world plan NAME [--box W,S,E,N] [--country CODE] [--cells FILE] [--tiles FILE]\n\
+    world run NAME [--pieces N] [--keep-raw] [--again]\n\
+    dump FILE | stats FILE | load FILE (binary)\n\
+    serve [--bind LOOPBACK_IP] [--port PORT]"
 )]
 pub struct Args {
-    #[arg(value_parser=["bake","bake-terrain","join","load"])]
+    #[arg(value_parser=["bake","bake-terrain","join","load","fetch","fetch-terrain","fetch-basemap","inspect","dump","stats","world","serve"])]
     command: String,
-    #[arg(required_unless_present = "all", conflicts_with = "all")]
+    #[arg(conflicts_with = "all")]
     areas: Vec<String>,
     #[arg(long)]
     all: bool,
     #[arg(long, default_value = "data")]
     data_dir: PathBuf,
-    #[arg(long, default_value = "areas")]
-    areas_dir: PathBuf,
+    #[arg(long)]
+    areas_dir: Vec<PathBuf>,
     #[arg(long)]
     baked_dir: Option<PathBuf>,
     #[arg(long)]
@@ -82,8 +101,51 @@ pub struct Args {
     workers: usize,
     #[arg(long)]
     trace_memory: bool,
+    #[arg(long)]
+    force: bool,
+    /// Include debug diagnostics. Set RUST_BACKTRACE=1 for backtraces.
+    #[arg(long, global = true)]
+    pub debug: bool,
+    #[arg(long)]
+    fetch_settings: Option<PathBuf>,
+    #[arg(long)]
+    margin: Option<f64>,
+    #[arg(long, default_value = "s3://overturemaps-us-west-2/release")]
+    source: String,
+    #[arg(long, default_value = "https://stac.overturemaps.org/catalog.json")]
+    catalog: String,
+    #[arg(long, default_value = "world.toml")]
+    world: PathBuf,
+    #[arg(long = "box", allow_hyphen_values = true)]
+    boxes: Vec<String>,
+    #[arg(long = "country")]
+    countries: Vec<String>,
+    #[arg(long)]
+    cells: Option<PathBuf>,
+    #[arg(long)]
+    tiles: Option<PathBuf>,
+    #[arg(long)]
+    skip_tiles: Option<PathBuf>,
+    #[arg(long)]
+    release: Option<String>,
+    #[arg(long)]
+    pieces: Option<usize>,
+    #[arg(long)]
+    keep_raw: bool,
+    #[arg(long)]
+    again: bool,
+    #[arg(long, default_value = "127.0.0.1")]
+    bind: String,
+    #[arg(long, default_value_t = 8000)]
+    port: u16,
 }
 impl Args {
+    fn areas_path(&self) -> &Path {
+        self.areas_dir
+            .first()
+            .map(PathBuf::as_path)
+            .unwrap_or(Path::new("areas"))
+    }
     fn out(&self) -> PathBuf {
         self.baked_dir
             .clone()
@@ -117,7 +179,10 @@ fn read_toml(path: &Path) -> Result<Value> {
         .with_context(|| path.display().to_string())
 }
 fn settings(args: &Args) -> Result<Value> {
-    let path = if args.command == "bake-terrain" {
+    let path = if matches!(
+        args.command.as_str(),
+        "bake-terrain" | "fetch" | "fetch-terrain"
+    ) {
         &args.bake_settings
     } else {
         &args.settings
@@ -272,10 +337,17 @@ pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
         return Ok(data.into());
     }
     ensure!((1..=64).contains(&args.workers), "workers must be in 1..64");
-    let s = settings(args)?;
+    check(cancel)?;
+    match args.command.as_str() {
+        "serve" => return panel::serve(args, cancel),
+        "stats" | "dump" => return analysis::file(args, cancel),
+        "fetch-basemap" => return web::basemap(args, cancel).and_then(output),
+        "world" => return world::run(args, cancel).and_then(output),
+        _ => {}
+    }
     let mut areas = args.areas.clone();
     if args.all {
-        for entry in fs::read_dir(&args.areas_dir)? {
+        for entry in fs::read_dir(args.areas_path())? {
             let p = entry?.path();
             if p.extension().is_some_and(|e| e == "toml") {
                 areas.push(p.file_stem().unwrap().to_string_lossy().into_owned());
@@ -284,21 +356,30 @@ pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
         areas.sort();
     }
     ensure!(!areas.is_empty(), "no areas");
+    for name in &areas {
+        safe_key(name)?;
+    }
+    if args.command == "inspect" {
+        return output(Value::Array(
+            areas
+                .iter()
+                .map(|a| analysis::inspect(args, a, cancel))
+                .collect::<Result<_>>()?,
+        ));
+    }
+    let s = settings(args)?;
+    if args.command == "fetch" {
+        return acquire::fetch(args, &s, &areas, cancel).and_then(output);
+    }
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(args.workers)
         .build()?;
     let mut reports = vec![];
     for name in areas {
         check(cancel)?;
-        ensure!(
-            !name.is_empty()
-                && name
-                    .chars()
-                    .all(|c| c.is_alphanumeric() || c == '-' || c == '_'),
-            "invalid area name"
-        );
         let result = pool
             .install(|| match args.command.as_str() {
+                "fetch-terrain" => elevation::fetch(args, &s, &name, cancel),
                 "bake" => pipeline::bake(args, &s, &name, cancel),
                 "bake-terrain" => terrain::bake(args, &s, &name, cancel),
                 "join" => join::run(args, &s, &name, cancel),
@@ -308,6 +389,20 @@ pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
         reports.push(result);
     }
     Ok(serde_json::to_vec(&reports)?)
+}
+
+fn output(v: Value) -> Result<Vec<u8>> {
+    Ok(serde_json::to_vec(&v)?)
+}
+fn safe_key(key: &str) -> Result<()> {
+    ensure!(
+        !key.is_empty()
+            && key
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '-' || c == '_'),
+        "invalid name {key}"
+    );
+    Ok(())
 }
 
 #[cfg(test)]
