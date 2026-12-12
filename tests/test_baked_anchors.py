@@ -17,14 +17,15 @@ from citybake.tiles.seams import Piece, pieces_of, resolve, tile_fields
 from citybake_cli.anchors import anchor_cells, anchor_points, cell_units
 from citymap import read_city, read_terrain
 from citymap.schema import ANCHORLESS_ROWS, CUT_ANCHORS
+from set_files import SUFFIXES, read_set_json, tile_file, tiles_of
 from test_conformance import BAKED, set_folders, shown
 
 FOUR = ((0, 0), (1, 0), (0, 1), (1, 1))
 
 
 def tiles_by_place(folder: Path, part: str) -> dict[tuple[int, int], Path]:
-    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
-    return {(int(e["i"]), int(e["j"])): folder / str(e["file"]) for e in index[part]["tiles"]}
+    suffix = SUFFIXES[part]
+    return {(i, j): tile_file(folder, i, j, suffix) for i, j in tiles_of(folder, suffix)}
 
 
 def keys_of(terrain: Any) -> np.ndarray:
@@ -119,11 +120,8 @@ def golden_set(folder: Path, anchors_terrain: bytes | None = None) -> Path:
     (tiles / "1_0.city.parquet").write_bytes(city_bytes(header, []))
     (tiles / "0_0.terrain.parquet").write_bytes(anchors_terrain or tile_anchors_bytes())
     (tiles / "1_0.terrain.parquet").write_bytes((GOLDEN / "tile_east.terrain.parquet").read_bytes())
-    index = {
-        part: {"tiles": [{"i": i, "j": 0, "file": f"tiles/{i}_0.{part}.parquet"} for i in (0, 1)]}
-        for part in ("city", "terrain")
-    }
-    (folder / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    data = {"mode": "point", "city": {}, "terrain": {}}
+    (folder / "set.json").write_text(json.dumps(data), encoding="utf-8")
     return folder
 
 
@@ -155,9 +153,7 @@ def test_a_difference_names_the_tiles_and_the_anchor(tmp_path: Path) -> None:
 
 
 TERRAIN_SETS = [
-    folder
-    for folder in set_folders(BAKED, "terrain")
-    if "city" in json.loads((folder / "index.json").read_text(encoding="utf-8"))
+    folder for folder in set_folders(BAKED, "terrain") if "city" in read_set_json(folder)
 ]
 
 

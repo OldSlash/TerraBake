@@ -1,8 +1,8 @@
 """The seams of baked terrain sets: every border two terrain tiles of a set share holds the
 same heights and source keys from both sides, and every tile's points equal the set's
 joined terrain grid where it is present. Runs on every point set and strip under
-data/baked/ whose index has a terrain part; skipped without them, like the other tests that
-need real data."""
+data/baked/ holding terrain tiles; skipped without them, like the other tests that need real
+data."""
 
 from __future__ import annotations
 
@@ -14,20 +14,14 @@ import numpy as np
 import pytest
 
 from citymap import read_terrain
+from set_files import TERRAIN, is_strip, read_set_json, stored_folders, tile_file, tiles_of
 
 REPO = Path(__file__).resolve().parents[1]
 BAKED = REPO / "data" / "baked"
 
 
 def terrain_sets(baked: Path = BAKED) -> list[Path]:
-    found: list[Path] = []
-    if not baked.is_dir():
-        return found
-    for path in [*sorted(baked.glob("*/index.json")), *sorted(baked.glob("grid/*/index.json"))]:
-        index = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(index, dict) and "terrain" in index:
-            found.append(path.parent)
-    return found
+    return stored_folders(baked, "terrain")
 
 
 def keys_of(terrain: Any) -> np.ndarray:
@@ -38,9 +32,9 @@ def keys_of(terrain: Any) -> np.ndarray:
 def seam_problems(folder: Path) -> list[str]:
     """Every shared border of a terrain set where the two tiles disagree, and every tile
     whose points differ from the joined grid, by tile and point."""
-    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
-    part = index["terrain"]
-    tiles = {(int(e["i"]), int(e["j"])): read_terrain(folder / e["file"]) for e in part["tiles"]}
+    tiles = {
+        (i, j): read_terrain(tile_file(folder, i, j, TERRAIN)) for i, j in tiles_of(folder, TERRAIN)
+    }
     problems: list[str] = []
     for (i, j), tile in tiles.items():
         for (di, dj), mine, theirs in (
@@ -57,11 +51,11 @@ def seam_problems(folder: Path) -> list[str]:
                 n = int(np.flatnonzero(differ)[0])
                 pair = f"tiles ({i}, {j}) and ({i + di}, {j + dj})"
                 problems.append(f"{folder.name}: {pair} differ at border point {n}")
-    area = (part.get("area") or {}).get("key")
-    joined_path = folder.parent / f"{area}.terrain.parquet" if area else None
+    # a point set's joined file lies beside its folder; a strip has no one area to join
+    joined_path = None if is_strip(folder) else folder.parent / f"{folder.name}.terrain.parquet"
     if joined_path is not None and joined_path.is_file():
         joined = read_terrain(joined_path)
-        if joined.header.get("system") == index.get("system"):
+        if joined.header.get("system") == read_set_json(folder).get("system"):
             i0, j0 = joined.first_point
             keys = keys_of(joined)
             for (i, j), tile in tiles.items():
@@ -96,10 +90,7 @@ def test_a_planted_difference_is_found(tmp_path: Path) -> None:
     (folder / "tiles" / "1_0.terrain.parquet").write_bytes(
         (golden / "tile_east.terrain.parquet").read_bytes()
     )
-    entries = [{"i": i, "j": 0, "file": f"tiles/{i}_0.terrain.parquet"} for i in (0, 1)]
-    (folder / "index.json").write_text(
-        json.dumps({"terrain": {"tiles": entries}}), encoding="utf-8"
-    )
+    (folder / "set.json").write_text(json.dumps({"terrain": {}}), encoding="utf-8")
     assert seam_problems(folder) == []
     # the east tile replaced by the west one: their shared column now differs
     (folder / "tiles" / "1_0.terrain.parquet").write_bytes(west)

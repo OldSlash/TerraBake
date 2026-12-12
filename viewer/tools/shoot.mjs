@@ -2,8 +2,9 @@
 // each named view of each baked area in the viewer, waits for the page's ready mark, and
 // saves a PNG with two automatic checks (blank, same picture after a reload). The page
 // draws no credit or hash; shots.json records the SHA-256 of the city file (and of the
-// terrain file) each shot shows. No package is installed: Node's WebSocket and fetch talk
-// DevTools.
+// terrain file) each shot shows, for a tile set the link of its set.json with its SHA-256
+// and the tiles loaded (with --terrain, the terrain tiles loaded). No package is installed:
+// Node's WebSocket and fetch talk DevTools.
 //
 //   node viewer/tools/shoot.mjs --all [--colour height-source] [--layers buildings]
 //   node viewer/tools/shoot.mjs --area tokyo --view palace-moats
@@ -110,6 +111,24 @@ export function terrainFileOf (shot) {
   return shot.file.replace(/\.city\.parquet$/, '.terrain.parquet')
 }
 
+/**
+ * What `shots.json` records of a tile set from the page's state: the link of its `set.json`
+ * and its SHA-256, the tiles loaded and, with --terrain, the terrain tiles loaded and the
+ * source keys they list.
+ */
+export function setRecord (viewer, args) {
+  const record = {
+    setFile: viewer?.file || null,
+    setSha256: viewer?.sha256 || null,
+    tilesLoaded: viewer?.tiles ? viewer.tiles.loaded.length : null
+  }
+  if (args.terrain) {
+    record.terrainTilesLoaded = viewer?.terrain ? viewer.terrain.tiles : null
+    record.terrainSources = viewer?.terrain ? viewer.terrain.sources : null
+  }
+  return record
+}
+
 async function evaluate (page, expression) {
   const result = await page.send('Runtime.evaluate', { expression, returnByValue: true })
   return result.result?.value
@@ -206,16 +225,8 @@ async function main () {
         set: args.set,
         tiles: args.tiles
       }
-      if (args.set) {
-        record.index = first.viewer?.file || null
-        record.indexSha256 = first.viewer?.sha256 || null
-        record.tilesLoaded = first.viewer?.tiles ? first.viewer.tiles.loaded.length : null
-      }
-      if (args.terrain && args.set) {
-        // a set's terrain: its index (named above) and the terrain tiles the page loaded
-        record.terrainTilesLoaded = first.viewer?.terrain ? first.viewer.terrain.tiles : null
-        record.terrainSources = first.viewer?.terrain ? first.viewer.terrain.sources : null
-      } else if (args.terrain) {
+      if (args.set) Object.assign(record, setRecord(first.viewer, args))
+      if (args.terrain && !args.set) {
         const terrainFile = terrainFileOf(shot)
         const path = join(repo, terrainFile)
         record.terrainFile = terrainFile

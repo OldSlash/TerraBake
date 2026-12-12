@@ -16,14 +16,25 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
 
 - `reader.js`: the viewer's own reader, an ES module that runs unchanged in a browser
   and under Node, written from the format spec; `tools/dump.mjs` prints the canonical
-  dump with it, and with `--merged` what the viewer draws from a file or a set's index
-  (its layers merged as below, coordinates from the system's origin).
+  dump with it, and with `--merged` what the viewer draws from a file or a set's
+  `set.json` (a strip of the grid with `--strip <k>`; its layers merged as below,
+  coordinates from the system's origin).
 - `tiles.js`: tile sets, pure functions tested under Node.
-  - Opening a set: `?file=…/index.json` opens a set (a point set or one grid strip); a
-    dropped index is refused, since its tiles are fetched from beside it. Each tile is
-    fetched from the index's `file` for it, relative to the index's link, and must have the
-    index's bytes, SHA-256, `tile` object (mode, strip, edge, i, j), `system` and `unit_m`,
-    or the page fails naming the tile and the field (`tileProblem`).
+  - Opening a set: `?file=…/set.json` opens a point set, with `&strip=<k>` one strip of the
+    grid (whose one `set.json` serves every strip); a dropped `set.json` is refused, since
+    the tiles are fetched from beside it. `set.json` holds the mode, the tile edge and unit,
+    the point set's `system` and whether it has a city and a terrain part (`readSet`): one
+    without a city part fails naming `citybake bake`, and `?terrain=1` on one without a
+    terrain part fails naming `citybake bake-terrain`. No list of tiles is stored: the tiles
+    are the `<i>_<j>.city.parquet` files of the tile folder, `tiles/` beside a point set's
+    `set.json` and the strip's folder beside the grid's, named by the server's listing of
+    that folder (`tilesOfListing`, by j, then i; a folder without any fails naming
+    `citybake bake`). Each tile loaded is checked by its own header (`tileProblem`): its
+    `tile` object (mode, edge, i and j from its file name, the strip from its folder), its
+    `unit_m` and its `system`, which is the point set's from `set.json` and, for a strip,
+    that of the first tile read, so all loaded tiles share one; any difference fails the
+    page naming the tile and the field (`tileError`). A damaged tile fails at its row
+    groups' CRC-32. There is no per-tile hash.
   - The window (`loadedWhole`, `chooseTiles`, `windowMoved`): a set whose tiles span no
     more than `?window=` metres (10 000 by default, `DEFAULT_WINDOW_M`) east to west and
     south to north is loaded whole; a larger one is loaded around the camera's target (the
@@ -50,8 +61,9 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
     viewer draws nothing from them, and their node numbers are per file. Polygons stay in
     their pieces, which meet at shared border points.
   - The credit (`setCredit`): built from the loaded tiles' attribution lines (Overture
-    once, then every other credit once in an order that keeps every line's order) and kept
-    with the index's link and SHA-256 and the loaded tiles in `window.viewerState`.
+    once, then every other credit once in an order that keeps every line's order, credits
+    no line orders following the tiles by j, then i) and kept with the link of `set.json`,
+    its SHA-256 and the loaded tiles' i and j in `window.viewerState`.
   - Drawing a set as its joined file: at a cut end left after joining (its neighbouring
     piece not loaded) nothing is drawn as an end: no portal unless a span of that vertex
     alone says a tunnel begins there, no wall end face. Buildings are drawn in one mesh per
@@ -73,16 +85,20 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
     `HEAD` request each) and a "with terrain" link when its terrain file lies beside it;
     every entry is a link to the page's own address for it (`?dir=…`, `?file=…`,
     `&terrain=1`), so the browser's back button and new tabs work. The list also reads each
-    subfolder's listing: one holding an `index.json` with a city part is listed as a tile
-    set, after a city file of the same name, with its number of tiles and their size, and
-    leads back to the folder that holds the set's folder. The page is marked `list` once
-    the list is drawn; a file can still be dropped onto it.
+    subfolder's `set.json`: a readable one of a point set with a city part is listed as a
+    tile set, after a city file of the same name, linking to `?file=` with its link, and
+    leads back to the folder that holds the set's folder; one that cannot be read leaves
+    the subfolder listed as a folder. In a folder that holds the grid's `set.json`, every
+    strip folder (a whole number as its name) is listed as a tile set linking with
+    `&strip=`, and leads back to that folder. A set has a "with terrain" link when its
+    `set.json` has a terrain part (a strip: and its folder holds terrain tiles). The page
+    is marked `list` once the list is drawn; a file can still be dropped onto it.
   - A map: the page loads the file named by `?file=` or dropped onto it, reads it with
     `reader.js`, and shows any read error on the page and in the console. It refuses a file
     without `system` and `extent_m`, draws a ground plane over the area's extent and the
     layers (see [viewer-drawing.md](viewer-drawing.md)). For a set the ground plane covers
     the rectangle of whole tiles holding the loaded tiles; `?cam=` and named views go
-    through the index's `system`, less the scene origin; a point set takes the views of the
+    through the set's `system`, less the scene origin; a point set takes the views of the
     area its folder is named after, and `?view=` on a strip is refused naming `cam`. With
     `?terrain=1` a set is drawn on its terrain tiles (see `drape.js`); `?terrain=<path>` is
     refused for a set.
@@ -142,8 +158,9 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
   `http.server` writes it; `readListing`): the `href` of every `<a>`, decoded, counts when
   it names something directly inside the folder (no other `/`, no `?`, `#` or `:`, not
   starting with a dot); a trailing `/` makes a folder, `.city.parquet` a map, and
-  `<name>.terrain.parquet` marks the map `<name>` as having terrain (a tile set whose index
-  has a terrain part is marked the same way); everything else is left out, each name
+  `<name>.terrain.parquet` marks the map `<name>` as having terrain (a tile set whose
+  `set.json` has a terrain part is marked the same way); a listed `set.json` and any
+  terrain tile are noted for the set rows; everything else is left out, each name
   counts once, and folders and maps are sorted by name without regard to case. Links keep
   the folder link's form: a relative link (taken relative to the viewer page) gives
   relative links, a full one full links, so the viewer adds no host, port or path of its
@@ -195,8 +212,8 @@ a picture to its file. Pictures go to `data/screens/<run>/` with a `shots.json`;
 exits with 1 when any view fails.
 
 `--set` opens each view on the area's tile set (`set` in `viewer/views.json`) instead of
-its joined file, under the same picture names, and records the index, its SHA-256 and the
-tiles loaded; with `--compare` it leaves the counters box out (its rectangle read from the
+its joined file, under the same picture names, and records the link of its `set.json`, its
+SHA-256 and the tiles loaded (with `--terrain`, the terrain tiles loaded); with `--compare` it leaves the counters box out (its rectangle read from the
 page), since a set's polygon pieces take other numbers of triangles than its joined
 file's polygons, and the draw calls are compared from `shots.json`. `--tiles` adds
 `&tiles=1`.

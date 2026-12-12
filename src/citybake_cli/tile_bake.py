@@ -10,7 +10,7 @@ and sizes of the chunks are put together as they come. When every chunk is done 
 at the seams are completed over every tile of the output folder (`SetBake.complete_seams`),
 only the header of a tile whose anchors change written again; then the set's previous city
 files are replaced by the new ones, and then the common fields and the city part of
-`index.json`; terrain files and the index's other parts stay. A failure leaves the set or
+`set.json`; terrain files and the terrain part of `set.json` stay. A failure leaves the set or
 strip folder as it was and no partial folder behind.
 
 What a tile holds depends on its square, the fetch, the settings and the tiles baked around
@@ -28,7 +28,7 @@ import os
 import shutil
 import time
 import tracemalloc
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -91,10 +91,8 @@ from citybake_cli.raw_read import (
     region_box,
 )
 from citybake_cli.terrain_bake import (
-    TERRAIN_NOTICE,
-    TERRAIN_PART,
     answer_city_tiles,
-    terrain_part_after_headers,
+    terrain_sources_after_headers,
 )
 from citybake_cli.tile_set import (
     CITY,
@@ -104,18 +102,19 @@ from citybake_cli.tile_set import (
     NOTICE,
     REPORT,
     SOURCES,
+    TERRAIN_PART,
+    check_common,
+    check_grid_folder,
+    common_fields,
+    grid_folder,
     grid_report,
-    other_parts,
-    read_index,
-    read_sources,
-    relative_tile,
+    read_set,
     set_folder,
+    set_part,
     sources_bytes,
     strip_folder,
     tile_stem,
     tiles_folder,
-    write_index,
-    write_index_streamed,
 )
 from citybake_cli.warning import Chunk, area_chunks, warn
 from citymap import CitymapError, city_bytes, read_city
@@ -126,7 +125,6 @@ ODBL_URL = "https://opendatacommons.org/licenses/odbl/1-0/"
 DBCL_URL = "https://opendatacommons.org/licenses/dbcl/1-0/"
 NO_LABEL = np.uint32(0xFFFFFFFF)
 FIGURES = "figures"  # the folder of figure values in the partial folder
-ENTRIES = "index-entries.jsonl"  # the index entries of the tiles written, in the partial folder
 TOOL = {"name": "citybake", "version": __version__}
 
 
@@ -542,7 +540,10 @@ def area_of_fetch(key: str, manifest: Mapping[str, Any], areas_dir: Path | None,
         return load_area(areas_dir, key, mode=mode)
     outline = manifest.get("outline")
     name = str(manifest.get("name", key))
-    if isinstance(outline, dict):
+    if isinstance(outline, dict) and outline.get("tiles") is not None:  # pyright: ignore[reportUnknownMemberType]
+        tiles: Any = outline["tiles"]
+        area = area_from_mapping(key, {"name": name, "tiles": tiles}, "the fetch's manifest")
+    elif isinstance(outline, dict):
         data: dict[str, Any] = {"name": name}
         for field_name in ("anchor", "size_m", "polygon", "box"):
             value = outline.get(field_name)  # pyright: ignore[reportUnknownMemberType]
@@ -572,7 +573,13 @@ def check_cover(
 
 
 def _common(grid: TileGrid, settings: BakeSettings) -> dict[str, Any]:
-    """The fields of an index common to every part."""
+    """The fields of a `set.json` common to every part."""
+    return common_fields(grid, settings.tiles.size_m, settings.unit_m)
+
+
+def _system_entry(grid: TileGrid, settings: BakeSettings) -> dict[str, Any]:
+    """A report's description of the grid of one chunk: mode, system, anchor (point) or strip
+    (grid), tile edge and unit."""
     fields: dict[str, Any] = {"mode": grid.mode, "system": grid.system()}
     if grid.mode == "point":
         fields["anchor"] = [grid.tm.lon0, grid.tm.lat0]
@@ -583,59 +590,16 @@ def _common(grid: TileGrid, settings: BakeSettings) -> dict[str, Any]:
     return fields
 
 
-FIELD_NAMES = {
-    "mode": "the tile mode (mode)",
-    "anchor": "the anchor (anchor)",
-    "strip": "the strip (strip)",
-    "size_m": "the tile edge (size_m)",
-    "unit_m": "the coordinate unit (unit_m)",
-    "system": "the coordinate system (system)",
-}
-
-
-def check_index(folder: Path, grid: TileGrid, settings: BakeSettings, where: str) -> None:
-    """Stop when the folder's index holds another part (terrain) whose tiles differ from
-    this bake's in mode, anchor or strip, tile edge or unit."""
-    index = read_index(folder)
-    if index is None or not other_parts(index):
+def check_point_set(folder: Path, grid: TileGrid, settings: BakeSettings, where: str) -> None:
+    """Stop when the folder's `set.json` holds a terrain part written for other tiles than
+    this bake's (another anchor, tile edge or unit)."""
+    held = read_set(folder)
+    if held is None or TERRAIN_PART not in held:
         return
-    common = _common(grid, settings)
-    for name in ("mode", "anchor", "strip", "size_m", "unit_m"):
-        if name in index and name in common and index[name] != common[name]:
-            raise CliError(
-                f"{where}: the index {folder / 'index.json'} holds the "
-                f"{', '.join(other_parts(index))} part for {FIELD_NAMES[name]} "
-                f"{index[name]!r}, and this bake has {common[name]!r}; bake with the same "
-                "tiles or move that part away"
-            )
-
-
-def check_strip(
-    folder: Path, grid: TileGrid, settings: BakeSettings, release: str, layers: Sequence[str]
-) -> None:
-    """Stop when a strip folder holds city tiles of another release, other tile header
-    settings, other layers, another tile edge or unit, or another tool version."""
-    check_index(folder, grid, settings, f"strip {grid.strip}")
-    index = read_index(folder)
-    if index is None or CITY_PART not in index:
-        return
-    city: dict[str, Any] = index[CITY_PART]
-    pairs = [
-        ("release", city.get("release"), release),
-        ("tile header settings", city.get("settings"), settings.header_dict()),
-        ("layers", city.get("layers"), list(layers)),
-        ("tile edge", index.get("size_m"), settings.tiles.size_m),
-        ("coordinate unit", index.get("unit_m"), settings.unit_m),
-        ("tool version", (city.get("tool") or {}).get("version"), __version__),
-    ]
-    for what, held, mine in pairs:
-        if held != mine:
-            raise CliError(
-                f"strip {grid.strip}: the folder {folder} holds tiles with the {what} "
-                f"{json.dumps(held, sort_keys=True)}, and this bake has "
-                f"{json.dumps(mine, sort_keys=True)}; a strip holds one release, one set of "
-                "tile settings, one layer list, one tile edge and one tool version"
-            )
+    try:
+        check_common(folder, held, _common(grid, settings))
+    except CliError as error:
+        raise CliError(f"{where}: {error}") from None
 
 
 # ------------------------------------------------------------------------------ the bake
@@ -654,6 +618,14 @@ def _mib(value: int | None) -> str:
 
 def _footer_start(data: bytes) -> int:
     return len(data) - 8 - int.from_bytes(data[-8:-4], "little")
+
+
+def same_inputs(old: bytes, new: bytes) -> bool:
+    """Whether two city files were baked from the same release, tile header settings and tool
+    version, as their headers say."""
+    a, _ = file_header(old)
+    b, _ = file_header(new)
+    return all(a.get(name) == b.get(name) for name in ("release", "settings", "tool"))
 
 
 def same_but_seams(old: bytes, new: bytes) -> bool:
@@ -815,14 +787,12 @@ def work_in_worker(number: int) -> ChunkWork:
 
 @dataclass
 class TileRecord:
-    """A written tile: its grid and place, its overhang, and where its index entry starts in
-    the partial folder's entry file."""
+    """A written tile: its grid and place and its overhang."""
 
     grid: TileGrid
     i: int
     j: int
     overhang_m: float
-    offset: int
     infrastructure_overhang_m: float | None = None
 
 
@@ -864,7 +834,7 @@ class SetBake:
     pieces: list[Piece] = field(default_factory=list)
     seam_fields: dict[TileId, tuple[list[int], list[int]]] = field(default_factory=dict)
     held: list[tuple[TileGrid, TileId, Path]] = field(default_factory=list)
-    others: dict[TileId, dict[str, Any]] = field(default_factory=dict)
+    others: set[TileId] = field(default_factory=set)
     # in a strip, the terrain tiles whose anchors the bake brought up to date: their bytes
     terrain: dict[TileId, bytes] = field(default_factory=dict)
 
@@ -892,19 +862,9 @@ class SetBake:
             return tiles_folder(set_folder(self.baked, self.area.key), "point")
         return strip_folder(self.baked, int(grid.strip))  # pyright: ignore[reportArgumentType]
 
-    def entries_file(self) -> Path:
-        return self.partial() / ENTRIES
-
-    def entries(self, records: Sequence[TileRecord]) -> Iterator[dict[str, Any]]:
-        """The index entries of the given tiles, read one at a time from the entry file."""
-        with self.entries_file().open("rb") as lines:
-            for record in records:
-                lines.seek(record.offset)
-                yield json.loads(lines.readline().decode("utf-8"))
-
     def write_tile(self, grid: TileGrid, tile: TileOutput, timer: StepTimer) -> None:
         """Encode one tile and write it, its side file and its id file into the partial
-        folder; in grid mode, stop when the strip already holds the tile with other bytes."""
+        folder; in grid mode, note a tile the strip already holds."""
         with timer.step("encode"):
             encoded = encode_tile(tile, self.settings.zstd_level, self.write_ids)
         self.place_tile(grid, encoded)
@@ -916,7 +876,6 @@ class SetBake:
         from citybake_cli.bake import size_figures
 
         data, side = tile.data, tile.side
-        digest = hashlib.sha256(data).hexdigest()
         stem = tile_stem(tile.i, tile.j)
         if self.mode == "grid":
             held = self.final_tile_dir(grid) / (stem + CITY)
@@ -949,30 +908,7 @@ class SetBake:
             if tile.infrastructure_overhang is None
             else round(tile.infrastructure_overhang * self.settings.unit_m, 4)
         )
-        entry = {
-            "i": tile.i,
-            "j": tile.j,
-            "file": relative_tile(self.mode, tile.i, tile.j),
-            "bytes": len(data),
-            "sha256": digest,
-            "features": dict(sorted(features.items(), key=lambda e: layer_code(e[0]))),
-            "overhang_m": overhang,
-            "credit": tile.attribution,
-            "datasets": list(tile.datasets),
-            "sources": {
-                "file": relative_tile(self.mode, tile.i, tile.j, SOURCES),
-                "bytes": len(side),
-                "sha256": hashlib.sha256(side).hexdigest(),
-            },
-        }
-        if infrastructure is not None:
-            entry["infrastructure_overhang_m"] = infrastructure
-        # the entry waits in the partial folder until the index is written
-        line = (json.dumps(entry, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
-        with self.entries_file().open("ab") as out:
-            offset = out.tell()
-            out.write(line)
-        self.records.append(TileRecord(grid, tile.i, tile.j, overhang, offset, infrastructure))
+        self.records.append(TileRecord(grid, tile.i, tile.j, overhang, infrastructure))
 
     def job(self, chunks: Sequence[Chunk]) -> ChunkJob:
         """What the bake of a chunk needs, the same in every process."""
@@ -1128,7 +1064,7 @@ class SetBake:
         self, record: TileRecord, tile: TileId, fields: tuple[list[int], list[int]]
     ) -> None:
         """A tile of the bake with its seams completed: its header written again in the
-        partial folder, its index entry and the sizes brought up to date."""
+        partial folder and the sizes brought up to date."""
         path = self.tile_dir(record.grid) / (tile_stem(record.i, record.j) + CITY)
         data = path.read_bytes()
         try:
@@ -1136,13 +1072,6 @@ class SetBake:
         except CitymapError as error:
             raise CliError(f"tile {path.name}: the seams cannot be written: {error}") from error
         path.write_bytes(new)
-        (entry,) = list(self.entries([record]))
-        entry["bytes"] = len(new)
-        entry["sha256"] = hashlib.sha256(new).hexdigest()
-        line = (json.dumps(entry, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
-        with self.entries_file().open("ab") as out:
-            record.offset = out.tell()
-            out.write(line)
         self.sizes.resize(len(data), len(new))
         self.seam_fields[tile] = fields
 
@@ -1158,22 +1087,25 @@ class SetBake:
         target = self.partial() / str(int(strip))  # pyright: ignore[reportArgumentType]
         target.mkdir(parents=True, exist_ok=True)
         (target / (tile_stem(i, j) + CITY)).write_bytes(new)
-        self.others[tile] = {"bytes": len(new), "sha256": hashlib.sha256(new).hexdigest()}
+        self.others.add(tile)
 
     def _check_held(self) -> None:
-        """Every tile of the bake that its strip already holds: the same bytes before the
-        footer and the same header but for the seams, or the bake stops."""
+        """Every tile of the bake that its strip already holds, baked from the same release,
+        tile header settings and tool version: the same bytes before the footer and the same
+        header but for the seams, or the bake stops. A held tile of other inputs is replaced."""
         for grid, tile, held in self.held:
             stem = tile_stem(tile[1], tile[2])
             new = (self.tile_dir(grid) / (stem + CITY)).read_bytes()
             old = held.read_bytes()
-            if not same_but_seams(old, new):
-                raise CliError(
-                    f"strip {grid.strip}: tile {stem} baked for area {self.area.key} has "
-                    f"SHA-256 {hashlib.sha256(new).hexdigest()}, and the strip holds it with "
-                    f"SHA-256 {hashlib.sha256(old).hexdigest()} in {held}; a grid tile must have "
-                    "the same bytes from every area but for the anchors at its seams"
-                )
+            if not same_inputs(old, new) or same_but_seams(old, new):
+                continue
+            raise CliError(
+                f"strip {grid.strip}: tile {stem} baked for area {self.area.key} has "
+                f"SHA-256 {hashlib.sha256(new).hexdigest()}, and the grid holds it with "
+                f"SHA-256 {hashlib.sha256(old).hexdigest()} in {held}, baked from the same "
+                "release, settings and tool version; a grid tile of the same inputs must "
+                "have the same bytes from every area but for the anchors at its seams"
+            )
 
     def _in_workers(self, job: ChunkJob, chunks: Sequence[Chunk], timer: StepTimer) -> None:
         """The chunks baked by a pool of `spawn` processes, handed out in baking order; the
@@ -1321,7 +1253,7 @@ class SetBake:
             "layers_baked": list(self.layers),
             "set": {
                 "mode": self.mode,
-                "systems": [_common(g, self.settings) for g in grids.values()],
+                "systems": [_system_entry(g, self.settings) for g in grids.values()],
                 "size_m": self.settings.tiles.size_m,
                 "unit_m": self.settings.unit_m,
                 "margin_m": self.settings.tiles.margin_m,
@@ -1331,7 +1263,7 @@ class SetBake:
                 "chunks": len(chunks),
                 "fetched_box": list(self.manifest["box"]),
                 "outline": outline_record(self.area),
-                "km2": round(self.area.km2(), 4),
+                "km2": round(self.area.km2(self.settings.tiles.size_m), 4),
                 "overhang_m": max(overhangs, default=0.0),
                 **set_figures,
             },
@@ -1380,8 +1312,8 @@ def notice_text(
         f"Contents License: {DBCL_URL}",
         "",
         "Each tile carries its own credit line, built from the sources of its own features, in",
-        "its header (attribution) and in index.json beside this notice. Hand the tiles on with",
-        "this notice and index.json; a tile handed on alone goes with this notice.",
+        "its header (attribution). Hand the tiles on with this notice and set.json; a tile",
+        "handed on alone goes with this notice.",
         "",
         "Credit line over every tile:",
         line,
@@ -1416,43 +1348,82 @@ def notice_text(
     return "\n".join(lines)
 
 
-def _sources_of_folder(folder: Path, entries: Sequence[Mapping[str, Any]]) -> SourceTotals:
-    """The credits of every tile a strip index lists, from their side files."""
-    names = {int(LAYERS[n].CODE): n for n in LAYERS}
-    totals = SourceTotals()
-    for entry in entries:
-        for source in read_sources(folder / str(entry["sources"]["file"])):
-            totals.add(names[source.layer], source.first_dataset, source.datasets)
-    return totals
+def grid_notice_text(
+    releases: Sequence[str],
+    datasets: Sequence[str],
+    table: Mapping[str, Credit],
+    attribution: Mapping[str, str],
+    tool_source: str,
+) -> str:
+    """The notice of the grid folder, for every strip: the releases and datasets its
+    `set.json` lists, with their licences and credits and no count of any kind, so that it is
+    written from `set.json` alone and does not depend on the order of the bakes."""
+    label = ("releases " if len(releases) > 1 else "release ") + ", ".join(releases)
+    credits = [credit_of(d, table) for d in datasets]
+    line = "; ".join([f"{attribution['overture']} ({label})", *(c.credit for c in credits)])
+    lines = [
+        "NOTICE for the grid tiles",
+        "",
+        f"These files are databases made from Overture Maps data, {label}. Each tile",
+        "(<strip>/<i>_<j>.city.parquet) is a database made available under the Open Database",
+        "License (ODbL) 1.0:",
+        ODBL_URL,
+        "Any rights in individual contents of the database are licensed under the Database",
+        f"Contents License: {DBCL_URL}",
+        "",
+        "Each tile carries its own credit line, built from the sources of its own features, in",
+        "its header (attribution). Hand the tiles on with this notice and set.json; a tile",
+        "handed on alone goes with this notice.",
+        "",
+        "Credit line over every release and dataset baked into the grid:",
+        line,
+        "",
+        "Datasets baked into the grid, each with its licence and credit:",
+    ]
+    for dataset, credit in zip(datasets, credits, strict=True):
+        lines.append(f"- {dataset} ({credit.licence}): {credit.credit}")
+        if credit.url:
+            lines.append(f"  {credit.url}")
+    lines += [
+        "",
+        f"Overture Maps {label}",
+        "How these files were made:",
+        f"- tool: {TOOL['name']}; its source: {tool_source or 'not stated'}",
+        "- each tile's header names the release, the settings and the tool version it was",
+        "  baked with",
+        f"- credits worded after {attribution['page']}, read on {attribution['read']}",
+        "",
+    ]
+    return "\n".join(lines)
 
 
 # ------------------------------------------------------------------------- into place
 
 
-def _city_part(bake: SetBake, entries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """The city part of an index over the given tile entries, sorted by (j, i)."""
-    part: dict[str, Any] = {
+def _city_part(bake: SetBake) -> dict[str, Any]:
+    """The city part of a point set's `set.json`: what the set was baked with."""
+    return {
         "release": bake.release,
         "settings": bake.settings.header_dict(),
         "layers": list(bake.layers),
         "tool": dict(TOOL),
-        "overhang_m": max((e["overhang_m"] for e in entries), default=0.0),
-        "tiles": sorted(entries, key=lambda e: (e["j"], e["i"])),
+        "margin_m": bake.settings.tiles.margin_m,
+        "chunk": bake.settings.tiles.chunk,
+        "output": bake.settings.output.as_dict(),
+        "datasets": list(bake.sources.result(bake.table)),
     }
-    infrastructure = infrastructure_overhang_m(e.get("infrastructure_overhang_m") for e in entries)
-    if infrastructure is not None:
-        part["infrastructure_overhang_m"] = infrastructure
-    return part
 
 
 def place_point_set(bake: SetBake) -> Path:
-    """Move a point set from its partial folder into `data/baked/<area>/`: the previous
-    city files out, the new ones in, then the index's common fields and city part."""
+    """Move a point set from its partial folder into `data/baked/<area>/`: the city part of
+    `set.json` out, the previous city files out, the new ones in, then the common fields and
+    the city part, last, so that a stopped move leaves a set without a city part."""
     partial = bake.partial()
     folder = set_folder(bake.baked, bake.area.key)
-    grid = bake.records[0].grid
+    common = _common(bake.records[0].grid, bake.settings)
     tiles = folder / "tiles"
     tiles.mkdir(parents=True, exist_ok=True)
+    set_part(folder, common, CITY_PART, None)
     for suffix in (CITY, SOURCES, IDS):
         for path in sorted(tiles.glob("*" + suffix)):
             path.unlink()
@@ -1462,125 +1433,43 @@ def place_point_set(bake: SetBake) -> Path:
         path.replace(tiles / path.name)
     for name in (NOTICE, REPORT):
         (partial / name).replace(folder / name)
-    index = read_index(folder) or {}
-    kept = {k: v for k, v in index.items() if k in other_parts(index)}
-    # the tile list is streamed from the entry file, one entry at a time, sorted by (j, i)
-    records = sorted(bake.records, key=lambda r: (r.j, r.i))
-    city = _city_part(bake, [])
-    city.update(
-        {
-            "overhang_m": max((r.overhang_m for r in records), default=0.0),
-            "area": {"key": bake.area.key, "name": bake.area.name},
-            "margin_m": bake.settings.tiles.margin_m,
-            "chunk": bake.settings.tiles.chunk,
-            "output": bake.settings.output.as_dict(),
-            "box": list(bake.manifest["box"]),
-        }
-    )
-    infrastructure = infrastructure_overhang_m(r.infrastructure_overhang_m for r in records)
-    if infrastructure is not None:
-        city["infrastructure_overhang_m"] = infrastructure
-    write_index_streamed(
-        folder,
-        {**kept, **_common(grid, bake.settings), CITY_PART: city},
-        CITY_PART,
-        bake.entries(records),
-    )
+    set_part(folder, common, CITY_PART, _city_part(bake))
     shutil.rmtree(partial, ignore_errors=True)
     return folder
 
 
 def place_strips(bake: SetBake) -> list[Path]:
-    """Move grid tiles from the partial folder into their strip folders, adding to each
-    strip's index and rebuilding its notice from every tile it holds."""
+    """Move grid tiles from the partial folder into their strip folders, then add the
+    bake's release and datasets to the grid's `set.json` and write the grid's one notice from
+    it, reading no tile."""
     partial = bake.partial()
-    by_strip: dict[int, list[TileRecord]] = {}
-    for record in bake.records:
-        by_strip.setdefault(int(record.grid.strip), []).append(record)  # pyright: ignore[reportArgumentType]
+    strips = sorted({int(record.grid.strip) for record in bake.records})  # pyright: ignore[reportArgumentType]
     folders: list[Path] = []
-    for strip, records in sorted(by_strip.items()):
-        grid = records[0].grid
+    grid_dir = grid_folder(bake.baked)
+    common = _common(bake.records[0].grid, bake.settings)
+    for strip in strips:
         folder = strip_folder(bake.baked, strip)
         folder.mkdir(parents=True, exist_ok=True)
-        source = partial / str(strip)
-        for path in sorted(source.iterdir()):
-            # a tile the strip holds is replaced: the same tile, its seams completed (checked)
+        for path in sorted((partial / str(strip)).iterdir()):
+            # a tile the strip holds is replaced: the same tile with its seams completed, or
+            # one baked from other inputs
             path.replace(folder / path.name)
-        index = read_index(folder) or {}
-        kept = {k: v for k, v in index.items() if k in other_parts(index)}
         written = {(i, j): data for (s, i, j), data in bake.terrain.items() if s == strip}
-        if written and TERRAIN_PART in kept:
-            # the terrain tiles whose anchors the bake brought up to date: their entries
-            kept[TERRAIN_PART], terrain_notice = terrain_part_after_headers(
-                folder, index, written, bake.settings.tool_source
-            )
-            if terrain_notice is not None:
-                (folder / TERRAIN_NOTICE).write_text(terrain_notice, encoding="utf-8", newline="\n")
-        old: dict[str, Any] = index.get(CITY_PART) or {}
-        entries = {(int(e["i"]), int(e["j"])): e for e in old.get("tiles", [])}
-        for (other_strip, i, j), figures in bake.others.items():
-            if other_strip == strip and (i, j) in entries:
-                entries[(i, j)] = {**entries[(i, j)], **figures}
-        for entry in bake.entries(records):
-            entries[(int(entry["i"]), int(entry["j"]))] = entry
-        city = _city_part(bake, list(entries.values()))
-        areas: dict[str, Any] = dict(old.get("areas", {}))
-        areas[bake.area.key] = {
-            "name": bake.area.name,
-            "box": list(bake.manifest["box"]),
-            "margin_m": bake.settings.tiles.margin_m,
-            "chunk": bake.settings.tiles.chunk,
-            "output": bake.settings.output.as_dict(),
-            "tiles": sorted([[r.i, r.j] for r in records], key=lambda t: (t[1], t[0])),
-        }
-        city["areas"] = dict(sorted(areas.items()))
-        index = {**kept, **_common(grid, bake.settings), CITY_PART: city}
-        text = strip_notice(
-            folder,
-            strip,
-            city,
-            grid,
-            bake.release,
-            bake.table,
-            bake.attribution,
-            bake.settings,
-        )
-        (folder / NOTICE).write_text(text, encoding="utf-8", newline="\n")
-        write_index(folder, index)
+        if written:
+            terrain_sources_after_headers(bake.baked, written, bake.settings.tool_source)
         folders.append(folder)
+    held = read_set(grid_dir) or {}
+    city: dict[str, Any] = held.get(CITY_PART) or {}
+    releases = sorted({*city.get("releases", []), bake.release})
+    named = {*city.get("datasets", []), *bake.sources.result(bake.table)}
+    datasets = credited(named, bake.table)
+    set_part(grid_dir, common, CITY_PART, {"releases": releases, "datasets": datasets})
+    text = grid_notice_text(
+        releases, datasets, bake.table, bake.attribution, bake.settings.tool_source
+    )
+    (grid_dir / NOTICE).write_text(text, encoding="utf-8", newline="\n")
     shutil.rmtree(partial, ignore_errors=True)
     return folders
-
-
-def strip_notice(
-    folder: Path,
-    strip: int,
-    city: Mapping[str, Any],
-    grid: TileGrid,
-    release: str,
-    table: Mapping[str, Credit],
-    attribution: Mapping[str, str],
-    settings: BakeSettings,
-) -> str:
-    """The notice of a strip folder, built from every tile its index's city part lists and
-    naming every area baked into it."""
-    totals = _sources_of_folder(folder, city["tiles"])
-    sources = totals.result(table)
-    area_list = [{"key": k, **v} for k, v in city["areas"].items()]
-    return notice_text(
-        f"the grid tiles of strip {strip} in {folder.name}",
-        release,
-        sources,
-        table,
-        attribution["overture"],
-        area_list,
-        f"Tiles: {len(city['tiles'])} of {settings.tiles.size_m:g} m on the world's "
-        f"strip {strip} (longitudes {strip} to {strip + 1} degrees), in the transverse "
-        f"Mercator of the strip on {grid.system()['ellipsoid']}",
-        settings.as_dict(),
-        settings.tool_source,
-        attribution,
-    )
 
 
 # ----------------------------------------------------------------------------- entry
@@ -1601,7 +1490,7 @@ def bake_area(
 ) -> tuple[Path, dict[str, Any]]:
     """Bake an area from a fetch folder (a release folder with its manifest) into tiles
     under `baked` (`data/baked/`); return the set folder (point mode) or the grid folder,
-    and the report. Checks the fetch's cover and the set's index before reading any raw
+    and the report. Checks the fetch's cover and the set's `set.json` before reading any raw
     row, prints the size warning, and leaves the set or strips as they were on a failure.
     With `trace_memory` the report also gives Python's allocation peaks."""
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
@@ -1624,16 +1513,9 @@ def bake_area(
         workers,
     )
     if tiles.mode == "point":
-        check_index(set_folder(baked, area.key), found[0][0], settings, f"area {area.key}")
+        check_point_set(set_folder(baked, area.key), found[0][0], settings, f"area {area.key}")
     else:
-        for grid, _ in found:
-            check_strip(
-                strip_folder(baked, int(grid.strip)),  # pyright: ignore[reportArgumentType]
-                grid,
-                settings,
-                bake.release,
-                wanted,
-            )
+        check_grid_folder(baked, _common(found[0][0], settings))
     estimate = warn(area, tiles, settings.unit_m)
     chunks = area_chunks(found, tiles.chunk)
     partial = bake.partial()
@@ -1641,7 +1523,7 @@ def bake_area(
     partial.mkdir(parents=True)
     try:
         report = bake.run(chunks, {**asdict(estimate), "source": "the size warning"})
-        # in the order it was built, as the step times run; the index sorts its keys
+        # in the order it was built, as the step times run
         report_text = json.dumps(report, indent=1, ensure_ascii=False) + "\n"
         if tiles.mode == "point":
             sources = report["sources"]

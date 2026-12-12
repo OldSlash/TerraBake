@@ -11,6 +11,12 @@ An outline is given in one of three ways:
   size the box's width along the anchor's parallel and its height along the anchor's
   meridian, in that projection, rounded to whole metres.
 
+For grid mode an area may instead give `tiles`, a list of `[strip, i, j]` grid tiles: the
+area's tiles are exactly those, whatever the tile edge of the settings, and the file holds no
+anchor, size, polygon or box. Its box is the strips' longitudes from pole to pole (no fetch
+takes it: a fetch region comes from the tiles); its area is the tiles' count times the tile
+edge squared.
+
 A file may hold a box beside an anchor and size or a polygon; an anchor must then lie in
 it. `Area.box` is the file's box, or else the box of the outline in degrees, so that the
 commands that take a box (the terrain fetch, the named views) keep working. No area is
@@ -32,7 +38,15 @@ from shapely.geometry import Polygon
 from citybake.geometry import densify
 from citybake.projection import TransverseMercator
 from citybake.settings import TileSettings
-from citybake.tiles.grid import GRID, POINT, TileGrid, grid_tiles, tiles_of_outline
+from citybake.tiles.grid import (
+    FIRST_STRIP,
+    GRID,
+    LAST_STRIP,
+    POINT,
+    TileGrid,
+    grid_tiles,
+    tiles_of_outline,
+)
 from citybake_cli.errors import CliError
 
 OUTLINE_STEP_M = 100.0  # the largest distance between two points of an outline made in metres
@@ -116,6 +130,7 @@ class Area:
     size_m: tuple[float, float] = (0.0, 0.0)
     polygon: Polygon | None = None
     has_anchor: bool = True
+    tiles: tuple[tuple[int, int, int], ...] | None = None
 
     @classmethod
     def from_box(cls, key: str, name: str, box: Box) -> Area:
@@ -127,7 +142,13 @@ class Area:
     def outline(self) -> Polygon:
         """The area's outline in degrees: the polygon, or the rectangle of `size_m` centred
         on the anchor with its edges at points at most 100 m apart through the inverse of
-        the anchor's transverse Mercator, so that projected again it gives the rectangle."""
+        the anchor's transverse Mercator, so that projected again it gives the rectangle. An
+        area of tiles gives its box; its tiles do not come from it."""
+        if self.tiles is not None:
+            b = self.box
+            return Polygon(
+                [(b.west, b.south), (b.east, b.south), (b.east, b.north), (b.west, b.north)]
+            )
         if self.polygon is not None:
             return self.polygon
         width, height = self.size_m
@@ -136,9 +157,14 @@ class Area:
         )
         return Polygon(ring)
 
-    def km2(self) -> float:
+    def km2(self, tile_m: float | None = None) -> float:
         """The area of the outline in square kilometres, in the anchor's transverse
-        Mercator: width times height for a rectangle, the projected polygon otherwise."""
+        Mercator: width times height for a rectangle, the projected polygon otherwise; for an
+        area of tiles, their count times the tile edge `tile_m` squared."""
+        if self.tiles is not None:
+            if tile_m is None:
+                raise CliError(f"area {self.key}: the area of its tiles needs the tile edge")
+            return len(self.tiles) * (float(tile_m) / 1000.0) ** 2
         if self.polygon is None:
             return self.size_m[0] * self.size_m[1] / 1e6
         tm = TransverseMercator(*self.anchor)
@@ -146,7 +172,13 @@ class Area:
         return float(shapely.area(projected)) / 1e6
 
     def check_mode(self, mode: str) -> None:
-        """Refuse a polygon area without an anchor in point mode, naming the area."""
+        """Refuse an area of tiles and a polygon area without an anchor in point mode,
+        naming the area."""
+        if mode == POINT and self.tiles is not None:
+            raise CliError(
+                f"area {self.key}: the area file gives tiles, which are tiles of the grid; "
+                'bake it in grid mode ([tiles] mode = "grid")'
+            )
         if mode == POINT and not self.has_anchor:
             raise CliError(
                 f"area {self.key}: point mode counts the tiles from the area's anchor, and the "
@@ -159,8 +191,17 @@ def area_tiles(
 ) -> list[tuple[TileGrid, list[tuple[int, int]]]]:
     """The tiles of an area by the `[tiles]` settings: in point mode one grid, the anchor's,
     with every tile that meets the outline; in grid mode each strip the outline reaches,
-    west to east, with its tiles (`citybake.tiles.grid`). Tiles are sorted by i, then j."""
+    west to east, with its tiles (`citybake.tiles.grid`); for an area of tiles, each strip
+    it lists with exactly its tiles. Tiles are sorted by i, then j."""
     area.check_mode(tiles.mode)
+    if area.tiles is not None:
+        by_strip: dict[int, list[tuple[int, int]]] = {}
+        for strip, i, j in area.tiles:
+            by_strip.setdefault(strip, []).append((i, j))
+        return [
+            (TileGrid.grid(strip, tiles.size_m, unit_m), sorted(cells))
+            for strip, cells in sorted(by_strip.items())
+        ]
     outline = area.outline()
     if tiles.mode == GRID:
         found = grid_tiles(outline, tiles.size_m, unit_m)
@@ -264,6 +305,46 @@ def _holding_size(anchor: tuple[float, float], polygon: Polygon) -> tuple[float,
     return float(2 * math.ceil(np.abs(x).max())), float(2 * math.ceil(np.abs(y).max()))
 
 
+def read_tiles(key: str, value: object) -> tuple[tuple[int, int, int], ...]:
+    """The `tiles` of an area file, checked: a non-empty list of `[strip, i, j]` whole
+    numbers, each strip from −180 to 179, no tile given twice; sorted by strip, i, j."""
+    items: list[Any] = list(value) if isinstance(value, list) else []  # pyright: ignore[reportUnknownArgumentType]
+    if not items:
+        raise CliError(f"area {key}: tiles must be a non-empty list of [strip, i, j]")
+    seen: set[tuple[int, int, int]] = set()
+    for item in items:
+        if not (
+            isinstance(item, list)
+            and len(item) == 3  # pyright: ignore[reportUnknownArgumentType]
+            and all(isinstance(v, int) and not isinstance(v, bool) for v in item)  # pyright: ignore[reportUnknownVariableType]
+        ):
+            raise CliError(f"area {key}: tiles: {item!r} is not [strip, i, j] of whole numbers")
+        strip, i, j = (int(v) for v in item)  # pyright: ignore[reportUnknownArgumentType, reportUnknownVariableType]
+        if not FIRST_STRIP <= strip <= LAST_STRIP:
+            raise CliError(
+                f"area {key}: tiles: strip {strip} of [{strip}, {i}, {j}] lies outside "
+                f"{FIRST_STRIP} to {LAST_STRIP}"
+            )
+        if (strip, i, j) in seen:
+            raise CliError(f"area {key}: tiles: the tile [{strip}, {i}, {j}] is given twice")
+        seen.add((strip, i, j))
+    return tuple(sorted(seen))
+
+
+def _area_of_tiles(key: str, name: str, data: dict[str, Any]) -> Area:
+    """An area given as grid tiles: no other outline beside them."""
+    beside = [f for f in ("anchor", "size_m", "polygon", "box") if f in data]
+    if beside:
+        raise CliError(
+            f"area {key}: tiles names the area's tiles, and the file also gives "
+            f"{', '.join(beside)}; give tiles alone"
+        )
+    tiles = read_tiles(key, data["tiles"])
+    strips = [t[0] for t in tiles]
+    box = Box(float(min(strips)), -90.0, float(max(strips) + 1), 90.0)
+    return Area(key, name, box, box.centre(), (0.0, 0.0), None, False, tiles)
+
+
 def area_from_mapping(key: str, data: dict[str, Any], where: str = "") -> Area:
     """An area from the parsed contents of its file, checked. `where` names the file in
     messages."""
@@ -271,6 +352,8 @@ def area_from_mapping(key: str, data: dict[str, Any], where: str = "") -> Area:
     name = data.get("name")
     if not isinstance(name, str) or not name:
         raise CliError(f"area {key}: {where} needs a name")
+    if "tiles" in data:
+        return _area_of_tiles(key, name, data)
     box: Box | None = None
     if "box" in data:
         raw: list[Any] = list(data["box"]) if isinstance(data["box"], list) else []

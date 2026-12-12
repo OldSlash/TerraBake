@@ -5,8 +5,6 @@ areas baked into one strip in either order."""
 
 from __future__ import annotations
 
-import hashlib
-import json
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +15,7 @@ from citybake_cli.tile_bake import same_but_seams
 from citymap import CityFile, read_city
 from citymap.schema import ANCHORLESS_ROWS, CUT_ANCHORS, off_ground_cut_ends
 from golden_cities import rewrite_city
+from set_files import read_set_json, tile_file, tile_files, tiles_of
 from tile_bake_fixture import (
     TOKYO,
     Place,
@@ -83,10 +82,9 @@ def baked_set(tmp_path: Path, rows: dict[str, list[dict[str, Any]]]) -> tuple[Pa
 
 
 def tile_cut_ends(folder: Path) -> dict[tuple[int, int, int, int], list[int]]:
-    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
     found: dict[tuple[int, int, int, int], list[int]] = {}
-    for entry in index["city"]["tiles"]:
-        found.update(cut_ends(read_city(folder / entry["file"])))
+    for path in tile_files(folder):
+        found.update(cut_ends(read_city(path)))
     return found
 
 
@@ -124,10 +122,9 @@ def test_tunnel_leaving_the_set(tmp_path: Path) -> None:
     [(identity, values)] = cut_ends(joined)
     assert values == [0, 0, 0] == tile_cut_ends(folder)[identity]
     # the tile with the tunnel's own start lists its row, the middle tiles do not
-    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
     listed = {
-        (e["i"], e["j"]): read_city(folder / e["file"]).header.get(ANCHORLESS_ROWS)
-        for e in index["city"]["tiles"]
+        (i, j): read_city(tile_file(folder, i, j)).header.get(ANCHORLESS_ROWS)
+        for i, j in tiles_of(folder)
     }
     assert listed[(-1, 0)] is not None and listed[(0, 0)] is None and listed[(1, 0)] is None
 
@@ -223,12 +220,6 @@ def test_two_areas_in_either_order(tmp_path: Path) -> None:
     assert changed
     for name in changed:
         assert CUT_ANCHORS in read_city(first / "grid" / name).header
-    for name in changed:
-        strip = Path(name).parent
-        index = json.loads((first / "grid" / strip / "index.json").read_text(encoding="utf-8"))
-        by_name = {Path(e["file"]).name: e for e in index["city"]["tiles"]}
-        data_now = (first / "grid" / name).read_bytes()
-        assert by_name[Path(name).name]["sha256"] == hashlib.sha256(data_now).hexdigest()
 
 
 def _square(west_m: float, east_m: float) -> list[tuple[float, float]]:
@@ -243,8 +234,9 @@ def terrain_beside(
     baked: Path, the_area: Any, settings: Any, key: str = "gsi-dem5a"
 ) -> tuple[Path, int, float]:
     """Terrain tiles of one source (`key`) at 50 m beside every city tile of an area in its
-    strip, answering their anchors, added to the strip index's terrain part, as a terrain
-    bake leaves them: the strip folder, the grid points per tile edge and the spacing."""
+    strip, answering their anchors, their source added to the terrain part of the grid's
+    `set.json` and the grid's terrain notice written again, as a terrain bake leaves them: the
+    strip folder, the grid points per tile edge and the spacing."""
     import tomllib
 
     import numpy as np
@@ -252,20 +244,32 @@ def terrain_beside(
     from citybake_cli.anchors import anchor_cells, cell_units, read_anchor_points
     from citybake_cli.areas import area_tiles
     from citybake_cli.terrain_bake import (
+        TERRAIN_NOTICE,
         TERRAIN_PART,
+        attribution_of,
+        grid_notice_text,
         load_source_table,
+        ordered_sources,
         part_identity,
         source_entry,
         tile_header,
     )
     from citybake_cli.terrain_settings import terrain_settings_from
-    from citybake_cli.tile_set import CITY, relative_tile, strip_folder
+    from citybake_cli.tile_set import (
+        CITY,
+        COMMON_FIELDS,
+        grid_folder,
+        read_set,
+        relative_tile,
+        set_part,
+        strip_folder,
+    )
     from citymap import terrain_bytes
     from citymap.terrain import tile_points
     from test_terrain_fetch import settings_text
 
     terrain = terrain_settings_from(tomllib.loads(settings_text("http://127.0.0.1:9")))
-    table, _ = load_source_table()
+    table, table_read = load_source_table()
     manifest = {"provider": {"name": "gsi", "version": ""}, "date": "2099-01-02"}
     source = source_entry(table, manifest, key)
     [(grid, cells)] = area_tiles(the_area, settings.tiles, settings.unit_m)
@@ -273,7 +277,6 @@ def terrain_beside(
     folder = strip_folder(baked, int(grid.strip))
     k = tile_points(float(grid.size_m), terrain.cell_m)
     unit = cell_units(terrain.cell_m, settings.unit_m)
-    entries = []
     for i, j in cells:
         anchors = anchor_cells(read_anchor_points(folder / relative_tile("grid", i, j, CITY)), unit)
         header = tile_header(grid, i, j, terrain, [dict(source)], manifest)
@@ -286,28 +289,17 @@ def terrain_beside(
         grid_points = np.full((k + 1, k + 1), GROUND, dtype=np.int64)
         data = terrain_bytes(header, grid_points, np.ones_like(grid_points))
         (folder / relative_tile("grid", i, j, TERRAIN)).write_bytes(data)
-        entries.append(
-            {
-                "i": i,
-                "j": j,
-                "file": relative_tile("grid", i, j, TERRAIN),
-                "bytes": len(data),
-                "sha256": hashlib.sha256(data).hexdigest(),
-                "points": {key: k * k},
-                "without_data": 0,
-                "credit": header["attribution"],
-            }
-        )
-    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
-    part = index.get(TERRAIN_PART) or {**part_identity(manifest, terrain), "tiles": [], "areas": {}}
-    part["tiles"] = [*part["tiles"], *entries]
-    part["areas"] = {
-        **part["areas"],
-        the_area.key: {"name": the_area.name, "box": [0.0, 0.0, 0.0, 0.0]},
-    }
-    part["attribution"] = "; ".join(dict.fromkeys(e["credit"] for e in part["tiles"]))
-    index[TERRAIN_PART] = part
-    (folder / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    home = grid_folder(baked)
+    held = read_set(home)
+    assert held is not None
+    part = held.get(TERRAIN_PART) or {**part_identity(manifest, terrain), "sources": []}
+    known = {str(s["key"]): dict(s) for s in part["sources"]}
+    known.setdefault(key, {f: v for f, v in source.items() if f != "points"})
+    part["sources"] = ordered_sources(table, known)
+    part["attribution"] = attribution_of(part["sources"])
+    set_part(home, {n: held[n] for n in COMMON_FIELDS if n in held}, TERRAIN_PART, part)
+    notice = grid_notice_text(part, float(grid.size_m), table, table_read, "")
+    (home / TERRAIN_NOTICE).write_text(notice, encoding="utf-8", newline="\n")
     return folder, k, terrain.cell_m
 
 
@@ -316,7 +308,7 @@ def test_city_bake_brings_the_strips_terrain_up_to_date(tmp_path: Path) -> None:
     terrain, then the east area's city alone, whose seams give the west edge tile's deck its
     anchor in an east tile without terrain. The west terrain tile beside it answers its city
     tile again: its points from the west terrain where it holds them, without data in the east
-    tile; only its header written again, and the strip index gives its new SHA-256."""
+    tile; only its header written again."""
     from citybake_cli.anchors import anchor_cells, cell_units, read_anchor_points
     from citymap import read_terrain
 
@@ -342,8 +334,6 @@ def test_city_bake_brings_the_strips_terrain_up_to_date(tmp_path: Path) -> None:
     changed = [Path(n).name for n in alone if alone[n] != after[n]]
     assert changed
     unit = cell_units(cell_m, grid.unit_m)
-    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
-    by_name = {Path(e["file"]).name: e for e in index["terrain"]["tiles"]}
     without = 0
     for name in changed:
         terrain_name = name.replace(".city.parquet", TERRAIN)
@@ -351,7 +341,6 @@ def test_city_bake_brings_the_strips_terrain_up_to_date(tmp_path: Path) -> None:
         old = before[terrain_name]
         start = len(old) - 8 - int.from_bytes(old[-8:-4], "little")
         assert new[:start] == old[:start]  # only its header written again
-        assert by_name[terrain_name]["sha256"] == hashlib.sha256(new).hexdigest()
         header = read_terrain(new).header
         cells = anchor_cells(read_anchor_points(folder / name), unit)
         assert header["anchor_cells"] == [v for c in cells for v in c]
@@ -371,7 +360,8 @@ def test_source_added_by_an_anchor(tmp_path: Path) -> None:
     """Scenario: Source added by an anchor: the west area's terrain of one source, the east
     area's city and then its terrain of another; the west city baked again fills the west edge
     tile's anchor without data from the east terrain tile, lists the east source with `points`
-    0, and the strip's terrain part, its entry and its notice credit that source."""
+    0, and the terrain part of the grid's `set.json` and the grid's terrain notice credit that
+    source."""
     from citymap import read_terrain
 
     grid = shipped_settings(tiles={"mode": "grid"})
@@ -392,27 +382,23 @@ def test_source_added_by_an_anchor(tmp_path: Path) -> None:
     bake_into(data, "both", east, baked, grid)
     terrain_beside(baked, east, grid, key="gsi-dem10b")
     bake_into(data, "both", west, baked, grid)
-    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
-    part = index["terrain"]
+    part = read_set_json(folder)["terrain"]
     gained = []
     credits = set()
-    for entry in part["tiles"]:
-        header = read_terrain(folder / entry["file"]).header
+    for path in tile_files(folder, TERRAIN):
+        header = read_terrain(path).header
         keys = [s["key"] for s in header["sources"]]
         if keys[0] == "gsi-dem5a" and "gsi-dem10b" in keys:
             listed = header["sources"][keys.index("gsi-dem10b")]
             credits.add(listed["credit"])
             assert listed["points"] == 0
             assert keys.index("gsi-dem10b") + 1 in header["anchor_sources"]
-            assert entry["points"]["gsi-dem10b"] == 0
-            assert entry["credit"] == header["attribution"]
-            assert (
-                entry["sha256"] == hashlib.sha256((folder / entry["file"]).read_bytes()).hexdigest()
-            )
-            gained.append(entry["file"])
+            assert listed["credit"] in header["attribution"]
+            gained.append(path.name)
     assert gained, "no west terrain tile took a point of the east terrain"
     assert credits and all(credit in part["attribution"] for credit in credits)
-    notice = (folder / "terrain.NOTICE.txt").read_text(encoding="utf-8")
+    assert not (folder / "terrain.NOTICE.txt").exists()  # one notice for the grid
+    notice = (folder.parent / "terrain.NOTICE.txt").read_text(encoding="utf-8")
     assert "- gsi-dem10b:" in notice and "- gsi-dem5a:" in notice
 
 
@@ -420,19 +406,13 @@ def test_old_set_joins_without_the_field(tmp_path: Path) -> None:
     """A set whose tiles hold no `cut_anchors` (baked before the field existed) joins as it
     did then, without the field."""
     folder, _ = baked_set(tmp_path, {"segment": [viaduct("s-v", (-500, 500), (2600, 500))]})
-    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
 
     def without_seams(header: dict[str, Any]) -> None:
         for name in (CUT_ANCHORS, ANCHORLESS_ROWS):
             header.pop(name, None)
 
-    for entry in index["city"]["tiles"]:
-        path = folder / entry["file"]
-        data = rewrite_city(path.read_bytes(), header_change=without_seams)
-        path.write_bytes(data)
-        entry["bytes"] = len(data)
-        entry["sha256"] = hashlib.sha256(data).hexdigest()
-    (folder / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    for path in tile_files(folder):
+        path.write_bytes(rewrite_city(path.read_bytes(), header_change=without_seams))
     table, attribution = load_attribution()
     path, _ = join_area(folder.parent, KEY, "point", table, attribution, log=lambda _: None)
     assert CUT_ANCHORS not in read_city(path).header

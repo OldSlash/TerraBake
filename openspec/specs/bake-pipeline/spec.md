@@ -17,7 +17,7 @@ joined file (`tile-join`) into `data/baked/`, each with its report and notice. W
 #### Scenario: Bake after fetch
 
 - **WHEN** an area has a complete fetch and `citybake bake <area>` is run
-- **THEN** its tiles, `index.json`, `report.json` and `NOTICE.txt` exist in
+- **THEN** its tiles, `set.json`, `report.json` and `NOTICE.txt` exist in
   `data/baked/<area>/` and name the release of the manifest
 
 #### Scenario: No fetch
@@ -79,22 +79,22 @@ joined file then joins, assigns to blocks, sorts and encodes.
 ### Requirement: Reproducible output
 
 The same raw files, area file and settings SHALL give byte-identical tiles, side files,
-indexes, notices and joined files on every run and on every system, Windows and Linux among
-them, whatever the chunk size and the order of the raw rows. Output order SHALL NOT depend
-on the order of sets or on parallel work.
+`set.json` files, notices and joined files on every run and on every system, Windows and
+Linux among them, whatever the chunk size and the order of the raw rows. Output order
+SHALL NOT depend on the order of sets or on parallel work.
 
 #### Scenario: Bake twice
 
 - **WHEN** an area is baked twice with the same settings
-- **THEN** every tile, side file and the index have the same SHA-256 in both bakes
+- **THEN** every tile, side file and `set.json` have the same SHA-256 in both bakes
 
 #### Scenario: Baked on Windows and on Linux
 
 - **WHEN** Tokyo's 1 000 m point set and its joined file are baked from the same fetch,
   area file and settings on Windows and on Linux
-- **THEN** every tile, side file, id file, the index, the notices and the joined file have
-  the same SHA-256, and the reports are equal once their step times, memory peaks and the
-  geodesic check of span boundaries (`placement_error_m`) are left out
+- **THEN** every tile, side file, id file, `set.json`, the notices and the joined file
+  have the same SHA-256, and the reports are equal once their step times, memory peaks and
+  the geodesic check of span boundaries (`placement_error_m`) are left out
 
 ### Requirement: Order inside a block
 

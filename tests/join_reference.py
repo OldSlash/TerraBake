@@ -21,6 +21,7 @@ from citybake.tiles import TileGrid, edge_units
 from citybake.tiles.join import JoinedLayer, in_blocks, join_layer
 from citybake.timing import StepTimer
 from citybake_cli import __version__
+from citybake_cli.areas import Area
 from citybake_cli.bake import load_attribution
 from citybake_cli.errors import CliError
 from citybake_cli.join import TileSet, check_set, find_set
@@ -34,14 +35,12 @@ from citybake_cli.terrain_bake import (
     set_notice_text,
 )
 from citybake_cli.terrain_join import _box as _terrain_box  # pyright: ignore[reportPrivateUsage]
-from citybake_cli.terrain_join import _grid_of, find_terrain  # pyright: ignore[reportPrivateUsage]
+from citybake_cli.terrain_join import _name_of, find_terrain  # pyright: ignore[reportPrivateUsage]
 from citybake_cli.terrain_settings import TerrainSettings
 from citybake_cli.tile_bake import TOOL, SourceTotals
 from citybake_cli.tile_set import (
-    COMMON_FIELDS,
     GRID,
     IDS,
-    INDEX,
     SOURCES,
     ids_text,
     json_text,
@@ -57,8 +56,8 @@ from citymap.terrain import SUFFIX, tile_points
 
 @dataclass
 class ReadTile:
-    """One tile as read: its index entry, the file, its sources per layer code in row order,
-    and its ids per layer name when it has an id file."""
+    """One tile as read: its place (`i`, `j`), the file, its sources per layer code in row
+    order, and its ids per layer name when it has an id file."""
 
     entry: dict[str, Any]
     city: CityFile
@@ -89,11 +88,11 @@ def _read_ids(path: Path, city: CityFile, where: str) -> dict[str, list[str]]:
 
 
 def read_tiles(tiles: TileSet, need_ids: bool) -> tuple[list[ReadTile], bool]:
-    """Every tile of the set read and checked against the index; and whether every tile has
+    """Every tile of the set read and checked against the set; and whether every tile has
     its id file (required with `need_ids`)."""
     release = tiles.city.get("release")
     settings = tiles.city.get("settings")
-    system = tiles.index.get("system")
+    system = tiles.grid.system()
     with_ids = all(tiles.tile_path(e, IDS).is_file() for e in tiles.entries)
     if need_ids and not with_ids:
         missing = next(e for e in tiles.entries if not tiles.tile_path(e, IDS).is_file())
@@ -121,7 +120,7 @@ def read_tiles(tiles: TileSet, need_ids: bool) -> tuple[list[ReadTile], bool]:
             if held != wanted:
                 raise CliError(
                     f"{where}: its header gives the {what} {json.dumps(held, sort_keys=True)}, "
-                    f"and the index {json.dumps(wanted, sort_keys=True)}; bake the area again"
+                    f"and the set {json.dumps(wanted, sort_keys=True)}; bake the area again"
                 )
         listed = read_sources(tiles.tile_path(entry, SOURCES))
         expected_rows = [
@@ -209,7 +208,7 @@ def join_set(
 ) -> tuple[dict[str, Any], list[LayerArrays], dict[str, Any], SourceTotals, dict[str, list[str]]]:
     """The joined header and layers, the layers' figures, the credits and the ids."""
     settings: dict[str, Any] = dict(tiles.city["settings"])
-    unit = float(tiles.index["unit_m"])
+    unit = float(tiles.data["unit_m"])
     grid = tiles.grid
     extent_m, extent_units = _extent(tiles)
     block_units = edge_units(float(settings["block_m"]), unit)
@@ -281,11 +280,16 @@ def join_set(
 
 
 def reference_join(
-    baked: Path, key: str, mode: str = "point", write_ids: bool = False
+    baked: Path,
+    key: str,
+    mode: str = "point",
+    write_ids: bool = False,
+    area: Area | None = None,
 ) -> tuple[bytes, str | None]:
-    """The joined file's bytes and id file of an area's set, joined in memory."""
+    """The joined file's bytes and id file of an area's set, joined in memory; in grid mode
+    the tiles are those of the area's outline (`area`)."""
     table, attribution = load_attribution()
-    tiles = find_set(baked, key, mode)
+    tiles = find_set(baked, key, mode, area)
     check_set(tiles)
     read, with_ids = read_tiles(tiles, write_ids)
     header, layers, _, _, ids = join_set(tiles, read, with_ids, table, attribution, StepTimer())
@@ -305,14 +309,15 @@ def reference_join_terrain(
     table_read: str,
     tool_source: str = "",
     log: Callable[[str], None] = print,
+    area: Area | None = None,
 ) -> Path:
     """Join an area's terrain tiles into `<area>.terrain.parquet` with its notice and
     report; return the joined file's path."""
     started = time.perf_counter()
-    folder, index, tiles, name = find_terrain(baked, key, mode)
-    part: dict[str, Any] = index[TERRAIN_PART]
+    folder, held_set, tiles, grid = find_terrain(baked, key, mode, area)
+    part: dict[str, Any] = held_set[TERRAIN_PART]
     where = f"area {key}"
-    grid = _grid_of(index, where)
+    name = area.name if area is not None else _name_of(folder, mode, key)
     size = float(grid.size_m)
     cell = float(part["cell_m"])
     k = tile_points(size, cell)
@@ -327,7 +332,6 @@ def reference_join_terrain(
             f"{where}: the terrain tiles have the spacing {cell:g} m and the settings "
             f"{settings.cell_m:g} m"
         )
-    listed = {(int(e["i"]), int(e["j"])): e for e in part.get("tiles", [])}
     i0 = min(i for i, _ in tiles)
     i1 = max(i for i, _ in tiles)
     j0 = min(j for _, j in tiles)
@@ -341,20 +345,20 @@ def reference_join_terrain(
     sources: dict[str, dict[str, Any]] = {}
     unit: float | None = None
     for i, j in sorted(tiles, key=lambda t: (t[1], t[0])):
-        entry = listed.get((i, j))
         path = folder / relative_tile(mode, i, j, SUFFIX)
         try:
             data = path.read_bytes()
         except OSError as error:
             raise CliError(f"{where}: terrain tile {path} cannot be read: {error}") from error
-        if entry is None or hashlib.sha256(data).hexdigest() != entry.get("sha256"):
-            raise CliError(
-                f"{where}: terrain tile {path} differs from its SHA-256 in {folder / INDEX}; "
-                "bake the terrain again"
-            )
         terrain = read_terrain(data)
         header = terrain.header
-        if header.get("system") != index.get("system") or (header.get("tile") or {}).get("i") != i:
+        tile = header.get("tile") or {}
+        if (
+            header.get("system") != grid.system()
+            or tile.get("i") != i
+            or tile.get("j") != j
+            or tile.get("mode") != grid.mode
+        ):
             raise CliError(f"{where}: terrain tile {path} belongs to another set")
         unit = float(header["height_unit_m"]) if unit is None else unit
         local = np.zeros(len(header["sources"]) + 1, dtype=np.int64)
@@ -423,12 +427,19 @@ def reference_join_terrain(
     if with_data.size and unit is not None:
         counts.lowest = float(with_data.min()) * unit
         counts.highest = float(with_data.max()) * unit
-    common = {name_: index[name_] for name_ in COMMON_FIELDS if name_ in index}
-    boxes: dict[str, list[float]] = {}
+    common: dict[str, Any] = {
+        "mode": mode,
+        "system": grid.system(),
+        "size_m": held_set["size_m"],
+        "unit_m": held_set["unit_m"],
+    }
     if mode == "point":
-        boxes[key] = list((part.get("area") or {}).get("box", []))
+        common["anchor"] = held_set["anchor"]
     else:
-        boxes[key] = list(part["areas"][key].get("box", []))
+        common["strip"] = int(grid.strip)  # pyright: ignore[reportArgumentType]
+    boxes: dict[str, list[float]] = {}
+    if area is not None:
+        boxes[key] = [float(v) for v in area.box.as_list()]
     path = baked / f"{key}{SUFFIX}"
     notice = set_notice_text(
         folder.name,
@@ -463,7 +474,6 @@ def reference_join_terrain(
             "folder": folder.relative_to(baked).as_posix()
             if folder.is_relative_to(baked)
             else str(folder),
-            "index_sha256": hashlib.sha256((folder / INDEX).read_bytes()).hexdigest(),
             "tiles": len(tiles),
         },
         "file": {"name": path.name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()},

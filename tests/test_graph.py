@@ -25,6 +25,7 @@ from citybake.tiles.cut import line_key
 from citybake_cli.bake import load_attribution
 from citybake_cli.join import join_area
 from citymap import ListValues, read_city
+from set_files import is_strip, read_set_json, stored_folders, tile_files
 from tile_bake_fixture import (
     TOKYO,
     Place,
@@ -246,7 +247,9 @@ def test_figures(small_set: dict[str, Any], bake: str) -> None:
     whole = segments["graph"]
     assert whole["node_references_in_segments"] == 14
     assert whole["connectors_off_their_vertex"] == 0
-    assert whole["vertices_added_for_nodes"] == 2  # nm and mb lie on straight stretches
+    # nm and mb lie on straight stretches, but at vertices of edges crossing the lattice of
+    # `reach_m` (x = 0 is one of its lines), which simplification keeps anyway
+    assert whole["vertices_added_for_nodes"] == 0
 
 
 def test_two_nodes_in_one_place_on_a_border(tmp_path: Path) -> None:
@@ -260,7 +263,7 @@ def test_two_nodes_in_one_place_on_a_border(tmp_path: Path) -> None:
     data = fetched(tmp_path, [the_area], rows)
     with pytest.raises(CitybakeError, match=r"same point of a tile border.*p1.*q0|q0.*p1"):
         bake_into(data, "g", the_area, tmp_path / "baked", GRAPH)
-    assert not (tmp_path / "baked" / "g" / "index.json").exists()
+    assert not (tmp_path / "baked" / "g" / "set.json").exists()
 
 
 # ------------------------------------------------------------- the graph a reader builds
@@ -384,12 +387,12 @@ def set_graph(folder: Path) -> Graph:
     """The graph of a tile set as a reader of the tiles builds it, without the join: a node on
     a tile grid line known by its position, any other by its tile and number; edges inside a
     piece, and edges across cuts stitched along the pieces of one key in order of distance."""
-    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
-    edge = round(float(index["size_m"]) / float(index["unit_m"]))
+    data = read_set_json(folder)
+    edge = round(float(data["size_m"]) / float(data["unit_m"]))
     built = Builder()
     keyed: dict[int, list[tuple[Row, list[tuple[Any, ...]]]]] = {}
-    for t, entry in enumerate(index["city"]["tiles"]):
-        for row in segment_file_rows(folder / entry["file"]):
+    for t, path in enumerate(tile_files(folder)):
+        for row in segment_file_rows(path):
             ids: list[tuple[Any, ...]] = []
             for v, n in zip(row.node_vertex, row.node, strict=True):
                 x, y, _ = row.point(v)
@@ -539,8 +542,9 @@ REPO = Path(__file__).resolve().parents[1]
 def graph_sets() -> list[Path]:
     baked = REPO / "data" / "baked"
     found: list[Path] = []
-    for index in sorted(baked.glob("*/index.json")):
-        folder = index.parent
+    for folder in stored_folders(baked):
+        if is_strip(folder):
+            continue
         joined = baked / f"{folder.name}.city.parquet"
         tiles = sorted((folder / "tiles").glob("*.city.parquet"))
         if not tiles or not joined.is_file():

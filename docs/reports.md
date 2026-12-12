@@ -66,21 +66,31 @@
   0.52 GB.
   Sums of floating-point numbers that reach the report (water areas, wall lengths) are taken
   with `math.fsum`, which does not depend on the order NumPy chooses.
-- **Notice** (`NOTICE.txt` of a set or strip): the ODbL notice with its link; that each tile
-  carries its own credit in its header and in `index.json`, and that the tiles go with this
-  notice and the index; the credit line over every tile; each dataset with its licence, the
-  tile features it is the first source of (per layer; they add up to the features in the
-  tiles) and those that name it; the release; per area its name and the box of its fetched
-  data; the tiles and their system; how the files were made (tool and version, where its
-  source is (`[tool].source` in `bake.toml`), every setting, the page the credits are worded
-  after). A strip's notice is rebuilt from the side files of every tile it holds and names
-  every area baked into it. No summary of the bake's steps in words: the settings and the
-  tool's version say which rules ran.
+- **Notice of a point set** (`NOTICE.txt`): the ODbL notice with its link; that each tile
+  carries its own credit in its header, and that the tiles go with this notice and the set's
+  `set.json`; the credit line over every tile; each dataset with its licence, the tile
+  features it is the first source of (per layer; they add up to the features in the tiles)
+  and those that name it; the release; the area's name and the box of its fetched data; the
+  tiles and their system; how the files were made (tool and version, where its source is
+  (`[tool].source` in `bake.toml`), every setting, the page the credits are worded after).
+  No summary of the bake's steps in words: the settings and the tool's version say which
+  rules ran.
+- **Notice of the grid** (`data/baked/grid/NOTICE.txt`, one for all strips): the ODbL notice
+  with its link; that each tile carries its own credit in its header and that the tiles go
+  with this notice and the grid's `set.json`; the credit line over every release and
+  dataset baked into the grid; each dataset with its licence and credit; the releases; how
+  the files were made (the tool, where its source is, the page the credits are worded
+  after, and that each tile's header names the release, the settings and the tool version it
+  was baked with). It holds no feature count, no area and no tile count, since a count
+  would need every tile read at each bake. It is written from the releases and datasets of
+  the grid's `set.json` alone, which each bake adds to, so that no order of bakes gives
+  other bytes; a release or dataset whose tiles were all baked again without it stays
+  credited. The notice of a joined file is as a point set's, with its counts.
 - **Reproducible**: the same fetch, area file and settings give the same tiles, side files,
-  id files, index and notice on every run, whatever the chunk size and the order of the raw
-  rows: no time in any of them, rows sorted by id after reading, features sorted in each
-  tile, the index written with sorted keys, the results of parallel chunks taken in baking
-  order; every transcendental step runs
+  id files, `set.json` and notices on every run, whatever the chunk size and the order of
+  the raw rows: no time in any of them, rows sorted by id after reading, features sorted in
+  each tile, `set.json` written with sorted keys, the results of parallel chunks taken in
+  baking order; every transcendental step runs
   on `citybake.ieeemath`. GEOS inside Shapely (simplify, union, difference, repair) is the
   one part not under our control; `tools/compare_bakes.py` compares two folders of bakes
   recursively, every file by SHA-256 and the reports without their times, memory peaks and
@@ -116,11 +126,12 @@
 - Exit codes: 0 success, 1 library or command error, 2 usage error (argparse's own).
 - A bake refuses, before reading any raw row and writing anything, with one line naming
   what and where: a fetch whose box does not hold the area's tiles widened by the margin
-  (fetch again with `--force`); an index that holds another part (terrain) for another
-  mode, anchor or strip, tile edge or unit; a strip whose city tiles differ from the bake in
-  release, tile header settings, layers, tile edge, unit or tool version. A grid tile that
-  would get other bytes than the strip holds stops the bake before anything is moved into
-  place, naming the tile and both SHA-256. A failure in any chunk leaves the set or strips
+  (fetch again with `--force`); a point set's `set.json` that holds a terrain part for
+  another mode, anchor, tile edge or unit; the grid's `set.json` written for another tile
+  edge or unit; strips that hold city tiles and no `set.json` (bake into an empty folder). A
+  grid tile baked from the same release, settings and tool version as the strip's held tile
+  of that square, with other bytes than it but for its seams, stops the bake before anything
+  is moved into place, naming the tile and both SHA-256. A failure in any chunk leaves the set or strips
   as they were and removes the partial folder.
 - The report of a set (the **Report** above, written by the bake, [bake.md](bake.md))
   gives the size warning's figures (km², tiles, chunks,

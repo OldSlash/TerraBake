@@ -30,13 +30,16 @@ tiles cut and place features in [tiles.md](tiles.md).
   the fetch and the settings alone.
 - **Checks before reading**: the input checks of the manifest; the fetched box must hold
   the area's tiles widened by `[tiles] margin_m`, else the bake stops naming the area and
-  saying to fetch it again with `--force`; a set's or strip's `index.json` that holds
-  another part (terrain) for another mode, anchor or strip, tile edge or unit stops it,
-  naming the field; a strip whose city tiles come from another release, other tile header
-  settings, other layers, another tile edge or unit, or another tool version stops it,
-  naming the strip, both values and the folder. Grid tiles of every area share one folder
-  per strip, and a strip holds tiles that are the same from every area: a difference is a
-  fault to find, not to hide. Then the size warning ([reports.md](reports.md)).
+  saying to fetch it again with `--force`; a point set's `set.json` that holds a terrain
+  part for another mode, anchor, tile edge or unit stops it, naming the field; in grid mode
+  the grid's `set.json` with another tile edge or unit stops it, naming both, and strips that
+  hold city tiles with no `set.json` stop it, saying to bake into an empty folder. Another
+  release, other tile header settings or another tool version than the grid's tiles hold stop
+  nothing: the tiles baked replace those of their squares. Grid tiles of every area share one
+  folder per strip, and a tile baked from the same release, settings and tool version as the
+  tile of that square already there is the same from every area but for its seams: a
+  difference is a fault to find, not to hide (see Output). Then the size warning
+  ([reports.md](reports.md)).
 
 ## Chunks
 
@@ -55,7 +58,7 @@ tiles cut and place features in [tiles.md](tiles.md).
   alike) bakes the chunks, handed out in baking order: each worker reads its chunk, bakes
   it and encodes its tiles (`citybake_cli.tile_bake.work_chunk`); the main process takes the
   results in baking order (a result that arrives early waits), writes the tiles and keeps
-  the books, so the report, index and notice are those of one process. What a chunk gives
+  the books, so the report, `set.json` and notice are those of one process. What a chunk gives
   for the report crosses the process boundary as data: each layer's figures of a subset of
   its features are a top-level function and the per-feature arrays it reads
   (`citybake.layers.base.Figures`), not a closure. A failure in a worker stops the pool,
@@ -70,7 +73,7 @@ tiles cut and place features in [tiles.md](tiles.md).
   counts it ([reports.md](reports.md)); Python's allocations are traced only with
   `--trace-memory`, since the tracer slowed Tokyo's bake from 37.8 to 131.5 s (measured on
   this machine) and sees Python's allocator only. It is a flag rather than a setting because
-  `bake.toml` goes into the notice and the index.
+  `bake.toml` goes into the notice and `set.json`.
 - **What a chunk reads** (`citybake_cli.raw_read.read_region`): segments whose `bbox`
   overlaps the chunk's tiles widened by the margin, every other type whose `bbox` overlaps
   the chunk's tiles (each rectangle widened by 10 m, `READ_PAD_M`, and taken in degrees as
@@ -97,11 +100,9 @@ tiles cut and place features in [tiles.md](tiles.md).
   the partial folder (`figures/`, one file per leaf of a layer's figure tree: doubles, or one
   JSON line per entry; `citybake_cli.figure_store.FigureStore`) as each chunk gives them, and
   read back one leaf at a time when the report is finished, every value as given and in the
-  order given. Each tile's index entry is appended to `index-entries.jsonl` in the partial
-  folder when the tile is written; a point set's index is written from it one entry at a
-  time, with the bytes of the index written whole. After each chunk the report gives the raw
-  rows and whole features still waiting (`waiting_rows`, `waiting_features`, in the chunk's
-  `memory`); both are 0 after the last chunk.
+  order given. After each chunk the report gives the raw rows and whole features still
+  waiting (`waiting_rows`, `waiting_features`, in the chunk's `memory`); both are 0 after the
+  last chunk.
 - **Heights per chunk**: the segment layer sets the heights of every segment the chunk read,
   on that whole network, before any cut; a segment in two chunks is set in both, and gets
   the same heights in both, since a height depends only on the network within twice
@@ -136,18 +137,27 @@ tiles cut and place features in [tiles.md](tiles.md).
 
 - **Outputs**: every tile is encoded and written, with its side file of sources and with
   `--ids` its id file, into a partial folder (`data/baked/.<area>.partial/`, grid
-  `data/baked/grid/.<area>.partial/`). When every chunk is done the set's previous city files
-  (city tiles, their side and id files, `NOTICE.txt`, `report.json`) are removed, the new
-  ones moved in, and then the common fields and the city part of `index.json` written
-  through a temporary file and a rename; terrain files and the index's other parts stay,
-  but for the terrain tiles of a strip whose anchors the bake's last step brought up to date
-  (the city bake's last step in a strip, [terrain.md](terrain.md)). In grid mode a tile the
-  strip already holds must have the same bytes but for its seams (the same bytes before the
-  footer and the same header but for `cut_anchors` and `anchorless_rows`, once the seams of
-  both are complete), or the bake stops before moving anything, naming the tile and both
-  SHA-256; the strip's index adds the area's tiles and its entry, and its notice is rebuilt
-  from every tile it holds. A failure removes the partial folder and leaves the set or
-  strips as they were.
+  `data/baked/grid/.<area>.partial/`). In point mode, when every chunk is done the city part
+  of `set.json` is removed, the set's previous city files (city tiles, their side and id
+  files, `NOTICE.txt`, `report.json`) are removed, the new ones moved in, and then the common
+  fields and the city part of `set.json` written, last, through a temporary file and a
+  rename; so a bake stopped while its files move leaves a set without a city part, which the
+  join and the viewer refuse. Terrain files and the terrain part stay, but for the terrain
+  tiles of a strip whose anchors the bake's last step brought up to date (the city bake's last
+  step in a strip, [terrain.md](terrain.md)). In grid mode the new tiles replace those of
+  their squares in the strip folders; the release and the datasets the bake credits join
+  the city part of the grid's `set.json`, and the grid's one `NOTICE.txt` is written from
+  that part alone, without reading a tile, so that no order of bakes changes a byte
+  ([reports.md](reports.md)). A tile baked from another release, other tile header settings
+  or another tool version than the tile of its square already in the strip replaces it. A
+  tile baked from the same release, settings and tool version as the held tile must have the
+  same bytes but for its seams (the same bytes before the footer and the same header but for
+  `cut_anchors` and `anchorless_rows`, once the seams of both are complete), or the bake
+  stops before moving anything, naming the tile and both SHA-256. What may differ is the
+  price of tiles of different releases lying side by side: a road or outline of a newer
+  release may not meet the older tile's across their border, and the seams step completes
+  anchors only where the lines still meet. A failure removes the partial folder and leaves
+  the set or strips as they were.
 - **Seams**: each chunk returns the pieces of its tiles with a cut end off the ground
   (`citybake.tiles.seams.Piece`, a few numbers each, kept by the main process until the
   last chunk) and writes its tiles with the anchors of the lines through its own tiles.
@@ -159,8 +169,7 @@ tiles cut and place features in [tiles.md](tiles.md).
   kept. A tile whose `cut_anchors` or `anchorless_rows` change gets only its footer written
   again (`citymap.writer.rewrite_header`: the header's value replaced in the footer's
   key-value metadata, its length written again, the bytes before the footer kept), which
-  gives the bytes of the tile written whole with that header; its index entry and the
-  report's sizes follow. A tile of another bake goes through the partial folder with its new
+  gives the bytes of the tile written whole with that header; the report's sizes follow. A tile of another bake goes through the partial folder with its new
   header and replaces the strip's when the bake is placed. So a tile's bytes depend only on
   the tiles of the output folder, not on the chunks, the margin, the workers or the order of
   the bakes. The anchors come from the line all those tiles hold for these reasons:
@@ -182,5 +191,20 @@ tiles cut and place features in [tiles.md](tiles.md).
   `block_min`, `blocks_x`, `tile`, the release, `ODbL-1.0`, the credit line built from the
   tile's own features, the tool, and as `settings` every setting but `[tiles]` and
   `[output]` (`BakeSettings.header_dict`): the margin, the chunk size, the output choice and
-  the layers baked are in the set's index and report only, so that they cannot change a
+  the layers baked are in the point set's `set.json` and the report only, so that they cannot change a
   tile's bytes. No `area`: a grid tile is the same whichever area it was baked for.
+
+## Large grids
+
+A grid of many pieces is baked by `citybake world run`, in steps that are each one grid bake
+of a list of tiles over the piece's one fetch; a tile is baked again by a plan of `--tiles`,
+from the same or a newer release ([world.md](world.md)). The seams of a whole grid folder
+are checked with
+
+```
+python tools/check_seams.py <grid folder> [--json <path>]
+```
+
+which reads only the line layers of each tile, strip by strip, row after row, and exits 1
+when a cut end does not meet its neighbour's or a stored anchor differs from the one the
+lines give ([world.md](world.md#the-seams-check)).

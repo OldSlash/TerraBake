@@ -57,7 +57,7 @@ Elevation tiles ──fetch-terrain──▶ raw tiles ──bake-terrain──�
    [fetch.md](fetch.md).
 2. **Bake** (`citybake bake`). The raw files and the settings go through the geometric
    steps and the layer rules, and every tile of the area is written as a city file of its
-   own with a side file of sources, an index, a notice and a report. [bake.md](bake.md),
+   own with a side file of sources, and a set's `set.json`, notice and report. [bake.md](bake.md),
    [bake-layers.md](bake-layers.md), [geometry.md](geometry.md), [tiles.md](tiles.md).
 3. **Terrain** (`citybake fetch-terrain`, `citybake bake-terrain`). Elevation tiles of one
    provider are sampled into a grid of heights, written as a terrain tile beside each
@@ -70,6 +70,10 @@ Elevation tiles ──fetch-terrain──▶ raw tiles ──bake-terrain──�
 Every bake works by tiles: a tile's content depends on its square, the fetch and the
 settings alone, so grid tiles are the same from every area and one file of an area exists
 only as the join of its tiles.
+
+Large maps (`citybake world plan`, `citybake world run`) choose grid tiles of land, group
+them into pieces of a bounded download, and fetch, bake and clear one piece at a time,
+each piece in steps placed in the grid as they are done. [world.md](world.md).
 
 ## Parts
 
@@ -91,7 +95,7 @@ The modules of each package and their public functions are in [packages.md](pack
 | Topic | Document |
 |---|---|
 | Packages, modules, library functions, extension points | [packages.md](packages.md) |
-| Areas, raw data, tile sets, strips, index and side files on disk | [data-layout.md](data-layout.md) |
+| Areas, raw data, tile sets, strips, `set.json` and side files on disk | [data-layout.md](data-layout.md) |
 | The city file: layers, columns, tile files, line pieces, ground anchors | [city-file.md](city-file.md) |
 | The terrain file and terrain tile files | [terrain-file.md](terrain-file.md) |
 | Joined files and the join | [join.md](join.md) |
@@ -101,6 +105,7 @@ The modules of each package and their public functions are in [packages.md](pack
 | What each layer does | [bake-layers.md](bake-layers.md) |
 | Attribution, the report, the notice, errors, the size warning | [reports.md](reports.md) |
 | Fetch and inspection of raw data | [fetch.md](fetch.md) |
+| The world plan and run: tiles of the world in pieces, the seams check | [world.md](world.md) |
 | Elevation fetch, terrain bake, terrain tiles | [terrain.md](terrain.md) |
 | Runs, the bake server, the base map | [bake-server.md](bake-server.md) |
 | Settings files and the platform | [configuration.md](configuration.md) |

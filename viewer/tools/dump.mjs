@@ -1,29 +1,34 @@
 // Print the canonical dump of a city file or a terrain file:
 // node viewer/tools/dump.mjs <file>
-// or what the viewer draws from a city file or a tile set (its index.json), its layers
-// merged as the viewer merges them (tiles.js: pieces of cut lines joined, every layer in
-// one order of its features' content), coordinates from the system's origin:
-// node viewer/tools/dump.mjs --merged <file or index.json>
+// or what the viewer draws from a city file or a tile set (its set.json; a strip of the
+// grid with --strip <k>), its layers merged as the viewer merges them (tiles.js: pieces of
+// cut lines joined, every layer in one order of its features' content), coordinates from
+// the system's origin:
+// node viewer/tools/dump.mjs --merged <file or set.json> [--strip <k>]
 // or, for every tile of a point set read alone with its terrain tile, the base the viewer gives
 // each road and rail vertex against the base the set's joined city and terrain files give it
 // (`<area>.city.parquet` and `<area>.terrain.parquet` beside the set's folder):
-// node viewer/tools/dump.mjs --bases <index.json>
+// node viewer/tools/dump.mjs --bases <set.json>
+// The tiles of a set are the files of its tile folder, each checked by its own header as
+// the viewer checks them.
 // Exit code 0 with the dump on standard output, or 1 with one error line.
 
-import { readFile } from 'node:fs/promises'
-import { createHash } from 'node:crypto'
+import { readFile, readdir } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { readCity, dumpCity, dumpValue, byCodePoint, CityFileError, ROLE_NAMES } from '../reader.js'
 import { readTerrain, dumpTerrain, isTerrainFile, terrainAnchorProblem } from '../terrain.js'
-import { readIndex, sceneOrigin, fileOrigin, mergeLayers, tileProblem, isIndexLink } from '../tiles.js'
+import { readSet, sceneOrigin, fileOrigin, mergeLayers, tileProblem, tileError, isSetLink } from '../tiles.js'
 import { Ground, segmentBases } from '../drape.js'
 
 const args = process.argv.slice(2)
+const stripAt = args.indexOf('--strip')
+const strip = stripAt >= 0 ? args[stripAt + 1] : null
+if (stripAt >= 0) args.splice(stripAt, 2)
 const merged = args[0] === '--merged'
 const bases = args[0] === '--bases'
 const path = merged || bases ? args[1] : args[0]
-if (!path) {
-  process.stderr.write('usage: node viewer/tools/dump.mjs [--merged | --bases] <file>\n')
+if (!path || (stripAt >= 0 && !strip)) {
+  process.stderr.write('usage: node viewer/tools/dump.mjs [--merged | --bases] <file> [--strip <k>]\n')
   process.exit(2)
 }
 const BASE_TOLERANCE_M = 0.01
@@ -31,6 +36,31 @@ const BASE_TOLERANCE_M = 0.01
 async function bufferOf (file) {
   const data = await readFile(file)
   return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)
+}
+
+/** A set's tiles read from its tile folder and checked by their headers:
+ * { set, folder, tiles: [{ i, j, file }] (by j, then i), cities }. */
+async function readSetTiles (setPath, stripKey) {
+  const json = JSON.parse(new TextDecoder().decode(await bufferOf(setPath)))
+  const set = readSet(json, setPath, stripKey)
+  const folder = join(dirname(setPath), set.mode === 'grid' ? set.strip : 'tiles')
+  const tiles = []
+  for (const name of await readdir(folder)) {
+    const match = /^(-?\d+)_(-?\d+)\.city\.parquet$/.exec(name)
+    if (match) tiles.push({ i: Number(match[1]), j: Number(match[2]), file: name })
+  }
+  if (!tiles.length) throw new Error(`the folder ${folder} holds no city tiles`)
+  tiles.sort((a, b) => a.j - b.j || a.i - b.i)
+  const cities = []
+  for (const entry of tiles) {
+    const file = join(folder, entry.file)
+    const city = await readCity(await bufferOf(file))
+    if (!set.system) set.system = city.header.system
+    const field = tileProblem(city.header, entry, set)
+    if (field) throw tileError(file, setPath, field)
+    cities.push(city)
+  }
+  return { set, folder, tiles, cities }
 }
 
 /** The merged layers as text: per layer its features, each with its kind, columns, parts
@@ -87,22 +117,22 @@ function vertexBases (city, terrain) {
 }
 
 /** Every tile of a point set alone against the set's joined files: one line of figures. */
-async function compareBases (indexPath) {
-  const folder = dirname(indexPath)
+async function compareBases (setPath) {
+  const folder = dirname(setPath)
   const area = basename(folder)
-  const index = JSON.parse(new TextDecoder().decode(await bufferOf(indexPath)))
+  const { set, folder: tileFolder, tiles, cities } = await readSetTiles(setPath, null)
+  if (set.mode !== 'point') throw new Error('--bases takes the set.json of a point set')
   const joinedCity = await readCity(await bufferOf(join(folder, '..', `${area}.city.parquet`)))
   const joinedTerrain = await readTerrain(await bufferOf(join(folder, '..', `${area}.terrain.parquet`)))
   const whole = vertexBases(joinedCity, joinedTerrain)
-  const terrainFiles = new Map(index.terrain.tiles.map(t => [`${t.i},${t.j}`, t.file]))
   let compared = 0
   let notJoined = 0
   let over = 0
   let largest = 0
   let where = ''
-  for (const entry of index.city.tiles) {
-    const city = await readCity(await bufferOf(join(folder, entry.file)))
-    const terrain = await readTerrain(await bufferOf(join(folder, terrainFiles.get(`${entry.i},${entry.j}`))))
+  for (const [n, entry] of tiles.entries()) {
+    const city = cities[n]
+    const terrain = await readTerrain(await bufferOf(join(tileFolder, `${entry.i}_${entry.j}.terrain.parquet`)))
     for (const [key, alone] of vertexBases(city, terrain)) {
       const joined = whole.get(key)
       if (!joined) { notJoined += alone.length; continue } // a point the cut added
@@ -114,7 +144,7 @@ async function compareBases (indexPath) {
       }
     }
   }
-  process.stdout.write(`bases ${area}: ${index.city.tiles.length} tiles, ${compared} vertices compared, ${notJoined} not in the joined file, largest difference ${largest.toFixed(4)} m${where ? ` (${where})` : ''}, ${over} over ${BASE_TOLERANCE_M} m\n`)
+  process.stdout.write(`bases ${area}: ${tiles.length} tiles, ${compared} vertices compared, ${notJoined} not in the joined file, largest difference ${largest.toFixed(4)} m${where ? ` (${where})` : ''}, ${over} over ${BASE_TOLERANCE_M} m\n`)
   if (over) process.exitCode = 1
 }
 
@@ -125,19 +155,9 @@ try {
     const buffer = await bufferOf(path)
     const text = isTerrainFile(buffer) ? dumpTerrain(await readTerrain(buffer)) : dumpCity(await readCity(buffer))
     process.stdout.write(text)
-  } else if (isIndexLink(path)) {
-    const set = readIndex(JSON.parse(new TextDecoder().decode(await bufferOf(path))), path)
-    const cities = []
-    for (const entry of set.tiles) {
-      const file = join(dirname(path), entry.file)
-      const buffer = await bufferOf(file)
-      const digest = createHash('sha256').update(new Uint8Array(buffer)).digest('hex')
-      const city = await readCity(buffer)
-      const field = tileProblem(city.header, entry, set, buffer.byteLength, digest)
-      if (field) throw new Error(`the tile ${file} does not match the index: ${field} differs`)
-      cities.push(city)
-    }
-    const origin = sceneOrigin(set.tiles, set.edge)
+  } else if (isSetLink(path)) {
+    const { set, tiles, cities } = await readSetTiles(path, strip)
+    const origin = sceneOrigin(tiles, set.edge)
     process.stdout.write(dumpMerged(mergeLayers(cities, origin), origin))
   } else {
     const city = await readCity(await bufferOf(path))

@@ -91,17 +91,17 @@ checks by reading the imports of every module.
     column the layers read, and a fetched box that holds the area's tiles widened by the
     margin), baked by tiles, chunk after chunk, into the area's tile set: in point mode
     `data/baked/<area>/` (`tiles/<i>_<j>.city.parquet`, `tiles/<i>_<j>.sources.parquet`,
-    with `--ids` `tiles/<i>_<j>.ids.tsv`, and `index.json`, `NOTICE.txt`, `report.json`); in
+    with `--ids` `tiles/<i>_<j>.ids.tsv`, and `set.json`, `NOTICE.txt`, `report.json`); in
     grid mode the strip folders `data/baked/grid/<strip>/` with the run's report
-    `data/baked/grid/<area>.report.json` ([data-layout.md](data-layout.md)). With
+    `data/baked/grid/<area>.report.json`, and the grid's one `set.json` and `NOTICE.txt`
+    ([data-layout.md](data-layout.md)). No file lists the tiles. With
     `[output] join = true` the bake then joins the set it baked into the area's joined file, as `citybake join`
     does, and the joined report holds the set's report; without `keep_tiles` it then removes
-    the set's city files (tiles, side files, id files, notice, report) and the index's city
-    part, keeping every other file and part (terrain tiles), and removes a folder that is
-    left empty. In grid mode such a bake is refused before reading when the area's tiles lie
-    in more than one strip, and removing its tiles keeps those another area of the strip
-    lists, since grid tiles are shared by every area of a strip; the strip's index and
-    notice then name the areas left. With `--trace-memory` the
+    a point set's city files (tiles, side files, id files, notice, report) and the city part
+    of its `set.json`, keeping every other file and part (terrain tiles), and removes a folder
+    that is left empty. In grid mode such a bake is refused before reading when the area's
+    tiles lie in more than one strip, and it removes no tile, since grid tiles are shared by
+    every area of a strip and nothing lists which area a tile belongs to. With `--trace-memory` the
     bake traces Python's allocations (`tracemalloc`) and its report gives their peaks, per
     chunk and for the set; a join in the bake is traced too. The tracer hooks every
     allocation and slows the bake about 3.5 times (Tokyo's set from release `2026-11-18.0`,
@@ -109,16 +109,19 @@ checks by reading the imports of every module.
     it. With `--workers N` (default 1) up to N chunks are baked at once in separate
     processes ([bake.md](bake.md)); no file but the report's run figures depends on N.
   - `citybake join <area>... | --all [--ids] [--settings bake.toml] [--terrain-settings
-    terrain.toml] [--trace-memory] [--baked-dir DIR]`: the tiles of an area
-    already baked, from its point set (`data/baked/<area>/`) or from its tiles in its grid
-    strip (`data/baked/grid/<strip>/`, by `[tiles] mode` of the settings), joined into
+    terrain.toml] [--trace-memory] [--baked-dir DIR] [--areas-dir DIR]`: the tiles of an
+    area already baked, from every city tile of its point set (`data/baked/<area>/`) or from
+    the tiles of its outline in its grid strip (`data/baked/grid/<strip>/`, by `[tiles]
+    mode` of the settings; the outline comes from the area file in `--areas-dir`, which a
+    grid join needs, else from the outline its latest fetch recorded), joined into
     `data/baked/<area>.city.parquet` with `<area>.NOTICE.txt`, `<area>.report.json` and,
     with `--ids`, `<area>.ids.tsv` ([join.md](join.md)). It changes no tile. Refused
-    before anything is written, naming the area and the cause: no set; grid tiles in more
-    than one strip; a set of another tool version; a tile or side file that is missing or
-    whose SHA-256 differs from the index; a tile header naming another tile, system,
-    release, tile header settings or tool version than the index; a block edge that is not
-    a whole number of tile edges; with `--ids`, a tile without its id file. With
+    before anything is written, naming the area and the cause: no set, or a point set whose
+    `set.json` has no city part (bake it again); grid tiles in more than one strip; a tile of
+    the outline that is missing; a set of another tool version; a tile or side file that is
+    missing or damaged; a tile header naming another tile, system, release or tile header
+    settings than the set (a grid area's: than its first tile); a block edge that is not a
+    whole number of tile edges; with `--ids`, a tile without its id file. With
     `--trace-memory` the join's report also gives Python's allocation peak.
   - `citybake stats <file>`: the size figures of a city file (the report's `sizes`).
   - `citybake dump <file>`: the canonical dump.
@@ -136,13 +139,19 @@ checks by reading the imports of every module.
     provider of `terrain.toml` whose boxes hold it, into `data/raw/<area>/terrain/<date>/`
     ([terrain.md](terrain.md)).
   - `citybake bake-terrain <area>... | --all [--settings terrain.toml] [--bake-settings
-    bake.toml]`: the area's terrain tiles beside its city tiles, with the set's terrain
-    notice, report and index part; with `[output] join` also the joined terrain file
-    ([terrain.md](terrain.md)). `citybake join` joins a set's terrain tiles too when its index has a
-    terrain part (`--terrain-settings terrain.toml` for the joined file's blocks).
+    bake.toml]`: the area's terrain tiles beside its city tiles, with the terrain notice
+    and report and the terrain part of `set.json`; with `[output] join` also the joined
+    terrain file ([terrain.md](terrain.md)). `citybake join` joins an area's terrain tiles
+    too when its `set.json` has a terrain part (`--terrain-settings terrain.toml` for the
+    joined file's blocks).
   - `citybake fetch-basemap [--force] [--settings basemap.toml] [--fetch-settings
     fetch.toml] [--data-dir DIR]`: the coarse map of the world for the bake panel into
     `data/basemap/<source>-<version>/` ([bake-server.md](bake-server.md)).
+  - `citybake world plan <name> [--box W,S,E,N]... [--country CODE]... [--cells FILE]
+    [--tiles FILE] [--skip-tiles FILE] [--release ID] [--force]` and `citybake world run
+    <name> [--pieces N] [--keep-raw] [--again] [--workers N] [--baked-dir DIR]`, both with
+    `[--world world.toml] [--settings bake.toml] [--data-dir DIR]`: the tiles of the world
+    chosen and grouped into pieces, and a plan run piece by piece ([world.md](world.md)).
   - `citybake serve [--port P] [--bind ADDRESS]`: the repository and the bake API
     ([bake-server.md](bake-server.md)).
 - Modules: `areas` (area files, their outlines and the tiles of an area), `overture`
@@ -152,8 +161,9 @@ checks by reading the imports of every module.
   of a bake's figures in files while the chunks are baked), `warning`
   (the size warning and the chunks it counts), `tile_bake` (the bake of an area by chunks:
   the partial folder, the outcomes, figures, credits and sizes put together over the chunks,
-  the index, notice and report, the strip folders), `tile_set` (the files of a set or strip
-  and how to read them back: paths, `index.json`, side files of sources, id files), `join`
+  `set.json`, notice and report, the strip folders), `tile_set` (the files of a set or strip
+  and how to read them back: paths, the tiles of a folder, `set.json`, side files of sources,
+  id files), `join`
   (the join of a set: finding and checking its tiles, the credits of the joined features
   from the side files, the joined header, report, notice and id file, and the removal of a
   set's city files after a join in the bake), `anchors` (the anchors beyond the cut ends of
@@ -168,7 +178,9 @@ checks by reading the imports of every module.
   Mapterhorn's coverage index), `terrain_bake` (terrain tiles by chunks, shared borders,
   the set's terrain part, notice and report) and `terrain_join` (the joined terrain file
   from the tiles, and the removal of terrain tiles after a join), `basemap` (the base map's
-  settings, fetch, checks and newest folder), `options`, `setting_paths`, `presets`,
+  settings, fetch, checks and newest folder), `world` (`world.toml`, the world outline,
+  cells, the release's footers, the plan's tiles and pieces, the run of a plan,
+  [world.md](world.md)), `options`, `setting_paths`, `presets`,
   `runs` and `serve` (the bake server); the SQL of the fetch (one
   file per type, `fetch_<type>.sql`, and the place key's macros, `place_key.sql`) and of the
   inspection (`inspect.sql`) lives in `citybake_cli/sql/`.

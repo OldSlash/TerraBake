@@ -110,8 +110,9 @@ run that is stopped SHALL not start.
 
 A stop SHALL leave every finished output as it was. A step stopped before it moves its
 output into place SHALL leave only its partial folder, which the next run of that step
-removes; a stop while a set is moved into place SHALL leave tiles that the set's index does
-not match, which a join and the viewer refuse until the area is baked again.
+removes; a stop while a point set is moved into place SHALL leave a set without the city
+part of `set.json`, which a join and the viewer refuse until the area is baked again; in
+grid mode the same bake run again completes the strip.
 
 #### Scenario: Bake stopped between chunks
 

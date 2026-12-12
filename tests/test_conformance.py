@@ -4,8 +4,8 @@ under Node (`node viewer/tools/dump.mjs`).
 
 The baked files are every city and terrain file in data/baked/ (the joined files among them)
 and the city and terrain tiles of every tile set there: of a point set (`data/baked/<area>/`)
-or a grid strip (`data/baked/grid/<strip>/`) whose index has a city or terrain part, every
-tile when it lists at most 100, otherwise 100 drawn with a fixed seed, the same on every
+or a grid strip (`data/baked/grid/<strip>/`) whose `set.json` has a city or terrain part,
+every tile when it holds at most 100, otherwise 100 drawn with a fixed seed, the same on every
 run."""
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ import numpy as np
 import pytest
 
 from citymap import dump, is_terrain, read_city, read_terrain, terrain_dump
+from set_files import SUFFIXES, stored_folders, tile_files
 
 REPO = Path(__file__).resolve().parents[1]
 GOLDEN = REPO / "testdata" / "golden"
@@ -29,22 +30,14 @@ SEED = 26
 
 
 def set_folders(baked: Path, part: str = "city") -> list[Path]:
-    """The point sets and grid strip folders under `baked` whose index has the part."""
-    found: list[Path] = []
-    if not baked.is_dir():
-        return found
-    for path in [*sorted(baked.glob("*/index.json")), *sorted(baked.glob("grid/*/index.json"))]:
-        index = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(index, dict) and part in index:
-            found.append(path.parent)
-    return found
+    """The point sets whose `set.json` has the part and the grid strips holding its tiles."""
+    return stored_folders(baked, part)
 
 
 def set_tiles(folder: Path, part: str = "city") -> list[Path]:
     """The city (or terrain) tiles of a set to dump: every tile of a set of up to 100
-    tiles, else 100 drawn with a fixed seed, in the index's order."""
-    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
-    files = [folder / str(entry["file"]) for entry in index[part].get("tiles", [])]
+    tiles, else 100 drawn with a fixed seed, in the order of their places (j, then i)."""
+    files = tile_files(folder, SUFFIXES[part])
     if len(files) <= TILES_PER_SET:
         return files
     drawn = np.random.default_rng(SEED).choice(len(files), TILES_PER_SET, replace=False)
@@ -122,14 +115,9 @@ def test_terrain_tiles_listed(tmp_path: Path) -> None:
     baked = tmp_path / "baked"
     folder = baked / "kamikochi"
     (folder / "tiles").mkdir(parents=True)
-    entries = []
     for i, j in [(0, 0), (1, 0)]:
-        name = f"tiles/{i}_{j}.terrain.parquet"
-        shutil.copy(GOLDEN / "tile_west.terrain.parquet", folder / name)
-        entries.append({"i": i, "j": j, "file": name})
-    (folder / "index.json").write_text(
-        json.dumps({"terrain": {"tiles": entries}}), encoding="utf-8"
-    )
+        shutil.copy(GOLDEN / "tile_west.terrain.parquet", folder / f"tiles/{i}_{j}.terrain.parquet")
+    (folder / "set.json").write_text(json.dumps({"terrain": {}}), encoding="utf-8")
     files = terrain_files(baked)
     assert [f for f in files if f.is_relative_to(folder)] == [
         folder / "tiles" / "0_0.terrain.parquet",
@@ -164,17 +152,18 @@ def test_a_disagreement_names_the_file_and_line(tmp_path: Path) -> None:
 def fake_set(
     folder: Path, tiles: list[tuple[int, int]], source: Path | None, mode: str = "point"
 ) -> None:
-    """A point set's or grid strip's folder whose index lists the given tiles, each a copy
-    of `source` when one is given."""
-    (folder / "tiles").mkdir(parents=True)
-    entries = []
+    """A point set's or grid strip's folder holding the given tiles, each a copy of `source`,
+    or an empty file when none is given, with the `set.json` of the set or the grid."""
+    where = folder / "tiles" if mode == "point" else folder
+    where.mkdir(parents=True)
     for i, j in tiles:
-        name = f"tiles/{i}_{j}.city.parquet" if mode == "point" else f"{i}_{j}.city.parquet"
+        name = f"{i}_{j}.city.parquet"
         if source is not None:
-            shutil.copy(source, folder / name)
-        entries.append({"i": i, "j": j, "file": name})
-    index = {"mode": mode, "city": {"tiles": entries}}
-    (folder / "index.json").write_text(json.dumps(index), encoding="utf-8")
+            shutil.copy(source, where / name)
+        else:
+            (where / name).write_bytes(b"")
+    home = folder if mode == "point" else folder.parent
+    (home / "set.json").write_text(json.dumps({"mode": mode, "city": {}}), encoding="utf-8")
 
 
 def test_tile_sets_checked(tmp_path: Path) -> None:
@@ -186,7 +175,7 @@ def test_tile_sets_checked(tmp_path: Path) -> None:
     fake_set(baked / "bangkok-100km", large, None)
     fake_set(baked / "grid" / "139", [(3, -4)], GOLDEN / "tile_grid.city.parquet", "grid")
     (baked / "kamikochi").mkdir()  # a folder of terrain tiles only: no city part
-    (baked / "kamikochi" / "index.json").write_text('{"terrain": {}}', encoding="utf-8")
+    (baked / "kamikochi" / "set.json").write_text('{"terrain": {}}', encoding="utf-8")
     shutil.copy(GOLDEN / "joined.city.parquet", baked / "tokyo.city.parquet")
     files = city_files(baked)
     assert files == city_files(baked)  # the same tiles on every run
@@ -203,7 +192,7 @@ def test_tile_sets_checked(tmp_path: Path) -> None:
         baked / "bangkok-100km" / f"tiles/{i}_{j}.city.parquet": n for n, (i, j) in enumerate(large)
     }
     drawn = [order[p] for p in in_set["bangkok-100km"]]
-    assert drawn == sorted(drawn)  # in the index's order
+    assert drawn == sorted(drawn)  # in the order of their places
     if NODE is not None:  # the tiles are dumped by both readers and compared
         for path in [*in_set["tokyo"][:2], *in_set["grid"], baked / "tokyo.city.parquet"]:
             compare(path)

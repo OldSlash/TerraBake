@@ -26,15 +26,37 @@ from citybake_cli.pmtiles import tile_id
 def write_city_tiles(baked: Any, area: Any, tiles: Any, unit_m: float = 0.1) -> None:
     """City tiles without any feature for every tile of an area (by `tiles`, the `[tiles]`
     settings), where the city bake would put them: the terrain fetch and bake read the anchors
-    of the city files, and these hold none. A tile that already exists is kept."""
+    of the city files, and these hold none. A tile that already exists is kept. In grid mode the
+    grid's `set.json` gets the common fields and a city part naming the release, as a city
+    bake leaves it; a point set gets none (its `set.json` is the terrain bake's to write)."""
     from pathlib import Path
 
     from citybake.tiles import tile_header
     from citybake_cli.areas import area_tiles
-    from citybake_cli.tile_set import CITY, relative_tile, set_folder, strip_folder
+    from citybake_cli.tile_set import (
+        CITY,
+        CITY_PART,
+        common_fields,
+        grid_folder,
+        read_set,
+        relative_tile,
+        set_folder,
+        set_part,
+        strip_folder,
+    )
     from citymap import city_bytes
 
     for grid, cells in area_tiles(area, tiles, unit_m):
+        if grid.mode == "grid":
+            root = grid_folder(Path(baked))
+            held = (read_set(root) or {}).get(CITY_PART) or {}
+            releases = sorted({*held.get("releases", []), "2099-01-01.0"})
+            set_part(
+                root,
+                common_fields(grid, float(grid.size_m), unit_m),
+                CITY_PART,
+                {"datasets": list(held.get("datasets", [])), "releases": releases},
+            )
         folder = (
             set_folder(Path(baked), area.key)
             if grid.mode == "point"

@@ -29,91 +29,93 @@ import pyarrow.parquet as pq
 from citybake.errors import CitybakeError
 from citybake.tiles.grid import TileGrid
 from citybake_cli import __version__
+from citybake_cli.areas import Area, area_tiles
 from citybake_cli.errors import CliError
 from citybake_cli.terrain_bake import (
     TERRAIN_NOTICE,
-    TERRAIN_PART,
     TERRAIN_REPORT,
     SetCounts,
     attribution_of,
-    count_tiles,
     ordered_sources,
     set_notice_text,
 )
 from citybake_cli.terrain_settings import TerrainSettings
 from citybake_cli.tile_set import (
     CITY,
-    COMMON_FIELDS,
     GRID,
-    INDEX,
+    TERRAIN_PART,
     TILES,
+    grid_folder,
     json_text,
-    read_index,
+    read_set,
     relative_tile,
     set_folder,
-    write_index,
+    set_part,
+    strip_folder,
+    tile_places,
 )
 from citymap import TerrainFile, TerrainWriter, read_city, read_terrain
 from citymap.errors import CitymapError
 from citymap.terrain import NOT_BAKED, SUFFIX, check_ranges, tile_points
 
 
-def _grid_of(index: Mapping[str, Any], where: str) -> TileGrid:
-    try:
-        if index["mode"] == "point":
-            grid = TileGrid.point(index["anchor"], index["size_m"], index["unit_m"])
-        else:
-            grid = TileGrid.grid(int(index["strip"]), index["size_m"], index["unit_m"])
-    except (KeyError, TypeError, ValueError, CitybakeError) as error:
-        raise CliError(f"{where}: the index does not describe its tiles: {error}") from error
-    if grid.system() != index.get("system"):
-        raise CliError(f"{where}: the index's system differs from the system of its tiles")
-    return grid
-
-
 def find_terrain(
-    baked: Path, key: str, mode: str
-) -> tuple[Path, dict[str, Any], list[tuple[int, int]], str]:
-    """The folder, index and terrain tiles of an area, and the area's name. Refuses an area
-    without terrain tiles and grid tiles in more than one strip."""
+    baked: Path, key: str, mode: str, area: Area | None = None
+) -> tuple[Path, dict[str, Any], list[tuple[int, int]], TileGrid]:
+    """The tile folder, the `set.json`, the terrain tiles and the grid of an area's terrain.
+    A point set's terrain tiles are the terrain files of its folder; a grid area's are those
+    of its outline (`area`), in the one strip it lies in, and one missing stops the join,
+    naming it. Refuses an area without terrain tiles, and grid tiles in more than one strip."""
     if mode == "point":
         folder = set_folder(baked, key)
-        index = read_index(folder)
-        if index is None or TERRAIN_PART not in index:
+        data = read_set(folder)
+        tiles = tile_places(folder, "point", SUFFIX)
+        if data is None or TERRAIN_PART not in data or not tiles:
             raise CliError(
                 f"area {key} has no terrain tiles in {folder}; bake them with "
                 f"`citybake bake-terrain {key}`"
             )
-        part = index[TERRAIN_PART]
-        tiles = [(int(e["i"]), int(e["j"])) for e in part.get("tiles", [])]
-        name = str((part.get("area") or {}).get("name", key))
-        return folder, index, tiles, name
-    root = baked / GRID
-    found: list[tuple[int, Path, dict[str, Any]]] = []
-    if root.is_dir():
-        for path in sorted(root.glob("*/" + INDEX)):
-            index = read_index(path.parent)
-            if index is None:
-                continue
-            part = index.get(TERRAIN_PART) or {}
-            if key in (part.get("areas") or {}):
-                found.append((int(index["strip"]), path.parent, index))
-    if not found:
+        try:
+            grid = TileGrid.point(data["anchor"], data["size_m"], data["unit_m"])
+        except (KeyError, TypeError, ValueError, CitybakeError) as error:
+            raise CliError(
+                f"area {key}: {folder / 'set.json'} does not describe its tiles: {error}"
+            ) from error
+        if grid.system() != data.get("system"):
+            raise CliError(
+                f"area {key}: the system of {folder / 'set.json'} differs from the system of "
+                "its tiles"
+            )
+        return folder, data, tiles, grid
+    root = grid_folder(baked)
+    data = read_set(root)
+    if data is None or TERRAIN_PART not in data:
         raise CliError(
             f"area {key} has no terrain tiles in {root}; bake them with "
             f"`citybake bake-terrain {key}`"
         )
+    if area is None:
+        raise CliError(f"area {key}: a grid join takes the area's tiles from its outline")
+    from citybake.settings import TileSettings
+
+    found = area_tiles(
+        area, TileSettings(mode="grid", size_m=float(data["size_m"])), float(data["unit_m"])
+    )
     if len(found) > 1:
-        found.sort(key=lambda f: f[0])
-        strips = " and ".join(str(strip) for strip, _, _ in found)
+        strips = " and ".join(str(g.strip) for g, _ in found)
         raise CliError(
             f"area {key}: its terrain tiles lie in strips {strips}; a join takes the tiles of "
             "one strip only"
         )
-    _, folder, index = found[0]
-    entry = index[TERRAIN_PART]["areas"][key]
-    tiles = [(int(i), int(j)) for i, j in entry.get("tiles", [])]
-    return folder, index, tiles, str(entry.get("name", key))
+    grid, tiles = found[0]
+    folder = strip_folder(baked, int(grid.strip))  # pyright: ignore[reportArgumentType]
+    for i, j in tiles:
+        if not (folder / relative_tile("grid", i, j, SUFFIX)).is_file():
+            raise CliError(
+                f"area {key}: terrain tile {i}_{j} of the area's outline is missing "
+                f"({folder / relative_tile('grid', i, j, SUFFIX)}); bake the terrain of the area"
+            )
+    return folder, data, sorted(tiles, key=lambda t: (t[1], t[0])), grid
 
 
 def _box(grid: TileGrid, extent_m: list[float]) -> list[float]:
@@ -124,30 +126,22 @@ def _box(grid: TileGrid, extent_m: list[float]) -> list[float]:
     return [float(lon.min()), float(lat.min()), float(lon.max()), float(lat.max())]
 
 
-def _read_tile(
-    folder: Path,
-    mode: str,
-    i: int,
-    j: int,
-    entry: Mapping[str, Any] | None,
-    index: Mapping[str, Any],
-    where: str,
-) -> TerrainFile:
-    """A terrain tile read and checked against its SHA-256 in the index and the set's
-    system."""
+def _read_tile(folder: Path, mode: str, i: int, j: int, grid: TileGrid, where: str) -> TerrainFile:
+    """A terrain tile read and checked against the set's system and its own place."""
     path = folder / relative_tile(mode, i, j, SUFFIX)
     try:
         data = path.read_bytes()
     except OSError as error:
         raise CliError(f"{where}: terrain tile {path} cannot be read: {error}") from error
-    if entry is None or hashlib.sha256(data).hexdigest() != entry.get("sha256"):
-        raise CliError(
-            f"{where}: terrain tile {path} differs from its SHA-256 in {folder / INDEX}; "
-            "bake the terrain again"
-        )
     terrain = read_terrain(data)
     header = terrain.header
-    if header.get("system") != index.get("system") or (header.get("tile") or {}).get("i") != i:
+    tile = header.get("tile") or {}
+    if (
+        header.get("system") != grid.system()
+        or tile.get("i") != i
+        or tile.get("j") != j
+        or tile.get("mode") != grid.mode
+    ):
         raise CliError(f"{where}: terrain tile {path} belongs to another set")
     return terrain
 
@@ -229,6 +223,7 @@ def join_terrain(
     tool_source: str = "",
     log: Callable[[str], None] = print,
     sampler: Sampler | None = None,
+    area: Area | None = None,
 ) -> Path:
     """Join an area's terrain tiles into `<area>.terrain.parquet` with its notice and
     report; return the joined file's path. The joined file holds the anchor points of the
@@ -241,12 +236,15 @@ def join_terrain(
     tile read before, keeping only the north edge row of each tile of the tile row before
     and the east edge column of each tile of the current row. The second builds the joined
     grid one row of blocks at a time from the tiles that touch it and writes each block, so
-    that one row of blocks is held at a time."""
+    that one row of blocks is held at a time.
+
+    The tiles are those of the point set's folder or, in grid mode, of the area's outline
+    (`area`); the area also gives the name and the box of the joined file's notice."""
     started = time.perf_counter()
-    folder, index, tiles, name = find_terrain(baked, key, mode)
+    folder, index, tiles, grid = find_terrain(baked, key, mode, area)
     part: dict[str, Any] = index[TERRAIN_PART]
     where = f"area {key}"
-    grid = _grid_of(index, where)
+    name = area.name if area is not None else _name_of(folder, mode, key)
     size = float(grid.size_m)
     cell = float(part["cell_m"])
     k = tile_points(size, cell)
@@ -261,7 +259,6 @@ def join_terrain(
             f"{where}: the terrain tiles have the spacing {cell:g} m and the settings "
             f"{settings.cell_m:g} m"
         )
-    listed = {(int(e["i"]), int(e["j"])): e for e in part.get("tiles", [])}
     in_order = sorted(tiles, key=lambda t: (t[1], t[0]))
     i0 = min(i for i, _ in tiles)
     i1 = max(i for i, _ in tiles)
@@ -289,7 +286,7 @@ def join_terrain(
         if j != current:
             edges_before = edges_north if current is not None and j == current + 1 else {}
             edges_north, edges_east, current = {}, {}, j
-        terrain = _read_tile(folder, mode, i, j, listed.get((i, j)), index, where)
+        terrain = _read_tile(folder, mode, i, j, grid, where)
         header = terrain.header
         unit = float(header["height_unit_m"]) if unit is None else unit
         for source in header["sources"]:
@@ -401,7 +398,7 @@ def join_terrain(
                         a, b = max(first, rows.start), min(first + k + 1, rows.stop)
                         if a >= b:
                             continue
-                        terrain = _read_tile(folder, mode, i, j, listed.get((i, j)), index, where)
+                        terrain = _read_tile(folder, mode, i, j, grid, where)
                         s = local_of(terrain)[terrain.sources]
                         target = (
                             slice(a - rows.start, b - rows.start),
@@ -439,12 +436,19 @@ def join_terrain(
     if lowest is not None and highest is not None and unit is not None:
         counts.lowest = float(lowest) * unit
         counts.highest = float(highest) * unit
-    common = {name_: index[name_] for name_ in COMMON_FIELDS if name_ in index}
-    boxes: dict[str, list[float]] = {}
+    common: dict[str, Any] = {
+        "mode": mode,
+        "system": grid.system(),
+        "size_m": index["size_m"],
+        "unit_m": index["unit_m"],
+    }
     if mode == "point":
-        boxes[key] = list((part.get("area") or {}).get("box", []))
+        common["anchor"] = index["anchor"]
     else:
-        boxes[key] = list(part["areas"][key].get("box", []))
+        common["strip"] = int(grid.strip)  # pyright: ignore[reportArgumentType]
+    boxes: dict[str, list[float]] = {}
+    if area is not None:
+        boxes[key] = [float(v) for v in area.box.as_list()]
     notice = set_notice_text(
         folder.name,
         {
@@ -484,7 +488,6 @@ def join_terrain(
             "folder": folder.relative_to(baked).as_posix()
             if folder.is_relative_to(baked)
             else str(folder),
-            "index_sha256": hashlib.sha256((folder / INDEX).read_bytes()).hexdigest(),
             "tiles": len(tiles),
         },
         "file": {"name": path.name, "bytes": file_bytes, "sha256": digest.hexdigest()},
@@ -521,82 +524,43 @@ def join_terrain(
     return path
 
 
-def remove_terrain_tiles(
-    baked: Path,
-    key: str,
-    mode: str,
-    settings: TerrainSettings,
-    table: dict[str, dict[str, Any]],
-    table_read: str,
-    tool_source: str = "",
-) -> None:
-    """After a join without `keep_tiles`: remove the area's terrain tiles, the set's terrain
-    notice and report and the index's terrain part, keeping every other file and part. In
-    grid mode the strip keeps the terrain tiles other areas list, and its notice is rebuilt
-    from them."""
-    folder, index, tiles, _ = find_terrain(baked, key, mode)
-    if mode == "point":
-        tiles_dir = folder / TILES
-        for path in sorted(tiles_dir.glob("*" + SUFFIX)) if tiles_dir.is_dir() else []:
-            path.unlink()
-        for name in (TERRAIN_NOTICE, TERRAIN_REPORT):
-            (folder / name).unlink(missing_ok=True)
-        _drop_part(folder, index)
-        for empty in (tiles_dir, folder):
-            if empty.is_dir() and not any(empty.iterdir()):
-                empty.rmdir()
+def remove_terrain_tiles(baked: Path, key: str, mode: str) -> None:
+    """After a join without `keep_tiles`: remove a point set's terrain tiles, its terrain
+    notice and report and the terrain part of its `set.json`, keeping every other file and
+    part; a folder left empty goes too. The grid's tiles are shared by every area and stay."""
+    if mode != "point":
         return
-    part = dict(index[TERRAIN_PART])
-    areas = dict(part.get("areas") or {})
-    areas.pop(key, None)
-    kept = {(int(i), int(j)) for entry in areas.values() for i, j in entry.get("tiles", [])}
-    for i, j in sorted(set(tiles) - kept):
-        (folder / relative_tile("grid", i, j, SUFFIX)).unlink(missing_ok=True)
-    if not areas:
-        for name in (TERRAIN_NOTICE, TERRAIN_REPORT):
-            (folder / name).unlink(missing_ok=True)
-        _drop_part(folder, index)
-        return
-    k = tile_points(float(index["size_m"]), float(part["cell_m"]))
-    counts, per_tile, sources = count_tiles(folder, "grid", sorted(kept), k)
-    entries = []
-    for entry in part.get("tiles", []):
-        at = (int(entry["i"]), int(entry["j"]))
-        if at in kept:
-            entries.append({**entry, **per_tile[at]})
-    listed = ordered_sources(table, sources)
-    part.update(
-        tiles=entries, areas=dict(sorted(areas.items())), attribution=attribution_of(listed)
+    folder, index, _, _ = find_terrain(baked, key, mode)
+    tiles_dir = folder / TILES
+    for path in sorted(tiles_dir.glob("*" + SUFFIX)) if tiles_dir.is_dir() else []:
+        path.unlink()
+    for name in (TERRAIN_NOTICE, TERRAIN_REPORT):
+        (folder / name).unlink(missing_ok=True)
+    set_part(
+        folder, {k: index[k] for k in index if k not in (TERRAIN_PART, "city")}, TERRAIN_PART, None
     )
-    common = {name: index[name] for name in COMMON_FIELDS if name in index}
-    boxes = {area: entry["box"] for area, entry in areas.items()}
-    notice = set_notice_text(
-        f"strip {index['strip']}",
-        part,
-        counts,
-        listed,
-        common,
-        boxes,
-        tool_source,
-        table,
-        table_read,
+    for empty in (tiles_dir, folder):
+        if empty.is_dir() and not any(empty.iterdir()):
+            empty.rmdir()
+
+
+def _name_of(folder: Path, mode: str, key: str) -> str:
+    """The area's name from the city report beside its set, else its key."""
+    path = (
+        folder / "report.json"
+        if mode == "point"
+        else grid_folder(folder.parent) / f"{key}.report.json"
     )
-    (folder / TERRAIN_NOTICE).write_text(notice, encoding="utf-8", newline="\n")
-    write_index(folder, {**index, TERRAIN_PART: part})
+    try:
+        return str(json.loads(path.read_text(encoding="utf-8")).get("name", key))
+    except OSError, ValueError:
+        return key
 
 
-def _drop_part(folder: Path, index: Mapping[str, Any]) -> None:
-    rest = {k: v for k, v in index.items() if k != TERRAIN_PART}
-    if any(k not in COMMON_FIELDS for k in rest):
-        write_index(folder, rest)
-    else:
-        (folder / INDEX).unlink(missing_ok=True)
-
-
-def has_terrain(baked: Path, key: str, mode: str) -> bool:
+def has_terrain(baked: Path, key: str, mode: str, area: Area | None = None) -> bool:
     """Whether an area has terrain tiles to join."""
     try:
-        find_terrain(baked, key, mode)
+        find_terrain(baked, key, mode, area)
     except CliError:
         return False
     return True

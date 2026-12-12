@@ -177,7 +177,7 @@ Python 3.14 on Windows and Linux; its licence, MIT-CMU, is on the allowed list o
   takes again (`refresh_other_tiles`, `anchor_header_changes`): an anchor keeps the points
   the header holds unless they lie in a tile of this bake or are not baked, a source only
   new points use is added after the others with `points` 0, and only its footer is written
-  again; the index's entries are counted from the files as always. Points not baked are thus
+  again; a source added that way joins the terrain part of the grid's `set.json`. Points not baked are thus
   filled in by the terrain bake of the area holding them, whichever area is baked first.
   The report counts the anchor points (`points.around_anchors`), the anchor cells without
   terrain (`anchor_cells_without_terrain`) and the other areas' tiles rewritten
@@ -186,10 +186,10 @@ Python 3.14 on Windows and Linux; its licence, MIT-CMU, is on the allowed list o
   city tile the bake wrote or rewrote, where the strip holds one that no longer answers that
   city tile's anchors, gets its header written again by the same rule
   (`answer_city_tiles`), the new anchors' points from the strip's terrain tiles or as not
-  baked; it goes through the partial folder with the city tiles, and the strip index's
-  terrain part gets those tiles' size, SHA-256 and credit line, and, when one lists a source
-  more, the part's credit line and `terrain.NOTICE.txt` from the tiles' headers and the
-  entries' point counts (`terrain_part_after_headers`). A city bake of a neighbour without
+  baked; it goes through the partial folder with the city tiles, and when one lists a source
+  the grid's terrain part lacks, that source (with its credit line from the tile's header)
+  joins the part's `sources` and the grid's `terrain.NOTICE.txt` is written again, reading no
+  other terrain tile (`terrain_sources_after_headers`). A city bake of a neighbour without
   terrain thus leaves no terrain tile that the viewer refuses. A point set's city bake
   leaves its terrain tiles alone: its own terrain bake follows it.
 - **Shared borders compared** (`compare_border`): after each chunk the bake compares the
@@ -222,22 +222,31 @@ Python 3.14 on Windows and Linux; its licence, MIT-CMU, is on the allowed list o
 - **Outputs of a set**: `<i>_<j>.terrain.parquet` beside the city tiles
   (`data/baked/<area>/tiles/` in point mode, `data/baked/grid/<strip>/` in grid mode),
   written into `.terrain.partial/` and moved into place when every border agrees; the
-  `terrain` part of the set's `index.json` (provider, version and fetch date, cell, height
-  unit, settings, tool, the set's attribution, every terrain tile with its i, j, file,
-  bytes, SHA-256, points per source key and without data, each point counted once, and
-  credit; in point mode the area, in grid mode the areas of the strip), written with the
-  common fields checked (another mode, anchor or strip, tile edge or unit stops it, naming
-  the field) and the city part kept; `terrain.NOTICE.txt` (every source of the tiles with
-  licence, credit, kind, datum, points each counted once and further duties, the points
-  without data, provider, version and fetch date, mode, system and tile edge, the areas'
-  boxes, tool, settings and where the tool's source is) and `terrain.report.json` (tiles,
-  chunks, points per source, per level and without data counted once, lowest and highest
-  height, elevation tiles decoded per level and held at most at once, bytes of the tiles,
-  borders compared, step times, settings). A point is counted once by the first present
+  `terrain` part of `set.json` (the point set's, or the grid's one: provider, version and
+  fetch date, cell, height unit, settings, tool, the sources used and their attribution; no
+  tile is listed), written with the common fields checked (another mode, anchor, tile edge
+  or unit stops the bake, naming the field, and nothing is written) and the city part kept;
+  `terrain.NOTICE.txt` and `terrain.report.json`. The terrain tiles of a set are the terrain
+  files of its folder, and a tile's i and j are its file name. A point set's notice is
+  beside its `set.json` and lists every source of the tiles with licence, credit, kind,
+  datum, points each counted once and further duties, the points without data, provider,
+  version and fetch date, mode, system and tile edge, the area's box, tool, settings and
+  where the tool's source is. The report (tiles, chunks, points per source, per level and
+  without data counted once, lowest and highest height, elevation tiles decoded per level
+  and held at most at once, bytes of the tiles, borders compared, step times, settings) is
+  in the set folder in point mode and in the strip folder in grid mode; in grid mode its
+  point counts cover the area's own tiles. A point is counted once by the first present
   tile holding it, taking tiles by i, then j, highest first (`owned_mask`).
-- **Grid strips**: a strip's terrain tiles are shared by every area baked into it; a bake
+- **Grid**: the terrain tiles of every strip are shared by every area baked into them, and
+  one `terrain.NOTICE.txt` in `data/baked/grid/` serves them all. It lists every source of
+  the terrain part of the grid's `set.json` with its licence, credit, kind and datum, the
+  provider, version and fetch date, the tile edge, the cell and how the files were made, and
+  no point, area or tile count; it is written from that part alone, reading no tile. A bake
   whose provider, provider version, fetch date, settings or tool version differ from the
-  strip's terrain part stops, naming the field (`check_identity`). The same grid tile from
+  grid's terrain part stops, naming the field (`check_identity`), so the grid's terrain
+  tiles come from one fetch date and one provider version. The part's `sources` is a union:
+  a bake adds the sources of its tiles, and a city bake that rewrites the header of a
+  terrain tile listing a source the part lacks adds that source too. The same grid tile from
   two areas has the same bytes.
 
 ## Joined terrain file
@@ -260,10 +269,14 @@ which must agree; a point no tile holds gets height 0 and source 0 and is counte
   and credits recomputed.
 - **Outputs**: `<area>.terrain.parquet`, `<area>.terrain.NOTICE.txt` and
   `<area>.terrain.report.json`; with `keep_tiles = false` the bake then removes the set's
-  terrain tiles, notice, report and index part (`remove_terrain_tiles`). Joining across
-  strips is refused.
-- **Two passes** over the tiles in (j, i) order: the first checks every tile (SHA-256,
-  system), takes its sources in order of first appearance and compares every point it
+  terrain tiles, notice, report and the terrain part of `set.json` (`remove_terrain_tiles`);
+  the grid's terrain tiles are shared by every area and stay. Joining across strips is
+  refused. A point join takes every terrain file of the set's folder; a grid join takes the
+  terrain tiles of the area's outline (from its area file, else the outline its latest fetch
+  recorded) with the tile edge of the grid's `set.json`, and stops, naming the tile, when
+  one is missing.
+- **Two passes** over the tiles in (j, i) order: the first checks every tile (its own
+  place and the system), takes its sources in order of first appearance and compares every point it
   shares with a tile read before against the edges kept of those tiles (the north row of
   each tile of the row before, the east column of each tile of its own row), naming the
   first point that differs in the tile's row-major order; the second fills the joined grid

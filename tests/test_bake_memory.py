@@ -1,7 +1,6 @@
 """The bake in bounded memory: the reader row group by row group and each row's last reading
-chunk, the outcomes and owned features released when final, figures and index entries on
-disk. Every result is compared with the way it was computed before, kept here as a
-reference."""
+chunk, the outcomes and owned features released when final, figures on disk. Every result is
+compared with the way it was computed before, kept here as a reference."""
 
 from __future__ import annotations
 
@@ -43,7 +42,7 @@ from citybake.tiles.tiling import POLYGON_LAYERS
 from citybake_cli.areas import Box
 from citybake_cli.figure_store import FigureStore
 from citybake_cli.raw_read import LAST_READER, read_region
-from citybake_cli.tile_set import json_text, streamed_index_text
+from citybake_cli.tile_set import json_text
 from tile_bake_fixture import (
     TOKYO,
     Place,
@@ -454,7 +453,7 @@ def test_figure_files_removed_with_the_partial_folder(
         if calls["n"] == 3:
             partial = baked / ".tokyo.partial"
             assert (partial / "figures").is_dir()
-            assert (partial / "index-entries.jsonl").is_file()
+            assert not (partial / "index-entries.jsonl").exists()  # no list of tiles
             raise RuntimeError("a chunk failed")
         return bake_chunk(*args, **kwargs)
 
@@ -465,63 +464,15 @@ def test_figure_files_removed_with_the_partial_folder(
     assert hashes(folder) == before
 
 
-# --------------------------------------------------------------------------- the index
+# ----------------------------------------------------------------------------- set.json
 
 
-def index_cases() -> list[tuple[dict[str, Any], list[dict[str, Any]]]]:
-    entries = [
-        {
-            "i": i,
-            "j": j,
-            "file": f"tiles/{i}_{j}.city.parquet",
-            "bytes": 1000 + i,
-            "sha256": f"{i:02x}" * 32,
-            "features": {"buildings": i * 3, "segments": j},
-            "overhang_m": round(0.1 * i + 0.0001, 4),
-            "credit": '© OpenStreetMap contributors, Kōchi ⟨test⟩, "quoted"',
-            "datasets": ["OpenStreetMap", "Esri Community Maps"][: 1 + (i % 2)],
-            "sources": {"file": f"tiles/{i}_{j}.sources.parquet", "bytes": 12, "sha256": "ab"},
-            "empty": [],
-            "nothing": {},
-            "none": None,
-            "flag": i % 2 == 0,
-        }
-        for j in (-1, 0, 1)
-        for i in (-2, 0, 3)
-    ]
-    common = {
-        "format": "citymap-tiles",
-        "system": {"ellipsoid": "WGS84", "longitude_of_origin": 139.753, "scale": 1.0},
-        "size_m": 1000.0,
-    }
-    terrain = {"tiles": [{"i": 0, "j": 0, "file": "tiles/0_0.terrain.parquet"}], "step_m": 5.0}
-    city = {
-        "release": "2099-01-01.0",
-        "settings": {"unit_m": 0.1, "nested": {"deep": [1, 2.5, {"x": "Ångström"}]}},
-        "layers": ["buildings", "segments"],
-        "overhang_m": 0.3,
-        "area": {"key": "kobe", "name": "神戸, harbour to Mount Maya"},
-    }
-    return [
-        ({**common, "city": city}, entries),
-        ({**common, "terrain": terrain, "city": city}, entries[:1]),
-        ({**common, "city": city}, []),
-        ({"city": {"tiles": None}}, entries[2:5]),
-    ]
-
-
-@pytest.mark.parametrize("case", range(4))
-def test_streamed_index_equals_json_text(case: int) -> None:
-    index, entries = index_cases()[case]
-    expected = json_text({**index, "city": {**index["city"], "tiles": entries}})
-    assert "".join(streamed_index_text(index, "city", entries)) == expected
-
-
-def test_index_of_a_set_written_from_its_entries(
-    tokyo_data: dict[str, Any], tmp_path: Path
-) -> None:
-    """The index the bake streams from its entry file equals the index written whole."""
+def test_set_file_holds_no_tile(tokyo_data: dict[str, Any], tmp_path: Path) -> None:
+    """The set's `set.json` is written whole as `json_text` and lists no tile, so that it
+    does not grow with the set."""
     folder, _ = bake_into(tokyo_data["data"], "tokyo", tokyo_data["area"], tmp_path / "baked")
-    text = (folder / "index.json").read_text(encoding="utf-8")
-    assert text == json_text(json.loads(text))
+    text = (folder / "set.json").read_text(encoding="utf-8")
+    data = json.loads(text)
+    assert text == json_text(data)
+    assert "tiles" not in data["city"] and not (folder / "index.json").exists()
     shutil.rmtree(folder)

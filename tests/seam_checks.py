@@ -26,7 +26,6 @@ set broken on purpose."""
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -41,6 +40,7 @@ from shapely.errors import GEOSException
 from citybake.geometry import neighbours
 from citybake.tiles import edge_units
 from citymap import CityFile, CitymapError, LayerArrays, dump, read_city
+from set_files import read_set_json, tile_file, tiles_of
 from tile_fixture import Point, Row, rows_of
 
 LINE_LAYERS = ("segments", "water_lines", "walls")
@@ -61,31 +61,21 @@ class TileFiles:
     edge: int
     unit_m: float
     tiles: dict[Tile, CityFile]
-    index: dict[str, Any]
+    data: dict[str, Any]
 
 
-def read_index(folder: Path) -> dict[str, Any]:
-    return json.loads((folder / "index.json").read_text(encoding="utf-8"))
-
-
-def _entries(index: Mapping[str, Any], only: Iterable[Tile] | None) -> list[dict[str, Any]]:
+def _places(folder: Path, only: Iterable[Tile] | None) -> list[Tile]:
     wanted = None if only is None else {(int(i), int(j)) for i, j in only}
-    return [
-        entry
-        for entry in index["city"]["tiles"]
-        if wanted is None or (int(entry["i"]), int(entry["j"])) in wanted
-    ]
+    return [t for t in tiles_of(folder) if wanted is None or t in wanted]
 
 
 def read_set(folder: Path, only: Iterable[Tile] | None = None) -> TileFiles:
-    """The city tiles a set's or strip's index lists, or only the given ones, all in
+    """The city tiles a set's or strip's folder holds, or only the given ones, all in
     memory."""
-    index = read_index(folder)
-    tiles = {
-        (int(e["i"]), int(e["j"])): read_city(folder / e["file"]) for e in _entries(index, only)
-    }
-    unit = float(index["unit_m"])
-    return TileFiles(folder, edge_units(float(index["size_m"]), unit), unit, tiles, index)
+    data = read_set_json(folder)
+    tiles = {(i, j): read_city(tile_file(folder, i, j)) for i, j in _places(folder, only)}
+    unit = float(data["unit_m"])
+    return TileFiles(folder, edge_units(float(data["size_m"]), unit), unit, tiles, data)
 
 
 def _tile(tile: Tile) -> str:
@@ -271,13 +261,12 @@ def summary_of(files: TileFiles) -> SetSummary:
 def summarise_set(folder: Path, only: Iterable[Tile] | None = None) -> SetSummary:
     """The summary of a set's or strip's city tiles, read one after the other, so that a set
     of 10 000 tiles is never held whole."""
-    index = read_index(folder)
-    unit = float(index["unit_m"])
-    edge = edge_units(float(index["size_m"]), unit)
+    data = read_set_json(folder)
+    unit = float(data["unit_m"])
+    edge = edge_units(float(data["size_m"]), unit)
     tiles: dict[Tile, TileSummary] = {}
-    for entry in _entries(index, only):
-        tile = (int(entry["i"]), int(entry["j"]))
-        tiles[tile] = summarise(tile, read_city(folder / entry["file"]), edge, unit)
+    for tile in _places(folder, only):
+        tiles[tile] = summarise(tile, read_city(tile_file(folder, *tile)), edge, unit)
     return SetSummary(edge, unit, tiles)
 
 

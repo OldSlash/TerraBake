@@ -46,7 +46,10 @@ fits in 64 bits (`check_coordinates`). The same function cuts lines and polygon 
 
 Lines (segments, water lines, walls) come simplified, rounded and cleaned whole, and are cut
 after that (`cut_lines`), so that both pieces of a cut leave the border at the same point: cut
-first, each side would simplify its piece alone and leave the border at another point. Every
+first, each side would simplify its piece alone and leave the border at another point. The
+simplification of a segment keeps the vertices of every edge crossing the lattice of `[heights]
+reach_m`, so that it does not depend on which chunk bakes the line ([bake-layers.md](
+bake-layers.md)). Every
 crossing of a border line inside an edge is inserted; crossings of two border lines that round
 to one point (a tile corner) are kept once. Each edge then belongs to the tile owning its
 midpoint, taken in doubled coordinates so that it stays an integer; a stretch along a border

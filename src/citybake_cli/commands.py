@@ -321,6 +321,7 @@ def _run_join(args: argparse.Namespace) -> int:
             terrain_settings_path=args.terrain_settings,
             trace_memory=args.trace_memory,
             baked_dir=args.baked_dir,
+            areas_dir=args.areas_dir,
         )
     return 0
 
@@ -403,6 +404,117 @@ def _run_serve(args: argparse.Namespace) -> int:
     )
 
 
+def _box_of(text: str) -> tuple[float, float, float, float]:
+    try:
+        values = [float(v) for v in text.replace(",", " ").split()]
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"--box {text!r}: four numbers W S E N") from None
+    if len(values) != 4:
+        raise argparse.ArgumentTypeError(f"--box {text!r}: four numbers W S E N")
+    west, south, east, north = values
+    if not (-180 <= west < east <= 180 and -90 <= south < north <= 90):
+        raise argparse.ArgumentTypeError(f"--box {text!r}: not a box of longitudes and latitudes")
+    return west, south, east, north
+
+
+def _configure_world(parser: argparse.ArgumentParser) -> None:
+    steps = parser.add_subparsers(dest="world_step", required=True)
+    plan = steps.add_parser("plan", help="choose tiles of the world and group them into pieces")
+    plan.add_argument("name", help="the plan's name: lower-case letters, digits and hyphens")
+    plan.add_argument(
+        "--box",
+        type=_box_of,
+        action="append",
+        default=[],
+        help='keep the land cells in a box "W,S,E,N" (repeatable)',
+    )
+    plan.add_argument(
+        "--country",
+        action="append",
+        default=[],
+        help="keep the cells with land of a country, ISO 3166-1 alpha-3 (repeatable)",
+    )
+    plan.add_argument("--cells", type=Path, default=None, help="file of cells to add")
+    plan.add_argument("--tiles", type=Path, default=None, help="file of tiles to add")
+    plan.add_argument("--skip-tiles", type=Path, default=None, help="file of tiles to leave out")
+    plan.add_argument("--release", default=None, help="the release (default: the newest)")
+    plan.add_argument("--force", action="store_true", help="make an existing plan again")
+    plan.add_argument(
+        "--source", default=BUCKET, help=f"release root: the bucket ({BUCKET}) or a local folder"
+    )
+    plan.add_argument(
+        "--catalog", default=CATALOG_URL, help="STAC catalogue (URL or file) naming the newest"
+    )
+    run = steps.add_parser("run", help="fetch, bake and clear the pieces of a plan in turn")
+    run.add_argument("name", help="the plan's name")
+    run.add_argument("--pieces", type=int, default=None, help="stop after this many pieces")
+    run.add_argument("--keep-raw", action="store_true", help="keep the raw data of each piece")
+    run.add_argument(
+        "--again",
+        action="store_true",
+        help="bake every tile of the plan again, although the grid holds it from the same "
+        "release, settings and tool version",
+    )
+    run.add_argument("--workers", type=int, default=1, help="the bake's workers (1)")
+    _add_baked_dir(run)
+    for sub in (plan, run):
+        sub.add_argument(
+            "--world", type=Path, default=Path("world.toml"), help="world settings (world.toml)"
+        )
+        sub.add_argument(
+            "--settings", type=Path, default=Path("bake.toml"), help="bake settings (bake.toml)"
+        )
+        sub.add_argument(
+            "--fetch-settings", type=Path, default=None, help="retry settings (fetch.toml)"
+        )
+        sub.add_argument(
+            "--data-dir", type=Path, default=Path("data"), help="folder of local data (data)"
+        )
+
+
+def _run_world(args: argparse.Namespace) -> int:
+    from citybake_cli.retries import load_fetch_settings
+    from citybake_cli.world import WORLD, Choice, load_world_settings, make_plan, run_plan
+
+    given: Path | None = args.fetch_settings
+    fetch_settings = load_fetch_settings(given or Path("fetch.toml"), required=given is not None)
+    world_dir = args.data_dir / WORLD
+    if args.world_step == "plan":
+        choice = Choice(
+            boxes=list(args.box),
+            countries=[c.upper() for c in args.country],
+            cells_file=args.cells,
+            tiles_file=args.tiles,
+            skip_file=args.skip_tiles,
+        )
+        make_plan(
+            args.name,
+            choice,
+            world_dir=world_dir,
+            world_settings=load_world_settings(args.world),
+            bake_settings_path=args.settings,
+            release=args.release,
+            catalog=args.catalog,
+            source=args.source,
+            fetch_settings=fetch_settings,
+            force=args.force,
+        )
+        return 0
+    if args.pieces is not None and args.pieces < 1:
+        raise CliError(f"--pieces must be 1 or more, not {args.pieces}")
+    run_plan(
+        args.name,
+        world_dir=world_dir,
+        baked=args.baked_dir,
+        pieces=args.pieces,
+        keep_raw=args.keep_raw,
+        workers=args.workers,
+        fetch_settings=fetch_settings,
+        again=args.again,
+    )
+    return 0
+
+
 COMMANDS: tuple[Command, ...] = (
     Command(
         name="fetch",
@@ -436,7 +548,7 @@ COMMANDS: tuple[Command, ...] = (
     ),
     Command(
         name="bake",
-        help="bake fetched areas by tiles into tile sets with index, notice and report",
+        help="bake fetched areas by tiles into tile sets with set.json, notice and report",
         configure=_configure_bake,
         run=_run_bake,
     ),
@@ -457,6 +569,12 @@ COMMANDS: tuple[Command, ...] = (
         help="print the size figures of a city file or a terrain file",
         configure=_configure_stats,
         run=_run_stats,
+    ),
+    Command(
+        name="world",
+        help="plan the tiles of the world in pieces, and run a plan piece by piece",
+        configure=_configure_world,
+        run=_run_world,
     ),
     Command(
         name="serve",

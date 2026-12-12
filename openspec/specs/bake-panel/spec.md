@@ -268,8 +268,8 @@ the run after a confirmation.
 
 ### Requirement: Outputs opened
 
-When a run has ended, the panel SHALL give a viewer link for every output it wrote: a set's
-index, a joined file, a strip's index, with the terrain when the output has terrain.
+When a run has ended, the panel SHALL give a viewer link for every output it wrote: a set,
+a joined file, a grid strip, with the terrain when the output has terrain.
 
 #### Scenario: Joined Kamikōchi with terrain
 

@@ -491,13 +491,14 @@ def _uncredited(sources: Sequence[str]) -> list[str]:
 
 
 def _same_area(a: Area, b: Area) -> bool:
-    if (a.key, a.name, a.box, a.anchor, a.size_m, a.has_anchor) != (
+    if (a.key, a.name, a.box, a.anchor, a.size_m, a.has_anchor, a.tiles) != (
         b.key,
         b.name,
         b.box,
         b.anchor,
         b.size_m,
         b.has_anchor,
+        b.tiles,
     ):
         return False
     if a.polygon is None or b.polygon is None:

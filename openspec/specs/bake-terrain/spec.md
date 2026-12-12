@@ -13,7 +13,7 @@ credit of every height, a notice and a report.
 `data/raw/<area>/terrain/`, check every stored tile against the manifest's SHA-256, and
 write the area's terrain as "Terrain output of a set" and "Joined terrain file from the
 tiles" say. It SHALL read the anchors of the area's city files and SHALL not change a city
-file or the city part of a set's `index.json`.
+file or the city part of a set's `set.json`.
 
 #### Scenario: Tile changed after the fetch
 
@@ -197,7 +197,7 @@ it is baked for.
 Two terrain tiles of a set that share a border SHALL hold the same height and the same
 source key at every point on it, bit for bit. After writing the tiles the bake SHALL
 compare every shared border of the set and, on any difference, exit with code 1 naming the
-two tiles and the first point that differs, before the set's index is written.
+two tiles and the first point that differs, before anything is moved into place.
 
 #### Scenario: Every border of a set
 
@@ -207,8 +207,7 @@ two tiles and the first point that differs, before the set's index is written.
 
 #### Scenario: Difference found
 
-- **WHEN** a test changes one height on the east column of one tile before the
-  comparison
+- **WHEN** a test changes one height on the east column of one tile before the comparison
 - **THEN** the comparison fails, naming that tile, its east neighbour and the point
 
 ### Requirement: Chunks of tiles
@@ -238,52 +237,21 @@ says. Its `attribution` SHALL be built from their credits in the table's order.
 
 The terrain tiles SHALL be written as `<i>_<j>.terrain.parquet` beside the city tiles of
 the set, in `data/baked/<area>/tiles/` in point mode and in `data/baked/grid/<strip>/` in
-grid mode, with `terrain.NOTICE.txt` and `terrain.report.json` beside the set's
-`index.json`.
+grid mode, with `terrain.NOTICE.txt` beside the set's `set.json` and `terrain.report.json`
+in the set folder (point) or the strip folder (grid).
 
 #### Scenario: Point set
 
 - **WHEN** the terrain of Kamikōchi is baked as tiles
 - **THEN** `data/baked/kamikochi/tiles/` holds `0_0.terrain.parquet` beside
   `0_0.city.parquet`, and `terrain.NOTICE.txt` and `terrain.report.json` beside its
-  `index.json`
-
-### Requirement: One index for city and terrain tiles
-
-The city bake and the terrain bake SHALL write one `index.json` per set. Each SHALL
-rewrite only its own part and SHALL stop, writing nothing, when the index's mode, anchor
-or strip, tile edge or unit differ from its own, naming the field.
-
-#### Scenario: Terrain baked first
-
-- **WHEN** the terrain of an area is baked as tiles before its city
-- **THEN** the index holds the set's mode, system and tile edge and the terrain part, and
-  the city bake run afterwards adds its part and keeps the terrain part
-
-#### Scenario: Set baked with another tile edge
-
-- **WHEN** a set's index was written for tiles of 1 000 m and the terrain bake runs with
-  tiles of 500 m
-- **THEN** the command exits with code 1, names the tile edge, and writes nothing
-
-### Requirement: Terrain part of the set's index
-
-The `terrain` part of `index.json` SHALL hold the provider's name, version and fetch date,
-the cell, the height unit, the settings, the tool version, the set's attribution, and
-every terrain tile with its i and j, bytes, SHA-256, points per source key, points without
-data and credit.
-
-#### Scenario: Index matches the files
-
-- **WHEN** a set's terrain has been baked
-- **THEN** every terrain tile in the folder is listed in the terrain part with the
-  SHA-256 of its bytes, and every listed tile exists
+  `set.json`
 
 ### Requirement: Grid tiles never mixed
 
-In grid mode the terrain bake SHALL stop, writing nothing, when the strip's index already
-holds a terrain part whose provider, provider version, fetch date, settings or tool
-version differ from this bake's, naming the field.
+In grid mode the terrain bake SHALL stop, writing nothing, when the grid folder's
+`set.json` already holds a terrain part whose provider, provider version, fetch date,
+settings or tool version differ from this bake's, naming the field.
 
 #### Scenario: Same grid tile from two areas
 
@@ -293,8 +261,8 @@ version differ from this bake's, naming the field.
 
 #### Scenario: Another fetch date
 
-- **WHEN** a strip's index lists terrain fetched on one date and an area fetched on
-  another date is baked into the same strip
+- **WHEN** the grid's `set.json` gives terrain fetched on one date and an area fetched on
+  another date is baked into the same grid folder
 - **THEN** the command exits with code 1, names the fetch date, and writes nothing
 
 ### Requirement: Joined terrain file from the tiles
@@ -346,16 +314,16 @@ chunks, the step times and the settings.
 ### Requirement: Same terrain tiles on every system
 
 Terrain tiles and joined terrain files baked on Windows and on Linux from the same fetch
-and settings SHALL be byte-identical, and so SHALL their notices and the terrain part of
-the set's index; the terrain reports SHALL be equal once their step times are left out.
+and settings SHALL be byte-identical, and so SHALL their notices and `set.json`; the
+terrain reports SHALL be equal once their step times are left out.
 
 #### Scenario: Kamikōchi and Boston on two systems
 
 - **WHEN** the terrain sets of Kamikōchi (GSI) and Boston (Mapterhorn) and their joined
   files are baked on Windows and on Linux from the same fetches
 - **THEN** every terrain tile, joined terrain file and terrain notice has the same SHA-256
-  on both, the terrain parts of the indexes are equal, and the reports are equal without
-  their step times
+  on both, the `set.json` files are equal, and the reports are equal without their step
+  times
 
 ### Requirement: Terrain joined block by block
 
@@ -436,26 +404,25 @@ go on, its report counting those anchor cells and its log naming the tiles holdi
 
 ### Requirement: Terrain tiles of other areas brought up to date
 
-As its last step, the terrain bake SHALL rewrite the header of every other terrain tile in the
-strip that no longer answers its city tile's anchors, or that holds an anchor in a tile this
-bake wrote, whose four points it takes again from that tile; the bytes before its footer
-kept and its index entry updated. Points not baked SHALL thus be filled in by the terrain
-bake of the area holding them, whichever area is baked first.
+As its last step, the terrain bake SHALL rewrite the header of every other terrain tile in
+the strip that no longer answers its city tile's anchors, or that holds an anchor in a
+tile this bake wrote, whose four points it takes again from that tile; the bytes before
+its footer kept. Points not baked SHALL thus be filled in by the terrain bake of the area
+holding them, whichever area is baked first.
 
 #### Scenario: Neighbour area baked later
 
-- **WHEN** an area is baked into a strip beside another area's tiles, its city bake completes
-  the seams of the other area's edge tiles, and its terrain is baked
-- **THEN** the other area's terrain tiles beside those city tiles answer their anchors again,
-  and only their headers have changed
+- **WHEN** an area is baked into a strip beside another area's tiles, its city bake
+  completes the seams of the other area's edge tiles, and its terrain is baked
+- **THEN** the other area's terrain tiles beside those city tiles answer their anchors
+  again, and only their headers have changed
 
 #### Scenario: Neighbour's terrain baked later
 
 - **WHEN** a terrain tile holds an anchor of source −1 in another area's tile, and that
   area's terrain is then baked
-- **THEN** the terrain tile's anchor holds the four points of that area's new terrain tile,
-  only its header has changed, the strip's index gives its new SHA-256, and the report gives
-  `tiles_brought_up_to_date` 1
+- **THEN** the terrain tile's anchor holds the four points of that area's new terrain
+  tile, only its header has changed, and the report gives `tiles_brought_up_to_date` 1
 
 ### Requirement: Anchors of the joined terrain file
 
@@ -541,3 +508,19 @@ list when there is none.
 - **THEN** `finer_than_data` holds one entry, `glo30`, with resolution 30 m, the pixel of
   zoom 12 there, its point count equal to the report's points of `glo30`, and no new fetch
   that would help
+
+### Requirement: Terrain facts of a set
+
+The `terrain` part of `set.json` SHALL give the provider's name, version and fetch date,
+the cell, the height unit, the settings, the tool version and the sources used. The
+terrain bake SHALL rewrite only that part, and SHALL stop, writing nothing, when
+`set.json` holds another mode, anchor, tile edge or unit, naming the field.
+
+#### Scenario: Terrain baked first
+- **WHEN** the terrain of an area is baked as tiles before its city
+- **THEN** `set.json` holds the mode, system, tile edge and the terrain part, and the city
+  bake run afterwards adds its part and keeps the terrain part
+
+#### Scenario: Another tile edge
+- **WHEN** `set.json` was written for 1 000 m tiles and the terrain bake runs with 500 m
+- **THEN** the command exits with code 1, names the tile edge, and writes nothing

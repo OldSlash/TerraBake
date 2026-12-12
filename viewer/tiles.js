@@ -1,11 +1,13 @@
-// Tile sets in the viewer: the index of a set, the tiles chosen for the camera, the scene
-// origin, the check of each tile against the index, the layers of the loaded tiles merged
-// into one layer per name (the pieces of cut lines joined as the join of the bake joins
-// them), one order of drawing, the credit of the loaded tiles and the lines of their
-// borders. No browser API is used, so the same code is tested under Node.
+// Tile sets in the viewer: the set.json of a set, the tiles named by the server's folder
+// listing and chosen for the camera, the scene origin, the check of each tile by its own
+// header, the layers of the loaded tiles merged into one layer per name (the pieces of cut
+// lines joined as the join of the bake joins them), one order of drawing, the credit of the
+// loaded tiles and the lines of their borders. No browser API is used, so the same code is
+// tested under Node.
 //
-// A set is opened by the link of its index.json in ?file=; every tile is fetched from the
-// index's `file` for it, relative to the index's link. Coordinates stay integers in units
+// A set is opened by the link of its set.json in ?file= (a strip of the grid with &strip=);
+// its tiles are the files `<i>_<j>.city.parquet` of its tile folder, `tiles/` beside a point
+// set's set.json, the strip's folder beside the grid's. Coordinates stay integers in units
 // from the system's origin until the merge, which takes one scene origin (a tile corner)
 // off every vertex: the GPU never sees a strip's millions of metres, and a point two tiles
 // share gets the same scene coordinates, bit for bit.
@@ -16,12 +18,12 @@ export const DEFAULT_WINDOW_M = 10000
 const SPAN_FIELDS = 4
 const PART_DISTANCE_DM = 1 // how far a next part's distance may fall short of the end before
 
-/** Whether a link names a set's index rather than a city file. */
-export function isIndexLink (link) {
-  return /(^|[/\\])index\.json([?#].*)?$/.test(String(link))
+/** Whether a link names a set's set.json rather than a city file. */
+export function isSetLink (link) {
+  return /(^|[/\\])set\.json([?#].*)?$/.test(String(link))
 }
 
-/** The name of the folder that holds a set's index: a point set is named after its area. */
+/** The name of the folder that holds a set's set.json: a point set is named after its area. */
 export function setName (link) {
   const path = String(link).split(/[?#]/)[0].split('/').filter(Boolean)
   return path.length >= 2 ? decodeURIComponent(path[path.length - 2]) : ''
@@ -30,63 +32,64 @@ export function setName (link) {
 const finite = value => typeof value === 'number' && Number.isFinite(value)
 
 /**
- * The fields of a set's index the viewer uses, checked: { mode, strip, sizeM, unitM, edge
- * (the tile edge in units), system, anchor, tiles: [{ i, j, file, bytes, sha256, credit }] }
- * in the index's order. An index without a city part is refused.
+ * The fields of a set's set.json the viewer uses, checked: { mode, strip, sizeM, unitM, edge
+ * (the tile edge in units), system (a point set's; null for the grid, whose tiles say it),
+ * hasTerrain }. A set.json without a city part is refused, a grid's without a strip too.
  */
-export function readIndex (index, link = 'index.json') {
-  if (!index || typeof index !== 'object') throw new SetError(`${link} is not an index of a tile set`)
-  const city = index.city
-  if (!city || typeof city !== 'object') throw new SetError(`the set ${link} has no city tiles; bake them with \`citybake bake\``)
-  const mode = index.mode
+export function readSet (json, link = 'set.json', strip = null) {
+  if (!json || typeof json !== 'object') throw new SetError(`${link} is not the set.json of a tile set`)
+  const mode = json.mode
   if (mode !== 'point' && mode !== 'grid') throw new SetError(`${link}: mode must be point or grid`)
-  if (!finite(index.size_m) || index.size_m <= 0) throw new SetError(`${link}: size_m must be a number of metres above 0`)
-  if (!finite(index.unit_m) || index.unit_m <= 0) throw new SetError(`${link}: unit_m must be a number of metres above 0`)
-  if (!index.system || typeof index.system !== 'object') throw new SetError(`${link}: no system`)
-  const edge = Math.round(index.size_m / index.unit_m)
-  if (Math.abs(edge * index.unit_m - index.size_m) > 1e-9 * index.size_m) throw new SetError(`${link}: size_m is not a whole number of units`)
-  if (!Array.isArray(city.tiles) || city.tiles.length === 0) throw new SetError(`the set ${link} has no city tiles; bake them with \`citybake bake\``)
-  const tiles = city.tiles.map((t, n) => {
-    if (!t || !Number.isInteger(t.i) || !Number.isInteger(t.j) || typeof t.file !== 'string' || !Number.isInteger(t.bytes) || typeof t.sha256 !== 'string') {
-      throw new SetError(`${link}: tile entry ${n} lacks i, j, file, bytes or sha256`)
-    }
-    return { i: t.i, j: t.j, file: t.file, bytes: t.bytes, sha256: t.sha256, credit: typeof t.credit === 'string' ? t.credit : '' }
-  })
+  if (!json.city || typeof json.city !== 'object') throw new SetError(`the set ${link} has no city tiles; bake them with \`citybake bake\``)
+  if (!finite(json.size_m) || json.size_m <= 0) throw new SetError(`${link}: size_m must be a number of metres above 0`)
+  if (!finite(json.unit_m) || json.unit_m <= 0) throw new SetError(`${link}: unit_m must be a number of metres above 0`)
+  if (mode === 'point' && (!json.system || typeof json.system !== 'object')) throw new SetError(`${link}: no system`)
+  if (mode === 'grid' && (strip === null || strip === undefined)) throw new SetError(`${link} is the grid's set.json: open one strip of it with &strip=<k>`)
+  if (mode === 'point' && strip !== null && strip !== undefined) throw new SetError(`${link} is a point set: &strip= names a strip of the grid`)
+  const edge = Math.round(json.size_m / json.unit_m)
+  if (Math.abs(edge * json.unit_m - json.size_m) > 1e-9 * json.size_m) throw new SetError(`${link}: size_m is not a whole number of units`)
   return {
     mode,
-    strip: mode === 'grid' ? index.strip : null,
-    sizeM: index.size_m,
-    unitM: index.unit_m,
+    strip: mode === 'grid' ? String(strip) : null,
+    sizeM: json.size_m,
+    unitM: json.unit_m,
     edge,
-    system: index.system,
-    anchor: Array.isArray(index.anchor) ? index.anchor : null,
-    tiles,
-    terrain: readTerrainPart(index.terrain, link)
+    system: mode === 'point' ? json.system : null,
+    hasTerrain: Boolean(json.terrain && typeof json.terrain === 'object')
   }
 }
 
-/** The terrain part of an index, or null when it has none: { attribution, tiles: [{ i, j,
- * file, bytes, sha256, credit }] }. */
-function readTerrainPart (part, link) {
-  if (!part || typeof part !== 'object' || !Array.isArray(part.tiles)) return null
-  const tiles = part.tiles.map((t, n) => {
-    if (!t || !Number.isInteger(t.i) || !Number.isInteger(t.j) || typeof t.file !== 'string' || !Number.isInteger(t.bytes) || typeof t.sha256 !== 'string') {
-      throw new SetError(`${link}: terrain tile entry ${n} lacks i, j, file, bytes or sha256`)
-    }
-    return { i: t.i, j: t.j, file: t.file, bytes: t.bytes, sha256: t.sha256, credit: typeof t.credit === 'string' ? t.credit : '' }
-  })
-  return { attribution: typeof part.attribution === 'string' ? part.attribution : '', tiles }
+/** The folder of a link, with its trailing `/`, in the link's own form. */
+function linkFolder (link) {
+  const path = String(link).split(/[?#]/)[0]
+  const cut = path.lastIndexOf('/')
+  return cut < 0 ? '' : path.slice(0, cut + 1)
 }
 
-/** A tile's link: its `file` taken relative to the index's link, in the link's own form
- * (absolute when the index's link is, otherwise relative as the index's is). */
-export function tileLink (indexLink, file) {
-  const absolute = /^[a-z][a-z0-9+.-]*:/i.test(indexLink)
-  const base = absolute ? indexLink : new URL(indexLink, 'http://x/root/').href
-  const resolved = new URL(file, base)
-  if (absolute) return resolved.href
-  const cut = indexLink.lastIndexOf('/')
-  return (cut >= 0 ? indexLink.slice(0, cut + 1) : '') + file
+/** The link of a set's tile folder, in the form of the set.json's link: `tiles/` beside a
+ * point set's set.json, the strip's folder beside the grid's. */
+export function tileFolder (setLink, set) {
+  return `${linkFolder(setLink)}${set.mode === 'grid' ? `${encodeURIComponent(set.strip)}/` : 'tiles/'}`
+}
+
+/** The tile of a name `<i>_<j>` of a listing, or null for any other name. */
+function tileOfName (name) {
+  const match = /^(-?\d+)_(-?\d+)$/.exec(name)
+  return match ? { i: Number(match[1]), j: Number(match[2]) } : null
+}
+
+/**
+ * The tiles a folder listing names (the maps of `readListing`, each `<i>_<j>`), by j, then i:
+ * [{ i, j, file, terrainFile }]. Any other name is left out; none at all is an error.
+ */
+export function tilesOfListing (listing, folder = 'the tile folder') {
+  const tiles = []
+  for (const map of listing.maps) {
+    const place = tileOfName(map.name)
+    if (place) tiles.push({ ...place, file: map.file, terrainFile: `${map.name}.terrain.parquet` })
+  }
+  if (!tiles.length) throw new SetError(`the folder ${folder} holds no city tiles; bake them with \`citybake bake\``)
+  return tiles.sort((a, b) => a.j - b.j || a.i - b.i)
 }
 
 /** The range of tiles: [i0, i1, j0, j1]. */
@@ -157,18 +160,24 @@ function canonical (value) {
   return JSON.stringify(value)
 }
 
+/** The error for a tile whose header differs from its place in the set in `field`: it names
+ * the tile and the field. */
+export function tileError (tile, setLink, field) {
+  return new SetError(`the tile ${tile} does not match the set ${setLink}: ${field} differs`)
+}
+
 /**
- * The first field in which a loaded tile differs from its entry in the index, or null:
- * `bytes`, `sha256`, `tile` (its mode, strip, edge, i or j), `system` or `unit_m`.
+ * The first field in which a loaded tile's header differs from what its file name, its
+ * folder and the set say, or null: `tile` (its mode, strip, edge, i or j), `unit_m`, or
+ * `system` (the set's `system` when it has one: a point set's from its set.json, a strip's
+ * that of its first tile read, so that all loaded tiles share one).
  */
-export function tileProblem (header, entry, set, byteLength, sha256) {
-  if (byteLength !== entry.bytes) return 'bytes'
-  if (sha256 !== entry.sha256) return 'sha256'
+export function tileProblem (header, entry, set) {
   const tile = header.tile
-  if (!tile || tile.mode !== set.mode || tile.i !== entry.i || tile.j !== entry.j || Math.abs(tile.size_m - set.sizeM) > 1e-9) return 'tile'
-  if (set.mode === 'grid' && tile.strip !== set.strip) return 'tile'
-  if (canonical(header.system) !== canonical(set.system)) return 'system'
-  if (Math.abs(header.unit_m - set.unitM) > 1e-12) return 'unit_m'
+  if (!tile || tile.mode !== set.mode || tile.i !== entry.i || tile.j !== entry.j || !finite(tile.size_m) || Math.abs(tile.size_m - set.sizeM) > 1e-9) return 'tile'
+  if (set.mode === 'grid' && String(tile.strip) !== set.strip) return 'tile'
+  if (!finite(header.unit_m) || Math.abs(header.unit_m - set.unitM) > 1e-12) return 'unit_m'
+  if (set.system && canonical(header.system) !== canonical(set.system)) return 'system'
   return null
 }
 
@@ -444,7 +453,7 @@ function layerOf (code, name, features, columnNames) {
 }
 
 /**
- * The layers of the given cities (each { header, layers }, in the index's order) merged
+ * The layers of the given cities (each { header, layers }, in the order of the tiles) merged
  * into one layer per name, in order of their code, coordinates less `origin` (units): the
  * pieces of cut lines joined, every layer in one order of its features' content, and per
  * part its cut codes at its first and last vertex (`cutStart`, `cutEnd`). A single city
@@ -521,10 +530,10 @@ function joinLayer (features, unit) {
 }
 
 /**
- * The credit of the loaded tiles from their attribution lines (in the index's order),
- * split at "; ": the first credit (Overture with its release) once, then every other
- * credit once, in an order that keeps the order of every line; credits no line orders
- * keep the order in which the lines name them.
+ * The credit of the loaded tiles from their attribution lines (in the order of the tiles,
+ * by j, then i), split at "; ": the first credit (Overture with its release) once, then
+ * every other credit once, in an order that keeps the order of every line; credits no line
+ * orders keep the order in which the lines name them.
  */
 export function setCredit (lines) {
   const parts = lines.filter(Boolean).map(line => line.split('; '))
@@ -604,13 +613,9 @@ export function sceneCamera (cam, forward, originM) {
 }
 
 /**
- * The terrain credit of a set's loaded terrain tiles: the credits of their attributions,
- * each once, in the order of the set's attribution (`index.json`'s terrain part); a credit
- * the set's attribution lacks goes last.
+ * The terrain credit of a set's loaded terrain tiles: the credits of their attributions
+ * (given in the order of the tiles, by j, then i), each once, in order of first appearance.
  */
-export function terrainCredit (setAttribution, tileAttributions) {
-  const order = String(setAttribution || '').split('; ').filter(Boolean)
-  const credits = [...new Set(tileAttributions.flatMap(a => String(a || '').split('; ').filter(Boolean)))]
-  const rank = credit => (order.includes(credit) ? order.indexOf(credit) : order.length)
-  return credits.sort((a, b) => rank(a) - rank(b)).join('; ')
+export function terrainCredit (tileAttributions) {
+  return [...new Set(tileAttributions.flatMap(a => String(a || '').split('; ').filter(Boolean)))].join('; ')
 }

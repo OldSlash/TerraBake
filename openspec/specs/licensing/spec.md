@@ -87,9 +87,10 @@ credit line SHALL be written by hand.
 
 The bake SHALL write a notice with the ODbL notice and its link, each source with its
 licence and feature count, the release, the fetched box, the area, and how the files were
-made (tool name and version, settings, where the tool's source is): `NOTICE.txt` per set
-or strip folder over all its tiles, saying that each tile's credit is in its header and the
-index, and `<area>.NOTICE.txt` beside a joined file.
+made (tool name and version, settings, where the tool's source is): `NOTICE.txt` per point
+set over all its tiles, saying that each tile's credit is in its header, and
+`<area>.NOTICE.txt` beside a joined file; the grid's notice is as 'One notice for the
+grid' says.
 
 #### Scenario: Notice complete
 
@@ -100,8 +101,8 @@ index, and `<area>.NOTICE.txt` beside a joined file.
 #### Scenario: Notice of a strip
 
 - **WHEN** a second area is baked into a grid strip folder
-- **THEN** the strip's `NOTICE.txt` is rebuilt from every tile in the folder and names both
-  areas
+- **THEN** the grid's `NOTICE.txt` credits the datasets of both, and the strip folder
+  holds no notice
 
 ### Requirement: Land cover credit
 
@@ -144,8 +145,8 @@ SHALL carry the notice its licence requires.
 
 ### Requirement: Notice file next to each terrain file
 
-The terrain bake SHALL write `terrain.NOTICE.txt` beside a set's `index.json`, covering
-every terrain tile the index lists, and `<area>.terrain.NOTICE.txt` beside a joined
+The terrain bake SHALL write `terrain.NOTICE.txt` beside a point set's `set.json`,
+covering every terrain tile of the set, and `<area>.terrain.NOTICE.txt` beside a joined
 terrain file, each with every source used, its licence, its credit and its point count
 (each point once), the provider and its version, the date of the fetch, the set's mode,
 system and tile edge, the area's box, and how the files were made: tool name and version,
@@ -159,15 +160,14 @@ settings, and where the tool's source is.
 
 #### Scenario: Notice of a grid strip
 
-- **WHEN** two areas have been baked into the same grid strip
-- **THEN** the strip's terrain notice covers the terrain tiles of both, and credits every
-  source any of them lists
+- **WHEN** two areas have been baked with terrain into one grid folder
+- **THEN** the grid's terrain notice credits every source any of their tiles lists
 
 ### Requirement: Tile sets in the data licence statement
 
 `DATA-LICENSE.md` SHALL state that every tile is a database under ODbL 1.0 carrying its
 own credit line in its header, that a set is handed on with its `NOTICE.txt` and
-`index.json`, and that a tile handed on alone goes with the notice of its set.
+`set.json`, and that a tile handed on alone goes with the notice of its set.
 
 #### Scenario: Statement covers tiles
 
@@ -219,3 +219,19 @@ for it. No feature SHALL be dropped for it.
 - **THEN** the bake writes its files, the attribution of a tile holding such a building
   ends with that dataset's name "(through Overture Maps)", and the notice names the dataset
   as not in the attribution table
+
+### Requirement: One notice for the grid
+
+The grid folder SHALL hold one `NOTICE.txt`, and with terrain one `terrain.NOTICE.txt`,
+for all strips: the licence and its link, every release or provider version and every
+dataset or source ever baked into the folder with its licence and credit, and how the
+files were made. They SHALL hold no feature or point count, area or tile count, and SHALL
+be written without reading a tile of another bake.
+
+#### Scenario: Second area
+- **WHEN** an area whose features name a new dataset is baked into the grid folder
+- **THEN** `data/baked/grid/NOTICE.txt` credits it beside every earlier one
+
+#### Scenario: Either order
+- **WHEN** two areas are baked into an empty grid folder in one order and in the other
+- **THEN** both notices have the same SHA-256

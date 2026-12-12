@@ -437,14 +437,6 @@ def test_baked_with_types_the_layer_is_in_the_tiles_and_the_report(tmp_path: Pat
     assert all(c.header["settings"]["infrastructure"]["types"] == ["bridge", "power"] for c in held)
     # the largest overhang of the layer is reported beside the buildings'
     assert report["set"]["infrastructure_overhang_m"] > 0
-    assert any("infrastructure_overhang_m" in t for t in _tile_entries(folder))
-
-
-def _tile_entries(folder: Path) -> list[dict[str, Any]]:
-    import json
-
-    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
-    return index["city"]["tiles"]
 
 
 def test_with_no_type_chosen_the_files_are_the_same_as_without_the_setting(tmp_path: Path) -> None:

@@ -320,7 +320,9 @@ def bake(
                 ]
             lines.source.append(i)
 
-    finished = _finish(lines, settings.tolerance(NAME), unit, timer, graph_on)
+    finished = _finish(
+        lines, settings.tolerance(NAME), unit, timer, graph_on, settings.heights.reach_m
+    )
     geometry, span_lists, kept = finished.geometry, finished.spans, finished.kept
     given = np.array(lines.source, dtype=np.int64)
     short = np.ones(len(given), dtype=bool)
@@ -566,6 +568,29 @@ def _slope_changes(coords: np.ndarray, z: np.ndarray, offsets: np.ndarray) -> np
     return out
 
 
+def _lattice_crossings(coords: np.ndarray, offsets: np.ndarray, step: float) -> np.ndarray:
+    """Both vertices of every edge that crosses a line of the lattice of `step` metres of the
+    system (x or y a multiple of `step` between them): kept through simplification, so that
+    every stretch the simplifier works on lies within one cell of the lattice. A chunk reads
+    the network `[tiles] margin_m` around its tiles and the heights there are right within
+    `margin_m − reach_m` of them, at least `reach_m`; with `step` = `reach_m` the stretch
+    holding any point near a chunk's tiles lies where both chunks beside a border have the
+    same heights, so a line is simplified alike whichever chunk bakes it, and leaves a tile
+    border at the same point from both sides. The lattice does not depend on the tile edge."""
+    out = np.zeros(len(coords), dtype=bool)
+    if len(coords) < 2 or step <= 0:
+        return out
+    cell_x = np.floor(coords[:, 0] / step)
+    cell_y = np.floor(coords[:, 1] / step)
+    crossing = (cell_x[1:] != cell_x[:-1]) | (cell_y[1:] != cell_y[:-1])
+    starts = np.zeros(len(coords), dtype=bool)
+    starts[offsets[:-1]] = True
+    crossing &= ~starts[1:]  # no edge between the last vertex of a part and the next part
+    out[:-1] |= crossing
+    out[1:] |= crossing
+    return out
+
+
 @dataclass
 class _Nodes:
     """The road graph of the kept features: per feature its node vertices and node keys (list
@@ -649,11 +674,17 @@ def _node_lists(
 
 
 def _finish(
-    lines: _Lines, tolerance: float, unit: float, timer: StepTimer, graph: bool = False
+    lines: _Lines,
+    tolerance: float,
+    unit: float,
+    timer: StepTimer,
+    graph: bool = False,
+    lattice_m: float = 0.0,
 ) -> _Finished:
     """Simplify, round, clean and validate every line, mapping span vertices, heights,
     checked boundaries and, with the graph, node vertices (kept like span ends) through each
-    step."""
+    step. With `lattice_m` the vertices of edges crossing the lattice of that step are kept
+    (`_lattice_crossings`)."""
     features = len(lines.source)
     if not lines.part_coords:
         empty = FlatGeometry(
@@ -695,6 +726,7 @@ def _finish(
     if len(check_vertex):
         protected[vertex0[check_feature] + check_vertex] = True
     protected |= _slope_changes(coords, z_all, offsets)
+    protected |= _lattice_crossings(coords, offsets, lattice_m)
     without_nodes = protected
     if graph and lines.nodes:
         without_nodes = protected.copy()

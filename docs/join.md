@@ -98,12 +98,28 @@
   depends on the id files. The joined id file lists per layer, in file order, a joined
   line's id and a merged polygon's smallest id; `--ids` needs the id file of every tile.
 
+  Which tiles are joined: no file lists them. A point join takes every city tile of the
+  set's folder (`data/baked/<area>/tiles/`); a grid join takes the tiles of the area's
+  outline, from its area file in `--areas-dir` (else the outline its latest fetch recorded),
+  with the tile edge and unit of the grid's `set.json`, in the one strip they lie in, and
+  stops, naming the tile, when one of them is missing. A point set whose `set.json` has no
+  city part (a bake stopped while its files moved) is refused, saying to bake the area
+  again. What the tiles were baked with comes from the point set's `set.json`, for a grid
+  area from the header of its first tile. No SHA-256 of a tile is stored or compared: a
+  damaged tile is caught by the reader's CRC-32 of every row group, and what the join checks
+  is that every city file and side file is there, and that each tile's header names its own
+  tile, the system, the release, the tile header settings and this tool's version, which a
+  point set's `set.json` names too. The joined file's area name and fetched box come from the bake's report beside the set
+  (`report.json`, or `data/baked/grid/<area>.report.json`). With `[output] join` and without
+  `keep_tiles` the bake then removes a point set's city files and the city part of its
+  `set.json`; the grid's tiles are shared by every area, so in grid mode they stay.
+
   The join goes through disk in three passes over the tiles in the set's order, one tile
   at a time (`citybake_cli.join`), because the memory of a join holding the whole set
   grows with the set (a 100 × 100 km set of Bangkok holds 10 000 tiles of 1 km); the
   order keys reproduce the order of the join in memory, so every file keeps its bytes.
   The terrain join goes a row of blocks at a time ([terrain.md](terrain.md)). Pass 1 (`plan_join`)
-  checks every tile against the index (the refusals of `citybake join` in
+  checks every tile against the set (the refusals of `citybake join` in
   [packages.md](packages.md)) and decodes only its line and polygon layers (the lines'
   piece columns alone, `read_city`'s `layers` and `columns`): per line layer every key with
   the last tile holding a piece of it, and per polygon layer the groups of pieces sharing
@@ -141,11 +157,11 @@
   source with its licence, its counts as first source and as named source per layer (the
   first-source counts add up to the features per layer) and the rule above, the release,
   the area and the fetched box, the tiles it was joined from (count, edge, system, the
-  index's path and SHA-256, the extent), the tool with where its source is, the settings
+  folder they lie in, the extent), the tool with where its source is, the settings
   with `[tiles]`, and where the credits' wording comes from.
 
   The report (`<area>.report.json`): area, release, tool, settings, `joined_from` (mode,
-  strip, the index's path and SHA-256, tiles, edge, unit, margin, chunk, fetched box), the
+  strip, the folder, tiles, edge, unit, margin, chunk, fetched box), the
   extent and block grid, `first_source_rule`, per layer the features in the tiles and
   written, for line layers the cut pieces in the tiles, the joints at cuts and of parts,
   the pieces joined away (the features in the tiles minus these equal the rows written),

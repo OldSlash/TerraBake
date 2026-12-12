@@ -6,7 +6,7 @@
 // server's root, or full. Every link written is the folder link with a name appended, so
 // the viewer adds no host, port or path of its own.
 
-import { isIndexLink } from './tiles.js'
+import { isSetLink } from './tiles.js'
 
 export const BUILT_IN_DIR = '../data/baked/'
 export const SETTINGS_FILE = 'viewer/settings.json'
@@ -69,7 +69,8 @@ const LINK = /<a\s[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/gi
  * Python's `http.server` writes it): only names directly inside the folder count, not
  * names that start with a dot; a name ending in `/` is a folder, one ending in
  * `.city.parquet` a map, marked as having terrain when `<name>.terrain.parquet` is listed
- * too. Each sorted by name, each name once.
+ * too. Each sorted by name, each name once. `hasSet` tells that a `set.json` is listed;
+ * `hasTerrainTiles` that some `.terrain.parquet` is.
  */
 export function readListing (html) {
   const folders = new Set()
@@ -89,38 +90,51 @@ export function readListing (html) {
   }
   const terrain = new Set()
   const maps = []
-  const hasIndex = files.has('index.json')
+  const hasSet = files.has('set.json')
+  let hasTerrainTiles = false
   for (const name of files) {
-    if (name.endsWith(TERRAIN) && name.length > TERRAIN.length) terrain.add(name.slice(0, -TERRAIN.length))
+    if (name.endsWith(TERRAIN) && name.length > TERRAIN.length) {
+      terrain.add(name.slice(0, -TERRAIN.length))
+      hasTerrainTiles = true
+    }
     if (name.endsWith(CITY) && name.length > CITY.length) maps.push(name.slice(0, -CITY.length))
   }
   return {
     folders: [...folders].sort(byName),
     maps: maps.sort(byName).map(name => ({ name, file: name + CITY, terrain: terrain.has(name) })),
-    hasIndex
+    hasSet,
+    hasTerrainTiles
   }
 }
 
+/** The names of a grid folder's strips: its subfolders named by a whole number. */
+export function stripFolders (listing) {
+  return listing.folders.filter(name => /^-?\d+$/.test(name))
+}
+
 /**
- * The entries of a folder list once its subfolders' listings are read: `sets` maps the name
- * of every subfolder that is a tile set (its listing holds an index.json with a city part)
- * to { tiles, bytes, terrain } (terrain: whether the index has a terrain part). Folders that
- * are sets are listed as maps; maps (city files and sets) sorted by name, a city file before
- * a set of the same name. A set with terrain tiles is marked as having terrain.
+ * The entries of a folder list once its subfolders' set.json are read: `sets` maps the name
+ * of every subfolder that is a point set (a readable set.json with a city part) to
+ * { terrain } (whether its set.json has a terrain part), and of every strip of the grid the
+ * listed folder holds to { strip: true, terrain } (the grid's set.json has a terrain part
+ * and the strip's folder holds terrain tiles). Folders that are sets are listed as maps;
+ * maps (city files and sets) sorted by name, a city file before a set of the same name. A
+ * set with terrain is marked as having terrain.
  */
 export function listEntries (listing, sets) {
   const folders = listing.folders.filter(name => !sets.has(name))
   const maps = [
     ...listing.maps.map(m => ({ ...m, kind: 'file' })),
-    ...[...sets.entries()].map(([name, s]) => ({ name, file: `${name}/index.json`, kind: 'set', tiles: s.tiles, bytes: s.bytes, terrain: Boolean(s.terrain) }))
+    ...[...sets.entries()].map(([name, s]) => ({ name, file: s.strip ? 'set.json' : `${name}/set.json`, kind: 'set', strip: s.strip ? name : null, terrain: Boolean(s.terrain) }))
   ]
   maps.sort((a, b) => byName(a.name, b.name) || (a.kind === b.kind ? 0 : a.kind === 'file' ? -1 : 1))
   return { folders, maps }
 }
 
-/** The text of a tile set's row: its number of tiles and their size. */
-export function setText (tiles, bytes) {
-  return `tile set, ${tiles} tile${tiles === 1 ? '' : 's'}, ${sizeText(bytes)}`
+/** The link of a set's set.json (the grid's, for a strip) as listed in a folder, in the
+ * folder link's form. */
+export function setFileLink (folder, entry) {
+  return entry.strip ? entryLink(folder, 'set.json') : `${entryLink(folder, `${entry.name}/`)}set.json`
 }
 
 /** The link of a file, or of a subfolder given as `name/`, inside a folder, in the
@@ -151,10 +165,11 @@ export function parentLink (folder, page = null) {
   return parent
 }
 
-/** The folder the list leads back to from a map: for a tile set (its index's link) the
- * folder that holds the set's folder, for a city file the folder its link points into. */
-export function backFolder (file) {
-  if (isIndexLink(file)) return parentLink(folderOf(file)) || './'
+/** The folder the list leads back to from a map: for a point set (its set.json's link) the
+ * folder that holds the set's folder, for a strip the grid's folder that lists it, for a
+ * city file the folder its link points into. */
+export function backFolder (file, strip = null) {
+  if (isSetLink(file) && !strip) return parentLink(folderOf(file)) || './'
   return folderOf(file)
 }
 
@@ -177,9 +192,10 @@ export function listAddress (folder) {
   return `?dir=${queryValue(folder)}`
 }
 
-/** The viewer page's address that opens a city file, with its terrain on request. */
-export function mapAddress (file, terrain = false) {
-  return `?file=${queryValue(file)}${terrain ? '&terrain=1' : ''}`
+/** The viewer page's address that opens a city file or a set's set.json (a strip of the
+ * grid with `strip`), with its terrain on request. */
+export function mapAddress (file, terrain = false, strip = null) {
+  return `?file=${queryValue(file)}${strip !== null && strip !== undefined ? `&strip=${encodeURIComponent(strip)}` : ''}${terrain ? '&terrain=1' : ''}`
 }
 
 /** A file's size in MiB with one decimal. */

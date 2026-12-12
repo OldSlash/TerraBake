@@ -1,14 +1,15 @@
 """`citybake bake-terrain`: the fetched elevation tiles of an area into terrain tiles beside
-the city tiles of its set, with the set's terrain notice, report and index part, and on
-request the joined terrain file; and the size figures of an existing terrain file.
+the city tiles of its set, with the set's terrain notice and report and the terrain part
+of its `set.json`, and on request the joined terrain file; and the size figures of an
+existing terrain file.
 
 The terrain bake finds the area's tiles itself, by the city bake's rule and the `[tiles]`
-settings of `bake.toml`, and neither reads nor changes a city file or the city part of an
-index. It goes through the tiles in the city bake's chunks; per chunk it samples every grid
+settings of `bake.toml`, and neither reads nor changes a city file or the city part of
+`set.json`. It goes through the tiles in the city bake's chunks; per chunk it samples every grid
 point of the chunk's tiles once, loading per level only the elevation tiles those points
 read, and writes each tile's closed square, (n / cell + 1)² points from their whole indices
 from the system's origin, into a partial folder. Every shared border is compared as the
-tiles come; the tiles are moved into place and the index part, notice and report written
+tiles come; the tiles are moved into place and the terrain part, notice and report written
 only when every border agrees. The command line does the reading and writing: it checks the
 tiles against the manifest, decodes them with Pillow into arrays of metres, passes them to
 `citybake.terrain`, and writes the files with `citymap`.
@@ -52,26 +53,31 @@ from citybake_cli.tile_set import (
     CITY,
     COMMON_FIELDS,
     GRID,
-    INDEX,
+    TERRAIN_PART,
     TILES,
+    check_common,
+    check_grid_folder,
+    grid_folder,
     json_text,
-    read_index,
+    read_set,
     relative_tile,
     set_folder,
+    set_home,
+    set_part,
     strip_folder,
     tile_stem,
     tiles_folder,
-    write_index,
 )
+from citybake_cli.tile_set import common_fields as set_common_fields
 from citybake_cli.warning import chunks_of
 from citymap import read_terrain, terrain_bytes
 from citymap.errors import CitymapError
+from citymap.terrain import HEADER_KEY as TERRAIN_HEADER_KEY
 from citymap.terrain import NOT_BAKED, SUFFIX, tile_points
 from citymap.writer import file_header, rewrite_header
 
 GSI_TILE_PX = 256
 MAPTERHORN_TILE_PX = 512
-TERRAIN_PART = "terrain"
 TERRAIN_NOTICE = "terrain.NOTICE.txt"
 TERRAIN_REPORT = "terrain.report.json"
 PARTIAL = ".terrain.partial"
@@ -846,43 +852,12 @@ def warn(line: str) -> None:
     print(f"citybake: warning: {line}", file=sys.stderr, flush=True)
 
 
-# --------------------------------------------------------------------- set and index
+# --------------------------------------------------------------------- set and set.json
 
 
 def common_fields(grid: TileGrid, bake: BakeSettings) -> dict[str, Any]:
-    """The fields of an index common to every part (as the city bake writes them)."""
-    fields: dict[str, Any] = {"mode": grid.mode, "system": grid.system()}
-    if grid.mode == "point":
-        fields["anchor"] = [grid.tm.lon0, grid.tm.lat0]
-    else:
-        fields["strip"] = int(grid.strip)  # pyright: ignore[reportArgumentType]
-    fields["size_m"] = bake.tiles.size_m
-    fields["unit_m"] = bake.unit_m
-    return fields
-
-
-FIELD_NAMES = {
-    "mode": "the tile mode (mode)",
-    "anchor": "the anchor (anchor)",
-    "strip": "the strip (strip)",
-    "size_m": "the tile edge (size_m)",
-    "unit_m": "the coordinate unit (unit_m)",
-    "system": "the coordinate system (system)",
-}
-
-
-def check_common(folder: Path, index: Mapping[str, Any] | None, common: Mapping[str, Any]) -> None:
-    """Stop when the folder's index was written for other tiles, naming the field."""
-    if index is None:
-        return
-    for name in COMMON_FIELDS:
-        if name in index and name in common and index[name] != common[name]:
-            raise CliError(
-                f"the index {folder / INDEX} was written for {FIELD_NAMES[name]} "
-                f"{json.dumps(index[name], sort_keys=True)}, and this terrain bake has "
-                f"{json.dumps(common[name], sort_keys=True)}; bake with the same [tiles] "
-                "settings or move the set away"
-            )
+    """The fields of a `set.json` common to every part (as the city bake writes them)."""
+    return set_common_fields(grid, bake.tiles.size_m, bake.unit_m)
 
 
 def part_identity(manifest: Mapping[str, Any], settings: TerrainSettings) -> dict[str, Any]:
@@ -910,7 +885,7 @@ IDENTITY_NAMES = {
 
 
 def check_identity(folder: Path, part: Mapping[str, Any], mine: Mapping[str, Any]) -> None:
-    """Stop when a strip already holds terrain tiles made otherwise, naming the field."""
+    """Stop when the grid already holds terrain tiles made otherwise, naming the field."""
     for name, value in mine.items():
         if part.get(name) != value:
             if name == "provider" and isinstance(part.get(name), dict):
@@ -922,13 +897,13 @@ def check_identity(folder: Path, part: Mapping[str, Any], mine: Mapping[str, Any
                     if part[name].get(sub) != value.get(sub):
                         raise CliError(
                             f"the folder {folder} holds terrain tiles with the {what} "
-                            f"{part[name].get(sub)!r}, and this bake has {value.get(sub)!r}; a "
-                            "strip holds terrain tiles of one fetch, settings and tool only"
+                            f"{part[name].get(sub)!r}, and this bake has {value.get(sub)!r}; the "
+                            "grid holds terrain tiles of one fetch, settings and tool only"
                         )
             raise CliError(
                 f"the folder {folder} holds terrain tiles with another {IDENTITY_NAMES[name]} "
                 f"({json.dumps(part.get(name), sort_keys=True)}, this bake "
-                f"{json.dumps(value, sort_keys=True)}); a strip holds terrain tiles of one "
+                f"{json.dumps(value, sort_keys=True)}); the grid holds terrain tiles of one "
                 "fetch, settings and tool only"
             )
 
@@ -950,27 +925,24 @@ class SetCounts:
 
 def count_tiles(
     folder: Path, mode: str, tiles: Sequence[tuple[int, int]], k: int
-) -> tuple[SetCounts, dict[tuple[int, int], dict[str, Any]], dict[str, dict[str, Any]]]:
-    """Read the terrain tiles of a set or strip back and count every point once; per tile
-    its own figures for the index (points it counts per source key, without data), and the
-    header entry of every source the tiles list."""
+) -> tuple[SetCounts, dict[str, dict[str, Any]]]:
+    """Read the given terrain tiles of a set or strip back and count every point once, and
+    take the header entry of every source the tiles list."""
     present = set(tiles)
     counts = SetCounts()
-    per_tile: dict[tuple[int, int], dict[str, Any]] = {}
     sources: dict[str, dict[str, Any]] = {}
     for i, j in sorted(tiles, key=lambda t: (t[1], t[0])):
         terrain = read_terrain(folder / relative_tile(mode, i, j, SUFFIX))
         mask = owned_mask(i, j, k, present)
         own_sources = terrain.sources[mask]
         keys = [s["key"] for s in terrain.header["sources"]]
-        figures: dict[str, Any] = {"points": {}, "without_data": int((own_sources == 0).sum())}
+        counts.without_data += int((own_sources == 0).sum())
         for position, key in enumerate(keys, start=1):
-            n = int((own_sources == position).sum())
-            figures["points"][key] = n
-            counts.by_source[key] = counts.by_source.get(key, 0) + n
+            counts.by_source[key] = counts.by_source.get(key, 0) + int(
+                (own_sources == position).sum()
+            )
         for source in terrain.header["sources"]:
             sources.setdefault(source["key"], {f: v for f, v in source.items() if f != "points"})
-        counts.without_data += figures["without_data"]
         counts.total += int(mask.sum())
         unit = float(terrain.header["height_unit_m"])
         held = terrain.heights[mask & (terrain.sources > 0)]
@@ -978,8 +950,7 @@ def count_tiles(
             low, high = float(held.min()) * unit, float(held.max()) * unit
             counts.lowest = low if counts.lowest is None else min(counts.lowest, low)
             counts.highest = high if counts.highest is None else max(counts.highest, high)
-        per_tile[(i, j)] = figures
-    return counts, per_tile, sources
+    return counts, sources
 
 
 def ordered_sources(
@@ -988,6 +959,79 @@ def ordered_sources(
     """Sources in the table's order."""
     keys = sorted(sources, key=lambda k: (table_entry(table, k)[0], k))
     return [dict(sources[k]) for k in keys]
+
+
+def _source_lines(
+    sources: Sequence[Mapping[str, Any]],
+    table: dict[str, dict[str, Any]],
+    counts: SetCounts | None,
+) -> list[str]:
+    """The notice's lines for each source: its name, licence, kind, datum, credit and where
+    the credit was worded; with `counts` also the points it gave."""
+    lines: list[str] = []
+    for source in sources:
+        _, entry = table_entry(table, str(source["key"]))
+        lines.append(f"- {source['key']}: {source['name']} ({source['producer']})")
+        lines.append(f"  licence: {source['licence']}")
+        points = (
+            "" if counts is None else f"; points: {counts.by_source.get(str(source['key']), 0)}"
+        )
+        lines.append(f"  kind: {source['kind']}; datum: {source['datum']}{points}")
+        lines.append(f"  credit: {source['credit']}")
+        if entry.get("duties"):
+            lines.append(f"  also: {entry['duties']}")
+        if entry.get("listed"):
+            lines.append(
+                "  credited from the provider's listing of its sources; the table of credits "
+                "has no entry for it"
+            )
+            continue
+        own_date = f" (read on {entry['read']})" if entry.get("read") else ""
+        lines.append(f"  worded after: {entry['page']}{own_date}")
+    return lines
+
+
+def grid_notice_text(
+    part: Mapping[str, Any],
+    size_m: float,
+    table: dict[str, dict[str, Any]],
+    table_read: str,
+    tool_source: str,
+) -> str:
+    """The terrain notice of the grid folder, for every strip, written from the terrain part
+    of its `set.json` alone: the sources with their licences and credits and no point, area or
+    tile count."""
+    provider = part["provider"]
+    listed = list(part["sources"])
+    dated = any(table_entry(table, str(s["key"]))[1].get("read") for s in listed)
+    lines = [
+        "NOTICE for the terrain tiles of the grid",
+        "",
+        "These files hold ground heights only, taken from the elevation sources below; they",
+        "hold no Overture or OpenStreetMap data. Each source keeps its own licence. Hand them",
+        "on with this notice next to them.",
+        "",
+        "Credit line:",
+        str(part["attribution"]),
+        "",
+        "Sources of the terrain tiles of the grid:",
+        *_source_lines(listed, table, None),
+        "",
+        f"Provider: {provider['name']}"
+        + (f" {provider['version']}" if provider["version"] else ""),
+        f"Fetched: {provider['fetched']}",
+        f"Tiles: grid mode, edge {float(size_m):g} m, in the transverse Mercator of the strip of "
+        "each tile (its header names the system)",
+        f"Grid: every {float(part['cell_m']):g} m from the system's origin",
+        "",
+        "How these files were made:",
+        f"- tool: citybake {part['tool']['version']}; its source: {tool_source or 'not stated'}",
+        f"- settings: {json.dumps(part['settings'], sort_keys=True)}",
+        f"- credits worded after the pages above, read on {table_read}"
+        + (", or on the date a source gives" if dated else ""),
+        "",
+    ]
+    return "\n".join(lines)
 
 
 def set_notice_text(
@@ -1018,25 +1062,7 @@ def set_notice_text(
         "",
         "Sources, with the grid points each one gave (each point counted once):",
     ]
-    for source in sources:
-        _, entry = table_entry(table, str(source["key"]))
-        lines.append(f"- {source['key']}: {source['name']} ({source['producer']})")
-        lines.append(f"  licence: {source['licence']}")
-        lines.append(
-            f"  kind: {source['kind']}; datum: {source['datum']}; "
-            f"points: {counts.by_source.get(str(source['key']), 0)}"
-        )
-        lines.append(f"  credit: {source['credit']}")
-        if entry.get("duties"):
-            lines.append(f"  also: {entry['duties']}")
-        if entry.get("listed"):
-            lines.append(
-                "  credited from the provider's listing of its sources; the table of credits "
-                "has no entry for it"
-            )
-            continue
-        own_date = f" (read on {entry['read']})" if entry.get("read") else ""
-        lines.append(f"  worded after: {entry['page']}{own_date}")
+    lines += _source_lines(sources, table, counts)
     provider = part["provider"]
     lines += [
         f"- points without data (height 0): {counts.without_data}",
@@ -1276,69 +1302,39 @@ def answer_city_tiles(
     return written
 
 
-def terrain_part_after_headers(
-    folder: Path,
-    index: Mapping[str, Any],
-    written: Mapping[tuple[int, int], bytes],
-    tool_source: str,
-) -> tuple[dict[str, Any], str | None]:
-    """The terrain part of a folder's index once the headers of some of its tiles were
-    written again (`written`, their new bytes): their entries' size, SHA-256 and credit; and
-    when one of them lists a source more, that source in its entry's point counts with 0, the
-    part's credit line from the sources of every tile, and the terrain notice's new text
-    (else None)."""
+def terrain_sources_after_headers(
+    baked: Path, written: Mapping[tuple[int, int], bytes], tool_source: str
+) -> bool:
+    """After a city bake rewrote the headers of terrain tiles of the grid (`written`: their
+    new bytes by tile): when one lists a source that the terrain part of the grid's `set.json`
+    lacks, the source joins the part, with its credit line, and the grid's terrain notice is
+    written again, without reading another terrain tile. Whether anything changed."""
     from citymap.terrain import HEADER_KEY as TERRAIN_KEY
 
-    part: dict[str, Any] = dict(index[TERRAIN_PART])
-    entries = [dict(e) for e in part.get("tiles", [])]
+    folder = grid_folder(baked)
+    data = read_set(folder)
+    if data is None or TERRAIN_PART not in data:
+        return False
+    part: dict[str, Any] = dict(data[TERRAIN_PART])
+    known: dict[str, dict[str, Any]] = {str(s["key"]): dict(s) for s in part.get("sources", [])}
     grew = False
-    for entry in entries:
-        data = written.get((int(entry["i"]), int(entry["j"])))
-        if data is None:
-            continue
-        header, _ = file_header(data, TERRAIN_KEY)
-        entry["bytes"] = len(data)
-        entry["sha256"] = _sha256(data)
-        entry["credit"] = header["attribution"]
-        points = dict(entry["points"])
+    for blob in written.values():
+        header, _ = file_header(blob, TERRAIN_KEY)
         for source in header["sources"]:
-            if source["key"] not in points:
-                points[source["key"]] = 0
+            if source["key"] not in known:
+                known[source["key"]] = {f: v for f, v in source.items() if f != "points"}
                 grew = True
-        entry["points"] = points
-    part["tiles"] = entries
     if not grew:
-        return part, None
+        return False
     table, table_read = load_source_table()
-    sources: dict[str, dict[str, Any]] = {}
-    counts = SetCounts()
-    for entry in entries:
-        data = written.get((int(entry["i"]), int(entry["j"])))
-        header, _ = file_header(
-            data if data is not None else (folder / entry["file"]).read_bytes(), TERRAIN_KEY
-        )
-        for source in header["sources"]:
-            sources.setdefault(source["key"], {f: v for f, v in source.items() if f != "points"})
-        for key, n in entry["points"].items():
-            counts.by_source[key] = counts.by_source.get(key, 0) + int(n)
-        counts.without_data += int(entry["without_data"])
-        counts.total += sum(int(n) for n in entry["points"].values()) + int(entry["without_data"])
-    listed = ordered_sources(table, sources)
+    listed = ordered_sources(table, known)
+    part["sources"] = listed
     part["attribution"] = attribution_of(listed)
-    common = {
-        name: index[name]
-        for name in ("mode", "system", "strip", "anchor", "size_m")
-        if name in index
-    }
-    if common["mode"] == "point":
-        name, boxes = folder.name, {part["area"]["key"]: part["area"]["box"]}
-    else:
-        name = f"strip {common['strip']}"
-        boxes = {key: area["box"] for key, area in part.get("areas", {}).items()}
-    notice = set_notice_text(
-        name, part, counts, listed, common, boxes, tool_source, table, table_read
-    )
-    return part, notice
+    common = {name: data[name] for name in COMMON_FIELDS if name in data}
+    set_part(folder, common, TERRAIN_PART, part)
+    notice = grid_notice_text(part, float(data["size_m"]), table, table_read, tool_source)
+    (folder / TERRAIN_NOTICE).write_text(notice, encoding="utf-8", newline="\n")
+    return True
 
 
 def has_city_files(
@@ -1377,13 +1373,17 @@ def bake_grid_tiles(
     mode = grid.mode
     strip = int(grid.strip) if grid.strip is not None else 0
     folder = set_folder(baked, area.key) if mode == "point" else strip_folder(baked, strip)
+    home = set_home(baked, mode, area.key)
     common = common_fields(grid, bake)
-    index = read_index(folder)
-    check_common(folder, index, common)
+    if mode == GRID:
+        held_set = check_grid_folder(baked, common)
+    else:
+        held_set = read_set(home)
+        check_common(home, held_set, common)
     identity = part_identity(fetch.manifest, settings)
-    old_part: dict[str, Any] = dict((index or {}).get(TERRAIN_PART) or {})
+    old_part: dict[str, Any] = dict((held_set or {}).get(TERRAIN_PART) or {})
     if mode == GRID and old_part:
-        check_identity(folder, old_part, identity)
+        check_identity(home, old_part, identity)
     partial = folder / PARTIAL
     if partial.exists():
         shutil.rmtree(partial)
@@ -1468,64 +1468,40 @@ def bake_grid_tiles(
             )
     finally:
         shutil.rmtree(partial, ignore_errors=True)
-    # the tiles the folder now holds: in grid mode those of other areas too
-    held: dict[tuple[int, int], dict[str, Any]] = {}
-    areas_part: dict[str, Any] = {}
-    if mode == GRID and old_part:
-        for entry in old_part.get("tiles", []):
-            held[(int(entry["i"]), int(entry["j"]))] = dict(entry)
-        areas_part = dict(old_part.get("areas") or {})
-    for i, j in tiles:
-        held[(i, j)] = {"i": i, "j": j}
+    # the area's own tiles are counted; in grid mode the sources of the grid's terrain part
+    # and of the tiles whose anchors were brought up to date are added to the part
     clock = time.perf_counter()
-    counts, per_tile, sources = count_tiles(folder, mode, list(held), k)
+    counts, found = count_tiles(folder, mode, list(tiles), k)
     steps["count"] = time.perf_counter() - clock
-    entries: list[dict[str, Any]] = []
+    known: dict[str, dict[str, Any]] = {}
+    if mode == GRID:
+        known = {str(s["key"]): dict(s) for s in old_part.get("sources", [])}
+        for i, j in refreshed:
+            header, _ = file_header(
+                (target / (tile_stem(i, j) + SUFFIX)).read_bytes(), TERRAIN_HEADER_KEY
+            )
+            for source in header["sources"]:
+                known.setdefault(
+                    str(source["key"]), {f: v for f, v in source.items() if f != "points"}
+                )
+    known.update(found)
     sizes: list[int] = []
-    for i, j in sorted(held, key=lambda t: (t[1], t[0])):
-        path = folder / relative_tile(mode, i, j, SUFFIX)
-        data = path.read_bytes()
-        header = read_terrain(data).header
-        sizes.append(len(data))
-        entries.append(
-            {
-                "i": i,
-                "j": j,
-                "file": relative_tile(mode, i, j, SUFFIX),
-                "bytes": len(data),
-                "sha256": _sha256(data),
-                "points": per_tile[(i, j)]["points"],
-                "without_data": per_tile[(i, j)]["without_data"],
-                "credit": header["attribution"],
-            }
-        )
-    listed = ordered_sources(table, sources)
+    for i, j in tiles:
+        sizes.append((target / (tile_stem(i, j) + SUFFIX)).stat().st_size)
+    listed = ordered_sources(table, known)
     part: dict[str, Any] = {
         **identity,
         "attribution": attribution_of(listed),
-        "tiles": entries,
+        "sources": listed,
     }
-    own = {"name": area.name, "box": _area_box(area), "tiles": [[i, j] for i, j in tiles]}
-    if mode == "point":
-        part["area"] = {"key": area.key, **own}
-        boxes = {area.key: own["box"]}
-    else:
-        areas_part[area.key] = own
-        part["areas"] = dict(sorted(areas_part.items()))
-        boxes = {key: entry["box"] for key, entry in part["areas"].items()}
-    new_index = {**{k: v for k, v in (index or {}).items()}, **common, TERRAIN_PART: part}
+    boxes = {area.key: _area_box(area)}
     tool_source = bake.tool_source
-    notice = set_notice_text(
-        folder.name if mode == "point" else f"strip {grid.strip}",
-        part,
-        counts,
-        listed,
-        common,
-        boxes,
-        tool_source,
-        table,
-        table_read,
-    )
+    if mode == "point":
+        notice = set_notice_text(
+            folder.name, part, counts, listed, common, boxes, tool_source, table, table_read
+        )
+    else:
+        notice = grid_notice_text(part, float(bake.tiles.size_m), table, table_read, tool_source)
     finer = finer_than_data(
         fetch, settings, table, counts.by_source, figures.get("source_levels", {})
     )
@@ -1536,7 +1512,6 @@ def bake_grid_tiles(
         "tool": identity["tool"],
         "settings": {"terrain": settings.as_dict(), "tiles": bake.tiles.as_dict()},
         "tiles": len(tiles),
-        "tiles_in_folder": len(held),
         "chunks": len(chunks),
         "points": {
             "total": counts.total,
@@ -1569,8 +1544,8 @@ def bake_grid_tiles(
         "steps_seconds": {name: round(value, 3) for name, value in steps.items()},
         "total_seconds": round(time.perf_counter() - started, 3),
     }
-    write_index(folder, new_index)
-    (folder / TERRAIN_NOTICE).write_text(notice, encoding="utf-8", newline="\n")
+    set_part(home, common, TERRAIN_PART, part)
+    (home / TERRAIN_NOTICE).write_text(notice, encoding="utf-8", newline="\n")
     (folder / TERRAIN_REPORT).write_text(json_text(report), encoding="utf-8", newline="\n")
     log(
         f"{area.key}: {len(tiles)} terrain tiles in {target} ({sum(sizes)} bytes, "
@@ -1690,12 +1665,14 @@ def run_terrain_bake(
         bake.tool_source,
         log,
         sampler=sampler,
+        area=area,
     )
     if not bake.output.keep_tiles:
-        remove_terrain_tiles(
-            baked, area_key, bake.tiles.mode, settings, table, table_read, bake.tool_source
-        )
-        log(f"{area_key}: the set's terrain tiles removed (output.keep_tiles is false)")
+        if bake.tiles.mode == "point":
+            remove_terrain_tiles(baked, area_key, bake.tiles.mode)
+            log(f"{area_key}: the set's terrain tiles removed (output.keep_tiles is false)")
+        else:
+            log(f"{area_key}: the grid's terrain tiles are shared by every area and stay")
     return joined
 
 
