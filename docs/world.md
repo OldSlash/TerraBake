@@ -166,7 +166,5 @@ tiles, chunk 4, 12 chunks a step, release 2026-11-18.0, on this machine.
   0.33 GB of side files, 2.59 GB in the grid folder: 48.9 KB a tile, 3.06 KB per km².
 - **Read back**: every tile read with the reader, its side file and its credit line: no
   failure; `set.json` and the notice list the release and the six datasets the tiles name.
-- **Seams** (`tools/check_seams.py`, 157 s): 87 295 borders, 7 154 open, 60 345 cut ends off
-  the ground with their anchors equal; one failing border: in strip 139 at 139.5° E,
-  36.09° N, a deck's line crosses the border of tiles −1_998 and 0_998 at points 0.9 m
-  apart in the two tiles.
+- **Seams** (`tools/check_seams.py`): 87 295 borders, 7 154 open, 1 586 302 cut ends checked,
+  60 345 off the ground with their anchors equal, no failure.

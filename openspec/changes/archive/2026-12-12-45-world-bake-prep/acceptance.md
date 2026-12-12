@@ -333,6 +333,18 @@ only the approach); a view across the failing border of 6.5; views with terrain.
   of the point sets, 19 of the strips) 549 changed, 5 side files and 41 id files (pieces
   that the new vertices cut otherwise), 10 terrain tiles (their anchors come from the city
   tiles) and one notice; everything else has its bytes.
+- **Japan baked again with the fix** (`citybake world run japan --again`, 6 workers): the
+  run was cut once by the machine shutting down during step 79 of piece 6; 51 files
+  written in its last seconds were not on the disk whole (no Parquet footer), and the run
+  started again stopped at the first of them. Every tile whose files were written in the
+  last minutes before the shutdown (3 944) was deleted, the raw fetch of piece 6 checked
+  against its manifest's SHA-256 (all ten types equal), and the run started again: 28 929
+  tiles baked in its last part, 3 093 s. `tools/check_seams.py` on the whole grid: 87 295
+  borders, 7 154 open, 1 586 302 cut ends, 60 345 off the ground with their anchors equal,
+  no failure; the former failing border of 139/−1_998 and 0_998 holds one cut point.
+- **Found on the way:** a run survives a stopped process, but not a machine shut down
+  before its writes reach the disk: the bake writes no file through to the disk, and a
+  run does not check the tiles it counts as done beyond their footer. Not fixed.
 
 ## Checks (task 7.1)
 
