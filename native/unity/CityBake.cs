@@ -44,6 +44,11 @@ namespace WorldMaps
             return CommandAsync("world", token, arguments);
         }
 
+        public static Task<string> PublishAsync(CancellationToken token, params string[] arguments)
+        {
+            return CommandAsync("publish", token, arguments);
+        }
+
         public static Task<string> CommandAsync(string command, CancellationToken token, params string[] arguments)
         {
             var argv = new string[arguments.Length + 1];

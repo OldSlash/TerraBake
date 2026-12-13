@@ -10,7 +10,7 @@ internal static class ManagedSmoke
     static int Main(string[] args)
     {
         Check(args[0], args[1]).GetAwaiter().GetResult();
-        Console.WriteLine("C# bake, load, cancellation and error checks passed");
+        Console.WriteLine("C# bake, publish, load, cancellation and error checks passed");
         return 0;
     }
 
@@ -20,6 +20,20 @@ internal static class ManagedSmoke
         string report = await CityBake.BakeAsync(token, "bake", area, "--layers", "buildings",
             "--ids", "--baked-dir", output);
         if (!report.Contains("buildings")) throw new Exception("Report missing");
+        var releases = Path.Combine(output, "releases");
+        string manifest = await CityBake.PublishAsync(token, releases, "game-1", "--area", area, "--baked-dir", output);
+        if (!manifest.Contains("game-1") || !File.Exists(Path.Combine(releases, "game-1", "manifest.json")))
+            throw new Exception("Missing native snapshot");
+        using (var cts = new CancellationTokenSource())
+        {
+            var job = CityBake.PublishAsync(cts.Token, releases, "cancelled", "--area", area, "--baked-dir", output);
+            cts.Cancel();
+            try { await job; throw new Exception("Publication ignored cancellation"); }
+            catch (OperationCanceledException) { }
+            if (Directory.Exists(Path.Combine(releases, "cancelled")) ||
+                Directory.GetDirectories(releases, ".stage-*").Any())
+                throw new Exception("Cancelled publication left a partial snapshot");
+        }
         var tile = Directory.GetFiles(Path.Combine(output, area, "tiles"), "*.city.parquet").First();
         byte[] data = await CityBake.LoadAsync(tile);
         if (!File.ReadAllBytes(tile).SequenceEqual(data)) throw new Exception("Wrong tile");

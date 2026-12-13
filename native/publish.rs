@@ -1,0 +1,231 @@
+//! Publish a verified selection as one immutable, self-contained directory.
+use super::*;
+use worldmaps_reader::{extras as fields, snapshot};
+
+mod seams;
+
+struct Selection {
+    config: Value,
+    grids: Vec<(Grid, Vec<Q>)>,
+    release: Option<String>,
+    source: PathBuf,
+}
+
+fn planned(args: &Args, world: &Path, name: &str, cancel: &AtomicBool) -> Result<Selection> {
+    let dir = world.join("plans").join(name);
+    let plan = pipeline::read_json(&dir.join("plan.json"))?;
+    ensure!(plan["name"] == name, "wrong plan name");
+    let config = world::settings_of(&fs::read_to_string(dir.join("bake.toml"))?, &plan["world"])?;
+    let release = web::string(&plan["release"])?;
+    let mut tiles = BTreeSet::<[i32; 3]>::new();
+    for (index, piece) in plan["pieces"]
+        .as_array()
+        .context("missing plan pieces")?
+        .iter()
+        .enumerate()
+    {
+        check(cancel)?;
+        let key = format!("{name}-{:04}", index + 1);
+        ensure!(piece["key"] == key, "invalid plan key");
+        let area = areas::load(&dir.join("areas").join(format!("{key}.toml")))?;
+        let part: Vec<[i32; 3]> = serde_json::from_value(area["tiles"].clone())?;
+        ensure!(
+            !part.is_empty() && piece["tiles"] == part.len(),
+            "incomplete plan {key}"
+        );
+        ensure!(
+            part.into_iter().all(|t| tiles.insert(t)),
+            "duplicate plan tile"
+        );
+    }
+    ensure!(plan["tiles"] == tiles.len(), "invalid plan selection");
+    let grids = grids(&json!({"tiles":tiles}), &config)?;
+    let source = args
+        .baked_dir
+        .clone()
+        .unwrap_or_else(|| world.join("baked"))
+        .join("grid");
+    Ok(Selection {
+        config,
+        grids,
+        release: Some(release.to_owned()),
+        source,
+    })
+}
+
+fn area(args: &Args, name: &str) -> Result<Selection> {
+    snapshot::validate_id(name)?;
+    let config = settings(args)?;
+    let grids = grids(&pipeline::area(args, name, &Value::Null)?, &config)?;
+    let g = &grids.first().context("empty area")?.0;
+    let source = pipeline::folder(&args.out(), name, g);
+    Ok(Selection {
+        config,
+        grids,
+        release: None,
+        source,
+    })
+}
+
+fn stage_tile(
+    src: &Path,
+    path: &Path,
+    with_extras: bool,
+    cancel: &AtomicBool,
+) -> Result<worldmaps_reader::Selection> {
+    let suffixes = ["city.parquet", "sources.parquet", "extras.parquet"];
+    for ext in &suffixes[..if with_extras { 3 } else { 2 }] {
+        check(cancel)?;
+        let from = src.with_extension(ext);
+        ensure!(from.is_file(), "missing tile component: {}", from.display());
+        fs::copy(&from, path.with_extension(ext)).with_context(|| from.display().to_string())?;
+    }
+    // Read the staged bytes, including every layer, before making them visible.
+    let city = worldmaps_reader::read_file(
+        &path.with_extension("city.parquet"),
+        worldmaps_reader::ALL,
+        cancel,
+    )?;
+    ensure!(
+        city.header["row_groups"]
+            .as_array()
+            .is_some_and(|groups| groups.len() == city.verified.len()),
+        "unverified city layers"
+    );
+    Ok(city)
+}
+
+fn stage(
+    selection: Selection,
+    stage: &Path,
+    id: &str,
+    name: &str,
+    cancel: &AtomicBool,
+) -> Result<Value> {
+    let Selection {
+        config,
+        grids,
+        mut release,
+        source,
+    } = selection;
+    let mut notices = BTreeSet::new();
+    let mut count = 0usize;
+    let settings = pipeline::header_settings(&config);
+    let optional: Vec<_> = fields::FIELDS
+        .into_iter()
+        .filter(|k| config["extras"][k] == true)
+        .collect();
+    let common = pipeline::common(&grids[0].0);
+    for (g, mut tiles) in grids {
+        let sub = g.folder();
+        let src = source.join(&sub);
+        let out = stage.join(&sub);
+        fs::create_dir(&out)?;
+        let mut seams = seams::Strip::new(&g, &tiles);
+        tiles.sort_unstable_by_key(|&[i, j]| (j, i));
+        for t in tiles {
+            let stem = pipeline::stem(t);
+            let path = out.join(&stem);
+            let context = || format!("tile {sub}/{stem}");
+            let city = stage_tile(&src.join(&stem), &path, !optional.is_empty(), cancel)
+                .with_context(context)?;
+            let h = &city.header;
+            if release.is_none() {
+                release = Some(web::string(&h["release"])?.to_owned());
+            }
+            let version = release.as_deref().context("missing release")?;
+            let extra = pipeline::verify_components(&path, h, &g, t, version, &settings, &config)
+                .with_context(context)?;
+            if let Some(extra) = extra
+                && let Some(places) = extra.values["places"].as_array()
+            {
+                let credits: Vec<String> =
+                    serde_json::from_value(fields::credits(places, version)?)?;
+                notices.extend(credits);
+            }
+            seams.add(t, h, city.rows).with_context(context)?;
+            count += 1;
+        }
+        seams.finish().with_context(|| format!("strip {sub}"))?;
+    }
+    let release = release.context("missing release")?;
+    let mut credit = fs::read_to_string(source.join("NOTICE.txt"))?.replace("\r\n", "\n");
+    ensure!(
+        count > 0 && !release.is_empty() && credit.contains(&release),
+        "missing release notice"
+    );
+    if !notices.is_empty() {
+        credit.push('\n');
+        for line in notices {
+            credit.push_str(&line);
+            credit.push('\n');
+        }
+    }
+    fs::write(stage.join("NOTICE.txt"), credit)?;
+    let mut effective = settings;
+    for key in ["tiles", "output", "extras"] {
+        effective[key] = config[key].clone();
+    }
+    let digest = web::sha(canonical::header(&effective)?.as_bytes());
+    let manifest = json!({
+        "id":id, "version":1, "citymap":0, "required":["citymap-v0"],
+        "release":release, "grid":common, "settings":effective, "settings_sha256":digest,
+        "optional":optional, "credits":["NOTICE.txt"], "tiles":count, "selection":name
+    });
+    fs::write(stage.join("manifest.json"), canonical::set(&manifest)?)?;
+    Ok(manifest)
+}
+
+pub(super) fn run(args: &Args, cancel: &AtomicBool) -> Result<Value> {
+    let [root, id] = args.areas.as_slice() else {
+        bail!("publish ROOT DATASET (--area NAME | --plan NAME)")
+    };
+    snapshot::validate_id(id)?;
+    ensure!(
+        !args.force && args.layers.is_empty(),
+        "publish cannot overwrite or filter layers"
+    );
+    let root = std::path::absolute(root)?;
+    let dest = root.join(id);
+    ensure!(!dest.try_exists()?, "dataset already exists: {id}");
+    let world = args.data_dir.join("world");
+    let _lock;
+    let (name, selection) = match (&args.publish_area, &args.publish_plan) {
+        (Some(name), None) => (name, area(args, name)?),
+        (None, Some(name)) => {
+            world::validate_name(name)?;
+            ensure!(
+                args.settings.is_none() && args.areas_dir.is_empty(),
+                "a plan supplies settings and areas"
+            );
+            ensure!(world.is_dir(), "missing world directory");
+            _lock = world::lock_world(&world)?;
+            (name, planned(args, &world, name, cancel)?)
+        }
+        _ => bail!("select exactly one area or plan"),
+    };
+    let grid = &selection.grids.first().context("empty selection")?.0;
+    let source = &selection.source;
+    ensure!(source.join("set.json").is_file(), "missing set.json");
+    pipeline::prior(source, grid)?;
+    let existing = root
+        .ancestors()
+        .find(|p| p.exists())
+        .context("missing output volume")?;
+    ensure!(
+        !existing.canonicalize()?.starts_with(source.canonicalize()?),
+        "snapshot inside working set"
+    );
+    fs::create_dir_all(&root)?;
+    let tmp = tempfile::Builder::new()
+        .prefix(".stage-")
+        .tempdir_in(&root)?;
+    let stage_dir = tmp.path().join(id);
+    fs::create_dir(&stage_dir)?;
+    let manifest = stage(selection, &stage_dir, id, name, cancel)?;
+    snapshot::pin(tmp.path(), id)?;
+    check(cancel)?;
+    ensure!(!dest.try_exists()?, "dataset already exists: {id}");
+    fs::rename(stage_dir, dest)?;
+    Ok(manifest)
+}

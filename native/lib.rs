@@ -58,6 +58,7 @@ mod figures;
 mod join;
 mod panel;
 mod pipeline;
+mod publish;
 mod terrain;
 mod web;
 mod world;
@@ -77,11 +78,12 @@ pub use panel::DesktopPanel;
     fetch-basemap [--settings FILE]\n\
     world plan NAME [--box W,S,E,N] [--country CODE] [--cells FILE] [--tiles FILE]\n\
     world run NAME [--pieces N] [--keep-raw] [--again]\n\
+    publish ROOT DATASET (--area NAME | --plan NAME) [--baked-dir PATH]\n\
     dump FILE | stats FILE | load FILE (binary)\n\
     serve [--bind LOOPBACK_IP] [--port PORT]"
 )]
 pub struct Args {
-    #[arg(value_parser=["bake","bake-terrain","join","load","fetch","fetch-terrain","fetch-basemap","inspect","dump","stats","world","serve"])]
+    #[arg(value_parser=["bake","bake-terrain","join","load","fetch","fetch-terrain","fetch-basemap","inspect","dump","stats","world","publish","serve"])]
     command: String,
     #[arg(conflicts_with = "all")]
     areas: Vec<String>,
@@ -93,6 +95,10 @@ pub struct Args {
     areas_dir: Vec<PathBuf>,
     #[arg(long)]
     baked_dir: Option<PathBuf>,
+    #[arg(long = "area", conflicts_with = "publish_plan")]
+    publish_area: Option<String>,
+    #[arg(long = "plan")]
+    publish_plan: Option<String>,
     #[arg(long)]
     settings: Option<PathBuf>,
     #[arg(long)]
@@ -386,6 +392,14 @@ fn tool() -> Value {
     json!({"name":"citybake-native","version":env!("CARGO_PKG_VERSION")})
 }
 pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
+    if args.command == "publish" {
+        check(cancel)?;
+        return publish::run(args, cancel).and_then(output);
+    }
+    ensure!(
+        args.publish_area.is_none() && args.publish_plan.is_none(),
+        "--area and --plan require publish"
+    );
     if args.command == "load" {
         ensure!(args.areas.len() == 1, "load expects one file");
         check(cancel)?;

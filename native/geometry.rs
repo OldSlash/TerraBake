@@ -389,6 +389,14 @@ fn runs(shape: &Geometry, o: Q, n: i32) -> Result<Vec<(usize, i32, i32)>> {
     }
     Ok(out)
 }
+pub(super) fn twice_area(ring: &[Q]) -> i128 {
+    ring.iter()
+        .zip(ring.iter().cycle().skip(1))
+        .map(|(a, b)| a[0] as i128 * b[1] as i128 - b[0] as i128 * a[1] as i128)
+        .sum::<i128>()
+        .abs()
+}
+
 type Piece = (Geometry, std::sync::Arc<str>, std::sync::Arc<[String]>, u8);
 #[derive(Default)]
 pub struct Areas(BTreeMap<(Q, i8, i16), Vec<Piece>>);
@@ -400,8 +408,9 @@ impl Areas {
         r: &Row,
         poly: Geometry,
         source_type: &str,
-    ) -> Result<()> {
+    ) -> Result<i128> {
         let mut rings = vec![];
+        let mut whole = 0;
         for i in 0..=poly.get_num_interior_rings()? {
             let ring = if i == 0 {
                 poly.get_exterior_ring()?
@@ -416,15 +425,12 @@ impl Areas {
             let mut ids = (0..v.len()).collect::<Vec<_>>();
             clean(&v, &mut ids, &vec![false; v.len()], true);
             let ring: Vec<_> = ids.into_iter().map(|i| v[i]).collect();
-            let area: i128 = ring
-                .iter()
-                .zip(ring.iter().cycle().skip(1))
-                .map(|(a, b)| a[0] as i128 * b[1] as i128 - b[0] as i128 * a[1] as i128)
-                .sum();
+            let area = twice_area(&ring);
             if area != 0 && ring.len() >= 3 {
+                whole += if i == 0 { area } else { -area };
                 rings.push(ring);
             } else if i == 0 {
-                return Ok(());
+                return Ok(0);
             }
         }
         let [a, b] = bounds(rings[0].iter().copied());
@@ -486,7 +492,7 @@ impl Areas {
                 ));
             }
         }
-        Ok(())
+        Ok(whole)
     }
     pub fn finish(
         self,

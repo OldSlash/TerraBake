@@ -724,3 +724,42 @@ pub fn memory() -> [Option<usize>; 3] {
 pub fn peak_working_set() -> Option<usize> {
     memory()[1]
 }
+
+// Shared by world resume and publication. The caller verifies city payloads first.
+pub(super) fn verify_components(
+    path: &Path,
+    h: &Value,
+    g: &Grid,
+    t: Q,
+    release: &str,
+    settings: &Value,
+    config: &Value,
+) -> Result<Option<worldmaps_reader::extras::Extras>> {
+    use worldmaps_reader::extras;
+    ensure!(
+        h["format"] == "citymap" && h["tool"]["version"] == tool()["version"],
+        "incompatible city format or tool"
+    );
+    ensure!(
+        !release.is_empty() && h["release"] == release,
+        "incompatible release"
+    );
+    ensure!(h["settings"] == *settings, "incompatible settings");
+    ensure!(
+        h["tile"] == g.tile(t)
+            && h["system"] == g.system()
+            && h["unit_m"].as_f64() == Some(g.unit)
+            && h["extent_m"] == json!(g.extent(t, t, 0.)),
+        "incompatible tile or grid"
+    );
+    join::read_sources(path, h, None).context("invalid sources")?;
+    let fields = extras::FIELDS.iter().enumerate().fold(0, |mask, (i, k)| {
+        mask | (u32::from(config["extras"][k] == true) << i)
+    });
+    if fields == 0 {
+        return Ok(None);
+    }
+    let data = extras::file(h, &path.with_extension("extras.parquet"), extras::ALL)?;
+    ensure!(data.available == fields, "incompatible extras settings");
+    Ok(Some(data))
+}

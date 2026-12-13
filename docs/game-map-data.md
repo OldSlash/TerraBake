@@ -15,11 +15,11 @@ facade_material = false
 num_floors = false
 ```
 
-Enable fields before the bake. Use an existing Overture fetch containing the corresponding raw types. The Python and native bakers use the same options. A small local example with a previously fetched area follows.
+Enable fields before the bake. Use an existing Overture fetch containing the corresponding raw types. The Python and native bakers use the same options. In the extracted Windows baker package, use an area previously fetched under `data/raw`.
 
 ```powershell
-.\.venv\Scripts\citybake.exe bake kamikochi --settings game.toml --baked-dir target/game
-.\.venv\Scripts\python.exe -m tools.publish target/releases alps-01 --area kamikochi --settings game.toml --baked target/game
+.\citybake-rs.exe bake kamikochi --settings game.toml --baked-dir target/game
+.\citybake-rs.exe publish target/releases alps-01 --area kamikochi --settings game.toml --baked-dir target/game
 ```
 
 A city tile with at least one selected field gets a sibling `i_j.extras.parquet`. Keep the per-tile output when joining. A joined city has its own feature ordering and carries no extras. Leave `output.join` off or enable `output.keep_tiles`. Changing the requested fields of a world plan requires a bake with those settings. Completion checks inspect actual files even when a done marker exists. Base-only runs ignore stale extras and publication excludes them.
@@ -42,13 +42,13 @@ Python reads use `citymap.extras.read_extras(city.header, path, ["places"])`. Ja
 
 ## Publish and roll back
 
-From the repository root, select an area as above or a completed plan. Use a new identifier for each publication. For example, given a plan named `coast` in `data/world`, run the following command.
+From the extracted native package, select an area as above or a completed plan. Use a new identifier for each publication. For example, given a plan named `coast` in `data/world`, run the following command.
 
 ```powershell
-.\.venv\Scripts\python.exe -m tools.publish target/releases coast-01 --plan coast --world data/world
+.\citybake-rs.exe publish target/releases coast-01 --plan coast --data-dir data
 ```
 
-Use `--baked` to override the plan's baked folder. Staging copies only the selected city files, required source tables, requested companions and credits into a temporary sibling on the destination filesystem. Budget free space for another copy of the selection. Staged files undergo full validation, including internal same-strip borders. An exterior border remains open. A failure, Ctrl+C or an occupied identifier leaves earlier releases intact. The completed directory becomes visible by rename. The working `set.json` is unchanged.
+The Rust executable and `CityBake.PublishAsync` in the native baker run the entire publication locally without Python. The Python `tools.publish` command remains a reference implementation for comparison. Use `--baked-dir` to override the plan's baked folder. Staging copies only the selected city files, required source tables, requested companions and credits into a temporary sibling on the destination filesystem. Budget free space for another copy of the selection. Staged files undergo full validation, including internal same-strip borders. An exterior border remains open. A failure, Ctrl+C or an occupied identifier leaves earlier releases intact. The completed directory becomes visible by rename. The working `set.json` is unchanged.
 
 The snapshot contains `manifest.json`, `NOTICE.txt` and either `tiles/` or a folder per strip. The manifest records dataset ID, release, common grid and units, required city format, optional fields, credits, settings and their SHA-256. Pin the ID with `MapReader.Pin`, Rust `snapshot::pin` or Python `tools.publish.pin`. Unsupported requirements fail during opening. Leave published directories read-only for clients. Publish a second ID, then select it for new sessions. Existing sessions stay on the first ID. For rollback, point the game at the previous ID. There is no in-place patching or mutable latest pointer.
 

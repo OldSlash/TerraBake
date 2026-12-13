@@ -73,7 +73,7 @@ fn world_settings(path: &Path) -> Result<Value> {
     );
     Ok(out)
 }
-fn settings_of(text: &str, w: &Value) -> Result<Value> {
+pub(super) fn settings_of(text: &str, w: &Value) -> Result<Value> {
     let mut s: Value = toml::from_str(text)?;
     s["tiles"]["mode"] = json!("grid");
     s["tiles"]["size_m"] = w["tile_m"].clone();
@@ -564,26 +564,7 @@ fn complete(
     let Ok((h, _)) = codec::inspect(data.into()) else {
         return false;
     };
-    use worldmaps_reader::extras;
-    let fields = extras::FIELDS.iter().enumerate().fold(0, |mask, (i, k)| {
-        if config["extras"][k] == true {
-            mask | (1 << i)
-        } else {
-            mask
-        }
-    });
-    h["format"] == "citymap"
-        && (fields == 0
-            || extras::file(&h, &path.with_extension("extras.parquet"), extras::ALL)
-                .is_ok_and(|v| v.available == fields))
-        && h["release"] == release
-        && h["settings"] == *settings
-        && h["tool"]["version"] == tool()["version"]
-        && h["tile"] == grid.tile([i, j])
-        && h["system"] == grid.system()
-        && h["unit_m"].as_f64() == Some(grid.unit)
-        && h["extent_m"] == json!(grid.extent([i, j], [i, j], 0.))
-        && join::read_sources(&path, &h, None).is_ok()
+    pipeline::verify_components(&path, &h, &grid, [i, j], release, settings, config).is_ok()
 }
 fn execute(args: &Args, root: &Path, dir: &Path, cancel: &AtomicBool) -> Result<Value> {
     execute_with(args, root, dir, cancel, |_, _, _| Ok(()))
@@ -731,23 +712,10 @@ pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Value> {
     let [step, name] = args.areas.as_slice() else {
         bail!("world plan NAME or world run NAME")
     };
-    ensure!(
-        !name.is_empty()
-            && !name.starts_with('-')
-            && name
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'),
-        "invalid plan name"
-    );
+    validate_name(name)?;
     let root = args.data_dir.join("world");
     let dir = root.join("plans").join(name);
-    fs::create_dir_all(&root)?;
-    let lock = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .read(true)
-        .open(root.join("run.lock"))?;
-    fs2::FileExt::try_lock_exclusive(&lock).context("another world operation is running")?;
+    let _lock = lock_world(&root)?;
     let n = if step == "plan" { 8 } else { args.workers };
     rayon::ThreadPoolBuilder::new()
         .num_threads(n)
@@ -757,4 +725,27 @@ pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Value> {
             "run" => execute(args, &root, &dir, cancel),
             _ => bail!("expected plan or run"),
         })
+}
+
+pub(super) fn validate_name(name: &str) -> Result<()> {
+    ensure!(
+        !name.is_empty()
+            && !name.starts_with('-')
+            && name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'),
+        "invalid plan name"
+    );
+    Ok(())
+}
+
+pub(super) fn lock_world(root: &Path) -> Result<fs::File> {
+    fs::create_dir_all(root)?;
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .read(true)
+        .open(root.join("run.lock"))?;
+    fs2::FileExt::try_lock_exclusive(&lock).context("another world operation is running")?;
+    Ok(lock)
 }

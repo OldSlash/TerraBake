@@ -552,9 +552,11 @@ impl Chunk<'_> {
             }
             r.store(self.tiles, g.n);
         } else {
+            let mut whole = 0;
             for p in polys {
-                self.areas.add(self.tiles, g, &r, p, ty)?;
+                whole += self.areas.add(self.tiles, g, &r, p, ty)?;
             }
+            self.stats.input_areas.insert((layer, key(&r.id)), whole);
         }
         Ok(())
     }

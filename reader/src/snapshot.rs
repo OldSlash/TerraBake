@@ -10,7 +10,7 @@ pub struct Snapshot {
     pub fields: u32,
 }
 
-fn parse(data: &[u8], id: &str) -> Result<u32> {
+pub fn validate_id(id: &str) -> Result<()> {
     ensure!(
         !id.is_empty()
             && id.len() <= 96
@@ -20,6 +20,11 @@ fn parse(data: &[u8], id: &str) -> Result<u32> {
                 .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'),
         "invalid dataset ID"
     );
+    Ok(())
+}
+
+fn parse(data: &[u8], id: &str) -> Result<u32> {
+    validate_id(id)?;
     let m: Value = serde_json::from_slice(data)?;
     ensure!(
         m["id"] == id
@@ -41,12 +46,7 @@ fn parse(data: &[u8], id: &str) -> Result<u32> {
 }
 
 pub fn pin(root: &Path, id: &str) -> Result<Snapshot> {
-    ensure!(
-        id.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-            && !id.is_empty(),
-        "invalid dataset ID"
-    );
+    validate_id(id)?;
     let root = root.join(id);
     let fields = parse(&std::fs::read(root.join("manifest.json"))?, id)?;
     Ok(Snapshot {

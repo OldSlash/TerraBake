@@ -128,6 +128,7 @@ pub struct Chunk {
     // A zero-length reason means that a piece was emitted.
     events: Vec<(i8, u64, &'static str, u32)>,
     pub merges: Value,
+    pub input_areas: HashMap<(i8, u64), i128>,
     pub segments: Vec<Segment>,
 }
 impl Chunk {
@@ -146,8 +147,48 @@ impl Chunk {
         self.events.push((layer, key(id), reason, before as u32));
     }
 }
+// Input and output areas use twice the exact area in integer grid units.
+#[derive(Default)]
+struct PolygonTotals {
+    inputs: i128,
+    held: i128,
+    perimeter_m: f64,
+}
+
+impl PolygonTotals {
+    fn record(&mut self, parts: &[Part], unit: f64) -> f64 {
+        let mut twice = 0;
+        for part in parts {
+            let area = geometry::twice_area(&part.pts);
+            twice += if part.role == 1 { -area } else { area };
+            for (a, b) in part.pts.iter().zip(part.pts.iter().cycle().skip(1)) {
+                self.perimeter_m += len(xy(*a), xy(*b)) * unit;
+            }
+        }
+        self.held += twice;
+        twice as f64 * 0.5 * unit * unit
+    }
+
+    fn finish(&self, f: &mut Value, unit: f64, tiles_km2: f64, tolerance_m: f64) {
+        let km2 = |twice: i128| round(twice as f64 * unit * unit / 2. / 1e6, 4);
+        let inputs = km2(self.inputs);
+        let held = km2(self.held);
+        let perimeter = round(self.perimeter_m / 1000., 4);
+        let capacity = round(tiles_km2, 4);
+        f["area_km2_inputs"] = json!(inputs);
+        f["in_tiles"]["area_km2_in_tiles"] = json!(held);
+        f["in_tiles"]["perimeter_km_in_tiles"] = json!(perimeter);
+        f["in_tiles"]["tiles_km2"] = json!(capacity);
+        // Allow simplification along the perimeter and a square metre for rounding.
+        f["areas_consistent"] = json!(
+            held <= inputs + perimeter * tolerance_m / 1000. + 1e-6 && held <= capacity + 1e-6
+        );
+    }
+}
+
 #[derive(Default)]
 pub struct Set {
+    polygons: [PolygonTotals; 12],
     inputs: [HashMap<u64, (&'static str, u32)>; 12],
     figures: Value,
     sources: BTreeMap<String, usize>,
@@ -194,7 +235,11 @@ impl Set {
             let v = self.inputs[layer as usize]
                 .entry(id)
                 .or_insert((reason, before));
-            if reason.is_empty() {
+            if reason.is_empty() && !v.0.is_empty() {
+                // One source can be present in multiple chunks and produce many pieces.
+                if let Some(whole) = chunk.input_areas.get(&(layer, id)) {
+                    self.polygons[layer as usize].inputs += whole;
+                }
                 v.0 = ""
             }
             v.1 = v.1.max(before)
@@ -249,19 +294,7 @@ impl Set {
             f["length_m"][&k] = json!(f["length_m"][&k].as_f64().unwrap_or(0.) + len_m)
         }
         if matches!(r.layer, 3 | 5 | 8) {
-            let area: f64 = r
-                .parts
-                .iter()
-                .map(|p| {
-                    let a: i128 = p
-                        .pts
-                        .iter()
-                        .zip(p.pts.iter().cycle().skip(1))
-                        .map(|(a, b)| a[0] as i128 * b[1] as i128 - a[1] as i128 * b[0] as i128)
-                        .sum();
-                    a.abs() as f64 * (if p.role == 1 { -0.5 } else { 0.5 }) * g.unit * g.unit
-                })
-                .sum();
+            let area = self.polygons[r.layer as usize].record(&r.parts, g.unit);
             let k = r.kind.to_string();
             f["area_m2"][&k] = json!(f["area_m2"][&k].as_f64().unwrap_or(0.) + area)
         }
@@ -313,6 +346,8 @@ impl Set {
 
     pub fn finish(mut self, out: &mut Value, selected: &[i8], g: &Grid) {
         let mut layers = json!({});
+        let tiles = out["tiles"].as_u64().unwrap();
+        let km2 = tiles as f64 * g.size * g.size / 1e6;
         for &l in selected {
             let k = LAYERS[l as usize];
             let input = std::mem::take(&mut self.inputs[l as usize]);
@@ -345,6 +380,15 @@ impl Set {
                 std::mem::take(&mut self.roads)
                     .finish(f, out["settings"]["segments"]["graph"] == true)
             }
+            if matches!(l, 3 | 5 | 8) {
+                let key = match l {
+                    3 => "water",
+                    5 => "green",
+                    _ => "land_use",
+                };
+                let tolerance = out["settings"]["tolerance_m"][key].as_f64().unwrap();
+                self.polygons[l as usize].finish(f, g.unit, km2, tolerance);
+            }
             if l == 5 {
                 f["forest_source"] = out["settings"]["green"]["forest_source"].clone();
                 f["land_cover_level"] = out["settings"]["green"]["land_cover_level"].clone()
@@ -357,11 +401,10 @@ impl Set {
             let audit = json!({"nodes":graph["nodes"],"edges":graph["edges"],"node_references":graph["references"],"nodes_on_grid_lines":graph["nodes_on_grid"]});
             self.figures["segments"]["in_tiles"]["graph"] = audit;
         }
-        let tiles = out["tiles"].as_u64().unwrap();
         let layout = &out["settings"]["tiles"];
         let estimate = Estimate {
             key: out["area"].as_str(),
-            km2: tiles as f64 * g.size * g.size / 1e6,
+            km2,
             tiles,
             chunks: self.records.len(),
             chunk: layout["chunk"].as_u64(),
@@ -527,5 +570,30 @@ impl Segments {
         h["ramp_vertices_inserted"] = json!(self.ramps);
         h["ramps_steeper_than_allowed"] = json!(self.forced.len());
         h["steeper_ramps"] = Value::Array(self.forced)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn polygon_area_counts_holes_and_detects_overflow() {
+        let mut totals = PolygonTotals::default();
+        let square = |min, max, role| Part {
+            role,
+            pts: vec![[min, min], [min, max], [max, max], [max, min]],
+        };
+        let area = totals.record(&[square(0, 1000, 0), square(100, 200, 1)], 1.);
+        assert_eq!(area, 990000.);
+        let mut figures = json!({});
+        totals.inputs = 1978000;
+        totals.finish(&mut figures, 1., 1., 0.);
+        assert_eq!(figures["areas_consistent"], false);
+        totals.finish(&mut figures, 1., 1., 1.);
+        assert_eq!(figures["areas_consistent"], true);
+        assert_eq!(figures["in_tiles"]["perimeter_km_in_tiles"], 4.4);
+        totals.finish(&mut figures, 1., 0.9, 1.);
+        assert_eq!(figures["areas_consistent"], false);
     }
 }
