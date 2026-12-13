@@ -1,8 +1,22 @@
-//! Interactive selections use the planner's strip grid, without a land filter.
+//! Local tile lists and streaming world selections share the planner's strip grid.
 use super::*;
 use sha2::{Digest, Sha256};
 pub type Tile = [i32; 3];
 const MAX_TILES: usize = 128;
+pub const EDGES: [u32; 7] = [1000, 2000, 4000, 8000, 12000, 16000, 20000];
+
+fn edge(body: &Value) -> Result<f64> {
+    let default = size()?;
+    let Some(v) = body.get("size_m") else {
+        return Ok(default);
+    };
+    let n = num(v)?;
+    ensure!(
+        n == default || EDGES.iter().any(|&e| e as f64 == n),
+        "unsupported world tile size"
+    );
+    Ok(n)
+}
 
 pub fn size() -> Result<f64> {
     let edge = num(&read_toml(Path::new("world.toml"))?["tiles"]["size_m"])?;
@@ -50,7 +64,15 @@ fn published(path: &Path, g: &Grid, t: Q) -> bool {
 
 fn destination(api: &Api, body: &Value) -> Result<PathBuf> {
     let dir = match body["baked_dir"].as_str() {
-        None | Some("") => api.data.join("baked"),
+        None | Some("") => {
+            let dir = api.data.join("baked");
+            let n = edge(body)?;
+            if n == size()? {
+                dir
+            } else {
+                dir.join(format!("world-{n}m"))
+            }
+        }
         Some(path) => PathBuf::from(path),
     };
     under(&api.data, &dir)?;
@@ -59,13 +81,13 @@ fn destination(api: &Api, body: &Value) -> Result<PathBuf> {
 }
 
 pub fn viewport(api: &Api, body: &Value) -> Result<Value> {
-    only(body, &["box", "baked_dir", "unit_m"])?;
+    only(body, &["box", "baked_dir", "unit_m", "size_m"])?;
     let [w, s, e, n]: [f64; 4] = serde_json::from_value(body["box"].clone())?;
     ensure!(
         -180. <= w && w < e && e <= 180. && -85.052 <= s && s < n && n <= 85.052,
         "invalid viewport"
     );
-    let edge = size()?;
+    let edge = edge(body)?;
     let mut cfg = read_toml(Path::new("bake.toml"))?;
     if let Some(unit) = body.get("unit_m") {
         cfg["format"]["unit_m"] = unit.clone();
@@ -74,7 +96,8 @@ pub fn viewport(api: &Api, body: &Value) -> Result<Value> {
     let baked = destination(api, body)?;
     let grid = Grid::new([0.5, 0.], Some(0), &cfg)?;
     let meta = pipeline::prior(&baked.join("grid"), &grid)?;
-    let mut result = json!({"size_m":edge,"limit":MAX_TILES,"zoom":false,"cells":[]});
+    let mut result =
+        json!({"size_m":edge,"limit":MAX_TILES,"zoom":false,"cells":[],"baked_dir":posix(&baked)});
     // Bound work before densification, including tall and narrow windows.
     let width = 112000. * (e - w) * 0f64.clamp(s, n).to_radians().cos() / edge;
     let height = 112000. * (n - s) / edge;
@@ -105,6 +128,9 @@ pub fn prepare(api: &Api, body: &Value) -> Result<preview::Prepared> {
         body,
         &[
             "world",
+            "mask",
+            "omit",
+            "again",
             "replace",
             "size_m",
             "baked_dir",
@@ -114,20 +140,44 @@ pub fn prepare(api: &Api, body: &Value) -> Result<preview::Prepared> {
             "options",
         ],
     )?;
+    let edge = edge(body)?;
+    ensure!(num(&body["size_m"])? == edge, "missing world tile size");
+    let (mut config, options) = config::resolve(&api.data, body, false)?;
+    let s = &mut config["bake"];
+    layout(s, edge)?;
+    let baked = destination(api, body)?;
+    if body.get("mask").is_some() {
+        let selection = world::regions::Mask::read(body, s)?;
+        let base = Grid::new([0.5, 0.], Some(0), s)?;
+        pipeline::prior(&baked.join("grid"), &base)?;
+        for k in selection.strips() {
+            under(&api.data, &baked.join("grid").join(k.to_string()))?;
+        }
+        ensure!(
+            body["replace"] == true,
+            "409 confirm regional bake and replacement of outdated tiles"
+        );
+        let key = format!(
+            "region-{}",
+            &web::sha(serde_json::to_string(body)?.as_bytes())[..16]
+        );
+        return Ok(preview::Prepared {
+            config,
+            options,
+            baked,
+            entries: vec![("selection".into(), key, json!({}))],
+            steps: vec!["world".into()],
+        });
+    }
+    ensure!(
+        body.get("omit").is_none() && body.get("again").is_none(),
+        "expected regional mask"
+    );
     let tiles: Vec<Tile> = serde_json::from_value(body["world"].clone())?;
     ensure!(
         (1..=MAX_TILES).contains(&tiles.len()),
         "select 1–{MAX_TILES} tiles"
     );
-    let edge = size()?;
-    ensure!(
-        num(&body["size_m"])? == edge,
-        "world grid changed, refresh the map"
-    );
-    let (mut config, options) = config::resolve(&api.data, body, false)?;
-    let s = &mut config["bake"];
-    layout(s, edge)?;
-    let baked = destination(api, body)?;
     let set: BTreeSet<_> = tiles.iter().copied().collect();
     let hash = Sha256::digest(serde_json::to_vec(&(edge, &set))?);
     let key = format!("world-{}", &format!("{hash:x}")[..20]);

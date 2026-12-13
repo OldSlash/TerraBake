@@ -34,6 +34,24 @@
 #panel .modes button[aria-pressed=true] { background: white; color: var(--accent); box-shadow: 0 1px 5px #20394920 }
 #panel .tools button[aria-pressed=true] { background: #ddf3ee; border-color: var(--accent); color: #07544a }
 #panel .tools button { padding: 7px 5px }
+#panel .fills { display: grid; grid-template-columns: auto auto 1fr 1fr; gap: 4px }
+#panel .fills button { padding: 6px; font-size: 12px }
+#panel #world-land { color: #07574f; background: #eef9f6 }
+#panel .fills + p { margin: 6px 0 14px; font-size: 12px }
+#panel .world-options {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) 50px; align-items: center;
+  gap: 9px 12px; padding: 12px 0; font-size: 13px; border-bottom: 1px solid var(--line);
+}
+#panel #world-size { grid-column: 2 / -1; font-weight: 600; padding: 5px 8px }
+#panel #world-brush { width: 100%; cursor: pointer }
+#panel .world-options output { text-align: right; font-variant-numeric: tabular-nums }
+#panel #world .choice { font-size: 13px }
+#brush-preview {
+  position: absolute; pointer-events: none; transform: translate(-50%,-50%);
+  border: 2px solid #2456db; border-radius: 50%; box-shadow: 0 0 0 1px white;
+  background: #2456db22;
+}
+#brush-preview.erase { border-color: #bf3044; background: #fff9 }
 #panel .grid-key { display: flex; gap: 6px 12px; flex-wrap: wrap; margin: 14px 0 8px; font-size: 12px }
 .grid-key b { display: inline-block; width: 16px; margin-right: 4px; border-radius: 4px; text-align: center; line-height: 16px; color: white; background: #2456db }
 .grid-key span:nth-child(2) b { background: #7652b5 }

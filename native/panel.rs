@@ -99,7 +99,7 @@ impl Api {
         json!(self.folders.iter().enumerate().map(|(i,p)|json!({"index":i,"path":posix(p),"writable":under(&self.data,p).is_ok()})).collect::<Vec<_>>())
     }
     fn info(&self) -> Value {
-        json!({"tool":"citybake","version":env!("CARGO_PKG_VERSION"),"server":"citybake serve","data_dir":posix(&self.data),"baked_dir":posix(&self.data.join("baked")),"area_folders":self.folders(),"settings_files":{"bake":"bake.toml","fetch":"fetch.toml","terrain":"terrain.toml","basemap":"basemap.toml"},"steps":STEPS,"basemap_step":BASE,"world_size_m":world_grid::size().ok()})
+        json!({"tool":"citybake","version":env!("CARGO_PKG_VERSION"),"server":"citybake serve","data_dir":posix(&self.data),"baked_dir":posix(&self.data.join("baked")),"area_folders":self.folders(),"settings_files":{"bake":"bake.toml","fetch":"fetch.toml","terrain":"terrain.toml","basemap":"basemap.toml"},"steps":STEPS,"basemap_step":BASE,"world_size_m":world_grid::size().ok(),"world_edges":world_grid::EDGES})
     }
     fn basemap(&self) -> Result<Value> {
         let mut out = json!({"basemap":null,"settings":null});
@@ -281,23 +281,28 @@ impl Api {
             )
         }
         let url = r.url().to_owned();
+        let method = r.method().as_str().to_owned();
+        ensure!(
+            r.body_length().unwrap_or(0) <= LIMIT,
+            "413 request too large"
+        );
+        let mut b = vec![];
+        if !get {
+            r.as_reader().take((LIMIT + 1) as u64).read_to_end(&mut b)?;
+        }
+        self.respond(&method, &url, &b)
+    }
+    fn respond(&self, method: &str, url: &str, b: &[u8]) -> Result<Answer> {
+        let get = matches!(method, "GET" | "HEAD");
+        ensure!(b.len() <= LIMIT, "413 request too large");
         let path = url.split('?').next().unwrap();
         if path == "/api" || path.starts_with("/api/") {
-            ensure!(
-                r.body_length().unwrap_or(0) <= LIMIT,
-                "413 request too large"
-            );
-            let mut b = vec![];
-            if !get {
-                r.as_reader().take((LIMIT + 1) as u64).read_to_end(&mut b)?;
-                ensure!(b.len() <= LIMIT, "413 request too large")
-            }
             let body = if b.is_empty() {
                 json!({})
             } else {
-                serde_json::from_slice(&b)?
+                serde_json::from_slice(b)?
             };
-            let result = self.route(if get { "GET" } else { r.method().as_str() }, &url, &body)?;
+            let result = self.route(if get { "GET" } else { method }, url, &body)?;
             return Ok(Answer::Json(result));
         }
         ensure!(get, "404 unknown route");
@@ -387,27 +392,7 @@ fn reply(req: Request, result: Result<Answer>) {
             );
             return;
         }
-        Err(e) => {
-            let msg = format!("{e:#}");
-            let (status, err) = msg
-                .split_once(' ')
-                .and_then(|(a, b)| {
-                    a.parse::<u16>()
-                        .ok()
-                        .filter(|n| matches!(n, 400 | 403 | 404 | 409 | 413 | 500))
-                        .map(|n| (n, b))
-                })
-                .unwrap_or((400, msg.as_str()));
-            let paths = config::SCHEMA["files"]
-                .as_object()
-                .unwrap()
-                .values()
-                .flat_map(|a| a.as_array().unwrap())
-                .filter_map(|f| f["path"].as_str())
-                .filter(|p| err.contains(p) || err.contains(p.split_once('.').unwrap().1))
-                .collect::<Vec<_>>();
-            (status, json!({"error":err,"paths":paths}))
-        }
+        Err(e) => error_response(e),
     };
     let _ = req.respond(
         Response::from_data(v.to_string())
@@ -417,13 +402,6 @@ fn reply(req: Request, result: Result<Answer>) {
     );
 }
 pub fn serve(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
-    serve_window(args, cancel, |_| Ok(None))
-}
-pub(super) fn serve_window(
-    args: &Args,
-    cancel: &AtomicBool,
-    open: impl FnOnce(std::net::SocketAddr) -> Result<Option<std::process::Child>>,
-) -> Result<Vec<u8>> {
     let bind = if args.bind == "localhost" {
         "127.0.0.1"
     } else {
@@ -460,21 +438,9 @@ pub(super) fn serve_window(
         jobs,
     };
     let result = (|| -> Result<()> {
-        let mut window = open(addr)?;
-        if window.is_none() {
-            println!("citybake serve: http://{addr}/viewer/index.html");
-            std::io::stdout().flush()?;
-        }
+        println!("citybake serve: http://{addr}/viewer/index.html");
+        std::io::stdout().flush()?;
         while !cancel.load(Ordering::Relaxed) {
-            if let Some(child) = &mut window
-                && let Some(status) = child.try_wait()?
-            {
-                ensure!(
-                    status.success(),
-                    "Map window closed unexpectedly ({status})"
-                );
-                break;
-            }
             if let Some(mut req) = server.recv_timeout(Duration::from_millis(100))? {
                 let response = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     api.http(&mut req, addr.port())
@@ -491,4 +457,86 @@ pub(super) fn serve_window(
     result?;
     check(cancel)?;
     Ok(vec![])
+}
+
+fn error_response(e: anyhow::Error) -> (u16, Value) {
+    let msg = format!("{e:#}");
+    let (status, err) = msg
+        .split_once(' ')
+        .and_then(|(a, b)| {
+            a.parse::<u16>()
+                .ok()
+                .filter(|n| matches!(n, 400 | 403 | 404 | 409 | 413 | 500))
+                .map(|n| (n, b))
+        })
+        .unwrap_or((400, msg.as_str()));
+    let paths = config::SCHEMA["files"]
+        .as_object()
+        .unwrap()
+        .values()
+        .flat_map(|a| a.as_array().unwrap())
+        .filter_map(|f| f["path"].as_str())
+        .filter(|p| err.contains(p) || err.contains(p.split_once('.').unwrap().1))
+        .collect::<Vec<_>>();
+    (status, json!({"error":err,"paths":paths}))
+}
+
+/// Direct adapter for the desktop webview. No listening socket or browser process.
+pub struct DesktopPanel {
+    api: Option<Api>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl DesktopPanel {
+    pub fn open() -> Result<Self> {
+        let data = under(Path::new(""), Path::new("data"))?;
+        fs::create_dir_all(under(&data, &data.join("baked"))?)?;
+        let folders = vec![PathBuf::from("areas"), data.join("areas-extra")];
+        let (jobs, worker) = jobs::Queue::new(&data)?;
+        Ok(Self {
+            api: Some(Api {
+                data,
+                folders,
+                jobs,
+            }),
+            worker: Some(worker),
+        })
+    }
+
+    pub fn request(&self, method: &str, url: &str, body: &[u8]) -> (u16, &'static str, Vec<u8>) {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.api.as_ref().unwrap().respond(method, url, body)
+        }))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("500 request failed")));
+        let (code, value) = match result {
+            Ok(Answer::Json(value)) => (200, value),
+            Ok(Answer::Listing(s)) => return (200, "text/html; charset=utf-8", s.into_bytes()),
+            Ok(Answer::File(mut f, mime)) => {
+                let mut bytes = Vec::new();
+                if method == "HEAD" {
+                    return (200, mime, bytes);
+                }
+                match f.read_to_end(&mut bytes) {
+                    Ok(_) => return (200, mime, bytes),
+                    Err(e) => error_response(e.into()),
+                }
+            }
+            Err(e) => error_response(e),
+        };
+        (
+            code,
+            "application/json; charset=utf-8",
+            value.to_string().into_bytes(),
+        )
+    }
+}
+impl Drop for DesktopPanel {
+    fn drop(&mut self) {
+        if let Some(api) = self.api.take() {
+            api.jobs.stop_all();
+        }
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
 }

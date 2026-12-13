@@ -62,14 +62,7 @@ mod web;
 mod world;
 use clap::Parser;
 
-/// Run the local server and own the lifetime of a dedicated desktop window.
-pub fn desktop(
-    open: impl FnOnce(std::net::SocketAddr) -> Result<std::process::Child>,
-) -> Result<()> {
-    let args = Args::try_parse_from(["worldmaps", "serve", "--port", "0"])?;
-    panel::serve_window(&args, &AtomicBool::new(false), |addr| open(addr).map(Some))?;
-    Ok(())
-}
+pub use panel::DesktopPanel;
 
 #[derive(Parser, Debug, Clone)]
 #[command(

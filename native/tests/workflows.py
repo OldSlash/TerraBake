@@ -62,7 +62,7 @@ def world(base):
     text = text.replace(
         "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v", base + "/v"
     )
-    text = text.replace('["ATA", "SYR", "IRQ"]', "[]").replace(
+    text = text.replace('["ATA", "SYR", "IRN"]', "[]").replace(
         "keep_free_gb = 50.0", "keep_free_gb = 0.0"
     )
     cfg.write_text(text, encoding="utf8")

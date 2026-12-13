@@ -14,13 +14,14 @@ Data: ODbL 1.0
 
 ## Portable Windows client
 
-Extract the Windows x64 desktop archive into a writable folder and open
-`worldmaps.exe`. Click a point and press **Bake area**, or use **World grid**
-to paint city tiles. **View maps** opens the Three.js viewer. The app uses
-installed Microsoft Edge and includes its own Natural Earth overview.
+Extract `releases/WorldMaps-Windows-x64.zip` to a writable folder and open
+`WorldMaps.exe`. Click a point and press **Bake area**, or use **World grid**
+to brush regions, cut holes and select a tile size. **View maps** opens the
+Three.js viewer. The Rust client uses the system WebView2 runtime and
+includes its own Natural Earth overview.
 New bakes can download gigabytes of source data. See the
 [quick start](native/START.md), [build instructions](docs/native.md) and
-[release decisions and test results](docs/reports/standalone-decisions.md).
+[release decisions and test results](docs/reports/world-studio-decisions.md).
 
 ## Native bake and Unity
 

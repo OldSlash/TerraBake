@@ -7,12 +7,16 @@ the local panel. Python remains available as a separate reference. The browser
 uses the existing JavaScript viewer with its independent reader.
 
 For the Windows desktop archive, extract the entire folder and follow
-[START.md](../native/START.md). Double-click `worldmaps.exe` to start the
-embedded Rust service on a free loopback port and open a dedicated installed
-Edge window with a temporary profile. Closing the window shuts down the
-queue. For windowless tests run `worldmaps.exe serve --port 0` with output
-redirected and use the printed loopback URL. Set a fixed port for interactive
-use without automatic window creation.
+[START.md](../native/START.md). Double-click `WorldMaps.exe`. The Rust launcher
+resolves the private runtime relative to the executable. Tao creates a native
+window. Wry uses the installed WebView2 Runtime and a profile under
+`runtime/data/webview`. Requests on the virtual `https://worldmaps.localhost`
+origin go directly to the Rust panel in process. Normal launch opens no TCP
+listener or external browser. Closing the window cancels work and releases
+the queue. A missing runtime, busy library or startup timeout is reported to
+the caller. Run `WorldMaps.exe --self-test` with redirected output for the
+hidden UI check. Only `WorldMaps.exe serve --port 0` or another explicit
+serve command starts the loopback service and prints a local URL.
 
 For the CLI and plugin distribution, unzip the entire folder to a writable location.
 Open PowerShell there and run `.\citybake-rs.exe serve`. Visit
@@ -42,16 +46,18 @@ Earth directory to the packaging script with `-Basemap`.
 
 ```powershell
 ./target/release/citybake-rs.exe fetch-basemap
+cargo build --manifest-path client/Cargo.toml --target-dir target --locked --release
+rustc --edition=2024 -O -C target-feature=+crt-static client/launcher.rs -o target/release/WorldMaps.exe
 ./tools/package-desktop.ps1
 ```
 
 The script creates a runnable folder next to
-`dist/WorldMaps-Windows-x64.zip`. Use `-Archive` to choose a new output
+`releases/WorldMaps-Windows-x64.zip`. Use `-Archive` to choose a new output
 filename. It reads the x64 CRT redistribution folder from Visual Studio
 or `-Runtime`. It keeps the required DLLs, settings, viewer, attribution
 and notices and omits the plugin, CLI and developer files. It checks
 the map hashes and bundles both scales as gzip streams with the source
-manifest under `licenses`. The viewer decompresses them locally.
+manifest under `runtime/licenses`. The viewer decompresses them locally.
 
 The downloader verifies SHA-256 digests for DuckDB 2.0.1, Shapely 2.2.0
 containing GEOS 3.14.1, and PyArrow 26.0.1 containing Arrow C++ and Parquet.
@@ -272,10 +278,11 @@ configurations, comparison commands and platform limits.
 
 ## Interactive world API
 
-The native server advertises `world_size_m` from `world.toml`. POST a JSON
+The native server advertises `world_size_m` from `world.toml` and supported
+edges in `world_edges`. POST a JSON
 `box` of west, south, east and north in degrees to `/api/world/grid`, optionally
-with `baked_dir` and `unit_m`. A distant view returns `zoom` to request a
-closer view. Each returned cell includes its strip, column and row in `id`,
+with `baked_dir`, `unit_m` and `size_m`. A distant view returns `zoom: true`
+to switch to overview editing. Each returned cell includes its strip, column and row in `id`,
 four corners, file presence and verified city coverage. The check reads the
 set, tile identity, stored groups and source table. The viewer clips the
 footprint to the owning longitude strip.
@@ -286,10 +293,27 @@ runs. A replacement requires `replace: true`. The worker fetches one bounding
 region per selection, then publishes one city tile per step. The step's
 `tile` identifies it in the log and history. Each step has its own snapshot
 and report. A repeated selection shares the raw cache. Choose force to fetch
-fresh input. An interactive batch supports up to 128 tiles in a region about
-110 km across. Use world plans for larger jobs and disk budgeting. Interactive
-jobs retain raw inputs. Grid mode, edge and disabled joining are fixed for
-these jobs. Point workflows retain terrain, joins and their own layout.
+fresh input. This local path retains raw inputs and supports up to 128 tiles
+within about 110 km. The panel switches to regional execution for larger jobs.
+
+For regional jobs add `mask`, `omit` and `replace: true`. The mask is 129,600
+bytes encoded as standard Base64. Each bit denotes one 0.25° geographic cell,
+least significant bit first, 1,440 columns west to east, 720 rows south to
+north, starting at (−180, −90). `world` adds exact tiles and `omit` subtracts
+them. Each list accepts up to 20,000 distinct addresses. The worker groups
+cells by longitude strip and four-degree band. It expands just one band
+at a time and splits it by the world planner's download budget. Temporary
+raw pieces are removed after publication. Progress records contain the
+current `block`, `phase`, `active` tiles, `finished` and total `bands`, tile
+count `done` and a `published` example per completed strip. Stop via the
+usual run endpoint. Repeating the request checks the release and output
+settings against existing files and skips matching work. Set `again: true`
+to force a rebake. Selecting a new release can invalidate prior tiles.
+
+Default output is `data/baked/grid` for the configured edge and
+`data/baked/world-<size_m>m/grid` for other edges. Incompatible output
+folders are rejected. Desktop paths are relative to `runtime`. Both
+world paths bake city data. Point workflows retain terrain and joins.
 
 The native static server lists directories under the configured data folder
 for the viewer to discover sets and tiles. Listings skip hidden dot names and

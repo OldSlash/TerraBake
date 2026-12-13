@@ -77,11 +77,12 @@ each piece in steps placed in the grid as they are done. [world.md](world.md).
 
 ## Parts
 
-The portable Windows client in [native/desktop.rs](../native/desktop.rs)
-starts the loopback panel and an isolated Edge application window. It
-uses the same native queue and Three.js viewer as the CLI. Interactive
-world bakes share a fetch across explicitly selected grid tiles and
-publish individual tiles through this queue.
+The portable Windows [launcher](../client/launcher.rs) loads a separate
+[Rust client](../client/src/lib.rs) from its runtime directory. Tao owns
+the window and Wry routes the embedded WebView2's private origin to the
+Rust panel in-process. The native queue and Three.js viewer are shared
+with the CLI. Small selections share a fetch. Regional bakes expand a
+compact selection progressively through the world planner and publisher.
 
 The Rust crate under `native/` runs acquisition, world scheduling, inspection,
 city and terrain baking, joins, file analysis and the loopback panel. Its CLI and

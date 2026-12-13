@@ -198,7 +198,8 @@ impl Queue {
             }
             files[file] = json!(posix(&dir.join(path)));
         }
-        for (folder, key, doc) in &p.entries {
+        let regional = body.get("mask").is_some();
+        for (folder, key, doc) in p.entries.iter().filter(|_| !regional) {
             let rel = Path::new(folder).join(format!("{key}.toml"));
             let target = root.join("areas").join(&rel);
             fs::create_dir_all(target.parent().unwrap())?;
@@ -210,6 +211,33 @@ impl Queue {
         }
         let mut commands = String::new();
         let mut steps = vec![];
+        if regional {
+            fs::copy("world.toml", root.join("world.toml"))?;
+            files["world"] = json!(posix(&dir.join("world.toml")));
+            let mut argv = vec![
+                "world".to_owned(),
+                "--data-dir".into(),
+                posix(&api.data),
+                "--baked-dir".into(),
+                posix(&p.baked),
+                "--world".into(),
+                posix(&dir.join("world.toml")),
+                "--settings".into(),
+                posix(&dir.join("bake.toml")),
+                "--fetch-settings".into(),
+                posix(&dir.join("fetch.toml")),
+            ];
+            argv.extend(config::option_args(&p.options, "fetch"));
+            argv.extend(config::option_args(&p.options, "bake"));
+            if body["again"] == true {
+                argv.push("--again".into());
+            }
+            commands.push_str("World selection saved in run.json");
+            steps.push(
+                json!({"step":"world","area":p.entries[0].1,"folder":"selection","command":commands,
+                "argv":argv,"state":"waiting","outputs":[],"reports":[],"tail":[]}),
+            );
+        }
         for step in STEPS
             .into_iter()
             .chain([BASE])
@@ -344,7 +372,23 @@ impl Task {
             let start = SystemTime::now();
             let res = Args::try_parse_from(std::iter::once("citybake-rs".to_owned()).chain(argv))
                 .map_err(|e| anyhow::anyhow!(e.to_string()))
-                .and_then(|a| run(&a, &self.cancel));
+                .and_then(|a| {
+                    if a.command != "world" {
+                        return run(&a, &self.cancel);
+                    }
+                    let request = self.record["request"].clone();
+                    let pool = rayon::ThreadPoolBuilder::new()
+                        .num_threads(a.workers)
+                        .build()?;
+                    let done = pool.install(|| {
+                        world::regions::bake(&a, &request, &self.cancel, |status| {
+                            self.record["progress"] = status;
+                            save(&self.folder, &self.record)
+                        })
+                    })?;
+                    self.record["progress"] = done.clone();
+                    output(done)
+                });
             let time = clock.elapsed().as_secs_f64();
             let ok = res.is_ok();
             let code = i32::from(!ok);
@@ -365,7 +409,15 @@ impl Task {
             step["state"] = json!(state);
             step["exit_code"] = json!(code);
             step["seconds"] = json!(analysis::round(time, 1));
-            if step["tile"].is_array() {
+            if step["step"] == "world" {
+                let published = self.record["progress"]["published"]
+                    .as_object()
+                    .into_iter()
+                    .flat_map(|m| m.keys())
+                    .map(|k| posix(&baked.join("grid").join(k)))
+                    .collect::<Vec<_>>();
+                self.record["steps"][i]["outputs"] = json!(published);
+            } else if step["tile"].is_array() {
                 if ok {
                     let tile = serde_json::from_value(step["tile"].clone())?;
                     let target = world_grid::city(&baked, tile);
@@ -385,7 +437,7 @@ impl Task {
                 collect(&self.data, &self.folder, &baked, step, start)?;
             }
             if !ok {
-                step["tail"] = json!(
+                self.record["steps"][i]["tail"] = json!(
                     body.lines()
                         .rev()
                         .take(20)

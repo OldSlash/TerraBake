@@ -3,12 +3,12 @@ param([string]$Output = "dist/citybake", [switch]$Desktop)
 $ErrorActionPreference = "Stop"
 New-Item -Force -ItemType Directory $Output | Out-Null
 $product = if ($Desktop) {
-    @("target/release/worldmaps.exe", "native/START.md")
+    @("target/release/worldmaps_client.dll")
 } else {
     @("target/release/citybake_native.dll", "target/release/citybake-rs.exe",
         "native/citybake.h", "native/unity/CityBake.cs", "native/USAGE.md")
 }
-foreach ($file in $product + @("bake.toml", "terrain.toml",
+foreach ($file in @($product) + @("bake.toml", "terrain.toml",
     "fetch.toml", "basemap.toml", "world.toml", ".tools/duckdb/duckdb.dll",
     "LICENSE", "THIRD-PARTY-NOTICES.md", "DATA-LICENSE.md")) {
     Copy-Item -LiteralPath $file -Destination $Output
@@ -31,20 +31,21 @@ foreach ($folder in @("areas", "viewer")) {
 }
 # Include notices from exactly the packages resolved for this target. This
 # includes build dependencies, so a source rebuild has the same inventory.
-$metadata = cargo metadata --locked --offline --format-version 1 --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json
+$manifest = if ($Desktop) { "client/Cargo.toml" } else { "Cargo.toml" }
+$metadata = cargo metadata --manifest-path $manifest --locked --offline --format-version 1 --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json
 if ($LASTEXITCODE) { throw "Cargo metadata failed. Build the release first." }
 $packages = $metadata.packages | Where-Object source | Sort-Object name, version
 # Verify runtime crates separately from build tools such as procedural macros.
 # Accept an OR choice when at least one option is on the project list. For
 # compound or unfamiliar expressions, require explicit review before staging.
-$runtime = cargo tree --locked --offline --target x86_64-pc-windows-msvc --prefix none --edges normal,no-proc-macro --format "{p}"
+$runtime = cargo tree --manifest-path $manifest --locked --offline --target x86_64-pc-windows-msvc --prefix none --edges normal,no-proc-macro --format "{p}"
 if ($LASTEXITCODE) { throw "Cannot inspect runtime dependencies" }
 $allowed = @('MIT', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', '0BSD', 'ISC', 'Zlib', 'CC0-1.0', 'PSF-2.0', 'MIT-CMU')
 foreach ($crate in ($runtime | Sort-Object -Unique)) {
     if ($crate -notmatch '^([^ ]+) v([^ ]+)') { throw "Cannot parse crate $crate" }
     $name = $Matches[1]
     $version = $Matches[2]
-    if ($name -eq 'citybake-native') { continue }
+    if ($name -in 'citybake-native', 'worldmaps-client') { continue }
     $record = $packages | Where-Object { $_.name -eq $name -and $_.version -eq $version }
     if (!$record -or !$record.license) { throw "Missing licence for $crate" }
     foreach ($part in ($record.license -split ' AND ')) {
@@ -67,6 +68,10 @@ foreach ($p in $packages) {
         Copy-Item -LiteralPath "$(Split-Path $arrow.manifest_path)/LICENSE.txt" -Destination $dest
         Get-Content -LiteralPath "$folder/src/lib.rs" -TotalCount 15 |
             Set-Content -LiteralPath "$dest/NOTICE.txt"
+    } elseif ($p.name -in 'webview2-com','webview2-com-sys','webview2-com-macros' -and !$texts) {
+        # The registry tarballs omit the repository-level notice. Its bytes match
+        # both revisions recorded in these packages' .cargo_vcs_info.json.
+        Copy-Item -LiteralPath 'client/webview2-rs-LICENSE.txt' -Destination $dest
     } elseif (!$texts) {
         throw "Missing license files for $($p.name)"
     }

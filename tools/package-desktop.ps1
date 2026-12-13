@@ -1,7 +1,7 @@
 # Build a clean desktop distribution. Never copy an existing data directory.
 param(
     [string]$Basemap = "data/basemap/natural-earth-5.1.2",
-    [string]$Archive = "dist/WorldMaps-Windows-x64.zip",
+    [string]$Archive = "releases/WorldMaps-Windows-x64.zip",
     [string]$Runtime
 )
 $ErrorActionPreference = "Stop"
@@ -22,8 +22,10 @@ if (!$Runtime) { throw "Specify -Runtime with the x64 Visual C++ redistributable
 if ([IO.Path]::GetExtension($Archive) -ne ".zip") { throw "Archive must have a .zip extension" }
 $staging = $Archive.Substring(0, $Archive.Length - 4)
 if (Test-Path -LiteralPath $staging) { throw "Choose a new staging path. Already exists: $staging" }
-$app = Join-Path $staging "WorldMaps"
+$app = Join-Path $staging "runtime"
 & "$PSScriptRoot/package-native.ps1" -Output $app -Desktop
+Copy-Item -LiteralPath "target/release/WorldMaps.exe" -Destination "$staging/WorldMaps.exe"
+Copy-Item -LiteralPath "native/START.md" -Destination $staging
 foreach ($dll in "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll") {
     Copy-Item -LiteralPath (Join-Path $Runtime $dll) -Destination $app
 }
@@ -48,10 +50,11 @@ foreach ($item in $manifest.files) {
     $item.sha256 = (Get-FileHash -LiteralPath $dest).Hash.ToLowerInvariant()
 }
 $manifest | ConvertTo-Json -Depth 30 | Set-Content -Encoding utf8 -LiteralPath "$map/manifest.json"
-foreach ($asset in "world.js", "panel.css", "mark.svg", "vendor/three/three.module.js") {
+foreach ($asset in "world.js", "regions.js", "world-land.bin", "panel.css", "mark.svg", "vendor/three/three.module.js") {
     if (!(Test-Path -LiteralPath "$app/viewer/$asset")) { throw "Missing viewer asset: $asset" }
 }
+if ((Get-Item -LiteralPath "$app/viewer/world-land.bin").Length -ne 129600) { throw "Invalid land preset" }
 $archivePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Archive)
-[IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path $staging).Path, $archivePath)
+[IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path $staging).Path, $archivePath, [IO.Compression.CompressionLevel]::Optimal, $true)
 Get-Item -LiteralPath $archivePath | Select-Object FullName, Length
 Get-FileHash -LiteralPath $archivePath

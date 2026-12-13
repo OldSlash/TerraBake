@@ -1,4 +1,5 @@
 //! Disk-backed world planning and incremental strip-grid execution.
+pub(super) mod regions;
 use super::*;
 use acquire::{Box4, Group, TYPES};
 use geos::{Geom, Geometry};
@@ -574,6 +575,15 @@ fn complete(
         && join::read_sources(&path, &h, None).is_ok()
 }
 fn execute(args: &Args, root: &Path, dir: &Path, cancel: &AtomicBool) -> Result<Value> {
+    execute_with(args, root, dir, cancel, |_, _, _| Ok(()))
+}
+fn execute_with(
+    args: &Args,
+    root: &Path,
+    dir: &Path,
+    cancel: &AtomicBool,
+    mut update: impl FnMut(&str, &[Tile], usize) -> Result<()>,
+) -> Result<Value> {
     ensure!(args.pieces != Some(0), "--pieces must be positive");
     let plan = read_json(&dir.join("plan.json"))?;
     let w = &plan["world"];
@@ -645,6 +655,7 @@ fn execute(args: &Args, root: &Path, dir: &Path, cancel: &AtomicBool) -> Result<
             }
             a.command = "fetch".into();
             a.settings = a.fetch_settings.clone();
+            update("fetch", &[], done)?;
             acquire::fetch(&a, &s, &[key.to_owned()], cancel)?;
             let mut chunks = vec![];
             for (g, ts) in grids(&area, &s)? {
@@ -660,6 +671,7 @@ fn execute(args: &Args, root: &Path, dir: &Path, cancel: &AtomicBool) -> Result<
             let mut job = a.clone();
             job.command = "bake".into();
             job.areas_dir = vec![tmp.path().to_owned()];
+            let mut current = ts.len() - missing.len();
             for group in chunks.chunks(step) {
                 let selected = group
                     .iter()
@@ -674,7 +686,9 @@ fn execute(args: &Args, root: &Path, dir: &Path, cancel: &AtomicBool) -> Result<
                     tmp.path().join(format!("{key}.toml")),
                     area_text(key, &selected),
                 )?;
+                update("bake", &selected, done + current)?;
                 pipeline::bake(&job, &s, key, cancel)?;
+                current += selected.len();
                 written += selected.len();
             }
             ensure!(
@@ -697,6 +711,7 @@ fn execute(args: &Args, root: &Path, dir: &Path, cancel: &AtomicBool) -> Result<
         }
         fs::write(marker, format!("{release}\n"))?;
         done += ts.len();
+        update("published", &ts, done)?;
         finished += 1;
     }
     Ok(json!({"tiles":plan["tiles"],"done":done,"baked":written,"pieces_done":finished}))

@@ -7,15 +7,19 @@ Let a Windows user open the local map, bake data and view results from a portabl
 ## Requirements
 
 ### Requirement: Portable map window
-The Windows distribution SHALL open a dedicated application window from its executable, serve the panel on loopback, and release the service when the window closes. It SHALL use an installed web engine and include an overview map, credits and native runtime files without requiring a terminal, Python, Node or a Rust installation.
+The Windows distribution SHALL open its own native window with an embedded system webview and display the local map on first launch without starting an external browser. It SHALL include its overview, credits and required native libraries in a separate client under releases. The desktop client SHALL work without a terminal, Python, Node or a Rust installation and release its queue when closed.
 
 #### Scenario: Launch from another directory
-- **WHEN** a user opens the executable in a writable unpacked folder
-- **THEN** the map opens with the shipped settings and a selectable point even before any network fetch
+- **WHEN** the user first opens the packaged executable from an unrelated working directory
+- **THEN** the independent window offers the map and point selection without a second launch or network access
 
 #### Scenario: Close and reopen
 - **WHEN** the application is closed and started again
 - **THEN** the user can return to the local run history and published maps
+
+#### Scenario: Startup error
+- **WHEN** the embedded view cannot start
+- **THEN** the application reports the failure and exits without leaving a background server
 
 ### Requirement: Browsable results
 The service SHALL provide the directory listings needed by the Three.js reader within the local data tree, keeping its path restrictions.

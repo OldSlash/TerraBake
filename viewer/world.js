@@ -1,6 +1,7 @@
 // The service owns the tile inventory. Projection here is only for picking and navigation.
 import { forwardOf, inverseOf } from './projection.js'
 import { pointAt, screenOf } from './basemap.js'
+import { regional, selected as includes, toggleTile } from './regions.js'
 
 const system = strip => ({
   projection: 'transverse-mercator', ellipsoid: 'WGS84', scale_factor: 1,
@@ -32,19 +33,24 @@ export function paint (grid, from, to, erase) {
     const key = cellAt(...pointAt(grid.view, x, y), grid.edge).join()
     const cell = grid.cells.get(key)
     if (!cell) continue
-    if (erase) grid.selection.delete(key)
-    else if (grid.selection.size < grid.limit) grid.selection.set(key, cell)
-    else if (!grid.selection.has(key)) grid.message = `Batch limit reached · ${grid.limit} tiles`
+    if (grid.mask) toggleTile(grid, cell, !erase)
+    else if (erase) grid.selection.delete(key)
+    else grid.selection.set(key, cell)
   }
 }
 
 export function worldRequest (grid, form, dir, replace) {
-  return { ...form.request(), baked_dir: dir.trim(), size_m: grid.edge, replace, world: [...grid.selection.values()].map(cell => cell.id) }
+  const body = { ...form.request(), baked_dir: dir.trim(), size_m: grid.edge, replace, world: [...grid.selection.values()].map(cell => cell.id) }
+  if (regional(grid)) Object.assign(body, {
+    mask: grid.mask.encode(), omit: [...grid.omit.values()].map(c => c.id), again: Boolean(grid.again)
+  })
+  return body
 }
 
 export function progress (run) {
   const tiles = new Map()
   if (run?.state !== 'waiting' && run?.state !== 'running') return tiles
+  for (const id of run.progress?.active || []) tiles.set(id.join(), 'active')
   for (const step of run.steps) {
     if (!step.tile) continue
     if (step.state === 'done' && run.state === 'running') tiles.set(step.tile.join(), 'done')
@@ -73,8 +79,8 @@ export function drawGrid (ctx, view, grid, stages) {
   ctx.textBaseline = 'middle'
   ctx.font = 'bold 16px system-ui'
   for (const [key, cell] of grid.cells) {
-    const selected = grid.selection.has(key)
-    const state = stages.get(key) || (selected ? 'selected' : cell.done ? 'done' : cell.exists ? 'damaged' : null)
+    const selected = includes(grid, cell)
+    const state = stages.get(key) || (grid.selection.has(key) ? 'selected' : cell.done ? 'done' : cell.exists ? 'damaged' : selected ? 'selected' : grid.queued?.covers(cell) && !grid.skipped.has(key) ? 'queued' : null)
     const colour = colours[state]
     const points = cell.corners.map(p => screenOf(view, ...p))
     const strip = cell.id[0]
@@ -97,7 +103,7 @@ export function drawGrid (ctx, view, grid, stages) {
       const x2 = Math.min(right, points[2][0])
       if (x2 - x1 > 21) {
         ctx.fillStyle = state === 'active' ? 'white' : colour
-        ctx.fillText(selected && cell.exists ? '↻' : signs[state], (x1 + x2) / 2, (points[0][1] + points[2][1]) / 2)
+        ctx.fillText(state === 'selected' && cell.exists ? '↻' : signs[state], (x1 + x2) / 2, (points[0][1] + points[2][1]) / 2)
       }
     }
     ctx.restore()

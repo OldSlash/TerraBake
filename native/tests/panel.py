@@ -1,5 +1,6 @@
 """Run the native loopback service from a copy of the package with no Python on PATH."""
 
+import base64
 import gzip
 import json
 import os
@@ -15,7 +16,10 @@ from urllib.request import Request, urlopen
 
 package, root, release = (Path(p).resolve() for p in sys.argv[1:])
 shutil.copytree(package, root)
-desktop = (root / "worldmaps.exe").exists()
+desktop = (root / "WorldMaps.exe").exists()
+exe = root / ("WorldMaps.exe" if desktop else "citybake-rs.exe")
+if desktop:
+    root = root / "runtime"
 env = {
     "PATH": os.environ["SystemRoot"] + r"\System32",
     "SystemRoot": os.environ["SystemRoot"],
@@ -58,7 +62,7 @@ def wait(name):
     raise AssertionError("job did not finish")
 
 
-def check_stop(req):
+def check_stop(req, regional=None):
     # Keep the first job inside a live request until both cancellations have
     # completed. A tiny local bake can finish publishing before stop arrives.
     seen, resume = threading.Event(), threading.Event()
@@ -72,9 +76,15 @@ def check_stop(req):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             options = {"fetch": {"catalog": f"http://127.0.0.1:{server.server_port}/catalog"}}
-            active = call("runs", {**req, "steps": ["fetch"], "options": options}, "POST")["run"]
+            job = regional if regional else {**req, "steps": ["fetch"]}
+            active = call("runs", {**job, "options": options}, "POST")["run"]
             assert seen.wait(5)
-            queued = call("runs", {**req, "steps": ["bake"]}, "POST")["run"]
+            queued_request = {**req, "steps": ["bake"]}
+            if regional:
+                # Exercise the whole planet through the real API, without downloading it.
+                all_cells = base64.b64encode(b"\xff" * 129600).decode()
+                queued_request = {**regional, "mask": all_cells, "omit": []}
+            queued = call("runs", queued_request, "POST")["run"]
             assert call("runs/" + queued)["state"] == "waiting"
             call("runs/" + queued + "/stop", {}, "POST")
             assert wait(queued)["state"] == "stopped"
@@ -141,6 +151,63 @@ def check_world(options):
     print("Sparse selection, published coverage, replacement, corruption and listings passed")
 
 
+def check_regions(options):
+    view = {"box": [139.75, 35.5, 140, 35.75], "size_m": 8000}
+    edges = call("info")["world_edges"]
+    assert edges == [1000, 2000, 4000, 8000, 12000, 16000, 20000]
+    dirs = set()
+    for size in edges:
+        grid = call("world/grid", {**view, "size_m": size}, "POST")
+        assert grid["size_m"] == size and grid["cells"]
+        dirs.add(grid["baked_dir"])
+    assert len(dirs) == len(edges)
+    cells = call("world/grid", view, "POST")["cells"]
+    omit = cells[len(cells) // 2]["id"]
+    mask = bytearray(129600)
+    for lon in [139.75, 141.25]:
+        bit = int((35.5 + 90) * 4) * 1440 + int((lon + 180) * 4)
+        mask[bit // 8] |= 1 << (bit % 8)
+    req = {
+        "mask": base64.b64encode(mask).decode(),
+        "world": [],
+        "omit": [omit],
+        "options": options,
+        "size_m": 8000,
+    }
+    call("runs", req, "POST", 409)
+    req["replace"] = True
+    call("runs", {**req, "mask": "bad"}, "POST", 400)
+    call("runs", {**req, "world": [omit]}, "POST", 400)
+    folder = root / "data/baked/world-8000m/grid"
+    previous = {}
+    for repeat in range(4):
+        if repeat == 3:
+            # Simulate a partially published selection in this disposable copy.
+            missing = next(iter(previous))
+            missing.rename(missing.with_suffix(".partial"))
+        run = call("runs", {**req, "again": repeat == 2}, "POST")
+        done = wait(run["run"])
+        assert done["state"] == "done", (done.get("error"), done["steps"])
+        progress = done["progress"]
+        assert progress["finished"] == progress["bands"] == 2
+        assert set(progress["published"]) == {"139", "141"}
+        assert len(done["steps"][0]["outputs"]) == 2
+        after = call("world/grid", view, "POST")["cells"]
+        assert [c["id"] for c in after if not c["done"]] == [omit]
+        files = {f: f.stat().st_mtime_ns for f in folder.glob("*/*.city.parquet")}
+        assert len(files) == progress["done"] > 2
+        if repeat == 1:
+            assert files == previous
+        if repeat == 2:
+            assert all(files[f] > previous[f] for f in previous)
+        if repeat == 3:
+            assert {f for f in previous if files[f] != previous[f]} == {missing}
+        previous = files
+    assert (root / "data/baked/grid/139").exists()
+    print("Regional selection with omission, resume and forced rebake passed", len(previous))
+    return req
+
+
 def exercise():
     with urlopen(base + "/viewer/index.html", timeout=10) as page:
         assert b"html" in page.read()
@@ -191,6 +258,7 @@ def exercise():
     assert wait(bad)["state"] == "failed"
     check_world(req["options"])
     check_stop(req)
+    check_stop(req, check_regions(req["options"]))
     call("presets/mine", {}, "DELETE")
     call("areas/1/test", {}, "DELETE")
     call("areas/1/test", status=404)
@@ -199,8 +267,9 @@ def exercise():
 
 
 with subprocess.Popen(
-    [root / ("worldmaps.exe" if desktop else "citybake-rs.exe"), "serve", "--port", "0"],
-    cwd=root.parent if desktop else root,
+    [exe, "serve", "--port", "0"],
+    creationflags=subprocess.CREATE_NO_WINDOW,
+    cwd=exe.parent.parent if desktop else root,
     env=env,
     stdout=subprocess.PIPE,
     stderr=subprocess.PIPE,

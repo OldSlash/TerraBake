@@ -1,0 +1,21 @@
+[package]
+name = "worldmaps-client"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+anyhow = "1"
+citybake-native = { path = ".." }
+clap = "4"
+tao = { version = "0.38", default-features = false, features = ["rwh_06"] }
+wry = { version = "0.58", default-features = false }
+# Match the native engine's IDN support and lockfile.
+idna_adapter = "=1.0.0"
+
+[profile.release]
+debug = "line-tables-only"

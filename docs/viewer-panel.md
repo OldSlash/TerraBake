@@ -16,19 +16,32 @@ or use the full settings form. **View maps** opens the Three.js file list.
 ## World grid
 
 With the [native service](native.md#interactive-world-api), switch to
-**World grid**. Click the overview to zoom in, or start from a point already
-chosen. Click a square to toggle it. Drag **Paint** to select tiles or
-**Erase** to remove them from the selection. Pan with the right button or
-the **Pan** tool. **Clear** affects only the selection.
+**World grid**. The initial **Land preset** selects land outside Antarctica,
+Iran and Syria using the [offline land rule](world.md#offline-panel-preset).
+Shared border and coastal cells are kept. **All Earth** includes oceans and
+both poles. **Clear** empties the selection without touching baked data.
+**Undo** restores up to twelve previous edits.
+
+Use **Paint** and **Erase** to brush the overview at its current scale.
+**Brush** sets the diameter in screen pixels. Each 0.25° cell touched by
+the selection contributes the tiles meeting it. The area in km² estimates
+geographic coverage before individual tile overrides. Move with right-drag
+or **Pan**. Use the wheel or zoom buttons to see the exact grid and toggle
+one square with **Tile**. The size selector sets the tile edge in kilometres
+(1, 2, 4, 8, 12, 16 or 20). Changing it keeps the overview selection and
+asks for confirmation before clearing edits made to individual squares.
+The default edge is 4 km. Each additional size gets a separate grid.
 
 Blue plus signs show selections, purple dots indicate waiting tiles,
 orange marks the running bake and green ticks indicate published tiles.
 A circular arrow marks a selected replacement. An exclamation mark flags
-a damaged file. Confirm replacement to rebake. History reopens the job at
-its selection and the result links position the camera on a finished tile.
-World jobs fetch city data for the selected region and publish only the
-selected tiles. The world settings supply the grid edge. Use Point for the
-five-step city and terrain workflow.
+a damaged file. Confirm replacement to rebake. A regional job uses one
+queue entry and colours the active and completed bands on the overview.
+It skips matching files by default. Use **Rebake matching tiles too** to
+replace them. Reopen a stopped job in **Run history** to recover its
+selection and size, check the bake settings and start it again. The result
+links position the 3D camera on a finished tile. World jobs publish city
+tiles. Use **Point** for the five-step city and terrain workflow.
 
 ## Panel behaviour
 

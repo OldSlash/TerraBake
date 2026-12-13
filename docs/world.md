@@ -19,6 +19,18 @@ time, and each piece is baked in steps placed in the grid as they are done.
   settings) of one piece, baked as one grid bake of a list of tiles and placed in the grid
   when done. A run stopped loses at most one step.
 
+## Offline panel preset
+
+The native panel ships `viewer/world-land.bin`, generated from the three
+Natural Earth 5.1.2 layers listed below. To rebuild it from a directory
+containing the unmodified GeoJSON files, run
+`./.venv/Scripts/python.exe tools/world_mask.py PATH` from the repository root.
+The generator verifies input digests, intersects land and island cells with
+the configured coast margin and removes cells meeting excluded countries
+unless they also meet an included country. The bitmap is fixed at build time.
+Rebuild it after changing the preset. See [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)
+and the [regional API](native.md#interactive-world-api).
+
 ## The plan
 
 `citybake world plan <name>` writes `data/world/plans/<name>/` and fetches no map data.
@@ -26,7 +38,7 @@ time, and each piece is baked in steps placed in the grid as they are done.
 - **Cells.** By default every cell of the world whose box, widened by `[cells]
   coast_margin_deg` (0.05°, because the outline is coarse at the coast), meets the land or
   the minor islands of the outline, unless the land it meets lies wholly in the excluded
-  countries (`[land] exclude`: Antarctica, Syria, Iraq). A cell holding land of another
+  countries (`[land] exclude`: Antarctica, Syria, Iran). A cell holding land of another
   country as well is taken whole. The outline is Natural Earth 5.1.2's `ne_10m_land`,
   `ne_10m_minor_islands` and `ne_10m_admin_0_countries`, downloaded once into
   `data/world/natural-earth-5.1.2/` with a manifest of their SHA-256; a country is named
