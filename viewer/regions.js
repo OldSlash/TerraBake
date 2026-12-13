@@ -7,6 +7,24 @@ const H = 720
 const clamp = (n, max) => Math.min(max - 1, Math.max(0, Math.floor(n)))
 const col = lon => clamp((lon + 180) * 4, W)
 const row = lat => clamp((lat + 90) * 4, H)
+const bounds = new WeakMap()
+
+// Inventory entries are immutable. Reuse their geographic extent across strokes.
+function cellBounds (cell) {
+  let result = bounds.get(cell)
+  if (!result) {
+    const xs = cell.corners.map(p => p[0])
+    const ys = cell.corners.map(p => p[1])
+    result = {
+      left: col(Math.max(cell.id[0], Math.min(...xs))),
+      right: col(Math.min(cell.id[0] + 1 - 1e-10, Math.max(...xs))),
+      bottom: row(Math.min(...ys)),
+      top: row(Math.max(...ys))
+    }
+    bounds.set(cell, result)
+  }
+  return result
+}
 
 export class Region {
   constructor (source = new Uint8Array(W * H / 8)) {
@@ -59,13 +77,10 @@ export class Region {
   }
 
   // At detail scale a geographic cell selects the grid squares that it meets.
-  covers ({ id, corners }, touched) {
-    if ((!touched && !this.count) || !corners) return false
-    const xs = corners.map(p => p[0])
-    const ys = corners.map(p => p[1])
-    const left = col(Math.max(id[0], Math.min(...xs)))
-    const right = col(Math.min(id[0] + 1 - 1e-10, Math.max(...xs)))
-    for (let y = row(Math.min(...ys)); y <= row(Math.max(...ys)); y++) {
+  covers (cell, touched) {
+    if ((!touched && !this.count) || !cell.corners) return false
+    const { left, right, bottom, top } = cellBounds(cell)
+    for (let y = bottom; y <= top; y++) {
       for (let x = left; x <= right; x++) {
         if (touched ? touched.has(y * W + x) : this.get(x, y)) return true
       }
@@ -121,7 +136,8 @@ export class Region {
     const left = screenOf(view, -180, 0)[0]
     ctx.save()
     ctx.imageSmoothingEnabled = false
-    for (let j = row(pointAt(view, 0, view.height)[1]); j <= row(pointAt(view, 0, 0)[1]); j++) {
+    const last = row(pointAt(view, 0, 0)[1])
+    for (let j = row(pointAt(view, 0, view.height)[1]); j <= last; j++) {
       const top = screenOf(view, 0, (j + 1) / 4 - 90)[1]
       const bottom = screenOf(view, 0, j / 4 - 90)[1]
       ctx.drawImage(this.bitmap, 0, H - 1 - j, W, 1, left, top, view.scale, bottom - top)
@@ -130,8 +146,7 @@ export class Region {
   }
 }
 
-export function selected (grid, cell) {
-  const key = cell.id.join()
+export function selected (grid, cell, key = cell.id.join()) {
   return grid.selection.has(key) || (!grid.omit?.has(key) && Boolean(grid.mask?.covers(cell)))
 }
 
@@ -152,23 +167,67 @@ export function regional (grid) {
   return Math.max(...xs) - Math.min(...xs) > 1 || Math.max(...ys) - Math.min(...ys) > 1
 }
 
+const projections = new WeakMap()
+
+// A fresh inventory has a fresh Map. Both picking and drawing use these screen coordinates.
+export function projectedStrips (cells, view) {
+  const previous = projections.get(cells)
+  if (previous?.view === view && previous.count === cells.size) return previous.strips
+  const strips = new Map()
+  for (const [key, cell] of cells) {
+    const strip = cell.id[0]
+    let group = strips.get(strip)
+    if (!group) {
+      const left = screenOf(view, strip, 0)[0]
+      const right = screenOf(view, strip + 1, 0)[0]
+      group = { left, right, tiles: [] }
+      strips.set(strip, group)
+    }
+    const points = cell.corners.map(c => screenOf(view, ...c))
+    const x = (points[0][0] + points[2][0]) / 2
+    const y = (points[0][1] + points[2][1]) / 2
+    const xs = points.map(p => p[0])
+    const ys = points.map(p => p[1])
+    group.tiles.push({
+      key, cell, points, x, y,
+      minX: Math.min(...xs) - 3, maxX: Math.max(...xs) + 3,
+      minY: Math.min(...ys) - 3, maxY: Math.max(...ys) + 3
+    })
+  }
+  projections.set(cells, { view, count: cells.size, strips })
+  return strips
+}
+
+function strokeTiles (grid, view, from, to, erase, radius, n) {
+  // Test the closest interpolated stamp once, even for a very long pointer jump.
+  const dx = to[0] - from[0]
+  const dy = to[1] - from[1]
+  const length2 = dx * dx + dy * dy
+  const left = Math.min(from[0], to[0]) - radius
+  const right = Math.max(from[0], to[0]) + radius
+  const top = Math.min(from[1], to[1]) - radius
+  const bottom = Math.max(from[1], to[1]) + radius
+  for (const group of projectedStrips(grid.cells, view).values()) {
+    for (const { cell, x, y } of group.tiles) {
+      if (x < left || x > right || y < top || y > bottom) continue
+      const along = length2 ? ((x - from[0]) * dx + (y - from[1]) * dy) / length2 : 0
+      const step = Math.min(n, Math.max(0, Math.round(n * along)))
+      if (Math.hypot(x - (from[0] + dx * step / n), y - (from[1] + dy * step / n)) <= radius) {
+        toggleTile(grid, cell, !erase)
+      }
+    }
+  }
+}
+
 export function strokeRegion (grid, view, from, to, erase) {
   const radius = grid.brush / 2
   const distance = Math.hypot(to[0] - from[0], to[1] - from[1])
   const n = Math.max(1, Math.ceil(distance / Math.max(1, radius / 2)))
-  const touched = grid.zoom && (grid.omit.size || grid.selection.size) ? new Set() : null
+  if (!grid.zoom) return strokeTiles(grid, view, from, to, erase, radius, n)
+  const touched = grid.omit.size || grid.selection.size ? new Set() : null
   for (let step = 0; step <= n; step++) {
     const p = from.map((v, i) => v + (to[i] - v) * step / n)
-    if (grid.zoom) {
-      grid.mask.stamp(view, p, radius, !erase, touched)
-    } else {
-      for (const cell of grid.cells.values()) {
-        const points = cell.corners.map(c => screenOf(view, ...c))
-        const x = (points[0][0] + points[2][0]) / 2
-        const y = (points[0][1] + points[2][1]) / 2
-        if (Math.hypot(x - p[0], y - p[1]) <= radius) toggleTile(grid, cell, !erase)
-      }
-    }
+    grid.mask.stamp(view, p, radius, !erase, touched)
   }
   if (touched) {
     for (const overrides of [grid.omit, grid.selection]) {

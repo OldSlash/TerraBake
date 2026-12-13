@@ -120,8 +120,11 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
     the credit is in every file's header and its notice, and the hash in
     `window.viewerState` and `shots.json`. The SHA-256 of the loaded city file is kept in
     `window.viewerState.sha256` for the tools.
-  - The counters: the box at the top shows the frame rate, draw calls, triangles and the
-    bytes of geometry uploaded.
+  - The counters show the frame rate during motion, draw calls, triangles and
+    the bytes of geometry uploaded. The viewer keeps the last frame on screen
+    while idle. Camera movement, keyboard flight, visibility switches, new tiles,
+    context restoration and resizing request another frame. The frame rate resets
+    after a pause. See the [interaction measurements](reports/map-performance.ru.md).
   - `?tiles=1` draws the loaded tiles' borders (a joined file's tile grid over its
     extent), each shared border once (`borderLines`), as one line mesh over the flat layers
     without writing depth, 0.05 m above the plane, or with terrain 0.3 m above the ground

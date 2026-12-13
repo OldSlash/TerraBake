@@ -97,7 +97,8 @@ tiles. Use **Point** for the five-step city and terrain workflow.
     GeoJSON needs no reader, and the 3D scene stays as it is. Every feature is projected
     once when loaded (`prepareKind`), each polygon or line part with its box; the files of
     1:50 million while the view is 2 000 km across or wider, those of 1:10 million below it,
-    loaded the first time they are needed (`FINE_BELOW_M`); culling by boxes (`cull`); the
+    loaded the first time they are needed (`FINE_BELOW_M`). The renderer culls by
+    bounding boxes (`cull`). Other operations include the
     point under a click (`pointAt`); places labelled by rank and then population
     (`keptLabels`), more of them the narrower the view (`rankLimit`: scale rank 1 above
     15 000 km across, up to rank 10 at 300 km or less), a label left out where it would
@@ -106,6 +107,20 @@ tiles. Use **Point** for the five-step city and terrain workflow.
     them in degrees (asked 300 ms after the last change of the area or the settings, so the
     page never computes tiles), the boxes of the other areas, and the point. three.js is
     not used for it.
+  - `map-layer.js` keeps an overview and a padded image for the current
+    scale. The panel transforms those images into the live Mercator view
+    during movement. Labels and hit testing stay at the current camera.
+    Zooming can temporarily soften geographic detail. A new render restores
+    native resolution when movement settles. A late result is used only if
+    it still covers the requested extent at the right resolution.
+  - `map-worker.js` decodes, projects and draws geography off the input
+    thread using `map-raster.js`. The same renderer works on a regular canvas
+    without a worker. Inspect `window.viewerState.panel.basemap.engine` to see
+    which path is active. The current view records completed raster counts
+    and whether it is settled. Geometry counts include the image margin.
+  - World selection is a separate layer. Grid drawing and brush sampling
+    share the projected tile corners. As the brush moves, only the rectangle
+    containing the changed tiles and their edges needs repainting.
   The panel holds the area (choose, point, outline, save or copy), the run (the steps, all
   five by default and in the server's order, the output folder, the check: tiles, chunks,
   the size warning, whether the newest fetch and terrain fetch cover the area with `force`

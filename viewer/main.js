@@ -387,11 +387,20 @@ function showLegend () {
   legend.hidden = false
 }
 
-function keyboardFlight (camera, controls, onMove) {
+function keyboardFlight (camera, controls, invalidate) {
   const held = new Set()
-  window.addEventListener('keydown', e => { held.add(e.key.toLowerCase()) })
-  window.addEventListener('keyup', e => { held.delete(e.key.toLowerCase()) })
   let last = performance.now()
+  window.addEventListener('keydown', e => {
+    const key = e.key.toLowerCase()
+    if (!['w', 'a', 's', 'd', 'e', 'q'].includes(key)) return
+    if (!held.size) last = performance.now()
+    held.add(key)
+    invalidate()
+  })
+  window.addEventListener('keyup', e => {
+    if (held.delete(e.key.toLowerCase()) && held.size) invalidate()
+  })
+  window.addEventListener('blur', () => held.clear())
   return () => {
     const now = performance.now()
     const dt = Math.min((now - last) / 1000, 0.1)
@@ -415,7 +424,8 @@ function keyboardFlight (camera, controls, onMove) {
     move.normalize().multiplyScalar(speed)
     camera.position.add(move)
     controls.target.add(new THREE.Vector3(move.x, 0, move.z))
-    onMove()
+    controls.update()
+    invalidate()
   }
 }
 
@@ -1092,6 +1102,7 @@ async function main () {
       map = nextMap
       chosenAt = target
       record()
+      invalidate()
     } catch (error) {
       fail(error)
     } finally {
@@ -1099,11 +1110,25 @@ async function main () {
     }
   }
 
-  const fly = keyboardFlight(camera, controls, () => controls.update())
+  // There is no damping or animation in this scene. Coalesce input into a
+  // single frame and keep the last rendered buffer while the map is still.
+  let pending = false
+  function invalidate () {
+    if (pending) return
+    pending = true
+    requestAnimationFrame(frame)
+  }
+  const fly = keyboardFlight(camera, controls, invalidate)
+  controls.addEventListener('change', invalidate)
+  $('classes').addEventListener('change', invalidate)
+  renderer.domElement.addEventListener('webglcontextrestored', invalidate)
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) invalidate() })
   let frames = 0
   let fpsStart = performance.now()
+  let lastDraw = fpsStart
   const counters = $('counters')
   function frame () {
+    pending = false
     fly()
     if (chosenAt && !loading) {
       const [cx, cy] = originM(origin)
@@ -1115,9 +1140,15 @@ async function main () {
     camera.far = Math.max(50000, distance * 20)
     camera.updateProjectionMatrix()
     renderer.render(scene, camera)
-    frames++
     const now = performance.now()
     let fps = state.counters.fps
+    if (now - lastDraw > 500) {
+      fpsStart = now
+      frames = 0
+      fps = null
+    }
+    lastDraw = now
+    frames++
     if (now - fpsStart > 500) {
       fps = Math.round(frames * 1000 / (now - fpsStart))
       frames = 0
@@ -1130,21 +1161,22 @@ async function main () {
       geometryBytes: map.geometryBytes
     }
     state.camera = { position: camera.position.toArray(), target: controls.target.toArray() }
-    counters.textContent = [
+    const text = [
       `fps ${params.still ? '–' : (fps ?? '…')}`,
       `draw calls ${state.counters.drawCalls}`,
       `triangles ${state.counters.triangles.toLocaleString('en-US')}`,
       `geometry ${(map.geometryBytes / 2 ** 20).toFixed(1)} MiB`
     ].join('  ·  ')
-    requestAnimationFrame(frame)
+    if (counters.textContent !== text) counters.textContent = text
   }
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight
     camera.updateProjectionMatrix()
     renderer.setSize(window.innerWidth, window.innerHeight)
+    invalidate()
   })
+  invalidate()
   requestAnimationFrame(() => {
-    frame()
     requestAnimationFrame(() => {
       state.state = 'ready'
       root.dataset.state = 'ready'

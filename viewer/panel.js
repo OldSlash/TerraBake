@@ -12,6 +12,7 @@ import { cellAt, centre, coverage, drawGrid, paint, progress, viewport, worldReq
 import { quickArea, newArea, areaFromEntry, areaFile, polygonFromGeoJSON, runOutputs, endedIn, runCommands, AreaError } from './area.js'
 import { panelSearch } from './params.js'
 import * as bm from './basemap.js'
+import { MapLayer, screenRect } from './map-layer.js'
 
 const CHECK_DELAY_MS = 300
 const POLL_MS = 1000
@@ -1173,7 +1174,8 @@ export async function showPanel (container, info, params, state) {
   }
 
   // ---------------------------------------------------------------- the base map
-  const ctx = canvas.getContext('2d')
+  const ctx = canvas.getContext('2d', { alpha: false })
+  const geography = new MapLayer(drawMap, fail)
   const layers = { '50m': null, '10m': null }
   let loadingFine = null
   let view = null
@@ -1190,17 +1192,10 @@ export async function showPanel (container, info, params, state) {
     return [r.width, r.height]
   }
 
-  async function loadScale (scale) {
+  async function loadScale (scale, initial) {
     const entry = P.basemap.scales.find(s => s.scale === scale)
     if (!entry) return null
-    const out = {}
-    await Promise.all(Object.entries(entry.files).map(async ([kind, path]) => {
-      const answer = await fetch('/' + path)
-      if (!answer.ok) throw new Error(`cannot load the base map file ${path}: HTTP ${answer.status}`)
-      const data = path.endsWith('.gz') ? new Response(answer.body.pipeThrough(new DecompressionStream('gzip'))) : answer
-      out[kind] = bm.prepareKind(await data.json(), kind)
-    }))
-    return out
+    return geography.load(entry, initial, window.devicePixelRatio || 1)
   }
 
   function fitArea () {
@@ -1232,7 +1227,8 @@ export async function showPanel (container, info, params, state) {
     mapStatus.hidden = true
     state.panel.basemap.present = true
     const [w, h] = size()
-    layers['50m'] = await loadScale('50m')
+    layers['50m'] = await loadScale('50m', bm.worldView(w, h))
+    state.panel.basemap.engine = geography.engine.worker ? 'worker' : 'canvas'
     view = P.area.point ? bm.fitBox([P.area.point.lon - 0.15, P.area.point.lat - 0.12, P.area.point.lon + 0.15, P.area.point.lat + 0.12], w, h, 0) : bm.worldView(w, h)
     drawMap()
     state.panel.basemap.coarse_ms = Math.round(performance.now() - started)
@@ -1258,9 +1254,9 @@ export async function showPanel (container, info, params, state) {
       if (!view || !layers['50m']) return
       const scale = bm.scaleFor(view)
       if (scale === '10m') ensureFine()
-      const shown = scale === '10m' && layers['10m'] ? layers['10m'] : layers['50m']
+      const shown = scale === '10m' && layers['10m'] ? '10m' : '50m'
       const a = P.check && P.check.ok ? P.check.area : null
-      const overlay = {
+      const overlay = grid.enabled ? {} : {
         outline: a ? a.outline : (P.area.outline.kind === 'polygon' && P.area.outline.polygon.length ? P.area.outline.polygon : null),
         closed: Boolean(a) || !P.polygonClick,
         squares: a ? a.grids.flatMap(g => g.squares) : [],
@@ -1268,7 +1264,8 @@ export async function showPanel (container, info, params, state) {
         others: P.areas.filter(e => e.box && !(e.folder === P.area.folder && e.key === P.area.key)).map(e => e.box),
         point: P.area.point
       }
-      const counts = bm.drawBasemap(ctx, view, shown, grid.enabled ? {} : overlay, text => ctx.measureText(text).width)
+      const { counts, settled } = geography.draw(ctx, view, shown, window.devicePixelRatio || 1)
+      counts.labels = bm.drawOverlay(ctx, view, layers[shown].places, overlay, text => ctx.measureText(text).width)
       if (grid.enabled) {
         requestGrid()
         const sameGrid = P.run?.request?.size_m === grid.edge && (P.run.request.baked_dir || '') === P.bakedDir.trim()
@@ -1280,7 +1277,13 @@ export async function showPanel (container, info, params, state) {
             const [x, y] = bm.screenOf(view, ...centre(cell.id, grid.edge))
             ctx.fillRect(x - 1, y - 1, 3, 3)
           }
-        } else drawGrid(ctx, view, sameGrid ? grid : { ...grid, queued: null }, gridStages())
+        } else if (grid.cells.size) {
+          grid.preview = drawGrid(ctx, view, sameGrid ? grid : { ...grid, queued: null }, gridStages())
+        } else if (grid.preview && grid.preview.view.scale === view.scale) {
+          // Keep the existing grid aligned during a drag. Only the newly
+          // returned inventory can be picked or submitted.
+          ctx.drawImage(grid.preview.image, ...screenRect(grid.preview.view, view))
+        }
       }
       if (!grid.enabled && P.polygonClick) {
         for (const [lon, lat] of P.area.outline.polygon || []) {
@@ -1290,8 +1293,9 @@ export async function showPanel (container, info, params, state) {
         }
       }
       const km = bm.viewWidthMetres(view) / 1000
-      replace(mapHint, `${km >= 100 ? Math.round(km) : km.toFixed(1)} km across  ·  Natural Earth  ·  ${grid.enabled ? 'Wheel to zoom' : 'Drag to pan, wheel to zoom'}`)
-      state.panel.basemap.view = { ...view, scale_files: scale === '10m' && layers['10m'] ? '10m' : '50m', counts }
+      const hint = `${km >= 100 ? Math.round(km) : km.toFixed(1)} km across  ·  Natural Earth  ·  ${grid.enabled ? 'Wheel to zoom' : 'Drag to pan, wheel to zoom'}`
+      if (mapHint.textContent !== hint) mapHint.textContent = hint
+      state.panel.basemap.view = { ...view, scale_files: shown, counts, settled, renders: geography.renders }
       if (!drawn) {
         drawn = true
         container.dataset.basemap = 'drawn'
@@ -1336,7 +1340,8 @@ export async function showPanel (container, info, params, state) {
   function reloadGrid () {
     clearTimeout(grid.timer)
     grid.view = null
-    grid.cells.clear()
+    grid.preview = null
+    grid.cells = new Map()
     grid.error = ''
     drawMap()
   }
@@ -1348,7 +1353,7 @@ export async function showPanel (container, info, params, state) {
     grid.view = current
     grid.message = 'Loading grid…'
     grid.zoom = bm.viewWidthMetres(view) > grid.edge * 80
-    grid.cells.clear()
+    grid.cells = new Map()
     refreshAction()
     clearTimeout(grid.timer)
     grid.timer = setTimeout(async () => {
@@ -1358,6 +1363,7 @@ export async function showPanel (container, info, params, state) {
         if (answer.size_m !== grid.edge) throw new Error('Tile size changed. Reload the panel.')
         grid.error = ''
         grid.zoom = answer.zoom
+        grid.preview = null
         grid.message = ''
         grid.limit = answer.limit
         for (const cell of answer.cells) {
@@ -1370,16 +1376,18 @@ export async function showPanel (container, info, params, state) {
         drawMap()
       } catch (e) {
         if (revision !== grid.revision || grid.view !== current) return
+        grid.preview = null
         grid.message = ''
         grid.error = e.message
         refreshAction()
+        drawMap()
       }
     }, 120)
   }
 
   let drag = null
   const local = e => {
-    const r = canvas.getBoundingClientRect()
+    const r = drag?.bounds || canvas.getBoundingClientRect()
     return [e.clientX - r.left, e.clientY - r.top]
   }
   canvas.addEventListener('contextmenu', e => e.preventDefault())
@@ -1387,7 +1395,7 @@ export async function showPanel (container, info, params, state) {
     if (!view || drag || !e.isPrimary) return
     if (e.isTrusted) canvas.setPointerCapture(e.pointerId)
     const xy = local(e)
-    drag = { xy, previous: xy, moved: false, view, id: e.pointerId, button: e.button }
+    drag = { xy, previous: xy, moved: false, view, id: e.pointerId, button: e.button, bounds: canvas.getBoundingClientRect() }
     if (grid.enabled && grid.tool !== 'Pan' && e.button === 0) {
       if (!grid.zoom && (grid.view !== view || !grid.cells.size)) return
       if (grid.tool === 'Tile') {
@@ -1411,13 +1419,21 @@ export async function showPanel (container, info, params, state) {
       stroke(xy)
     }
   })
-  function stroke (xy) {
+  function stroke (xy, moving = false) {
     P.problem = ''
     grid.message = ''
     strokeRegion(grid, view, drag.previous, xy, drag.erase)
     if (!grid.zoom) paint(grid, drag.previous, xy, drag.erase)
     drag.previous = xy
-    refreshAction()
+    if (moving) {
+      if (!drag.refresh) {
+        const current = drag
+        current.refresh = requestAnimationFrame(() => {
+          current.refresh = null
+          if (drag === current) refreshAction()
+        })
+      }
+    } else refreshAction()
     drawMap()
   }
   canvas.addEventListener('pointermove', e => {
@@ -1432,7 +1448,7 @@ export async function showPanel (container, info, params, state) {
         width: grid.brush + 'px', height: grid.brush + 'px' })
     }
     if (!drag || drag.id !== e.pointerId || drag.tile) return
-    if (drag.paint) return stroke(xy)
+    if (drag.paint) return stroke(xy, true)
     const dx = xy[0] - drag.xy[0]
     const dy = xy[1] - drag.xy[1]
     if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true
@@ -1471,6 +1487,7 @@ export async function showPanel (container, info, params, state) {
   }, { passive: false })
   window.addEventListener('resize', () => {
     if (!view) return
+    if (drag) drag.bounds = null
     const [w, h] = size()
     view = bm.clampView({ ...view, width: w, height: h })
     drawMap()

@@ -50,7 +50,8 @@ foreach ($item in $manifest.files) {
     $item.sha256 = (Get-FileHash -LiteralPath $dest).Hash.ToLowerInvariant()
 }
 $manifest | ConvertTo-Json -Depth 30 | Set-Content -Encoding utf8 -LiteralPath "$map/manifest.json"
-foreach ($asset in "world.js", "regions.js", "world-land.bin", "panel.css", "mark.svg", "vendor/three/three.module.js") {
+foreach ($asset in "world.js", "regions.js", "world-land.bin", "panel.css", "mark.svg",
+        "basemap.js", "map-worker.js", "map-layer.js", "map-raster.js", "vendor/three/three.module.js") {
     if (!(Test-Path -LiteralPath "$app/viewer/$asset")) { throw "Missing viewer asset: $asset" }
 }
 if ((Get-Item -LiteralPath "$app/viewer/world-land.bin").Length -ne 129600) { throw "Invalid land preset" }
