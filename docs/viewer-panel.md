@@ -2,6 +2,36 @@
 
 The page mode `?bake=1` that drives the bake server (see [bake-server.md](bake-server.md)).
 
+## Quick bake
+
+Pick a point and press **Bake area**. The panel checks the current selection,
+generates a new key and a coordinate label, saves the outline to a writable
+area folder, then queues the selected steps. A new point starts with a
+10 × 10 km rectangle, the shipped settings and all five steps. Existing
+unchanged areas reuse their key. Edits get a fresh key unless saved manually.
+Confirm replacement when the check finds existing output. Expand the rows
+below the main action to enter coordinates, change dimensions, choose steps
+or use the full settings form. **View maps** opens the Three.js file list.
+
+## World grid
+
+With the [native service](native.md#interactive-world-api), switch to
+**World grid**. Click the overview to zoom in, or start from a point already
+chosen. Click a square to toggle it. Drag **Paint** to select tiles or
+**Erase** to remove them from the selection. Pan with the right button or
+the **Pan** tool. **Clear** affects only the selection.
+
+Blue plus signs show selections, purple dots indicate waiting tiles,
+orange marks the running bake and green ticks indicate published tiles.
+A circular arrow marks a selected replacement. An exclamation mark flags
+a damaged file. Confirm replacement to rebake. History reopens the job at
+its selection and the result links position the camera on a finished tile.
+World jobs fetch city data for the selected region and publish only the
+selected tiles. The world settings supply the grid edge. Use Point for the
+five-step city and terrain workflow.
+
+## Panel behaviour
+
 - The bake panel (`?bake=1`), a page mode of its own like the folder list, drawn only when
   `GET /api/info` of the page's own server answers as `citybake serve` does; under another
   server `?bake=1` shows a message naming `citybake serve`, and with `?still=1` nothing of
@@ -14,7 +44,9 @@ The page mode `?bake=1` that drives the bake server (see [bake-server.md](bake-s
   `&anchor=<longitude>,<latitude>` (a point not yet saved) and `&run=<run>` (a run shown);
   `params.js` reads and writes them (`panelSearch`), the browser's back button and a reload
   reopen the same panel. The page's part is `panel.js` (plain DOM, no framework), the logic
-  four pure modules tested under Node:
+  pure modules tested under Node:
+  - `world.js` projects pointer positions into a longitude strip, interpolates
+    brush strokes, draws the cells returned by the service and overlays job state.
   - `point.js`: a point typed into two fields (latitude −90 to 90, longitude −180 to 180,
     each field refusing its own wrong value) or pasted: a pair latitude first as map sites
     copy it, with or without `°` and hemisphere letters, degrees with minutes and seconds,

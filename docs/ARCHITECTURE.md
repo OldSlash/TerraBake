@@ -77,6 +77,12 @@ each piece in steps placed in the grid as they are done. [world.md](world.md).
 
 ## Parts
 
+The portable Windows client in [native/desktop.rs](../native/desktop.rs)
+starts the loopback panel and an isolated Edge application window. It
+uses the same native queue and Three.js viewer as the CLI. Interactive
+world bakes share a fetch across explicitly selected grid tiles and
+publish individual tiles through this queue.
+
 The Rust crate under `native/` runs acquisition, world scheduling, inspection,
 city and terrain baking, joins, file analysis and the loopback panel. Its CLI and
 C ABI share the same implementation. The DLL owns background workers and

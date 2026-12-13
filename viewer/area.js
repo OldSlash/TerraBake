@@ -6,6 +6,15 @@ export class AreaError extends Error {}
 
 export const DEFAULT_SIZE_M = [10000, 10000]
 
+/** Use a fresh key for edits too, so quick baking never overwrites an area definition. */
+export function quickArea (area, folders, suffix) {
+  if (area.folder && !area.edited && !area.copyOf) return { folder: area.folder, key: area.key }
+  const folder = folders.find(f => f.writable)
+  if (!folder) throw new AreaError('No writable area folder is available.')
+  const label = area.point ? [area.point.lat, area.point.lon].map(n => n.toFixed(5)).join(', ') : 'Map area'
+  return { folder: folder.path, key: 'map-' + suffix, inline: areaFile(area, label), index: folder.index }
+}
+
 /** A new area around a point (or none yet): the rectangle of 10 000 × 10 000 m. */
 export function newArea (point = null) {
   return { folder: null, key: '', name: '', writable: true, original: null, edited: false, point, outline: { kind: 'rect', size_m: [...DEFAULT_SIZE_M] } }

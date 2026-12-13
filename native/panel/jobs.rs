@@ -171,7 +171,12 @@ impl Queue {
         )
     }
     pub fn submit(&self, api: &Api, body: &Value) -> Result<Value> {
-        let p = preview::prepare(api, body, false)?;
+        let world = body.get("world").is_some();
+        let p = if world {
+            world_grid::prepare(api, body)?
+        } else {
+            preview::prepare(api, body, false)?
+        };
         let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S").to_string();
         let name = (1..)
             .map(|i| format!("{stamp}-{i}"))
@@ -193,11 +198,15 @@ impl Queue {
             }
             files[file] = json!(posix(&dir.join(path)));
         }
-        for (folder, key, _) in &p.entries {
+        for (folder, key, doc) in &p.entries {
             let rel = Path::new(folder).join(format!("{key}.toml"));
             let target = root.join("areas").join(&rel);
             fs::create_dir_all(target.parent().unwrap())?;
-            fs::copy(&rel, target)?;
+            if world {
+                fs::write(target, toml::to_string(doc)?)?;
+            } else {
+                fs::copy(&rel, target)?;
+            }
         }
         let mut commands = String::new();
         let mut steps = vec![];
@@ -206,21 +215,35 @@ impl Queue {
             .chain([BASE])
             .filter(|k| p.steps.iter().any(|s| s == k))
         {
-            let mut refs = p
-                .entries
-                .iter()
-                .map(|(f, k, _)| (f.as_str(), k.as_str()))
-                .collect::<Vec<_>>();
-            if step == BASE {
-                refs.push(("", ""))
+            let mut refs = vec![];
+            if world && step == "bake" {
+                let (_, key, doc) = &p.entries[0];
+                for (index, tile) in doc["tiles"].as_array().unwrap().iter().enumerate() {
+                    let folder = format!("tile-{index}");
+                    let path = root.join("areas").join(&folder);
+                    fs::create_dir_all(&path)?;
+                    fs::write(
+                        path.join(format!("{key}.toml")),
+                        toml::to_string(&json!({"name":key,"tiles":[tile]}))?,
+                    )?;
+                    refs.push((folder, key.as_str(), Some(tile)));
+                }
+            } else if step == BASE {
+                refs.push((String::new(), "", None))
+            } else {
+                refs.extend(
+                    p.entries
+                        .iter()
+                        .map(|(f, k, _)| (f.clone(), k.as_str(), None)),
+                );
             }
-            for (folder, key) in refs {
+            for (folder, key, tile) in refs {
                 let mut argv = vec![step.to_owned()];
                 if step != BASE {
                     argv.extend([
                         key.to_owned(),
                         "--areas-dir".into(),
-                        posix(&dir.join("areas").join(folder)),
+                        posix(&dir.join("areas").join(&folder)),
                     ])
                 }
                 argv.extend(["--data-dir".into(), posix(&api.data)]);
@@ -262,12 +285,17 @@ impl Queue {
                 );
                 commands.push_str(&command);
                 commands.push('\n');
-                steps.push(json!({"step":step,"area":key,"folder":folder,"command":command,"argv":argv,"state":"waiting","started":null,"ended":null,"seconds":null,"exit_code":null,"outputs":[],"reports":[],"tail":[]}));
+                steps.push(json!({"tile":tile,"step":step,"area":key,"folder":folder,"command":command,"argv":argv,"state":"waiting","started":null,"ended":null,"seconds":null,"exit_code":null,"outputs":[],"reports":[],"tail":[]}));
             }
         }
         fs::write(root.join("commands.txt"), commands)?;
         fs::write(root.join("log.txt"), [])?;
-        let r = json!({"name":name,"state":"waiting","asked":web::now(),"started":null,"ended":null,"tool":format!("citybake-native {}",env!("CARGO_PKG_VERSION")),"request":body,"settings_files":files,"baked_dir":posix(&p.baked),"steps":steps});
+        let mut request = body.clone();
+        if world {
+            request["areas"] = json!([{"key":p.entries[0].1,"folder":"selection"}]);
+            request["steps"] = json!(p.steps);
+        }
+        let r = json!({"name":name,"state":"waiting","asked":web::now(),"started":null,"ended":null,"tool":format!("citybake-native {}",env!("CARGO_PKG_VERSION")),"request":request,"settings_files":files,"baked_dir":posix(&p.baked),"steps":steps});
         save(root, &r)?;
         web::publish(stage, &dir)?;
         let cancel = Arc::new(AtomicBool::new(false));
@@ -297,9 +325,18 @@ impl Task {
         self.record["started"] = json!(web::now());
         for i in 0..self.record["steps"].as_array().unwrap().len() {
             check(&self.cancel)?;
+            let baked = PathBuf::from(string(&self.record["baked_dir"])?);
+            let replace = self.record["request"]["replace"] == true;
             let step = &mut self.record["steps"][i];
             step["state"] = json!("running");
             step["started"] = json!(web::now());
+            if !replace && step["tile"].is_array() {
+                let tile = serde_json::from_value(step["tile"].clone())?;
+                ensure!(
+                    !world_grid::city(&baked, tile).exists(),
+                    "tile published while queued, confirm replacement"
+                );
+            }
             let argv: Vec<String> = serde_json::from_value(step["argv"].clone())?;
             writeln!(log, "$ {}", string(&step["command"])?)?;
             save(&self.folder, &self.record)?;
@@ -316,7 +353,6 @@ impl Task {
                 Err(e) => format!("{e:#}"),
             };
             writeln!(log, "{body}\n[exit {code} after {time:.1} s]")?;
-            let baked = PathBuf::from(string(&self.record["baked_dir"])?);
             let step = &mut self.record["steps"][i];
             let state = if ok {
                 "done"
@@ -329,7 +365,25 @@ impl Task {
             step["state"] = json!(state);
             step["exit_code"] = json!(code);
             step["seconds"] = json!(analysis::round(time, 1));
-            collect(&self.data, &self.folder, &baked, step, start)?;
+            if step["tile"].is_array() {
+                if ok {
+                    let tile = serde_json::from_value(step["tile"].clone())?;
+                    let target = world_grid::city(&baked, tile);
+                    ensure!(target.is_file(), "tile was not published");
+                    step["outputs"] = json!([posix(target.parent().unwrap())]);
+                    let report = self.folder.join("reports").join(format!("tile-{i}.json"));
+                    fs::create_dir_all(report.parent().unwrap())?;
+                    fs::copy(
+                        baked
+                            .join("grid")
+                            .join(format!("{}.report.json", string(&step["area"])?)),
+                        &report,
+                    )?;
+                    step["reports"] = json!([posix(&report)]);
+                }
+            } else {
+                collect(&self.data, &self.folder, &baked, step, start)?;
+            }
             if !ok {
                 step["tail"] = json!(
                     body.lines()

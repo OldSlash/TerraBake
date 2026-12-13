@@ -1,9 +1,14 @@
 # Stage the Windows x64 plugin with its replaceable GEOS runtime.
-param([string]$Output = "dist/citybake")
+param([string]$Output = "dist/citybake", [switch]$Desktop)
 $ErrorActionPreference = "Stop"
 New-Item -Force -ItemType Directory $Output | Out-Null
-foreach ($file in @("target/release/citybake_native.dll", "target/release/citybake-rs.exe",
-    "native/citybake.h", "native/unity/CityBake.cs", "native/USAGE.md", "bake.toml", "terrain.toml",
+$product = if ($Desktop) {
+    @("target/release/worldmaps.exe", "native/START.md")
+} else {
+    @("target/release/citybake_native.dll", "target/release/citybake-rs.exe",
+        "native/citybake.h", "native/unity/CityBake.cs", "native/USAGE.md")
+}
+foreach ($file in $product + @("bake.toml", "terrain.toml",
     "fetch.toml", "basemap.toml", "world.toml", ".tools/duckdb/duckdb.dll",
     "LICENSE", "THIRD-PARTY-NOTICES.md", "DATA-LICENSE.md")) {
     Copy-Item -LiteralPath $file -Destination $Output

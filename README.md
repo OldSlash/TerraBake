@@ -12,6 +12,16 @@ as Overture's attribution page words it, for example "© OpenStreetMap contribut
 Data: ODbL 1.0
 ```
 
+## Portable Windows client
+
+Extract the Windows x64 desktop archive into a writable folder and open
+`worldmaps.exe`. Click a point and press **Bake area**, or use **World grid**
+to paint city tiles. **View maps** opens the Three.js viewer. The app uses
+installed Microsoft Edge and includes its own Natural Earth overview.
+New bakes can download gigabytes of source data. See the
+[quick start](native/START.md), [build instructions](docs/native.md) and
+[release decisions and test results](docs/reports/standalone-decisions.md).
+
 ## Native bake and Unity
 
 The [Rust CLI and Unity plugin](docs/native.md) run the complete map workflow on

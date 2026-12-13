@@ -1,5 +1,6 @@
 """Run the native loopback service from a copy of the package with no Python on PATH."""
 
+import gzip
 import json
 import os
 import shutil
@@ -14,6 +15,7 @@ from urllib.request import Request, urlopen
 
 package, root, release = (Path(p).resolve() for p in sys.argv[1:])
 shutil.copytree(package, root)
+desktop = (root / "worldmaps.exe").exists()
 env = {
     "PATH": os.environ["SystemRoot"] + r"\System32",
     "SystemRoot": os.environ["SystemRoot"],
@@ -86,6 +88,59 @@ def check_stop(req):
             server.shutdown()
 
 
+def check_world(options):
+    box = [139.60, 35.60, 139.88, 35.82]
+    view = {"box": box}
+    cells = call("world/grid", view, "POST")["cells"]
+    assert cells and not any(c["done"] for c in cells)
+    assert call("world/grid", {"box": [-180, -80, 180, 80]}, "POST")["zoom"]
+    across = call("world/grid", {"box": [139.94, 35.6, 140.06, 35.8]}, "POST")
+    assert {cell["id"][0] for cell in across["cells"]} == {139, 140}
+    west = call("world/grid", {"box": [-71.2, -1.2, -71.1, -1.1]}, "POST")
+    assert all(c["id"][0] == -72 and c["id"][2] < 0 for c in west["cells"])
+    row = sorted(c["id"] for c in cells if c["id"][2] == cells[len(cells) // 2]["id"][2])
+    selected = [row[0], row[2]]
+    request = {"world": selected, "size_m": 4000, "options": options}
+    for bad in [[], [row[0], row[0]], [[139, 2**31 - 1, 0]], [[180, 0, 1]], [[0, 1, 0], row[0]]]:
+        call("runs", {**request, "world": bad}, "POST", 400)
+    call("runs", {**request, "size_m": 123}, "POST", 400)
+    too_many = [[139, 1, i] for i in range(129)]
+    assert "128" in call("runs", {**request, "world": too_many}, "POST", 400)["error"]
+    call("world/grid", {**view, "baked_dir": "../outside"}, "POST", 403)
+    for replace in [False, True]:
+        if replace:
+            call("runs", request, "POST", 409)
+        run = call("runs", {**request, "replace": replace}, "POST")
+        done = wait(run["run"])
+        assert done["state"] == "done", done
+        assert [s["tile"] for s in done["steps"][1:]] == selected
+        assert all(s["outputs"] and s["reports"] for s in done["steps"])
+        after = call("world/grid", view, "POST")["cells"]
+        assert sorted(c["id"] for c in after if c["done"]) == selected
+    with urlopen(base + "/data/baked/grid/139/") as listing:
+        html = listing.read().decode()
+        for tile in row:
+            assert (f"{tile[1]}_{tile[2]}.city.parquet" in html) == (tile in selected)
+    with urlopen(base + "/data/baked/test/tiles/") as listing:
+        assert listing.read().count(b'.city.parquet"') == 4
+    path = root / "data/baked/grid/139" / f"{row[0][1]}_{row[0][2]}.city.parquet"
+    retained = path.read_bytes()
+    single = {
+        **request,
+        "world": [row[2]],
+        "replace": True,
+        "changes": {"bake.buildings.min_area_m2": 12.0},
+    }
+    run = call("runs", single, "POST")
+    done = wait(run["run"])
+    assert done["state"] == "done" and len(done["steps"]) == 2
+    assert done["steps"][1]["tile"] == row[2] and path.read_bytes() == retained
+    path.write_bytes(b"damaged")
+    after = call("world/grid", view, "POST")["cells"]
+    assert [c["id"] for c in after if c["done"]] == [row[2]]
+    print("Sparse selection, published coverage, replacement, corruption and listings passed")
+
+
 def exercise():
     with urlopen(base + "/viewer/index.html", timeout=10) as page:
         assert b"html" in page.read()
@@ -94,6 +149,12 @@ def exercise():
     assert len(info["steps"]) == 5 and len(info["area_folders"]) == 2
     assert len(call("settings")["files"]["bake"]) > 10
     assert call("basemap")["settings"]["scales"]
+    if desktop:
+        scales = call("basemap")["basemap"]["scales"]
+        assert {scale["scale"] for scale in scales} == {"10m", "50m"}
+        for scale in scales:
+            with urlopen(base + "/" + scale["files"]["land"]) as response:
+                assert json.loads(gzip.decompress(response.read()))["features"]
     assert len(call("areas")["areas"]) >= 5
     assert call("areas/0/kamikochi")["anchor"] == [137.64, 36.26]
     area = {"name": "Test area", "anchor": [139.75, 35.68], "size_m": [2000, 2000]}
@@ -128,6 +189,7 @@ def exercise():
         "POST",
     )["run"]
     assert wait(bad)["state"] == "failed"
+    check_world(req["options"])
     check_stop(req)
     call("presets/mine", {}, "DELETE")
     call("areas/1/test", {}, "DELETE")
@@ -137,8 +199,8 @@ def exercise():
 
 
 with subprocess.Popen(
-    [root / "citybake-rs.exe", "serve", "--port", "0"],
-    cwd=root,
+    [root / ("worldmaps.exe" if desktop else "citybake-rs.exe"), "serve", "--port", "0"],
+    cwd=root.parent if desktop else root,
     env=env,
     stdout=subprocess.PIPE,
     stderr=subprocess.PIPE,

@@ -9,6 +9,7 @@ use web::string;
 mod config;
 mod jobs;
 mod preview;
+mod world_grid;
 const STEPS: [&str; 5] = ["fetch", "fetch-terrain", "bake", "bake-terrain", "join"];
 const BASE: &str = "fetch-basemap";
 const LIMIT: usize = 2_000_000;
@@ -98,7 +99,7 @@ impl Api {
         json!(self.folders.iter().enumerate().map(|(i,p)|json!({"index":i,"path":posix(p),"writable":under(&self.data,p).is_ok()})).collect::<Vec<_>>())
     }
     fn info(&self) -> Value {
-        json!({"tool":"citybake","version":env!("CARGO_PKG_VERSION"),"server":"citybake serve","data_dir":posix(&self.data),"baked_dir":posix(&self.data.join("baked")),"area_folders":self.folders(),"settings_files":{"bake":"bake.toml","fetch":"fetch.toml","terrain":"terrain.toml","basemap":"basemap.toml"},"steps":STEPS,"basemap_step":BASE})
+        json!({"tool":"citybake","version":env!("CARGO_PKG_VERSION"),"server":"citybake serve","data_dir":posix(&self.data),"baked_dir":posix(&self.data.join("baked")),"area_folders":self.folders(),"settings_files":{"bake":"bake.toml","fetch":"fetch.toml","terrain":"terrain.toml","basemap":"basemap.toml"},"steps":STEPS,"basemap_step":BASE,"world_size_m":world_grid::size().ok()})
     }
     fn basemap(&self) -> Result<Value> {
         let mut out = json!({"basemap":null,"settings":null});
@@ -234,6 +235,7 @@ impl Api {
                 fs::remove_file(p)?;
                 Ok(json!({"removed":k}))
             }
+            ("POST", ["world", "grid"]) => world_grid::viewport(self, body),
             ("POST", ["check"]) => preview::check_run(self, body),
             ("POST", ["runs"]) => self.jobs.submit(self, body),
             ("GET", ["runs"]) => Ok(self.jobs.list()),
@@ -324,6 +326,25 @@ impl Api {
                 ),
             "404 outside served content"
         );
+        if p.is_dir() && p.starts_with(&self.data) {
+            let mut listing = String::new();
+            for path in paths(&p) {
+                let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                if name.starts_with('.') || under(&self.data, &path).is_err() {
+                    continue;
+                }
+                let encoded = url::form_urlencoded::byte_serialize(name.as_bytes())
+                    .collect::<String>()
+                    .replace('+', "%20");
+                let suffix = if path.is_dir() { "/" } else { "" };
+                listing.push_str(&format!(
+                    "<a href=\"{encoded}{suffix}\">{encoded}{suffix}</a>\n"
+                ));
+            }
+            return Ok(Answer::Listing(listing));
+        }
         ensure!(p.is_file(), "404 no file");
         let mime = match p.extension().and_then(|s| s.to_str()).unwrap_or("") {
             "js" | "mjs" => "text/javascript",
@@ -341,6 +362,7 @@ impl Api {
     }
 }
 enum Answer {
+    Listing(String),
     Json(Value),
     File(fs::File, &'static str),
 }
@@ -349,6 +371,14 @@ fn reply(req: Request, result: Result<Answer>) {
     let cache = Header::from_bytes("Cache-Control", "no-store").unwrap();
     let (status, v) = match result {
         Ok(Answer::Json(v)) => (200, v),
+        Ok(Answer::Listing(html)) => {
+            let _ = req.respond(
+                Response::from_string(html)
+                    .with_header(content("text/html; charset=utf-8"))
+                    .with_header(cache),
+            );
+            return;
+        }
         Ok(Answer::File(f, mime)) => {
             let _ = req.respond(
                 Response::from_file(f)
@@ -387,6 +417,13 @@ fn reply(req: Request, result: Result<Answer>) {
     );
 }
 pub fn serve(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
+    serve_window(args, cancel, |_| Ok(None))
+}
+pub(super) fn serve_window(
+    args: &Args,
+    cancel: &AtomicBool,
+    open: impl FnOnce(std::net::SocketAddr) -> Result<Option<std::process::Child>>,
+) -> Result<Vec<u8>> {
     let bind = if args.bind == "localhost" {
         "127.0.0.1"
     } else {
@@ -405,6 +442,7 @@ pub fn serve(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
         under(Path::new(""), &path)
     };
     let data = relative(&args.data_dir)?;
+    fs::create_dir_all(under(&data, &data.join("baked"))?)?;
     let folders = if args.areas_dir.is_empty() {
         vec![PathBuf::from("areas"), data.join("areas-extra")]
     } else {
@@ -421,10 +459,22 @@ pub fn serve(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
         folders,
         jobs,
     };
-    println!("citybake serve: http://{addr}/viewer/index.html");
-    std::io::stdout().flush()?;
     let result = (|| -> Result<()> {
+        let mut window = open(addr)?;
+        if window.is_none() {
+            println!("citybake serve: http://{addr}/viewer/index.html");
+            std::io::stdout().flush()?;
+        }
         while !cancel.load(Ordering::Relaxed) {
+            if let Some(child) = &mut window
+                && let Some(status) = child.try_wait()?
+            {
+                ensure!(
+                    status.success(),
+                    "Map window closed unexpectedly ({status})"
+                );
+                break;
+            }
             if let Some(mut req) = server.recv_timeout(Duration::from_millis(100))? {
                 let response = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     api.http(&mut req, addr.port())

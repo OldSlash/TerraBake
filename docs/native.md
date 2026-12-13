@@ -6,7 +6,15 @@ inspection, world plans, city and terrain baking, joins, reading and serving
 the local panel. Python remains available as a separate reference. The browser
 uses the existing JavaScript viewer with its independent reader.
 
-For a prebuilt distribution, unzip the entire folder to a writable location.
+For the Windows desktop archive, extract the entire folder and follow
+[START.md](../native/START.md). Double-click `worldmaps.exe` to start the
+embedded Rust service on a free loopback port and open a dedicated installed
+Edge window with a temporary profile. Closing the window shuts down the
+queue. For windowless tests run `worldmaps.exe serve --port 0` with output
+redirected and use the printed loopback URL. Set a fixed port for interactive
+use without automatic window creation.
+
+For the CLI and plugin distribution, unzip the entire folder to a writable location.
 Open PowerShell there and run `.\citybake-rs.exe serve`. Visit
 [the viewer](http://127.0.0.1:8000/viewer/index.html) and open the panel.
 Keep the DLLs next to the executable. No Python, Node, Rust installation or
@@ -27,6 +35,23 @@ cargo fmt --check
 cargo clippy --locked --release --all-targets -- -D warnings
 ./tools/package-native.ps1
 ```
+
+To produce the separate desktop ZIP after the release build, use PowerShell
+7.5 or later. Acquire the base map once, or pass an existing full Natural
+Earth directory to the packaging script with `-Basemap`.
+
+```powershell
+./target/release/citybake-rs.exe fetch-basemap
+./tools/package-desktop.ps1
+```
+
+The script creates a runnable folder next to
+`dist/WorldMaps-Windows-x64.zip`. Use `-Archive` to choose a new output
+filename. It reads the x64 CRT redistribution folder from Visual Studio
+or `-Runtime`. It keeps the required DLLs, settings, viewer, attribution
+and notices and omits the plugin, CLI and developer files. It checks
+the map hashes and bundles both scales as gzip streams with the source
+manifest under `licenses`. The viewer decompresses them locally.
 
 The downloader verifies SHA-256 digests for DuckDB 2.0.1, Shapely 2.2.0
 containing GEOS 3.14.1, and PyArrow 26.0.1 containing Arrow C++ and Parquet.
@@ -244,3 +269,28 @@ after its write completes.
 
 See [measurements and verification](reports/native-workflows.md) for the exercised
 configurations, comparison commands and platform limits.
+
+## Interactive world API
+
+The native server advertises `world_size_m` from `world.toml`. POST a JSON
+`box` of west, south, east and north in degrees to `/api/world/grid`, optionally
+with `baked_dir` and `unit_m`. A distant view returns `zoom` to request a
+closer view. Each returned cell includes its strip, column and row in `id`,
+four corners, file presence and verified city coverage. The check reads the
+set, tile identity, stored groups and source table. The viewer clips the
+footprint to the owning longitude strip.
+
+POST `world` (an array of distinct tile triples) and `size_m` to `/api/runs`
+with optional settings, preset, command options and output path as for area
+runs. A replacement requires `replace: true`. The worker fetches one bounding
+region per selection, then publishes one city tile per step. The step's
+`tile` identifies it in the log and history. Each step has its own snapshot
+and report. A repeated selection shares the raw cache. Choose force to fetch
+fresh input. An interactive batch supports up to 128 tiles in a region about
+110 km across. Use world plans for larger jobs and disk budgeting. Interactive
+jobs retain raw inputs. Grid mode, edge and disabled joining are fixed for
+these jobs. Point workflows retain terrain, joins and their own layout.
+
+The native static server lists directories under the configured data folder
+for the viewer to discover sets and tiles. Listings skip hidden dot names and
+symlinks. File URLs stay subject to the same path and loopback checks.

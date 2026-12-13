@@ -3,6 +3,7 @@ name = "citybake-native"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+default-run = "citybake-rs"
 
 [lib]
 name = "citybake_native"
@@ -12,6 +13,10 @@ crate-type = ["cdylib", "rlib"]
 [[bin]]
 name = "citybake-rs"
 path = "native/main.rs"
+
+[[bin]]
+name = "worldmaps"
+path = "native/desktop.rs"
 
 [dependencies]
 anyhow = "1"

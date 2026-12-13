@@ -7,12 +7,15 @@
 
 import { FormModel, FormError, parseValue, providersText, spacingAdvice, finerAreas, zoomNote } from './form.js'
 import { parsePoint, parseLatitude, parseLongitude, formatPoint, checkLink, PointError } from './point.js'
-import { newArea, areaFromEntry, areaFile, polygonFromGeoJSON, runOutputs, endedIn, runCommands, AreaError } from './area.js'
+import { cellAt, centre, coverage, drawGrid, paint, progress, viewport, worldRequest } from './world.js'
+import { quickArea, newArea, areaFromEntry, areaFile, polygonFromGeoJSON, runOutputs, endedIn, runCommands, AreaError } from './area.js'
 import { panelSearch } from './params.js'
 import * as bm from './basemap.js'
 
 const CHECK_DELAY_MS = 300
 const POLL_MS = 1000
+// A cached 4 km city tile can finish in just 200 ms.
+const GRID_POLL_MS = 100
 const FINISHED = new Set(['done', 'failed', 'stopped', 'interrupted'])
 
 /** `GET /api/info` of the page's own server when it answers as `citybake serve` does, else
@@ -147,13 +150,50 @@ export async function showPanel (container, info, params, state) {
   const settingsSection = el('section', { id: 'panel-settings' })
   const runSection = el('section', { id: 'panel-run' })
   const runsSection = el('section', { id: 'panel-runs' })
+  const grid = {
+    enabled: false, edge: info.world_size_m, tool: 'Paint', limit: 128,
+    cells: new Map(), selection: new Map(), view: null, message: '', zoom: false
+  }
+  const fold = (title, child, open = false) => el('details', { class: 'fold', open }, el('summary', { text: title }), child)
+  const pointTab = el('button', { text: 'Point', onclick: () => mode(false) })
+  const worldTab = el('button', { text: 'World grid', onclick: () => mode(true) })
+  const tabs = el('div', { class: 'modes' }, pointTab, worldTab)
+  tabs.hidden = !grid.edge
+  const tools = el('div', { class: 'tools' }, ...['Paint', 'Erase', 'Pan'].map(tool =>
+    el('button', { text: tool, onclick: () => { grid.tool = tool; refreshAction() } })),
+  el('button', { text: 'Clear', onclick: () => { grid.selection.clear(); refreshAction(); drawMap() } }))
+  const legend = el('div', { class: 'grid-key' }, ...['Selected', 'Queued', 'Baking', 'Baked'].map((label, i) =>
+    el('span', {}, el('b', { text: ['+', '…', '●', '✓'][i] }), label)))
+  const worldBox = el('section', { id: 'world' }, tools, legend,
+    el('p', { class: 'note', text: 'Drag to paint. Click a selected tile to remove it. Right-drag to move the map.' }))
+  const title = el('h2')
+  const description = el('p')
+  const summary = el('div', { id: 'selection', 'aria-live': 'polite' })
+  const primary = el('button', { id: 'start', onclick: () => start().catch(fail) })
+  const alert = el('div', { class: 'error-line', role: 'alert' })
+  const result = el('section', { id: 'activity' })
+  const checks = fold('Steps & output', runSection)
+  const settingsFold = fold('Advanced settings', settingsSection)
+  const history = fold('Run history', runsSection)
+  const options = el('div', { id: 'options' }, areaSection, checks, settingsFold, history)
+  const intro = el('section', { id: 'intro' }, tabs, title, description, worldBox, summary, primary, alert)
   side.append(
-    el('header', { id: 'panel-head' }, el('h1', { text: 'Bake' }), el('a', { href: window.location.pathname, text: '← Maps' })),
-    areaSection,
-    runSection,
-    settingsSection,
-    runsSection
+    el('header', { id: 'panel-head' },
+      el('img', { src: './mark.svg', alt: '', width: 34, height: 34 }),
+      el('h1', { text: 'WorldMaps' }),
+      el('a', { href: window.location.pathname, text: 'View maps ↗' })),
+    intro, result, options
   )
+  const zoom = factor => {
+    if (!view) return
+    view = factor ? bm.zoomAt(view, view.width / 2, view.height / 2, factor) : bm.worldView(view.width, view.height)
+    drawMap()
+  }
+  const focus = el('button', { text: 'Zoom to selection', onclick: () => grid.enabled ? fitGrid() : fitArea() })
+  const coords = el('span')
+  mapBox.append(el('div', { class: 'map-top' }, focus, coords),
+    el('div', { class: 'map-zoom' }, ...[['+', 2, 'Zoom in'], ['−', 0.5, 'Zoom out'], ['◎', 0, 'Show world']].map(([text, factor, title]) =>
+      el('button', { title, 'aria-label': title, text, onclick: () => zoom(factor) }))))
 
   // ---------------------------------------------------------------- the address
   const address = () => panelSearch({
@@ -349,6 +389,7 @@ export async function showPanel (container, info, params, state) {
 
   function renderArea () {
     const a = P.area
+    const expanded = Array.from(areaSection.children, section => section.open)
     const select = el('select', { id: 'area-choice' },
       el('option', { value: '', text: '— a new area —', selected: !a.folder }),
       ...P.folders.map(f => el('optgroup', { label: `${f.path}/${f.writable ? '' : ' (read only)'}` },
@@ -367,12 +408,12 @@ export async function showPanel (container, info, params, state) {
     })
     const title = a.folder ? `${a.folder}/${a.key}${a.edited ? ' (changed, not saved)' : ''}${a.copyOf ? ` (a copy of ${a.copyOf})` : ''}` : 'A new area'
     replace(areaSection,
-      el('h2', { text: 'Area' }),
-      el('div', { class: 'row' }, el('label', { for: 'area-choice', text: 'Area' }), select),
-      el('div', { class: 'note', id: 'area-title', text: title }),
-      pointSection(),
-      outlineSection(),
-      saveSection())
+      fold('Coordinates & map link', pointSection(), expanded[0]),
+      fold('Size & outline', outlineSection(), expanded[1]),
+      fold('Saved areas', el('div', {},
+        el('div', { class: 'row' }, el('label', { for: 'area-choice', text: 'Area' }), select),
+        el('div', { class: 'note', id: 'area-title', text: title }),
+        saveSection()), expanded[2]))
     state.panel.area = { folder: a.folder, key: a.key, edited: a.edited, point: a.point, outline: a.outline }
   }
 
@@ -389,11 +430,17 @@ export async function showPanel (container, info, params, state) {
   // but a run cannot start on it
   function scheduleCheck () {
     P.stale = true
+    P.problem = ''
+    P.revision = (P.revision || 0) + 1
+    P.checking = false
     clearTimeout(P.timer)
+    if (grid.enabled) { reloadGrid(); refreshAction(); return }
+    refreshAction()
     P.timer = setTimeout(() => { runCheck().catch(fail) }, CHECK_DELAY_MS)
   }
 
   async function runCheck () {
+    const revision = P.revision
     let ref
     try {
       ref = areaRef()
@@ -410,14 +457,16 @@ export async function showPanel (container, info, params, state) {
     renderRun()
     try {
       const answer = await api('POST', 'check', runBody(ref))
+      if (revision !== P.revision) return
       P.check = { ok: true, area: answer.areas[0], answer }
       P.checkError = null
     } catch (e) {
       if (!(e instanceof ApiError)) throw e
+      if (revision !== P.revision) return
       P.check = null
       P.checkError = { error: e.message, paths: e.paths }
     } finally {
-      P.checking = false
+      if (revision === P.revision) P.checking = false
     }
     state.panel.check = P.check ? P.check.area : P.checkError
     renderRun()
@@ -443,6 +492,7 @@ export async function showPanel (container, info, params, state) {
         if (!(e instanceof FormError)) throw e
         errors.set(path, e.message)
         renderSettings()
+        refreshAction()
       }
     }
     const leftOut = f.may_be_left_out && f.kind !== 'number_table'
@@ -669,6 +719,7 @@ export async function showPanel (container, info, params, state) {
     const groups = []
     let file = null
     for (const g of P.form.groups()) {
+      if (grid.enabled && (g.file === 'terrain' || g.key === 'bake.output')) continue
       if (g.file !== file) {
         file = g.file
         groups.push(el('h3', { text: `${g.file}.toml` }))
@@ -679,7 +730,7 @@ export async function showPanel (container, info, params, state) {
       const details = el('details', { class: 'group', open, 'data-group': g.key },
         el('summary', {}, `[${g.table}]`, marked ? el('span', { class: 'mark mark-own', text: `${marked} marked` }) : null, refused ? el('span', { class: 'mark refused-mark', text: 'refused' }) : null,
           g.paths.some(p => P.form.view(p).source === 'own') ? el('button', { type: 'button', class: 'small reset', onclick: e => { e.preventDefault(); P.form.resetTable(g.key); afterForm(g.key) }, text: 'reset table' }) : null),
-        ...(open ? g.paths.map(p => fieldRow(p, refusal)) : []))
+        ...(open ? g.paths.filter(p => !grid.enabled || !['bake.tiles.mode', 'bake.tiles.size_m'].includes(p)).map(p => fieldRow(p, refusal)) : []))
       details.addEventListener('toggle', () => {
         if (details.open === openGroups.has(g.key)) return
         if (details.open) openGroups.add(g.key)
@@ -689,6 +740,7 @@ export async function showPanel (container, info, params, state) {
       groups.push(details)
     }
     const options = P.form.commands.map(command => {
+      if (grid.enabled && !['fetch', 'bake'].includes(command)) return null
       const list = (P.settings.options[command] || [])
       if (!list.length) return null
       const key = `options.${command}`
@@ -766,24 +818,97 @@ export async function showPanel (container, info, params, state) {
   }
 
   function canStart () {
-    if (P.run && !FINISHED.has(P.run.state)) return { ok: false, why: 'a run is on' }
-    if (!P.check || P.checkError || P.checking || P.stale) return { ok: false, why: P.checkError ? 'the check refused the run' : P.checking || P.stale ? 'checking…' : 'check the run first' }
-    if (!P.area.folder || P.area.edited || P.area.copyOf) return { ok: false, why: 'save the area first' }
-    if (!orderedSteps().length) return { ok: false, why: 'choose a step' }
-    if (P.check.area.replaces.length && !P.confirmed) return { ok: false, why: 'confirm the replacement first' }
+    if (P.submitting || (P.run && !FINISHED.has(P.run.state))) return { ok: false, why: 'Run in progress' }
+    if (errors.size) return { ok: false, why: [...errors.values()][0] }
+    if (grid.enabled) return { ok: grid.selection.size > 0 && !grid.error, why: grid.error || '' }
+    if (!orderedSteps().length) return { ok: false, why: 'Choose at least one step.' }
+    try { areaRef() } catch (e) { return { ok: false, why: e.message } }
     return { ok: true, why: '' }
   }
 
+  function gridStages () {
+    return progress((P.run?.request?.baked_dir || '') === P.bakedDir.trim() ? P.run : null)
+  }
+
+  function refreshAction () {
+    const world = grid.enabled
+    const go = canStart()
+    state.panel.start = go
+    state.panel.world = { enabled: world, cells: grid.cells.size, selected: [...grid.selection.keys()] }
+    primary.disabled = !go.ok
+    const count = grid.selection.size
+    const existing = [...grid.selection.values()].filter(c => c.exists).length
+    const ready = P.check && !P.stale && !P.checking && P.check.area
+    const area = P.area
+    const size = area.outline.size_m
+    primary.textContent = P.submitting ? 'Preparing…' : P.run && !FINISHED.has(P.run.state) ? 'Run in progress'
+      : world ? (count ? `${existing ? 'Rebake' : 'Bake'} ${count} tile${count === 1 ? '' : 's'}` : 'Bake tiles') : 'Bake area'
+    title.textContent = world ? 'Bake world tiles' : 'Bake an area'
+    description.textContent = world ? `${grid.edge / 1000} km tiles  ·  City data  ·  Shared grid` : 'Click the map or enter coordinates below.'
+    focus.hidden = world ? !(count || P.run?.request.world) : !P.area.point && !ready
+    if (world) {
+      const { published, damaged } = coverage(grid.cells, gridStages())
+      replace(summary, el('strong', { text: `${count} selected${existing ? ' · ' + existing + ' to replace' : ''}` }),
+        el('span', { text: grid.message || `${published} baked in view${damaged ? ' · ' + damaged + ' damaged (!)' : ''}` }))
+    } else {
+      const dimensions = size ? size.map(n => n / 1000).join(' × ') + ' km' : area.outline.kind
+      replace(summary, el('strong', { text: area.point ? formatPoint(area.point) : ready?.name || 'Choose a location' }),
+        el('span', { text: [dimensions, ready ? ready.tiles + ' tiles' : '', orderedSteps().length + ' steps'].filter(Boolean).join('  ·  ') }))
+    }
+    const refusal = !world && !P.stale && !P.checking && (area.point || area.outline.kind === 'box') && P.checkError
+    alert.textContent = P.problem || grid.error && world || (refusal && refusal.error) || (errors.size || !world && !orderedSteps().length ? go.why : '')
+    for (const button of tools.children) button.setAttribute('aria-pressed', String(button.textContent === grid.tool))
+    canvas.style.cursor = world && grid.tool === 'Pan' ? 'grab' : 'crosshair'
+  }
+
   async function start () {
-    const body = runBody({ folder: P.area.folder, key: P.area.key })
+    if (!canStart().ok) return
+    P.submitting = true
+    P.problem = ''
+    options.inert = true
+    mapBox.inert = true
+    tabs.inert = worldBox.inert = true
+    refreshAction()
     try {
+      let body
+      if (grid.enabled) {
+        const replace = [...grid.selection.values()].filter(c => c.exists).length
+        if (replace && !window.confirm(`Replace ${replace} existing city tile(s) in this selection?`)) return
+        body = worldRequest(grid, P.form, P.bakedDir, replace > 0)
+      } else {
+        const invalid = [...areaSection.querySelectorAll('.error-line')].find(n => n.textContent)
+        if (invalid) throw new AreaError(invalid.textContent)
+        const ref = quickArea(P.area, P.folders, Date.now().toString(36) + '-' + crypto.randomUUID().slice(0, 8))
+        if (ref.inline && P.areas.some(a => a.key === ref.key)) throw new AreaError('Area key is in use. Try again.')
+        body = runBody({ folder: ref.folder, key: ref.key })
+        const check = await api('POST', 'check', { ...body, areas: [ref.inline ? { key: ref.key, inline: ref.inline } : body.areas[0]] })
+        const { replaces } = check.areas[0]
+        const confirmed = P.confirmed && !P.stale && replaces.every(p => P.check?.area.replaces.includes(p))
+        if (replaces.length && !confirmed && !window.confirm('Replace these outputs?\n' + replaces.join('\n'))) return
+        if (ref.inline) {
+          const written = await api('PUT', `areas/${ref.index}/${ref.key}`, ref.inline)
+          P.areas.push(written)
+          P.area = areaFromEntry(written)
+          renderArea()
+          replaceAddress()
+        }
+      }
       const run = await api('POST', 'runs', body)
-      showRun(run.run, run)
+      if (grid.enabled) grid.selection.clear()
+      P.confirmed = false
+      await showRun(run.run, run)
     } catch (e) {
-      if (!(e instanceof ApiError)) throw e
-      P.checkError = { error: e.message, paths: e.paths }
-      renderRun()
-      renderSettings()
+      P.problem = e.message
+      if (e.paths?.length) {
+        P.checkError = { error: e.message, paths: e.paths }
+        settingsFold.open = true
+        renderSettings()
+      }
+      if (grid.enabled && e.status === 409) reloadGrid()
+    } finally {
+      P.submitting = false
+      options.inert = mapBox.inert = tabs.inert = worldBox.inert = false
+      refreshAction()
     }
   }
 
@@ -791,7 +916,7 @@ export async function showPanel (container, info, params, state) {
     const run = P.run
     if (!run) return null
     const stepRows = run.steps.map(s => el('tr', { class: `state-${s.state}` },
-      el('td', { text: s.step }), el('td', { text: s.area || '' }), el('td', { text: s.state }),
+      el('td', { text: s.step }), el('td', { text: s.tile ? s.tile.join(' / ') : run.request.world ? 'Selection' : s.area || '' }), el('td', { text: s.state }),
       el('td', { class: 'num', text: s.seconds === null || s.seconds === undefined ? '' : `${s.seconds} s` }),
       el('td', { class: 'num', text: s.exit_code === null || s.exit_code === undefined ? '' : String(s.exit_code) })))
     const ended = endedIn(run)
@@ -801,34 +926,41 @@ export async function showPanel (container, info, params, state) {
           : el('button', { type: 'button', id: 'stop', onclick: () => { P.stopAsked = true; renderRun() }, text: 'Stop' }))
       : null
     const outputs = FINISHED.has(run.state) ? runOutputs(run, path => P.terrainKnown.has(path)) : []
+    function outputLink (output) {
+      if (output.kind !== 'strip') return el('a', { href: output.link, title: output.path, text: output.kind === 'set' ? 'View tile set' : 'View joined map' })
+      const strip = Number(output.path.split('/').at(-1))
+      const tile = run.steps.find(s => s.tile?.[0] === strip && s.state === 'done')?.tile
+      const camera = tile ? `&cam=${centre(tile, run.request.size_m).join(',')},${run.request.size_m * 1.5},0,25` : ''
+      return el('a', { href: output.link + camera, title: output.path, text: `View strip ${strip} in 3D` })
+    }
     const log = el('pre', { id: 'run-log', text: P.log })
     setTimeout(() => { log.scrollTop = log.scrollHeight }, 0)
     return el('div', { class: 'block', id: 'run-view' },
       el('div', { class: 'row' }, el('strong', { text: `Run ${run.name}` }), el('span', { class: `run-state state-${run.state}`, id: 'run-state', text: run.state }), stop),
       ended ? el('div', { class: run.state === 'failed' ? 'error-line' : 'warning-line', id: 'run-ended', text: `${ended.state} in ${ended.step}${ended.area ? ` of ${ended.area}` : ''}` }) : null,
-      el('div', { class: 'note', text: `asked ${timeText(run.asked)}${run.started ? `, started ${timeText(run.started)}` : ''}${run.ended ? `, ended ${timeText(run.ended)}` : ''}${run.request && run.request.preset ? `, preset ${run.request.preset}` : ''}` }),
-      el('table', { class: 'steps' }, el('tr', {}, ...['step', 'area', 'state', 'time', 'exit'].map(h => el('th', { text: h }))), ...stepRows),
+      run.error ? el('div', { class: 'error-line', text: run.error }) : null,
+      run.request.world ? el('div', { class: 'progress' }, `${run.steps.filter(s => s.tile && s.state === 'done').length} of ${run.request.world.length} tiles baked`,
+        el('progress', { max: run.request.world.length, value: run.steps.filter(s => s.tile && s.state === 'done').length })) : null,
       outputs.length ? el('div', { id: 'run-outputs' }, el('strong', { text: 'Outputs' }), el('ul', {}, ...outputs.map(o => el('li', {},
-        el('a', { href: o.link, text: o.path }), o.terrainLink ? [' · ', el('a', { href: o.terrainLink, class: 'terrain', text: 'with terrain' })] : null)))) : null,
+        outputLink(o), o.terrainLink ? [' · ', el('a', { href: o.terrainLink, class: 'terrain', text: 'with terrain' })] : null)))) : null,
+      el('div', { class: 'note', text: `asked ${timeText(run.asked)}${run.started ? `, started ${timeText(run.started)}` : ''}${run.ended ? `, ended ${timeText(run.ended)}` : ''}${run.request && run.request.preset ? `, preset ${run.request.preset}` : ''}` }),
+      el('div', { class: 'steps-wrap' }, el('table', { class: 'steps' }, el('tr', {}, ...['step', 'area', 'state', 'time', 'exit'].map(h => el('th', { text: h }))), ...stepRows)),
       el('details', { id: 'run-commands' }, el('summary', {}, 'Commands ', el('button', { type: 'button', class: 'small', onclick: e => { e.preventDefault(); navigator.clipboard?.writeText(runCommands(run)) }, text: 'copy' })),
         el('pre', { class: 'commands', text: runCommands(run) })),
-      log)
+      el('details', { open: P.logOpen, ontoggle: e => { P.logOpen = e.target.open } }, el('summary', { text: 'Run log' }), log))
   }
 
   function renderRun () {
     const steps = P.info.steps.map(s => el('label', { class: 'choice' }, el('input', { type: 'checkbox', checked: P.steps.has(s), onchange: e => { if (e.target.checked) P.steps.add(s); else P.steps.delete(s); P.confirmed = false; renderRun(); scheduleCheck() } }), ` ${s}`))
     const baked = el('input', { id: 'baked-dir', type: 'text', size: 18, value: P.bakedDir, placeholder: P.info.baked_dir, spellcheck: 'false' })
     baked.addEventListener('change', () => { P.bakedDir = baked.value; P.confirmed = false; scheduleCheck() })
-    const go = canStart()
+    refreshAction()
     replace(runSection,
-      el('h2', { text: 'Run' }),
-      el('div', { class: 'row', id: 'run-steps' }, el('label', { text: 'Steps' }), ...steps),
+      grid.enabled ? null : el('div', { class: 'row', id: 'run-steps' }, el('label', { text: 'Steps' }), ...steps),
       el('div', { class: 'row' }, el('label', { for: 'baked-dir', text: 'Output' }), baked, el('span', { class: 'unit', text: 'under the data folder' })),
-      el('div', { class: 'row' }, el('button', { type: 'button', id: 'check', onclick: () => runCheck().catch(fail), text: 'Check' }),
-        el('button', { type: 'button', id: 'start', disabled: !go.ok, onclick: () => start().catch(fail), text: 'Start' }), go.ok ? null : el('span', { class: 'note', id: 'start-why', text: go.why })),
-      checkView(),
-      runView())
-    state.panel.start = go
+      grid.enabled ? null : el('button', { type: 'button', id: 'check', onclick: () => runCheck().catch(fail), text: 'Check' }),
+      grid.enabled ? null : checkView())
+    replace(result, runView())
   }
 
   // ---------------------------------------------------------------- runs
@@ -836,26 +968,41 @@ export async function showPanel (container, info, params, state) {
   async function showRun (name, data = null) {
     clearTimeout(P.poll)
     P.run = data || await api('GET', `runs/${name}`)
+    if (P.run.request.world && grid.edge) {
+      P.bakedDir = P.run.request.baked_dir || ''
+      if (!grid.enabled) mode(true)
+      if (!data) fitGrid()
+    }
     P.log = ''
     P.logFrom = 0
     P.stopAsked = false
     push()
-    await follow()
+    await follow(true)
   }
 
-  async function follow () {
+  async function follow (initial = false) {
     if (!P.run) return
     const name = P.run.name
     const [run, log] = await Promise.all([api('GET', `runs/${name}`), api('GET', `runs/${name}/log?from=${P.logFrom}`)])
     if (!P.run || P.run.name !== name) return
+    const changed = initial || P.run.state !== run.state || run.steps.some((s, i) => P.run.steps[i]?.state !== s.state)
     P.run = run
     P.log += log.text
     P.logFrom = log.next
-    if (FINISHED.has(run.state)) await probeTerrain(run)
-    state.panel.run = { name: run.name, state: run.state, steps: run.steps.map(s => ({ step: s.step, area: s.area, state: s.state, seconds: s.seconds, exit_code: s.exit_code })) }
-    renderRun()
+    if (FINISHED.has(run.state)) {
+      await probeTerrain(run)
+      if (grid.enabled) reloadGrid()
+    }
+    if (changed) drawMap()
+    state.panel.run = { name: run.name, state: run.state, steps: run.steps.map(s => ({ step: s.step, tile: s.tile, area: s.area, state: s.state, seconds: s.seconds, exit_code: s.exit_code })) }
+    if (initial || FINISHED.has(run.state)) renderRun()
+    else if (changed || log.text) {
+      refreshAction()
+      replace(result, runView())
+    }
     if (!FINISHED.has(run.state)) {
-      P.poll = setTimeout(() => { follow().catch(fail) }, POLL_MS)
+      const fast = grid.enabled && run.request.world && !document.hidden
+      P.poll = setTimeout(() => { follow().catch(fail) }, fast ? GRID_POLL_MS : POLL_MS)
     } else {
       P.runs = (await api('GET', 'runs')).runs
       renderRuns()
@@ -864,7 +1011,7 @@ export async function showPanel (container, info, params, state) {
         await loadBasemap()
       }
       // a fetch may now cover the area: its check again, when there is an area to check
-      if (run.steps.some(s => s.step === 'fetch' || s.step === 'fetch-terrain') && (P.area.point || P.area.outline.kind === 'box')) scheduleCheck()
+      if (!grid.enabled && run.steps.some(s => s.step === 'fetch' || s.step === 'fetch-terrain') && (P.area.point || P.area.outline.kind === 'box')) scheduleCheck()
     }
   }
 
@@ -872,8 +1019,11 @@ export async function showPanel (container, info, params, state) {
   // part, a strip of the grid when the grid's set.json has one and the strip's folder holds
   // terrain tiles, a joined file with its terrain file beside it
   async function probeTerrain (run) {
+    const seen = new Set()
     for (const step of run.steps) {
       for (const out of step.outputs || []) {
+        if (seen.has(out)) continue
+        seen.add(out)
         const strip = /^(.*\/grid)\/-?\d+$/.exec(out)
         if ((strip || /\/set\.json$/.test(out)) && !P.terrainKnown.has(out)) {
           try {
@@ -908,7 +1058,7 @@ export async function showPanel (container, info, params, state) {
     }
     P.stopAsked = false
     clearTimeout(P.poll)
-    await follow()
+    await follow(true)
   }
 
   function renderRuns () {
@@ -944,7 +1094,8 @@ export async function showPanel (container, info, params, state) {
     await Promise.all(Object.entries(entry.files).map(async ([kind, path]) => {
       const answer = await fetch('/' + path)
       if (!answer.ok) throw new Error(`cannot load the base map file ${path}: HTTP ${answer.status}`)
-      out[kind] = bm.prepareKind(JSON.parse(await answer.text()), kind)
+      const data = path.endsWith('.gz') ? new Response(answer.body.pipeThrough(new DecompressionStream('gzip'))) : answer
+      out[kind] = bm.prepareKind(await data.json(), kind)
     }))
     return out
   }
@@ -985,7 +1136,7 @@ export async function showPanel (container, info, params, state) {
   }
 
   function ensureFine () {
-    if (layers['10m'] || loadingFine || !P.basemap) return
+    if (layers['10m'] || loadingFine || !P.basemap?.scales.some(s => s.scale === '10m')) return
     const t0 = performance.now()
     loadingFine = loadScale('10m').then(fine => {
       layers['10m'] = fine
@@ -1014,8 +1165,12 @@ export async function showPanel (container, info, params, state) {
         others: P.areas.filter(e => e.box && !(e.folder === P.area.folder && e.key === P.area.key)).map(e => e.box),
         point: P.area.point
       }
-      const counts = bm.drawBasemap(ctx, view, shown, overlay, text => ctx.measureText(text).width)
-      if (P.polygonClick) {
+      const counts = bm.drawBasemap(ctx, view, shown, grid.enabled ? {} : overlay, text => ctx.measureText(text).width)
+      if (grid.enabled) {
+        requestGrid()
+        drawGrid(ctx, view, grid, gridStages())
+      }
+      if (!grid.enabled && P.polygonClick) {
         for (const [lon, lat] of P.area.outline.polygon || []) {
           const [sx, sy] = bm.screenOf(view, lon, lat)
           ctx.fillStyle = bm.COLOURS.outline
@@ -1023,7 +1178,7 @@ export async function showPanel (container, info, params, state) {
         }
       }
       const km = bm.viewWidthMetres(view) / 1000
-      replace(mapHint, `${km >= 100 ? Math.round(km) : km.toFixed(1)} km across · ${scale === '10m' && layers['10m'] ? '1:10 million' : '1:50 million'}${scale === '10m' && !layers['10m'] ? ' (loading 1:10 million…)' : ''} · drag to move, wheel to zoom, click ${P.polygonClick ? 'to add a polygon point' : 'to set the point'} · Natural Earth`)
+      replace(mapHint, `${km >= 100 ? Math.round(km) : km.toFixed(1)} km across  ·  Natural Earth  ·  ${grid.enabled ? 'Wheel to zoom' : 'Drag to pan, wheel to zoom'}`)
       state.panel.basemap.view = { ...view, scale_files: scale === '10m' && layers['10m'] ? '10m' : '50m', counts }
       if (!drawn) {
         drawn = true
@@ -1032,27 +1187,140 @@ export async function showPanel (container, info, params, state) {
     })
   }
 
+  function mode (world) {
+    clearTimeout(P.timer)
+    P.revision = (P.revision || 0) + 1
+    P.checking = false
+    grid.enabled = Boolean(world && grid.edge)
+    container.classList.toggle('world-mode', grid.enabled)
+    pointTab.setAttribute('aria-pressed', String(!grid.enabled))
+    worldTab.setAttribute('aria-pressed', String(grid.enabled))
+    worldBox.hidden = !grid.enabled
+    areaSection.hidden = grid.enabled
+    checks.querySelector('summary').textContent = grid.enabled ? 'Output folder' : 'Steps & output'
+    P.problem = ''
+    if (grid.enabled && P.area.point && view && bm.viewWidthMetres(view) > grid.edge * 40) zoomTo(P.area.point.lon, P.area.point.lat)
+    if (!grid.enabled && (P.area.point || P.area.outline.kind === 'box')) scheduleCheck()
+    renderSettings()
+    renderRun()
+    reloadGrid()
+  }
+
+  function zoomTo (lon, lat) {
+    const [cx, cy] = bm.toMercator(lon, lat)
+    const next = { ...view, cx, cy }
+    view = bm.clampView({ ...next, scale: next.scale * bm.viewWidthMetres(next) / (grid.edge * 14) })
+    drawMap()
+  }
+
+  function fitGrid () {
+    if (!view) return
+    const tiles = grid.selection.size ? [...grid.selection.values()].map(c => c.id) : P.run?.request.world
+    if (!tiles?.length) return
+    const points = tiles.flatMap(([k, i, j]) => [centre([k, i - 0.5, j - 0.5], grid.edge), centre([k, i + 0.5, j + 0.5], grid.edge)])
+    const xs = points.map(p => p[0])
+    const ys = points.map(p => p[1])
+    view = bm.fitBox([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], view.width, view.height, 0.35)
+    drawMap()
+  }
+
+  function reloadGrid () {
+    clearTimeout(grid.timer)
+    grid.view = null
+    grid.cells.clear()
+    grid.error = ''
+    drawMap()
+  }
+
+  function requestGrid () {
+    if (grid.view === view) return
+    const current = view
+    grid.view = current
+    grid.message = 'Loading grid…'
+    grid.zoom = false
+    grid.cells.clear()
+    refreshAction()
+    clearTimeout(grid.timer)
+    grid.timer = setTimeout(async () => {
+      try {
+        const answer = await api('POST', 'world/grid', { box: viewport(current), baked_dir: P.bakedDir.trim(), unit_m: P.form.view('bake.format.unit_m').value })
+        if (current !== grid.view || current !== view) return
+        if (answer.size_m !== grid.edge) throw new Error('Tile size changed. Reload the panel.')
+        grid.error = ''
+        grid.zoom = answer.zoom
+        grid.message = answer.zoom ? 'Click the map to zoom to the grid.' : ''
+        grid.limit = answer.limit
+        for (const cell of answer.cells) {
+          const key = cell.id.join()
+          grid.cells.set(key, cell)
+          if (grid.selection.has(key)) grid.selection.set(key, cell)
+        }
+        refreshAction()
+        drawMap()
+      } catch (e) {
+        if (grid.view !== current) return
+        grid.message = ''
+        grid.error = e.message
+        refreshAction()
+      }
+    }, 120)
+  }
+
   let drag = null
-  canvas.addEventListener('mousedown', e => {
-    drag = { x: e.clientX, y: e.clientY, moved: false, view }
+  const local = e => {
+    const r = canvas.getBoundingClientRect()
+    return [e.clientX - r.left, e.clientY - r.top]
+  }
+  canvas.addEventListener('contextmenu', e => e.preventDefault())
+  canvas.addEventListener('pointerdown', e => {
+    if (!view || drag || !e.isPrimary) return
+    canvas.setPointerCapture(e.pointerId)
+    const xy = local(e)
+    drag = { xy, previous: xy, moved: false, view, id: e.pointerId, button: e.button }
+    if (grid.enabled && grid.tool !== 'Pan' && e.button === 0 && grid.view === view && grid.cells.size) {
+      const key = cellAt(...bm.pointAt(view, ...xy), grid.edge).join()
+      drag.paint = true
+      drag.erase = grid.tool === 'Erase' || grid.selection.has(key)
+      stroke(xy)
+    }
   })
-  window.addEventListener('mousemove', e => {
-    if (!drag || !view) return
-    const dx = e.clientX - drag.x
-    const dy = e.clientY - drag.y
+  function stroke (xy) {
+    P.problem = ''
+    grid.message = ''
+    paint(grid, drag.previous, xy, drag.erase)
+    drag.previous = xy
+    refreshAction()
+    drawMap()
+  }
+  canvas.addEventListener('pointermove', e => {
+    if (!view) return
+    const xy = local(e)
+    const [lon, lat] = bm.pointAt(view, ...xy)
+    coords.textContent = Math.abs(lon) > 180 || Math.abs(lat) > bm.MAX_LAT ? '' : formatPoint({ lon, lat })
+    if (!drag || drag.id !== e.pointerId) return
+    if (drag.paint) return stroke(xy)
+    const dx = xy[0] - drag.xy[0]
+    const dy = xy[1] - drag.xy[1]
     if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true
     if (drag.moved) {
       view = bm.panBy(drag.view, dx, dy)
       drawMap()
     }
   })
-  window.addEventListener('mouseup', e => {
-    if (!drag) return
+  canvas.addEventListener('pointerleave', () => { coords.textContent = '' })
+  canvas.addEventListener('lostpointercapture', () => { drag = null })
+  canvas.addEventListener('pointerup', e => {
+    if (!drag || drag.id !== e.pointerId) return
     const was = drag
+    if (was.paint) stroke(local(e))
     drag = null
-    if (was.moved || !view || e.target !== canvas) return
-    const r = canvas.getBoundingClientRect()
-    const [lon, lat] = bm.pointAt(view, e.clientX - r.left, e.clientY - r.top)
+    if (was.paint || was.moved || was.button !== 0 || !view) return
+    const [lon, lat] = bm.pointAt(view, ...local(e))
+    if (Math.abs(lon) > 180 || Math.abs(lat) > bm.MAX_LAT) return
+    if (grid.enabled) {
+      if (grid.zoom || bm.viewWidthMetres(view) > grid.edge * 80) zoomTo(lon, lat)
+      return
+    }
     const a = P.area
     if (a.folder && !a.writable && !a.edited) return
     if (P.polygonClick && a.outline.kind === 'polygon') {
@@ -1064,7 +1332,7 @@ export async function showPanel (container, info, params, state) {
     }
   })
   canvas.addEventListener('wheel', e => {
-    if (!view) return
+    if (!view || drag) return
     e.preventDefault()
     const r = canvas.getBoundingClientRect()
     view = bm.zoomAt(view, e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.0015))
@@ -1079,12 +1347,12 @@ export async function showPanel (container, info, params, state) {
 
   // ---------------------------------------------------------------- start
   renderArea()
-  renderSettings()
-  renderRun()
+  mode(false)
   renderRuns()
   await loadBasemap()
   if (params.run) await showRun(params.run)
-  if (P.area.point || P.area.outline.kind === 'box') {
+  if (!grid.enabled && (P.area.point || P.area.outline.kind === 'box')) {
+    clearTimeout(P.timer)
     await runCheck()
     fitArea()
   }
