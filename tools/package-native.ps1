@@ -1,7 +1,15 @@
 # Stage the Windows x64 plugin with its replaceable GEOS runtime.
-param([string]$Output = "dist/citybake", [switch]$Desktop)
+param([string]$Output = "dist/citybake", [switch]$Desktop, [switch]$Reader)
 $ErrorActionPreference = "Stop"
+if ($Reader -and $Desktop) {throw "Choose one package"}
+if ($Reader -and !$PSBoundParameters.ContainsKey("Output")) {$Output="dist/reader"}
 New-Item -Force -ItemType Directory $Output | Out-Null
+if ($Reader) {
+    $files=@("target/release/worldmaps_reader.dll","reader/worldmaps_reader.h","reader/README.md","LICENSE","DATA-LICENSE.md")
+    if (Test-Path native/unity/MapReader.cs) {$files+="native/unity/MapReader.cs"}
+    Copy-Item -LiteralPath $files -Destination $Output
+    New-Item -Force -ItemType Directory "$Output/licenses" | Out-Null
+} else {
 $product = if ($Desktop) {
     @("target/release/worldmaps_client.dll")
 } else {
@@ -29,9 +37,10 @@ foreach ($folder in @("areas", "viewer")) {
         Copy-Item -LiteralPath $name -Destination $file
     }
 }
+}
 # Include notices from exactly the packages resolved for this target. This
 # includes build dependencies, so a source rebuild has the same inventory.
-$manifest = if ($Desktop) { "client/Cargo.toml" } else { "Cargo.toml" }
+$manifest = if ($Reader) { "reader/Cargo.toml" } elseif ($Desktop) { "client/Cargo.toml" } else { "Cargo.toml" }
 $metadata = cargo metadata --manifest-path $manifest --locked --offline --format-version 1 --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json
 if ($LASTEXITCODE) { throw "Cargo metadata failed. Build the release first." }
 $packages = $metadata.packages | Where-Object source | Sort-Object name, version
@@ -45,7 +54,7 @@ foreach ($crate in ($runtime | Sort-Object -Unique)) {
     if ($crate -notmatch '^([^ ]+) v([^ ]+)') { throw "Cannot parse crate $crate" }
     $name = $Matches[1]
     $version = $Matches[2]
-    if ($name -in 'citybake-native', 'worldmaps-client') { continue }
+    if ($name -in 'citybake-native', 'worldmaps-client', 'worldmaps-reader') { continue }
     $record = $packages | Where-Object { $_.name -eq $name -and $_.version -eq $version }
     if (!$record -or !$record.license) { throw "Missing licence for $crate" }
     foreach ($part in ($record.license -split ' AND ')) {

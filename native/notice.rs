@@ -186,6 +186,12 @@ file. A dataset may also be named in further source entries, for example for a h
             )
         } else {
             options["output"] = config["output"].clone();
+            if config["extras"]
+                .as_object()
+                .is_some_and(|m| m.values().any(|v| v == true))
+            {
+                options["extras"] = config["extras"].clone();
+            }
             (
                 format!(
                     "NOTICE for the tile set of {title}

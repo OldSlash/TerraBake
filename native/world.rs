@@ -368,7 +368,7 @@ fn footers(root: &Path, web: &Web<'_>, release: &str, source: &str) -> Result<In
             "{name}-{}.json",
             &web::sha(source.as_bytes())[..16]
         ));
-        let scan: acquire::Scan = if file.is_file() {
+        let scan: acquire::Scan = if !source.contains("://") && file.is_file() {
             serde_json::from_reader(std::io::BufReader::new(fs::File::open(file)?))?
         } else {
             let scan = acquire::scan(web, source, release, kind, &[], None)?;
@@ -535,7 +535,7 @@ fn plan(args: &Args, name: &str, root: &Path, dir: &Path, cancel: &AtomicBool) -
         && args.cells.is_none();
     let plan = json!({"name":name,"release":release,"source":args.source,"tile_m":edge,"cell_deg":w["cell_deg"],"cells":cells,"tiles":count,"km2":km2,"outline":outline,
  "choice":{"default_rule":default,"boxes":boxes,"countries":args.countries.iter().map(|c|c.to_uppercase()).collect::<Vec<_>>(),"cells_file":args.cells,"tiles_file":args.tiles,"skip_file":args.skip_tiles},
- "footer_bytes":planner.index.footer,"download_bytes":download,"estimate":{"low_bytes":low,"high_bytes":high,"basis":"bytes per km² of 4 km tiles of Kamikōchi and Bangkok"},"world":w,"tool":tool(),"made_at":web::now(),"pieces":pieces});
+ "transfer":web.transfer(),"footer_bytes":planner.index.footer,"download_bytes":download,"estimate":{"low_bytes":low,"high_bytes":high,"basis":"bytes per km² of 4 km tiles of Kamikōchi and Bangkok"},"world":w,"tool":tool(),"made_at":web::now(),"pieces":pieces});
     json_file(&folder.join("plan.json"), &plan)?;
     json_file(&folder.join("catalog.json"), &json!({"latest":release}))?;
     fs::write(folder.join("bake.toml"), text)?;
@@ -564,7 +564,18 @@ fn complete(
     let Ok((h, _)) = codec::inspect(data.into()) else {
         return false;
     };
+    use worldmaps_reader::extras;
+    let fields = extras::FIELDS.iter().enumerate().fold(0, |mask, (i, k)| {
+        if config["extras"][k] == true {
+            mask | (1 << i)
+        } else {
+            mask
+        }
+    });
     h["format"] == "citymap"
+        && (fields == 0
+            || extras::file(&h, &path.with_extension("extras.parquet"), extras::ALL)
+                .is_ok_and(|v| v.available == fields))
         && h["release"] == release
         && h["settings"] == *settings
         && h["tool"]["version"] == tool()["version"]

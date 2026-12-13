@@ -530,3 +530,56 @@ def test_second_run_of_one_data_folder_refused(tmp_path: Path) -> None:
     finally:
         held.close()
     hold_run_lock(world)  # free again once the other lets go
+
+
+def test_marked_extras_resume_and_publish(source: dict[str, Any], tmp_path: Path) -> None:
+    from tools.publish import publish
+
+    from citymap.extras import read_extras
+
+    w = make_world(tmp_path / "optional", source)
+    folder = plan_folder(w, "w")
+    bake = folder / "bake.toml"
+    settings_file(bake, tiles={"chunk": 1}, extras={"street_names": True})
+    run_plan("w", world_dir=w, keep_raw=True, log=quiet)
+    companions = sorted((w / "baked/grid/135").glob("*.extras.parquet"))
+    assert len(companions) == 6
+    original = companions[0].read_bytes()
+    companions[0].write_bytes(original[:-10])
+    root = tmp_path / "snapshots"
+    with pytest.raises(CliError):
+        publish(root, "world1", world=w, plan="w")
+    assert run_plan("w", world_dir=w, log=quiet)["baked"] == 1
+    assert companions[0].read_bytes() == original
+    settings_file(bake, tiles={"chunk": 1}, extras={"street_names": True, "facade_material": True})
+    assert run_plan("w", world_dir=w, log=quiet)["baked"] == 6
+    tile = companions[0].with_name(companions[0].name.replace(".extras.", ".city."))
+    assert read_extras(read_city(tile).header, companions[0])["available"] == [
+        "street_names",
+        "facade_material",
+    ]
+    inventory = (w / "baked/grid/set.json").read_bytes()
+    dest = publish(root, "world1", world=w, plan="w")
+    assert len(list(dest.rglob("*.city.parquet"))) == 6
+    assert (w / "baked/grid/set.json").read_bytes() == inventory
+    assert "tiles" not in json.loads(inventory)
+    settings_file(bake, tiles={"chunk": 1})
+    assert run_plan("w", world_dir=w, log=quiet)["baked"] == 0
+
+    # The outer ends of the bridge are open. Move its shared interior cut.
+    from citymap import city_bytes
+
+    grid = TileGrid.grid(135, TILE_M, UNIT_M)
+    x, y = grid.units(*([v] for v in Place(ANCHOR).at(600, 0)))
+    column = int(grid.tile_of(x, y)[0][0])
+    south = min(t for t in TILES if t[1] == column)
+    bridge = city_path(w / "baked", south)
+    city = read_city(bridge)
+    segments = city.layers["segments"]
+    border = (south[2] + 1) * grid.edge
+    assert (segments.y == border).any()
+    segments.x = segments.x.copy()
+    segments.x[segments.y == border] += 9
+    bridge.write_bytes(city_bytes(city.header, list(city.layers.values())))
+    with pytest.raises(CliError, match="seam"):
+        publish(root, "bad_seams", world=w, plan="w")

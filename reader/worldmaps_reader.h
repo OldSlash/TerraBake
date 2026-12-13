@@ -1,0 +1,23 @@
+#pragma once
+#include <stdint.h>
+#include <stddef.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+uint32_t wm_abi_version(void);
+/* Returns the supported optional fields, or -1 for an incompatible snapshot. */
+int32_t wm_snapshot(const uint8_t* manifest, size_t length, const uint8_t* id, size_t id_length);
+/* All inputs copied before return. path selects UTF-8 paths (1) or buffers (0).
+ * Layer code k uses bit k-1. Zero reads metadata. A zero handle means failure.
+ * Poll states: -1 unknown, 0 running, 1 ready, 2 error, 3 cancelled.
+ * Release only terminal handles. Result layout is described in README.md. */
+uint64_t wm_start(const uint8_t* input, size_t length, int32_t path, uint32_t mask,
+                  const uint8_t* extras, size_t extra_length, uint32_t fields);
+int32_t wm_poll(uint64_t id);
+int32_t wm_cancel(uint64_t id);
+uint64_t wm_size(uint64_t id);
+size_t wm_copy(uint64_t id, uint64_t offset, uint8_t* dst, size_t capacity);
+int32_t wm_release(uint64_t id);
+#ifdef __cplusplus
+}
+#endif

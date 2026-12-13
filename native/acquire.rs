@@ -100,11 +100,14 @@ struct Page {
 struct Object {
     key: String,
     size: u64,
+    #[serde(default, rename = "ETag")]
+    etag: String,
 }
 struct File {
     key: String,
     size: u64,
     remote: bool,
+    tag: Option<String>,
 }
 fn list(web: &Web<'_>, source: &str, suffix: &str) -> Result<Vec<File>> {
     let mut files = vec![];
@@ -150,6 +153,10 @@ fn list(web: &Web<'_>, source: &str, suffix: &str) -> Result<Vec<File>> {
                         key: format!("{base}{}", item.key),
                         size: item.size,
                         remote: true,
+                        tag: (item.etag.starts_with('"')
+                            && item.etag.ends_with('"')
+                            && item.etag.len() > 2)
+                            .then_some(item.etag),
                     })
                 }
             }
@@ -169,6 +176,7 @@ fn list(web: &Web<'_>, source: &str, suffix: &str) -> Result<Vec<File>> {
                     size: p.metadata()?.len(),
                     key: p.to_string_lossy().into_owned(),
                     remote: false,
+                    tag: None,
                 })
             }
         }
@@ -178,15 +186,20 @@ fn list(web: &Web<'_>, source: &str, suffix: &str) -> Result<Vec<File>> {
     Ok(files)
 }
 impl File {
-    fn read(&self, web: &Web<'_>, start: u64, end: u64) -> Result<bytes::Bytes> {
+    fn read(&self, web: &Web<'_>, start: u64, end: u64, footer: bool) -> Result<bytes::Bytes> {
         ensure!(start < end && end <= self.size, "bad byte offsets");
         if self.remote {
             return Ok(web
-                .get(
+                .get_checked(
                     &self.key,
-                    &self.key,
+                    if footer {
+                        "Parquet footer"
+                    } else {
+                        "Parquet range"
+                    },
                     num(&web.cfg["timeouts"]["s3_request_s"])?,
                     Some((start, end - 1)),
+                    self.tag.as_deref(),
                 )?
                 .bytes);
         }
@@ -200,8 +213,25 @@ impl File {
         check(web.cancel)?;
         let end = self.size;
         ensure!(end >= 12, "short parquet");
+        let cached = self.tag.as_ref().map(|tag| {
+            let key = web::sha(format!("{}\0{end}\0{tag}", self.key).as_bytes());
+            web.cache.join(format!("{key}.footer"))
+        });
+        if let Some(p) = &cached
+            && p.metadata()
+                .is_ok_and(|m| m.len() <= end + 64 && m.len() <= 64 + 128 * 1024 * 1024)
+            && let Ok(record) = fs::read(p)
+            && record.len() > 64
+            && let (hash, b) = record.split_at(64)
+            && b.len() as u64 <= end - 12
+            && hash == web::sha(b).as_bytes()
+            && let Ok(meta) = Self::decode(b, end)
+        {
+            web.hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return Ok((meta, b.len() as u64));
+        }
         let start = end.saturating_sub(if self.remote { 65536 } else { 8 });
-        let tail = self.read(web, start, end)?;
+        let tail = self.read(web, start, end, true)?;
         let h = &tail[tail.len() - 8..];
         ensure!(&h[4..] == b"PAR1", "invalid Parquet magic");
         let n = u32::from_le_bytes(h[..4].try_into()?) as u64;
@@ -211,13 +241,40 @@ impl File {
         } else {
             // Reuse the suffix already in hand. Large release footers otherwise
             // transfer the same final 64 KiB twice for every object.
-            let head = self.read(web, end - n - 8, start)?;
+            let head = self.read(web, end - n - 8, start, true)?;
             let mut parts = Vec::with_capacity(n as usize);
             parts.extend_from_slice(&head);
             parts.extend_from_slice(&tail[..tail.len() - 8]);
             parts.into()
         };
-        Ok((ParquetMetaDataReader::decode_metadata(&b)?, n))
+        let meta = Self::decode(&b, end)?;
+        if let Some(p) = cached
+            && n <= 128 * 1024 * 1024
+        {
+            use std::io::Write;
+            fs::create_dir_all(&web.cache)?;
+            let mut tmp = tempfile::NamedTempFile::new_in(&web.cache)?;
+            tmp.write_all(web::sha(&b).as_bytes())?;
+            tmp.write_all(&b)?;
+            check(web.cancel)?;
+            tmp.persist(p)?;
+        }
+        Ok((meta, n))
+    }
+    fn decode(b: &[u8], size: u64) -> Result<parquet::file::metadata::ParquetMetaData> {
+        let meta = ParquetMetaDataReader::decode_metadata(b)?;
+        for g in meta.row_groups() {
+            for c in g.columns() {
+                let start = c.dictionary_page_offset().unwrap_or(c.data_page_offset());
+                ensure!(
+                    start >= 4
+                        && c.compressed_size() >= 0
+                        && (start as u64 + c.compressed_size() as u64) <= size - 8 - b.len() as u64,
+                    "bad source column range"
+                );
+            }
+        }
+        Ok(meta)
     }
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -345,7 +402,7 @@ pub fn scan(
                 pending = rest;
                 let buffers = batch
                     .par_iter()
-                    .map(|&(_, lo, hi)| f.read(web, lo, hi))
+                    .map(|&(_, lo, hi)| f.read(web, lo, hi, false))
                     .collect::<Result<Vec<_>>>()?;
                 for (&(idx, lo, _), buf) in batch.iter().zip(buffers) {
                     check(web.cancel)?;
@@ -519,7 +576,7 @@ pub fn fetch(args: &Args, s: &Value, areas: &[String], cancel: &AtomicBool) -> R
     let mut reports = vec![];
     for mut p in jobs {
         p.meta["duckdb"] = json!(db.version());
-        p.meta["run"] = json!({"areas":names,"seconds":clock.elapsed().as_secs_f64(),"bytes_read":total,"arrow_peak_bytes":0,"retries":web.retries(),"note":"Compressed groups and footer bytes shared by areas. Native splicing bypasses the Arrow allocator."});
+        p.meta["run"] = json!({"areas":names,"seconds":clock.elapsed().as_secs_f64(),"transfer":web.transfer(),"bytes_read":total,"arrow_peak_bytes":0,"retries":web.retries(),"note":"Compressed groups and footer bytes shared by areas. Native splicing bypasses the Arrow allocator."});
         pipeline::json_file(&p.tmp.path().join("manifest.json"), &p.meta)?;
         check(cancel)?;
         web::publish(p.tmp, &p.dir)?;

@@ -787,3 +787,88 @@ export function dumpCity (city) {
   }
   return lines.join('\n') + '\n'
 }
+
+// Optional companions are addressed by field and final ordinal within a layer.
+export const EXTRA_FIELDS = ['street_names', 'places', 'roof_shape', 'facade_material', 'num_floors']
+
+function sameIdentity (a, b) {
+  if (a === b) return true
+  return a && b && typeof a === 'object' && typeof b === 'object' &&
+    Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => sameIdentity(a[k], b[k]))
+}
+
+function validateExtra (header, group, data) {
+  const k = group.field
+  const count = layer => header.row_groups.reduce((n, g) => n + (g.layer === layer ? g.rows : 0), 0)
+  const string = s => typeof s === 'string'
+  const text = s => string(s) && s.trim().length > 0
+  const ordered = (s, prev) => text(s) && (!prev || compareUtf8(prev, s) < 0)
+  if (k === 'street_names') {
+    const [names, refs] = data
+    if (data.length !== 2 || !names.every((s, i) => ordered(s, names[i - 1])) ||
+        refs.length !== count(2) || refs.some(v => v !== null && !(Number.isInteger(v) && v >= 0 && v < names.length))) {
+      throw new CityFileError('invalid street reference')
+    }
+    data = refs
+  } else if (k === 'places') {
+    const edge = Math.round(header.tile.size_m / header.unit_m)
+    const inside = (v, i) => Number.isInteger(v) && v >= header.tile.corner[i] && v < header.tile.corner[i] + edge
+    for (const [i, p] of data.entries()) {
+      if (p.length !== 6 || !ordered(p[0], data[i - 1]?.[0]) || !inside(p[1], 0) || !inside(p[2], 1) ||
+          !p.slice(3, 5).every(v => v === null || string(v)) ||
+          !p[5].every(s => s.length === 3 && text(s[0]) && s.every(string))) throw new CityFileError('invalid place')
+    }
+  } else if (data.length !== count(1) || data.some(v => v !== null &&
+    !(k === 'num_floors' ? Number.isInteger(v) && v > 0 && v <= 2147483647 : text(v)))) {
+    throw new CityFileError('invalid building data')
+  }
+  if (group.total !== data.length || group.known !== data.filter(v => v !== null).length) throw new CityFileError('extra coverage')
+}
+
+function compareUtf8 (a, b) {
+  const x = Array.from(a)
+  const y = Array.from(b)
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const d = x[i].codePointAt(0) - y[i].codePointAt(0)
+    if (d) return d
+  }
+  return x.length - y.length
+}
+
+export async function readExtras (header, buffer, fields = EXTRA_FIELDS) {
+  if (fields.some(f => !EXTRA_FIELDS.includes(f))) throw new CityFileError('invalid extra field')
+  const metadata = parquetMetadata(buffer)
+  const entry = metadata.key_value_metadata?.find(kv => kv.key === 'cityextras')
+  const h = JSON.parse(entry?.value || '{}')
+  if (h.version !== 1 || !['tile', 'unit_m', 'system', 'release', 'row_groups'].every(k => sameIdentity(h.base[k], header[k]))) {
+    throw new CityFileError('mismatched extras tile, release or row directory')
+  }
+  const available = h.groups.map(g => g.field)
+  if (!available.length || available.length !== metadata.row_groups.length ||
+      !sameIdentity(available, EXTRA_FIELDS.filter(k => available.includes(k)))) throw new CityFileError('invalid extra directory')
+  const values = {}
+  const bytes = new Uint8Array(buffer)
+  const end = bytes.length - 8 - new DataView(buffer).getUint32(bytes.length - 8, true)
+  let pos = 4
+  for (const [i, g] of h.groups.entries()) {
+    const rg = metadata.row_groups[i]
+    const [start, length] = chunkRange(rg)
+    if (num(rg.num_rows) !== 1 || rg.columns.length !== 1 || start !== pos || g.start !== start ||
+        g.length !== length || start + length > end) throw new CityFileError('invalid extras range')
+    pos += length
+    if (fields.includes(g.field)) {
+      if (crc32(bytes.subarray(start, pos)) !== g.crc32) throw new CityFileError('extras checksum mismatch')
+      const [payload] = await readColumn(buffer, metadata, { rowStart: i, rows: 1 }, 'payload')
+      const data = JSON.parse(typeof payload === 'string' ? payload : new TextDecoder('utf-8', { fatal: true }).decode(payload))
+      validateExtra(header, g, data)
+      values[g.field] = data
+    }
+  }
+  if (pos !== end) throw new CityFileError('invalid extras length')
+  if (values.places) {
+    const sources = new Set(values.places.flatMap(p => p[5].map(([d, l]) => d + ' (' + (l || 'license unspecified') + ')')))
+    const expected = ['Overture Maps Foundation (release ' + header.release + ') - Places', ...Array.from(sources).sort(compareUtf8)]
+    if (!sameIdentity(h.notices, expected)) throw new CityFileError('incorrect Places credits')
+  }
+  return { available, values, groups: h.groups, notices: h.notices || [] }
+}

@@ -20,20 +20,18 @@ The plan (`data/world/plans/<name>/`):
 - Pieces: tiles are put in blocks of `block_deg` by the longitude and latitude of their
   centre; a block whose download is over the limit is halved along its longer side, down to
   `smallest_deg`. A piece's download is computed from the release's footers
-  (`data/world/footers/<release>/`): every footer of the ten types, which each fetch reads,
+  (`data/world/footers/<release>/`): the cold metadata cost for the ten types,
   and the row groups whose `bbox` statistics meet one box of the piece's fetch region,
   as the fetch chooses them.
 - Written: `plan.json` (release, settings, pieces with their download), `areas/<piece>.toml`
   (the piece's `tiles`), `catalog.json` naming the release (every fetch of the run reads
   it, so a newer release is not taken), the bake settings `bake.toml` and `summary.txt`.
 
-The run: for each piece, in the plan's order, unless its marker `done/<piece>` exists: the
-tiles already done are read from the grid (a tile is done when its file's header names the
-plan's release, the current tile header settings and tool version); with tiles left, the
-disk is checked, the piece is fetched into `data/world/raw/<piece>/` unless a complete fetch
-of the release is there, its missing tiles are baked step by step (each step one grid bake
-of a list of tiles), the raw folder of the piece is removed, and the marker written. The run
-removes no file but those of `data/world/raw/<piece>/`.
+The run checks every piece, including pieces with markers. It verifies each tile,
+source table and requested companion before skipping a tile or clearing raw data.
+When files are missing, it checks disk space, reuses a complete piece fetch if
+available and bakes only missing tiles. It cleans up the active raw release and
+writes a marker after verification.
 """
 
 from __future__ import annotations
@@ -55,7 +53,6 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import pyarrow as pa
 import pyarrow.dataset as ds
 import pyarrow.fs as pafs
 import pyarrow.parquet as pq
@@ -67,9 +64,10 @@ from citybake.tiles.grid import FIRST_STRIP, LAST_STRIP, TileGrid, strip_of, til
 from citybake_cli import __version__
 from citybake_cli.areas import Area, area_from_mapping, area_tiles
 from citybake_cli.errors import CliError
+from citybake_cli.footercache import Transfer
 from citybake_cli.overture import BUCKET, CATALOG_URL, TYPES, OvertureType, latest_release
 from citybake_cli.retries import FetchSettings
-from citybake_cli.tile_set import CITY, strip_folder, tile_stem
+from citybake_cli.tile_set import strip_folder
 
 WORLD = "world"
 PLANS = "plans"
@@ -510,6 +508,7 @@ class Footers:
     release: str
     groups: dict[str, np.ndarray]  # per type: rows of xmin, xmax, ymin, ymax, bytes
     footer_bytes: dict[str, int]
+    transfer: dict[str, int] | None = None
 
     def download(self, boxes: Sequence[Sequence[float]]) -> int:
         """Bytes a fetch over the boxes reads: every footer and the row groups whose
@@ -571,6 +570,8 @@ def read_footers(
     afterwards."""
     from citybake_cli.fetch import filesystem_and_root
 
+    transfer = Transfer(world_dir)
+    s3 = source.startswith("s3://")
     folder = world_dir / FOOTERS / release
     groups: dict[str, np.ndarray] = {}
     footer_bytes: dict[str, int] = {}
@@ -578,13 +579,15 @@ def read_footers(
     root = ""
     for kind in types:
         cached = folder / f"{kind.name}.npz"
-        if cached.is_file():
+        if not s3 and cached.is_file():
             with np.load(cached) as data:
                 groups[kind.name] = data["groups"]
                 footer_bytes[kind.name] = int(data["footer_bytes"])
             continue
         if filesystem is None:
             filesystem, root = filesystem_and_root(source, settings)
+            if s3:
+                filesystem = transfer.wrap(filesystem)
         remote: pafs.FileSystem = filesystem
         started = time.perf_counter()
         where = f"{root.rstrip('/')}/{release}/theme={kind.theme}/type={kind.name}"
@@ -612,7 +615,7 @@ def read_footers(
             f"{footer_bytes[kind.name] / 2**20:.1f} MiB of footers, "
             f"{time.perf_counter() - started:.1f} s"
         )
-    return Footers(release, groups, footer_bytes)
+    return Footers(release, groups, footer_bytes, transfer.counts)
 
 
 # ------------------------------------------------------------------------------ pieces
@@ -872,6 +875,7 @@ def make_plan(
             "skip_file": None if choice.skip_file is None else str(choice.skip_file),
         },
         "footer_bytes": sum(footers.footer_bytes.values()),
+        "transfer": footers.transfer,
         "download_bytes": sum(p.download for p in pieces),
         "estimate": {
             "basis": "bytes per km² of 4 km tiles of Kamikōchi and Bangkok",
@@ -918,27 +922,17 @@ def read_plan(world_dir: Path, name: str) -> dict[str, Any]:
 
 
 def done_tiles(tiles: Iterable[Tile], baked: Path, release: str, bake: BakeSettings) -> set[Tile]:
-    """The tiles the grid holds from the release, with the current tile header settings and
-    tool version: read from each file's footer alone."""
-    from citymap.writer import HEADER_KEY
+    """Check the actual files, including marked pieces and enabled companions."""
+    from citybake_cli.verify_tile import verify_tile
 
-    wanted = bake.header_dict()
     found: set[Tile] = set()
     for strip, i, j in tiles:
-        path = strip_folder(baked, strip) / (tile_stem(i, j) + CITY)
-        if not path.is_file():
-            continue
         try:
-            raw = (pq.read_metadata(path).metadata or {}).get(HEADER_KEY)
-            header = json.loads(raw) if raw is not None else {}
-        except OSError, ValueError, pa.ArrowException:
+            grid = TileGrid.grid(strip, bake.tiles.size_m, bake.unit_m)
+            verify_tile(strip_folder(baked, strip), grid, i, j, bake, release)
+        except CliError:
             continue
-        if (
-            header.get("release") == release
-            and header.get("settings") == wanted
-            and (header.get("tool") or {}).get("version") == __version__
-        ):
-            found.add((strip, i, j))
+        found.add((strip, i, j))
     return found
 
 
@@ -1045,12 +1039,8 @@ def run_plan(
     for entry in plan["pieces"]:
         key = str(entry["key"])
         marker = folder / DONE / key
-        if marker.is_file():
-            totals["done"] += int(entry["tiles"])
-            totals["pieces_done"] += 1
-            continue
-        if pieces is not None and worked >= pieces:
-            break
+        if key != f"{name}-{totals['pieces_done'] + 1:04d}":
+            raise CliError("invalid piece key")
         area = area_from_mapping(
             key, tomllib.loads((folder / AREAS / f"{key}.toml").read_text(encoding="utf-8"))
         )
@@ -1058,6 +1048,8 @@ def run_plan(
         tiles = list(area.tiles)
         done = set() if again else done_tiles(tiles, baked, release, bake)
         left = len(tiles) - len(done)
+        if left and pieces is not None and worked >= pieces:
+            break
         log(f"{key}: {len(done)} of {len(tiles)} tiles done")
         raw_area = raw_root / key
         if left:
@@ -1113,8 +1105,22 @@ def run_plan(
             left = len(tiles) - len(done_tiles(tiles, baked, release, bake))
             if left:
                 raise CliError(f"{key}: {left} tiles are not done after its steps")
-        if not keep_raw and raw_area.is_dir():
-            shutil.rmtree(raw_area)
+        active = raw_area / release
+        if not keep_raw and (active / "manifest.json").is_file():
+            m = json.loads((active / "manifest.json").read_bytes())
+            if (
+                active.resolve().parent != raw_area.resolve()
+                or raw_area.is_symlink()
+                or raw_area.is_junction()
+                or active.is_symlink()
+                or active.is_junction()
+                or m["area"] != key
+                or m["release"] != release
+            ):
+                raise CliError("foreign raw folder")
+            shutil.rmtree(active)
+            if not any(raw_area.iterdir()):
+                raw_area.rmdir()
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text(release + "\n", encoding="utf-8", newline="\n")
         totals["done"] += len(tiles)

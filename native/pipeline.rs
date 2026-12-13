@@ -289,6 +289,7 @@ struct CityBake<'a> {
     verified: f64,
     args: &'a Args,
     config: &'a Value,
+    extras: extras::Extras,
     settings: Value,
     release: &'a str,
     layers: &'a [i8],
@@ -341,6 +342,14 @@ impl CityBake<'_> {
         let p = path.join(stem(t));
         fs::write(p.with_extension("city.parquet"), &bytes)?;
         let mut other = codec::write_sources(rows, &p.with_extension("sources.parquet"))?;
+        other += self.extras.write(
+            g,
+            t,
+            rows,
+            &p.with_extension("extras.parquet"),
+            &bytes,
+            level,
+        )?;
         if self.args.ids {
             ids(&p.with_extension("ids.tsv"), rows)?;
             other += p.with_extension("ids.tsv").metadata()?.len();
@@ -524,7 +533,7 @@ impl CityBake<'_> {
         let mut report = json!({
             "name":self.area["name"],"tool":tool(),"sizes":sizes,
             "layers_baked":selected.iter().map(|&l|LAYERS[l as usize]).collect::<Vec<_>>(),
-            "set":{"mode":grid.mode(),"fetched_box":self.fetch,"margin_m":s["tiles"]["margin_m"],"chunk":s["tiles"]["chunk"],"systems":grids.iter().map(|(g,ts)|{
+            "set":{"tiles":count,"mode":grid.mode(),"fetched_box":self.fetch,"margin_m":s["tiles"]["margin_m"],"chunk":s["tiles"]["chunk"],"systems":grids.iter().map(|(g,ts)|{
                 let [lo,hi]=bounds(ts.iter().copied());
                 json!({"system":g.system(),"strip":g.strip,"tiles":ts.len(),"extent_m":g.extent(lo,hi,0.)})
             }).collect::<Vec<_>>()},
@@ -536,6 +545,10 @@ impl CityBake<'_> {
             json!({"verify":self.verified,"transform":transform,"encode":encoded});
         report["total_seconds"] = report["seconds"]["total"].clone();
         accounting.finish(&mut report, selected, grid);
+        let coverage = self.extras.coverage();
+        if coverage != json!({}) {
+            report["extras"] = coverage;
+        }
         if args.trace_memory {
             report["process_peak_working_set_bytes"] = json!(peak_working_set());
         }
@@ -550,9 +563,14 @@ impl CityBake<'_> {
             if dest.join("tiles").is_dir() {
                 for p in fs::read_dir(dest.join("tiles"))? {
                     let p = p?.path();
-                    if [".city.parquet", ".sources.parquet", ".ids.tsv"]
-                        .iter()
-                        .any(|s| tile_name(&p, s))
+                    if [
+                        ".city.parquet",
+                        ".sources.parquet",
+                        ".ids.tsv",
+                        ".extras.parquet",
+                    ]
+                    .iter()
+                    .any(|s| tile_name(&p, s))
                     {
                         obsolete.push(p);
                     }
@@ -633,6 +651,7 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
         verified,
         args,
         config: s,
+        extras: extras::Extras::load(&raw, s, &grids, cancel)?,
         settings: header_settings(s),
         release,
         layers: &selected,

@@ -3,7 +3,10 @@ use super::*;
 use reqwest::Client;
 use sha2::{Digest, Sha256};
 use std::{
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering::Relaxed},
+    },
     time::{Duration, Instant},
 };
 /// Canonicalize international domain names using the Windows system tables.
@@ -119,6 +122,10 @@ pub struct Reply {
     pub status: u16,
 }
 pub struct Web<'a> {
+    pub cache: PathBuf,
+    pub hits: AtomicU64,
+    footer: AtomicU64,
+    groups: AtomicU64,
     client: Client,
     runtime: tokio::runtime::Runtime,
     pub cfg: Value,
@@ -173,6 +180,15 @@ impl<'a> Web<'a> {
             builder = builder.connect_timeout(Duration::from_secs_f64(connect))
         }
         Ok(Self {
+            cache: if args.command == "world" {
+                args.data_dir.join("world")
+            } else {
+                args.data_dir.clone()
+            }
+            .join("source-footers"),
+            hits: AtomicU64::new(0),
+            footer: AtomicU64::new(0),
+            groups: AtomicU64::new(0),
             client: builder.build()?,
             runtime: tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -182,6 +198,9 @@ impl<'a> Web<'a> {
             cancel,
         })
     }
+    pub fn transfer(&self) -> Value {
+        json!({"footer_hits":self.hits.load(Relaxed),"footer_bytes":self.footer.load(Relaxed),"group_bytes":self.groups.load(Relaxed)})
+    }
     pub fn retries(&self) -> Value {
         let mut l = self.log.lock().unwrap().clone();
         l.sort_by_key(|v| (v["type"].to_string(), v["attempt"].as_u64()));
@@ -189,11 +208,25 @@ impl<'a> Web<'a> {
     }
     // Keep one in-flight future across timer ticks. Dropping it cancels both
     // the wait for headers and the body read, without a detached worker.
-    fn request(&self, req: reqwest::RequestBuilder) -> Result<reqwest::Result<Reply>> {
+    fn request(&self, req: reqwest::RequestBuilder, what: &str) -> Result<reqwest::Result<Reply>> {
         self.runtime.block_on(async {
             let mut pending = std::pin::pin!(async {
-                let res = req.send().await?;
+                let mut res = req.send().await?;
                 let status = res.status().as_u16();
+                let counter = match what {
+                    "Parquet footer" => Some(&self.footer),
+                    "Parquet range" => Some(&self.groups),
+                    _ => None,
+                };
+                let mut bytes = bytes::BytesMut::new();
+                if let Some(counter) = counter {
+                    while let Some(chunk) = res.chunk().await? {
+                        counter.fetch_add(chunk.len() as u64, Relaxed);
+                        if status == 206 {
+                            bytes.extend_from_slice(&chunk);
+                        }
+                    }
+                }
                 if status != 404 {
                     res.error_for_status_ref()?;
                 }
@@ -202,7 +235,11 @@ impl<'a> Web<'a> {
                     etag: field("etag"),
                     modified: field("last-modified"),
                     status,
-                    bytes: res.bytes().await?,
+                    bytes: if counter.is_some() {
+                        bytes.freeze()
+                    } else {
+                        res.bytes().await?
+                    },
                 })
             });
             loop {
@@ -222,6 +259,16 @@ impl<'a> Web<'a> {
         what: &str,
         timeout: f64,
         range: Option<(u64, u64)>,
+    ) -> Result<Reply> {
+        self.get_checked(url, what, timeout, range, None)
+    }
+    pub fn get_checked(
+        &self,
+        url: &str,
+        what: &str,
+        timeout: f64,
+        range: Option<(u64, u64)>,
+        etag: Option<&str>,
     ) -> Result<Reply> {
         let r = &self.cfg["retries"];
         let count = r[if what == "catalog" {
@@ -249,13 +296,19 @@ impl<'a> Web<'a> {
             if let Some((a, b)) = range {
                 req = req.header("Range", format!("bytes={a}-{b}"))
             }
-            match self.request(req)? {
+            if let Some(tag) = etag {
+                req = req.header("If-Match", tag);
+            }
+            match self.request(req, what)? {
                 Ok(v) => {
                     if let Some((a, b)) = range {
                         ensure!(
                             v.status == 206 && v.bytes.len() as u64 == b - a + 1,
                             "invalid byte range response for {what}"
                         )
+                    }
+                    if let (Some(expected), Some(actual)) = (etag, v.etag.as_str()) {
+                        ensure!(expected == actual, "source changed during fetch");
                     }
                     return Ok(v);
                 }

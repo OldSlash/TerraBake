@@ -18,6 +18,7 @@ from citybake.layers import LAYERS as BAKED_LAYERS
 from citybake.settings import (
     BAKE_RULES,
     BAKE_SETTINGS,
+    EXTRAS,
     GREEN_KEYS,
     HEIGHT_KEYS,
     INFRASTRUCTURE_KEYS,
@@ -65,6 +66,7 @@ def accepted_bake_keys() -> set[str]:
     keys = {f"format.{k}" for k in ("unit_m", "block_m", "zstd_level")}
     keys |= {f"tiles.{k}" for k in TILE_KEYS}
     keys |= {f"output.{k}" for k in OUTPUT_KEYS}
+    keys |= {f"extras.{k}" for k in EXTRAS}
     keys |= {f"tolerance_m.{k}" for k in (*LAYERS, *OPTIONAL_TOLERANCES)}
     keys |= {f"buildings.{k}" for k in BuildingSettings.__dataclass_fields__}
     keys |= {f"segments.{k}" for k in SegmentSettings.__dataclass_fields__}

@@ -166,6 +166,19 @@ def test_header_settings_without_tiles_and_output() -> None:
     assert full["output"] == {"join": True, "keep_tiles": False}
     header = settings.header_dict()
     assert "tiles" not in header and "output" not in header
-    assert header == {k: v for k, v in full.items() if k not in ("tiles", "output")}
+    assert header == {k: v for k, v in full.items() if k not in ("tiles", "output", "extras")}
     text = json.dumps(header)
     assert "margin" not in text and "chunk" not in text and "join" not in text
+
+
+def test_extras_are_independent() -> None:
+    from citybake.settings import EXTRAS
+
+    base = BakeSettings.from_mapping(with_tables())
+    assert not base.extras
+    for key in EXTRAS:
+        s = BakeSettings.from_mapping(with_tables(extras={key: True}))
+        assert s.extras == (key,) and s.header_dict() == base.header_dict()
+        assert BakeSettings.from_mapping(with_tables(extras=s.as_dict()["extras"])) == s
+        with pytest.raises(CitybakeError, match=key):
+            BakeSettings.from_mapping(with_tables(extras={key: 1}))

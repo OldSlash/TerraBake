@@ -12,6 +12,11 @@ as Overture's attribution page words it, for example "© OpenStreetMap contribut
 Data: ODbL 1.0
 ```
 
+## Game data
+
+For a standalone Windows x64 reader, C# layer selection, optional tile fields and
+offline snapshots, see [prepared game maps](docs/game-map-data.md).
+
 ## Portable Windows client
 
 Extract `releases/WorldMaps-Windows-x64.zip` to a writable folder and open

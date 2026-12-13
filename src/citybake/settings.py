@@ -349,6 +349,25 @@ def _check_join(unit_m: float, block_m: float, tiles: TileSettings, output: Outp
         )
 
 
+EXTRAS = {
+    "street_names": "Primary road names linked to segment rows",
+    "places": "Place points with categories, names and source credits",
+    "roof_shape": "Observed roof shape for each building",
+    "facade_material": "Observed facade material for each building",
+    "num_floors": "Observed floor count for each building",
+}
+
+
+def _extras(data: Mapping[str, Any]) -> tuple[str, ...]:
+    values = data.get("extras", {})
+    if not isinstance(values, Mapping):
+        raise CitybakeError("bake settings: [extras] must be a table")
+    for key, value in values.items():
+        if key not in EXTRAS or not isinstance(value, bool):
+            raise CitybakeError(f"bake settings: invalid extras.{key}")
+    return tuple(k for k in EXTRAS if values.get(k))
+
+
 @dataclass(frozen=True)
 class BakeSettings:
     tolerances_m: Mapping[str, float]
@@ -364,6 +383,7 @@ class BakeSettings:
     tiles: TileSettings = field(default_factory=TileSettings)
     output: OutputSettings = field(default_factory=OutputSettings)
     tool_source: str = ""
+    extras: tuple[str, ...] = ()
 
     def tolerance(self, layer: str) -> float:
         if layer in self.tolerances_m:
@@ -379,6 +399,7 @@ class BakeSettings:
             **self.header_dict(),
             "tiles": self.tiles.as_dict(),
             "output": self.output.as_dict(),
+            "extras": {k: k in self.extras for k in EXTRAS},
         }
 
     def header_dict(self) -> dict[str, Any]:
@@ -519,6 +540,7 @@ class BakeSettings:
             infrastructure=_infrastructure(data),
             tiles=tiles,
             output=output,
+            extras=_extras(data),
             tool_source=str(tool_source),
         )
 
@@ -662,6 +684,7 @@ BAKE_SETTINGS: tuple[SettingInfo, ...] = (
         1,
         when_left_out=_DEFAULT_TILES.chunk,
     ),
+    *(SettingInfo("extras." + k, "bool", v, when_left_out=False) for k, v in EXTRAS.items()),
     SettingInfo(
         "output.join", "bool", "also write one joined file of the area", when_left_out=False
     ),

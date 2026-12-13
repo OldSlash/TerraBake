@@ -11,6 +11,7 @@ mod areas;
 mod arrow_writer;
 mod canonical;
 mod codec;
+mod extras;
 mod grid;
 mod math;
 mod model;
@@ -249,6 +250,7 @@ fn validate_settings(s: &mut Value) -> Result<()> {
         "format",
         "tiles",
         "output",
+        "extras",
         "walls",
         "heights",
         "tolerance_m",
@@ -266,7 +268,14 @@ fn validate_settings(s: &mut Value) -> Result<()> {
         let values = defaults[key].as_object().unwrap();
         if matches!(
             key,
-            "output" | "tiles" | "walls" | "heights" | "tolerance_m" | "green" | "infrastructure"
+            "extras"
+                | "output"
+                | "tiles"
+                | "walls"
+                | "heights"
+                | "tolerance_m"
+                | "green"
+                | "infrastructure"
         ) {
             for name in section.keys() {
                 ensure!(values.contains_key(name), "unknown {key}.{name}");
@@ -275,6 +284,9 @@ fn validate_settings(s: &mut Value) -> Result<()> {
         for (name, v) in values {
             section.entry(name.clone()).or_insert_with(|| v.clone());
         }
+    }
+    for (k, v) in s["extras"].as_object().unwrap() {
+        ensure!(v.is_boolean(), "invalid extras.{k}");
     }
     normalize_measures(s)?;
     for k in ["join", "keep_tiles"] {

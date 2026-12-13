@@ -61,13 +61,12 @@ and the [regional API](native.md#interactive-world-api).
 - **The release.** `--release ID`, else the newest the catalogue names. The plan writes
   `catalog.json` naming it, and every fetch of the run takes the plan's release, so a
   release that appears during a run of days is not taken.
-- **The footers.** Every fetch reads the footer of every file of the ten types (866 MB for
-  release 2026-11-18.0, measured) and the row groups whose `bbox` statistics meet one box
-  of its region. The plan reads the footers once into `data/world/footers/<release>/`
-  (`<type>.npz`: per row group the smallest `bbox.xmin`, the largest `bbox.xmax`, the
-  smallest `bbox.ymin`, the largest `bbox.ymax` and the compressed bytes; and the footer
-  bytes of the type), so the download of any group of tiles is computed exactly as the
-  fetch's filter chooses row groups, without fetching.
+- **The footers.** The cold estimate includes every serialized footer of the ten types
+  and the selected row groups. Remote plans and fetches recheck object identity. They
+  can reuse verified metadata in `data/world/source-footers/` across pieces. The
+  `transfer` report counts footer body bytes, group body bytes and cache hits.
+  Historical figures below predate metadata reuse. See the [transfer measurements](
+  reports/game-map-data.md) for cache lifetime, suffix reads and retry accounting.
 - **Pieces.** The tiles are put in blocks of `[pieces] block_deg` (10°) by the longitude and
   latitude of their centre. A block whose download is over the limit is halved along its
   longer side (at its middle whole degree), down to `smallest_deg` (1°); a block of that
@@ -85,10 +84,10 @@ and the [regional API](native.md#interactive-world-api).
 
 `citybake world run <name>` goes through the plan's pieces in their order.
 
-- **Done tiles.** A tile is done when the grid holds its file and the header in the file's
-  footer names the plan's release, the current tile header settings and the current tool
-  version. No list of tiles is kept; a piece whose tiles are all done gets a marker
-  `done/<piece>` in the plan folder, so that a later run skips it without reading its tiles.
+- **Done tiles.** Resume verifies the tile's release, grid, settings, tool version,
+  row groups, source rows and any requested [extra fields](game-map-data.md).
+  The marker in `done/<piece>` records completed work. Later runs recheck files
+  even for marked pieces. Only incomplete tiles are scheduled for repair.
 - **A piece.** Its done tiles are read; with tiles left, the disk of `data/world/raw/` is
   checked (free space at least the piece's download times `[run] raw_per_download`, plus
   `keep_free_gb`, else the run stops before fetching, naming both figures); the piece is

@@ -15,6 +15,7 @@ name = "citybake-rs"
 path = "native/main.rs"
 
 [dependencies]
+worldmaps-reader = { path = "reader" }
 anyhow = "1"
 base64 = "0.22"
 chrono = "0.4"

@@ -79,6 +79,7 @@ from citybake.timing import StepTimer
 from citybake_cli import __version__
 from citybake_cli.areas import Area, Box, area_tiles
 from citybake_cli.errors import CliError
+from citybake_cli.extras import Extras
 from citybake_cli.fetch import covers, fetch_region, measuring_pool, outline_record
 from citybake_cli.figure_store import FigureStore
 from citybake_cli.process_memory import process_memory
@@ -650,6 +651,7 @@ class EncodedTile:
     j: int
     data: bytes
     side: bytes
+    links: Mapping[str, Sequence[str]]
     ids: str | None
     vertices: dict[str, int]
     features: dict[str, int]
@@ -668,6 +670,7 @@ def encode_tile(tile: TileOutput, zstd_level: int, write_ids: bool) -> EncodedTi
         tile.j,
         city_bytes(tile.header, tile.layers, zstd_level=zstd_level),
         sources_bytes(tile.sources),
+        tile.ids if write_ids else {},
         ids_text(tile.ids) if write_ids else None,
         {layer_name(a.code): len(a.x) for a in tile.layers},
         {layer_name(a.code): a.feature_count for a in tile.layers},
@@ -736,7 +739,10 @@ def work_chunk(job: ChunkJob, number: int, timer: StepTimer) -> ChunkWork:
         )
         del raws
         with timer.step("encode"):
-            tiles = [encode_tile(t, job.settings.zstd_level, job.write_ids) for t in result.tiles]
+            tiles = [
+                encode_tile(t, job.settings.zstd_level, job.write_ids or bool(job.settings.extras))
+                for t in result.tiles
+            ]
     finally:
         pa.set_memory_pool(previous)
     return ChunkWork(
@@ -819,6 +825,7 @@ class SetBake:
     log: Callable[[str], None] = print
     trace_memory: bool = False
     workers: int = 1
+    extras: Extras | None = None
     totals: dict[str, LayerTotals] = field(default_factory=dict)
     sizes: SizeTotals = field(default_factory=SizeTotals)
     sources: SourceTotals = field(default_factory=SourceTotals)
@@ -866,7 +873,9 @@ class SetBake:
         """Encode one tile and write it, its side file and its id file into the partial
         folder; in grid mode, note a tile the strip already holds."""
         with timer.step("encode"):
-            encoded = encode_tile(tile, self.settings.zstd_level, self.write_ids)
+            encoded = encode_tile(
+                tile, self.settings.zstd_level, self.write_ids or bool(self.settings.extras)
+            )
         self.place_tile(grid, encoded)
 
     def place_tile(self, grid: TileGrid, tile: EncodedTile) -> None:
@@ -885,18 +894,24 @@ class SetBake:
         target.mkdir(parents=True, exist_ok=True)
         (target / (stem + CITY)).write_bytes(data)
         (target / (stem + SOURCES)).write_bytes(side)
-        if tile.ids is not None:
+        if self.write_ids and tile.ids is not None:
             (target / (stem + IDS)).write_text(tile.ids, encoding="utf-8", newline="\n")
         vertices, features = tile.vertices, tile.features
         metadata = pq.ParquetFile(pa.BufferReader(data)).metadata.metadata or {}
         written_header = json.loads(metadata[HEADER_KEY])
+        more = b""
+        if self.extras:
+            more = self.extras.tile(
+                grid, (tile.i, tile.j), written_header, tile.links, self.settings.zstd_level
+            )
+            (target / (stem + ".extras.parquet")).write_bytes(more)
         self.seam_fields[tile_id(grid, tile.i, tile.j)] = (
             list(written_header.get(CUT_ANCHORS, [])),
             list(written_header.get(ANCHORLESS_ROWS, [])),
         )
         self.sizes.add(
             size_figures(data, vertices, features, written_header),
-            len(side),
+            len(side) + len(more),
             sum(features.values()),
         )
         names = {int(LAYERS[n].CODE): n for n in LAYERS}
@@ -1097,6 +1112,11 @@ class SetBake:
             stem = tile_stem(tile[1], tile[2])
             new = (self.tile_dir(grid) / (stem + CITY)).read_bytes()
             old = held.read_bytes()
+            try:
+                read_city(old, layers=[])
+            except CitymapError:
+                # A damaged tile cannot serve as the reproducibility reference.
+                continue
             if not same_inputs(old, new) or same_but_seams(old, new):
                 continue
             raise CliError(
@@ -1424,7 +1444,7 @@ def place_point_set(bake: SetBake) -> Path:
     tiles = folder / "tiles"
     tiles.mkdir(parents=True, exist_ok=True)
     set_part(folder, common, CITY_PART, None)
-    for suffix in (CITY, SOURCES, IDS):
+    for suffix in (CITY, SOURCES, IDS, ".extras.parquet"):
         for path in sorted(tiles.glob("*" + suffix)):
             path.unlink()
     for name in (NOTICE, REPORT):
@@ -1512,6 +1532,8 @@ def bake_area(
         trace_memory,
         workers,
     )
+    if settings.extras:
+        bake.extras = Extras(folder, manifest, settings.extras)
     if tiles.mode == "point":
         check_point_set(set_folder(baked, area.key), found[0][0], settings, f"area {area.key}")
     else:
@@ -1523,6 +1545,8 @@ def bake_area(
     partial.mkdir(parents=True)
     try:
         report = bake.run(chunks, {**asdict(estimate), "source": "the size warning"})
+        if bake.extras:
+            report["extras"] = bake.extras.coverage
         # in the order it was built, as the step times run
         report_text = json.dumps(report, indent=1, ensure_ascii=False) + "\n"
         if tiles.mode == "point":
@@ -1535,7 +1559,7 @@ def bake_area(
                 attribution["overture"],
                 [{"key": area.key, "name": area.name, "box": manifest["box"]}],
                 _point_description(bake, found[0][0]),
-                settings.as_dict(),
+                {k: v for k, v in settings.as_dict().items() if k != "extras" or settings.extras},
                 settings.tool_source,
                 attribution,
             )

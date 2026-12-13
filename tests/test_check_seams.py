@@ -139,3 +139,16 @@ def test_a_removed_neighbour_is_not_a_failure(tmp_path: Path) -> None:
     assert result.failures == []
     assert (result.total.cut_ends_open, result.total.anchors_open) == (1, 1)
     assert result.open_differences[0].tiles == ["135/0_0", "135/1_0"]
+
+
+def test_displaced_deck_reports_both_positions(tmp_path: Path) -> None:
+    grid = write_grid(tmp_path, WEST_ANCHORS, EAST_ANCHORS)
+    moved = deck([(100, 29), (150, 20), (180, 20)], [50, 50, 0], (KEY, 80, 1, 0))
+    (grid / str(STRIP) / "1_0.city.parquet").write_bytes(tile_bytes(1, moved, [-1, 0, 0]))
+    result = check_tool().check_grid(grid)
+    assert result.total.failing_borders == 1
+    assert {
+        tuple(f.point or [])
+        for f in result.failures
+        if f.layer == "segments" and f.key == KEY and set(f.tiles) == {"135/0_0", "135/1_0"}
+    } >= {(100, 20), (100, 29)}

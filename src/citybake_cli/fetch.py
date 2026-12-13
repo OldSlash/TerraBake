@@ -68,6 +68,7 @@ from citybake.settings import BakeSettings, TileSettings
 from citybake_cli import __version__
 from citybake_cli.areas import OUTLINE_STEP_M, Area, Box, area_tiles, ring_in_degrees
 from citybake_cli.errors import CliError
+from citybake_cli.footercache import Transfer
 from citybake_cli.overture import BUCKET, BUCKET_REGION, TYPES, OvertureType
 from citybake_cli.retries import FetchSettings, with_retries
 
@@ -486,6 +487,9 @@ def fetch(
     current = ""
     try:
         filesystem, root = filesystem_and_root(source, settings)
+        transfer = Transfer(data_dir)
+        if remote:
+            filesystem = transfer.wrap(filesystem)
         con = connect(data_dir)
         boxes = [regions[area.key].box for area in todo]
         for kind in types:
@@ -564,6 +568,7 @@ def fetch(
                 "areas": [a.key for a in todo],
                 "seconds": round(total_seconds, 3),
                 "bytes_read": total_bytes,
+                "transfer": transfer.counts,
                 "arrow_peak_bytes": arrow_peak,
                 "retries": record,
                 "note": (

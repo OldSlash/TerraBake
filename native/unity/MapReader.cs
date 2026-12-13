@@ -1,0 +1,257 @@
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace WorldMaps
+{
+    [Flags]
+    public enum MapLayers : uint
+    {
+        None = 0, Buildings = 1, Segments = 2, WaterAreas = 4, WaterLines = 8,
+        GreenAreas = 16, Trees = 32, Walls = 64, LandUse = 128, RoadPoints = 256,
+        TerrainPoints = 512, Infrastructure = 1024, All = 2047
+    }
+
+    [Flags]
+    public enum MapFields : uint
+    {
+        None = 0, StreetNames = 1, Places = 2, RoofShape = 4, FacadeMaterial = 8, Floors = 16, All = 31
+    }
+
+    public struct PlaceSource
+    {
+        public string Dataset, License, RecordId;
+    }
+
+    public struct Place
+    {
+        public string Id, Category, Name;
+        public int X, Y;
+        public PlaceSource[] Sources;
+    }
+
+    public struct MapFeature
+    {
+        public int Layer, Kind, Block, HeightDm, MinHeightDm, HeightSource, Marking, StartCut, EndCut;
+        public int RoadClass, Subclass, FirstPart, FirstSpan, FirstNode, FirstHeight;
+        public bool HasParts, OneWay;
+        public ulong? LineKey;
+        public uint PieceStartDm;
+    }
+
+    public sealed class MapTile
+    {
+        public readonly double UnitMetres, LongitudeOrigin, LatitudeOrigin, Scale;
+        public readonly int[] VerifiedGroups, Parts, XY, Spans, Nodes, Heights;
+        public readonly MapFeature[] Features;
+        public readonly MapFields Available, Loaded;
+        public readonly string[] StreetNames, RoofShape, FacadeMaterial;
+        public readonly int?[] Floors;
+        public readonly Place[] Places;
+
+        private static int Count(BinaryReader b)
+        {
+            int n = b.ReadInt32();
+            if (n < 0 || n > (b.BaseStream.Length - b.BaseStream.Position) / 4)
+                throw new InvalidDataException("Invalid field length");
+            return n;
+        }
+        private static string Text(BinaryReader b)
+        {
+            int n = b.ReadInt32();
+            if (n == -1) return null;
+            if (n < 0 || n > b.BaseStream.Length - b.BaseStream.Position)
+                throw new InvalidDataException("Invalid text length");
+            return Encoding.UTF8.GetString(b.ReadBytes(n));
+        }
+        private static string[] Strings(BinaryReader b)
+        {
+            var values = new string[Count(b)];
+            for (int i = 0; i < values.Length; ++i) values[i] = Text(b);
+            return values;
+        }
+
+        private static int[] ArrayOfInts(BinaryReader b)
+        {
+            int n = b.ReadInt32();
+            if (n < 0 || n > (b.BaseStream.Length - b.BaseStream.Position) / 4)
+                throw new InvalidDataException("Invalid array length");
+            int[] values = new int[n];
+            for (int i = 0; i < n; i++) values[i] = b.ReadInt32();
+            return values;
+        }
+
+        internal MapTile(BinaryReader b)
+        {
+            UnitMetres = b.ReadDouble();
+            LongitudeOrigin = b.ReadDouble();
+            LatitudeOrigin = b.ReadDouble();
+            Scale = b.ReadDouble();
+            VerifiedGroups = ArrayOfInts(b);
+            int words = b.ReadInt32();
+            if (words < 0 || words % 21 != 0 || words > (b.BaseStream.Length - b.BaseStream.Position) / 4)
+                throw new InvalidDataException("Invalid feature length");
+            Features = new MapFeature[words / 21];
+            for (int i = 0; i < Features.Length; i++)
+            {
+                MapFeature f = new MapFeature();
+                f.Layer = b.ReadInt32(); f.Kind = b.ReadInt32(); f.Block = b.ReadInt32();
+                f.HeightDm = b.ReadInt32(); f.MinHeightDm = b.ReadInt32(); f.HeightSource = b.ReadInt32();
+                f.HasParts = b.ReadInt32() != 0; f.Marking = b.ReadInt32();
+                f.StartCut = b.ReadInt32(); f.EndCut = b.ReadInt32();
+                bool line = b.ReadInt32() != 0;
+                ulong key = b.ReadUInt64();
+                if (line) f.LineKey = key;
+                f.PieceStartDm = b.ReadUInt32();
+                f.RoadClass = b.ReadInt32(); f.Subclass = b.ReadInt32(); f.OneWay = b.ReadInt32() != 0;
+                f.FirstPart = b.ReadInt32(); f.FirstSpan = b.ReadInt32();
+                f.FirstNode = b.ReadInt32(); f.FirstHeight = b.ReadInt32();
+                Features[i] = f;
+            }
+            Parts = ArrayOfInts(b); XY = ArrayOfInts(b); Spans = ArrayOfInts(b);
+            Nodes = ArrayOfInts(b); Heights = ArrayOfInts(b);
+            Available = (MapFields)b.ReadUInt32();
+            if (Available != 0) Loaded = (MapFields)b.ReadUInt32();
+            if ((Loaded & MapFields.StreetNames) != 0) StreetNames = Strings(b);
+            if ((Loaded & MapFields.Places) != 0)
+            {
+                Places = new Place[Count(b)];
+                for (int i = 0; i < Places.Length; i++)
+                {
+                    var p = new Place { Id = Text(b), X = b.ReadInt32(), Y = b.ReadInt32(),
+                        Category = Text(b), Name = Text(b), Sources = new PlaceSource[Count(b)] };
+                    for (int j = 0; j < p.Sources.Length; j++)
+                        p.Sources[j] = new PlaceSource { Dataset = Text(b), License = Text(b), RecordId = Text(b) };
+                    Places[i] = p;
+                }
+            }
+            if ((Loaded & MapFields.RoofShape) != 0) RoofShape = Strings(b);
+            if ((Loaded & MapFields.FacadeMaterial) != 0) FacadeMaterial = Strings(b);
+            if ((Loaded & MapFields.Floors) != 0)
+            {
+                Floors = new int?[Count(b)];
+                for (int i = 0; i < Floors.Length; ++i)
+                {
+                    int value = b.ReadInt32();
+                    if (value >= 0) Floors[i] = value;
+                }
+            }
+            if (b.BaseStream.Position != b.BaseStream.Length)
+                throw new InvalidDataException("Incompatible tile result");
+        }
+    }
+
+    public sealed class MapSnapshot
+    {
+        public readonly string Id;
+        public readonly MapFields Available;
+        private readonly string folder;
+
+        internal MapSnapshot(string root, string id, MapFields available)
+        {
+            Id = id;
+            Available = available;
+            folder = Path.Combine(root, id);
+        }
+
+        public Task<MapTile> ReadAsync(int? strip, int i, int j, MapLayers layers,
+            MapFields fields = MapFields.None, CancellationToken token = default(CancellationToken))
+        {
+            var culture = System.Globalization.CultureInfo.InvariantCulture;
+            string stem = Path.Combine(folder, strip.HasValue ? strip.Value.ToString(culture) : "tiles",
+                i.ToString(culture) + "_" + j.ToString(culture));
+            return (fields & Available) == 0
+                ? MapReader.ReadAsync(stem + ".city.parquet", layers, token)
+                : MapReader.ReadAsync(stem + ".city.parquet", layers, stem + ".extras.parquet", fields, token);
+        }
+    }
+
+    public static class MapReader
+    {
+        const string Dll = "worldmaps_reader";
+        const CallingConvention C = CallingConvention.Cdecl;
+        [DllImport(Dll, CallingConvention = C)] static extern uint wm_abi_version();
+        [DllImport(Dll, CallingConvention = C)] static extern ulong wm_start(byte[] data, UIntPtr size, int path, uint layers, byte[] extra, UIntPtr extraSize, uint fields);
+        [DllImport(Dll, CallingConvention = C)] static extern int wm_poll(ulong id);
+        [DllImport(Dll, CallingConvention = C)] static extern int wm_cancel(ulong id);
+        [DllImport(Dll, CallingConvention = C)] static extern ulong wm_size(ulong id);
+        [DllImport(Dll, CallingConvention = C)] static extern UIntPtr wm_copy(ulong id, ulong offset, [Out] byte[] bytes, UIntPtr length);
+        [DllImport(Dll, CallingConvention = C)] static extern int wm_release(ulong id);
+
+        [DllImport(Dll, CallingConvention = C)]
+        static extern int wm_snapshot(byte[] manifest, UIntPtr size, byte[] id, UIntPtr idSize);
+
+        public static MapSnapshot Pin(string root, string dataset)
+        {
+            if (!System.Text.RegularExpressions.Regex.IsMatch(dataset, @"\A[A-Za-z0-9][A-Za-z0-9_-]{0,95}\z"))
+                throw new ArgumentException("Invalid dataset ID");
+            root = Path.GetFullPath(root);
+            byte[] manifest = File.ReadAllBytes(Path.Combine(root, dataset, "manifest.json"));
+            byte[] id = Encoding.UTF8.GetBytes(dataset);
+            int fields = wm_snapshot(manifest, (UIntPtr)manifest.Length, id, (UIntPtr)id.Length);
+            if (fields < 0) throw new InvalidDataException("Incompatible map snapshot");
+            return new MapSnapshot(root, dataset, (MapFields)fields);
+        }
+
+        public static Task<MapTile> ReadAsync(string path, MapLayers layers, CancellationToken token = default(CancellationToken))
+        {
+            return Read(Encoding.UTF8.GetBytes(path), 1, layers, token, null, 0);
+        }
+
+        public static Task<MapTile> ReadAsync(byte[] data, MapLayers layers, CancellationToken token = default(CancellationToken))
+        {
+            return Read(data, 0, layers, token, null, 0);
+        }
+
+        public static Task<MapTile> ReadAsync(string path, MapLayers layers, string companion,
+            MapFields fields, CancellationToken token = default(CancellationToken))
+        {
+            return Read(Encoding.UTF8.GetBytes(path), 1, layers, token, Encoding.UTF8.GetBytes(companion), (uint)fields);
+        }
+
+        public static Task<MapTile> ReadAsync(byte[] data, MapLayers layers, byte[] companion,
+            MapFields fields, CancellationToken token = default(CancellationToken))
+        {
+            return Read(data, 0, layers, token, companion, (uint)fields);
+        }
+
+        static async Task<MapTile> Read(byte[] data, int path, MapLayers layers, CancellationToken token, byte[] extra, uint fields)
+        {
+            token.ThrowIfCancellationRequested();
+            if (data == null || data.Length == 0) throw new ArgumentException("Empty tile input");
+            if (wm_abi_version() != 1) throw new NotSupportedException("Reader ABI");
+            ulong job = wm_start(data, (UIntPtr)data.Length, path, (uint)layers, extra,
+                (UIntPtr)(extra == null ? 0 : extra.Length), fields);
+            if (job == 0) throw new InvalidOperationException("Reader busy or invalid input");
+            try
+            {
+                using (token.Register(() => wm_cancel(job)))
+                {
+                    int state;
+                    do
+                    {
+                        await Task.Delay(1).ConfigureAwait(false);
+                        state = wm_poll(job);
+                    } while (state == 0);
+                    token.ThrowIfCancellationRequested();
+                    if (state == 3) throw new OperationCanceledException(token);
+                    int n = checked((int)wm_size(job));
+                    byte[] bytes = new byte[n];
+                    if (wm_copy(job, 0, bytes, (UIntPtr)n).ToUInt64() != (ulong)n)
+                        throw new InvalidDataException("Incomplete tile result");
+                    if (state != 1) throw new InvalidDataException(Encoding.UTF8.GetString(bytes));
+                    using (var reader = new BinaryReader(new MemoryStream(bytes, false)))
+                    {
+                        var tile = new MapTile(reader);
+                        token.ThrowIfCancellationRequested();
+                        return tile;
+                    }
+                }
+            }
+            finally { wm_release(job); }
+        }
+    }
+}

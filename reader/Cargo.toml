@@ -1,0 +1,17 @@
+[package]
+name = "worldmaps-reader"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow = "1"
+arrow-array = { version = "57", features = ["ffi"] }
+arrow-schema = "57"
+bytes = "1"
+crc32fast = "1"
+parquet = { version = "57", default-features = false, features = ["arrow", "zstd", "snap", "crc"] }
+serde_json = {version = "1", features = ["float_roundtrip"]}
