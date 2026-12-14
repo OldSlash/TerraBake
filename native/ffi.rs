@@ -24,7 +24,9 @@ pub unsafe extern "C" fn cb_start(input: *const u8, len: usize) -> u64 {
     catch_unwind(|| {
         // SAFETY: The caller guarantees the lifetime and readable span.
         let input = unsafe { std::slice::from_raw_parts(input, len) }.to_vec();
-        jobs::start(!input.starts_with(b"load\0"), move |c| execute(input, c))
+        jobs::start(!input.starts_with(b"load\0"), None, move |c| {
+            execute(input, c)
+        })
     })
     .unwrap_or(0)
 }

@@ -35,13 +35,31 @@ class GameReaderSmoke
         if (!courtyard.Parts.Where((v,i)=>i%2==0).Contains(1)) throw new Exception("Missing hole");
         try { await MapReader.ReadAsync(Path.Combine(root,"damaged.city.parquet"),MapLayers.All); throw new Exception("Corruption"); }
         catch (InvalidDataException) {}
-        using(var cts = new CancellationTokenSource())
+        var cancelled = MapReader.ReadAsync(path, MapLayers.All, new CancellationToken(true));
+        if (!cancelled.IsCanceled) throw new Exception("Pre-cancelled read");
+        for (int round = 0; round < 16; ++round)
         {
-            var job = MapReader.ReadAsync(path,MapLayers.All,cts.Token);
-            cts.Cancel();
-            try { await job; throw new Exception("Cancellation"); }
-            catch (OperationCanceledException) {}
+            var first = MapReader.ReadAsync(path, MapLayers.Segments);
+            var second = MapReader.ReadAsync(File.ReadAllBytes(path), MapLayers.Buildings);
+            var bad = MapReader.ReadAsync(new byte[] { 1, 2 }, MapLayers.All);
+            using (var cts = new CancellationTokenSource())
+            {
+                var racing = MapReader.ReadAsync(path, MapLayers.Segments, cts.Token);
+                cts.Cancel();
+                if (round % 4 == 0) GC.Collect();
+                try
+                {
+                    // Completion can win a cancellation race on a tiny tile.
+                    if (!(await racing).XY.SequenceEqual(tile.XY)) throw new Exception("Partial tile");
+                }
+                catch (OperationCanceledException) { if (!racing.IsCanceled) throw; }
+            }
+            try { await bad; throw new Exception("Invalid memory accepted"); }
+            catch (InvalidDataException) {}
+            if (!(await first).XY.SequenceEqual(tile.XY) || (await second).Features.Length == 0)
+                throw new Exception("Overlapping reads");
         }
+        Console.WriteLine("Concurrent reads, callback lifetime and cancellation races OK");
         if (extras != null)
         {
             string city = extras + ".city.parquet", data = extras + ".extras.parquet";

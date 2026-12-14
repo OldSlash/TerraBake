@@ -13,6 +13,16 @@ int32_t wm_snapshot(const uint8_t* manifest, size_t length, const uint8_t* id, s
  * Release only terminal handles. Result layout is described in README.md. */
 uint64_t wm_start(const uint8_t* input, size_t length, int32_t path, uint32_t mask,
                   const uint8_t* extras, size_t extra_length, uint32_t fields);
+/* Same inputs and handle as wm_start. notify is required. A zero return
+ * schedules no callback. Otherwise the worker calls notify exactly once
+ * after publishing status 1, 2 or 3, possibly before submission returns.
+ * Keep notify and context valid until wm_release returns. Signal and return
+ * normally. Release on another thread, which joins the worker. A release
+ * attempted on the callback's own worker returns 0 and retains the handle. */
+typedef void (*wm_completion)(uintptr_t context, int32_t status);
+uint64_t wm_start_notify(const uint8_t* input, size_t length, int32_t path, uint32_t mask,
+                         const uint8_t* extras, size_t extra_length, uint32_t fields,
+                         wm_completion notify, uintptr_t context);
 int32_t wm_poll(uint64_t id);
 int32_t wm_cancel(uint64_t id);
 uint64_t wm_size(uint64_t id);

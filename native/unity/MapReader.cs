@@ -174,8 +174,13 @@ namespace WorldMaps
         const string Dll = "worldmaps_reader";
         const CallingConvention C = CallingConvention.Cdecl;
         [DllImport(Dll, CallingConvention = C)] static extern uint wm_abi_version();
-        [DllImport(Dll, CallingConvention = C)] static extern ulong wm_start(byte[] data, UIntPtr size, int path, uint layers, byte[] extra, UIntPtr extraSize, uint fields);
-        [DllImport(Dll, CallingConvention = C)] static extern int wm_poll(ulong id);
+        [UnmanagedFunctionPointer(C)]
+        delegate void Completion(IntPtr context, int state);
+        static readonly Completion Notify = OnCompleted;
+
+        [DllImport(Dll, CallingConvention = C)]
+        static extern ulong wm_start_notify(byte[] data, UIntPtr size, int path, uint layers,
+            byte[] extra, UIntPtr extraSize, uint fields, Completion notify, IntPtr context);
         [DllImport(Dll, CallingConvention = C)] static extern int wm_cancel(ulong id);
         [DllImport(Dll, CallingConvention = C)] static extern ulong wm_size(ulong id);
         [DllImport(Dll, CallingConvention = C)] static extern UIntPtr wm_copy(ulong id, ulong offset, [Out] byte[] bytes, UIntPtr length);
@@ -218,40 +223,74 @@ namespace WorldMaps
             return Read(data, 0, layers, token, companion, (uint)fields);
         }
 
+#if UNITY_5_3_OR_NEWER
+        [AOT.MonoPInvokeCallback(typeof(Completion))]
+#endif
+        static void OnCompleted(IntPtr context, int state)
+        {
+            // Runs on the Rust worker. The owner keeps this handle alive until
+            // wm_release joins that worker. Never call Unity or release here.
+            var signal = (TaskCompletionSource<int>)GCHandle.FromIntPtr(context).Target;
+            signal.TrySetResult(state);
+        }
+
         static async Task<MapTile> Read(byte[] data, int path, MapLayers layers, CancellationToken token, byte[] extra, uint fields)
         {
             token.ThrowIfCancellationRequested();
             if (data == null || data.Length == 0) throw new ArgumentException("Empty tile input");
             if (wm_abi_version() != 1) throw new NotSupportedException("Reader ABI");
-            ulong job = wm_start(data, (UIntPtr)data.Length, path, (uint)layers, extra,
-                (UIntPtr)(extra == null ? 0 : extra.Length), fields);
-            if (job == 0) throw new InvalidOperationException("Reader busy or invalid input");
-            try
+            var signal = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            long submitted = 0;
+            using (token.Register(() =>
             {
-                using (token.Register(() => wm_cancel(job)))
+                long id = Interlocked.Read(ref submitted);
+                if (id != 0) wm_cancel(unchecked((ulong)id));
+            }))
+            {
+                var context = GCHandle.Alloc(signal);
+                ulong job = 0;
+                try
                 {
-                    int state;
-                    do
+                    try
                     {
-                        await Task.Delay(1).ConfigureAwait(false);
-                        state = wm_poll(job);
-                    } while (state == 0);
-                    token.ThrowIfCancellationRequested();
-                    if (state == 3) throw new OperationCanceledException(token);
-                    int n = checked((int)wm_size(job));
-                    byte[] bytes = new byte[n];
-                    if (wm_copy(job, 0, bytes, (UIntPtr)n).ToUInt64() != (ulong)n)
-                        throw new InvalidDataException("Incomplete tile result");
-                    if (state != 1) throw new InvalidDataException(Encoding.UTF8.GetString(bytes));
-                    using (var reader = new BinaryReader(new MemoryStream(bytes, false)))
-                    {
-                        var tile = new MapTile(reader);
-                        token.ThrowIfCancellationRequested();
-                        return tile;
+                        job = wm_start_notify(data, (UIntPtr)data.Length, path, (uint)layers, extra,
+                            (UIntPtr)(extra == null ? 0 : extra.Length), fields, Notify, GCHandle.ToIntPtr(context));
                     }
+                    catch (EntryPointNotFoundException e)
+                    {
+                        throw new NotSupportedException("Install worldmaps_reader.dll from the same package as MapReader.cs.", e);
+                    }
+                    if (job == 0) throw new InvalidOperationException("Reader busy or invalid input");
+                    Interlocked.Exchange(ref submitted, unchecked((long)job));
+                    if (token.IsCancellationRequested) wm_cancel(job);
+                    // Even an already completed read must decode off the Unity thread.
+                    // Cancellation never skips waiting for the terminal notification.
+                    return await signal.Task.ContinueWith(t => Decode(job, t.Result, token),
+                        CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default).ConfigureAwait(false);
+                }
+                finally
+                {
+                    if (job != 0) wm_release(job);
+                    context.Free();
                 }
             }
-            finally { wm_release(job); }
+        }
+
+        static MapTile Decode(ulong job, int state, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (state == 3) throw new OperationCanceledException(token);
+            int n = checked((int)wm_size(job));
+            byte[] bytes = new byte[n];
+            if (wm_copy(job, 0, bytes, (UIntPtr)n).ToUInt64() != (ulong)n)
+                throw new InvalidDataException("Incomplete tile result");
+            if (state != 1) throw new InvalidDataException(Encoding.UTF8.GetString(bytes));
+            using (var reader = new BinaryReader(new MemoryStream(bytes, false)))
+            {
+                var tile = new MapTile(reader);
+                token.ThrowIfCancellationRequested();
+                return tile;
+            }
         }
     }
 }

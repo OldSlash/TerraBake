@@ -44,6 +44,52 @@ pub unsafe extern "C" fn wm_start(
     extra_len: usize,
     fields: u32,
 ) -> u64 {
+    // SAFETY: Same borrowed spans, no notification.
+    unsafe { submit(data, len, path, mask, extra, extra_len, fields, None) }
+}
+
+/// # Safety
+/// Same spans as wm_start. The callback and its context must remain valid
+/// through release. The callback must return normally on the worker thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wm_start_notify(
+    data: *const u8,
+    len: usize,
+    path: i32,
+    mask: u32,
+    extra: *const u8,
+    extra_len: usize,
+    fields: u32,
+    notify: Option<jobs::Notify>,
+    context: usize,
+) -> u64 {
+    let Some(notify) = notify else { return 0 };
+    // SAFETY: The caller guarantees both spans and the notification lifetime.
+    unsafe {
+        submit(
+            data,
+            len,
+            path,
+            mask,
+            extra,
+            extra_len,
+            fields,
+            Some((notify, context)),
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn submit(
+    data: *const u8,
+    len: usize,
+    path: i32,
+    mask: u32,
+    extra: *const u8,
+    extra_len: usize,
+    fields: u32,
+    notification: Option<(jobs::Notify, usize)>,
+) -> u64 {
     if data.is_null()
         || len == 0
         || len > i32::MAX as usize
@@ -61,7 +107,7 @@ pub unsafe extern "C" fn wm_start(
         } else {
             Some(unsafe { std::slice::from_raw_parts(extra, extra_len) }.to_vec())
         };
-        jobs::start(false, move |c| {
+        jobs::start(false, notification, move |c| {
             let tile = if path == 1 {
                 read_file(Path::new(std::str::from_utf8(&input)?), mask, c)?
             } else {
@@ -88,6 +134,7 @@ pub unsafe extern "C" fn wm_start(
     })
     .unwrap_or(0)
 }
+
 fn pack(tile: &Selection, c: &AtomicBool) -> Result<Vec<u8>> {
     let h = &tile.header;
     let mut out = Vec::new();
@@ -215,4 +262,38 @@ fn pack_extras(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    extern "C" fn unexpected(_: usize, _: i32) {
+        CALLS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn rejected_submissions_never_notify() {
+        let data = [0u8];
+        for (len, callback) in [(0, Some(unexpected as jobs::Notify)), (1, None)] {
+            // SAFETY: Both lengths fit the live input and there is no companion.
+            let id = unsafe {
+                wm_start_notify(
+                    data.as_ptr(),
+                    len,
+                    0,
+                    1,
+                    std::ptr::null(),
+                    0,
+                    0,
+                    callback,
+                    0,
+                )
+            };
+            assert_eq!(id, 0);
+        }
+        assert_eq!(CALLS.load(Ordering::Relaxed), 0);
+    }
 }

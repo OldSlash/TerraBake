@@ -1,5 +1,6 @@
 //! Bounded async interface. A handle owns its worker until the terminal result
-//! has been released. No managed pointers survive a call.
+//! has been released. Only the optional notification and its opaque token
+//! are retained from the caller.
 use anyhow::Result;
 use std::{
     collections::HashMap,
@@ -33,8 +34,11 @@ fn lookup(id: u64) -> Option<Arc<Job>> {
     registry().get(&id).map(|e| e.job.clone())
 }
 
+pub type Notify = extern "C" fn(usize, i32);
+
 pub fn start(
     write: bool,
+    notification: Option<(Notify, usize)>,
     execute: impl FnOnce(&AtomicBool) -> Result<Vec<u8>> + Send + 'static,
 ) -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -63,7 +67,11 @@ pub fn start(
                 Ok(Err(e)) => (FAILED, format!("{e:#}").into_bytes()),
                 Err(_) => (FAILED, b"native job panicked".to_vec()),
             };
+            let state = data.0;
             let _ = task.result.set(data);
+            if let Some((notify, context)) = notification {
+                notify(context, state);
+            }
         })
     else {
         return 0;
@@ -113,7 +121,10 @@ pub fn release(id: u64) -> i32 {
     let Some(entry) = entries.get(&id) else {
         return INVALID;
     };
-    if entry.job.result.get().is_none() {
+    // A callback runs on this worker. Joining it from itself would panic
+    // across the C boundary. Its owner can still release from another thread.
+    if entry.job.result.get().is_none() || entry.worker.thread().id() == std::thread::current().id()
+    {
         return RUNNING;
     }
     if let Some(e) = entries.remove(&id) {
@@ -121,4 +132,57 @@ pub fn release(id: u64) -> i32 {
         let _ = e.worker.join();
     }
     READY
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{atomic::AtomicU64, mpsc};
+    use std::time::Duration;
+
+    struct Probe {
+        id: AtomicU64,
+        events: mpsc::Sender<(i32, i32, i32)>,
+    }
+
+    extern "C" fn completed(context: usize, state: i32) {
+        // SAFETY: The test keeps the probe alive until the worker is joined.
+        let probe = unsafe { &*(context as *const Probe) };
+        let id = probe.id.load(Ordering::Acquire);
+        let _ = probe.events.send((state, poll(id), release(id)));
+    }
+
+    #[test]
+    fn notification_after_publication_and_no_self_join() {
+        for expected in [READY, FAILED, CANCELLED] {
+            let (events, received) = mpsc::channel();
+            // Keep the probe allocated even if a timeout panics before release.
+            let probe = Box::into_raw(Box::new(Probe {
+                id: AtomicU64::new(0),
+                events,
+            }));
+            let (go, wait) = mpsc::channel();
+            let id = start(false, Some((completed, probe as usize)), move |cancelled| {
+                wait.recv()?;
+                anyhow::ensure!(!cancelled.load(Ordering::Relaxed), "cancelled");
+                anyhow::ensure!(expected == READY, "damaged");
+                Ok(vec![42])
+            });
+            assert_ne!(id, 0);
+            // SAFETY: This test owns the allocation throughout the job.
+            unsafe { (*probe).id.store(id, Ordering::Release) };
+            assert_eq!(release(id), RUNNING);
+            if expected == CANCELLED {
+                assert_eq!(cancel(id), RUNNING);
+            }
+            go.send(()).unwrap();
+            let message = received.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert_eq!(message, (expected, expected, RUNNING));
+            assert_eq!(release(id), READY);
+            // SAFETY: Release joined the only worker that could access probe.
+            drop(unsafe { Box::from_raw(probe) });
+            assert_eq!(poll(id), INVALID);
+            assert!(received.try_recv().is_err());
+        }
+    }
 }

@@ -18,13 +18,27 @@ hasLine keyLow keyHigh pieceStartDm class subclass oneWay firstPart firstSpan fi
 
 Offsets count records, except heights which count values. Use the next record or the end of the array to delimit each slice. Keys, key halves and distances are unsigned. A final field mask describes optional data. Selected reads validate the whole directory and only the payloads requested.
 
-In a Unity async method pass a local path or a byte array. The result is independent of the native job lifetime. Always await pending jobs before unloading the DLL.
+## Completion from C and Unity
+
+Native callers can continue to use `wm_start` and `wm_poll`. To receive an event, use `wm_start_notify` with a C function pointer and a caller-owned token. A rejected start returns zero without a callback. An accepted job calls the function once with the token and status (ready 1, failed 2, cancelled 3). Prepare the token before submission because the worker may finish before the start function returns.
+
+Signal the consumer and return from the callback. Read the result using the returned job handle and call `wm_release` on another thread. Release joins the worker. Keep the callback and token alive until release returns. Cancellation requests do not end this lifetime.
+
+For Unity on Windows x64, copy `worldmaps_reader.dll` into `Assets/Plugins/x86_64` and the matching `MapReader.cs` into a runtime scripts folder. Enable the plugin for the Windows x64 Editor and player. The adapter imports the C functions directly. Older DLLs lack `wm_start_notify` and must be replaced with the matching build.
+
+Call from an async method on the Unity main thread. Pass a local file path or an array of file bytes.
 
 ```csharp
-MapTile tile = await MapReader.ReadAsync(path, MapLayers.Segments);
+using WorldMaps;
+
+// Inside an async method, with a CancellationToken named token
+MapTile tile = await MapReader.ReadAsync(path, MapLayers.Segments, token);
+// Access Unity objects here, after awaiting on the Unity context.
 ```
 
 The managed example and ABI test are in native/tests. Run native/tests/reader_reference.py with target/reader-cases as the output path before running them.
+
+The static reverse P/Invoke callback only signals completion. The adapter copies and decodes the data on the task scheduler and releases the native handle before returning the managed tile. Stop submitting work, cancel outstanding requests and await them before unloading the DLL or reloading the scripting domain. Avoid synchronous waits on the Unity main thread.
 
 ## Optional companions and snapshots
 
