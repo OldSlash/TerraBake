@@ -4,6 +4,64 @@ use worldmaps_reader::{extras as fields, snapshot};
 
 mod seams;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+pub(super) enum Verify {
+    #[default]
+    Full,
+    Fast,
+    Crc,
+}
+
+impl Verify {
+    fn city(self, path: &Path, cancel: &AtomicBool) -> Result<worldmaps_reader::Selection> {
+        let mask = match self {
+            Self::Full => worldmaps_reader::ALL,
+            // Segments, water lines and walls carry cut identities.
+            Self::Fast => (1 << 1) | (1 << 3) | (1 << 6),
+            Self::Crc => 0,
+        };
+        worldmaps_reader::verify_file(&path.with_extension("city.parquet"), mask, cancel)
+    }
+
+    pub(super) fn baked(
+        self,
+        path: &Path,
+        g: &Grid,
+        ts: &[Q],
+        release: &str,
+        config: &Value,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        let mut ordered = ts.to_vec();
+        ordered.sort_unstable_by_key(|&[i, j]| (j, i));
+        let mut seams = seams::Strip::new(g, ts);
+        let settings = pipeline::header_settings(config);
+        for t in ordered {
+            check(cancel)?;
+            let p = path.join(pipeline::stem(t));
+            let tile = self
+                .city(&p, cancel)
+                .with_context(|| p.display().to_string())?;
+            pipeline::verify_city_and_extras(
+                &p,
+                &tile.header,
+                g,
+                t,
+                release,
+                &settings,
+                config,
+                self,
+            )
+            .with_context(|| p.display().to_string())?;
+            join::read_sources(&p, &tile.header, None).with_context(|| p.display().to_string())?;
+            if self != Self::Crc {
+                seams.add(t, &tile.header, tile.rows)?;
+            }
+        }
+        seams.finish()
+    }
+}
+
 struct Selection {
     title: Option<String>,
     config: Value,
@@ -78,6 +136,7 @@ fn stage_tile(
     src: &Path,
     path: &Path,
     with_extras: bool,
+    mode: Verify,
     cancel: &AtomicBool,
 ) -> Result<worldmaps_reader::Selection> {
     let suffixes = ["city.parquet", "sources.parquet", "extras.parquet"];
@@ -87,12 +146,7 @@ fn stage_tile(
         ensure!(from.is_file(), "missing tile component: {}", from.display());
         fs::copy(&from, path.with_extension(ext)).with_context(|| from.display().to_string())?;
     }
-    // Read the staged bytes, including every layer, before making them visible.
-    let city = worldmaps_reader::read_file(
-        &path.with_extension("city.parquet"),
-        worldmaps_reader::ALL,
-        cancel,
-    )?;
+    let city = mode.city(path, cancel)?;
     ensure!(
         city.header["row_groups"]
             .as_array()
@@ -108,6 +162,7 @@ fn stage(
     id: &str,
     name: &str,
     skip_credit_check: bool,
+    mode: Verify,
     cancel: &AtomicBool,
 ) -> Result<Value> {
     let Selection {
@@ -139,16 +194,17 @@ fn stage(
             let stem = pipeline::stem(t);
             let path = out.join(&stem);
             let context = || format!("tile {sub}/{stem}");
-            let city = stage_tile(&src.join(&stem), &path, !optional.is_empty(), cancel)
+            let city = stage_tile(&src.join(&stem), &path, !optional.is_empty(), mode, cancel)
                 .with_context(context)?;
             let h = &city.header;
             if release.is_none() {
                 release = Some(web::string(&h["release"])?.to_owned());
             }
             let version = release.as_deref().context("missing release")?;
-            let extra =
-                pipeline::verify_city_and_extras(&path, h, &g, t, version, &settings, &config)
-                    .with_context(context)?;
+            let extra = pipeline::verify_city_and_extras(
+                &path, h, &g, t, version, &settings, &config, mode,
+            )
+            .with_context(context)?;
             if !skip_credit_check {
                 let mut tile = notice::Counts::default();
                 join::scan_sources(&path, h, None, |layer, name, first| {
@@ -170,14 +226,12 @@ fn stage(
                     .context("invalid sources")
                     .with_context(context)?;
             }
-            if let Some(extra) = extra
-                && let Some(places) = extra.values["places"].as_array()
-            {
-                let credits: Vec<String> =
-                    serde_json::from_value(fields::credits(places, version)?)?;
-                notices.extend(credits);
+            if let Some(extra) = extra {
+                notices.extend(extra.notices);
             }
-            seams.add(t, h, city.rows).with_context(context)?;
+            if mode != Verify::Crc {
+                seams.add(t, h, city.rows).with_context(context)?;
+            }
             count += 1;
         }
         seams.finish().with_context(|| format!("strip {sub}"))?;
@@ -263,6 +317,7 @@ pub(super) fn run(args: &Args, cancel: &AtomicBool) -> Result<Value> {
         id,
         name,
         args.skip_credit_check,
+        args.verify.unwrap_or_default(),
         cancel,
     )?;
     snapshot::pin(tmp.path(), id)?;

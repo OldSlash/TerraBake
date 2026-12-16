@@ -79,11 +79,34 @@ pub(crate) fn read_with_header(
     cancel: &AtomicBool,
     check: impl FnOnce(&Value) -> Result<()>,
 ) -> Result<Selection> {
+    read_path(path, mask, cancel, false, check)
+}
+
+/// Check every compressed group, decoding only the selected layers.
+pub fn verify_file(path: &Path, decode: u32, cancel: &AtomicBool) -> Result<Selection> {
+    read_path(path, decode, cancel, true, |_| Ok(()))
+}
+
+/// Verify a city file already in memory without allocating feature rows.
+pub fn verify_city(data: Bytes) -> Result<Value> {
+    let (h, _) = codec::inspect(data)?;
+    ensure!(h["format"] == "citymap", "expected city");
+    Ok(h)
+}
+
+fn read_path(
+    path: &Path,
+    mask: u32,
+    cancel: &AtomicBool,
+    verify_all: bool,
+    check: impl FnOnce(&Value) -> Result<()>,
+) -> Result<Selection> {
     let mut f = File::open(path)?;
     read_ranges(
         usize::try_from(f.metadata()?.len())?,
         mask,
         cancel,
+        verify_all,
         check,
         |start, size| {
             f.seek(SeekFrom::Start(start as u64))?;
@@ -98,6 +121,7 @@ pub fn read_memory(bytes: Bytes, mask: u32, cancel: &AtomicBool) -> Result<Selec
         bytes.len(),
         mask,
         cancel,
+        false,
         |_| Ok(()),
         |a, n| Ok(bytes.slice(a..a + n)),
     )
@@ -106,6 +130,7 @@ fn read_ranges(
     n: usize,
     mask: u32,
     cancel: &AtomicBool,
+    verify_all: bool,
     check: impl FnOnce(&Value) -> Result<()>,
     mut source: impl FnMut(usize, usize) -> Result<Bytes>,
 ) -> Result<Selection> {
@@ -140,15 +165,21 @@ fn read_ranges(
         .enumerate()
     {
         let l = g["layer"].as_i64().context("layer")?;
-        if !(1..=11).contains(&l) || (mask & (1 << (l - 1))) == 0 {
+        let selected = (1..=11).contains(&l) && (mask & (1 << (l - 1))) != 0;
+        if !selected && !verify_all {
             continue;
         }
+        ensure!((1..=11).contains(&l), "unknown city layer");
         let start = g["start"].as_u64().context("start")?;
         let b = fetch(
             start as usize,
             g["length"].as_u64().context("length")? as usize,
         )?;
         codec::checksum(g, &b)?;
+        verified.push(idx);
+        if !selected {
+            continue;
+        }
         let mut group = empty();
         group.data.insert(start, b);
         let batches = Reader::new_with_metadata(group, md.clone())
@@ -168,7 +199,6 @@ fn read_ranges(
             }
         }
         ensure!(g["rows"] == rows.len() - before, "row count mismatch");
-        verified.push(idx)
     }
     Ok(Selection {
         header,

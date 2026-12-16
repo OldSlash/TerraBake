@@ -171,6 +171,12 @@ namespace WorldMaps
         const string Dll = "worldmaps_reader";
         const CallingConvention C = CallingConvention.Cdecl;
         [DllImport(Dll, CallingConvention = C)] static extern uint wm_abi_version();
+        [DllImport(Dll, CallingConvention = C)] static extern int wm_verify_city(byte[] data, UIntPtr length);
+
+        public static bool VerifyCity(byte[] bytes)
+        {
+            return bytes != null && bytes.Length > 0 && wm_verify_city(bytes, (UIntPtr)bytes.Length) == 1;
+        }
         [UnmanagedFunctionPointer(C)]
         delegate void Completion(IntPtr context, int state);
         static readonly Completion Notify = OnCompleted;

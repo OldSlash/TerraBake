@@ -83,6 +83,10 @@ class GameReaderSmoke
         string path = Path.Combine(root,"mixed.city.parquet");
         MapTile tile = await MapReader.ReadAsync(path, MapLayers.Segments);
         byte[] bytes = File.ReadAllBytes(path);
+        if (!MapReader.VerifyCity(bytes)) throw new Exception("Valid city CRC");
+        var corrupt = (byte[])bytes.Clone();
+        corrupt[8] ^= 1;
+        if (MapReader.VerifyCity(corrupt)) throw new Exception("Corrupt city CRC");
         var pending = MapReader.ReadAsync(bytes, MapLayers.Segments);
         Array.Clear(bytes, 0, bytes.Length);
         var mem = await pending;

@@ -1,4 +1,5 @@
 use super::*;
+use clap::ValueEnum;
 use rayon::prelude::*;
 use std::{io::Write, time::Instant};
 pub fn header_settings(s: &Value) -> Value {
@@ -462,6 +463,16 @@ impl CityBake<'_> {
 
         self.reconcile(g, chains, &path, dest, sizes)?;
         result.encoded += timer.elapsed().as_secs_f64();
+        let started = Instant::now();
+        args.verify.unwrap_or_default().baked(
+            &path,
+            g,
+            ts,
+            self.release,
+            self.config,
+            self.cancel,
+        )?;
+        result.validation += started.elapsed().as_secs_f64();
         if g.strip.is_some() && !args.ids {
             for &t in ts {
                 result.obsolete.push(
@@ -478,6 +489,7 @@ impl CityBake<'_> {
 
 #[derive(Default)]
 struct BakeResult {
+    validation: f64,
     sizes: OutputSizes,
     transform: f64,
     encoded: f64,
@@ -506,6 +518,7 @@ impl CityBake<'_> {
         let settings = &self.settings;
         let selected = self.layers;
         let BakeResult {
+            validation,
             sizes:
                 OutputSizes {
                     total: total_bytes,
@@ -544,6 +557,15 @@ impl CityBake<'_> {
         report["steps_seconds"] =
             json!({"verify":self.verified,"transform":transform,"encode":encoded});
         report["total_seconds"] = report["seconds"]["total"].clone();
+        report["verification"] = json!(
+            args.verify
+                .unwrap_or_default()
+                .to_possible_value()
+                .unwrap()
+                .get_name()
+        );
+        report["seconds"]["validate_output"] = json!(validation);
+        report["steps_seconds"]["validate_output"] = json!(validation);
         accounting.finish(&mut report, selected, grid);
         let coverage = self.extras.coverage();
         if let Some(message) = extras_warning(s) {
@@ -749,12 +771,21 @@ pub(super) fn verify_components(
     settings: &Value,
     config: &Value,
 ) -> Result<Option<worldmaps_reader::extras::Extras>> {
-    let extra = verify_city_and_extras(path, h, g, t, release, settings, config)?;
+    let extra = verify_city_and_extras(
+        path,
+        h,
+        g,
+        t,
+        release,
+        settings,
+        config,
+        publish::Verify::Full,
+    )?;
     join::read_sources(path, h, None).context("invalid sources")?;
     Ok(extra)
 }
 
-// Publication reads the source rows into the staged selection to check credits.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn verify_city_and_extras(
     path: &Path,
     h: &Value,
@@ -763,6 +794,7 @@ pub(super) fn verify_city_and_extras(
     release: &str,
     settings: &Value,
     config: &Value,
+    mode: publish::Verify,
 ) -> Result<Option<worldmaps_reader::extras::Extras>> {
     use worldmaps_reader::extras;
     ensure!(
@@ -787,7 +819,11 @@ pub(super) fn verify_city_and_extras(
     if fields == 0 {
         return Ok(None);
     }
-    let data = extras::file(h, &path.with_extension("extras.parquet"), extras::ALL)?;
+    let data = extras::verify_file(
+        h,
+        &path.with_extension("extras.parquet"),
+        mode == publish::Verify::Full,
+    )?;
     ensure!(data.available == fields, "incompatible extras settings");
     Ok(Some(data))
 }

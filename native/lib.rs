@@ -102,6 +102,9 @@ pub struct Args {
     /// Publish trusted data without detailed attribution comparisons. Keep source and file validation.
     #[arg(long)]
     skip_credit_check: bool,
+    /// City verification depth for bake, world run or publish. Defaults to full.
+    #[arg(long, value_enum)]
+    verify: Option<publish::Verify>,
     #[arg(long)]
     settings: Option<PathBuf>,
     #[arg(long)]
@@ -395,6 +398,12 @@ fn tool() -> Value {
     json!({"name":"citybake-native","version":env!("CARGO_PKG_VERSION")})
 }
 pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
+    ensure!(
+        args.verify.is_none()
+            || matches!(args.command.as_str(), "bake" | "publish")
+            || (args.command == "world" && args.areas.first().is_some_and(|s| s == "run")),
+        "--verify requires bake, publish or world run"
+    );
     if args.command == "publish" {
         check(cancel)?;
         return publish::run(args, cancel).and_then(output);

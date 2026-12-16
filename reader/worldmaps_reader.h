@@ -5,6 +5,9 @@
 extern "C" {
 #endif
 uint32_t wm_abi_version(void);
+/* One city file in memory. Returns 1 for valid framing, directory and group CRCs.
+ * Does not decode features or verify a tile's location in a dataset. */
+int32_t wm_verify_city(const uint8_t* data, size_t length);
 /* Returns the supported optional fields, or -1 for an incompatible snapshot. */
 int32_t wm_snapshot(const uint8_t* manifest, size_t length, const uint8_t* id, size_t id_length);
 /* All inputs copied before return. path selects UTF-8 paths (1) or buffers (0).

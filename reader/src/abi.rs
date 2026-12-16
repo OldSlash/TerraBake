@@ -37,6 +37,21 @@ pub extern "C" fn wm_abi_version() -> u32 {
 }
 
 /// # Safety
+/// Input must be readable until return. No caller memory is retained.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wm_verify_city(data: *const u8, len: usize) -> i32 {
+    if data.is_null() || len == 0 || len > i32::MAX as usize {
+        return 0;
+    }
+    std::panic::catch_unwind(|| {
+        // SAFETY: The caller guarantees this span during verification.
+        let bytes = unsafe { std::slice::from_raw_parts(data, len) };
+        i32::from(verify_city(bytes::Bytes::copy_from_slice(bytes)).is_ok())
+    })
+    .unwrap_or(0)
+}
+
+/// # Safety
 /// Valid input and optional companion spans are borrowed only for this call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wm_start(

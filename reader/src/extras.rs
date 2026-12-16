@@ -48,6 +48,7 @@ pub fn credits(places: &[Value], release: &str) -> Result<Value> {
 
 pub const ALL: u32 = 31;
 pub struct Extras {
+    pub notices: Vec<String>,
     pub available: u32,
     pub values: Value,
     pub groups: Value,
@@ -137,9 +138,15 @@ fn validate(h: &Value, g: &Value, key: &str, data: &Value) -> Result<()> {
 }
 
 pub fn file(h: &Value, path: &Path, mask: u32) -> Result<Extras> {
+    read_path(h, path, mask, false)
+}
+pub fn verify_file(h: &Value, path: &Path, decode: bool) -> Result<Extras> {
+    read_path(h, path, if decode { ALL } else { 0 }, true)
+}
+fn read_path(h: &Value, path: &Path, mask: u32, verify_all: bool) -> Result<Extras> {
     let mut f = File::open(path)?;
     let n = usize::try_from(f.metadata()?.len())?;
-    read(h, n, mask, |start, len| {
+    read(h, n, mask, verify_all, |start, len| {
         f.seek(SeekFrom::Start(start as u64))?;
         let mut buf = vec![0; len];
         f.read_exact(&mut buf)?;
@@ -147,12 +154,13 @@ pub fn file(h: &Value, path: &Path, mask: u32) -> Result<Extras> {
     })
 }
 pub fn memory(h: &Value, b: Bytes, mask: u32) -> Result<Extras> {
-    read(h, b.len(), mask, |a, n| Ok(b.slice(a..a + n)))
+    read(h, b.len(), mask, false, |a, n| Ok(b.slice(a..a + n)))
 }
 fn read(
     h: &Value,
     n: usize,
     mask: u32,
+    verify_all: bool,
     mut source: impl FnMut(usize, usize) -> Result<Bytes>,
 ) -> Result<Extras> {
     ensure!(
@@ -209,7 +217,9 @@ fn read(
                 && col.uncompressed_size() <= 128 * 1024 * 1024,
             "invalid extras range"
         );
-        if bit & mask != 0 {
+        if verify_all && bit & mask == 0 {
+            codec::checksum(g, &source(pos, len)?)?;
+        } else if bit & mask != 0 {
             let b = source(pos, len)?;
             codec::checksum(g, &b)?;
             let group = Verified {
@@ -240,7 +250,21 @@ fn read(
         pos += len;
     }
     ensure!(pos == end, "invalid extras length");
+    let notices: Vec<String> = if available & 2 != 0 {
+        let list: Vec<String> = serde_json::from_value(header["notices"].clone())?;
+        let release = h["release"].as_str().context("release")?;
+        ensure!(
+            list.first().is_some_and(
+                |s| s == &format!("Overture Maps Foundation (release {}) - Places", release)
+            ),
+            "invalid Places release"
+        );
+        list
+    } else {
+        Vec::new()
+    };
     Ok(Extras {
+        notices,
         available,
         values,
         groups: header["groups"].clone(),
