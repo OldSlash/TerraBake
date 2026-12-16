@@ -107,6 +107,7 @@ fn stage(
     stage: &Path,
     id: &str,
     name: &str,
+    skip_credit_check: bool,
     cancel: &AtomicBool,
 ) -> Result<Value> {
     let Selection {
@@ -126,6 +127,7 @@ fn stage(
         .collect();
     let common = pipeline::common(&grids[0].0);
     let set = pipeline::prior(&source, &grids[0].0)?;
+    let mut trusted_grid = (skip_credit_check && set["mode"] == "grid").then(BTreeSet::new);
     for (g, mut tiles) in grids {
         let sub = g.folder();
         let src = source.join(&sub);
@@ -137,7 +139,7 @@ fn stage(
             let stem = pipeline::stem(t);
             let path = out.join(&stem);
             let context = || format!("tile {sub}/{stem}");
-            let mut city = stage_tile(&src.join(&stem), &path, !optional.is_empty(), cancel)
+            let city = stage_tile(&src.join(&stem), &path, !optional.is_empty(), cancel)
                 .with_context(context)?;
             let h = &city.header;
             if release.is_none() {
@@ -147,12 +149,27 @@ fn stage(
             let extra =
                 pipeline::verify_city_and_extras(&path, h, &g, t, version, &settings, &config)
                     .with_context(context)?;
-            join::read_sources(&path, h, Some(&mut city.rows))
+            if !skip_credit_check {
+                let mut tile = notice::Counts::default();
+                join::scan_sources(&path, h, None, |layer, name, first| {
+                    tile.observe(layer, name, first);
+                })
                 .context("invalid sources")
                 .with_context(context)?;
-            sources
-                .add_tile(h, &city.rows, version)
+                sources.add_tile(h, tile, version).with_context(context)?;
+            } else if let Some(names) = &mut trusted_grid {
+                join::scan_sources(&path, h, None, |_, name, _| {
+                    if !names.contains(name) {
+                        names.insert(name.to_owned());
+                    }
+                })
+                .context("invalid sources")
                 .with_context(context)?;
+            } else {
+                join::read_sources(&path, h, None)
+                    .context("invalid sources")
+                    .with_context(context)?;
+            }
             if let Some(extra) = extra
                 && let Some(places) = extra.values["places"].as_array()
             {
@@ -167,9 +184,12 @@ fn stage(
     }
     let release = release.context("missing release")?;
     let original = fs::read_to_string(source.join("NOTICE.txt")).context("missing NOTICE.txt")?;
-    let mut credit = sources
-        .publication(&original, &set, &config, title.as_deref(), &release)
-        .context("inconsistent NOTICE.txt")?;
+    let mut credit = if skip_credit_check {
+        notice::trusted_publication(&original, &release, trusted_grid.as_ref(), &config)
+    } else {
+        sources.publication(&original, &set, &config, title.as_deref(), &release)
+    }
+    .context("inconsistent NOTICE.txt")?;
     if !notices.is_empty() {
         credit.push('\n');
         for line in notices {
@@ -237,7 +257,14 @@ pub(super) fn run(args: &Args, cancel: &AtomicBool) -> Result<Value> {
         .tempdir_in(&root)?;
     let stage_dir = tmp.path().join(id);
     fs::create_dir(&stage_dir)?;
-    let manifest = stage(selection, &stage_dir, id, name, cancel)?;
+    let manifest = stage(
+        selection,
+        &stage_dir,
+        id,
+        name,
+        args.skip_credit_check,
+        cancel,
+    )?;
     snapshot::pin(tmp.path(), id)?;
     check(cancel)?;
     ensure!(!dest.try_exists()?, "dataset already exists: {id}");

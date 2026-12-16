@@ -99,6 +99,9 @@ pub struct Args {
     publish_area: Option<String>,
     #[arg(long = "plan")]
     publish_plan: Option<String>,
+    /// Publish trusted data without detailed attribution comparisons. Keep source and file validation.
+    #[arg(long)]
+    skip_credit_check: bool,
     #[arg(long)]
     settings: Option<PathBuf>,
     #[arg(long)]
@@ -396,6 +399,10 @@ pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
         check(cancel)?;
         return publish::run(args, cancel).and_then(output);
     }
+    ensure!(
+        !args.skip_credit_check,
+        "--skip-credit-check requires publish"
+    );
     ensure!(
         args.publish_area.is_none() && args.publish_plan.is_none(),
         "--area and --plan require publish"

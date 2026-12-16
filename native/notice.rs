@@ -13,14 +13,29 @@ handed on alone goes with this notice.";
 #[derive(Default)]
 pub struct Counts(BTreeMap<String, BTreeMap<i8, [usize; 2]>>);
 impl Counts {
-    pub fn add_tile(&mut self, header: &Value, rows: &[Row], release: &str) -> Result<()> {
+    pub fn observe(&mut self, layer: i8, name: &str, first: bool) {
+        let layers = match self.0.get_mut(name) {
+            Some(layers) => layers,
+            None => self.0.entry(name.to_owned()).or_default(),
+        };
+        let c = layers.entry(layer).or_default();
+        c[0] += usize::from(first);
+        c[1] += 1;
+    }
+
+    pub fn add_tile(&mut self, header: &Value, tile: Self, release: &str) -> Result<()> {
+        let names = tile.0.keys().cloned().collect();
         ensure!(
-            header["license"] == "ODbL-1.0"
-                && header["attribution"] == credit(release, &datasets(rows)),
+            header["license"] == "ODbL-1.0" && header["attribution"] == credit(release, &names),
             "tile credit differs from source table"
         );
-        for row in rows {
-            self.add(row);
+        for (name, layers) in tile.0 {
+            let total = self.0.entry(name).or_default();
+            for (layer, [primary, all]) in layers {
+                let c = total.entry(layer).or_default();
+                c[0] += primary;
+                c[1] += all;
+            }
         }
         Ok(())
     }
@@ -69,14 +84,25 @@ impl Counts {
 
     pub fn add(&mut self, row: &Row) {
         for (i, name) in row.sources.iter().enumerate() {
-            if !self.0.contains_key(name) {
-                self.0.insert(name.clone(), BTreeMap::new());
-            }
-            let c = self.0.get_mut(name).unwrap().entry(row.layer).or_default();
-            c[0] += usize::from(i == 0);
-            c[1] += 1;
+            self.observe(row.layer, name, i == 0);
         }
     }
+}
+
+pub fn trusted_publication(
+    notice: &str,
+    release: &str,
+    grid_names: Option<&BTreeSet<String>>,
+    config: &Value,
+) -> Result<String> {
+    ensure!(
+        !release.is_empty() && notice.contains(release),
+        "missing release notice"
+    );
+    Ok(match grid_names {
+        Some(names) => grid(&BTreeSet::from([release.to_owned()]), names, config),
+        None => notice.replace("\r\n", "\n"),
+    })
 }
 
 fn sources(names: &BTreeSet<String>, counts: Option<&Counts>) -> String {
@@ -322,13 +348,14 @@ mod tests {
         let names = datasets(std::slice::from_ref(&row));
         let mut counts = Counts::default();
         let mut header = json!({"license":"ODbL-1.0","attribution":credit("r",&BTreeSet::new())});
-        assert!(
-            counts
-                .add_tile(&header, std::slice::from_ref(&row), "r")
-                .is_err()
-        );
+        let tile = || {
+            let mut t = Counts::default();
+            t.add(&row);
+            t
+        };
+        assert!(counts.add_tile(&header, tile(), "r").is_err());
         header["attribution"] = json!(credit("r", &names));
-        counts.add_tile(&header, &[row], "r")?;
+        counts.add_tile(&header, tile(), "r")?;
         let s: Value = toml::from_str(include_str!("../bake.toml"))?;
         let g = Grid::new([1., 1.], None, &s)?;
         let set = json!({"mode":"point","city":{"release":"r","datasets":names}});
@@ -346,6 +373,8 @@ mod tests {
         .text(&counts, None)?;
         let check = |v: &str| counts.publication(v, &set, &s, Some("area demo (Delta)"), "r");
         assert_eq!(check(&original.replace('\n', "\r\n"))?, original);
+        assert_eq!(trusted_publication(&original, "r", None, &s)?, original);
+        assert!(trusted_publication("", "r", None, &s).is_err());
         for bad in [
             original.replace("area demo", "area other"),
             original.replace("buildings 1", "buildings 2"),
@@ -353,6 +382,41 @@ mod tests {
         ] {
             assert!(check(&bad).is_err());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn merge_primary_and_all_sources() -> Result<()> {
+        let mut counts = Counts::default();
+        let names = BTreeSet::from(["TomTom".to_owned(), "OpenStreetMap".to_owned()]);
+        let header = json!({"license":"ODbL-1.0","attribution":credit("r",&names),
+            "row_groups":[{"layer":1,"rows":1},{"layer":2,"rows":1}]});
+        let dir = tempfile::tempdir()?;
+        let stem = dir.path().join("0_0");
+        // The writer sorts the list, so the primary name is last in the second row.
+        let rows = [
+            Row {
+                layer: 1,
+                sources: vec!["TomTom".into()].into(),
+                ..Default::default()
+            },
+            Row {
+                layer: 2,
+                sources: vec!["TomTom".into(), "OpenStreetMap".into()].into(),
+                ..Default::default()
+            },
+        ];
+        codec::write_sources(&rows, &stem.with_extension("sources.parquet"))?;
+        for _ in 0..2 {
+            let mut tile = Counts::default();
+            join::scan_sources(&stem, &header, None, |layer, name, first| {
+                tile.observe(layer, name, first);
+            })?;
+            counts.add_tile(&header, tile, "r")?;
+        }
+        assert_eq!(counts.0["TomTom"][&2], [2, 2]);
+        assert_eq!(counts.0["TomTom"][&1], [2, 2]);
+        assert_eq!(counts.0["OpenStreetMap"][&2], [0, 2]);
         Ok(())
     }
 
@@ -370,6 +434,11 @@ mod tests {
         let config = json!({});
         let original = grid(&releases, &all, &config);
         let scoped = counts.publication(&original, &set, &config, None, "new")?;
+        let names = BTreeSet::from(["OpenStreetMap".to_owned()]);
+        assert_eq!(
+            trusted_publication(&original, "new", Some(&names), &config)?,
+            scoped
+        );
         assert!(scoped.contains("OpenStreetMap") && scoped.contains("release new"));
         assert!(
             !scoped.contains("TomTom") && !scoped.contains("old,") && !scoped.contains(", old")

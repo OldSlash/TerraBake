@@ -34,7 +34,17 @@ fn read_ids(p: &Path, rows: &mut [Row]) -> Result<()> {
 }
 
 // A resume needs the same key and dataset checks as a join, without allocating geometry.
-pub(super) fn read_sources(p: &Path, h: &Value, mut rows: Option<&mut [Row]>) -> Result<()> {
+pub(super) fn read_sources(p: &Path, h: &Value, rows: Option<&mut [Row]>) -> Result<()> {
+    scan_sources(p, h, rows, |_, _, _| {})
+}
+
+// Publication consumes borrowed dataset names while the Arrow batch is alive.
+pub(super) fn scan_sources(
+    p: &Path,
+    h: &Value,
+    mut rows: Option<&mut [Row]>,
+    mut observe: impl FnMut(i8, &str, bool),
+) -> Result<()> {
     let mut counts = [0u32; LAYERS.len()];
     let groups = h["row_groups"].as_array().context("missing row groups")?;
     let mut expected = groups
@@ -103,6 +113,10 @@ pub(super) fn read_sources(p: &Path, h: &Value, mut rows: Option<&mut [Row]>) ->
                     names.swap(0, pos);
                 }
                 row.sources = names.into();
+            } else {
+                for (index, name) in names.enumerate() {
+                    observe(layer as i8, name, index == pos.unwrap_or(0));
+                }
             }
             off += 1;
         }
