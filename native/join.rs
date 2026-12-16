@@ -481,10 +481,11 @@ pub fn city(
         n,
         (extent[2] - extent[0]) * (extent[3] - extent[1]) / 1e6,
     );
-    json_file(
-        &out.join(format!("{name}.report.json")),
-        &json!({"area":name,"tiles":ts.len(),"rows":all.len(),"bytes":n,"release":release,"sizes":sizes,"memory":report::memory(),"tool":tool(),"settings":s,"total_seconds":clock.elapsed().as_secs_f64()}),
-    )?;
+    let mut joined = json!({"area":name,"tiles":ts.len(),"rows":all.len(),"bytes":n,"release":release,"sizes":sizes,"memory":report::memory(),"tool":tool(),"settings":s,"total_seconds":clock.elapsed().as_secs_f64()});
+    if let Some(message) = report.get("extras_warning") {
+        joined["extras_warning"] = message.clone();
+    }
+    json_file(&out.join(format!("{name}.report.json")), &joined)?;
     Ok(())
 }
 pub fn run(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<Value> {

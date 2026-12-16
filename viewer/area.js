@@ -138,6 +138,14 @@ export function runOutputs (run, hasTerrain = () => false) {
   return out
 }
 
+/** Use the submission check even if an earlier replacement was confirmed. */
+export function bakeConfirmation (area, confirmed) {
+  const prompts = []
+  if (area.extras_warning) prompts.push(area.extras_warning + '\nContinue without extras?')
+  if (area.replaces.length && !confirmed) prompts.push('Replace these outputs?\n' + area.replaces.join('\n'))
+  return prompts.join('\n\n')
+}
+
 /** Where a stopped or failed run ended: its step and area, or null. */
 export function endedIn (run) {
   const step = (run.steps || []).find(s => s.state === 'stopped' || s.state === 'failed' || s.state === 'interrupted')

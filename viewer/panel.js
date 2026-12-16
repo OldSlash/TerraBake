@@ -9,7 +9,7 @@ import { FormModel, FormError, parseValue, providersText, spacingAdvice, finerAr
 import { parsePoint, parseLatitude, parseLongitude, formatPoint, checkLink, PointError } from './point.js'
 import { Region, regional, selected, strokeRegion, toggleTile } from './regions.js'
 import { cellAt, centre, coverage, drawGrid, paint, progress, viewport, worldRequest } from './world.js'
-import { quickArea, newArea, areaFromEntry, areaFile, polygonFromGeoJSON, runOutputs, endedIn, runCommands, AreaError } from './area.js'
+import { quickArea, newArea, areaFromEntry, areaFile, polygonFromGeoJSON, runOutputs, endedIn, runCommands, bakeConfirmation, AreaError } from './area.js'
 import { panelSearch } from './params.js'
 import * as bm from './basemap.js'
 import { MapLayer, screenRect } from './map-layer.js'
@@ -839,6 +839,7 @@ export async function showPanel (container, info, params, state) {
       el('div', { id: 'check-figures', text: `${a.name}: ${a.km2.toFixed(1)} km², ${a.tiles} tile${a.tiles === 1 ? '' : 's'} in ${a.chunks} chunk${a.chunks === 1 ? '' : 's'}` }),
       el('div', { class: 'warning-line', text: a.warning })
     ]
+    if (a.extras_warning) lines.unshift(el('div', { class: 'warning-line', id: 'extras-warning', text: a.extras_warning }))
     const fetch = a.fetch
     if (P.steps.has('fetch')) {
       const force = P.form.optionView('fetch', 'force').value
@@ -956,7 +957,8 @@ export async function showPanel (container, info, params, state) {
         const check = await api('POST', 'check', { ...body, areas: [ref.inline ? { key: ref.key, inline: ref.inline } : body.areas[0]] })
         const { replaces } = check.areas[0]
         const confirmed = P.confirmed && !P.stale && replaces.every(p => P.check?.area.replaces.includes(p))
-        if (replaces.length && !confirmed && !window.confirm('Replace these outputs?\n' + replaces.join('\n'))) return
+        const prompt = bakeConfirmation(check.areas[0], confirmed)
+        if (prompt && !window.confirm(prompt)) return
         if (ref.inline) {
           const written = await api('PUT', `areas/${ref.index}/${ref.key}`, ref.inline)
           P.areas.push(written)

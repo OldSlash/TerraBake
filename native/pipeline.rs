@@ -546,6 +546,9 @@ impl CityBake<'_> {
         report["total_seconds"] = report["seconds"]["total"].clone();
         accounting.finish(&mut report, selected, grid);
         let coverage = self.extras.coverage();
+        if let Some(message) = extras_warning(s) {
+            report["extras_warning"] = json!(message);
+        }
         if coverage != json!({}) {
             report["extras"] = coverage;
         }
@@ -607,7 +610,18 @@ impl CityBake<'_> {
     }
 }
 
+pub(super) fn extras_warning(s: &Value) -> Option<&'static str> {
+    (s["tiles"]["mode"] == "point"
+        && s["output"]["join"] == true
+        && s["output"]["keep_tiles"] != true
+        && worldmaps_reader::extras::FIELDS.iter().any(|k| s["extras"][*k] == true))
+        .then_some("The joined city file omits extras. This bake will discard the tiles and their optional fields. Set output.keep_tiles = true or output.join = false to keep them.")
+}
+
 pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<Value> {
+    if let Some(message) = extras_warning(s) {
+        let _ = writeln!(std::io::stderr().lock(), "Warning for {name}: {message}");
+    }
     let start = Instant::now();
     let root = args.out();
     let source = args.data_dir.join("raw").join(name);
@@ -776,4 +790,26 @@ pub(super) fn verify_city_and_extras(
     let data = extras::file(h, &path.with_extension("extras.parquet"), extras::ALL)?;
     ensure!(data.available == fields, "incompatible extras settings");
     Ok(Some(data))
+}
+
+#[test]
+fn extras_warning_only_for_discarded_companions() {
+    for key in worldmaps_reader::extras::FIELDS {
+        let mut s =
+            json!({"tiles":{"mode":"point"},"output":{"join":true,"keep_tiles":false},"extras":{}});
+        assert!(extras_warning(&s).is_none());
+        s["extras"][key] = json!(true);
+        assert!(
+            extras_warning(&s)
+                .unwrap()
+                .contains("output.keep_tiles = true")
+        );
+        s["output"]["keep_tiles"] = json!(true);
+        assert!(extras_warning(&s).is_none());
+        s["output"] = json!({"join":false});
+        assert!(extras_warning(&s).is_none());
+        s["output"]["join"] = json!(true);
+        s["tiles"]["mode"] = json!("grid");
+        assert!(extras_warning(&s).is_none());
+    }
 }

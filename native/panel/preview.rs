@@ -236,6 +236,11 @@ pub fn check_run(api: &Api, body: &Value) -> Result<Value> {
         entry["replaces"] = json!(replaces);
         entry["tiles"] = json!(tiles);
         entry["chunks"] = json!(chunks);
+        if has("bake")
+            && let Some(message) = pipeline::extras_warning(&s)
+        {
+            entry["extras_warning"] = json!(message);
+        }
         entry["warning"] = json!(format!(
             "{key}: {tiles} tiles of {edge} m in {chunks} chunks, margin {margin} m. Reference estimate {peak:.1} MB per chunk and {seconds:.1} s based on Osaka. Distortion {:.3} cm per km at {:.1} km from the central meridian.",
             50000. * (far / 6371000.).powi(2),
