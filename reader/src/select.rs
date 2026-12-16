@@ -70,11 +70,21 @@ impl ChunkReader for Verified {
     }
 }
 pub fn read_file(path: &Path, mask: u32, cancel: &AtomicBool) -> Result<Selection> {
+    read_with_header(path, mask, cancel, |_| Ok(()))
+}
+
+pub(crate) fn read_with_header(
+    path: &Path,
+    mask: u32,
+    cancel: &AtomicBool,
+    check: impl FnOnce(&Value) -> Result<()>,
+) -> Result<Selection> {
     let mut f = File::open(path)?;
     read_ranges(
         usize::try_from(f.metadata()?.len())?,
         mask,
         cancel,
+        check,
         |start, size| {
             f.seek(SeekFrom::Start(start as u64))?;
             let mut b = vec![0; size];
@@ -84,12 +94,19 @@ pub fn read_file(path: &Path, mask: u32, cancel: &AtomicBool) -> Result<Selectio
     )
 }
 pub fn read_memory(bytes: Bytes, mask: u32, cancel: &AtomicBool) -> Result<Selection> {
-    read_ranges(bytes.len(), mask, cancel, |a, n| Ok(bytes.slice(a..a + n)))
+    read_ranges(
+        bytes.len(),
+        mask,
+        cancel,
+        |_| Ok(()),
+        |a, n| Ok(bytes.slice(a..a + n)),
+    )
 }
 fn read_ranges(
     n: usize,
     mask: u32,
     cancel: &AtomicBool,
+    check: impl FnOnce(&Value) -> Result<()>,
     mut source: impl FnMut(usize, usize) -> Result<Bytes>,
 ) -> Result<Selection> {
     ensure!(mask & !ALL == 0, "invalid layer mask");
@@ -113,6 +130,7 @@ fn read_ranges(
     };
     let header = codec::directory(&Reader::new_with_metadata(empty(), md.clone()), footer)?;
     ensure!(header["format"] == "citymap", "expected city");
+    check(&header)?;
     let mut verified = vec![];
     let mut rows = vec![];
     for (idx, g) in header["row_groups"]

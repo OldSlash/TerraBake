@@ -1,7 +1,11 @@
 use super::*;
 use std::{
+    collections::HashMap,
     path::Path,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        LazyLock, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
 };
 
 #[unsafe(no_mangle)]
@@ -79,6 +83,111 @@ pub unsafe extern "C" fn wm_start_notify(
     }
 }
 
+type Snapshots = HashMap<u64, Arc<snapshot::Snapshot>>;
+static SNAPSHOTS: LazyLock<Mutex<Snapshots>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+fn snapshots() -> std::sync::MutexGuard<'static, Snapshots> {
+    SNAPSHOTS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// # Safety
+/// Both input spans must be readable and available writable until return.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wm_snapshot_open(
+    folder: *const u8,
+    len: usize,
+    manifest: *const u8,
+    size: usize,
+    flags: u32,
+    available: *mut u32,
+) -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    if folder.is_null()
+        || manifest.is_null()
+        || available.is_null()
+        || len == 0
+        || len > i32::MAX as usize
+        || size == 0
+        || size > 1024 * 1024
+        || flags > 1
+    {
+        return 0;
+    }
+    std::panic::catch_unwind(|| {
+        // SAFETY: The caller supplies both spans for the duration of this call.
+        let path = unsafe { std::slice::from_raw_parts(folder, len) };
+        let data = unsafe { std::slice::from_raw_parts(manifest, size) };
+        let Ok(path) = std::str::from_utf8(path) else {
+            return 0;
+        };
+        let Ok(pin) = snapshot::parse(data, Path::new(path)) else {
+            return 0;
+        };
+        // SAFETY: The output belongs to the caller until this call returns.
+        unsafe { available.write(pin.fields) };
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        snapshots().insert(id, Arc::new(pin.with_tile_verification(flags == 0)));
+        id
+    })
+    .unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn wm_snapshot_release(id: u64) -> i32 {
+    if snapshots().remove(&id).is_some() {
+        1
+    } else {
+        -1
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn wm_snapshot_read(
+    id: u64,
+    grid: i32,
+    strip: i32,
+    i: i32,
+    j: i32,
+    layers: u32,
+    fields: u32,
+    notify: Option<jobs::Notify>,
+    context: usize,
+) -> u64 {
+    if !matches!(grid, 0 | 1) {
+        return 0;
+    }
+    let Some(pin) = snapshots().get(&id).cloned() else {
+        return 0;
+    };
+    jobs::start(false, notify.map(|f| (f, context)), move |c| {
+        snapshot_result(
+            &pin,
+            (grid == 1).then_some(strip),
+            [i, j],
+            layers,
+            fields,
+            c,
+        )
+    })
+}
+
+fn snapshot_result(
+    pin: &snapshot::Snapshot,
+    strip: Option<i32>,
+    address: Q,
+    layers: u32,
+    fields: u32,
+    c: &AtomicBool,
+) -> Result<Vec<u8>> {
+    let (tile, extra) = pin.read(strip, address, layers, fields, c)?;
+    let mut buf = pack(&tile, c)?;
+    if let Some(extra) = extra {
+        pack_extras(&mut buf, &extra, fields, c)?;
+    } else {
+        buf.extend(0u32.to_le_bytes());
+    }
+    Ok(buf)
+}
+
 /// # Safety
 /// The caller owns both readable spans until return. The optional notification
 /// and its context must stay valid through release, as for wm_start_notify.
@@ -113,15 +222,14 @@ pub unsafe extern "C" fn wm_start_snapshot(
         let data = unsafe { std::slice::from_raw_parts(manifest, size) }.to_vec();
         jobs::start(false, notify.map(|f| (f, context)), move |c| {
             let snapshot = snapshot::parse(&data, Path::new(std::str::from_utf8(&path)?))?;
-            let (tile, extra) =
-                snapshot.read((grid == 1).then_some(strip), [i, j], layers, fields, c)?;
-            let mut buf = pack(&tile, c)?;
-            if let Some(extra) = extra {
-                pack_extras(&mut buf, &extra, fields, c)?;
-            } else {
-                buf.extend(0u32.to_le_bytes());
-            }
-            Ok(buf)
+            snapshot_result(
+                &snapshot,
+                (grid == 1).then_some(strip),
+                [i, j],
+                layers,
+                fields,
+                c,
+            )
         })
     })
     .unwrap_or(0)

@@ -20,6 +20,21 @@ uint64_t wm_start(const uint8_t* input, size_t length, int32_t path, uint32_t ma
  * normally. Release on another thread, which joins the worker. A release
  * attempted on the callback's own worker returns 0 and retains the handle. */
 typedef void (*wm_completion)(uintptr_t context, int32_t status);
+/* Open once per snapshot. The UTF-8 folder ends in the ID. Inputs are borrowed
+ * until return. Pass flags=0 for verified reads. For trusted local data only,
+ * WM_SKIP_TILE_IDENTITY skips comparison with the pinned city header settings.
+ * Zero means failure. On success available receives the optional field mask. */
+#define WM_SKIP_TILE_IDENTITY 1u
+uint64_t wm_snapshot_open(const uint8_t* folder, size_t length,
+                          const uint8_t* manifest, size_t manifest_length,
+                          uint32_t flags, uint32_t* available);
+/* Returns a normal job handle. The worker keeps the snapshot alive independently.
+ * grid=0 for point sets, grid=1 with a strip number. NULL notify enables polling. */
+uint64_t wm_snapshot_read(uint64_t snapshot, int32_t grid, int32_t strip,
+                          int32_t i, int32_t j, uint32_t layers, uint32_t fields,
+                          wm_completion notify, uintptr_t context);
+/* Returns 1 on close, -1 for an unknown or closed handle. Release jobs separately. */
+int32_t wm_snapshot_release(uint64_t snapshot);
 /* UTF-8 folder ends in the dataset ID. Pass the original manifest bytes.
  * grid=0 for a point set, grid=1 for a strip. NULL notify enables polling. */
 uint64_t wm_start_snapshot(const uint8_t* folder, size_t length,

@@ -144,24 +144,25 @@ namespace WorldMaps
         }
     }
 
-    public sealed class MapSnapshot
+    public sealed class MapSnapshot : IDisposable
     {
         public readonly string Id;
         public readonly MapFields Available;
-        private readonly byte[] folder, manifest;
+        private readonly MapReader.SnapshotHandle handle;
 
-        internal MapSnapshot(string root, string id, MapFields available, byte[] manifest)
+        internal MapSnapshot(MapReader.SnapshotHandle handle, string id, MapFields available)
         {
             Id = id;
             Available = available;
-            folder = Encoding.UTF8.GetBytes(Path.Combine(root, id));
-            this.manifest = manifest;
+            this.handle = handle;
         }
+
+        public void Dispose() { handle.Dispose(); }
 
         public Task<MapTile> ReadAsync(int? strip, int i, int j, MapLayers layers,
             MapFields fields = MapFields.None, CancellationToken token = default(CancellationToken))
         {
-            return MapReader.ReadSnapshot(folder, manifest, strip, i, j, layers, fields, token);
+            return MapReader.ReadSnapshot(handle, strip, i, j, layers, fields, token);
         }
     }
 
@@ -182,23 +183,53 @@ namespace WorldMaps
         [DllImport(Dll, CallingConvention = C)] static extern UIntPtr wm_copy(ulong id, ulong offset, [Out] byte[] bytes, UIntPtr length);
         [DllImport(Dll, CallingConvention = C)] static extern int wm_release(ulong id);
 
-        [DllImport(Dll, CallingConvention = C)]
-        static extern int wm_snapshot(byte[] manifest, UIntPtr size, byte[] id, UIntPtr idSize);
+        internal sealed class SnapshotHandle : SafeHandle
+        {
+            public SnapshotHandle() : base(IntPtr.Zero, true) {}
+            public override bool IsInvalid { get { return handle == IntPtr.Zero; } }
+            protected override bool ReleaseHandle() { return wm_snapshot_release(handle) == 1; }
+        }
 
         [DllImport(Dll, CallingConvention = C)]
-        static extern ulong wm_start_snapshot(byte[] folder, UIntPtr length, byte[] manifest, UIntPtr size,
+        static extern SnapshotHandle wm_snapshot_open(byte[] folder, UIntPtr length, byte[] manifest,
+            UIntPtr size, uint flags, out uint fields);
+        [DllImport(Dll, CallingConvention = C)]
+        static extern int wm_snapshot_release(IntPtr snapshot);
+        [DllImport(Dll, CallingConvention = C)]
+        static extern ulong wm_snapshot_read(SnapshotHandle snapshot,
             int grid, int strip, int i, int j, uint layers, uint fields, Completion notify, IntPtr context);
 
         public static MapSnapshot Pin(string root, string dataset)
         {
+            return Pin(root, dataset, true);
+        }
+
+        // Disable tile identity checks only for trusted, immutable local inputs.
+        public static MapSnapshot Pin(string root, string dataset, bool verifyTiles)
+        {
             if (!System.Text.RegularExpressions.Regex.IsMatch(dataset, @"\A[A-Za-z0-9][A-Za-z0-9_-]{0,95}\z"))
                 throw new ArgumentException("Invalid dataset ID");
             root = Path.GetFullPath(root);
-            byte[] manifest = File.ReadAllBytes(Path.Combine(root, dataset, "manifest.json"));
-            byte[] id = Encoding.UTF8.GetBytes(dataset);
-            int fields = wm_snapshot(manifest, (UIntPtr)manifest.Length, id, (UIntPtr)id.Length);
-            if (fields < 0) throw new InvalidDataException("Incompatible map snapshot");
-            return new MapSnapshot(root, dataset, (MapFields)fields, manifest);
+            string path = Path.Combine(root, dataset);
+            byte[] manifest = File.ReadAllBytes(Path.Combine(path, "manifest.json"));
+            byte[] folder = Encoding.UTF8.GetBytes(path);
+            uint fields;
+            SnapshotHandle handle;
+            try
+            {
+                handle = wm_snapshot_open(folder, (UIntPtr)folder.Length, manifest,
+                    (UIntPtr)manifest.Length, verifyTiles ? 0u : 1u, out fields);
+            }
+            catch (EntryPointNotFoundException e)
+            {
+                throw new NotSupportedException("Install worldmaps_reader.dll from the same package as MapReader.cs.", e);
+            }
+            if (handle.IsInvalid)
+            {
+                handle.Dispose();
+                throw new InvalidDataException("Incompatible map snapshot");
+            }
+            return new MapSnapshot(handle, dataset, (MapFields)fields);
         }
 
         public static Task<MapTile> ReadAsync(string path, MapLayers layers, CancellationToken token = default(CancellationToken))
@@ -234,11 +265,11 @@ namespace WorldMaps
             signal.TrySetResult(state);
         }
 
-        internal static Task<MapTile> ReadSnapshot(byte[] folder, byte[] manifest, int? strip, int i, int j,
+        internal static Task<MapTile> ReadSnapshot(SnapshotHandle handle, int? strip, int i, int j,
             MapLayers layers, MapFields fields, CancellationToken token)
         {
-            return Submit(token, context => wm_start_snapshot(folder, (UIntPtr)folder.Length, manifest,
-                (UIntPtr)manifest.Length, strip.HasValue ? 1 : 0, strip.GetValueOrDefault(), i, j,
+            return Submit(token, context => wm_snapshot_read(handle,
+                strip.HasValue ? 1 : 0, strip.GetValueOrDefault(), i, j,
                 (uint)layers, (uint)fields, Notify, context));
         }
 

@@ -9,9 +9,10 @@ class GameReaderSmoke
 {
     static void Main(string[] args) { Check(args[0],args.Length>1?args[1]:null).GetAwaiter().GetResult();
         if(args.Length>2){
-            var pinned = MapReader.Pin(args[2], "trial1");
-            var point = pinned.ReadAsync(null,0,0,MapLayers.None,MapFields.Places).GetAwaiter().GetResult();
-            if(point.Places.Length!=2) throw new Exception("Pin");
+            using (var pinned = MapReader.Pin(args[2], "trial1")) {
+                var point = pinned.ReadAsync(null,0,0,MapLayers.None,MapFields.Places).GetAwaiter().GetResult();
+                if(point.Places.Length!=2) throw new Exception("Pin");
+            }
             CheckPinnedCopy(args[2]);
             Console.WriteLine("Pinned snapshot OK");
         } }
@@ -38,14 +39,41 @@ class GameReaderSmoke
             var pinned = MapReader.Pin(scratch, "trial1");
             foreach (var layers in new[] { MapLayers.None, MapLayers.Segments, MapLayers.All })
                 Reject(() => pinned.ReadAsync(null, 0, 0, layers).GetAwaiter().GetResult());
+            using (var trusted = MapReader.Pin(scratch, "trial1", verifyTiles: false)) {
+                trusted.ReadAsync(null, 0, 0, MapLayers.All).GetAwaiter().GetResult();
+                var damaged = File.ReadAllBytes(file);
+                damaged[8] ^= 1;
+                File.WriteAllBytes(file, damaged);
+                try {
+                    pinned.ReadAsync(null, 0, 0, MapLayers.All).GetAwaiter().GetResult();
+                    throw new Exception("Missing identity check");
+                } catch (InvalidDataException e) {
+                    if (!e.Message.Contains("address or dimensions")) throw;
+                }
+                try {
+                    trusted.ReadAsync(null, 0, 0, MapLayers.All).GetAwaiter().GetResult();
+                    throw new Exception("Missing checksum check");
+                } catch (InvalidDataException e) {
+                    if (!e.Message.Contains("checksum")) throw;
+                }
+            }
             File.Copy(Path.Combine(source, "tiles", "0_0.city.parquet"), file, true);
             string other = original.Replace("2099-01-01.0", "2099-01-02.0");
             if (other == original) throw new Exception("Missing test release");
             File.WriteAllText(manifest, other);
-            var changed = MapReader.Pin(scratch, "trial1");
-            Reject(() => changed.ReadAsync(null, 0, 0, MapLayers.None).GetAwaiter().GetResult());
+            using (var changed = MapReader.Pin(scratch, "trial1"))
+                Reject(() => changed.ReadAsync(null, 0, 0, MapLayers.None).GetAwaiter().GetResult());
             Reject(() => pinned.ReadAsync(0, 0, 0, MapLayers.None).GetAwaiter().GetResult());
-            var roads = pinned.ReadAsync(null, 0, 0, MapLayers.Segments).GetAwaiter().GetResult();
+            var pending = pinned.ReadAsync(null, 0, 0, MapLayers.Segments);
+            var otherRead = pinned.ReadAsync(null, 0, 0, MapLayers.All);
+            pinned.Dispose();
+            pinned.Dispose();
+            var roads = pending.GetAwaiter().GetResult();
+            otherRead.GetAwaiter().GetResult();
+            try {
+                pinned.ReadAsync(null, 0, 0, MapLayers.None).GetAwaiter().GetResult();
+                throw new Exception("Accepted closed snapshot");
+            } catch (ObjectDisposedException) { }
             if (roads.Features.Length == 0 || roads.Features.Any(f => f.Layer != 2))
                 throw new Exception("Expected roads from original pin");
         } finally { Directory.Delete(scratch, true); }

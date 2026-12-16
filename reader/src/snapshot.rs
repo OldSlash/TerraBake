@@ -1,5 +1,5 @@
 //! Check a selected manifest before resolving any data under that ID.
-use crate::{Q, Selection, Value, extras, num, read_file};
+use crate::{Q, Selection, Value, extras, num, select::read_with_header};
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -12,6 +12,7 @@ pub struct Snapshot {
     grid: Value,
     release: String,
     settings: Value,
+    verify_tiles: bool,
 }
 
 pub fn validate_id(id: &str) -> Result<()> {
@@ -81,6 +82,7 @@ pub(crate) fn parse(data: &[u8], root: &Path) -> Result<Snapshot> {
         grid: m["grid"].take(),
         release: m["release"].as_str().unwrap().to_owned(),
         settings,
+        verify_tiles: true,
     })
 }
 
@@ -90,6 +92,12 @@ fn system([lon, lat]: [f64; 2]) -> Value {
 }
 
 impl Snapshot {
+    /// For trusted local files only. Format, CRC and companion checks still run.
+    pub fn with_tile_verification(mut self, enabled: bool) -> Self {
+        self.verify_tiles = enabled;
+        self
+    }
+
     fn check(&self, h: &Value, strip: Option<i32>, [i, j]: Q) -> Result<()> {
         let tile = &h["tile"];
         ensure!(
@@ -140,9 +148,18 @@ impl Snapshot {
         let dir = strip.map_or_else(|| "tiles".to_owned(), |k| k.to_string());
         let [i, j] = address;
         let stem = self.root.join(dir).join(format!("{i}_{j}"));
-        let city = read_file(&stem.with_extension("city.parquet"), layers, cancel)?;
-        self.check(&city.header, strip, address)
-            .with_context(|| format!("snapshot {} tile {i}_{j}", self.id))?;
+        let city = read_with_header(
+            &stem.with_extension("city.parquet"),
+            layers,
+            cancel,
+            |header| {
+                if self.verify_tiles {
+                    self.check(header, strip, address)
+                        .with_context(|| format!("snapshot {} tile {i}_{j}", self.id))?;
+                }
+                Ok(())
+            },
+        )?;
         let more = if fields & self.fields != 0 {
             let extra = extras::file(&city.header, &stem.with_extension("extras.parquet"), fields)?;
             ensure!(
@@ -193,6 +210,27 @@ mod tests {
             "optional":["places","future"],"release":"r",
             "grid":{"mode":"grid","unit_m":0.1,"size_m":1000.0},
             "settings":{"unit_m":0.1,"tiles":{"mode":"grid","size_m":1000.0},"output":{},"extras":{}}})
+    }
+
+    #[test]
+    fn handle_owns_manifest_and_rejects_stale_ids() {
+        use crate::abi::{wm_snapshot_open, wm_snapshot_read, wm_snapshot_release};
+        let mut data = manifest().to_string().into_bytes();
+        let open = |flags, fields: &mut u32| {
+            // SAFETY: Both strings and output live for the whole call.
+            unsafe {
+                wm_snapshot_open(b"one".as_ptr(), 3, data.as_ptr(), data.len(), flags, fields)
+            }
+        };
+        let mut fields = 0;
+        assert_eq!(open(2, &mut fields), 0);
+        let handle = open(0, &mut fields);
+        assert_ne!(handle, 0);
+        assert_eq!(fields, 2);
+        data.fill(0);
+        assert_eq!(wm_snapshot_release(handle), 1);
+        assert_eq!(wm_snapshot_release(handle), -1);
+        assert_eq!(wm_snapshot_read(handle, 1, 0, 0, 0, 0, 0, None, 0), 0);
     }
 
     #[test]
