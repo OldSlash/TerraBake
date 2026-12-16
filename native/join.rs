@@ -42,6 +42,17 @@ pub(super) fn read_sources(p: &Path, h: &Value, rows: Option<&mut [Row]>) -> Res
 pub(super) fn scan_sources(
     p: &Path,
     h: &Value,
+    rows: Option<&mut [Row]>,
+    observe: impl FnMut(i8, &str, bool),
+) -> Result<()> {
+    let path = p.with_extension("sources.parquet");
+    scan_source_file(fs::File::open(&path)?, h, rows, observe)
+        .with_context(|| path.display().to_string())
+}
+
+pub(super) fn scan_source_file(
+    file: fs::File,
+    h: &Value,
     mut rows: Option<&mut [Row]>,
     mut observe: impl FnMut(i8, &str, bool),
 ) -> Result<()> {
@@ -51,7 +62,7 @@ pub(super) fn scan_sources(
         .iter()
         .flat_map(|g| std::iter::repeat_n(&g["layer"], g["rows"].as_u64().unwrap() as usize));
     let mut off = 0;
-    let reader = Reader::try_new(fs::File::open(p.with_extension("sources.parquet"))?)?;
+    let reader = Reader::try_new(file)?;
     let schema = reader.schema();
     for (name, kind) in [
         ("layer", DataType::UInt8),
@@ -123,8 +134,7 @@ pub(super) fn scan_sources(
     }
     ensure!(
         expected.next().is_none() && rows.is_none_or(|r| r.len() == off),
-        "missing sources in {}",
-        p.display()
+        "missing sources"
     );
     Ok(())
 }

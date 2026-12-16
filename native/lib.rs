@@ -115,7 +115,13 @@ pub struct Args {
     ids: bool,
     #[arg(long, value_delimiter = ',')]
     layers: Vec<String>,
-    #[arg(long, default_value_t = 1)]
+    /// Worker limit (1..64). Defaults to 4 for publish and 1 otherwise.
+    #[arg(
+        long,
+        default_value_t = 1,
+        default_value_if("command", "publish", "4"),
+        hide_default_value = true
+    )]
     workers: usize,
     #[arg(long)]
     trace_memory: bool,
@@ -404,6 +410,7 @@ pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
             || (args.command == "world" && args.areas.first().is_some_and(|s| s == "run")),
         "--verify requires bake, publish or world run"
     );
+    ensure!((1..=64).contains(&args.workers), "workers must be in 1..64");
     if args.command == "publish" {
         check(cancel)?;
         return publish::run(args, cancel).and_then(output);
@@ -425,7 +432,6 @@ pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
         check(cancel)?;
         return Ok(data.into());
     }
-    ensure!((1..=64).contains(&args.workers), "workers must be in 1..64");
     check(cancel)?;
     match args.command.as_str() {
         "serve" => return panel::serve(args, cancel),

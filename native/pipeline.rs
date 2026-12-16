@@ -772,7 +772,7 @@ pub(super) fn verify_components(
     config: &Value,
 ) -> Result<Option<worldmaps_reader::extras::Extras>> {
     let extra = verify_city_and_extras(
-        path,
+        || fs::File::open(path.with_extension("extras.parquet")).context("open extras"),
         h,
         g,
         t,
@@ -787,7 +787,7 @@ pub(super) fn verify_components(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn verify_city_and_extras(
-    path: &Path,
+    open_extras: impl FnOnce() -> Result<fs::File>,
     h: &Value,
     g: &Grid,
     t: Q,
@@ -819,11 +819,7 @@ pub(super) fn verify_city_and_extras(
     if fields == 0 {
         return Ok(None);
     }
-    let data = extras::verify_file(
-        h,
-        &path.with_extension("extras.parquet"),
-        mode == publish::Verify::Full,
-    )?;
+    let data = extras::verify_open_file(h, open_extras()?, mode == publish::Verify::Full)?;
     ensure!(data.available == fields, "incompatible extras settings");
     Ok(Some(data))
 }

@@ -190,13 +190,16 @@ fn validate(h: &Value, g: &Value, key: &str, data: &Value) -> Result<()> {
 }
 
 pub fn file(h: &Value, path: &Path, mask: u32) -> Result<Extras> {
-    read_path(h, path, mask, false)
+    read_open(h, File::open(path)?, mask, false)
 }
 pub fn verify_file(h: &Value, path: &Path, decode: bool) -> Result<Extras> {
-    read_path(h, path, if decode { ALL } else { 0 }, true)
+    verify_open_file(h, File::open(path)?, decode)
 }
-fn read_path(h: &Value, path: &Path, mask: u32, verify_all: bool) -> Result<Extras> {
-    let mut f = File::open(path)?;
+/// Check all stored groups of an already open extras file.
+pub fn verify_open_file(h: &Value, file: File, decode: bool) -> Result<Extras> {
+    read_open(h, file, if decode { ALL } else { 0 }, true)
+}
+fn read_open(h: &Value, mut f: File, mask: u32, verify_all: bool) -> Result<Extras> {
     let n = usize::try_from(f.metadata()?.len())?;
     read(h, n, mask, verify_all, |start, len| {
         f.seek(SeekFrom::Start(start as u64))?;

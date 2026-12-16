@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync, readdirSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync, readdirSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { promisify } from 'node:util'
@@ -15,7 +15,8 @@ const modes = ['full', 'fast', 'crc']
 test('verification depth changes work, preserves bytes and always catches stored damage', async t => {
   const dir = mkdtempSync('target/verify-')
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
-  const args = ['demo', '--areas-dir', 'testdata/workflows/areas', '--data-dir', dir]
+  const area = data => ['demo', '--areas-dir', 'testdata/workflows/areas', '--data-dir', data]
+  const args = area(dir)
   await run('fetch', ...args, '--source', resolve('testdata/workflows/point'), '--release', '2099-01-01.0')
   await assert.rejects(run('inspect', ...args, '--verify', 'crc'), /--verify requires/)
   const settings = join(dir, 'extras.toml')
@@ -36,17 +37,59 @@ test('verification depth changes work, preserves bytes and always catches stored
     assert.equal((await publish(mode, ...flags)).tiles, 4)
     assert.deepEqual(files(join(root, mode)).map(hash), expected)
   }
-  for (const kind of ['city', 'extras']) {
+  for (const workers of [0, 65]) {
+    await assert.rejects(publish('bad-limit', '--workers', String(workers)), /workers must be in 1\.\.64/)
+  }
+  const inventory = path => readdirSync(path, { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile())
+    .map(entry => {
+      const file = join(entry.parentPath, entry.name)
+      return [file.slice(path.length), hash(file)]
+    }).sort()
+  for (const trust of [[], ['--skip-credit-check']]) {
+    let baseline
+    for (const count of [1, 2, 4, null]) {
+      const dest = join(dir, 'output-' + trust.length + '-' + count)
+      const flags = count === null ? [] : ['--workers', String(count), '--verify', 'full']
+      await run('publish', dest, 'same-id', '--area', ...args, ...trust, ...flags)
+      const result = inventory(join(dest, 'same-id'))
+      assert.equal(result.length, expected.length + 2)
+      baseline ??= result
+      assert.deepEqual(result, baseline)
+    }
+  }
+  for (const kind of ['city', 'extras', 'sources']) {
     const file = files(join(dir, 'baked')).find(f => f.endsWith('.' + kind + '.parquet'))
     const original = readFileSync(file)
     const damaged = Buffer.from(original)
-    damaged[8] ^= 1
+    damaged[kind === 'sources' ? damaged.length - 1 : 8] ^= 1
     writeFileSync(file, damaged)
+    assert.deepEqual(files(join(root, 'default')).map(hash), expected)
     for (const mode of modes) {
       const name = 'broken-' + kind + '-' + mode
-      await assert.rejects(publish(name, '--verify', mode, '--skip-credit-check'), /checksum mismatch/)
+      const error = kind === 'sources' ? /invalid sources/ : /checksum mismatch/
+      await assert.rejects(publish(name, '--verify', mode, '--skip-credit-check'), error)
       assert.ok(!existsSync(join(root, name)))
+      assert.ok(!readdirSync(root).some(f => f.startsWith('.stage-')))
     }
     writeFileSync(file, original)
+    assert.equal((await publish('broken-' + kind + '-full')).tiles, 4)
+  }
+  // Each tile is internally valid, but the last one belongs to another release.
+  const other = join(dir, 'other')
+  const otherArgs = area(other)
+  const source = resolve(dir, 'source')
+  cpSync('testdata/workflows/point/2099-01-01.0', join(source, '2099-01-02.0'), { recursive: true })
+  await run('fetch', ...otherArgs, '--source', source, '--release', '2099-01-02.0')
+  await run('bake', ...otherArgs, '--settings', settings)
+  const last = files(join(dir, 'baked')).filter(f => f.endsWith('.city.parquet')).at(-1)
+  for (const kind of ['city', 'extras', 'sources']) {
+    const path = last.replace(/city\.parquet$/, kind + '.parquet')
+    writeFileSync(path, readFileSync(join(other, path.slice(dir.length))))
+  }
+  for (const workers of [1, 2, 4]) {
+    await assert.rejects(publish('mixed', '--workers', String(workers), '--skip-credit-check'), /incompatible release/)
+    assert.ok(!existsSync(join(root, 'mixed')))
+    assert.ok(!readdirSync(root).some(f => f.startsWith('.stage-')))
   }
 })

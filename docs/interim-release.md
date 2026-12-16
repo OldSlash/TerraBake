@@ -13,6 +13,8 @@ Use a copy of `bake.toml` called `local.toml`. Keep individual tiles for publica
 
 Fetch the area first with `.\citybake-rs.exe fetch tokyo` if its raw files are absent. Publish to a new ID each time. Transfer the entire ID directory including its manifest and NOTICE. Terrain is separate. Pin the new ID after copying it completely. Keep the previous directory until all readers have closed it.
 
+Publication copies each file into a temporary directory, then verifies the copy using the same open file. The new files inherit destination permissions. The publisher processes up to four tiles at a time by default and combines the results in map order before exposing the complete snapshot. Use `publish --workers 1` to limit peak memory on large tiles. The range is 1 through 64. Worker count does not change verification depth. Bake still defaults to one worker.
+
 ## Set the verification depth
 
 `bake`, new bakes under `world run` and `publish` default independently to `--verify full`. Set the flag separately on each command. The desktop uses the default. The bake report records `verification` and elapsed seconds in `seconds.validate_output`. Validation reads staged tiles after anchor reconciliation, before installation.

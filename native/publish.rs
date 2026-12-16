@@ -1,5 +1,7 @@
 //! Publish a verified selection as one immutable, self-contained directory.
 use super::*;
+use rayon::prelude::*;
+use std::io::{Seek, Write};
 use worldmaps_reader::{extras as fields, snapshot};
 
 mod seams;
@@ -13,14 +15,14 @@ pub(super) enum Verify {
 }
 
 impl Verify {
-    fn city(self, path: &Path, cancel: &AtomicBool) -> Result<worldmaps_reader::Selection> {
+    fn city(self, file: fs::File, cancel: &AtomicBool) -> Result<worldmaps_reader::Selection> {
         let mask = match self {
             Self::Full => worldmaps_reader::ALL,
             // Segments, water lines and walls carry cut identities.
             Self::Fast => (1 << 1) | (1 << 3) | (1 << 6),
             Self::Crc => 0,
         };
-        worldmaps_reader::verify_file(&path.with_extension("city.parquet"), mask, cancel)
+        worldmaps_reader::verify_open_file(file, mask, cancel)
     }
 
     pub(super) fn baked(
@@ -40,10 +42,10 @@ impl Verify {
             check(cancel)?;
             let p = path.join(pipeline::stem(t));
             let tile = self
-                .city(&p, cancel)
+                .city(fs::File::open(p.with_extension("city.parquet"))?, cancel)
                 .with_context(|| p.display().to_string())?;
             pipeline::verify_city_and_extras(
-                &p,
+                || fs::File::open(p.with_extension("extras.parquet")).context("open extras"),
                 &tile.header,
                 g,
                 t,
@@ -132,28 +134,106 @@ fn area(args: &Args, name: &str) -> Result<Selection> {
     })
 }
 
-fn stage_tile(
-    src: &Path,
-    path: &Path,
-    with_extras: bool,
-    mode: Verify,
-    cancel: &AtomicBool,
-) -> Result<worldmaps_reader::Selection> {
-    let suffixes = ["city.parquet", "sources.parquet", "extras.parquet"];
-    for ext in &suffixes[..if with_extras { 3 } else { 2 }] {
-        check(cancel)?;
-        let from = src.with_extension(ext);
-        ensure!(from.is_file(), "missing tile component: {}", from.display());
-        fs::copy(&from, path.with_extension(ext)).with_context(|| from.display().to_string())?;
-    }
-    let city = mode.city(path, cancel)?;
+// Read the staged bytes through the same handle. Never alias the mutable working set.
+fn copy_component(from: &Path, to: &Path, cancel: &AtomicBool) -> Result<fs::File> {
+    check(cancel)?;
+    let mut input = fs::File::open(from)
+        .with_context(|| format!("missing tile component: {}", from.display()))?;
+    let metadata = input.metadata()?;
     ensure!(
-        city.header["row_groups"]
-            .as_array()
-            .is_some_and(|groups| groups.len() == city.verified.len()),
-        "unverified city layers"
+        metadata.is_file(),
+        "invalid tile component: {}",
+        from.display()
     );
-    Ok(city)
+    let mut file = fs::File::options()
+        .create_new(true)
+        .read(true)
+        .write(true)
+        .open(to)?;
+    let n = std::io::copy(&mut input, &mut file)?;
+    file.flush()?;
+    ensure!(
+        n == metadata.len() && file.metadata()?.len() == n,
+        "incomplete tile copy"
+    );
+    file.rewind()?;
+    check(cancel)?;
+    Ok(file)
+}
+
+struct TileStage<'a> {
+    src: &'a Path,
+    out: &'a Path,
+    grid: &'a Grid,
+    settings: &'a Value,
+    config: &'a Value,
+    mode: Verify,
+    skip_credit_check: bool,
+    collect_names: bool,
+    cancel: &'a AtomicBool,
+}
+
+struct CheckedTile {
+    header: Value,
+    rows: Vec<Row>,
+    counts: notice::Counts,
+    names: BTreeSet<String>,
+    notices: Vec<String>,
+}
+
+impl TileStage<'_> {
+    fn verify(&self, t: Q) -> Result<CheckedTile> {
+        let stem = pipeline::stem(t);
+        let src = self.src.join(&stem);
+        let path = self.out.join(&stem);
+        let copy = |ext: &str| {
+            copy_component(
+                &src.with_extension(ext),
+                &path.with_extension(ext),
+                self.cancel,
+            )
+            .with_context(|| format!("copy {ext}"))
+        };
+        let mut city = self.mode.city(copy("city.parquet")?, self.cancel)?;
+        let h = &city.header;
+        ensure!(
+            h["row_groups"]
+                .as_array()
+                .is_some_and(|groups| groups.len() == city.verified.len()),
+            "unverified city layers"
+        );
+        // After decoding, only line geometry and segment ordinals can affect seams.
+        city.rows.retain(|row| row.layer == 2 || row.line.is_some());
+        let notices = pipeline::verify_city_and_extras(
+            || copy("extras.parquet"),
+            h,
+            self.grid,
+            t,
+            web::string(&h["release"])?,
+            self.settings,
+            self.config,
+            self.mode,
+        )?
+        .map(|extra| extra.notices)
+        .unwrap_or_default();
+        let mut counts = notice::Counts::default();
+        let mut names = BTreeSet::new();
+        join::scan_source_file(copy("sources.parquet")?, h, None, |layer, name, first| {
+            if !self.skip_credit_check {
+                counts.observe(layer, name, first);
+            } else if self.collect_names && !names.contains(name) {
+                names.insert(name.to_owned());
+            }
+        })
+        .context("invalid sources")?;
+        Ok(CheckedTile {
+            header: city.header,
+            rows: city.rows,
+            counts,
+            names,
+            notices,
+        })
+    }
 }
 
 fn stage(
@@ -190,49 +270,43 @@ fn stage(
         fs::create_dir(&out)?;
         let mut seams = seams::Strip::new(&g, &tiles);
         tiles.sort_unstable_by_key(|&[i, j]| (j, i));
-        for t in tiles {
-            let stem = pipeline::stem(t);
-            let path = out.join(&stem);
-            let context = || format!("tile {sub}/{stem}");
-            let city = stage_tile(&src.join(&stem), &path, !optional.is_empty(), mode, cancel)
-                .with_context(context)?;
-            let h = &city.header;
-            if release.is_none() {
-                release = Some(web::string(&h["release"])?.to_owned());
+        let work = TileStage {
+            src: &src,
+            out: &out,
+            grid: &g,
+            settings: &settings,
+            config: &config,
+            mode,
+            skip_credit_check,
+            collect_names: trusted_grid.is_some(),
+            cancel,
+        };
+        // Indexed collection preserves scanline order and bounds the number of live tiles.
+        for batch in tiles.chunks(rayon::current_num_threads()) {
+            check(cancel)?;
+            let results: Vec<_> = batch.par_iter().map(|&t| work.verify(t)).collect();
+            for (&t, result) in batch.iter().zip(results) {
+                check(cancel)?;
+                let context = || format!("tile {sub}/{}", pipeline::stem(t));
+                let tile = result.with_context(context)?;
+                let h = &tile.header;
+                // A plan pins the release. An area inherits it from its first ordered tile.
+                let version = web::string(&h["release"])?;
+                let pinned = release.get_or_insert_with(|| version.to_owned());
+                ensure!(pinned == version, "{}: incompatible release", context());
+                if !skip_credit_check {
+                    sources
+                        .add_tile(h, tile.counts, version)
+                        .with_context(context)?;
+                } else if let Some(names) = &mut trusted_grid {
+                    names.extend(tile.names);
+                }
+                notices.extend(tile.notices);
+                if mode != Verify::Crc {
+                    seams.add(t, h, tile.rows).with_context(context)?;
+                }
+                count += 1;
             }
-            let version = release.as_deref().context("missing release")?;
-            let extra = pipeline::verify_city_and_extras(
-                &path, h, &g, t, version, &settings, &config, mode,
-            )
-            .with_context(context)?;
-            if !skip_credit_check {
-                let mut tile = notice::Counts::default();
-                join::scan_sources(&path, h, None, |layer, name, first| {
-                    tile.observe(layer, name, first);
-                })
-                .context("invalid sources")
-                .with_context(context)?;
-                sources.add_tile(h, tile, version).with_context(context)?;
-            } else if let Some(names) = &mut trusted_grid {
-                join::scan_sources(&path, h, None, |_, name, _| {
-                    if !names.contains(name) {
-                        names.insert(name.to_owned());
-                    }
-                })
-                .context("invalid sources")
-                .with_context(context)?;
-            } else {
-                join::read_sources(&path, h, None)
-                    .context("invalid sources")
-                    .with_context(context)?;
-            }
-            if let Some(extra) = extra {
-                notices.extend(extra.notices);
-            }
-            if mode != Verify::Crc {
-                seams.add(t, h, city.rows).with_context(context)?;
-            }
-            count += 1;
         }
         seams.finish().with_context(|| format!("strip {sub}"))?;
     }
@@ -311,18 +385,61 @@ pub(super) fn run(args: &Args, cancel: &AtomicBool) -> Result<Value> {
         .tempdir_in(&root)?;
     let stage_dir = tmp.path().join(id);
     fs::create_dir(&stage_dir)?;
-    let manifest = stage(
-        selection,
-        &stage_dir,
-        id,
-        name,
-        args.skip_credit_check,
-        args.verify.unwrap_or_default(),
-        cancel,
-    )?;
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(args.workers)
+        .build()?;
+    let manifest = pool.install(|| {
+        stage(
+            selection,
+            &stage_dir,
+            id,
+            name,
+            args.skip_credit_check,
+            args.verify.unwrap_or_default(),
+            cancel,
+        )
+    })?;
     snapshot::pin(tmp.path(), id)?;
     check(cancel)?;
     ensure!(!dest.try_exists()?, "dataset already exists: {id}");
     fs::rename(stage_dir, dest)?;
     Ok(manifest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn publish_defaults_and_overrides() -> Result<()> {
+        let args = Args::try_parse_from(["cb", "publish", "root", "id", "--area", "demo"])?;
+        assert_eq!(args.verify.unwrap_or_default(), Verify::Full);
+        assert_eq!(args.workers, 4);
+        assert!(!args.skip_credit_check);
+        let serial = Args::try_parse_from(["cb", "publish", "--workers", "1"])?;
+        assert_eq!(serial.workers, 1);
+        assert_eq!(serial.verify.unwrap_or_default(), Verify::Full);
+        assert_eq!(Args::try_parse_from(["cb", "bake", "demo"])?.workers, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn staged_copy_is_independent_and_rewound() -> Result<()> {
+        use std::io::Read;
+        let dir = tempfile::tempdir()?;
+        let from = dir.path().join("input");
+        let to = dir.path().join("output");
+        let cancel = AtomicBool::new(true);
+        fs::write(&from, b"original")?;
+        assert!(copy_component(&from, &to, &cancel).is_err());
+        assert!(!to.exists());
+        cancel.store(false, Ordering::Relaxed);
+        let mut staged = copy_component(&from, &to, &cancel)?;
+        fs::write(&from, b"changed")?;
+        let mut bytes = Vec::new();
+        staged.read_to_end(&mut bytes)?;
+        assert_eq!(bytes, b"original");
+        assert!(copy_component(&from, &to, &cancel).is_err());
+        Ok(())
+    }
 }

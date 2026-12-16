@@ -79,12 +79,17 @@ pub(crate) fn read_with_header(
     cancel: &AtomicBool,
     check: impl FnOnce(&Value) -> Result<()>,
 ) -> Result<Selection> {
-    read_path(path, mask, cancel, false, check)
+    read_open(File::open(path)?, mask, cancel, false, check)
 }
 
 /// Check every compressed group, decoding only the selected layers.
 pub fn verify_file(path: &Path, decode: u32, cancel: &AtomicBool) -> Result<Selection> {
-    read_path(path, decode, cancel, true, |_| Ok(()))
+    verify_open_file(File::open(path)?, decode, cancel)
+}
+
+/// Verify the file just written by a publisher without reopening its path.
+pub fn verify_open_file(file: File, decode: u32, cancel: &AtomicBool) -> Result<Selection> {
+    read_open(file, decode, cancel, true, |_| Ok(()))
 }
 
 /// Verify a city file already in memory without allocating feature rows.
@@ -94,14 +99,13 @@ pub fn verify_city(data: Bytes) -> Result<Value> {
     Ok(h)
 }
 
-fn read_path(
-    path: &Path,
+fn read_open(
+    mut f: File,
     mask: u32,
     cancel: &AtomicBool,
     verify_all: bool,
     check: impl FnOnce(&Value) -> Result<()>,
 ) -> Result<Selection> {
-    let mut f = File::open(path)?;
     read_ranges(
         usize::try_from(f.metadata()?.len())?,
         mask,
