@@ -735,6 +735,21 @@ pub(super) fn verify_components(
     settings: &Value,
     config: &Value,
 ) -> Result<Option<worldmaps_reader::extras::Extras>> {
+    let extra = verify_city_and_extras(path, h, g, t, release, settings, config)?;
+    join::read_sources(path, h, None).context("invalid sources")?;
+    Ok(extra)
+}
+
+// Publication reads the source rows into the staged selection to check credits.
+pub(super) fn verify_city_and_extras(
+    path: &Path,
+    h: &Value,
+    g: &Grid,
+    t: Q,
+    release: &str,
+    settings: &Value,
+    config: &Value,
+) -> Result<Option<worldmaps_reader::extras::Extras>> {
     use worldmaps_reader::extras;
     ensure!(
         h["format"] == "citymap" && h["tool"]["version"] == tool()["version"],
@@ -752,7 +767,6 @@ pub(super) fn verify_components(
             && h["extent_m"] == json!(g.extent(t, t, 0.)),
         "incompatible tile or grid"
     );
-    join::read_sources(path, h, None).context("invalid sources")?;
     let fields = extras::FIELDS.iter().enumerate().fold(0, |mask, (i, k)| {
         mask | (u32::from(config["extras"][k] == true) << i)
     });

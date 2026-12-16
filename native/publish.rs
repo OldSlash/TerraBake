@@ -5,6 +5,7 @@ use worldmaps_reader::{extras as fields, snapshot};
 mod seams;
 
 struct Selection {
+    title: Option<String>,
     config: Value,
     grids: Vec<(Grid, Vec<Q>)>,
     release: Option<String>,
@@ -46,6 +47,7 @@ fn planned(args: &Args, world: &Path, name: &str, cancel: &AtomicBool) -> Result
         .unwrap_or_else(|| world.join("baked"))
         .join("grid");
     Ok(Selection {
+        title: None,
         config,
         grids,
         release: Some(release.to_owned()),
@@ -56,10 +58,15 @@ fn planned(args: &Args, world: &Path, name: &str, cancel: &AtomicBool) -> Result
 fn area(args: &Args, name: &str) -> Result<Selection> {
     snapshot::validate_id(name)?;
     let config = settings(args)?;
-    let grids = grids(&pipeline::area(args, name, &Value::Null)?, &config)?;
+    let area = pipeline::area(args, name, &Value::Null)?;
+    let grids = grids(&area, &config)?;
     let g = &grids.first().context("empty area")?.0;
     let source = pipeline::folder(&args.out(), name, g);
     Ok(Selection {
+        title: Some(format!(
+            "area {name} ({})",
+            area["name"].as_str().unwrap_or(name)
+        )),
         config,
         grids,
         release: None,
@@ -103,12 +110,14 @@ fn stage(
     cancel: &AtomicBool,
 ) -> Result<Value> {
     let Selection {
+        title,
         config,
         grids,
         mut release,
         source,
     } = selection;
     let mut notices = BTreeSet::new();
+    let mut sources = notice::Counts::default();
     let mut count = 0usize;
     let settings = pipeline::header_settings(&config);
     let optional: Vec<_> = fields::FIELDS
@@ -116,6 +125,7 @@ fn stage(
         .filter(|k| config["extras"][k] == true)
         .collect();
     let common = pipeline::common(&grids[0].0);
+    let set = pipeline::prior(&source, &grids[0].0)?;
     for (g, mut tiles) in grids {
         let sub = g.folder();
         let src = source.join(&sub);
@@ -127,14 +137,21 @@ fn stage(
             let stem = pipeline::stem(t);
             let path = out.join(&stem);
             let context = || format!("tile {sub}/{stem}");
-            let city = stage_tile(&src.join(&stem), &path, !optional.is_empty(), cancel)
+            let mut city = stage_tile(&src.join(&stem), &path, !optional.is_empty(), cancel)
                 .with_context(context)?;
             let h = &city.header;
             if release.is_none() {
                 release = Some(web::string(&h["release"])?.to_owned());
             }
             let version = release.as_deref().context("missing release")?;
-            let extra = pipeline::verify_components(&path, h, &g, t, version, &settings, &config)
+            let extra =
+                pipeline::verify_city_and_extras(&path, h, &g, t, version, &settings, &config)
+                    .with_context(context)?;
+            join::read_sources(&path, h, Some(&mut city.rows))
+                .context("invalid sources")
+                .with_context(context)?;
+            sources
+                .add_tile(h, &city.rows, version)
                 .with_context(context)?;
             if let Some(extra) = extra
                 && let Some(places) = extra.values["places"].as_array()
@@ -149,11 +166,10 @@ fn stage(
         seams.finish().with_context(|| format!("strip {sub}"))?;
     }
     let release = release.context("missing release")?;
-    let mut credit = fs::read_to_string(source.join("NOTICE.txt"))?.replace("\r\n", "\n");
-    ensure!(
-        count > 0 && !release.is_empty() && credit.contains(&release),
-        "missing release notice"
-    );
+    let original = fs::read_to_string(source.join("NOTICE.txt")).context("missing NOTICE.txt")?;
+    let mut credit = sources
+        .publication(&original, &set, &config, title.as_deref(), &release)
+        .context("inconsistent NOTICE.txt")?;
     if !notices.is_empty() {
         credit.push('\n');
         for line in notices {
@@ -204,10 +220,9 @@ pub(super) fn run(args: &Args, cancel: &AtomicBool) -> Result<Value> {
         }
         _ => bail!("select exactly one area or plan"),
     };
-    let grid = &selection.grids.first().context("empty selection")?.0;
+    ensure!(!selection.grids.is_empty(), "empty selection");
     let source = &selection.source;
     ensure!(source.join("set.json").is_file(), "missing set.json");
-    pipeline::prior(source, grid)?;
     let existing = root
         .ancestors()
         .find(|p| p.exists())

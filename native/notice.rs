@@ -13,6 +13,60 @@ handed on alone goes with this notice.";
 #[derive(Default)]
 pub struct Counts(BTreeMap<String, BTreeMap<i8, [usize; 2]>>);
 impl Counts {
+    pub fn add_tile(&mut self, header: &Value, rows: &[Row], release: &str) -> Result<()> {
+        ensure!(
+            header["license"] == "ODbL-1.0"
+                && header["attribution"] == credit(release, &datasets(rows)),
+            "tile credit differs from source table"
+        );
+        for row in rows {
+            self.add(row);
+        }
+        Ok(())
+    }
+
+    pub fn publication(
+        &self,
+        notice: &str,
+        set: &Value,
+        config: &Value,
+        title: Option<&str>,
+        release: &str,
+    ) -> Result<String> {
+        let text = notice.replace("\r\n", "\n");
+        let city = &set["city"];
+        let names = self.0.keys().cloned().collect::<BTreeSet<_>>();
+        let all: BTreeSet<String> =
+            serde_json::from_value(city["datasets"].clone()).context("missing set datasets")?;
+        ensure!(names.is_subset(&all), "set omits selected datasets");
+        ensure!(text.ends_with(&wording()), "missing credit reference");
+        if set["mode"] == "grid" {
+            let releases: BTreeSet<String> = serde_json::from_value(city["releases"].clone())?;
+            ensure!(releases.contains(release), "missing release notice");
+            // A working grid can have earlier releases and unrelated datasets.
+            ensure!(
+                text.starts_with(&grid_intro(&releases, &all)),
+                "grid notice differs from declared releases or datasets"
+            );
+            return Ok(grid(&BTreeSet::from([release.to_owned()]), &names, config));
+        }
+        ensure!(
+            city["release"] == release && all == names,
+            "point set release or sources differ"
+        );
+        let title = title.context("missing point area")?;
+        let intro = point_intro(title, release, &credit(release, &names));
+        let expected = format!(
+            "{intro}\n{}\nOverture release: {release}\n",
+            sources(&names, Some(self))
+        );
+        ensure!(
+            text.starts_with(&expected),
+            "point notice differs from area, release, datasets or source counts"
+        );
+        Ok(text)
+    }
+
     pub fn add(&mut self, row: &Row) {
         for (i, name) in row.sources.iter().enumerate() {
             if !self.0.contains_key(name) {
@@ -70,7 +124,7 @@ fn wording() -> String {
     )
 }
 
-pub fn grid(releases: &BTreeSet<String>, names: &BTreeSet<String>, s: &Value) -> String {
+fn grid_intro(releases: &BTreeSet<String>, names: &BTreeSet<String>) -> String {
     let label = format!(
         "release{} {}",
         if releases.len() > 1 { "s" } else { "" },
@@ -96,14 +150,41 @@ Credit line over every release and dataset baked into the grid:
 Datasets baked into the grid, each with its licence and credit:
 {}
 Overture Maps {label}
-How these files were made:
+",
+        sources(names, None)
+    )
+}
+
+pub fn grid(releases: &BTreeSet<String>, names: &BTreeSet<String>, s: &Value) -> String {
+    format!(
+        "{}How these files were made:
 - tool: citybake; its source: {}
 - each tile's header names the release, the settings and the tool version it was
   baked with
 {}",
-        sources(names, None),
+        grid_intro(releases, names),
         tool_source(s),
         wording()
+    )
+}
+
+fn point_intro(title: &str, release: &str, line: &str) -> String {
+    format!(
+        "NOTICE for the tile set of {title}
+
+These files are databases made from Overture Maps data, release {release}. Each tile
+(<i>_<j>.city.parquet) is a database made available under the Open Database License
+(ODbL) 1.0:
+{LICENSE}
+
+{TILE_CREDIT}
+
+Credit line over every tile:
+{line}
+
+Sources. Tile features are counted under the dataset of their first source entry; the
+counts of each layer add up to its features in the tiles. A dataset may also be named
+in further source entries, for example for a height."
     )
 }
 
@@ -193,23 +274,7 @@ file. A dataset may also be named in further source entries, for example for a h
                 options["extras"] = config["extras"].clone();
             }
             (
-                format!(
-                    "NOTICE for the tile set of {title}
-
-These files are databases made from Overture Maps data, release {release}. Each tile
-(<i>_<j>.city.parquet) is a database made available under the Open Database License
-(ODbL) 1.0:
-{LICENSE}
-
-{TILE_CREDIT}
-
-Credit line over every tile:
-{line}
-
-Sources. Tile features are counted under the dataset of their first source entry; the
-counts of each layer add up to its features in the tiles. A dataset may also be named
-in further source entries, for example for a height."
-                ),
+                point_intro(&title, release, &line),
                 format!("Tiles: {count} of {size} m {place} on WGS84"),
                 "these files were",
             )
@@ -240,5 +305,80 @@ How {how} made:
             canonical::header(&options)?,
             wording()
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verify_staged_sources_and_point_notice() -> Result<()> {
+        let row = Row {
+            layer: 1,
+            sources: vec!["OpenStreetMap".to_owned()].into(),
+            ..Default::default()
+        };
+        let names = datasets(std::slice::from_ref(&row));
+        let mut counts = Counts::default();
+        let mut header = json!({"license":"ODbL-1.0","attribution":credit("r",&BTreeSet::new())});
+        assert!(
+            counts
+                .add_tile(&header, std::slice::from_ref(&row), "r")
+                .is_err()
+        );
+        header["attribution"] = json!(credit("r", &names));
+        counts.add_tile(&header, &[row], "r")?;
+        let s: Value = toml::from_str(include_str!("../bake.toml"))?;
+        let g = Grid::new([1., 1.], None, &s)?;
+        let set = json!({"mode":"point","city":{"release":"r","datasets":names}});
+        let original = City {
+            key: "demo",
+            name: "Delta",
+            release: "r",
+            names: &names,
+            grid: &g,
+            report: &json!({"set":{"chunk":1,"margin_m":0.}}),
+            settings: &pipeline::header_settings(&s),
+            config: &s,
+            count: 1,
+        }
+        .text(&counts, None)?;
+        let check = |v: &str| counts.publication(v, &set, &s, Some("area demo (Delta)"), "r");
+        assert_eq!(check(&original.replace('\n', "\r\n"))?, original);
+        for bad in [
+            original.replace("area demo", "area other"),
+            original.replace("buildings 1", "buildings 2"),
+            original.replace("OpenStreetMap", "Other"),
+        ] {
+            assert!(check(&bad).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn grid_notice_is_scoped_to_selected_sources() -> Result<()> {
+        let mut counts = Counts::default();
+        counts.add(&Row {
+            layer: 2,
+            sources: vec!["OpenStreetMap".to_owned()].into(),
+            ..Default::default()
+        });
+        let all = BTreeSet::from(["OpenStreetMap".to_owned(), "TomTom".to_owned()]);
+        let releases = BTreeSet::from(["old".to_owned(), "new".to_owned()]);
+        let set = json!({"mode":"grid","city":{"releases":releases,"datasets":all}});
+        let config = json!({});
+        let original = grid(&releases, &all, &config);
+        let scoped = counts.publication(&original, &set, &config, None, "new")?;
+        assert!(scoped.contains("OpenStreetMap") && scoped.contains("release new"));
+        assert!(
+            !scoped.contains("TomTom") && !scoped.contains("old,") && !scoped.contains(", old")
+        );
+        assert!(
+            counts
+                .publication(&scoped, &set, &config, None, "new")
+                .is_err()
+        );
+        Ok(())
     }
 }
