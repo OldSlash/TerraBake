@@ -1,0 +1,34 @@
+# WorldMaps offline preview
+
+WorldMaps bakes Overture extracts into local datasets. The Windows x64 desktop app includes a Three.js example viewer. The baker package provides command-line and library access. The separate reader loads city layers without the desktop app or a rendering engine. This preview works with local files. It has no PMTiles streaming service.
+
+## Produce a snapshot
+
+Use a copy of `bake.toml` called `local.toml`. Keep individual tiles for publication by setting `keep_tiles = true` in the existing `[output]` section. Joined files omit optional fields. Run these commands in the extracted baker folder with the source release available for the named area.
+
+```powershell
+.\citybake-rs.exe bake tokyo --settings local.toml
+.\citybake-rs.exe publish snapshots tokyo-01 --area tokyo --settings local.toml
+```
+
+Fetch the area first with `.\citybake-rs.exe fetch tokyo` if its raw files are absent. Publish to a new ID each time. Transfer the entire ID directory including its manifest and NOTICE. Terrain is separate. Pin the new ID after copying it completely. Keep the previous directory until all readers have closed it.
+
+## Set the verification depth
+
+`bake`, new bakes under `world run` and `publish` default independently to `--verify full`. Set the flag separately on each command. The desktop uses the default. The bake report records `verification` and elapsed seconds in `seconds.validate_output`. Validation reads staged tiles after anchor reconciliation, before installation.
+
+| Mode | Read and CRC all stored city and extra groups | Decode city rows | Check internal seams | Decode optional payloads |
+| --- | --- | --- | --- | --- |
+| `full` | Yes | All | Yes | Yes |
+| `fast` | Yes | Segments, water lines and walls | Yes | No |
+| `crc` | Yes | None | No | No |
+
+Use full verification for release builds. For quick local iterations append `--verify fast` to keep border checks or `--verify crc` to check stored bytes only for city and extra groups. Both lighter modes can miss invalid values with matching CRCs. They still check tile and companion identity, directories and source structure. Source tables lack equivalent group checksums and still require reading. Publication also copies files and verifies attribution by default.
+
+On trusted local input only, `publish --skip-credit-check` skips detailed source and notice comparisons. It can allow incorrect credits. On the client, `MapReader.Pin(root, id, verifyTiles: false)` skips per-tile identity comparisons against the pinned snapshot. It can allow a swapped tile. Each switch leaves the other checks in place.
+
+## Verify a transfer
+
+After unpacking the outer archive, pass one complete `*.city.parquet` byte buffer to `MapReader.VerifyCity(bytes)`, C `wm_verify_city(data, length)` or Rust `worldmaps_reader::verify_city(bytes)`. Leave internal Parquet compression intact. A successful check covers the city directory and stored group CRCs. It does not authenticate the source, verify the other files or compare a tile to the manifest. Use a trusted archive hash for distribution. The manifest settings hash covers settings only.
+
+For immediate use, request the needed layers directly. A normal selective read already checks their CRCs. A separate full-file scan is useful when accepting every stored group into a cache. It costs an additional pass for layers you read again. The C wrapper copies the incoming buffer during the call.
