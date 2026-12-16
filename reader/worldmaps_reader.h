@@ -20,6 +20,12 @@ uint64_t wm_start(const uint8_t* input, size_t length, int32_t path, uint32_t ma
  * normally. Release on another thread, which joins the worker. A release
  * attempted on the callback's own worker returns 0 and retains the handle. */
 typedef void (*wm_completion)(uintptr_t context, int32_t status);
+/* UTF-8 folder ends in the dataset ID. Pass the original manifest bytes.
+ * grid=0 for a point set, grid=1 for a strip. NULL notify enables polling. */
+uint64_t wm_start_snapshot(const uint8_t* folder, size_t length,
+                           const uint8_t* manifest, size_t manifest_length,
+                           int32_t grid, int32_t strip, int32_t i, int32_t j,
+                           uint32_t layers, uint32_t fields, wm_completion notify, uintptr_t context);
 uint64_t wm_start_notify(const uint8_t* input, size_t length, int32_t path, uint32_t mask,
                          const uint8_t* extras, size_t extra_length, uint32_t fields,
                          wm_completion notify, uintptr_t context);

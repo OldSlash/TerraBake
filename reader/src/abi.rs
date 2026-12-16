@@ -79,6 +79,54 @@ pub unsafe extern "C" fn wm_start_notify(
     }
 }
 
+/// # Safety
+/// The caller owns both readable spans until return. The optional notification
+/// and its context must stay valid through release, as for wm_start_notify.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wm_start_snapshot(
+    folder: *const u8,
+    len: usize,
+    manifest: *const u8,
+    size: usize,
+    grid: i32,
+    strip: i32,
+    i: i32,
+    j: i32,
+    layers: u32,
+    fields: u32,
+    notify: Option<jobs::Notify>,
+    context: usize,
+) -> u64 {
+    if folder.is_null()
+        || manifest.is_null()
+        || len == 0
+        || len > i32::MAX as usize
+        || size == 0
+        || size > 1024 * 1024
+        || !matches!(grid, 0 | 1)
+    {
+        return 0;
+    }
+    std::panic::catch_unwind(|| {
+        // SAFETY: Both spans are copied while the caller still owns them.
+        let path = unsafe { std::slice::from_raw_parts(folder, len) }.to_vec();
+        let data = unsafe { std::slice::from_raw_parts(manifest, size) }.to_vec();
+        jobs::start(false, notify.map(|f| (f, context)), move |c| {
+            let snapshot = snapshot::parse(&data, Path::new(std::str::from_utf8(&path)?))?;
+            let (tile, extra) =
+                snapshot.read((grid == 1).then_some(strip), [i, j], layers, fields, c)?;
+            let mut buf = pack(&tile, c)?;
+            if let Some(extra) = extra {
+                pack_extras(&mut buf, &extra, fields, c)?;
+            } else {
+                buf.extend(0u32.to_le_bytes());
+            }
+            Ok(buf)
+        })
+    })
+    .unwrap_or(0)
+}
+
 #[allow(clippy::too_many_arguments)]
 unsafe fn submit(
     data: *const u8,

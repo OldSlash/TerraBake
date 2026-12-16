@@ -12,8 +12,44 @@ class GameReaderSmoke
             var pinned = MapReader.Pin(args[2], "trial1");
             var point = pinned.ReadAsync(null,0,0,MapLayers.None,MapFields.Places).GetAwaiter().GetResult();
             if(point.Places.Length!=2) throw new Exception("Pin");
+            CheckPinnedCopy(args[2]);
             Console.WriteLine("Pinned snapshot OK");
         } }
+
+    static void Reject(Action read)
+    {
+        try { read(); }
+        catch (InvalidDataException) { return; }
+        throw new Exception("Accepted mismatched snapshot");
+    }
+
+    static void CheckPinnedCopy(string root)
+    {
+        string source = Path.Combine(root, "trial1");
+        string scratch = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        string dir = Path.Combine(scratch, "trial1");
+        string manifest = Path.Combine(dir, "manifest.json");
+        string file = Path.Combine(dir, "tiles", "0_0.city.parquet");
+        Directory.CreateDirectory(Path.GetDirectoryName(file));
+        try {
+            string original = File.ReadAllText(Path.Combine(source, "manifest.json"));
+            File.WriteAllText(manifest, original);
+            File.Copy(Path.Combine(source, "tiles", "-1_0.city.parquet"), file);
+            var pinned = MapReader.Pin(scratch, "trial1");
+            foreach (var layers in new[] { MapLayers.None, MapLayers.Segments, MapLayers.All })
+                Reject(() => pinned.ReadAsync(null, 0, 0, layers).GetAwaiter().GetResult());
+            File.Copy(Path.Combine(source, "tiles", "0_0.city.parquet"), file, true);
+            string other = original.Replace("2099-01-01.0", "2099-01-02.0");
+            if (other == original) throw new Exception("Missing test release");
+            File.WriteAllText(manifest, other);
+            var changed = MapReader.Pin(scratch, "trial1");
+            Reject(() => changed.ReadAsync(null, 0, 0, MapLayers.None).GetAwaiter().GetResult());
+            Reject(() => pinned.ReadAsync(0, 0, 0, MapLayers.None).GetAwaiter().GetResult());
+            var roads = pinned.ReadAsync(null, 0, 0, MapLayers.Segments).GetAwaiter().GetResult();
+            if (roads.Features.Length == 0 || roads.Features.Any(f => f.Layer != 2))
+                throw new Exception("Expected roads from original pin");
+        } finally { Directory.Delete(scratch, true); }
+    }
     static async Task Check(string root,string extras)
     {
         string path = Path.Combine(root,"mixed.city.parquet");

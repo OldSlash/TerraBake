@@ -148,24 +148,20 @@ namespace WorldMaps
     {
         public readonly string Id;
         public readonly MapFields Available;
-        private readonly string folder;
+        private readonly byte[] folder, manifest;
 
-        internal MapSnapshot(string root, string id, MapFields available)
+        internal MapSnapshot(string root, string id, MapFields available, byte[] manifest)
         {
             Id = id;
             Available = available;
-            folder = Path.Combine(root, id);
+            folder = Encoding.UTF8.GetBytes(Path.Combine(root, id));
+            this.manifest = manifest;
         }
 
         public Task<MapTile> ReadAsync(int? strip, int i, int j, MapLayers layers,
             MapFields fields = MapFields.None, CancellationToken token = default(CancellationToken))
         {
-            var culture = System.Globalization.CultureInfo.InvariantCulture;
-            string stem = Path.Combine(folder, strip.HasValue ? strip.Value.ToString(culture) : "tiles",
-                i.ToString(culture) + "_" + j.ToString(culture));
-            return (fields & Available) == 0
-                ? MapReader.ReadAsync(stem + ".city.parquet", layers, token)
-                : MapReader.ReadAsync(stem + ".city.parquet", layers, stem + ".extras.parquet", fields, token);
+            return MapReader.ReadSnapshot(folder, manifest, strip, i, j, layers, fields, token);
         }
     }
 
@@ -189,6 +185,10 @@ namespace WorldMaps
         [DllImport(Dll, CallingConvention = C)]
         static extern int wm_snapshot(byte[] manifest, UIntPtr size, byte[] id, UIntPtr idSize);
 
+        [DllImport(Dll, CallingConvention = C)]
+        static extern ulong wm_start_snapshot(byte[] folder, UIntPtr length, byte[] manifest, UIntPtr size,
+            int grid, int strip, int i, int j, uint layers, uint fields, Completion notify, IntPtr context);
+
         public static MapSnapshot Pin(string root, string dataset)
         {
             if (!System.Text.RegularExpressions.Regex.IsMatch(dataset, @"\A[A-Za-z0-9][A-Za-z0-9_-]{0,95}\z"))
@@ -198,7 +198,7 @@ namespace WorldMaps
             byte[] id = Encoding.UTF8.GetBytes(dataset);
             int fields = wm_snapshot(manifest, (UIntPtr)manifest.Length, id, (UIntPtr)id.Length);
             if (fields < 0) throw new InvalidDataException("Incompatible map snapshot");
-            return new MapSnapshot(root, dataset, (MapFields)fields);
+            return new MapSnapshot(root, dataset, (MapFields)fields, manifest);
         }
 
         public static Task<MapTile> ReadAsync(string path, MapLayers layers, CancellationToken token = default(CancellationToken))
@@ -234,10 +234,26 @@ namespace WorldMaps
             signal.TrySetResult(state);
         }
 
-        static async Task<MapTile> Read(byte[] data, int path, MapLayers layers, CancellationToken token, byte[] extra, uint fields)
+        internal static Task<MapTile> ReadSnapshot(byte[] folder, byte[] manifest, int? strip, int i, int j,
+            MapLayers layers, MapFields fields, CancellationToken token)
+        {
+            return Submit(token, context => wm_start_snapshot(folder, (UIntPtr)folder.Length, manifest,
+                (UIntPtr)manifest.Length, strip.HasValue ? 1 : 0, strip.GetValueOrDefault(), i, j,
+                (uint)layers, (uint)fields, Notify, context));
+        }
+
+        static Task<MapTile> Read(byte[] data, int path, MapLayers layers, CancellationToken token, byte[] extra, uint fields)
+        {
+            return Submit(token, context => {
+                if (data == null || data.Length == 0) throw new ArgumentException("Empty tile input");
+                return wm_start_notify(data, (UIntPtr)data.Length, path, (uint)layers, extra,
+                    (UIntPtr)(extra == null ? 0 : extra.Length), fields, Notify, context);
+            });
+        }
+
+        static async Task<MapTile> Submit(CancellationToken token, Func<IntPtr, ulong> start)
         {
             token.ThrowIfCancellationRequested();
-            if (data == null || data.Length == 0) throw new ArgumentException("Empty tile input");
             if (wm_abi_version() != 1) throw new NotSupportedException("Reader ABI");
             var signal = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
             long submitted = 0;
@@ -253,8 +269,7 @@ namespace WorldMaps
                 {
                     try
                     {
-                        job = wm_start_notify(data, (UIntPtr)data.Length, path, (uint)layers, extra,
-                            (UIntPtr)(extra == null ? 0 : extra.Length), fields, Notify, GCHandle.ToIntPtr(context));
+                        job = start(GCHandle.ToIntPtr(context));
                     }
                     catch (EntryPointNotFoundException e)
                     {
