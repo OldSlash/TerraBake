@@ -412,14 +412,21 @@ fn pack_extras(
                         .cloned()
                         .unwrap_or_default(),
                 )?,
-                1 => {
+                8 if v.is_null() => put_text(buf, v)?,
+                1 | 8 => {
                     put_text(buf, &v[0])?;
-                    for xy in [&v[1], &v[2]] {
-                        buf.extend(i32::try_from(xy.as_i64().context("point")?)?.to_le_bytes())
+                    if i == 1 {
+                        for xy in [&v[1], &v[2]] {
+                            buf.extend(i32::try_from(xy.as_i64().context("point")?)?.to_le_bytes())
+                        }
+                        put_text(buf, &v[3])?;
+                        put_text(buf, &v[4])?;
+                    } else {
+                        put_text(buf, &v[1])?;
                     }
-                    put_text(buf, &v[3])?;
-                    put_text(buf, &v[4])?;
-                    let sources = v[5].as_array().context("place sources")?;
+                    let sources = v[if i == 1 { 5 } else { 2 }]
+                        .as_array()
+                        .context("place sources")?;
                     buf.extend(i32::try_from(sources.len())?.to_le_bytes());
                     for s in sources {
                         for k in 0..3 {
@@ -428,6 +435,7 @@ fn pack_extras(
                     }
                 }
                 4 => buf.extend((v.as_i64().unwrap_or(-1) as i32).to_le_bytes()),
+                6 | 7 if !v.is_null() => put_text(buf, &Value::String(serde_json::to_string(v)?))?,
                 _ => put_text(buf, v)?,
             }
         }

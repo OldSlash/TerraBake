@@ -1,11 +1,15 @@
 use super::*;
 use serde_json::json;
-pub const FIELDS: [&str; 5] = [
+pub const FIELDS: [&str; 9] = [
     "street_names",
     "places",
     "roof_shape",
     "facade_material",
     "num_floors",
+    "building_names",
+    "speed_limits",
+    "prohibited_transitions",
+    "operating_status",
 ];
 pub fn identity(h: &Value) -> Value {
     let mut v = json!({});
@@ -29,12 +33,23 @@ use std::{
 };
 
 pub fn credits(places: &[Value], release: &str) -> Result<Value> {
+    source_credits(places, release, 5)
+}
+
+pub fn status_credits(rows: &[Value], release: &str) -> Result<Value> {
+    source_credits(rows, release, 2)
+}
+
+fn source_credits(places: &[Value], release: &str, index: usize) -> Result<Value> {
     let mut notices = vec![format!(
         "Overture Maps Foundation (release {release}) - Places"
     )];
     let mut sources = std::collections::BTreeSet::new();
     for p in places {
-        for s in p[5].as_array().context("place sources")? {
+        if index == 2 && p.is_null() {
+            continue;
+        }
+        for s in p[index].as_array().context("place sources")? {
             let license = s[1]
                 .as_str()
                 .filter(|s| !s.is_empty())
@@ -46,7 +61,7 @@ pub fn credits(places: &[Value], release: &str) -> Result<Value> {
     Ok(json!(notices))
 }
 
-pub const ALL: u32 = 31;
+pub const ALL: u32 = (1 << FIELDS.len()) - 1;
 pub struct Extras {
     pub notices: Vec<String>,
     pub available: u32,
@@ -82,30 +97,67 @@ fn validate(h: &Value, g: &Value, key: &str, data: &Value) -> Result<()> {
                     .all(|v| v.is_null() || v.as_u64().is_some_and(|i| i < dict.len() as u64)),
             "invalid street name reference"
         );
-    } else if key == "places" {
+    } else if matches!(key, "speed_limits" | "prohibited_transitions") {
+        ensure!(rows.len() as u64 == count(2), "segment links");
+        for row in rows.iter().filter(|v| !v.is_null()) {
+            ensure!(
+                row["segment_id"]
+                    .as_str()
+                    .is_some_and(|s| !s.trim().is_empty())
+                    && row["rules"]
+                        .as_array()
+                        .is_some_and(|rules| !rules.is_empty()
+                            && rules.iter().all(|r| r.is_object()
+                                && (key != "prohibited_transitions"
+                                    || r["sequence"].as_array().is_some_and(|seq| !seq
+                                        .is_empty()
+                                        && seq
+                                            .iter()
+                                            .all(|step| step["segment_id"].is_string()
+                                                && step["connector_id"].is_string()))))),
+                "invalid segment restriction"
+            );
+        }
+    } else if matches!(key, "places" | "operating_status") {
         let edge = (num(&h["tile"]["size_m"])? / num(&h["unit_m"])?).round() as i64;
         let mut prev = "";
         for p in rows {
+            if key == "operating_status" && p.is_null() {
+                continue;
+            }
             let id = p[0].as_str().context("place ID")?;
+            let status = key == "operating_status";
             ensure!(
-                id > prev && p.as_array().is_some_and(|a| a.len() == 6),
+                id > prev
+                    && p.as_array()
+                        .is_some_and(|a| a.len() == if status { 3 } else { 6 }),
                 "invalid place order"
             );
             prev = id;
-            for k in 0..2 {
-                let lo = h["tile"]["corner"][k].as_i64().context("tile corner")?;
+            if status {
                 ensure!(
-                    p[k + 1].as_i64().is_some_and(|x| i32::try_from(x).is_ok()
-                        && x >= lo
-                        && x < lo.saturating_add(edge)),
-                    "wrong place owner"
+                    p[1].as_str().is_some_and(|s| !s.trim().is_empty()),
+                    "bad place status"
                 );
-                ensure!(
-                    p[k + 3].is_null() || p[k + 3].is_string(),
-                    "invalid place text"
-                );
+            } else {
+                for k in 0..2 {
+                    let lo = h["tile"]["corner"][k].as_i64().context("tile corner")?;
+                    ensure!(
+                        p[k + 1].as_i64().is_some_and(|x| i32::try_from(x).is_ok()
+                            && x >= lo
+                            && x < lo.saturating_add(edge)),
+                        "wrong place owner"
+                    );
+                    ensure!(
+                        p[k + 3].is_null() || p[k + 3].is_string(),
+                        "invalid place text"
+                    );
+                }
             }
-            for s in p[5].as_array().context("sources")? {
+            for s in p[if status { 2 } else { 5 }]
+                .as_array()
+                .context("sources")?
+            {
                 ensure!(
                     s.as_array()
                         .is_some_and(|v| v.len() == 3 && v.iter().all(Value::is_string))
@@ -235,12 +287,13 @@ fn read(
             ensure!(a.len() == 1 && !a.is_null(0), "invalid payload");
             let data: Value = serde_json::from_slice(a.value(0))?;
             validate(h, g, FIELDS[k], &data)?;
-            if k == 1 {
+            if k == 1 || (k == 8 && available & 2 == 0) {
                 ensure!(
                     header["notices"]
-                        == credits(
+                        == source_credits(
                             data.as_array().context("places")?,
-                            h["release"].as_str().context("release")?
+                            h["release"].as_str().context("release")?,
+                            if k == 1 { 5 } else { 2 }
                         )?,
                     "incorrect Places credits"
                 );
@@ -250,7 +303,20 @@ fn read(
         pos += len;
     }
     ensure!(pos == end, "invalid extras length");
-    let notices: Vec<String> = if available & 2 != 0 {
+    if let (Some(points), Some(status)) = (
+        values["places"].as_array(),
+        values["operating_status"].as_array(),
+    ) {
+        ensure!(
+            points.len() == status.len()
+                && points
+                    .iter()
+                    .zip(status)
+                    .all(|(a, b)| b.is_null() || (a[0] == b[0] && a[5] == b[2])),
+            "mismatched place statuses"
+        );
+    }
+    let notices: Vec<String> = if available & (2 | 256) != 0 {
         let list: Vec<String> = serde_json::from_value(header["notices"].clone())?;
         let release = h["release"].as_str().context("release")?;
         ensure!(

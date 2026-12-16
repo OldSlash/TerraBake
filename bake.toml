@@ -141,3 +141,7 @@ places = false
 roof_shape = false
 facade_material = false
 num_floors = false
+building_names = false
+speed_limits = false
+prohibited_transitions = false
+operating_status = false

@@ -18,7 +18,8 @@ namespace WorldMaps
     [Flags]
     public enum MapFields : uint
     {
-        None = 0, StreetNames = 1, Places = 2, RoofShape = 4, FacadeMaterial = 8, Floors = 16, All = 31
+        None = 0, StreetNames = 1, Places = 2, RoofShape = 4, FacadeMaterial = 8, Floors = 16,
+        BuildingNames = 32, SpeedLimits = 64, ProhibitedTransitions = 128, OperatingStatus = 256, All = 511
     }
 
     public struct PlaceSource
@@ -30,6 +31,12 @@ namespace WorldMaps
     {
         public string Id, Category, Name;
         public int X, Y;
+        public PlaceSource[] Sources;
+    }
+
+    public struct PlaceStatus
+    {
+        public string Id, Status;
         public PlaceSource[] Sources;
     }
 
@@ -51,6 +58,8 @@ namespace WorldMaps
         public readonly string[] StreetNames, RoofShape, FacadeMaterial;
         public readonly int?[] Floors;
         public readonly Place[] Places;
+        public readonly string[] BuildingNames, SpeedLimitsJson, ProhibitedTransitionsJson;
+        public readonly PlaceStatus?[] OperatingStatus;
 
         private static int Count(BinaryReader b)
         {
@@ -137,6 +146,22 @@ namespace WorldMaps
                 {
                     int value = b.ReadInt32();
                     if (value >= 0) Floors[i] = value;
+                }
+            }
+            if ((Loaded & MapFields.BuildingNames) != 0) BuildingNames = Strings(b);
+            if ((Loaded & MapFields.SpeedLimits) != 0) SpeedLimitsJson = Strings(b);
+            if ((Loaded & MapFields.ProhibitedTransitions) != 0) ProhibitedTransitionsJson = Strings(b);
+            if ((Loaded & MapFields.OperatingStatus) != 0)
+            {
+                OperatingStatus = new PlaceStatus?[Count(b)];
+                for (int i = 0; i < OperatingStatus.Length; i++)
+                {
+                    string id = Text(b);
+                    if (id == null) continue;
+                    var s = new PlaceStatus { Id = id, Status = Text(b), Sources = new PlaceSource[Count(b)] };
+                    for (int j = 0; j < s.Sources.Length; j++)
+                        s.Sources[j] = new PlaceSource { Dataset = Text(b), License = Text(b), RecordId = Text(b) };
+                    OperatingStatus[i] = s;
                 }
             }
             if (b.BaseStream.Position != b.BaseStream.Length)

@@ -27,6 +27,33 @@ Use full verification for release builds. For quick local iterations append `--v
 
 On trusted local input only, `publish --skip-credit-check` skips detailed source and notice comparisons. It can allow incorrect credits. On the client, `MapReader.Pin(root, id, verifyTiles: false)` skips per-tile identity comparisons against the pinned snapshot. It can allow a swapped tile. Each switch leaves the other checks in place.
 
+## Choose optional fields
+
+In the desktop panel open **Advanced settings** and expand **[extras]**.
+In the CLI set the matching keys in the existing `[extras]` section of
+`local.toml`. Every field defaults to false and can be enabled independently.
+Retain individual tiles. The joined city file contains no companion fields.
+
+| Key | Data in final tile order | C# result |
+| --- | --- | --- |
+| `building_names` | Primary name per building | `BuildingNames` |
+| `speed_limits` | Segment ID and speed rules with units, intervals and conditions | `SpeedLimitsJson` |
+| `prohibited_transitions` | Segment ID and turn rules with connector and segment sequences | `ProhibitedTransitionsJson` |
+| `operating_status` | Known status with place ID and sources, or null | `OperatingStatus` |
+
+The original switches for street names, Places, roof shape, facade material
+and floors keep their meanings. Each new group can be read alone. A null
+slot indicates an unknown value. A disabled group is absent. Place status
+uses the same sorted ID order as Places, even when Places is disabled.
+No status implies no conclusion about opening hours. The report lists
+`known`, `total` and whether the source column was missing.
+
+Road data retains the original segment's reference frame. A clipped piece
+repeats its parent's rules, including any `between` interval. A referenced
+segment can be outside the extract. These observations require interpretation
+by the consumer before use for routing. Use matching reader and wrapper builds
+for new groups. Older readers may refuse an unfamiliar companion field.
+
 ## Verify a transfer
 
 After unpacking the outer archive, pass one complete `*.city.parquet` byte buffer to `MapReader.VerifyCity(bytes)`, C `wm_verify_city(data, length)` or Rust `worldmaps_reader::verify_city(bytes)`. Leave internal Parquet compression intact. A successful check covers the city directory and stored group CRCs. It does not authenticate the source, verify the other files or compare a tile to the manifest. Use a trusted archive hash for distribution. The manifest settings hash covers settings only.

@@ -32,6 +32,44 @@ fn primary<'a>(b: &'a RecordBatch, k: &str, i: usize) -> Option<&'a str> {
     }
     text(s.column_by_name("primary").map(|a| a.as_ref()), i)
 }
+// Keep nested conditions, intervals, direction, units and source references intact.
+fn observation(a: &dyn Array, i: usize) -> Result<Value> {
+    if a.is_null(i) {
+        return Ok(Value::Null);
+    }
+    macro_rules! cast {
+        ($ty:ty) => {
+            a.as_any()
+                .downcast_ref::<$ty>()
+                .context("unexpected observation array")?
+        };
+    }
+    Ok(match a.data_type() {
+        DataType::Struct(_) => {
+            let row = cast!(StructArray);
+            let mut value = json!({});
+            for (field, column) in row.fields().iter().zip(row.columns()) {
+                value[field.name()] = observation(column.as_ref(), i)?;
+            }
+            value
+        }
+        DataType::List(_) => {
+            let values = cast!(ListArray).value(i);
+            Value::Array(
+                (0..values.len())
+                    .map(|j| observation(values.as_ref(), j))
+                    .collect::<Result<_>>()?,
+            )
+        }
+        DataType::Utf8 => json!(cast!(StringArray).value(i)),
+        DataType::Int32 => json!(cast!(Int32Array).value(i)),
+        DataType::Int64 => json!(cast!(Int64Array).value(i)),
+        DataType::Boolean => json!(cast!(BooleanArray).value(i)),
+        DataType::Float64 => json!(cast!(Float64Array).value(i)),
+        other => bail!("unsupported restriction type {other}"),
+    })
+}
+
 impl Extras {
     pub fn load(
         raw: &Path,
@@ -48,19 +86,42 @@ impl Extras {
         };
         for ty in ["segment", "building", "place"] {
             let mut columns = match ty {
-                "segment" if ex.enabled.contains(&"street_names") => vec!["names", "subtype"],
-                "place" if ex.enabled.contains(&"places") => vec![
-                    "names",
-                    "taxonomy",
-                    "basic_category",
-                    "geometry_wkb",
-                    "sources_json",
-                ],
-                "building" => FIELDS[2..]
-                    .iter()
-                    .copied()
-                    .filter(|k| ex.enabled.contains(k))
-                    .collect(),
+                "segment" => {
+                    let mut keys = vec![];
+                    if ex.enabled.contains(&"street_names") {
+                        keys.extend(["names", "subtype"]);
+                    }
+                    keys.extend(
+                        ["speed_limits", "prohibited_transitions"]
+                            .into_iter()
+                            .filter(|k| ex.enabled.contains(k)),
+                    );
+                    keys
+                }
+                "place"
+                    if ex.enabled.contains(&"places")
+                        || ex.enabled.contains(&"operating_status") =>
+                {
+                    let mut keys = vec!["geometry_wkb", "sources_json"];
+                    if ex.enabled.contains(&"places") {
+                        keys.extend(["names", "taxonomy", "basic_category"]);
+                    }
+                    if ex.enabled.contains(&"operating_status") {
+                        keys.push("operating_status");
+                    }
+                    keys
+                }
+                "building" => [
+                    "roof_shape",
+                    "facade_material",
+                    "num_floors",
+                    "building_names",
+                ]
+                .iter()
+                .copied()
+                .filter(|k| ex.enabled.contains(k))
+                .map(|k| if k == "building_names" { "names" } else { k })
+                .collect(),
                 _ => continue,
             };
             if columns.is_empty() {
@@ -70,11 +131,13 @@ impl Extras {
             let r = Reader::try_new(fs::File::open(raw.join(format!("{ty}.parquet")))?)?;
             for &k in &columns {
                 if r.schema().field_with_name(k).is_err() {
-                    if ty == "building" && k != "id" {
-                        ex.missing.insert(k);
-                    }
-                    if ty == "segment" && k == "names" {
-                        ex.missing.insert("street_names");
+                    let field = match (ty, k) {
+                        ("building", "names") => "building_names",
+                        ("segment", "names") => "street_names",
+                        _ => k,
+                    };
+                    if ex.enabled.contains(&field) {
+                        ex.missing.insert(field);
                     }
                 }
             }
@@ -100,13 +163,28 @@ impl Extras {
                                     .or_default()
                                     .insert(id.into(), json!(name));
                             }
+                            for key in ["speed_limits", "prohibited_transitions"] {
+                                if let Some(col) = b.column_by_name(key)
+                                    && !col.is_null(i)
+                                {
+                                    let rules = observation(col.as_ref(), i)?;
+                                    if !rules.as_array().context("expected rule list")?.is_empty() {
+                                        ex.lookup.entry(key).or_default().insert(
+                                            id.into(),
+                                            json!({"segment_id":id, "rules":rules}),
+                                        );
+                                    }
+                                }
+                            }
                         }
                         _ => {
                             for &k in &columns {
                                 if k == "id" {
                                     continue;
                                 }
-                                let value = if k == "num_floors" {
+                                let value = if k == "names" {
+                                    json!(primary(&b, k, i))
+                                } else if k == "num_floors" {
                                     let count = codec::array::<Int32Array>(&b, k)
                                         .filter(|a| !a.is_null(i))
                                         .map(|a| a.value(i))
@@ -120,7 +198,8 @@ impl Extras {
                                     json!(string(&b, k, i))
                                 };
                                 if !value.is_null() {
-                                    ex.lookup.entry(k).or_default().insert(id.into(), value);
+                                    let field = if k == "names" { "building_names" } else { k };
+                                    ex.lookup.entry(field).or_default().insert(id.into(), value);
                                 }
                             }
                         }
@@ -175,7 +254,15 @@ impl Extras {
             self.points
                 .entry((g.strip, owner(xy, g.n)))
                 .or_default()
-                .push(json!([id, xy[0], xy[1], category, name, credits]));
+                .push(json!([
+                    id,
+                    xy[0],
+                    xy[1],
+                    category,
+                    name,
+                    credits,
+                    string(b, "operating_status", i)
+                ]));
         }
         Ok(())
     }
@@ -206,12 +293,33 @@ impl Extras {
         )]));
         let mut w = arrow_writer::Writer::new(schema.clone(), Some(level))?;
         let mut groups = vec![];
+        let mut status_notices = None;
         let mut offset = 4;
         for &key in &self.enabled {
-            let mut data = if key == "places" {
-                self.points.get(&(g.strip, t)).cloned().unwrap_or_default()
+            let mut data: Vec<Value> = if matches!(key, "places" | "operating_status") {
+                self.points
+                    .get(&(g.strip, t))
+                    .into_iter()
+                    .flatten()
+                    .map(|p| {
+                        if key == "places" {
+                            Value::Array(p.as_array().unwrap()[..6].to_vec())
+                        } else if p[6].is_null() {
+                            Value::Null
+                        } else {
+                            json!([p[0], p[6], p[5]])
+                        }
+                    })
+                    .collect()
             } else {
-                let layer = if key == "street_names" { 2 } else { 1 };
+                let layer = if matches!(
+                    key,
+                    "street_names" | "speed_limits" | "prohibited_transitions"
+                ) {
+                    2
+                } else {
+                    1
+                };
                 let lookup = self.lookup.get(key);
                 rows.iter()
                     .filter(|r| r.layer == layer)
@@ -225,6 +333,12 @@ impl Extras {
             };
             let total = data.len();
             let known = data.iter().filter(|v| !v.is_null()).count();
+            if key == "operating_status" && !self.enabled.contains(&"places") {
+                status_notices = Some(worldmaps_reader::extras::status_credits(
+                    &data,
+                    h["release"].as_str().context("release")?,
+                )?);
+            }
             {
                 let mut counts = self.counts.lock().unwrap();
                 let entry = counts.entry(key).or_default();
@@ -253,7 +367,9 @@ impl Extras {
             offset = bytes.len();
         }
         let mut header = json!({"version":1,"base":identity(&h),"groups":groups});
-        if self.enabled.contains(&"places") {
+        if let Some(notices) = status_notices {
+            header["notices"] = notices;
+        } else if self.enabled.contains(&"places") {
             let places = self
                 .points
                 .get(&(g.strip, t))

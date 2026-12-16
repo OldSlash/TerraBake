@@ -132,7 +132,9 @@ class GameReaderSmoke
         {
             string city = extras + ".city.parquet", data = extras + ".extras.parquet";
             var all = await MapReader.ReadAsync(city, MapLayers.None, data, MapFields.All);
-            if (all.Features.Length != 0 || all.Available != MapFields.All || all.Places.Length != 2 ||
+            const MapFields original = MapFields.StreetNames | MapFields.Places | MapFields.RoofShape |
+                MapFields.FacadeMaterial | MapFields.Floors;
+            if (all.Features.Length != 0 || all.Available != original || all.Places.Length != 2 ||
                 all.Places[0].X != 0 || all.Places[0].Sources[0].RecordId != "p1" ||
                 all.StreetNames.First(s=>s!=null) != "\u901a\u308a / \u0421\u0430\u0434\u043e\u0432\u0430\u044f" ||
                 all.RoofShape[0] != "gable" || all.Floors[0] != 3 || all.Floors[1] != null ||
@@ -141,7 +143,7 @@ class GameReaderSmoke
                                          MapFields.RoofShape,MapFields.FacadeMaterial})
             {
                 var one = await MapReader.ReadAsync(File.ReadAllBytes(city),MapLayers.None,File.ReadAllBytes(data),field);
-                if (one.Loaded != field || one.Available != MapFields.All) throw new Exception("Mask");
+                if (one.Loaded != field || one.Available != original) throw new Exception("Mask");
             }
             Console.WriteLine("Typed Places, names and nullable building fields OK");
         }

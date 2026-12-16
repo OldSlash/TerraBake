@@ -298,6 +298,12 @@ file. A dataset may also be named in further source entries, for example for a h
                 .is_some_and(|m| m.values().any(|v| v == true))
             {
                 options["extras"] = config["extras"].clone();
+                // Keep the existing notice byte-for-byte when no new field is used.
+                for &key in &worldmaps_reader::extras::FIELDS[5..] {
+                    if options["extras"][key] == false {
+                        options["extras"].as_object_mut().unwrap().remove(key);
+                    }
+                }
             }
             (
                 point_intro(&title, release, &line),

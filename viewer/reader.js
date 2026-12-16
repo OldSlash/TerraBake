@@ -789,7 +789,8 @@ export function dumpCity (city) {
 }
 
 // Optional companions are addressed by field and final ordinal within a layer.
-export const EXTRA_FIELDS = ['street_names', 'places', 'roof_shape', 'facade_material', 'num_floors']
+export const EXTRA_FIELDS = ['street_names', 'places', 'roof_shape', 'facade_material', 'num_floors',
+  'building_names', 'speed_limits', 'prohibited_transitions', 'operating_status']
 
 function sameIdentity (a, b) {
   if (a === b) return true
@@ -810,6 +811,22 @@ function validateExtra (header, group, data) {
       throw new CityFileError('invalid street reference')
     }
     data = refs
+  } else if (k === 'speed_limits' || k === 'prohibited_transitions') {
+    const validRule = r => r && typeof r === 'object' && !Array.isArray(r) &&
+      (k !== 'prohibited_transitions' || (Array.isArray(r.sequence) && r.sequence.length &&
+       r.sequence.every(s => string(s.segment_id) && string(s.connector_id))))
+    if (data.length !== count(2) || data.some(v => v !== null &&
+        !(text(v.segment_id) && Array.isArray(v.rules) && v.rules.length && v.rules.every(validRule)))) {
+      throw new CityFileError('invalid segment restriction')
+    }
+  } else if (k === 'operating_status') {
+    let previous
+    for (const p of data) {
+      if (p === null) continue
+      if (p.length !== 3 || !ordered(p[0], previous) || !text(p[1]) ||
+          !p[2].every(s => s.length === 3 && text(s[0]) && s.every(string))) throw new CityFileError('invalid place status')
+      previous = p[0]
+    }
   } else if (k === 'places') {
     const edge = Math.round(header.tile.size_m / header.unit_m)
     const inside = (v, i) => Number.isInteger(v) && v >= header.tile.corner[i] && v < header.tile.corner[i] + edge
@@ -865,8 +882,14 @@ export async function readExtras (header, buffer, fields = EXTRA_FIELDS) {
     }
   }
   if (pos !== end) throw new CityFileError('invalid extras length')
-  if (values.places) {
-    const sources = new Set(values.places.flatMap(p => p[5].map(([d, l]) => d + ' (' + (l || 'license unspecified') + ')')))
+  if (values.places && values.operating_status &&
+      (values.places.length !== values.operating_status.length || values.operating_status.some((s, i) =>
+        s !== null && (s[0] !== values.places[i][0] || !sameIdentity(s[2], values.places[i][5]))))) {
+    throw new CityFileError('mismatched place statuses')
+  }
+  if (values.places || (values.operating_status && !available.includes('places'))) {
+    const sources = new Set((values.places || values.operating_status).filter(Boolean).flatMap(p =>
+      p.at(-1).map(([d, l]) => d + ' (' + (l || 'license unspecified') + ')')))
     const expected = ['Overture Maps Foundation (release ' + header.release + ') - Places', ...Array.from(sources).sort(compareUtf8)]
     if (!sameIdentity(h.notices, expected)) throw new CityFileError('incorrect Places credits')
   }
