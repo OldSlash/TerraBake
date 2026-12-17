@@ -135,6 +135,20 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
     bake a tile during assembly. Navigation, Stop or Escape ends an active move.
     Another Escape returns to the list. Neither animation starts automatically.
     Still mode hides these controls.
+  - **Relief** (`?terrain=1&relief=1`) adds a sky gradient and colours mountains
+    and vegetation by elevation and slope. It needs a terrain file. Snow and rock
+    colours are illustrative. A single normal texture across the visible terrain
+    smooths the slopes up to the tile edges. The viewer releases it and the sky
+    texture when you turn Relief off. During Fly over the camera follows the
+    terrain under the target and stays above the loaded ground.
+  - **Water detail** (`?water=1`) adds view-dependent highlights on rivers,
+    lakes and other water. The ripple pattern stays fixed to the map and needs
+    no animation. Both visual effects default to off, independently of Shadows.
+  - **Trees** is enabled by default on maps with vegetation. Turn it off
+    (`?trees=0`) to skip placement and instanced drawing on forested maps.
+    Existing trees are freed immediately. Turning the switch on builds them
+    from the loaded polygons without reloading the tiles. The forest cover
+    remains visible in both modes. See the [landscape measurements](reports/landscape-viewer.md).
   - `?tiles=1` draws the loaded tiles' borders (a joined file's tile grid over its
     extent), each shared border once (`borderLines`), as one line mesh over the flat layers
     without writing depth, 0.05 m above the plane, or with terrain 0.3 m above the ground

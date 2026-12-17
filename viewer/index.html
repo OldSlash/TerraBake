@@ -30,8 +30,14 @@
   #view-tools input { accent-color: #006b60; margin: 0; }
   #view-tools button { background: #e3f2ee; color: #075c53; }
   #view-tools button:hover, #view-tools button[aria-pressed=true] { background: #086b60; color: white; }
-  #view-tools button[hidden] { display: none; }
+  #view-tools [hidden] { display: none; }
   #view-tools button:disabled { cursor: default; opacity: .55; }
+  @media (max-width: 700px) {
+    #back:not([hidden]) + #counters { max-width: calc(100% - 232px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #classes[open] { z-index: 1; }
+    #view-tools:not([hidden]) { right: 8px; bottom: 8px; max-width: calc(100% - 138px); justify-content: flex-end; }
+    #view-tools label, #view-tools button { padding: 8px 6px; }
+  }
   #new-area { position: fixed; left: 8px; bottom: 8px; padding: 4px 8px; border: 1px solid #888; border-radius: 4px; background: rgba(255,255,255,.92); color: #222; font: inherit; cursor: pointer; }
   #bake-row { margin: 0 0 8px; }
   #panel { position: fixed; inset: 0; display: flex; background: #eef0ee; color: #222; }
@@ -102,6 +108,9 @@
 <div id="legend" hidden></div>
 <details id="classes" hidden></details>
 <div id="view-tools" role="group" aria-label="3D view" hidden>
+  <label><input type="checkbox" id="relief">Relief</label>
+  <label><input type="checkbox" id="water">Water detail</label>
+  <label><input type="checkbox" id="trees">Trees</label>
   <label><input type="checkbox" id="shadows">Shadows</label>
   <button id="flyover" type="button">Fly over</button>
   <button id="assemble" type="button" hidden>Assemble tiles</button>

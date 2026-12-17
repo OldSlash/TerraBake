@@ -128,7 +128,7 @@ export class ViewMotion {
     return new THREE.Spherical(radius, radians(17 + 36 * u), radians(5 - 34 * u))
   }
 
-  step (time) {
+  step (time, surface = null) {
     if (!this.mode) return
     if (this.assembling && this.startTime === null && !this.prepare()) {
       this.invalidate()
@@ -147,6 +147,16 @@ export class ViewMotion {
       offset = flightOffset(this.initial, this.endRadius, t)
     }
     this.camera.position.setFromSpherical(offset).add(this.controls.target)
+    if (surface) {
+      const target = this.controls.target
+      const eye = this.camera.position
+      const inside = p => p.x >= surface.x0 && p.x <= surface.x0 + (surface.nx - 1) * surface.step &&
+        -p.z >= surface.y0 && -p.z <= surface.y0 + (surface.ny - 1) * surface.step
+      const height = inside(target) ? surface.heightAt(target.x, -target.z) : target.y
+      eye.y += height - target.y
+      if (inside(eye)) eye.y = Math.max(eye.y, surface.heightAt(eye.x, -eye.z) + 2)
+      target.y = height
+    }
     this.controls.update()
     if (t === 1) this.stop()
     else this.invalidate()

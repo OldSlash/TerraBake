@@ -23,6 +23,9 @@
 //                                          no switches; no credit, licence or hash is drawn
 //                                          in any mode (the hash is in viewerState.sha256)
 //   ?shadows=1                             enable shadows, including in still captures
+//   ?relief=1                              colour terrain by slope and altitude
+//   ?water=1                               add ripple highlights to water
+//   ?trees=0                               skip placement and drawing of tree instances
 //   ?terrain=1                             the map draped on the terrain file next to the
 //                                          city file (<area>.terrain.parquet), or for a
 //                                          tile set on its terrain tiles
@@ -158,6 +161,9 @@ export function parseParams (search) {
     indoor: params.get('indoor') === '1',
     still: params.get('still') === '1',
     shadows: params.get('shadows') === '1',
+    relief: params.get('relief') === '1',
+    water: params.get('water') === '1',
+    trees: params.get('trees') !== '0',
     terrain: null,
     terrainStep: DEFAULT_TERRAIN_STEP_M,
     treeStep: DEFAULT_TREE_STEP_M,

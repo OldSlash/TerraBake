@@ -27,6 +27,7 @@ import { landUseGeometry, surfaceClearance } from './landuse.js'
 import { ORDER } from './order.js'
 import { CityLighting, palette } from './lighting.js'
 import { ViewMotion } from './motion.js'
+import { landscapeMaterial, landscapeSky, ReliefGrid } from './landscape.js'
 import { WATER_LINE_KINDS } from './reader.js'
 import { parseParams, findView, cameraPose, layerDrawn, checkTerrainStep, checkTileStep, terrainMismatch, treeGrid } from './params.js'
 import { forwardOf, inverseOf } from './projection.js'
@@ -790,6 +791,13 @@ function buildMap (layers, header, unit, origin, surface, params, extent, border
   const group = new THREE.Group()
   const add = mesh => group.add(mesh)
   const floor = ground(extent, surface)
+  const offset = origin.map(x => x * unit)
+  const grid = surface ? new ReliefGrid(surface) : null
+  grid?.enable(params.relief)
+  group.userData.relief = grid
+  if (surface) floor.traverse(mesh => {
+    if (mesh.isMesh) landscapeMaterial(mesh.material, 'ground', offset, params.relief, grid)
+  })
   add(floor)
   const wanted = params.layers
   const result = { group, geometryBytes: 0, segments: null, markings: null, trees: null, walls: null, infrastructure: null }
@@ -831,7 +839,8 @@ function buildMap (layers, header, unit, origin, surface, params, extent, border
     if (!layer || (wanted && !wanted.includes(name) && !wanted.includes('water'))) continue
     const data = onGround(build(layer, Array.from({ length: layer.featureCount }, (_, f) => f), unit))
     if (!data.triangles) continue
-    const mesh = new THREE.Mesh(geometryOf(data), flatMaterial(palette.water))
+    const material = landscapeMaterial(flatMaterial(palette.water), 'water', offset, params.water)
+    const mesh = new THREE.Mesh(geometryOf(data), material)
     mesh.renderOrder = order
     add(mesh)
     result.geometryBytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
@@ -842,7 +851,9 @@ function buildMap (layers, header, unit, origin, surface, params, extent, border
     for (const [surfaceKinds, order] of [[false, ORDER.landUseBase], [true, ORDER.landUseSurface]]) {
       const data = onGround(landUseGeometry(landUse, all, unit, surfaceKinds))
       if (!data.triangles) continue
-      const mesh = new THREE.Mesh(geometryOf(data), flatMaterial(surfaceKinds ? undefined : palette.land))
+      const material = flatMaterial(surfaceKinds ? undefined : palette.land)
+      if (surface && !surfaceKinds) landscapeMaterial(material, 'land', offset, params.relief, grid)
+      const mesh = new THREE.Mesh(geometryOf(data), material)
       mesh.renderOrder = order
       add(mesh)
       result.geometryBytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
@@ -854,32 +865,48 @@ function buildMap (layers, header, unit, origin, surface, params, extent, border
     for (const [forest, order] of [[false, ORDER.green], [true, ORDER.forest]]) {
       const data = onGround(greenGeometry(green, all, unit, forest))
       if (!data.triangles) continue
-      const mesh = new THREE.Mesh(geometryOf(data), flatMaterial(palette.green))
+      const material = flatMaterial(palette.green)
+      if (surface) landscapeMaterial(material, forest ? 'forest' : 'meadow', offset, params.relief, grid)
+      const mesh = new THREE.Mesh(geometryOf(data), material)
       mesh.renderOrder = order
       add(mesh)
       result.geometryBytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
     }
-    // the grid is the viewer's (?treestep=), counted from the system's origin whatever the
-    // scene origin; a `tree_spacing` in an older file's header is not used
-    const spacing = treeGrid(params.treeStep, header)
-    const tests = []
-    const drawn = name => !wanted || wanted.includes(name) || (name.startsWith('water') && wanted.includes('water'))
-    const every = layer => Array.from({ length: layer.featureCount }, (_, f) => f)
-    if (segments && drawn('segments')) tests.push(ribbonClearance(ribbonPieces(segments, every(segments), unit, new Set(params.hide), params.indoor)))
-    for (const name of ['water_areas', 'buildings']) {
-      const layer = layerOf(name)
-      if (layer && drawn(name)) tests.push(polygonClearance(layer, every(layer)))
+    let instances = null
+    result.setTrees = enabled => {
+      if (instances) {
+        instances.removeFromParent()
+        disposeGroup(instances)
+        result.geometryBytes -= result.trees * 16 * 4
+        instances = null
+      }
+      result.trees = 0
+      if (enabled) {
+        // the grid is the viewer's (?treestep=), counted from the system's origin whatever the
+        // scene origin; a `tree_spacing` in an older file's header is not used
+        const spacing = treeGrid(params.treeStep, header)
+        const tests = []
+        const drawn = name => !wanted || wanted.includes(name) || (name.startsWith('water') && wanted.includes('water'))
+        const every = layer => Array.from({ length: layer.featureCount }, (_, f) => f)
+        if (segments && drawn('segments')) tests.push(ribbonClearance(ribbonPieces(segments, every(segments), unit, new Set(params.hide), params.indoor)))
+        for (const name of ['water_areas', 'buildings']) {
+          const layer = layerOf(name)
+          if (layer && drawn(name)) tests.push(polygonClearance(layer, every(layer)))
+        }
+        // no tree on a pitch, playground, plaza or parking lot, drawn or not
+        if (landUse) tests.push(surfaceClearance(landUse))
+        const waterLines = layerOf('water_lines')
+        if (waterLines && drawn('water_lines')) tests.push(ribbonClearance(waterLinePieces(waterLines, unit)))
+        const trees = placeTrees(green, all, spacing, (x, y) => tests.some(t => t(x, y)), origin)
+        if (trees.length) {
+          instances = treeMesh(trees, unit, surface)
+          add(instances)
+          result.geometryBytes += trees.length * 16 * 4
+        }
+        result.trees = trees.length
+      }
+      result.solids = shadowCasters(group)
     }
-    // no tree on a pitch, playground, plaza or parking lot, drawn or not
-    if (landUse) tests.push(surfaceClearance(landUse))
-    const waterLines = layerOf('water_lines')
-    if (waterLines && drawn('water_lines')) tests.push(ribbonClearance(waterLinePieces(waterLines, unit)))
-    const trees = placeTrees(green, all, spacing, (x, y) => tests.some(t => t(x, y)), origin)
-    if (trees.length) {
-      add(treeMesh(trees, unit, surface))
-      result.geometryBytes += trees.length * 16 * 4
-    }
-    result.trees = trees.length
   }
   const walls = layerOf('walls')
   if (walls && layerDrawn(wanted, 'walls')) {
@@ -927,11 +954,17 @@ function buildMap (layers, header, unit, origin, surface, params, extent, border
   }
   if (params.tiles && borders && borders.length) add(borderMesh(borders, unit, surface))
   result.ground = floor
-  result.solids = group.children.filter(mesh => mesh.material?.isMeshLambertMaterial && mesh.renderOrder === ORDER.raised)
+  if (result.setTrees) result.setTrees(params.trees)
+  else result.solids = shadowCasters(group)
   return result
 }
 
+function shadowCasters (group) {
+  return group.children.filter(mesh => mesh.material?.isMeshLambertMaterial && mesh.renderOrder === ORDER.raised)
+}
+
 function disposeGroup (group) {
+  group.userData.relief?.enable(false)
   group.traverse(object => {
     if (object.isInstancedMesh) object.dispose()
     if (object.geometry) object.geometry.dispose()
@@ -1030,6 +1063,8 @@ async function main () {
   const renderer = makeRenderer()
   const scene = new THREE.Scene()
   const lighting = new CityLighting(scene, renderer)
+  const setSky = landscapeSky(scene)
+  setSky(Boolean(surface) && params.relief)
 
   let extent = sceneExtent(set ? extentOf(chosen) : header.extent_m, origin)
   let map = buildMap(mergeLayers(cities, origin), header, unit, origin, surface, params, extent, bordersOf(chosen || [], origin))
@@ -1054,6 +1089,9 @@ async function main () {
     if (map.segments) showClassSwitches(map.segments, params)
     $('assemble').hidden = Boolean(surface) || !(chosen?.length > 1)
     $('shadows').disabled = !map.solids.length
+    $('relief').parentElement.hidden = !surface
+    $('water').parentElement.hidden = !map.group.children.some(m => m.material?.userData.effect === 'water')
+    $('trees').parentElement.hidden = !map.setTrees
   }
   syncControls()
   if (params.colour === 'height-source') showLegend()
@@ -1142,17 +1180,32 @@ async function main () {
   showBack(params, motion)
   if (!params.still) {
     $('view-tools').hidden = false
-    $('shadows').checked = params.shadows
-    $('shadows').addEventListener('change', event => {
-      motion.stop()
-      params.shadows = event.target.checked
-      lighting.attach(map, params.shadows)
-      const url = new URL(location.href)
-      if (params.shadows) url.searchParams.set('shadows', '1')
-      else url.searchParams.delete('shadows')
-      history.replaceState(history.state, '', url)
-      invalidate()
-    })
+    for (const key of ['shadows', 'relief', 'water', 'trees']) {
+      $(key).checked = params[key]
+      $(key).addEventListener('change', event => {
+        motion.stop()
+        const enabled = params[key] = event.target.checked
+        if (key === 'relief') {
+          setSky(enabled)
+          map.group.userData.relief.enable(enabled)
+        }
+        if (key === 'trees') {
+          lighting.detach()
+          map.setTrees(enabled)
+          state.trees = map.trees
+          $('shadows').disabled = !map.solids.length
+        }
+        if (key === 'shadows' || key === 'trees') lighting.attach(map, params.shadows)
+        else map.group.traverse(mesh => {
+          if (mesh.material?.userData.effect === key) mesh.material.setDetail(enabled)
+        })
+        const url = new URL(location.href)
+        if (enabled === (key === 'trees')) url.searchParams.delete(key)
+        else url.searchParams.set(key, enabled ? '1' : '0')
+        history.replaceState(history.state, '', url)
+        invalidate()
+      })
+    }
     $('flyover').addEventListener('click', () => motion.fly(extent))
     $('assemble').addEventListener('click', () => {
       if (loading || surface || !chosen) return
@@ -1184,7 +1237,7 @@ async function main () {
   function frame (time) {
     pending = false
     fly()
-    motion.step(time)
+    motion.step(time, surface)
     if (chosenAt && !loading && !motion.assembling) {
       const [cx, cy] = originM(origin)
       const target = [controls.target.x + cx, -controls.target.z + cy]

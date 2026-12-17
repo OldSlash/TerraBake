@@ -1,0 +1,170 @@
+import * as THREE from './vendor/three/three.module.js'
+
+// Periodic coordinates keep the pattern fixed across tile-window rebases, even
+// when the projected grid origin is far from the map. Work in linear RGB.
+const varying = 'varying vec3 vLandscape;\n'
+const noise = `
+float randomCell(vec2 p) {
+  vec3 q = fract(vec3(mod(p, 4096.0).xyx) * vec3(.1031, .1030, .0973));
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+float field(vec2 uv) {
+  vec2 i = floor(uv);
+  vec2 f = fract(uv);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(randomCell(i), randomCell(i + vec2(1,0)), f.x),
+             mix(randomCell(i + vec2(0,1)), randomCell(i + vec2(1)), f.x), f.y);
+}
+`
+
+// One normal per ground node, shared by every material over the same window.
+// A two-sided height difference also works at interior tile boundaries. Cap
+// the texture at 2048 per side and store broad ridge/valley curvature in A.
+export class ReliefGrid {
+  constructor (surface) {
+    this.surface = surface
+    this.texture = { value: null }
+    this.uv = { value: new THREE.Vector4() }
+  }
+
+  enable (enabled) {
+    if (enabled === Boolean(this.texture.value)) return
+    if (!enabled) {
+      this.texture.value.dispose()
+      this.texture.value = null
+      return
+    }
+    const { nx, ny, step, h, x0, y0 } = this.surface
+    const stride = Math.ceil(Math.max(nx, ny) / 2048)
+    const w = Math.ceil(nx / stride)
+    const height = Math.ceil(ny / stride)
+    const pixels = new Uint8Array(w * height * 4)
+    const radius = Math.max(stride, Math.round(120 / step))
+    const at = (x, y) => h[Math.min(ny - 1, Math.max(0, y)) * nx + Math.min(nx - 1, Math.max(0, x))]
+    let k = 0
+    for (let j = 0; j < ny; j += stride) {
+      for (let i = 0; i < nx; i += stride) {
+        const dx = at(i - stride, j) - at(i + stride, j)
+        const dz = at(i, j + stride) - at(i, j - stride)
+        const up = 2 * step * stride
+        const scale = 127 / Math.sqrt(dx * dx + dz * dz + up * up)
+        const sum = at(i - radius, j) + at(i + radius, j) + at(i, j - radius) + at(i, j + radius)
+        const ridge = (4 * at(i, j) - sum) / (radius * step)
+        pixels[k++] = Math.round(128 + dx * scale)
+        pixels[k++] = Math.round(128 + up * scale)
+        pixels[k++] = Math.round(128 + dz * scale)
+        pixels[k++] = THREE.MathUtils.clamp(128 + 110 * ridge, 0, 255)
+      }
+    }
+    const d = step * stride
+    this.uv.value.set(1 / (d * w), -1 / (d * height), (.5 - x0 / d) / w, (.5 - y0 / d) / height)
+    const map = this.texture.value = new THREE.DataTexture(pixels, w, height)
+    map.minFilter = map.magFilter = THREE.LinearFilter
+    map.needsUpdate = true
+  }
+}
+
+// Rock and high-altitude snow are illustrative colours, never height edits.
+const relief = `
+  vec4 grid = texture2D(reliefNormals, vLandscape.xz * reliefUv.xy + reliefUv.zw);
+  vec3 n = normalize(grid.xyz - 128.0 / 255.0);
+  float slope = 1.0 - n.y;
+  vec2 p = vLandscape.xz + landscapeOrigin;
+  float coarse = field(p / 256.0);
+  float grain = field(p / 32.0);
+  float fine = field(p / 8.0);
+  float variation = (coarse - .5) * .65 + (grain - .5) * .28 + (fine - .5) * .15;
+  float h = vLandscape.y + variation * 390.0;
+  float steep = smoothstep(.105, .38, slope + variation * .13);
+  float high = smoothstep(1850., 2490., h);
+  float rock = max(steep, smoothstep(2280., 2650., h));
+  float snow = smoothstep(2620., 3060., h - slope * 1680.0 - n.z * 180.);
+  vec3 meadow = mix(vec3(.235,.405,.186), vec3(.53,.53,.28), .4 + variation);
+  vec3 pine = mix(vec3(.028,.144,.115), vec3(.164,.376,.18), .46 + variation);
+  vec3 stone = mix(vec3(.106,.125,.162), vec3(.47,.384,.286), .49 + variation);
+  vec3 base = mix(meadow, pine, forestWeight);
+  #ifdef BASE_LAND
+    base = mix(diffuseColor.rgb, stone, smoothstep(380., 1250., h) * .85);
+  #endif
+  base = mix(base, vec3(.35,.36,.235), high * .66);
+  base = mix(base, stone, rock);
+  base = mix(base, vec3(.78,.85,.91), snow);
+  float sun = dot(n, normalize(vec3(-.83,.77,.45)));
+  vec3 skyLight = vec3(.315,.426,.565) * (.73 + .27*n.y);
+  vec3 sunlight = vec3(1.08,.945,.735) * smoothstep(-.05,1.,sun);
+  diffuseColor.rgb = base * (skyLight + sunlight) * (.96 + variation * .43 + (grid.w - .5) * .55);
+`
+
+// View-dependent ripples. No clock, reflection pass or frame loop. Fade out
+// subpixel detail as the camera pulls back to avoid sparkling at map scale.
+const water = `
+  vec2 p = vLandscape.xz + landscapeOrigin;
+  float footprint = max(length(dFdx(vLandscape.xz)), length(dFdy(vLandscape.xz)));
+  vec3 viewDir = normalize(cameraPosition - vLandscape);
+  float broad = field(p / 512.) * .64 + field(p / vec2(256.,64.)) * .36;
+  float ripple = field(p * vec2(.0625, .5));
+  float small = field(p * vec2(.25, 2.));
+  float weight = 1. - smoothstep(.18, 1.6, footprint);
+  float wave = (ripple - .5) * (1. - smoothstep(.9, 5., footprint)) + (small - .5) * weight * .6;
+  vec3 normal = normalize(vec3(.10*(broad-.5), 1., wave * .32));
+  float fresnel = pow(1.0 - clamp(dot(viewDir, normal), 0., 1.), 3.);
+  vec3 tint = mix(vec3(.013,.145,.23), vec3(.033,.445,.483), broad * .71 + .10 + wave * .12);
+  float glint = smoothstep(.24, .54, wave) * (.28 + .72 * fresnel);
+  diffuseColor.rgb = mix(tint, vec3(.62,.84,.95), fresnel * .8) + vec3(.62,.79,.78) * glint + wave * .046;
+`
+
+export function landscapeMaterial (material, kind, origin, enabled, grid = null) {
+  const waterLayer = kind === 'water'
+  const weight = { ground: '0.0', land: '0.0', meadow: '0.24', forest: '1.0' }[kind]
+  const offset = new THREE.Vector2(origin[0] % 1048576, -origin[1] % 1048576)
+  const compile = shader => {
+    shader.uniforms.landscapeOrigin = { value: offset }
+    shader.vertexShader = varying + shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      '#include <begin_vertex>\n vLandscape = position;')
+    let defines = kind === 'land' ? '#define BASE_LAND\n' : ''
+    if (grid) {
+      shader.uniforms.reliefNormals = grid.texture
+      shader.uniforms.reliefUv = grid.uv
+      defines += 'uniform sampler2D reliefNormals;\nuniform vec4 reliefUv;\n'
+    }
+    shader.fragmentShader = defines + varying + 'uniform vec2 landscapeOrigin;\n' + noise + shader.fragmentShader.replace(
+      '#include <color_fragment>',
+      '#include <color_fragment>\n' + (waterLayer ? water : relief.replace('forestWeight', weight)))
+  }
+  material.userData.effect = waterLayer ? 'water' : 'relief'
+  material.setDetail = on => {
+    if (material.userData.detail === on) return
+    material.userData.detail = on
+    material.onBeforeCompile = on ? compile : THREE.Material.prototype.onBeforeCompile
+    material.customProgramCacheKey = on ? () => 'landscape-' + kind : THREE.Material.prototype.customProgramCacheKey
+    material.needsUpdate = true
+  }
+  material.setDetail(enabled)
+  return material
+}
+
+// A small gradient behind the ridges. Allocate it only for relief views.
+export function landscapeSky (scene) {
+  const plain = scene.background
+  let sky = null
+  return enabled => {
+    if (enabled === Boolean(sky)) return
+    if (enabled) {
+      const pixels = new Uint8Array(128 * 4)
+      for (let i = 0; i < 128; i++) {
+        const t = THREE.MathUtils.smoothstep(i, 56, 136)
+        pixels.set([222 - 100 * t, 237 - 52 * t, 240 - 17 * t, 255], i * 4)
+      }
+      sky = new THREE.DataTexture(pixels, 1, 128)
+      sky.colorSpace = THREE.SRGBColorSpace
+      sky.magFilter = THREE.LinearFilter
+      sky.needsUpdate = true
+    } else {
+      sky.dispose()
+      sky = null
+    }
+    scene.background = sky || plain
+  }
+}
