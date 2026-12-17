@@ -73,6 +73,17 @@ export class CityLighting {
     this.range = 0
   }
 
+  // Only a refresh needs the union of the eye and shadow camera volumes.
+  // Three.js consumes the same index and instance buffers in both passes.
+  refreshFrustum () {
+    const { sun, renderer } = this
+    if (!sun.castShadow || !renderer.shadowMap.needsUpdate) return null
+    sun.target.updateMatrixWorld()
+    sun.updateMatrixWorld()
+    sun.shadow.updateMatrices(sun)
+    return sun.shadow.getFrustum()
+  }
+
   update (target, distance, visible = true) {
     this.fog.near = distance * 1.12 + 70
     this.fog.far = distance * 2.58 + 400

@@ -1,4 +1,5 @@
 import * as THREE from './vendor/three/three.module.js'
+import { batchTiles } from './assembly.js'
 
 const smooth = t => t * t * (3 - 2 * t)
 const phase = (start, end, t) => smooth(THREE.MathUtils.clamp((t - start) / (end - start), 0, 1))
@@ -14,8 +15,8 @@ export function flightOffset (initial, endRadius, t) {
 }
 
 export class ViewMotion {
-  constructor (scene, camera, controls, invalidate, dispose) {
-    Object.assign(this, { scene, camera, controls, invalidate, dispose })
+  constructor (scene, camera, controls, invalidate, dispose, multiDraw = false) {
+    Object.assign(this, { scene, camera, controls, invalidate, dispose, multiDraw })
     this.mode = null
     this.parts = []
   }
@@ -47,6 +48,11 @@ export class ViewMotion {
     if (this.assembling) {
       this.merged.visible = true
       this.scene.background = this.background
+      if (this.batch) {
+        this.batch.group.removeFromParent()
+        this.dispose(this.batch.group)
+        this.batch = null
+      }
       for (const group of this.parts) {
         group.removeFromParent()
         this.dispose(group)
@@ -104,7 +110,12 @@ export class ViewMotion {
     this.button.textContent = 'Stop'
     this.merged.visible = false
     this.scene.background = new THREE.Color(0x102b35)
-    for (const group of this.parts) this.scene.add(group)
+    if (this.multiDraw) {
+      this.batch = batchTiles(this.parts)
+      this.scene.add(this.batch.group)
+    } else {
+      for (const group of this.parts) this.scene.add(group)
+    }
     return true
   }
 
@@ -121,6 +132,10 @@ export class ViewMotion {
       group.visible = gap > 0
     }
     this.merged.visible = gap === 0
+    if (this.batch) {
+      this.batch.group.visible = gap > 0
+      if (gap > 0) this.batch.update()
+    }
     if (this.merged.visible) this.scene.background = this.background
     const u = phase(0.18, 1, t)
     this.controls.target.lerpVectors(this.center, this.destination, u)

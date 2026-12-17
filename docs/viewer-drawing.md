@@ -77,7 +77,7 @@ tables are starting values, judged from pictures.
   - The viewer also leaves out a tree on a drawn road, rail or trail ribbon (its half
     width), on a water line ribbon, on water or in a building (grids of edges and polygons:
     `ribbonClearance`, `polygonClearance`).
-  - Trees are one `InstancedMesh` of a cone on a trunk, 8 m tall at size 1. The rule has
+  - Trees are one `InstancedMesh` of an indexed cone and trunk, 8 m tall at size 1. The rule has
     no second copy; the viewer's tests pin the candidates of a few cells as fixed numbers.
   The mapped trees of the `trees` layer are read but not drawn, and so are the points of
   the `terrain_points` layer.
@@ -120,9 +120,27 @@ column is missing): two triangles per ring edge for the walls (holes get inner w
 a flat roof triangulated with its holes left open. No normals are stored: the material
 shades each face flat. Colours are per vertex: walls and roofs a grey that brightens with
 height up to 150 m, or with `?colour=height-source` one colour per height source (roofs
-lighter), with a legend. The buildings are drawn in one indexed geometry per 2 000 m
+lighter), with a legend. The buildings are triangulated in groups by the 2 000 m
 square of the system's origin that holds their box centre (`featuresBySquare`, see
-[viewer.md](viewer.md#reader-and-tile-sets)).
+[viewer.md](viewer.md#reader-and-tile-sets)). They share one indexed draw.
+
+## Visible geometry
+
+`visibility.js` keeps an ordered source and a reusable output buffer for each
+large layer. It tests bounding boxes against the camera after updating its
+projection. A box intersecting the frustum keeps its entire range. On shadow
+refreshes the light volume also keeps any intersecting casters. The shadow
+receiver uses the ground's selected indices. Primitive order within flat
+layers is unchanged.
+
+Trees and piers are grouped in 128 m cells by the translation of each
+instance. Bounds include the whole transformed template. At least 64
+instances or 4,096 triangles trigger range selection. Index runs cover 64
+triangles for road and rail class meshes and 256 elsewhere. Uploads start
+at the first changed range and stop at the end of the active indices or
+matrices. A shorter draw with an unchanged prefix needs no upload.
+These sizes affect rendering only. Hiding or restoring classes replaces
+the index selection and resets pier bounds.
 
 ## Terrain
 
@@ -236,9 +254,10 @@ triangles at 1 frame per second (measured on this machine).
   ground continues its edges); the ground's heights, the file's surface and the shade are
   looked up in it, so nothing near a tile edge depends on the tile it belongs to, and a
   set's ground equals its joined file's. The terrain tiles' anchor points are merged with
-  their grids. The ground is drawn as one mesh per terrain tile (`Ground.tileRanges`),
-  every node placed from its index in that grid, so two neighbours' border nodes are the
-  same numbers; `?terrainstep=` must also divide the tile edge.
+  their grids. The ground is drawn as one mesh of the ranges in `Ground.tileRanges`.
+  Each loaded tile is triangulated separately, leaving holes for absent tiles.
+  Every node is placed from its index in that grid, so two neighbours' border nodes
+  are identical. `?terrainstep=` must also divide the tile edge.
 - The merge of the city tiles joins the loaded pieces of a cut line into one line (see
   [viewer.md](viewer.md#reader-and-tile-sets)), so bases, anchors and level roads see
   whole lines; it keeps the stored anchor of a cut end it leaves open (on the edge of the

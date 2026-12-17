@@ -28,6 +28,7 @@ import { ORDER } from './order.js'
 import { CityLighting, palette } from './lighting.js'
 import { ViewMotion } from './motion.js'
 import { landscapeMaterial, landscapeSky, ReliefGrid } from './landscape.js'
+import { combineParts, resetInstances, selectView } from './visibility.js'
 import { WATER_LINE_KINDS } from './reader.js'
 import { parseParams, findView, cameraPose, layerDrawn, checkTerrainStep, checkTileStep, terrainMismatch, treeGrid } from './params.js'
 import { forwardOf, inverseOf } from './projection.js'
@@ -77,26 +78,12 @@ function makeRenderer () {
   return renderer
 }
 
-// The ground: a plane over the extent, or the terrain's mesh; on a tile set's terrain one
-// mesh per terrain tile, their border nodes shared bit for bit.
+// Batch only the loaded terrain ranges. Shared border nodes are bit-identical.
 function ground (extent, surface = null) {
-  const ranges = surface ? surface.tileRanges() : null
-  if (ranges) {
-    const group = new THREE.Group()
-    for (const range of ranges) group.add(groundMesh(extent, surface, range))
-    return group
-  }
-  return groundMesh(extent, surface)
-}
-
-function groundMesh (extent, surface = null, range = null) {
   let geometry
   if (surface) {
-    const mesh = surface.mesh(undefined, range)
-    geometry = new THREE.BufferGeometry()
-    geometry.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3))
-    geometry.setAttribute('color', new THREE.BufferAttribute(mesh.colours, 3, true))
-    geometry.setIndex(new THREE.BufferAttribute(mesh.index, 1))
+    const ranges = surface.tileRanges()
+    geometry = geometryOf(ranges ? combineParts(ranges.map(range => surface.mesh(undefined, range))) : surface.mesh())
   } else {
     const [west, south, east, north] = extent
     geometry = new THREE.PlaneGeometry(east - west, north - south)
@@ -170,9 +157,9 @@ function waterLinePieces (layer, unit) {
 
 // One template tree, a cone on a short trunk, 8 m tall at size 1, drawn as instances.
 function treeMesh (trees, unit, surface = null) {
-  const cone = new THREE.ConeGeometry(2.2, 6, 7).toNonIndexed()
+  const cone = new THREE.ConeGeometry(2.2, 6, 7)
   cone.translate(0, 5, 0)
-  const trunk = new THREE.CylinderGeometry(0.35, 0.35, 2, 5).toNonIndexed()
+  const trunk = new THREE.CylinderGeometry(0.35, 0.35, 2, 5)
   trunk.translate(0, 1, 0)
   const positions = new Float32Array([...cone.attributes.position.array, ...trunk.attributes.position.array])
   const normals = new Float32Array([...cone.attributes.normal.array, ...trunk.attributes.normal.array])
@@ -183,6 +170,7 @@ function treeMesh (trees, unit, surface = null) {
     colours.set([c[0] / 255, c[1] / 255, c[2] / 255], 3 * v)
   }
   const geometry = new THREE.BufferGeometry()
+  geometry.setIndex([...cone.index.array, ...trunk.index.array.map(i => i + coneVertices)])
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
   geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
   geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3))
@@ -266,7 +254,7 @@ function segmentMeshes (layer, unit, header, params, surface = null) {
     bytes += packed.positions.byteLength + packed.colours.byteLength + packed.index.byteLength + (packed.pulls ? packed.pulls.byteLength : 0)
   }
   if (meshes.ghosts) meshes.ghosts.visible = params.tunnels
-  const box = new THREE.BoxGeometry(1, 1, 1).toNonIndexed()
+  const box = new THREE.BoxGeometry(1, 1, 1)
   box.translate(0, 0.5, 0)
   const colours = new Float32Array(box.attributes.position.count * 3).fill(0.69)
   box.setAttribute('color', new THREE.BufferAttribute(colours, 3))
@@ -293,6 +281,7 @@ function segmentMeshes (layer, unit, header, params, surface = null) {
       piers.setMatrixAt(n++, matrix)
     }
     piers.count = n
+    resetInstances(piers)
     piers.instanceMatrix.needsUpdate = true
     for (const c of classes) c.visible = !hidden.has(c.id)
   }
@@ -361,23 +350,13 @@ function showClassSwitches (segments, params) {
   panel.hidden = false
 }
 
-function buildingMeshes (layer, unit, mode, surface = null, origin = [0, 0]) {
+function buildingBatch (layer, unit, mode, surface = null, origin = [0, 0]) {
   const bases = surface ? buildingBases(layer, unit, surface) : null
-  const material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide })
-  const meshes = []
-  let bytes = 0
+  const parts = []
   for (const [, features] of featuresBySquare(layer, unit, origin)) {
-    const data = buildingGeometry(layer, features, unit, mode, bases)
-    const geometry = new THREE.BufferGeometry()
-    geometry.setAttribute('position', new THREE.BufferAttribute(data.positions, 3))
-    geometry.setAttribute('color', new THREE.BufferAttribute(data.colours, 3, true))
-    geometry.setIndex(new THREE.BufferAttribute(data.index, 1))
-    bytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
-    const mesh = new THREE.Mesh(geometry, material)
-    mesh.renderOrder = ORDER.buildings
-    meshes.push(mesh)
+    parts.push(buildingGeometry(layer, features, unit, mode, bases))
   }
-  return { meshes, bytes }
+  return combineParts(parts)
 }
 
 function showLegend () {
@@ -806,9 +785,14 @@ function buildMap (layers, header, unit, origin, surface, params, extent, border
   const onGround = data => (surface && data.triangles ? cutToGround(data, surface) : data)
   const buildings = layerOf('buildings')
   if (buildings && (!wanted || wanted.includes('buildings'))) {
-    const { meshes, bytes } = buildingMeshes(buildings, unit, params.colour, surface, origin)
-    for (const mesh of meshes) add(mesh)
-    result.geometryBytes += bytes
+    const data = buildingBatch(buildings, unit, params.colour, surface, origin)
+    if (data.triangles) {
+      const material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide })
+      const mesh = new THREE.Mesh(geometryOf(data), material)
+      mesh.renderOrder = ORDER.buildings
+      add(mesh)
+      result.geometryBytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
+    }
   }
   const segments = layerOf('segments')
   if (segments && (!wanted || wanted.includes('segments'))) {
@@ -906,6 +890,7 @@ function buildMap (layers, header, unit, origin, surface, params, extent, border
         result.trees = trees.length
       }
       result.solids = shadowCasters(group)
+      result.treeMesh = instances
     }
   }
   const walls = layerOf('walls')
@@ -967,7 +952,8 @@ function disposeGroup (group) {
   group.userData.relief?.enable(false)
   group.traverse(object => {
     if (object.isInstancedMesh) object.dispose()
-    if (object.geometry) object.geometry.dispose()
+    if (object.isBatchedMesh) object.dispose()
+    else if (object.geometry) object.geometry.dispose()
     if (object.material) for (const m of [].concat(object.material)) m.dispose()
   })
 }
@@ -1176,7 +1162,7 @@ async function main () {
   }
   const fly = keyboardFlight(camera, controls, invalidate)
   controls.addEventListener('change', invalidate)
-  const motion = new ViewMotion(scene, camera, controls, invalidate, disposeGroup)
+  const motion = new ViewMotion(scene, camera, controls, invalidate, disposeGroup, renderer.extensions.has('WEBGL_multi_draw'))
   showBack(params, motion)
   if (!params.still) {
     $('view-tools').hidden = false
@@ -1248,6 +1234,7 @@ async function main () {
     camera.near = Math.max(1, distance / 1000)
     camera.far = Math.max(50000, distance * 20)
     camera.updateProjectionMatrix()
+    selectView(map, camera, lighting.refreshFrustum())
     renderer.render(scene, camera)
     const now = performance.now()
     let fps = state.counters.fps
@@ -1272,6 +1259,7 @@ async function main () {
     state.camera = { position: camera.position.toArray(), target: controls.target.toArray() }
     state.shadows = { enabled: lighting.sun.castShadow, updates: lighting.updates, size: lighting.sun.shadow.map?.width ?? 0 }
     state.motion = motion.mode
+    state.treeInstances = map.treeMesh?.count ?? 0
     const text = [
       `fps ${params.still ? '–' : (fps ?? '…')}`,
       `draw calls ${state.counters.drawCalls}`,

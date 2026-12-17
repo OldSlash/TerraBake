@@ -66,10 +66,11 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
     its SHA-256 and the loaded tiles' i and j in `window.viewerState`.
   - Drawing a set as its joined file: at a cut end left after joining (its neighbouring
     piece not loaded) nothing is drawn as an end: no portal unless a span of that vertex
-    alone says a tunnel begins there, no wall end face. Buildings are drawn in one mesh per
+    alone says a tunnel begins there, no wall end face. Buildings are ordered by the
     2 000 m square of the system's origin that holds their box centre (`featuresBySquare`
-    in `mesh.js`); template trees are counted on the grid from the system's origin whatever
-    the scene origin and placed in the order of their cells; dashes are counted along the
+    in `mesh.js`) and combined into one indexed mesh. Template trees are counted
+    on the grid from the system's origin whatever the scene origin. They are
+    placed in the order of their cells. Dashes are counted along the
     centre line from the line's first vertex, from its `piece_start_dm` when it begins at a
     cut end, every line beside it taking its dash ends at the same places.
 
@@ -125,6 +126,12 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
     while idle. Camera movement, keyboard flight, visibility switches, new tiles,
     context restoration and resizing request another frame. The frame rate resets
     after a pause. See the [interaction measurements](reports/map-performance.ru.md).
+  - The viewer selects ranges within large meshes and instanced draws before
+    rendering. `window.viewerState.trees` counts placed trees and
+    `window.viewerState.treeInstances` counts submitted tree instances for the
+    merged map. A group touching the edge may contain trees outside the view.
+    A frame refreshing the shadow map also retains groups in the light's view.
+    See the [rendering measurements](reports/viewer-visibility.md).
   - Warm sunlight, cool skylight and distance fog follow the current view. **Shadows**
     (`?shadows=1`) adds a cached directional shadow map, off by default. Disabling
     it releases the render target. See the [Tokyo measurements](reports/tokyo-viewer-lighting.md).
@@ -135,6 +142,9 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
     bake a tile during assembly. Navigation, Stop or Escape ends an active move.
     Another Escape returns to the list. Neither animation starts automatically.
     Still mode hides these controls.
+    With `WEBGL_multi_draw`, compatible tile surfaces share submissions during
+    assembly and instances share one draw per template. Other browsers draw
+    the moving tile groups individually.
   - **Relief** (`?terrain=1&relief=1`) adds a sky gradient and colours mountains
     and vegetation by elevation and slope. It needs a terrain file. Snow and rock
     colours are illustrative. A single normal texture across the visible terrain
