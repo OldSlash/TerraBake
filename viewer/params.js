@@ -22,6 +22,7 @@
 //   ?still=1                               screenshots: no changing counters on screen and
 //                                          no switches; no credit, licence or hash is drawn
 //                                          in any mode (the hash is in viewerState.sha256)
+//   ?shadows=1                             enable shadows, including in still captures
 //   ?terrain=1                             the map draped on the terrain file next to the
 //                                          city file (<area>.terrain.parquet), or for a
 //                                          tile set on its terrain tiles
@@ -156,6 +157,7 @@ export function parseParams (search) {
     tunnels: params.get('tunnels') === '1',
     indoor: params.get('indoor') === '1',
     still: params.get('still') === '1',
+    shadows: params.get('shadows') === '1',
     terrain: null,
     terrainStep: DEFAULT_TERRAIN_STEP_M,
     treeStep: DEFAULT_TREE_STEP_M,

@@ -25,6 +25,13 @@
   #maps .note { margin: 8px 0 0; color: #555; }
   #classes { position: fixed; top: 8px; right: 8px; max-height: 70vh; overflow: auto; padding: 4px 8px; background: rgba(255,255,255,.9); color: #222; border-radius: 4px; }
   #classes label { display: block; white-space: nowrap; }
+  #view-tools:not([hidden]) { position: fixed; right: 12px; bottom: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 5px; background: #ffffffef; border: 1px solid #bfcfcd; border-radius: 10px; box-shadow: 0 2px 10px #153c421f; color: #18343d; max-width: calc(100% - 166px); }
+  #view-tools label, #view-tools button { display: flex; align-items: center; gap: 5px; font: 600 13px system-ui, sans-serif; padding: 7px 10px; cursor: pointer; border: 0; border-radius: 6px; color: inherit; background: transparent; }
+  #view-tools input { accent-color: #006b60; margin: 0; }
+  #view-tools button { background: #e3f2ee; color: #075c53; }
+  #view-tools button:hover, #view-tools button[aria-pressed=true] { background: #086b60; color: white; }
+  #view-tools button[hidden] { display: none; }
+  #view-tools button:disabled { cursor: default; opacity: .55; }
   #new-area { position: fixed; left: 8px; bottom: 8px; padding: 4px 8px; border: 1px solid #888; border-radius: 4px; background: rgba(255,255,255,.92); color: #222; font: inherit; cursor: pointer; }
   #bake-row { margin: 0 0 8px; }
   #panel { position: fixed; inset: 0; display: flex; background: #eef0ee; color: #222; }
@@ -94,6 +101,11 @@
 <div id="counters">loading…</div>
 <div id="legend" hidden></div>
 <details id="classes" hidden></details>
+<div id="view-tools" role="group" aria-label="3D view" hidden>
+  <label><input type="checkbox" id="shadows">Shadows</label>
+  <button id="flyover" type="button">Fly over</button>
+  <button id="assemble" type="button" hidden>Assemble tiles</button>
+</div>
 <button id="new-area" type="button" title="Open the bake panel with the camera's target as the point" hidden>New area here</button>
 <div id="panel" hidden></div>
 <div id="maps" hidden>

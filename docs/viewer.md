@@ -125,6 +125,16 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
     while idle. Camera movement, keyboard flight, visibility switches, new tiles,
     context restoration and resizing request another frame. The frame rate resets
     after a pause. See the [interaction measurements](reports/map-performance.ru.md).
+  - Warm sunlight, cool skylight and distance fog follow the current view. **Shadows**
+    (`?shadows=1`) adds a cached directional shadow map, off by default. Disabling
+    it releases the render target. See the [Tokyo measurements](reports/tokyo-viewer-lighting.md).
+  - **Fly over** starts an eight-second camera move. **Assemble tiles** is available
+    on a flat set with several tiles loaded. It builds temporary meshes from the
+    current window, moves them together over nine seconds and restores the merged
+    map. This is a visual demonstration of the loaded tiles. It does not fetch or
+    bake a tile during assembly. Navigation, Stop or Escape ends an active move.
+    Another Escape returns to the list. Neither animation starts automatically.
+    Still mode hides these controls.
   - `?tiles=1` draws the loaded tiles' borders (a joined file's tile grid over its
     extent), each shared border once (`borderLines`), as one line mesh over the flat layers
     without writing depth, 0.05 m above the plane, or with terrain 0.3 m above the ground
