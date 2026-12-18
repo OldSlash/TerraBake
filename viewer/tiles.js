@@ -1,4 +1,4 @@
-// Tile sets in the viewer: the set.json of a set, the tiles named by the server's folder
+// Tile sets in the viewer: the set.json of a set, the tiles named by its index or folder
 // listing and chosen for the camera, the scene origin, the check of each tile by its own
 // header, the layers of the loaded tiles merged into one layer per name (the pieces of cut
 // lines joined as the join of the bake joins them), one order of drawing, the credit of the
@@ -89,6 +89,22 @@ export function tilesOfListing (listing, folder = 'the tile folder') {
     if (place) tiles.push({ ...place, file: map.file, terrainFile: `${map.name}.terrain.parquet` })
   }
   if (!tiles.length) throw new SetError(`the folder ${folder} holds no city tiles; bake them with \`citybake bake\``)
+  return tiles.sort((a, b) => a.j - b.j || a.i - b.i)
+}
+
+/** An index supplies coordinates only. Never use paths from an index. */
+export function tilesOfIndex (pairs) {
+  if (!Array.isArray(pairs) || !pairs.length) return null
+  const seen = new Set()
+  const tiles = []
+  for (const pair of pairs) {
+    if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(n => Number.isInteger(n) && n >= -2147483648 && n <= 2147483647)) return null
+    const [i, j] = pair
+    const name = `${i}_${j}`
+    if (seen.has(name)) return null
+    seen.add(name)
+    tiles.push({ i, j, file: name + '.city.parquet', terrainFile: name + '.terrain.parquet' })
+  }
   return tiles.sort((a, b) => a.j - b.j || a.i - b.i)
 }
 
@@ -191,13 +207,19 @@ const GRAPH_NAMES = ['node_vertex', 'node']
 
 // One feature of a layer as plain arrays: its parts as [xs, ys], roles, kind and columns
 // (without the road graph's).
-function featureOf (layer, f) {
+function featureOf (layer, f, origin) {
   const parts = []
   const roles = []
   for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
     const a = layer.vertexOffsets[p]
     const b = layer.vertexOffsets[p + 1]
-    parts.push([Array.from(layer.x.subarray(a, b)), Array.from(layer.y.subarray(a, b))])
+    const xs = new Array(b - a)
+    const ys = new Array(b - a)
+    for (let v = a; v < b; v++) {
+      xs[v - a] = layer.x[v] - origin[0]
+      ys[v - a] = layer.y[v] - origin[1]
+    }
+    parts.push([xs, ys])
     roles.push(layer.roles[p])
   }
   const columns = {}
@@ -376,7 +398,14 @@ function compareValues (a, b) {
 }
 
 export function compareFeatures (p, q) {
+  // Most comparisons finish at the first vertex. Only flatten multipart ties.
+  const a = p.parts[0]; const b = q.parts[0]
+  if (a?.[0].length && b?.[0].length) {
+    const first = a[0][0] - b[0][0] || a[1][0] - b[1][0]
+    if (first) return first
+  }
   const flat = f => {
+    if (f.parts.length === 1) return f.parts[0]
     const xs = []; const ys = []
     for (const [px, py] of f.parts) { xs.push(...px); ys.push(...py) }
     return [xs, ys]
@@ -469,8 +498,7 @@ export function mergeLayers (cities, origin = [0, 0]) {
       const entry = byName.get(layer.name)
       for (const c of Object.keys(layer.columns)) if (!GRAPH_NAMES.includes(c)) entry.columns.add(c)
       for (let f = 0; f < layer.featureCount; f++) {
-        const feature = featureOf(layer, f)
-        feature.parts = feature.parts.map(([xs, ys]) => [xs.map(x => x - origin[0]), ys.map(y => y - origin[1])])
+        const feature = featureOf(layer, f, origin)
         feature.at = at++
         entry.features.push(feature)
       }

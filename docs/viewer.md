@@ -25,11 +25,14 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
     the tiles are fetched from beside it. `set.json` holds the mode, the tile edge and unit,
     the point set's `system` and whether it has a city and a terrain part (`readSet`): one
     without a city part fails naming `citybake bake`, and `?terrain=1` on one without a
-    terrain part fails naming `citybake bake-terrain`. No list of tiles is stored: the tiles
+    terrain part fails naming `citybake bake-terrain`. The tiles
     are the `<i>_<j>.city.parquet` files of the tile folder, `tiles/` beside a point set's
-    `set.json` and the strip's folder beside the grid's, named by the server's listing of
-    that folder (`tilesOfListing`, by j, then i; a folder without any fails naming
-    `citybake bake`). Each tile loaded is checked by its own header (`tileProblem`): its
+    `set.json` and the strip's folder beside the grid's. The viewer requests the folder's
+    `tile-index.json` without caching. It derives file names from integer coordinate pairs.
+    A missing, unreadable, empty or malformed index (including duplicate pairs) falls back
+    to the folder listing. Both paths sort by j then i. Remove the index if changing tile
+    coverage by hand. A missing selected file is an error. A folder without any tiles
+    fails naming `citybake bake`. Each tile loaded is checked by its own header (`tileProblem`): its
     `tile` object (mode, edge, i and j from its file name, the strip from its folder), its
     `unit_m` and its `system`, which is the point set's from `set.json` and, for a strip,
     that of the first tile read, so all loaded tiles share one; any difference fails the

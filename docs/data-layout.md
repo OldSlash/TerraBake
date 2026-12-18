@@ -64,12 +64,17 @@
   `NOTICE.txt` and `report.json`. A tile of the area that holds no feature is written too,
   with no layer. Terrain tiles of the same area (`<i>_<j>.terrain.parquet`,
   `terrain.NOTICE.txt`, `terrain.report.json`) may lie in the same folder; the city bake
-  never removes them. No file lists the tiles: they are the city files of `tiles/`, and a
-  tile's `i` and `j` are its file name.
+  never removes them. The city files in `tiles/` define coverage. A new bake also writes
+  `tiles/tile-index.json` with the coordinates of those files for quick discovery.
+  Joining and discarding the city tiles removes this index too.
 - Grid strips. Grid tiles of every area lie in `data/baked/grid/<strip>/`
   (`<strip>` the strip's number, from −180 to 179): `<i>_<j>.city.parquet` with the same
   side files, and with terrain the strip's `terrain.report.json`. The tiles of the strips
-  are the city files of their folders. `data/baked/grid/` holds one `set.json`, one
+  are the city files of their folders. Each touched strip gets its own `tile-index.json`
+  including previously baked city tiles outside the current selection. Each index is a
+  compact array of signed integer pairs `[i,j]`, sorted by `j` then `i`. A terrain bake
+  leaves it alone. Remove the index after adding or removing files manually, or rebuild
+  it by baking the city again. `data/baked/grid/` holds one `set.json`, one
   `NOTICE.txt` and, with terrain, one `terrain.NOTICE.txt` for all strips; a strip holds no
   notice. Tiles of one strip may come from different releases, tile header settings or tool
   versions, each tile's header saying which, and a tile baked again replaces the old one;

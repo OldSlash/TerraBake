@@ -2,7 +2,7 @@
 // more. Without ?file= it lists a folder of city files and tile sets (?dir=, or default_dir
 // of settings.json) and each map is a link to the page's address for it; a map leads back
 // to its folder's list. A tile set (?file=…/set.json, a grid strip with &strip=) is drawn
-// from its tiles, named by the server's listing of the tile folder and each checked by its
+// from its tiles, named by an index or folder listing and each checked by its
 // own header, merged into one layer per name (tiles.js), every vertex less one scene origin; a set wider than
 // ?window= is loaded around the camera's target and loaded again when the target moves.
 // Under `citybake serve` the folder list offers the bake panel (?bake=1, panel.js) and a
@@ -37,8 +37,8 @@ import { readTerrain, terrainTileMismatch, terrainAnchorProblem } from './terrai
 import { Ground, cutToGround, liftToGround, buildingBases, segmentBases, levelLine, mergeTerrainTiles, terrainBorderProblem, LEVEL, FACE_COLOUR } from './drape.js'
 import { markingGeometry } from './markings.js'
 import { HEIGHT_SOURCES } from './reader.js'
-import { backFolder, defaultFolder, entryLink, listAddress, listEntries, mapAddress, parentLink, readListing, setFileLink, stripFolders, sizeText } from './folders.js'
-import { readSet, tileFolder, tilesOfListing, chooseTiles, loadedWhole, windowMoved, sceneOrigin, fileOrigin, tileProblem, tileError, mergeLayers, setCredit, borderLines, gridTiles, tileRange, setArea, sceneCamera, terrainCredit, SetError } from './tiles.js'
+import { backFolder, defaultFolder, discoverTiles, entryLink, listAddress, listEntries, mapAddress, parentLink, readListing, setFileLink, stripFolders, sizeText } from './folders.js'
+import { readSet, tileFolder, chooseTiles, loadedWhole, windowMoved, sceneOrigin, fileOrigin, tileProblem, tileError, mergeLayers, setCredit, borderLines, gridTiles, tileRange, setArea, sceneCamera, terrainCredit, SetError } from './tiles.js'
 
 const root = document.documentElement
 const state = { state: 'loading', error: null, counters: {}, renderer: null, sha256: null, file: null }
@@ -210,7 +210,7 @@ function levelOption (surface) {
 // Roads and rail in a fixed number of meshes: the ground ribbons (sorted by level and
 // class rank), the bodies (decks, ramps, trenches, portals), the piers, the openings of the
 // trenches, and the ghost tunnels. A class is switched off by rebuilding the indices.
-function segmentMeshes (layer, unit, header, params, surface = null) {
+function segmentMeshes (layer, unit, header, params, surface, addTunnelMesh) {
   const heights = (header.settings && header.settings.heights) || {}
   const data = segmentGeometry(layer, Array.from({ length: layer.featureCount }, (_, f) => f), unit, {
     showIndoor: params.indoor,
@@ -220,15 +220,9 @@ function segmentMeshes (layer, unit, header, params, surface = null) {
     groundAt: surface ? (x, y) => surface.heightAt(x, y) : undefined,
     level: surface ? levelOption(surface) : undefined
   })
-  if (surface) {
-    // ribbons are level (data.level); trench openings and ghost tunnels lie on the ground
-    for (const name of ['openings', 'ghosts']) {
-      if (data[name].triangles) data[name] = cutToGround(data[name], surface)
-    }
-  }
+  if (surface && data.openings.triangles) data.openings = cutToGround(data.openings, surface)
   const flat = new THREE.MeshBasicMaterial({ vertexColors: true, depthWrite: false, side: THREE.DoubleSide })
   const solid = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide })
-  const ghost = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide })
   const mask = new THREE.MeshBasicMaterial({
     colorWrite: false,
     depthWrite: false,
@@ -243,7 +237,6 @@ function segmentMeshes (layer, unit, header, params, surface = null) {
   for (const [name, packed, material, order] of [
     surface ? ['ground', data.level, pulledMaterial(), ORDER.ribbons] : ['ground', data.ground, flat, ORDER.ribbons],
     ['bodies', data.bodies, solid, ORDER.raised],
-    ['ghosts', data.ghosts, ghost, ORDER.ghosts],
     ['openings', data.openings, mask, ORDER.openings]
   ]) {
     if (!packed.triangles) continue
@@ -253,7 +246,6 @@ function segmentMeshes (layer, unit, header, params, surface = null) {
     meshes[name] = mesh
     bytes += packed.positions.byteLength + packed.colours.byteLength + packed.index.byteLength + (packed.pulls ? packed.pulls.byteLength : 0)
   }
-  if (meshes.ghosts) meshes.ghosts.visible = params.tunnels
   const box = new THREE.BoxGeometry(1, 1, 1)
   box.translate(0, 0.5, 0)
   const colours = new Float32Array(box.attributes.position.count * 3).fill(0.69)
@@ -265,13 +257,29 @@ function segmentMeshes (layer, unit, header, params, surface = null) {
   const classes = data.classes
     .map(c => ({ ...c, visible: true }))
     .sort((a, b) => (a.group === b.group ? b.rank - a.rank : a.group.localeCompare(b.group)) || a.name.localeCompare(b.name))
-  const apply = hidden => {
-    for (const mesh of Object.values(meshes)) {
-      const index = visibleIndex(mesh.userData.packed, hidden)
-      if (index === mesh.userData.selected) continue
-      mesh.userData.selected = index
-      mesh.geometry.setIndex(new THREE.BufferAttribute(index, 1))
+  function select (mesh, hidden) {
+    const index = visibleIndex(mesh.userData.packed, hidden)
+    if (index === mesh.userData.selected) return
+    mesh.userData.selected = index
+    mesh.geometry.setIndex(new THREE.BufferAttribute(index, 1))
+  }
+  let hidden
+  const setTunnels = enabled => {
+    if (enabled && !meshes.ghosts && data.counts.tunnels) {
+      const packed = surface ? cutToGround(data.ghosts, surface) : data.ghosts
+      const material = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide })
+      const mesh = new THREE.Mesh(geometryOf(packed), material)
+      mesh.renderOrder = ORDER.ghosts
+      mesh.userData.packed = packed
+      select(mesh, hidden)
+      meshes.ghosts = mesh
+      addTunnelMesh(mesh, packed.positions.byteLength + packed.colours.byteLength + packed.index.byteLength)
     }
+    if (meshes.ghosts) meshes.ghosts.visible = enabled
+  }
+  const switchOff = names => {
+    hidden = hiddenIds(data.classes, names)
+    for (const mesh of Object.values(meshes)) select(mesh, hidden)
     const matrix = new THREE.Matrix4()
     const rotation = new THREE.Quaternion()
     const up = new THREE.Vector3(0, 1, 0)
@@ -288,9 +296,8 @@ function segmentMeshes (layer, unit, header, params, surface = null) {
     piers.instanceMatrix.needsUpdate = true
     for (const c of classes) c.visible = !hidden.has(c.id)
   }
-  const switchOff = names => apply(hiddenIds(data.classes, names))
   switchOff(new Set(params.hide))
-  return { meshes: [...Object.values(meshes), piers], ghosts: meshes.ghosts, classes, bytes, counts: data.counts, switchOff }
+  return { meshes: [...Object.values(meshes), piers], setTunnels, classes, bytes, counts: data.counts, switchOff }
 }
 
 function showClassSwitches (segments, params) {
@@ -317,7 +324,7 @@ function showClassSwitches (segments, params) {
   tunnelBox.checked = params.tunnels
   tunnelBox.addEventListener('change', () => {
     params.tunnels = tunnelBox.checked
-    if (segments.ghosts) segments.ghosts.visible = params.tunnels
+    segments.setTunnels(params.tunnels)
   })
   tunnels.append(tunnelBox, document.createTextNode(' tunnels (as ghosts)'))
   panel.append(tunnels)
@@ -713,7 +720,7 @@ async function loadTiles (set, chosen, held = new Map()) {
 }
 
 // A set opened by the link of its set.json: the set.json read and checked, the tiles of its
-// folder named by the server's listing, the first of them read for the system of a strip (a
+// folder named by the index or listing, the first of them read for the system of a strip (a
 // point set's system is its set.json's).
 async function openSet (link, buffer, strip) {
   let json
@@ -724,14 +731,7 @@ async function openSet (link, buffer, strip) {
   }
   const set = { ...readSet(json, link, strip), link }
   set.folder = tileFolder(link, set)
-  let answer
-  try {
-    answer = await fetch(set.folder)
-  } catch {
-    throw new Error(`cannot read the folder ${set.folder}: the server refused the read or could not be reached`)
-  }
-  if (!answer.ok) throw new Error(`cannot read the folder ${set.folder}: HTTP ${answer.status}`)
-  set.tiles = tilesOfListing(readListing(await answer.text()), set.folder)
+  set.tiles = await discoverTiles(set.folder, fetch)
   set.held = new Map()
   if (!set.system) {
     const [first] = await loadTiles(set, [set.tiles[0]])
@@ -799,9 +799,13 @@ function buildMap (layers, header, unit, origin, surface, params, extent, border
   }
   const segments = layerOf('segments')
   if (segments && (!wanted || wanted.includes('segments'))) {
-    const built = segmentMeshes(segments, unit, header, params, surface)
+    const built = segmentMeshes(segments, unit, header, params, surface, (mesh, bytes) => {
+      add(mesh)
+      result.geometryBytes += bytes
+    })
     for (const mesh of built.meshes) add(mesh)
     result.geometryBytes += built.bytes
+    built.setTunnels(params.tunnels)
     result.segments = built
     if (params.markings) {
       // ground markings after the ribbons without depth (with terrain on the level roads,

@@ -100,7 +100,7 @@ impl Stage {
         }
         let mut files = vec![];
         collect(&self.0, &mut files)?;
-        files.sort_by_key(|p| p.ends_with("set.json"));
+        files.sort_by_key(|p| (p.ends_with("set.json"), p.ends_with(TILE_INDEX)));
         let backup = self.0.join(".backup");
         fs::create_dir(&backup)?;
         let mut old = vec![];
@@ -214,12 +214,39 @@ pub fn area(args: &Args, name: &str, manifest: &Value) -> Result<Value> {
     Ok(json!({"box":manifest["box"]}))
 }
 pub fn tile_name(p: &Path, suffix: &str) -> bool {
-    p.file_name()
-        .and_then(|s| s.to_str())
-        .and_then(|s| s.strip_suffix(suffix))
-        .and_then(|s| s.split_once('_'))
-        .is_some_and(|(a, b)| a.parse::<i32>().is_ok() && b.parse::<i32>().is_ok())
+    tile_coordinates(p, suffix).is_some()
 }
+
+fn tile_coordinates(p: &Path, suffix: &str) -> Option<Q> {
+    let (a, b) = p
+        .file_name()?
+        .to_str()?
+        .strip_suffix(suffix)?
+        .split_once('_')?;
+    Some([a.parse().ok()?, b.parse().ok()?])
+}
+
+const TILE_INDEX: &str = "tile-index.json";
+
+// A point bake replaces the city. Only a grid strip keeps unselected tiles.
+fn write_tile_index(stage: &Path, retained: Option<&Path>, tiles: &[Q]) -> Result<()> {
+    let mut rows: BTreeSet<_> = tiles.iter().map(|&[i, j]| (j, i)).collect();
+    if let Some(old) = retained.filter(|dir| dir.is_dir()) {
+        for entry in fs::read_dir(old)? {
+            let entry = entry?;
+            if let Some([i, j]) = tile_coordinates(&entry.path(), ".city.parquet")
+                && entry.file_name() == std::ffi::OsStr::new(&format!("{i}_{j}.city.parquet"))
+                && entry.file_type()?.is_file()
+            {
+                rows.insert((j, i));
+            }
+        }
+    }
+    let coords: Vec<_> = rows.into_iter().map(|(j, i)| [i, j]).collect();
+    fs::write(stage.join(TILE_INDEX), serde_json::to_vec(&coords)?)?;
+    Ok(())
+}
+
 // Follow cut ends into the existing grid, including neighbours of replaced
 // tiles. An old chain may split when a road disappears on rebake.
 fn neighbours(rows: &mut lines::SeamRows, g: &Grid, dir: &Path, cancel: &AtomicBool) -> Result<()> {
@@ -473,6 +500,7 @@ impl CityBake<'_> {
             self.cancel,
         )?;
         result.validation += started.elapsed().as_secs_f64();
+        write_tile_index(&path, g.strip.map(|_| dest.join(g.folder())).as_deref(), ts)?;
         if g.strip.is_some() && !args.ids {
             for &t in ts {
                 result.obsolete.push(
@@ -708,6 +736,7 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
         }
         if grid.strip.is_none() && s["output"]["keep_tiles"] != true {
             fs::remove_dir_all(&out)?;
+            obsolete.push(dest.join("tiles").join(TILE_INDEX));
             for k in ["NOTICE.txt", "set.json", "report.json"] {
                 obsolete.push(dest.join(k));
             }
@@ -822,6 +851,58 @@ pub(super) fn verify_city_and_extras(
     let data = extras::verify_open_file(h, open_extras()?, mode == publish::Verify::Full)?;
     ensure!(data.available == fields, "incompatible extras settings");
     Ok(Some(data))
+}
+
+#[test]
+fn tile_index_tracks_published_city_files() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let old = root.path().join("tiles");
+    fs::create_dir(&old)?;
+    for file in [
+        "2_-1.city.parquet",
+        "-3_0.city.parquet",
+        "9_9.terrain.parquet",
+        "02_4.city.parquet",
+        "1_1.sources.parquet",
+        TILE_INDEX,
+    ] {
+        fs::write(old.join(file), b"old")?;
+    }
+    fs::create_dir(old.join("8_0.city.parquet"))?;
+    let stage = Stage::new(root.path())?;
+    let path = stage.0.join("tiles");
+    fs::create_dir(&path)?;
+    let tiles = [[1, 0], [2, -1]];
+    write_tile_index(&path, None, &tiles)?;
+    assert_eq!(fs::read_to_string(path.join(TILE_INDEX))?, "[[2,-1],[1,0]]");
+    write_tile_index(&path, Some(&old), &tiles)?;
+    assert_eq!(fs::read(old.join(TILE_INDEX))?, b"old");
+    stage.publish(root.path(), vec![])?;
+    assert_eq!(
+        fs::read_to_string(old.join(TILE_INDEX))?,
+        "[[2,-1],[-3,0],[1,0]]"
+    );
+    Stage::new(root.path())?.publish(root.path(), vec![old.join(TILE_INDEX)])?;
+    assert!(!old.join(TILE_INDEX).exists());
+    Ok(())
+}
+
+#[test]
+fn tile_index_rolls_back_when_set_metadata_cannot_be_installed() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let stage = Stage::new(root.path())?;
+    let file = "1_2.city.parquet";
+    fs::write(root.path().join(file), b"original")?;
+    write_tile_index(root.path(), None, &[[1, 2]])?;
+    fs::write(stage.0.join(file), b"replacement")?;
+    write_tile_index(&stage.0, None, &[[1, 2], [2, 2]])?;
+    // The final rename must fail after the city file and index have been installed.
+    fs::create_dir(root.path().join("set.json"))?;
+    fs::write(stage.0.join("set.json"), b"{}")?;
+    assert!(stage.publish(root.path(), vec![]).is_err());
+    assert_eq!(fs::read(root.path().join(file))?, b"original");
+    assert_eq!(fs::read(root.path().join(TILE_INDEX))?, b"[[1,2]]");
+    Ok(())
 }
 
 #[test]

@@ -514,22 +514,32 @@ async function readColumn (buffer, metadata, info, name) {
 
 async function readGroup (buffer, metadata, info, known, pieces) {
   const { where } = info
-  // One column at a time, so that an error while decoding one cannot leave the reads of
-  // other columns pending.
-  const columns = {}
-  for (const name of [...COMMON, ...known]) columns[name] = await readColumn(buffer, metadata, info, name)
-  const rows = Array.from({ length: info.rows }, (_, i) => {
-    const row = {}
-    for (const name in columns) row[name] = columns[name][i]
-    return row
+  // The vendored reader settles all sibling column reads before returning rows
+  // or propagating an error. Plan and transpose only once per group.
+  const columns = [...COMMON, ...known]
+  let rows
+  await parquetRead({
+    file: buffer,
+    metadata,
+    compressors,
+    rowStart: info.rowStart,
+    rowEnd: info.rowStart + info.rows,
+    columns,
+    rowFormat: 'object',
+    onComplete: data => { rows = data }
   })
-  if (rows.length !== info.rows) throw new CityFileError('row count differs from the data', where)
+  if (rows?.length !== info.rows) throw new CityFileError('row count differs from the data', where)
+  // Object output can omit a column that was not assembled, even if nullable.
+  for (const name of columns) {
+    if (rows.length && !Object.hasOwn(rows[0], name)) throw new CityFileError(`column ${name} is missing`, where)
+  }
   const pieceColumns = known.filter(name => PIECE_COLUMNS.includes(name))
   if (pieceColumns.length && pieceColumns.length !== PIECE_COLUMNS.length) throw new CityFileError('the line piece columns are not all four', where)
   const graphColumns = known.filter(name => GRAPH_COLUMNS.includes(name))
   if (graphColumns.length && graphColumns.length !== GRAPH_COLUMNS.length) throw new CityFileError("the road graph's columns are not both there", where)
   for (const row of rows) {
     if (row.layer !== info.layer || row.block !== info.block) throw new CityFileError('rows of another layer or block', where)
+    if (row.kind == null || row.x0 == null || row.y0 == null) throw new CityFileError('missing feature kind or origin', where)
     for (const name of LISTS) {
       if (!Array.isArray(row[name])) throw new CityFileError(`column ${name} is not a list`, where)
     }

@@ -48,6 +48,9 @@ tables are starting values, judged from pictures.
   stored, since a game builds its own structures from the heights and widths.
 - Tunnels, indoor, classes: tunnel stretches are hidden; with `?tunnels=1` or the switch
   they show as translucent ribbons (opacity 0.45) at height 0 that buildings still hide.
+  Only the first request for tunnels in a loaded window builds the ribbons, projects
+  them onto terrain and creates a mesh. It honours the current class filters. Following
+  toggles reuse that mesh until a new window replaces the map.
   Indoor and covered stretches are left out unless `?indoor=1`, which draws them as a
   strip at their height, never below the ground. Classes (and the groups road and rail)
   can be hidden with `?hide=` or the switches of the "Roads and rail" panel; a switch

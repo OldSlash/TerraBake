@@ -6,7 +6,29 @@
 // server's root, or full. Every link written is the folder link with a name appended, so
 // the viewer adds no host, port or path of its own.
 
-import { isSetLink } from './tiles.js'
+import { isSetLink, tilesOfIndex, tilesOfListing } from './tiles.js'
+
+/** A missing or malformed optional index falls back to the legacy folder list.
+ * Once selected, each tile is read and checked by the normal tile loader. */
+export async function discoverTiles (folder, request) {
+  try {
+    const response = await request(folder + 'tile-index.json', { cache: 'no-store' })
+    if (response.ok) {
+      const tiles = tilesOfIndex(await response.json())
+      if (tiles) return tiles
+    }
+  } catch {
+    // Older servers may not serve JSON here.
+  }
+  let answer
+  try {
+    answer = await request(folder)
+  } catch {
+    throw new Error(`cannot read the folder ${folder}: the server refused the read or could not be reached`)
+  }
+  if (!answer.ok) throw new Error(`cannot read the folder ${folder}: HTTP ${answer.status}`)
+  return tilesOfListing(readListing(await answer.text()), folder)
+}
 
 export const BUILT_IN_DIR = '../data/baked/'
 export const SETTINGS_FILE = 'viewer/settings.json'
