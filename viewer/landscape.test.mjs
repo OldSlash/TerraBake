@@ -54,6 +54,41 @@ test('the landscape normal texture respects the size cap even for wide sets', ()
   grid.enable(false)
 })
 
+test('low terrain uses a distinct shader only if all drawn vertices fit the bound', () => {
+  const grid = new ReliefGrid({ nx: 2, ny: 2, step: 10, x0: 0, y0: 0, h: new Float32Array(4) })
+  grid.enable(true)
+  for (const kind of ['land', 'ground', 'meadow', 'forest']) {
+    const keys = []
+    for (const top of [160, 161, 3000]) {
+      const g = new THREE.BufferGeometry()
+      g.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0, 0, 10, 20, top, 0], 3))
+      const m = new THREE.MeshBasicMaterial()
+      const original = m.customProgramCacheKey()
+      landscapeMaterial(m, kind, [0, 0], false, grid, g)
+      assert.equal(g.boundingBox, null)
+      m.setDetail(true)
+      keys.push(m.customProgramCacheKey())
+      const shader = { uniforms: {}, vertexShader: '#include <begin_vertex>', fragmentShader: '#include <color_fragment>' }
+      m.onBeforeCompile(shader)
+      assert.equal(shader.fragmentShader.includes('#define LOW_TERRAIN'), top === 160)
+      assert.equal(shader.uniforms.reliefNormals, grid.texture)
+      m.setDetail(false)
+      assert.equal(m.customProgramCacheKey(), original)
+      const plain = { uniforms: {}, vertexShader: 'vertex', fragmentShader: 'fragment' }
+      m.onBeforeCompile(plain)
+      assert.equal(plain.uniforms.reliefNormals, grid.texture)
+      assert.equal(plain.uniforms.reliefUv, grid.uv)
+      assert.equal(plain.fragmentShader, 'fragment')
+      assert.equal(plain.vertexShader, 'vertex')
+      m.setDetail(true)
+      assert.equal(m.customProgramCacheKey(), keys.at(-1))
+    }
+    assert.notEqual(keys[0], keys[1])
+    assert.equal(keys[1], keys[2])
+  }
+  grid.enable(false)
+})
+
 test('reverting the effect restores the plain material and sky', () => {
   const m = new THREE.MeshBasicMaterial({ vertexColors: true })
   const original = m.customProgramCacheKey()

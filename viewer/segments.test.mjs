@@ -129,6 +129,17 @@ test('hiding a class removes exactly its triangles', () => {
   assert.equal(visibleIndex(ground, new Set()), ground.index)
 })
 
+test('a class filter keeps index width and ignores classes missing from the layer', () => {
+  const index = new Uint32Array([70001, 70002, 70003, 0, 1, 2, 3, 4, 5])
+  const packed = { index, cls: new Uint16Array([65535, 3, 65535]) }
+  assert.equal(visibleIndex(packed, new Set([7])), index)
+  const filtered = visibleIndex(packed, new Set([3]))
+  assert.deepEqual(filtered, new Uint32Array([70001, 70002, 70003, 3, 4, 5]))
+  assert.equal(filtered.buffer.byteLength, 24)
+  assert.deepEqual(visibleIndex(packed, new Set([3, 65535])), new Uint32Array())
+  assert.equal(visibleIndex(packed, new Set()), index)
+})
+
 test('a deck is a body: top, sides down by its thickness, underside and parapets', () => {
   // a road along x, 0 to 60 m; bridge over vertices 2 to 5 at 7 m; ramps on edges 1 and 5
   const line = [0, 100, 200, 300, 400, 500, 600].map(x => [x, 0])

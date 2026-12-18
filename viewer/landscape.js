@@ -75,21 +75,33 @@ const relief = `
   float grain = field(p / 32.0);
   float fine = field(p / 8.0);
   float variation = (coarse - .5) * .65 + (grain - .5) * .28 + (fine - .5) * .15;
-  float h = vLandscape.y + variation * 390.0;
   float steep = smoothstep(.105, .38, slope + variation * .13);
+  #ifdef LOW_TERRAIN
+  float rock = steep;
+  #else
+  float h = vLandscape.y + variation * 390.0;
   float high = smoothstep(1850., 2490., h);
   float rock = max(steep, smoothstep(2280., 2650., h));
   float snow = smoothstep(2620., 3060., h - slope * 1680.0 - n.z * 180.);
+  #endif
   vec3 meadow = mix(vec3(.235,.405,.186), vec3(.53,.53,.28), .4 + variation);
   vec3 pine = mix(vec3(.028,.144,.115), vec3(.164,.376,.18), .46 + variation);
   vec3 stone = mix(vec3(.106,.125,.162), vec3(.47,.384,.286), .49 + variation);
   vec3 base = mix(meadow, pine, forestWeight);
   #ifdef BASE_LAND
+    #ifdef LOW_TERRAIN
+    base = diffuseColor.rgb;
+    #else
     base = mix(diffuseColor.rgb, stone, smoothstep(380., 1250., h) * .85);
+    #endif
   #endif
+  #ifndef LOW_TERRAIN
   base = mix(base, vec3(.35,.36,.235), high * .66);
+  #endif
   base = mix(base, stone, rock);
+  #ifndef LOW_TERRAIN
   base = mix(base, vec3(.78,.85,.91), snow);
+  #endif
   float sun = dot(n, normalize(vec3(-.83,.77,.45)));
   vec3 skyLight = vec3(.315,.426,.565) * (.73 + .27*n.y);
   vec3 sunlight = vec3(1.08,.945,.735) * smoothstep(-.05,1.,sun);
@@ -114,19 +126,28 @@ const water = `
   diffuseColor.rgb = mix(tint, vec3(.62,.84,.95), fresnel * .8) + vec3(.62,.79,.78) * glint + wave * .046;
 `
 
-export function landscapeMaterial (material, kind, origin, enabled, grid = null) {
+export function landscapeMaterial (material, kind, origin, enabled, grid = null, geometry = null) {
   const waterLayer = kind === 'water'
+  let low = false
   const weight = { ground: '0.0', land: '0.0', meadow: '0.24', forest: '1.0' }[kind]
   const offset = new THREE.Vector2(origin[0] % 1048576, -origin[1] % 1048576)
-  const compile = shader => {
+  const plainKey = material.customProgramCacheKey()
+  material.onBeforeCompile = shader => {
+    // Three.js reuses the material's last uniform table when switching
+    // back to a cached program. Keep the bindings even on the plain
+    // variant. The inactive shader does not sample or allocate a texture.
     shader.uniforms.landscapeOrigin = { value: offset }
+    if (grid) {
+      shader.uniforms.reliefNormals = grid.texture
+      shader.uniforms.reliefUv = grid.uv
+    }
+    if (!material.userData.detail) return
     shader.vertexShader = varying + shader.vertexShader.replace(
       '#include <begin_vertex>',
       '#include <begin_vertex>\n vLandscape = position;')
     let defines = kind === 'land' ? '#define BASE_LAND\n' : ''
     if (grid) {
-      shader.uniforms.reliefNormals = grid.texture
-      shader.uniforms.reliefUv = grid.uv
+      if (low) defines += '#define LOW_TERRAIN\n'
       defines += 'uniform sampler2D reliefNormals;\nuniform vec4 reliefUv;\n'
     }
     shader.fragmentShader = defines + varying + 'uniform vec2 landscapeOrigin;\n' + noise + shader.fragmentShader.replace(
@@ -134,11 +155,19 @@ export function landscapeMaterial (material, kind, origin, enabled, grid = null)
       '#include <color_fragment>\n' + (waterLayer ? water : relief.replace('forestWeight', weight)))
   }
   material.userData.effect = waterLayer ? 'water' : 'relief'
+  material.customProgramCacheKey = () => material.userData.detail
+    ? 'landscape-' + kind + (low ? '-low' : '')
+    : plainKey
   material.setDetail = on => {
     if (material.userData.detail === on) return
+    // Variation raises a fragment by at most (.65 + .28 + .15) * .5 * 390
+    // = 210.6 m. The first altitude ramp starts at 380 m. Use the drawn
+    // vertices because draping can extend beyond the grid's edge.
+    if (on && grid && geometry) {
+      if (!geometry.boundingBox) geometry.computeBoundingBox()
+      low = geometry.boundingBox.max.y <= 160
+    }
     material.userData.detail = on
-    material.onBeforeCompile = on ? compile : THREE.Material.prototype.onBeforeCompile
-    material.customProgramCacheKey = on ? () => 'landscape-' + kind : THREE.Material.prototype.customProgramCacheKey
     material.needsUpdate = true
   }
   material.setDetail(enabled)

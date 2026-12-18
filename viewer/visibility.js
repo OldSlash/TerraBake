@@ -67,6 +67,112 @@ function triangleRuns (geometry, span) {
   return { source: index, runs }
 }
 
+// Keep spans in source order, but test a cell only once even if it occurs
+// thousands of times. Extend each cell's bounds by the actual vertices.
+function spatialRuns (geometry) {
+  const index = geometry.index.array
+  const pos = geometry.attributes.position.array
+  const point = new THREE.Vector3()
+  const cells = new Map()
+  const starts = []
+  const size = 320
+  let cell
+  let cx = 0
+  let cz = 0
+  for (let i = 0; i < index.length; i += 3) {
+    const a = index[i] * 3
+    const x = pos[a]
+    const z = pos[a + 2]
+    // Allow a narrow overlap so roads beside a boundary stay contiguous.
+    if (!cell || Math.abs(x - cx) > size * 0.625 || Math.abs(z - cz) > size * 0.625) {
+      const col = Math.floor(x / size)
+      const row = Math.floor(z / size)
+      cx = (col + 0.5) * size
+      cz = (row + 0.5) * size
+      const key = col + ',' + row
+      cell = cells.get(key)
+      if (!cell) {
+        cell = { box: new THREE.Box3(), spans: [] }
+        cells.set(key, cell)
+      }
+      cell.spans.push(starts.length)
+      starts.push(i)
+    }
+    const box = cell.box
+    box.expandByPoint(point.fromArray(pos, a))
+    box.expandByPoint(point.fromArray(pos, index[i + 1] * 3))
+    box.expandByPoint(point.fromArray(pos, index[i + 2] * 3))
+  }
+  const spans = new Uint32Array(starts.length)
+  const mask = new Uint32Array(Math.ceil(starts.length / 32))
+  starts.push(index.length)
+  const runs = new Float64Array(STRIDE * cells.size)
+  let end = 0
+  let cursor = 0
+  for (const cell of cells.values()) {
+    spans.set(cell.spans, end)
+    writeRun(runs, cursor, cell.box, end, end + cell.spans.length)
+    cursor += STRIDE
+    end += cell.spans.length
+  }
+  const offsets = new Uint32Array(mask.length)
+  return { source: index, runs, spans, starts: Uint32Array.from(starts), mask, offsets }
+}
+
+// Each bit corresponds to one source span. A changed cell flips its own
+// disjoint set of bits. Read them in source order, including across words.
+function selectIndices (batch, attribute, view, shadow) {
+  const { source, runs, spans, starts, mask, offsets } = batch
+  let first = spans.length
+  for (let i = 0; i < runs.length; i += STRIDE) {
+    const keep = intersects(view.planes, runs, i) || (shadow !== null && intersects(shadow.planes, runs, i))
+    if (keep === Boolean(runs[i + 8])) continue
+    runs[i + 8] = Number(keep)
+    const begin = runs[i + 6]
+    const end = runs[i + 7]
+    first = Math.min(first, spans[begin])
+    for (let j = begin; j < end; j++) {
+      const span = spans[j]
+      mask[span >>> 5] ^= 1 << (span & 31)
+    }
+  }
+  if (first === spans.length) return batch.length
+
+  // Jump to the first changed word. Only count the earlier bits in that
+  // word, as all preceding words already have the right output offsets.
+  const wordIndex = first >>> 5
+  const preceding = 2 ** (first & 31) - 1
+  let length = offsets[wordIndex]
+  for (let bits = mask[wordIndex] & preceding; bits; bits &= bits - 1) {
+    const k = wordIndex * 32 + 31 - Math.clz32(bits & -bits)
+    length += starts[k + 1] - starts[k]
+  }
+  const unchanged = length
+  const output = attribute.array
+  for (let i = wordIndex; i < mask.length; i++) {
+    if (i > wordIndex) offsets[i] = length
+    let word = i === wordIndex ? mask[i] & ~preceding : mask[i]
+    while (word) {
+      const bit = 31 - Math.clz32(word & -word)
+      const k = i * 32 + bit
+      const start = starts[k]
+      // Copy consecutive spans together, without allocating a typed
+      // array view for the short stretches common on city streets.
+      const gaps = ~(word >>> bit)
+      const count = gaps ? 31 - Math.clz32(gaps & -gaps) : 32
+      const end = starts[k + count]
+      if (end - start < 64) {
+        for (let j = start; j < end; j++) output[length++] = source[j]
+      } else {
+        output.set(source.subarray(start, end), length)
+        length += end - start
+      }
+      word = bit + count === 32 ? 0 : word & (-1 << (bit + count))
+    }
+  }
+  return upload(batch, attribute, unchanged, length)
+}
+
 // Opaque instances can be grouped spatially. Transform the entire template
 // box so a tree crown or a rotated pier crossing the edge is still included.
 function instanceRuns (mesh) {
@@ -130,6 +236,10 @@ function compact (batch, attribute, view, shadow) {
     attribute.array.set(source.subarray(start, end), length)
     length += end - start
   }
+  return upload(batch, attribute, unchanged, length)
+}
+
+function upload (batch, attribute, unchanged, length) {
   if (length > unchanged) {
     attribute.addUpdateRange(unchanged, length - unchanged)
     attribute.needsUpdate = true
@@ -158,13 +268,16 @@ export function selectMesh (mesh, view, shadow = null) {
       if (!instances) geometry.setDrawRange(0, Infinity)
       return
     }
-    batch = instances ? instanceRuns(mesh) : triangleRuns(geometry, mesh.userData.packed ? 3 * 64 : 3 * 256)
+    if (instances) batch = instanceRuns(mesh)
+    else if (attribute.count >= 3 * 16384) batch = spatialRuns(geometry)
+    else batch = triangleRuns(geometry, mesh.userData.packed ? 3 * 64 : 3 * 256)
     batch.length = 0
     if (!instances) attribute.array = new batch.source.constructor(batch.source.length)
     attribute.setUsage(THREE.StreamDrawUsage)
     batches.set(attribute, batch)
   }
-  const count = compact(batch, attribute, view, mesh.castShadow ? shadow : null)
+  const select = batch.mask ? selectIndices : compact
+  const count = select(batch, attribute, view, mesh.castShadow ? shadow : null)
   if (instances) mesh.count = count / 16
   else geometry.setDrawRange(0, count)
 }

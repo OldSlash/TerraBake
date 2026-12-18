@@ -131,7 +131,8 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
     `window.viewerState.treeInstances` counts submitted tree instances for the
     merged map. A group touching the edge may contain trees outside the view.
     A frame refreshing the shadow map also retains groups in the light's view.
-    See the [rendering measurements](reports/viewer-visibility.md).
+    See the [rendering measurements](reports/viewer-visibility.md) and
+    [Tokyo road and terrain comparison](reports/tokyo-roads-relief.md).
   - Warm sunlight, cool skylight and distance fog follow the current view. **Shadows**
     (`?shadows=1`) adds a cached directional shadow map, off by default. Disabling
     it releases the render target. See the [Tokyo measurements](reports/tokyo-viewer-lighting.md).

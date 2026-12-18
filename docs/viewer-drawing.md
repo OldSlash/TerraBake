@@ -135,12 +135,27 @@ layers is unchanged.
 
 Trees and piers are grouped in 128 m cells by the translation of each
 instance. Bounds include the whole transformed template. At least 64
-instances or 4,096 triangles trigger range selection. Index runs cover 64
-triangles for road and rail class meshes and 256 elsewhere. Uploads start
-at the first changed range and stop at the end of the active indices or
-matrices. A shorter draw with an unchanged prefix needs no upload.
-These sizes affect rendering only. Hiding or restoring classes replaces
-the index selection and resets pier bounds.
+instances or 4,096 triangles trigger range selection. Below 16,384 triangles
+the index runs cover 64 triangles for road and rail class meshes and 256
+elsewhere.
+
+Larger meshes use 320 m cells. The first vertex assigns a triangle to a cell.
+A 40 m allowance beyond each side keeps neighbouring triangles together.
+Every vertex contributes to the actual bounds, including long spans outside
+the cell. Successive visits to a cell are separate ranges of the original
+indices. A visibility bit per range lets the viewer test each cell once and
+still copy visible triangles in source order. Cached output offsets let a
+change start in the middle of a buffer. Uploads stop at the end of the active
+indices or matrices. A shorter draw with an unchanged prefix needs no upload.
+These sizes affect rendering only. The class filter counts excluded triangles
+before allocating a typed array and keeps the original indices when the
+filter excludes nothing. Changes reset pier bounds.
+
+When relief detail is on, the viewer checks the highest vertex of each
+styled mesh. Up to 160 m, even the largest colour variation (210.6 m) stays
+below the first elevation ramp at 380 m. This shader variant keeps slope,
+rock, vegetation, noise and lighting. Other meshes retain the full altitude
+calculation. The two variants have separate program cache keys.
 
 ## Terrain
 

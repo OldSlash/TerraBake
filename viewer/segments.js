@@ -510,13 +510,24 @@ export function pack (buffer) {
 
 /** The index of the triangles whose class is not switched off, in their order. */
 export function visibleIndex (packed, hidden) {
-  if (!hidden.size) return packed.index
-  const out = []
-  for (let t = 0; t < packed.cls.length; t++) {
-    if (hidden.has(packed.cls[t])) continue
-    out.push(packed.index[3 * t], packed.index[3 * t + 1], packed.index[3 * t + 2])
+  const { cls, index } = packed
+  if (!hidden.size) return index
+  // Classes are Uint16. Count first so even a large road layer needs only
+  // one correctly sized typed buffer, without a growing JS number array.
+  const skip = new Uint8Array(65536)
+  for (const id of hidden) skip[id] = 1
+  let excluded = 0
+  for (let t = 0; t < cls.length; t++) excluded += skip[cls[t]]
+  if (!excluded) return index
+  const out = new Uint32Array(index.length - 3 * excluded)
+  let cursor = 0
+  for (let t = 0; t < cls.length; t++) {
+    if (skip[cls[t]]) continue
+    out[cursor++] = index[3 * t]
+    out[cursor++] = index[3 * t + 1]
+    out[cursor++] = index[3 * t + 2]
   }
-  return new Uint32Array(out)
+  return out
 }
 
 /** The numbers of the classes that a set of names (class names, or road and rail) hides. */

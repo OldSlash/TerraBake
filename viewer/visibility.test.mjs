@@ -159,6 +159,64 @@ test('water lines and infrastructure at the same order keep separate materials',
   assert.deepEqual(group.children.map(m => m.instanceCount), [2, 2])
 })
 
+test('spatial selection preserves order across mask words, partial updates and shadow changes', () => {
+  const xs = Array.from({ length: 131 }, (_, i) => i * 640)
+  // Revisit cells in reverse order. The last word is only partly filled.
+  const order = xs.concat(xs.slice(0, -1).reverse())
+  const parts = order.map((x, i) => part(x, 65 + i % 7))
+  const data = combineParts(parts)
+  const mesh = new THREE.Mesh(geometry(data))
+  mesh.castShadow = true
+  mesh.userData.packed = data
+  const index = mesh.geometry.index
+  const gpu = new Uint32Array(index.count)
+  const window = ([a, b]) => box(640 * a - 2, 640 * b + 2)
+  function check (visible, shadow = null) {
+    index.clearUpdateRanges()
+    selectMesh(mesh, window(visible), shadow && window(shadow))
+    for (const { start, count } of index.updateRanges) {
+      gpu.set(index.array.subarray(start, start + count), start)
+    }
+    let n = 0
+    for (let i = 0; i < order.length; i++) {
+      const x = order[i] / 640
+      if (!(visible[0] <= x && x <= visible[1]) && !(shadow && shadow[0] <= x && x <= shadow[1])) continue
+      for (let j = 0; j < parts[i].index.length; j++) assert.equal(gpu[n++], 3 * i + j % 3)
+    }
+    assert.equal(mesh.geometry.drawRange.count, n)
+  }
+  check([0, 130])
+  check([0, 30])
+  check([0, 31])
+  check([0, 32])
+  check([0, 64])
+  check([0, 64], [95, 128])
+  check([33, 90], [3, 41])
+  check([33, 90])
+  check([33, 90])
+  assert.deepEqual(index.updateRanges, [])
+  check([-2, -1])
+  check([130, 130])
+  check([0, 130])
+  assert.deepEqual(gpu, data.index)
+})
+
+test('the bounds of a spatial cell include distant second and third vertices', () => {
+  const data = part(-1200, 16384)
+  data.positions[3] = 420
+  data.positions[6] = -2400
+  const mesh = new THREE.Mesh(geometry(data))
+  for (const x of [419, -2399]) {
+    selectMesh(mesh, box(x, x + 1))
+    assert.equal(mesh.geometry.drawRange.count, data.index.length)
+  }
+  selectMesh(mesh, box(421, 450))
+  assert.equal(mesh.geometry.drawRange.count, 0)
+  mesh.geometry.setIndex(attr(new Uint32Array([0, 1, 2])))
+  selectMesh(mesh, box(0, 1))
+  assert.equal(mesh.geometry.drawRange.count, Infinity)
+})
+
 test('moving tiles share draws, preserve independent translations and skip hidden layers', () => {
   const parts = [0, 1].map(i => {
     const group = new THREE.Group()

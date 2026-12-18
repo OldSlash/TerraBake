@@ -267,7 +267,10 @@ function segmentMeshes (layer, unit, header, params, surface = null) {
     .sort((a, b) => (a.group === b.group ? b.rank - a.rank : a.group.localeCompare(b.group)) || a.name.localeCompare(b.name))
   const apply = hidden => {
     for (const mesh of Object.values(meshes)) {
-      mesh.geometry.setIndex(new THREE.BufferAttribute(visibleIndex(mesh.userData.packed, hidden), 1))
+      const index = visibleIndex(mesh.userData.packed, hidden)
+      if (index === mesh.userData.selected) continue
+      mesh.userData.selected = index
+      mesh.geometry.setIndex(new THREE.BufferAttribute(index, 1))
     }
     const matrix = new THREE.Matrix4()
     const rotation = new THREE.Quaternion()
@@ -775,7 +778,7 @@ function buildMap (layers, header, unit, origin, surface, params, extent, border
   grid?.enable(params.relief)
   group.userData.relief = grid
   if (surface) floor.traverse(mesh => {
-    if (mesh.isMesh) landscapeMaterial(mesh.material, 'ground', offset, params.relief, grid)
+    if (mesh.isMesh) landscapeMaterial(mesh.material, 'ground', offset, params.relief, grid, mesh.geometry)
   })
   add(floor)
   const wanted = params.layers
@@ -836,8 +839,8 @@ function buildMap (layers, header, unit, origin, surface, params, extent, border
       const data = onGround(landUseGeometry(landUse, all, unit, surfaceKinds))
       if (!data.triangles) continue
       const material = flatMaterial(surfaceKinds ? undefined : palette.land)
-      if (surface && !surfaceKinds) landscapeMaterial(material, 'land', offset, params.relief, grid)
       const mesh = new THREE.Mesh(geometryOf(data), material)
+      if (surface && !surfaceKinds) landscapeMaterial(material, 'land', offset, params.relief, grid, mesh.geometry)
       mesh.renderOrder = order
       add(mesh)
       result.geometryBytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
@@ -850,8 +853,8 @@ function buildMap (layers, header, unit, origin, surface, params, extent, border
       const data = onGround(greenGeometry(green, all, unit, forest))
       if (!data.triangles) continue
       const material = flatMaterial(palette.green)
-      if (surface) landscapeMaterial(material, forest ? 'forest' : 'meadow', offset, params.relief, grid)
       const mesh = new THREE.Mesh(geometryOf(data), material)
+      if (surface) landscapeMaterial(material, forest ? 'forest' : 'meadow', offset, params.relief, grid, mesh.geometry)
       mesh.renderOrder = order
       add(mesh)
       result.geometryBytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
