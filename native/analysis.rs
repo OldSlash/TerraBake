@@ -141,26 +141,23 @@ pub fn summarize(data: Vec<u8>, dump: bool, cancel: &AtomicBool) -> Result<(Valu
     if city {
         let mut layers = json!({});
         report::columns(&h, &meta, &mut layers)?;
-        let mut indices = [0usize; 12];
-        for batch in reader.build()? {
+        let mut indices = HashMap::<i8, usize>::new();
+        codec::rows(&h, reader, |b, i, r| {
             check(cancel)?;
-            let b = batch?;
-            for i in 0..b.num_rows() {
-                let r = codec::decode(&b, i)?;
-                let l = r.name();
-                let idx = &mut indices[r.layer as usize];
-                let layer = &mut layers[l];
-                if dump {
-                    if *idx == 0 {
-                        writeln!(text, "layer {l} {} {}", r.layer, layer["features"])?
-                    }
-                    writeln!(text, "feature {idx} block {} kind {}", r.block, r.kind)?;
-                    attributes(&b, i, &r, &mut text)?
+            let l = worldmaps_reader::layer_name(r.layer.into());
+            let idx = indices.entry(r.layer).or_default();
+            let layer = &mut layers[&l];
+            if dump {
+                if *idx == 0 {
+                    writeln!(text, "layer {l} {} {}", r.layer, layer["features"])?
                 }
-                *idx += 1;
-                add(layer, "vertices", r.points().count() as i64);
+                writeln!(text, "feature {idx} block {} kind {}", r.block, r.kind)?;
+                attributes(b, i, &r, &mut text)?
             }
-        }
+            *idx += 1;
+            add(layer, "vertices", r.points().count() as i64);
+            Ok(())
+        })?;
         let [w, s, e, n]: acquire::Box4 = serde_json::from_value(h["extent_m"].clone())?;
         stats = report::sizes(layers, bytes, (e - w) * (n - s) / 1e6);
     } else {
@@ -284,7 +281,9 @@ pub fn summarize(data: Vec<u8>, dump: bool, cancel: &AtomicBool) -> Result<(Valu
 
 pub fn inspect(args: &Args, name: &str, cancel: &AtomicBool) -> Result<Value> {
     let (dir, m) = raw::latest(&args.data_dir.join("raw").join(name))?;
-    let db = db::Db::new(&args.data_dir, args.workers)?;
+    let work = web::Staging::new(&args.data_dir.join("duckdb").join(name))
+        .with_context(|| format!("inspection of {name}"))?;
+    let db = db::Db::new(&work.path().join("duckdb"), args.workers)?;
     let mut result = json!({"area":name,"release":m["release"],"box":m["box"],"tool":tool(),"rows_per_type":{},"fetch":{"seconds":m["run"]["seconds"],"bytes_read":m["run"]["bytes_read"],"areas_in_run":m["run"]["areas"],"file_bytes":0,"per_type":{}},"queries":{}});
     for (_, kind, _) in acquire::TYPES {
         let path = dir.join(format!("{kind}.parquet"));

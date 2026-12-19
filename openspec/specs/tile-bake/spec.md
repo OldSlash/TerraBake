@@ -484,21 +484,14 @@ A point city bake with any enabled extra field, automatic joining and tile reten
 - **WHEN** the run retains tiles, uses a grid, enables no extra fields or only performs a separate join
 - **THEN** the loss warning is absent
 
-### Requirement: Staged city tile index
+### Requirement: Tile folder without an index
 
-The native city bake SHALL publish a separate tile-index.json in each tile folder it writes, containing an array of distinct [i,j] pairs for the retained city files in ascending j then i order. The index SHALL participate in staging and rollback.
+A bake, by either baker, SHALL write into a tile folder no file that lists its tiles, and
+the two bakers SHALL write files of the same names for the same area and settings.
 
-#### Scenario: Point replacement
+#### Scenario: Same names from both bakers
 
-- **WHEN** a point set is baked again for a smaller selection
-- **THEN** the separate index lists exactly the new city tiles, including empty tiles
-
-#### Scenario: Incremental strip
-
-- **WHEN** a grid bake adds or replaces city tiles in a strip
-- **THEN** the strip index includes previous retained city tiles and the new coordinates once, excluding terrain-only files
-
-#### Scenario: Joined output only
-
-- **WHEN** a joined point bake discards the city tiles
-- **THEN** it removes their index as well
+- **WHEN** Kamikōchi is baked in point mode by the reference and by the native baker into
+  two empty folders
+- **THEN** the two folders hold files of the same names, and neither holds
+  `tile-index.json`

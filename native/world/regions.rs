@@ -171,17 +171,21 @@ pub fn bake(
             continue;
         }
         planner.visit(block, members)?;
-        let dir = tempfile::tempdir_in(&root)?;
-        let folder = dir.path();
-        fs::create_dir(folder.join("areas"))?;
         let digest = web::sha(&serde_json::to_vec(&(
             &args.source,
             edge,
             planner.parts.iter().map(|p| &p.tiles).collect::<Vec<_>>(),
             args.margin,
             &s["tiles"]["margin_m"],
+            args.out(),
+            &text,
         ))?);
         let name = format!("region-{}", &digest[..20]);
+        // The band's plan and its markers stay in `regions/<name>`, named after what the band
+        // bakes and where, so that the same request made again skips the marked pieces.
+        let dir = root.join("regions").join(&name);
+        let folder = dir.as_path();
+        fs::create_dir_all(folder.join("areas"))?;
         let mut pieces = vec![];
         for (n, piece) in planner.parts.drain(..).enumerate() {
             let key = format!("{name}-{:04}", n + 1);

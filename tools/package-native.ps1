@@ -86,3 +86,9 @@ foreach ($p in $packages) {
     }
     foreach ($file in $texts) { Copy-Item -LiteralPath $file.FullName -Destination $dest }
 }
+# GEOS is a separate library file of the baker, never part of the reader's package.
+if ($Reader) {
+    $geos = Get-ChildItem -LiteralPath $Output -Recurse -File |
+        Where-Object Name -Match '^(lib)?geos([_-][^.]*)?\.(dll|so|dylib)(\.[0-9.]+)?$'
+    if ($geos) { throw "The reader's package must hold no GEOS file: $($geos.FullName -join ', ')" }
+}

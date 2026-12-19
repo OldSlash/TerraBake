@@ -55,6 +55,7 @@ under MPL-2.0; pip is never imported by the project and never handed on.
 | Inside | Component | Licence |
 |---|---|---|
 | shapely | GEOS 3.14.1 | LGPL-2.1 |
+| native baker (`citybake-rs.exe`, `citybake_native.dll`) | GEOS 3.14.1, the same library files | LGPL-2.1 |
 | numpy | parts of NumPy's own source | 0BSD, MIT, Zlib, CC0-1.0 |
 | numpy | OpenBLAS 0.3.34 and LAPACK | BSD-3-Clause; LAPACK BSD-3-Clause-Open-MPI |
 | numpy | GCC runtime library, inside the OpenBLAS DLL | GPL-3.0-or-later WITH GCC-exception-3.1 |
@@ -97,6 +98,15 @@ the tool, for example inside a game or an installer:
 3. GEOS stays a separate library file that the receiver can replace with their own build;
 4. the terms given to the receiver allow changing the work for their own use and reverse
    engineering to debug such changes.
+
+The native baker (`citybake-rs.exe` and `citybake_native.dll`) calls the same GEOS 3.14.1
+through its C interface, as the same separate library files taken unchanged from the Shapely
+wheel (`geos-*.dll` and `geos_c-*.dll` beside the executable), with the same duties when its
+package is handed on: the package holds the LGPL-2.1 text as `licenses/LICENSE_GEOS` and this
+file, which names the version and the place of the source, and the receiver can replace the
+two files with their own build. The reader (`worldmaps_reader.dll`) holds no GEOS, and
+neither does a game that holds the reader alone; the reader's package is refused when a GEOS
+file is found in it.
 
 
 ## Viewer libraries

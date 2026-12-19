@@ -135,10 +135,11 @@ fn outlines(root: &Path, w: &Value, web: &Web<'_>) -> Result<PathBuf> {
             .replace("{version}", version)
             .replace("{file}", file);
         if !path.exists() {
+            // `run.lock` guards the world folder, so the partial name is fixed.
             let r = web.download(&url, file, num(&w["timeout_s"])?)?;
-            let tmp = tempfile::NamedTempFile::new_in(&dir)?;
-            fs::write(tmp.path(), &r.bytes)?;
-            tmp.persist(&path)?;
+            let partial = dir.join(format!(".{file}.partial"));
+            fs::write(&partial, &r.bytes)?;
+            fs::rename(&partial, &path)?;
         }
         m["files"][file] =
             json!({"url":url,"bytes":path.metadata()?.len(),"sha256":web::hash(&path)?});
@@ -372,9 +373,15 @@ fn footers(root: &Path, web: &Web<'_>, release: &str, source: &str) -> Result<In
             serde_json::from_reader(std::io::BufReader::new(fs::File::open(file)?))?
         } else {
             let scan = acquire::scan(web, source, release, kind, &[], None)?;
-            let tmp = tempfile::NamedTempFile::new_in(&dir)?;
-            serde_json::to_writer(std::io::BufWriter::new(tmp.as_file()), &scan)?;
-            tmp.persist(file)?;
+            let partial = file.with_file_name(format!(
+                ".{}.partial",
+                file.file_name().unwrap().to_string_lossy()
+            ));
+            let mut out = std::io::BufWriter::new(fs::File::create(&partial)?);
+            serde_json::to_writer(&mut out, &scan)?;
+            std::io::Write::flush(&mut out)?;
+            drop(out);
+            fs::rename(&partial, file)?;
             scan
         };
         index.footer += scan.footer;
@@ -609,7 +616,10 @@ fn execute_with(
     let mut done = 0;
     let mut written = 0;
     let mut finished = 0;
-    let tmp = tempfile::tempdir_in(root)?;
+    let mut skipped = 0;
+    // The areas of the steps, named after the plan; `run.lock` already guards the folder.
+    let plan_name = dir.file_name().context("plan folder")?.to_string_lossy();
+    let tmp = web::Staging::new(&root.join(format!("{plan_name}.run")))?;
     for (index, p) in pieces.iter().enumerate() {
         check(cancel)?;
         let key = string(&p["key"])?;
@@ -625,12 +635,26 @@ fn execute_with(
             ts.len() as u64 == p["tiles"].as_u64().context("bad tile count")?,
             "piece changed"
         );
+        // A marker naming the plan's release was written after every tile of the piece
+        // passed the full check: the piece counts as done and no tile of it is read, unless
+        // the run is asked to check marked pieces again.
+        let marked = fs::read_to_string(&marker).is_ok_and(|m| m.trim_end() == release);
+        if marked && !args.recheck {
+            done += ts.len();
+            update("published", &ts, done)?;
+            finished += 1;
+            skipped += 1;
+            continue;
+        }
         let present = |t: Tile| complete(&baked, t, release, &wanted, &s);
         let missing = ts
             .iter()
             .copied()
             .filter(|&t| args.again || !present(t))
             .collect::<BTreeSet<_>>();
+        if marked && !missing.is_empty() {
+            fs::remove_file(&marker)?;
+        }
         let raw = root.join("raw").join(key).join(release);
         if !missing.is_empty() {
             if args.pieces.is_some_and(|n| worked >= n) {
@@ -701,12 +725,16 @@ fn execute_with(
             );
             fs::remove_dir_all(&raw)?;
         }
-        fs::write(marker, format!("{release}\n"))?;
+        if !(marked && missing.is_empty()) {
+            fs::write(marker, format!("{release}\n"))?;
+        }
         done += ts.len();
         update("published", &ts, done)?;
         finished += 1;
     }
-    Ok(json!({"tiles":plan["tiles"],"done":done,"baked":written,"pieces_done":finished}))
+    Ok(
+        json!({"tiles":plan["tiles"],"done":done,"baked":written,"pieces_done":finished,"pieces_skipped":skipped}),
+    )
 }
 pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Value> {
     let [step, name] = args.areas.as_slice() else {
@@ -736,6 +764,61 @@ pub(super) fn validate_name(name: &str) -> Result<()> {
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'),
         "invalid plan name"
     );
+    Ok(())
+}
+
+#[test]
+fn marked_pieces_count_as_done_without_a_tile_read() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().join("world");
+    let dir = root.join("plans").join("w");
+    fs::create_dir_all(dir.join("areas"))?;
+    fs::create_dir_all(dir.join("done"))?;
+    let w = world_settings(Path::new("world.toml"))?;
+    let release = "2099-01-01.0";
+    let pieces: Vec<(String, Vec<Tile>)> = vec![
+        ("w-0001".into(), vec![[135, 1, 2], [135, 1, 3]]),
+        ("w-0002".into(), vec![[135, 2, 2], [135, 2, 3], [135, 2, 4]]),
+    ];
+    for (key, ts) in &pieces {
+        fs::write(
+            dir.join("areas").join(format!("{key}.toml")),
+            area_text(key, ts),
+        )?;
+        fs::write(dir.join("done").join(key), format!("{release}\n"))?;
+    }
+    let listed = pieces
+        .iter()
+        .map(|(key, ts)| json!({"key":key,"tiles":ts.len(),"download_bytes":1}))
+        .collect::<Vec<_>>();
+    json_file(
+        &dir.join("plan.json"),
+        &json!({"name":"w","release":release,"source":"none","tiles":5,"world":w,"pieces":listed}),
+    )?;
+    fs::write(dir.join("bake.toml"), include_str!("../bake.toml"))?;
+    let args = Args::try_parse_from(["citybake-rs", "world", "run", "w"])?;
+    let mut seen = vec![];
+    let cancel = AtomicBool::new(false);
+    let out = execute_with(&args, &root, &dir, &cancel, |phase, ts, done| {
+        seen.push((phase.to_owned(), ts.len(), done));
+        Ok(())
+    })?;
+    // what the panel's progress shows: each skipped piece counted as published and done
+    assert_eq!(
+        seen,
+        [("published".into(), 2, 2), ("published".into(), 3, 5)]
+    );
+    assert_eq!(out["done"], 5);
+    assert_eq!(out["baked"], 0);
+    assert_eq!(out["pieces_skipped"], 2);
+    // no tile was looked for, no raw folder made, and the markers are as they were
+    assert!(!root.join("baked").exists() && !root.join("raw").exists());
+    for (key, _) in &pieces {
+        assert_eq!(
+            fs::read_to_string(dir.join("done").join(key))?,
+            format!("{release}\n")
+        );
+    }
     Ok(())
 }
 

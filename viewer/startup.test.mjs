@@ -4,29 +4,24 @@ import test from 'node:test'
 import { discoverTiles } from './folders.js'
 import { CityFileError, crc32, readCity } from './reader.js'
 import { segmentGeometry, visibleIndex } from './segments.js'
-import { compareFeatures, tilesOfIndex } from './tiles.js'
+import { compareFeatures } from './tiles.js'
 import { parquetMetadata } from './vendor/hyparquet/src/index.js'
 
-test('a signed tile index replaces the listing and supplies only canonical names', async () => {
+test('a folder is opened with every tile of its listing, whatever a tile-index.json in it names', async () => {
+  const names = []
+  for (let k = 0; k < 10; k++) names.push(`${k - 3}_${k % 2}.city.parquet`)
+  const listing = [...names, 'tile-index.json'].map(n => `<a href="${n}">${n}</a>`).join('\n')
   const requests = []
-  const tiles = await discoverTiles('grid/135/', async (url, options) => {
-    requests.push([url, options])
-    return Response.json([[1, 0], [-1, 0], [2, -1]])
+  const tiles = await discoverTiles('grid/135/', async url => {
+    requests.push(url)
+    // an index naming three of the ten tiles, as an earlier native bake wrote one
+    if (url.endsWith('tile-index.json')) return Response.json([[-3, 0], [-2, 1], [-1, 0]])
+    return new Response(listing)
   })
-  assert.deepEqual(requests, [['grid/135/tile-index.json', { cache: 'no-store' }]])
-  assert.deepEqual(tiles.map(t => t.file), ['2_-1.city.parquet', '-1_0.city.parquet', '1_0.city.parquet'])
-  assert.equal(tiles[1].terrainFile, '-1_0.terrain.parquet')
-  for (const bad of [[], {}, [null], [[1]], [[0, 1, 2]], [[1, 2], [1, 2]], [['../x', 0]], [[0, 1.2]], [[0, 2 ** 31]], [[-2147483649, 0]]]) {
-    assert.equal(tilesOfIndex(bad), null)
-  }
-})
-
-test('old, unreadable and malformed indexes fall back to the folder and propagate listing errors', async () => {
-  for (const request of [() => Response.error(), () => { throw Error('offline') }, () => new Response('<html>'), () => Response.json([[1, 2], [3]])]) {
-    const tiles = await discoverTiles('tiles/', async url => url === 'tiles/'
-      ? new Response('<a href="-1_2.city.parquet">file</a>') : request())
-    assert.deepEqual(tiles, [{ i: -1, j: 2, file: '-1_2.city.parquet', terrainFile: '-1_2.terrain.parquet' }])
-  }
+  assert.deepEqual(requests, ['grid/135/'])
+  assert.equal(tiles.length, 10)
+  assert.deepEqual(tiles.map(t => t.file).sort(), [...names].sort())
+  assert.equal(tiles.find(t => t.i === -1).terrainFile, '-1_0.terrain.parquet')
   await assert.rejects(discoverTiles('tiles/', async () => new Response('', { status: 403 })), /HTTP 403/)
 })
 

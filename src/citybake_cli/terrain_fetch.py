@@ -486,6 +486,16 @@ def _fetch_mapterhorn(run: _Run, area: Area, region: Region, provider: Provider)
             f"{area.key}: Mapterhorn z{wanted[0].zoom}: {len(got)} tiles, {len(missing)} absent"
         )
         parents = {(m.zoom - 1, m.x // 2, m.y // 2) for m in missing if m.zoom > provider.min_zoom}
+        # the coarser tiles under the stored tiles that share an edge or a corner with an
+        # absent one, so that a point of a stored tile within half a pixel of the absent one
+        # finds its four pixels at the coarser zoom
+        gaps = {(m.x, m.y) for m in missing}
+        parents |= {
+            (t["zoom"] - 1, t["x"] // 2, t["y"] // 2)
+            for t in got
+            if t["zoom"] > provider.min_zoom
+            and any((t["x"] + dx, t["y"] + dy) in gaps for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+        }
         if any(m.zoom == provider.min_zoom for m in missing):
             first = next(m for m in missing if m.zoom == provider.min_zoom)
             raise CliError(

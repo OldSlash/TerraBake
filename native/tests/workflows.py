@@ -106,7 +106,9 @@ def world(base):
     assert run(*job)["baked"] == 0
     assert run(*job, "--again", "--workers", "2")["baked"] == 2
     next((native / "world/baked").rglob("*.city.parquet")).unlink()
-    assert run(*job)["baked"] == 1
+    # a marked piece is not read again unless asked
+    assert run(*job)["baked"] == 0
+    assert run(*job, "--recheck")["baked"] == 1
     tile = next(
         p
         for p in (native / "world/baked").rglob("*.city.parquet")
@@ -115,10 +117,10 @@ def world(base):
     source = tile.with_name(tile.name.replace(".city.", ".sources."))
     original, companion = tile.read_bytes(), source.read_bytes()
     source.unlink()
-    assert run(*job, "--keep-raw")["baked"] == 1
+    assert run(*job, "--keep-raw", "--recheck")["baked"] == 1
     assert source.read_bytes() == companion
     source.write_bytes(b"invalid parquet")
-    assert run(*job, "--keep-raw")["baked"] == 1
+    assert run(*job, "--keep-raw", "--recheck")["baked"] == 1
     assert source.read_bytes() == companion
     offset = json.loads(pq.read_metadata(tile).metadata[b"citymap"])["row_groups"][0]["start"]
     damaged = bytearray(original)
@@ -127,7 +129,7 @@ def world(base):
     raw = next((native / "world/raw").glob("trial-*/*/building.parquet"))
     content = raw.read_bytes()
     raw.unlink()
-    run(*job, fail=True)
+    run(*job, "--recheck", fail=True)
     assert (raw.parent / "manifest.json").exists() and tile.read_bytes() == damaged
     raw.write_bytes(content)
     assert run(*job)["baked"] == 1

@@ -452,9 +452,11 @@ impl Chunk<'_> {
         {
             r.zs.push((v * 10.).round() as i32);
         }
+        let at = g.forward([shape.get_x()?, shape.get_y()?]);
+        check_range([at], scale)?;
         r.parts.push(Part {
             role: if layer == 11 { 3 } else { 0 },
-            pts: vec![quant(g.forward([shape.get_x()?, shape.get_y()?]), scale)],
+            pts: vec![quant(at, scale)],
         });
         r.store(self.tiles, g.n);
 
@@ -486,6 +488,7 @@ impl Chunk<'_> {
                 .into_iter()
                 .map(|p| g.forward(p))
                 .collect::<Vec<_>>();
+            check_range(pts.iter().copied(), g.unit.recip())?;
             along.extend(lines::finish(&mut r, &pts, &[], g, tol, 0.).0);
         }
         if layer == 11 {
@@ -510,6 +513,10 @@ impl Chunk<'_> {
             (0., 0.)
         };
         let polys = projected(shape, g, min, hole)?;
+        for p in &polys {
+            // the outer ring holds every vertex of the polygon in its range
+            check_range(coords(&p.get_exterior_ring()?)?, scale)?;
+        }
         if polys.is_empty() {
             self.stats
                 .replace_reason("below minimum area or invalid geometry");
@@ -561,6 +568,13 @@ impl Chunk<'_> {
         Ok(())
     }
 }
+/// The box in degrees that the rows of the tiles `lo` to `hi` widened by `pad` metres are read
+/// from: the box of the rectangle's border taken at steps of 100 m, as the fetch takes its
+/// region. The rectangle's edges are curves in degrees; the box of its four corners ends
+/// short of the edge on the side of the pole, the more so the wider the rectangle.
+pub fn read_box(g: &Grid, lo: Q, hi: Q, pad: f64) -> acquire::Box4 {
+    acquire::border(g, g.extent(lo, hi, pad), 100.)
+}
 pub fn run(
     files: &[(&str, PathBuf)],
     tiles: &mut Tiles,
@@ -586,7 +600,7 @@ pub fn run(
         } else {
             10.
         };
-        let [w, south, e, north] = g.bbox(g.extent(lo, hi, pad));
+        let [w, south, e, north] = read_box(g, lo, hi, pad);
         let reader = Reader::try_new(fs::File::open(path)?)?;
         let mut names = vec!["geometry_wkb", "id", "subtype", "sources", "bbox"];
         if *ty != "land_cover" {

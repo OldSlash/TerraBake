@@ -6,20 +6,11 @@
 // server's root, or full. Every link written is the folder link with a name appended, so
 // the viewer adds no host, port or path of its own.
 
-import { isSetLink, tilesOfIndex, tilesOfListing } from './tiles.js'
+import { isSetLink, tilesOfListing } from './tiles.js'
 
-/** A missing or malformed optional index falls back to the legacy folder list.
- * Once selected, each tile is read and checked by the normal tile loader. */
+/** The tiles of a set's or a strip's folder, from the folder's listing: the city files it
+ * holds are the tiles. Each tile is then read and checked by the tile loader. */
 export async function discoverTiles (folder, request) {
-  try {
-    const response = await request(folder + 'tile-index.json', { cache: 'no-store' })
-    if (response.ok) {
-      const tiles = tilesOfIndex(await response.json())
-      if (tiles) return tiles
-    }
-  } catch {
-    // Older servers may not serve JSON here.
-  }
   let answer
   try {
     answer = await request(folder)

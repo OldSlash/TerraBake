@@ -157,6 +157,16 @@ def test_bundled_components_are_listed() -> None:
     assert len(geos) == 1
     assert geos[0]["licence"] == "LGPL-2.1-only"
     assert "replace" in geos[0]["duties"]
+    # the native baker's use of the same library file, with the same duties
+    native = [
+        b
+        for b in bundled
+        if b["package"] == "citybake-native" and b["component"].startswith("GEOS")
+    ]
+    assert len(native) == 1
+    assert native[0]["licence"] == "LGPL-2.1-only"
+    assert "replace" in native[0]["duties"] and "LGPL-2.1 text" in native[0]["duties"]
+    assert "reader" in native[0]["reason"]
     for entry in bundled:
         assert entry["licence"] and entry["reason"]
 

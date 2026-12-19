@@ -16,7 +16,9 @@ from __future__ import annotations
 import functools
 import ipaddress
 import json
+import socket
 import sys
+import time
 import traceback
 from collections.abc import Mapping, Sequence
 from http import HTTPStatus
@@ -46,6 +48,8 @@ from citymap import CitymapError
 LOOPBACK_NAMES = ("localhost", "127.0.0.1", "[::1]")
 AREA_KEYS = ("name", "box", "anchor", "size_m", "polygon")
 MAX_BODY = 2_000_000
+# seconds a closing connection reads and drops what the client still sends
+LINGER_S = 2.0
 
 
 class ApiError(Exception):
@@ -658,6 +662,22 @@ class BakeServer(ThreadingHTTPServer):
         self.api = api
         handler = functools.partial(Handler, directory=str(root))
         super().__init__(address, handler)
+
+    def shutdown_request(self, request: Any) -> None:
+        """Close a connection without losing the answer. Closing a socket that still holds
+        unread bytes of the request (the body of a refused request, of an unknown route, or
+        one larger than allowed) resets the connection, and the client may get the reset
+        before the answer. So the sending side is shut first, and what the client still
+        sends is read and dropped until it closes the connection, for at most `LINGER_S`."""
+        try:
+            request.shutdown(socket.SHUT_WR)
+            request.settimeout(LINGER_S)
+            deadline = time.monotonic() + LINGER_S
+            while time.monotonic() < deadline and request.recv(65536):
+                pass
+        except OSError:
+            pass
+        self.close_request(request)
 
 
 def serve(

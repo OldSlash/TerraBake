@@ -251,14 +251,14 @@ def test_progress_printed(source: dict[str, Any], tmp_path: Path) -> None:
     world_dir = make_world(tmp_path / "data", source)
     lines: list[str] = []
     totals = run_plan("w", world_dir=world_dir, pieces=1, log=lines.append)
-    assert totals == {"tiles": 6, "done": 3, "baked": 3, "pieces_done": 1}
+    assert totals == {"tiles": 6, "done": 3, "baked": 3, "pieces_done": 1, "pieces_skipped": 0}
     assert any("plan 3 of 6 tiles done, 3 left" in line for line in lines)
     lines.clear()
     totals = run_plan("w", world_dir=world_dir, log=lines.append)
-    assert totals == {"tiles": 6, "done": 6, "baked": 3, "pieces_done": 2}
+    assert totals == {"tiles": 6, "done": 6, "baked": 3, "pieces_done": 2, "pieces_skipped": 1}
     assert any("plan 6 of 6 tiles done, 0 left" in line for line in lines)
     totals = run_plan("w", world_dir=world_dir, log=quiet)
-    assert totals == {"tiles": 6, "done": 6, "baked": 0, "pieces_done": 2}
+    assert totals == {"tiles": 6, "done": 6, "baked": 0, "pieces_done": 2, "pieces_skipped": 2}
     assert grid_files(world_dir / "baked") == source["files"]
 
 
@@ -465,6 +465,55 @@ def test_deleted_tile(source: dict[str, Any], tmp_path: Path) -> None:
     assert raw_left(world_dir) == []
 
 
+def test_marked_piece_skipped(
+    source: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Scenario: Marked piece skipped. A tile of a marked piece is deleted: a run started
+    again reads and writes nothing of the piece; with `recheck` the marker is removed, the
+    tile is baked again with the bytes it had and the piece is marked again."""
+    import citybake_cli.world as world_module
+
+    world_dir = make_world(tmp_path / "data", source)
+    run_plan("w", world_dir=world_dir, log=quiet)
+    folder = plan_folder(world_dir, "w")
+    markers = {p.name: p.read_bytes() for p in (folder / DONE).iterdir()}
+    city = city_path(world_dir / "baked", TILES[0])
+    city.unlink()
+    read: list[Any] = []
+    real = world_module.done_tiles
+
+    def done_(tiles: Any, *args: Any) -> Any:
+        read.append(sorted(tiles))
+        return real(tiles, *args)
+
+    monkeypatch.setattr(world_module, "done_tiles", done_)
+    calls = counted(monkeypatch)
+    totals = run_plan("w", world_dir=world_dir, log=quiet)
+    assert totals == {"tiles": 6, "done": 6, "baked": 0, "pieces_done": 2, "pieces_skipped": 2}
+    assert read == [] and calls["fetch"] == [] and calls["bake"] == []
+    assert not city.exists()
+    totals = run_plan("w", world_dir=world_dir, log=quiet, recheck=True)
+    assert totals["baked"] == 1 and totals["pieces_skipped"] == 0
+    assert len(read) == 3  # both pieces read, the repaired one again after its bake
+    assert grid_files(world_dir / "baked") == source["files"]
+    assert {p.name: p.read_bytes() for p in (folder / DONE).iterdir()} == markers
+    assert raw_left(world_dir) == []
+
+
+def test_recheck_of_a_finished_plan(source: dict[str, Any], tmp_path: Path) -> None:
+    """Scenario: Nothing wrong. A finished plan run with `recheck` reads every tile, bakes
+    none, and leaves every marker as it was."""
+    world_dir = make_world(tmp_path / "data", source)
+    run_plan("w", world_dir=world_dir, log=quiet)
+    folder = plan_folder(world_dir, "w")
+    before = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in (folder / DONE).iterdir()}
+    totals = run_plan("w", world_dir=world_dir, log=quiet, recheck=True)
+    assert totals == {"tiles": 6, "done": 6, "baked": 0, "pieces_done": 2, "pieces_skipped": 0}
+    after = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in (folder / DONE).iterdir()}
+    assert after == before and len(after) == 2
+    assert grid_files(world_dir / "baked") == source["files"]
+
+
 def test_baked_again_from_the_same_release(source: dict[str, Any], tmp_path: Path) -> None:
     """A plan of tiles the grid holds from the same release is done at once; run with
     `again` it bakes them anew, with the bytes they had and every other tile unchanged."""
@@ -532,6 +581,18 @@ def test_second_run_of_one_data_folder_refused(tmp_path: Path) -> None:
     hold_run_lock(world)  # free again once the other lets go
 
 
+def test_native_only_field_stops_the_run_before_any_fetch(
+    source: dict[str, Any], tmp_path: Path
+) -> None:
+    from citybake.errors import CitybakeError
+
+    w = make_world(tmp_path / "names", source)
+    settings_file(plan_folder(w, "w") / "bake.toml", extras={"building_names": True})
+    with pytest.raises(CitybakeError, match=r"extras\.building_names.*native baker"):
+        run_plan("w", world_dir=w, log=quiet)
+    assert not (w / "raw").exists() and not (w / "baked").exists()
+
+
 def test_marked_extras_resume_and_publish(source: dict[str, Any], tmp_path: Path) -> None:
     from tools.publish import publish
 
@@ -549,10 +610,12 @@ def test_marked_extras_resume_and_publish(source: dict[str, Any], tmp_path: Path
     root = tmp_path / "snapshots"
     with pytest.raises(CliError):
         publish(root, "world1", world=w, plan="w")
-    assert run_plan("w", world_dir=w, log=quiet)["baked"] == 1
+    # marked pieces are not read without `recheck`
+    assert run_plan("w", world_dir=w, log=quiet)["baked"] == 0
+    assert run_plan("w", world_dir=w, log=quiet, recheck=True)["baked"] == 1
     assert companions[0].read_bytes() == original
     settings_file(bake, tiles={"chunk": 1}, extras={"street_names": True, "facade_material": True})
-    assert run_plan("w", world_dir=w, log=quiet)["baked"] == 6
+    assert run_plan("w", world_dir=w, log=quiet, recheck=True)["baked"] == 6
     tile = companions[0].with_name(companions[0].name.replace(".extras.", ".city."))
     assert read_extras(read_city(tile).header, companions[0])["available"] == [
         "street_names",
@@ -564,7 +627,7 @@ def test_marked_extras_resume_and_publish(source: dict[str, Any], tmp_path: Path
     assert (w / "baked/grid/set.json").read_bytes() == inventory
     assert "tiles" not in json.loads(inventory)
     settings_file(bake, tiles={"chunk": 1})
-    assert run_plan("w", world_dir=w, log=quiet)["baked"] == 0
+    assert run_plan("w", world_dir=w, log=quiet, recheck=True)["baked"] == 0
 
     # The outer ends of the bridge are open. Move its shared interior cut.
     from citymap import city_bytes

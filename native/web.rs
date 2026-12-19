@@ -90,30 +90,116 @@ pub fn leaf(s: &str) -> Result<&str> {
     );
     Ok(s)
 }
-pub fn staging(dir: &Path) -> Result<tempfile::TempDir> {
-    let root = dir.parent().context("missing parent")?;
+/// Hold `.<name>.lock` beside `dest` exclusively, `name` being the last part of `dest`. The
+/// operating system drops the lock when the process ends, however it ends.
+pub fn hold(dest: &Path) -> Result<(PathBuf, fs::File)> {
+    let root = dest.parent().context("missing parent")?;
+    let name = dest
+        .file_name()
+        .and_then(|s| s.to_str())
+        .context("invalid staging name")?;
     fs::create_dir_all(root)?;
-    Ok(tempfile::Builder::new()
-        .prefix(".partial-")
-        .tempdir_in(root)?)
+    let lock = root.join(format!(".{name}.lock"));
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .read(true)
+        .open(&lock)
+        .with_context(|| format!("another process is writing {}", dest.display()))?;
+    fs2::FileExt::try_lock_exclusive(&file)
+        .with_context(|| format!("another process is writing {}", dest.display()))?;
+    Ok((lock, file))
 }
-pub fn publish(tmp: tempfile::TempDir, dir: &Path) -> Result<()> {
-    let backup = staging(dir)?;
-    let old = backup.path().join("old");
+fn remove(path: &Path) -> std::io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.is_dir() => fs::remove_dir_all(path),
+        Ok(_) => fs::remove_file(path),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+/// A folder staged beside its destination under a name fixed by what it stages,
+/// `.<name>.partial`, while this process holds `.<name>.lock`. Holding the lock proves that no
+/// live process owns a folder of that name, so a leftover of a stopped run is removed first;
+/// a destination a stopped publication moved to `.<name>.old` is put back. The folder (unless
+/// published or kept) and the lock file are removed when the value is dropped.
+pub struct Staging {
+    path: PathBuf,
+    old: PathBuf,
+    lock: PathBuf,
+    _file: fs::File,
+    keep: bool,
+}
+impl Staging {
+    pub fn new(dest: &Path) -> Result<Self> {
+        let (lock, file) = hold(dest)?;
+        let name = dest.file_name().unwrap().to_string_lossy();
+        let root = dest.parent().unwrap();
+        let path = root.join(format!(".{name}.partial"));
+        let old = root.join(format!(".{name}.old"));
+        remove(&path)?;
+        if fs::symlink_metadata(&old).is_ok() {
+            if fs::symlink_metadata(dest).is_err() {
+                fs::rename(&old, dest)?
+            } else {
+                remove(&old)?
+            }
+        }
+        fs::create_dir(&path)?;
+        Ok(Self {
+            path,
+            old,
+            lock,
+            _file: file,
+            keep: false,
+        })
+    }
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+    /// Leave the staged folder on the disk when this value is dropped.
+    pub fn retain(&mut self) {
+        self.keep = true
+    }
+}
+impl Drop for Staging {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = remove(&self.path);
+        }
+        let _ = fs::remove_file(&self.lock);
+    }
+}
+pub fn staging(dir: &Path) -> Result<Staging> {
+    Staging::new(dir)
+}
+pub fn publish(mut tmp: Staging, dir: &Path) -> Result<()> {
+    let old = tmp.old.clone();
     if dir.exists() {
         ensure!(dir.is_dir() && !dir.is_symlink(), "unexpected destination");
         fs::rename(dir, &old)?
     }
     if let Err(e) = fs::rename(tmp.path(), dir) {
         if old.exists() && fs::rename(&old, dir).is_err() {
-            bail!(
-                "restore previous data from {} after {e}",
-                backup.keep().display()
-            )
+            tmp.retain();
+            bail!("restore previous data from {} after {e}", old.display())
         }
         return Err(e.into());
     }
+    remove(&old)?;
     Ok(())
+}
+/// Seconds to connect when `timeouts.s3_connect_s` is 0.
+pub const CONNECT_S: f64 = 30.;
+/// Seconds to wait for the next data of a response when `timeouts.s3_request_s` is 0. The
+/// limit is per read, so a long download whose data keeps arriving is not cut.
+pub const WAIT_S: f64 = 120.;
+fn client(connect: Duration, wait: Duration) -> Result<Client> {
+    Ok(Client::builder()
+        .user_agent(concat!("citybake-native/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(connect)
+        .read_timeout(wait)
+        .build()?)
 }
 pub struct Reply {
     pub bytes: bytes::Bytes,
@@ -173,12 +259,16 @@ impl<'a> Web<'a> {
                 "invalid timeout"
             )
         }
-        let mut builder =
-            Client::builder().user_agent(concat!("citybake-native/", env!("CARGO_PKG_VERSION")));
-        let connect = num(&cfg["timeouts"]["s3_connect_s"])?;
-        if connect > 0. {
-            builder = builder.connect_timeout(Duration::from_secs_f64(connect))
-        }
+        // 0 means the baker's own limits, never none: a client without them waits on a
+        // stalled peer for ever.
+        let limit = |key: &str, own: f64| -> Result<Duration> {
+            let v = num(&cfg["timeouts"][key])?;
+            Ok(Duration::from_secs_f64(if v > 0. { v } else { own }))
+        };
+        let client = client(
+            limit("s3_connect_s", CONNECT_S)?,
+            limit("s3_request_s", WAIT_S)?,
+        )?;
         Ok(Self {
             cache: if args.command == "world" {
                 args.data_dir.join("world")
@@ -189,7 +279,7 @@ impl<'a> Web<'a> {
             hits: AtomicU64::new(0),
             footer: AtomicU64::new(0),
             groups: AtomicU64::new(0),
-            client: builder.build()?,
+            client,
             runtime: tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?,
@@ -470,4 +560,141 @@ pub fn basemap(args: &Args, cancel: &AtomicBool) -> Result<Value> {
     check(cancel)?;
     publish(tmp, &dir)?;
     Ok(m)
+}
+
+#[test]
+fn staging_under_a_fixed_name_behind_a_lock() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let dest = root.path().join("2026-01-01");
+    let names = || -> Result<Vec<String>> {
+        let mut v = fs::read_dir(root.path())?
+            .map(|e| Ok(e?.file_name().to_string_lossy().into_owned()))
+            .collect::<Result<Vec<_>>>()?;
+        v.sort();
+        Ok(v)
+    };
+    // leftovers of a killed run: a partial folder, and the old destination moved aside
+    fs::create_dir_all(root.path().join(".2026-01-01.partial/tiles"))?;
+    fs::create_dir(root.path().join(".2026-01-01.old"))?;
+    fs::write(root.path().join(".2026-01-01.old/manifest.json"), b"old")?;
+    fs::write(root.path().join(".2026-01-01.lock"), b"")?;
+    let first = staging(&dest)?;
+    assert_eq!(fs::read(dest.join("manifest.json"))?, b"old");
+    assert_eq!(fs::read_dir(first.path())?.count(), 0);
+    let second = staging(&dest).err().context("a second writer must stop")?;
+    assert!(format!("{second:#}").contains("another process is writing"));
+    fs::write(first.path().join("manifest.json"), b"new")?;
+    publish(first, &dest)?;
+    assert_eq!(fs::read(dest.join("manifest.json"))?, b"new");
+    assert_eq!(names()?, ["2026-01-01"]);
+    drop(staging(&dest)?);
+    assert_eq!(names()?, ["2026-01-01"]);
+    Ok(())
+}
+
+#[cfg(test)]
+mod limits {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+
+    const LIMIT: Duration = Duration::from_millis(400);
+
+    /// A server on a loopback port that answers `connections` connections with `answer` and
+    /// returns how many it accepted.
+    fn server(
+        connections: usize,
+        answer: fn(TcpStream),
+    ) -> Result<(String, std::thread::JoinHandle<usize>)> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}/part.parquet", listener.local_addr()?);
+        let handle = std::thread::spawn(move || {
+            let mut n = 0;
+            for stream in listener.incoming().take(connections) {
+                let mut stream = stream.unwrap();
+                let mut seen = vec![];
+                let mut b = [0u8; 1024];
+                while !seen.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let k = stream.read(&mut b).unwrap();
+                    if k == 0 {
+                        break;
+                    }
+                    seen.extend_from_slice(&b[..k]);
+                }
+                n += 1;
+                std::thread::spawn(move || answer(stream));
+            }
+            n
+        });
+        Ok((url, handle))
+    }
+
+    fn web(cancel: &AtomicBool) -> Result<Web<'_>> {
+        let args = Args::try_parse_from(["citybake-rs", "fetch", "kamikochi"])?;
+        let mut web = Web::new(&args, cancel)?;
+        web.cfg["retries"] =
+            json!({"client_attempts":2,"type_retries":1,"catalog_retries":0,"pauses_s":[0]});
+        web.client = client(LIMIT, LIMIT)?;
+        Ok(web)
+    }
+
+    #[test]
+    fn shipped_settings_give_the_own_limits() -> Result<()> {
+        let cfg: Value = toml::from_str(include_str!("../fetch.toml"))?;
+        assert_eq!(cfg["timeouts"]["s3_connect_s"], 0);
+        assert_eq!(cfg["timeouts"]["s3_request_s"], 0);
+        assert_eq!((CONNECT_S, WAIT_S), (30., 120.));
+        Ok(())
+    }
+
+    #[test]
+    fn stalled_peer_ends_each_attempt_at_the_limit() -> Result<()> {
+        // Accept the range request, send nothing, hold the connection open.
+        let (url, accepted) = server(4, |s| {
+            std::thread::sleep(Duration::from_secs(5));
+            drop(s)
+        })?;
+        let cancel = AtomicBool::new(false);
+        let web = web(&cancel)?;
+        let start = Instant::now();
+        let e = web
+            .get(&url, "Parquet range", 0., Some((0, 99)))
+            .err()
+            .context("a stalled request must fail")?;
+        let took = start.elapsed();
+        let log = web.retries();
+        println!("{e:#} after {took:?}; retries {log}");
+        assert_eq!(e.to_string(), "Parquet range");
+        assert!(format!("{e:#}").contains("timed out"));
+        // two attempts per read, one read again: four attempts, three of them retried
+        assert_eq!(accepted.join().unwrap(), 4);
+        let log = log.as_array().unwrap();
+        assert_eq!(log.len(), 3);
+        assert!(log.iter().all(|v| v["type"] == "Parquet range"));
+        assert!(took >= LIMIT * 4 && took < LIMIT * 4 + Duration::from_secs(3));
+        Ok(())
+    }
+
+    #[test]
+    fn steady_download_longer_than_the_limit_is_not_cut() -> Result<()> {
+        // 40 pieces of 25 bytes, one every tenth of the limit: four limits in all.
+        let (url, accepted) = server(1, |mut s| {
+            s.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Length: 1000\r\nContent-Range: bytes 0-999/1000\r\n\r\n").unwrap();
+            for _ in 0..40 {
+                std::thread::sleep(LIMIT / 10);
+                s.write_all(&[7u8; 25]).unwrap();
+            }
+        })?;
+        let cancel = AtomicBool::new(false);
+        let web = web(&cancel)?;
+        let start = Instant::now();
+        let r = web.get(&url, "Parquet range", 0., Some((0, 999)))?;
+        let took = start.elapsed();
+        println!("{} bytes in {took:?}", r.bytes.len());
+        assert_eq!(r.bytes.len(), 1000);
+        assert!(took > LIMIT * 3);
+        assert_eq!(web.retries(), json!([]));
+        assert_eq!(accepted.join().unwrap(), 1);
+        Ok(())
+    }
 }

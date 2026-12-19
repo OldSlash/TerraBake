@@ -271,3 +271,37 @@ pub fn put_preset(data: &Path, key: &str, body: &Value) -> Result<Value> {
     atomic(&path, toml::to_string(&v)?.as_bytes())?;
     preset(data, key)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The path and help text of every bake setting of a description, in its order.
+    fn bake_texts(description: &Value) -> Vec<(String, String)> {
+        description["files"]["bake"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| {
+                let text = |k: &str| f[k].as_str().unwrap().to_owned();
+                (text("path"), text("help"))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn bake_settings_described_as_the_reference_describes_them() -> Result<()> {
+        let reference: Value =
+            serde_json::from_str(include_str!("../../testdata/viewer/settings.json"))?;
+        assert_eq!(bake_texts(&describe()?), bake_texts(&reference));
+        Ok(())
+    }
+
+    #[test]
+    fn run_request_sets_an_extras_key_both_bakers_bake() -> Result<()> {
+        let body = json!({"changes": {"bake.extras.street_names": true}});
+        let (config, _) = resolve(Path::new("data"), &body, false)?;
+        assert_eq!(config["bake"]["extras"]["street_names"], true);
+        Ok(())
+    }
+}

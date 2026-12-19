@@ -27,11 +27,12 @@ The plan (`data/world/plans/<name>/`):
   (the piece's `tiles`), `catalog.json` naming the release (every fetch of the run reads
   it, so a newer release is not taken), the bake settings `bake.toml` and `summary.txt`.
 
-The run checks every piece, including pieces with markers. It verifies each tile,
-source table and requested companion before skipping a tile or clearing raw data.
-When files are missing, it checks disk space, reuses a complete piece fetch if
-available and bakes only missing tiles. It cleans up the active raw release and
-writes a marker after verification.
+The run skips a piece whose marker names the plan's release without reading its tiles;
+`--recheck` checks marked pieces too and removes the marker of one holding a tile that is
+not done. In a piece without a marker it verifies each tile, source table and requested
+companion before skipping a tile or clearing raw data. When files are missing, it checks
+disk space, reuses a complete piece fetch if available and bakes only missing tiles. It
+cleans up the active raw release and writes a marker after verification.
 """
 
 from __future__ import annotations
@@ -59,7 +60,7 @@ import pyarrow.parquet as pq
 import shapely
 from shapely.geometry import shape
 
-from citybake.settings import BakeSettings
+from citybake.settings import BakeSettings, check_reference_extras
 from citybake.tiles.grid import FIRST_STRIP, LAST_STRIP, TileGrid, strip_of, tiles_of_outline
 from citybake_cli import __version__
 from citybake_cli.areas import Area, area_from_mapping, area_tiles
@@ -1010,11 +1011,15 @@ def run_plan(
     log: Callable[[str], None] = print,
     disk_free: Callable[[Path], int] | None = None,
     again: bool = False,
+    recheck: bool = False,
 ) -> dict[str, Any]:
-    """Run the plan `name`; return what was done. With `again` every tile of the plan is
-    baked again although the grid holds it from the plan's release, settings and tool
-    version, and the plan's markers are cleared first; a run with `again` stopped and
-    started again with it bakes its tiles from the start."""
+    """Run the plan `name`; return what was done. A piece whose marker names the plan's
+    release counts as done without a tile of it being read. With `recheck` the tiles of
+    marked pieces are checked as the others are, and the marker of a piece holding a tile
+    that is not done is removed. With `again` every tile of the plan is baked again although
+    the grid holds it from the plan's release, settings and tool version, and the plan's
+    markers are cleared first; a run with `again` stopped and started again with it bakes its
+    tiles from the start."""
     from citybake_cli.bake import load_attribution
     from citybake_cli.fetch import fetch
     from citybake_cli.tile_bake import bake_area
@@ -1026,6 +1031,7 @@ def run_plan(
     folder = plan_folder(world_dir, name)
     world = world_settings_from(_toml_tables(plan["world"]), f"plan {name}")
     bake = plan_bake_settings((folder / BAKE).read_text(encoding="utf-8"), world)
+    check_reference_extras(bake)  # before any piece is fetched
     release = str(plan["release"])
     baked = baked if baked is not None else world_dir / BAKED
     fetch_settings = fetch_settings or FetchSettings()
@@ -1035,7 +1041,13 @@ def run_plan(
         for path in sorted((folder / DONE).glob("*")) if (folder / DONE).is_dir() else []:
             path.unlink()
     worked = 0
-    totals = {"tiles": int(plan["tiles"]), "done": 0, "baked": 0, "pieces_done": 0}
+    totals = {
+        "tiles": int(plan["tiles"]),
+        "done": 0,
+        "baked": 0,
+        "pieces_done": 0,
+        "pieces_skipped": 0,
+    }
     for entry in plan["pieces"]:
         key = str(entry["key"])
         marker = folder / DONE / key
@@ -1046,8 +1058,20 @@ def run_plan(
         )
         assert area.tiles is not None
         tiles = list(area.tiles)
+        # A marker naming the release was written after every tile of the piece passed the
+        # full check: the piece counts as done and no tile of it is read.
+        marked = marker.is_file() and marker.read_text(encoding="utf-8").strip() == release
+        if marked and not recheck:
+            totals["done"] += len(tiles)
+            totals["pieces_done"] += 1
+            totals["pieces_skipped"] += 1
+            log(f"{key}: marked done, not read")
+            continue
         done = set() if again else done_tiles(tiles, baked, release, bake)
         left = len(tiles) - len(done)
+        if marked and left:
+            marker.unlink()
+            marked = False
         if left and pieces is not None and worked >= pieces:
             break
         log(f"{key}: {len(done)} of {len(tiles)} tiles done")
@@ -1121,8 +1145,9 @@ def run_plan(
             shutil.rmtree(active)
             if not any(raw_area.iterdir()):
                 raw_area.rmdir()
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text(release + "\n", encoding="utf-8", newline="\n")
+        if not marked:
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text(release + "\n", encoding="utf-8", newline="\n")
         totals["done"] += len(tiles)
         totals["pieces_done"] += 1
         log(

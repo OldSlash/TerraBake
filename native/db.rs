@@ -50,7 +50,7 @@ impl Drop for Chunk {
 pub struct Db {
     db: Handle,
     con: Handle,
-    tmp: tempfile::TempDir,
+    tmp: PathBuf,
 }
 impl Drop for Db {
     fn drop(&mut self) {
@@ -63,6 +63,7 @@ impl Drop for Db {
                 duckdb_close(&mut self.db)
             }
         }
+        let _ = fs::remove_dir_all(&self.tmp);
     }
 }
 pub fn quote(path: &Path) -> String {
@@ -74,13 +75,18 @@ pub fn quote(path: &Path) -> String {
     )
 }
 impl Db {
-    pub fn new(data: &Path, workers: usize) -> Result<Self> {
-        let work = data.join("duckdb");
-        fs::create_dir_all(&work)?;
+    /// `work` is the folder for spill files, named by the caller after what it works on and
+    /// held by its lock; a leftover of a stopped run is removed, and the folder is removed
+    /// when the database is dropped.
+    pub fn new(work: &Path, workers: usize) -> Result<Self> {
+        if work.exists() {
+            fs::remove_dir_all(work)?;
+        }
+        fs::create_dir_all(work)?;
         let mut d = Self {
             db: std::ptr::null_mut(),
             con: std::ptr::null_mut(),
-            tmp: tempfile::tempdir_in(work)?,
+            tmp: work.to_owned(),
         };
         // SAFETY: null selects an in-memory database. Out pointers refer to live handles.
         unsafe {
@@ -90,7 +96,7 @@ impl Db {
                 "cannot open DuckDB"
             )
         }
-        d.exec(&format!("SET threads={workers}; SET memory_limit='768MB'; SET temp_directory={}; SET autoinstall_known_extensions=false; SET autoload_known_extensions=false;",quote(d.tmp.path())))?;
+        d.exec(&format!("SET threads={workers}; SET memory_limit='768MB'; SET temp_directory={}; SET autoinstall_known_extensions=false; SET autoload_known_extensions=false;",quote(&d.tmp)))?;
         Ok(d)
     }
     pub fn version(&self) -> String {

@@ -127,6 +127,19 @@ library file that the receiver can replace; and the terms given to the receiver 
 changing the work for their own use and reverse engineering to debug such changes."""
 
 [[bundled]]
+package = "citybake-native"
+component = "GEOS 3.14.1 (geos-*.dll and geos_c-*.dll beside citybake-rs.exe, the same files as in shapely.libs)"
+licence = "LGPL-2.1-only"
+reason = """The same exception as GEOS inside Shapely, used the same way: the native baker calls
+GEOS through its C interface as a separate library file, taken unchanged from the Shapely wheel.
+The reader and a game that holds the reader alone hold no GEOS."""
+duties = """The duties of GEOS inside Shapely: whenever the native baker's package is handed on, the
+LGPL-2.1 text goes with it (licenses/LICENSE_GEOS); the GEOS version and the place of its source
+(https://libgeos.org) are named; GEOS stays a separate library file that the receiver can
+replace; and the terms given to the receiver allow changing the work for their own use and
+reverse engineering to debug such changes."""
+
+[[bundled]]
 package = "numpy"
 component = "parts of NumPy's own source (libdivide, pocketfft, random generators, highway and others)"
 licence = "0BSD, MIT, Zlib, CC0-1.0"

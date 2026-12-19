@@ -1,5 +1,5 @@
-// Tile sets in the viewer: the set.json of a set, the tiles named by its index or folder
-// listing and chosen for the camera, the scene origin, the check of each tile by its own
+// Tile sets in the viewer: the set.json of a set, the tiles named by its folder listing and
+// chosen for the camera, the scene origin, the check of each tile by its own
 // header, the layers of the loaded tiles merged into one layer per name (the pieces of cut
 // lines joined as the join of the bake joins them), one order of drawing, the credit of the
 // loaded tiles and the lines of their borders. No browser API is used, so the same code is
@@ -89,22 +89,6 @@ export function tilesOfListing (listing, folder = 'the tile folder') {
     if (place) tiles.push({ ...place, file: map.file, terrainFile: `${map.name}.terrain.parquet` })
   }
   if (!tiles.length) throw new SetError(`the folder ${folder} holds no city tiles; bake them with \`citybake bake\``)
-  return tiles.sort((a, b) => a.j - b.j || a.i - b.i)
-}
-
-/** An index supplies coordinates only. Never use paths from an index. */
-export function tilesOfIndex (pairs) {
-  if (!Array.isArray(pairs) || !pairs.length) return null
-  const seen = new Set()
-  const tiles = []
-  for (const pair of pairs) {
-    if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(n => Number.isInteger(n) && n >= -2147483648 && n <= 2147483647)) return null
-    const [i, j] = pair
-    const name = `${i}_${j}`
-    if (seen.has(name)) return null
-    seen.add(name)
-    tiles.push({ i, j, file: name + '.city.parquet', terrainFile: name + '.terrain.parquet' })
-  }
   return tiles.sort((a, b) => a.j - b.j || a.i - b.i)
 }
 

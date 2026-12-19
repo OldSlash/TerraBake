@@ -12,8 +12,13 @@ int32_t wm_verify_city(const uint8_t* data, size_t length);
 int32_t wm_snapshot(const uint8_t* manifest, size_t length, const uint8_t* id, size_t id_length);
 /* All inputs copied before return. path selects UTF-8 paths (1) or buffers (0).
  * Layer code k uses bit k-1. Zero reads metadata. A zero handle means failure.
+ * WM_HEADER_FACTS in the mask (here, in wm_start_notify, wm_snapshot_read and
+ * wm_start_snapshot) appends the header facts after the result: cut anchors,
+ * rows without a ground anchor and the header JSON. Without it the result is
+ * unchanged. A reader older than the flag fails such a read.
  * Poll states: -1 unknown, 0 running, 1 ready, 2 error, 3 cancelled.
  * Release only terminal handles. Result layout is described in README.md. */
+#define WM_HEADER_FACTS 0x80000000u
 uint64_t wm_start(const uint8_t* input, size_t length, int32_t path, uint32_t mask,
                   const uint8_t* extras, size_t extra_length, uint32_t fields);
 /* Same inputs and handle as wm_start. notify is required. A zero return

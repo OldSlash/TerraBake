@@ -6,6 +6,24 @@ pub type P = [f64; 2];
 pub type Q = [i32; 2];
 pub type Tiles = BTreeMap<Q, Vec<Row>>;
 
+/// |x| and |y| below this keep every product of the cut in 64 bits (`COORDINATE_LIMIT` of the
+/// reference's `citybake.tiles.cut`).
+pub const COORDINATE_LIMIT: i64 = 1 << 29;
+
+/// Refuse coordinates at or beyond the cut's range before they are cut, as the reference's
+/// `check_coordinates` does: `points` in metres, `scale` units per metre, each value rounded
+/// as `quant` rounds it. Checked before `quant`, which saturates at the range of `i32`.
+pub fn check_range(points: impl IntoIterator<Item = P>, scale: f64) -> Result<()> {
+    for p in points {
+        ensure!(
+            p.iter()
+                .all(|&v| (v * scale).round().abs() < COORDINATE_LIMIT as f64),
+            "coordinates must lie within +-{COORDINATE_LIMIT} units to be cut"
+        );
+    }
+    Ok(())
+}
+
 pub fn len(a: P, b: P) -> f64 {
     let x = a[0] - b[0];
     let y = a[1] - b[1];

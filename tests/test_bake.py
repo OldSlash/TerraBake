@@ -238,6 +238,54 @@ def test_old_settings_file_stops_the_bake(
     assert not (fetched["data"] / "baked").exists()
 
 
+def native_only_settings(tmp_path: Path) -> Path:
+    """The shipped settings with `building_names`, a field only the native baker bakes, on."""
+    text = (REPO / "bake.toml").read_text(encoding="utf-8")
+    assert text.count("building_names = false\n") == 1
+    settings = tmp_path / "names.toml"
+    settings.write_text(
+        text.replace("building_names = false\n", "building_names = true\n"), encoding="utf-8"
+    )
+    return settings
+
+
+def test_native_only_field_stops_the_bake_before_reading_data(
+    fetched: dict[str, Path],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import citybake_cli.bake as bake_module
+
+    def no_reading(*_: Any, **__: Any) -> Any:
+        raise AssertionError("the bake read the fetch")
+
+    monkeypatch.setattr(bake_module, "latest_fetch", no_reading)
+    monkeypatch.setattr(bake_module, "check_input", no_reading)
+    code = main(
+        ["bake", "one", "--data-dir", str(fetched["data"]), "--areas-dir", str(fetched["areas"])]
+        + ["--settings", str(native_only_settings(tmp_path))]
+    )
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "extras.building_names" in err and "native baker" in err
+    assert not (fetched["data"] / "baked").exists()
+
+
+def test_library_bake_stops_on_a_native_only_field_first(tmp_path: Path) -> None:
+    """`bake_area` stops before it opens the fetch's manifest: here there is none."""
+    from citybake.errors import CitybakeError
+    from citybake_cli.bake import load_attribution, load_settings
+    from citybake_cli.tile_bake import bake_area
+
+    settings = load_settings(native_only_settings(tmp_path))
+    table, attribution = load_attribution()
+    area = load_area(write_areas(tmp_path / "areas"), "one")
+    with pytest.raises(CitybakeError, match=r"extras\.building_names.*native baker"):
+        bake_area(area, tmp_path / "no fetch", tmp_path / "baked", settings, table, attribution)
+    assert not (tmp_path / "baked").exists()
+
+
 def test_trees_accounted_for(tmp_path: Path) -> None:
     def tree(i: int, x_m: float, y_m: float) -> dict[str, Any]:
         point = Point(BOX[0] + x_m / M_X, BOX[1] + y_m / M_Y)

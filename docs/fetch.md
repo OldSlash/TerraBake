@@ -87,7 +87,12 @@ these files is in [bake.md](bake.md).
 - **No partial result.** Each area is written into `data/raw/<area>/.<release>.partial/`
   and renamed to `<release>/` when every type and the manifest are written; on any error
   every partial folder of the run and the work folder are removed. An existing release
-  folder is kept unless `--force` is given (see the cover rule above).
+  folder is kept unless `--force` is given (see the cover rule above). The native fetch
+  uses the same partial name and holds `data/raw/<area>/.<release>.lock` while it writes;
+  a second fetch of the area stops naming the release folder, and a partial folder left by
+  a killed fetch is removed before the next one stages. Its shared scan and DuckDB's spill
+  files go into `.work/` inside the first area's partial folder and are removed before the
+  folder is renamed.
 - **Retries** (`citybake_cli.retries`), in two layers. The S3 client retries each request
   up to `client_attempts` times (10). When the read of a type still fails with a network
   error, the read of that type runs again after a pause (`pauses_s`: 10, 30, 90 s; the last
@@ -96,7 +101,11 @@ these files is in [bake.md](bake.md).
   request ourselves would duplicate the client and reach into pyarrow's threads. The
   catalogue read is retried the same way, up to `catalog_retries` times (3), with a timeout
   of `catalog_s` (60 s); `s3_connect_s` and `s3_request_s` set the S3 client's timeouts (0:
-  the client's own). A network error (`is_network_error`) is an `OSError` whose text holds a
+  the client's own). The native baker has no client limit of its own, so with 0 it connects
+  within 30 s and waits at most 120 s for the next data of a response, per read, so that a
+  long download whose data keeps arriving is not cut; a positive `s3_request_s` is also its
+  limit on that wait. A request that passes a limit is a failed attempt, retried and
+  recorded like any other. A network error (`is_network_error`) is an `OSError` whose text holds a
   transient AWS error name (`NETWORK_CONNECTION`, `REQUEST_TIMEOUT`, `SLOW_DOWN`,
   `SERVICE_UNAVAILABLE`, `THROTTLING`, `INTERNAL_FAILURE`; pyarrow gives no error code) or
   says "timed out" or "Connection reset", a `URLError`, `TimeoutError` or `ConnectionError`,

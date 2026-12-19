@@ -20,18 +20,19 @@ use grid::*;
 use model::*;
 pub use model::{Part, Road, Row};
 
-/// Decode an in-memory city file. Coordinates are absolute in header units.
+/// Decode an in-memory city file with the checks of a whole read. Coordinates are absolute
+/// in header units. Rows of a layer code the reader does not know are skipped.
 /// IDs and source names live in separate sidecars and are left empty here.
 pub fn read_city(bytes: Vec<u8>) -> Result<(Value, Vec<Row>)> {
     let (h, reader) = codec::inspect(bytes.into())?;
     ensure!(h["format"] == "citymap", "expected city file");
     let mut rows = vec![];
-    for batch in reader.build()? {
-        let b = batch?;
-        for i in 0..b.num_rows() {
-            rows.push(codec::decode(&b, i)?);
+    codec::rows(&h, reader, |_, _, r| {
+        if (1..=11).contains(&r.layer) {
+            rows.push(r);
         }
-    }
+        Ok(())
+    })?;
     Ok((h, rows))
 }
 fn num(v: &Value) -> Result<f64> {
@@ -77,7 +78,7 @@ pub use panel::DesktopPanel;
     bake [--layers LIST] [--ids] [--workers N] | join | inspect\n\
     fetch-basemap [--settings FILE]\n\
     world plan NAME [--box W,S,E,N] [--country CODE] [--cells FILE] [--tiles FILE]\n\
-    world run NAME [--pieces N] [--keep-raw] [--again]\n\
+    world run NAME [--pieces N] [--keep-raw] [--again] [--recheck]\n\
     publish ROOT DATASET (--area NAME | --plan NAME) [--baked-dir PATH]\n\
     dump FILE | stats FILE | load FILE (binary)\n\
     serve [--bind LOOPBACK_IP] [--port PORT]"
@@ -158,6 +159,10 @@ pub struct Args {
     keep_raw: bool,
     #[arg(long)]
     again: bool,
+    /// Check the tiles of pieces that have their marker, and remove the marker of one
+    /// holding a tile that is not done.
+    #[arg(long)]
+    recheck: bool,
     #[arg(long, default_value = "127.0.0.1")]
     bind: String,
     #[arg(long, default_value_t = 8000)]
@@ -428,7 +433,11 @@ pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
         check(cancel)?;
         let data = fs::read(&args.areas[0])?;
         let data = bytes::Bytes::from(data);
-        codec::inspect(data.clone())?;
+        let (h, reader) = codec::inspect(data.clone())?;
+        // A city file is decoded whole, so that a load refuses what a full read refuses.
+        if h["format"] == "citymap" {
+            codec::rows(&h, reader, |_, _, _| check(cancel))?;
+        }
         check(cancel)?;
         return Ok(data.into());
     }

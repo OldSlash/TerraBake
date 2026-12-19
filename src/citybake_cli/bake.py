@@ -24,7 +24,7 @@ import pyarrow.parquet as pq
 
 from citybake.layers import LAYERS, columns_of, default_layers, raw_types
 from citybake.pipeline import Credit
-from citybake.settings import BakeSettings
+from citybake.settings import BakeSettings, check_reference_extras
 from citybake_cli.errors import CliError
 from citybake_cli.fetch import latest_fetch, sha256_of
 from citymap import read_city
@@ -164,6 +164,7 @@ def run_bake(
     from citybake_cli.tile_bake import area_of_fetch, bake_area
 
     settings = load_settings(settings_path)
+    check_reference_extras(settings)
     folder = latest_fetch(data_dir, area_key)
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     wanted = list(layers) if layers else default_layers(settings)
