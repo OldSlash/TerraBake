@@ -126,7 +126,7 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
     the bytes of geometry uploaded. The viewer keeps the last frame on screen
     while idle. Camera movement, keyboard flight, visibility switches, new tiles,
     context restoration and resizing request another frame. The frame rate resets
-    after a pause. See the [interaction measurements](reports/map-performance.ru.md).
+    after a pause. See the [interaction measurements](reports/map-performance.md).
   - The viewer selects ranges within large meshes and instanced draws before
     rendering. `window.viewerState.trees` counts placed trees and
     `window.viewerState.treeInstances` counts submitted tree instances for the

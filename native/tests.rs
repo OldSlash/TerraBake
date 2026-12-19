@@ -171,7 +171,7 @@ fn raw_integrity_and_rollback() -> Result<()> {
 #[test]
 fn abi_lifecycle_and_partial_copy() -> Result<()> {
     let tmp = pipeline::Stage::new(Path::new("target"), "abi-copy")?;
-    let p = tmp.0.join("карта.parquet");
+    let p = tmp.0.join("東京.parquet");
     // A load decodes the file whole: its node numbers must first appear as 0, 1, 2.
     let mut rows = vec![segment()];
     number_nodes(&mut rows);

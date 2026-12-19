@@ -300,7 +300,7 @@ class GameReaderSmoke
                 MapFields.FacadeMaterial | MapFields.Floors;
             if (all.Features.Length != 0 || all.Available != original || all.Places.Length != 2 ||
                 all.Places[0].X != 0 || all.Places[0].Sources[0].RecordId != "p1" ||
-                all.StreetNames.First(s=>s!=null) != "\u901a\u308a / \u0421\u0430\u0434\u043e\u0432\u0430\u044f" ||
+                all.StreetNames.First(s=>s!=null) != "\u6674\u6d77\u901a\u308a / Harumi-d\u014dri" ||
                 all.RoofShape[0] != "gable" || all.Floors[0] != 3 || all.Floors[1] != null ||
                 all.FacadeMaterial.Any(x => x != null)) throw new Exception("Extras mismatch");
             foreach (var field in new[]{MapFields.Places,MapFields.StreetNames,MapFields.Floors,

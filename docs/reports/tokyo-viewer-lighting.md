@@ -1,27 +1,27 @@
-# Токио в Three.js
+# Tokyo in Three.js
 
-Сравнение для OpenSpec `style-city-viewer`. Один и тот же локальный набор Tokyo из Overture 2026-11-18.0, 100 тайлов по 1 км, все стандартные слои, без высот, 97,7 МиБ геометрии. В исходной точке видны 2 384 132 треугольника за 30 вызовов. Первая отрисовка с тенями включает дополнительный проход и составляет 4 669 125 треугольников за 53 вызова.
+Comparison for OpenSpec `style-city-viewer`. The same local Tokyo set from Overture 2026-11-18.0, 100 tiles of 1 km, all default layers, no heights, 97.7 MiB of geometry. From the starting point 2 384 132 triangles are visible in 30 calls. The first draw with shadows includes an extra pass and comes to 4 669 125 triangles in 53 calls.
 
-Chrome без окна, аппаратный WebGL через ANGLE D3D11 на Intel Iris Xe, 1920 × 1080, масштаб 1. Запуск через локальный сервер и CDP. До изменений использована копия рабочего дерева непосредственно перед правками просмотрщика. Обе копии предоставляли измерителю одинаковый доступ к камере, цели и запросу кадра. Программа рендеринга штатная.
+Headless Chrome, hardware WebGL through ANGLE D3D11 on Intel Iris Xe, 1920 × 1080, scale 1. Run through a local server and CDP. For before the changes a copy of the working tree right before the viewer edits was used. Both copies gave the measuring tool the same access to the camera, the target and the frame request. The render program is the default one.
 
-## Движение камеры
+## Camera movement
 
-Начальная ссылка содержит `?file=/data/baked/tokyo/set.json&cam=139.7638,35.6811,1150,315,55&window=10000&still=1`. Три серии с циклической сменой порядка. Для каждой загрузки 20 прогревочных кадров, затем 100 интервалов между вызовами requestAnimationFrame после отрисовки. Цель фиксирована. При t от 0 до 1 радиус равен 1450 × 0,66ᵗ м, наклон от 46° до 57°, азимут смещения камеры относительно цели от 0,56 до 1,38 радиан от +Z к −X. Снимки сделаны вне замера. В таблице медианы трёх запусков, частота вычислена как число интервалов, делённое на общее время. Это частота отправки кадров в браузере без окна.
+The starting link holds `?file=/data/baked/tokyo/set.json&cam=139.7638,35.6811,1150,315,55&window=10000&still=1`. Three series with a cyclic change of order. For each load 20 warm-up frames, then 100 intervals between requestAnimationFrame calls after drawing. The target is fixed. For t from 0 to 1 the radius is 1450 × 0.66ᵗ m, the tilt from 46° to 57°, the azimuth of the camera offset from the target from 0.56 to 1.38 radians from +Z towards −X. The shots were taken outside the measurement. The table gives medians of three runs; the rate is the number of intervals divided by the total time. This is the browser's frame submission rate without a window.
 
-| Режим | Средний кадр, мс | p95, мс | Кадров/с | Кадров/с в трёх сериях |
+| Mode | Mean frame, ms | p95, ms | Frames/s | Frames/s in three series |
 |---|---:|---:|---:|---|
-| До изменения | 6,57 | 7,3 | 152,3 | 140,9 / 152,3 / 152,5 |
-| Новый свет и палитра | 6,73 | 7,9 | 148,5 | 138,2 / 148,5 / 152,1 |
-| Плюс тени 4096 × 4096 | 7,50 | 8,3 | 133,3 | 132,0 / 134,4 / 133,3 |
+| Before the change | 6.57 | 7.3 | 152.3 | 140.9 / 152.3 / 152.5 |
+| New light and palette | 6.73 | 7.9 | 148.5 | 138.2 / 148.5 / 152.1 |
+| Plus shadows 4096 × 4096 | 7.50 | 8.3 | 133.3 | 132.0 / 134.4 / 133.3 |
 
-Разница 2,5% по частоте без теней мала по сравнению с разбросом. Тени снижают частоту примерно на 10% относительно новой графики без них. Во время этого пролёта карта теней строится один раз. Время от начала навигации до ready составило 4,27–6,56 с по всем девяти загрузкам. Разброс не позволяет приписать разницу во времени старта освещению.
+The difference of 2.5% in rate without shadows is small next to the spread. Shadows lower the rate by about 10% against the new graphics without them. During this fly-through the shadow map is built once. The time from the start of navigation to ready was 4.27–6.56 s over all nine loads. The spread does not allow the difference in start-up time to be put down to the lighting.
 
-## Ожидание GPU и принудительный пересчёт
+## Waiting for the GPU and a forced update
 
-Дополнительно после каждого кадра читали один пиксель через WebGL readPixels. Это синхронизирует CPU с GPU и добавляет накладные расходы. По три серии, в каждой 10 прогревочных и 50 измеренных кадров. Медианы среднего времени составили 8,72 мс до правки, 8,01 мс с новой палитрой и 9,02 мс с кэшированными тенями. В стресс-тесте камера и цель попеременно смещались на 670 м вдоль X, смена ракурса вынуждала обновлять проекцию каждый кадр. Получилось 19,73 мс, p95 22,8 мс. Содержание кадра при смещении тоже меняется.
+In addition, one pixel was read through WebGL readPixels after each frame. This synchronises the CPU with the GPU and adds overhead. Three series each, every one of 10 warm-up and 50 measured frames. The medians of the mean time were 8.72 ms before the edit, 8.01 ms with the new palette and 9.02 ms with cached shadows. In a stress test the camera and the target moved by 670 m along X in turn; the change of view forced the projection to update every frame. The result was 19.73 ms, p95 22.8 ms. The content of the frame changes with the shift as well.
 
-## Управление
+## Controls
 
-Проверены повторное включение и отключение без перемещения камеры, смена 36 тайлов при сдвиге окна, смена видимости класса дороги, рельеф, кадр без объектов для отбрасывания теней, остановка по Escape, завершение пролёта и сборки. В этом тесте число текстур рендерера менялось с 0 до 2 и обратно. На стадии сборки 100 тайлов измерено 1174 вызова отрисовки, после окончания 29 в новом ракурсе. Временные меши освобождаются. В покое новые кадры не запрашиваются.
+Checked were switching on and off again without moving the camera, the change of 36 tiles when the window shifts, the change of visibility of a road class, relief, a frame with no objects to cast shadows, stopping with Escape, and the end of the fly-through and of the build. In this test the renderer's number of textures went from 0 to 2 and back. At the build stage of 100 tiles 1174 draw calls were measured, and 29 in the new view after it ended. Temporary meshes are released. At rest no new frames are requested.
 
-Это локальные измерения. Частота на мониторе, других GPU и телефонах может отличаться.
+These are local measurements. The rate on a monitor, on other GPUs and on phones may differ.

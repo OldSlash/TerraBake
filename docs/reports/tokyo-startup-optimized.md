@@ -1,75 +1,75 @@
-# Первая загрузка Токио после оптимизации просмотрщика
+# First load of Tokyo after optimising the viewer
 
-18 декабря 2026 года. Полная сцена 10 × 10 км с рельефом, водой, деревьями и тенями. Все проверки включены. Время от начала навигации до ближайшего кадра после сигнала готовности просмотрщика.
+18 December 2026. The full 10 × 10 km scene with relief, water, trees and shadows. All checks on. Time from the start of navigation to the nearest frame after the viewer's ready signal.
 
-## Контрольные замеры без таймеров в коде
+## Control measurements without timers in the code
 
-В каждом режиме сравнивались три запуска каждой версии. Медиана времени открытия сократилась примерно на 1,4 с. Измерения на одной машине показывают выигрыш во всех трёх парах. Это не прогноз для другого компьютера или сервера.
+In each mode three runs of each version were compared. The median opening time fell by about 1.4 s. The measurements on one machine show a gain in all three pairs. This is no forecast for another computer or server.
 
-| Режим | До, мс | После, мс | Сокращение медианы |
+| Mode | Before, ms | After, ms | Cut in the median |
 |---|---:|---:|---:|
-| Новый профиль | 8 792 | 7 435 | 1 357 мс (15,4%) |
-| Повторное открытие | 6 863 | 5 477 | 1 386 мс (20,2%) |
+| New profile | 8 792 | 7 435 | 1 357 ms (15.4%) |
+| Reopening | 6 863 | 5 477 | 1 386 ms (20.2%) |
 
-Отдельные прогоны в миллисекундах, в пределах каждой пары использовались независимые профили.
+Single runs in milliseconds; within each pair independent profiles were used.
 
-| Пара | Новый профиль до | После | Повтор до | После |
+| Pair | New profile before | After | Reopening before | After |
 |---|---:|---:|---:|---:|
 | 1 | 8 491 | 7 435 | 6 542 | 5 140 |
 | 2 | 8 850 | 7 141 | 6 863 | 5 501 |
 | 3 | 8 792 | 7 612 | 7 276 | 5 477 |
 
-## Куда ушло время
+## Where the time went
 
-В отдельной серии добавлены отметки на границах этапов во временные копии обеих версий. Здесь указаны **средние** в миллисекундах по трём новым профилям и пяти повторным открытиям для каждой версии. Столбцы складываются в итог с учётом округления. Этапы включают ожидание своих запросов, поэтому отдельные длительности загрузок файлов к ним прибавлять нельзя.
+In a separate series, marks at the borders of the stages were added to temporary copies of both versions. Given here are **means** in milliseconds over three new profiles and five reopenings for each version. The columns add up to the total, allowing for rounding. The stages include waiting for their own requests, so the separate durations of file downloads cannot be added to them.
 
-| Этап | Новый профиль до | После | Повтор до | После |
+| Stage | New profile before | After | Reopening before | After |
 |---|---:|---:|---:|---:|
-| Страница и модули | 1 332 | 1 331 | 105 | 105 |
-| Виды, описание набора и выбор тайлов | 499 | 33 | 466 | 9 |
-| Загрузка, декодирование и проверки города | 1 587 | 1 507 | 1 472 | 1 268 |
-| Высоты и создание поверхности | 695 | 558 | 278 | 278 |
-| Объединение городских слоёв | 1 277 | 687 | 1 256 | 677 |
-| Здания | 551 | 568 | 541 | 530 |
-| Дороги и рельсы | 936 | 735 | 1 005 | 808 |
-| Остальная геометрия | 921 | 925 | 886 | 963 |
-| Отбор видимых объектов | 228 | 218 | 222 | 233 |
-| Первый вызов рендера | 711 | 704 | 320 | 313 |
-| Создание WebGL, управление и ожидание кадров | 38 | 35 | 18 | 25 |
-| **Всего** | **8 773** | **7 301** | **6 569** | **5 209** |
+| Page and modules | 1 332 | 1 331 | 105 | 105 |
+| Views, set description and tile selection | 499 | 33 | 466 | 9 |
+| Loading, decoding and checks of the city | 1 587 | 1 507 | 1 472 | 1 268 |
+| Heights and building the surface | 695 | 558 | 278 | 278 |
+| Merging the city layers | 1 277 | 687 | 1 256 | 677 |
+| Buildings | 551 | 568 | 541 | 530 |
+| Roads and rail | 936 | 735 | 1 005 | 808 |
+| Other geometry | 921 | 925 | 886 | 963 |
+| Culling visible objects | 228 | 218 | 222 | 233 |
+| First render call | 711 | 704 | 320 | 313 |
+| Creating WebGL, controls and waiting for frames | 38 | 35 | 18 | 25 |
+| **Total** | **8 773** | **7 301** | **6 569** | **5 209** |
 
-Медианы серии с таймерами в новом профиле составили 8,63 и 7,35 с, при повторе 6,58 и 5,22 с. Сильнее всего при повторном открытии сократились объединение слоёв (579 мс) и выбор тайлов (457 мс). Разницы отдельных этапов включают разброс, работу сборщика мусора и влияние других стадий. Например, в первом запуске до изменений время загрузки высот приблизилось к секунде. Алгоритм работы с высотами не менялся.
+The medians of the series with timers were 8.63 and 7.35 s in a new profile, and 6.58 and 5.22 s on reopening. On reopening, merging the layers (579 ms) and the tile selection (457 ms) fell most. The differences of single stages include the spread, the work of the garbage collector and the influence of other stages. For example, in the first run before the changes the time to load heights came close to a second. The algorithm for heights did not change.
 
-- [Объединение](../../viewer/tiles.js) теперь вычитает начало сцены при копировании координат. Сортировка сравнивает первую точку и разворачивает части только при необходимости. На Node 24 проверено глубокое равенство всех 100 прочитанных файлов и 10 итоговых слоёв с началами координат `[0,0]` и `[12345,-98765]`.
-- [Нативное запекание](../../native/pipeline.rs) добавляет `tile-index.json` в папку городских тайлов. Для Токио это 701 байт вместо обхода 400 файлов и передачи 20 200 байт HTML. Новый индекс получен отдельным запеканием с полной проверкой. Его координаты сверены с исходной картой, все 100 заново запечённых городских файлов совпали с оригиналами побайтно. При изменении состава папки вручную индекс нужно убрать или пересоздать. Индекс не служит проверкой целостности.
-- [Ридер](../../viewer/reader.js) запрашивает выбранные столбцы одновременно для каждой группы. Для этого набора число вызовов Parquet на городских данных сократилось с 9 750 до 846. Проверки схемы, CRC и содержимого сохранены. Отдельно проверена ошибка декодирования двух повреждённых столбцов при верной CRC.
-- [Геометрия тоннелей](../../viewer/segments.js) создаётся при первом показе. Прозрачная сетка, проекция на рельеф и индекс с фильтрами классов тоже отложены. Порталы и выемки остаются на карте.
+- [Merging](../../viewer/tiles.js) now subtracts the scene origin while copying coordinates. The sort compares the first point and reverses parts only when needed. On Node 24 deep equality of all 100 files read and 10 resulting layers was checked with the origins `[0,0]` and `[12345,-98765]`.
+- The [native bake](../../native/pipeline.rs) adds `tile-index.json` to the folder of city tiles. For Tokyo this is 701 bytes instead of walking 400 files and sending 20 200 bytes of HTML. The new index came from a separate bake with the full check. Its coordinates were checked against the original map, and all 100 freshly baked city files were byte for byte equal to the originals. When the contents of the folder change by hand, the index has to be removed or made again. The index is not an integrity check.
+- The [reader](../../viewer/reader.js) requests the selected columns of each group at once. For this set the number of Parquet calls on the city data fell from 9 750 to 846. The schema, CRC and content checks are kept. A decoding error of two damaged columns with a correct CRC was checked separately.
+- [Tunnel geometry](../../viewer/segments.js) is built when first shown. The transparent mesh, the projection onto the relief and the index with class filters are deferred too. Portals and cuttings stay on the map.
 
-## Сколько стоит первое включение тоннелей
+## What turning on tunnels first costs
 
-В трёх интерактивных загрузках со всеми классами дорог и рельсов первое нажатие заняло в медиане **174,6 мс** на основном потоке (173,1–178,1 мс). До второго вызова `requestAnimationFrame` после нажатия прошло 226,1 мс, включая само нажатие. Повторное включение заняло 0,1 мс на обработку переключателя (0–0,2 мс). Пользователь может заметить короткую паузу при первом включении в каждом новом окне карты.
+In three interactive loads with all road and rail classes, the first click took a median **174.6 ms** on the main thread (173.1–178.1 ms). Up to the second `requestAnimationFrame` call after the click 226.1 ms passed, the click itself included. Turning them on again took 0.1 ms to handle the switch (0–0.2 ms). A user may notice a short pause on the first switch in each new map window.
 
-До включения тоннелей счётчик геометрии показывает 169,5 вместо 182,5 МиБ. Разница 13 582 629 байт относится к буферам, которые учитывает просмотрщик. Это не замер всей памяти процесса или видеокарты. Повторные переключения не увеличили счётчик. Первый кадр с тенями и скрытыми тоннелями в обоих вариантах содержит 7 906 деревьев, 22 вызова рисования и 2 451 749 треугольников.
+Before the tunnels are turned on, the geometry counter shows 169.5 instead of 182.5 MiB. The difference of 13 582 629 bytes is the buffers the viewer counts. It is no measurement of the whole memory of the process or the graphics card. Repeated switching did not raise the counter. The first frame with shadows and hidden tunnels holds, in both variants, 7 906 trees, 22 draw calls and 2 451 749 triangles.
 
-В окне 6 × 6 км перед включением тоннелей скрыты железнодорожные классы. Индекс содержал 154 962 элемента, после восстановления классов — 542 283. При смещении камеры на 1,8 км старая геометрия получила событие `dispose`, в новой группе оказалась одна видимая сетка тоннелей, переключатель остался включён.
+In a 6 × 6 km window the rail classes were hidden before the tunnels were turned on. The index held 154 962 elements, and 542 283 after the classes came back. When the camera moved by 1.8 km, the old geometry got a `dispose` event, the new group held one visible tunnel mesh, and the switch stayed on.
 
-## Дополнительные режимы и воспроизведение
+## Further modes and reproduction
 
-Время повторной навигации в серии с таймерами. Малое число запусков позволяет использовать эти результаты только как ориентир.
+The time of repeated navigation in the series with timers. With so few runs these results serve only as a guide.
 
-| Режим | Пар запусков | До, с | После, с |
+| Mode | Pairs of runs | Before, s | After, s |
 |---|---:|---:|---:|
-| Рельеф и вода, без теней | 2 | 6,90 | 5,41 |
-| Плоская карта | 2 | 4,68 | 3,40 |
-| Рельеф, вода, тени и видимые с первого кадра тоннели | 1 | 6,99 | 5,61 |
-| Плоская карта с тоннелями | 1 | 4,79 | 3,51 |
+| Relief and water, no shadows | 2 | 6.90 | 5.41 |
+| Flat map | 2 | 4.68 | 3.40 |
+| Relief, water, shadows and tunnels visible from the first frame | 1 | 6.99 | 5.61 |
+| Flat map with tunnels | 1 | 4.79 | 3.51 |
 
-Во всех 20 парах сравнений совпали SHA-256 изображения первого кадра (PNG из canvas), счётчики вызовов рисования, треугольников и деревьев. Это проверка фиксированного ракурса. В браузере отдельно проверены открытие без индекса и с некорректным индексом. В обоих случаях использован каталог и получен тот же кадр. При корректном индексе и отсутствующем выбранном файле страница сообщила имя тайла и HTTP 404.
+In all 20 pairs of comparisons the SHA-256 of the first frame's image (PNG from the canvas) and the counters of draw calls, triangles and trees were equal. This checks a fixed view. In the browser, opening without an index and with a wrong index was checked separately. In both cases the folder listing was used and the same frame came out. With a correct index and a missing selected file, the page reported the tile's name and HTTP 404.
 
-Использованы снимок рабочего дерева на базе `90495ef` перед изменениями и обновлённый просмотрщик. Обе версии запускались по очереди через один и тот же локальный `citybake-rs serve` с копиями `data/baked/landscapes/tokyo` выпуска `2026-11-18.0`. В них одинаковые 100 городских файлов (8 740 546 байт) и 100 файлов высот (675 721 байт). К новой копии добавлен только индекс. Камера и размер окна совпадают.
+Used were a snapshot of the working tree on `90495ef` before the changes and the updated viewer. Both versions ran in turn through the same local `citybake-rs serve` with copies of `data/baked/landscapes/tokyo` of release `2026-11-18.0`. They hold the same 100 city files (8 740 546 bytes) and 100 height files (675 721 bytes). Only the index was added to the new copy. The camera and the window size are the same.
 
 ```text
 /viewer/index.html?file=/data/baked/tokyo/set.json&cam=139.7638,35.6811,1150,315,55&window=10000&terrain=1&water=1&relief=1&shadows=1&still=1
 ```
 
-Chrome без окна, 1920 × 1080, масштаб 1, аппаратный WebGL через ANGLE D3D11 на Intel Iris Xe. Сначала открывался новый профиль, затем выполнялась повторная навигация в нём с пересозданием сцены. Системный файловый кэш не очищался. Время заканчивается на первом наблюдении `viewerState.state === 'ready'` из `requestAnimationFrame`. Оно не включает запуск процесса Chrome и не измеряет вывод на физический экран. Другие устройства и внешняя сеть не проверялись.
+Headless Chrome, 1920 × 1080, scale 1, hardware WebGL through ANGLE D3D11 on Intel Iris Xe. First a new profile was opened, then a repeated navigation in it rebuilt the scene. The system file cache was not cleared. The time ends at the first observation of `viewerState.state === 'ready'` from `requestAnimationFrame`. It does not include starting the Chrome process and does not measure output to a physical screen. Other devices and an external network were not checked.

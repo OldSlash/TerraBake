@@ -1,44 +1,44 @@
-# Измерения рельефа, воды, деревьев и теней в Three.js
+# Terrain, water, tree and shadow measurements in Three.js
 
-Изменение OpenSpec `style-natural-landscapes`. Токио, 100 тайлов, и долина Адзуса в Камикоти, окно из 36 тайлов. Локальные файлы получены из Overture 2026-11-18.0. Высоты взяты из GSI DEM10B с шагом 10 м, шаг отображения 20 м. Рендерер работал в Chrome без окна через аппаратный WebGL, ANGLE D3D11 на Intel Iris Xe, 1920 × 1080, масштаб 1.
+OpenSpec change `style-natural-landscapes`. Tokyo, 100 tiles, and the Azusa valley in Kamikōchi, a window of 36 tiles. Local files fetched from Overture 2026-11-18.0. Heights from GSI DEM10B at a 10 m step, drawn at a 20 m step. The renderer ran in headless Chrome with hardware WebGL, ANGLE D3D11 on Intel Iris Xe, 1920 × 1080, scale 1.
 
-## Как читать результаты
+## How to read the results
 
-Значения в миллисекундах включают ожидание отрисовки через WebGL readPixels одного пикселя в центре кадра. Это проверка с синхронизацией CPU и GPU. Частота отправки кадров без неё измерена отдельно в [первом сравнении на Токио](tokyo-viewer-lighting.md). Загрузка данных, компиляция шейдеров, переключение настроек и создание деревьев выполнялись до замера. На каждом измеряемом участке камера движется вокруг неподвижной цели. Тени используют готовую карту.
+Values in milliseconds include waiting for the frame through a WebGL readPixels of one pixel at the centre of the frame. This is a check with CPU and GPU synchronisation. The frame submission rate without it was measured separately in the [first comparison on Tokyo](tokyo-viewer-lighting.md). Data loading, shader compilation, switching settings and creating the trees ran before the measurement. On every measured stretch the camera moves around a fixed target. Shadows use a ready map.
 
-Точки наблюдения в градусах для Токио и Камикоти соответственно (139.7638, 35.6811) и (137.638, 36.249). На кадре i из N вычислялось t = i / N. Радиус равен 1450 × 0,66ᵗ м. Наклон равен 46 + 11t градусов. Азимут смещения камеры от +Z к −X равен 0,56 + 0,82t радиан. Перед этим та же формула применялась к отрицательным номерам прогревочных кадров. Для каждого прохода вычислялись среднее и p95 по ближайшему рангу, в таблицах приведены медианы по проходам.
+Viewpoints in degrees for Tokyo and Kamikōchi respectively: (139.7638, 35.6811) and (137.638, 36.249). On frame i of N, t = i / N. The radius is 1450 × 0.66ᵗ m. The tilt is 46 + 11t degrees. The azimuth of the camera offset from +Z towards −X is 0.56 + 0.82t radians. Before that the same formula was applied to the negative numbers of the warm-up frames. For each pass the mean and the nearest-rank p95 were computed; the tables give the medians over the passes.
 
-## Пять проходов со сменой порядка
+## Five passes with a rotating order
 
-Пять конфигураций последовательно сдвигались на одну позицию. Каждая побывала на каждом месте один раз. По 12 кадров прогрева и 40 измеренных, одна загрузка на локацию. Обе карты с высотами. Штатный режим включает деревья и не включает новые эффекты.
+The five configurations were shifted one position at a time. Each took every place once. 12 warm-up frames and 40 measured frames each, one load per location. Both maps with heights. The default mode includes trees and none of the new effects.
 
-| Режим | Токио, среднее | Токио, p95 | Камикоти, среднее | Камикоти, p95 |
+| Mode | Tokyo, mean | Tokyo, p95 | Kamikōchi, mean | Kamikōchi, p95 |
 |---|---:|---:|---:|---:|
-| Штатный | 13,38 | 15,6 | 19,70 | 21,3 |
-| Relief и Water detail | 15,35 | 18,0 | 21,09 | 22,7 |
-| Relief, Water detail и Shadows | 16,69 | 18,9 | 22,60 | 25,1 |
-| Relief и Water detail без деревьев | 12,76 | 14,5 | 8,04 | 9,6 |
-| Без деревьев и новых эффектов | 11,91 | 13,4 | 6,14 | 7,5 |
+| Default | 13.38 | 15.6 | 19.70 | 21.3 |
+| Relief and Water detail | 15.35 | 18.0 | 21.09 | 22.7 |
+| Relief, Water detail and Shadows | 16.69 | 18.9 | 22.60 | 25.1 |
+| Relief and Water detail without trees | 12.76 | 14.5 | 8.04 | 9.6 |
+| Without trees and new effects | 11.91 | 13.4 | 6.14 | 7.5 |
 
-На Токио полное оформление добавило 3,31 мс к штатному режиму с высотами. В лесистой долине важнее всего число деревьев. Отключение 84 712 экземпляров при включённой окраске склонов и воде сократило средний кадр примерно на 62%. На Токио было 7 906 деревьев. Медианы зависят от нагрузки и температуры устройства. Например, для штатного Токио средние значения отдельных проходов лежали между 12,25 и 14,71 мс.
+On Tokyo the full styling added 3.31 ms to the default mode with heights. In the forested valley the number of trees matters most. Turning off 84 712 instances with slope colouring and water on cut the mean frame by about 62%. Tokyo had 7 906 trees. The medians depend on the load and the temperature of the device. For example, for the default Tokyo the means of single passes lay between 12.25 and 14.71 ms.
 
-## Отдельные переключатели
+## Single switches
 
-Дополнительная серия из трёх проходов по 10 кадров прогрева и 50 измеренных кадров. Порядок прямой, затем со сдвигом на две позиции и обратный. В таблице медианы среднего времени. Для плоской карты переключатель Relief скрыт.
+An extra series of three passes of 10 warm-up frames and 50 measured frames. The order straight, then shifted by two positions, then reversed. The table gives medians of the mean time. For the flat map the Relief switch is hidden.
 
-| Режим | Токио без высот | Токио с высотами | Камикоти с высотами |
+| Mode | Tokyo without heights | Tokyo with heights | Kamikōchi with heights |
 |---|---:|---:|---:|
-| Штатный | 7,99 | 11,66 | 22,26 |
-| Только Water detail | 8,39 | 13,15 | 22,35 |
-| Только Relief | — | 14,82 | 24,47 |
-| Только Shadows | 8,79 | — | — |
-| Water detail и Shadows | 8,75 | — | — |
-| Деревья выключены | 6,54 | 12,17 | 6,07 |
+| Default | 7.99 | 11.66 | 22.26 |
+| Water detail only | 8.39 | 13.15 | 22.35 |
+| Relief only | — | 14.82 | 24.47 |
+| Shadows only | 8.79 | — | — |
+| Water detail and Shadows | 8.75 | — | — |
+| Trees off | 6.54 | 12.17 | 6.07 |
 
-Различия в доли миллисекунды и отдельные инверсии укладываются в разброс повторов. В частности, дополнительный эффект не стоит считать ускорением из-за одной меньшей медианы. Время отдельных переключателей нельзя суммировать для оценки общего режима.
+Differences of fractions of a millisecond and single inversions lie within the spread of the repeats. In particular, an extra effect should not be taken for a speed-up because of one lower median. The times of single switches cannot be added up to estimate the full mode.
 
-## Проверки на реальных данных
+## Checks on real data
 
-В Камикоти проверены повторные включения, смена окна, сохранение настроек в ссылке, завершение пролёта, высота цели над сеткой и отсутствие отрисовки в покое. После отключения эффектов и деревьев контрольная сумма PNG совпала с исходной, счётчик текстур вернулся с четырёх к нулю. Проверена вёрстка в окне шириной 395 пикселей. Физические телефоны, другие семейства GPU и восстановление после потери контекста WebGL не проверялись.
+In Kamikōchi the following were checked: repeated switching on, a change of window, settings kept in the link, the end of a fly-through, the target's height above the mesh and no drawing at rest. After turning off the effects and the trees the PNG checksum equalled the original, and the texture counter went back from four to zero. The layout was checked in a window 395 pixels wide. Physical phones, other GPU families and recovery after a lost WebGL context were not checked.
 
-Для ролика дополнительно запечены горные области Фудзи, Асо, Масю, Куробэ и Камикоти. Суммарно 736 пар городских тайлов и тайлов высот. Рельеф следует данным GSI, снег и рисунок поверхности воды стилизованы. Для записи заданы траектории камеры и время анимации. Изображение карты формирует тот же код просмотрщика.
+For a video, the mountain areas of Fuji, Aso, Mashū, Kurobe and Kamikōchi were also baked. 736 pairs of city tiles and height tiles in all. The relief follows the GSI data; snow and the pattern of the water surface are stylised. Camera paths and animation timing were set for the recording. The map image is made by the same viewer code.

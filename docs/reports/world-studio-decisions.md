@@ -1,72 +1,72 @@
-# WorldMaps для Windows x64. Решения для ревью
+# WorldMaps for Windows x64. Decisions for review
 
-13 декабря 2026 года · OpenSpec `release-native-world-studio` · ветка `feature/python-to-rust`
+13 December 2026 · OpenSpec `release-native-world-studio` · branch `feature/python-to-rust`
 
-## Как запустить
+## How to start
 
-В локальной папке `releases` лежат готовый каталог `WorldMaps-Windows-x64`,
-архив `WorldMaps-Windows-x64.zip` и его контрольная сумма. Из готовой
-папки можно сразу открыть **WorldMaps.exe**. Для переноса распакуйте весь ZIP
-в доступную для записи папку. Оставьте рядом с EXE каталог **runtime**.
-Клиент открывает карту в собственном окне. Команда `serve` нужна только для
-отдельного режима локального сервера.
+The local `releases` folder holds the finished folder `WorldMaps-Windows-x64`,
+the archive `WorldMaps-Windows-x64.zip` and its checksum. **WorldMaps.exe** can
+be opened straight from the finished folder. To move it, unpack the whole ZIP
+into a writable folder. Keep the **runtime** folder beside the EXE.
+The client opens the map in its own window. The `serve` command is needed only
+for the separate local server mode.
 
-Архив содержит 49 706 444 байта. Размер содержимого после распаковки составляет
-127 882 648 байт до создания профиля и загрузки данных.
+The archive holds 49 706 444 bytes. The unpacked content is 127 882 648 bytes
+before a profile is created and data is downloaded.
 
 ```text
 SHA-256  8e072006107e18be2dbedba01574c168a68742238f5098a82984c46f8995d4f5
 ```
 
-## Что стоит проверить отдельно
+## What to check separately
 
-| Вопрос | Принятое решение и последствия |
+| Question | Decision taken and its consequences |
 | --- | --- |
-| Окно клиента | Rust, Tao и Wry. Системный Microsoft WebView2 нужен для веб-интерфейса и Three.js. Отдельная копия браузера и Python в поставку не входят. Если на целевой машине нет WebView2 Runtime, клиент покажет ошибку. |
-| Первый запуск | В старой версии успешный старт процесса Edge ещё не подтверждал, что карта открылась. В новой версии запросы к виртуальному адресу `https://worldmaps.localhost` обрабатывает Rust внутри процесса. Обычный запуск не открывает порт. При сбое загрузки есть сообщение и тайм-аут в 60 секунд. Конкретную причину старого сбоя на машине пользователя не воспроизводил. |
-| Размещение данных | Новая библиотека, история и профиль живут в `runtime/data`. Старые сборки и их данные в `dist` оставлены на месте. Автоматического импорта нет. При обновлении сохраните свои данные отдельно. |
-| Размер | Основной объём занимают нативные библиотеки обработки карт и две шкалы подложки. Используется переносимая папка с одним EXE. DLL, настройки и лицензии находятся в `runtime`. Релиз локальный. Публикация на GitHub и подпись пакета не выполнялись. |
-| Начальный режим | Сохранён быстрый сценарий **Point**. После перехода в **World grid** уже выбрана суша без открытого океана, Антарктиды, Ирана и Сирии. В прежнем правиле вместо Ирана был Ирак. Изменение влияет и на стандартный план CLI. |
-| Точность границ | Пресет рассчитан по [Natural Earth 5.1.2](https://www.naturalearthdata.com/about/terms-of-use/) с ячейкой 0,25° и прибрежным запасом 0,05°. Ячейка с сушей соседней включённой страны остаётся целиком. В приграничных и прибрежных тайлах могут быть части исключённых территорий или воды. Это выбор тайлов без обрезки объектов по государственной границе. После правки правила нужно пересобрать маску. |
-| Рисование | **Clear** очищает выделение, **All Earth** выбирает всю планету с океанами и полюсами, **Land preset** возвращает сушу. Кисть и ластик работают без перемещения камеры. Диаметр задаётся в пикселях. На обзорной карте редактируются ячейки, при ручном приближении доступны точные тайлы и инструмент **Tile**. Обзор в проекции Меркатора ограничен широтой около ±85°, полярные области входят в полную заливку. |
-| Размер квадрата | Доступны 1, 2, 4, 8, 12, 16 и 20 км. По умолчанию 4 км. Смена размера сохраняет области, для сброса индивидуальных правок требуется подтверждение. Есть отмена последних 12 действий. Отдельная сетка каждого дополнительного размера хранится в `data/baked/world-<метры>m` относительно `runtime`. |
-| Длительные запуски | Малые выборки до 128 близких тайлов идут через прежнюю очередь. Для крупных областей используется маска в 129 600 байт и последовательное раскрытие полос по 1° × 4°. Предусмотрено до 20 000 индивидуальных добавлений и столько же исключений. Для регионального запуска есть подтверждение расходов и замены устаревших файлов. Полная планета может потребовать очень большого объёма данных и времени. |
-| Возобновление | Закрытие окна останавливает очередь. Откройте остановленный запуск из истории, проверьте настройки и запустите повторно. Выбор и размер сетки восстанавливаются. Клиент проверяет уже опубликованные файлы. При смене релиза источника или настроек может потребоваться пересчёт. Принудительный пересчёт включается отдельно. В мировом режиме запекаются городские данные. Рельеф и объединение доступны в **Point**. |
+| Client window | Rust, Tao and Wry. The system Microsoft WebView2 is needed for the web interface and Three.js. A separate browser copy and Python are not shipped. If the target machine has no WebView2 Runtime, the client shows an error. |
+| First start | In the old version a successful start of the Edge process did not yet confirm that the map had opened. In the new version requests to the virtual address `https://worldmaps.localhost` are handled by Rust inside the process. A normal start opens no port. If loading fails there is a message and a timeout of 60 seconds. The exact cause of the old failure on the user's machine was not reproduced. |
+| Data location | The new library, history and profile live in `runtime/data`. Old builds and their data in `dist` are left in place. There is no automatic import. When updating, save your data separately. |
+| Size | Most of the volume is the native map processing libraries and the two scales of the underlay. A portable folder with one EXE is used. DLLs, settings and licences are in `runtime`. The release is local. Publishing on GitHub and signing the package were not done. |
+| Starting mode | The fast **Point** scenario is kept. After switching to **World grid**, land is already selected without the open ocean, Antarctica, Iran and Syria. In the previous rule Iraq stood where Iran is now. The change affects the default CLI plan too. |
+| Border accuracy | The preset is computed from [Natural Earth 5.1.2](https://www.naturalearthdata.com/about/terms-of-use/) with a cell of 0.25° and a coastal margin of 0.05°. A cell with land of a neighbouring included country stays whole. Border and coastal tiles may hold parts of excluded territories or water. This selects tiles; it does not cut features at a state border. After the rule is edited, the mask has to be rebuilt. |
+| Drawing | **Clear** clears the selection, **All Earth** selects the whole planet with oceans and poles, **Land preset** brings the land back. The brush and the eraser work without moving the camera. The diameter is set in pixels. On the overview map cells are edited; at a manual zoom exact tiles and the **Tile** tool are available. The Mercator overview is limited to a latitude of about ±85°; the polar areas are part of the full fill. |
+| Square size | 1, 2, 4, 8, 12, 16 and 20 km are available. 4 km by default. A size change keeps the areas; resetting single edits needs a confirmation. The last 12 actions can be undone. A separate grid of each extra size is kept in `data/baked/world-<metres>m` relative to `runtime`. |
+| Long runs | Small selections of up to 128 close tiles go through the earlier queue. Large areas use a mask of 129 600 bytes and expand strips of 1° × 4° one after the other. Up to 20 000 single additions and as many exclusions are provided. A regional run asks to confirm the costs and the replacement of outdated files. The full planet may need a very large volume of data and time. |
+| Resuming | Closing the window stops the queue. Open the stopped run from the history, check the settings and start it again. The selection and the grid size are restored. The client checks files already published. A change of the source release or of the settings may need a recomputation. A forced recomputation is turned on separately. World mode bakes city data. Terrain and the join are available in **Point**. |
 
-## Проверки
+## Checks
 
-- Распакованный ZIP побайтно совпал с готовой папкой. Проверены атрибуция,
-  наличие текстов лицензий для 219 пакетов Cargo и хеши 10 файлов подложки.
-  В каталоге данных релиза есть только подложка.
-- Два запуска из посторонней рабочей папки с системным PATH и скрытым окном
-  через `--self-test`. Первый запуск прошёл на чистой распаковке. Превью точки
-  построило 100 тайлов. Проверены пиксели заливки и ластика, мазок, отмена,
-  смена размера на 8 км, выбор одного тайла и неизменность камеры при рисовании.
-  При повторном запуске Three.js отрисовал реальный тайл Токио из 66 901
-  треугольника. Тайл добавлялся только в тестовую копию.
-- Пресет содержит 267 179 ячеек. Проверены точки в Иране, Сирии, Антарктиде,
-  Тихом океане, Ираке, Франции, Японии и Чили. Планировщик принял 16 200
-  полос полной планеты. В тесте раскрыты полосы у обоих полюсов и экватора.
-- Оконный клиент в режиме `serve --port 0` проверен на локальном наборе.
-  Все семь размеров дали разные пути. В двух удалённых областях записаны
-  27 тайлов с пропуском вырезанного квадрата. Повторный запуск сохранил
-  файлы, принудительный обновил их, а при одном недостающем файле
-  восстановился только он. Проверены отмена выполняющегося задания и
-  снятие полной планеты с очереди до начала загрузки.
-- Rust прошёл сборку release, форматирование и Clippy. В основном наборе
-  18 тестов прошли, один сетевой тест отключён. Отдельно прошли локальные
-  сценарии CLI, очереди, рельефа и возобновления.
-- Ruff и Pyright прошли. В Node прошли все 446 тестов. OpenSpec до архивации
-  проверил 41 объект в строгом режиме.
-- В копии проекта с 500 реальными тайлами pytest показал 2 263 успешных
-  теста, 15 пропущенных по данным и два сбоя в песочнице Windows при
-  проверках жёстких ссылок и дочернего процесса. Оба прошли вне песочницы
-  отдельно и вместе со своими модулями (21 из 21). Весь набор повторно
-  вне песочницы не запускался.
+- The unpacked ZIP was byte for byte equal to the finished folder. Checked were the attribution,
+  the licence texts of 219 Cargo packages and the hashes of 10 underlay files.
+  The data folder of the release holds only the underlay.
+- Two starts from an unrelated working folder with the system PATH and a hidden window
+  through `--self-test`. The first start ran on a clean unpacking. The point preview
+  built 100 tiles. Checked were the pixels of the fill and the eraser, a stroke, undo,
+  a size change to 8 km, selecting one tile and the camera staying unchanged while drawing.
+  On the second start Three.js drew a real Tokyo tile of 66 901
+  triangles. The tile was added to the test copy only.
+- The preset holds 267 179 cells. Points in Iran, Syria, Antarctica, the
+  Pacific Ocean, Iraq, France, Japan and Chile were checked. The planner accepted 16 200
+  strips of the full planet. The test expanded strips at both poles and at the equator.
+- The window client in `serve --port 0` mode was checked on a local set.
+  All seven sizes gave different paths. In two distant areas
+  27 tiles were written, skipping a cut-out square. A repeated run kept the
+  files, a forced one updated them, and with one missing file only that
+  file was restored. Cancelling a running job and
+  taking the full planet off the queue before its download started were checked.
+- Rust passed the release build, formatting and Clippy. In the main suite
+  18 tests passed; one network test is off. The local scenarios of the CLI,
+  the queue, terrain and resuming passed separately.
+- Ruff and Pyright passed. In Node all 446 tests passed. OpenSpec checked
+  41 items in strict mode before archiving.
+- In a copy of the project with 500 real tiles pytest showed 2 263 passed
+  tests, 15 skipped for data and two failures in the Windows sandbox in
+  the checks of hard links and of a child process. Both passed outside the sandbox
+  alone and together with their modules (21 of 21). The whole suite was not run again
+  outside the sandbox.
 
-## Что осталось непроверенным
+## What was not checked
 
-Не запускал реальную загрузку всей планеты и многодневное запекание.
-Видимых окон на рабочем столе не открывал, внешнюю рамку окна и работу
-мышью вручную не оценивал. Не проверены чистая установка Windows без
-WebView2, другие архитектуры и компьютеры с иными драйверами видеокарты.
+A real download of the whole planet and a bake of several days were not run.
+No visible windows were opened on the desktop; the outer window frame and work
+with the mouse were not judged by hand. A clean Windows installation without
+WebView2, other architectures and computers with other graphics drivers were not checked.

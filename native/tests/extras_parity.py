@@ -19,7 +19,7 @@ exe, root = Path(sys.argv[1]), Path(sys.argv[2])
 root.mkdir(parents=True, exist_ok=False)
 p = f.Place()
 rows = f.rich_rows(p)
-road = "通り / Садовая"
+road = "晴海通り / Harumi-dōri"
 for r in rows["segment"][:2]:
     r["names"] = {"primary": road}
 rows["building"][0].update(roof_shape="gable", num_floors=3)
@@ -28,7 +28,7 @@ rows["place"] = [
     dict(
         id="edge",
         geometry=p.point(0, 110),
-        names={"primary": "Точка"},
+        names={"primary": "Kamikōchi"},
         taxonomy={"primary": "cafe"},
         sources=f.source("meta", "p1"),
     ),
@@ -103,7 +103,7 @@ for case, fields in [("base", ()), ("all", FIELDS), *((k, (k,)) for k in FIELDS)
             for place in v["places"]:
                 assert place[5][0][0] == "meta"
                 if place[0] == "edge":
-                    assert place[1] == 0 and place[3:5] == ["cafe", "Точка"]
+                    assert place[1] == 0 and place[3:5] == ["cafe", "Kamikōchi"]
             names, refs = v["street_names"]
             assert names in ([], [road])
             assert set(v["num_floors"]) <= {None, 3}

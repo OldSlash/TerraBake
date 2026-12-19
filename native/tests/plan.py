@@ -1,9 +1,10 @@
-"""Prepare a paired benchmark plan for the repository's local task queue."""
+"""Prepare a paired benchmark plan in its run folder; `--run <plan.json>` runs it step by step."""
 
 import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -145,10 +146,20 @@ def main(tag):
         [python, __file__, "--terrain", output],
         f"assert len(list(Path({str(output)!r}).glob('terrain/rs/**/*.terrain.parquet')))==10",
     )
-    plan = Path(".tools/task-queue") / f"native-{tag}.json"
+    plan = output / "plan.json"
     with plan.open("x", encoding="utf8") as f:
         json.dump(steps, f, indent=2)
     print(plan)
+
+
+def run(plan):
+    """Runs each step of a plan, then its check; stops at the first that fails."""
+    for s in json.loads(plan.read_text(encoding="utf8")):
+        for key in ("run", "check"):
+            code = subprocess.run(s[key]).returncode
+            if code:
+                sys.exit(f"{s['name']}: {key} exited {code}")
+        print(f"{s['name']}: done", flush=True)
 
 
 def stage(output):
@@ -181,5 +192,7 @@ if __name__ == "__main__":
         stage(Path(sys.argv[2]))
     elif sys.argv[1] == "--terrain":
         check_terrain(Path(sys.argv[2]))
+    elif sys.argv[1] == "--run":
+        run(Path(sys.argv[2]))
     else:
         main(sys.argv[1])

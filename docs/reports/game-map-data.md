@@ -45,6 +45,75 @@ The four-tile synthetic CLI fixture in `native/tests/extras_parity.py` uses five
 
 On 100 point-mode tiles from the local Kamikōchi extract of 2026-11-18.0 the base city files totalled 1,606,478 bytes in both modes. The 100 companions added 349,862 bytes (21.8% of city bytes). The added files include 175 Places, names for 79 of 547 segment rows, two observed roofs, zero observed facades and 13 observed floor counts among 62 buildings. With each setting combination, the synthetic companion outputs agree between engines and full and independent field reads agree in Python, Rust and JavaScript. Both real-data distributions passed SHA-256 comparisons for every city file, source file, companion, set descriptor and notice. Run reports include timings and are excluded from that byte comparison.
 
+### Cost of each field on the five test areas
+
+Measured on 19 December 2026 on this Windows x64 host with the native baker built from `5bb5ff9`, point mode, 100 tiles of 1 km per area, local extracts of Overture `2026-11-18.0`: one bake per area with no field, then one with each of the nine fields on alone and one with all on. Bytes added are the companions (`*.extras.parquet`, 100 per area in every case) and the growth of `NOTICE.txt`; the city files are the same in every case. The whole set is every file of the area's set baked with no field (city, sources and terrain tiles, set descriptor, notices), run reports left out. Known and total values are the non-null and all rows of each field, summed over the 100 companions as the native reader decodes them. For `street_names`, `places`, `roof_shape`, `facade_material` and `num_floors` the reference baker's bakes of the same settings equal the native ones byte for byte (500 companions per field, with every city, source, set and notice file).
+
+| Area | City bytes | Whole set bytes |
+|---|---:|---:|
+| Bangkok | 7,161,063 | 9,753,565 |
+| Boston | 6,083,428 | 8,835,717 |
+| Kamikōchi | 1,606,478 | 6,135,597 |
+| Osaka | 9,267,238 | 12,376,474 |
+| Tokyo | 8,740,546 | 12,449,532 |
+
+| Area | Field | Bytes added | % of city | % of whole set | Known / total |
+|---|---|---:|---:|---:|---:|
+| Bangkok | street_names | 1,018,696 | 14.23 | 10.44 | 15,354 / 47,249 |
+| Bangkok | places | 6,248,373 | 87.25 | 64.06 | 108,050 / 108,050 |
+| Bangkok | roof_shape | 270,964 | 3.78 | 2.78 | 79 / 191,791 |
+| Bangkok | facade_material | 270,707 | 3.78 | 2.78 | 5 / 191,791 |
+| Bangkok | num_floors | 291,751 | 4.07 | 2.99 | 17,541 / 191,791 |
+| Bangkok | building_names | 293,059 | 4.09 | 3.00 | 6,673 / 191,791 |
+| Bangkok | speed_limits | 442,934 | 6.19 | 4.54 | 9,735 / 47,249 |
+| Bangkok | prohibited_transitions | 655,188 | 9.15 | 6.72 | 859 / 47,249 |
+| Bangkok | operating_status | 684,006 | 9.55 | 7.01 | 208 / 108,050 |
+| Bangkok | all nine | 9,087,568 | 126.90 | 93.17 | each field as in its own row |
+| Boston | street_names | 794,078 | 13.05 | 8.99 | 17,147 / 60,469 |
+| Boston | places | 3,658,397 | 60.14 | 41.40 | 51,875 / 51,875 |
+| Boston | roof_shape | 544,685 | 8.95 | 6.16 | 6,240 / 73,287 |
+| Boston | facade_material | 523,483 | 8.61 | 5.92 | 758 / 73,287 |
+| Boston | num_floors | 594,672 | 9.78 | 6.73 | 10,491 / 73,287 |
+| Boston | building_names | 571,210 | 9.39 | 6.46 | 2,894 / 73,287 |
+| Boston | speed_limits | 541,474 | 8.90 | 6.13 | 14,262 / 60,469 |
+| Boston | prohibited_transitions | 459,560 | 7.55 | 5.20 | 770 / 60,469 |
+| Boston | operating_status | 2,134,195 | 35.08 | 24.15 | 41,610 / 51,875 |
+| Boston | all nine | 8,742,752 | 143.71 | 98.95 | each field as in its own row |
+| Kamikōchi | street_names | 138,585 | 8.63 | 2.26 | 79 / 547 |
+| Kamikōchi | places | 229,341 | 14.28 | 3.74 | 175 / 175 |
+| Kamikōchi | roof_shape | 121,064 | 7.54 | 1.97 | 2 / 62 |
+| Kamikōchi | facade_material | 121,516 | 7.56 | 1.98 | 0 / 62 |
+| Kamikōchi | num_floors | 120,857 | 7.52 | 1.97 | 13 / 62 |
+| Kamikōchi | building_names | 124,254 | 7.73 | 2.03 | 28 / 62 |
+| Kamikōchi | speed_limits | 131,507 | 8.19 | 2.14 | 0 / 547 |
+| Kamikōchi | prohibited_transitions | 132,517 | 8.25 | 2.16 | 0 / 547 |
+| Kamikōchi | operating_status | 131,322 | 8.17 | 2.14 | 0 / 175 |
+| Kamikōchi | all nine | 480,996 | 29.94 | 7.84 | each field as in its own row |
+| Osaka | street_names | 981,954 | 10.60 | 7.93 | 10,942 / 72,396 |
+| Osaka | places | 5,082,480 | 54.84 | 41.07 | 88,161 / 88,161 |
+| Osaka | roof_shape | 228,740 | 2.47 | 1.85 | 529 / 274,233 |
+| Osaka | facade_material | 227,056 | 2.45 | 1.83 | 37 / 274,233 |
+| Osaka | num_floors | 279,274 | 3.01 | 2.26 | 42,324 / 274,233 |
+| Osaka | building_names | 371,688 | 4.01 | 3.00 | 13,574 / 274,233 |
+| Osaka | speed_limits | 432,500 | 4.67 | 3.49 | 7,790 / 72,396 |
+| Osaka | prohibited_transitions | 692,647 | 7.47 | 5.60 | 997 / 72,396 |
+| Osaka | operating_status | 722,966 | 7.80 | 5.84 | 1,039 / 88,161 |
+| Osaka | all nine | 7,894,012 | 85.18 | 63.78 | each field as in its own row |
+| Tokyo | street_names | 948,374 | 10.85 | 7.62 | 14,681 / 78,678 |
+| Tokyo | places | 9,879,922 | 113.04 | 79.36 | 177,680 / 177,680 |
+| Tokyo | roof_shape | 272,640 | 3.12 | 2.19 | 816 / 221,782 |
+| Tokyo | facade_material | 269,833 | 3.09 | 2.17 | 209 / 221,782 |
+| Tokyo | num_floors | 334,268 | 3.82 | 2.68 | 34,026 / 221,782 |
+| Tokyo | building_names | 444,780 | 5.09 | 3.57 | 15,656 / 221,782 |
+| Tokyo | speed_limits | 439,003 | 5.02 | 3.53 | 9,669 / 78,678 |
+| Tokyo | prohibited_transitions | 699,911 | 8.01 | 5.62 | 464 / 78,678 |
+| Tokyo | operating_status | 466,325 | 5.34 | 3.75 | 1,835 / 177,680 |
+| Tokyo | all nine | 12,634,853 | 144.55 | 101.49 | each field as in its own row |
+
+Every companion carries its own footer and directory, so a field with no value still costs about 1,310 bytes per tile (Kamikōchi's `speed_limits`, `prohibited_transitions` and `operating_status`: about 131,000 bytes over 100 tiles with zero known rows). `places` is the largest field wherever the data has many points; `operating_status` is large in Boston, where 41,610 of 51,875 places have a status.
+
+Reproduce: `bake.toml` copies with the chosen `[extras]` keys, then `target/release/citybake-rs.exe bake bangkok boston kamikochi osaka tokyo --workers 8 --settings <copy> --baked-dir <folder>`, and `citybake-rs.exe bake-terrain` with the same areas into the folder without fields; `python native/tests/byte_parity.py <reference folder> <native folder>` compares the five shared fields; `reader/target/release/examples/extras_dump.exe <city tile> <companion>` prints a companion's values as the native reader decodes them.
+
 Memory for the optional raw lookups grows with the current extracted area or world piece. The disabled path skips that work. Repeated per-step loading on large pieces is a candidate for profiling after the initial game integration. No world-scale, mobile or Unity scene runs were performed. All timings are for this Windows x64 host.
 
 The final reader DLL with typed extras and snapshot pinning is 11,255,296 bytes. The Windows baker package with native publication contains eight DLLs totalling 111,240,336 bytes. A second fixture with a populated facade column preserved the observed brick value in one of three buildings. Tests also exercised the missing-column case separately. Two locally published Kamikōchi snapshots retained identical hashes across their 300 tile files. A local fixture verified that a pinned older dataset still opens, an unknown optional capability can be ignored and an unknown required one is rejected.
