@@ -35,7 +35,8 @@ def main(exe: Path, tmp: Path) -> None:
         p = subprocess.run([exe, *args], env=env, capture_output=True)
         if error is not None:
             assert p.returncode and error in p.stderr.decode(), p.stderr
-            assert not list(root.glob(".stage-*"))
+            # A refused publication leaves neither its `.<id>.partial` nor its `.<id>.lock`.
+            assert not list(root.glob(".*")), list(root.glob(".*"))
             return None
         assert p.returncode == 0, p.stderr
         return json.loads(p.stdout)
@@ -86,7 +87,8 @@ def main(exe: Path, tmp: Path) -> None:
     notice = baked / "grid/NOTICE.txt"
     original = notice.read_bytes()
     notice.write_bytes(b"")
-    reject("missing release notice")
+    # The native publisher checks the credit wording before the release.
+    reject("inconsistent NOTICE.txt: missing credit reference")
     notice.write_bytes(original)
     case.settings_file(settings, tiles={"chunk": 1}, extras={"places": True})
     reject("incompatible extras")

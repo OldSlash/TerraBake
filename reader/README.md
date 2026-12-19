@@ -3,9 +3,11 @@
 From the repository root, use a Rust MSVC toolchain with the Windows SDK and Visual C++ build tools. The reader manifest has no native writer build script.
 
 ```powershell
-cargo build --release --locked --manifest-path reader/Cargo.toml --target-dir target
+cargo build --release --locked --manifest-path reader/Cargo.toml
 ./tools/package-native.ps1 -Reader
 ```
+
+The reader builds into its own folder, `reader/target/`, where the packaging script takes it from. Built into the root `target/`, its copies of the shared crates stop the next build of the native crate there.
 
 Copy the resulting dist/reader package to the host. Keep the notices with the package. The full citybake distribution remains the choice for baking and whole-file verification. The reader needs no data services, Python, DuckDB, GEOS or Arrow C++ DLLs.
 

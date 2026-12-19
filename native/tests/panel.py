@@ -180,11 +180,15 @@ def check_regions(options):
     call("runs", {**req, "world": [omit]}, "POST", 400)
     folder = root / "data/baked/world-8000m/grid"
     previous = {}
+    lost = []
     for repeat in range(4):
         if repeat == 3:
-            # Simulate a partially published selection in this disposable copy.
+            # A tile of a piece its band marked done, taken away in this disposable copy: the
+            # same request skips a marked piece without reading its tiles, so the tile stays
+            # missing and no file is written (only `again` or a recheck bakes it again).
             missing = next(iter(previous))
             missing.rename(missing.with_suffix(".partial"))
+            lost = [[int(missing.parent.name), *map(int, missing.name.split(".")[0].split("_"))]]
         run = call("runs", {**req, "again": repeat == 2}, "POST")
         done = wait(run["run"])
         assert done["state"] == "done", (done.get("error"), done["steps"])
@@ -193,18 +197,23 @@ def check_regions(options):
         assert set(progress["published"]) == {"139", "141"}
         assert len(done["steps"][0]["outputs"]) == 2
         after = call("world/grid", view, "POST")["cells"]
-        assert [c["id"] for c in after if not c["done"]] == [omit]
+        assert sorted(c["id"] for c in after if not c["done"]) == sorted([omit, *lost])
         files = {f: f.stat().st_mtime_ns for f in folder.glob("*/*.city.parquet")}
-        assert len(files) == progress["done"] > 2
+        assert len(files) + len(lost) == progress["done"] > 2
         if repeat == 1:
             assert files == previous
         if repeat == 2:
             assert all(files[f] > previous[f] for f in previous)
         if repeat == 3:
-            assert {f for f in previous if files[f] != previous[f]} == {missing}
+            assert files == {f: t for f, t in previous.items() if f != missing}
+            missing.with_suffix(".partial").rename(missing)
+            files = previous
         previous = files
     assert (root / "data/baked/grid/139").exists()
-    print("Regional selection with omission, resume and forced rebake passed", len(previous))
+    print(
+        "Regional selection with omission, resume, a marked piece skipped and forced rebake passed",
+        len(previous),
+    )
     return req
 
 

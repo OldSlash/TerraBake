@@ -568,10 +568,10 @@ impl Chunk<'_> {
         Ok(())
     }
 }
-/// The box in degrees that the rows of the tiles `lo` to `hi` widened by `pad` metres are read
-/// from: the box of the rectangle's border taken at steps of 100 m, as the fetch takes its
-/// region. The rectangle's edges are curves in degrees; the box of its four corners ends
-/// short of the edge on the side of the pole, the more so the wider the rectangle.
+/// The box in degrees of the tiles `lo` to `hi` widened by `pad` metres: the box of the
+/// rectangle's border taken at steps of 100 m, as the fetch takes its region. The rectangle's
+/// edges are curves in degrees; the box of its four corners ends short of the edge on the side
+/// of the pole, the more so the wider the rectangle.
 pub fn read_box(g: &Grid, lo: Q, hi: Q, pad: f64) -> acquire::Box4 {
     acquire::border(g, g.extent(lo, hi, pad), 100.)
 }
@@ -595,12 +595,16 @@ pub fn run(
     };
     for (ty, path) in files {
         check(cancel)?;
-        let pad = if *ty == "segment" {
+        // As the reference reads (`raw_read.region_box` of `tile_bake.read_boxes`): the tiles,
+        // for segments widened by the margin, then widened by 10 m, in this order.
+        let margin = if *ty == "segment" {
             num(&s["tiles"]["margin_m"])?
         } else {
-            10.
+            0.
         };
-        let [w, south, e, north] = read_box(g, lo, hi, pad);
+        let [w0, s0, e0, n0] = g.extent(lo, hi, margin);
+        let [w, south, e, north] =
+            acquire::border(g, [w0 - 10., s0 - 10., e0 + 10., n0 + 10.], 100.);
         let reader = Reader::try_new(fs::File::open(path)?)?;
         let mut names = vec!["geometry_wkb", "id", "subtype", "sources", "bbox"];
         if *ty != "land_cover" {
