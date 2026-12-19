@@ -14,12 +14,16 @@ byte (reports left out):
   synthetic release with a bridge across the two.
 - `join`: an area baked with `[output] join = true` and `keep_tiles = false`, city then
   terrain.
+- `large` (only when named): two tiles at opposite corners of a joined grid of 10 001 by
+  10 001 points, joined by both bakers under `tools/measure-native.ps1`, which records their
+  peak working set.
 
 Run after building the release CLI, from the repository root, with the native libraries on
 the path: `.venv/Scripts/python.exe native/tests/terrain_parity.py
 target/release/citybake-rs.exe <folder> [case ...]`, where `<folder>` must not exist."""
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -436,6 +440,71 @@ def case_join(out: Path, bucket: Path) -> None:
         f"    joined anchors: cells {h.get('anchor_cells')}, sources {h.get('anchor_sources')}",
         flush=True,
     )
+
+
+def case_large(out: Path) -> None:
+    """Two terrain tiles of 3 x 3 points at opposite corners of a point set whose joined grid
+    is 10 001 x 10 001 points; both bakers join it under `tools/measure-native.ps1`, which
+    records their peak working set."""
+    print("large", flush=True)
+    from citymap.writer import file_header, rewrite_header
+
+    data = (ROOT / "testdata" / "golden" / "tile_west.terrain.parquet").read_bytes()
+    header, _ = file_header(data, b"cityterrain")
+    assert header["points_x"] == header["points_y"] == 3
+    prep = out / "prep" / "baked"
+    tiles = prep / "sample" / "tiles"
+    tiles.mkdir(parents=True)
+    anchor = [10.0, 50.0]
+    grid = TileGrid.point(anchor, 10.0, 0.1)
+    descriptor = {
+        "mode": "point",
+        "anchor": anchor,
+        "system": header["system"],
+        "size_m": grid.size_m,
+        "unit_m": grid.unit_m,
+        "terrain": {
+            k: header[k]
+            for k in ("cell_m", "height_unit_m", "settings", "provider", "tool", "sources")
+        },
+    }
+    (tiles.parent / "set.json").write_text(json.dumps(descriptor), encoding="utf8")
+    last = 4999  # 5 000 tiles of 2 cells a side: 10 001 points
+    for i in (0, last):
+        fields = {
+            "tile": {**header["tile"], "i": i, "j": i},
+            "extent_m": grid.extent_m(i, i),
+            "box": grid.box(i, i),
+            "block_min": [i, i],
+            "first_point": [2 * i, 2 * i],
+        }
+        tile = rewrite_header(data, fields, b"cityterrain")
+        read_terrain(tile)
+        (tiles / f"{i}_{i}.terrain.parquet").write_bytes(tile)
+    folders = copies(out / "prep", out / "run")
+    # the interpreter itself, not the virtual environment's launcher, which runs it as a child
+    # process: it takes the environment's packages from the variable the launcher sets
+    base = getattr(sys, "_base_executable", sys.executable)
+    engines = {"py": [base, "-m", "citybake_cli"], "rs": [str(EXE)]}
+    env = {**os.environ, "__PYVENV_LAUNCHER__": sys.executable}
+    peaks = {}
+    for code, folder in folders.items():
+        counters = out / f"{code}-counters.json"
+        engine, *first = engines[code]
+        subprocess.run(
+            [shutil.which("pwsh") or "powershell.exe", "-NoProfile", "-File",
+             ROOT / "tools" / "measure-native.ps1",
+             engine, counters, *first, "join", "sample", "--baked-dir", folder / "baked"],
+            cwd=ROOT, check=True, stdout=subprocess.DEVNULL, env=env,
+        )  # fmt: skip
+        peaks[code] = json.loads(counters.read_text(encoding="utf8"))
+        print(f"  {code}: {peaks[code]}", flush=True)
+    files = same(folders, "joined 10 001 x 10 001 points")
+    assert files.get("terrain.parquet"), files
+    joined = (folders["py"] / "baked" / "sample.terrain.parquet").read_bytes()
+    h, _ = file_header(joined, b"cityterrain")
+    print(f"  joined points {h['points_x']} x {h['points_y']}", flush=True)
+    assert h["points_x"] == h["points_y"] == 2 * (last + 1) + 1
 
 
 def main(exe: Path, out: Path, cases: list[str]) -> None:

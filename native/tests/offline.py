@@ -1,4 +1,5 @@
-"""Small, offline end-to-end test. Run after building the release CLI."""
+"""Small, offline end-to-end test. Run after building the release CLI; cases named after the
+executable run alone (without the golden and synthetic join checks of `verify`)."""
 
 import json
 import subprocess
@@ -6,11 +7,13 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import numpy as np
 import pyarrow.parquet as pq
 from byte_parity import compare_files
 from compare import compare
 
 from citybake.errors import CitybakeError
+from citybake_cli.errors import CliError
 from citybake_cli.join import join_area
 from citymap import read_city
 from citymap.writer import rewrite_header
@@ -378,9 +381,294 @@ def edges_along_one_line(exe, root):
     print("edges along one line, files equal:", compare_files(py, rs))
 
 
+def fold_tiles(root):
+    """Tiles of 1 km of the reference around Tokyo's anchor, with the road graph: a road that
+    goes east over the border x = 0 and comes back (three pieces: west, east, west) and a park
+    across that border (two pieces). Return the baked folder, the area and the join's
+    arguments of the native baker."""
+    p = fixture.Place()
+    rows = {
+        "segment": [
+            fixture.road(
+                "s-fold",
+                p.line((-100, 300), (40, 300), (40, 320), (-100, 320)),
+                links=[("c1", 0.0), ("c2", 1.0)],
+            )
+        ],
+        "land_use": [
+            {
+                "id": "lu-across",
+                "geometry": p.rect(-200, 500, 200, 600),
+                "subtype": "park",
+                "class": "park",
+                "sources": fixture.source(record="lu-across"),
+            }
+        ],
+    }
+    tables = {"tiles": {"size_m": 1000.0}}
+    area = fixture.area("fold", fixture.TOKYO, 4000.0)
+    settings = fixture.shipped_settings(**tables, segments={"graph": True})
+    data = fixture.fetched(root, [area], rows, settings=settings)
+    areas = fixture.write_area(
+        root / "areas", "fold", f"anchor = {json.dumps(fixture.TOKYO)}\nsize_m = [4000, 4000]\n"
+    )
+    config = fixture.settings_file(root / "bake.toml", **tables)
+    baked = root / "tiles"
+    fixture.bake_into(data, area.key, area, baked, settings, write_ids=True)
+    args = ["--data-dir", data, "--areas-dir", areas, "--settings", config]
+    return baked, args
+
+
+def rows_of(folder, layer, identifier):
+    """Per tile file holding pieces of `identifier`, their row numbers in `layer`."""
+    found = {}
+    for ids in sorted((folder / "fold" / "tiles").glob("*.ids.tsv")):
+        for line in ids.read_text(encoding="utf8").splitlines()[1:]:
+            name, number, ident = line.split("\t")
+            if name == layer and ident == identifier:
+                city = ids.with_name(ids.name.replace(".ids.tsv", ".city.parquet"))
+                found.setdefault(city, []).append(int(number))
+    return found
+
+
+def edit_tile(path, layer, change):
+    """Write a city tile again with `change` applied to one of its layers."""
+    from dataclasses import replace
+
+    from citymap.writer import city_bytes
+
+    city = read_city(path)
+    layers = dict(city.layers)
+    layers[layer] = change(layers[layer], replace)
+    header = {k: v for k, v in city.header.items() if k not in ("row_groups", "format")}
+    path.write_bytes(
+        city_bytes(header, list(layers.values()), city.header["settings"]["zstd_level"])
+    )
+
+
+def joined_by_both(exe, root, name, base, args, edit):
+    """The reference's tiles of `base` edited by `edit` in two copies, joined by each baker;
+    the two folders, the reference's stop (or None) and the native process."""
+    import shutil
+
+    folders = {}
+    for code in ("reference", "native"):
+        folders[code] = root / name / code
+        shutil.copytree(base, folders[code])
+        edit(folders[code])
+    py, rs = folders["reference"], folders["native"]
+    try:
+        join_area(
+            py,
+            "fold",
+            "point",
+            *fixture.load_attribution(),
+            tool_source=fixture.shipped_settings().tool_source,
+            write_ids=True,
+            log=lambda _: None,
+        )
+        error = None
+    except (CitybakeError, CliError) as stop:
+        error = stop
+    native = subprocess.run(
+        [exe, "join", "fold", "--ids", *args, "--baked-dir", rs], capture_output=True
+    )
+    return py, rs, error, native
+
+
+def segment_rows(folder):
+    joined = read_city(folder / "fold.city.parquet")
+    return joined.layers["segments"].feature_count
+
+
+def equal_distance(exe, root):
+    """The road's pieces east and back west given the same start distance: the reference
+    puts first the one the line goes on with and joins the road as one row."""
+    base, args = fold_tiles(root / "base")
+
+    def edit(folder):
+        for path, rows in rows_of(folder, "segments", "s-fold").items():
+            west = read_city(path).layers["segments"]
+            if len(rows) == 2:  # the west tile: the first and the last piece
+                starts = west.columns["piece_start_dm"]
+                back = max(rows, key=lambda r: int(starts[r]))
+                east = next(p for p in rows_of(folder, "segments", "s-fold") if p != path)
+                east_start = read_city(east).layers["segments"].columns["piece_start_dm"]
+                [r_east] = rows_of(folder, "segments", "s-fold")[east]
+
+                def change(layer, replace, back=back, value=east_start[r_east]):
+                    columns = dict(layer.columns)
+                    values = columns["piece_start_dm"].copy()
+                    values[back] = value
+                    columns["piece_start_dm"] = values
+                    return replace(layer, columns=columns)
+
+                edit_tile(path, "segments", change)
+
+    py, rs, error, native = joined_by_both(exe, root, "equal", base, args, edit)
+    print("equal distance:", error, "|", native.returncode, native.stderr.decode().strip())
+    assert error is None and native.returncode == 0
+    counts = {"reference": segment_rows(py), "native": segment_rows(rs)}
+    print("equal distance: joined segment rows", counts)
+    print("equal distance, files equal:", compare_files(py, rs))
+
+
+def two_nodes(exe, root):
+    """A second, different node on the first vertex of the road's first piece. Nodes on a
+    tile border take their identity from their place, so two tiles give one node for a joint
+    vertex; and a tile cannot hold two nodes on one vertex: both bakers refuse the edited tile
+    when they read it, and write no joined file."""
+    base, args = fold_tiles(root / "base")
+
+    def edit(folder):
+        for path, rows in rows_of(folder, "segments", "s-fold").items():
+            if len(rows) != 2:
+                continue
+            layer = read_city(path).layers["segments"]
+            first = min(rows, key=lambda r: int(layer.columns["piece_start_dm"][r]))
+
+            def change(layer, replace, first=first):
+                from citymap.types import ListValues
+
+                lists = dict(layer.lists)
+                vertex, node = lists["node_vertex"], lists["node"]
+                vs, ns, counts = [], [], []
+                for r in range(layer.feature_count):
+                    v = list(vertex.of(r))
+                    n = list(node.of(r))
+                    if r == first:
+                        v, n = [0, *v], [int(max(node.values)) + 1, *n]
+                    vs += v
+                    ns += n
+                    counts.append(len(v))
+                offsets = np.concatenate([[0], np.cumsum(counts)]).astype(np.int64)
+                lists["node_vertex"] = ListValues(offsets, np.array(vs, dtype=np.int64))
+                lists["node"] = ListValues(offsets.copy(), np.array(ns, dtype=np.int64))
+                return replace(layer, lists=lists)
+
+            edit_tile(path, "segments", change)
+
+    py, rs, error, native = joined_by_both(exe, root, "nodes", base, args, edit)
+    stopped = native.stderr.decode().strip()
+    print("two nodes:", error, "|", native.returncode, stopped)
+    refused = "a feature's node vertices are not in increasing order"
+    assert error is not None and refused in str(error)
+    assert native.returncode and refused in stopped
+    assert not (py / "fold.city.parquet").exists() and not (rs / "fold.city.parquet").exists()
+
+
+def part_without_area(exe, root):
+    """The park's east piece drawn without area (its four points on the border x = 0): the
+    group to merge holds a part without area."""
+    base, args = fold_tiles(root / "base")
+
+    def edit(folder):
+        for path, rows in rows_of(folder, "land_use", "lu-across").items():
+            layer = read_city(path).layers["land_use"]
+            if int(np.asarray(layer.x)[layer.vertex_offsets[layer.part_offsets[rows[0]]]]) < 0:
+                continue  # the west piece stays
+
+            def change(layer, replace, row=rows[0]):
+                x = np.asarray(layer.x).copy()
+                y = np.asarray(layer.y).copy()
+                part = int(layer.part_offsets[row])
+                a, b = int(layer.vertex_offsets[part]), int(layer.vertex_offsets[part + 1])
+                low, high = int(y[a:b].min()), int(y[a:b].max())
+                x[a:b] = 0
+                y[a:b] = np.linspace(low, high, b - a).round().astype(y.dtype)
+                return replace(layer, x=x, y=y)
+
+            edit_tile(path, "land_use", change)
+
+    py, rs, error, native = joined_by_both(exe, root, "area", base, args, edit)
+    print("part without area:", error, "|", native.returncode, native.stderr.decode().strip())
+    assert error is None and native.returncode == 0
+    print("part without area, files equal:", compare_files(py, rs))
+
+
+def block_edge(exe, root):
+    """A join asked for with blocks of 1 500 m over tiles of 1 000 m: both bakers stop
+    naming block_m before reading the fetch (there is none), and write nothing."""
+    tables = {"tiles": {"size_m": 1000.0}, "format": {"block_m": 1500.0}, "output": {"join": True}}
+    config = fixture.settings_file(root / "bake.toml", **tables)
+    areas = fixture.write_area(
+        root / "areas", "edge", f"anchor = {json.dumps(fixture.TOKYO)}\nsize_m = [2000, 2000]\n"
+    )
+    found = {}
+    for code, command in (
+        ("reference", [sys.executable, "-m", "citybake_cli"]),
+        ("native", [str(exe)]),
+    ):
+        baked = root / code
+        p = subprocess.run(
+            [*command, "bake", "edge", "--settings", config, "--areas-dir", areas,
+             "--data-dir", root / "no-fetch", "--baked-dir", baked],
+            capture_output=True, encoding="utf-8", errors="replace", cwd=ROOT,
+        )  # fmt: skip
+        found[code] = (p.returncode, (p.stderr.strip().splitlines() or [""])[-1])
+        assert not baked.exists() or not any(baked.rglob("*")), code
+    print("block edge:", found)
+    for code, (status, line) in found.items():
+        assert status and "block_m" in line, (code, line)
+
+
+def grid_without_terrain(exe, root):
+    """A grid whose set.json has a terrain part, an area of two tiles there without terrain
+    tiles: both bakers join its city alone, to equal files."""
+    from citybake_cli.join import run_join
+
+    strip, size = 8, 1000.0
+    place = fixture.Place((strip + 0.5, 0.0))
+    _, y = place.tm.forward([strip + 0.5], [47.0])
+    j = int(y[0] // size)
+    tiles = [[strip, 0, j], [strip, 1, j]]
+    rows = {
+        "building": [
+            {
+                "id": "b-across",
+                "geometry": place.rect(900, j * size + 400, 1100, j * size + 420),
+                "sources": fixture.source(record="b-across"),
+            }
+        ]
+    }
+    options = {"mode": "grid", "size_m": size}
+    settings = fixture.shipped_settings(tiles=options)
+    area = fixture.area_from_mapping("near", {"name": "near", "tiles": tiles})
+    data = fixture.fetched(root, [area], rows, settings=settings)
+    areas = fixture.write_area(root / "areas", "near", f"tiles = {json.dumps(tiles)}\n")
+    config = fixture.settings_file(root / "bake.toml", tiles=options)
+    py, rs = root / "reference", root / "native"
+    fixture.bake_into(data, area.key, area, py, settings)
+    args = ["--data-dir", data, "--areas-dir", areas, "--settings", config, "--baked-dir", rs]
+    subprocess.run([exe, "bake", area.key, *args], check=True, stdout=subprocess.DEVNULL)
+    from citymap.writer import file_header
+
+    terrain, _ = file_header(
+        (ROOT / "testdata/golden/tile_west.terrain.parquet").read_bytes(), b"cityterrain"
+    )
+    part = {k: terrain[k] for k in ("cell_m", "height_unit_m", "settings", "provider", "tool")}
+    for folder in (py, rs):
+        [descriptor] = folder.rglob("set.json")
+        meta = json.loads(descriptor.read_text(encoding="utf8"))
+        meta["terrain"] = part
+        descriptor.write_text(json.dumps(meta, indent=1), encoding="utf8")
+    run_join("near", data, config, baked_dir=py, areas_dir=areas, log=lambda _: None)
+    native = subprocess.run([exe, "join", "near", *args], capture_output=True)
+    print("grid without terrain:", native.returncode, native.stderr.decode().strip())
+    assert native.returncode == 0 and (rs / "near.city.parquet").is_file()
+    print("grid without terrain, files equal:", compare_files(py, rs))
+
+
+JOIN_CASES = (equal_distance, two_nodes, part_without_area, block_edge, grid_without_terrain)
+
+
 if __name__ == "__main__":
-    with TemporaryDirectory(dir=ROOT / "target") as folder:
-        verify(Path(sys.argv[1]).resolve(), Path(folder))
-    for case in (wide_chunk, infrastructure_order, coordinate_range, edges_along_one_line):
+    named = sys.argv[2:]
+    if not named:
+        with TemporaryDirectory(dir=ROOT / "target") as folder:
+            verify(Path(sys.argv[1]).resolve(), Path(folder))
+    cases = (wide_chunk, infrastructure_order, coordinate_range, edges_along_one_line)
+    cases += JOIN_CASES
+    for case in [c for c in cases if c.__name__ in named] if named else cases:
         with TemporaryDirectory(dir=ROOT / "target") as folder:
             case(Path(sys.argv[1]).resolve(), Path(folder))

@@ -7,7 +7,16 @@ param(
 $ErrorActionPreference = "Stop"
 $start = [System.Diagnostics.ProcessStartInfo]::new((Resolve-Path $Engine).Path)
 $start.UseShellExecute = $false
-foreach ($a in $Arguments) { $start.ArgumentList.Add($a) }
+if ($start.PSObject.Properties.Name -contains "ArgumentList") {
+    foreach ($a in $Arguments) { $start.ArgumentList.Add($a) }
+} else {
+    # Windows PowerShell 5.1 has no ArgumentList: one command line, quoted as Windows parses it
+    $start.Arguments = ($Arguments | ForEach-Object {
+        if ($_ -match '[\s"]' -or $_ -eq "") {
+            '"' + (($_ -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
+        } else { $_ }
+    }) -join " "
+}
 $timer = [System.Diagnostics.Stopwatch]::StartNew()
 $p = [System.Diagnostics.Process]::Start($start)
 # Retain the process handle to read counters after exit.

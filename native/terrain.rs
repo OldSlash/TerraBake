@@ -465,7 +465,7 @@ fn read_tile(bytes: Vec<u8>) -> Result<(Value, Raster)> {
     let count = h["sources"].as_array().context("sources")?.len();
     let index = (0..=count as i8).collect::<Vec<_>>();
     let b = reader.build()?.next().context("empty terrain")??;
-    merge_samples(&mut raster, &b, [0, 0], [0, 0], n as i32 - 1, &index)?;
+    merge_samples(&mut raster, &b, origin, n as i32 - 1, &index)?;
     Ok((h, raster))
 }
 
@@ -823,110 +823,175 @@ impl Raster {
         for &src in &self.sources {
             counts[src.max(0) as usize] += 1;
         }
-        let mut table = vec![];
-        let mut index = vec![0i8; counts.len()];
-        let mut order = (0..sources.len()).collect::<Vec<_>>();
-        if !tile {
-            let definitions: Value = toml::from_str(SOURCES)?;
-            order.sort_by_cached_key(|&i| {
-                let key = sources[i]["key"].as_str().unwrap_or("");
-                (source(key, &Value::Null, &definitions).0, key.to_string())
-            });
-        }
-        for i in order {
-            let s = &sources[i];
-            if listed & (1u128 << (i + 1)) != 0
-                || counts[i + 1] > 0
-                || extra
-                    .iter()
-                    .any(|(_, p)| p.iter().any(|a| a.1 == i as i8 + 1))
-            {
-                let mut entry = s.clone();
-                entry["points"] = json!(counts[i + 1]);
-                table.push(entry);
-                index[i + 1] = table.len() as i8;
-            }
-        }
-        h["attribution"] = json!(credits(&table));
-        h["sources"] = Value::Array(table);
-        if !extra.is_empty() {
-            h["anchor_cells"] = json!(extra.iter().flat_map(|x| x.0).collect::<Vec<_>>());
-            h["anchor_heights"] = json!(
-                extra
-                    .iter()
-                    .flat_map(|x| x.1.map(|v| v.0))
-                    .collect::<Vec<_>>()
-            );
-            h["anchor_sources"] = json!(
-                extra
-                    .iter()
-                    .flat_map(|x| x.1.map(|v| if v.1 < 0 { -1 } else { index[v.1 as usize] }))
-                    .collect::<Vec<_>>()
-            );
-        }
-        h["points_x"] = json!(self.w);
-        h["points_y"] = json!(self.h);
-        h["first_point"] = json!(self.origin);
-        h["settings"]["zstd_level"] = json!(level);
-        let k = (num(&h["block_m"])? / num(&h["cell_m"])?).round() as i32;
-        ensure!(k > 0, "zero block size");
-        let [x0, y0] = self.origin;
-        let x1 = x0 + self.w as i32 - 1;
+        let index = source_table(&mut h, sources, &counts, extra, listed)?;
+        let (k, first, last) = grid_fields(&mut h, (self.origin, self.w, self.h), level)?;
+        let [_, y0] = self.origin;
         let y1 = y0 + self.h as i32 - 1;
-        let first = owner(self.origin, k);
-        let last = if tile { first } else { owner([x1, y1], k) };
-        h["block_min"] = json!(first);
-        h["blocks_x"] = json!(last[0] - first[0] + 1);
         let schema = codec::terrain_schema();
         let mut enc = codec::Encoder::new(schema.clone(), level)?;
         let mut block = 0;
         for j in first[1]..=last[1] {
-            for i in first[0]..=last[0] {
-                let mut heights = ListBuilder::new(Int32Builder::new()).with_field(Field::new(
-                    "element",
-                    D::Int32,
-                    false,
-                ));
-                let mut names = ListBuilder::new(Int8Builder::new()).with_field(Field::new(
-                    "element",
-                    D::Int8,
-                    false,
-                ));
-                let mut prev = 0;
-                for y in (j * k).max(y0)..=if tile { y1 } else { ((j + 1) * k - 1).min(y1) } {
-                    let start = (i * k).max(x0);
-                    let mut left = prev;
-                    for x in start..=if tile { x1 } else { ((i + 1) * k - 1).min(x1) } {
-                        let at = (y - y0) as usize * self.w + (x - x0) as usize;
-                        let v = self.heights[at];
-                        let src = self.sources[at].max(0);
-                        if x == start {
-                            prev = v;
-                        }
-                        heights.values().append_value(v - left);
-                        left = v;
-                        names.values().append_value(index[src as usize]);
-                    }
-                }
-                heights.append(true);
-                names.append(true);
-                enc.push(
-                    RecordBatch::try_new(
-                        schema.clone(),
-                        vec![
-                            Arc::new(Int32Array::from(vec![block])),
-                            Arc::new(heights.finish()),
-                            Arc::new(names.finish()),
-                        ],
-                    )?,
-                    block,
-                    None,
-                )?;
-                block += 1;
-            }
+            let rows = if tile {
+                (y0, y1)
+            } else {
+                band_rows(j, k, y0, y1)
+            };
+            self.push_band(
+                &mut enc,
+                rows,
+                (first[0], last[0], tile),
+                k,
+                &index,
+                &mut block,
+            )?;
         }
         enc.finish(h, "cityterrain")
     }
+
+    /// The blocks of one block row (its rows of points `ya..=yb`, all held by this raster,
+    /// whose origin is the band's first point), blocks `i0..=i1` of `k` points, in order; a
+    /// tile is one block of all its points.
+    fn push_band(
+        &self,
+        enc: &mut codec::Encoder,
+        (ya, yb): (i32, i32),
+        (i0, i1, tile): (i32, i32, bool),
+        k: i32,
+        index: &[i8],
+        block: &mut i32,
+    ) -> Result<()> {
+        let schema = codec::terrain_schema();
+        let [x0, oy] = self.origin;
+        let x1 = x0 + self.w as i32 - 1;
+        for i in i0..=i1 {
+            let mut heights = ListBuilder::new(Int32Builder::new()).with_field(Field::new(
+                "element",
+                D::Int32,
+                false,
+            ));
+            let mut names = ListBuilder::new(Int8Builder::new()).with_field(Field::new(
+                "element",
+                D::Int8,
+                false,
+            ));
+            let mut prev = 0;
+            let start = if tile { x0 } else { (i * k).max(x0) };
+            let end = if tile { x1 } else { ((i + 1) * k - 1).min(x1) };
+            for y in ya..=yb {
+                let mut left = prev;
+                for x in start..=end {
+                    let at = (y - oy) as usize * self.w + (x - x0) as usize;
+                    let v = self.heights[at];
+                    let src = self.sources[at].max(0);
+                    if x == start {
+                        prev = v;
+                    }
+                    heights.values().append_value(v - left);
+                    left = v;
+                    names.values().append_value(index[src as usize]);
+                }
+            }
+            heights.append(true);
+            names.append(true);
+            enc.push(
+                RecordBatch::try_new(
+                    schema.clone(),
+                    vec![
+                        Arc::new(Int32Array::from(vec![*block])),
+                        Arc::new(heights.finish()),
+                        Arc::new(names.finish()),
+                    ],
+                )?,
+                *block,
+                None,
+            )?;
+            *block += 1;
+        }
+        Ok(())
+    }
+}
+
+/// The sources of a terrain file into its header (`h`), each with its count of points
+/// (`counts`, by position in `sources` plus one), in the table's order for a joined file: those
+/// with points, used by an anchor or `listed` (a bit per position plus one); the index of each
+/// position in that list.
+fn source_table(
+    h: &mut Value,
+    sources: &[Value],
+    counts: &[usize],
+    extra: &[(Q, [Sample; 4])],
+    listed: u128,
+) -> Result<Vec<i8>> {
+    let tile = h["tile"].is_object();
+    let mut table = vec![];
+    let mut index = vec![0i8; counts.len()];
+    let mut order = (0..sources.len()).collect::<Vec<_>>();
+    if !tile {
+        let definitions: Value = toml::from_str(SOURCES)?;
+        order.sort_by_cached_key(|&i| {
+            let key = sources[i]["key"].as_str().unwrap_or("");
+            (source(key, &Value::Null, &definitions).0, key.to_string())
+        });
+    }
+    for i in order {
+        let s = &sources[i];
+        if listed & (1u128 << (i + 1)) != 0
+            || counts[i + 1] > 0
+            || extra
+                .iter()
+                .any(|(_, p)| p.iter().any(|a| a.1 == i as i8 + 1))
+        {
+            let mut entry = s.clone();
+            entry["points"] = json!(counts[i + 1]);
+            table.push(entry);
+            index[i + 1] = table.len() as i8;
+        }
+    }
+    h["attribution"] = json!(credits(&table));
+    h["sources"] = Value::Array(table);
+    if !extra.is_empty() {
+        h["anchor_cells"] = json!(extra.iter().flat_map(|x| x.0).collect::<Vec<_>>());
+        h["anchor_heights"] = json!(
+            extra
+                .iter()
+                .flat_map(|x| x.1.map(|v| v.0))
+                .collect::<Vec<_>>()
+        );
+        h["anchor_sources"] = json!(
+            extra
+                .iter()
+                .flat_map(|x| x.1.map(|v| if v.1 < 0 { -1 } else { index[v.1 as usize] }))
+                .collect::<Vec<_>>()
+        );
+    }
+    Ok(index)
+}
+
+/// The grid fields of a terrain file of `w` by `h` points from `origin` into its header; the
+/// points of a block's edge and the first and last block.
+fn grid_fields(
+    v: &mut Value,
+    (origin, w, h): (Q, usize, usize),
+    level: i32,
+) -> Result<(i32, Q, Q)> {
+    let tile = v["tile"].is_object();
+    v["points_x"] = json!(w);
+    v["points_y"] = json!(h);
+    v["first_point"] = json!(origin);
+    v["settings"]["zstd_level"] = json!(level);
+    let k = (num(&v["block_m"])? / num(&v["cell_m"])?).round() as i32;
+    ensure!(k > 0, "zero block size");
+    let last_point = [origin[0] + w as i32 - 1, origin[1] + h as i32 - 1];
+    let first = owner(origin, k);
+    let last = if tile { first } else { owner(last_point, k) };
+    v["block_min"] = json!(first);
+    v["blocks_x"] = json!(last[0] - first[0] + 1);
+    Ok((k, first, last))
+}
+
+/// The rows of points of block row `j` of `k` points, within the raster's rows `y0..=y1`.
+fn band_rows(j: i32, k: i32, y0: i32, y1: i32) -> (i32, i32) {
+    ((j * k).max(y0), ((j + 1) * k - 1).min(y1))
 }
 
 fn config(args: &Args) -> Result<Value> {
@@ -1580,20 +1645,20 @@ fn merge_sources(
     Ok(index)
 }
 
-fn merge_samples(
-    raster: &mut Raster,
-    b: &RecordBatch,
-    t: Q,
-    lo: Q,
-    k: i32,
-    index: &[i8],
-) -> Result<()> {
+/// The points of a terrain tile of `k + 1` by `k + 1` points whose first point is `at` merged
+/// into the rows of `raster` (a band of a joined raster, or the whole tile).
+fn merge_samples(raster: &mut Raster, b: &RecordBatch, at: Q, k: i32, index: &[i8]) -> Result<()> {
     let z = codec::values::<Int32Type>(b, "heights", 0)?;
     let src = codec::values::<Int8Type>(b, "sources", 0)?;
     let n = k as usize + 1;
     ensure!(z.len() == n * n && z.len() == src.len(), "terrain size");
+    let [ox, oy] = raster.origin;
     let mut prev = 0i32;
     for j in 0..n {
+        let y = at[1] + j as i32 - oy;
+        if y >= raster.h as i32 {
+            break;
+        }
         let mut left = prev;
         for i in 0..n {
             let p = j * n + i;
@@ -1601,9 +1666,10 @@ fn merge_samples(
             if i == 0 {
                 prev = left;
             }
-            let dest = ((t[1] - lo[1]) as usize * (n - 1) + j) * raster.w
-                + (t[0] - lo[0]) as usize * (n - 1)
-                + i;
+            if y < 0 {
+                continue;
+            }
+            let dest = y as usize * raster.w + (at[0] - ox) as usize + i;
             let value = (
                 left,
                 *index
@@ -1629,21 +1695,29 @@ pub fn join(
     let opt = config(args)?;
     let [lo, hi] = bounds(ts.iter().copied());
     let mut sources = vec![];
-    let mut raw = None;
     let mut h = Value::Null;
     let mut held = BTreeMap::<Q, Option<[Sample; 4]>>::new();
-    for &t in ts {
-        check(cancel)?;
-        let path = home
-            .join(g.folder())
+    let path_of = |t: Q| {
+        home.join(g.folder())
             .join(stem(t))
-            .with_extension("terrain.parquet");
-        let (v, reader) = codec::inspect(
+            .with_extension("terrain.parquet")
+    };
+    let read = |t: Q| {
+        let path = path_of(t);
+        codec::inspect(
             fs::read(&path)
                 .with_context(|| path.display().to_string())?
                 .into(),
-        )?;
-        let k = (g.size / num(&v["cell_m"])?).round() as i32;
+        )
+    };
+    // pass 1: every tile checked, its sources and anchors taken; its points are read a band
+    // of blocks at a time below, so that one band of the joined raster is held at a time
+    let mut indices = Vec::with_capacity(ts.len());
+    let mut k = 0;
+    for &t in ts {
+        check(cancel)?;
+        let (v, _) = read(t)?;
+        k = (g.size / num(&v["cell_m"])?).round() as i32;
         ensure!(
             (1..=7070).contains(&k)
                 && v["tool"]["version"] == env!("CARGO_PKG_VERSION")
@@ -1656,29 +1730,16 @@ pub fn join(
         );
         if h.is_null() {
             h = v.clone();
-            let w = (hi[0] - lo[0] + 1) as usize * k as usize + 1;
-            let height = (hi[1] - lo[1] + 1) as usize * k as usize + 1;
-            ensure!(
-                w.checked_mul(height).is_some_and(|n| n <= 100_000_000),
-                "joined terrain too large"
-            );
-            raw = Some(Raster {
-                origin: lo.map(|v| v * k),
-                w,
-                h: height,
-                heights: vec![0; w * height],
-                sources: vec![-1; w * height],
-            });
         }
         for k in ["cell_m", "provider", "height_unit_m", "block_m"] {
             ensure!(v[k] == h[k], "incompatible terrain {k}");
         }
-        let raster = raw.as_mut().unwrap();
-        let index = merge_sources(&v, &mut sources, &mut held)?;
-        let b = reader.build()?.next().context("empty terrain")??;
-        merge_samples(raster, &b, t, lo, k, &index)?;
+        indices.push(merge_sources(&v, &mut sources, &mut held)?);
     }
-    let raster = raw.context("no terrain")?;
+    ensure!(!h.is_null(), "no terrain");
+    let origin = lo.map(|v| v * k);
+    let w = (hi[0] - lo[0] + 1) as usize * k as usize + 1;
+    let rows = (hi[1] - lo[1] + 1) as usize * k as usize + 1;
     let ext = g.extent(lo, hi, 0.);
     let block = num(&opt["block_m"])?;
     ensure!(block % g.size == 0., "invalid terrain block");
@@ -1717,27 +1778,60 @@ pub fn join(
         };
         extra.push((pos, v));
     }
+    // pass 2: one band of blocks at a time, from the tiles that touch it; every source is
+    // listed, so that a point's index in the file is known before its points are counted
+    let level = opt["zstd_level"].as_i64().unwrap() as i32;
+    let settings = header["settings"].clone();
     let mut by_index = vec![0usize; sources.len() + 1];
-    for &i in &raster.sources {
-        if i >= 0 {
-            by_index[i as usize] += 1;
+    let index = source_table(&mut header.clone(), &sources, &by_index, &extra, u128::MAX)?;
+    let (kb, first, last) = grid_fields(&mut header.clone(), (origin, w, rows), level)?;
+    let y1 = origin[1] + rows as i32 - 1;
+    let mut enc = codec::Encoder::new(codec::terrain_schema(), level)?;
+    let mut block = 0;
+    for j in first[1]..=last[1] {
+        check(cancel)?;
+        let (ya, yb) = band_rows(j, kb, origin[1], y1);
+        let n = (yb - ya + 1) as usize * w;
+        let mut band = Raster {
+            origin: [origin[0], ya],
+            w,
+            h: (yb - ya + 1) as usize,
+            heights: vec![0; n],
+            sources: vec![-1; n],
+        };
+        for (&t, local) in ts.iter().zip(&indices) {
+            if t[1] * k > yb || t[1] * k + k < ya {
+                continue;
+            }
+            let (_, reader) = read(t)?;
+            let b = reader.build()?.next().context("empty terrain")??;
+            merge_samples(&mut band, &b, t.map(|v| v * k), k, local)?;
         }
+        for &i in &band.sources {
+            if i >= 0 {
+                by_index[i as usize] += 1;
+            }
+        }
+        band.push_band(
+            &mut enc,
+            (ya, yb),
+            (first[0], last[0], false),
+            kb,
+            &index,
+            &mut block,
+        )?;
     }
+    let mut header = header;
+    let listed = source_table(&mut header, &sources, &by_index, &extra, u128::MAX)?;
+    ensure!(listed == index, "joined terrain sources");
+    grid_fields(&mut header, (origin, w, rows), level)?;
+    let data = enc.finish(header, "cityterrain")?;
     let total = by_index.iter().sum();
     let mut counts = json!({"none":by_index[0]});
     for (src, n) in sources.iter().zip(by_index.into_iter().skip(1)) {
         counts[web::string(&src["key"])?] = json!(n);
     }
-    let settings = header["settings"].clone();
-    let data = raster.encode(
-        header,
-        &sources,
-        opt["zstd_level"].as_i64().unwrap() as i32,
-        &extra,
-        u128::MAX,
-    )?;
-    let points = raster.sources.len();
-    drop(raster);
+    let points = w * rows;
     fs::write(out.join(format!("{name}.terrain.parquet")), &data)?;
     let (sizes, _) = analysis::summarize(data, false, cancel)?;
     let definition = if args.areas_path().join(format!("{name}.toml")).is_file() {

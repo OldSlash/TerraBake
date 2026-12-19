@@ -320,6 +320,18 @@ fn validate_settings(s: &mut Value) -> Result<()> {
         num(&fmt["block_m"])? > 0. && num(&fmt["unit_m"])? > 0.,
         "invalid format dimensions"
     );
+    // a joined file's blocks hold whole tiles, so that they line up with the tiles
+    if s["output"]["join"] == true {
+        let (size, block) = (num(&s["tiles"]["size_m"])?, num(&fmt["block_m"])?);
+        let units = |v: f64| v * num(&fmt["unit_m"]).unwrap_or(1.).recip();
+        let whole = |v: f64| v.is_finite() && v >= 1. && v.fract() == 0.;
+        let (edge, block_units) = (units(size), units(block));
+        ensure!(
+            whole(edge) && whole(block_units) && block_units % edge == 0.,
+            "bake settings: with output.join, format.block_m ({block} m) must be a whole \
+             number of tile edges, tiles.size_m ({size} m)"
+        );
+    }
     ensure!(
         s["segments"]["graph"].is_null() || s["segments"]["graph"].is_boolean(),
         "invalid segments.graph"

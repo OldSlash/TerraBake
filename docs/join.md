@@ -104,7 +104,11 @@
   with the tile edge and unit of the grid's `set.json`, in the one strip they lie in, and
   stops, naming the tile, when one of them is missing. A point set whose `set.json` has no
   city part (a bake stopped while its files moved) is refused, saying to bake the area
-  again. What the tiles were baked with comes from the point set's `set.json`, for a grid
+  again. A grid area's terrain is joined only when the strip holds a terrain tile for
+  every tile of its outline; an area without them (its terrain not baked, though the grid's
+  `set.json` has a terrain part from other areas) has its city joined alone. With
+  `[output] join`, a `format.block_m` that is not a whole number of tile edges stops the
+  settings when they are read, before any data is read. What the tiles were baked with comes from the point set's `set.json`, for a grid
   area from the header of its first tile. No SHA-256 of a tile is stored or compared: a
   damaged tile is caught by the reader's CRC-32 of every row group, and what the join checks
   is that every city file and side file is there, and that each tile's header names its own
