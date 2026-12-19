@@ -139,6 +139,9 @@ Keep the area definition available for the display name and grid selection.
   geometry or terrain samples.
 - `join` verifies the layer and per-layer index of every source and ID,
   checks the tool version and compares point tiles with their set descriptor.
+  A cut end left at the area's border keeps the anchor its tile's `cut_anchors`
+  gives it, as the reference does, so an anchor in another area's tile of the
+  strip stays in the joined file.
   Rebuild damaged tiles from the original fetch before retrying a join.
 
 ## Downloads, planning and the panel

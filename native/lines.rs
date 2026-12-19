@@ -260,6 +260,26 @@ impl Seams {
     }
 }
 pub type SeamRows = BTreeMap<Q, Vec<(usize, Row)>>;
+/// The off-ground cut ends of a segment row in the order `cut_anchors` lists them, start
+/// first: its line key, the end point and the side, the same in a tile and in a joined file.
+pub fn cut_ends(r: &Row) -> Vec<(u64, [i32; 2], usize)> {
+    let Some((k, _)) = r.line else {
+        return vec![];
+    };
+    let pts = &r.parts[0].pts;
+    if r.layer != 2 || r.zs.is_empty() || pts.is_empty() {
+        return vec![];
+    }
+    let last = pts.len() - 1;
+    let mut out = vec![];
+    for side in 0..2 {
+        let j = if side == 0 { 0 } else { last };
+        if (side == 1 || last > 0) && r.cuts[side] != 0 && r.z(j) != 0 {
+            out.push((k, pts[j], side));
+        }
+    }
+    out
+}
 pub fn retain(rows: Vec<Row>) -> Vec<(usize, Row)> {
     rows.into_iter()
         .filter(|r| r.layer == 2)

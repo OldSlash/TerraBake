@@ -348,6 +348,7 @@ pub fn city(
         .all(|&t| dir.join(stem(t)).with_extension("ids.tsv").is_file());
     ensure!(!args.ids || with_ids, "missing tile ids");
     let mut borders = HashMap::new();
+    let mut tile_anchors = HashMap::new();
     let mut ts = ts.to_vec();
     ts.sort_unstable_by_key(|&[i, j]| (j, i));
     let mut position = 0;
@@ -362,6 +363,21 @@ pub fn city(
         }
         for k in ["settings", "release", "tool"] {
             ensure!(header[k] == h[k], "mixed {k} at {t:?}");
+        }
+        // the anchors of the tile's cut ends, as the city bake completed them over the whole
+        // strip: a cut end the join leaves at the area's border keeps its tile's anchor
+        if let Some(values) = header["cut_anchors"].as_array() {
+            let mut values = values.iter();
+            for end in rows.iter().flat_map(lines::cut_ends) {
+                let mut v = [0i32; 3];
+                for x in &mut v {
+                    *x = values
+                        .next()
+                        .and_then(Value::as_i64)
+                        .context("cut_anchors")? as i32;
+                }
+                tile_anchors.entry(end).or_insert(v);
+            }
         }
         let mut local = HashMap::new();
         for r in &rows {
@@ -451,7 +467,18 @@ pub fn city(
         .map(|(i, r)| (i, r.clone()))
         .collect();
     let tiles = lines::SeamRows::from([([0, 0], kept)]);
-    if let Some(seams) = lines::seams(&tiles, g.unit).get(&[0, 0]) {
+    if let Some(seams) = lines::seams(&tiles, g.unit).get_mut(&[0, 0]) {
+        if !tile_anchors.is_empty() {
+            let ends = tiles[&[0, 0]].iter().flat_map(|(_, r)| lines::cut_ends(r));
+            for (n, end) in ends.enumerate() {
+                if let (Some(v), Some(slot)) = (
+                    tile_anchors.get(&end),
+                    seams.anchors.get_mut(3 * n..3 * n + 3),
+                ) {
+                    slot.copy_from_slice(v);
+                }
+            }
+        }
         seams.put(&mut header);
     }
 

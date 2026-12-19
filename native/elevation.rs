@@ -250,6 +250,9 @@ pub fn region(a: &Value, s: &Value, cell: f64) -> Result<(Value, Vec<Box4>)> {
         for &t in &ts {
             boxes.push(border(&g, g.extent(t, t, 0.), cell))
         }
+        // the manifest names the tiles sorted by i, then j, as the reference does
+        let mut ts = ts;
+        ts.sort_unstable();
         let mut entry = json!({"system":g.system(),"tiles":ts});
         if let Some(k) = g.strip {
             entry["strip"] = json!(k)
