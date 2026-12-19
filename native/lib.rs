@@ -409,7 +409,13 @@ fn validate_settings(s: &mut Value) -> Result<()> {
         "invalid zstd_level"
     );
     for (k, v) in s["heights"].as_object().context("bad heights")? {
-        ensure!(num(v)? > 0., "invalid height setting {k}");
+        // The grades and the reach must be above 0, the other heights 0 or more.
+        let least = num(v)?;
+        if k.starts_with("grade_") || k == "reach_m" {
+            ensure!(least > 0., "invalid height setting {k}");
+        } else {
+            ensure!(least >= 0., "invalid height setting {k}");
+        }
     }
     Ok(())
 }

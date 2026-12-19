@@ -326,7 +326,17 @@ GEOS handles polygon repair and union. Integer clipping protects shared edges.
 A spatial index restricts deck crossing tests, and the road solver operates on
 the network before cutting. Where a deck edge and a lower edge lie along one
 line, the crossing is the first coordinate of their GEOS intersection, as the
-reference takes it; parallel edges apart do not cross. The settings in a
+reference takes it; parallel edges apart do not cross. Segments follow the
+reference's rules: `[heights]` asks more than 0 only of the grades and
+`reach_m` (so `low_bridge_m = 0` bakes); a line counts as light for the height
+rules when its deck is thinner than `deck_thickness_m`; a segment whose
+geometry is not one line is dropped, and so is a rule whose `between` is not a
+pair of numbers; a segment is a link where its subclass is not given and any
+road flag entry lists `is_link`; the distance of an added knee or hump is
+rounded to six decimals before its vertex is placed. The paired cases of
+`native/tests/offline.py` (`light_deck`, `low_bridge_zero`, `two_parts`,
+`three_numbers`, `links`, `long_hump`, `small_loop`) bake each of them with
+both bakers. The settings in a
 file's header are built field by field as the reference's `header_dict`
 builds them: a key the bake does not read is not written, and the
 infrastructure types appear once each, in the order of the type table.

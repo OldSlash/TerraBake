@@ -39,6 +39,10 @@ fn cumulative(pts: &[P], metric: fn(P, P) -> f64) -> Vec<f64> {
     }
     out
 }
+// A distance along a line rounded to six decimals, as Python's `round(x, 6)` rounds it.
+fn round6(x: f64) -> f64 {
+    format!("{x:.6}").parse().unwrap_or(x)
+}
 fn nearest(a: &[f64], v: f64) -> usize {
     let i = a.partition_point(|&x| x < v).min(a.len() - 1);
     if i > 0 && v - a[i - 1] <= a[i] - v {
@@ -53,6 +57,10 @@ fn insert(
     mut positions: Vec<f64>,
     tol: f64,
 ) -> (Vec<P>, Vec<f64>, Vec<usize>) {
+    // The reference rounds the distance of each added vertex to six decimals.
+    for x in &mut positions {
+        *x = round6(*x);
+    }
     positions.sort_by(f64::total_cmp);
     let mut pos = positions.into_iter().peekable();
     let mut a = vec![];
@@ -95,12 +103,30 @@ fn entries(text: &str) -> impl Iterator<Item = (Value, f64, f64)> {
         serde_json::from_str::<Vec<Value>>(text).unwrap_or_default()
     };
     values.into_iter().filter_map(|entry| {
-        let [a, b] = pair(&entry["between"]).unwrap_or([0., 1.]);
+        // A stretch that is not a pair of numbers drops the rule, as the reference does.
+        let [a, b] = match &entry["between"] {
+            Value::Null => [0., 1.],
+            Value::Array(v) if v.len() == 2 => [v[0].as_f64()?, v[1].as_f64()?],
+            _ => return None,
+        };
         (a >= 0. && b <= 1. && b > a).then_some((entry, a, b))
     })
 }
 
-fn span_rules(fields: &Attributes, road: &mut Road) -> Vec<SpanRule> {
+// The reference marks a link where the subclass is not given and any flag entry lists
+// `is_link`, whatever its stretch.
+fn has_link(flags: &str) -> bool {
+    serde_json::from_str::<Vec<Value>>(flags)
+        .unwrap_or_default()
+        .iter()
+        .any(|e| {
+            e["values"]
+                .as_array()
+                .is_some_and(|v| v.iter().any(|f| f == "is_link"))
+        })
+}
+
+fn span_rules(fields: &Attributes) -> Vec<SpanRule> {
     let mut rules = Vec::new();
     for (entry, a, b) in entries(fields.flags) {
         let Some(flags) = entry["values"].as_array() else {
@@ -112,12 +138,6 @@ fn span_rules(fields: &Attributes, road: &mut Road) -> Vec<SpanRule> {
                 "is_tunnel" => 2,
                 "is_indoor" => 5,
                 "is_covered" => 6,
-                "is_link" => {
-                    if road.subclass == 0 {
-                        road.subclass = 1;
-                    }
-                    continue;
-                }
                 _ => continue,
             };
             rules.push((kind, 0, a, b));
@@ -295,7 +315,10 @@ pub fn parse(mut row: Row, raw: &[P], g: &Grid, s: &Value, fields: &Attributes) 
     };
 
     road.oneway = !rail && one_way(fields.access);
-    let rules = span_rules(fields, &mut road);
+    if !rail && fields.subclass.is_empty() && has_link(fields.flags) {
+        road.subclass = 1;
+    }
+    let rules = span_rules(fields);
     let raw = dense(raw);
     if raw.len() < 2 {
         return None;
@@ -313,7 +336,14 @@ pub fn parse(mut row: Row, raw: &[P], g: &Grid, s: &Value, fields: &Attributes) 
     let edges = road_edges(&road, s, pts.len() - 1);
     let h = |k| setting(s, k);
     let steps = !rail && c == 12;
-    let light = !rail && matches!(c, 11..=13 | 15);
+    let class_light = !rail && matches!(c, 11..=13 | 15);
+    let thickness = h(if class_light {
+        "light_deck_thickness_m"
+    } else {
+        "deck_thickness_m"
+    });
+    // The height rules count a line as light by its deck, as the reference does.
+    let light = thickness < h("deck_thickness_m");
     let grade = h(if rail {
         "grade_rail"
     } else {
@@ -322,7 +352,7 @@ pub fn parse(mut row: Row, raw: &[P], g: &Grid, s: &Value, fields: &Attributes) 
             1 => "grade_motorway",
             2 | 3 => "grade_trunk_primary",
             12 => "grade_steps",
-            _ if light => "grade_light",
+            _ if class_light => "grade_light",
             _ => "grade_road",
         }
     });
@@ -341,16 +371,12 @@ pub fn parse(mut row: Row, raw: &[P], g: &Grid, s: &Value, fields: &Attributes) 
         humps: vec![],
         clearance: h(if rail {
             "clearance_rail_m"
-        } else if light {
+        } else if class_light {
             "clearance_light_m"
         } else {
             "clearance_road_m"
         }),
-        thickness: h(if light {
-            "light_deck_thickness_m"
-        } else {
-            "deck_thickness_m"
-        }),
+        thickness,
     })
 }
 fn remap(l: &mut Segment, ids: &[usize]) {
@@ -616,16 +642,18 @@ pub fn bake(
         let mut pts = vec![l.pts[0]];
         let mut heights = vec![z[0]];
         let mut ids = vec![0];
+        let at = cumulative(&l.pts, len);
         for (i, e) in l.edges.iter().enumerate() {
             let a = l.pts[i];
             let b = l.pts[i + 1];
-            let d = len(a, b);
+            let d = at[i + 1] - at[i];
             let left = (z[i] - e.target).abs() / l.grade;
             let right = (z[i + 1] - e.target).abs() / l.grade;
             if moving && e.cat != TUNNEL && left + right < d - 0.05 {
-                for x in [left, d - right] {
-                    if x > 0.05 && x < d - 0.05 {
-                        pts.push(lerp(a, b, x / d));
+                // Knees at distances along the line rounded as the reference rounds them.
+                for x in [at[i] + left, at[i + 1] - right].map(round6) {
+                    if x - at[i] > 0.05 && at[i + 1] - x > 0.05 {
+                        pts.push(lerp(a, b, (x - at[i]) / d));
                         heights.push(e.target);
                     }
                 }
