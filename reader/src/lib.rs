@@ -46,6 +46,9 @@ pub struct Road {
 pub struct Row {
     pub id: Arc<str>,
     pub sources: Arc<[String]>,
+    /// The first source entry names no dataset: the row has no first dataset, and `sources`
+    /// lists the named ones.
+    pub no_first_dataset: bool,
     pub layer: i8,
     pub kind: i16,
     pub block: i32,

@@ -174,9 +174,12 @@ pub fn write_sources(rows: &[Row], path: &Path) -> Result<u64> {
         ),
         (
             "first_dataset",
-            Arc::new(StringArray::from_iter(
-                rows.iter().map(|r| r.sources.first().map(String::as_str)),
-            )),
+            Arc::new(StringArray::from_iter(rows.iter().map(|r| {
+                r.sources
+                    .first()
+                    .filter(|_| !r.no_first_dataset)
+                    .map(String::as_str)
+            }))),
             true,
         ),
         ("datasets", Arc::new(ds.finish()), true),

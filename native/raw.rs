@@ -73,7 +73,9 @@ fn string(a: &dyn Array, i: usize) -> &str {
         .downcast_ref::<StringArray>()
         .map_or("", |v| v.value(i))
 }
-fn sources(b: &RecordBatch, i: usize) -> Result<Arc<[String]>> {
+/// The datasets a row's source entries name, each once in order, and whether its first entry
+/// names none (the reference then has no first dataset).
+fn sources(b: &RecordBatch, i: usize) -> Result<(Arc<[String]>, bool)> {
     let a = array::<ListArray>(b, "sources").context("expected sources")?;
     let d = a
         .values()
@@ -90,48 +92,96 @@ fn sources(b: &RecordBatch, i: usize) -> Result<Arc<[String]>> {
             names.push(v.to_owned());
         }
     }
-    Ok(names.into())
+    let unnamed = o[i] < o[i + 1] && string(d, o[i] as usize).is_empty();
+    Ok((names.into(), unnamed))
 }
 fn marking(b: &RecordBatch, i: usize) -> u8 {
     let Some(map) = array::<MapArray>(b, "source_tags") else {
         return 0;
     };
+    // As the reference's `road_points.marking_of`: the first of `crossing:markings`, `crossing`
+    // and `crossing_ref` with a value decides, an unlisted value included (the last entry of a
+    // key wins, entries without a value are left out).
     let o = map.value_offsets();
-    let mut code = [0; 3];
+    let mut code = [None; 3];
     for j in o[i] as usize..o[i + 1] as usize {
-        let value = string(map.values(), j)
-            .split(';')
-            .next()
-            .unwrap_or("")
-            .trim();
+        if map.values().is_null(j) {
+            continue;
+        }
+        let raw = string(map.values(), j);
+        if raw.is_empty() {
+            code[match string(map.keys(), j) {
+                "crossing:markings" => 0,
+                "crossing" => 1,
+                "crossing_ref" => 2,
+                _ => continue,
+            }] = None;
+            continue;
+        }
+        let value = raw.split(';').next().unwrap_or("").trim();
+        let named = |v: &str| match v {
+            "no" => Some(1),
+            "yes" => Some(2),
+            "zebra" => Some(3),
+            "ladder" => Some(4),
+            "lines" => Some(5),
+            "dashes" => Some(6),
+            "dots" => Some(7),
+            "surface" => Some(8),
+            _ => None,
+        };
         match string(map.keys(), j) {
             "crossing:markings" => {
-                code[0] = match value.split(':').next().unwrap_or("") {
-                    "no" => 1,
-                    "yes" => 2,
-                    "zebra" => 3,
-                    "ladder" => 4,
-                    "lines" => 5,
-                    "dashes" => 6,
-                    "dots" => 7,
-                    "surface" => 8,
-                    "" => 0,
+                let family = value.split(':').next().unwrap_or("");
+                code[0] = Some(named(value).unwrap_or(match family {
+                    "zebra" | "ladder" | "lines" => named(family).unwrap_or(9),
                     _ => 9,
-                }
+                }))
             }
             "crossing" => {
-                code[1] = match value {
+                code[1] = Some(match value {
                     "no" | "unmarked" => 1,
                     "marked" | "uncontrolled" | "traffic_signals" => 2,
                     "zebra" => 3,
                     _ => 0,
-                }
+                })
             }
-            "crossing_ref" if value == "zebra" => code[2] = 3,
+            "crossing_ref" => code[2] = Some(if value == "zebra" { 3 } else { 0 }),
             _ => (),
         }
     }
-    code.into_iter().find(|&v| v != 0).unwrap_or(0)
+    code.into_iter().flatten().next().unwrap_or(0)
+}
+/// Whether the bake reads a raw column `name` of Arrow type `t`; a column of another type
+/// would read as empty.
+fn readable(name: &str, t: &arrow_schema::DataType) -> bool {
+    use arrow_schema::DataType as D;
+    let fields_are = |f: &arrow_schema::Fields, want: &[(&str, D)]| {
+        want.iter()
+            .all(|(k, d)| f.iter().all(|x| x.name() != k || x.data_type() == d))
+    };
+    match name {
+        "geometry_wkb" => *t == D::Binary,
+        "height" | "num_floors" | "min_height" | "elevation" => {
+            matches!(t, D::Float64 | D::Int32)
+        }
+        "has_parts" | "is_underground" => *t == D::Boolean,
+        "sources" => matches!(t, D::List(f)
+            if matches!(f.data_type(), D::Struct(s) if fields_are(s, &[("dataset", D::Utf8)]))),
+        "bbox" => matches!(t, D::Struct(s) if fields_are(s, &[
+            ("xmin", D::Float64),
+            ("xmax", D::Float64),
+            ("ymin", D::Float64),
+            ("ymax", D::Float64),
+        ])),
+        "source_tags" => matches!(t, D::Map(f, _)
+            if matches!(f.data_type(), D::Struct(s)
+                if s.len() == 2 && s.iter().all(|x| *x.data_type() == D::Utf8))),
+        "cartography" => {
+            matches!(t, D::Struct(s) if fields_are(s, &[("min_zoom", D::Int32)]))
+        }
+        _ => *t == D::Utf8,
+    }
 }
 fn zoom(b: &RecordBatch, i: usize) -> Option<i64> {
     let a = array::<StructArray>(b, "cartography")?.column_by_name("min_zoom")?;
@@ -377,11 +427,13 @@ impl Chunk<'_> {
             _ => "outside the tiles",
         };
         self.stats.input(layer, id, reason, 0);
+        let (sources, no_first_dataset) = sources(b, i)?;
         let mut r = Row {
             layer,
             kind,
             id: id.into(),
-            sources: sources(b, i)?,
+            sources,
+            no_first_dataset,
             ..Row::default()
         };
 
@@ -488,13 +540,21 @@ impl Chunk<'_> {
             }
         }
         let mut along = vec![];
+        // As the reference, a piece's distance counts the parts the bake drops before it.
+        let mut dropped = 0.;
         for a in raw {
             let pts = dense(&a)
                 .into_iter()
                 .map(|p| g.forward(p))
                 .collect::<Vec<_>>();
             check_range(pts.iter().copied(), g.unit.recip())?;
-            along.extend(lines::finish(&mut r, &pts, &[], g, tol, 0.).0);
+            let kept = lines::finish(&mut r, &pts, &[], g, tol, 0.).0;
+            if kept.is_empty() {
+                dropped += pts.windows(2).map(|w| len(w[0], w[1])).sum::<f64>();
+                continue;
+            }
+            along.extend(kept.into_iter().map(|d| d + dropped));
+            dropped = 0.;
         }
         if layer == 11 {
             for p in &mut r.parts {
@@ -517,7 +577,7 @@ impl Chunk<'_> {
         } else {
             (0., 0.)
         };
-        let polys = projected(shape, g, min, hole)?;
+        let polys = projected(shape, g, min, hole, layer != 1)?;
         for p in &polys {
             // the outer ring holds every vertex of the polygon in its range
             check_range(coords(&p.get_exterior_ring()?)?, scale)?;
@@ -546,7 +606,13 @@ impl Chunk<'_> {
                 for p in &polys {
                     let mut dst = vec![];
                     if simple && tol > 0. {
-                        for part in parts(&p.simplify(tol)?, G::Polygon)? {
+                        let simplified = p.simplify(tol)?;
+                        // A building part simplification splits gives the reference no ring:
+                        // it is left out, and the building falls back only when nothing is left.
+                        if layer == 1 && simplified.geometry_type()? == G::MultiPolygon {
+                            continue;
+                        }
+                        for part in parts(&simplified, G::Polygon)? {
                             dst.extend(rings(&part, scale, 0., None)?);
                         }
                     } else {
@@ -645,10 +711,17 @@ pub fn run(
             _ => (),
         }
         for k in &names {
-            reader
+            let field = reader
                 .schema()
-                .index_of(k)
-                .with_context(|| format!("{ty}.parquet missing {k}"))?;
+                .field_with_name(k)
+                .map_err(|_| anyhow::anyhow!("{ty}.parquet missing {k}"))?
+                .clone();
+            ensure!(
+                readable(k, field.data_type()),
+                "{}: column {k} has the type {}, which the bake does not read",
+                path.display(),
+                field.data_type()
+            );
         }
         let groups: Vec<usize> = reader
             .metadata()

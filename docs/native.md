@@ -336,7 +336,23 @@ road flag entry lists `is_link`; the distance of an added knee or hump is
 rounded to six decimals before its vertex is placed. The paired cases of
 `native/tests/offline.py` (`light_deck`, `low_bridge_zero`, `two_parts`,
 `three_numbers`, `links`, `long_hump`, `small_loop`) bake each of them with
-both bakers. The settings in a
+both bakers. The other layers follow the reference's rules too: of a crossing's
+`crossing:markings`, `crossing` and `crossing_ref`, the first with a value
+decides, an unlisted value included (`crossing:markings` maps exact values, a
+`zebra:`, `ladder:` or `lines:` value to its family, anything else to "other";
+an unlisted `crossing` is "unknown"); a row whose first source entry names no
+dataset has no first dataset; the distance a piece of a water line or wall
+starts at counts the parts the bake drops before it; a building is never
+repaired, whatever `min_area_m2`, and a building part that simplification
+splits is left out of the simplified form (the building falls back to its
+unsimplified form only when nothing is left). The paired cases
+`crossing_markings`, `first_dataset`, `piece_distances`, `bowtie_building` and
+`split_part` bake each of them with both bakers. An area's outline in grid mode
+is cut at each strip's meridians before points are added along its edges; the
+case `outline_across_strips` compares the tiles both bakers list for an outline
+1 000 km long across three strips, through the ignored Rust test
+`outline_tiles`. The reader stops, naming the raw file and the column, when a
+column it reads has an Arrow type it does not read (`large_text`). The settings in a
 file's header are built field by field as the reference's `header_dict`
 builds them: a key the bake does not read is not written, and the
 infrastructure types appear once each, in the order of the type table.
