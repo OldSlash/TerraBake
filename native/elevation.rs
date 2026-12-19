@@ -163,7 +163,8 @@ fn coverage(b: &[u8], boxes: &[Box4], m: f64) -> Result<Value> {
 fn zoom(v: &Value) -> Result<u32> {
     Ok(v.as_u64().filter(|z| *z <= 22).context("invalid zoom")? as u32)
 }
-fn pixel(z: u32, lat: f64, px: f64) -> f64 {
+/// The edge of a pixel of zoom `z` at a latitude, in metres, for tiles of `px` pixels.
+pub(crate) fn pixel(z: u32, lat: f64, px: f64) -> f64 {
     TAU * 6378137. * math::sincos(lat.to_radians()).1 / (px * (1 << z) as f64)
 }
 pub fn choose(p: &Value, sources: &Value, cell: f64, lat: f64) -> Result<(u32, Value)> {
