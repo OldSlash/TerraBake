@@ -1,9 +1,10 @@
 """A native run killed while it writes leaves nothing once it is run again, and a second run
 started meanwhile stops naming what is being written: a fetch and a world run from a slow
-local bucket, a terrain fetch from a slow local tile server, a base map fetch from a slow
-local server, a bake, a terrain bake, a join and a publication of Kamikochi from its fetch in
-data/raw (read only), and a bake over an earlier one killed while it moves its staged files
-into place. Each result is compared with that of an undisturbed run.
+local bucket, a forced fetch over an earlier one killed in the renames of its publication, a
+terrain fetch from a slow local tile server, a base map fetch from a slow local server, a
+bake, a terrain bake, a join and a publication of Kamikochi from its fetch in data/raw (read
+only), and a bake over an earlier one killed while it moves its staged files into place. Each
+result is compared with that of an undisturbed run.
 
 Run after building the release CLI, from the repository root, with the native libraries on
 the path: `.venv/Scripts/python.exe native/tests/leftovers.py
@@ -180,12 +181,13 @@ def check(
     quiet: Path,
     loud: Path,
     result: str,
-    renames: bool = False,
+    renames: str = "",
 ) -> None:
     """Run `argv` (with `@` for the data folder) undisturbed in `quiet`, then in `loud`
     killed while it writes and run again; compare what each leaves under `result`. With
-    `renames` the kill comes once the run has moved an earlier file into the backup of its
-    staged folder, that is during its final renames."""
+    `renames` the kill comes during the run's final renames: for "backup" once a bake has
+    moved an earlier file into the backup of its staged folder, for "old" once a publication
+    (`web::publish`) has moved the earlier destination aside to `.<name>.old`."""
     print(name, flush=True)
 
     def at(data: Path) -> list[str]:
@@ -194,12 +196,20 @@ def check(
     subprocess.run(at(quiet), cwd=ROOT, check=True, capture_output=True)
     slow.set()
     lock = Path(str(held).replace("@", str(loud)))
-    backup = lock.with_name(lock.name.removesuffix(".lock") + ".partial") / ".backup"
+    stem = lock.name.removesuffix(".lock")
+    backup = lock.with_name(stem + ".partial") / ".backup"
+    old = lock.with_name(stem + ".old")
+    dest = lock.with_name(stem.removeprefix("."))
 
     def moving() -> bool:
+        if renames == "old":
+            return old.exists()
         return backup.is_dir() and any(backup.iterdir())
 
-    killed(at(loud), moving if renames else lock.exists, busy, pause=renames)
+    killed(at(loud), moving if renames else lock.exists, busy, pause=bool(renames))
+    if renames == "old":
+        state = {p.name: p.exists() for p in (old, dest)}
+        print(f"  at the kill, present: {state}", flush=True)
     left = sorted(p.relative_to(loud).as_posix() for p in (loud / result).rglob("*"))
     print(f"  left by the killed run: {[p for p in left if '/.' in '/' + p]}", flush=True)
     slow.clear()
@@ -227,6 +237,17 @@ def main(exe: Path, out: Path) -> None:
     fetch = [rs, "fetch", "demo", "--release", RELEASE, *common]
     held = Path("@") / "raw/demo" / f".{RELEASE}.lock"
     check("fetch", fetch, held, "fetch of demo", out / "f1", out / "f2", ".")
+    # the same fetch forced over the earlier one, killed in the renames of its publication:
+    # once the earlier fetch is moved aside. Small files added to the earlier one lengthen
+    # its removal, the last step before the lock is let go, so that the run is stopped there.
+    for data in (out / "f1", out / "f2"):
+        pad = data / "raw/demo" / RELEASE / "pad"
+        pad.mkdir()
+        for k in range(500):
+            (pad / f"{k}.txt").write_bytes(b"")
+    force = [*fetch, "--force"]
+    busy = "fetch of demo"
+    check("publication, final renames", force, held, busy, out / "f1", out / "f2", ".", "old")
     # a world run from the same bucket, killed in its first piece's fetch
     world = world_file(
         out / "world.toml",
@@ -310,7 +331,7 @@ def main(exe: Path, out: Path) -> None:
     # the same bake over the earlier one, killed while it moves its files into place
     held = Path("@") / ".kamikochi.lock"
     busy = "bake of kamikochi"
-    check("bake, final renames", city, held, busy, out / "b1", out / "b2", ".", renames=True)
+    check("bake, final renames", city, held, busy, out / "b1", out / "b2", ".", renames="backup")
 
 
 if __name__ == "__main__":

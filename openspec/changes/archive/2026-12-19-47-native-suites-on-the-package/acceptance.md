@@ -97,9 +97,11 @@ From the repository root, logs in `data/47/logs/3.1-*.txt`:
 `mixed.city.parquet` and `graph.city.parquet` there are byte for byte
 `testdata/golden/tile_point.city.parquet` and `tile_graph.city.parquet`.
 
-Both ran on the build before the two code fixes of 3.2 and 3.3 and were not run again: the
-fixes change a publication's manifest and the rows a bake reads, not the loads, jobs and
-reads these suites check, and the bake's files stay the same (3.3).
+Both ran first on the build before the two code fixes of 3.2 and 3.3. `abi.py` ran once
+more on the final package (`dist/citybake` as staged by `48-terrain-on-real-data` from the
+final code, executable and DLL equal to `target/release/`), only `System32` on the path:
+exit 0, `100 byte-checked loads, four concurrent jobs, 32 retained errors`, 0.4 s
+(`data/47/logs/3.1-abi-final.txt`). `game_abi.py` was not run again: the reader is unchanged.
 
 ## 3.2 Publication, panel and workflows on the packaged executable
 
@@ -123,9 +125,17 @@ What failed and what was changed:
 | `ManagedSmoke.cs`, a cancelled publication leaves nothing | looked for `.stage-*` | suite: no `cancelled` folder and no entry starting with `.` (3.4) |
 
 `workflows.py` ran without `--measure`: its process comparison needs PowerShell 7, which
-this machine does not have. `panel.py` and `workflows.py` ran on the build before the
-publication fix and the read fix; neither publishes, and the read fix leaves a bake's files
-the same (3.3).
+this machine does not have.
+
+The three suites once more on the final package (`dist/citybake` as staged by
+`48-terrain-on-real-data` from the final code, with both fixes), each once
+(`data/47/logs/3.2-*-final.txt`):
+
+| Suite | Exit | Last line | Time |
+|---|---:|---|---:|
+| `snapshots.py` | 0 | `Verified plan snapshots, staging cleanup, immutable IDs and internal seams` | 4.0 s |
+| `panel.py dist/citybake data/47/panel-final data/47/workflows/bucket` | 0 | `Panel API, previews, queue, logs, reports, cancellation, failure and restart passed` | 5.7 s |
+| `workflows.py` into `data/47/workflows-final` (without `--measure`) | 0 | `World selection, split, resume, reuse, overwrite and repair passed` | 7.1 s |
 
 ## 3.3 Readers and reports on a paired bake of Kamikōchi
 
@@ -189,34 +199,43 @@ anchor. The inputs:
 
 ## 4.1 Kills not yet tried
 
-`native/tests/leftovers.py dist/citybake/citybake-rs.exe data/47/leftovers`, only `System32`
-on the path: exit 0, 25.2 s, every case of the five before and of the four new ones
-(`data/47/logs/4.1-leftovers.txt`):
+`native/tests/leftovers.py dist/citybake/citybake-rs.exe data/47/leftovers-final` on the
+final package (`dist/citybake` as staged by `48-terrain-on-real-data` from the final code),
+only `System32` on the path: exit 0, 29.8 s, every case of the five before and of the five
+new ones (`data/47/logs/4.1-leftovers-final.txt`; the first run of the suite, without the
+publication case, is `4.1-leftovers.txt`, exit 0, 25.2 s):
 
 | Case | Killed when | Second run stopped with | Left by the kill | Run again |
 |---|---|---|---|---|
 | fetch (before) | lock held | `fetch of demo: another process is writing …` | 5 entries | 21 files equal |
+| **publication, final renames**: `fetch --force` over the earlier fetch, its `web::publish` | the earlier destination moved aside to `.2099-01-01.0.old` | `fetch of demo: another process is writing …` | 525 (the lock and `.2099-01-01.0.old`) | 21 equal |
 | world run (before) | lock held | `another world operation is running` | 7 | 24 equal |
 | fetch-terrain (before) | lock held | `terrain fetch of tiny-tokyo: another process is writing …` | 2 | 3 equal |
 | **fetch-basemap**, slow local server | lock held | `another process is writing …\basemap\natural-earth-5.1.2` | 2 | 11 equal |
 | bake (before) | lock held | `bake of kamikochi: another process is writing …` | 4 | 303 equal |
-| publish (before) | lock held | `publication of set1: another process is writing …` | 191 | 202 equal |
+| publish (before) | lock held | `publication of set1: another process is writing …` | 29 | 202 equal |
 | **bake-terrain** of Kamikōchi | lock held | `terrain bake of kamikochi: another process is writing …` | 5 | 103 equal |
 | **join** of Kamikōchi's tiles, in a copy of the bake | lock held | `join of kamikochi: another process is writing …` | 2 | 306 equal |
-| **bake over an earlier bake, final renames** | two earlier files moved into `.kamikochi.partial/.backup` | `bake of kamikochi: another process is writing …` | 310 (`.backup/0`, `.backup/1` and the 304 staged files) | 303 equal |
+| **bake over an earlier bake, final renames** | earlier files moved into `.kamikochi.partial/.backup` | `bake of kamikochi: another process is writing …` | 309 | 303 equal |
 
 "Equal" is the suite's comparison with the undisturbed run: the same paths and bytes,
 reports left out and manifests without their times; nothing else is left, `.lock`,
 `.partial` and `.backup` included.
 
-Decision: "a publication killed during its final renames" is the bake's move of its staged
-files into place (`Stage::publish` in `native/pipeline.rs`), the one publication whose
-renames last long enough to kill in: one rename per earlier file into the backup, then one
-per new file. The snapshot `publish` ends with a single rename, and `web::publish` with two
-in a row; what a kill between those two leaves (`.<name>.old`) is restored by the unit test
-`staging_under_a_fixed_name_behind_a_lock` in `native/web.rs`. To stop the run inside the
-renames, the suite watches the backup without a pause and suspends the process
-(`NtSuspendProcess`, `SIGSTOP` elsewhere) before it starts the second run, then kills it.
+The publication killed during its final renames is `web::publish`, the publication of
+every staged fetch, terrain fetch, base map, world run and panel job: it moves the earlier
+destination to `.<name>.old`, the staged folder into place, then removes `.<name>.old`, and
+lets the lock go last. The suite forces a fetch over an earlier one from the slow bucket,
+watches for `.2099-01-01.0.old` without a pause and suspends the process the moment it
+appears (`NtSuspendProcess`, `SIGSTOP` elsewhere), starts the second run, then kills the
+first. The two renames follow each other at once, so the suspension landed after both,
+while the publication removed the earlier destination, still holding its lock: at the kill
+both `.2099-01-01.0.old` and the new `2099-01-01.0` were present. 500 empty files added to
+the earlier fetch, in the undisturbed and the killed folder alike, make that removal long
+enough to stop in; no product code was changed for it. Run again, the fetch removed
+`.2099-01-01.0.old`, published anew and left the 21 files of the undisturbed run and
+nothing else. The bake's own move of its staged files into place (`Stage::publish` in
+`native/pipeline.rs`) is killed the same way, once an earlier file is in its backup.
 
 The local servers print `ConnectionResetError` tracebacks when a killed run drops its
 connections; they are the server threads', not failures of the suite.
@@ -246,6 +265,10 @@ the existing `Bucket` and the new `BaseMap`, written alike) and the `missing` of
 `check_regions` possibly unbound (3: one before, two added). The checks of the repository as
 configured do not cover these files.
 
+After the publication case was added to `leftovers.py`: `ruff format --check
+native/tests/leftovers.py` exit 0 (`1 file already formatted`) and `ruff check
+native/tests/leftovers.py` exit 0 (`All checks passed!`); no Rust changed.
+
 Not run, and why: the reader crate's tests (`reader/` changed only in its README);
 `pytest` (no change in `src/` or `tests/`; it holds no test of the native baker or reader);
 `node --test` (`viewer/` unchanged).
@@ -256,13 +279,9 @@ Not run, and why: the reader crate's tests (`reader/` changed only in its README
   hold `MSVCP140.dll`, `VCRUNTIME140.dll` and `VCRUNTIME140_1.dll`, the reader's needs
   `VCRUNTIME140.dll` (2.1).
 - `workflows.py --measure`: it needs PowerShell 7.
-- `abi.py`, `game_abi.py`, `panel.py` and `workflows.py` on the build with the two fixes;
-  they ran on the build before them (3.1, 3.2).
 - The terrain readers: the paired bake of 3.3 has no terrain file.
 - `ManagedWorkflow` and `ManagedSmoke` under Unity: they ran under .NET Framework 4 outside
   it; a built Unity player is out of scope.
-- A kill between the two renames of `web::publish` and inside the single rename of the
-  snapshot `publish` (4.1).
 - Linux, postponed.
 - `native/tests/verification.test.mjs` still looks for `.stage-` names; it is outside the
   suites this change runs and was neither run nor changed.
