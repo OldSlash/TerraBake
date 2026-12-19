@@ -184,24 +184,47 @@ fn extend(a: &mut Row, mut b: Row, joint: u8) {
     }
     a.cuts[1] = b.cuts[1];
 }
+/// Whether `r` goes on from `prev`: at a cut, from its last point, or as its next part.
+fn goes_on(prev: &Row, r: &Row) -> bool {
+    let code = prev.cuts[1];
+    code == r.cuts[0]
+        && (code == 0
+            || prev.points().last() == r.points().next()
+                && prev.zs.last().copied().unwrap_or(0) == r.z(0))
+}
 // The reference breaks Morton ties by the earliest contributing tile row.
 // Keep this independent of the representative ID and geometry traversal.
 type Piece = (usize, Row);
 fn weld(mut pieces: Vec<Piece>) -> Vec<Piece> {
     pieces.sort_by_key(|(_, r)| r.distance());
+    let mut pieces = pieces.into_iter().map(Some).collect::<Vec<_>>();
+    fn row(p: &Option<Piece>) -> &Row {
+        &p.as_ref().unwrap().1
+    }
     let mut runs = Vec::<Piece>::new();
-    for (position, r) in pieces {
-        if let Some((first, prev)) = runs.last_mut() {
-            let code = prev.cuts[1];
-            if code == r.cuts[0]
-                && (code == 0
-                    || prev.points().last() == r.points().next()
-                        && prev.zs.last().copied().unwrap_or(0) == r.z(0))
+    for n in 0..pieces.len() {
+        if let Some((_, prev)) = runs.last()
+            && prev.cuts[1] != 0
+            && !goes_on(prev, row(&pieces[n]))
+        {
+            // of pieces at the same distance, the one that goes on from the run at a cut
+            // comes first
+            let at = row(&pieces[n]).distance();
+            if let Some(m) = (n + 1..pieces.len())
+                .take_while(|&m| row(&pieces[m]).distance() == at)
+                .find(|&m| goes_on(prev, row(&pieces[m])))
             {
-                *first = (*first).min(position);
-                extend(prev, r, code);
-                continue;
+                pieces.swap(n, m);
             }
+        }
+        let (position, r) = pieces[n].take().unwrap();
+        if let Some((first, prev)) = runs.last_mut()
+            && goes_on(prev, &r)
+        {
+            *first = (*first).min(position);
+            let code = prev.cuts[1];
+            extend(prev, r, code);
+            continue;
         }
         runs.push((position, r));
     }
@@ -574,7 +597,17 @@ pub fn run(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<Va
     if !set["city"].is_null() {
         city(args, s, name, (&g, &ts), &home, &stage.0, cancel)?;
     }
-    if !set["terrain"].is_null() {
+    // a grid area joins its terrain only when the strip holds a terrain tile for every tile
+    // of its outline; else its city is joined alone
+    let terrain = !set["terrain"].is_null()
+        && (g.strip.is_none()
+            || ts.iter().all(|&t| {
+                home.join(g.folder())
+                    .join(stem(t))
+                    .with_extension("terrain.parquet")
+                    .is_file()
+            }));
+    if terrain {
         terrain::join(args, s, name, (&g, &ts), (&home, &stage.0), None, cancel)?;
     }
     check(cancel)?;

@@ -141,7 +141,12 @@ Keep the area definition available for the display name and grid selection.
   checks the tool version and compares point tiles with their set descriptor.
   A cut end left at the area's border keeps the anchor its tile's `cut_anchors`
   gives it, as the reference does, so an anchor in another area's tile of the
-  strip stays in the joined file.
+  strip stays in the joined file. Of a line's pieces at the same distance, the
+  one that goes on from the row at a cut comes first. A grid area whose strip
+  lacks a terrain tile of its outline has its city joined alone, whatever the
+  grid's `set.json` says. With `[output] join`, a `format.block_m` that is not
+  a whole number of tile edges stops the settings when they are read, with the
+  reference's message.
   Rebuild damaged tiles from the original fetch before retrying a join.
 
 ## Downloads, planning and the panel
@@ -321,9 +326,14 @@ One worker is the default. More workers can keep several chunks in memory.
 Completed chunks are encoded immediately. The seam pass retains elevated line
 pieces and updates metadata without re-encoding the data pages. Elevation
 decoding retains up to 32 raster tiles per level and evicts the oldest first.
-City join assembles decoded rows in memory. Terrain join allocates five bytes
-per point for the rectangular raster, limited to 100 million points. This
-excludes input buffers and Parquet encoding. A full-file load retains the file until release and
+City join assembles decoded rows in memory. Terrain join reads every tile's
+header first (its sources and anchors), then builds the joined raster one row
+of blocks at a time from the tiles that touch it, five bytes per point of that
+row, and encodes its blocks before the next; the joined file has no limit on
+its points. Joined 10 001 by 10 001 points from two tiles at opposite corners,
+with blocks of 2 000 m and points 5 m apart, the native join peaked at 61 MiB
+of working set in 7.8 s and the reference at 196 MiB in 10.0 s (this machine,
+`terrain_parity.py large`). A full-file load retains the file until release and
 the managed copy requires additional memory. For streaming, load individual
 tiles and release them promptly.
 
