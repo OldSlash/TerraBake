@@ -20,37 +20,6 @@ fn python_projection_sample() -> Result<()> {
     Ok(())
 }
 
-/// The tiles `grids` lists for each `{"key", "area", "settings"}` of the JSON list in the file
-/// named by `CITYBAKE_OUTLINE_AREA`, written by key (per strip, or the error) to the file named
-/// by `CITYBAKE_OUTLINE_TILES`; run by the case `outline_across_strips` of
-/// `native/tests/offline.py`.
-#[test]
-#[ignore = "run by native/tests/offline.py"]
-fn outline_tiles() -> Result<()> {
-    let input: Value = serde_json::from_str(&fs::read_to_string(std::env::var(
-        "CITYBAKE_OUTLINE_AREA",
-    )?)?)?;
-    let mut out = serde_json::Map::new();
-    for run in input.as_array().context("expected a list")? {
-        let key = run["key"].as_str().context("key")?.to_owned();
-        out.insert(
-            key,
-            match grids(&run["area"], &run["settings"]) {
-                Ok(sets) => sets
-                    .into_iter()
-                    .map(|(g, tiles)| json!({"strip": g.strip, "tiles": tiles}))
-                    .collect(),
-                Err(e) => json!({"error": format!("{e:#}")}),
-            },
-        );
-    }
-    fs::write(
-        std::env::var("CITYBAKE_OUTLINE_TILES")?,
-        serde_json::to_string(&out)?,
-    )?;
-    Ok(())
-}
-
 #[test]
 fn strips_and_signed_grid() -> Result<()> {
     let mut s = settings_fixture();

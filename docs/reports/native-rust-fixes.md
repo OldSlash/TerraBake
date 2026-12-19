@@ -42,7 +42,7 @@ and 10 terrain files. Python and Node agreed on 119 canonical dumps.
 
 ### Sparse terrain join
 
-[The benchmark](../../native/tests/sparse_terrain.py) places two valid
+The benchmark (`native/tests/sparse_terrain.py`, since removed) places two valid
 terrain tiles at opposite corners of a 4,801 by 4,801 grid. It runs three
 alternating pairs of fresh release processes and checks the full SHA-256
 of both the map and notice each time. Windows peak working set includes

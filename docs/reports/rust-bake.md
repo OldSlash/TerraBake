@@ -105,7 +105,7 @@ substantial memory, especially for a large sparse terrain rectangle.
 | Tokyo | 100 | 339,755 | 0 |
 | Total | 500 | 1,171,675 | 0 |
 
-The [comparison](../../native/tests/compare.py) validates both files with
+The comparison (`native/tests/compare.py`, since removed) validates both files with
 the Python reader. It checks header fields except the producing tool and
 physical row-group descriptions, then compares decoded Arrow rows per
 layer and block. For groups with a different order or schema it compares

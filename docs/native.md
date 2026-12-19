@@ -33,12 +33,17 @@ repository root. A first Cargo build needs access to the locked crates.
 ```powershell
 ./tools/get-native-deps.ps1
 . ./tools/native-env.ps1
-cargo build --locked --release
-cargo test --locked --release
-cargo fmt --check
-cargo clippy --locked --release --all-targets -- -D warnings
+cargo build --workspace --locked --release
+cargo test --workspace --locked --release
+cargo fmt --all --check
+cargo clippy --workspace --locked --release --all-targets -- -D warnings
 ./tools/package-native.ps1
 ```
+
+The workspace holds the baker and `devkit/`, the developer kit: the generator of every
+synthetic input of the tests, the bake cases and the developer program `citybake-dev`, which
+the package does not hold. The reader (`reader/`) and the desktop client (`client/`) keep
+their own lock files and build folders.
 
 To produce the separate desktop ZIP after the release build, use PowerShell
 7.5 or later. Acquire the base map once, or pass an existing full Natural
@@ -62,8 +67,8 @@ manifest under `runtime/licenses`. The viewer decompresses them locally.
 The downloader verifies SHA-256 digests for DuckDB 2.0.1, Shapely 2.2.0
 containing GEOS 3.14.1, and PyArrow 26.0.1 containing Arrow C++ and Parquet.
 The extracted native dependencies are in `.tools/duckdb`, `.tools/geos` and
-`.tools/arrow`. The C++ adapter builds with MSVC in C++20 mode. Only reference
-tests and comparisons require the [Python environment](../README.md#install-and-check).
+`.tools/arrow`. The C++ adapter builds with MSVC in C++20 mode. The native tests
+need no Python.
 The lock file selects `idna_adapter` 1.0.0. Windows converts international
 host names with `IdnToAscii` before URL parsing. The package step checks
 runtime crates against the project's licence list. Build tools and their
@@ -326,11 +331,9 @@ The map writer records CRCs over the stored groups, with statistics on each page
 Source tables use dictionary encoding. Both engines write `citybake` into
 distributable files. Native run reports identify the backend as `citybake-native`.
 
-Run `.venv/Scripts/python.exe native/tests/byte_parity.py <reference> <native>`
-to check relative paths and distributable hashes. The paired benchmark plan
-also applies this check. `tools/compare_bakes.py` compares the reports as well,
-the run's own figures left out; between the two engines `tool.name` is the one
-field it still finds. See the [byte comparison and timings](reports/native-byte-parity.md).
+`citybake-dev compare <folder A> <folder B>` compares two baked folders: every
+file by SHA-256 and the reports as JSON, the run's own figures left out. See the
+[byte comparison and timings](reports/native-byte-parity.md).
 
 The native reader projects only required Parquet columns and skips raw row
 groups outside the chunk's read box. The read box is the box in degrees of the
@@ -353,10 +356,9 @@ rules when its deck is thinner than `deck_thickness_m`; a segment whose
 geometry is not one line is dropped, and so is a rule whose `between` is not a
 pair of numbers; a segment is a link where its subclass is not given and any
 road flag entry lists `is_link`; the distance of an added knee or hump is
-rounded to six decimals before its vertex is placed. The paired cases of
-`native/tests/offline.py` (`light_deck`, `low_bridge_zero`, `two_parts`,
-`three_numbers`, `links`, `long_hump`, `small_loop`) bake each of them with
-both bakers. The other layers follow the reference's rules too: of a crossing's
+rounded to six decimals before its vertex is placed. The bake cases `light`,
+`lowbridge`, `parts`, `stretch`, `links`, `hump` and `loop` bake each of them.
+The other layers follow the reference's rules too: of a crossing's
 `crossing:markings`, `crossing` and `crossing_ref`, the first with a value
 decides, an unlisted value included (`crossing:markings` maps exact values, a
 `zebra:`, `ladder:` or `lines:` value to its family, anything else to "other";
@@ -365,28 +367,25 @@ dataset has no first dataset; the distance a piece of a water line or wall
 starts at counts the parts the bake drops before it; a building is never
 repaired, whatever `min_area_m2`, and a building part that simplification
 splits is left out of the simplified form (the building falls back to its
-unsimplified form only when nothing is left). The paired cases
-`crossing_markings`, `first_dataset`, `piece_distances`, `bowtie_building` and
-`split_part` bake each of them with both bakers. An area's outline in grid mode
-is cut at each strip's meridians before points are added along its edges; the
-case `outline_across_strips` compares the tiles both bakers list for an outline
-1 000 km long across three strips, through the ignored Rust test
-`outline_tiles`. A tile counts, as in the reference, when the interior of the
-outline's part rounded to units meets the interior of its square (DE-9IM
-`T********`), so a part that rounds to a line inside a tile counts it (the case
-`line_in_tile`). A strip whose part holds no tile is left out, as the reference
-leaves it out (`strip_without_tile`: a tip that crosses a meridian by 1e-7° and
-rounds to a point on a tile edge). An outline that meets no tile stops the bake
-with the reference's message, `area <name>: its outline meets no tile`
+unsimplified form only when nothing is left). The bake cases `markings`,
+`firstset`, `pieces`, `bowtie` and `split` bake each of them. An area's outline
+in grid mode is cut at each strip's meridians before points are added along its
+edges; the test `outline_across_strips` counts the tiles listed for an outline
+1 000 km long across three strips. A tile counts, as in the reference, when the
+interior of the outline's part rounded to units meets the interior of its square
+(DE-9IM `T********`), so a part that rounds to a line inside a tile counts it
+(the case `outline-line`). A strip whose part holds no tile is left out, as the
+reference leaves it out (`outline-sliver`: a tip that crosses a meridian by 1e-7°
+and rounds to a point on a tile edge). An outline that meets no tile stops the
+bake with the reference's message, `area <name>: its outline meets no tile`
 (`point_without_tile`). The reader stops, naming the raw file and the column, when a
 column it reads has an Arrow type it does not read (`large_text`). The settings in a
 file's header are built field by field as the reference's `header_dict`
 builds them: a key the bake does not read is not written, and the
 infrastructure types appear once each, in the order of the type table.
 Before cutting, a coordinate at or beyond 2^29 units from the system's origin
-stops the bake with the reference's message, and no tile is written. The
-native lookup tables are checked against the Python schema by
-`native/tests/reference_tables.py`.
+stops the bake with the reference's message, and no tile is written. The class
+codes have one table, `native/classes.json`.
 
 One worker is the default. More workers can keep several chunks in memory.
 Completed chunks are encoded immediately. The seam pass retains elevated line
@@ -437,11 +436,12 @@ depth, damages stored files and checks that a failed publication leaves no
 `native/tests/observations.test.mjs` bakes and publishes each optional field
 alone and all four together, and compares what the browser reader and the
 reader crate's `extras_dump` example read. Both build their fixture themselves
-with the Python environment (`native/tests/workflows_fixture.py`, a synthetic
-release and a demo area, in a temporary folder of their own). Run them from the
-repository root, with the program in `CITYBAKE_EXE` (default
-`target/release/citybake-rs.exe`, which needs the environment script for its
-libraries) and, for the second, the reader crate's examples built
+with `citybake-dev fixture-demo <folder>` (a synthetic release and a demo area,
+in a temporary folder of their own). Run them from the repository root, with
+the program in `CITYBAKE_EXE` (default `target/release/citybake-rs.exe`), the
+developer program in `CITYBAKE_DEV` (default `target/release/citybake-dev.exe`;
+both need the environment script for their libraries, or the package's DLLs
+beside them) and, for the second, the reader crate's examples built
 (`cargo build --release --examples --manifest-path reader/Cargo.toml`):
 
 ```powershell
@@ -451,6 +451,40 @@ node --test native/tests/verification.test.mjs native/tests/observations.test.mj
 
 See [measurements and verification](reports/native-workflows.md) for the exercised
 configurations, comparison commands and platform limits.
+
+## Tests and the developer program
+
+`cargo test --workspace --locked --release` runs every test of the baker and of `devkit/`,
+and `cargo test --locked --release --manifest-path reader/Cargo.toml` those of the reader
+crate, from the repository root; none needs Python. Their inputs are generated by
+`devkit/`: synthetic Overture releases written in metres from an anchor, elevation tiles
+(GSI PNG, Terrarium lossless WebP, a PMTiles coverage index), area and settings files and a
+synthetic Natural Earth outline. The tests:
+
+- `fixtures`: `citybake-dev fixtures <folder>` writes the golden and damaged city and
+  terrain files, the reader's fixtures and the viewer's `testdata/viewer/settings.json`;
+  the test finds them equal to the committed ones, byte for byte. The dumps beside the
+  golden files and `testdata/anchors/` are written by hand.
+- `bake_cases`: each case of `devkit/src/cases.rs` is baked (and joined) from its
+  generated input and its files compared with `testdata/expected/<case>.json`, the SHA-256
+  of every file and the reports without the run's own figures; then baked again with four
+  workers to the same files. A changed byte, a file more or less fails the test naming the
+  case and the path. An intended change is recorded again with `CITYBAKE_RECORD=1` and
+  shows as a diff of `testdata/expected/`; `CITYBAKE_CASE=<name>[,<name>]` runs some cases.
+  A terrain fetch of a case is dated 2099-01-02 so that its outputs do not change with the
+  day.
+- `stops`, `network`, `process`, `runs`, `numbers`, `conformance`, `tools`, `expected`:
+  refusals with their whole messages, fetches against a local HTTP server, runs killed while
+  they write, the C ABI and the reader's jobs, world resume, publication, the panel, the
+  projection and the terrain spacing, the two readers' dumps under Node (`node` on the
+  path), the developer tools. A test that needs fetched data (`data/raw/kamikochi`) prints
+  what it lacks and passes without it.
+
+`citybake-dev` writes the inputs (`fixtures`, `fixture-demo`, `release`,
+`elevation-tiles`, `outline`, `case <name> <folder>` for a case's inputs and steps), runs
+the baker in its own process (`native <arguments>`), and holds the developer tools:
+`seams <grid folder> [--json <path>]`, `compare <folder A> <folder B>`, `views` and
+`mask <Natural Earth folder>`.
 
 ## Interactive world API
 
