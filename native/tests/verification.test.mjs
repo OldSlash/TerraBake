@@ -1,23 +1,36 @@
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync, readdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import test from 'node:test'
+import test, { after, before } from 'node:test'
 import { promisify } from 'node:util'
 
 const exe = resolve(process.env.CITYBAKE_EXE ?? 'target/release/citybake-rs.exe')
+const python = resolve(process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python')
+// The fixture, built by native/tests/workflows_fixture.py into a temporary folder of its own:
+// the area `areas/demo.toml` and the synthetic release `point/2099-01-01.0`.
+let fixture
+before(() => {
+  fixture = mkdtempSync(join(tmpdir(), 'citybake-verify-'))
+  execFileSync(python, ['native/tests/workflows_fixture.py', fixture], { windowsHide: true })
+})
+after(() => rmSync(fixture, { recursive: true, force: true, maxRetries: 5 }))
 const exec = promisify(execFile)
 const run = async (...args) => JSON.parse((await exec(exe, args, { windowsHide: true })).stdout)
 const hash = path => createHash('sha256').update(readFileSync(path)).digest('hex')
 const modes = ['full', 'fast', 'crc']
+// What a publication can leave in its root: `.<id>.partial` staging, its lock `.<id>.lock`, and
+// the older `.stage-` entries.
+const staging = root => readdirSync(root).filter(f => f.startsWith('.stage-') || /^\..+\.(partial|lock)$/.test(f))
 
 test('verification depth changes work, preserves bytes and always catches stored damage', async t => {
   const dir = mkdtempSync('target/verify-')
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
-  const area = data => ['demo', '--areas-dir', 'testdata/workflows/areas', '--data-dir', data]
+  const area = data => ['demo', '--areas-dir', join(fixture, 'areas'), '--data-dir', data]
   const args = area(dir)
-  await run('fetch', ...args, '--source', resolve('testdata/workflows/point'), '--release', '2099-01-01.0')
+  await run('fetch', ...args, '--source', join(fixture, 'point'), '--release', '2099-01-01.0')
   await assert.rejects(run('inspect', ...args, '--verify', 'crc'), /--verify requires/)
   const settings = join(dir, 'extras.toml')
   writeFileSync(settings, readFileSync('bake.toml', 'utf8').replace('places = false', 'places = true'))
@@ -29,8 +42,8 @@ test('verification depth changes work, preserves bytes and always catches stored
   for (const mode of ['default', ...modes]) {
     const flags = mode === 'default' ? [] : ['--verify', mode]
     const [report] = await run('bake', ...args, ...flags)
-    assert.equal(report.verification, mode === 'default' ? 'full' : mode)
-    assert.ok(report.seconds.validate_output >= 0)
+    // The bake report holds the reference's keys: it names no depth; the output check is timed.
+    assert.ok(report.steps_seconds.validate_output >= 0)
     const baked = files(join(dir, 'baked')).map(hash)
     expected ??= baked
     assert.deepEqual(baked, expected)
@@ -70,7 +83,7 @@ test('verification depth changes work, preserves bytes and always catches stored
       const error = kind === 'sources' ? /invalid sources/ : /checksum mismatch/
       await assert.rejects(publish(name, '--verify', mode, '--skip-credit-check'), error)
       assert.ok(!existsSync(join(root, name)))
-      assert.ok(!readdirSync(root).some(f => f.startsWith('.stage-')))
+      assert.deepEqual(staging(root), [])
     }
     writeFileSync(file, original)
     assert.equal((await publish('broken-' + kind + '-full')).tiles, 4)
@@ -79,7 +92,7 @@ test('verification depth changes work, preserves bytes and always catches stored
   const other = join(dir, 'other')
   const otherArgs = area(other)
   const source = resolve(dir, 'source')
-  cpSync('testdata/workflows/point/2099-01-01.0', join(source, '2099-01-02.0'), { recursive: true })
+  cpSync(join(fixture, 'point', '2099-01-01.0'), join(source, '2099-01-02.0'), { recursive: true })
   await run('fetch', ...otherArgs, '--source', source, '--release', '2099-01-02.0')
   await run('bake', ...otherArgs, '--settings', settings)
   const last = files(join(dir, 'baked')).filter(f => f.endsWith('.city.parquet')).at(-1)
@@ -90,6 +103,6 @@ test('verification depth changes work, preserves bytes and always catches stored
   for (const workers of [1, 2, 4]) {
     await assert.rejects(publish('mixed', '--workers', String(workers), '--skip-credit-check'), /incompatible release/)
     assert.ok(!existsSync(join(root, 'mixed')))
-    assert.ok(!readdirSync(root).some(f => f.startsWith('.stage-')))
+    assert.deepEqual(staging(root), [])
   }
 })

@@ -331,22 +331,37 @@ pub fn grids(area: &Value, s: &Value) -> Result<Vec<(Grid, Vec<Q>)>> {
         }
         let n = g.n as f64;
         let mut tiles = vec![];
+        // As the reference's `tiles_of_units`: a tile whose square's interior meets the
+        // interior of the part (DE-9IM `T********`), a part that rounds to a line included.
         for j in (geom.get_y_min()? / n).floor() as i32..(geom.get_y_max()? / n).ceil() as i32 {
             for i in (geom.get_x_min()? / n).floor() as i32..(geom.get_x_max()? / n).ceil() as i32 {
                 let x = i as f64 * n;
                 let y = j as f64 * n;
-                if geom
-                    .intersection(&Geometry::create_rectangle(x, y, x + n, y + n)?)?
-                    .area()?
-                    > 0.
-                {
+                let square = Geometry::create_rectangle(x, y, x + n, y + n)?;
+                if geom.relate_pattern(&square, "T********")? {
                     tiles.push([i, j]);
                 }
             }
         }
-        ensure!(!tiles.is_empty(), "no tiles");
-        out.push((g, tiles))
+        // As the reference's `grid_tiles`: a strip whose part of the outline holds no tile
+        // (it rounds to a point or a line on tile edges) is left out.
+        if !tiles.is_empty() {
+            out.push((g, tiles))
+        }
     }
-    ensure!(!out.is_empty(), "no strips");
+    if out.is_empty() {
+        return Err(NoTile.into());
+    }
     Ok(out)
 }
+
+/// The stop of an area whose outline meets no tile, in either mode; the command puts the
+/// area before it as the reference does ("area <name>: its outline meets no tile").
+#[derive(Debug)]
+pub struct NoTile;
+impl std::fmt::Display for NoTile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("its outline meets no tile")
+    }
+}
+impl std::error::Error for NoTile {}

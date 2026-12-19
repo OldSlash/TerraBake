@@ -117,5 +117,6 @@ Code final; no change under `src/`, `tests/` or `viewer/`, so no pytest and no n
 ## 4.2 Not tested
 
 - A built Unity player, and the Unity editor's own domain reload (Mono): the domain unload
-  was run in a .NET Framework host with `AppDomain.Unload`; Unity is not installed here.
+  was run in a .NET Framework host with `AppDomain.Unload`; Unity is installed here, but a
+  built Unity player was not run.
 - The Linux build and check (postponed by the owner's rules).

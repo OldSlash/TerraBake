@@ -25,7 +25,8 @@ tile. The tiles of an area are the tiles whose square's interior meets the inter
 area's outline (DE-9IM `T********`, `tiles_of_units`), found on the outline densified as the
 bake densifies, projected and rounded to units; in grid mode the outline is first cut in
 degrees at the strip's two meridians (`tiles_of_outline`, `grid_tiles` per strip from west to
-east). A tile touching the outline only along an edge or at a corner is not among them: a
+east), and a strip whose part holds no tile is left out (a part that rounds to a point or a
+line on tile edges). A tile touching the outline only along an edge or at a corner is not among them: a
 10 × 10 km area centred on its anchor has 100 tiles at 1 km (i and j from −5 to 4), where
 every tile the closed outline touches would be 121, and 36 at 2 km (computed, and checked in
 the tests). Every tile is baked whole: which tiles exist depends on the outline, what a tile

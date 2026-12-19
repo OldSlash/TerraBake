@@ -113,7 +113,7 @@ and the viewer's node tests have nothing new to check.
 The fixes after the first run changed a test's initializer and removed casts that changed no
 value; the bakes and cases above ran on the build before them.
 
-After the orchestrator's two items the code changed again: the native messages name
+After the review's two items the code changed again: the native messages name
 `citybake-rs`, the strict level checks a point's other pixel tiles only where its pixels span
 tiles, and the suite writes the program name as the reference's. Then, once
 (`data/50/checks-final.ps1`, `data/50/checks/*-3.txt`):
