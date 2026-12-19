@@ -374,7 +374,7 @@ pub(crate) fn directory<T: parquet::file::reader::ChunkReader + 'static>(
                 && g["start"] == start
                 && g["length"] == size
                 && g["rows"] == m.num_rows()
-                && (1..=10000000).contains(&m.num_rows())
+                && (0..=10000000).contains(&m.num_rows())
                 && (0..=1 << 30).contains(&m.total_byte_size())
                 && m.columns()
                     .iter()
@@ -585,10 +585,23 @@ pub fn decode(b: &RecordBatch, i: usize) -> Result<Row> {
                     "a line piece has a key without a distance or a distance without a key"
                 );
                 if valid("line_key") {
-                    r.line = Some((
-                        column!(UInt64Array, "line_key"),
-                        column!(UInt32Array, "piece_start_dm"),
-                    ));
+                    // As the reference reader: a signed column of the same width holds the
+                    // same bits.
+                    let signed = |k| {
+                        b.column_by_name(k)
+                            .map(|c| c.data_type().is_signed_integer())
+                    };
+                    let key = if signed("line_key") == Some(true) {
+                        column!(Int64Array, "line_key") as u64
+                    } else {
+                        column!(UInt64Array, "line_key")
+                    };
+                    let start = if signed("piece_start_dm") == Some(true) {
+                        column!(Int32Array, "piece_start_dm") as u32
+                    } else {
+                        column!(UInt32Array, "piece_start_dm")
+                    };
+                    r.line = Some((key, start));
                 }
             }
             _ => bail!("the line piece columns are not all four"),

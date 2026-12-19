@@ -360,3 +360,20 @@ fn golden_city_dumps() -> Result<()> {
     assert_eq!(dumped, 18);
     Ok(())
 }
+
+/// The dumps of the reader's fixtures (line columns stored signed, a row group of 0 rows, the
+/// snapshot tile) equal the reference reader's beside them.
+#[test]
+fn reader_fixture_dumps() -> Result<()> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/reader");
+    for stem in ["signed_lines", "empty_group", "snapshot_tile"] {
+        let data = fs::read(dir.join(format!("{stem}.city.parquet")))?;
+        let (_, text) = analysis::summarize(data, true, &AtomicBool::new(false))?;
+        let reference = fs::read_to_string(dir.join(format!("{stem}.dump")))?;
+        assert!(
+            text == reference,
+            "the dump of {stem} differs from {stem}.dump"
+        );
+    }
+    Ok(())
+}

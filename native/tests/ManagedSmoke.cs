@@ -5,6 +5,27 @@ using System.Threading;
 using System.Threading.Tasks;
 using WorldMaps;
 
+// The C# lines of docs/native.md ("Unity and the C ABI"), compiled with the smoke test.
+public static class MapJobs
+{
+    public static async Task<byte[]> BakeAndRead(string root, CancellationToken stop)
+    {
+        var output = Path.Combine(root, "native");
+        await CityBake.FetchAsync(stop, "kamikochi",
+            "--areas-dir", Path.Combine(root, "areas"),
+            "--bake-settings", Path.Combine(root, "bake.toml"),
+            "--settings", Path.Combine(root, "fetch.toml"),
+            "--data-dir", Path.Combine(root, "data"));
+        await CityBake.BakeAsync(stop, "bake", "kamikochi",
+            "--areas-dir", Path.Combine(root, "areas"),
+            "--settings", Path.Combine(root, "bake.toml"),
+            "--data-dir", Path.Combine(root, "data"),
+            "--baked-dir", output, "--ids");
+        return await CityBake.LoadAsync(
+            Path.Combine(output, "kamikochi", "tiles", "0_0.city.parquet"), stop);
+    }
+}
+
 internal static class ManagedSmoke
 {
     static int Main(string[] args)

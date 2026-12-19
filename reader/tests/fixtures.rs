@@ -250,6 +250,45 @@ fn every_damaged_file_is_refused() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// The values of `attr <key>` in a dump, in the order of its features: `None` for null.
+fn dumped(dump: &str, key: &str) -> Vec<Option<u64>> {
+    let prefix = format!("attr {key} ");
+    dump.lines()
+        .filter_map(|l| l.strip_prefix(&prefix))
+        .map(|v| v.parse().ok())
+        .collect()
+}
+
+/// The reader's fixtures of `native/tests/reader_reference.py --testdata`: a tile whose
+/// line columns are stored signed and a file holding a row group of 0 rows. Both are read
+/// whole and typed, with the rows and the line pieces of the reference reader's dump.
+#[test]
+fn signed_lines_and_empty_groups_are_read() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../testdata/reader");
+    for (name, rows) in [("signed_lines", 8), ("empty_group", 2)] {
+        let data: Bytes = fs::read(dir.join(format!("{name}.city.parquet")))
+            .unwrap()
+            .into();
+        let dump = fs::read_to_string(dir.join(format!("{name}.dump"))).unwrap();
+        assert_eq!(whole(data.clone()).unwrap(), rows, "{name}");
+        let tile = read_memory(data, ALL, &RUN).unwrap();
+        assert_eq!(tile.rows.len(), rows, "{name}");
+        let keys: Vec<_> = tile.rows.iter().map(|r| r.line.map(|l| l.0)).collect();
+        let starts: Vec<_> = tile
+            .rows
+            .iter()
+            .map(|r| r.line.map(|l| u64::from(l.1)))
+            .collect();
+        if name == "signed_lines" {
+            assert_eq!(keys, dumped(&dump, "line_key"));
+            assert_eq!(starts, dumped(&dump, "piece_start_dm"));
+            assert_eq!(keys[7], Some(1 << 63));
+        } else {
+            assert!(dump.contains("header row_groups.1.rows 0\n"));
+        }
+    }
+}
+
 #[test]
 fn every_golden_city_file_is_read() {
     let golden = files("golden");

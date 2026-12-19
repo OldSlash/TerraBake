@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -326,11 +327,59 @@ namespace WorldMaps
             });
         }
 
+        // A read this domain has started and not yet released: its terminal signal, the
+        // handle the reader passes back to OnCompleted, and its job.
+        sealed class Pending
+        {
+            public readonly TaskCompletionSource<int> Signal =
+                new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            public GCHandle Context;
+            public ulong Job;
+            int released;
+
+            public void Release()
+            {
+                if (Interlocked.Exchange(ref released, 1) != 0) return;
+                if (Job != 0) wm_release(Job);
+                if (Context.IsAllocated) Context.Free();
+            }
+        }
+
+        static readonly object Gate = new object();
+        static readonly HashSet<Pending> Reads = new HashSet<Pending>();
+        static bool unloading;
+
+        static MapReader()
+        {
+            AppDomain.CurrentDomain.DomainUnload += (sender, e) => ReleaseAll();
+        }
+
+        // Runs before this domain is unloaded (a script reload, leaving play mode): refuses new
+        // reads, cancels every pending one, waits until each has reached its terminal state and
+        // releases it, so that the reader never calls into the unloaded domain.
+        static void ReleaseAll()
+        {
+            Pending[] all;
+            lock (Gate)
+            {
+                unloading = true;
+                all = new Pending[Reads.Count];
+                Reads.CopyTo(all);
+                Reads.Clear();
+            }
+            foreach (var read in all) wm_cancel(read.Job);
+            foreach (var read in all)
+            {
+                read.Signal.Task.Wait();
+                read.Release();
+            }
+        }
+
         static async Task<MapTile> Submit(CancellationToken token, bool header, Func<IntPtr, ulong> start)
         {
             token.ThrowIfCancellationRequested();
             if (wm_abi_version() != 1) throw new NotSupportedException("Reader ABI");
-            var signal = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var read = new Pending();
             long submitted = 0;
             using (token.Register(() =>
             {
@@ -338,30 +387,35 @@ namespace WorldMaps
                 if (id != 0) wm_cancel(unchecked((ulong)id));
             }))
             {
-                var context = GCHandle.Alloc(signal);
-                ulong job = 0;
                 try
                 {
-                    try
+                    lock (Gate)
                     {
-                        job = start(GCHandle.ToIntPtr(context));
+                        if (unloading) throw new InvalidOperationException("The application domain is unloading");
+                        read.Context = GCHandle.Alloc(read.Signal);
+                        try
+                        {
+                            read.Job = start(GCHandle.ToIntPtr(read.Context));
+                        }
+                        catch (EntryPointNotFoundException e)
+                        {
+                            throw new NotSupportedException("Install worldmaps_reader.dll from the same package as MapReader.cs.", e);
+                        }
+                        if (read.Job == 0) throw new InvalidOperationException("Reader busy or invalid input");
+                        Reads.Add(read);
                     }
-                    catch (EntryPointNotFoundException e)
-                    {
-                        throw new NotSupportedException("Install worldmaps_reader.dll from the same package as MapReader.cs.", e);
-                    }
-                    if (job == 0) throw new InvalidOperationException("Reader busy or invalid input");
+                    ulong job = read.Job;
                     Interlocked.Exchange(ref submitted, unchecked((long)job));
                     if (token.IsCancellationRequested) wm_cancel(job);
                     // Even an already completed read must decode off the Unity thread.
                     // Cancellation never skips waiting for the terminal notification.
-                    return await signal.Task.ContinueWith(t => Decode(job, t.Result, header, token),
+                    return await read.Signal.Task.ContinueWith(t => Decode(job, t.Result, header, token),
                         CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default).ConfigureAwait(false);
                 }
                 finally
                 {
-                    if (job != 0) wm_release(job);
-                    context.Free();
+                    lock (Gate) Reads.Remove(read);
+                    read.Release();
                 }
             }
         }

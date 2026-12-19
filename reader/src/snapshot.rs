@@ -37,8 +37,8 @@ pub(crate) fn parse(data: &[u8], root: &Path) -> Result<Snapshot> {
     let mut m: Value = serde_json::from_slice(data)?;
     ensure!(
         m["id"] == id
-            && m["version"] == 1
-            && m["citymap"] == 0
+            && same(&m["version"], &json!(1))
+            && same(&m["citymap"], &json!(0))
             && m["required"] == json!(["citymap-v0"])
             && m["release"].as_str().is_some_and(|v| !v.is_empty())
             && m["settings"].is_object()
@@ -51,15 +51,15 @@ pub(crate) fn parse(data: &[u8], root: &Path) -> Result<Snapshot> {
         (grid["mode"] == "grid" || grid["mode"] == "point")
             && grid["mode"] == tiles["mode"]
             && num(&grid["size_m"])? > 0.
-            && grid["size_m"] == tiles["size_m"]
+            && same(&grid["size_m"], &tiles["size_m"])
             && num(&grid["unit_m"])? > 0.
-            && grid["unit_m"] == m["settings"]["unit_m"],
+            && same(&grid["unit_m"], &m["settings"]["unit_m"]),
         "inconsistent snapshot grid"
     );
     if grid["mode"] == "point" {
         let anchor: [f64; 2] = serde_json::from_value(grid["anchor"].clone())?;
         ensure!(
-            grid["system"] == system(anchor),
+            same(&grid["system"], &system(anchor)),
             "inconsistent point projection"
         );
     }
@@ -86,6 +86,31 @@ pub(crate) fn parse(data: &[u8], root: &Path) -> Result<Snapshot> {
     })
 }
 
+/// Equal JSON values, numbers by their value whatever their spelling: `1000` equals
+/// `1000.0`. Whole numbers compare exactly, others as 64-bit floats.
+fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => {
+            let whole = |n: &serde_json::Number| {
+                n.as_i64()
+                    .map(i128::from)
+                    .or_else(|| n.as_u64().map(i128::from))
+            };
+            match (whole(x), whole(y)) {
+                (Some(p), Some(q)) => p == q,
+                _ => x.as_f64() == y.as_f64(),
+            }
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same(p, q))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| same(v, w)))
+        }
+        _ => a == b,
+    }
+}
+
 fn system([lon, lat]: [f64; 2]) -> Value {
     json!({"projection":"transverse-mercator","ellipsoid":"WGS84","scale_factor":1.0,
         "longitude_of_origin":lon,"latitude_of_origin":lat})
@@ -102,30 +127,30 @@ impl Snapshot {
         let tile = &h["tile"];
         ensure!(
             tile["mode"] == self.grid["mode"]
-                && tile["i"] == i
-                && tile["j"] == j
-                && tile["size_m"] == self.grid["size_m"]
-                && h["unit_m"] == self.grid["unit_m"],
+                && same(&tile["i"], &json!(i))
+                && same(&tile["j"], &json!(j))
+                && same(&tile["size_m"], &self.grid["size_m"])
+                && same(&h["unit_m"], &self.grid["unit_m"]),
             "snapshot tile address or dimensions mismatch"
         );
         if let Some(k) = strip {
             ensure!(
                 self.grid["mode"] == "grid"
-                    && tile["strip"] == k
-                    && h["system"] == system([f64::from(k) + 0.5, 0.]),
+                    && same(&tile["strip"], &json!(k))
+                    && same(&h["system"], &system([f64::from(k) + 0.5, 0.])),
                 "snapshot strip mismatch"
             );
         } else {
             ensure!(
                 self.grid["mode"] == "point"
                     && tile.get("strip").is_none()
-                    && h["system"] == self.grid["system"],
+                    && same(&h["system"], &self.grid["system"]),
                 "snapshot point projection mismatch"
             );
         }
         ensure!(h["release"] == self.release, "snapshot release mismatch");
         ensure!(
-            h["settings"] == self.settings,
+            same(&h["settings"], &self.settings),
             "snapshot city settings mismatch"
         );
         Ok(())
@@ -245,6 +270,118 @@ mod tests {
         assert!(parse(m.to_string().as_bytes(), Path::new("two")).is_err());
         m["required"] = json!(["future"]);
         assert!(parse(m.to_string().as_bytes(), Path::new("one")).is_err());
+    }
+
+    /// A point snapshot `tile` of one tile, `testdata/reader/snapshot_tile.city.parquet` (the
+    /// golden anchor tile 0, 0 of 10 m, whose header writes the edge `10.0`), in a fresh
+    /// folder, its manifest writing the edge as `size_m`. Gives the folder and the tile.
+    fn pinned_tile(name: &str, size_m: Value) -> Result<(PathBuf, Vec<u8>)> {
+        let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../testdata/reader/snapshot_tile.city.parquet");
+        let data = std::fs::read(file)?;
+        let root = std::env::temp_dir().join(format!("wm-{name}-{}", std::process::id()));
+        let dir = root.join("tile");
+        std::fs::create_dir_all(dir.join("tiles"))?;
+        std::fs::write(dir.join("tiles").join("0_0.city.parquet"), &data)?;
+        let manifest = json!({"id":"tile","version":1,"citymap":0,"required":["citymap-v0"],
+            "optional":[],"release":"2099-01-01.0",
+            "grid":{"mode":"point","unit_m":0.1,"size_m":size_m,"anchor":[10,50],
+                "system":system([10.,50.])},
+            "settings":{"unit_m":0.1,"zstd_level":19,"tiles":{"mode":"point","size_m":size_m}}});
+        std::fs::write(dir.join("manifest.json"), manifest.to_string())?;
+        Ok((root, data))
+    }
+
+    #[test]
+    fn tile_edge_compared_by_value() -> Result<()> {
+        let cancel = AtomicBool::new(false);
+        let (root, _) = pinned_tile("edge-whole", json!(10))?;
+        let s = pin(&root, "tile")?;
+        assert!(s.grid["size_m"].is_u64());
+        let (tile, _) = s.read(None, [0, 0], crate::ALL, 0, &cancel)?;
+        assert!(tile.header["tile"]["size_m"].is_f64());
+        assert_eq!(tile.rows.len(), 5);
+        let (other, _) = pinned_tile("edge-other", json!(20))?;
+        let refused = pin(&other, "tile")?.read(None, [0, 0], crate::ALL, 0, &cancel);
+        let message = format!(
+            "{:#}",
+            refused.err().context("a tile of 10 m read as 20 m")?
+        );
+        assert!(
+            message.contains("address or dimensions mismatch"),
+            "{message}"
+        );
+        for dir in [root, other] {
+            std::fs::remove_dir_all(dir)?;
+        }
+        Ok(())
+    }
+
+    /// The result of a job: its state and bytes, released.
+    fn job(id: u64) -> (i32, Vec<u8>) {
+        use crate::abi::{wm_copy, wm_poll, wm_release, wm_size};
+        assert_ne!(id, 0);
+        let start = std::time::Instant::now();
+        while wm_poll(id) == 0 {
+            assert!(start.elapsed().as_secs() < 30);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let mut bytes = vec![0; usize::try_from(wm_size(id)).unwrap()];
+        // SAFETY: The buffer is writable for its whole length.
+        let n = unsafe { wm_copy(id, 0, bytes.as_mut_ptr(), bytes.len()) };
+        assert_eq!(n, bytes.len());
+        let state = wm_poll(id);
+        assert_eq!(wm_release(id), 1);
+        (state, bytes)
+    }
+
+    #[test]
+    fn header_facts_through_a_pinned_snapshot() -> Result<()> {
+        use crate::abi::{wm_snapshot_open, wm_snapshot_read, wm_snapshot_release, wm_start};
+        let cancel = AtomicBool::new(false);
+        let (root, data) = pinned_tile("facts", json!(10.0))?;
+        let folder = root.join("tile");
+        let path = folder.join("tiles").join("0_0.city.parquet");
+        // The facts of the pinned read against those of a read of the file.
+        let (through, _) = pin(&root, "tile")?.read(None, [0, 0], crate::ALL, 0, &cancel)?;
+        let direct = crate::read_memory(data.into(), crate::ALL, &cancel)?;
+        assert_eq!(
+            through.header[crate::codec::CUT_ANCHORS]
+                .as_array()
+                .map(Vec::len),
+            Some(15)
+        );
+        for key in [crate::codec::CUT_ANCHORS, crate::codec::ANCHORLESS_ROWS] {
+            assert_eq!(through.header[key], direct.header[key], "{key}");
+        }
+        assert_eq!(through.header_text, direct.header_text);
+        // Through the C ABI as a game reads it: the whole result with the header facts.
+        let folder = folder.to_string_lossy().into_owned();
+        let manifest = std::fs::read(root.join("tile").join("manifest.json"))?;
+        let mut fields = 0;
+        // SAFETY: Both spans and the output live for the whole call.
+        let handle = unsafe {
+            wm_snapshot_open(
+                folder.as_ptr(),
+                folder.len(),
+                manifest.as_ptr(),
+                manifest.len(),
+                0,
+                &mut fields,
+            )
+        };
+        assert_ne!(handle, 0);
+        let mask = crate::ALL | crate::HEADER_FACTS;
+        let pinned = job(wm_snapshot_read(handle, 0, 0, 0, 0, mask, 0, None, 0));
+        let path = path.to_string_lossy().into_owned();
+        // SAFETY: The path is readable for the whole call; no companion.
+        let file =
+            job(unsafe { wm_start(path.as_ptr(), path.len(), 1, mask, std::ptr::null(), 0, 0) });
+        assert_eq!(pinned.0, 1, "{}", String::from_utf8_lossy(&pinned.1));
+        assert_eq!(pinned, file);
+        assert_eq!(wm_snapshot_release(handle), 1);
+        std::fs::remove_dir_all(root)?;
+        Ok(())
     }
 
     #[test]

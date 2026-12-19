@@ -2,11 +2,12 @@
 
 import ctypes as c
 import sys
+import tempfile
 import time
 from collections import deque
 from pathlib import Path
 
-READY, FAILED = 1, 2
+READY, FAILED, CANCELLED = 1, 2, 3
 
 
 def bind(library):
@@ -81,6 +82,59 @@ def check(library):
         for job in handles:
             assert dll.cb_release(job) == READY
     print(f"{len(completed)} byte-checked loads, four concurrent jobs, 32 retained errors")
+    check_writers(dll, root)
+
+
+def wait(dll, job, deadline):
+    while (state := dll.cb_poll(job)) == 0:
+        assert time.monotonic() < deadline
+        time.sleep(0.001)
+    return state
+
+
+def check_writers(dll, golden):
+    """A bake through the library holds the one writer's place: `stats` of another file
+    starts and ends ready while the bake runs, and a second bake is refused."""
+    repo = Path(__file__).resolve().parents[2]
+    with tempfile.TemporaryDirectory() as out:
+        bake = b"\0".join(
+            str(part).encode()
+            for part in (
+                "bake",
+                "boston",
+                "--areas-dir",
+                repo / "areas",
+                "--settings",
+                repo / "bake.toml",
+                "--data-dir",
+                repo / "data",
+                "--baked-dir",
+                out,
+            )
+        )
+        job = dll.cb_start(bake, len(bake))
+        assert job
+        try:
+            stats = b"stats\0" + str(golden / "tile_point.city.parquet").encode()
+            started = time.monotonic()
+            reader = dll.cb_start(stats, len(stats))
+            assert reader, "stats refused while a bake runs"
+            state = wait(dll, reader, started + 30)
+            seconds = time.monotonic() - started
+            assert state == READY and dll.cb_size(reader), "stats did not end ready"
+            assert dll.cb_release(reader) == READY
+            assert dll.cb_poll(job) == 0, "the bake ended before the stats"
+            assert dll.cb_start(bake, len(bake)) == 0, "a second bake started"
+            print(f"stats started and ended ready in {seconds:.3f} s during a bake;")
+            print("a second bake refused while the first ran")
+        finally:
+            dll.cb_cancel(job)
+            state = wait(dll, job, time.monotonic() + 120)
+            message = c.create_string_buffer(dll.cb_size(job))
+            dll.cb_copy(job, 0, message, len(message))
+            assert dll.cb_release(job) == READY
+        # Cancelled, not failed: the bake was baking when the others started.
+        assert state == CANCELLED, message.raw.decode(errors="replace")
 
 
 if __name__ == "__main__":

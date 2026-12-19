@@ -259,7 +259,12 @@ The public contract is [citybake.h](../native/citybake.h). Check that
 separated by zero bytes, without the executable name or shell quoting. Input
 is copied during `cb_start`. A zero handle indicates unavailable capacity,
 an invalid input buffer or a request over 1 MiB. A DLL instance admits four
-concurrent jobs, one writer at a time, and up to 32 unreleased handles.
+concurrent jobs, one writer at a time, and up to 32 unreleased handles. A writer
+is a command that writes map files or fetches: `bake`, `bake-terrain`, `join`,
+`fetch`, `fetch-terrain`, `fetch-basemap`, `world` and `publish`, and any request
+whose first string is not a command name. `load`, `dump`, `stats`, `inspect` and
+`serve` write nothing and start beside a running writer, within the four jobs;
+a second writer is refused with a zero handle while the first runs.
 
 | Operation | Caller responsibility |
 |---|---|
@@ -294,6 +299,17 @@ MapTile tile = await MapReader.ReadAsync(path, MapLayers.Segments | MapLayers.He
 `tile.CutAnchors` holds three integers per cut end off the ground, in the
 order of the segment rows; [prepared game maps](game-map-data.md#read-tiles-in-a-game)
 shows how a game pairs them with the rows.
+The reader reads a city file whose `line_key` or `piece_start_dm` column is
+stored as signed integers of the same width, as the reference reader does (the
+same bits), and a file holding a row group of 0 rows. A pinned snapshot compares
+the numbers of a tile's header with those of its manifest by value, so a tile
+edge written `1000` in one and `1000.0` in the other agrees.
+
+When the scripting domain that holds `MapReader.cs` is unloaded (leaving play
+mode, a script reload), the adapter refuses new reads, cancels every read it
+has pending, waits until each has ended and releases it, so the reader never
+calls into the unloaded domain. A game needs no call for it; reads awaited
+across the reload end with the domain, and the new domain starts its own.
 `Args` implements `clap::Parser`. `run(&args, &cancel)` is synchronous for
 native hosts that already own a worker pool.
 

@@ -9,7 +9,8 @@ enum cb_state { CB_INVALID=-1, CB_RUNNING=0, CB_READY=1, CB_FAILED=2, CB_CANCELL
 uint32_t cb_abi_version(void);
 /* UTF-8 argv without program name, NUL separated, final NUL optional.
    Copied before return. Zero means invalid input length or unavailable worker.
-   At most 32 live handles, 4 running jobs and 1 active writer per DLL. */
+   At most 32 live handles, 4 running jobs and 1 active writer per DLL. A writer
+   is any command but load, dump, stats, inspect and serve, which run beside it. */
 uint64_t cb_start(const uint8_t *args, size_t len);
 int32_t cb_poll(uint64_t job);
 /* Cooperative. A bake that has reached publication can still succeed. */

@@ -59,6 +59,46 @@ class GameReaderSmoke
         return found.ToArray();
     }
 
+    // The C# lines of reader/README.md, in their order, one block per method; the lines
+    // around them are the test's own.
+    static async Task<int> DocumentedRead(string path, CancellationToken token)
+    {
+        // Inside an async method, with a CancellationToken named token
+        MapTile tile = await MapReader.ReadAsync(path, MapLayers.Segments, token);
+        // Access Unity objects here, after awaiting on the Unity context.
+        return tile.Features.Length;
+    }
+
+    static async Task DocumentedStop(string path)
+    {
+        using (var stop = new CancellationTokenSource())
+        {
+            // Inside an async method; stop is the component's CancellationTokenSource
+            Task<MapTile> pending = MapReader.ReadAsync(path, MapLayers.All, stop.Token);
+            stop.Cancel();
+            try { await pending; } catch (OperationCanceledException) { }
+        }
+    }
+
+    // Compiled only: it needs a published snapshot named alps-01.
+    static async Task DocumentedCompanions(string localSnapshots, CancellationToken token)
+    {
+        var region = MapReader.Pin(localSnapshots, "alps-01");
+        var tile = await region.ReadAsync(null, 0, 0, MapLayers.Segments,
+            MapFields.StreetNames | MapFields.Places, token);
+        if (tile.StreetNames != null)
+            foreach (var name in tile.StreetNames) { /* name may be null */ }
+    }
+
+    static void CheckDocumentedReaderLines()
+    {
+        string path = "testdata/golden/tile_anchors.city.parquet";
+        if (DocumentedRead(path, CancellationToken.None).GetAwaiter().GetResult() == 0)
+            throw new Exception("Documented read");
+        DocumentedStop(path).GetAwaiter().GetResult();
+        Console.WriteLine("The C# lines of the reader's documents compile and run");
+    }
+
     // A deck cut at a border: its anchor and listed row, the header for the credit, and the
     // result without the request unchanged.
     static async Task CheckHeaderFacts(string root)
@@ -129,6 +169,7 @@ class GameReaderSmoke
     }
 
     static void Main(string[] args) { Check(args[0],args.Length>1?args[1]:null).GetAwaiter().GetResult();
+        CheckDocumentedReaderLines();
         if(args.Length>2){
             using (var pinned = MapReader.Pin(args[2], "trial1")) {
                 var point = pinned.ReadAsync(null,0,0,MapLayers.None,MapFields.Places).GetAwaiter().GetResult();
