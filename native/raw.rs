@@ -429,6 +429,11 @@ impl Chunk<'_> {
         reason: &str,
     ) -> Result<()> {
         let prev = self.roads.len();
+        // The reference drops a segment whose geometry is not one line.
+        if shape.geometry_type()? != G::LineString {
+            self.stats.replace_reason("wrong geometry type");
+            return Ok(());
+        }
         for part in parts(shape, G::LineString)? {
             if let Some(seg) = network::parse(r.clone(), &coords(&part)?, self.g, self.s, fields) {
                 self.roads.push(seg);

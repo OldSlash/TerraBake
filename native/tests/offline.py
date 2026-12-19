@@ -11,6 +11,7 @@ import numpy as np
 import pyarrow.parquet as pq
 from byte_parity import compare_files
 from compare import compare
+from shapely import MultiLineString
 
 from citybake.errors import CitybakeError
 from citybake_cli.errors import CliError
@@ -662,13 +663,159 @@ def grid_without_terrain(exe, root):
 JOIN_CASES = (equal_distance, two_nodes, part_without_area, block_edge, grid_without_terrain)
 
 
+def segment_zs(folder, name):
+    """Heights in decimetres of every segment row of a paired bake, by identifier."""
+    out = {}
+    for ids in (folder / name / "tiles").glob("*.ids.tsv"):
+        city = read_city(ids.with_name(ids.name.replace(".ids.tsv", ".city.parquet")))
+        for line in ids.read_text(encoding="utf8").splitlines()[1:]:
+            layer, number, identifier = line.split("\t")
+            if layer == "segments":
+                zs = city.layers["segments"].lists["zs"].of(int(number))
+                out.setdefault(identifier, []).append(zs.tolist())
+    return out
+
+
+def segments_paired(exe, root, name, rows, heights=None):
+    """Bake `rows` with both bakers, `heights` over the shipped `[heights]`; both bake and
+    every file but the reports is equal. Returns the two folders."""
+    tables = {"heights": heights} if heights else {}
+    py, rs, error, native = paired(exe, root, name, rows, tables)
+    assert error is None and native.returncode == 0, (error, native.stderr.decode())
+    print(f"{name}: files equal:", compare_files(py, rs))
+    return py, rs
+
+
+def light_deck(exe, root):
+    """`light_deck_thickness_m` as thick as `deck_thickness_m`: a footbridge over a railway
+    counts as a heavy line in both bakers and has the same heights."""
+    p = fixture.Place()
+    rows = {
+        "segment": [
+            {
+                "id": "r-under",
+                "geometry": p.line((300, 0), (300, 600)),
+                "subtype": "rail",
+                "class": "standard_gauge",
+                "sources": fixture.source(record="r-under"),
+            },
+            fixture.road(
+                "s-foot",
+                p.line((0, 300), (600, 300)),
+                cls="footway",
+                road_flags=[{"values": ["is_bridge"], "between": [0.3, 0.7]}],
+                level_rules=[{"value": 1, "between": [0.3, 0.7]}],
+            ),
+        ]
+    }
+    py, rs = segments_paired(exe, root, "light", rows, {"light_deck_thickness_m": 1.5})
+    found = {"reference": segment_zs(py, "light"), "native": segment_zs(rs, "light")}
+    print("light deck, footbridge heights in dm:", {k: v["s-foot"] for k, v in found.items()})
+    assert found["reference"]["s-foot"] == found["native"]["s-foot"]
+
+
+def low_bridge_zero(exe, root):
+    """`low_bridge_m = 0`: both bakers bake a bridge without a level, to equal files."""
+    p = fixture.Place()
+    bridge = [{"values": ["is_bridge"], "between": [0.3, 0.7]}]
+    rows = {"segment": [fixture.road("s-low", p.line((0, 300), (600, 300)), road_flags=bridge)]}
+    segments_paired(exe, root, "lowbridge", rows, {"low_bridge_m": 0})
+
+
+def two_parts(exe, root):
+    """A raw segment of two lines: neither baker writes a row for it."""
+    p = fixture.Place()
+    two = MultiLineString([p.line((0, 300), (200, 300)), p.line((300, 300), (500, 300))])
+    rows = {
+        "segment": [
+            fixture.road("s-two", two),
+            fixture.road("s-one", p.line((0, 600), (500, 600))),
+        ]
+    }
+    py, rs = segments_paired(exe, root, "parts", rows)
+    held = {"reference": baked_ids(py), "native": baked_ids(rs)}
+    print("two parts, segments held:", {k: sorted(v) for k, v in held.items()})
+    assert all("s-two" not in v and "s-one" in v for v in held.values())
+
+
+def three_numbers(exe, root):
+    """A width rule whose stretch holds three numbers: both bakers drop the rule."""
+    p = fixture.Place()
+    widths = [{"value": 9.0, "between": [0.0, 0.5, 1.0]}, {"value": 4.0, "between": None}]
+    rows = {"segment": [fixture.road("s-wide", p.line((0, 300), (600, 300)), width_rules=widths)]}
+    segments_paired(exe, root, "stretch", rows)
+
+
+def links(exe, root):
+    """`is_link` on a motorway with a subclass outside the table (not a link in the
+    reference) and on a motorway without a subclass whose flag entry has an empty stretch (a
+    link in the reference): both bakers write the same subclass."""
+    p = fixture.Place()
+    whole = [{"values": ["is_link"], "between": None}]
+    empty = [{"values": ["is_link"], "between": [0.4, 0.4]}]
+    rows = {
+        "segment": [
+            fixture.road(
+                "s-named",
+                p.line((0, 300), (600, 300)),
+                cls="motorway",
+                subclass="no_such_subclass",
+                road_flags=whole,
+            ),
+            fixture.road("s-empty", p.line((0, 600), (600, 600)), cls="motorway", road_flags=empty),
+        ]
+    }
+    segments_paired(exe, root, "links", rows)
+
+
+def long_hump(exe, root):
+    """A level-1 deck 5 km long, its vertices off whole units, crossing a railway: the hump
+    and its knees lie at the same coordinates in both bakers' tiles."""
+    p = fixture.Place()
+    deck = p.line((-2500.0137, -300.0291), (-1234.5678, -299.9817), (2499.9871, -300.0473))
+    rows = {
+        "segment": [
+            {
+                "id": "r-cross",
+                "geometry": p.line((123.4567, -800.0), (123.4567, 200.0)),
+                "subtype": "rail",
+                "class": "standard_gauge",
+                "sources": fixture.source(record="r-cross"),
+            },
+            fixture.road("s-long", deck, level_rules=[{"value": 1, "between": None}]),
+        ]
+    }
+    py, rs = segments_paired(exe, root, "hump", rows)
+    found = {"reference": segment_zs(py, "hump"), "native": segment_zs(rs, "hump")}
+    tops = {k: max(max(zs) for zs in v["s-long"]) for k, v in found.items()}
+    print("long hump, highest point of the deck in dm:", tops)
+    assert found["reference"]["s-long"] == found["native"]["s-long"] and tops["native"] == 75
+
+
+def small_loop(exe, root):
+    """A closed service road 2 m across at the shipped tolerance of 1 m: both bakers write
+    the same row."""
+    p = fixture.Place()
+    ring = [(500, 500), (500.3, 500.67), (501, 500.95), (501.7, 500.67), (502, 500)]
+    ring += [(501.7, 499.33), (501, 499.05), (500.3, 499.33), (500, 500)]
+    rows = {"segment": [fixture.road("s-loop", p.line(*ring), cls="service")]}
+    py, rs = segments_paired(exe, root, "loop", rows)
+    held = {"reference": baked_ids(py), "native": baked_ids(rs)}
+    print("small loop, segments held:", {k: sorted(v) for k, v in held.items()})
+    assert held["reference"] == held["native"]
+
+
+SEGMENT_CASES = (light_deck, low_bridge_zero, two_parts, three_numbers, links, long_hump)
+SEGMENT_CASES += (small_loop,)
+
+
 if __name__ == "__main__":
     named = sys.argv[2:]
     if not named:
         with TemporaryDirectory(dir=ROOT / "target") as folder:
             verify(Path(sys.argv[1]).resolve(), Path(folder))
     cases = (wide_chunk, infrastructure_order, coordinate_range, edges_along_one_line)
-    cases += JOIN_CASES
+    cases += JOIN_CASES + SEGMENT_CASES
     for case in [c for c in cases if c.__name__ in named] if named else cases:
         with TemporaryDirectory(dir=ROOT / "target") as folder:
             case(Path(sys.argv[1]).resolve(), Path(folder))
