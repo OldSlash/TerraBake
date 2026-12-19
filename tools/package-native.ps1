@@ -5,7 +5,8 @@ if ($Reader -and $Desktop) {throw "Choose one package"}
 if ($Reader -and !$PSBoundParameters.ContainsKey("Output")) {$Output="dist/reader"}
 New-Item -Force -ItemType Directory $Output | Out-Null
 if ($Reader) {
-    $files=@("target/release/worldmaps_reader.dll","reader/worldmaps_reader.h","reader/README.md","LICENSE","DATA-LICENSE.md")
+    # The reader builds into its own folder: in target/ its crates clash with the baker's.
+    $files=@("reader/target/release/worldmaps_reader.dll","reader/worldmaps_reader.h","reader/README.md","LICENSE","DATA-LICENSE.md")
     if (Test-Path native/unity/MapReader.cs) {$files+="native/unity/MapReader.cs"}
     Copy-Item -LiteralPath $files -Destination $Output
     New-Item -Force -ItemType Directory "$Output/licenses" | Out-Null

@@ -1,8 +1,9 @@
 """A native run killed while it writes leaves nothing once it is run again, and a second run
 started meanwhile stops naming what is being written: a fetch and a world run from a slow
-local bucket, a terrain fetch from a slow local tile server, a bake and a publication of
-Kamikochi from its fetch in data/raw (read only). Each result is compared with that of an
-undisturbed run.
+local bucket, a terrain fetch from a slow local tile server, a base map fetch from a slow
+local server, a bake, a terrain bake, a join and a publication of Kamikochi from its fetch in
+data/raw (read only), and a bake over an earlier one killed while it moves its staged files
+into place. Each result is compared with that of an undisturbed run.
 
 Run after building the release CLI, from the repository root, with the native libraries on
 the path: `.venv/Scripts/python.exe native/tests/leftovers.py
@@ -10,10 +11,14 @@ target/release/citybake-rs.exe <folder>`, where `<folder>` must not exist."""
 
 import hashlib
 import json
+import os
+import shutil
+import signal
 import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -95,15 +100,69 @@ class Bucket(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
-def killed(argv: list[str], held: Path, busy: str) -> None:
-    """Start `argv`, wait for its lock `held`, start the same command again and check that it
-    stops naming `busy`, then kill the first."""
+class BaseMap(BaseHTTPRequestHandler):
+    """A GeoJSON file of one feature of the kind its name gives; each answer waits while
+    `slow`."""
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        if slow.is_set():
+            time.sleep(DELAY_S)
+        name = self.path.rsplit("/", 1)[-1]
+        if "places" in name:
+            geometry = {"type": "Point", "coordinates": [139, 35]}
+        elif "land" in name and "boundary" not in name or "lakes" in name:
+            ring = [[139, 35], [140, 35], [140, 36], [139, 36], [139, 35]]
+            geometry = {"type": "Polygon", "coordinates": [ring]}
+        else:
+            geometry = {"type": "LineString", "coordinates": [[139, 35], [140, 36]]}
+        feature = {
+            "type": "Feature",
+            "properties": {"name": "Town", "ADM0_A3": "JPN"},
+            "geometry": geometry,
+        }
+        data = json.dumps({"type": "FeatureCollection", "features": [feature]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+def suspend(p: subprocess.Popen) -> None:
+    """Stop `p` where it is, still holding its locks, until it is killed."""
+    if sys.platform == "win32":
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        ntdll = ctypes.WinDLL("ntdll")
+        ntdll.NtSuspendProcess.argtypes = [ctypes.c_void_p]
+        handle = kernel32.OpenProcess(0x0800, False, p.pid)  # PROCESS_SUSPEND_RESUME
+        assert handle, ctypes.WinError(ctypes.get_last_error())
+        try:
+            assert ntdll.NtSuspendProcess(handle) == 0
+        finally:
+            kernel32.CloseHandle(handle)
+    else:
+        os.kill(p.pid, signal.SIGSTOP)
+
+
+def killed(argv: list[str], ready: Callable[[], bool], busy: str, pause: bool = False) -> None:
+    """Start `argv`, wait until `ready`, start the same command again and check that it stops
+    naming `busy`, then kill the first. With `pause` the first is watched without a break and
+    suspended once ready, for a moment that passes too fast for the second run to start."""
     first = subprocess.Popen(argv, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     deadline = time.monotonic() + 60
-    while not held.exists():
+    while not ready():
         assert first.poll() is None, ("finished before it was killed", argv, first.stderr.read())
         assert time.monotonic() < deadline, argv
-        time.sleep(0.002)
+        if not pause:
+            time.sleep(0.002)
+    if pause:
+        suspend(first)
     second = subprocess.run(argv, cwd=ROOT, capture_output=True)
     assert first.poll() is None, ("finished before the second run", argv)
     stopped = second.stderr.decode(errors="replace")
@@ -114,10 +173,19 @@ def killed(argv: list[str], held: Path, busy: str) -> None:
 
 
 def check(
-    name: str, argv: list[str], held: Path, busy: str, quiet: Path, loud: Path, result: str
+    name: str,
+    argv: list[str],
+    held: Path,
+    busy: str,
+    quiet: Path,
+    loud: Path,
+    result: str,
+    renames: bool = False,
 ) -> None:
     """Run `argv` (with `@` for the data folder) undisturbed in `quiet`, then in `loud`
-    killed while it writes and run again; compare what each leaves under `result`."""
+    killed while it writes and run again; compare what each leaves under `result`. With
+    `renames` the kill comes once the run has moved an earlier file into the backup of its
+    staged folder, that is during its final renames."""
     print(name, flush=True)
 
     def at(data: Path) -> list[str]:
@@ -125,7 +193,13 @@ def check(
 
     subprocess.run(at(quiet), cwd=ROOT, check=True, capture_output=True)
     slow.set()
-    killed(at(loud), Path(str(held).replace("@", str(loud))), busy)
+    lock = Path(str(held).replace("@", str(loud)))
+    backup = lock.with_name(lock.name.removesuffix(".lock") + ".partial") / ".backup"
+
+    def moving() -> bool:
+        return backup.is_dir() and any(backup.iterdir())
+
+    killed(at(loud), moving if renames else lock.exists, busy, pause=renames)
     left = sorted(p.relative_to(loud).as_posix() for p in (loud / result).rglob("*"))
     print(f"  left by the killed run: {[p for p in left if '/.' in '/' + p]}", flush=True)
     slow.clear()
@@ -200,6 +274,20 @@ def main(exe: Path, out: Path) -> None:
     held = Path("@") / "raw" / JAPAN.key / "terrain" / f".{date}.lock"
     check("fetch-terrain", dem, held, "terrain fetch of", out / "t1", out / "t2", ".")
     server.close()
+    # a base map fetch from a slow server
+    http = ThreadingHTTPServer(("127.0.0.1", 0), BaseMap)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    text = (ROOT / "basemap.toml").read_text(encoding="utf-8")
+    text = text.replace(
+        "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v",
+        f"http://127.0.0.1:{http.server_port}/v",
+    )
+    basemap = out / "basemap.toml"
+    basemap.write_text(text, encoding="utf-8")
+    base = [rs, "fetch-basemap", "--data-dir", "@", "--settings", str(basemap)]
+    held = Path("@") / "basemap" / ".natural-earth-5.1.2.lock"
+    check("fetch-basemap", base, held, "another process is writing", out / "m1", out / "m2", ".")
+    http.shutdown()
     # a bake and a publication of Kamikochi from its fetch
     data = str(ROOT / "data")
     city = [rs, "bake", "kamikochi", "--ids", "--data-dir", data, "--baked-dir", "@"]
@@ -209,6 +297,20 @@ def main(exe: Path, out: Path) -> None:
     publish += ["--baked-dir", str(out / "b1"), "--workers", "1"]
     held = Path("@") / ".set1.lock"
     check("publish", publish, held, "publication of set1", out / "p1", out / "p2", ".")
+    # a terrain bake of Kamikochi from its elevation fetch
+    dem = [rs, "bake-terrain", "kamikochi", "--data-dir", data, "--baked-dir", "@"]
+    held = Path("@") / ".kamikochi.terrain.lock"
+    check("bake-terrain", dem, held, "terrain bake of kamikochi", out / "e1", out / "e2", ".")
+    # a join of the tiles of the undisturbed bake, each in its own copy
+    for copy in (out / "j1", out / "j2"):
+        shutil.copytree(out / "b1", copy)
+    join = [rs, "join", "kamikochi", "--data-dir", data, "--baked-dir", "@"]
+    held = Path("@") / ".kamikochi.join.lock"
+    check("join", join, held, "join of kamikochi", out / "j1", out / "j2", ".")
+    # the same bake over the earlier one, killed while it moves its files into place
+    held = Path("@") / ".kamikochi.lock"
+    busy = "bake of kamikochi"
+    check("bake, final renames", city, held, busy, out / "b1", out / "b2", ".", renames=True)
 
 
 if __name__ == "__main__":

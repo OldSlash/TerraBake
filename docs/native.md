@@ -293,9 +293,9 @@ comparison including diagnostic fields. See the [byte comparison and timings](re
 
 The native reader projects only required Parquet columns and skips raw row
 groups outside the chunk's read box. The read box is the box in degrees of the
-border of the chunk's tiles, widened by the read margin (`tiles.margin_m` for
-segments, 10 m for every other type), with the border taken at points at most
-100 m apart, as the fetch takes its region. The box of the rectangle's four
+border of the chunk's tiles, for segments widened by `tiles.margin_m`, then by
+10 m for every type, as the reference reads, with the border taken at points at
+most 100 m apart, as the fetch takes its region. The box of the rectangle's four
 corners would end short of its edge on the side of the pole: by about 20 m for
 a chunk 32 km wide at 45° N, more than the 10 m margin (computed). The check
 that the fetch covers the tiles and margin uses the same box. A header's `box`

@@ -99,11 +99,41 @@ class GameReaderSmoke
         }
         Console.WriteLine("Header facts, anchors and the result without the request OK");
     }
+
+    // Every tile of a pinned snapshot read with the header facts through the snapshot gives
+    // the anchors, listed rows, header and coordinates of the same read of its file; without
+    // the request it gives none. The snapshot must hold a cut end off the ground.
+    static async Task CheckPinnedHeaderFacts(MapSnapshot pinned, string folder)
+    {
+        int tiles = 0, anchors = 0;
+        foreach (string file in Directory.GetFiles(Path.Combine(folder, "tiles"), "*.city.parquet"))
+        {
+            string[] ij = Path.GetFileName(file).Split('.')[0].Split('_');
+            int i = int.Parse(ij[0]), j = int.Parse(ij[1]);
+            var through = await pinned.ReadAsync(null, i, j, MapLayers.Segments | MapLayers.Header);
+            var direct = await MapReader.ReadAsync(file, MapLayers.Segments | MapLayers.Header);
+            if (!through.CutAnchors.SequenceEqual(direct.CutAnchors) ||
+                !through.AnchorlessRows.SequenceEqual(direct.AnchorlessRows) ||
+                through.Header != direct.Header || !through.XY.SequenceEqual(direct.XY))
+                throw new Exception("Header facts through the snapshot: " + file);
+            var plain = await pinned.ReadAsync(null, i, j, MapLayers.Segments);
+            if (plain.CutAnchors != null || plain.AnchorlessRows != null || plain.Header != null ||
+                !plain.XY.SequenceEqual(through.XY))
+                throw new Exception("Header facts without the request through the snapshot: " + file);
+            tiles++;
+            anchors += through.CutAnchors.Length / 3;
+        }
+        if (anchors == 0) throw new Exception("No cut end off the ground in the snapshot");
+        Console.WriteLine("Header facts through the pinned snapshot equal the files': " + tiles +
+            " tiles, " + anchors + " cut anchors");
+    }
+
     static void Main(string[] args) { Check(args[0],args.Length>1?args[1]:null).GetAwaiter().GetResult();
         if(args.Length>2){
             using (var pinned = MapReader.Pin(args[2], "trial1")) {
                 var point = pinned.ReadAsync(null,0,0,MapLayers.None,MapFields.Places).GetAwaiter().GetResult();
                 if(point.Places.Length!=2) throw new Exception("Pin");
+                CheckPinnedHeaderFacts(pinned, Path.Combine(args[2], "trial1")).GetAwaiter().GetResult();
             }
             CheckPinnedCopy(args[2]);
             Console.WriteLine("Pinned snapshot OK");

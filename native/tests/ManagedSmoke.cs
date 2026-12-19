@@ -30,8 +30,9 @@ internal static class ManagedSmoke
             cts.Cancel();
             try { await job; throw new Exception("Publication ignored cancellation"); }
             catch (OperationCanceledException) { }
+            // Neither the snapshot nor its `.cancelled.partial` or `.cancelled.lock` is left.
             if (Directory.Exists(Path.Combine(releases, "cancelled")) ||
-                Directory.GetDirectories(releases, ".stage-*").Any())
+                Directory.GetFileSystemEntries(releases).Any(p => Path.GetFileName(p).StartsWith(".")))
                 throw new Exception("Cancelled publication left a partial snapshot");
         }
         var tile = Directory.GetFiles(Path.Combine(output, area, "tiles"), "*.city.parquet").First();
