@@ -507,10 +507,13 @@ pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
                 "join" => join::run(args, &s, &name, cancel),
                 _ => bail!("unknown command"),
             })
-            // a stop that gives the reference's whole message keeps it as it is
+            // a stop that gives the reference's whole message keeps it as it is, and an outline
+            // that meets no tile is told in the reference's words
             .map_err(|e| {
                 if e.is::<terrain::Stop>() {
                     e
+                } else if e.is::<NoTile>() {
+                    terrain::Stop(format!("area {name}: {NoTile}")).into()
                 } else {
                     e.context(name.clone())
                 }

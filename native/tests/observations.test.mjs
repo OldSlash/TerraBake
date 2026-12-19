@@ -1,12 +1,22 @@
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import test from 'node:test'
+import test, { after, before } from 'node:test'
 import { promisify } from 'node:util'
 import { readCity, readExtras } from '../../viewer/reader.js'
 
 const exe = resolve(process.env.CITYBAKE_EXE ?? 'target/release/citybake-rs.exe')
+const python = resolve(process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python')
+// The fixture, built by native/tests/workflows_fixture.py into a temporary folder of its own:
+// the area `areas/demo.toml` and the synthetic release `point/2099-01-01.0`.
+let fixture
+before(() => {
+  fixture = mkdtempSync(join(tmpdir(), 'citybake-observations-'))
+  execFileSync(python, ['native/tests/workflows_fixture.py', fixture], { windowsHide: true })
+})
+after(() => rmSync(fixture, { recursive: true, force: true, maxRetries: 5 }))
 const exec = promisify(execFile)
 const run = async (...args) => JSON.parse((await exec(exe, args, { windowsHide: true })).stdout)
 const buffer = file => Uint8Array.from(readFileSync(file)).buffer
@@ -14,8 +24,8 @@ const buffer = file => Uint8Array.from(readFileSync(file)).buffer
 test('each observation can be baked, published and read independently from a partial source', async t => {
   const dir = mkdtempSync('target/observations-')
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
-  const args = ['demo', '--areas-dir', 'testdata/workflows/areas', '--data-dir', dir]
-  await run('fetch', ...args, '--source', resolve('testdata/workflows/point'), '--release', '2099-01-01.0')
+  const args = ['demo', '--areas-dir', join(fixture, 'areas'), '--data-dir', dir]
+  await run('fetch', ...args, '--source', join(fixture, 'point'), '--release', '2099-01-01.0')
   const settings = join(dir, 'settings.toml')
   const config = readFileSync('bake.toml', 'utf8')
   const fields = ['building_names', 'speed_limits', 'prohibited_transitions', 'operating_status']
@@ -43,7 +53,7 @@ test('each observation can be baked, published and read independently from a par
       assert.match(readFileSync(join(dir, id, 'NOTICE.txt'), 'utf8'), /Places/)
       assert.equal(values.places, undefined)
     }
-    const rust = await exec('target/release/examples/extras_dump.exe', [city, extras], { windowsHide: true })
+    const rust = await exec('reader/target/release/examples/extras_dump.exe', [city, extras], { windowsHide: true })
     assert.deepEqual(JSON.parse(rust.stdout), values)
   }
 })

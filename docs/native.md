@@ -371,7 +371,14 @@ unsimplified form only when nothing is left). The paired cases
 is cut at each strip's meridians before points are added along its edges; the
 case `outline_across_strips` compares the tiles both bakers list for an outline
 1 000 km long across three strips, through the ignored Rust test
-`outline_tiles`. The reader stops, naming the raw file and the column, when a
+`outline_tiles`. A tile counts, as in the reference, when the interior of the
+outline's part rounded to units meets the interior of its square (DE-9IM
+`T********`), so a part that rounds to a line inside a tile counts it (the case
+`line_in_tile`). A strip whose part holds no tile is left out, as the reference
+leaves it out (`strip_without_tile`: a tip that crosses a meridian by 1e-7° and
+rounds to a point on a tile edge). An outline that meets no tile stops the bake
+with the reference's message, `area <name>: its outline meets no tile`
+(`point_without_tile`). The reader stops, naming the raw file and the column, when a
 column it reads has an Arrow type it does not read (`large_text`). The settings in a
 file's header are built field by field as the reference's `header_dict`
 builds them: a key the bake does not read is not written, and the
@@ -423,6 +430,24 @@ can finish after a cancellation request. Each area publishes separately. A faile
 triggers rollback. A multi-file replacement is not crash-atomic. Avoid
 concurrent writes to the same set from other processes. Load a newly baked set
 after its write completes.
+
+`native/tests/verification.test.mjs` bakes and publishes at each verification
+depth, damages stored files and checks that a failed publication leaves no
+`.stage-`, `.<dataset>.partial` or `.<dataset>.lock` entry in the root.
+`native/tests/observations.test.mjs` bakes and publishes each optional field
+alone and all four together, and compares what the browser reader and the
+reader crate's `extras_dump` example read. Both build their fixture themselves
+with the Python environment (`native/tests/workflows_fixture.py`, a synthetic
+release and a demo area, in a temporary folder of their own). Run them from the
+repository root, with the program in `CITYBAKE_EXE` (default
+`target/release/citybake-rs.exe`, which needs the environment script for its
+libraries) and, for the second, the reader crate's examples built
+(`cargo build --release --examples --manifest-path reader/Cargo.toml`):
+
+```powershell
+$env:CITYBAKE_EXE = "dist/citybake/citybake-rs.exe"
+node --test native/tests/verification.test.mjs native/tests/observations.test.mjs
+```
 
 See [measurements and verification](reports/native-workflows.md) for the exercised
 configurations, comparison commands and platform limits.

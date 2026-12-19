@@ -169,7 +169,7 @@ Rust only changed (`native/`); no Python, no `reader/`. `cargo fmt`, then the ch
 | `cargo clippy --locked --release --all-targets -- -D warnings` | 0 | no warning |
 | `cargo test --locked --release` | 0 | 40 passed, 2 ignored |
 
-## Orchestrator's check
+## Review check
 
 Kamikōchi in grid mode from 48's fetch (`data/55/cases-grid.ps1`), both bakers:
 

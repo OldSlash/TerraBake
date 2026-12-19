@@ -965,6 +965,101 @@ def outline_across_strips(exe, root):
     assert reference == native
 
 
+# The latitude where meridian 9 meets northing 5 207 km in strip 9's system.
+SLIVER_LAT = 46.996686507096115
+
+
+def tiles_paired(exe, root, key, ring):
+    """A grid area given by `ring` near meridian 9 with a building at 8.995° E, the ring's mean
+    latitude: the tiles per strip both bakers list (the native's through the ignored test
+    `outline_tiles`), equal, and the files both bake, equal; returns the reference's tiles per
+    strip."""
+    options = {"mode": "grid"}
+    settings = fixture.shipped_settings(tiles=options)
+    area = area_from_mapping(key, {"name": key, "polygon": ring})
+    found = grid_tiles(area.outline(), settings.tiles.size_m, settings.unit_m)
+    reference = {int(g.strip): set(ts) for g, ts in found}
+    toml = tomllib.loads((ROOT / "bake.toml").read_text(encoding="utf8"))
+    toml["tiles"]["mode"] = "grid"
+    [listing] = native_tiles(root, [{"key": key, "area": {"polygon": ring}, "settings": toml}])
+    native = (
+        {e["strip"]: {tuple(t) for t in e["tiles"]} for e in listing}
+        if isinstance(listing, list)
+        else listing
+    )
+    print(f"{key}: reference", reference, "native", native)
+    place = fixture.Place((8.995, sum(p[1] for p in ring) / len(ring)))
+    rows = {
+        "building": [
+            {
+                "id": f"b-{key}",
+                "geometry": place.rect(-10, -10, 10, 10),
+                "sources": fixture.source(record=f"b-{key}"),
+            }
+        ]
+    }
+    data = fixture.fetched(root, [area], rows, settings=settings)
+    areas = fixture.write_area(root / "areas", key, f"polygon = {json.dumps(ring)}\n")
+    config = fixture.settings_file(root / "bake.toml", tiles=options)
+    py, rs = root / "reference", root / "native"
+    fixture.bake_into(data, area.key, area, py, settings, write_ids=True)
+    args = ["--data-dir", data, "--areas-dir", areas, "--settings", config, "--baked-dir", rs]
+    baked = subprocess.run([exe, "bake", key, "--ids", *args], capture_output=True)
+    print(f"{key}: native exit", baked.returncode, baked.stderr.decode().strip())
+    assert reference == native and baked.returncode == 0
+    print(f"{key}, files equal:", compare_files(py, rs))
+    return reference
+
+
+def strip_without_tile(exe, root):
+    """An area in grid mode, a triangle in strip 8 whose tip crosses meridian 9 by 1e-7°: the
+    tip's part in strip 9 has an area in degrees but rounds to one point on the edge of two
+    tiles (northing 5 207 km at `SLIVER_LAT`), so it holds none of strip 9's tiles. Both
+    bakers leave strip 9 out: they list the same tiles and write the same files."""
+    lat = SLIVER_LAT
+    ring = [[8.99, lat - 0.001], [9.0000001, lat], [8.99, lat + 0.001]]
+    assert list(tiles_paired(exe, root, "sliver", ring)) == [8]
+
+
+def line_in_tile(exe, root):
+    """An area in grid mode, a rectangle reaching 1e-7° past meridian 9 over 0.001° of
+    latitude from 47.003° N: its part in strip 9 rounds to a line inside tile (-39, 5207).
+    Both bakers count a tile whose interior meets the part's interior (DE-9IM `T********`), so
+    both list that tile and write the same files."""
+    ring = [[8.99, 47.003], [9.0000001, 47.003], [9.0000001, 47.004], [8.99, 47.004]]
+    assert tiles_paired(exe, root, "line", ring)[9] == {(-39, 5207)}
+
+
+def point_without_tile(exe, root):
+    """A point-mode area whose polygon (1e-9° across, 1 000 m east and 300 m north of Tokyo's
+    anchor) rounds to a point on the edge of two tiles: both bakers stop with the same message
+    (the reference's "its outline meets no tile", the program's prefix left out as in
+    `terrain_parity.message`) and write nothing. The fetch is of a valid area of that key."""
+    from terrain_parity import message
+
+    data = fixture.fetched(root, [fixture.area("tiny", fixture.TOKYO, 1000.0)], {})
+    lon, lat = fixture.Place().at(1000.0, 300.0)
+    ring = [[lon, lat], [lon + 1e-9, lat], [lon, lat + 1e-9]]
+    text = f"anchor = {json.dumps(fixture.TOKYO)}\npolygon = {json.dumps(ring)}\n"
+    areas = fixture.write_area(root / "areas", "tiny", text)
+    found = {}
+    for code, command in (
+        ("reference", [sys.executable, "-m", "citybake_cli"]),
+        ("native", [str(exe)]),
+    ):
+        baked = root / code
+        p = subprocess.run(
+            [*command, "bake", "tiny", "--settings", ROOT / "bake.toml", "--areas-dir", areas,
+             "--data-dir", data, "--baked-dir", baked],
+            capture_output=True, encoding="utf-8", errors="replace", cwd=ROOT,
+        )  # fmt: skip
+        found[code] = (p.returncode, message(p, root))
+        assert not baked.exists() or not any(baked.rglob("*")), code
+    print("point without tile:", found)
+    assert found["reference"] == found["native"]
+    assert found["native"][0] and found["native"][1] == "area tiny: its outline meets no tile"
+
+
 def large_text(exe, root):
     """A raw building file whose `class` is large UTF-8 text: the native bake stops naming
     `building.parquet` and `class`, and writes nothing."""
@@ -1010,7 +1105,8 @@ def large_text(exe, root):
 
 
 LAYER_CASES = (crossing_markings, first_dataset, piece_distances, bowtie_building, split_part)
-LAYER_CASES += (outline_across_strips, large_text)
+LAYER_CASES += (outline_across_strips, strip_without_tile, line_in_tile, point_without_tile)
+LAYER_CASES += (large_text,)
 
 
 if __name__ == "__main__":

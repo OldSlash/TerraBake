@@ -269,8 +269,8 @@ the native checks of `docs/native.md`, run after the last code change (the D1 fi
 | `tools/package-native.ps1` | 0 | `dist/citybake/citybake-rs.exe` equals the release build |
 
 An earlier run of the Python and viewer checks (`data/48/checks.ps1`, after the join fix):
-`ruff format --check`, `ruff check` and pyright exit 0; its `pytest` was stopped by the
-orchestrator (no Python changed, `tests/` holds no native test) and `node --test` did not
+`ruff format --check`, `ruff check` and pyright exit 0; its `pytest` was stopped in
+review (no Python changed, `tests/` holds no native test) and `node --test` did not
 run. Neither is a check of this change.
 
 ## 5.2 Not tested, and differences left
