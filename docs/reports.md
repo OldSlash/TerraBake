@@ -92,8 +92,9 @@
   the raw rows: no time in any of them, rows sorted by id after reading, features sorted in
   each tile, `set.json` written with sorted keys, the results of parallel chunks taken in
   baking order; every transcendental step runs
-  on `native/math.rs`. GEOS (simplify, union, difference, repair) is the
-  one part not under our control; `citybake-dev compare` compares two folders of bakes
+  on `native/math.rs`; unions, differences and repairs on the unit grid run in integers
+  (`i_overlay`), and the floating-point overlays scale by powers of two;
+  `citybake-dev compare` compares two folders of bakes
   recursively, every file by SHA-256 and the reports without their times, memory peaks and
   `placement_error_m`.
 

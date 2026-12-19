@@ -1,30 +1,6 @@
 use super::*;
-use geos::{Geom, Geometry, GeometryTypes as G, Precision};
-
-pub fn coords(g: &impl Geom) -> Result<Vec<P>> {
-    let b = g.get_coord_seq()?.as_buffer(Some(geos::CoordType::XY))?;
-    Ok(b.as_chunks::<2>().0.iter().map(|p| [p[0], p[1]]).collect())
-}
-fn each(g: &impl Geom, ty: G, out: &mut Vec<Geometry>) -> Result<()> {
-    if g.is_empty()? {
-        return Ok(());
-    }
-    match g.geometry_type()? {
-        t if t == ty => out.push(Geom::clone(g)?),
-        G::MultiPolygon | G::MultiLineString | G::GeometryCollection => {
-            for i in 0..g.get_num_geometries()? {
-                each(&g.get_geometry_n(i)?, ty, out)?
-            }
-        }
-        _ => (),
-    }
-    Ok(())
-}
-pub fn parts(g: &impl Geom, ty: G) -> Result<Vec<Geometry>> {
-    let mut out = vec![];
-    each(g, ty, &mut out)?;
-    Ok(out)
-}
+use geo::{Distance, Euclidean, InteriorPoint, Intersects, SimplifyIdx};
+use planar::{FillRule, IPoly, OverlayRule, Polygon, Shape};
 /// The WGS84 length in metres of the edge a-b (degrees), from the ellipsoid's radii of
 /// curvature at its middle latitude, with its operations in a fixed order, so that it is the
 /// same to the last bit.
@@ -58,72 +34,61 @@ pub fn dense(a: &[P]) -> Vec<P> {
     }
     out
 }
-fn ring(a: &[P], g: &Grid) -> Result<Geometry> {
-    let v = dense(a)
-        .into_iter()
-        .map(|p| g.forward(p))
-        .collect::<Vec<_>>();
-    Ok(Geometry::create_linear_ring(geos::CoordSeq::new_from_vec(
-        &v,
-    )?)?)
+fn ring(a: &[P], g: &Grid) -> Vec<P> {
+    dense(a).into_iter().map(|p| g.forward(p)).collect()
 }
 pub fn projected(
-    shape: &Geometry,
+    shape: &Shape,
     g: &Grid,
     min_area: f64,
     min_hole: f64,
     repair: bool,
-) -> Result<Vec<Geometry>> {
-    Ok(projected_counted(shape, g, min_area, min_hole, repair)?.0)
+) -> Vec<Polygon> {
+    projected_counted(shape, g, min_area, min_hole, repair).0
 }
 /// As `projected`, with the holes closed for being smaller than `min_hole` and whether the
 /// polygon was repaired, as the figures count them.
 pub fn projected_counted(
-    shape: &Geometry,
+    shape: &Shape,
     g: &Grid,
     min_area: f64,
     min_hole: f64,
     repair: bool,
-) -> Result<(Vec<Geometry>, u32, bool)> {
+) -> (Vec<Polygon>, u32, bool) {
     let mut polys = vec![];
     let mut area = 0.;
     let mut closed = 0;
-    for p in parts(shape, G::Polygon)? {
-        let shell = ring(&coords(&p.get_exterior_ring()?)?, g)?;
-        let mut holes = vec![];
-        for i in 0..p.get_num_interior_rings()? {
-            let h = ring(&coords(&p.get_interior_ring_n(i)?)?, g)?;
+    for p in planar::polygons(shape) {
+        let rings = planar::rings(p);
+        let mut kept = vec![ring(&rings[0], g)];
+        for h in &rings[1..] {
+            let h = ring(h, g);
             if min_hole > 0. {
-                let a = Geometry::create_polygon(Geom::clone(&h)?, vec![])?.area()?;
+                let a = planar::twice_signed(&h).abs() / 2.;
                 if a < min_hole {
                     area -= a;
                     closed += 1;
                     continue;
                 }
             }
-            holes.push(h);
+            kept.push(h);
         }
-        let poly = Geometry::create_polygon(shell, holes)?;
-        area += poly.area()?;
+        let poly = planar::polygon(kept);
+        area += planar::area(&poly);
         polys.push(poly);
     }
     if area < min_area {
-        return Ok((vec![], 0, false));
+        return (vec![], 0, false);
     }
     // A building is never repaired, whatever its least area.
     if repair && min_area <= 0. && !polys.is_empty() {
-        let shape = if polys.len() == 1 {
-            polys.pop().unwrap()
+        return if planar::valid(&polys) {
+            (polys, closed, false)
         } else {
-            Geometry::create_multipolygon(polys)?
-        };
-        return if shape.is_valid()? {
-            Ok((parts(&shape, G::Polygon)?, closed, false))
-        } else {
-            Ok((parts(&shape.make_valid()?, G::Polygon)?, closed, true))
+            (planar::repair(&polys), closed, true)
         };
     }
-    Ok((polys, closed, false))
+    (polys, closed, false)
 }
 // Douglas-Peucker with fixed breakpoints. Use an explicit stack for very long outlines.
 pub fn simplify(a: &[P], tol: f64, protected: &[bool], closed: bool) -> Vec<usize> {
@@ -232,41 +197,30 @@ pub fn clean(a: &[Q], v: &mut Vec<usize>, protected: &[bool], closed: bool) {
         }
     }
 }
-pub fn rings(g: &Geometry, scale: f64, tol: f64, edge: Option<(Q, i32)>) -> Result<Vec<Part>> {
-    Ok(rings_fallback(g, scale, tol, edge)?.0)
+pub fn rings(g: &Polygon, scale: f64, tol: f64, edge: Option<(Q, i32)>) -> Vec<Part> {
+    rings_fallback(g, scale, tol, edge).0
 }
 /// The rings of a polygon simplified by `tol`, or unsimplified where a simplified ring
 /// fails; and whether the polygon fell back to its unsimplified form.
 pub fn rings_fallback(
-    g: &Geometry,
+    g: &Polygon,
     scale: f64,
     tol: f64,
     edge: Option<(Q, i32)>,
-) -> Result<(Vec<Part>, bool)> {
-    if let Some(found) = rings_at(g, scale, tol, edge)? {
-        return Ok((found, false));
+) -> (Vec<Part>, bool) {
+    if let Some(found) = rings_at(g, scale, tol, edge) {
+        return (found, false);
     }
     if tol > 0. {
-        let found = rings_at(g, scale, 0., edge)?.unwrap_or_default();
+        let found = rings_at(g, scale, 0., edge).unwrap_or_default();
         let fell_back = !found.is_empty();
-        return Ok((found, fell_back));
+        return (found, fell_back);
     }
-    Ok((vec![], false))
+    (vec![], false)
 }
-fn rings_at(
-    g: &Geometry,
-    scale: f64,
-    tol: f64,
-    edge: Option<(Q, i32)>,
-) -> Result<Option<Vec<Part>>> {
+fn rings_at(g: &Polygon, scale: f64, tol: f64, edge: Option<(Q, i32)>) -> Option<Vec<Part>> {
     let mut out = vec![];
-    for i in 0..=g.get_num_interior_rings()? {
-        let ring = if i == 0 {
-            g.get_exterior_ring()?
-        } else {
-            g.get_interior_ring_n(i - 1)?
-        };
-        let mut raw = coords(&ring)?;
+    for (i, mut raw) in planar::rings(g).into_iter().enumerate() {
         raw.pop();
         let pts: Vec<_> = raw.iter().map(|&p| quant(p, scale)).collect();
         let fixed: Vec<_> = pts
@@ -284,7 +238,7 @@ fn rings_at(
             })
             .collect();
         let mut ids = if tol > 0. {
-            simplify_ring(&raw, tol, &fixed)?
+            simplify_ring(&raw, tol, &fixed)
         } else {
             (0..raw.len()).collect()
         };
@@ -323,11 +277,9 @@ fn rings_at(
             .zip(pts.iter().cycle().skip(1))
             .map(|(p, q)| p[0] as i128 * q[1] as i128 - p[1] as i128 * q[0] as i128)
             .sum::<i128>();
-        if pts.len() < 3
-            || area == 0
-            || !polygon(pts.iter().copied().map(xy).collect())?.is_valid()?
+        if pts.len() < 3 || area == 0 || !planar::valid_ring(pts.iter().copied().map(xy).collect())
         {
-            return Ok(None);
+            return None;
         }
         if (area < 0) == (i == 0) {
             pts[1..].reverse();
@@ -337,7 +289,7 @@ fn rings_at(
             pts,
         });
     }
-    Ok(Some(out))
+    Some(out)
 }
 pub fn crossing(a: Q, b: Q, k: usize, x: i32) -> Q {
     let mut p = a;
@@ -397,22 +349,16 @@ fn clip(mut pts: Vec<Q>, o: Q, n: i32) -> Vec<Q> {
 }
 // A precision-grid union may snap an interior intersection onto a tile edge.
 // Keep the original pieces if this changes the covered border intervals.
-fn runs(shape: &Geometry, o: Q, n: i32) -> Result<Vec<(usize, i32, i32)>> {
+fn runs(shape: &[IPoly], o: Q, n: i32) -> Vec<(usize, i32, i32)> {
     let mut ranges = vec![];
-    for p in parts(shape, G::Polygon)? {
-        for j in 0..=p.get_num_interior_rings()? {
-            let ring = if j == 0 {
-                p.get_exterior_ring()?
-            } else {
-                p.get_interior_ring_n(j - 1)?
-            };
-            for w in coords(&ring)?.windows(2) {
-                for k in 0..2 {
-                    let x = w[0][k] as i32;
-                    if w[0][k] == w[1][k] && (x == o[k] || x == o[k] + n) {
-                        let (a, b) = (w[0][1 - k] as i32, w[1][1 - k] as i32);
-                        ranges.push((2 * k + usize::from(x != o[k]), a.min(b), a.max(b)));
-                    }
+    for ring in shape.iter().flatten() {
+        for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+            let (a, b) = (planar::iq(*a), planar::iq(*b));
+            for k in 0..2 {
+                let x = a[k];
+                if a[k] == b[k] && (x == o[k] || x == o[k] + n) {
+                    let (u, v) = (a[1 - k], b[1 - k]);
+                    ranges.push((2 * k + usize::from(x != o[k]), u.min(v), u.max(v)));
                 }
             }
         }
@@ -429,7 +375,7 @@ fn runs(shape: &Geometry, o: Q, n: i32) -> Result<Vec<(usize, i32, i32)>> {
             out.push((k, lo, hi));
         }
     }
-    Ok(out)
+    out
 }
 pub(super) fn twice_area(ring: &[Q]) -> i128 {
     ring.iter()
@@ -439,12 +385,19 @@ pub(super) fn twice_area(ring: &[Q]) -> i128 {
         .abs()
 }
 
+/// The polygons of one feature in one tile on the unit grid, its id, its sources and the rank
+/// of its type.
 type Piece = (
-    Geometry,
+    Vec<IPoly>,
     std::sync::Arc<str>,
     (std::sync::Arc<[String]>, bool),
     u8,
 );
+/// The union of polygons on the unit grid, each valid.
+fn union(polys: Vec<IPoly>) -> Vec<IPoly> {
+    let rings: Vec<_> = polys.into_iter().flatten().collect();
+    planar::int_overlay(&rings, &[], OverlayRule::Subject, FillRule::NonZero)
+}
 #[derive(Default)]
 pub struct Areas(BTreeMap<(Q, i8, i16), Vec<Piece>>);
 impl Areas {
@@ -453,18 +406,13 @@ impl Areas {
         tiles: &Tiles,
         g: &Grid,
         r: &Row,
-        poly: Geometry,
+        poly: Polygon,
         source_type: &str,
     ) -> Result<i128> {
         let mut rings = vec![];
         let mut whole = 0;
-        for i in 0..=poly.get_num_interior_rings()? {
-            let ring = if i == 0 {
-                poly.get_exterior_ring()?
-            } else {
-                poly.get_interior_ring_n(i - 1)?
-            };
-            let mut v = coords(&ring)?
+        for (i, ring) in planar::rings(&poly).into_iter().enumerate() {
+            let mut v = ring
                 .into_iter()
                 .map(|p| quant(p, g.unit.recip()))
                 .collect::<Vec<_>>();
@@ -486,46 +434,30 @@ impl Areas {
             if (0..2).any(|k| a[k] >= o[k] + g.n || b[k] <= o[k]) {
                 continue;
             }
-            let mut piece = None;
+            // the clipped shell filled under the non-zero rule, less the clipped holes
+            let mut shell = vec![];
             let mut holes = vec![];
             for (i, v) in rings.iter().enumerate() {
-                if i > 0 && piece.is_none() {
-                    break;
-                }
                 let pts = clip(v.clone(), o, g.n);
                 if pts.len() < 3 {
+                    if i == 0 {
+                        break;
+                    }
                     continue;
                 }
-                let mut p = polygon(pts.into_iter().map(xy).collect())?;
-                if !p.is_valid()? {
-                    let params = geos::MakeValidParams::builder()
-                        .method(geos::MakeValidMethod::Structure)
-                        .keep_collapsed(false)
-                        .build()?;
-                    p = p.make_valid_with_params(&params)?;
-                }
-                p = p.set_precision(1., Precision::ValidOutput)?;
-                if p.area()? == 0. {
-                    continue;
-                }
+                let ring = pts.into_iter().map(planar::ipoint).collect();
                 if i == 0 {
-                    piece = Some(p);
+                    shell.push(ring);
                 } else {
-                    holes.push(p);
+                    // holes turned alike, so that overlapping holes do not cancel
+                    holes.push(planar::iturned(ring, true));
                 }
             }
-            if let Some(mut p) = piece
-                && p.area()? > 0.
-            {
-                if !holes.is_empty() {
-                    p = p.difference_prec(
-                        &Geometry::create_geometry_collection(holes)?.unary_union_prec(1.)?,
-                        1.,
-                    )?;
-                }
-                if p.area()? == 0. {
-                    continue;
-                }
+            if shell.is_empty() {
+                continue;
+            }
+            let p = planar::int_overlay(&shell, &holes, OverlayRule::Difference, FillRule::NonZero);
+            if planar::twice_iarea_of(&p) > 0 {
                 self.0.entry((t, r.layer, r.kind)).or_default().push((
                     p,
                     r.id.clone(),
@@ -588,11 +520,14 @@ impl Areas {
                 let shape = if polygons.len() == 1 {
                     polygons.pop().unwrap()
                 } else {
-                    Geometry::create_geometry_collection(polygons)?.unary_union_prec(1.)?
+                    union(polygons.into_iter().flatten().collect())
                 };
-
-                for part in parts(&shape, G::Polygon)? {
-                    points.push((part.point_on_surface()?, ids.len(), part));
+                for part in &shape {
+                    let part = planar::ipolygon(part);
+                    let at = part
+                        .interior_point()
+                        .unwrap_or_else(|| planar::Point(part.exterior().0[0]));
+                    points.push((at, ids.len(), part));
                 }
                 ids.push((id, src));
                 shapes.push(shape);
@@ -601,34 +536,35 @@ impl Areas {
             let merged = if shapes.len() == 1 {
                 shapes.pop().unwrap()
             } else {
-                let all = Geometry::create_geometry_collection(shapes)?;
+                let all: Vec<IPoly> = shapes.into_iter().flatten().collect();
                 let o = t.map(|i| i * g.n);
-                match all.unary_union_prec(1.) {
-                    Ok(v) if runs(&all, o, g.n)? == runs(&v, o, g.n)? => v,
-                    _ => {
-                        separate = true;
-                        all
-                    }
+                let v = union(all.clone());
+                if runs(&all, o, g.n) == runs(&v, o, g.n) {
+                    v
+                } else {
+                    separate = true;
+                    all
                 }
             };
             counts.unmerged += u64::from(separate);
-            for (idx, p) in parts(&merged, G::Polygon)?.into_iter().enumerate() {
-                if p.area()? <= 0. {
+            for (idx, p) in merged.iter().enumerate() {
+                if planar::twice_iarea_of(std::slice::from_ref(p)) <= 0 {
                     continue;
                 }
+                let p = planar::ipolygon(p);
                 let mut owners = BTreeSet::new();
                 if separate {
                     owners.insert(points[idx].1);
                 } else {
                     for (pt, j, _) in &points {
-                        if points.len() == 1 || p.intersects(pt)? {
+                        if points.len() == 1 || p.intersects(pt) {
                             owners.insert(*j);
                         }
                     }
                     if owners.is_empty() {
                         let mut nearest = (f64::INFINITY, 0);
                         for (_, j, part) in &points {
-                            let d = p.distance(part)?;
+                            let d = Euclidean.distance(&p, part);
                             if d < nearest.0 {
                                 nearest = (d, *j);
                             }
@@ -648,7 +584,7 @@ impl Areas {
                     }
                 }
                 let (parts, fell_back) =
-                    rings_fallback(&p, 1., tol, Some((t.map(|i| i * g.n), g.n)))?;
+                    rings_fallback(&p, 1., tol, Some((t.map(|i| i * g.n), g.n)));
                 if parts.is_empty() {
                     counts.dropped += 1;
                 } else {
@@ -675,10 +611,12 @@ impl Areas {
     }
 }
 
-fn simplify_ring(a: &[P], tol: f64, protected: &[bool]) -> Result<Vec<usize>> {
+/// The indices a ring keeps when simplified by Douglas–Peucker between its protected points
+/// (or from its first point when none is protected).
+fn simplify_ring(a: &[P], tol: f64, protected: &[bool]) -> Vec<usize> {
     let n = a.len();
     if n < 3 {
-        return Ok(vec![]);
+        return vec![];
     }
     let mut fixed = (0..n).filter(|&i| protected[i]).collect::<Vec<_>>();
     if fixed.is_empty() {
@@ -694,19 +632,14 @@ fn simplify_ring(a: &[P], tol: f64, protected: &[bool]) -> Result<Vec<usize>> {
         }
         data.clear();
         for k in w[0]..=w[1] {
-            let i = k % n;
-            data.push([a[i][0], a[i][1], i as f64]);
+            let [x, y] = a[k % n];
+            data.push(planar::Coord { x, y });
         }
-        let line = Geometry::create_line_string(geos::CoordSeq::new_from_vec(&data)?)?;
-        let simple = line.simplify(tol)?;
-        for v in simple
-            .get_coord_seq()?
-            .as_buffer(Some(geos::CoordType::XYZ))?
-            .as_chunks::<3>()
-            .0
-        {
-            keep[v[2] as usize] = true;
+        let line = planar::LineString(std::mem::take(&mut data));
+        for k in line.simplify_idx(tol) {
+            keep[(w[0] + k) % n] = true;
         }
+        data = line.0;
     }
-    Ok((0..n).filter(|&i| keep[i]).collect())
+    (0..n).filter(|&i| keep[i]).collect()
 }

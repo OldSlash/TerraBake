@@ -32,7 +32,7 @@
     "bowtie/tiles/0_-2.city.parquet": "80e5af707e8331ccdd07d68a55ca4f917122670dc290be3c207320e750f4bdff",
     "bowtie/tiles/0_-2.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
     "bowtie/tiles/0_-2.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "bowtie/tiles/0_0.city.parquet": "1b3d33189522bd34f968a3de573c515e2a9fa1ed3b4ead6c54981af16fcfff08",
+    "bowtie/tiles/0_0.city.parquet": "5162dbbdde5e546b9f022637cdf972c5f1fd5d02a7eec146605be1a382a28c16",
     "bowtie/tiles/0_0.ids.tsv": "96fe448b1209f68eee4a7c6f0c4890da28e4978ba1ff43d34e42280660502411",
     "bowtie/tiles/0_0.sources.parquet": "654bfe488ab3eae2b5be76da2333af9c9b376e73b1441cdb973b04a50b87fcf8",
     "bowtie/tiles/0_1.city.parquet": "05d9206f90f3103bd24ca7b04be79c280bcb63881ea89060758c3a6f58234698",
@@ -693,11 +693,11 @@
         "zstd_level": 19
       },
       "sizes": {
-        "bytes_per_building": 458.0,
-        "bytes_per_building_vertex": 130.857,
-        "bytes_per_km2": 3687.7,
+        "bytes_per_building": 460.0,
+        "bytes_per_building_vertex": 131.429,
+        "bytes_per_km2": 3687.9,
         "bytes_per_line_vertex": null,
-        "file_bytes": 59003,
+        "file_bytes": 59007,
         "header_bytes": 58087,
         "layers": {
           "buildings": {
@@ -743,8 +743,8 @@
                 "stored": 70
               },
               "xs": {
-                "raw": 92,
-                "stored": 87
+                "raw": 93,
+                "stored": 88
               },
               "y0": {
                 "raw": 61,
@@ -752,19 +752,19 @@
               },
               "ys": {
                 "raw": 93,
-                "stored": 94
+                "stored": 97
               }
             },
             "features": 2,
-            "raw": 848,
-            "stored": 916,
+            "raw": 849,
+            "stored": 920,
             "vertices": 7
           }
         },
         "side_files_bytes": 15517,
         "tiles": {
           "count": 16,
-          "largest_bytes": 6006,
+          "largest_bytes": 6010,
           "median_bytes": 3535.0,
           "smallest_bytes": 3520,
           "without_features": 15

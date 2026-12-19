@@ -2,8 +2,8 @@
 pub(super) mod regions;
 use super::*;
 use acquire::{Box4, Group, TYPES};
-use geos::{Geom, Geometry};
 use pipeline::{json_file, read_json};
+use planar::Polygon;
 use rayon::prelude::*;
 use std::fmt::Write;
 use web::{Web, leaf, string};
@@ -147,9 +147,9 @@ fn outlines(root: &Path, w: &Value, web: &Web<'_>) -> Result<PathBuf> {
     json_file(&dir.join("manifest.json"), &m)?;
     Ok(dir)
 }
-fn features(folder: &Path, w: &Value, key: &str) -> Result<BTreeMap<String, Vec<Geometry>>> {
+fn features(folder: &Path, w: &Value, key: &str) -> Result<BTreeMap<String, Vec<Polygon>>> {
     let v = read_json(&folder.join(leaf(string(&w[key])?)?))?;
-    let mut map = BTreeMap::<String, Vec<Geometry>>::new();
+    let mut map = BTreeMap::<String, Vec<Polygon>>::new();
     for f in v["features"]
         .as_array()
         .context("expected GeoJSON features")?
@@ -164,39 +164,248 @@ fn features(folder: &Path, w: &Value, key: &str) -> Result<BTreeMap<String, Vec<
         } else {
             ""
         };
-        let g = Geometry::new_from_geojson(&f["geometry"].to_string())?;
+        let g = planar::from_geojson(&f["geometry"])?;
+        let polys: Vec<Polygon> = planar::polygons(&g).into_iter().cloned().collect();
         map.entry(code.to_owned())
             .or_default()
-            .push(if g.is_valid()? { g } else { g.make_valid()? });
+            .extend(if planar::valid(&polys) {
+                polys
+            } else {
+                planar::repair(&polys)
+            });
     }
     Ok(map)
+}
+/// The box of a cell widened by the margin: west, south, east, north.
+fn cell_box(i: i32, j: i32, size: f64, m: f64) -> [f64; 4] {
+    let (x, y) = (i as f64 * size, j as f64 * size);
+    [x - m, y - m, x + size + m, y + size + m]
+}
+/// Whether the closed segment a-b meets the box: closed, or open when `open`. They are apart
+/// when a line separates them: one of the box's sides or the segment's own line.
+fn segment_meets_box(a: P, b: P, [w, s, e, n]: [f64; 4], open: bool) -> bool {
+    let apart = |lo: f64, hi: f64, min: f64, max: f64| {
+        if open {
+            hi <= min || lo >= max
+        } else {
+            hi < min || lo > max
+        }
+    };
+    if apart(a[0].min(b[0]), a[0].max(b[0]), w, e) || apart(a[1].min(b[1]), a[1].max(b[1]), s, n) {
+        return false;
+    }
+    let sides = [[w, s], [e, s], [e, n], [w, n]].map(|c| planar::side(a, b, c));
+    !(if open {
+        sides.iter().all(|&o| o >= 0) || sides.iter().all(|&o| o <= 0)
+    } else {
+        sides.iter().all(|&o| o > 0) || sides.iter().all(|&o| o < 0)
+    })
+}
+/// The cells of a range that meet polygons: a cell's box, widened by the margin, meets them
+/// when an edge meets the box or the box's centre lies inside one of them (a box that no edge
+/// meets lies wholly inside or outside each polygon). With `open`, also the cells whose open
+/// box an edge enters, which a box covered by the polygons has none of.
+struct Cells {
+    i0: i32,
+    j0: i32,
+    width: usize,
+    /// per cell: an edge meets its closed box (1), its open box (2), its centre is inside (4)
+    state: Vec<u8>,
+}
+impl Cells {
+    fn new(
+        [i0, i1, j0, j1]: [i32; 4],
+        size: f64,
+        m: f64,
+        polys: &[Polygon],
+        cancel: &AtomicBool,
+    ) -> Result<Self> {
+        let width = (i1 - i0).max(0) as usize;
+        let height = (j1 - j0).max(0) as usize;
+        let mut state = vec![0u8; width * height];
+        let at = |i: i32, j: i32| (j - j0) as usize * width + (i - i0) as usize;
+        let ci = |v: f64| (v.floor() as i64).clamp(i64::from(i0), i64::from(i1) - 1) as i32;
+        let cj = |v: f64| (v.floor() as i64).clamp(i64::from(j0), i64::from(j1) - 1) as i32;
+        let mut rows: Vec<Vec<(usize, f64)>> = vec![vec![]; height];
+        if width == 0 || height == 0 {
+            return Ok(Self {
+                i0,
+                j0,
+                width,
+                state,
+            });
+        }
+        for (k, poly) in polys.iter().enumerate() {
+            check(cancel)?;
+            for r in planar::rings(poly) {
+                for v in r.windows(2) {
+                    let (a, b) = (v[0], v[1]);
+                    if a == b {
+                        continue;
+                    }
+                    let (xa, xb) = (a[0].min(b[0]), a[0].max(b[0]));
+                    let (ya, yb) = (a[1].min(b[1]), a[1].max(b[1]));
+                    for j in cj((ya - m) / size - 1.)..=cj((yb + m) / size + 1.) {
+                        for i in ci((xa - m) / size - 1.)..=ci((xb + m) / size + 1.) {
+                            let c = at(i, j);
+                            let bx = cell_box(i, j, size, m);
+                            if state[c] & 1 == 0 && segment_meets_box(a, b, bx, false) {
+                                state[c] |= 1;
+                            }
+                            if state[c] & 2 == 0 && segment_meets_box(a, b, bx, true) {
+                                state[c] |= 2;
+                            }
+                        }
+                    }
+                    // where the edge crosses the line of the centres of a row
+                    if a[1] != b[1] {
+                        for j in cj(ya / size - 1.5)..=cj(yb / size + 0.5) {
+                            let yc = (f64::from(j) + 0.5) * size;
+                            if (a[1] > yc) != (b[1] > yc) {
+                                let x = a[0] + (yc - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
+                                rows[(j - j0) as usize].push((k, x));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // the centres inside a polygon, row by row, by the parity of the crossings to their
+        // west; a centre near a crossing lies in a box the edge meets
+        for (n, mut xs) in rows.into_iter().enumerate() {
+            let j = j0 + n as i32;
+            xs.sort_by(|p, q| p.0.cmp(&q.0).then(p.1.total_cmp(&q.1)));
+            for one in xs.chunk_by(|p, q| p.0 == q.0) {
+                for pair in one.chunks(2) {
+                    let [(_, x0), (_, x1)] = pair else { continue };
+                    let first = ((x0 / size - 0.5).ceil() as i64).max(i64::from(i0));
+                    let last = ((x1 / size - 0.5).floor() as i64).min(i64::from(i1) - 1);
+                    for i in first..=last {
+                        let centre = (i as f64 + 0.5) * size;
+                        if centre > *x0 && centre < *x1 {
+                            state[at(i as i32, j)] |= 4;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(Self {
+            i0,
+            j0,
+            width,
+            state,
+        })
+    }
+    fn get(&self, i: i32, j: i32) -> u8 {
+        self.state[(j - self.j0) as usize * self.width + (i - self.i0) as usize]
+    }
+    /// Whether the cell's closed box meets the polygons.
+    fn meets(&self, i: i32, j: i32) -> bool {
+        self.get(i, j) & 5 != 0
+    }
+    /// Whether the polygons, disjoint, cover the cell's box.
+    fn covers(&self, i: i32, j: i32) -> bool {
+        self.get(i, j) & 6 == 4
+    }
+}
+/// A ring cut to a closed box, side by side; the parts it keeps wind around every point of the
+/// box as the ring does.
+fn ring_in_box(ring: &[P], [w, s, e, n]: [f64; 4]) -> Vec<P> {
+    let mut pts = ring.to_vec();
+    if pts.len() > 1 && pts.first() == pts.last() {
+        pts.pop();
+    }
+    for (k, x, low) in [(0, w, true), (0, e, false), (1, s, true), (1, n, false)] {
+        let keep = |p: P| if low { p[k] >= x } else { p[k] <= x };
+        let mut next = Vec::with_capacity(pts.len());
+        for i in 0..pts.len() {
+            let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+            if keep(a) {
+                next.push(a);
+            }
+            if (a[k] < x) != (b[k] < x) && a[k] != x && b[k] != x {
+                let t = (x - a[k]) / (b[k] - a[k]);
+                let mut p = [0.; 2];
+                p[k] = x;
+                p[1 - k] = a[1 - k] + t * (b[1 - k] - a[1 - k]);
+                next.push(p);
+            }
+        }
+        pts = next;
+        if pts.len() < 3 {
+            return vec![];
+        }
+    }
+    pts
+}
+/// The rings of polygons turned for the non-zero rule (shells counter-clockwise, holes
+/// clockwise), each with its box.
+fn boxed_rings(polys: &[Polygon]) -> Vec<(Vec<P>, [f64; 4])> {
+    planar::turned_rings(polys)
+        .into_iter()
+        .map(|r| {
+            let b = extent(&r);
+            (r, b)
+        })
+        .collect()
+}
+/// Whether the land in a box, less the mask, has no area; both as `boxed_rings` gives them.
+fn bare(land: &[(Vec<P>, [f64; 4])], mask: &[(Vec<P>, [f64; 4])], bx: [f64; 4]) -> bool {
+    let cut = |rings: &[(Vec<P>, [f64; 4])]| -> Vec<Vec<P>> {
+        rings
+            .iter()
+            .filter(|(_, [w, s, e, n])| !(*e < bx[0] || *w > bx[2] || *n < bx[1] || *s > bx[3]))
+            .map(|(r, _)| ring_in_box(r, bx))
+            .filter(|r| r.len() > 2)
+            .collect()
+    };
+    let left = planar::float_overlay(
+        &cut(land),
+        &cut(mask),
+        planar::OverlayRule::Difference,
+        planar::FillRule::NonZero,
+    );
+    planar::from_float(left)
+        .iter()
+        .map(planar::area)
+        .sum::<f64>()
+        == 0.
 }
 fn meeting(
     out: &mut BTreeSet<Q>,
     boxes: &[Box4],
-    shape: &Geometry,
-    excluded: Option<&Geometry>,
+    shape: &[Polygon],
+    excluded: Option<&[Polygon]>,
     w: &Value,
     cancel: &AtomicBool,
 ) -> Result<()> {
     let size = num(&w["cell_deg"])?;
     let m = num(&w["coast_margin_deg"])?;
-    let land = shape.to_prepared_geom()?;
-    let skip = excluded.map(|g| g.to_prepared_geom()).transpose()?;
+    let mut rings = None;
     for &[west, south, east, north] in boxes {
-        for i in (west.max(-180.) / size).floor() as i32..(east.min(180.) / size).ceil() as i32 {
+        let range = [
+            (west.max(-180.) / size).floor() as i32,
+            (east.min(180.) / size).ceil() as i32,
+            (south.max(-90.) / size).floor() as i32,
+            (north.min(90.) / size).ceil() as i32,
+        ];
+        let land = Cells::new(range, size, m, shape, cancel)?;
+        let skip = excluded
+            .map(|x| Cells::new(range, size, m, x, cancel))
+            .transpose()?;
+        for i in range[0]..range[1] {
             check(cancel)?;
-            for j in (south.max(-90.) / size).floor() as i32..(north.min(90.) / size).ceil() as i32
-            {
-                let (x, y) = (i as f64 * size, j as f64 * size);
-                let rect = Geometry::create_rectangle(x - m, y - m, x + size + m, y + size + m)?;
-                if !land.intersects(&rect)? {
+            for j in range[2]..range[3] {
+                if !land.meets(i, j) {
                     continue;
                 }
-                if let (Some(other), Some(prep)) = (excluded, &skip)
-                    && prep.intersects(&rect)?
-                    && (prep.covers(&rect)?
-                        || shape.intersection(&rect)?.difference(other)?.area()? == 0.)
+                if let (Some(other), Some(cells)) = (excluded, &skip)
+                    && cells.meets(i, j)
+                    && (cells.covers(i, j) || {
+                        let (land, mask) =
+                            rings.get_or_insert_with(|| (boxed_rings(shape), boxed_rings(other)));
+                        bare(land, mask, cell_box(i, j, size, m))
+                    })
                 {
                     continue;
                 }
@@ -248,40 +457,32 @@ fn select(args: &Args, root: &Path, w: &Value, s: &Value, web: &Web<'_>) -> Resu
             w["coast_margin_deg"]
         );
         let countries = features(&folder, w, "countries_file")?;
-        let country = |code: &str| -> Result<Geometry> {
+        let country = |code: &str| -> Result<Vec<Polygon>> {
             let v = countries
                 .get(code)
                 .with_context(|| format!("unknown country {code}"))?;
-            Ok(Geometry::create_geometry_collection(
-                v.iter()
-                    .map(Geom::clone)
-                    .collect::<std::result::Result<_, _>>()?,
-            )?
-            .unary_union()?)
+            Ok(planar::union(v))
         };
         if default || !boxes.is_empty() {
             let mut land = vec![];
             for k in ["land_file", "islands_file"] {
                 land.extend(features(&folder, w, k)?.into_values().flatten())
             }
-            let land = Geometry::create_geometry_collection(land)?;
-            let excluded = w["exclude"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|k| country(string(k)?))
-                .collect::<Result<Vec<_>>>()?;
+            let mut excluded = vec![];
+            for k in w["exclude"].as_array().unwrap() {
+                excluded.extend(country(string(k)?)?);
+            }
             let mask = if excluded.is_empty() {
                 None
             } else {
-                Some(Geometry::create_geometry_collection(excluded)?.unary_union()?)
+                Some(planar::union(&excluded))
             };
             let all = [[-180., -90., 180., 90.]];
             meeting(
                 &mut cells,
                 if default { &all } else { &boxes },
                 &land,
-                mask.as_ref(),
+                mask.as_deref(),
                 w,
                 web.cancel,
             )?
@@ -289,14 +490,11 @@ fn select(args: &Args, root: &Path, w: &Value, s: &Value, web: &Web<'_>) -> Resu
         for code in &args.countries {
             let g = country(&code.to_uppercase())?;
             let d = num(&w["coast_margin_deg"])?;
+            let points: Vec<P> = g.iter().flat_map(planar::rings).flatten().collect();
+            let [west, south, east, north] = extent(&points);
             meeting(
                 &mut cells,
-                &[[
-                    g.get_x_min()? - d,
-                    g.get_y_min()? - d,
-                    g.get_x_max()? + d,
-                    g.get_y_max()? + d,
-                ]],
+                &[[west - d, south - d, east + d, north + d]],
                 &g,
                 None,
                 w,

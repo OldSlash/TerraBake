@@ -1,7 +1,7 @@
 {
   "files": {
     "joined.NOTICE.txt": "d93ea197e0fe13a5ed5a87c8d564953a97650aee8983a909673254e889cd5fd5",
-    "joined.city.parquet": "c6a1ab6ab646e44bc51d6c7ad29a0f351d7548d95fbd134fb3b5a2b056b33982",
+    "joined.city.parquet": "7e57ec7782ee6adb00834b3be3160e545e397f4ef14e200e4de652bef0b39ec6",
     "joined.terrain.NOTICE.txt": "6ca2d5f980441c46a671953b02a577cb6dccdea1b5b451c022ce3fdeeac25ff1",
     "joined.terrain.parquet": "dbebdad5dc3c694b1a711101f037354c62d68895d73536b439b54c5aa536f26a"
   },
@@ -158,9 +158,9 @@
       "sizes": {
         "bytes_per_building": null,
         "bytes_per_building_vertex": null,
-        "bytes_per_km2": 244525.0,
+        "bytes_per_km2": 244150.0,
         "bytes_per_line_vertex": 615.0,
-        "file_bytes": 9781,
+        "file_bytes": 9766,
         "header_bytes": 7494,
         "layers": {
           "segments": {
@@ -283,7 +283,7 @@
               },
               "part_sizes": {
                 "raw": 69,
-                "stored": 78
+                "stored": 73
               },
               "piece_start_dm": {
                 "raw": 33,
@@ -302,16 +302,16 @@
                 "stored": 65
               },
               "xs": {
-                "raw": 97,
-                "stored": 93
+                "raw": 81,
+                "stored": 90
               },
               "y0": {
-                "raw": 57,
-                "stored": 66
+                "raw": 56,
+                "stored": 65
               },
               "ys": {
-                "raw": 97,
-                "stored": 96
+                "raw": 81,
+                "stored": 90
               },
               "zs": {
                 "raw": 39,
@@ -319,9 +319,9 @@
               }
             },
             "features": 1,
-            "raw": 925,
-            "stored": 1057,
-            "vertices": 8
+            "raw": 892,
+            "stored": 1042,
+            "vertices": 4
           }
         }
       },

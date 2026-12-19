@@ -47,6 +47,7 @@ fn check(cancel: &AtomicBool) -> Result<()> {
 mod geometry;
 mod lines;
 mod network;
+mod planar;
 mod raw;
 mod report;
 
@@ -84,6 +85,10 @@ pub mod dev {
     pub use crate::math::{asin, asinh, atan, atanh, sincos, sinhcosh, tanh};
     pub use crate::panel::STEPS;
     pub use crate::terrain::nearest_equator;
+    /// Whether a polygon given by its rings (its shell, then its holes) is valid.
+    pub fn valid_polygon(rings: &[Vec<[f64; 2]>]) -> bool {
+        crate::planar::valid(&[crate::planar::polygon(rings.to_vec())])
+    }
 }
 
 #[derive(Parser, Debug, Clone)]

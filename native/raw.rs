@@ -2,11 +2,11 @@ use super::*;
 use arrow_array::*;
 use codec::array;
 use geometry::*;
-use geos::{Geom, Geometry, GeometryTypes as G};
 use parquet::{
     arrow::{ProjectionMask, arrow_reader::ParquetRecordBatchReaderBuilder as Reader},
     file::statistics::Statistics,
 };
+use planar::{Kind as G, Shape};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
@@ -445,8 +445,8 @@ impl Chunk<'_> {
             }
             return Ok(());
         }
-        let shape = Geometry::new_from_wkb(a.value(i))?;
-        let ty_g = shape.geometry_type()?;
+        let shape = planar::from_wkb(a.value(i))?;
+        let ty_g = planar::kind(&shape);
         self.label(ty, sub, c, Some(ty_g), id, b, i);
         let (layer, kind) = classify(ty, sub, c, ty_g, self.s, b, i);
 
@@ -454,7 +454,7 @@ impl Chunk<'_> {
         if !self.layers.contains(&layer) {
             return Ok(());
         }
-        if shape.is_empty()? {
+        if planar::is_empty(&shape) {
             self.stats.input(layer, id, "invalid geometry", 0);
             return Ok(());
         }
@@ -754,7 +754,7 @@ impl Chunk<'_> {
     fn segments(
         &mut self,
         r: Row,
-        shape: &Geometry,
+        shape: &Shape,
         fields: &network::Attributes,
         reason: &str,
     ) -> Result<()> {
@@ -763,14 +763,16 @@ impl Chunk<'_> {
             return Ok(());
         }
         // A segment whose geometry is not one line is dropped.
-        if shape.geometry_type()? != G::LineString || shape.get_num_coordinates()? < 2 {
+        if planar::kind(shape) != G::LineString || planar::num_coords(shape) < 2 {
             self.stats.replace_reason("wrong geometry type");
             return Ok(());
         }
         // a segment of the network the heights are set on
         self.stats.network_segments += 1;
-        for part in parts(shape, G::LineString)? {
-            if let Some(seg) = network::parse(r.clone(), &coords(&part)?, self.g, self.s, fields) {
+        for part in planar::lines(shape) {
+            if let Some(seg) =
+                network::parse(r.clone(), &planar::coords(part), self.g, self.s, fields)
+            {
                 self.roads.push(seg);
             }
         }
@@ -780,7 +782,10 @@ impl Chunk<'_> {
         Ok(())
     }
 
-    fn point(&mut self, mut r: Row, shape: &Geometry, feature: Feature) -> Result<()> {
+    fn point(&mut self, mut r: Row, shape: &Shape, feature: Feature) -> Result<()> {
+        let Shape::Point(point) = shape else {
+            bail!("expected a point");
+        };
         let (layer, kind, g) = (r.layer, r.kind, self.g);
         let scale = g.unit.recip();
         if layer == 9 && kind == 1 {
@@ -815,7 +820,7 @@ impl Chunk<'_> {
         if layer != 11 {
             self.stats.whole(layer, &r.id, w);
         }
-        let at = g.forward([shape.get_x()?, shape.get_y()?]);
+        let at = g.forward([point.x(), point.y()]);
         check_range([at], scale)?;
         r.parts.push(Part {
             role: if layer == 11 { 3 } else { 0 },
@@ -829,23 +834,20 @@ impl Chunk<'_> {
         Ok(())
     }
 
-    fn line(&mut self, mut r: Row, shape: &Geometry, class: &str, outline: bool) -> Result<()> {
+    fn line(&mut self, mut r: Row, shape: &Shape, class: &str, outline: bool) -> Result<()> {
         let (layer, g, s) = (r.layer, self.g, self.s);
         let tol = match layer {
             4 => num(&s["tolerance_m"]["water"])?,
             7 => num(&s["walls"]["tolerance_m"])?,
             _ => num(&s["infrastructure"]["tolerance_m"])?,
         };
-        let mut raw = vec![];
-        for p in parts(shape, G::LineString)? {
-            raw.push(coords(&p)?);
-        }
+        let mut raw: Vec<Vec<P>> = planar::lines(shape)
+            .into_iter()
+            .map(planar::coords)
+            .collect();
         if layer == 7 {
-            for p in parts(shape, G::Polygon)? {
-                raw.push(coords(&p.get_exterior_ring()?)?);
-                for k in 0..p.get_num_interior_rings()? {
-                    raw.push(coords(&p.get_interior_ring_n(k)?)?);
-                }
+            for p in planar::polygons(shape) {
+                raw.extend(planar::rings(p));
             }
         }
         let mut along = vec![];
@@ -904,7 +906,7 @@ impl Chunk<'_> {
         Ok(())
     }
 
-    fn polygons(&mut self, mut r: Row, shape: &Geometry, ty: &str, class: &str) -> Result<()> {
+    fn polygons(&mut self, mut r: Row, shape: &Shape, ty: &str, class: &str) -> Result<()> {
         let (layer, g, s) = (r.layer, self.g, self.s);
         let bld = &s["buildings"];
         let scale = g.unit.recip();
@@ -913,10 +915,10 @@ impl Chunk<'_> {
         } else {
             (0., 0.)
         };
-        let (polys, closed, repaired) = projected_counted(shape, g, min, hole, layer != 1)?;
+        let (polys, closed, repaired) = projected_counted(shape, g, min, hole, layer != 1);
         for p in &polys {
             // the outer ring holds every vertex of the polygon in its range
-            check_range(coords(&p.get_exterior_ring()?)?, scale)?;
+            check_range(planar::coords(p.exterior()), scale)?;
         }
         if polys.is_empty() {
             // a building below the minimum area; any other
@@ -930,9 +932,9 @@ impl Chunk<'_> {
         let mut before = 0;
         if layer == 1 {
             for p in &polys {
-                before += p
-                    .get_num_coordinates()?
-                    .saturating_sub(1 + p.get_num_interior_rings()?);
+                let coordinates =
+                    p.exterior().0.len() + p.interiors().iter().map(|h| h.0.len()).sum::<usize>();
+                before += coordinates.saturating_sub(1 + p.interiors().len());
             }
             self.stats.before(before);
         }
@@ -949,17 +951,24 @@ impl Chunk<'_> {
                 for p in &polys {
                     let mut dst = vec![];
                     if simple && tol > 0. {
-                        let simplified = p.simplify(tol)?;
+                        // Douglas-Peucker ring by ring, repaired where it leaves the polygon
+                        // invalid as a buffer of zero distance repairs it
+                        let simplified = geo::Simplify::simplify(p, tol);
+                        let simplified = if planar::valid(std::slice::from_ref(&simplified)) {
+                            vec![simplified]
+                        } else {
+                            planar::repair_turned(&[simplified])
+                        };
                         // A building part simplification splits gives no ring:
                         // it is left out, and the building falls back only when nothing is left.
-                        if layer == 1 && simplified.geometry_type()? == G::MultiPolygon {
+                        if layer == 1 && simplified.len() > 1 {
                             continue;
                         }
-                        for part in parts(&simplified, G::Polygon)? {
-                            dst.extend(rings(&part, scale, 0., None)?);
+                        for part in &simplified {
+                            dst.extend(rings(part, scale, 0., None));
                         }
                     } else {
-                        dst = rings(p, scale, 0., None)?;
+                        dst = rings(p, scale, 0., None);
                     }
                     if dst.is_empty() {
                         r.parts.clear();

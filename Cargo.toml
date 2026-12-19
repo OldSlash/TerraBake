@@ -42,7 +42,9 @@ arrow-schema = "57"
 bytes = "1"
 clap = { version = "4", features = ["derive"] }
 crc32fast = "1"
-geos = { version = "11", features = ["v3_11_0"] }
+geo = { version = "=0.33.1", default-features = false }
+# The version geo 0.33.1 uses, so that the build holds one.
+i_overlay = { version = "~4.5.1", default-features = false }
 image-webp = "0.2"
 thrift = {version = "0.23", default-features = false}
 parquet = { version = "57", default-features = false, features = ["arrow", "zstd", "snap", "crc"] }

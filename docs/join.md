@@ -63,17 +63,19 @@
     length of the border between them are grouped, through any number of tiles, and each
     group merged by one union on the unit grid; the merged polygons are cleaned with every
     vertex on a tile grid line protected, validated and wound, not simplified again; a
-    group whose union fails or gives an invalid ring is kept as its pieces and counted; a
+    group whose union gives an invalid ring or nothing is kept as its pieces and counted; a
     piece with no shared stretch is copied. The groups are found from the edges lying on a
     border line of their own tile (`border_edges`: per edge its axis, line, kind, the stretch
     along the line and the side its tile lies on): per border line and kind, the edges are
     swept in order along the line, and two pieces on opposite sides whose stretches overlap
     by more than a point join one group (a union-find, the smallest row its root). Each
-    group is merged by a GEOS union with a grid size of one unit, split into single
+    group is merged by an integer union on the unit grid (the pieces' rings, outer rings
+    counter-clockwise and holes clockwise, filled under the non-zero rule), split into single
     polygons (those of zero area dropped), each of the kind of the group's first piece; a
     merged polygon holds the pieces whose point on surface lies in it (the nearest piece if
     none does), which its credit and id come from. Every vertex is a whole unit and the
-    pieces only touch along borders, so the union adds and moves no vertex; simplifying the
+    pieces only touch along borders, so the union adds and moves no vertex, and leaves out
+    those where pieces met on a straight edge; simplifying the
     merged polygon again could move it up to twice the tolerance from the unsimplified one
     and make it depend on the tile size beyond that bound.
 

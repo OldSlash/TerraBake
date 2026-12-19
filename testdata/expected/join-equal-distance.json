@@ -1,7 +1,7 @@
 {
   "files": {
     "fold.NOTICE.txt": "c1814d0c75866d557111dddfa0f4ad0d5980799a198cbc4bee4d126ceb4716d4",
-    "fold.city.parquet": "359876a6eba7559e5e21ff1a90d10e5346d532a4f78df9dbd86f97758a0377fa",
+    "fold.city.parquet": "cd9ea6192251de1390691e9b1e8de9e53e9f189168d12c8fde372674cf3f1741",
     "fold.ids.tsv": "1e641262811d842befb192a40b95bdf1ba25c7909f60df72bf36ebcb2f5e05d7",
     "fold/NOTICE.txt": "714401092d08cb2c7a00d35ac4ce4334d1b24df13026433f9c162af93477d45b",
     "fold/set.json": "a1facb277c932b8a326bf57a1c16a52f7334b82868978d8f8083de0a27d02060",
@@ -11,7 +11,7 @@
     "fold/tiles/-1_-2.city.parquet": "6868d832a30787f96da6f671dd4ec8d1da7409f7b0d894bba3333a814fcfc9d0",
     "fold/tiles/-1_-2.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
     "fold/tiles/-1_-2.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "fold/tiles/-1_0.city.parquet": "09e980d81f162f885c7acea44e2d1b4a227477c9b3d0ad3e113dcfa6b0411e5f",
+    "fold/tiles/-1_0.city.parquet": "581e054b14b997aa4f823b4c4e2e096dc85775090532a3c9664a723525de80e3",
     "fold/tiles/-1_0.ids.tsv": "d1dec0531bd856783a24fa3d0a83bdd25be5be94be94833aa650f3c613f24972",
     "fold/tiles/-1_0.sources.parquet": "60ee2c9080f38937c3f6cab0cc93ea38de76bf42af9e60480cc1c7740538b9d1",
     "fold/tiles/-1_1.city.parquet": "a5174525e65efd6fe61751e133094b756a06b34ed1cef4cee16826574a7f0b65",
@@ -208,9 +208,9 @@
       "sizes": {
         "bytes_per_building": null,
         "bytes_per_building_vertex": null,
-        "bytes_per_km2": 656.4,
+        "bytes_per_km2": 655.9,
         "bytes_per_line_vertex": 318.25,
-        "file_bytes": 10502,
+        "file_bytes": 10494,
         "header_bytes": 8084,
         "layers": {
           "green_areas": {
@@ -261,7 +261,7 @@
               },
               "part_sizes": {
                 "raw": 69,
-                "stored": 78
+                "stored": 73
               },
               "piece_start_dm": {
                 "raw": 33,
@@ -280,16 +280,16 @@
                 "stored": 66
               },
               "xs": {
-                "raw": 89,
-                "stored": 94
+                "raw": 81,
+                "stored": 87
               },
               "y0": {
                 "raw": 57,
                 "stored": 66
               },
               "ys": {
-                "raw": 89,
-                "stored": 86
+                "raw": 81,
+                "stored": 90
               },
               "zs": {
                 "raw": 39,
@@ -297,9 +297,9 @@
               }
             },
             "features": 1,
-            "raw": 988,
-            "stored": 1145,
-            "vertices": 6
+            "raw": 972,
+            "stored": 1137,
+            "vertices": 4
           },
           "segments": {
             "columns": {
@@ -1104,9 +1104,9 @@
       "sizes": {
         "bytes_per_building": null,
         "bytes_per_building_vertex": null,
-        "bytes_per_km2": 4420.6,
+        "bytes_per_km2": 4420.8,
         "bytes_per_line_vertex": 327.875,
-        "file_bytes": 70729,
+        "file_bytes": 70733,
         "header_bytes": 65830,
         "layers": {
           "green_areas": {
@@ -1185,7 +1185,7 @@
               },
               "ys": {
                 "raw": 162,
-                "stored": 176
+                "stored": 180
               },
               "zs": {
                 "raw": 78,
@@ -1194,7 +1194,7 @@
             },
             "features": 2,
             "raw": 1944,
-            "stored": 2276,
+            "stored": 2280,
             "vertices": 8
           },
           "segments": {
@@ -1289,7 +1289,7 @@
         "side_files_bytes": 16015,
         "tiles": {
           "count": 16,
-          "largest_bytes": 10594,
+          "largest_bytes": 10598,
           "median_bytes": 3552.0,
           "smallest_bytes": 3536,
           "without_features": 14

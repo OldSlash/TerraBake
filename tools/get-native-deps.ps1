@@ -22,20 +22,6 @@ if ((Get-FileHash -LiteralPath "$dir/DUCKDB-LICENSE.txt").Hash -ne '075c33400ffc
     throw 'Unexpected DuckDB licence digest'
 }
 
-# Get exactly the GEOS and C++ shared libraries of the Shapely 2.2.0 wheel.
-# Extract only DLLs and licences; nothing else of the wheel is used.
-$dir = '.tools/geos'
-New-Item -ItemType Directory -Force $dir | Out-Null
-$wheel = "$dir/shapely-2.2.0-cp314-cp314-win_amd64.whl"
-if (!(Test-Path -LiteralPath $wheel)) {
-    Invoke-WebRequest -Uri 'https://files.pythonhosted.org/packages/0a/c1/b3acc1c764dff7e47485dd47fc7ff5fdc230257f02006fec049bf2b9449c/shapely-2.2.0-cp314-cp314-win_amd64.whl' -OutFile $wheel
-}
-if ((Get-FileHash -LiteralPath $wheel).Hash -ne '48dd1d961391f314ab7fa8812c86ca2a727bee2bdca1478730eacaea007da18e') {
-    throw 'Unexpected GEOS archive digest'
-}
-tar -xf $wheel -C $dir shapely.libs shapely-2.2.0.dist-info/licenses
-if ($LASTEXITCODE) { throw 'GEOS extraction failed' }
-
 # Use the exact Arrow C++ build of the PyArrow 26.0.1 wheel. Only its C++ libraries,
 # headers and licences are extracted, linked or loaded by the native application.
 $dir = '.tools/arrow'

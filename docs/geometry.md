@@ -9,7 +9,8 @@ set heights (segments only), filter, repair (polygons), simplify, round, clean, 
 unsimplified fallback, wind. The order is fixed because anything placed after rounding or
 simplifying would move, and because rounding can break rings, so validation comes after it.
 
-1. **Decode** the WKB with GEOS.
+1. **Decode** the WKB (`native/planar.rs`, the ISO and the extended forms; Z and M values
+   are skipped).
 2. **Densify**: an edge whose ellipsoid length (`distance` of `native/geometry.rs`, on our
    own math) exceeds 1 000 m (`DENSIFY_M`) is divided, in degrees, into the fewest equal pieces
    no longer than 1 000 m, the new vertices interpolated linearly in longitude and latitude
@@ -37,16 +38,29 @@ simplifying would move, and because rounding can break rings, so validation come
 4. **Filter** by rules that need metres, in each layer: a building's area on its whole
    projected footprint; a segment whose box lies more than 1 m outside the chunk's tiles is
    part of the height network only ([bake-layers.md](bake-layers.md)).
-5. **Repair**: an invalid polygon is repaired with GEOS's `make_valid` in metres
-   (`whole_polygons`; the infrastructure layer's areas likewise).
-6. **Simplify** with the layer's tolerance from `bake.toml` (Douglas–Peucker through
-   GEOS, without topology preservation), by the form of the layer:
-   - lines of water lines, walls and infrastructure: each part whole; every vertex carries
-     its index through GEOS as Z, so that its position along the line before simplification
-     follows it;
+5. **Repair**: a polygon that is not valid is rebuilt in metres (`planar::repair`, an
+   overlay of the `i_overlay` crate): each shell filled under the non-zero rule, so that a
+   shell that overlaps itself keeps every part it winds around, less the union of its holes,
+   parts without area dropped, then the union of the polygons; the area layers and the
+   infrastructure layer's areas. A building is never repaired. Valid (`planar::valid`, in
+   the sense of the simple features standard, edges compared along a sweep in x with exact
+   orientations) means: every ring of three distinct points or more and simple (no crossing,
+   no touching itself, no spike), the rings of a polygon and different polygons meeting at
+   points only, every hole inside its shell and outside the other holes, no polygon inside
+   another outside its holes.
+6. **Simplify** with the layer's tolerance from `bake.toml` (Douglas–Peucker, without
+   topology preservation; rings through `geo`'s `SimplifyIdx`), by the form of the layer:
+   - lines of water lines, walls and infrastructure: each part whole; the indices of the
+     vertices kept give each its position along the line before simplification;
    - segments: only the stretches between protected vertices, so that no protected vertex
      (span boundary, grade change, node) is removed ([bake-layers.md](bake-layers.md));
-   - buildings and infrastructure areas: each polygon whole;
+   - buildings and infrastructure areas: each polygon whole, through `geo`'s `Simplify`; a
+     polygon the simplification leaves invalid is repaired as a buffer of zero distance
+     repairs it (`planar::repair_turned`): of a shell that crosses itself, the loops that
+     turn the way the shell mostly turns are kept and those turning the other way dropped
+     (the turn of a shell whose loops cancel is the turn at its highest point), its holes
+     subtracted; a building part that comes out as more than one polygon is left out of the
+     simplified form;
    - water areas, green areas and land use: not here. They are rounded at full detail, and
      each tile simplifies its clipped pieces with its border kept ([tiles.md](tiles.md)).
 7. **Round** to the coordinate unit, halves away from zero (`round_half_away`): the metres
@@ -60,7 +74,8 @@ simplifying would move, and because rounding can break rings, so validation come
    on, never an end. A pass never removes two neighbours and never a protected vertex. The
    closing vertex of a ring is not kept.
 9. **Validate** each ring (`rings_valid`): at least three distinct vertices, a non-zero area
-   (exact, in integers) and no self-crossing (GEOS's `is_simple` on the rounded ring). A
+   (exact, in integers) and simple (`planar::valid_ring` on the rounded ring: no edge meets
+   another but its neighbours at their shared vertex). A
    polygon is valid when every ring is, it has an outer ring and its simplified form lost no
    part; a line when at least one part keeps two distinct vertices (the failed parts are left
    out). A feature whose simplified form fails is taken unsimplified, rounded and cleaned; if

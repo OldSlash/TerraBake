@@ -106,8 +106,10 @@ these files is in [bake.md](bake.md).
 
 Counts are SQL over the fetched files (`resources/sql/inspect.sql`, one named query
 per topic). Vertex counts, holes, geometry types, water and green areas, and overlaps are
-computed with GEOS in the area's projection, the bake's own (the transverse Mercator
-of the box's centre, long edges densified), clipped to the box in degrees first. The
+computed with the crates `geo` and `i_overlay` in the area's projection, the bake's own
+(the transverse Mercator of the box's centre, long edges densified), clipped to the box in
+degrees first; walls along moats are measured within a buffer of 5 m with round joins and
+caps of 8 segments a quarter. The
 range-measure check takes up to 2000 segments with inner connectors and compares each
 connector's stated position `at` with the fraction of geodesic length (`geographiclib-rs`,
 the measure the others are compared with), of planar length in degrees, and of length in the area's projection.

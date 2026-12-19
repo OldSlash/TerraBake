@@ -2,7 +2,6 @@
 use super::*;
 use arrow_array::*;
 use arrow_schema::{DataType, Field, Schema};
-use geos::{Geom, Geometry, GeometryTypes};
 use parquet::arrow::{ProjectionMask, arrow_reader::ParquetRecordBatchReaderBuilder as Reader};
 use std::sync::Arc;
 use worldmaps_reader::extras::{FIELDS, credits, identity};
@@ -223,13 +222,10 @@ impl Extras {
         if wkb.is_null(i) {
             return Ok(());
         }
-        let Ok(p) = Geometry::new_from_wkb(wkb.value(i)) else {
+        let Ok(planar::Shape::Point(p)) = planar::from_wkb(wkb.value(i)) else {
             return Ok(());
         };
-        if p.geometry_type()? != GeometryTypes::Point || p.is_empty()? {
-            return Ok(());
-        }
-        let lonlat = [p.get_x()?, p.get_y()?];
+        let lonlat = [p.x(), p.y()];
         if !lonlat.iter().all(|x| x.is_finite()) {
             return Ok(());
         }

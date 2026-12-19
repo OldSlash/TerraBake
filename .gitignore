@@ -22,7 +22,7 @@ map-format-reference.md
 /dist/
 /releases/
 
-# Rust build output and generated GEOS import library
+# Rust build output
 /target/
 /client/target/
 /reader/target/
