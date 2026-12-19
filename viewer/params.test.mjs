@@ -203,9 +203,9 @@ test('markings on request', () => {
   assert.equal(parseParams('').markings, false)
 })
 
-test('same place as the bake: Tokyo box corners within 1 mm of the Python projection', () => {
+test('same place as the bake: Tokyo box corners within 1 mm of the bake\'s projection', () => {
   const forward = forwardOf({ projection: 'transverse-mercator', ellipsoid: 'WGS84', longitude_of_origin: 139.753, latitude_of_origin: 35.685, scale_factor: 1 })
-  // printed by citybake.projection.TransverseMercator(139.753, 35.685) on 2026-11-25
+  // the bake's transverse Mercator of origin (139.753, 35.685), recorded on 2026-11-25
   const corners = [
     [139.6978, 35.6399, -4999.563805830056, -5002.565967897885],
     [139.8082, 35.6399, 4999.563805832629, -5002.565967897885],

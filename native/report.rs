@@ -23,7 +23,7 @@ struct Estimate<'a> {
 fn add(v: &mut Value, k: &str, n: i64) {
     v[k] = json!(v[k].as_i64().unwrap_or(0) + n);
 }
-/// The reasons for which the reference's reader of each layer drops a feature, by layer
+/// The reasons for which the reader of each layer drops a feature, by layer
 /// code; every layer also drops what lies outside the tiles.
 const REASONS: [&[&str]; 12] = [
     &[],
@@ -163,12 +163,12 @@ pub fn tile_sizes(mut sizes: Vec<usize>, empty: usize) -> Value {
     sizes.sort_unstable();
     json!({"count":sizes.len(),"smallest_bytes":sizes.first(),"median_bytes":quantile(&sizes,0.5),"largest_bytes":sizes.last(),"without_features":empty})
 }
-/// The labels and tallies of one raw row for one layer, as the reference's layer reader
-/// gives them: per table its label, None where the row has none; a tally's name starts with
-/// `#` and its label is Some for a row it counts.
+/// The labels and tallies of one raw row for one layer, as the layer reader gives them: per
+/// table its label, None where the row has none; a tally's name starts with `#` and its label
+/// is Some for a row it counts.
 pub type Labels = Vec<(&'static str, Option<Box<str>>)>;
 
-/// What the reference's figures need of one whole feature, as the chunk reading it found it.
+/// What the figures need of one whole feature, as the chunk reading it found it.
 #[derive(Default, Clone)]
 pub struct Whole {
     pub kind: i16,
@@ -194,7 +194,7 @@ pub struct Whole {
     pub other: Option<Box<str>>,
 }
 
-/// The road graph's figures of the tiles (`citybake.graph.tile_graph_figures`): the nodes per
+/// The road graph's figures of the tiles: the nodes per
 /// tile, the node references, the edges, and the node points on grid lines, listed per tile
 /// and distinct.
 #[derive(Default)]
@@ -304,7 +304,7 @@ pub fn fsum(values: impl IntoIterator<Item = f64>) -> f64 {
     hi
 }
 
-/// The tables and tallies the reference's reader of each layer labels its rows with.
+/// The tables and tallies the reader of each layer labels its rows with.
 const TABLES: [&[&str]; 12] = [
     &[],
     &[],
@@ -410,8 +410,7 @@ impl PolygonTotals {
         k.1 += twice;
     }
 
-    /// The figures of the polygons in the tiles, as the reference's `polygon_tile_figures`
-    /// and polygon counts give them, and the check of the areas.
+    /// The figures of the polygons in the tiles and their counts, and the check of the areas.
     fn finish(&self, f: &mut Value, l: i8, unit: f64, tiles_km2: f64, tolerance_m: f64) {
         let km2 = |twice: i128| round(twice as f64 * unit * unit / 2. / 1e6, 4);
         let inputs = km2(self.inputs);
@@ -455,7 +454,7 @@ impl PolygonTotals {
 }
 
 /// The area of forest over park or grass among the green polygons of one tile, in km², as
-/// the reference's green `tile_figures` gives it.
+/// the green figures of a tile give it.
 fn forest_over_lawn(rows: &[&Row], unit: f64) -> Result<f64> {
     let forest = rows.iter().any(|r| r.kind == 3);
     let lawn = rows.iter().any(|r| matches!(r.kind, 1 | 2));
@@ -556,7 +555,7 @@ impl Set {
         let [lo, hi] = bounds(tiles.keys().copied());
         let margin = num(&s["tiles"]["margin_m"])?;
         let [w, south, e, n] = g.extent(lo, hi, margin);
-        // the reference's size warning: every layer but segments per km² of the chunk's
+        // the size warning: every layer but segments per km² of the chunk's
         // tiles, segments per km² of the tiles widened by the margin
         let net = (e - w) * (n - south) / 1e6;
         let area = tiles.len() as f64 * (g.size / 1000.) * (g.size / 1000.);
@@ -604,9 +603,8 @@ impl Set {
             }
         }
         self.records.push(json!({"number":self.records.len(),"strip":g.strip,"columns":[lo[0],hi[0]],"rows":[lo[1],hi[1]],"tiles":tiles.len(),"read":chunk.read,"written":written,"network":network,"estimate":estimate,"total_seconds":seconds,"memory":m}));
-        // the whole features this chunk is the first to write, as the reference's `owned`;
-        // a building or a point lies in one tile of a grid, and is the chunk's whenever it
-        // writes it (`citybake.pipeline.deduplicated`)
+        // the whole features this chunk is the first to write; a building or a point lies in
+        // one tile of a grid, and is the chunk's whenever it writes it
         let owned: HashSet<(i8, u64)> = emitted
             .into_iter()
             .filter(|&(l, k)| {
@@ -633,7 +631,7 @@ impl Set {
                 self.owned(l, w);
             }
         }
-        // per chunk, the length of its walls by kind as an exact sum, as the reference sums it
+        // per chunk, the length of its walls by kind as an exact sum
         for (kind, v) in lengths {
             *self.wall_km.entry(kind).or_default() += fsum(v) / 1000.;
         }
@@ -672,7 +670,7 @@ impl Set {
                 self.roads.record(&mut self.figures["segments"], seg)
             }
         }
-        // in the reference's order of a chunk's tiles: by row, then column
+        // in the order of a chunk's tiles: by row, then column
         let mut order: Vec<&Q> = tiles.keys().collect();
         order.sort_by_key(|t| (t[1], t[0]));
         for t in order {
@@ -729,7 +727,7 @@ impl Set {
     }
 
     /// The largest building overhang in metres and, when the bake has an infrastructure
-    /// layer, the largest infrastructure overhang, as the reference's set report gives them.
+    /// layer, the largest infrastructure overhang, as the set report gives them.
     pub fn overhangs(&self, unit: f64, infrastructure: bool) -> (f64, Option<f64>) {
         let m = |units: i64| round(units as f64 * unit, 4);
         (
@@ -737,8 +735,7 @@ impl Set {
             infrastructure.then(|| m(self.infrastructure_overhang.unwrap_or(0))),
         )
     }
-    /// The figures of a whole feature this set wrote first, as the reference's layer
-    /// figures give them (`summarise` of the layer readers in `citybake.layers`).
+    /// The figures of a whole feature this set wrote first, as the layer figures give them.
     fn owned(&mut self, l: i8, w: Whole) {
         let f = &mut self.figures[LAYERS[l as usize]];
         match l {
@@ -798,7 +795,7 @@ impl Set {
                 }
             }
             11 => {
-                // the reference's `_infrastructure_figures`
+                // the infrastructure figures
                 let geometry = ["point", "line", "area"][w.source as usize];
                 if let Some(t) = &w.text {
                     add(
@@ -861,7 +858,7 @@ impl Set {
         if let Some(road) = r.road.as_ref()
             && graph_enabled
         {
-            // the reference's `tile_graph_figures`, over the tile's rows (`graph_tile`)
+            // the graph figures of the tile, over its rows
             let graph = &mut self.graph;
             graph.node_references += road.nodes.len();
             let leaves = road
@@ -888,7 +885,7 @@ impl Set {
             let input = std::mem::take(&mut self.inputs[l as usize]);
             let read = input.len();
             let mut written = 0;
-            // every reason the reference's layer gives, a reason that dropped none at 0
+            // every reason the layer gives, a reason that dropped none at 0
             let mut dropped: BTreeMap<&str, usize> = REASONS[l as usize]
                 .iter()
                 .chain(&["outside the tiles"])
@@ -926,7 +923,7 @@ impl Set {
                     f[table] = json!(counts);
                 }
             }
-            // a name the reference lists at 0 where nothing counted
+            // a name listed at 0 where nothing counted
             let zeros = |v: &mut Value, names: &[&str]| {
                 for &n in names {
                     if v[n].is_null() {
@@ -1048,7 +1045,7 @@ impl Set {
             }
         }
         if out["settings"]["segments"]["graph"] == true {
-            // the reference's `finish_graph_figures`: a node two tiles hold counted once
+            // the graph figures of the set: a node two tiles hold counted once
             let g = &self.graph;
             let distinct = g.points.len();
             self.figures["segments"]["in_tiles"]["graph"] = json!({
@@ -1088,7 +1085,7 @@ impl Set {
 
 // Measure the whole road before a cut introduces interpolated tile endpoints.
 // Keep grades only for edges with a nonzero rise outside a tunnel.
-/// What the reference's segment figures count of a segment before its heights: its spans
+/// What the segment figures count of a segment before its heights: its spans
 /// by kind as placed, the spans and rules that could not be placed, the class outside the
 /// table and where the subclass came from.
 #[derive(Default, Clone)]
@@ -1173,7 +1170,7 @@ fn py_repr(v: f64) -> String {
 struct Segments {
     vertices: Vec<usize>,
     grades: BTreeMap<String, Vec<f64>>,
-    // per ramp: its sort key (the id and the entry as the reference's `repr` writes it)
+    // per ramp: its sort key (the id and the entry as Python's `repr` writes it)
     forced: Vec<(String, String, Value)>,
     spans: [u64; 6],
     placed: usize,
@@ -1261,8 +1258,8 @@ impl Segments {
         // a segment whose simplified form fails is dropped, never kept unsimplified
         f["kept_unsimplified"] = json!(0);
         if graph {
-            // the reference's `_graph_figures`; a node's vertex is kept through the
-            // simplification, so no reference is lost with a part
+            // the graph figures of the segments; a node's vertex is kept through the
+            // simplification, so no node reference is lost with a part
             let mut off = std::mem::take(&mut self.graph.offsets);
             off.sort_by(f64::total_cmp);
             let p99 = if off.is_empty() {
@@ -1301,7 +1298,7 @@ impl Segments {
                 json!({"edges":v.len(),"max":round(*v.last().unwrap(),4),"p95":round(p95,4)})
         }
         h["ramps_steeper_than_allowed"] = json!(self.forced.len());
-        // sorted as the reference sorts its listed items: by id, then by the entry's repr
+        // listed items sorted by id, then by the entry's repr
         self.forced.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
         h["steeper_ramps"] = Value::Array(self.forced.into_iter().map(|x| x.2).collect())
     }

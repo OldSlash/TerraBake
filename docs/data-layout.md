@@ -17,7 +17,7 @@
   before any network access, naming the area: a box that is empty, inverted or out of
   range; a size not above 0; an anchor out of range or outside the file's box; `size_m`
   beside a polygon; a polygon with fewer than three distinct points, a point out of range,
-  180° of longitude or more across, or edges that cross (Shapely's `is_valid` in degrees).
+  180° of longitude or more across, or edges that cross (GEOS's `is_valid` in degrees).
   For grid mode a file may instead give `tiles`, a list of `[strip, i, j]` grid tiles
   (`tiles = [[139, 0, 0], [139, 1, 0]]`): the area's tiles are exactly those, at the tile
   edge of the bake settings, and the fetch region and the bake take them as they take the
@@ -48,8 +48,8 @@
   area file's anchor (null for a polygon without one), size (null for a polygon), polygon
   and box, or for an area of tiles its `tiles` and box; `region`, the tile mode, tile edge, unit and margin the region was made from,
   per grid the strip (grid mode), the range of tiles, their rectangle widened by the margin
-  in metres and its box; release, catalogue, source, time of fetch, tool, DuckDB and
-  pyarrow versions, the retry settings; for the run its areas, seconds, bytes read,
+  in metres and its box; release, catalogue, source, time of fetch, tool and DuckDB
+  versions, the retry settings; for the run its areas, seconds, bytes read,
   retries and the peak of Arrow's allocator during the remote reads; per type the rows,
   SHA-256, file size, and the run's time, bytes read, Arrow peak and Arrow size of the rows
   read (what they would take read whole). A manifest without `outline` and `region` is
@@ -98,8 +98,7 @@
   it names are exactly those the tile's credit line names; credits and the notice's counts
   can be recomputed from the side files alone. The side file exists because a city file
   holds neither ids nor sources, and a join from the tiles alone
-  ([join.md](join.md)) must recompute the credits and their counts. Written by pyarrow
-  with zstd; a few
+  ([join.md](join.md)) must recompute the credits and their counts. Written with zstd; a few
   kilobytes per tile (an estimate).
 
 - Baked files: `data/baked/` (ignored by git).

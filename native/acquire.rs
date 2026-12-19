@@ -24,7 +24,7 @@ macro_rules! kind {
         (
             $t,
             $n,
-            include_str!(concat!("../src/citybake_cli/sql/fetch_", $n, ".sql")),
+            include_str!(concat!("../resources/sql/fetch_", $n, ".sql")),
         )
     };
 }
@@ -536,7 +536,7 @@ pub fn fetch(args: &Args, s: &Value, areas: &[String], cancel: &AtomicBool) -> R
     let work = jobs[0].tmp.path().join(".work");
     let db = Db::new(&work.join("duckdb"), args.workers)?;
     db.exec("SET memory_limit='384MB'")?;
-    db.exec(include_str!("../src/citybake_cli/sql/place_key.sql"))?;
+    db.exec(include_str!("../resources/sql/place_key.sql"))?;
     let boxes: Vec<_> = jobs.iter().map(|p| p.bbox).collect();
     let source = work.join("read.parquet");
     let mut total = 0;
@@ -606,7 +606,7 @@ mod tests {
     #[test]
     #[ignore = "reads the public Overture catalogue and a remote Parquet footer"]
     fn public_release() -> Result<()> {
-        let args = Args::try_parse_from(["citybake-rs", "fetch", "kamikochi"])?;
+        let args = Args::try_parse_from(["citybake", "fetch", "kamikochi"])?;
         let cancel = AtomicBool::new(false);
         let mut web = Web::new(&args, &cancel)?;
         web.cfg["retries"]["client_attempts"] = json!(2);

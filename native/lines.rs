@@ -48,8 +48,8 @@ fn marks(r: &Row, a: &[P], z: &[f64], reach: f64, nodes: bool) -> Vec<bool> {
     }
     mark
 }
-/// The vertices a line's simplification keeps for its nodes alone, as the reference's
-/// `vertices_added_for_nodes` counts them: kept with the nodes less kept without them.
+/// The vertices a line's simplification keeps for its nodes alone: kept with the nodes less
+/// kept without them.
 pub fn vertices_added_for_nodes(r: &Row, a: &[P], z: &[f64], tol: f64, reach: f64) -> i64 {
     if a.len() < 2 {
         return 0;

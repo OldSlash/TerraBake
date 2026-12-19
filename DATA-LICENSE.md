@@ -64,7 +64,7 @@ file, and each of its elevation sources keeps its own licence.
 - Its header lists every source of its own points with its licence, its credit and the
   grid points it gave, and holds a credit line built from those credits. The credits are
   not written by hand: they come from one table in the tool,
-  `src/citybake_cli/terrain_sources.toml`, worded as each producer asks (GSI's terms of
+  `resources/terrain_sources.toml`, worded as each producer asks (GSI's terms of
   use, the U.S. Geological Survey's credit page, the licence of the Copernicus DEM, the
   Environment Agency's page of its LIDAR terrain model of England), with the page each
   wording follows.
@@ -99,7 +99,7 @@ menu is enough; the map itself need not carry them).
   Before a commercial release that ships terrain from Mapterhorn's tiles, either get
   Mapterhorn's confirmation in writing or take the heights from the sources themselves.
 - Every other elevation source keeps the licence its entry in
-  `src/citybake_cli/terrain_sources.toml` names; check it before a commercial release that
+  `resources/terrain_sources.toml` names; check it before a commercial release that
   ships it.
 
 ## No map data in this repository

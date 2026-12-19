@@ -76,10 +76,10 @@ fn is_dumped(name: &str) -> bool {
     name.ends_with(".city.parquet") || name.ends_with(".terrain.parquet")
 }
 
-/// The canonical dump of a city or terrain file, as `citybake-rs dump` prints it.
+/// The canonical dump of a city or terrain file, as `citybake dump` prints it.
 fn dump(path: &Path) -> Result<String> {
     let args = Args::try_parse_from([
-        OsString::from("citybake-rs"),
+        OsString::from("citybake"),
         OsString::from("dump"),
         path.as_os_str().to_owned(),
     ])

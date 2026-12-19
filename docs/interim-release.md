@@ -7,11 +7,11 @@ WorldMaps bakes Overture extracts into local datasets. The Windows x64 desktop a
 Use a copy of `bake.toml` called `local.toml`. Keep individual tiles for publication by setting `keep_tiles = true` in the existing `[output]` section. Joined files omit optional fields. Run these commands in the extracted baker folder with the source release available for the named area.
 
 ```powershell
-.\citybake-rs.exe bake tokyo --settings local.toml
-.\citybake-rs.exe publish snapshots tokyo-01 --area tokyo --settings local.toml
+.\citybake.exe bake tokyo --settings local.toml
+.\citybake.exe publish snapshots tokyo-01 --area tokyo --settings local.toml
 ```
 
-Fetch the area first with `.\citybake-rs.exe fetch tokyo` if its raw files are absent. Publish to a new ID each time. Transfer the entire ID directory including its manifest and NOTICE. Terrain is separate. Pin the new ID after copying it completely. Keep the previous directory until all readers have closed it.
+Fetch the area first with `.\citybake.exe fetch tokyo` if its raw files are absent. Publish to a new ID each time. Transfer the entire ID directory including its manifest and NOTICE. Terrain is separate. Pin the new ID after copying it completely. Keep the previous directory until all readers have closed it.
 
 Publication copies each file into a temporary directory, then verifies the copy using the same open file. The new files inherit destination permissions. The publisher processes up to four tiles at a time by default and combines the results in map order before exposing the complete snapshot. Use `publish --workers 1` to limit peak memory on large tiles. The range is 1 through 64. Worker count does not change verification depth. Bake still defaults to one worker.
 

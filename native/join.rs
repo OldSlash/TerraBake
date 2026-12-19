@@ -193,7 +193,7 @@ fn goes_on(prev: &Row, r: &Row) -> bool {
             || prev.points().last() == r.points().next()
                 && prev.zs.last().copied().unwrap_or(0) == r.z(0))
 }
-/// The figures of one layer's join, as the reference's `_LayerJoin` counts them.
+/// The figures of one layer's join.
 #[derive(Default, Clone, Copy)]
 struct JoinFigures {
     rows: usize,
@@ -236,7 +236,7 @@ impl JoinFigures {
         }
     }
 }
-// The reference breaks Morton ties by the earliest contributing tile row.
+// Morton ties are broken by the earliest contributing tile row.
 // Keep this independent of the representative ID and geometry traversal.
 type Piece = (usize, Row);
 fn weld(mut pieces: Vec<Piece>, figures: &mut JoinFigures) -> Vec<Piece> {
@@ -637,7 +637,7 @@ pub fn city(
         n,
         (extent[2] - extent[0]) * (extent[3] - extent[1]) / 1e6,
     );
-    // the report as the reference's join writes it (`citybake_cli.join`)
+    // the join's report
     let mut from = json!({"mode": g.mode()});
     if let Some(strip) = g.strip {
         from["strip"] = json!(strip);

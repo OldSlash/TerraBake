@@ -60,7 +60,7 @@ fn insert(
     mut positions: Vec<f64>,
     tol: f64,
 ) -> (Vec<P>, Vec<f64>, Vec<usize>) {
-    // The reference rounds the distance of each added vertex to six decimals.
+    // The distance of each added vertex is rounded to six decimals.
     for x in &mut positions {
         *x = round6(*x);
     }
@@ -106,7 +106,7 @@ fn entries(text: &str) -> impl Iterator<Item = (Value, f64, f64)> {
         serde_json::from_str::<Vec<Value>>(text).unwrap_or_default()
     };
     values.into_iter().filter_map(|entry| {
-        // A stretch that is not a pair of numbers drops the rule, as the reference does.
+        // A stretch that is not a pair of numbers drops the rule.
         let [a, b] = match &entry["between"] {
             Value::Null => [0., 1.],
             Value::Array(v) if v.len() == 2 => [v[0].as_f64()?, v[1].as_f64()?],
@@ -116,7 +116,7 @@ fn entries(text: &str) -> impl Iterator<Item = (Value, f64, f64)> {
     })
 }
 
-// The reference marks a link where the subclass is not given and any flag entry lists
+// A link is marked where the subclass is not given and any flag entry lists
 // `is_link`, whatever its stretch.
 fn has_link(flags: &str) -> bool {
     serde_json::from_str::<Vec<Value>>(flags)
@@ -129,8 +129,8 @@ fn has_link(flags: &str) -> bool {
         })
 }
 
-/// The rules of a segment that cannot become spans, as the reference's `RuleCounts` counts
-/// them: malformed, and with a range of no length.
+/// The rules of a segment that cannot become spans: malformed, and with a range of no
+/// length.
 fn rule_counts(fields: &Attributes) -> (usize, usize) {
     let mut malformed = 0;
     let mut empty = 0;
@@ -259,7 +259,7 @@ fn one_way(access: &str) -> bool {
 }
 
 /// The connectors of a segment, each at its nearest vertex with its key, and per connector
-/// its distance in metres from that vertex along the line (the reference's `conn_off`).
+/// its distance in metres from that vertex along the line.
 fn connectors(text: &str, distances: &[f64], total: f64) -> (Vec<(usize, u64)>, Vec<f64>) {
     // Keep the segment's compact pairs separate from the temporary JSON buffer.
     let fields = entries(text);
@@ -465,7 +465,7 @@ pub fn parse(mut row: Row, raw: &[P], g: &Grid, s: &Value, fields: &Attributes) 
     } else {
         "deck_thickness_m"
     });
-    // The height rules count a line as light by its deck, as the reference does.
+    // The height rules count a line as light by its deck: thinner than `deck_thickness_m`.
     let light = thickness < h("deck_thickness_m");
     let grade = h(if rail {
         "grade_rail"
@@ -684,11 +684,10 @@ fn bound(nodes: &[Node], lines: &[Segment], limit: f64, heavy: bool, sign: f64) 
     }
     best
 }
-/// The nodes whose ramp does not fit, as the reference's `_solve` counts them in its second
-/// pass (`citybake.heights`): of the nodes not pinned, those whose largest lower bound lies
-/// above their smallest upper bound, the bounds running only over the nodes a height other
-/// than 0 reaches (`_active`) and from the pins next to them (`_bound`). It counts and moves
-/// no height.
+/// The nodes whose ramp does not fit, counted in the solver's second pass: of the nodes not
+/// pinned, those whose largest lower bound lies above their smallest upper bound, the bounds
+/// running only over the nodes a height other than 0 reaches and from the pins next to them.
+/// It counts and moves no height.
 fn clashes(nodes: &[Node], lines: &[Segment], limit: f64) -> usize {
     use std::cmp::Reverse;
     let n = nodes.len();
@@ -827,7 +826,7 @@ pub fn bake(
         check_range(l.pts.iter().copied(), g.unit.recip())?;
     }
     lines.sort_unstable_by(|a, b| a.row.id.cmp(&b.row.id));
-    // the reference's height figures of the chunk's network (`citybake.heights`)
+    // the height figures of the chunk's network
     let mut counts = BTreeMap::<&'static str, usize>::new();
     let mut found = vec![];
     if lines.is_empty() {
@@ -884,8 +883,7 @@ pub fn bake(
                 *v = (*v).min(k);
             }
         }
-        // the connectors a line holds on one vertex joined, as the reference's `node_keys`
-        // counts them
+        // the connectors a line holds on one vertex joined
         let mut parent = HashMap::<u64, u64>::new();
         fn find(parent: &mut HashMap<u64, u64>, mut a: u64) -> u64 {
             while let Some(&p) = parent.get(&a)
@@ -939,7 +937,7 @@ pub fn bake(
                 let left = (z[i] - e.target).abs() / l.grade;
                 let right = (z[i + 1] - e.target).abs() / l.grade;
                 if moving && e.cat != TUNNEL && left + right < d - 0.05 {
-                    // Knees at distances along the line rounded as the reference rounds them.
+                    // Knees at distances along the line rounded to six decimals.
                     for x in [at[i] + left, at[i + 1] - right].map(round6) {
                         if x - at[i] > 0.05 && at[i + 1] - x > 0.05 {
                             pts.push(lerp(a, b, (x - at[i]) / d));
@@ -962,8 +960,8 @@ pub fn bake(
     if ramps > 0 {
         counts.insert("ramp ends inserted", ramps);
     }
-    // the height between a deck and the line below it at their crossing, as the reference
-    // checks it on the written lines
+    // the height between a deck and the line below it at their crossing, checked on the
+    // written lines
     let height_at = |line: usize, s: f64| {
         let (pts, z, _) = &profiles[line];
         let along = cumulative(pts, len);
@@ -1008,7 +1006,7 @@ pub fn bake(
                 road.nodes.push((ids[i], k));
             }
             road.nodes.sort_unstable();
-            // a reference dropped because another node holds its vertex
+            // a node reference dropped because another node holds its vertex
             shared = road
                 .nodes
                 .windows(2)
@@ -1047,8 +1045,8 @@ pub fn bake(
 }
 
 // Index only the cells touched by decks. Dense cities have many more ground edges.
-/// The first coordinate of the intersection of the edges a-b and p-q as GEOS gives it (the
-/// reference's `shapely.intersection` of the two edges), or None where they do not meet.
+/// The first coordinate of the intersection of the edges a-b and p-q as GEOS gives it, or
+/// None where they do not meet.
 fn first_shared(a: P, b: P, p: P, q: P) -> Result<Option<P>> {
     let edge = |s: P, e: P| -> Result<geos::Geometry> {
         Ok(geos::Geometry::create_line_string(
@@ -1133,15 +1131,15 @@ fn crossings(
     let sub = |a: P, b: P| [a[0] - b[0], a[1] - b[1]];
     let cross = |a: P, b: P| a[0] * b[1] - a[1] * b[0];
     // where the edges a-b and p-q meet: the fractions along each, the point and whether
-    // the fractions found it (else GEOS's predicate did, as the reference's `intersects`
-    // finds the edges that only touch within the rounding of the fractions), or None
+    // the fractions found it (else GEOS's `intersects` did, which finds the edges that only
+    // touch within the rounding of the fractions), or None
     let meet = |a: P, b: P, p: P, q: P| -> Result<Option<(f64, f64, P, bool)>> {
         let v = sub(b, a);
         let w = sub(q, p);
         let det = cross(v, w);
         let (t, r, x) = if det == 0. {
             // Along one line (or parallel): the first coordinate of the edges' intersection
-            // as GEOS gives it, as the reference takes it; parallel edges do not meet.
+            // as GEOS gives it; parallel edges do not meet.
             let Some(x) = first_shared(a, b, p, q)? else {
                 return Ok(None);
             };
@@ -1177,7 +1175,7 @@ fn crossings(
     let mut humps = BTreeMap::<usize, Vec<(usize, f64, f64)>>::new();
     let mut stretches = BTreeSet::new();
     let mut checked = 0;
-    // positions along the lines as the reference's graph gives them (`_graph.along`)
+    // positions along the lines as the height graph gives them
     let along = graph_along(lines);
     for (_, k, m, i, j) in pairs {
         let u = &lines[k];
@@ -1189,8 +1187,7 @@ fn crossings(
         if meet(a, b, p, q)?.is_none() {
             continue;
         }
-        // the point as the reference takes it: the first coordinate of the edges' GEOS
-        // intersection
+        // the point: the first coordinate of the edges' GEOS intersection
         let Some(point) = first_shared(a, b, p, q)? else {
             continue;
         };
@@ -1235,7 +1232,7 @@ fn crossings(
     if humps.is_empty() {
         return Ok(false);
     }
-    // every hump's point made a vertex of its line, as the reference's `_place_humps` does
+    // every hump's point made a vertex of its line
     let mut placed = vec![];
     for (i, hs) in humps {
         let l = &mut lines[i];
@@ -1278,9 +1275,9 @@ fn crossings(
     Ok(true)
 }
 
-/// The position of every vertex along its line as the reference's height graph gives it:
-/// one running sum of the steps over all lines one after the other, the step between two
-/// lines included, less the sum at the line's first vertex (`citybake.heights._graph`).
+/// The position of every vertex along its line as the height graph gives it: one running sum
+/// of the steps over all lines one after the other, the step between two lines included,
+/// less the sum at the line's first vertex.
 fn graph_along(lines: &[Segment]) -> Vec<Vec<f64>> {
     let mut running = 0.;
     let mut previous: Option<P> = None;

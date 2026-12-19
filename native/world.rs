@@ -796,7 +796,7 @@ fn marked_pieces_count_as_done_without_a_tile_read() -> Result<()> {
         &json!({"name":"w","release":release,"source":"none","tiles":5,"world":w,"pieces":listed}),
     )?;
     fs::write(dir.join("bake.toml"), include_str!("../bake.toml"))?;
-    let args = Args::try_parse_from(["citybake-rs", "world", "run", "w"])?;
+    let args = Args::try_parse_from(["citybake", "world", "run", "w"])?;
     let mut seen = vec![];
     let cancel = AtomicBool::new(false);
     let out = execute_with(&args, &root, &dir, &cancel, |phase, ts, done| {

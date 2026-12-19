@@ -220,7 +220,7 @@ test('Terrain tile older than its city tile: one anchor more in the city tile is
   assert.equal(terrainAnchorProblem(await cityTile('tile_point'), (await readTerrain(buffer(await load('tile_point')))).header), null)
 })
 
-test('every refusal of the anchor points, as the Python reader gives it', async () => {
+test('every refusal of the anchor points, as the native reader gives it', async () => {
   const header = (await readTerrain(buffer(await load('tile_anchors')))).header
   const without = name => { const h = { ...header }; delete h[name]; return h }
   assert.equal(anchorFieldsError(header), null)

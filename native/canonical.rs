@@ -1,4 +1,4 @@
-//! JSON conventions used by the reference bake. serde_json maps are sorted.
+//! The JSON conventions of the bake's files and reports. serde_json maps are sorted.
 use anyhow::{Result, ensure};
 use serde::Serialize;
 use serde_json::{
@@ -59,7 +59,8 @@ impl Formatter for MapJson<'_> {
     }
     fn write_f64<W: Write + ?Sized>(&mut self, w: &mut W, v: f64) -> io::Result<()> {
         // Use the same shortest, ties-to-even conversion as serde_json.
-        // The reference switches to exponential notation one decade earlier.
+        // Exponential notation starts one decade earlier than serde_json's: at 1e-5, not 1e-6,
+        // with a sign and two digits in the exponent.
         let mut buf = zmij::Buffer::new();
         let text = buf.format_finite(v);
         if let Some((digits, exp)) = text.split_once('e') {

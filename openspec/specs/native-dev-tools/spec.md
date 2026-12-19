@@ -10,7 +10,7 @@ commands of a developer program that the package does not ship.
 
 ### Requirement: Developer program apart from the package
 
-The repository SHALL build a developer program `citybake-dev` beside `citybake-rs`. The
+The repository SHALL build a developer program `citybake-dev` beside `citybake`. The
 package of the native baker SHALL NOT hold it.
 
 #### Scenario: Staged package

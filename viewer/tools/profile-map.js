@@ -1,4 +1,4 @@
-// Only injected into a disposable distribution by native/tests/map_profile.py.
+// Only injected into a disposable distribution to profile the map; the viewer never loads it.
 ;(() => {
   if (window !== top) {
     window.submissions = 0

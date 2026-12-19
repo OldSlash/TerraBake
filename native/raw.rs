@@ -74,7 +74,7 @@ fn string(a: &dyn Array, i: usize) -> &str {
         .map_or("", |v| v.value(i))
 }
 /// The datasets a row's source entries name, each once in order, and whether its first entry
-/// names none (the reference then has no first dataset).
+/// names none (the row then has no first dataset).
 fn sources(b: &RecordBatch, i: usize) -> Result<(Arc<[String]>, bool)> {
     let a = array::<ListArray>(b, "sources").context("expected sources")?;
     let d = a
@@ -99,7 +99,7 @@ fn marking(b: &RecordBatch, i: usize) -> u8 {
     let Some(map) = array::<MapArray>(b, "source_tags") else {
         return 0;
     };
-    // As the reference's `road_points.marking_of`: the first of `crossing:markings`, `crossing`
+    // The first of `crossing:markings`, `crossing`
     // and `crossing_ref` with a value decides, an unlisted value included (the last entry of a
     // key wins, entries without a value are left out).
     let o = map.value_offsets();
@@ -162,8 +162,8 @@ fn class_baked(s: &Value, sub: &str, class: &str) -> bool {
         .as_array()
         .is_none_or(|classes| classes.contains(name))
 }
-/// The `crossing:markings` tag of a road point as the reference's figures give a value it
-/// counts as other: the last entry with a value, "" without one.
+/// The `crossing:markings` tag of a road point as the figures give a value they count as
+/// other: the last entry with a value, "" without one.
 fn markings_value(b: &RecordBatch, i: usize) -> String {
     let Some(map) = array::<MapArray>(b, "source_tags") else {
         return String::new();
@@ -301,8 +301,8 @@ fn classify(
             ("transportation", "crossing") => (9, 1),
             ("transportation", "stop") => (9, 2),
             ("transportation", "give_way") => (9, 3),
-            // a parking point or line is read and dropped by land use, as the reference
-            // counts it, unless the infrastructure layer takes it
+            // a parking point or line is read and dropped by land use, unless the
+            // infrastructure layer takes it
             ("transit", "parking")
                 if !line && !point
                     || !s["infrastructure"]["types"]
@@ -459,18 +459,18 @@ impl Chunk<'_> {
             return Ok(());
         }
         let reason = match layer {
-            // the reference's land use reader names the points and lines it drops
+            // the land use reader names the points and lines it drops
             8 if matches!(ty_g, G::Point | G::MultiPoint) => "point",
             8 if matches!(ty_g, G::LineString | G::MultiLineString) => "line",
             1 | 3 | 5 | 8 if !matches!(ty_g, G::Polygon | G::MultiPolygon) => "wrong geometry type",
-            // the reference's segment reader: ferries, other subtypes, classes left out, then
+            // the segment reader: ferries, other subtypes, classes left out, then
             // the geometry
             2 if sub == "water" => "ferry route",
             2 if sub != "road" && sub != "rail" => "wrong geometry type",
             2 if !class_baked(self.s, sub, c) => "class not baked",
             2 | 4 if !matches!(ty_g, G::LineString | G::MultiLineString) => "wrong geometry type",
             6 | 9 | 10 if ty_g != G::Point => "wrong geometry type",
-            // the reference's infrastructure reader: a point row holds one vertex
+            // the infrastructure reader: a point row holds one vertex
             11 if ty_g == G::MultiPoint => "several points",
             11 if !matches!(
                 ty_g,
@@ -514,7 +514,7 @@ impl Chunk<'_> {
         }
     }
 
-    /// An infrastructure feature its reader made, as the reference's figures count it:
+    /// An infrastructure feature its reader made, as the figures count it:
     /// its type, its geometry (0 point, 1 line, 2 area), a height, its parts and a class the
     /// table lacks.
     fn infra_whole(&mut self, r: &Row, geometry: u8) {
@@ -532,8 +532,8 @@ impl Chunk<'_> {
         }
     }
 
-    /// The labels and tallies the reference's readers give a raw row, for every layer baked
-    /// that reads its type (`citybake.layers`); `geometry` is None for a row without one.
+    /// The labels and tallies the layer readers give a raw row, for every layer baked that
+    /// reads its type; `geometry` is None for a row without one.
     #[allow(clippy::too_many_arguments)]
     fn label(
         &mut self,
@@ -694,7 +694,7 @@ impl Chunk<'_> {
                         continue;
                     }
                     let area = matches!(geometry, Some(G::Polygon | G::MultiPolygon));
-                    // what other layers take, by the reference's rule (`left_to`)
+                    // what other layers take
                     let left = match (sub, c) {
                         ("barrier", "wall" | "retaining_wall" | "city_wall") => Some("walls"),
                         ("transportation", "crossing" | "stop" | "give_way") => Some("road_points"),
@@ -762,12 +762,12 @@ impl Chunk<'_> {
         if reason != "outside the tiles" {
             return Ok(());
         }
-        // The reference drops a segment whose geometry is not one line.
+        // A segment whose geometry is not one line is dropped.
         if shape.geometry_type()? != G::LineString || shape.get_num_coordinates()? < 2 {
             self.stats.replace_reason("wrong geometry type");
             return Ok(());
         }
-        // a segment of the network the reference sets heights on
+        // a segment of the network the heights are set on
         self.stats.network_segments += 1;
         for part in parts(shape, G::LineString)? {
             if let Some(seg) = network::parse(r.clone(), &coords(&part)?, self.g, self.s, fields) {
@@ -791,7 +791,7 @@ impl Chunk<'_> {
         {
             r.zs.push((v * 10.).round() as i32);
         }
-        // what the reference's figures count of the point
+        // what the figures count of the point
         let c = feature.text("class");
         let w = match layer {
             9 => report::Whole {
@@ -849,7 +849,7 @@ impl Chunk<'_> {
             }
         }
         let mut along = vec![];
-        // As the reference, a piece's distance counts the parts the bake drops before it.
+        // A piece's distance counts the parts the bake drops before it.
         let mut dropped = 0.;
         for a in raw {
             let pts = dense(&a)
@@ -866,7 +866,7 @@ impl Chunk<'_> {
             dropped = 0.;
         }
         if matches!(layer, 4 | 7) && !r.parts.is_empty() {
-            // the whole line as the reference's figures measure it: its length in metres
+            // the whole line as the figures measure it: its length in metres
             // on the plane, part by part
             let length_m = r
                 .parts
@@ -919,7 +919,7 @@ impl Chunk<'_> {
             check_range(coords(&p.get_exterior_ring()?)?, scale)?;
         }
         if polys.is_empty() {
-            // a building below the minimum area, as the reference counts it; any other
+            // a building below the minimum area; any other
             // polygon with nothing left is an invalid geometry
             self.stats.replace_reason(if layer == 1 {
                 "below minimum area"
@@ -950,7 +950,7 @@ impl Chunk<'_> {
                     let mut dst = vec![];
                     if simple && tol > 0. {
                         let simplified = p.simplify(tol)?;
-                        // A building part simplification splits gives the reference no ring:
+                        // A building part simplification splits gives no ring:
                         // it is left out, and the building falls back only when nothing is left.
                         if layer == 1 && simplified.geometry_type()? == G::MultiPolygon {
                             continue;
@@ -972,7 +972,7 @@ impl Chunk<'_> {
                 }
             }
             if r.parts.is_empty() && !polys.is_empty() {
-                // no ring left after simplifying and rounding: the reference's invalid geometry
+                // no ring left after simplifying and rounding: an invalid geometry
                 self.stats.replace_reason("invalid geometry");
             }
             if layer == 11 && !r.parts.is_empty() {
@@ -1037,7 +1037,7 @@ pub fn run(
     };
     for (ty, path) in files {
         check(cancel)?;
-        // As the reference reads (`raw_read.region_box` of `tile_bake.read_boxes`): the tiles,
+        // The region read: the tiles,
         // for segments widened by the margin, then widened by 10 m, in this order.
         let margin = if *ty == "segment" {
             num(&s["tiles"]["margin_m"])?

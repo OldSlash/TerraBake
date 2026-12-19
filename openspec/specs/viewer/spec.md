@@ -10,13 +10,13 @@ move around; nothing more.
 
 ### Requirement: Separate and without a build step
 
-The viewer SHALL live in `viewer/`, SHALL import nothing from the Python packages, and
-SHALL run as static files served by any static web server, with no build step and no
-package installation.
+The viewer SHALL live in `viewer/`, SHALL import nothing from outside `viewer/`, and SHALL
+run as static files served by any static web server, with no build step and no package
+installation.
 
 #### Scenario: Served by the standard library
 
-- **WHEN** `python -m http.server` runs at the repository root and
+- **WHEN** a static file server without `/api/` serves the repository root and
   `/viewer/index.html?file=/data/baked/tokyo.<ext>` is opened
 - **THEN** the page loads the file and draws it
 
@@ -755,7 +755,7 @@ shown.
 
 #### Scenario: Default folder
 
-- **WHEN** `python -m http.server` serves the repository root, `data/baked/` holds
+- **WHEN** `citybake serve` serves the repository root, `data/baked/` holds
   `tokyo.city.parquet` and `osaka.city.parquet`, `viewer/settings.json` is as shipped,
   and `viewer/index.html` is opened with no parameters
 - **THEN** the page shows the list of `../data/baked/` with the maps `osaka` and `tokyo`,
@@ -1254,8 +1254,8 @@ two parts of one line.
 - **WHEN** a baked set loaded whole and its joined file are printed by
   `node viewer/tools/dump.mjs --merged`
 - **THEN** their segment, water line and wall layers, their buildings, road points and
-  trees are equal feature by feature, as `tests/test_viewer_sets.py` checks for every set
-  in `data/baked/`
+  trees are equal feature by feature, as the test suite checks for a baked case and for
+  every set in `data/baked/`
 
 ### Requirement: Joined pieces drawn as one line
 
@@ -1652,7 +1652,7 @@ cover the back button, the counters or the switches.
 
 #### Scenario: Map under the standard server
 
-- **WHEN** Tokyo is shown under `python -m http.server`
+- **WHEN** Tokyo is shown under a static file server without `/api/`
 - **THEN** no "New area here" button is drawn, and the page looks as before this change
 
 ### Requirement: Terrain file answers its city file's anchors

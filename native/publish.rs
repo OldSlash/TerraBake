@@ -330,7 +330,7 @@ fn stage(
     for key in ["tiles", "output", "extras"] {
         effective[key] = config[key].clone();
     }
-    // As in the notice and the reference's settings: a field only the native baker bakes is
+    // As in the notice and the set's settings: each of the last four optional fields is
     // named only when on, so a publication without one keeps its settings and their digest.
     if let Some(extras) = effective["extras"].as_object_mut() {
         extras.retain(|k, v| !fields::FIELDS[5..].contains(&k.as_str()) || *v != false);

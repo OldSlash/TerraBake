@@ -26,11 +26,10 @@ tile beside each city tile of a set.
 - **Processing on the CPU.** Fetch and bake run from the command line; no GPU is needed.
   Only the browser that shows the result uses one.
 - **Cross-platform code.** The checks run on Windows; nothing is tied to it: no shell
-  scripts in the product, paths through `pathlib`, only libraries with prebuilt wheels
+  scripts in the product, paths through `std::path`, only crates and libraries that build
   for Windows and Linux.
-- **Light and easy to change.** Few dependencies, all pinned. Work on whole arrays (NumPy,
-  Shapely 2) rather than Python loops over vertices. Thresholds, tolerances and class
-  lists live in configuration, not in code.
+- **Light and easy to change.** Few dependencies, all pinned. Thresholds, tolerances and
+  class lists live in configuration, not in code.
 - **Usable alone or inside another project.** The format and the bake are libraries; the
   command line is a thin layer over them.
 - **Reproducible, the same bytes on every system.** The same raw files and settings give
@@ -88,30 +87,26 @@ The Rust crate under `native/` runs acquisition, world scheduling, inspection,
 city and terrain baking, joins, file analysis and the loopback panel. Its CLI and
 C ABI share the same implementation. The DLL owns background workers and
 transfers results to the caller on demand. The native distribution includes
-DuckDB and GEOS. The Rust build embeds the project SQL and attribution data.
-Python remains a separate reference implementation with compatible map files.
+DuckDB and GEOS. The Rust build embeds the project SQL and attribution data from
+`resources/`.
 The crate `devkit/`, in one workspace with the baker, generates the inputs of the
 native tests, holds the bake cases with their recorded outputs and builds the
 developer program `citybake-dev`, which the package does not hold.
 
-One installable distribution, `citybake`, holds three packages under `src/`. They import
-each other in one direction only, `citybake_cli` → `citybake` → `citymap`, which a test
-checks by reading the imports of every module.
-
 | Part | Is | Depends on |
 |---|---|---|
-| `citymap` | the city and terrain file formats: types, writer, reader, canonical dump | NumPy, pyarrow |
-| `citybake` | the bake rules: projection, geometry, heights, tiles, layers, figures | `citymap`, NumPy, Shapely, `geographiclib` |
-| `citybake_cli` | the command `citybake`: arguments, settings, fetch, raw reading, writing files, reports, the bake server | `citybake`, `citymap`, DuckDB, pyarrow |
-| `viewer/` | a static page that imports nothing from `src/`, has no build step, and has its own reader of both file kinds | libraries copied into `viewer/vendor/` |
+| `reader/` | the city and terrain file formats, read: layouts, checks, selective reads, snapshots | the Parquet and Arrow crates |
+| `native/` | the bake and the program `citybake`: fetch, projection, geometry, heights, tiles, layers, figures, join, terrain, world, publication, the bake server | `reader/`, GEOS, DuckDB, Arrow C++ and Parquet |
+| `devkit/` | synthetic inputs, bake cases, tests, `citybake-dev` | `native/`, `reader/` |
+| `viewer/` | a static page that imports nothing from the crates, has no build step, and has its own reader of both file kinds | libraries copied into `viewer/vendor/` |
 
-The modules of each package and their public functions are in [packages.md](packages.md).
+The modules of each crate and their public functions are in [packages.md](packages.md).
 
 ## Where to read on
 
 | Topic | Document |
 |---|---|
-| Packages, modules, library functions, extension points | [packages.md](packages.md) |
+| Crates, modules, library functions, extension points | [packages.md](packages.md) |
 | Native workflow, C ABI and Unity | [native.md](native.md) |
 | Areas, raw data, tile sets, strips, `set.json` and side files on disk | [data-layout.md](data-layout.md) |
 | The city file: layers, columns, tile files, line pieces, ground anchors | [city-file.md](city-file.md) |
@@ -134,18 +129,14 @@ The modules of each package and their public functions are in [packages.md](pack
 
 ## Choices that hold across the project
 
-- **Common file contracts.** The Python reference and the native engine share
-  source data and format definitions. Paired bakes compare decoded rows,
-  and independent reader tests compare canonical dumps.
-- **Three packages in one distribution.** Another project can take the format alone or
-  the bake alone; one install and one version line keep it simple.
-- **Build and tools.** setuptools builds the distribution (it supports three top-level
-  packages; the alternatives support one or depend on an MPL-2.0 package). Dependencies
-  are installed with pip from a frozen list, so `pip freeze` gives the same versions on a
-  re-install without a lock tool. Types are checked by pyright from npm: mypy depends on
-  an MPL-2.0 package.
+- **Common file contracts.** The baker's reader and the viewer's reader share the format
+  definitions; independent reader tests compare canonical dumps.
+- **The reader a crate of its own.** Another project can take the format alone, without
+  the baker and its native libraries.
+- **Build and tools.** Cargo builds the crates from their lock files with `--locked`; the
+  native libraries are fetched at pinned versions checked by SHA-256.
 - **Licences that oblige nothing.** Only MIT, Apache-2.0, BSD-2/3-Clause, 0BSD, ISC, Zlib,
-  CC0-1.0, PSF-2.0 and MIT-CMU (Pillow's) are allowed; nothing may oblige the owner to
+  CC0-1.0, PSF-2.0 and MIT-CMU are allowed; nothing may oblige the owner to
   open code. GEOS (LGPL-2.1) is the one exception, a separate, replaceable library.
 - **Randomized tests on fixed seeds**, with no property-testing library: the widely used
   one is MPL-2.0, and fixed seeds make every run the same.

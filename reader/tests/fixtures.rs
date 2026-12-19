@@ -1,6 +1,5 @@
 //! The repository's damaged and golden city files, read as the format's readers read them:
-//! every damaged file refused with the reference reader's message, every golden city file
-//! read.
+//! every damaged file refused with the format's message for it, every golden city file read.
 use anyhow::Result;
 use bytes::Bytes;
 use std::{fs, path::PathBuf, sync::atomic::AtomicBool};
@@ -8,9 +7,8 @@ use worldmaps_reader::{ALL, codec, read_memory};
 
 static RUN: AtomicBool = AtomicBool::new(false);
 
-/// Each damaged file with the message of `src/citymap/reader.py` for it, and whether the
-/// reference refuses a read of the buildings alone too (a fault of the header or of the
-/// layers' order).
+/// Each damaged file with the message the format gives for it, and whether a read of the
+/// buildings alone is refused too (a fault of the header or of the layers' order).
 const DAMAGED: [(&str, &str, bool); 33] = [
     (
         "graph-node-alone",
@@ -259,9 +257,9 @@ fn dumped(dump: &str, key: &str) -> Vec<Option<u64>> {
         .collect()
 }
 
-/// The reader's fixtures of `native/tests/reader_reference.py --testdata`: a tile whose
-/// line columns are stored signed and a file holding a row group of 0 rows. Both are read
-/// whole and typed, with the rows and the line pieces of the reference reader's dump.
+/// The reader's fixtures in `testdata/reader/`: a tile whose line columns are stored signed
+/// and a file holding a row group of 0 rows. Both are read whole and typed, with the rows and
+/// the line pieces of the dump beside them.
 #[test]
 fn signed_lines_and_empty_groups_are_read() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../testdata/reader");

@@ -1,9 +1,9 @@
 # Native map workflow on Windows
 
-The Windows x64 crate produces `citybake-rs.exe`, `citybake_native.dll` and the
+The Windows x64 crate produces `citybake.exe`, `citybake_native.dll` and the
 `citybake_native` Rust library. All three run the same Rust workflows for downloads,
 inspection, world plans, city and terrain baking, joins, reading and serving
-the local panel. Python remains available as a separate reference. The browser
+the local panel. The browser
 uses the existing JavaScript viewer with its independent reader.
 
 For the Windows desktop archive, extract the entire folder and follow
@@ -19,9 +19,9 @@ hidden UI check. Only `WorldMaps.exe serve --port 0` or another explicit
 serve command starts the loopback service and prints a local URL.
 
 For the CLI and plugin distribution, unzip the entire folder to a writable location.
-Open PowerShell there and run `.\citybake-rs.exe serve`. Visit
+Open PowerShell there and run `.\citybake.exe serve`. Visit
 [the viewer](http://127.0.0.1:8000/viewer/index.html) and open the panel.
-Keep the DLLs next to the executable. No Python, Node, Rust installation or
+Keep the DLLs next to the executable. No Node, Rust installation or
 package manager is needed on that machine.
 
 ## Build and package
@@ -50,7 +50,7 @@ To produce the separate desktop ZIP after the release build, use PowerShell
 Earth directory to the packaging script with `-Basemap`.
 
 ```powershell
-./target/release/citybake-rs.exe fetch-basemap
+./target/release/citybake.exe fetch-basemap
 cargo build --manifest-path client/Cargo.toml --target-dir target --locked --release
 rustc --edition=2024 -O -C target-feature=+crt-static client/launcher.rs -o target/release/WorldMaps.exe
 ./tools/package-desktop.ps1
@@ -67,8 +67,8 @@ manifest under `runtime/licenses`. The viewer decompresses them locally.
 The downloader verifies SHA-256 digests for DuckDB 2.0.1, Shapely 2.2.0
 containing GEOS 3.14.1, and PyArrow 26.0.1 containing Arrow C++ and Parquet.
 The extracted native dependencies are in `.tools/duckdb`, `.tools/geos` and
-`.tools/arrow`. The C++ adapter builds with MSVC in C++20 mode. The native tests
-need no Python.
+`.tools/arrow`; only their library files are extracted from the wheels. The C++ adapter
+builds with MSVC in C++20 mode.
 The lock file selects `idna_adapter` 1.0.0. Windows converts international
 host names with `IdnToAscii` before URL parsing. The package step checks
 runtime crates against the project's licence list. Build tools and their
@@ -81,17 +81,17 @@ Keep all eight DLLs together, including `arrow.dll`, `parquet.dll` and the
 versioned Microsoft runtime libraries in `dist/citybake`. The package includes the C header, managed wrapper,
 licences, notice files, area definitions, static viewer and default settings. It contains no map data. Keep GEOS
 replaceable, preserve the notices and review redistribution terms before
-shipping a game. The staged program and plugin do not start Python.
+shipping a game.
 
 ## Bake and read
 
 In the repository, choose a fresh output folder to keep existing sets separate.
-In the unpacked distribution use `$exe = ".\citybake-rs.exe"` instead. A first
+In the unpacked distribution use `$exe = ".\citybake.exe"` instead. A first
 fetch can transfer gigabytes. A local directory in the release layout also
 works with `--source DIR --release VERSION`.
 
 ```powershell
-$exe = ".\dist\citybake\citybake-rs.exe"
+$exe = ".\dist\citybake\citybake.exe"
 & $exe fetch kamikochi
 & $exe inspect kamikochi
 & $exe bake kamikochi --baked-dir data/native --ids --workers 2
@@ -104,8 +104,7 @@ $exe = ".\dist\citybake\citybake-rs.exe"
 ```
 
 Bake city first so elevation sampling can use
-remote anchors. The terrain bake treats ground anchors as the reference does:
-in a strip, an anchor its fetch does not cover takes its four points from the
+remote anchors. The terrain bake treats ground anchors this way: in a strip, an anchor its fetch does not cover takes its four points from the
 strip's terrain tile that holds them, or is written as not baked (source −1)
 and counted in the report (`anchor_cells_without_terrain`); as its last step it
 brings other areas' terrain tiles of the strip up to date, rewriting their
@@ -116,14 +115,14 @@ bake for a tile the fetch did not ask for only where the fetch asks the whole
 region: every GSI level and Mapterhorn's finest zoom; a coarser Mapterhorn zoom
 counts such a tile as no data. Beside an absent Mapterhorn tile the fetch also
 stores the coarser tiles under the stored tiles that touch it. The terrain bake
-goes through the tiles in the reference's chunks and stops where the reference
-stops, with its whole message and no area name before it, naming `citybake-rs`
-where it tells the user what to run: an area without city
+goes through the tiles in the bake's chunks and stops, with its whole message and
+no area name before it, naming `citybake` where it tells the user what to run, for
+an area without city
 tiles or a joined city file, a strip whose terrain tiles have another provider,
 fetch date, spacing, height unit, settings or tool, and a tile the fetch did not
-ask for, named as the reference names it (the first in (x, y) order that the
-chunk's points still without a height read). A latitude past 85.0511° is
-clipped. A spacing finer than the data gives the reference's warning lines on
+ask for, named as the first in (x, y) order that the chunk's points still
+without a height read. A latitude past 85.0511° is
+clipped. A spacing finer than the data gives warning lines on
 standard error and its `finer_than_data` report entries. Of the strip's other
 terrain tiles the bake reads the footer alone, and the whole tile only when it
 writes the tile's header again.
@@ -141,33 +140,29 @@ Keep the area definition available for the display name and grid selection.
   needing graph nodes and original feature identifiers. To include the optional
   eleventh layer, enable the types in `[infrastructure]`. A comma-separated
   `--layers` restricts the bake. Identifiers and dataset lists are side files.
-- The city, terrain and join reports hold the reference's keys and values: a
-  report of a native bake equals the reference's for the same inputs and
-  settings but for `tool.name` and the run's own figures (times, memory peaks
-  and the geodesic check of span boundaries), the fields
-  `tools/compare_bakes.py` leaves out. The figures count what the reference
-  counts the way it counts it: whole features once, by the chunk that first
+- The city, terrain and join reports of two bakes of the same inputs and
+  settings are equal but for the run's own figures (times, memory peaks and the
+  geodesic check of span boundaries), the fields `citybake-dev compare` leaves
+  out. The figures count whole features once, by the chunk that first
   writes them (a building, a point or an infrastructure feature by every chunk
   that writes it), the labels of every raw row read, the height figures and,
   with `graph = true`, the road graph figures of each chunk's network, and the
   elevation tiles each sampling decodes. `--trace-memory` adds the working set
-  peak under `memory`. Windows counters include the host in a game. Python
-  allocator tracing does not apply to Rust.
+  peak under `memory`. Windows counters include the host in a game.
 - `load <path>` writes binary Parquet to stdout. It checks the map version,
   coordinate system, extent, block grid, required column types, group ranges
   and checksums, and decodes a city file whole with the checks of the
-  reference reader (below). It accepts empty city tiles. Use `dump` to print
+  reader (below). It accepts empty city tiles. Use `dump` to print
   geometry or terrain samples.
 - `join` verifies the layer and per-layer index of every source and ID,
   checks the tool version and compares point tiles with their set descriptor.
   A cut end left at the area's border keeps the anchor its tile's `cut_anchors`
-  gives it, as the reference does, so an anchor in another area's tile of the
+  gives it, so an anchor in another area's tile of the
   strip stays in the joined file. Of a line's pieces at the same distance, the
   one that goes on from the row at a cut comes first. A grid area whose strip
   lacks a terrain tile of its outline has its city joined alone, whatever the
   grid's `set.json` says. With `[output] join`, a `format.block_m` that is not
-  a whole number of tile edges stops the settings when they are read, with the
-  reference's message.
+  a whole number of tile edges stops the settings when they are read.
   Rebuild damaged tiles from the original fetch before retrying a join.
 
 ## Downloads, planning and the panel
@@ -286,8 +281,8 @@ and decoded rows. Points are absolute integers in header units. Sidecar IDs
 and sources are separate. The same function decodes tiles during a city join.
 
 The city reader of the native crate and of the [reader package](../reader/README.md)
-refuses every city file that the reference reader (`src/citymap/reader.py`)
-refuses, with its message and the row group where the fault lies: the
+refuses every city file that breaks the format, with the format's message and the
+row group where the fault lies: the
 header (a tile's `tile`, a joined file's `tile_grid`, the shapes of
 `cut_anchors` and `anchorless_rows`), the order of the row groups, part
 roles, a first vertex away from the feature's origin, the line piece and
@@ -308,8 +303,7 @@ MapTile tile = await MapReader.ReadAsync(path, MapLayers.Segments | MapLayers.He
 order of the segment rows; [prepared game maps](game-map-data.md#read-tiles-in-a-game)
 shows how a game pairs them with the rows.
 The reader reads a city file whose `line_key` or `piece_start_dm` column is
-stored as signed integers of the same width, as the reference reader does (the
-same bits), and a file holding a row group of 0 rows. A pinned snapshot compares
+stored as signed integers of the same width (the same bits), and a file holding a row group of 0 rows. A pinned snapshot compares
 the numbers of a tile's header with those of its manifest by value, so a tile
 edge written `1000` in one and `1000.0` in the other agrees.
 
@@ -323,13 +317,13 @@ native hosts that already own a worker pool.
 
 ## Implementation and operating limits
 
-Rust hands batches to the same Parquet library as the Python reference through
-the Arrow C Data Interface. The build compiles the small adapter in
+Rust hands batches to the Parquet library of Arrow C++ through the Arrow C Data
+Interface. The build compiles the small adapter in
 `native/arrow_bridge.cpp`. Its input buffers are shared with Rust. The final
 file is copied into a Rust-owned buffer before the native writer is released.
 The map writer records CRCs over the stored groups, with statistics on each page.
-Source tables use dictionary encoding. Both engines write `citybake` into
-distributable files. Native run reports identify the backend as `citybake-native`.
+Source tables use dictionary encoding. The baker writes `citybake` into
+distributable files; run reports identify the tool as `citybake-native`.
 
 `citybake-dev compare <folder A> <folder B>` compares two baked folders: every
 file by SHA-256 and the reports as JSON, the run's own figures left out. See the
@@ -338,19 +332,18 @@ file by SHA-256 and the reports as JSON, the run's own figures left out. See the
 The native reader projects only required Parquet columns and skips raw row
 groups outside the chunk's read box. The read box is the box in degrees of the
 border of the chunk's tiles, for segments widened by `tiles.margin_m`, then by
-10 m for every type, as the reference reads, with the border taken at points at
+10 m for every type, with the border taken at points at
 most 100 m apart, as the fetch takes its region. The box of the rectangle's four
 corners would end short of its edge on the side of the pole: by about 20 m for
 a chunk 32 km wide at 45° N, more than the 10 m margin (computed). The check
 that the fetch covers the tiles and margin uses the same box. A header's `box`
 stays the box of the four corners. The reader verifies manifest SHA-256 values.
-The projection follows the Python scalar arithmetic and operation order.
+The projection uses the project's own arithmetic in a fixed operation order.
 GEOS handles polygon repair and union. Integer clipping protects shared edges.
 A spatial index restricts deck crossing tests, and the road solver operates on
 the network before cutting. Where a deck edge and a lower edge lie along one
-line, the crossing is the first coordinate of their GEOS intersection, as the
-reference takes it; parallel edges apart do not cross. Segments follow the
-reference's rules: `[heights]` asks more than 0 only of the grades and
+line, the crossing is the first coordinate of their GEOS intersection; parallel
+edges apart do not cross. Segments follow these rules: `[heights]` asks more than 0 only of the grades and
 `reach_m` (so `low_bridge_m = 0` bakes); a line counts as light for the height
 rules when its deck is thinner than `deck_thickness_m`; a segment whose
 geometry is not one line is dropped, and so is a rule whose `between` is not a
@@ -358,7 +351,7 @@ pair of numbers; a segment is a link where its subclass is not given and any
 road flag entry lists `is_link`; the distance of an added knee or hump is
 rounded to six decimals before its vertex is placed. The bake cases `light`,
 `lowbridge`, `parts`, `stretch`, `links`, `hump` and `loop` bake each of them.
-The other layers follow the reference's rules too: of a crossing's
+The other layers follow these rules: of a crossing's
 `crossing:markings`, `crossing` and `crossing_ref`, the first with a value
 decides, an unlisted value included (`crossing:markings` maps exact values, a
 `zebra:`, `ladder:` or `lines:` value to its family, anything else to "other";
@@ -371,20 +364,19 @@ unsimplified form only when nothing is left). The bake cases `markings`,
 `firstset`, `pieces`, `bowtie` and `split` bake each of them. An area's outline
 in grid mode is cut at each strip's meridians before points are added along its
 edges; the test `outline_across_strips` counts the tiles listed for an outline
-1 000 km long across three strips. A tile counts, as in the reference, when the
+1 000 km long across three strips. A tile counts when the
 interior of the outline's part rounded to units meets the interior of its square
 (DE-9IM `T********`), so a part that rounds to a line inside a tile counts it
-(the case `outline-line`). A strip whose part holds no tile is left out, as the
-reference leaves it out (`outline-sliver`: a tip that crosses a meridian by 1e-7°
+(the case `outline-line`). A strip whose part holds no tile is left out
+(`outline-sliver`: a tip that crosses a meridian by 1e-7°
 and rounds to a point on a tile edge). An outline that meets no tile stops the
-bake with the reference's message, `area <name>: its outline meets no tile`
+bake with the message `area <name>: its outline meets no tile`
 (`point_without_tile`). The reader stops, naming the raw file and the column, when a
 column it reads has an Arrow type it does not read (`large_text`). The settings in a
-file's header are built field by field as the reference's `header_dict`
-builds them: a key the bake does not read is not written, and the
+file's header are built field by field: a key the bake does not read is not written, and the
 infrastructure types appear once each, in the order of the type table.
 Before cutting, a coordinate at or beyond 2^29 units from the system's origin
-stops the bake with the reference's message, and no tile is written. The class
+stops the bake, and no tile is written. The class
 codes have one table, `native/classes.json`.
 
 One worker is the default. More workers can keep several chunks in memory.
@@ -397,8 +389,7 @@ of blocks at a time from the tiles that touch it, five bytes per point of that
 row, and encodes its blocks before the next; the joined file has no limit on
 its points. Joined 10 001 by 10 001 points from two tiles at opposite corners,
 with blocks of 2 000 m and points 5 m apart, the native join peaked at 61 MiB
-of working set in 7.8 s and the reference at 196 MiB in 10.0 s (this machine,
-`terrain_parity.py large`). A full-file load retains the file until release and
+of working set in 7.8 s (this machine). A full-file load retains the file until release and
 the managed copy requires additional memory. For streaming, load individual
 tiles and release them promptly.
 
@@ -438,14 +429,14 @@ alone and all four together, and compares what the browser reader and the
 reader crate's `extras_dump` example read. Both build their fixture themselves
 with `citybake-dev fixture-demo <folder>` (a synthetic release and a demo area,
 in a temporary folder of their own). Run them from the repository root, with
-the program in `CITYBAKE_EXE` (default `target/release/citybake-rs.exe`), the
+the program in `CITYBAKE_EXE` (default `target/release/citybake.exe`), the
 developer program in `CITYBAKE_DEV` (default `target/release/citybake-dev.exe`;
 both need the environment script for their libraries, or the package's DLLs
 beside them) and, for the second, the reader crate's examples built
 (`cargo build --release --examples --manifest-path reader/Cargo.toml`):
 
 ```powershell
-$env:CITYBAKE_EXE = "dist/citybake/citybake-rs.exe"
+$env:CITYBAKE_EXE = "dist/citybake/citybake.exe"
 node --test native/tests/verification.test.mjs native/tests/observations.test.mjs
 ```
 
@@ -456,7 +447,7 @@ configurations, comparison commands and platform limits.
 
 `cargo test --workspace --locked --release` runs every test of the baker and of `devkit/`,
 and `cargo test --locked --release --manifest-path reader/Cargo.toml` those of the reader
-crate, from the repository root; none needs Python. Their inputs are generated by
+crate, from the repository root. Their inputs are generated by
 `devkit/`: synthetic Overture releases written in metres from an anchor, elevation tiles
 (GSI PNG, Terrarium lossless WebP, a PMTiles coverage index), area and settings files and a
 synthetic Natural Earth outline. The tests:

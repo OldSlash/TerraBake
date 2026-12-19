@@ -33,7 +33,7 @@ function square (i0, i1, j0, j1) {
   return out
 }
 
-// The page Python's http.server writes for a folder: one link per entry.
+// The page a static file server writes for a folder: one link per entry.
 function listingOf (names) {
   return readListing(['<ul>', ...names.map(n => `<li><a href="${encodeURIComponent(n)}">${n}</a></li>`), '</ul>'].join('\n'))
 }

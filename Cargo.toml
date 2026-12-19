@@ -10,7 +10,7 @@ name = "citybake-native"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-default-run = "citybake-rs"
+default-run = "citybake"
 
 [lib]
 name = "citybake_native"
@@ -18,7 +18,7 @@ path = "native/lib.rs"
 crate-type = ["cdylib", "rlib"]
 
 [[bin]]
-name = "citybake-rs"
+name = "citybake"
 path = "native/main.rs"
 
 [dependencies]

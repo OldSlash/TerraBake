@@ -14,7 +14,7 @@ if ($Reader) {
 $product = if ($Desktop) {
     @("target/release/worldmaps_client.dll")
 } else {
-    @("target/release/citybake_native.dll", "target/release/citybake-rs.exe",
+    @("target/release/citybake_native.dll", "target/release/citybake.exe",
         "native/citybake.h", "native/unity/CityBake.cs", "native/USAGE.md")
 }
 foreach ($file in @($product) + @("bake.toml", "terrain.toml",

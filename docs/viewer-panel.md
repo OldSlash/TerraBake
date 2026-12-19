@@ -90,7 +90,7 @@ tiles. Use **Point** for the five-step city and terrain workflow.
     refusal of the server goes on the field of each path it names, a row's on its table, and
     each rule is shown beside the fields it ties. The Node tests run on
     `testdata/viewer/settings.json`, the server's answer for the shipped files, which a
-    Python test keeps equal to it (`tests/viewer_fixture.py` writes it again).
+    test of the native panel keeps equal to it (`native/panel/config.rs`).
   - `basemap.js`: the base map (see [bake-server.md](bake-server.md#base-map)) on a 2D
     canvas in Web Mercator, drawn from Natural Earth's GeoJSON that the command line
     fetched once (`citybake fetch-basemap`): no map service sees the places looked at,

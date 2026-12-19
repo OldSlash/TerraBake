@@ -235,24 +235,6 @@ time.
 - **WHEN** the report of Tokyo's set is read
 - **THEN** it gives the estimate of about 0.37 GB and 74 s beside the measured peak and time
 
-### Requirement: Python allocations traced on request
-
-`citybake bake` and `citybake join` SHALL trace Python's allocations only when run with
-`--trace-memory`, and their reports SHALL then also give the tracer's peak for the run
-and, for a tile set, for each chunk. A bake with `[output] join` SHALL pass the flag on to
-its join. Tracing SHALL NOT change any byte of any file the commands write but the report.
-
-#### Scenario: Traced bake
-
-- **WHEN** Tokyo's point set is baked once with `--trace-memory` and once without
-- **THEN** every tile, side file, `set.json` and the notice have the same SHA-256 in both
-  sets, and only the traced report gives the tracer's peaks
-
-#### Scenario: Joined in the bake
-
-- **WHEN** an area is baked with `[output] join = true` and `--trace-memory`
-- **THEN** the joined file's report gives the tracer's peak of the join
-
 ### Requirement: Graph figures
 
 With the graph on, the report of a set SHALL give the nodes, the node references in the

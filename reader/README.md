@@ -9,7 +9,7 @@ cargo build --release --locked --manifest-path reader/Cargo.toml
 
 The reader builds into its own folder, `reader/target/`, where the packaging script takes it from. Built into the root `target/`, its copies of the shared crates stop the next build of the native crate there.
 
-Copy the resulting dist/reader package to the host. Keep the notices with the package. The full citybake distribution remains the choice for baking and whole-file verification. The reader needs no data services, Python, DuckDB, GEOS or Arrow C++ DLLs.
+Copy the resulting dist/reader package to the host. Keep the notices with the package. The full citybake distribution remains the choice for baking and whole-file verification. The reader needs no data services, DuckDB, GEOS or Arrow C++ DLLs.
 
 The C interface uses caller-owned input spans and job-owned immutable results. On success use wm_size and wm_copy before wm_release. Failure data is UTF-8. Cancellation is cooperative. Wait for every job before unloading. The four leading little-endian doubles give unit in metres, longitude and latitude of origin, then projection scale. Seven arrays follow. Each has a signed 32-bit element count and that many 32-bit integers. They hold verified group indices, features, parts (role and first point), interleaved XY, four-value spans, graph (vertex and node) pairs and heights. Each feature has 21 entries in this order.
 
@@ -22,7 +22,7 @@ Offsets count records, except heights which count values. Use the next record or
 
 ## What the reader refuses
 
-The reader refuses a city file that the format's reference reader refuses, with the reference's message, naming the row group (`row group 3 (layer segments, block 0): …`) where the fault lies in one. It checks the header (coordinate system, extent, block grid, a tile's `tile` and a joined file's `tile_grid`, the shapes of `cut_anchors` and `anchorless_rows`), the order of the row groups (layers ascending, never the same layer and block twice in a row), and in every row it decodes the part sizes and roles (rings in every layer, lines and points in infrastructure, one kind of geometry per row), the first vertex at the feature's origin, the line piece columns (all four or none, a key and a distance null together), the road graph's columns (both or neither, nodes inside the feature and ascending, numbers first appearing as 0, 1, 2), spans and heights. When the segment layer is read, `cut_anchors` must hold one anchor per cut end off the ground and `anchorless_rows` must name segment rows with one cut end. A selective read checks the header and the layers it returns. Rows of a layer code the reader does not know are skipped, and a layer is read without the columns it does not need.
+The reader refuses a city file that breaks the format, with the format's message for the fault, naming the row group (`row group 3 (layer segments, block 0): …`) where the fault lies in one. It checks the header (coordinate system, extent, block grid, a tile's `tile` and a joined file's `tile_grid`, the shapes of `cut_anchors` and `anchorless_rows`), the order of the row groups (layers ascending, never the same layer and block twice in a row), and in every row it decodes the part sizes and roles (rings in every layer, lines and points in infrastructure, one kind of geometry per row), the first vertex at the feature's origin, the line piece columns (all four or none, a key and a distance null together), the road graph's columns (both or neither, nodes inside the feature and ascending, numbers first appearing as 0, 1, 2), spans and heights. When the segment layer is read, `cut_anchors` must hold one anchor per cut end off the ground and `anchorless_rows` must name segment rows with one cut end. A selective read checks the header and the layers it returns. Rows of a layer code the reader does not know are skipped, and a layer is read without the columns it does not need.
 
 ## Header facts
 
@@ -54,7 +54,7 @@ MapTile tile = await MapReader.ReadAsync(path, MapLayers.Segments, token);
 // Access Unity objects here, after awaiting on the Unity context.
 ```
 
-The managed example and ABI test are in native/tests. Run native/tests/reader_reference.py with target/reader-cases as the output path before running them.
+The managed example and ABI test are in native/tests. They read the files they are given, for example the fixtures that `citybake-dev fixtures target/reader-cases` writes.
 
 The static reverse P/Invoke callback only signals completion. The adapter copies and decodes the data on the task scheduler and releases the native handle before returning the managed tile. Avoid synchronous waits on the Unity main thread.
 
@@ -69,7 +69,7 @@ try { await pending; } catch (OperationCanceledException) { }
 
 Every job of this DLL reads, so a read never waits for a bake of the baker's DLL. In the baker's DLL, `load`, `dump`, `stats`, `inspect` and `serve` run beside a bake; a second writer is refused.
 
-The reader reads `line_key` and `piece_start_dm` columns stored as signed integers of the same width (the same bits, as the reference reader reads them) and a file holding a row group of 0 rows. A pinned snapshot compares the numbers of a tile's header with those of its manifest by value: `1000` and `1000.0` agree.
+The reader reads `line_key` and `piece_start_dm` columns stored as signed integers of the same width (the same bits) and a file holding a row group of 0 rows. A pinned snapshot compares the numbers of a tile's header with those of its manifest by value: `1000` and `1000.0` agree.
 
 ## Optional companions and snapshots
 

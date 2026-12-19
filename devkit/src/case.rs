@@ -15,14 +15,14 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
-/// Run the native baker in this process: `args` as `citybake-rs` takes them, without the
+/// Run the native baker in this process: `args` as `citybake` takes them, without the
 /// program's name. Its result, or its error as the program prints it.
 pub fn native<I, S>(args: I) -> Result<Vec<u8>>
 where
     I: IntoIterator<Item = S>,
     S: Into<OsString>,
 {
-    let argv: Vec<OsString> = std::iter::once(OsString::from("citybake-rs"))
+    let argv: Vec<OsString> = std::iter::once(OsString::from("citybake"))
         .chain(args.into_iter().map(Into::into))
         .collect();
     let parsed = Args::try_parse_from(&argv).map_err(|e| anyhow!("{e}"))?;

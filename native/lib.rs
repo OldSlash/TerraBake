@@ -88,7 +88,7 @@ pub mod dev {
 
 #[derive(Parser, Debug, Clone)]
 #[command(
-    name = "citybake-rs",
+    name = "citybake",
     version,
     about = "Fetch, plan, bake, inspect and serve city and terrain maps",
     after_help = "Area commands accept one or more area names or --all.\n\
@@ -526,8 +526,8 @@ pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
                 "join" => join::run(args, &s, &name, cancel),
                 _ => bail!("unknown command"),
             })
-            // a stop that gives the reference's whole message keeps it as it is, and an outline
-            // that meets no tile is told in the reference's words
+            // a stop that gives its whole message keeps it as it is, and an outline that meets
+            // no tile is told in the words of `NoTile`
             .map_err(|e| {
                 if e.is::<terrain::Stop>() {
                     e

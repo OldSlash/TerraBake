@@ -1,8 +1,8 @@
 use super::*;
 use rayon::prelude::*;
 use std::{io::Write, time::Instant};
-/// The settings a city file's header holds, built field by field from the validated settings
-/// as the reference's `header_dict` builds them, so that a key the bake does not read, or
+/// The settings a city file's header holds, built field by field from the validated settings,
+/// so that a key the bake does not read, or
 /// another order of the infrastructure types, does not change a byte. `[tolerance_m]`,
 /// `[green]`, `[heights]` and `[walls]` are copied whole: validation refuses an unknown key
 /// of them and fills every key left out.
@@ -41,7 +41,7 @@ pub fn header_settings(s: &Value) -> Value {
         out["segments"]["graph"] = json!(true);
     }
     // named only when types are chosen; each type once, in the order of the type table,
-    // which is alphabetical (`citymap.schema.INFRASTRUCTURE_TYPES`)
+    // which is alphabetical
     let types: BTreeSet<&str> = s["infrastructure"]["types"]
         .as_array()
         .into_iter()
@@ -56,9 +56,9 @@ pub fn header_settings(s: &Value) -> Value {
     }
     out
 }
-/// The settings as a set's report gives them, as the reference's `as_dict` builds them: the
-/// header's settings with `[tiles]`, `[output]` and `[extras]`; a field only this baker
-/// bakes is named only when on.
+/// The settings as a set's report gives them: the
+/// header's settings with `[tiles]`, `[output]` and `[extras]`; each of the last four
+/// optional fields of `[extras]` is named only when on.
 pub fn report_settings(header: &Value, s: &Value) -> Value {
     const EXTRAS: [&str; 9] = [
         "street_names",
@@ -92,7 +92,7 @@ pub fn report_settings(header: &Value, s: &Value) -> Value {
     );
     out
 }
-/// The area's outline as the reference's set report records it: an area of tiles as its
+/// The area's outline as the set report records it: an area of tiles as its
 /// tiles, any other as its anchor, size or polygon and its box.
 pub fn outline_record(area: &Value) -> Value {
     if !area["tiles"].is_null() {

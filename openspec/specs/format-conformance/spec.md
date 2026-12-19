@@ -11,13 +11,13 @@ agree on every file.
 ### Requirement: Independent reader
 
 The repository SHALL hold a second reader of the city file in JavaScript, in the viewer's
-folder, written from the format specification and sharing no code with the Python
-packages. It SHALL run unchanged in a browser and under Node.
+folder, written from the format specification and sharing no code with the native crates.
+It SHALL run unchanged in a browser and under Node.
 
 #### Scenario: No shared code
 
 - **WHEN** the viewer's folder is searched for imports
-- **THEN** nothing in it imports from `src/`
+- **THEN** nothing in it imports from outside `viewer/`
 
 #### Scenario: Same module in both places
 
@@ -26,7 +26,7 @@ packages. It SHALL run unchanged in a browser and under Node.
 
 ### Requirement: Both readers print the canonical dump
 
-The Python side SHALL print the canonical dump with `citybake dump <file>`, and the
+The native side SHALL print the canonical dump with `citybake dump <file>`, and the
 JavaScript side with `node viewer/tools/dump.mjs <file>`.
 
 #### Scenario: Dump to standard output
@@ -88,7 +88,7 @@ two dumps differ, naming the file and the first differing line.
 ### Requirement: Independent reader of terrain files
 
 The viewer's folder SHALL hold a reader of the terrain file in JavaScript, written from
-the terrain format specification and sharing no code with the Python packages, running
+the terrain format specification and sharing no code with the native crates, running
 unchanged in a browser and under Node.
 
 #### Scenario: Terrain file read under Node
@@ -139,12 +139,12 @@ both readers and fail when the dumps differ, naming the file and the first diffe
 
 #### Scenario: Baked terrain files checked
 
-- **WHEN** `data/baked/` holds terrain files and `pytest` runs
+- **WHEN** `data/baked/` holds terrain files and `cargo test` runs
 - **THEN** each of them is dumped by both readers and the dumps are compared
 
 #### Scenario: Terrain tiles checked
 
-- **WHEN** `data/baked/kamikochi/tiles/` holds terrain tiles and `pytest` runs
+- **WHEN** `data/baked/kamikochi/tiles/` holds terrain tiles and `cargo test` runs
 - **THEN** each terrain tile there is dumped by both readers and the dumps are compared
 
 ### Requirement: Golden tile files
@@ -230,7 +230,7 @@ difference SHALL fail the test, naming the tiles and the point.
 #### Scenario: Baked set checked
 
 - **WHEN** `data/baked/` holds Kamikōchi's terrain set and its joined terrain file and
-  `pytest` runs
+  `cargo test` runs
 - **THEN** every shared border of the set and every tile against the joined grid is
   compared, and the test passes
 
@@ -312,7 +312,7 @@ test, naming the tiles and the anchor.
 
 #### Scenario: Baked set checked
 
-- **WHEN** `data/baked/` holds Tokyo's city and terrain set and `pytest` runs
+- **WHEN** `data/baked/` holds Tokyo's city and terrain set and `cargo test` runs
 - **THEN** every anchor of every tile is checked against its terrain tile, against the
   terrain tile that holds it and against the line through the set, and the test passes
 

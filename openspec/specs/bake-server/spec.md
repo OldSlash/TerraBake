@@ -33,14 +33,16 @@ start, naming it, with exit code 2.
 
 ### Requirement: Files served as the standard server serves them
 
-Outside `/api/`, the server SHALL answer every request as `python -m http.server` at the
-repository root answers it: the same files, the same folder listings, the same status
-codes, so that the viewer works the same under both.
+Outside `/api/`, the server SHALL answer every request as a static file server at the
+repository root: a file's bytes, a folder's listing as an HTML page with one link per entry,
+the form the viewer reads, and 404 for a path that does not exist, so that the viewer works
+the same under it and under any static file server.
 
 #### Scenario: Folder listing
 
-- **WHEN** `/data/baked/` is asked of both servers over the same folder
-- **THEN** both answer with the same listing, and the viewer lists the same maps
+- **WHEN** `/data/baked/` is asked of the server
+- **THEN** its listing links every file and folder in `data/baked/`, and the viewer lists
+  the maps among them
 
 #### Scenario: Screenshots unchanged
 

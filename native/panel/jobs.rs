@@ -301,7 +301,7 @@ impl Queue {
                 }
                 argv.extend(config::option_args(&p.options, step));
                 let command = format!(
-                    "citybake-rs {}",
+                    "citybake {}",
                     argv.iter()
                         .map(|s| if s.contains(' ') {
                             format!("\"{s}\"")
@@ -370,7 +370,7 @@ impl Task {
             save(&self.folder, &self.record)?;
             let clock = Instant::now();
             let start = SystemTime::now();
-            let res = Args::try_parse_from(std::iter::once("citybake-rs".to_owned()).chain(argv))
+            let res = Args::try_parse_from(std::iter::once("citybake".to_owned()).chain(argv))
                 .map_err(|e| anyhow::anyhow!(e.to_string()))
                 .and_then(|a| {
                     if a.command != "world" {

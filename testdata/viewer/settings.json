@@ -1392,7 +1392,7 @@
     "flag": "--workers",
     "kind": "whole",
     "default": 1,
-    "help": "chunks baked at once in separate processes; the files do not change",
+    "help": "chunks baked concurrently by native workers",
     "choices": [],
     "minimum": 1,
     "may_be_none": false
@@ -1402,7 +1402,7 @@
     "flag": "--trace-memory",
     "kind": "bool",
     "default": false,
-    "help": "trace Python's allocations for the report (several times slower)",
+    "help": "record the process peak working set",
     "choices": [],
     "minimum": null,
     "may_be_none": false
@@ -1425,7 +1425,7 @@
     "flag": "--trace-memory",
     "kind": "bool",
     "default": false,
-    "help": "trace Python's allocations for the report (several times slower)",
+    "help": "record the process peak working set",
     "choices": [],
     "minimum": null,
     "may_be_none": false

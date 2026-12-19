@@ -1,6 +1,6 @@
 # The world plan and run
 
-`citybake world plan` and `citybake world run` (`citybake_cli.world`) bake grid tiles of
+`citybake world plan` and `citybake world run` (`native/world.rs`) bake grid tiles of
 large parts of the world, up to all of its land, into one grid folder. The raw data of a
 whole release does not fit on the disk beside the output, and a run of days must survive a
 stop, so the tiles are grouped into pieces that are fetched, baked and cleared one at a
@@ -24,7 +24,7 @@ time, and each piece is baked in steps placed in the grid as they are done.
 The native panel ships `viewer/world-land.bin`, generated from the three
 Natural Earth 5.1.2 layers listed below. To rebuild it from a directory
 containing the unmodified GeoJSON files, run
-`./.venv/Scripts/python.exe tools/world_mask.py PATH` from the repository root.
+`citybake-dev mask PATH` from the repository root.
 The generator verifies input digests, intersects land and island cells with
 the configured coast margin and removes cells meeting excluded countries
 unless they also meet an included country. The bitmap is fixed at build time.
@@ -57,7 +57,7 @@ and the [regional API](native.md#interactive-world-api).
   the cell grid. `#` starts a comment. A line of neither form stops the command, naming the
   file, the line number and the line.
 - **Tiles.** Per strip, the tiles that meet the union of the strip's cells
-  (`citybake.tiles.grid.tiles_of_outline`); a cell never crosses a strip's meridians.
+  (`native/grid.rs`); a cell never crosses a strip's meridians.
 - **The release.** `--release ID`, else the newest the catalogue names. The plan writes
   `catalog.json` naming it, and every fetch of the run takes the plan's release, so a
   release that appears during a run of days is not taken.
@@ -104,7 +104,7 @@ and the [regional API](native.md#interactive-world-api).
   fetched into `data/world/raw/<piece>/<release>/` unless a complete fetch of the release
   is there (a stopped fetch leaves only a partial folder, which the next fetch removes);
   then its missing tiles are baked step by step: the piece's tiles in the bake's chunks,
-  `chunks_per_step` chunks a step, each step a grid bake (`citybake_cli.tile_bake.bake_area`)
+  `chunks_per_step` chunks a step, each step a grid bake
   of an area of the step's missing tiles, whose report goes to
   `<grid>/<piece>-s<step>.report.json`. When every tile is done, `data/world/raw/<piece>/`
   is removed (unless `--keep-raw`) and the marker written. The run removes no other file.
@@ -133,10 +133,10 @@ and the [regional API](native.md#interactive-world-api).
 
 ## The seams check
 
-`tools/check_seams.py <grid folder>` checks every border two tiles of a strip share: a cut
+`citybake-dev seams <grid folder>` checks every border two tiles of a strip share: a cut
 end of a line in one tile meets a cut end of the same line at the same point in the
 neighbour, and the anchors stored in both headers (`cut_anchors`, `anchorless_rows`) equal
-those the lines of the strip's tiles give joined (`citybake.tiles.seams.resolve`). It
+those the lines of the strip's tiles give joined (`native/lines.rs`). It
 covers the layers `segments`, `water_lines` and `walls`, reading only those layers and the
 piece columns, tile row after tile row: a meeting point is checked once every tile touching
 it is read, and a line's pieces are resolved and dropped once no cut end of theirs waits on
@@ -192,7 +192,7 @@ tiles, chunk 4, 12 chunks a step, release 2026-11-18.0, on this machine.
   took 13.08 ms on a first pass and 6.73 ms on a second, over 400 tiles chosen at random of
   the 45 436; at the second rate a check of every tile takes 306 s (computed), the cost a
   start would pay without the markers, and that of `--recheck` of the whole plan (estimate).
-- **Seams** (`tools/check_seams.py`, 157 s): 87 295 borders, 7 154 open, 60 345 cut ends off
+- **Seams** (the seams check, measured with its earlier script, 157 s): 87 295 borders, 7 154 open, 60 345 cut ends off
   the ground with their anchors equal; one failing border: in strip 139 at 139.5° E,
   36.09° N, a deck's line crosses the border of tiles −1_998 and 0_998 at points 0.9 m
   apart in the two tiles.

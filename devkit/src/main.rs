@@ -1,5 +1,5 @@
 //! `citybake-dev`: the developer program of the native baker. It is built beside
-//! `citybake-rs` and never packaged.
+//! `citybake` and never packaged.
 use anyhow::{Result, bail};
 use citybake_native::{Args, run};
 use clap::Parser;
@@ -8,7 +8,7 @@ use std::{ffi::OsString, io::Write, path::PathBuf, process::ExitCode, sync::atom
 const USAGE: &str = "usage: citybake-dev <command> [arguments]
 
 commands:
-  native <arguments>          run the native baker in this process, as citybake-rs does
+  native <arguments>          run the native baker in this process, as citybake does
   fixtures <folder>           write the committed fixtures of testdata/ into <folder>
   release rich|demo <folder>  write a synthetic Overture release into <folder>
   elevation-tiles <folder>    write the synthetic elevation tiles of the terrain cases
@@ -160,7 +160,7 @@ fn fixtures(rest: &[OsString]) -> Result<ExitCode> {
 
 /// What `native/main.rs` does: parse the baker's arguments, run them, print the result.
 fn native(rest: Vec<OsString>) -> ExitCode {
-    let args = Args::parse_from(std::iter::once(OsString::from("citybake-rs")).chain(rest));
+    let args = Args::parse_from(std::iter::once(OsString::from("citybake")).chain(rest));
     match run(&args, &AtomicBool::new(false)) {
         Ok(data) => {
             if let Err(e) = std::io::stdout().lock().write_all(&data) {
@@ -171,9 +171,9 @@ fn native(rest: Vec<OsString>) -> ExitCode {
         }
         Err(e) => {
             if args.debug {
-                eprintln!("citybake-rs: {e:?}");
+                eprintln!("citybake: {e:?}");
             } else {
-                eprintln!("citybake-rs: {e:#}");
+                eprintln!("citybake: {e:#}");
             }
             ExitCode::from(1)
         }

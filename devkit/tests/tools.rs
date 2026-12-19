@@ -427,7 +427,7 @@ fn two_terrain_sets_differing_in_one_height() -> Result<()> {
 
 /// Run the native baker in this process.
 fn native(args: &[String]) -> Result<Vec<u8>> {
-    let argv = std::iter::once("citybake-rs".to_owned()).chain(args.iter().cloned());
+    let argv = std::iter::once("citybake".to_owned()).chain(args.iter().cloned());
     let parsed = Args::try_parse_from(argv).map_err(|e| anyhow!("{e}"))?;
     run(&parsed, &AtomicBool::new(false)).map_err(|e| anyhow!("{e:#}"))
 }

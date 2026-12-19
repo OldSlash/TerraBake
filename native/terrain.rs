@@ -10,7 +10,7 @@ use arrow_schema::{DataType as D, Field};
 use pipeline::*;
 use std::{collections::VecDeque, io::Cursor, sync::Arc};
 
-const SOURCES: &str = include_str!("../src/citybake_cli/terrain_sources.toml");
+const SOURCES: &str = include_str!("../resources/terrain_sources.toml");
 type Sample = (i32, i8);
 fn decode(path: &Path, gsi: bool) -> Result<Vec<f32>> {
     let data = fs::read(path)?;
@@ -76,8 +76,8 @@ impl std::fmt::Display for NotCovered {
     }
 }
 impl std::error::Error for NotCovered {}
-/// A stop whose message is the reference's whole message, the native program named in its
-/// instructions: no area name is put before it.
+/// A stop whose message is whole, the program named in its instructions: no area name is put
+/// before it.
 #[derive(Debug)]
 pub struct Stop(pub String);
 impl std::fmt::Display for Stop {
@@ -89,19 +89,19 @@ impl std::error::Error for Stop {}
 /// The error a bake gives for a grid point past its fetch, naming the command to run.
 fn reach(e: &NotCovered, folder: &Path) -> anyhow::Error {
     Stop(format!(
-        "the tiles reach past the terrain fetch in {} ({e}); run `citybake-rs fetch-terrain <area> --force`",
+        "the tiles reach past the terrain fetch in {} ({e}); run `citybake fetch-terrain <area> --force`",
         folder.display()
     ))
     .into()
 }
 /// The latitude past which Web Mercator tiles hold no more rows; a point beyond it takes the
-/// tiles' first or last row, as the reference clips it.
+/// tiles' first or last row.
 const MAX_LATITUDE: f64 = 85.0511287798066;
-/// The reference's note on the sources of a Mapterhorn point, in each entry of a report's
+/// The note on the sources of a Mapterhorn point, in each entry of a report's
 /// `finer_than_data`.
 const SOURCE_RULE: &str = "a Mapterhorn point takes the finest source its zoom-12 tile lists, so where a fine source covers only part of such a tile the coarse part is not named";
 struct Level {
-    /// The reference's name of the level: `<layer> z<zoom>` for GSI, `mapterhorn z<zoom>`.
+    /// The name of the level: `<layer> z<zoom>` for GSI, `mapterhorn z<zoom>`.
     name: String,
     zoom: i32,
     px: i32,
@@ -120,7 +120,7 @@ impl Level {
         let [i, j] = [x.floor() as i32, y.floor() as i32];
         let (u, v) = (x - i as f64, y - j as f64);
         // a level asked over the whole region stops for any of the four pixels' tiles it did
-        // not ask for, as the reference checks every tile the points read; four pixels in one
+        // not ask for, as every tile the points read is checked; four pixels in one
         // tile (most points) are checked by the loop below
         if self.strict && owner([i, j], self.px) != owner([i + 1, j + 1], self.px) {
             for k in 0..4 {
@@ -190,10 +190,10 @@ impl Level {
         }
     }
 }
-/// The reference's figures of a bake's sampling (`citybake.terrain.sample_points` and its
-/// terrain report): per level the points it gave a height (None for a level no point
-/// reached) and the elevation tiles it decoded, the most tiles of one level held at once,
-/// the anchors' points, the chunks and the borders of two tiles compared.
+/// The figures of a bake's sampling and its terrain report: per level the points it gave a
+/// height (None for a level no point reached) and the elevation tiles it decoded, the most
+/// tiles of one level held at once, the anchors' points, the chunks and the borders of two
+/// tiles compared.
 struct Sampling {
     names: Vec<String>,
     by_level: Vec<Option<usize>>,
@@ -215,12 +215,12 @@ impl Sampling {
             borders: 0,
         }
     }
-    /// One sampling of the points as the reference does it: level by level, finest first,
-    /// while points remain, every tile their pixels read decoded where it is stored; the
-    /// points found counted by level when `count`. None where a level asked over the whole
-    /// region lacks a tile they read (the reference stops that sampling there), else the most
-    /// tiles of one level. Each point comes with the level that gave it a height when the
-    /// bake sampled it already (`NONE` for none), else with `UNKNOWN`, and is sampled here.
+    /// One sampling of the points: level by level, finest first, while points remain, every
+    /// tile their pixels read decoded where it is stored; the points found counted by level
+    /// when `count`. None where a level asked over the whole region lacks a tile they read
+    /// (that sampling stops there), else the most tiles of one level. Each point comes with
+    /// the level that gave it a height when the bake sampled it already (`NONE` for none),
+    /// else with `UNKNOWN`, and is sampled here.
     fn sample(
         &mut self,
         levels: &mut [Level],
@@ -306,7 +306,7 @@ impl Sampling {
 /// A point the bake has not sampled yet, and one no level gave a height.
 const UNKNOWN: u8 = u8::MAX;
 const NONE: u8 = u8::MAX - 1;
-/// A terrain report as the reference writes it (`citybake_cli.terrain_bake`), from the
+/// A terrain report, from the
 /// bake's own report `r`, its sampling figures and the settings of the terrain and the
 /// tiles.
 fn written_report(
@@ -591,7 +591,7 @@ impl Fetch {
             corners: Vec::with_capacity(4),
         })
     }
-    /// The tile the reference names when the grid points of a chunk's tiles reach past the
+    /// The tile the stop names when the grid points of a chunk's tiles reach past the
     /// fetch: level by level, finest first, of the tiles the points still without a height
     /// read, the first in (x, y) order that a level asked over the whole region lacks.
     fn first_uncovered(
@@ -1490,7 +1490,7 @@ Credit line:
         Ok(text)
     }
 }
-/// Stop, as the reference does, when the area has neither city tiles nor a joined city file in
+/// Stop when the area has neither city tiles nor a joined city file in
 /// the output folder: the terrain bake takes the anchors of the city files.
 fn city_files(root: &Path, name: &str, grids: &[(Grid, Vec<Q>)]) -> Result<()> {
     if root.join(format!("{name}.city.parquet")).is_file() {
@@ -1506,12 +1506,12 @@ fn city_files(root: &Path, name: &str, grids: &[(Grid, Vec<Q>)]) -> Result<()> {
         }
     }
     Err(Stop(format!(
-        "area {name}: no city tiles and no joined city file in {}; the terrain bake takes the anchors of the city files: run `citybake-rs bake {name}` first",
+        "area {name}: no city tiles and no joined city file in {}; the terrain bake takes the anchors of the city files: run `citybake bake {name}` first",
         root.display()
     ))
     .into())
 }
-/// A value as Python's `repr` writes it in the reference's messages.
+/// A value as Python's `repr` writes it, the form of the stops' messages.
 fn repr(v: &Value) -> String {
     match v {
         Value::Null => "None".into(),
@@ -1542,7 +1542,7 @@ fn repr(v: &Value) -> String {
         other => canonical::header(other).unwrap_or_default(),
     }
 }
-/// Stop, with the reference's message, when the grid already holds terrain tiles made
+/// Stop when the grid already holds terrain tiles made
 /// otherwise: by another fetch, spacing, height unit, settings or tool, in that order.
 fn check_identity(home: &Path, part: &Value, mine: &[(&str, Value)]) -> Result<()> {
     let only = "the grid holds terrain tiles of one fetch, settings and tool only";
@@ -1593,7 +1593,7 @@ pub fn nearest_equator(south: f64, north: f64) -> f64 {
         south.abs().min(north.abs())
     }
 }
-/// The reference's warning on a spacing finer than the data: what it needs of the fetch and
+/// The warning on a spacing finer than the data: what it needs of the fetch and
 /// the settings.
 struct Finer {
     /// The latitude of the fetched region nearest the equator, where a pixel is largest.
@@ -1688,7 +1688,7 @@ impl Finer {
         }
         out
     }
-    /// One warning line per entry, as the reference prints it.
+    /// One warning line per entry.
     fn lines(&self, area: &str, entries: &[Value]) -> Vec<String> {
         let mut out = vec![];
         for e in entries {
@@ -1710,7 +1710,7 @@ impl Finer {
                     ""
                 };
                 line += &format!(
-                    "; `citybake-rs fetch-terrain {area} --force` would fetch zoom {}{hand}",
+                    "; `citybake fetch-terrain {area} --force` would fetch zoom {}{hand}",
                     e["zoom_now"]
                 );
             } else if e["zoom_by_hand"] == true
@@ -1731,7 +1731,7 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
     let cell = num(&opt["cell_m"])?;
     let unit = num(&opt["height_unit_m"])?;
     let root = args.out();
-    // the city files before the fetch, as the reference looks for them
+    // the city files are looked for before the fetch
     if args.areas_path().join(format!("{name}.toml")).exists() {
         city_files(&root, name, &grids(&area(args, name, &Value::Null)?, s)?)?;
     }
@@ -1826,7 +1826,7 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
             .then(|| Held::new(strip_dir.clone(), k, HashMap::new()));
         // per source, the levels a grid point of it came from (a bit per level)
         let mut found = vec![0u64; all_samples.len()];
-        // the reference's figures of the sampling (`citybake.terrain.sample_points`)
+        // the figures of the sampling
         let mut figures = Sampling::new(&fetch.levels);
         figures.borders = ts
             .iter()
@@ -1836,13 +1836,13 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
             })
             .sum();
         for mut piece in pipeline::chunks(ts, chunk) {
-            // the chunks and their tiles in the reference's order
+            // the chunks and their tiles by row, then column
             piece.sort_by_key(|t| (t[1], t[0]));
             figures.chunks += 1;
             let mut chunk_cells = vec![];
             // the four points of every anchor cell of the chunk, as the tiles sampled them
             let mut anchor_points: Vec<(P, u8)> = vec![];
-            // the chunk's grid of points, as the reference samples it whole: per point its
+            // the chunk's grid of points, sampled whole: per point its
             // position and the level that gave it a height, as the tiles' sampling finds them
             let [lo, hi] = bounds(piece.iter().copied());
             let nx = ((hi[0] - lo[0] + 1) * k + 1) as usize;
@@ -1879,7 +1879,7 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
                                 let Some(here) = e.downcast_ref::<NotCovered>() else {
                                     return Err(e);
                                 };
-                                // the tile the reference names: of the whole chunk's points
+                                // the tile the stop names: of the whole chunk's points
                                 let first = fetch.first_uncovered(g, &piece, k, cell)?;
                                 return Err(reach(first.as_ref().unwrap_or(here), &folder_raw));
                             }
@@ -1976,7 +1976,7 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
                 lengths.push(bytes.len());
                 fs::write(dir.join(stem(t)).with_extension("terrain.parquet"), bytes)?;
             }
-            // the chunk's grid points and its anchors' points as the reference samples them;
+            // the chunk's grid points and its anchors' points;
             // a point of the chunk's rectangle no tile of the area holds sampled here
             for (n, p) in points.iter_mut().enumerate() {
                 if p.1 == UNKNOWN {
@@ -1994,7 +1994,7 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
                     .sample(&mut fetch.levels, anchor_points.clone(), false)?
                     .is_none()
                 {
-                    // the reference samples cell by cell when the fetch misses one
+                    // sampled cell by cell when the fetch misses one
                     for cell_points in anchor_points.chunks(4) {
                         figures.sample(&mut fetch.levels, cell_points.to_vec(), false)?;
                     }
@@ -2053,8 +2053,7 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
         all_active |= active;
         anchors_total += anchors_count;
         anchors_missing += missing;
-        // the elevation tiles decoded add up over the grids of the bake, as the reference's
-        // one fetch counts them
+        // the elevation tiles decoded add up over the grids of the bake, counted as one fetch
         all_figures.add(&figures);
         figures.decoded.clone_from(&all_figures.decoded);
         if g.strip.is_some() {
@@ -2076,9 +2075,9 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
                 &written_report(&part, &figures, &terrain_settings, s, unit, min, max),
             )?;
         }
-        // the reference's warning, once per grid, after its tiles
+        // the warning, once per grid, after its tiles
         for line in finer.lines(name, &finer_entries) {
-            eprintln!("citybake-rs: warning: {line}");
+            eprintln!("citybake: warning: {line}");
         }
     }
     let mut report = make_report(
@@ -2516,7 +2515,7 @@ pub fn join(
         }
         .text()?,
     )?;
-    // the report as the reference's terrain join writes it (`citybake_cli.terrain_join`):
+    // the terrain join's report:
     // the sources coarser than the spacing from the set's report, with the joined counts
     let set_report = home.join(g.folder()).join("terrain.report.json");
     let set_report = if g.strip.is_some() {

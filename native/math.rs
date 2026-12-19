@@ -1,4 +1,5 @@
-//! Scalar equivalents of citybake.ieeemath for finite map coordinates.
+//! The project's own transcendental functions for finite map coordinates, built from the
+//! correctly rounded operations only, so that they give the same bits on every system.
 //! Keep constants and evaluation order aligned, including the low terms.
 #![allow(clippy::approx_constant)]
 const PIO2_1: f64 = 1.5707963267341256;

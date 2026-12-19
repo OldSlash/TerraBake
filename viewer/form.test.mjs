@@ -1,5 +1,6 @@
 // Tests of viewer/form.js on the description of the shipped settings files
-// (testdata/viewer/settings.json, the server's answer, kept equal by a Python test):
+// (testdata/viewer/settings.json, the server's answer, kept equal by a test of the native
+// panel):
 // node --test "viewer/**/*.test.mjs"
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

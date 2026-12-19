@@ -65,12 +65,12 @@ pub fn terrain_schema() -> Arc<Schema> {
     ]))
 }
 
-/// A JSON number that is finite, as the reference reader's `_finite`.
+/// A JSON number that is finite.
 fn finite(v: &Value) -> Option<f64> {
     v.as_f64().filter(|x| x.is_finite())
 }
 
-/// An integer, or a number with an integral value, as the reference reader's `_integral`.
+/// An integer, or a number with an integral value.
 fn integral(v: &Value) -> Option<i128> {
     if let Some(n) = v.as_i64() {
         return Some(n.into());
@@ -256,7 +256,7 @@ fn validate_header(h: &Value, actual: &Schema) -> Result<()> {
             num(&h["unit_m"])? > 0. && h["layers"].is_object(),
             "invalid city header"
         );
-        // The reference reader's order: the tile grid of a joined file, the tile, then the
+        // The order of the checks: the tile grid of a joined file, the tile, then the
         // shapes of the two anchor fields.
         tile_grid(h)?;
         tile(h)?;
@@ -467,7 +467,7 @@ fn infrastructure(roles: &[i8], sizes: &[i32]) -> Result<()> {
     Ok(())
 }
 
-/// Decode row `i` with the checks the reference reader makes of a row: the lists of its
+/// Decode row `i` with the checks the format asks of a row: the lists of its
 /// geometry, the part roles its layer allows, its first vertex at (x0, y0), and the columns
 /// of its layer that the file holds (a column the file lacks is not read): line piece
 /// columns all four or none, a key and a distance null together, the road graph's columns
@@ -585,8 +585,7 @@ pub fn decode(b: &RecordBatch, i: usize) -> Result<Row> {
                     "a line piece has a key without a distance or a distance without a key"
                 );
                 if valid("line_key") {
-                    // As the reference reader: a signed column of the same width holds the
-                    // same bits.
+                    // A signed column of the same width holds the same bits.
                     let signed = |k| {
                         b.column_by_name(k)
                             .map(|c| c.data_type().is_signed_integer())
@@ -663,7 +662,7 @@ pub fn decode(b: &RecordBatch, i: usize) -> Result<Row> {
     Ok(r)
 }
 
-/// Where a row group lies, as the reference reader names it.
+/// Where a row group lies, as the messages name it.
 pub fn place(index: usize, g: &Value) -> String {
     let layer = g["layer"].as_i64().map_or_else(|| "?".into(), layer_name);
     format!("row group {index} (layer {layer}, block {})", g["block"])

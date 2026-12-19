@@ -1,4 +1,4 @@
-//! The field descriptions are data shared with the reference form. Each
+//! The field descriptions are data shared with the viewer's form. Each
 //! request reads current files and overlays the preset, then the request.
 use super::*;
 use std::sync::LazyLock;
@@ -290,10 +290,10 @@ mod tests {
     }
 
     #[test]
-    fn bake_settings_described_as_the_reference_describes_them() -> Result<()> {
-        let reference: Value =
+    fn bake_settings_described_as_the_viewer_fixture_holds_them() -> Result<()> {
+        let fixture: Value =
             serde_json::from_str(include_str!("../../testdata/viewer/settings.json"))?;
-        assert_eq!(bake_texts(&describe()?), bake_texts(&reference));
+        assert_eq!(bake_texts(&describe()?), bake_texts(&fixture));
         Ok(())
     }
 

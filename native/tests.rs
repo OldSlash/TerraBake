@@ -5,7 +5,7 @@ fn settings_fixture() -> Value {
 }
 
 #[test]
-fn python_projection_sample() -> Result<()> {
+fn projection_sample() -> Result<()> {
     let g = Grid::new([137.64, 36.26], None, &settings_fixture())?;
     assert_eq!(g.forward(g.anchor), [0., 0.]);
     assert_eq!(
@@ -263,7 +263,7 @@ fn all_native_commands_and_invalid_area_inputs() -> Result<()> {
         "load",
         "serve",
     ] {
-        let args = Args::try_parse_from(["citybake-rs", key])?;
+        let args = Args::try_parse_from(["citybake", key])?;
         assert!(run(&args, &AtomicBool::new(true)).is_err());
     }
     assert!(Args::try_parse_from(["cb", "fetch", "city", "--all"]).is_err());
@@ -275,7 +275,7 @@ fn all_native_commands_and_invalid_area_inputs() -> Result<()> {
 }
 
 #[test]
-fn reference_json_formats() -> Result<()> {
+fn json_formats() -> Result<()> {
     let value = json!({"title":"© 水🌍\u{7f}","scale":[-0.0,1.0,1e-4,1.5e-5,-1e-5,1e-7,1e16]});
     assert_eq!(
         canonical::header(&value)?,
@@ -335,16 +335,16 @@ fn golden_city_dumps() -> Result<()> {
 }
 
 /// The dumps of the reader's fixtures (line columns stored signed, a row group of 0 rows, the
-/// snapshot tile) equal the reference reader's beside them.
+/// snapshot tile) equal the dumps beside them.
 #[test]
 fn reader_fixture_dumps() -> Result<()> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/reader");
     for stem in ["signed_lines", "empty_group", "snapshot_tile"] {
         let data = fs::read(dir.join(format!("{stem}.city.parquet")))?;
         let (_, text) = analysis::summarize(data, true, &AtomicBool::new(false))?;
-        let reference = fs::read_to_string(dir.join(format!("{stem}.dump")))?;
+        let expected = fs::read_to_string(dir.join(format!("{stem}.dump")))?;
         assert!(
-            text == reference,
+            text == expected,
             "the dump of {stem} differs from {stem}.dump"
         );
     }

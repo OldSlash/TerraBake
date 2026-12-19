@@ -7,7 +7,7 @@ import test, { after, before } from 'node:test'
 import { promisify } from 'node:util'
 import { readCity, readExtras } from '../../viewer/reader.js'
 
-const exe = resolve(process.env.CITYBAKE_EXE ?? 'target/release/citybake-rs.exe')
+const exe = resolve(process.env.CITYBAKE_EXE ?? 'target/release/citybake.exe')
 const dev = resolve(process.env.CITYBAKE_DEV ?? 'target/release/citybake-dev.exe')
 // The fixture, built by `citybake-dev fixture-demo` into a temporary folder of its own:
 // the area `areas/demo.toml` and the synthetic release `point/2099-01-01.0`.

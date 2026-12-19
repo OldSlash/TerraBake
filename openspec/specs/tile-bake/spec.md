@@ -255,7 +255,7 @@ corner and an outline lying on the border line before the cut.
 #### Scenario: Every border of a test area
 
 - **WHEN** the 1 000 m point set of each test area and Kobe, and every set in
-  `data/baked/`, is checked by `pytest`
+  `data/baked/`, is checked by `cargo test`
 - **THEN** every shared border passes, and a failure names the two tiles, the layer and the
   point
 
@@ -486,12 +486,11 @@ A point city bake with any enabled extra field, automatic joining and tile reten
 
 ### Requirement: Tile folder without an index
 
-A bake, by either baker, SHALL write into a tile folder no file that lists its tiles, and
-the two bakers SHALL write files of the same names for the same area and settings.
+A bake SHALL write into a tile folder no file that lists its tiles, and SHALL write files of
+the same names for the same area and settings on every run.
 
 #### Scenario: Same names from both bakers
 
-- **WHEN** Kamikōchi is baked in point mode by the reference and by the native baker into
-  two empty folders
+- **WHEN** Kamikōchi is baked twice in point mode into two empty folders
 - **THEN** the two folders hold files of the same names, and neither holds
   `tile-index.json`
