@@ -1,12 +1,104 @@
 using System;
 using System.Linq;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using WorldMaps;
 
 class GameReaderSmoke
 {
+    const string Dll = "worldmaps_reader";
+    [DllImport(Dll)] static extern uint wm_abi_version();
+    [DllImport(Dll)] static extern ulong wm_start(byte[] data, UIntPtr size, int path, uint layers,
+        byte[] extra, UIntPtr extraSize, uint fields);
+    [DllImport(Dll)] static extern int wm_poll(ulong id);
+    [DllImport(Dll)] static extern ulong wm_size(ulong id);
+    [DllImport(Dll)] static extern UIntPtr wm_copy(ulong id, ulong offset, [Out] byte[] bytes, UIntPtr length);
+    [DllImport(Dll)] static extern int wm_release(ulong id);
+
+    // The result bytes of a read from memory, as the C interface gives them.
+    static byte[] Raw(byte[] data, uint layers)
+    {
+        ulong job = wm_start(data, (UIntPtr)data.Length, 0, layers, null, UIntPtr.Zero, 0);
+        if (job == 0) throw new Exception("Raw start");
+        int state;
+        while ((state = wm_poll(job)) == 0) Thread.Sleep(1);
+        var bytes = new byte[checked((int)wm_size(job))];
+        if (wm_copy(job, 0, bytes, (UIntPtr)bytes.Length).ToUInt64() != (ulong)bytes.Length || state != 1)
+            throw new Exception("Raw read");
+        wm_release(job);
+        return bytes;
+    }
+
+    // The C# lines of docs/game-map-data.md ("Read tiles in a game") and docs/native.md, in
+    // their order; the lines that take the result out are the test's own.
+    static async Task<int[]> DocumentedAnchors(string path, CancellationToken token)
+    {
+        var found = new System.Collections.Generic.List<int>();
+        // Inside an async method, with a CancellationToken named token
+        MapTile tile = await MapReader.ReadAsync(path, MapLayers.Segments | MapLayers.Header, token);
+        int next = 0;
+        for (int f = 0; f < tile.Features.Length; f++)
+        {
+            MapFeature row = tile.Features[f];
+            int first = row.FirstHeight;
+            int last = f + 1 < tile.Features.Length ? tile.Features[f + 1].FirstHeight : tile.Heights.Length;
+            if (row.Layer != 2 || first == last) continue; // no heights: every vertex is on the ground
+            foreach (bool atEnd in new[] { false, true })
+            {
+                int cut = atEnd ? row.EndCut : row.StartCut;
+                if (cut == 0 || tile.Heights[atEnd ? last - 1 : first] == 0) continue;
+                int centimetres = tile.CutAnchors[next], dx = tile.CutAnchors[next + 1], dy = tile.CutAnchors[next + 2];
+                next += 3;
+                // -1 cm: no anchor; else the deck reaches the ground at the cut point + (dx, dy).
+                found.AddRange(new[] { f, atEnd ? 1 : 0, centimetres, dx, dy });
+            }
+        }
+        if (next != tile.CutAnchors.Length) throw new Exception("Cut ends left without an anchor");
+        return found.ToArray();
+    }
+
+    // A deck cut at a border: its anchor and listed row, the header for the credit, and the
+    // result without the request unchanged.
+    static async Task CheckHeaderFacts(string root)
+    {
+        var documented = await DocumentedAnchors(Path.Combine(root, "anchors.city.parquet"), CancellationToken.None);
+        if (!documented.SequenceEqual(new[] { 7, 1, 42000, 3000, 2939 }))
+            throw new Exception("Documented anchors: " + string.Join(", ", documented));
+        var golden = await DocumentedAnchors("testdata/golden/tile_anchors.city.parquet", CancellationToken.None);
+        if (!golden.SequenceEqual(new[] { 0, 0, 300, -30, 0, 0, 1, 547, 30, 40, 1, 1, 300, 0, 30,
+                                          2, 1, -1, 0, 0, 4, 1, 400, 40, 0 }))
+            throw new Exception("Documented anchors of the golden tile: " + string.Join(", ", golden));
+        if (wm_abi_version() != 1) throw new Exception("ABI version");
+        string path = Path.Combine(root, "anchors.city.parquet");
+        var tile = await MapReader.ReadAsync(path, MapLayers.Segments | MapLayers.Header);
+        if (!tile.CutAnchors.SequenceEqual(new[] { 42000, 3000, 2939 }) ||
+            !tile.AnchorlessRows.SequenceEqual(new[] { 7 }) || tile.Features.Length != 8 ||
+            tile.Features[7].EndCut != 1)
+            throw new Exception("Header facts");
+        foreach (var key in new[] { "\"tile\":", "\"release\":", "\"license\":", "\"attribution\":",
+                                    "\"cut_anchors\": [42000, 3000, 2939]" })
+            if (!tile.Header.Contains(key)) throw new Exception("Header text lacks " + key);
+        var plain = await MapReader.ReadAsync(path, MapLayers.Segments);
+        if (plain.CutAnchors != null || plain.AnchorlessRows != null || plain.Header != null ||
+            !plain.XY.SequenceEqual(tile.XY))
+            throw new Exception("Header facts without the request");
+        var none = await MapReader.ReadAsync(Path.Combine(root, "mixed.city.parquet"), MapLayers.All | MapLayers.Header);
+        if (none.CutAnchors.Length != 0 || none.AnchorlessRows.Length != 0 || !none.Header.Contains("\"tile\":"))
+            throw new Exception("Header facts of a tile without anchors");
+        foreach (var name in new[] { "anchors", "mixed", "graph", "empty" })
+        {
+            byte[] data = File.ReadAllBytes(Path.Combine(root, name + ".city.parquet"));
+            foreach (uint layers in new uint[] { 0, 2, 2047 })
+            {
+                byte[] without = Raw(data, layers), with = Raw(data, layers | 0x80000000u);
+                if (with.Length <= without.Length || !with.Take(without.Length).SequenceEqual(without))
+                    throw new Exception("Result changed by the header request: " + name);
+            }
+        }
+        Console.WriteLine("Header facts, anchors and the result without the request OK");
+    }
     static void Main(string[] args) { Check(args[0],args.Length>1?args[1]:null).GetAwaiter().GetResult();
         if(args.Length>2){
             using (var pinned = MapReader.Pin(args[2], "trial1")) {
@@ -80,6 +172,7 @@ class GameReaderSmoke
     }
     static async Task Check(string root,string extras)
     {
+        await CheckHeaderFacts(root);
         string path = Path.Combine(root,"mixed.city.parquet");
         MapTile tile = await MapReader.ReadAsync(path, MapLayers.Segments);
         byte[] bytes = File.ReadAllBytes(path);

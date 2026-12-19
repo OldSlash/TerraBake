@@ -54,10 +54,42 @@ fn decode(path: &Path, gsi: bool) -> Result<Vec<f32>> {
         })
         .collect())
 }
+/// A grid point needs a tile that the fetch did not ask for, at a level it asks over its
+/// whole region.
+#[derive(Debug)]
+struct NotCovered {
+    zoom: i32,
+    tile: Q,
+}
+impl std::fmt::Display for NotCovered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { zoom, tile: [x, y] } = self;
+        write!(
+            f,
+            "level z{zoom} needs tile {zoom}/{x}/{y}, which the fetch did not ask for"
+        )
+    }
+}
+impl std::error::Error for NotCovered {}
+/// The error a bake gives for a grid point past its fetch, naming the command to run.
+fn reach(e: anyhow::Error, folder: &Path) -> anyhow::Error {
+    if e.is::<NotCovered>() {
+        anyhow::anyhow!(
+            "the tiles reach past the terrain fetch in {} ({e}); run `citybake-rs fetch-terrain <area> --force`",
+            folder.display()
+        )
+    } else {
+        e
+    }
+}
 struct Level {
     zoom: i32,
     px: i32,
     source: i8,
+    /// The fetch asked this level over its whole region, so a tile it does not list stops
+    /// the bake: every GSI level and the finest Mapterhorn zoom. A coarser Mapterhorn zoom is
+    /// asked only under an absent tile and beside it; a tile it does not list holds no data.
+    strict: bool,
     files: HashMap<Q, Option<PathBuf>>,
     cache: HashMap<Q, Vec<f32>>,
     order: VecDeque<Q>,
@@ -71,12 +103,18 @@ impl Level {
         for (k, a) in h.iter_mut().enumerate() {
             let p = [i + (k % 2) as i32, j + (k / 2) as i32];
             let tile = owner(p, self.px);
-            let Some(path) = self
-                .files
-                .get(&tile)
-                .with_context(|| format!("fetch does not cover z{} {tile:?}", self.zoom))?
-            else {
-                return Ok(None);
+            let path = match self.files.get(&tile) {
+                Some(Some(path)) => path,
+                // absent at the provider, or not asked at a coarser zoom: the next level
+                Some(None) => return Ok(None),
+                None if self.strict => {
+                    return Err(NotCovered {
+                        zoom: self.zoom,
+                        tile,
+                    }
+                    .into());
+                }
+                None => return Ok(None),
             };
             let pixels = if let Some(pixels) = self.cache.get(&tile) {
                 pixels
@@ -255,6 +293,7 @@ impl Fetch {
                 zoom: zoom as i32,
                 source: index(key),
                 px: if gsi { 256 } else { 512 },
+                strict: gsi || levels.is_empty(),
                 files,
                 cache: HashMap::new(),
                 order: VecDeque::new(),
@@ -298,21 +337,46 @@ impl Fetch {
             listed: 0,
         })
     }
-    fn sample(&mut self, g: &Grid, p: Q, cell: f64, unit: f64) -> Result<Sample> {
+    fn frac(g: &Grid, p: Q, cell: f64) -> P {
         let [lon, lat] = g.inverse(p.map(|v| v as f64 * cell));
         let (sin, cos) = math::sincos(lat.to_radians());
-        let frac = [
+        [
             (lon + 180.) / 360.,
             (1. - math::asinh(sin / cos) / std::f64::consts::PI) * 0.5,
-        ];
-        let mut finest = 0;
+        ]
+    }
+    /// Name the sources the zoom-12 tile of a point lists; its finest source, or 0.
+    fn list(&mut self, frac: P) -> i8 {
         if !self.coverage.is_empty()
             && let Some(&(source, mask)) =
                 self.coverage.get(&frac.map(|v| (v * 4096.).floor() as i32))
         {
             self.listed |= mask;
-            finest = source;
+            return source;
         }
+        0
+    }
+    /// The four points of an anchor cell sampled from the fetch, every point's zoom-12 tile
+    /// named first; None when the fetch does not cover one of them.
+    fn cell(&mut self, g: &Grid, c: Q, cell: f64, unit: f64) -> Result<Option<[Sample; 4]>> {
+        let corners: [Q; 4] =
+            std::array::from_fn(|i| [c[0] + (i % 2) as i32, c[1] + (i / 2) as i32]);
+        for p in corners {
+            self.list(Self::frac(g, p, cell));
+        }
+        let mut v = [(0, -1); 4];
+        for (z, p) in v.iter_mut().zip(corners) {
+            match self.sample(g, p, cell, unit) {
+                Ok(sample) => *z = sample,
+                Err(e) if e.is::<NotCovered>() => return Ok(None),
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(Some(v))
+    }
+    fn sample(&mut self, g: &Grid, p: Q, cell: f64, unit: f64) -> Result<Sample> {
+        let frac = Self::frac(g, p, cell);
+        let finest = self.list(frac);
         for l in &mut self.levels {
             if let Some(h) = l.sample(frac)? {
                 let src = if l.source == 0 { finest } else { l.source };
@@ -382,6 +446,350 @@ fn anchors(path: &Path, cell: i32) -> Result<Vec<Q>> {
     }
     ensure!(a.next().is_none(), "extra anchors");
     Ok(out)
+}
+
+/// A terrain tile's header and its grid points, sources as the header's numbers.
+fn read_tile(bytes: Vec<u8>) -> Result<(Value, Raster)> {
+    let (h, reader) = codec::inspect(bytes.into())?;
+    ensure!(h["format"] == "cityterrain", "expected terrain file");
+    let n = num(&h["points_x"])? as usize;
+    ensure!(n >= 2 && h["points_y"] == n, "expected a terrain tile");
+    let origin: Q = serde_json::from_value(h["first_point"].clone())?;
+    let mut raster = Raster {
+        origin,
+        w: n,
+        h: n,
+        heights: vec![0; n * n],
+        sources: vec![-1; n * n],
+    };
+    let count = h["sources"].as_array().context("sources")?.len();
+    let index = (0..=count as i8).collect::<Vec<_>>();
+    let b = reader.build()?.next().context("empty terrain")??;
+    merge_samples(&mut raster, &b, [0, 0], [0, 0], n as i32 - 1, &index)?;
+    Ok((h, raster))
+}
+
+/// The four grid points of an anchor cell, in the order (i, j), (i + 1, j), (i, j + 1),
+/// (i + 1, j + 1): heights in height units and the header entries of their sources without
+/// `points` (None for a point without data). None for a cell whose terrain is not baked.
+type CellPoints = Option<[(i32, Option<Value>); 4]>;
+
+fn entry_without_points(v: &Value) -> Value {
+    let mut e = v.clone();
+    if let Some(o) = e.as_object_mut() {
+        o.remove("points");
+    }
+    e
+}
+
+/// The grid points around anchor cells as the terrain tiles of a strip folder hold them:
+/// those of the tile whose closed square holds the cell, from `fresh` when this bake wrote
+/// it, else the folder's file.
+pub(crate) struct Held {
+    folder: PathBuf,
+    k: i32,
+    fresh: HashMap<Q, PathBuf>,
+    read: HashMap<Q, Option<std::rc::Rc<(Value, Raster)>>>,
+}
+impl Held {
+    pub(crate) fn new(folder: PathBuf, k: i32, fresh: HashMap<Q, PathBuf>) -> Self {
+        Self {
+            folder,
+            k,
+            fresh,
+            read: HashMap::new(),
+        }
+    }
+    fn holder(&self, cell: Q) -> Q {
+        owner(cell, self.k)
+    }
+    /// A cell's four points, or None when no terrain tile holds them.
+    fn points(&mut self, cell: Q) -> Result<CellPoints> {
+        let t = self.holder(cell);
+        if !self.read.contains_key(&t) {
+            let path = self
+                .fresh
+                .get(&t)
+                .cloned()
+                .unwrap_or_else(|| self.folder.join(stem(t)).with_extension("terrain.parquet"));
+            let tile = if path.is_file() {
+                let bytes = fs::read(&path)?;
+                Some(std::rc::Rc::new(read_tile(bytes).with_context(|| {
+                    format!("cannot read the terrain tile {}", path.display())
+                })?))
+            } else {
+                None
+            };
+            self.read.insert(t, tile);
+        }
+        let Some(tile) = self.read[&t].clone() else {
+            return Ok(None);
+        };
+        let (h, r) = &*tile;
+        let listed = h["sources"].as_array().context("sources")?;
+        let mut out: [(i32, Option<Value>); 4] = Default::default();
+        for (n, o) in out.iter_mut().enumerate() {
+            let p = [cell[0] + (n % 2) as i32, cell[1] + (n / 2) as i32];
+            let at = (p[1] - r.origin[1]) as usize * r.w + (p[0] - r.origin[0]) as usize;
+            let s = r.sources[at];
+            *o = (
+                r.heights[at],
+                (s > 0)
+                    .then(|| listed.get(s as usize - 1).map(entry_without_points))
+                    .flatten(),
+            );
+            ensure!(s <= 0 || o.1.is_some(), "bad terrain source");
+        }
+        Ok(Some(out))
+    }
+}
+
+/// The anchor points a terrain header holds, by cell, the first for a cell.
+fn header_points(h: &Value) -> Result<HashMap<Q, CellPoints>> {
+    let mut out = HashMap::new();
+    let Some(cells) = h["anchor_cells"].as_array() else {
+        return Ok(out);
+    };
+    let hs = h["anchor_heights"].as_array().context("anchor heights")?;
+    let src = h["anchor_sources"].as_array().context("anchor sources")?;
+    let listed = h["sources"].as_array().context("sources")?;
+    ensure!(
+        cells.len().is_multiple_of(2) && hs.len() == cells.len() * 2 && src.len() == hs.len(),
+        "bad terrain anchors"
+    );
+    for (n, c) in cells.as_chunks::<2>().0.iter().enumerate() {
+        let cell = [num(&c[0])? as i32, num(&c[1])? as i32];
+        if num(&src[4 * n])? < 0. {
+            out.entry(cell).or_insert(None);
+            continue;
+        }
+        let mut points: [(i32, Option<Value>); 4] = Default::default();
+        for (m, p) in points.iter_mut().enumerate() {
+            let s = num(&src[4 * n + m])? as usize;
+            *p = (
+                num(&hs[4 * n + m])? as i32,
+                if s == 0 {
+                    None
+                } else {
+                    Some(entry_without_points(
+                        listed.get(s - 1).context("bad anchor source")?,
+                    ))
+                },
+            );
+        }
+        out.entry(cell).or_insert(Some(points));
+    }
+    Ok(out)
+}
+
+/// The header fields that make a terrain tile answer its city tile's anchor cells (`cells`,
+/// in the order of its `cut_anchors`), None when it already does; and the cells no terrain
+/// tile holds. A cell keeps the points the header holds for it, unless `retake` asks for it
+/// or its terrain was not baked; else it takes those of the tile holding it, else four points
+/// of source −1 at height 0. A source only the new points name is listed after the header's,
+/// with `points` 0, so that the tile's sources keep their numbers.
+pub(crate) fn anchor_changes(
+    h: &Value,
+    cells: &[Q],
+    held: &mut Held,
+    retake: impl Fn(Q) -> bool,
+) -> Result<(Option<Value>, Vec<Q>)> {
+    let old = header_points(h)?;
+    let mut sources = h["sources"].as_array().context("sources")?.clone();
+    let count = sources.len();
+    let mut keys = sources.iter().map(|s| s["key"].clone()).collect::<Vec<_>>();
+    let mut taken = HashMap::<Q, CellPoints>::new();
+    let mut missing = vec![];
+    let (mut heights, mut numbers) = (vec![], vec![]);
+    for &cell in cells {
+        if let std::collections::hash_map::Entry::Vacant(slot) = taken.entry(cell) {
+            let got = match old.get(&cell) {
+                Some(Some(points)) if !retake(cell) => Some(points.clone()),
+                _ => {
+                    let got = held.points(cell)?;
+                    if got.is_none() {
+                        missing.push(cell);
+                    }
+                    got
+                }
+            };
+            slot.insert(got);
+        }
+        let Some(points) = &taken[&cell] else {
+            heights.extend([0; 4]);
+            numbers.extend([-1; 4]);
+            continue;
+        };
+        for (height, entry) in points {
+            heights.push(*height);
+            let Some(entry) = entry else {
+                numbers.push(0);
+                continue;
+            };
+            let at = match keys.iter().position(|k| *k == entry["key"]) {
+                Some(at) => at,
+                None => {
+                    let mut e = entry.clone();
+                    e["points"] = json!(0);
+                    sources.push(e);
+                    keys.push(entry["key"].clone());
+                    keys.len() - 1
+                }
+            };
+            numbers.push(at as i32 + 1);
+        }
+    }
+    let flat = cells.iter().flatten().copied().collect::<Vec<_>>();
+    let new = [
+        ("anchor_cells", json!(flat)),
+        ("anchor_heights", json!(heights)),
+        ("anchor_sources", json!(numbers)),
+    ]
+    .map(|(k, v)| (k, if flat.is_empty() { Value::Null } else { v }));
+    if sources.len() == count && new.iter().all(|(k, v)| h[*k] == *v) {
+        return Ok((None, missing));
+    }
+    let mut changes = json!({"sources":sources,"attribution":credits(&sources)});
+    for (k, v) in new {
+        changes[k] = v;
+    }
+    Ok((Some(changes), missing))
+}
+
+/// A terrain tile's bytes with header fields set (null leaves a field out), only its footer
+/// written again.
+pub(crate) fn rewritten(path: &Path, data: Vec<u8>, changes: &Value) -> Result<Vec<u8>> {
+    let changes = changes.as_object().context("changes")?;
+    let new = codec::rewrite_header(data.clone(), "cityterrain", |h| {
+        let o = h.as_object_mut().context("invalid header")?;
+        for (k, v) in changes {
+            if v.is_null() {
+                o.remove(k);
+            } else {
+                o.insert(k.clone(), v.clone());
+            }
+        }
+        Ok(())
+    })
+    .with_context(|| {
+        format!(
+            "terrain tile {}: its anchors cannot be written",
+            path.display()
+        )
+    })?
+    .unwrap_or(data);
+    read_tile(new.clone()).with_context(|| {
+        format!(
+            "terrain tile {}: its anchors cannot be written",
+            path.display()
+        )
+    })?;
+    Ok(new)
+}
+
+/// The last step of a city bake in a strip: the terrain tile beside each city tile in
+/// `stage` (those the bake wrote or rewrote), where the strip folder holds one that no
+/// longer answers that city tile's anchors, its header alone written again into `stage`.
+/// Returns the new headers.
+pub(crate) fn answer_city_tiles(strip: &Path, stage: &Path, unit: f64) -> Result<Vec<Value>> {
+    let mut written = vec![];
+    let mut held: Option<Held> = None;
+    let mut tiles = vec![];
+    for e in fs::read_dir(stage)? {
+        let p = e?.path();
+        if let Some(t) = tile_coordinates(&p, ".city.parquet") {
+            tiles.push(t);
+        }
+    }
+    tiles.sort_by_key(|t| (t[1], t[0]));
+    for t in tiles {
+        let name = stem(t);
+        let path = strip.join(&name).with_extension("terrain.parquet");
+        if !path.is_file() {
+            continue;
+        }
+        let data = fs::read(&path)?;
+        let h = codec::file_header(&data, "cityterrain")?;
+        let cell_m = num(&h["cell_m"])?;
+        let held = held.get_or_insert_with(|| {
+            let size = num(&h["tile"]["size_m"]).unwrap_or(0.);
+            Held::new(
+                strip.to_owned(),
+                (size / cell_m).round() as i32,
+                HashMap::new(),
+            )
+        });
+        let cells = anchors(
+            &stage.join(&name).with_extension("city.parquet"),
+            (cell_m / unit).round() as i32,
+        )?;
+        let (Some(changes), _) = anchor_changes(&h, &cells, held, |_| false)? else {
+            continue;
+        };
+        let new = rewritten(&path, data, &changes)?;
+        written.push(codec::file_header(&new, "cityterrain")?);
+        fs::write(stage.join(&name).with_extension("terrain.parquet"), new)?;
+    }
+    Ok(written)
+}
+
+/// After a city bake rewrote headers of terrain tiles of the grid (`headers`): when one
+/// lists a source that the terrain part of the grid's `set.json` lacks, the source joins the
+/// part, with its credit line, and the grid's terrain notice is written again into `out`.
+pub(crate) fn sources_after_headers(
+    info: &mut Value,
+    headers: &[Value],
+    out: &Path,
+    g: &Grid,
+    config: &Value,
+) -> Result<()> {
+    if info["terrain"].is_null() {
+        return Ok(());
+    }
+    let mut known = info["terrain"]["sources"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let mut grew = false;
+    for h in headers {
+        for s in h["sources"].as_array().context("sources")? {
+            if !known.iter().any(|k| k["key"] == s["key"]) {
+                known.push(entry_without_points(s));
+                grew = true;
+            }
+        }
+    }
+    if !grew {
+        return Ok(());
+    }
+    ordered(&mut known)?;
+    info["terrain"]["attribution"] = json!(credits(&known));
+    info["terrain"]["sources"] = Value::Array(known);
+    fs::write(
+        out.join("terrain.NOTICE.txt"),
+        TerrainNotice {
+            name: "",
+            grid: g,
+            bounds: &Value::Null,
+            part: &info["terrain"],
+            config,
+            counts: &Value::Null,
+            total: 0,
+            outside: None,
+        }
+        .text()?,
+    )?;
+    Ok(())
+}
+
+/// Sources in the order of the table of credits, then by key.
+fn ordered(sources: &mut [Value]) -> Result<()> {
+    let table: Value = toml::from_str(SOURCES)?;
+    sources.sort_by_cached_key(|v| {
+        let k = v["key"].as_str().unwrap_or_default();
+        (source(k, &Value::Null, &table).0, k.to_owned())
+    });
+    Ok(())
 }
 struct Raster {
     origin: Q,
@@ -717,7 +1125,8 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
     let g = &grids[0].0;
     let root = args.out();
     let dest = folder(&root, name, g);
-    let stage = Stage::new(&root)?;
+    let stage = Stage::new(&root, &format!("{name}.terrain"))
+        .with_context(|| format!("terrain bake of {name}"))?;
     let home = folder(&stage.0, name, g);
     let mut info = prior(&dest, g)?;
     let provider = json!({"name":m["provider"]["name"],"version":m["provider"]["version"],"fetched":m["date"]});
@@ -742,6 +1151,11 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
     let mut low = i32::MAX;
     let mut high = i32::MIN;
     let (mut anchors_total, mut anchors_missing) = (0usize, 0usize);
+    // the anchor cells no terrain tile holds, the sources only copied points name, and the
+    // terrain tiles of other areas brought up to date
+    let mut without = BTreeSet::<Q>::new();
+    let mut copied_all = vec![];
+    let mut refreshed = vec![];
     let make_report = |sources: &[Value],
                        samples: &[usize],
                        lengths: Vec<usize>,
@@ -776,6 +1190,13 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
         let (mut anchors_count, mut missing) = (0usize, 0usize);
         let mut active = 0u128;
         let present = ts.iter().copied().collect::<BTreeSet<_>>();
+        // in a strip, an anchor the fetch does not cover takes its points from the terrain
+        // tile of the strip that holds them
+        let strip_dir = dest.join(g.folder());
+        let mut held = g
+            .strip
+            .is_some()
+            .then(|| Held::new(strip_dir.clone(), k, HashMap::new()));
         for &t in ts {
             check(cancel)?;
             // Shared points belong to the greatest (i,j) tile that contains them.
@@ -797,7 +1218,9 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
             for j in 0..=k {
                 check(cancel)?;
                 for i in 0..=k {
-                    let v = fetch.sample(g, [o[0] + i, o[1] + j], cell, unit)?;
+                    let v = fetch
+                        .sample(g, [o[0] + i, o[1] + j], cell, unit)
+                        .map_err(|e| reach(e, &folder_raw))?;
                     active |= 1u128 << v.1;
                     min = min.min(v.0);
                     max = max.max(v.0);
@@ -816,33 +1239,64 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
                 spacing,
             )?;
             let mut extra = vec![];
+            // the sources the fetch lacks that points copied from other terrain tiles name
+            let mut copied: Vec<Value> = vec![];
             for pos in cells {
-                let mut v = [(0, -1); 4];
-                for (i, z) in v.iter_mut().enumerate() {
-                    let p = [pos[0] + (i % 2) as i32, pos[1] + (i / 2) as i32];
-                    match fetch.sample(g, p, cell, unit) {
-                        Ok(sample) => {
-                            *z = sample;
-                            active |= 1u128 << z.1;
-                        }
-                        Err(e) if e.to_string().starts_with("fetch does not cover") => {
-                            v = [(0, -1); 4];
-                            break;
-                        }
-                        Err(e) => return Err(e),
+                let v = if let Some(v) = fetch.cell(g, pos, cell, unit)? {
+                    for z in v {
+                        active |= 1u128 << z.1;
                     }
-                }
+                    v
+                } else if let Some(points) =
+                    held.as_mut().map(|h| h.points(pos)).transpose()?.flatten()
+                {
+                    // past the fetch: the points of the strip's terrain tile that holds them
+                    let mut v = [(0, -1); 4];
+                    for (z, (height, entry)) in v.iter_mut().zip(points) {
+                        let src = match entry {
+                            None => 0,
+                            Some(e) => {
+                                if let Some(i) =
+                                    fetch.sources.iter().position(|s| s["key"] == e["key"])
+                                {
+                                    active |= 1u128 << (i + 1);
+                                    i + 1
+                                } else if let Some(i) =
+                                    copied.iter().position(|s| s["key"] == e["key"])
+                                {
+                                    fetch.sources.len() + i + 1
+                                } else {
+                                    copied.push(e);
+                                    fetch.sources.len() + copied.len()
+                                }
+                            }
+                        };
+                        ensure!(src < 128, "too many sources");
+                        *z = (height, src as i8);
+                    }
+                    v
+                } else {
+                    without.insert(pos);
+                    missing += 1;
+                    [(0, -1); 4]
+                };
                 anchors_count += 1;
-                missing += usize::from(v[0].1 < 0);
                 extra.push((pos, v));
             }
             let ext = g.extent(t, t, 0.);
             let mut tile = g.tile(t);
             tile.as_object_mut().unwrap().remove("corner");
             let h = json!({"system":g.system(),"tile":tile,"extent_m":ext,"box":g.bbox(ext),"cell_m":cell,"height_unit_m":unit,"block_m":g.size,"provider":provider,"tool":producer(),"settings":{"cell_m":cell,"height_unit_m":unit}});
+            let mut listing = fetch.sources.clone();
+            for e in &copied {
+                listing.push(e.clone());
+                if !copied_all.iter().any(|c: &Value| c["key"] == e["key"]) {
+                    copied_all.push(e.clone());
+                }
+            }
             let bytes = raster.encode(
                 h,
-                &fetch.sources,
+                &listing,
                 opt["zstd_level"].as_i64().unwrap() as i32,
                 &extra,
                 fetch.listed,
@@ -850,6 +1304,47 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
             active |= fetch.listed;
             lengths.push(bytes.len());
             fs::write(dir.join(stem(t)).with_extension("terrain.parquet"), bytes)?;
+        }
+        if g.strip.is_some() {
+            // the last step in a strip: the terrain tiles of other areas whose city tile's
+            // anchors they no longer answer, or which hold an anchor in a tile this bake
+            // wrote, their header alone written again into the stage
+            let fresh = ts
+                .iter()
+                .map(|&t| (t, dir.join(stem(t)).with_extension("terrain.parquet")))
+                .collect();
+            let mut held = Held::new(strip_dir.clone(), k, fresh);
+            let mut others = vec![];
+            if strip_dir.is_dir() {
+                for e in fs::read_dir(&strip_dir)? {
+                    let p = e?.path();
+                    if let Some(t) = tile_coordinates(&p, ".terrain.parquet")
+                        && !present.contains(&t)
+                    {
+                        others.push((p.file_name().unwrap().to_owned(), t));
+                    }
+                }
+            }
+            others.sort();
+            for (file, t) in others {
+                check(cancel)?;
+                let path = strip_dir.join(&file);
+                let cells = anchors(
+                    &strip_dir.join(stem(t)).with_extension("city.parquet"),
+                    spacing,
+                )?;
+                let data = fs::read(&path)?;
+                let h = codec::file_header(&data, "cityterrain")?;
+                let (changes, lost) =
+                    anchor_changes(&h, &cells, &mut held, |c| present.contains(&owner(c, k)))?;
+                without.extend(lost);
+                let Some(changes) = changes else {
+                    continue;
+                };
+                let new = rewritten(&path, data, &changes)?;
+                refreshed.push(codec::file_header(&new, "cityterrain")?);
+                fs::write(dir.join(&file), new)?;
+            }
         }
         for (sum, n) in all_samples.iter_mut().zip(&samples) {
             *sum += n;
@@ -861,7 +1356,7 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
         anchors_total += anchors_count;
         anchors_missing += missing;
         if g.strip.is_some() {
-            let part = make_report(
+            let mut part = make_report(
                 &fetch.sources,
                 &samples,
                 lengths,
@@ -871,10 +1366,12 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
                 missing,
                 active,
             );
+            part["anchor_cells_without_terrain"] = json!(without.len());
+            part["tiles_brought_up_to_date"] = json!(refreshed.len());
             json_file(&dir.join("terrain.report.json"), &part)?;
         }
     }
-    let report = make_report(
+    let mut report = make_report(
         &fetch.sources,
         &all_samples,
         all_lengths,
@@ -884,19 +1381,33 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
         anchors_missing,
         all_active,
     );
+    report["anchor_cells_without_terrain"] = json!(without.len());
+    report["tiles_brought_up_to_date"] = json!(refreshed.len());
     if g.strip.is_none() {
         json_file(&home.join("terrain.report.json"), &report)?;
     }
     let mut entries = report["sources"].as_array().unwrap().clone();
-    if g.strip.is_some()
-        && let Some(held) = info["terrain"]["sources"].as_array()
-    {
-        for v in held {
-            if !entries.iter().any(|e| e["key"] == v["key"]) {
-                entries.push(v.clone());
-            }
+    let mut known = copied_all;
+    if g.strip.is_some() {
+        if let Some(held) = info["terrain"]["sources"].as_array() {
+            known.extend(held.iter().cloned());
+        }
+        for h in &refreshed {
+            known.extend(
+                h["sources"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(entry_without_points),
+            );
         }
     }
+    for v in known {
+        if !entries.iter().any(|e| e["key"] == v["key"]) {
+            entries.push(v);
+        }
+    }
+    ordered(&mut entries)?;
     info["terrain"] = json!({"provider":provider,"cell_m":cell,"height_unit_m":unit,"tool":producer(),"settings":opt,"attribution":credits(&entries),"sources":entries});
     fs::write(
         home.join("terrain.NOTICE.txt"),
@@ -922,7 +1433,27 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
     }
     if s["output"]["join"] == true {
         ensure!(grids.len() == 1, "join requires a single strip");
-        join(args, s, name, (g, &grids[0].1), &home, &stage.0, cancel)?;
+        // the joined file's anchors no tile holds: sampled from the fetch, else from the
+        // strip's terrain tile that holds them
+        let sampler = Sampler {
+            fetch: &mut fetch,
+            held: g
+                .strip
+                .is_some()
+                .then(|| Held::new(dest.join(g.folder()), k, HashMap::new())),
+            grid: g,
+            cell,
+            unit,
+        };
+        join(
+            args,
+            s,
+            name,
+            (g, &grids[0].1),
+            (&home, &stage.0),
+            Some(sampler),
+            cancel,
+        )?;
         if g.strip.is_none() && s["output"]["keep_tiles"] != true {
             info.as_object_mut().unwrap().remove("terrain");
             fs::remove_dir_all(&home)?;
@@ -941,10 +1472,68 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
     stage.publish(&root, obsolete)?;
     Ok(report)
 }
+/// The index of a source in a joined file's list, added at its end when missing.
+fn joined_index(sources: &mut Vec<Value>, entry: &Value) -> Result<i8> {
+    let pos = sources
+        .iter()
+        .position(|s| s["key"] == entry["key"])
+        .unwrap_or_else(|| {
+            sources.push(entry_without_points(entry));
+            sources.len() - 1
+        });
+    ensure!(pos < 127, "too many joined sources");
+    Ok(pos as i8 + 1)
+}
+
+/// The terrain bake's own sampling of anchor cells no terrain tile holds, for its join.
+pub(crate) struct Sampler<'a> {
+    fetch: &'a mut Fetch,
+    held: Option<Held>,
+    grid: &'a Grid,
+    cell: f64,
+    unit: f64,
+}
+impl Sampler<'_> {
+    /// A cell's four points with their sources as positions in `sources`: from the fetch,
+    /// else from the strip's terrain tile that holds them, else as not baked.
+    fn points(&mut self, c: Q, sources: &mut Vec<Value>) -> Result<[Sample; 4]> {
+        let mut v = [(0, -1); 4];
+        if let Some(found) = self.fetch.cell(self.grid, c, self.cell, self.unit)? {
+            for (z, (height, src)) in v.iter_mut().zip(found) {
+                *z = (
+                    height,
+                    if src > 0 {
+                        joined_index(sources, &self.fetch.sources[src as usize - 1])?
+                    } else {
+                        0
+                    },
+                );
+            }
+        } else if let Some(points) = self
+            .held
+            .as_mut()
+            .map(|h| h.points(c))
+            .transpose()?
+            .flatten()
+        {
+            for (z, (height, entry)) in v.iter_mut().zip(points) {
+                *z = (
+                    height,
+                    match entry {
+                        Some(e) => joined_index(sources, &e)?,
+                        None => 0,
+                    },
+                );
+            }
+        }
+        Ok(v)
+    }
+}
+
 fn merge_sources(
     v: &Value,
     sources: &mut Vec<Value>,
-    held: &mut BTreeMap<Q, [Sample; 4]>,
+    held: &mut BTreeMap<Q, Option<[Sample; 4]>>,
 ) -> Result<Vec<i8>> {
     let mut index = vec![0];
     for src in v["sources"].as_array().context("sources")? {
@@ -967,19 +1556,24 @@ fn merge_sources(
         );
         for (i, pos) in cells.as_chunks::<2>().0.iter().enumerate() {
             let pos = [num(&pos[0])? as i32, num(&pos[1])? as i32];
+            if num(&src[4 * i])? < 0. {
+                held.entry(pos).or_insert(None);
+                continue;
+            }
             let mut values = [(0, -1); 4];
             for (j, p) in values.iter_mut().enumerate() {
                 let at = 4 * i + j;
                 let s = num(&src[at])? as i32;
-                if s >= 0 {
-                    *p = (
-                        num(&hs[at])? as i32,
-                        *index.get(s as usize).context("bad anchor source")?,
-                    );
-                }
+                ensure!(s >= 0, "bad anchor source");
+                *p = (
+                    num(&hs[at])? as i32,
+                    *index.get(s as usize).context("bad anchor source")?,
+                );
             }
-            if values.iter().all(|v| v.1 >= 0) {
-                held.insert(pos, values);
+            // a cell's points from the first tile that holds them baked
+            let slot = held.entry(pos).or_insert(None);
+            if slot.is_none() {
+                *slot = Some(values);
             }
         }
     }
@@ -1027,8 +1621,8 @@ pub fn join(
     s: &Value,
     name: &str,
     (g, ts): (&Grid, &[Q]),
-    home: &Path,
-    out: &Path,
+    (home, out): (&Path, &Path),
+    mut sampler: Option<Sampler<'_>>,
     cancel: &AtomicBool,
 ) -> Result<()> {
     let clock = std::time::Instant::now();
@@ -1037,7 +1631,7 @@ pub fn join(
     let mut sources = vec![];
     let mut raw = None;
     let mut h = Value::Null;
-    let mut held = BTreeMap::<Q, [Sample; 4]>::new();
+    let mut held = BTreeMap::<Q, Option<[Sample; 4]>>::new();
     for &t in ts {
         check(cancel)?;
         let path = home
@@ -1103,10 +1697,26 @@ pub fn join(
     if !path.exists() {
         path = args.out().join(city);
     }
-    let extra = anchors(&path, (num(&h["cell_m"])? / g.unit).round() as i32)?
-        .into_iter()
-        .map(|pos| (pos, held.get(&pos).copied().unwrap_or([(0, -1); 4])))
-        .collect::<Vec<_>>();
+    // the joined city file's anchors: from the tiles, else sampled by the terrain bake from
+    // its fetch, else as not baked
+    let mut sampled = HashMap::<Q, [Sample; 4]>::new();
+    let mut extra = vec![];
+    for pos in anchors(&path, (num(&h["cell_m"])? / g.unit).round() as i32)? {
+        let v = match held.get(&pos) {
+            Some(Some(v)) => *v,
+            Some(None) => [(0, -1); 4],
+            None => match (sampled.get(&pos), sampler.as_mut()) {
+                (Some(v), _) => *v,
+                (None, Some(s)) => {
+                    let v = s.points(pos, &mut sources)?;
+                    sampled.insert(pos, v);
+                    v
+                }
+                (None, None) => [(0, -1); 4],
+            },
+        };
+        extra.push((pos, v));
+    }
     let mut by_index = vec![0usize; sources.len() + 1];
     for &i in &raster.sources {
         if i >= 0 {
@@ -1173,6 +1783,7 @@ fn sample_across_cached_tiles() -> Result<()> {
         zoom: 8,
         px: 256,
         source: 1,
+        strict: true,
         files: (0..128).map(|x| ([x, 0], Some(path.clone()))).collect(),
         cache: HashMap::new(),
         order: VecDeque::new(),

@@ -196,6 +196,26 @@ def test_area_outside_japan_and_only_a_coarse_source(server: TileServer, tmp_pat
     assert {a["zoom"] for a in m["absent"]} == {13, 14, 15}
 
 
+def test_stored_tile_beside_an_absent_one(server: TileServer, tmp_path: Path) -> None:
+    """Scenarios: Stored tile beside an absent one; Stored tile away from any absent one.
+    At zoom 15 the column x = 9915 is absent; the stored tiles of column 9916 beside it lie
+    under other zoom-14 tiles, which the fetch stores as well; the stored columns away from it
+    get none."""
+    wide = Area("wide", "A wide box", Box(-71.0700, 42.3550, -71.0280, 42.3561), (-71.049, 42.3555),
+                (3400.0, 120.0))  # fmt: skip
+    serve_mapterhorn(server, box_of(wide), zooms=[14, 15])
+    for path in [p for p in server.routes if p.startswith("/mt/15/9915/")]:
+        del server.routes[path]
+    [folder] = run(server, tmp_path, [wide])
+    m = manifest(folder)
+    fine = {t["x"] for t in m["tiles"] if t["zoom"] == 15}
+    coarse = {t["x"] for t in m["tiles"] if t["zoom"] == 14}
+    assert 9915 not in fine and {9916, 9918} <= fine
+    assert {a["x"] for a in m["absent"]} == {9915}
+    assert coarse == {9915 // 2, 9916 // 2}
+    assert 9918 // 2 not in coarse
+
+
 def test_sources_over_the_box(server: TileServer, tmp_path: Path) -> None:
     serve_mapterhorn(server, box_of(BOSTON), zooms=[15])
     [folder] = run(server, tmp_path, [BOSTON])

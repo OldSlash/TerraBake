@@ -99,7 +99,18 @@ $exe = ".\dist\citybake\citybake-rs.exe"
 ```
 
 Bake city first so elevation sampling can use
-remote anchors. Repeat terrain after changes to road cuts in an existing grid.
+remote anchors. The terrain bake treats ground anchors as the reference does:
+in a strip, an anchor its fetch does not cover takes its four points from the
+strip's terrain tile that holds them, or is written as not baked (source −1)
+and counted in the report (`anchor_cells_without_terrain`); as its last step it
+brings other areas' terrain tiles of the strip up to date, rewriting their
+headers only (`tiles_brought_up_to_date`). A city bake in a strip answers the
+strip's terrain tiles beside the city tiles it wrote, and the terrain join
+samples from the fetch the anchors no tile holds. A terrain level stops the
+bake for a tile the fetch did not ask for only where the fetch asks the whole
+region: every GSI level and Mapterhorn's finest zoom; a coarser Mapterhorn zoom
+counts such a tile as no data. Beside an absent Mapterhorn tile the fetch also
+stores the coarser tiles under the stored tiles that touch it.
 Keep the area definition available for the display name and grid selection.
 
 - Pass one or more area keys or `--all`. Use `--areas-dir`, `--data-dir` and
@@ -123,8 +134,9 @@ Keep the area definition available for the display name and grid selection.
   [comparison](reports/native-workflows.md) for diagnostic differences.
 - `load <path>` writes binary Parquet to stdout. It checks the map version,
   coordinate system, extent, block grid, required column types, group ranges
-  and checksums. It accepts empty city tiles. These checks cover the envelope
-  and stored pages. Use `dump` to decode geometry or terrain samples.
+  and checksums, and decodes a city file whole with the checks of the
+  reference reader (below). It accepts empty city tiles. Use `dump` to print
+  geometry or terrain samples.
 - `join` verifies the layer and per-layer index of every source and ID,
   checks the tool version and compares point tiles with their set descriptor.
   Rebuild damaged tiles from the original fetch before retrying a join.
@@ -139,7 +151,12 @@ ten sorted tables. Each completed area gets its plans and checksums. A fetch
 can reuse a covering release after verifying the area, release, required tables
 and SHA-256 checksums. An incomplete cache fails in place. Use `--force`
 to fetch a replacement. Configure
-timeouts and retry budgets in `fetch.toml`. Terrain uses GSI in Japan and
+timeouts and retry budgets in `fetch.toml`. Every request has a connect limit
+and a limit on the wait for the next data of a response: `s3_connect_s` and
+`s3_request_s`, or 30 s and 120 s where they are 0. The wait limit is per read,
+so a long download is not cut while its data keeps arriving. A request that
+passes a limit is a failed attempt, retried and listed in the manifest's
+retries. Terrain uses GSI in Japan and
 Mapterhorn elsewhere with the providers and resolutions in `terrain.toml`.
 
 ```powershell
@@ -153,10 +170,17 @@ Mapterhorn elsewhere with the providers and resolutions in `terrain.toml`.
 Review the plan in `data/world/plans/valley/plan.json` before running.
 Use `--country`, `--cells`, `--tiles` and `--skip-tiles` to select work.
 Omitting selection requests the configured world coverage. The native
-footer index has its own JSON cache. Resuming validates the tiles against
+footer index has its own JSON cache. A piece whose marker in
+`data/world/plans/<name>/done/` names the plan's release is skipped without
+reading its tiles. In the other pieces, resuming validates the tiles against
 the recorded release, grid and settings. It verifies each stored group CRC
 and checks each source table before skipping a tile or cleaning up raw files.
-Incomplete tiles are baked again. Use `--again` to force a new bake.
+Incomplete tiles are baked again. `& $exe world run valley --recheck` checks
+marked pieces too and removes the marker of one holding a tile that is not
+done. Use `--again` to force a new bake. A regional panel run keeps each band's
+plan and markers in `data/world/regions/<region-…>/`, named after the band's
+tiles, source, output folder and settings, so the same request made again skips
+the marked pieces and counts them as done in its progress.
 The panel serves local assets, data, settings and job history under the
 working directory. It runs one queued workflow at a time in process.
 It requires a loopback address and validates browser origins and file paths.
@@ -226,6 +250,29 @@ concurrent jobs, one writer at a time, and up to 32 unreleased handles.
 Rust callers can use `citybake_native::read_city(bytes)` to obtain a header
 and decoded rows. Points are absolute integers in header units. Sidecar IDs
 and sources are separate. The same function decodes tiles during a city join.
+
+The city reader of the native crate and of the [reader package](../reader/README.md)
+refuses every city file that the reference reader (`src/citymap/reader.py`)
+refuses, with its message and the row group where the fault lies: the
+header (a tile's `tile`, a joined file's `tile_grid`, the shapes of
+`cut_anchors` and `anchorless_rows`), the order of the row groups, part
+roles, a first vertex away from the feature's origin, the line piece and
+road graph columns, node numbers, spans and heights, and the anchor fields
+against the segment layer. `read_city`, `load`, `dump` and `stats` decode
+the whole file. A selective read checks the header and the layers it
+returns. Rows of a layer code the reader does not know are skipped by a
+typed read and named `layer<code>` by `dump` and `stats`; a layer is read
+without the columns it does not need. A game reads a tile's cut anchors,
+its rows without a ground anchor and its header with `MapLayers.Header`,
+which leaves the rest of the result as it was:
+
+```csharp
+MapTile tile = await MapReader.ReadAsync(path, MapLayers.Segments | MapLayers.Header, token);
+```
+
+`tile.CutAnchors` holds three integers per cut end off the ground, in the
+order of the segment rows; [prepared game maps](game-map-data.md#read-tiles-in-a-game)
+shows how a game pairs them with the rows.
 `Args` implements `clap::Parser`. `run(&args, &cancel)` is synchronous for
 native hosts that already own a worker pool.
 
@@ -245,12 +292,27 @@ also applies this check. Use `tools/compare_bakes.py` for the separate full
 comparison including diagnostic fields. See the [byte comparison and timings](reports/native-byte-parity.md).
 
 The native reader projects only required Parquet columns and skips raw row
-groups outside the chunk's bounding box. It verifies manifest SHA-256 values.
+groups outside the chunk's read box. The read box is the box in degrees of the
+border of the chunk's tiles, widened by the read margin (`tiles.margin_m` for
+segments, 10 m for every other type), with the border taken at points at most
+100 m apart, as the fetch takes its region. The box of the rectangle's four
+corners would end short of its edge on the side of the pole: by about 20 m for
+a chunk 32 km wide at 45° N, more than the 10 m margin (computed). The check
+that the fetch covers the tiles and margin uses the same box. A header's `box`
+stays the box of the four corners. The reader verifies manifest SHA-256 values.
 The projection follows the Python scalar arithmetic and operation order.
 GEOS handles polygon repair and union. Integer clipping protects shared edges.
 A spatial index restricts deck crossing tests, and the road solver operates on
-the network before cutting. The native lookup tables are checked against
-the Python schema by `native/tests/reference_tables.py`.
+the network before cutting. Where a deck edge and a lower edge lie along one
+line, the crossing is the first coordinate of their GEOS intersection, as the
+reference takes it; parallel edges apart do not cross. The settings in a
+file's header are built field by field as the reference's `header_dict`
+builds them: a key the bake does not read is not written, and the
+infrastructure types appear once each, in the order of the type table.
+Before cutting, a coordinate at or beyond 2^29 units from the system's origin
+stops the bake with the reference's message, and no tile is written. The
+native lookup tables are checked against the Python schema by
+`native/tests/reference_tables.py`.
 
 One worker is the default. More workers can keep several chunks in memory.
 Completed chunks are encoded immediately. The seam pass retains elevated line
@@ -262,7 +324,24 @@ excludes input buffers and Parquet encoding. A full-file load retains the file u
 the managed copy requires additional memory. For streaming, load individual
 tiles and release them promptly.
 
-Writes stage beside their destination. Cancellation is cooperative, including
+Writes stage beside their destination under a name fixed by what they stage,
+`.<name>.partial`, while the process holds an exclusive lock on `.<name>.lock` in
+the same folder: a fetch `data/raw/<area>/.<release>.partial`, a terrain fetch
+`data/raw/<area>/terrain/.<date>.partial`, a city bake `.<area>.partial`, a terrain
+bake `.<area>.terrain.partial` and a join `.<area>.join.partial` in the output
+folder, a publication `<root>/.<dataset>.partial`, a world plan
+`data/world/plans/.<plan>.partial`, the base map
+`data/basemap/.<source>-<version>.partial`, a panel run `data/runs/.<run>.partial`
+and an inspection's DuckDB work folder `data/duckdb/.<area>.partial`. A world run's step areas go into
+`data/world/.<plan>.run.partial`, under `data/world/run.lock` as well. The
+operating system drops a lock when its process ends, however it ends. Before
+staging, a leftover folder of the same name is removed, since holding the lock
+proves no live process owns it; a destination that a stopped replacement had
+moved to `.<name>.old` is put back first. A second process that finds the lock
+held stops with `another process is writing <destination>`. The folder and the
+lock file are removed when the work ends. Files of the shared footer cache and
+the world folder's outline and footer downloads are written as
+`.<file>.partial` and renamed. Cancellation is cooperative, including
 while waiting for HTTP headers and bodies, during retry waits and between
 chunks, batches and terrain rows. A pending HTTP operation checks cancellation
 at 50 ms intervals. This interval does not bound total job shutdown time.
@@ -306,9 +385,10 @@ at a time and splits it by the world planner's download budget. Temporary
 raw pieces are removed after publication. Progress records contain the
 current `block`, `phase`, `active` tiles, `finished` and total `bands`, tile
 count `done` and a `published` example per completed strip. Stop via the
-usual run endpoint. Repeating the request checks the release and output
-settings against existing files and skips matching work. Set `again: true`
-to force a rebake. Selecting a new release can invalidate prior tiles.
+usual run endpoint. Repeating the request skips the pieces its bands marked
+done and checks the release and output settings of the others' files against
+the existing files, skipping matching work. Set `again: true` to force a
+rebake. Selecting a new release can invalidate prior tiles.
 
 Default output is `data/baked/grid` for the configured edge and
 `data/baked/world-<size_m>m/grid` for other edges. Incompatible output

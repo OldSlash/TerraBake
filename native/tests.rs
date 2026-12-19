@@ -36,6 +36,23 @@ fn strips_and_signed_grid() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn read_box_reaches_the_north_edge_of_a_wide_chunk() -> Result<()> {
+    // 8 x 8 tiles of 4 km, 32 km wide and centred on the meridian of strip 8, at 47° N
+    let mut s = settings_fixture();
+    s["tiles"]["size_m"] = json!(4000.);
+    let g = Grid::new([8.5, 0.], Some(8), &s)?;
+    let j0 = (g.forward([8.5, 47.])[1] / 4000.).floor() as i32 - 4;
+    let (lo, hi) = ([-4, j0], [3, j0 + 7]);
+    let corners = g.bbox(g.extent(lo, hi, 10.));
+    let read = raw::read_box(&g, lo, hi, 10.);
+    assert!(acquire::contains(read, corners));
+    // metres along the meridian from the corner box's north to the read box's
+    let beyond = g.forward([8.5, read[3]])[1] - g.forward([8.5, corners[3]])[1];
+    assert!(beyond > 10., "{beyond} m");
+    Ok(())
+}
+
 fn segment() -> Row {
     Row {
         layer: 2,
@@ -102,14 +119,14 @@ fn graph_round_trip_and_corruption() -> Result<()> {
 
 #[test]
 fn raw_integrity_and_rollback() -> Result<()> {
-    let tmp = pipeline::Stage::new(Path::new("target"))?;
+    let tmp = pipeline::Stage::new(Path::new("target"), "raw-integrity")?;
     let p = tmp.0.join("old");
     fs::write(&p, b"preserve")?;
     let manifest = json!({"types":{"building":{"file":"building.parquet","sha256":"not-valid"}}});
     fs::write(tmp.0.join("building.parquet"), b"corrupt")?;
     let error = raw::files(&tmp.0, &manifest, &[1], &AtomicBool::new(false)).unwrap_err();
     assert!(error.to_string().contains("SHA-256"));
-    let staged = pipeline::Stage::new(&tmp.0)?;
+    let staged = pipeline::Stage::new(&tmp.0, "staged")?;
     fs::create_dir(staged.0.join("old"))?;
     fs::write(staged.0.join("old/new"), b"new")?;
     let held = tmp.0.join("held");
@@ -122,9 +139,12 @@ fn raw_integrity_and_rollback() -> Result<()> {
 
 #[test]
 fn abi_lifecycle_and_partial_copy() -> Result<()> {
-    let tmp = pipeline::Stage::new(Path::new("target"))?;
+    let tmp = pipeline::Stage::new(Path::new("target"), "abi-copy")?;
     let p = tmp.0.join("карта.parquet");
-    let data = codec::city(&[segment()], city_header(), true, 1)?;
+    // A load decodes the file whole: its node numbers must first appear as 0, 1, 2.
+    let mut rows = vec![segment()];
+    number_nodes(&mut rows);
+    let data = codec::city(&rows, city_header(), true, 1)?;
     fs::write(&p, &data)?;
     assert_eq!(ffi::cb_abi_version(), 1);
     let input = format!("load\0{}", p.display());
@@ -284,4 +304,28 @@ fn stats_round_the_original_float() {
     assert_eq!(analysis::round(14.9625, 3), 14.963);
     assert_eq!(analysis::round(2.675, 2), 2.67);
     assert_eq!(analysis::round(0.125, 2), 0.12);
+}
+
+/// The dump of every golden city file equals the golden dump beside it, also for the file
+/// holding layer code 99 and the one whose segment rows lack the columns they do not need.
+#[test]
+fn golden_city_dumps() -> Result<()> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/golden");
+    let mut dumped = 0;
+    for entry in fs::read_dir(&dir)? {
+        let path = entry?.path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let Some(stem) = name.strip_suffix(".city.parquet") else {
+            continue;
+        };
+        let (_, text) = analysis::summarize(fs::read(&path)?, true, &AtomicBool::new(false))?;
+        let golden = fs::read_to_string(dir.join(format!("{stem}.dump")))?;
+        assert!(
+            text == golden,
+            "the dump of {name} differs from {stem}.dump"
+        );
+        dumped += 1;
+    }
+    assert_eq!(dumped, 18);
+    Ok(())
 }

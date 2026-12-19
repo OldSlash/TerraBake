@@ -540,9 +540,12 @@ pub fn bake(
     tiles: &mut Tiles,
     stats: &mut report::Chunk,
 ) -> Result<()> {
+    for l in &lines {
+        check_range(l.pts.iter().copied(), g.unit.recip())?;
+    }
     lines.sort_unstable_by(|a, b| a.row.id.cmp(&b.row.id));
     let mut count = connect(&mut lines);
-    if crossings(&mut lines) {
+    if crossings(&mut lines)? {
         count = connect(&mut lines);
     }
     let mut nodes: Vec<_> = (0..count).map(|_| Node::default()).collect();
@@ -670,7 +673,22 @@ pub fn bake(
 }
 
 // Index only the cells touched by decks. Dense cities have many more ground edges.
-fn crossings(lines: &mut [Segment]) -> bool {
+/// The first coordinate of the intersection of the edges a-b and p-q as GEOS gives it (the
+/// reference's `shapely.intersection` of the two edges), or None where they do not meet.
+fn first_shared(a: P, b: P, p: P, q: P) -> Result<Option<P>> {
+    let edge = |s: P, e: P| -> Result<geos::Geometry> {
+        Ok(geos::Geometry::create_line_string(
+            geos::CoordSeq::new_from_vec(&[s, e])?,
+        )?)
+    };
+    let shared = geos::Geom::intersection(&edge(a, b)?, &edge(p, q)?)?;
+    if geos::Geom::is_empty(&shared)? {
+        return Ok(None);
+    }
+    Ok(geometry::coords(&shared)?.first().copied())
+}
+
+fn crossings(lines: &mut [Segment]) -> Result<bool> {
     type Ref = (usize, usize);
     fn cells(a: P, b: P) -> impl Iterator<Item = Q> {
         let [lo, hi] = bounds(
@@ -691,7 +709,7 @@ fn crossings(lines: &mut [Segment]) -> bool {
         }
     }
     if index.is_empty() {
-        return false;
+        return Ok(false);
     }
     let mut pairs = BTreeSet::new();
     for (i, l) in lines.iter().enumerate() {
@@ -732,11 +750,16 @@ fn crossings(lines: &mut [Segment]) -> bool {
         let v = sub(b, a);
         let w = sub(q, p);
         let det = cross(v, w);
-        if det == 0. {
-            continue;
-        }
-        let t = cross(sub(p, a), w) / det;
-        let r = cross(sub(p, a), v) / det;
+        let (t, r) = if det == 0. {
+            // Along one line (or parallel): the first coordinate of the edges' intersection
+            // as GEOS gives it, as the reference takes it; parallel edges do not meet.
+            let Some(x) = first_shared(a, b, p, q)? else {
+                continue;
+            };
+            (len(a, x) / len(a, b), len(p, x) / len(p, q))
+        } else {
+            (cross(sub(p, a), w) / det, cross(sub(p, a), v) / det)
+        };
         if !(0.0..=1.).contains(&t) || !(0.0..=1.).contains(&r) {
             continue;
         }
@@ -759,7 +782,7 @@ fn crossings(lines: &mut [Segment]) -> bool {
         }
     }
     if humps.is_empty() {
-        return false;
+        return Ok(false);
     }
     for (i, hs) in humps {
         let l = &mut lines[i];
@@ -789,5 +812,5 @@ fn crossings(lines: &mut [Segment]) -> bool {
             .flat_map(|(w, e)| std::iter::repeat_n(*e, w[1] - w[0]))
             .collect();
     }
-    true
+    Ok(true)
 }

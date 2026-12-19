@@ -65,9 +65,16 @@ another area's terrain tile does; the terrain fetch reads no city file.
 - **Mapterhorn**: 512 px Terrarium tiles in lossless WebP, h = 256R + G + B/256 − 32768 m
   (`terrain_bake.decode_terrarium`), asked at the zoom the provider's `zoom` sets by hand or,
   when it gives none, the zoom the fetch chooses (below). For each 404 the fetch asks the
-  tile of the next coarser zoom that holds it (x and y halved), down to `min_zoom` (12); a
-  404 at `min_zoom` stops the area. The version (`download_urls.json`) goes into the
-  manifest.
+  tile of the next coarser zoom that holds it (x and y halved), and the tiles of that zoom
+  under the stored tiles that share an edge or a corner with the absent one, down to
+  `min_zoom` (12); a 404 at `min_zoom` stops the area. A grid point of a stored tile within
+  half a pixel of an absent one has a pixel in the absent tile, so it takes its height from
+  the coarser zoom, whose four pixels around it the fetch now holds even where the two tiles
+  lie under different coarser tiles; a fetch that stored the coarser tile under the absent
+  tile only (as fetches did before) leaves such points without data. For an absent tile and
+  each coarser zoom that is at most three tiles more (those under its eight neighbours); a
+  synthetic fetch of a 3.6 km wide area with one absent zoom-15 tile stored one zoom-14 tile
+  more. The version (`download_urls.json`) goes into the manifest.
 - **Mapterhorn's zoom** (`choose_zoom`, `citybake.terrain_spacing.chosen_zoom`): the provider
   gives `max_zoom`, the finest zoom it serves (16), and may give `zoom`. A `zoom` is used as
   it is, however fine the spacing. Without one the fetch takes the coarsest zoom from
@@ -153,9 +160,12 @@ Python 3.14 on Windows and Linux; its licence, MIT-CMU, is on the allowed list o
   only the elevation tiles its open points read are decoded (`LevelSource`, `needed_tiles`,
   `TileStore`), so the elevation tiles held at once depend on the chunk, not the area;
   tiles under a chunk border are decoded twice. A tile the fetch neither stored nor
-  recorded as absent stops the bake (`FetchTooSmall`), naming
-  `citybake fetch-terrain <area> --force`. For Mapterhorn only the finest zoom is checked
-  this way, since the fetch asks a coarser zoom only under an absent tile.
+  recorded as absent stops the bake before any write (`FetchTooSmall`), naming the area and
+  `citybake fetch-terrain <area> --force`, at a level the fetch asks over its whole region:
+  every GSI level and Mapterhorn's finest zoom. At a coarser Mapterhorn zoom, which the fetch
+  asks only under and beside an absent tile, such a tile holds no data and the next level
+  answers the point. The native baker applies the same levels (`strict` levels of
+  `native/terrain.rs`).
 - **Anchor points** (`sample_anchor_points`): per chunk the four grid points of every
   anchor of its city tiles are sampled once, from their whole indices, as grid points are
   (the same function of the same point, so an anchor's points equal those of the terrain
@@ -192,6 +202,14 @@ Python 3.14 on Windows and Linux; its licence, MIT-CMU, is on the allowed list o
   other terrain tile (`terrain_sources_after_headers`). A city bake of a neighbour without
   terrain thus leaves no terrain tile that the viewer refuses. A point set's city bake
   leaves its terrain tiles alone: its own terrain bake follows it.
+- **Both bakers**: the native terrain bake takes an anchor's points from the strip's terrain
+  tile that holds them, writes an anchor no tile holds as not baked and counts it, brings
+  other areas' terrain tiles up to date as its last step, and the native city bake answers
+  the strip's terrain tiles, all by the rules above and with the reference's bytes (header
+  rewrites keep every byte before the footer, as `codec::rewrite_header` writes it). One
+  difference is left: a source the fetch lacks that copied points of several tiles of one
+  chunk name comes, among such sources, in the order of the tile's own anchors natively and
+  of the chunk's anchors in the reference.
 - **Shared borders compared** (`compare_border`): after each chunk the bake compares the
   border rows of each new tile with those of every neighbour written, heights and source
   keys, and stops on a difference naming both tiles and the point, before anything is moved
@@ -264,7 +282,9 @@ which must agree; a point no tile holds gets height 0 and source 0 and is counte
   terrain tiles hold none) sampled from the fetch as grid points are, or as not baked
   (source −1) where the fetch does not cover them either; `citybake join` of a set has its
   city tiles, and writes a joined anchor no terrain tile holds as not baked, never stopping.
-  A cell's points from baked terrain come before those not baked.
+  A cell's points from baked terrain come before those not baked, and of two tiles' baked
+  points for one cell the first tile's are kept, in either baker. A cell a tile holds as not
+  baked is written as not baked, not sampled.
 - **Sources** are those the tiles and the anchor points list, in the table's order; counts
   and credits recomputed.
 - **Outputs**: `<area>.terrain.parquet`, `<area>.terrain.NOTICE.txt` and

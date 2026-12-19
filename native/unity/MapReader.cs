@@ -12,7 +12,9 @@ namespace WorldMaps
     {
         None = 0, Buildings = 1, Segments = 2, WaterAreas = 4, WaterLines = 8,
         GreenAreas = 16, Trees = 32, Walls = 64, LandUse = 128, RoadPoints = 256,
-        TerrainPoints = 512, Infrastructure = 1024, All = 2047
+        TerrainPoints = 512, Infrastructure = 1024, All = 2047,
+        // Not a layer: also read the header facts (MapTile.CutAnchors, AnchorlessRows, Header).
+        Header = 0x80000000
     }
 
     [Flags]
@@ -60,6 +62,11 @@ namespace WorldMaps
         public readonly Place[] Places;
         public readonly string[] BuildingNames, SpeedLimitsJson, ProhibitedTransitionsJson;
         public readonly PlaceStatus?[] OperatingStatus;
+        // With MapLayers.Header only, else null: three integers per cut end off the ground
+        // (centimetres to the ground anchor, its x and y less the cut point's), the segment
+        // rows anchored at their own ends, and the file's header as JSON.
+        public readonly int[] CutAnchors, AnchorlessRows;
+        public readonly string Header;
 
         private static int Count(BinaryReader b)
         {
@@ -93,7 +100,7 @@ namespace WorldMaps
             return values;
         }
 
-        internal MapTile(BinaryReader b)
+        internal MapTile(BinaryReader b, bool header)
         {
             UnitMetres = b.ReadDouble();
             LongitudeOrigin = b.ReadDouble();
@@ -163,6 +170,12 @@ namespace WorldMaps
                         s.Sources[j] = new PlaceSource { Dataset = Text(b), License = Text(b), RecordId = Text(b) };
                     OperatingStatus[i] = s;
                 }
+            }
+            if (header)
+            {
+                CutAnchors = ArrayOfInts(b);
+                AnchorlessRows = ArrayOfInts(b);
+                Header = Text(b);
             }
             if (b.BaseStream.Position != b.BaseStream.Length)
                 throw new InvalidDataException("Incompatible tile result");
@@ -299,21 +312,21 @@ namespace WorldMaps
         internal static Task<MapTile> ReadSnapshot(SnapshotHandle handle, int? strip, int i, int j,
             MapLayers layers, MapFields fields, CancellationToken token)
         {
-            return Submit(token, context => wm_snapshot_read(handle,
+            return Submit(token, (layers & MapLayers.Header) != 0, context => wm_snapshot_read(handle,
                 strip.HasValue ? 1 : 0, strip.GetValueOrDefault(), i, j,
                 (uint)layers, (uint)fields, Notify, context));
         }
 
         static Task<MapTile> Read(byte[] data, int path, MapLayers layers, CancellationToken token, byte[] extra, uint fields)
         {
-            return Submit(token, context => {
+            return Submit(token, (layers & MapLayers.Header) != 0, context => {
                 if (data == null || data.Length == 0) throw new ArgumentException("Empty tile input");
                 return wm_start_notify(data, (UIntPtr)data.Length, path, (uint)layers, extra,
                     (UIntPtr)(extra == null ? 0 : extra.Length), fields, Notify, context);
             });
         }
 
-        static async Task<MapTile> Submit(CancellationToken token, Func<IntPtr, ulong> start)
+        static async Task<MapTile> Submit(CancellationToken token, bool header, Func<IntPtr, ulong> start)
         {
             token.ThrowIfCancellationRequested();
             if (wm_abi_version() != 1) throw new NotSupportedException("Reader ABI");
@@ -342,7 +355,7 @@ namespace WorldMaps
                     if (token.IsCancellationRequested) wm_cancel(job);
                     // Even an already completed read must decode off the Unity thread.
                     // Cancellation never skips waiting for the terminal notification.
-                    return await signal.Task.ContinueWith(t => Decode(job, t.Result, token),
+                    return await signal.Task.ContinueWith(t => Decode(job, t.Result, header, token),
                         CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default).ConfigureAwait(false);
                 }
                 finally
@@ -353,7 +366,7 @@ namespace WorldMaps
             }
         }
 
-        static MapTile Decode(ulong job, int state, CancellationToken token)
+        static MapTile Decode(ulong job, int state, bool header, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
             if (state == 3) throw new OperationCanceledException(token);
@@ -364,7 +377,7 @@ namespace WorldMaps
             if (state != 1) throw new InvalidDataException(Encoding.UTF8.GetString(bytes));
             using (var reader = new BinaryReader(new MemoryStream(bytes, false)))
             {
-                var tile = new MapTile(reader);
+                var tile = new MapTile(reader, header);
                 token.ThrowIfCancellationRequested();
                 return tile;
             }

@@ -29,9 +29,9 @@ pub fn columns(
     layers: &mut Value,
 ) -> Result<()> {
     for (i, group) in meta.row_groups().iter().enumerate() {
-        let code = h["row_groups"][i]["layer"].as_u64().context("no layer")? as usize;
-        let name = *LAYERS.get(code).context("bad layer")?;
-        let entry = &mut layers[name];
+        let code = h["row_groups"][i]["layer"].as_i64().context("no layer")?;
+        let name = worldmaps_reader::layer_name(code);
+        let entry = &mut layers[&name];
         add(entry, "features", group.num_rows());
         for c in group.columns() {
             let path = c.column_path().string();

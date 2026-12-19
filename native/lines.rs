@@ -137,9 +137,9 @@ pub fn cut(tiles: &mut Tiles, g: &Grid, mut r: Row, along: &[f64]) -> bool {
             };
             if let Some(&a) = vs.last() {
                 let mut more = vec![];
-                for k in 0..2 {
-                    let lo = a.p[k].min(p[k]);
-                    let hi = a.p[k].max(p[k]);
+                for (k, (&from, &to)) in a.p.iter().zip(p.iter()).enumerate() {
+                    let lo = from.min(to);
+                    let hi = from.max(to);
                     for u in lo.div_euclid(n) + 1..=(hi - 1).div_euclid(n) {
                         more.push(added(a, b, k, u * n, g.unit));
                     }

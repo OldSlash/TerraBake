@@ -380,9 +380,7 @@ pub(super) fn run(args: &Args, cancel: &AtomicBool) -> Result<Value> {
         "snapshot inside working set"
     );
     fs::create_dir_all(&root)?;
-    let tmp = tempfile::Builder::new()
-        .prefix(".stage-")
-        .tempdir_in(&root)?;
+    let tmp = web::Staging::new(&dest).with_context(|| format!("publication of {id}"))?;
     let stage_dir = tmp.path().join(id);
     fs::create_dir(&stage_dir)?;
     let pool = rayon::ThreadPoolBuilder::new()

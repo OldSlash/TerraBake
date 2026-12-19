@@ -61,7 +61,7 @@ from citybake.pipeline import (
     finish_polygon_figures,
     tile_id,
 )
-from citybake.settings import BakeSettings
+from citybake.settings import BakeSettings, check_reference_extras
 from citybake.tiles import TileGrid
 from citybake.tiles.seams import (
     Piece,
@@ -1510,9 +1510,11 @@ def bake_area(
 ) -> tuple[Path, dict[str, Any]]:
     """Bake an area from a fetch folder (a release folder with its manifest) into tiles
     under `baked` (`data/baked/`); return the set folder (point mode) or the grid folder,
-    and the report. Checks the fetch's cover and the set's `set.json` before reading any raw
-    row, prints the size warning, and leaves the set or strips as they were on a failure.
-    With `trace_memory` the report also gives Python's allocation peaks."""
+    and the report. Stops first when a field only the native baker bakes is on. Checks the
+    fetch's cover and the set's `set.json` before reading any raw row, prints the size
+    warning, and leaves the set or strips as they were on a failure. With `trace_memory` the
+    report also gives Python's allocation peaks."""
+    check_reference_extras(settings)
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     wanted = list(layers) if layers else default_layers(settings)
     tiles = settings.tiles

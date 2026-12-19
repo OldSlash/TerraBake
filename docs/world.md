@@ -86,8 +86,18 @@ and the [regional API](native.md#interactive-world-api).
 
 - **Done tiles.** Resume verifies the tile's release, grid, settings, tool version,
   row groups, source rows and any requested [extra fields](game-map-data.md).
-  The marker in `done/<piece>` records completed work. Later runs recheck files
-  even for marked pieces. Only incomplete tiles are scheduled for repair.
+  The marker in `done/<piece>` is written only after every tile of the piece passed
+  that check, and names the release. A piece whose marker names the plan's release
+  counts as done: no tile of it is read or written, and the run goes on with the next
+  piece. Only incomplete tiles of the other pieces are scheduled for repair. A tile
+  damaged or deleted after its piece was marked is found by `--recheck` or by a
+  publication, not by the next start; a full check of every tile at each start would
+  cost about 5 minutes for Japan (below).
+- **`--recheck`.** Checks the tiles of marked pieces as those of the others, removes the
+  marker of a piece holding a tile that is not done and works on that piece as on one
+  without a marker; a marker whose piece passes stays as it was. Changed bake settings
+  in the plan's `bake.toml` reach marked pieces only through `--recheck` or `--again`:
+  `citybake world run <name> --recheck`.
 - **A piece.** Its done tiles are read; with tiles left, the disk of `data/world/raw/` is
   checked (free space at least the piece's download times `[run] raw_per_download`, plus
   `keep_free_gb`, else the run stops before fetching, naming both figures); the piece is
@@ -113,7 +123,8 @@ and the [regional API](native.md#interactive-world-api).
 - **Baking tiles again.** A plan of chosen tiles (`--tiles`), from another release
   (`--release`), run into a grid that holds them, bakes them again: the grid replaces each,
   and records the release in its `set.json`. Tiles the grid holds from the plan's own
-  release, settings and tool version count as done; `--again` bakes every tile of the plan
+  release, settings and tool version count as done (as does every tile of a piece with its
+  marker); `--again` bakes every tile of the plan
   anyway, after clearing the plan's markers (a run with `--again` stopped and started again
   with it bakes its tiles from the start), and the bake stops if one comes out with other
   bytes than the tile it replaces. A tile of a newer release
@@ -177,6 +188,10 @@ tiles, chunk 4, 12 chunks a step, release 2026-11-18.0, on this machine.
   0.33 GB of side files, 2.59 GB in the grid folder: 48.9 KB a tile, 3.06 KB per km².
 - **Read back**: every tile read with the reader, its side file and its credit line: no
   failure; `set.json` and the notice list the release and the six datasets the tiles name.
+- **A full check of the tiles**: reading a 4 km tile of the grid in full with the reader
+  took 13.08 ms on a first pass and 6.73 ms on a second, over 400 tiles chosen at random of
+  the 45 436; at the second rate a check of every tile takes 306 s (computed), the cost a
+  start would pay without the markers, and that of `--recheck` of the whole plan (estimate).
 - **Seams** (`tools/check_seams.py`, 157 s): 87 295 borders, 7 154 open, 60 345 cut ends off
   the ground with their anchors equal; one failing border: in strip 139 at 139.5° E,
   36.09° N, a deck's line crosses the border of tiles −1_998 and 0_998 at points 0.9 m

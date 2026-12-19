@@ -26,6 +26,7 @@ __pycache__/
 /dist/
 /releases/
 /client/target/
+/reader/target/
 .pytest_cache/
 .ruff_cache/
 

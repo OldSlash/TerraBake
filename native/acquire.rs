@@ -251,13 +251,23 @@ impl File {
         if let Some(p) = cached
             && n <= 128 * 1024 * 1024
         {
-            use std::io::Write;
-            fs::create_dir_all(&web.cache)?;
-            let mut tmp = tempfile::NamedTempFile::new_in(&web.cache)?;
-            tmp.write_all(web::sha(&b).as_bytes())?;
-            tmp.write_all(&b)?;
-            check(web.cancel)?;
-            tmp.persist(p)?;
+            // The cache is shared by every fetch: its partial file has a fixed name and is
+            // written under its lock; a footer another process is caching is left to it.
+            if let Ok((lock, _held)) = web::hold(&p) {
+                let partial = p.with_file_name(format!(
+                    ".{}.partial",
+                    p.file_name().unwrap().to_string_lossy()
+                ));
+                let mut record = web::sha(&b).into_bytes();
+                record.extend_from_slice(&b);
+                let written = fs::write(&partial, record)
+                    .map_err(anyhow::Error::from)
+                    .and_then(|()| check(web.cancel))
+                    .and_then(|()| Ok(fs::rename(&partial, p)?));
+                let _ = fs::remove_file(&partial);
+                let _ = fs::remove_file(lock);
+                written?;
+            }
         }
         Ok((meta, n))
     }
@@ -457,7 +467,7 @@ pub fn scan(
 }
 struct Pending {
     dir: PathBuf,
-    tmp: tempfile::TempDir,
+    tmp: web::Staging,
     meta: Value,
     bbox: Box4,
 }
@@ -500,7 +510,7 @@ pub fn fetch(args: &Args, s: &Value, areas: &[String], cancel: &AtomicBool) -> R
             })?;
             continue;
         }
-        let tmp = web::staging(&dir)?;
+        let tmp = web::staging(&dir).with_context(|| format!("fetch of {name}"))?;
         fs::create_dir(tmp.path().join("plans"))?;
         let mut outline = if a["tiles"].is_array() {
             json!({"tiles":a["tiles"],"box":a["box"]})
@@ -521,12 +531,14 @@ pub fn fetch(args: &Args, s: &Value, areas: &[String], cancel: &AtomicBool) -> R
     if jobs.is_empty() {
         return Ok(json!([]));
     }
-    let db = Db::new(&args.data_dir, args.workers)?;
+    // The shared scan and DuckDB's spill files live in the first area's staging folder,
+    // under its lock, and leave it before it is published.
+    let work = jobs[0].tmp.path().join(".work");
+    let db = Db::new(&work.join("duckdb"), args.workers)?;
     db.exec("SET memory_limit='384MB'")?;
     db.exec(include_str!("../src/citybake_cli/sql/place_key.sql"))?;
     let boxes: Vec<_> = jobs.iter().map(|p| p.bbox).collect();
-    let work = tempfile::tempdir_in(raw)?;
-    let source = work.path().join("read.parquet");
+    let source = work.join("read.parquet");
     let mut total = 0;
     let pool = rayon::ThreadPoolBuilder::new().num_threads(12).build()?;
     for kind @ (_, name, template) in TYPES {
@@ -573,9 +585,12 @@ pub fn fetch(args: &Args, s: &Value, areas: &[String], cancel: &AtomicBool) -> R
         .iter()
         .map(|p| p.meta["area"].clone())
         .collect::<Vec<_>>();
+    let version = db.version();
+    drop(db);
+    fs::remove_dir_all(&work)?;
     let mut reports = vec![];
     for mut p in jobs {
-        p.meta["duckdb"] = json!(db.version());
+        p.meta["duckdb"] = json!(version);
         p.meta["run"] = json!({"areas":names,"seconds":clock.elapsed().as_secs_f64(),"transfer":web.transfer(),"bytes_read":total,"arrow_peak_bytes":0,"retries":web.retries(),"note":"Compressed groups and footer bytes shared by areas. Native splicing bypasses the Arrow allocator."});
         pipeline::json_file(&p.tmp.path().join("manifest.json"), &p.meta)?;
         check(cancel)?;

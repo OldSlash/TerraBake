@@ -193,12 +193,15 @@ fn snapshot_result(
     fields: u32,
     c: &AtomicBool,
 ) -> Result<Vec<u8>> {
-    let (tile, extra) = pin.read(strip, address, layers, fields, c)?;
+    let (tile, extra) = pin.read(strip, address, layers & !HEADER_FACTS, fields, c)?;
     let mut buf = pack(&tile, c)?;
     if let Some(extra) = extra {
         pack_extras(&mut buf, &extra, fields, c)?;
     } else {
         buf.extend(0u32.to_le_bytes());
+    }
+    if layers & HEADER_FACTS != 0 {
+        pack_header(&mut buf, &tile)?;
     }
     Ok(buf)
 }
@@ -279,10 +282,11 @@ unsafe fn submit(
             Some(unsafe { std::slice::from_raw_parts(extra, extra_len) }.to_vec())
         };
         jobs::start(false, notification, move |c| {
+            let layers = mask & !HEADER_FACTS;
             let tile = if path == 1 {
-                read_file(Path::new(std::str::from_utf8(&input)?), mask, c)?
+                read_file(Path::new(std::str::from_utf8(&input)?), layers, c)?
             } else {
-                read_memory(input.into(), mask, c)?
+                read_memory(input.into(), layers, c)?
             };
             let mut buf = pack(&tile, c)?;
             if let Some(extra) = more {
@@ -300,10 +304,36 @@ unsafe fn submit(
                 ensure!(fields == 0, "missing companion");
                 buf.extend(0u32.to_le_bytes());
             }
+            if mask & HEADER_FACTS != 0 {
+                pack_header(&mut buf, &tile)?;
+            }
             Ok(buf)
         })
     })
     .unwrap_or(0)
+}
+
+/// The header facts a game needs beside the rows, after the result: the integers of
+/// `cut_anchors`, those of `anchorless_rows` (each a count and its values, none when the
+/// header holds no such field) and the header as the file stores it (a byte length and its
+/// UTF-8 JSON).
+fn pack_header(buf: &mut Vec<u8>, tile: &Selection) -> Result<()> {
+    for key in [codec::CUT_ANCHORS, codec::ANCHORLESS_ROWS] {
+        let values = tile.header[key].as_array().map_or(&[][..], Vec::as_slice);
+        buf.extend(i32::try_from(values.len())?.to_le_bytes());
+        for v in values {
+            let n = v
+                .as_i64()
+                .or_else(|| v.as_f64().filter(|f| f.fract() == 0.).map(|f| f as i64))
+                .and_then(|n| i32::try_from(n).ok())
+                .with_context(|| format!("{key} holds {v}, not a 32-bit integer"))?;
+            buf.extend(n.to_le_bytes());
+        }
+    }
+    let text = tile.header_text.as_bytes();
+    buf.extend(i32::try_from(text.len())?.to_le_bytes());
+    buf.extend(text);
+    Ok(())
 }
 
 fn pack(tile: &Selection, c: &AtomicBool) -> Result<Vec<u8>> {
@@ -451,6 +481,98 @@ mod tests {
     static CALLS: AtomicUsize = AtomicUsize::new(0);
     extern "C" fn unexpected(_: usize, _: i32) {
         CALLS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The result of a read of `data` from memory with `mask`.
+    fn result(data: &[u8], mask: u32) -> Vec<u8> {
+        // SAFETY: The input lives until wm_start returns and there is no companion.
+        let id = unsafe { wm_start(data.as_ptr(), data.len(), 0, mask, std::ptr::null(), 0, 0) };
+        assert_ne!(id, 0);
+        while wm_poll(id) == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(wm_poll(id), 1);
+        let mut out = vec![0; wm_size(id) as usize];
+        // SAFETY: out is writable for its whole length.
+        assert_eq!(
+            unsafe { wm_copy(id, 0, out.as_mut_ptr(), out.len()) },
+            out.len()
+        );
+        assert_eq!(wm_release(id), 1);
+        out
+    }
+
+    #[test]
+    fn header_facts_after_the_result() {
+        let run = AtomicBool::new(false);
+        for (name, data) in [
+            (
+                "tile_anchors",
+                &include_bytes!("../../testdata/golden/tile_anchors.city.parquet")[..],
+            ),
+            (
+                "tile_point",
+                &include_bytes!("../../testdata/golden/tile_point.city.parquet")[..],
+            ),
+        ] {
+            let tile = read_memory(bytes::Bytes::copy_from_slice(data), 0, &run).unwrap();
+            for layers in [0, 2, ALL] {
+                let plain = result(data, layers);
+                let facts = result(data, layers | HEADER_FACTS);
+                assert_eq!(&facts[..plain.len()], &plain[..], "{name}");
+                let mut at = plain.len();
+                let mut int = || {
+                    at += 4;
+                    i32::from_le_bytes(facts[at - 4..at].try_into().unwrap())
+                };
+                for key in [codec::CUT_ANCHORS, codec::ANCHORLESS_ROWS] {
+                    let listed: Vec<i64> = tile.header[key]
+                        .as_array()
+                        .map_or(vec![], |a| a.iter().map(|v| v.as_i64().unwrap()).collect());
+                    let n = int();
+                    assert_eq!(n as usize, listed.len(), "{name} {key}");
+                    let held: Vec<i64> = (0..n).map(|_| i64::from(int())).collect();
+                    assert_eq!(held, listed, "{name} {key}");
+                }
+                let n = int() as usize;
+                assert_eq!(facts.len() - at, n, "{name}");
+                assert_eq!(&facts[at..], tile.header_text.as_bytes(), "{name}");
+            }
+        }
+        // The anchors of the golden tile: five cut ends off the ground, row 4 listed.
+        let tile = read_memory(
+            bytes::Bytes::from_static(include_bytes!(
+                "../../testdata/golden/tile_anchors.city.parquet"
+            )),
+            0,
+            &run,
+        )
+        .unwrap();
+        assert_eq!(
+            tile.header[codec::CUT_ANCHORS].as_array().unwrap().len(),
+            15
+        );
+        assert_eq!(tile.header[codec::ANCHORLESS_ROWS], serde_json::json!([4]));
+        // Any other bit beyond the layers is refused.
+        let data = include_bytes!("../../testdata/golden/tile_point.city.parquet");
+        // SAFETY: as in result.
+        let id = unsafe {
+            wm_start(
+                data.as_ptr(),
+                data.len(),
+                0,
+                1 << 30,
+                std::ptr::null(),
+                0,
+                0,
+            )
+        };
+        while wm_poll(id) == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(wm_poll(id), 2);
+        assert_eq!(wm_release(id), 1);
+        assert_eq!(wm_abi_version(), 1);
     }
 
     #[test]

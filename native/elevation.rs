@@ -311,7 +311,7 @@ pub fn fetch(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<
     {
         return Ok(old);
     }
-    let tmp = web::staging(&dir)?;
+    let tmp = web::staging(&dir).with_context(|| format!("terrain fetch of {name}"))?;
     let mut meta = json!({"area":name,"name":area["name"].as_str().unwrap_or(name),"box":area["box"],"region":b,"area_tiles":named,"provider":{"name":p["name"],"version":null},"date":date,"fetched_at":now,"tool":tool(),"settings":cfg,"fetch_settings":web.cfg,"margin_m":margin});
     let mut pending = BTreeSet::new();
     let mut requests = 0;
@@ -395,6 +395,12 @@ pub fn fetch(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<
                 })
                 .collect::<Result<Vec<_>>>()
         })?;
+        let gaps = batch
+            .iter()
+            .zip(&replies)
+            .filter(|(_, e)| e["file"].is_null())
+            .map(|(&(_, z, x, y), _)| (z, x, y))
+            .collect::<BTreeSet<_>>();
         for ((layer, z, x, y), entry) in batch.into_iter().zip(replies) {
             if entry["file"].is_null() {
                 if !gsi {
@@ -403,6 +409,18 @@ pub fn fetch(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<
                 }
                 absent.push(entry)
             } else {
+                // the coarser tile under a stored tile that shares an edge or a corner with
+                // an absent one, so that its points beside the absent tile find their pixels
+                if !gsi
+                    && z > zoom(&p["min_zoom"])?
+                    && (-1..=1).any(|dx: i64| {
+                        (-1..=1).any(|dy: i64| {
+                            gaps.contains(&(z, (x as i64 + dx) as _, (y as i64 + dy) as _))
+                        })
+                    })
+                {
+                    pending.insert((layer.clone(), z - 1, x / 2, y / 2));
+                }
                 stored.push(entry)
             }
         }

@@ -5,7 +5,7 @@ use arrow_schema::{DataType as D, Field, Schema};
 use arrow_writer::Writer;
 use std::sync::Arc;
 pub use worldmaps_reader::codec::{
-    array, decode, element, inspect, schema, terrain_schema, values,
+    array, decode, element, inspect, rows, schema, terrain_schema, values,
 };
 fn batch(s: Arc<Schema>, rows: &[Row]) -> Result<RecordBatch> {
     let mut cols: Vec<ArrayRef> = vec![];
@@ -191,13 +191,58 @@ pub fn write_sources(rows: &[Row], path: &Path) -> Result<u64> {
 
 // Seams are known only after the last neighbouring chunk has been processed.
 // Change just the map metadata, preserving page bytes, offsets and group CRCs.
-#[allow(deprecated)]
 pub fn set_seams(path: &Path, out: &Path, seams: Option<&lines::Seams>) -> Result<isize> {
+    let input = fs::read(path)?;
+    let size = input.len();
+    let Some(new) = rewrite_header(input, "citymap", |h| {
+        for k in ["cut_anchors", "anchorless_rows"] {
+            h.as_object_mut().context("invalid header")?.remove(k);
+        }
+        if let Some(s) = seams {
+            s.put(h);
+        }
+        Ok(())
+    })?
+    else {
+        return Ok(0);
+    };
+    fs::write(out, &new)?;
+    Ok(new.len() as isize - size as isize)
+}
+
+/// The header of the map metadata `key` (`citymap` or `cityterrain`) read from a file's
+/// footer.
+#[allow(deprecated)]
+pub fn file_header(input: &[u8], key: &str) -> Result<Value> {
+    use parquet::{format::FileMetaData, thrift::TSerializable};
+    use thrift::protocol::TCompactInputProtocol as In;
+    let end = input.len().checked_sub(8).context("short file")?;
+    let len = u32::from_le_bytes(input[end..end + 4].try_into()?) as usize;
+    let start = end.checked_sub(len).context("bad footer length")?;
+    let meta = FileMetaData::read_from_in_protocol(&mut In::new(&input[start..end]))?;
+    let kv = meta
+        .key_value_metadata
+        .as_ref()
+        .context("metadata")?
+        .iter()
+        .find(|v| v.key == key)
+        .with_context(|| format!("no {key} header"))?;
+    Ok(serde_json::from_str(
+        kv.value.as_deref().context("no header")?,
+    )?)
+}
+
+/// A file's bytes with its header changed by `change` and only its footer written again,
+/// or None when the header stays as it was.
+#[allow(deprecated)]
+pub fn rewrite_header(
+    mut input: Vec<u8>,
+    key: &str,
+    change: impl FnOnce(&mut Value) -> Result<()>,
+) -> Result<Option<Vec<u8>>> {
     use parquet::{format::FileMetaData, thrift::TSerializable};
     use thrift::protocol::{TCompactInputProtocol as In, TCompactOutputProtocol as Out};
-    let mut input = fs::read(path)?;
-    let size = input.len();
-    let end = size.checked_sub(8).context("short file")?;
+    let end = input.len().checked_sub(8).context("short file")?;
     let len = u32::from_le_bytes(input[end..end + 4].try_into()?) as usize;
     let start = end.checked_sub(len).context("bad footer length")?;
     let mut meta = FileMetaData::read_from_in_protocol(&mut In::new(&input[start..end]))?;
@@ -206,25 +251,18 @@ pub fn set_seams(path: &Path, out: &Path, seams: Option<&lines::Seams>) -> Resul
         .as_mut()
         .context("metadata")?
         .iter_mut()
-        .find(|v| v.key == "citymap")
-        .context("not a city file")?;
+        .find(|v| v.key == key)
+        .with_context(|| format!("no {key} header"))?;
     let mut h: Value = serde_json::from_str(kv.value.as_deref().context("no header")?)?;
     let old = h.clone();
-    for k in ["cut_anchors", "anchorless_rows"] {
-        h.as_object_mut().context("invalid header")?.remove(k);
-    }
-    if let Some(s) = seams {
-        s.put(&mut h);
-    }
+    change(&mut h)?;
     if h == old {
-        return Ok(0);
+        return Ok(None);
     }
-    let text = canonical::header(&h)?;
-    kv.value = Some(text);
+    kv.value = Some(canonical::header(&h)?);
     input.truncate(start);
     meta.write_to_out_protocol(&mut Out::new(&mut input))?;
     input.extend(((input.len() - start) as u32).to_le_bytes());
     input.extend(b"PAR1");
-    fs::write(out, &input)?;
-    Ok(input.len() as isize - size as isize)
+    Ok(Some(input))
 }

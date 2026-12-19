@@ -514,7 +514,8 @@ pub fn city(
 }
 pub fn run(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<Value> {
     let root = args.out();
-    let stage = Stage::new(&root)?;
+    let stage =
+        Stage::new(&root, &format!("{name}.join")).with_context(|| format!("join of {name}"))?;
     let mut groups = if s["tiles"]["mode"] == "point" {
         let dest = root.join(name);
         let meta = read_json(&dest.join("set.json"))?;
@@ -547,7 +548,7 @@ pub fn run(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<Va
         city(args, s, name, (&g, &ts), &home, &stage.0, cancel)?;
     }
     if !set["terrain"].is_null() {
-        terrain::join(args, s, name, (&g, &ts), &home, &stage.0, cancel)?;
+        terrain::join(args, s, name, (&g, &ts), (&home, &stage.0), None, cancel)?;
     }
     check(cancel)?;
     let obsolete = if !args.ids && !set["city"].is_null() {

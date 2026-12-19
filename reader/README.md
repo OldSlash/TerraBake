@@ -18,6 +18,22 @@ hasLine keyLow keyHigh pieceStartDm class subclass oneWay firstPart firstSpan fi
 
 Offsets count records, except heights which count values. Use the next record or the end of the array to delimit each slice. Keys, key halves and distances are unsigned. A final field mask describes optional data. Selected reads validate the whole directory and only the payloads requested.
 
+## What the reader refuses
+
+The reader refuses a city file that the format's reference reader refuses, with the reference's message, naming the row group (`row group 3 (layer segments, block 0): …`) where the fault lies in one. It checks the header (coordinate system, extent, block grid, a tile's `tile` and a joined file's `tile_grid`, the shapes of `cut_anchors` and `anchorless_rows`), the order of the row groups (layers ascending, never the same layer and block twice in a row), and in every row it decodes the part sizes and roles (rings in every layer, lines and points in infrastructure, one kind of geometry per row), the first vertex at the feature's origin, the line piece columns (all four or none, a key and a distance null together), the road graph's columns (both or neither, nodes inside the feature and ascending, numbers first appearing as 0, 1, 2), spans and heights. When the segment layer is read, `cut_anchors` must hold one anchor per cut end off the ground and `anchorless_rows` must name segment rows with one cut end. A selective read checks the header and the layers it returns. Rows of a layer code the reader does not know are skipped, and a layer is read without the columns it does not need.
+
+## Header facts
+
+Set bit 31 of the layer mask (`WM_HEADER_FACTS`, `MapLayers.Header`) to receive the header facts after the result, after the optional field section. Without the bit the result is byte for byte what it was, and `wm_abi_version` stays 1. A reader older than the bit refuses the read. The block holds three fields, each led by a little-endian signed 32-bit count:
+
+```
+cutAnchorCount, cutAnchors[cutAnchorCount]          (signed 32-bit integers)
+anchorlessRowCount, anchorlessRows[anchorlessRowCount]
+headerLength, header[headerLength]                  (UTF-8 JSON bytes)
+```
+
+`cutAnchors` holds three integers per cut end off the ground of the segment layer (a cut code 1 or 2 at a vertex whose height is not 0), in file order of the rows, a row's start before its end: the distance in centimetres along the line from the cut point to the nearest ground anchor at or beyond the cut, then that anchor's x and y less the cut point's, in units; −1, 0, 0 when the line holds no anchor beyond. A game slopes a deck that leaves the tile towards that anchor instead of down to the ground at the border. `anchorlessRows` lists the segment rows, counted from 0 in the layer, whose line holds no ground anchor but its own ends, such as a tunnel all the way: a game takes the row's own ends as its anchors. Both counts are 0 when the header holds no such field. The header is the file's header as stored: a tile's `tile`, the `release`, and the `license` and `attribution` from which the file's credit is built.
+
 ## Completion from C and Unity
 
 Native callers can continue to use `wm_start` and `wm_poll`. To receive an event, use `wm_start_notify` with a C function pointer and a caller-owned token. A rejected start returns zero without a callback. An accepted job calls the function once with the token and status (ready 1, failed 2, cancelled 3). Prepare the token before submission because the worker may finish before the start function returns.

@@ -18,8 +18,13 @@ use std::{
 };
 
 pub const ALL: u32 = (1 << 11) - 1;
+/// Bit 31 of the layer mask of the C interface: the result ends with the header facts (the
+/// cut anchors, the rows without a ground anchor and the header). Not a layer.
+pub const HEADER_FACTS: u32 = 1 << 31;
 pub struct Selection {
     pub header: Value,
+    /// The header as the file stores it (UTF-8 JSON).
+    pub header_text: String,
     pub verified: Vec<usize>,
     pub ranges: Vec<(usize, usize)>,
     pub rows: Vec<Row>,
@@ -160,8 +165,10 @@ fn read_ranges(
     let header = codec::directory(&Reader::new_with_metadata(empty(), md.clone()), footer)?;
     ensure!(header["format"] == "citymap", "expected city");
     check(&header)?;
+    let header_text = codec::header_text(md.metadata())?.1.to_owned();
     let mut verified = vec![];
     let mut rows = vec![];
+    let mut across = codec::Across::new(&header);
     for (idx, g) in header["row_groups"]
         .as_array()
         .context("groups")?
@@ -169,11 +176,11 @@ fn read_ranges(
         .enumerate()
     {
         let l = g["layer"].as_i64().context("layer")?;
+        // A layer code the reader does not know is never selected: its rows are skipped.
         let selected = (1..=11).contains(&l) && (mask & (1 << (l - 1))) != 0;
         if !selected && !verify_all {
             continue;
         }
-        ensure!((1..=11).contains(&l), "unknown city layer");
         let start = g["start"].as_u64().context("start")?;
         let b = fetch(
             start as usize,
@@ -194,18 +201,26 @@ fn read_ranges(
             ensure!(!cancel.load(Ordering::Relaxed), "cancelled");
             let batch = batch?;
             for i in 0..batch.num_rows() {
-                let r = codec::decode(&batch, i)?;
-                ensure!(
-                    i64::from(r.layer) == l && g["block"] == r.block,
-                    "row group mismatch"
-                );
+                let r = codec::decode(&batch, i)
+                    .and_then(|r| {
+                        ensure!(
+                            i64::from(r.layer) == l && g["block"] == r.block,
+                            "rows of another layer or block"
+                        );
+                        Ok(r)
+                    })
+                    .with_context(|| codec::place(idx, g))?;
+                across.row(&batch, &r)?;
                 rows.push(r)
             }
         }
         ensure!(g["rows"] == rows.len() - before, "row count mismatch");
     }
+    // The anchor fields are checked against the segment layer when it is read.
+    across.finish(&header, mask & 2 != 0)?;
     Ok(Selection {
         header,
+        header_text,
         verified,
         ranges,
         rows,

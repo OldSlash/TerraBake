@@ -182,3 +182,40 @@ def test_extras_are_independent() -> None:
         assert BakeSettings.from_mapping(with_tables(extras=s.as_dict()["extras"])) == s
         with pytest.raises(CitybakeError, match=key):
             BakeSettings.from_mapping(with_tables(extras={key: 1}))
+
+
+def test_shipped_settings_load_with_the_native_only_keys() -> None:
+    from citybake.settings import EXTRAS, NATIVE_EXTRAS, check_reference_extras
+
+    data = shipped()
+    assert list(data["extras"]) == list(EXTRAS)
+    assert set(NATIVE_EXTRAS) < set(EXTRAS)
+    settings = BakeSettings.from_mapping(data)
+    assert settings.extras == ()
+    check_reference_extras(settings)
+    # off, a field only the native baker bakes is not named in the notice's settings
+    assert list(settings.as_dict()["extras"]) == [k for k in EXTRAS if k not in NATIVE_EXTRAS]
+    with_one = BakeSettings.from_mapping(with_tables(extras={"street_names": True}))
+    assert with_one.as_dict()["extras"] == {
+        "street_names": True,
+        "places": False,
+        "roof_shape": False,
+        "facade_material": False,
+        "num_floors": False,
+    }
+
+
+def test_native_only_key_on_is_read_and_refused_for_a_bake() -> None:
+    from citybake.settings import NATIVE_EXTRAS, check_reference_extras
+
+    for key in NATIVE_EXTRAS:
+        settings = BakeSettings.from_mapping(with_tables(extras={key: True}))
+        assert settings.extras == (key,)
+        assert settings.as_dict()["extras"][key] is True
+        with pytest.raises(CitybakeError, match=rf"extras\.{key} is on.*native baker"):
+            check_reference_extras(settings)
+    both = BakeSettings.from_mapping(with_tables(extras=dict.fromkeys(NATIVE_EXTRAS[:2], True)))
+    with pytest.raises(
+        CitybakeError, match=r"extras\.building_names and extras\.speed_limits are on"
+    ):
+        check_reference_extras(both)

@@ -1088,17 +1088,23 @@ naming the missing field, and the page SHALL mark itself failed.
 
 ### Requirement: Loading a tile set
 
-`?file=` naming a file called `set.json` SHALL open a point set, or with `&strip=<k>` one strip of a grid. The viewer SHALL prefer a valid tile-index.json in the selected city folder, falling back to its listing when the index is absent or invalid. It SHALL derive names from unique integer coordinates, read each chosen tile with its own reader and show errors naming the file. A dropped set.json SHALL be refused with an error saying that a set is opened by its link.
+`?file=` naming a file called `set.json` SHALL open a point set, or with `&strip=<k>` one
+strip of a grid. The viewer SHALL take the tile names from the server's listing of the tile
+folder and from nothing else, SHALL read each tile it loads with its own reader and SHALL
+show any error naming the file. A `set.json` dropped onto the page SHALL be refused with an
+error saying that a set is opened by its link.
 
 #### Scenario: Tokyo's set opened
 
-- **WHEN** Tokyo's point set is opened with a valid index
-- **THEN** the viewer opens the same selected tiles without a directory request
+- **WHEN** `?file=../data/baked/tokyo/set.json` is opened with Tokyo's 1 000 m set baked
+- **THEN** its 100 tiles are read from `../data/baked/tokyo/tiles/`, drawn, and the page
+  is marked ready
 
 #### Scenario: Legacy folder
 
-- **WHEN** the index is missing, malformed or contains duplicate coordinates
-- **THEN** the folder listing supplies the tile names
+- **WHEN** a tile folder holds a `tile-index.json` naming three of its ten tiles, left by
+  an earlier native bake
+- **THEN** the viewer does not ask for that file and opens the ten tiles of the listing
 
 #### Scenario: Tile missing
 

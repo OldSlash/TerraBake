@@ -2,33 +2,58 @@ use super::*;
 use clap::ValueEnum;
 use rayon::prelude::*;
 use std::{io::Write, time::Instant};
+/// The settings a city file's header holds, built field by field from the validated settings
+/// as the reference's `header_dict` builds them, so that a key the bake does not read, or
+/// another order of the infrastructure types, does not change a byte. `[tolerance_m]`,
+/// `[green]`, `[heights]` and `[walls]` are copied whole: validation refuses an unknown key
+/// of them and fills every key left out.
 pub fn header_settings(s: &Value) -> Value {
-    let mut out = s["format"].clone();
-    for k in [
+    let pick = |table: &str, keys: &[&str]| -> Value {
+        Value::Object(
+            keys.iter()
+                .map(|&k| (k.to_owned(), s[table][k].clone()))
+                .collect(),
+        )
+    };
+    let mut out = pick("format", &["unit_m", "block_m", "zstd_level"]);
+    out["buildings"] = pick(
         "buildings",
-        "segments",
-        "tolerance_m",
-        "green",
-        "heights",
-        "walls",
-    ] {
+        &[
+            "min_area_m2",
+            "min_hole_area_m2",
+            "floor_height_m",
+            "fallback_height_m",
+            "class_height_m",
+        ],
+    );
+    for k in ["tolerance_m", "green", "heights", "walls"] {
         out[k] = s[k].clone();
     }
-    if s["segments"]["graph"] != true
-        && let Some(m) = out["segments"].as_object_mut()
-    {
-        m.remove("graph");
-    }
+    let segments = &s["segments"];
     for k in ["road_classes", "rail_classes"] {
-        if out["segments"][k].is_null() {
-            out["segments"][k] = json!("all");
-        }
+        out["segments"][k] = if segments[k].is_null() {
+            json!("all")
+        } else {
+            segments[k].clone()
+        };
     }
-    if s["infrastructure"]["types"]
+    // named only when on, so that a bake without the graph keeps its bytes
+    if segments["graph"] == true {
+        out["segments"]["graph"] = json!(true);
+    }
+    // named only when types are chosen; each type once, in the order of the type table,
+    // which is alphabetical (`citymap.schema.INFRASTRUCTURE_TYPES`)
+    let types: BTreeSet<&str> = s["infrastructure"]["types"]
         .as_array()
-        .is_some_and(|a| !a.is_empty())
-    {
-        out["infrastructure"] = s["infrastructure"].clone();
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if !types.is_empty() {
+        out["infrastructure"] = json!({
+            "types": types,
+            "tolerance_m": s["infrastructure"]["tolerance_m"],
+        });
     }
     out
 }
@@ -72,19 +97,17 @@ pub fn stem(t: Q) -> String {
     format!("{}_{}", t[0], t[1])
 }
 
-// Staging is owned by this job alone. Never remove the user's output directory.
-pub struct Stage(pub PathBuf, std::cell::Cell<bool>);
+// Staging is owned by this job alone, `.<name>.partial` in the output folder under the lock
+// `.<name>.lock`, `name` naming what is staged. Never remove the user's output directory.
+pub struct Stage(pub PathBuf, std::cell::Cell<bool>, web::Staging);
 impl Stage {
-    pub fn new(root: &Path) -> Result<Self> {
-        static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        fs::create_dir_all(root)?;
-        let p = root.join(format!(
-            ".citybake-{}-{}",
-            std::process::id(),
-            SERIAL.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&p)?;
-        Ok(Self(p, std::cell::Cell::new(true)))
+    pub fn new(root: &Path, name: &str) -> Result<Self> {
+        let staging = web::Staging::new(&root.join(web::leaf(name)?))?;
+        Ok(Self(
+            staging.path().to_owned(),
+            std::cell::Cell::new(true),
+            staging,
+        ))
     }
     pub fn publish(&self, root: &Path, obsolete: Vec<PathBuf>) -> Result<()> {
         fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
@@ -100,7 +123,7 @@ impl Stage {
         }
         let mut files = vec![];
         collect(&self.0, &mut files)?;
-        files.sort_by_key(|p| (p.ends_with("set.json"), p.ends_with(TILE_INDEX)));
+        files.sort_by_key(|p| p.ends_with("set.json"));
         let backup = self.0.join(".backup");
         fs::create_dir(&backup)?;
         let mut old = vec![];
@@ -147,8 +170,9 @@ impl Stage {
 }
 impl Drop for Stage {
     fn drop(&mut self) {
-        if self.1.get() {
-            let _ = fs::remove_dir_all(&self.0);
+        // Keep the backups of a rollback that could not put them back.
+        if !self.1.get() {
+            self.2.retain()
         }
     }
 }
@@ -217,34 +241,13 @@ pub fn tile_name(p: &Path, suffix: &str) -> bool {
     tile_coordinates(p, suffix).is_some()
 }
 
-fn tile_coordinates(p: &Path, suffix: &str) -> Option<Q> {
+pub fn tile_coordinates(p: &Path, suffix: &str) -> Option<Q> {
     let (a, b) = p
         .file_name()?
         .to_str()?
         .strip_suffix(suffix)?
         .split_once('_')?;
     Some([a.parse().ok()?, b.parse().ok()?])
-}
-
-const TILE_INDEX: &str = "tile-index.json";
-
-// A point bake replaces the city. Only a grid strip keeps unselected tiles.
-fn write_tile_index(stage: &Path, retained: Option<&Path>, tiles: &[Q]) -> Result<()> {
-    let mut rows: BTreeSet<_> = tiles.iter().map(|&[i, j]| (j, i)).collect();
-    if let Some(old) = retained.filter(|dir| dir.is_dir()) {
-        for entry in fs::read_dir(old)? {
-            let entry = entry?;
-            if let Some([i, j]) = tile_coordinates(&entry.path(), ".city.parquet")
-                && entry.file_name() == std::ffi::OsStr::new(&format!("{i}_{j}.city.parquet"))
-                && entry.file_type()?.is_file()
-            {
-                rows.insert((j, i));
-            }
-        }
-    }
-    let coords: Vec<_> = rows.into_iter().map(|(j, i)| [i, j]).collect();
-    fs::write(stage.join(TILE_INDEX), serde_json::to_vec(&coords)?)?;
-    Ok(())
 }
 
 // Follow cut ends into the existing grid, including neighbours of replaced
@@ -500,7 +503,15 @@ impl CityBake<'_> {
             self.cancel,
         )?;
         result.validation += started.elapsed().as_secs_f64();
-        write_tile_index(&path, g.strip.map(|_| dest.join(g.folder())).as_deref(), ts)?;
+        if g.strip.is_some() {
+            // the last step in a strip: the terrain tiles beside the city tiles written or
+            // rewritten, brought up to date with their anchors
+            result.terrain.extend(terrain::answer_city_tiles(
+                &dest.join(g.folder()),
+                &path,
+                g.unit,
+            )?);
+        }
         if g.strip.is_some() && !args.ids {
             for &t in ts {
                 result.obsolete.push(
@@ -527,6 +538,8 @@ struct BakeResult {
     credits: notice::Counts,
     accounting: report::Set,
     obsolete: Vec<PathBuf>,
+    /// The headers of the terrain tiles whose anchors the bake brought up to date.
+    terrain: Vec<Value>,
 }
 
 impl CityBake<'_> {
@@ -563,6 +576,7 @@ impl CityBake<'_> {
             credits,
             accounting,
             mut obsolete,
+            terrain: _,
         } = result;
         let mut sizes = report::sizes(
             columns,
@@ -696,7 +710,7 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
     let fetch: [f64; 4] = serde_json::from_value(m["box"].clone())?;
     for (g, ts) in &grids {
         let [lo, hi] = bounds(ts.iter().copied());
-        let bb = g.bbox(g.extent(lo, hi, margin));
+        let bb = raw::read_box(g, lo, hi, margin);
         ensure!(
             (0..2).all(|k| bb[k] >= fetch[k] - 1e-9 && bb[k + 2] <= fetch[k + 2] + 1e-9),
             "fetch does not cover tiles and margin, fetch {name} again with --force"
@@ -705,7 +719,7 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
     let files =
         raw::files(&raw, &m, &selected, cancel).with_context(|| format!("release {release}"))?;
     let verified = start.elapsed().as_secs_f64();
-    let stage = Stage::new(&root)?;
+    let stage = Stage::new(&root, name).with_context(|| format!("bake of {name}"))?;
     let out = folder(&stage.0, name, grid);
     let bake = CityBake {
         name,
@@ -727,6 +741,9 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
     for (g, ts) in &grids {
         bake.write_grid(g, ts, &out, &dest, &mut result)?;
     }
+    if !result.terrain.is_empty() {
+        terrain::sources_after_headers(&mut info, &result.terrain, &out, grid, s)?;
+    }
     let (report, mut obsolete) = bake.write_metadata(result, &grids, &mut info, &out, &dest)?;
     if join {
         let (g, ts) = &grids[0];
@@ -736,7 +753,6 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
         }
         if grid.strip.is_none() && s["output"]["keep_tiles"] != true {
             fs::remove_dir_all(&out)?;
-            obsolete.push(dest.join("tiles").join(TILE_INDEX));
             for k in ["NOTICE.txt", "set.json", "report.json"] {
                 obsolete.push(dest.join(k));
             }
@@ -854,54 +870,17 @@ pub(super) fn verify_city_and_extras(
 }
 
 #[test]
-fn tile_index_tracks_published_city_files() -> Result<()> {
+fn stage_rolls_back_when_set_metadata_cannot_be_installed() -> Result<()> {
     let root = tempfile::tempdir()?;
-    let old = root.path().join("tiles");
-    fs::create_dir(&old)?;
-    for file in [
-        "2_-1.city.parquet",
-        "-3_0.city.parquet",
-        "9_9.terrain.parquet",
-        "02_4.city.parquet",
-        "1_1.sources.parquet",
-        TILE_INDEX,
-    ] {
-        fs::write(old.join(file), b"old")?;
-    }
-    fs::create_dir(old.join("8_0.city.parquet"))?;
-    let stage = Stage::new(root.path())?;
-    let path = stage.0.join("tiles");
-    fs::create_dir(&path)?;
-    let tiles = [[1, 0], [2, -1]];
-    write_tile_index(&path, None, &tiles)?;
-    assert_eq!(fs::read_to_string(path.join(TILE_INDEX))?, "[[2,-1],[1,0]]");
-    write_tile_index(&path, Some(&old), &tiles)?;
-    assert_eq!(fs::read(old.join(TILE_INDEX))?, b"old");
-    stage.publish(root.path(), vec![])?;
-    assert_eq!(
-        fs::read_to_string(old.join(TILE_INDEX))?,
-        "[[2,-1],[-3,0],[1,0]]"
-    );
-    Stage::new(root.path())?.publish(root.path(), vec![old.join(TILE_INDEX)])?;
-    assert!(!old.join(TILE_INDEX).exists());
-    Ok(())
-}
-
-#[test]
-fn tile_index_rolls_back_when_set_metadata_cannot_be_installed() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    let stage = Stage::new(root.path())?;
+    let stage = Stage::new(root.path(), "demo")?;
     let file = "1_2.city.parquet";
     fs::write(root.path().join(file), b"original")?;
-    write_tile_index(root.path(), None, &[[1, 2]])?;
     fs::write(stage.0.join(file), b"replacement")?;
-    write_tile_index(&stage.0, None, &[[1, 2], [2, 2]])?;
-    // The final rename must fail after the city file and index have been installed.
+    // The final rename must fail after the city file has been installed.
     fs::create_dir(root.path().join("set.json"))?;
     fs::write(stage.0.join("set.json"), b"{}")?;
     assert!(stage.publish(root.path(), vec![]).is_err());
     assert_eq!(fs::read(root.path().join(file))?, b"original");
-    assert_eq!(fs::read(root.path().join(TILE_INDEX))?, b"[[1,2]]");
     Ok(())
 }
 

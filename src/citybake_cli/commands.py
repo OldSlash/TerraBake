@@ -455,6 +455,12 @@ def _configure_world(parser: argparse.ArgumentParser) -> None:
         help="bake every tile of the plan again, although the grid holds it from the same "
         "release, settings and tool version",
     )
+    run.add_argument(
+        "--recheck",
+        action="store_true",
+        help="check the tiles of the pieces that have their marker too, and remove the marker "
+        "of a piece holding a tile that is not done",
+    )
     run.add_argument("--workers", type=int, default=1, help="the bake's workers (1)")
     _add_baked_dir(run)
     for sub in (plan, run):
@@ -511,6 +517,7 @@ def _run_world(args: argparse.Namespace) -> int:
         workers=args.workers,
         fetch_settings=fetch_settings,
         again=args.again,
+        recheck=args.recheck,
     )
     return 0
 

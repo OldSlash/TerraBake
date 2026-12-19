@@ -60,12 +60,26 @@ pub struct Row {
     pub line: Option<(u64, u32)>,
     pub cuts: [u8; 2],
 }
+/// The name of a layer code; a code the reader does not know is named `layer<code>`.
+pub fn layer_name(code: i64) -> String {
+    usize::try_from(code)
+        .ok()
+        .and_then(|i| LAYERS.get(i))
+        .filter(|name| !name.is_empty())
+        .map_or_else(|| format!("layer{code}"), |name| (*name).to_owned())
+}
 impl Row {
     pub fn points(&self) -> impl Iterator<Item = Q> + '_ {
         self.parts.iter().flat_map(|p| p.pts.iter().copied())
     }
+    /// The name of a layer the reader knows; empty for any other code (`layer_name` names
+    /// those).
     pub fn name(&self) -> &'static str {
-        LAYERS[self.layer as usize]
+        usize::try_from(self.layer)
+            .ok()
+            .and_then(|i| LAYERS.get(i))
+            .copied()
+            .unwrap_or_default()
     }
     pub fn distance(&self) -> u32 {
         self.line.map_or(0, |l| l.1)

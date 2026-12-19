@@ -355,7 +355,14 @@ EXTRAS = {
     "roof_shape": "Observed roof shape for each building",
     "facade_material": "Observed facade material for each building",
     "num_floors": "Observed floor count for each building",
+    "building_names": "Primary building names",
+    "speed_limits": "Segment speed limits with units and conditions",
+    "prohibited_transitions": "Prohibited turn sequences with source IDs and conditions",
+    "operating_status": "Place operating status by ID, including sources",
 }
+# the `[extras]` keys only the native baker bakes: read like the others, and a bake by this
+# baker with one of them on stops (`check_reference_extras`)
+NATIVE_EXTRAS = ("building_names", "speed_limits", "prohibited_transitions", "operating_status")
 
 
 def _extras(data: Mapping[str, Any]) -> tuple[str, ...]:
@@ -366,6 +373,20 @@ def _extras(data: Mapping[str, Any]) -> tuple[str, ...]:
         if key not in EXTRAS or not isinstance(value, bool):
             raise CitybakeError(f"bake settings: invalid extras.{key}")
     return tuple(k for k in EXTRAS if values.get(k))
+
+
+def check_reference_extras(settings: BakeSettings) -> None:
+    """Stop a bake by this baker, before it reads any data, when a field only the native
+    baker bakes is on (`NATIVE_EXTRAS`)."""
+    on = [f"extras.{key}" for key in settings.extras if key in NATIVE_EXTRAS]
+    if not on:
+        return
+    one = len(on) == 1
+    raise CitybakeError(
+        f"bake settings: {' and '.join(on)} {'is' if one else 'are'} on, and only the native "
+        f"baker (citybake-rs) bakes {'it' if one else 'them'}; set {'it' if one else 'them'} "
+        "to false to bake with citybake"
+    )
 
 
 @dataclass(frozen=True)
@@ -399,7 +420,11 @@ class BakeSettings:
             **self.header_dict(),
             "tiles": self.tiles.as_dict(),
             "output": self.output.as_dict(),
-            "extras": {k: k in self.extras for k in EXTRAS},
+            # a field only the native baker bakes is named only when on, as the native
+            # baker's notice names it
+            "extras": {
+                k: k in self.extras for k in EXTRAS if k not in NATIVE_EXTRAS or k in self.extras
+            },
         }
 
     def header_dict(self) -> dict[str, Any]:
