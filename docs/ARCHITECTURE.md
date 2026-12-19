@@ -90,6 +90,9 @@ C ABI share the same implementation. The DLL owns background workers and
 transfers results to the caller on demand. The native distribution includes
 DuckDB and GEOS. The Rust build embeds the project SQL and attribution data.
 Python remains a separate reference implementation with compatible map files.
+The crate `devkit/`, in one workspace with the baker, generates the inputs of the
+native tests, holds the bake cases with their recorded outputs and builds the
+developer program `citybake-dev`, which the package does not hold.
 
 One installable distribution, `citybake`, holds three packages under `src/`. They import
 each other in one direction only, `citybake_cli` → `citybake` → `citymap`, which a test

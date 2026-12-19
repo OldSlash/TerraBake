@@ -1586,7 +1586,7 @@ fn check_identity(home: &Path, part: &Value, mine: &[(&str, Value)]) -> Result<(
     Ok(())
 }
 /// The latitude of a box between `south` and `north` nearest the equator.
-fn nearest_equator(south: f64, north: f64) -> f64 {
+pub fn nearest_equator(south: f64, north: f64) -> f64 {
     if south <= 0. && 0. <= north {
         0.
     } else {

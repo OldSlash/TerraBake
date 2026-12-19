@@ -67,6 +67,25 @@ use clap::Parser;
 
 pub use panel::DesktopPanel;
 
+/// What the repository's developer kit (`devkit/`) uses of the baker's insides to write test
+/// fixtures and check baked files: the file encoder, the canonical JSON and the projection.
+/// Not a stable interface.
+#[doc(hidden)]
+pub mod dev {
+    pub use crate::canonical::{float, header as canonical_header, set as canonical_set};
+    pub use crate::codec::{
+        Encoder, city as city_file, file_header, rewrite_header, terrain_schema,
+    };
+    pub use crate::elevation::{choose, pixel, recommendation};
+    pub use crate::ffi::{cb_cancel, cb_copy, cb_poll, cb_release, cb_size, cb_start};
+    pub use crate::geometry::dense;
+    pub use crate::grid::{Grid, grids};
+    pub use crate::lines::{SeamRows, Seams, cut_ends, seams};
+    pub use crate::math::{asin, asinh, atan, atanh, sincos, sinhcosh, tanh};
+    pub use crate::panel::STEPS;
+    pub use crate::terrain::nearest_equator;
+}
+
 #[derive(Parser, Debug, Clone)]
 #[command(
     name = "citybake-rs",

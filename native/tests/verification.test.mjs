@@ -8,13 +8,13 @@ import test, { after, before } from 'node:test'
 import { promisify } from 'node:util'
 
 const exe = resolve(process.env.CITYBAKE_EXE ?? 'target/release/citybake-rs.exe')
-const python = resolve(process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python')
-// The fixture, built by native/tests/workflows_fixture.py into a temporary folder of its own:
+const dev = resolve(process.env.CITYBAKE_DEV ?? 'target/release/citybake-dev.exe')
+// The fixture, built by `citybake-dev fixture-demo` into a temporary folder of its own:
 // the area `areas/demo.toml` and the synthetic release `point/2099-01-01.0`.
 let fixture
 before(() => {
   fixture = mkdtempSync(join(tmpdir(), 'citybake-verify-'))
-  execFileSync(python, ['native/tests/workflows_fixture.py', fixture], { windowsHide: true })
+  execFileSync(dev, ['fixture-demo', fixture], { windowsHide: true })
 })
 after(() => rmSync(fixture, { recursive: true, force: true, maxRetries: 5 }))
 const exec = promisify(execFile)

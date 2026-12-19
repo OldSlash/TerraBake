@@ -10,7 +10,7 @@ mod config;
 mod jobs;
 mod preview;
 mod world_grid;
-const STEPS: [&str; 5] = ["fetch", "fetch-terrain", "bake", "bake-terrain", "join"];
+pub const STEPS: [&str; 5] = ["fetch", "fetch-terrain", "bake", "bake-terrain", "join"];
 const BASE: &str = "fetch-basemap";
 const LIMIT: usize = 2_000_000;
 struct Api {
