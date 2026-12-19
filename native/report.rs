@@ -461,59 +461,27 @@ fn forest_over_lawn(rows: &[&Row], unit: f64) -> Result<f64> {
     if !(forest && lawn) {
         return Ok(0.);
     }
-    let shape = |r: &Row| -> Result<geos::Geometry> {
-        let mut shells: Vec<(geos::Geometry, Vec<geos::Geometry>)> = vec![];
-        for p in &r.parts {
-            let mut pts: Vec<P> = p.pts.iter().map(|&q| xy(q)).collect();
-            if pts.first() != pts.last() {
-                pts.push(pts[0]);
-            }
-            let ring = geos::Geometry::create_linear_ring(geos::CoordSeq::new_from_vec(&pts)?)?;
-            if p.role == 0 || shells.is_empty() {
-                shells.push((ring, vec![]));
-            } else {
-                shells.last_mut().unwrap().1.push(ring);
-            }
-        }
-        let polygons = shells
-            .into_iter()
-            .map(|(s, h)| geos::Geometry::create_polygon(s, h))
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(geos::Geom::make_valid(
-            &geos::Geometry::create_multipolygon(polygons)?,
-        )?)
+    // the rings of the rows of some kinds on the unit grid, shells counter-clockwise and holes
+    // clockwise, so that the non-zero rule fills their union
+    let rings = |kinds: &[i16]| -> Vec<Vec<planar::IntPoint>> {
+        rows.iter()
+            .filter(|r| kinds.contains(&r.kind))
+            .flat_map(|r| r.parts.iter().enumerate())
+            .map(|(k, p)| {
+                planar::iturned(
+                    p.pts.iter().copied().map(planar::ipoint).collect(),
+                    k == 0 || p.role == 0,
+                )
+            })
+            .collect()
     };
-    let mut forests = vec![];
-    let mut lawns = vec![];
-    for r in rows {
-        if r.kind == 3 {
-            forests.push(shape(r)?);
-        } else if matches!(r.kind, 1 | 2) {
-            lawns.push(shape(r)?);
-        }
-    }
-    let collect = |v: &[geos::Geometry]| -> Result<geos::Geometry> {
-        Ok(geos::Geometry::create_geometry_collection(
-            v.iter()
-                .map(geos::Geom::clone)
-                .collect::<Result<Vec<_>, _>>()?,
-        )?)
-    };
-    let exact = || -> Result<f64> {
-        let a = geos::Geom::unary_union(&collect(&forests)?)?;
-        let b = geos::Geom::unary_union(&collect(&lawns)?)?;
-        Ok(geos::Geom::area(&geos::Geom::intersection(&a, &b)?)?)
-    };
-    // the figure only; a union GEOS cannot do is taken on the unit grid
-    let overlap = match exact() {
-        Ok(v) => v,
-        Err(_) => {
-            let a = geos::Geom::unary_union_prec(&collect(&forests)?, 1.)?;
-            let b = geos::Geom::unary_union_prec(&collect(&lawns)?, 1.)?;
-            geos::Geom::area(&geos::Geom::intersection_prec(&a, &b, 1.)?)?
-        }
-    };
-    Ok(overlap * unit * unit / 1e6)
+    let overlap = planar::int_overlay(
+        &rings(&[3]),
+        &rings(&[1, 2]),
+        planar::OverlayRule::Intersect,
+        planar::FillRule::NonZero,
+    );
+    Ok(planar::twice_iarea_of(&overlap) as f64 / 2. * unit * unit / 1e6)
 }
 
 #[derive(Default)]

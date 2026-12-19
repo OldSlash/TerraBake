@@ -70,8 +70,8 @@ Reading the raw `segment` type.
   that differ from chunk to chunk, so that two chunks beside a border would leave the line
   at different points. The lattice does not depend on the tile edge, so the
   joined lines stay the same at every tile edge. Simplification works on the stretches between protected vertices
-  (`_simplify_keep`: Douglas–Peucker on all stretches at once, each vertex carrying its
-  index through GEOS as Z), then rounding and cleaning, which keeps protected vertices. A
+  (`_simplify_keep`: Douglas–Peucker on all stretches at once, each vertex keeping its
+  index), then rounding and cleaning, which keeps protected vertices. A
   segment takes its unsimplified form when that keeps more of its parts; one with no part
   left is dropped as "no length after rounding". Heights are stored per vertex in
   decimetres, halves away from zero, in the `zs` list column, empty when every height of the
@@ -204,12 +204,13 @@ reader, so that every reader draws the same decks, ramps and tunnels.
   layers are two entries over one module of rules. Features of subtype `physical` (bays,
   seas, shoals, waterfalls: they exist for labels and overlap the real water) and points are
   dropped; each layer counts the other's geometry type as dropped to it, so each adds up on
-  its own. Polygons are projected, repaired with `make_valid` when invalid, rounded at full
+  its own. Polygons are projected, repaired when invalid (each shell filled under the
+  non-zero rule less its holes, [geometry.md](geometry.md)), rounded at full
   detail and given whole, one feature per input. Each tile clips them in integers, merges all
   its pieces by a union on the unit grid, and passes the result through the polygon steps
   with its border kept; holes stay holes. A merged polygon is credited to every input inside
   it (for the side file and the notice) and takes the smallest id of them (for order and the
-  id file). A union that would move the border, or a GEOS error, keeps the pieces unmerged in
+  id file). A union that would move the border keeps the pieces unmerged in
   that tile and is counted. Water polygons carry no kind. Lines are simplified whole; the
   tiles cut them. A line has a kind from a table in the module (1 river, 2 stream, 3 canal, 4
   drain, 5 ditch; fish pass and tidal channel as 6 other; any other class 0).

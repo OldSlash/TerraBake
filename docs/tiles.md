@@ -38,8 +38,7 @@ For a border line x = X and an edge from P to Q, the crossing's y is the exact f
 (P_y (Q_x − P_x) + (Q_y − P_y)(X − P_x)) / (Q_x − P_x) of integers, rounded to a whole unit with
 halves away from zero by integer division, and likewise with the axes swapped
 (`native/grid.rs`). The exact value does not depend on the
-edge's direction, so both tiles of a border get the same point. GEOS cannot give this point: its
-fixed precision rounds halves upward (measured with Shapely 2.2.0 and GEOS 3.14.1). A vertex on
+edge's direction, so both tiles of a border get the same point. A vertex on
 the border is itself the cut point. Coordinates must lie within ±2^29 units, so every product
 fits in 64 bits (`check_coordinates`). The same function cuts lines and polygon rings.
 
@@ -140,19 +139,19 @@ other (Sutherland–Hodgman) in integers (`native/grid.rs`); every crossing come
 from the one cut function applied to the ring's own edge as it came, never to an edge an earlier
 border line shortened (from the shortened edge the two tiles of a border could compute points a
 unit apart), and a stretch the clip lays along a border line meets the next border line only at
-the tile's corner. GEOS's own clip is not used, as its points are not those of the cut function.
-A ring that leaves the tile and comes back comes out as one ring running along the border and
-back; GEOS takes it apart on the unit grid (`make_valid` with the method `structure` where the
-ring is invalid, then `set_precision` at grid 1, which alone failed with a topology error on
-some such rings). Holes are clipped like outer rings and taken out by a difference at grid 1.
-The pieces of one kind in the tile (water areas all together, green areas and land use per
-kind) are merged by a GEOS union at grid 1 (`merge_pieces`; a coverage union
-would fail on overlapping water). Clipping before merging keeps large sea polygons small. GEOS
-snaps a point where two pieces cross to the grid, and one lying within half a unit of a border
-line can land on it and change the stretches of the border the merged polygon covers on that
-side only; a union that changes them (`border_runs` before and after), or that fails with a
-GEOS error, is not used, and the pieces of that kind stay unmerged in that tile and are
-counted. Each merged polygon stands for the smallest Overture id of the inputs merged into it and lists them all. Then the polygon steps
+the tile's corner. An overlay's own clip is not used, as its points are not those of the cut
+function. A ring that leaves the tile and comes back comes out as one ring running along the
+border and back; the integer overlay of the `i_overlay` crate takes it apart on the unit grid
+(`native/planar.rs`): the clipped outer ring filled under the non-zero rule, less the clipped
+holes (turned alike, so that overlapping holes do not cancel), in one overlay. The pieces of
+one kind in the tile (water areas all together, green areas and land use per kind) are merged
+by an integer union (`merge_pieces`: every ring turned, outer rings counter-clockwise and holes
+clockwise, filled under the non-zero rule). Clipping before merging keeps large sea polygons
+small. The overlay rounds a point where two pieces cross to the nearest unit, and one lying
+within half a unit of a border line can land on it and change the stretches of the border the
+merged polygon covers on that side only; a union that changes them (`border_runs` before and
+after) is not used, and the pieces of that kind stay unmerged in that tile and are counted. A
+union leaves out the vertices that lie on a straight line between their neighbours. Each merged polygon stands for the smallest Overture id of the inputs merged into it and lists them all. Then the polygon steps
 run as in the bake with every vertex on the tile's border protected (`finish_tile_polygons`):
 simplify (Douglas–Peucker between protected vertices, `simplify_rings`; a ring without a
 protected vertex is one closed stretch from its first vertex; a stretch between two vertices on

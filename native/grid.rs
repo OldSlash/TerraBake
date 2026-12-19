@@ -1,5 +1,4 @@
 use super::*;
-use geos::{CoordSeq, Geom, Geometry};
 use math::*;
 
 pub type P = [f64; 2];
@@ -209,33 +208,139 @@ impl Grid {
 pub fn pair(v: &Value) -> Result<P> {
     Ok([num(&v[0])?, num(&v[1])?])
 }
-pub fn polygon(mut a: Vec<P>) -> Result<Geometry> {
+/// A polygon of one ring of at least three points, closed.
+pub fn outline(mut a: Vec<P>) -> Result<planar::Polygon> {
     ensure!(a.len() >= 3, "empty outline");
     if a.first() != a.last() {
         a.push(a[0]);
     }
-    Ok(Geometry::create_polygon(
-        Geometry::create_linear_ring(CoordSeq::new_from_vec(&a)?)?,
-        vec![],
-    )?)
+    Ok(planar::polygon(vec![a]))
 }
-/// Polygons in degrees with points added along their edges (`geometry::dense`, ring by ring).
-fn dense_polygons(shape: &Geometry) -> Result<Geometry> {
-    let ring = |pts: Vec<P>| -> Result<Geometry> {
-        Ok(Geometry::create_linear_ring(CoordSeq::new_from_vec(
-            &geometry::dense(&pts),
-        )?)?)
-    };
-    let mut out = vec![];
-    for p in geometry::parts(shape, geos::GeometryTypes::Polygon)? {
-        let shell = ring(geometry::coords(&p.get_exterior_ring()?)?)?;
-        let mut holes = vec![];
-        for i in 0..p.get_num_interior_rings()? {
-            holes.push(ring(geometry::coords(&p.get_interior_ring_n(i)?)?)?);
-        }
-        out.push(Geometry::create_polygon(shell, holes)?);
+/// The box of points: west, south, east, north.
+pub fn extent(points: &[P]) -> [f64; 4] {
+    points.iter().fold(
+        [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ],
+        |b, p| {
+            [
+                b[0].min(p[0]),
+                b[1].min(p[1]),
+                b[2].max(p[0]),
+                b[3].max(p[1]),
+            ]
+        },
+    )
+}
+/// The part of a polygon in degrees between the meridians `k` and `k + 1`. A ring that crosses
+/// each meridian at most twice is cut edge by edge, its points kept as they are; any other
+/// outline is cut by an overlay.
+fn strip_part(outline: &planar::Polygon, k: f64) -> Vec<planar::Polygon> {
+    let rings = planar::rings(outline);
+    let [w, s, e, n] = extent(&rings[0]);
+    if w >= k && e <= k + 1. {
+        return vec![outline.clone()];
     }
-    Ok(Geometry::create_multipolygon(out)?)
+    let crossings = |x: f64| {
+        rings
+            .iter()
+            .flat_map(|r| r.windows(2))
+            .filter(|v| (v[0][0] < x) != (v[1][0] < x))
+            .count()
+    };
+    if rings.len() > 1 || crossings(k) > 2 || crossings(k + 1.) > 2 {
+        let rect = vec![[k, s], [k + 1., s], [k + 1., n], [k, n]];
+        return planar::from_float(planar::float_overlay(
+            &rings,
+            &[rect],
+            planar::OverlayRule::Intersect,
+            planar::FillRule::NonZero,
+        ));
+    }
+    // the ring cut at x = k (keeping the east) and at x = k + 1 (keeping the west)
+    let mut pts = rings[0][..rings[0].len() - 1].to_vec();
+    for (x, east) in [(k, true), (k + 1., false)] {
+        let keep = |p: P| if east { p[0] >= x } else { p[0] <= x };
+        let mut next = vec![];
+        for i in 0..pts.len() {
+            let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+            if keep(a) {
+                next.push(a);
+            }
+            if (a[0] < x) != (b[0] < x) && a[0] != x && b[0] != x {
+                next.push([x, a[1] + (x - a[0]) * (b[1] - a[1]) / (b[0] - a[0])]);
+            }
+        }
+        pts = next;
+        if pts.len() < 3 {
+            return vec![];
+        }
+    }
+    pts.dedup();
+    pts.push(pts[0]);
+    vec![planar::polygon(vec![pts])]
+}
+/// The tiles of edge `n` whose square's interior meets the interior of a shape given by its
+/// closed rings in units, a shape that rounds to lines included (DE-9IM `T********`, a part
+/// collapsed to a line counted as a line): every tile that an edge enters, and every tile
+/// whose centre lies inside the rings by parity; ordered row by row.
+fn tiles_met(rings: &[Vec<Q>], n: i32) -> Vec<Q> {
+    let mut found = BTreeSet::new();
+    let n2 = 2 * i128::from(n);
+    // the rows whose line of centres an edge crosses, with the crossing's x doubled, as a
+    // fraction of positive denominator
+    let mut rows = BTreeMap::<i32, Vec<(i128, i128)>>::new();
+    for r in rings {
+        for w in r.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            if a == b {
+                continue;
+            }
+            let [lo, hi] = bounds([a, b].into_iter());
+            for j in lo[1].div_euclid(n)..=hi[1].div_euclid(n) {
+                for i in lo[0].div_euclid(n)..=hi[0].div_euclid(n) {
+                    if planar::segment_enters_square(a, b, [i * n, j * n], n) {
+                        found.insert((j, i));
+                    }
+                }
+            }
+            let (ay, by) = (2 * i128::from(a[1]), 2 * i128::from(b[1]));
+            if ay == by {
+                continue;
+            }
+            // centres at y = 2 j n + n (doubled), crossed where min <= y < max
+            let (ymin, ymax) = (ay.min(by), ay.max(by));
+            let first = (ymin - i128::from(n)).div_euclid(n2)
+                + i128::from((ymin - i128::from(n)).rem_euclid(n2) != 0);
+            let last = -(-(ymax - i128::from(n))).div_euclid(n2) - 1;
+            let (ax, bx) = (2 * i128::from(a[0]), 2 * i128::from(b[0]));
+            for j in first..=last {
+                let y = j * n2 + i128::from(n);
+                // x = ax + (y - ay) (bx - ax) / (by - ay)
+                let (mut num, mut den) = (ax * (by - ay) + (y - ay) * (bx - ax), by - ay);
+                if den < 0 {
+                    (num, den) = (-num, -den);
+                }
+                rows.entry(j as i32).or_default().push((num, den));
+            }
+        }
+    }
+    for (j, mut xs) in rows {
+        xs.sort_by(|p, q| (p.0 * q.1).cmp(&(q.0 * p.1)));
+        for pair in xs.chunks(2) {
+            let [(p, q), (u, v)] = pair else { continue };
+            // centres 2 i n + n strictly between p / q and u / v
+            let first = (p - i128::from(n) * q).div_euclid(n2 * q) + 1;
+            let last = -(-(u - i128::from(n) * v)).div_euclid(n2 * v) - 1;
+            for i in first..=last {
+                found.insert((j, i as i32));
+            }
+        }
+    }
+    found.into_iter().map(|(j, i)| [i, j]).collect()
 }
 pub fn grids(area: &Value, s: &Value) -> Result<Vec<(Grid, Vec<Q>)>> {
     let mode = s["tiles"]["mode"].as_str().context("tiles.mode")?;
@@ -297,22 +402,19 @@ pub fn grids(area: &Value, s: &Value) -> Result<Vec<(Grid, Vec<Q>)>> {
     if ring.first() != ring.last() {
         ring.push(ring[0]);
     }
-    let outline = polygon(ring)?;
-    ensure!(outline.is_valid()?, "invalid outline");
+    let [west, _, east, _] = extent(&ring);
+    let outline = outline(ring)?;
+    ensure!(
+        planar::valid(std::slice::from_ref(&outline)),
+        "invalid outline"
+    );
     let mut parts = vec![];
     if mode == "point" {
-        parts.push((local, outline));
+        parts.push((local, vec![outline]));
     } else {
-        for k in (outline.get_x_min()?.floor() as i32).max(-180)
-            ..=(outline.get_x_max()?.floor() as i32).min(179)
-        {
-            let cut = outline.intersection(&Geometry::create_rectangle(
-                k as f64,
-                -90.,
-                k as f64 + 1.,
-                90.,
-            )?)?;
-            if cut.area()? > 0. {
+        for k in (west.floor() as i32).max(-180)..=(east.floor() as i32).min(179) {
+            let cut = strip_part(&outline, k as f64);
+            if cut.iter().map(planar::area).sum::<f64>() > 0. {
                 parts.push((strip(k)?, cut));
             }
         }
@@ -320,28 +422,20 @@ pub fn grids(area: &Value, s: &Value) -> Result<Vec<(Grid, Vec<Q>)>> {
     let mut out = vec![];
     for (g, shape) in parts {
         // The outline cut at the strip's meridians
-        // first, then points added along its edges, projected, rounded and repaired.
-        let mut geom = dense_polygons(&shape)?.transform_xy(|x, y| {
-            let [a, b] = quant(g.forward([x, y]), g.unit.recip());
-            Ok::<_, geos::Error>((a as f64, b as f64))
-        })?;
-        if !geom.is_valid()? {
-            geom = geom.make_valid()?;
-        }
-        let n = g.n as f64;
-        let mut tiles = vec![];
+        // first, then points added along its edges, projected and rounded.
+        let rings: Vec<Vec<Q>> = shape
+            .iter()
+            .flat_map(planar::rings)
+            .map(|r| {
+                geometry::dense(&r)
+                    .into_iter()
+                    .map(|p| quant(g.forward(p), g.unit.recip()))
+                    .collect()
+            })
+            .collect();
         // A tile whose square's interior meets the
         // interior of the part (DE-9IM `T********`), a part that rounds to a line included.
-        for j in (geom.get_y_min()? / n).floor() as i32..(geom.get_y_max()? / n).ceil() as i32 {
-            for i in (geom.get_x_min()? / n).floor() as i32..(geom.get_x_max()? / n).ceil() as i32 {
-                let x = i as f64 * n;
-                let y = j as f64 * n;
-                let square = Geometry::create_rectangle(x, y, x + n, y + n)?;
-                if geom.relate_pattern(&square, "T********")? {
-                    tiles.push([i, j]);
-                }
-            }
-        }
+        let tiles = tiles_met(&rings, g.n);
         // A strip whose part of the outline holds no tile
         // (it rounds to a point or a line on tile edges) is left out.
         if !tiles.is_empty() {

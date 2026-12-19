@@ -78,6 +78,48 @@ fn checks(name: &str, case: &Case) -> Result<()> {
         }
         _ => {}
     }
+    polygons_valid(&baked)
+}
+
+/// Every polygon a case wrote in a city file: each ring of three points or more with an
+/// area, and each polygon, a shell with its holes, valid.
+fn polygons_valid(baked: &Path) -> Result<()> {
+    for file in files_ending(baked, ".city.parquet")? {
+        let (_, rows) = citybake_native::read_city(fs::read(&file)?)?;
+        for (n, r) in rows.iter().enumerate() {
+            if !matches!(r.layer, 1 | 3 | 5 | 8 | 11) {
+                continue;
+            }
+            let mut polygons: Vec<Vec<Vec<[f64; 2]>>> = vec![];
+            for p in r.parts.iter().filter(|p| p.role <= 1) {
+                let twice: i128 = p
+                    .pts
+                    .iter()
+                    .zip(p.pts.iter().cycle().skip(1))
+                    .map(|(a, b)| a[0] as i128 * b[1] as i128 - b[0] as i128 * a[1] as i128)
+                    .sum();
+                ensure!(
+                    p.pts.len() >= 3 && twice != 0,
+                    "{}: row {n} of layer {}: a ring without area",
+                    file.display(),
+                    r.layer
+                );
+                let ring = p.pts.iter().map(|q| [q[0] as f64, q[1] as f64]).collect();
+                match polygons.last_mut() {
+                    Some(last) if p.role == 1 => last.push(ring),
+                    _ => polygons.push(vec![ring]),
+                }
+            }
+            for polygon in &polygons {
+                ensure!(
+                    citybake_native::dev::valid_polygon(polygon),
+                    "{}: row {n} of layer {}: an invalid polygon",
+                    file.display(),
+                    r.layer
+                );
+            }
+        }
+    }
     Ok(())
 }
 

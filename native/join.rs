@@ -1,7 +1,6 @@
 use super::*;
 use arrow_array::{Array, ListArray, StringArray, UInt8Array, UInt32Array};
 use arrow_schema::DataType;
-use geos::{Geom, Geometry, GeometryTypes};
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder as Reader;
 use pipeline::*;
 
@@ -286,18 +285,14 @@ fn weld(mut pieces: Vec<Piece>, figures: &mut JoinFigures) -> Vec<Piece> {
     }
     runs
 }
-fn shape(r: &Row) -> Result<Geometry> {
-    let ring = |p: &Part| -> Result<Geometry> {
-        let mut v = p.pts.iter().copied().map(xy).collect::<Vec<_>>();
-        v.push(v[0]);
-        Ok(Geometry::create_linear_ring(geos::CoordSeq::new_from_vec(
-            &v,
-        )?)?)
-    };
-    Ok(Geometry::create_polygon(
-        ring(&r.parts[0])?,
-        r.parts[1..].iter().map(ring).collect::<Result<Vec<_>>>()?,
-    )?)
+/// The rings of a row's polygon on the unit grid, turned for the non-zero rule: its shell
+/// counter-clockwise, its holes clockwise.
+fn shape(r: &Row) -> Vec<Vec<planar::IntPoint>> {
+    r.parts
+        .iter()
+        .enumerate()
+        .map(|(k, p)| planar::iturned(p.pts.iter().copied().map(planar::ipoint).collect(), k == 0))
+        .collect()
 }
 fn polygons(src: Vec<Piece>, n: i32, figures: &mut [JoinFigures; 12]) -> Result<Vec<Piece>> {
     // Only connected components sharing a positive length of a tile border can merge.
@@ -344,17 +339,13 @@ fn polygons(src: Vec<Piece>, n: i32, figures: &mut [JoinFigures; 12]) -> Result<
             out.push(group.pop().unwrap());
             continue;
         }
-        let parts = group
-            .iter()
-            .map(|(_, r)| shape(r))
-            .collect::<Result<Vec<_>>>()?;
-        let Ok(union) = Geometry::create_geometry_collection(parts)?.unary_union_prec(1.) else {
-            f.failed += 1;
-            f.copied += group.len();
-            f.written += group.len();
-            out.extend(group);
-            continue;
-        };
+        let rings: Vec<_> = group.iter().flat_map(|(_, r)| shape(r)).collect();
+        let union = planar::int_overlay(
+            &rings,
+            &[],
+            planar::OverlayRule::Subject,
+            planar::FillRule::NonZero,
+        );
         let first = group[0].0;
         let mut row = group
             .iter()
@@ -375,8 +366,8 @@ fn polygons(src: Vec<Piece>, n: i32, figures: &mut [JoinFigures; 12]) -> Result<
         sources.extend(names);
         row.sources = sources.into();
         let mut merged = vec![];
-        for p in geometry::parts(&union, GeometryTypes::Polygon)? {
-            row.parts = geometry::rings(&p, 1., 0., Some(([0, 0], -n)))?;
+        for p in &union {
+            row.parts = geometry::rings(&planar::ipolygon(p), 1., 0., Some(([0, 0], -n)));
             if row.parts.is_empty() {
                 merged.clear();
                 break;

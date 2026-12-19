@@ -12,7 +12,7 @@
     "grid/139/20_3951.city.parquet": "a603582a998fcb148b2c704b3c9a104efd5d62b9c05d1227869f81f277d5c364",
     "grid/139/20_3951.ids.tsv": "e65db3f48cc2e823112728e12ef5c6cb627e81c6d0195ed72321f5a3978c97e4",
     "grid/139/20_3951.sources.parquet": "6d7667915aa7d59fac549ee721592e02af3978c2cc9882ecfa7f284793a088d4",
-    "grid/139/20_3952.city.parquet": "dbed6b07d9658b14622e0911595f1a3973c1a7fda46fd02e28810e4df68d0105",
+    "grid/139/20_3952.city.parquet": "bc1e639dc3288cdceece69caebc6a5a3070aa10d9ec0492635d235c8c84b8e24",
     "grid/139/20_3952.ids.tsv": "d30cac74a48364152bcf0534d79af94825111f4315864c2107f5333626fbfc25",
     "grid/139/20_3952.sources.parquet": "40da12790b4e65c37def687865fff51462a3cc0cc02713fe300d28cebfc60920",
     "grid/139/21_3948.city.parquet": "70e521a994195adb01c481b4da06f6a2144a1564080ab930c6c409a7a9faf882",
@@ -27,7 +27,7 @@
     "grid/139/21_3951.city.parquet": "d0a49d609103f0c5ebb7e8e870a87131c1b7c48d9b3bda65b300f33ea2b35c4b",
     "grid/139/21_3951.ids.tsv": "e65db3f48cc2e823112728e12ef5c6cb627e81c6d0195ed72321f5a3978c97e4",
     "grid/139/21_3951.sources.parquet": "6d7667915aa7d59fac549ee721592e02af3978c2cc9882ecfa7f284793a088d4",
-    "grid/139/21_3952.city.parquet": "9f4374eb88930119b3b8c0103f8c05fc4fd379e2ae442caa65915900c21d6b64",
+    "grid/139/21_3952.city.parquet": "a72791e8392de5d127609e449ae1625fffcc4a3edd149ebe00e03a6a24b4e377",
     "grid/139/21_3952.ids.tsv": "dc219d7fac49a4a6cc4d6beeee1d35e87332cd99416714c60f31f23e0a0cf035",
     "grid/139/21_3952.sources.parquet": "a12604a22e9498abbaa0e059998c3a2f2b00a8c7e4ff813a48e8bb3c757ffecd",
     "grid/139/22_3948.city.parquet": "cebe4a093ff680cdced38347e04ef784e155ffa7bfdcb58feb31459b5b43982f",
@@ -36,7 +36,7 @@
     "grid/139/22_3949.city.parquet": "4b384a7b8e126ebdb32a8df9e1342d791150ac9ef5497c86407fcb29fb0df0c3",
     "grid/139/22_3949.ids.tsv": "f488f91e2e30cec520c0c2df938f74b12fb6df3b4ce18d99d4fa4d8e705b3f22",
     "grid/139/22_3949.sources.parquet": "1e3a850a7b09055b2aa17d67c2333312dc886a36b4677694cd8c09f6e686a6d0",
-    "grid/139/22_3950.city.parquet": "f7266d2ac8c4762f4e272aba77308a8b620b544f9a10955168ab51db3782ab31",
+    "grid/139/22_3950.city.parquet": "75015cabaf66ec1053f1693689f8e1042e5885ad979b42a0b7a15a6d77ef38b9",
     "grid/139/22_3950.ids.tsv": "7b1d3ec27c7b981447995d495cf94267ad47542163dee175bd19e4ddfdd39b1c",
     "grid/139/22_3950.sources.parquet": "bca611ec15975b8659d7d0641716088b3d6db1fa1509d66eab0b2c4df6a6f322",
     "grid/139/22_3951.city.parquet": "404b2e3fa7032e200b1540af69f88c38b895e7a5e4ef7a536585cc3c508f6484",
@@ -63,10 +63,10 @@
     "grid/139/24_3948.city.parquet": "3047820972165aa3dcd67d903f6c5c9959eb97606907fd5079d33d4104f824ff",
     "grid/139/24_3948.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
     "grid/139/24_3948.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "grid/139/24_3949.city.parquet": "348f1b9c3059f20f0adc03f7fc6558a33298b270a1125e8687998b4b26457b1b",
+    "grid/139/24_3949.city.parquet": "cc87c866245ef1f2ea61a06ed939a843585e008d49dca258266d4fca675e5383",
     "grid/139/24_3949.ids.tsv": "6f6085dc067542f852b3cdaf48c6fff6ccd9cc129dbbc21bf946cc1bc8e75213",
     "grid/139/24_3949.sources.parquet": "c2b79f8ffb956b1a2229526fafbdd8b27a3c8686b98796f0af9da5f2c7791d1d",
-    "grid/139/24_3950.city.parquet": "63e5d5d8253a8544830fb6aff3b9661096491cc6cf8e90be8c1c603d28bd135d",
+    "grid/139/24_3950.city.parquet": "04ddce7ae86fa46bf6176b2b9c5acbafb18902b7f0b07581dd00b91add557060",
     "grid/139/24_3950.ids.tsv": "6f6085dc067542f852b3cdaf48c6fff6ccd9cc129dbbc21bf946cc1bc8e75213",
     "grid/139/24_3950.sources.parquet": "c2b79f8ffb956b1a2229526fafbdd8b27a3c8686b98796f0af9da5f2c7791d1d",
     "grid/139/24_3951.city.parquet": "e0fbf115ff6ea56aa759e632c6595bfedbc03c2186ea7e4aa71359152d7a58d4",
@@ -78,7 +78,7 @@
     "grid/NOTICE.txt": "03175f19b7d228c4658079a56da997655d64ecbf5a7162341e58c2e57a949126",
     "grid/set.json": "d3de150841b972142d0f9ce735744e7f3589def580f12fab25544c91c6f81a91",
     "synthetic.NOTICE.txt": "76ddf6f16be5496d8cd64989fa9d09dac09053349dffb2f4694c712beee3bb1c",
-    "synthetic.city.parquet": "f9b4076088a25ee85366d8906de5b5515b86f42112fbec04cd3b87358d8cf3c6",
+    "synthetic.city.parquet": "acb90de729446f7415db21bf2c5a420a0ac806d99ea7f76b36be43c42bd98eae",
     "synthetic.ids.tsv": "abafe3211f12d01c98179208e8b5ffc14847bb4fb284b8eefc3b32e57a97e5f4"
   },
   "reports": {
@@ -815,9 +815,9 @@
       "sizes": {
         "bytes_per_building": 768.75,
         "bytes_per_building_vertex": 192.188,
-        "bytes_per_km2": 6560.7,
+        "bytes_per_km2": 6560.8,
         "bytes_per_line_vertex": 338.95,
-        "file_bytes": 164017,
+        "file_bytes": 164020,
         "header_bytes": 137489,
         "layers": {
           "buildings": {
@@ -952,12 +952,12 @@
               },
               "ys": {
                 "raw": 162,
-                "stored": 177
+                "stored": 180
               }
             },
             "features": 2,
             "raw": 1170,
-            "stored": 1305,
+            "stored": 1308,
             "vertices": 8
           },
           "land_use": {
@@ -1635,10 +1635,10 @@
       "sizes": {
         "bytes_per_building": 677.75,
         "bytes_per_building_vertex": 169.438,
-        "bytes_per_km2": 1661.6,
+        "bytes_per_km2": 1661.5,
         "bytes_per_line_vertex": 239.875,
-        "file_bytes": 41539,
-        "header_bytes": 25515,
+        "file_bytes": 41537,
+        "header_bytes": 25516,
         "layers": {
           "buildings": {
             "columns": {
@@ -1819,16 +1819,16 @@
                 "stored": 66
               },
               "xs": {
-                "raw": 89,
-                "stored": 93
+                "raw": 85,
+                "stored": 94
               },
               "y0": {
                 "raw": 57,
                 "stored": 66
               },
               "ys": {
-                "raw": 89,
-                "stored": 98
+                "raw": 85,
+                "stored": 94
               },
               "zs": {
                 "raw": 39,
@@ -1836,9 +1836,9 @@
               }
             },
             "features": 1,
-            "raw": 1075,
-            "stored": 1270,
-            "vertices": 6
+            "raw": 1067,
+            "stored": 1267,
+            "vertices": 5
           },
           "land_use": {
             "columns": {
@@ -1919,16 +1919,16 @@
                 "stored": 66
               },
               "xs": {
-                "raw": 89,
-                "stored": 98
+                "raw": 84,
+                "stored": 90
               },
               "y0": {
                 "raw": 57,
                 "stored": 66
               },
               "ys": {
-                "raw": 88,
-                "stored": 92
+                "raw": 85,
+                "stored": 94
               },
               "zs": {
                 "raw": 39,
@@ -1936,9 +1936,9 @@
               }
             },
             "features": 1,
-            "raw": 1074,
-            "stored": 1269,
-            "vertices": 6
+            "raw": 1066,
+            "stored": 1263,
+            "vertices": 5
           },
           "road_points": {
             "columns": {
@@ -2328,7 +2328,7 @@
               },
               "ys": {
                 "raw": 89,
-                "stored": 92
+                "stored": 98
               },
               "zs": {
                 "raw": 39,
@@ -2337,7 +2337,7 @@
             },
             "features": 1,
             "raw": 1075,
-            "stored": 1269,
+            "stored": 1275,
             "vertices": 6
           },
           "water_lines": {

@@ -1,4 +1,4 @@
-# Stage the Windows x64 plugin with its replaceable GEOS runtime.
+# Stage the Windows x64 plugin with its DuckDB, Arrow and Parquet libraries.
 param([string]$Output = "dist/citybake", [switch]$Desktop, [switch]$Reader)
 $ErrorActionPreference = "Stop"
 if ($Reader -and $Desktop) {throw "Choose one package"}
@@ -22,12 +22,10 @@ foreach ($file in @($product) + @("bake.toml", "terrain.toml",
     "LICENSE", "THIRD-PARTY-NOTICES.md", "DATA-LICENSE.md")) {
     Copy-Item -LiteralPath $file -Destination $Output
 }
-Copy-Item -Path ".tools/geos/shapely.libs/*.dll" -Destination $Output
 Copy-Item -LiteralPath ".tools/arrow/pyarrow/arrow.dll", ".tools/arrow/pyarrow/parquet.dll" -Destination $Output
 Copy-Item -Path ".tools/arrow/pyarrow.libs/*.dll" -Destination $Output
 New-Item -ItemType Directory -Force "$Output/licenses/arrow" | Out-Null
 Copy-Item -Path ".tools/arrow/pyarrow-*.dist-info/licenses/*" -Recurse -Force -Destination "$Output/licenses/arrow"
-Copy-Item -Path ".tools/geos/shapely-*.dist-info/licenses/*" -Recurse -Force -Destination "$Output/licenses"
 
 Copy-Item -LiteralPath ".tools/duckdb/DUCKDB-LICENSE.txt" -Destination "$Output/licenses"
 foreach ($folder in @("areas", "viewer")) {
@@ -82,14 +80,22 @@ foreach ($p in $packages) {
         # The registry tarballs omit the repository-level notice. Its bytes match
         # both revisions recorded in these packages' .cargo_vcs_info.json.
         Copy-Item -LiteralPath 'client/webview2-rs-LICENSE.txt' -Destination $dest
+    } elseif ($p.name -in 'geo','i_overlay','i_key_sort','rstar' -and !$texts) {
+        # The registry tarballs hold no licence file. geo takes those of geo-types, from the
+        # same repository; i_key_sort (MIT) the MIT text of i_float, from the same author and
+        # organisation; i_overlay and rstar, offered under MIT or Apache-2.0, the Apache-2.0
+        # text, which names no holder.
+        $source = switch ($p.name) {
+            'geo' { @('geo-types', 'LICENSE-MIT', 'LICENSE-APACHE') }
+            'i_key_sort' { @('i_float', 'LICENSE') }
+            default { @('geo-types', 'LICENSE-APACHE') }
+        }
+        $from = $packages | Where-Object name -EQ $source[0] | Select-Object -First 1
+        foreach ($name in $source[1..($source.Count - 1)]) {
+            Copy-Item -LiteralPath "$(Split-Path $from.manifest_path)/$name" -Destination $dest
+        }
     } elseif (!$texts) {
         throw "Missing license files for $($p.name)"
     }
     foreach ($file in $texts) { Copy-Item -LiteralPath $file.FullName -Destination $dest }
-}
-# GEOS is a separate library file of the baker, never part of the reader's package.
-if ($Reader) {
-    $geos = Get-ChildItem -LiteralPath $Output -Recurse -File |
-        Where-Object Name -Match '^(lib)?geos([_-][^.]*)?\.(dll|so|dylib)(\.[0-9.]+)?$'
-    if ($geos) { throw "The reader's package must hold no GEOS file: $($geos.FullName -join ', ')" }
 }

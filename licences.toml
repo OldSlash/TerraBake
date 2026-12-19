@@ -26,19 +26,6 @@ allowed = [
 
 [[bundled]]
 package = "citybake-native"
-component = "GEOS 3.14.1 (geos-*.dll and geos_c-*.dll beside citybake.exe, taken unchanged from the Shapely 2.2.0 wheel)"
-licence = "LGPL-2.1-only"
-reason = """The one copyleft exception the owner accepted. The native baker calls GEOS through
-its C interface as a separate library file, which LGPL-2.1 allows without opening the code
-that calls it. The reader and a game that holds the reader alone hold no GEOS."""
-duties = """Whenever the native baker's package is handed on: the LGPL-2.1 text goes with it
-(licenses/LICENSE_GEOS); the GEOS version and the place of its source (https://libgeos.org)
-are named; GEOS stays a separate library file that the receiver can replace; and the terms
-given to the receiver allow changing the work for their own use and reverse engineering to
-debug such changes."""
-
-[[bundled]]
-package = "citybake-native"
 component = "Apache Arrow C++ and Parquet 26.0.1 (arrow.dll and parquet.dll, from the PyArrow 26.0.1 wheel)"
 licence = "Apache-2.0"
 reason = "An allowed licence; read in LICENSE.txt of the wheel."
@@ -65,7 +52,8 @@ its third-party code; that list was not read for this file."""
 
 [[bundled]]
 package = "citybake-native"
-component = "Microsoft Visual C++ runtime (msvcp140*.dll, from the Shapely and PyArrow wheels)"
+component = "Microsoft Visual C++ runtime (msvcp140*.dll, from the PyArrow 26.0.1 wheel)"
 licence = "Microsoft Visual C++ redistributable terms"
 reason = """Redistributable with a program under Microsoft's terms, unmodified; obliges no
-opening of code. Read in LICENSE_win32 of the Shapely wheel."""
+opening of code. Read in LICENSE_win32 of the Shapely 2.2.0 wheel, which holds the same
+msvcp140 file."""

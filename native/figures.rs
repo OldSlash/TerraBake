@@ -2,8 +2,12 @@
 use super::*;
 use analysis::round;
 use db::Db;
+use geo::{
+    BooleanOps, Buffer, Euclidean, Length, MultiLineString,
+    algorithm::buffer::{BufferStyle, LineCap, LineJoin},
+};
 use geographiclib_rs::{Geodesic, InverseGeodesic};
-use geos::{Geom, Geometry, GeometryTypes as G};
+use planar::{Kind as G, MultiPolygon, Polygon, Shape};
 use web::string;
 fn percentile(a: &[f64], q: f64) -> f64 {
     if a.is_empty() {
@@ -13,21 +17,46 @@ fn percentile(a: &[f64], q: f64) -> f64 {
     let i = f.floor() as usize;
     a[i] + f.fract() * (a[f.ceil() as usize] - a[i])
 }
-fn geom(v: &Value) -> Result<Geometry> {
-    Ok(Geometry::new_from_hex(string(v)?.as_bytes())?)
+fn geom(v: &Value) -> Result<Shape> {
+    planar::from_hex(string(v)?)
 }
-fn lines(g: &Geometry, grid: &Grid) -> Result<Geometry> {
-    let mut a = vec![];
-    for l in geometry::parts(g, G::LineString)? {
-        let points = geometry::dense(&geometry::coords(&l)?)
-            .into_iter()
-            .map(|p| grid.forward(p))
-            .collect::<Vec<_>>();
-        a.push(Geometry::create_line_string(geos::CoordSeq::new_from_vec(
-            &points,
-        )?)?);
-    }
-    Ok(Geometry::create_multiline_string(a)?)
+/// Lines in degrees with points added along them, projected.
+fn lines(g: &MultiLineString, grid: &Grid) -> MultiLineString {
+    MultiLineString(
+        g.0.iter()
+            .map(|l| {
+                planar::LineString(
+                    geometry::dense(&planar::coords(l))
+                        .into_iter()
+                        .map(|p| {
+                            let [x, y] = grid.forward(p);
+                            planar::Coord { x, y }
+                        })
+                        .collect(),
+                )
+            })
+            .collect(),
+    )
+}
+/// The intersection of two sets of polygons, each a union.
+fn intersection(a: &[Polygon], b: &[Polygon]) -> Vec<Polygon> {
+    planar::from_float(planar::float_overlay(
+        &planar::turned_rings(a),
+        &planar::turned_rings(b),
+        planar::OverlayRule::Intersect,
+        planar::FillRule::NonZero,
+    ))
+}
+/// The union of two sets of polygons, each a union.
+fn union(a: &[Polygon], b: &[Polygon]) -> Vec<Polygon> {
+    let mut rings = planar::turned_rings(a);
+    rings.extend(planar::turned_rings(b));
+    planar::from_float(planar::float_overlay(
+        &rings,
+        &[],
+        planar::OverlayRule::Subject,
+        planar::FillRule::NonZero,
+    ))
 }
 fn connectors(db: &Db, grid: &Grid) -> Result<Value> {
     let sql="SELECT s.id, hex(s.geometry_wkb) AS line_hex,c.at AS pos, hex(k.geometry_wkb) AS pt FROM (
@@ -38,8 +67,14 @@ fn connectors(db: &Db, grid: &Grid) -> Result<Value> {
     let geod = Geodesic::wgs84();
     let mut errors: [Vec<f64>; 5] = Default::default();
     for r in db.rows(sql)? {
-        let a = geometry::coords(&geom(&r["line_hex"])?)?;
-        let p = geometry::coords(&geom(&r["pt"])?)?[0];
+        let a: Vec<P> = planar::lines(&geom(&r["line_hex"])?)
+            .into_iter()
+            .flat_map(planar::coords)
+            .collect();
+        let Shape::Point(p) = geom(&r["pt"])? else {
+            bail!("a connector that is not a point");
+        };
+        let p = [p.x(), p.y()];
         let mut best = (0, 0., f64::INFINITY);
         for (i, w) in a.windows(2).enumerate() {
             let [dx, dy] = [w[1][0] - w[0][0], w[1][1] - w[0][1]];
@@ -108,31 +143,41 @@ fn connectors(db: &Db, grid: &Grid) -> Result<Value> {
 }
 struct Plane {
     grid: Grid,
-    rect: Geometry,
-    boundary: Geometry,
+    rect: Polygon,
+    boundary: Polygon,
+}
+/// The polygons of a shape, valid.
+fn valid(g: &Shape) -> Vec<Polygon> {
+    let polys: Vec<Polygon> = planar::polygons(g).into_iter().cloned().collect();
+    if planar::valid(&polys) {
+        polys
+    } else {
+        planar::repair(&polys)
+    }
 }
 impl Plane {
-    fn polygons(&self, db: &Db, query: &str, clip: bool) -> Result<(usize, Geometry)> {
+    fn polygons(&self, db: &Db, query: &str, clip: bool) -> Result<(usize, Vec<Polygon>)> {
         let mut shapes = vec![];
         let mut count = 0;
         for r in db.rows(&format!("SELECT hex(geometry_wkb) AS shape FROM {query}"))? {
             let g = geom(&r["shape"])?;
-            if !matches!(g.geometry_type()?, G::MultiPolygon | G::Polygon) {
+            if !matches!(planar::kind(&g), G::MultiPolygon | G::Polygon) {
                 continue;
             }
             count += 1;
-            let valid = if g.is_valid()? { g } else { g.make_valid()? };
-            let a = if clip {
-                valid.intersection(&self.rect)?
-            } else {
-                valid
-            };
-            shapes.extend(geometry::projected(&a, &self.grid, 0., 0., true)?);
+            let mut a = valid(&g);
+            if clip {
+                a = intersection(&a, std::slice::from_ref(&self.rect));
+            }
+            shapes.extend(geometry::projected(
+                &Shape::MultiPolygon(MultiPolygon(a)),
+                &self.grid,
+                0.,
+                0.,
+                true,
+            ));
         }
-        Ok((
-            count,
-            Geometry::create_geometry_collection(shapes)?.unary_union()?,
-        ))
+        Ok((count, planar::union(&shapes)))
     }
     fn land(&self, db: &Db, dir: &Path, cancel: &AtomicBool) -> Result<Value> {
         let mut kinds = BTreeMap::new();
@@ -151,14 +196,12 @@ impl Plane {
             let shapes = codec::array::<arrow_array::BinaryArray>(&b, "geometry_wkb")
                 .context("missing building geometry")?;
             for bytes in shapes.iter().flatten() {
-                let g = Geometry::new_from_wkb(bytes)?;
-                *kinds.entry(g.get_type()?).or_insert(0) += 1;
-                vertices.push(g.get_num_coordinates()? as f64);
-                if g.geometry_type()? == G::Polygon {
-                    holes += i32::from(g.get_num_interior_rings()? > 0)
-                } else if geometry::parts(&g, G::Polygon)?
+                let g = planar::from_wkb(bytes)?;
+                *kinds.entry(planar::kind(&g).name()).or_insert(0) += 1;
+                vertices.push(planar::num_coords(&g) as f64);
+                if planar::polygons(&g)
                     .iter()
-                    .any(|p| p.get_num_interior_rings().unwrap_or(0) > 0)
+                    .any(|p| !p.interiors().is_empty())
                 {
                     holes += 1
                 }
@@ -172,7 +215,7 @@ impl Plane {
             let ty = r["subtype"].as_str().unwrap_or("(null)").to_owned();
             ocean += usize::from(ty == "ocean");
             *water
-                .entry((ty, geom(&r["shape"])?.get_type()?))
+                .entry((ty, planar::kind(&geom(&r["shape"])?).name()))
                 .or_insert(0) += 1
         }
         out["water_subtype_geometry"] = json!(
@@ -182,49 +225,51 @@ impl Plane {
                 .collect::<Vec<_>>()
         );
         out["ocean_features"] = json!(ocean);
-        let polys = |sql: &str| -> Result<Geometry> {
+        let polys = |sql: &str| -> Result<Vec<Polygon>> {
             check(cancel)?;
             Ok(self.polygons(db, sql, true)?.1)
         };
         let physical = polys("water WHERE subtype='physical'")?;
         let other = polys("water WHERE subtype IS DISTINCT FROM 'physical'")?;
-        out["water_polygon_area_km2_without_physical"] = km(&other)?;
-        out["physical_water_area_km2"] = km(&physical)?;
-        out["physical_overlapping_other_water_km2"] = km(&physical.intersection(&other)?)?;
+        out["water_polygon_area_km2_without_physical"] = km(&other);
+        out["physical_water_area_km2"] = km(&physical);
+        out["physical_overlapping_other_water_km2"] = km(&intersection(&physical, &other));
         let forest = polys("land WHERE subtype='forest'")?;
-        out["forest_land_km2"] = km(&forest)?;
+        out["forest_land_km2"] = km(&forest);
         let mut trees = BTreeMap::new();
         for r in db.rows("SELECT hex(geometry_wkb) AS shape FROM land WHERE subtype='tree'")? {
-            *trees.entry(geom(&r["shape"])?.get_type()?).or_insert(0) += 1
+            *trees
+                .entry(planar::kind(&geom(&r["shape"])?).name())
+                .or_insert(0) += 1
         }
         out["single_trees"] = json!(trees);
         let mut levels = vec![];
         let mut sizes = vec![];
-        let mut cover = Geometry::create_empty_polygon()?;
+        let mut cover = vec![];
         let levels_sql = "SELECT DISTINCT cartography.min_zoom AS lo,cartography.max_zoom AS hi FROM land_cover WHERE subtype='forest' ORDER BY hi,lo";
         for level in db.rows(levels_sql)? {
             let (lo, hi) = (num(&level["lo"])?, num(&level["hi"])?);
             let (n,g)=self.polygons(db,&format!("land_cover WHERE subtype='forest' AND cartography.min_zoom={lo} AND cartography.max_zoom={hi}"),true)?;
-            sizes.push(json!([lo, hi, n, km(&g)?]));
+            sizes.push(json!([lo, hi, n, km(&g)]));
             levels.push([lo, hi]);
             cover = g;
         }
         out["land_cover_forest_levels"] = json!(levels);
         out["land_cover_finest_level"] = json!(levels.last());
         out["land_cover_forest_area_per_level_km2"] = json!(sizes);
-        out["forest_land_cover_finest_km2"] = km(&cover)?;
-        out["forest_overlap_km2"] = km(&forest.intersection(&cover)?)?;
-        out["box_area_km2"] = km(&self.boundary)?;
+        out["forest_land_cover_finest_km2"] = km(&cover);
+        out["forest_overlap_km2"] = km(&intersection(&forest, &cover));
+        out["box_area_km2"] = km(std::slice::from_ref(&self.boundary));
         let park = polys("land_use WHERE subtype='park'")?;
         let grass = polys(
             "(SELECT geometry_wkb FROM land_use WHERE subtype='grass' UNION ALL SELECT geometry_wkb FROM land WHERE subtype='grass')",
         )?;
-        let green = park.union(&grass)?;
-        out["park_km2"] = km(&park)?;
-        out["grass_km2"] = km(&grass)?;
-        out["park_and_grass_km2"] = km(&green)?;
-        out["park_and_grass_overlapping_forest_land_km2"] = km(&green.intersection(&forest)?)?;
-        out["park_and_grass_overlapping_forest_land_cover_km2"] = km(&green.intersection(&cover)?)?;
+        let green = union(&park, &grass);
+        out["park_km2"] = km(&park);
+        out["grass_km2"] = km(&grass);
+        out["park_and_grass_km2"] = km(&green);
+        out["park_and_grass_overlapping_forest_land_km2"] = km(&intersection(&green, &forest));
+        out["park_and_grass_overlapping_forest_land_cover_km2"] = km(&intersection(&green, &cover));
         Ok(out)
     }
     fn infra(&self, db: &Db) -> Result<Value> {
@@ -238,28 +283,38 @@ impl Plane {
         let mut bars = BTreeMap::<String, Barrier>::new();
         let mut along = BTreeMap::<String, (f64, f64)>::new();
         let (moats, all) = self.polygons(db, "water WHERE class='moat'", false)?;
-        let near = all.buffer(5., 8)?;
+        // round joins and caps of 8 segments a quarter
+        let step = std::f64::consts::PI / 16.;
+        let near = MultiPolygon(all).buffer_with_style(
+            BufferStyle::new(5.)
+                .line_join(LineJoin::Round(step))
+                .line_cap(LineCap::Round(step)),
+        );
         let barriers = "SELECT class,height,hex(geometry_wkb) AS shape FROM infrastructure WHERE subtype='barrier'";
         for r in db.rows(barriers)? {
             let g = geom(&r["shape"])?;
             let cls = r["class"].as_str().unwrap_or("(null)");
             let b = bars.entry(cls.into()).or_default();
             b.n += 1;
-            *b.kinds.entry(g.get_type()?).or_default() += 1;
+            *b.kinds.entry(planar::kind(&g).name().into()).or_default() += 1;
             if let Some(v) = r["height"].as_f64() {
                 b.heights.push(v)
             }
-            let line = match g.geometry_type()? {
+            let line = MultiLineString(match planar::kind(&g) {
                 G::Point | G::MultiPoint => continue,
-                G::Polygon | G::MultiPolygon => g.boundary()?,
-                _ => g,
-            };
-            b.len += lines(&line.intersection(&self.rect)?, &self.grid)?.length()? / 1000.;
+                G::Polygon | G::MultiPolygon => planar::polygons(&g)
+                    .into_iter()
+                    .flat_map(|p| std::iter::once(p.exterior()).chain(p.interiors()).cloned())
+                    .collect(),
+                _ => planar::lines(&g).into_iter().cloned().collect(),
+            });
+            let inside = self.rect.clip(&line, false);
+            b.len += Euclidean.length(&lines(&inside, &self.grid)) / 1000.;
             if matches!(cls, "wall" | "retaining_wall" | "city_wall") {
-                let l = lines(&line, &self.grid)?.intersection(&self.boundary)?;
+                let l = self.boundary.clip(&lines(&line, &self.grid), false);
                 let e = along.entry(cls.into()).or_default();
-                e.0 += l.length()? / 1000.;
-                e.1 += l.intersection(&near)?.length()? / 1000.;
+                e.0 += Euclidean.length(&l) / 1000.;
+                e.1 += Euclidean.length(&near.clip(&l, false)) / 1000.;
             }
         }
         let mut out = json!({"barriers":{},"walls_along_moats":{"distance_m":5.,"moat_polygons":moats,"by_class":{}}});
@@ -283,21 +338,30 @@ impl Plane {
             ("bridge_outlines", "subtype='bridge'"),
         ] {
             let (n, g) = self.polygons(db, &format!("infrastructure WHERE {q}"), true)?;
-            out[k] = json!({"polygons":n,"km2_in_box":km(&g)?})
+            out[k] = json!({"polygons":n,"km2_in_box":km(&g)})
         }
         let mut castles = vec![];
         let castles_sql = "SELECT coalesce(names.primary,'(no name)') AS label,subtype,class,hex(geometry_wkb) AS shape FROM land_use WHERE source_tags['historic']='castle' ORDER BY id";
         for r in db.rows(castles_sql)? {
-            let g = geom(&r["shape"])?.make_valid()?.intersection(&self.rect)?;
-            let polygons = geometry::projected(&g, &self.grid, 0., 0., true)?;
-            castles.push(json!({"name":r["label"],"subtype":r["subtype"],"class":r["class"],"km2_in_box":km(&Geometry::create_geometry_collection(polygons)?.unary_union()?)?}))
+            let g = intersection(
+                &valid(&geom(&r["shape"])?),
+                std::slice::from_ref(&self.rect),
+            );
+            let polygons = geometry::projected(
+                &Shape::MultiPolygon(MultiPolygon(g)),
+                &self.grid,
+                0.,
+                0.,
+                true,
+            );
+            castles.push(json!({"name":r["label"],"subtype":r["subtype"],"class":r["class"],"km2_in_box":km(&planar::union(&polygons))}))
         }
         out["castle_areas"] = json!(castles);
         Ok(out)
     }
 }
-fn km(g: &Geometry) -> Result<Value> {
-    Ok(json!(round(g.area()? / 1e6, 4)))
+fn km(g: &[Polygon]) -> Value {
+    json!(round(g.iter().map(planar::area).sum::<f64>() / 1e6, 4))
 }
 pub fn measure(db: &Db, dir: &Path, result: &mut Value, cancel: &AtomicBool) -> Result<()> {
     let [w, s, e, n]: acquire::Box4 = serde_json::from_value(result["box"].clone())?;
@@ -306,8 +370,8 @@ pub fn measure(db: &Db, dir: &Path, result: &mut Value, cancel: &AtomicBool) -> 
         None,
         &toml::from_str(include_str!("../bake.toml"))?,
     )?;
-    let rect = Geometry::create_rectangle(w, s, e, n)?;
-    let boundary = geometry::projected(&rect, &grid, 0., 0., true)?
+    let rect = planar::polygon(vec![vec![[w, s], [e, s], [e, n], [w, n], [w, s]]]);
+    let boundary = geometry::projected(&Shape::Polygon(rect.clone()), &grid, 0., 0., true)
         .pop()
         .context("bad region")?;
     let plane = Plane {

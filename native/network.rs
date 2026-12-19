@@ -1045,19 +1045,26 @@ pub fn bake(
 }
 
 // Index only the cells touched by decks. Dense cities have many more ground edges.
-/// The first coordinate of the intersection of the edges a-b and p-q as GEOS gives it, or
-/// None where they do not meet.
-fn first_shared(a: P, b: P, p: P, q: P) -> Result<Option<P>> {
-    let edge = |s: P, e: P| -> Result<geos::Geometry> {
-        Ok(geos::Geometry::create_line_string(
-            geos::CoordSeq::new_from_vec(&[s, e])?,
-        )?)
+/// Where the edges a-b and p-q meet, or None where they do not: the point where they cross or
+/// touch; for edges along one line, the end of their shared stretch that comes first along
+/// a-b.
+fn first_shared(a: P, b: P, p: P, q: P) -> Option<P> {
+    use geo::line_intersection::{LineIntersection, line_intersection};
+    let line = |s: P, e: P| {
+        geo::Line::new(
+            geo::coord! {x: s[0], y: s[1]},
+            geo::coord! {x: e[0], y: e[1]},
+        )
     };
-    let shared = geos::Geom::intersection(&edge(a, b)?, &edge(p, q)?)?;
-    if geos::Geom::is_empty(&shared)? {
-        return Ok(None);
-    }
-    Ok(geometry::coords(&shared)?.first().copied())
+    Some(match line_intersection(line(a, b), line(p, q))? {
+        LineIntersection::SinglePoint { intersection, .. } => [intersection.x, intersection.y],
+        LineIntersection::Collinear { intersection } => {
+            let (s, e) = (intersection.start, intersection.end);
+            let along = |c: geo::Coord| (c.x - a[0]) * (b[0] - a[0]) + (c.y - a[1]) * (b[1] - a[1]);
+            let first = if along(s) <= along(e) { s } else { e };
+            [first.x, first.y]
+        }
+    })
 }
 
 /// A crossing of a deck over a lower line: the two lines, the positions of the crossing
@@ -1131,39 +1138,37 @@ fn crossings(
     let sub = |a: P, b: P| [a[0] - b[0], a[1] - b[1]];
     let cross = |a: P, b: P| a[0] * b[1] - a[1] * b[0];
     // where the edges a-b and p-q meet: the fractions along each, the point and whether
-    // the fractions found it (else GEOS's `intersects` did, which finds the edges that only
-    // touch within the rounding of the fractions), or None
-    let meet = |a: P, b: P, p: P, q: P| -> Result<Option<(f64, f64, P, bool)>> {
+    // the fractions found it (else the exact intersection of the edges did, which finds the
+    // edges that only touch within the rounding of the fractions), or None
+    let meet = |a: P, b: P, p: P, q: P| -> Option<(f64, f64, P, bool)> {
         let v = sub(b, a);
         let w = sub(q, p);
         let det = cross(v, w);
         let (t, r, x) = if det == 0. {
-            // Along one line (or parallel): the first coordinate of the edges' intersection
-            // as GEOS gives it; parallel edges do not meet.
-            let Some(x) = first_shared(a, b, p, q)? else {
-                return Ok(None);
-            };
+            // Along one line (or parallel): the end of the shared stretch first along a-b;
+            // parallel edges do not meet.
+            let x = first_shared(a, b, p, q)?;
             (len(a, x) / len(a, b), len(p, x) / len(p, q), x)
         } else {
             let t = cross(sub(p, a), w) / det;
             (t, cross(sub(p, a), v) / det, lerp(a, b, t))
         };
         if (0.0..=1.).contains(&t) && (0.0..=1.).contains(&r) {
-            return Ok(Some((t, r, x, true)));
+            return Some((t, r, x, true));
         }
         let near = |f: f64| (-1e-6..=1. + 1e-6).contains(&f);
         if near(t)
             && near(r)
-            && let Some(x) = first_shared(a, b, p, q)?
+            && let Some(x) = first_shared(a, b, p, q)
         {
-            return Ok(Some((t, r, x, false)));
+            return Some((t, r, x, false));
         }
-        Ok(None)
+        None
     };
     let mut equal = 0;
     for ((k, m), (i, j)) in level_pairs {
         let (u, l) = (&lines[k], &lines[i]);
-        if meet(u.pts[m], u.pts[m + 1], l.pts[j], l.pts[j + 1])?.is_some() {
+        if meet(u.pts[m], u.pts[m + 1], l.pts[j], l.pts[j + 1]).is_some() {
             equal += 1;
         }
     }
@@ -1184,11 +1189,12 @@ fn crossings(
         let b = u.pts[m + 1];
         let p = l.pts[j];
         let q = l.pts[j + 1];
-        if meet(a, b, p, q)?.is_none() {
+        if meet(a, b, p, q).is_none() {
             continue;
         }
-        // the point: the first coordinate of the edges' GEOS intersection
-        let Some(point) = first_shared(a, b, p, q)? else {
+        // the point: where the edges meet, the end of their shared stretch first along the
+        // deck where they run along one line
+        let Some(point) = first_shared(a, b, p, q) else {
             continue;
         };
         checked += 1;

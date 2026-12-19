@@ -1,7 +1,6 @@
 //! Shared area interpretation for acquisition, baking and panel previews.
 use super::*;
 use acquire::Box4;
-use geos::Geom;
 pub fn ring(g: &Grid, [w, s, e, n]: Box4) -> Vec<P> {
     let mut a = vec![];
     for edge in [[w, s], [e, s], [e, n], [w, n], [w, s]].windows(2) {
@@ -56,15 +55,10 @@ pub fn normalize(doc: &Value) -> Result<Value> {
     if let Some(points) = a["polygon"].as_array() {
         ensure!(a["size_m"].is_null(), "polygon and size_m are incompatible");
         let mut pts = points.iter().map(pair).collect::<Result<Vec<_>>>()?;
-        let p = polygon(pts.clone())?;
-        let b = [
-            p.get_x_min()?,
-            p.get_y_min()?,
-            p.get_x_max()?,
-            p.get_y_max()?,
-        ];
+        let p = outline(pts.clone())?;
+        let b = extent(&pts);
         ensure!(
-            p.is_valid()?
+            planar::valid(&[p])
                 && b[2] - b[0] < 180.
                 && pts.iter().all(|p| p[0].abs() <= 180. && p[1].abs() <= 90.),
             "invalid polygon"
@@ -122,7 +116,12 @@ pub fn preview(a: &Value, s: &Value) -> Result<Value> {
                 .fold(0., f64::max)
                 .ceil()
         });
-        (size, points, polygon(projected)?.area()? / 1e6)
+        ensure!(projected.len() >= 3, "empty outline");
+        (
+            size,
+            points,
+            planar::twice_signed(&projected).abs() / 2. / 1e6,
+        )
     } else if let Some(ts) = a["tiles"].as_array() {
         (
             [0., 0.],

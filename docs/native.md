@@ -64,24 +64,30 @@ and notices and omits the plugin, CLI and developer files. It checks
 the map hashes and bundles both scales as gzip streams with the source
 manifest under `runtime/licenses`. The viewer decompresses them locally.
 
-The downloader verifies SHA-256 digests for DuckDB 2.0.1, Shapely 2.2.0
-containing GEOS 3.14.1, and PyArrow 26.0.1 containing Arrow C++ and Parquet.
-The extracted native dependencies are in `.tools/duckdb`, `.tools/geos` and
-`.tools/arrow`; only their library files are extracted from the wheels. The C++ adapter
-builds with MSVC in C++20 mode.
+The downloader verifies SHA-256 digests for DuckDB 2.0.1 and PyArrow 26.0.1
+containing Arrow C++ and Parquet. The extracted native dependencies are in
+`.tools/duckdb` and `.tools/arrow`; only their library files are extracted from the
+wheel. The C++ adapter builds with MSVC in C++20 mode. The geometry runs on the crates
+`geo` 0.33.1 and `i_overlay` 4.5.2 (the version `geo` uses), compiled into the program and
+the DLL.
 The lock file selects `idna_adapter` 1.0.0. Windows converts international
 host names with `IdnToAscii` before URL parsing. The package step checks
 runtime crates against the project's licence list. Build tools and their
-notice files also appear in the inventory.
+notice files also appear in the inventory. Four crates publish no licence file
+(`geo`, `i_overlay`, `i_key_sort`, `rstar`); the staging script takes `geo`'s from
+`geo-types` of the same repository, `i_key_sort`'s MIT text from `i_float` of the same
+author, and the Apache-2.0 text, one of the two licences they offer, for `i_overlay` and
+`rstar`.
 
-The environment script puts Cargo and MSVC on the session path, extracts the
-GEOS C exports and generates the import library in `target/geos`. It changes
-no global environment variables. The staging script uses Cargo's local cache.
-Keep all eight DLLs together, including `arrow.dll`, `parquet.dll` and the
-versioned Microsoft runtime libraries in `dist/citybake`. The package includes the C header, managed wrapper,
-licences, notice files, area definitions, static viewer and default settings. It contains no map data. Keep GEOS
-replaceable, preserve the notices and review redistribution terms before
-shipping a game.
+The environment script puts Cargo, MSVC (with `dumpbin`) and the native libraries on the
+session path. It changes no global environment variables. The staging script uses Cargo's
+local cache.
+Keep all six DLLs together: `citybake_native.dll`, `duckdb.dll`, `arrow.dll`,
+`parquet.dll` and the two versioned Microsoft runtime libraries in `dist/citybake`. The
+program and the DLL load no other library but Windows'. The package includes the C header,
+managed wrapper, licences, notice files, area definitions, static viewer and default
+settings. It contains no map data. Preserve the notices and review redistribution terms
+before shipping a game.
 
 ## Bake and read
 
@@ -339,11 +345,13 @@ a chunk 32 km wide at 45° N, more than the 10 m margin (computed). The check
 that the fetch covers the tiles and margin uses the same box. A header's `box`
 stays the box of the four corners. The reader verifies manifest SHA-256 values.
 The projection uses the project's own arithmetic in a fixed operation order.
-GEOS handles polygon repair and union. Integer clipping protects shared edges.
+Polygon repair, union and difference run on `geo` and `i_overlay` (`native/planar.rs`),
+in integers on the unit grid where the tiles cut. Integer clipping protects shared edges.
 A spatial index restricts deck crossing tests, and the road solver operates on
-the network before cutting. Where a deck edge and a lower edge lie along one
-line, the crossing is the first coordinate of their GEOS intersection; parallel
-edges apart do not cross. Segments follow these rules: `[heights]` asks more than 0 only of the grades and
+the network before cutting. Two edges cross where `geo`'s `line_intersection` puts their
+meeting point; where a deck edge and a lower edge lie along one line, the crossing is the
+end of their shared stretch that comes first along the deck; parallel edges apart do not
+cross. Segments follow these rules: `[heights]` asks more than 0 only of the grades and
 `reach_m` (so `low_bridge_m = 0` bakes); a line counts as light for the height
 rules when its deck is thinner than `deck_thickness_m`; a segment whose
 geometry is not one line is dropped, and so is a rule whose `between` is not a
@@ -360,14 +368,20 @@ dataset has no first dataset; the distance a piece of a water line or wall
 starts at counts the parts the bake drops before it; a building is never
 repaired, whatever `min_area_m2`, and a building part that simplification
 splits is left out of the simplified form (the building falls back to its
-unsimplified form only when nothing is left). The bake cases `markings`,
+unsimplified form only when nothing is left); a simplified building or infrastructure
+area left invalid keeps the loops that turn the way its shell mostly turns, as a buffer
+of zero distance keeps them, so that a building whose outline crosses itself keeps one
+loop. The bake cases `markings`,
 `firstset`, `pieces`, `bowtie` and `split` bake each of them. An area's outline
 in grid mode is cut at each strip's meridians before points are added along its
 edges; the test `outline_across_strips` counts the tiles listed for an outline
 1 000 km long across three strips. A tile counts when the
 interior of the outline's part rounded to units meets the interior of its square
 (DE-9IM `T********`), so a part that rounds to a line inside a tile counts it
-(the case `outline-line`). A strip whose part holds no tile is left out
+(the case `outline-line`): in integers, a tile counts when an edge of the part enters the
+open square or the square's centre lies inside the part by parity, which needs no repair
+of a part rounding has collapsed. A ring that crosses each meridian at most twice is cut
+edge by edge, its points kept as they are; any other outline is cut by an overlay. A strip whose part holds no tile is left out
 (`outline-sliver`: a tip that crosses a meridian by 1e-7°
 and rounds to a point on a tile edge). An outline that meets no tile stops the
 bake with the message `area <name>: its outline meets no tile`
@@ -463,7 +477,11 @@ synthetic Natural Earth outline. The tests:
   case and the path. An intended change is recorded again with `CITYBAKE_RECORD=1` and
   shows as a diff of `testdata/expected/`; `CITYBAKE_CASE=<name>[,<name>]` runs some cases.
   A terrain fetch of a case is dated 2099-01-02 so that its outputs do not change with the
-  day.
+  day. Every case also checks every polygon its city files hold: each ring of three points
+  or more with an area, each polygon (a shell with its holes) valid.
+- `geometry`: what the baker relies on of `i_overlay` and `geo`, probed on small shapes:
+  the fill rules, coordinates near 2^29 units, collinear and touching edges, `Relate`,
+  `Covers`, `Buffer` and `Simplify`.
 - `stops`, `network`, `process`, `runs`, `numbers`, `conformance`, `tools`, `expected`:
   refusals with their whole messages, fetches against a local HTTP server, runs killed while
   they write, the C ABI and the reader's jobs, world resume, publication, the panel, the

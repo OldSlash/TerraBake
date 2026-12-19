@@ -17,7 +17,8 @@
   before any network access, naming the area: a box that is empty, inverted or out of
   range; a size not above 0; an anchor out of range or outside the file's box; `size_m`
   beside a polygon; a polygon with fewer than three distinct points, a point out of range,
-  180° of longitude or more across, or edges that cross (GEOS's `is_valid` in degrees).
+  180° of longitude or more across, or edges that cross or touch (the validity of
+  `native/planar.rs`, in degrees).
   For grid mode a file may instead give `tiles`, a list of `[strip, i, j]` grid tiles
   (`tiles = [[139, 0, 0], [139, 1, 0]]`): the area's tiles are exactly those, at the tile
   edge of the bake settings, and the fetch region and the bake take them as they take the
