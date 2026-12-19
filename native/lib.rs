@@ -501,7 +501,14 @@ pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
                 "join" => join::run(args, &s, &name, cancel),
                 _ => bail!("unknown command"),
             })
-            .with_context(|| name.clone())?;
+            // a stop that gives the reference's whole message keeps it as it is
+            .map_err(|e| {
+                if e.is::<terrain::Stop>() {
+                    e
+                } else {
+                    e.context(name.clone())
+                }
+            })?;
         reports.push(result);
     }
     Ok(serde_json::to_vec(&reports)?)

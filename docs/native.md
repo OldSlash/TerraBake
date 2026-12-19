@@ -110,7 +110,18 @@ samples from the fetch the anchors no tile holds. A terrain level stops the
 bake for a tile the fetch did not ask for only where the fetch asks the whole
 region: every GSI level and Mapterhorn's finest zoom; a coarser Mapterhorn zoom
 counts such a tile as no data. Beside an absent Mapterhorn tile the fetch also
-stores the coarser tiles under the stored tiles that touch it.
+stores the coarser tiles under the stored tiles that touch it. The terrain bake
+goes through the tiles in the reference's chunks and stops where the reference
+stops, with its whole message and no area name before it, naming `citybake-rs`
+where it tells the user what to run: an area without city
+tiles or a joined city file, a strip whose terrain tiles have another provider,
+fetch date, spacing, height unit, settings or tool, and a tile the fetch did not
+ask for, named as the reference names it (the first in (x, y) order that the
+chunk's points still without a height read). A latitude past 85.0511° is
+clipped. A spacing finer than the data gives the reference's warning lines on
+standard error and its `finer_than_data` report entries. Of the strip's other
+terrain tiles the bake reads the footer alone, and the whole tile only when it
+writes the tile's header again.
 Keep the area definition available for the display name and grid selection.
 
 - Pass one or more area keys or `--all`. Use `--areas-dir`, `--data-dir` and
@@ -128,7 +139,9 @@ Keep the area definition available for the display name and grid selection.
 - The city report records distinct input features and emitted rows separately.
   It includes column and tile sizes, drop reasons, estimates, chunk reads,
   timings and process memory. The terrain report covers source counts,
-  missing anchors and elevation bounds. `--trace-memory` adds the working set
+  missing anchors, elevation bounds, the reference's `finer_than_data` entries
+  and the bytes read of the strip's other terrain tiles
+  (`other_tiles_bytes_read`). `--trace-memory` adds the working set
   peak as a top-level field. Windows counters include the host in a game.
   Python allocator tracing does not apply to Rust. See the
   [comparison](reports/native-workflows.md) for diagnostic differences.

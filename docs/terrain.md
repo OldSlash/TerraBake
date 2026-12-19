@@ -160,7 +160,8 @@ Python 3.14 on Windows and Linux; its licence, MIT-CMU, is on the allowed list o
   only the elevation tiles its open points read are decoded (`LevelSource`, `needed_tiles`,
   `TileStore`), so the elevation tiles held at once depend on the chunk, not the area;
   tiles under a chunk border are decoded twice. A tile the fetch neither stored nor
-  recorded as absent stops the bake before any write (`FetchTooSmall`), naming the area and
+  recorded as absent stops the bake before any write (`FetchTooSmall`), naming the level, the
+  first such tile in (x, y) order among those the chunk's open points read, and
   `citybake fetch-terrain <area> --force`, at a level the fetch asks over its whole region:
   every GSI level and Mapterhorn's finest zoom. At a coarser Mapterhorn zoom, which the fetch
   asks only under and beside an absent tile, such a tile holds no data and the next level
@@ -206,10 +207,15 @@ Python 3.14 on Windows and Linux; its licence, MIT-CMU, is on the allowed list o
   tile that holds them, writes an anchor no tile holds as not baked and counts it, brings
   other areas' terrain tiles up to date as its last step, and the native city bake answers
   the strip's terrain tiles, all by the rules above and with the reference's bytes (header
-  rewrites keep every byte before the footer, as `codec::rewrite_header` writes it). One
-  difference is left: a source the fetch lacks that copied points of several tiles of one
-  chunk name comes, among such sources, in the order of the tile's own anchors natively and
-  of the chunk's anchors in the reference.
+  rewrites keep every byte before the footer, as `codec::rewrite_header` writes it). The
+  native bake goes through the tiles in the reference's chunks and lists the sources the
+  fetch lacks that copied points name in the order the chunk's anchors name them; it stops
+  where the reference stops and with its message (no city files, a strip's tiles made
+  otherwise, a tile the fetch did not ask for, the same tile named), clips the latitude as
+  the reference does, and gives its `finer_than_data` entries and warning lines. Of the
+  strip's terrain tiles it did not write, the native bake reads only the footer
+  (`codec::file_header_at`), the whole tile only when it writes its header again; the
+  reference reads each of them whole.
 - **Shared borders compared** (`compare_border`): after each chunk the bake compares the
   border rows of each new tile with those of every neighbour written, heights and source
   keys, and stops on a difference naming both tiles and the point, before anything is moved
@@ -260,8 +266,9 @@ Python 3.14 on Windows and Linux; its licence, MIT-CMU, is on the allowed list o
   the terrain part of the grid's `set.json` with its licence, credit, kind and datum, the
   provider, version and fetch date, the tile edge, the cell and how the files were made, and
   no point, area or tile count; it is written from that part alone, reading no tile. A bake
-  whose provider, provider version, fetch date, settings or tool version differ from the
-  grid's terrain part stops, naming the field (`check_identity`), so the grid's terrain
+  whose provider, provider version, fetch date, spacing, height unit, settings or tool
+  version differ from the grid's terrain part stops, naming the field and the folder, and
+  writes nothing (`check_identity`), so the grid's terrain
   tiles come from one fetch date and one provider version. The part's `sources` is a union:
   a bake adds the sources of its tiles, and a city bake that rewrites the header of a
   terrain tile listing a source the part lacks adds that source too. The same grid tile from

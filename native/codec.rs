@@ -232,6 +232,32 @@ pub fn file_header(input: &[u8], key: &str) -> Result<Value> {
     )?)
 }
 
+/// A file's header read from its end: the last eight bytes, then the footer they measure,
+/// nothing else of the file. Returns the header and the bytes read.
+pub fn file_header_at(path: &Path, key: &str) -> Result<(Value, u64)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = fs::File::open(path).with_context(|| path.display().to_string())?;
+    let size = f.metadata()?.len();
+    ensure!(size >= 12, "{}: short file", path.display());
+    let mut tail = [0u8; 8];
+    f.seek(SeekFrom::Start(size - 8))?;
+    f.read_exact(&mut tail)?;
+    ensure!(
+        &tail[4..] == b"PAR1",
+        "{}: not a Parquet file",
+        path.display()
+    );
+    let len = u64::from(u32::from_le_bytes(tail[..4].try_into()?));
+    let start = (size - 8)
+        .checked_sub(len)
+        .with_context(|| format!("{}: bad footer length", path.display()))?;
+    // the footer and the eight bytes after it, so that `file_header` reads them as a file
+    let mut footer = vec![0u8; (len + 8) as usize];
+    f.seek(SeekFrom::Start(start))?;
+    f.read_exact(&mut footer)?;
+    Ok((file_header(&footer, key)?, len + 8 + 8))
+}
+
 /// A file's bytes with its header changed by `change` and only its footer written again,
 /// or None when the header stays as it was.
 #[allow(deprecated)]

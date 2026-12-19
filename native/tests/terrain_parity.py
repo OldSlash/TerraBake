@@ -18,9 +18,26 @@ byte (reports left out):
   10 001 points, joined by both bakers under `tools/measure-native.ps1`, which records their
   peak working set.
 
+Cases where the bakers stop or warn, each compared by its files, its message (the program's
+prefix left out, the program it tells the user to run as `citybake`, the run's folder as
+`@`), its warning lines and report entries:
+
+- `nocity`: terrain fetched, no city files: both stop and write nothing.
+- `finer`: a spacing finer than the data (GSI; Mapterhorn with its zoom by hand; Mapterhorn
+  fetched at a coarser zoom by its rule): equal `finer_than_data` entries and warning lines.
+- `spacing`: a strip holding terrain tiles of 2 m, an area baked into it at 4 m: both stop,
+  the strip as it was.
+- `lacking`: two tiles of one chunk whose anchors copy points from tiles naming two sources
+  the fetch lacks, the second tile naming them in the other order than the chunk.
+- `wildcard`: a Mapterhorn source whose name holds wildcard characters.
+- `latitude`: an area north of 85.0511 degrees.
+- `widened`: an area widened past its fetch: both stop naming the same elevation tile.
+
 Run after building the release CLI, from the repository root, with the native libraries on
 the path: `.venv/Scripts/python.exe native/tests/terrain_parity.py
-target/release/citybake-rs.exe <folder> [case ...]`, where `<folder>` must not exist."""
+target/release/citybake-rs.exe <folder> [case ...] [--survey]`, where `<folder>` must not
+exist; `--survey` runs every case named and lists those that differ instead of stopping at
+the first."""
 
 import json
 import os
@@ -44,11 +61,21 @@ from terrain_fixture import (  # noqa: E402
     coverage_json,
     pmtiles,
     terrarium_webp,
+    tile_lonlat,
     tiles_over,
     write_city_tiles,
 )
-from test_terrain_bake import FAR, JAPAN, area_text, far_pair, serve_japan  # noqa: E402
-from test_terrain_fetch import NOW, settings_text  # noqa: E402
+from test_terrain_bake import (  # noqa: E402
+    BOSTON,
+    FAR,
+    JAPAN,
+    area_text,
+    deck_in,
+    far_pair,
+    serve_boston,
+    serve_japan,
+)
+from test_terrain_fetch import NOW, QUICK, box_of, settings_text  # noqa: E402
 from test_terrain_fetch import run as fetch_terrain  # noqa: E402
 from tile_bake_fixture import (  # noqa: E402
     RELEASE,
@@ -72,7 +99,8 @@ def bakers() -> dict[str, list[str]]:
     return {"py": [sys.executable, "-m", "citybake_cli"], "rs": [str(EXE)]}
 
 
-def run(code: str, *args: object, fail: bool = False) -> subprocess.CompletedProcess:
+def run(code: str, *args: object, fail: bool | None = False) -> subprocess.CompletedProcess:
+    """One baker's run; `fail` None takes either outcome."""
     p = subprocess.run(
         [*bakers()[code], *map(str, args)],
         cwd=ROOT,
@@ -80,6 +108,8 @@ def run(code: str, *args: object, fail: bool = False) -> subprocess.CompletedPro
         encoding="utf-8",
         errors="replace",
     )
+    if fail is None:
+        return p
     if fail:
         assert p.returncode != 0, (code, args, p.stdout)
     else:
@@ -507,21 +537,370 @@ def case_large(out: Path) -> None:
     assert h["points_x"] == h["points_y"] == 2 * (last + 1) + 1
 
 
+# ------------------------------------------------------------- where the bakers stop or warn
+
+POINT = TileSettings(size_m=100.0)
+GRID = TileSettings(mode="grid", size_m=100.0)
+PREFIXES = ("citybake: error: ", "citybake: warning: ", "citybake-rs: warning: ", "citybake-rs: ")
+
+
+def program(line: str) -> str:
+    """A line with the program it tells the user to run named as the reference names it: the
+    native baker names its own."""
+    return line.replace("`citybake-rs ", "`citybake ")
+
+
+def message(p: subprocess.CompletedProcess, folder: Path) -> str:
+    """The last line on standard error, the program's prefix left out, the program it names
+    as the reference's, the run's folder as @."""
+    line = program((p.stderr.strip().splitlines() or [""])[-1])
+    for prefix in PREFIXES:
+        if line.startswith(prefix):
+            line = line[len(prefix) :]
+            break
+    return line.replace(str(folder), "@")
+
+
+def warnings(p: subprocess.CompletedProcess) -> list[str]:
+    """The warning lines on standard error, the program's prefix left out, the program they
+    name as the reference's."""
+    found = []
+    for line in p.stderr.splitlines():
+        for prefix in ("citybake: warning: ", "citybake-rs: warning: "):
+            if line.startswith(prefix):
+                found.append(program(line[len(prefix) :]))
+    return found
+
+
+def paths(folder: Path) -> list[str]:
+    return sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*"))
+
+
+def contents(folder: Path) -> dict[str, bytes]:
+    return {
+        p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()
+    }
+
+
+def point_prep(prep: Path, server: TileServer, a: Area, fetch_kw: dict, bake_kw: dict) -> None:
+    """An area's terrain fetched in point mode, its empty city tiles, terrain.toml with
+    `bake_kw` and bake.toml of 100 m tiles."""
+    write_area(prep / "areas", a)
+    fetch_terrain(server, prep, [a], tiles=POINT, **fetch_kw)
+    write_city_tiles(prep / "baked", a, POINT)
+    (prep / "terrain.toml").write_text(settings_text(server.base, **bake_kw), encoding="utf-8")
+    settings_file(prep / "bake.toml", tiles={"size_m": 100.0})
+
+
+def both(
+    prep: Path, out: Path, key: str, fail: bool | None = False, settings: str = "terrain.toml"
+) -> tuple[dict[str, Path], dict[str, subprocess.CompletedProcess]]:
+    """`prep` copied for each baker, the area's terrain baked in each copy."""
+    folders = copies(prep, out)
+    found = {}
+    for code, folder in folders.items():
+        found[code] = run(code, "bake-terrain", key, "--settings", folder / settings,
+                          "--bake-settings", folder / "bake.toml", "--areas-dir",
+                          folder / "areas", "--data-dir", folder, fail=fail)  # fmt: skip
+    return folders, found
+
+
+def equal_messages(folders: dict[str, Path], found: dict[str, subprocess.CompletedProcess]) -> str:
+    lines = {code: message(p, folders[code]) for code, p in found.items()}
+    for code, line in lines.items():
+        print(f"  {code}: {line}", flush=True)
+    assert lines["py"] == lines["rs"], lines
+    return lines["py"]
+
+
+def case_nocity(out: Path) -> None:
+    print("nocity", flush=True)
+    server = TileServer()
+    prep = out / "prep"
+    try:
+        serve_japan(server)
+        write_area(prep / "areas", JAPAN)
+        fetch_terrain(server, prep, [JAPAN], tiles=POINT)
+        (prep / "terrain.toml").write_text(settings_text(server.base), encoding="utf-8")
+    finally:
+        server.close()
+    settings_file(prep / "bake.toml", tiles={"size_m": 100.0})
+    folders, found = both(prep, out / "run", JAPAN.key, fail=True)
+    line = equal_messages(folders, found)
+    assert JAPAN.key in line and f"citybake bake {JAPAN.key}" in line, line
+    for code, folder in folders.items():
+        assert paths(folder) == paths(prep), (code, set(paths(folder)) ^ set(paths(prep)))
+    print("  both wrote nothing", flush=True)
+
+
+def serve_boston_zoom(server: TileServer, zoom: int) -> None:
+    for x, y in tiles_over(box_of(BOSTON), zoom):
+        _, lat = tile_lonlat(zoom, x, y, 512)
+        server.routes[f"/mt/{zoom}/{x}/{y}.webp"] = terrarium_webp(20.0 + (lat - 42.355) * 1000.0)
+
+
+def case_finer(out: Path) -> None:
+    print("finer", flush=True)
+    runs = (
+        ("gsi", JAPAN, {"cell_m": 0.5}, {"cell_m": 0.5}),
+        ("zoom-by-hand", BOSTON, {"cell_m": 0.5}, {"cell_m": 0.5}),
+        ("zoom-by-rule", BOSTON, {"cell_m": 20.0, "zoom_keys": "max_zoom = 15"},
+         {"cell_m": 0.5, "zoom_keys": "max_zoom = 15"}),
+    )  # fmt: skip
+    server = TileServer()
+    try:
+        serve_japan(server)
+        serve_boston(server, {"us1zz": 1.0, "glo30": 30.0})
+        serve_boston_zoom(server, 13)
+        for name, a, fetch_kw, bake_kw in runs:
+            point_prep(out / name / "prep", server, a, fetch_kw, bake_kw)
+    finally:
+        server.close()
+    for name, a, _, _ in runs:
+        folders, found = both(out / name / "prep", out / name / "run", a.key)
+        same(folders, name)
+        entries = {
+            code: report(folder / "baked" / a.key / "terrain.report.json").get("finer_than_data")
+            for code, folder in folders.items()
+        }
+        lines = {code: warnings(p) for code, p in found.items()}
+        print(f"    py entries {json.dumps(entries['py'])}", flush=True)
+        print(f"    rs entries {json.dumps(entries['rs'])}", flush=True)
+        for code, ls in lines.items():
+            for line in ls:
+                print(f"    {code} warning: {line}", flush=True)
+        assert entries["py"], name
+        assert entries["py"] == entries["rs"], name
+        assert lines["py"] and lines["py"] == lines["rs"], lines
+
+
+def case_spacing(out: Path) -> None:
+    print("spacing", flush=True)
+    server = TileServer()
+    prep = out / "prep"
+    try:
+        serve_japan(server, (139.7490, 35.6795, 139.7870, 35.6820))
+        for a in (JAPAN, FAR):
+            write_area(prep / "areas", a)
+            write_city_tiles(prep / "baked", a, GRID)
+        fetch_terrain(server, prep, [JAPAN, FAR], tiles=GRID)
+        for cell in (2, 4):
+            (prep / f"terrain{cell}.toml").write_text(
+                settings_text(server.base, cell_m=float(cell)), encoding="utf-8"
+            )
+    finally:
+        server.close()
+    settings_file(prep / "bake.toml", tiles={"size_m": 100.0, "mode": "grid"})
+    folders = copies(prep, out / "run")
+    for code, folder in folders.items():
+        run(code, "bake-terrain", JAPAN.key, "--settings", folder / "terrain2.toml",
+            "--bake-settings", folder / "bake.toml", "--areas-dir", folder / "areas",
+            "--data-dir", folder)  # fmt: skip
+    same(folders, "tiny area at 2 m")
+    before = {code: contents(folder / "baked") for code, folder in folders.items()}
+    found = {}
+    for code, folder in folders.items():
+        found[code] = run(code, "bake-terrain", FAR.key, "--settings", folder / "terrain4.toml",
+                          "--bake-settings", folder / "bake.toml", "--areas-dir",
+                          folder / "areas", "--data-dir", folder, fail=True)  # fmt: skip
+    equal_messages(folders, found)
+    for code, folder in folders.items():
+        assert contents(folder / "baked") == before[code], code
+    print("  the strip as it was in both", flush=True)
+
+
+RENAMED = {
+    "gsi-dem1a": "elsewhere-beta",
+    "gsi-dem5a": "elsewhere-alpha",
+    "gsi-dem10b": "elsewhere-z",
+}
+
+
+def case_lacking(out: Path) -> None:
+    """Tile A of the tiny area (south) holds a deck whose anchor's four points lie east of the
+    meridian past which GSI's 1 m level holds data; tile B (north, after A in the chunk) one
+    whose anchor's points straddle it, its west points from the 5 m level: both anchors in
+    the far area's tiles, whose sources are renamed after its bake. A copies `beta`; B copies
+    `alpha` then `beta`, the chunk `beta` then `alpha`."""
+    print("lacking", flush=True)
+    from citybake_cli.areas import area_tiles
+    from citybake_cli.terrain_bake import attribution_of
+    from citymap.terrain import HEADER_KEY
+    from citymap.writer import rewrite_header
+
+    prep = out / "prep"
+    baked = prep / "baked"
+    [(grid, cells)] = area_tiles(JAPAN, GRID, 0.1)
+    [(_, far_cells)] = area_tiles(FAR, GRID, 0.1)
+    ie = max(i for i, _ in cells)
+    rows = sorted({j for i, j in cells if i == ie})
+    south, north = (ie, rows[0]), (ie, rows[1])
+    write_city_tiles(baked, FAR, GRID)
+    target = min(c for c in far_cells if c[1] == north[1])
+    dx = (target[0] - ie - 1) * grid.edge + grid.edge // 2
+    cell_b, _ = deck_in(baked, JAPAN, GRID, north, dx)
+    cell_a, _ = deck_in(baked, JAPAN, GRID, south, dx + 200)
+    lon, _ = grid.tm.inverse(
+        np.array([(cell_b[0] + 0.5) * 5.0]), np.array([(cell_b[1] + 0.5) * 5.0])
+    )
+    server = TileServer()
+    try:
+        serve_japan(server, (139.7490, 35.6795, 139.7870, 35.6820), dem1a_east_of=float(lon[0]))
+        fetch_terrain(server, prep, [JAPAN], tiles=GRID)
+        fetch_terrain(server, prep, [FAR], tiles=GRID)
+        (prep / "terrain.toml").write_text(settings_text(server.base), encoding="utf-8")
+    finally:
+        server.close()
+    for a in (JAPAN, FAR):
+        write_area(prep / "areas", a)
+    settings_file(prep / "bake.toml", tiles={"size_m": 100.0, "mode": "grid"})
+    folders = copies(prep, out / "run")
+    strip = Path("baked") / "grid" / str(grid.strip)
+    for code, folder in folders.items():
+        bake_terrain(folder, FAR.key, code)
+        for path in sorted((folder / strip).glob("*.terrain.parquet")):
+            data = path.read_bytes()
+            sources = [dict(s) for s in read_terrain(data).header["sources"]]
+            for source in sources:
+                new = RENAMED[source["key"]]
+                source.update(key=new, name=new.title(), credit=f"{new} data")
+            changes = {"sources": sources, "attribution": attribution_of(sources)}
+            path.write_bytes(rewrite_header(data, changes, HEADER_KEY))
+    same(folders, "far area, its sources renamed")
+    for code, folder in folders.items():
+        bake_terrain(folder, JAPAN.key, code)
+    for code, folder in folders.items():
+        for tile, cell in ((south, cell_a), (north, cell_b)):
+            h = read_terrain(folder / strip / f"{tile[0]}_{tile[1]}.terrain.parquet").header
+            names = [""] + [s["key"] for s in h["sources"]]
+            print(
+                f"  {code} tile {tile} anchor {list(cell)}: sources "
+                f"{[s['key'] for s in h['sources']]}, its points "
+                f"{[names[s] if s >= 0 else None for s in h['anchor_sources']]}",
+                flush=True,
+            )
+    same(folders, "tiny area after it")
+
+
+def case_wildcard(out: Path) -> None:
+    print("wildcard", flush=True)
+    key = "us1*z?[x]"
+    server = TileServer()
+    try:
+        serve_boston(server, {key: 1.0, "glo30": 30.0})
+        point_prep(out / "prep", server, BOSTON, {}, {})
+    finally:
+        server.close()
+    folders, _ = both(out / "prep", out / "run", BOSTON.key)
+    same(folders, f"source {key}")
+    h = read_terrain(folders["rs"] / "baked" / BOSTON.key / "tiles" / "0_0.terrain.parquet").header
+    print(f"  its entry: {[(s['key'], s['name']) for s in h['sources']]}", flush=True)
+
+
+POLAR = area("polar", (10.0, 85.060, 10.012, 85.061), (150.0, 120.0))
+
+
+def case_latitude(out: Path) -> None:
+    """An area north of 85.0511 degrees, Mapterhorn's boxes reaching the poles."""
+    print("latitude", flush=True)
+    import tomllib
+
+    from citybake_cli.terrain_fetch import fetch_terrain as reference_fetch
+    from citybake_cli.terrain_settings import terrain_settings_from
+
+    prep = out / "prep"
+    server = TileServer()
+    try:
+        server.routes["/mt/download_urls.json"] = json.dumps({"version": "9.9.9"}).encode()
+        x12 = int((POLAR.box.west + 180.0) / 360.0 * 4096)
+        server.routes["/mt/coverage-index.pmtiles"] = pmtiles(
+            {
+                (12, x, 0): coverage_json({"us1zz": 1.0, "glo30": 30.0})
+                for x in range(x12 - 2, x12 + 3)
+            }
+        )
+        x15 = int((POLAR.box.west + 180.0) / 360.0 * 32768)
+        tile = terrarium_webp(np.full((512, 512), 100.0))
+        for x in range(x15 - 4, x15 + 6):
+            server.routes[f"/mt/15/{x}/0.webp"] = tile
+        text = settings_text(server.base).replace(
+            "[-180.0, -85.0511, 180.0, 85.0511]", "[-180.0, -90.0, 180.0, 90.0]"
+        )
+        (prep / "areas").mkdir(parents=True)
+        (prep / "terrain.toml").write_text(text, encoding="utf-8")
+        write_area(prep / "areas", POLAR)
+        reference_fetch([POLAR], data_dir=prep, settings=terrain_settings_from(tomllib.loads(text)),
+                        fetch_settings=QUICK, tiles=POINT, unit_m=0.1, now=lambda: NOW,
+                        sleep=lambda _: None, log=lambda _: None)  # fmt: skip
+    finally:
+        server.close()
+    write_city_tiles(prep / "baked", POLAR, POINT)
+    settings_file(prep / "bake.toml", tiles={"size_m": 100.0})
+    folders, found = both(prep, out / "run", POLAR.key, fail=None)
+    codes = {code: p.returncode for code, p in found.items()}
+    print(f"  exit codes {codes}", flush=True)
+    if codes["py"] == 0:
+        assert codes["rs"] == 0, message(found["rs"], folders["rs"])
+        same(folders, "north of 85.0511 degrees")
+    else:
+        assert codes["rs"] != 0
+        equal_messages(folders, found)
+
+
+def case_widened(out: Path) -> None:
+    print("widened", flush=True)
+    prep = out / "prep"
+    server = TileServer()
+    try:
+        w, _, e, _ = NARROW.box.as_list()
+        serve_edge(server, (w - 0.02, LAT - 0.01, e + 0.02, LAT + 0.01))
+        write_area(prep / "areas", NARROW)
+        fetch_terrain(server, prep, [NARROW], tiles=POINT)
+        (prep / "terrain.toml").write_text(settings_text(server.base), encoding="utf-8")
+    finally:
+        server.close()
+    settings_file(prep / "bake.toml", tiles={"size_m": 100.0})
+    w, s, e, n = NARROW.box.as_list()
+    widened = area(NARROW.key, (w - 0.015, s, e + 0.015, n), (2400.0, 120.0))
+    write_area(prep / "areas", widened)
+    write_city_tiles(prep / "baked", widened, POINT)
+    folders, found = both(prep, out / "run", NARROW.key, fail=True)
+    line = equal_messages(folders, found)
+    assert "fetch-terrain" in line and "--force" in line, line
+    for folder in folders.values():
+        assert not list((folder / "baked").rglob("*.terrain.parquet"))
+
+
+CASES = ["fetch", "edge", "anchors", "city", "join", "nocity", "finer", "spacing", "lacking",
+         "wildcard", "latitude", "widened"]  # fmt: skip
+
+
 def main(exe: Path, out: Path, cases: list[str]) -> None:
     global EXE
     EXE = exe
     out.mkdir(parents=True)
-    cases = cases or ["fetch", "edge", "anchors", "city", "join"]
+    survey = "--survey" in cases
+    cases = [c for c in cases if c != "--survey"] or CASES
     bucket = out / "bucket"
     if {"city", "join"} & set(cases):
         write_release(bucket, RELEASE, bridge_rows())
+    differ = []
     for case in cases:
         folder = out / case
         folder.mkdir()
-        if case in ("city", "join"):
-            globals()[f"case_{case}"](folder, bucket)
-        else:
-            globals()[f"case_{case}"](folder)
+        try:
+            if case in ("city", "join"):
+                globals()[f"case_{case}"](folder, bucket)
+            else:
+                globals()[f"case_{case}"](folder)
+        except (AssertionError, ValueError) as error:  # ValueError: files differ
+            if not survey:
+                raise
+            print(f"  DIFFERS {case}: {error}", flush=True)
+            differ.append(case)
+    if survey:
+        print(f"differ: {differ}; equal: {[c for c in cases if c not in differ]}", flush=True)
+        return
     print("all equal", flush=True)
     assert NOW  # the reference fetches are dated by the fixture
 
