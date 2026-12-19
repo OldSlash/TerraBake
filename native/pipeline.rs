@@ -1,5 +1,4 @@
 use super::*;
-use clap::ValueEnum;
 use rayon::prelude::*;
 use std::{io::Write, time::Instant};
 /// The settings a city file's header holds, built field by field from the validated settings
@@ -56,6 +55,56 @@ pub fn header_settings(s: &Value) -> Value {
         });
     }
     out
+}
+/// The settings as a set's report gives them, as the reference's `as_dict` builds them: the
+/// header's settings with `[tiles]`, `[output]` and `[extras]`; a field only this baker
+/// bakes is named only when on.
+pub fn report_settings(header: &Value, s: &Value) -> Value {
+    const EXTRAS: [&str; 9] = [
+        "street_names",
+        "places",
+        "roof_shape",
+        "facade_material",
+        "num_floors",
+        "building_names",
+        "speed_limits",
+        "prohibited_transitions",
+        "operating_status",
+    ];
+    const NATIVE_ONLY: [&str; 4] = [
+        "building_names",
+        "speed_limits",
+        "prohibited_transitions",
+        "operating_status",
+    ];
+    let t = &s["tiles"];
+    let mut out = header.clone();
+    out["tiles"] =
+        json!({"mode":t["mode"],"size_m":t["size_m"],"margin_m":t["margin_m"],"chunk":t["chunk"]});
+    out["output"] = json!({"join":s["output"]["join"],"keep_tiles":s["output"]["keep_tiles"]});
+    out["extras"] = Value::Object(
+        EXTRAS
+            .iter()
+            .map(|&k| (k, s["extras"][k] == true))
+            .filter(|&(k, on)| on || !NATIVE_ONLY.contains(&k))
+            .map(|(k, on)| (k.to_owned(), json!(on)))
+            .collect(),
+    );
+    out
+}
+/// The area's outline as the reference's set report records it: an area of tiles as its
+/// tiles, any other as its anchor, size or polygon and its box.
+pub fn outline_record(area: &Value) -> Value {
+    if !area["tiles"].is_null() {
+        return json!({"tiles":area["tiles"],"box":area["box"]});
+    }
+    let polygon = &area["polygon"];
+    json!({
+        "anchor":area["anchor"],
+        "size_m":if polygon.is_null() { area["size_m"].clone() } else { Value::Null },
+        "polygon":polygon,
+        "box":area["box"],
+    })
 }
 pub fn json_file(p: &Path, v: &Value) -> Result<()> {
     let data = if p.ends_with("set.json") {
@@ -372,6 +421,7 @@ impl CityBake<'_> {
         let bytes = codec::city(rows, h, graph, level)?;
         let p = path.join(stem(t));
         fs::write(p.with_extension("city.parquet"), &bytes)?;
+        // the side files of a tile as the report counts them: sources and extras, not ids
         let mut other = codec::write_sources(rows, &p.with_extension("sources.parquet"))?;
         other += self.extras.write(
             g,
@@ -383,7 +433,6 @@ impl CityBake<'_> {
         )?;
         if self.args.ids {
             ids(&p.with_extension("ids.tsv"), rows)?;
-            other += p.with_extension("ids.tsv").metadata()?.len();
         }
         Ok((t, bytes.len(), other, report::encoded(bytes, rows)?))
     }
@@ -469,9 +518,7 @@ impl CityBake<'_> {
                 for r in rows {
                     *result.counts.entry(r.name()).or_insert(0usize) += 1;
                     result.datasets.extend(r.sources.iter().cloned());
-                    if g.strip.is_none() {
-                        result.credits.add(r);
-                    }
+                    result.credits.add(r);
                 }
             }
             let written = tiles
@@ -585,39 +632,56 @@ impl CityBake<'_> {
         );
         sizes["side_files_bytes"] = json!(side);
         sizes["tiles"] = report::tile_sizes(lengths.into_values().collect(), empty);
-        let mut report = json!({
-            "name":self.area["name"],"tool":tool(),"sizes":sizes,
-            "layers_baked":selected.iter().map(|&l|LAYERS[l as usize]).collect::<Vec<_>>(),
-            "set":{"tiles":count,"mode":grid.mode(),"fetched_box":self.fetch,"margin_m":s["tiles"]["margin_m"],"chunk":s["tiles"]["chunk"],"systems":grids.iter().map(|(g,ts)|{
-                let [lo,hi]=bounds(ts.iter().copied());
-                json!({"system":g.system(),"strip":g.strip,"tiles":ts.len(),"extent_m":g.extent(lo,hi,0.)})
-            }).collect::<Vec<_>>()},
-            "area":name,"release":release,"tiles":count,"rows":counts,
-            "bytes":total_bytes,"workers":args.workers,"settings":s,
-            "seconds":{"verify":self.verified,"transform":transform,"encode":encoded,"total":self.start.elapsed().as_secs_f64()}
+        let size = grid.size;
+        let unit = grid.unit;
+        let round = analysis::round;
+        let tiles_km2 = round(count as f64 * (size / 1000.) * (size / 1000.), 4);
+        let area_km2 = areas::preview(self.area, s)?["km2"]
+            .as_f64()
+            .context("area km2")?;
+        let (overhang, infrastructure) = accounting.overhangs(unit, selected.contains(&11));
+        let mut set = json!({
+            "mode":grid.mode(),
+            "systems":grids.iter().map(|(g,_)|{
+                let mut entry = json!({"mode":g.mode(),"system":g.system()});
+                match g.strip {
+                    Some(strip) => entry["strip"] = json!(strip),
+                    None => entry["anchor"] = json!(g.anchor),
+                }
+                entry["size_m"] = json!(size);
+                entry["unit_m"] = json!(unit);
+                entry
+            }).collect::<Vec<_>>(),
+            "size_m":size,"unit_m":unit,"margin_m":s["tiles"]["margin_m"],"chunk":s["tiles"]["chunk"],
+            "tiles":count,"tiles_km2":tiles_km2,"chunks":accounting.chunks(),
+            "fetched_box":self.fetch,"outline":outline_record(self.area),
+            "km2":round(area_km2, 4),
+            "overhang_m":overhang,
         });
-        report["steps_seconds"] =
-            json!({"verify":self.verified,"transform":transform,"encode":encoded});
-        report["total_seconds"] = report["seconds"]["total"].clone();
-        report["verification"] = json!(
-            args.verify
-                .unwrap_or_default()
-                .to_possible_value()
-                .unwrap()
-                .get_name()
-        );
-        report["seconds"]["validate_output"] = json!(validation);
-        report["steps_seconds"]["validate_output"] = json!(validation);
-        accounting.finish(&mut report, selected, grid);
-        let coverage = self.extras.coverage();
-        if let Some(message) = extras_warning(s) {
-            report["extras_warning"] = json!(message);
+        if let Some(m) = infrastructure {
+            set["infrastructure_overhang_m"] = json!(m);
         }
+        let mut report = json!({
+            "area":name,"name":self.area["name"],"release":release,"tool":tool(),
+            "settings":report_settings(settings, s),
+            "layers_baked":selected.iter().map(|&l|LAYERS[l as usize]).collect::<Vec<_>>(),
+            "set":set,"sizes":sizes,
+            // read by the accounting below and taken out after it
+            "tiles":count,"rows":counts,
+        });
+        report["steps_seconds"] = json!({"verify":self.verified,"transform":transform,"encode":encoded,"validate_output":validation});
+        report["total_seconds"] = json!(self.start.elapsed().as_secs_f64());
+        accounting.finish(&mut report, selected, grid, area_km2);
+        for k in ["tiles", "rows"] {
+            report.as_object_mut().unwrap().remove(k);
+        }
+        report["sources"] = credits.report();
+        let coverage = self.extras.coverage();
         if coverage != json!({}) {
             report["extras"] = coverage;
         }
         if args.trace_memory {
-            report["process_peak_working_set_bytes"] = json!(peak_working_set());
+            report["memory"]["process_peak_working_set_bytes"] = json!(peak_working_set());
         }
         let mut releases = BTreeSet::from([release.to_string()]);
         if grid.strip.is_none() {
@@ -738,6 +802,7 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
     };
     let mut result = BakeResult::default();
     result.sizes.columns = json!({});
+    result.accounting.layers = selected.clone();
     for (g, ts) in &grids {
         bake.write_grid(g, ts, &out, &dest, &mut result)?;
     }

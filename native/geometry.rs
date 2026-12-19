@@ -25,18 +25,22 @@ pub fn parts(g: &impl Geom, ty: G) -> Result<Vec<Geometry>> {
     each(g, ty, &mut out)?;
     Ok(out)
 }
+/// The WGS84 length in metres of the edge a-b (degrees), from the ellipsoid's radii of
+/// curvature at its middle latitude, with the reference's `spans.edge_lengths` operations
+/// in their order, so that it is the same to the last bit.
 pub fn distance(a: P, b: P) -> f64 {
-    let p = ((a[1] + b[1]) * 0.5).to_radians();
-    let (s, c) = math::sincos(p);
-    let d = 1. - 0.0066943799901413165 * s.powi(2);
-    let n = 6378137. / d.sqrt();
-    len(
-        [0., 0.],
-        [
-            (b[0] - a[0]).to_radians() * n * c,
-            (b[1] - a[1]).to_radians() * n * 0.9933056200098587 / d,
-        ],
-    )
+    const DEGREE: f64 = 0.017453292519943295;
+    const A: f64 = 6378137.0;
+    const F: f64 = 1. / 298.257223563;
+    const E2: f64 = F * (2. - F);
+    let phi = ((b[1] + a[1]) / 2.) * DEGREE;
+    let (sin, cos) = math::sincos(phi);
+    let w = (1.0 - E2 * sin * sin).sqrt();
+    let prime = A / w;
+    let meridian = A * (1.0 - E2) / (w * w * w);
+    let dx = prime * cos * ((b[0] - a[0]) * DEGREE);
+    let dy = meridian * ((b[1] - a[1]) * DEGREE);
+    (dx * dx + dy * dy).sqrt()
 }
 pub fn dense(a: &[P]) -> Vec<P> {
     let mut out = Vec::with_capacity(a.len());
@@ -70,8 +74,20 @@ pub fn projected(
     min_hole: f64,
     repair: bool,
 ) -> Result<Vec<Geometry>> {
+    Ok(projected_counted(shape, g, min_area, min_hole, repair)?.0)
+}
+/// As `projected`, with the holes closed for being smaller than `min_hole` and whether the
+/// polygon was repaired, as the reference's figures count them.
+pub fn projected_counted(
+    shape: &Geometry,
+    g: &Grid,
+    min_area: f64,
+    min_hole: f64,
+    repair: bool,
+) -> Result<(Vec<Geometry>, u32, bool)> {
     let mut polys = vec![];
     let mut area = 0.;
+    let mut closed = 0;
     for p in parts(shape, G::Polygon)? {
         let shell = ring(&coords(&p.get_exterior_ring()?)?, g)?;
         let mut holes = vec![];
@@ -81,6 +97,7 @@ pub fn projected(
                 let a = Geometry::create_polygon(Geom::clone(&h)?, vec![])?.area()?;
                 if a < min_hole {
                     area -= a;
+                    closed += 1;
                     continue;
                 }
             }
@@ -91,7 +108,7 @@ pub fn projected(
         polys.push(poly);
     }
     if area < min_area {
-        return Ok(vec![]);
+        return Ok((vec![], 0, false));
     }
     // The reference never repairs a building, whatever its least area.
     if repair && min_area <= 0. && !polys.is_empty() {
@@ -101,12 +118,12 @@ pub fn projected(
             Geometry::create_multipolygon(polys)?
         };
         return if shape.is_valid()? {
-            parts(&shape, G::Polygon)
+            Ok((parts(&shape, G::Polygon)?, closed, false))
         } else {
-            parts(&shape.make_valid()?, G::Polygon)
+            Ok((parts(&shape.make_valid()?, G::Polygon)?, closed, true))
         };
     }
-    Ok(polys)
+    Ok((polys, closed, false))
 }
 // Douglas-Peucker with fixed breakpoints. Use an explicit stack for very long outlines.
 pub fn simplify(a: &[P], tol: f64, protected: &[bool], closed: bool) -> Vec<usize> {
@@ -216,6 +233,32 @@ pub fn clean(a: &[Q], v: &mut Vec<usize>, protected: &[bool], closed: bool) {
     }
 }
 pub fn rings(g: &Geometry, scale: f64, tol: f64, edge: Option<(Q, i32)>) -> Result<Vec<Part>> {
+    Ok(rings_fallback(g, scale, tol, edge)?.0)
+}
+/// The rings of a polygon simplified by `tol`, or unsimplified where a simplified ring
+/// fails; and whether the polygon fell back to its unsimplified form.
+pub fn rings_fallback(
+    g: &Geometry,
+    scale: f64,
+    tol: f64,
+    edge: Option<(Q, i32)>,
+) -> Result<(Vec<Part>, bool)> {
+    if let Some(found) = rings_at(g, scale, tol, edge)? {
+        return Ok((found, false));
+    }
+    if tol > 0. {
+        let found = rings_at(g, scale, 0., edge)?.unwrap_or_default();
+        let fell_back = !found.is_empty();
+        return Ok((found, fell_back));
+    }
+    Ok((vec![], false))
+}
+fn rings_at(
+    g: &Geometry,
+    scale: f64,
+    tol: f64,
+    edge: Option<(Q, i32)>,
+) -> Result<Option<Vec<Part>>> {
     let mut out = vec![];
     for i in 0..=g.get_num_interior_rings()? {
         let ring = if i == 0 {
@@ -284,10 +327,7 @@ pub fn rings(g: &Geometry, scale: f64, tol: f64, edge: Option<(Q, i32)>) -> Resu
             || area == 0
             || !polygon(pts.iter().copied().map(xy).collect())?.is_valid()?
         {
-            if tol > 0. {
-                return rings(g, scale, 0., edge);
-            }
-            return Ok(vec![]);
+            return Ok(None);
         }
         if (area < 0) == (i == 0) {
             pts[1..].reverse();
@@ -297,7 +337,7 @@ pub fn rings(g: &Geometry, scale: f64, tol: f64, edge: Option<(Q, i32)>) -> Resu
             pts,
         });
     }
-    Ok(out)
+    Ok(Some(out))
 }
 pub fn crossing(a: Q, b: Q, k: usize, x: i32) -> Q {
     let mut p = a;
@@ -508,7 +548,27 @@ impl Areas {
         s: &Value,
         stats: &mut report::Chunk,
     ) -> Result<()> {
+        // the polygon figures of one tile and layer, counted when the layer has a polygon
+        // in the tile, as the reference counts them
+        let mut here: Option<((Q, i8), report::PolygonTiles, bool)> = None;
+        let settle = |here: &mut Option<((Q, i8), report::PolygonTiles, bool)>,
+                      stats: &mut report::Chunk| {
+            if let Some(((_, layer), found, emitted)) = here.take()
+                && emitted
+            {
+                let total = &mut stats.polygon_tiles[layer as usize];
+                total.into_merge += found.into_merge;
+                total.fallbacks += found.fallbacks;
+                total.dropped += found.dropped;
+                total.unmerged += found.unmerged;
+            }
+        };
         for ((t, layer, kind), mut pieces) in self.0 {
+            if here.as_ref().is_none_or(|h| h.0 != (t, layer)) {
+                settle(&mut here, stats);
+                here = Some(((t, layer), report::PolygonTiles::default(), false));
+            }
+            let (_, counts, emitted) = here.as_mut().unwrap();
             pieces.sort_by(|a, b| a.3.cmp(&b.3).then_with(|| a.1.cmp(&b.1)));
             let tol = num(&s["tolerance_m"][match layer {
                 3 => "water",
@@ -551,8 +611,11 @@ impl Areas {
                     }
                 }
             };
-            stats.merge(layer, kind, points.len(), separate);
+            counts.unmerged += u64::from(separate);
             for (idx, p) in parts(&merged, G::Polygon)?.into_iter().enumerate() {
+                if p.area()? <= 0. {
+                    continue;
+                }
                 let mut owners = BTreeSet::new();
                 if separate {
                     owners.insert(points[idx].1);
@@ -584,8 +647,14 @@ impl Areas {
                         }
                     }
                 }
-                let parts = rings(&p, 1., tol, Some((t.map(|i| i * g.n), g.n)))?;
-                if !parts.is_empty() {
+                let (parts, fell_back) =
+                    rings_fallback(&p, 1., tol, Some((t.map(|i| i * g.n), g.n)))?;
+                if parts.is_empty() {
+                    counts.dropped += 1;
+                } else {
+                    counts.fallbacks += u64::from(fell_back);
+                    counts.into_merge += owners.len() as u64;
+                    *emitted = true;
                     for j in owners {
                         stats.input(layer, &ids[j].0, "", 0);
                     }
@@ -601,6 +670,7 @@ impl Areas {
                 }
             }
         }
+        settle(&mut here, stats);
         Ok(())
     }
 }

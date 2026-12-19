@@ -260,13 +260,17 @@ fn set_report_tracks_features_across_chunks() -> Result<()> {
         set.chunk(stats, &Tiles::from([([i, 0], rows)]), &g, &s, 0.)?;
     }
     let mut r = json!({"rows":{"segments":2},"tiles":3,"settings":s});
-    set.finish(&mut r, &[2], &g);
+    set.finish(&mut r, &[2], &g, 3.);
     assert!(r["estimate"]["key"].is_null());
     assert_eq!(r["estimate"]["tiles"], 3);
     let roads = &r["layers"]["segments"];
     assert_eq!(roads["read"], 2);
     assert_eq!(roads["written"], 1);
-    assert_eq!(roads["dropped"], json!({"ferry route":1}));
+    assert_eq!(
+        roads["dropped"],
+        json!({"ferry route":1,"class not baked":0,"wrong geometry type":0,
+            "no length after rounding":0,"outside the tiles":0})
+    );
     assert_eq!(roads["rows_in_tiles"], 2);
     assert!(r["figures"]["graph"].is_null());
     assert_eq!(r["chunks"].as_array().unwrap().len(), 3);

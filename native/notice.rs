@@ -87,6 +87,37 @@ impl Counts {
             self.observe(row.layer, name, i == 0 && !row.no_first_dataset);
         }
     }
+
+    /// A report's `sources`: per dataset, in the attribution table's order, its credit,
+    /// licence and link and, per layer, the tile features whose first source it is and the
+    /// features that name it.
+    pub fn report(&self) -> Value {
+        let names = self.0.keys().cloned().collect::<BTreeSet<_>>();
+        let mut out = serde_json::Map::new();
+        for n in ordered(&names) {
+            let entry = &CREDITS["datasets"][n.as_str()];
+            let layers = &self.0[n];
+            let count = |i: usize| {
+                layers
+                    .iter()
+                    .map(|(&k, c)| (LAYERS[k as usize].to_owned(), json!(c[i])))
+                    .collect::<serde_json::Map<_, _>>()
+            };
+            out.insert(
+                n.clone(),
+                json!({
+                    "credit": dataset_credit(n),
+                    "licence": entry["licence"].as_str().unwrap_or(
+                        "as Overture's attribution page gives it; not in the attribution table"
+                    ),
+                    "url": entry["url"].as_str().unwrap_or(""),
+                    "first_source": count(0),
+                    "named": count(1),
+                }),
+            );
+        }
+        Value::Object(out)
+    }
 }
 
 pub fn trusted_publication(
