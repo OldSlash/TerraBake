@@ -152,6 +152,31 @@ fn marking(b: &RecordBatch, i: usize) -> u8 {
     }
     code.into_iter().flatten().next().unwrap_or(0)
 }
+/// Whether the settings bake a road or rail segment of class `class`: a class outside the
+/// table is baked as class unknown.
+fn class_baked(s: &Value, sub: &str, class: &str) -> bool {
+    let rail = sub == "rail";
+    let group = if rail { "rail" } else { "roads" };
+    let name = &CLASSES[group][index(group, class) as usize];
+    s["segments"][if rail { "rail_classes" } else { "road_classes" }]
+        .as_array()
+        .is_none_or(|classes| classes.contains(name))
+}
+/// The `crossing:markings` tag of a road point as the reference's figures give a value it
+/// counts as other: the last entry with a value, "" without one.
+fn markings_value(b: &RecordBatch, i: usize) -> String {
+    let Some(map) = array::<MapArray>(b, "source_tags") else {
+        return String::new();
+    };
+    let o = map.value_offsets();
+    let mut found = String::new();
+    for j in o[i] as usize..o[i + 1] as usize {
+        if !map.values().is_null(j) && string(map.keys(), j) == "crossing:markings" {
+            found = string(map.values(), j).to_owned();
+        }
+    }
+    found
+}
 /// Whether the bake reads a raw column `name` of Arrow type `t`; a column of another type
 /// would read as empty.
 fn readable(name: &str, t: &arrow_schema::DataType) -> bool {
@@ -276,7 +301,16 @@ fn classify(
             ("transportation", "crossing") => (9, 1),
             ("transportation", "stop") => (9, 2),
             ("transportation", "give_way") => (9, 3),
-            ("transit", "parking") if !line && !point => (8, 11),
+            // a parking point or line is read and dropped by land use, as the reference
+            // counts it, unless the infrastructure layer takes it
+            ("transit", "parking")
+                if !line && !point
+                    || !s["infrastructure"]["types"]
+                        .as_array()
+                        .is_some_and(|v| v.iter().any(|a| a == sub)) =>
+            {
+                (8, 11)
+            }
             ("bridge", _) if line && c != "bridge_support" => (0, 0),
             _ if s["infrastructure"]["types"]
                 .as_array()
@@ -305,6 +339,9 @@ struct Chunk<'a> {
     areas: Areas,
     roads: Vec<network::Segment>,
     stats: report::Chunk,
+    /// the infrastructure row being read: its type and, where the class table lacks its
+    /// class, its type and class
+    infra: Option<(Box<str>, Option<Box<str>>)>,
 }
 #[derive(Clone, Copy)]
 struct Feature<'a> {
@@ -396,6 +433,7 @@ impl Chunk<'_> {
         let c = feature.text("class");
         let a = array::<BinaryArray>(b, "geometry_wkb").context("expected geometry_wkb")?;
         if a.is_null(i) {
+            self.label(ty, sub, c, None, id, b, i);
             for (t, possible) in TYPES {
                 if t == ty {
                     for &layer in possible {
@@ -409,6 +447,7 @@ impl Chunk<'_> {
         }
         let shape = Geometry::new_from_wkb(a.value(i))?;
         let ty_g = shape.geometry_type()?;
+        self.label(ty, sub, c, Some(ty_g), id, b, i);
         let (layer, kind) = classify(ty, sub, c, ty_g, self.s, b, i);
 
         self.excluded_layers(ty, sub, layer, id);
@@ -420,10 +459,26 @@ impl Chunk<'_> {
             return Ok(());
         }
         let reason = match layer {
+            // the reference's land use reader names the points and lines it drops
+            8 if matches!(ty_g, G::Point | G::MultiPoint) => "point",
+            8 if matches!(ty_g, G::LineString | G::MultiLineString) => "line",
             1 | 3 | 5 | 8 if !matches!(ty_g, G::Polygon | G::MultiPolygon) => "wrong geometry type",
-            2 if sub != "road" && sub != "rail" => "ferry route",
+            // the reference's segment reader: ferries, other subtypes, classes left out, then
+            // the geometry
+            2 if sub == "water" => "ferry route",
+            2 if sub != "road" && sub != "rail" => "wrong geometry type",
+            2 if !class_baked(self.s, sub, c) => "class not baked",
             2 | 4 if !matches!(ty_g, G::LineString | G::MultiLineString) => "wrong geometry type",
             6 | 9 | 10 if ty_g != G::Point => "wrong geometry type",
+            // the reference's infrastructure reader: a point row holds one vertex
+            11 if ty_g == G::MultiPoint => "several points",
+            11 if !matches!(
+                ty_g,
+                G::Point | G::LineString | G::MultiLineString | G::Polygon | G::MultiPolygon
+            ) =>
+            {
+                "wrong geometry type"
+            }
             _ => "outside the tiles",
         };
         self.stats.input(layer, id, reason, 0);
@@ -441,11 +496,234 @@ impl Chunk<'_> {
             return self.segments(r, &shape, &feature.attributes(), reason);
         }
         feature.set_height(&mut r, self.s)?;
+        self.infra = (layer == 11).then(|| {
+            let known = code("infra", &format!("{sub}/{c}")) != 0;
+            let class = if c.is_empty() { "None" } else { c };
+            (
+                sub.into(),
+                (!known).then(|| format!("{sub}/{class}").into()),
+            )
+        });
         match (layer, ty_g) {
             (6 | 9 | 10 | 11, G::Point) => self.point(r, &shape, feature),
-            (4 | 7, _) | (11, G::LineString | G::MultiLineString) => self.line(r, &shape),
-            (1 | 3 | 5 | 8 | 11, G::Polygon | G::MultiPolygon) => self.polygons(r, &shape, ty),
+            (4 | 7, _) | (11, G::LineString | G::MultiLineString) => {
+                self.line(r, &shape, c, matches!(ty_g, G::Polygon | G::MultiPolygon))
+            }
+            (1 | 3 | 5 | 8 | 11, G::Polygon | G::MultiPolygon) => self.polygons(r, &shape, ty, c),
             _ => Ok(()),
+        }
+    }
+
+    /// An infrastructure feature its reader made, as the reference's figures count it:
+    /// its type, its geometry (0 point, 1 line, 2 area), a height, its parts and a class the
+    /// table lacks.
+    fn infra_whole(&mut self, r: &Row, geometry: u8) {
+        if let Some((t, other)) = self.infra.take() {
+            let w = report::Whole {
+                kind: r.kind,
+                text: Some(t),
+                source: geometry,
+                flag: r.height > 0,
+                parts: r.parts.len() as u32,
+                other,
+                ..report::Whole::default()
+            };
+            self.stats.whole(11, &r.id, w);
+        }
+    }
+
+    /// The labels and tallies the reference's readers give a raw row, for every layer baked
+    /// that reads its type (`citybake.layers`); `geometry` is None for a row without one.
+    #[allow(clippy::too_many_arguments)]
+    fn label(
+        &mut self,
+        ty: &str,
+        sub: &str,
+        c: &str,
+        geometry: Option<G>,
+        id: &str,
+        b: &RecordBatch,
+        i: usize,
+    ) {
+        let py = |v: &str| -> String {
+            if v.is_empty() {
+                "None".to_owned()
+            } else {
+                v.to_owned()
+            }
+        };
+        let point = matches!(geometry, Some(G::Point | G::MultiPoint));
+        let line = matches!(geometry, Some(G::LineString | G::MultiLineString));
+        let type_name = match geometry {
+            Some(G::Point | G::MultiPoint) => "point",
+            Some(G::LineString | G::MultiLineString) => "line",
+            Some(G::Polygon | G::MultiPolygon) => "polygon",
+            _ => "other",
+        };
+        let some = |v: String| Some(v.into_boxed_str());
+        let s = self.s;
+        let mut found: Vec<(i8, report::Labels)> = vec![];
+        for &layer in self.layers {
+            let labels: report::Labels = match (layer, ty) {
+                (3, "water") => vec![(
+                    "read_by_subtype_and_type",
+                    some(format!("{}/{type_name}", py(sub))),
+                )],
+                (5, "land_use" | "land" | "land_cover") => {
+                    let source = s["green"]["forest_source"].as_str().unwrap_or("");
+                    let (kind, coarser): (usize, bool) = match ty {
+                        "land_use" if sub == "park" => (1, false),
+                        "land_use" if c == "grass" => (2, false),
+                        "land" if sub == "grass" => (2, false),
+                        "land" if sub == "forest" && matches!(source, "land" | "both") => {
+                            (3, false)
+                        }
+                        "land_cover"
+                            if sub == "forest" && matches!(source, "land_cover" | "both") =>
+                        {
+                            if zoom(b, i) == s["green"]["land_cover_level"].as_i64() {
+                                (3, false)
+                            } else {
+                                (0, true)
+                            }
+                        }
+                        _ => (0, false),
+                    };
+                    let candidate = kind > 0 || coarser;
+                    vec![
+                        (
+                            "read_by_type_subtype_class",
+                            candidate.then(|| format!("{ty}/{}/{}", py(sub), py(c)).into()),
+                        ),
+                        (
+                            "read_by_kind",
+                            (kind > 0).then(|| report::GREEN_KINDS[kind].into()),
+                        ),
+                        ("#skipped_not_green", (!candidate).then(|| "".into())),
+                    ]
+                }
+                (6, "land") => vec![(
+                    "#mapped_points",
+                    (sub == "tree" && geometry == Some(G::Point)).then(|| "".into()),
+                )],
+                (7, "infrastructure" | "land") => {
+                    let kind = match (ty, sub, c) {
+                        ("land", "physical", "cliff") => 4,
+                        ("land", _, _) => -1,
+                        (_, "barrier", "wall") => 1,
+                        (_, "barrier", "retaining_wall") => 2,
+                        (_, "barrier", "city_wall") => 3,
+                        _ => -1,
+                    };
+                    // a cliff given as a point is the terrain point layer's: not counted
+                    let taken = kind >= 0 && !(point && kind == 4);
+                    vec![(
+                        "read_by_class_and_type",
+                        taken.then(|| format!("{}/{type_name}", py(c)).into()),
+                    )]
+                }
+                (8, "land_use" | "land" | "infrastructure") => {
+                    const GREEN: i16 = -1;
+                    const SKIP: i16 = -2;
+                    const TERRAIN: i16 = -3;
+                    let mut kind = match ty {
+                        "land_use" if sub == "park" || c == "grass" => GREEN,
+                        "land_use" if sub == "developed" => code("developed", c),
+                        "land_use" if sub == "recreation" => {
+                            if c == "playground" {
+                                9
+                            } else {
+                                8
+                            }
+                        }
+                        "land_use" => code("use", sub),
+                        "land" if sub == "rock" && matches!(c, "scree" | "shingle") => 22,
+                        "land" => match sub {
+                            "shrub" => 18,
+                            "sand" => 19,
+                            "wetland" => 20,
+                            "rock" => 21,
+                            "glacier" => 23,
+                            _ => SKIP,
+                        },
+                        "infrastructure" if sub == "transit" && c == "parking" => 11,
+                        _ => SKIP,
+                    };
+                    if ty == "land" && matches!(sub, "physical" | "rock") && (line || point) {
+                        kind = TERRAIN;
+                    }
+                    vec![
+                        (
+                            "read_by_type_subtype_class",
+                            (kind >= 0).then(|| format!("{ty}/{}/{}", py(sub), py(c)).into()),
+                        ),
+                        (
+                            "read_by_kind",
+                            (kind >= 0).then(|| report::LAND_USE_KINDS[kind as usize].into()),
+                        ),
+                        (
+                            "skipped",
+                            match kind {
+                                GREEN => Some("as green".into()),
+                                SKIP => Some("not land use".into()),
+                                TERRAIN => Some("as terrain points and walls".into()),
+                                _ => None,
+                            },
+                        ),
+                        (
+                            "kind_0_by_subtype_and_class",
+                            (kind == 0).then(|| format!("{}/{}", py(sub), py(c)).into()),
+                        ),
+                    ]
+                }
+                (9, "infrastructure") => vec![(
+                    "read_by_class",
+                    (sub == "transportation" && matches!(c, "crossing" | "stop" | "give_way"))
+                        .then(|| c.into()),
+                )],
+                (10, "land") => vec![(
+                    "read_by_subtype_and_class",
+                    (matches!(sub, "physical" | "rock") && geometry == Some(G::Point))
+                        .then(|| format!("{sub}/{}", py(c)).into()),
+                )],
+                (11, "infrastructure") => {
+                    let chosen = s["infrastructure"]["types"]
+                        .as_array()
+                        .is_some_and(|v| v.iter().any(|t| t == sub));
+                    if !chosen {
+                        continue;
+                    }
+                    let area = matches!(geometry, Some(G::Polygon | G::MultiPolygon));
+                    // what other layers take, by the reference's rule (`left_to`)
+                    let left = match (sub, c) {
+                        ("barrier", "wall" | "retaining_wall" | "city_wall") => Some("walls"),
+                        ("transportation", "crossing" | "stop" | "give_way") => Some("road_points"),
+                        ("transit", "parking") if area => Some("land_use (parking areas)"),
+                        ("bridge", _) if line && c != "bridge_support" => {
+                            Some("segments (bridge lines)")
+                        }
+                        _ => None,
+                    };
+                    let name = match geometry {
+                        Some(G::Point) => "point",
+                        Some(G::LineString | G::MultiLineString) => "line",
+                        Some(G::Polygon | G::MultiPolygon) => "area",
+                        _ => "other",
+                    };
+                    vec![
+                        (
+                            "read_by_type_and_geometry",
+                            left.is_none().then(|| format!("{sub}/{name}").into()),
+                        ),
+                        ("left_to_other_layers", left.map(Into::into)),
+                    ]
+                }
+                _ => continue,
+            };
+            found.push((layer, labels));
+        }
+        for (layer, labels) in found {
+            self.stats.labels.push((layer, key(id), labels));
         }
     }
 
@@ -481,19 +759,23 @@ impl Chunk<'_> {
         reason: &str,
     ) -> Result<()> {
         let prev = self.roads.len();
+        if reason != "outside the tiles" {
+            return Ok(());
+        }
         // The reference drops a segment whose geometry is not one line.
-        if shape.geometry_type()? != G::LineString {
+        if shape.geometry_type()? != G::LineString || shape.get_num_coordinates()? < 2 {
             self.stats.replace_reason("wrong geometry type");
             return Ok(());
         }
+        // a segment of the network the reference sets heights on
+        self.stats.network_segments += 1;
         for part in parts(shape, G::LineString)? {
             if let Some(seg) = network::parse(r.clone(), &coords(&part)?, self.g, self.s, fields) {
                 self.roads.push(seg);
             }
         }
         if self.roads.len() == prev && reason == "outside the tiles" {
-            self.stats
-                .replace_reason("class excluded or no length after rounding")
+            self.stats.replace_reason("no length after rounding")
         }
         Ok(())
     }
@@ -509,18 +791,45 @@ impl Chunk<'_> {
         {
             r.zs.push((v * 10.).round() as i32);
         }
+        // what the reference's figures count of the point
+        let c = feature.text("class");
+        let w = match layer {
+            9 => report::Whole {
+                kind,
+                source: r.marking,
+                text: (kind == 1 && r.marking == 9)
+                    .then(|| markings_value(feature.batch, feature.index).into()),
+                ..report::Whole::default()
+            },
+            10 => report::Whole {
+                kind,
+                flag: !r.zs.is_empty(),
+                text: (kind == 0).then(|| if c.is_empty() { "None" } else { c }.into()),
+                ..report::Whole::default()
+            },
+            _ => report::Whole {
+                kind,
+                ..report::Whole::default()
+            },
+        };
+        if layer != 11 {
+            self.stats.whole(layer, &r.id, w);
+        }
         let at = g.forward([shape.get_x()?, shape.get_y()?]);
         check_range([at], scale)?;
         r.parts.push(Part {
             role: if layer == 11 { 3 } else { 0 },
             pts: vec![quant(at, scale)],
         });
+        if layer == 11 {
+            self.infra_whole(&r, 0);
+        }
         r.store(self.tiles, g.n);
 
         Ok(())
     }
 
-    fn line(&mut self, mut r: Row, shape: &Geometry) -> Result<()> {
+    fn line(&mut self, mut r: Row, shape: &Geometry, class: &str, outline: bool) -> Result<()> {
         let (layer, g, s) = (r.layer, self.g, self.s);
         let tol = match layer {
             4 => num(&s["tolerance_m"]["water"])?,
@@ -556,9 +865,36 @@ impl Chunk<'_> {
             along.extend(kept.into_iter().map(|d| d + dropped));
             dropped = 0.;
         }
+        if matches!(layer, 4 | 7) && !r.parts.is_empty() {
+            // the whole line as the reference's figures measure it: its length in metres
+            // on the plane, part by part
+            let length_m = r
+                .parts
+                .iter()
+                .map(|p| {
+                    p.pts
+                        .windows(2)
+                        .map(|w| len(xy(w[0]), xy(w[1])) * g.unit)
+                        .sum::<f64>()
+                })
+                .sum();
+            let w = report::Whole {
+                kind: r.kind,
+                source: r.source,
+                parts: r.parts.len() as u32,
+                outline,
+                length_m,
+                flag: layer == 4 && r.kind == 0 && !class.is_empty(),
+                ..report::Whole::default()
+            };
+            self.stats.whole(layer, &r.id, w);
+        }
         if layer == 11 {
             for p in &mut r.parts {
                 p.role = 2;
+            }
+            if !r.parts.is_empty() {
+                self.infra_whole(&r, 1);
             }
             r.store(self.tiles, g.n);
         } else {
@@ -568,7 +904,7 @@ impl Chunk<'_> {
         Ok(())
     }
 
-    fn polygons(&mut self, mut r: Row, shape: &Geometry, ty: &str) -> Result<()> {
+    fn polygons(&mut self, mut r: Row, shape: &Geometry, ty: &str, class: &str) -> Result<()> {
         let (layer, g, s) = (r.layer, self.g, self.s);
         let bld = &s["buildings"];
         let scale = g.unit.recip();
@@ -577,23 +913,28 @@ impl Chunk<'_> {
         } else {
             (0., 0.)
         };
-        let polys = projected(shape, g, min, hole, layer != 1)?;
+        let (polys, closed, repaired) = projected_counted(shape, g, min, hole, layer != 1)?;
         for p in &polys {
             // the outer ring holds every vertex of the polygon in its range
             check_range(coords(&p.get_exterior_ring()?)?, scale)?;
         }
         if polys.is_empty() {
-            self.stats
-                .replace_reason("below minimum area or invalid geometry");
+            // a building below the minimum area, as the reference counts it; any other
+            // polygon with nothing left is an invalid geometry
+            self.stats.replace_reason(if layer == 1 {
+                "below minimum area"
+            } else {
+                "invalid geometry"
+            });
         }
+        let mut before = 0;
         if layer == 1 {
-            let mut n = 0;
             for p in &polys {
-                n += p
+                before += p
                     .get_num_coordinates()?
                     .saturating_sub(1 + p.get_num_interior_rings()?);
             }
-            self.stats.before(n);
+            self.stats.before(before);
         }
         if layer == 1 || layer == 11 {
             let tol = if layer == 1 {
@@ -601,7 +942,9 @@ impl Chunk<'_> {
             } else {
                 num(&s["infrastructure"]["tolerance_m"])?
             };
+            let mut plain = false;
             for simple in [true, false] {
+                plain = !simple && tol > 0.;
                 r.parts.clear();
                 for p in &polys {
                     let mut dst = vec![];
@@ -628,9 +971,36 @@ impl Chunk<'_> {
                     break;
                 }
             }
+            if r.parts.is_empty() && !polys.is_empty() {
+                // no ring left after simplifying and rounding: the reference's invalid geometry
+                self.stats.replace_reason("invalid geometry");
+            }
+            if layer == 11 && !r.parts.is_empty() {
+                self.infra_whole(&r, 2);
+            }
+            if layer == 1 && !r.parts.is_empty() {
+                let w = report::Whole {
+                    kind: r.kind,
+                    text: (!class.is_empty()).then(|| class.into()),
+                    source: r.source,
+                    holes: closed,
+                    plain,
+                    before: before as u32,
+                    ..report::Whole::default()
+                };
+                self.stats.whole(1, &r.id, w);
+            }
             r.store(self.tiles, g.n);
         } else {
             let mut whole = 0;
+            if !polys.is_empty() {
+                let w = report::Whole {
+                    kind: r.kind,
+                    repaired,
+                    ..report::Whole::default()
+                };
+                self.stats.whole(layer, &r.id, w);
+            }
             for p in polys {
                 whole += self.areas.add(self.tiles, g, &r, p, ty)?;
             }
@@ -663,6 +1033,7 @@ pub fn run(
         areas: Areas::default(),
         roads: vec![],
         stats: report::Chunk::default(),
+        infra: None,
     };
     for (ty, path) in files {
         check(cancel)?;

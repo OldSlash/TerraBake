@@ -193,10 +193,53 @@ fn goes_on(prev: &Row, r: &Row) -> bool {
             || prev.points().last() == r.points().next()
                 && prev.zs.last().copied().unwrap_or(0) == r.z(0))
 }
+/// The figures of one layer's join, as the reference's `_LayerJoin` counts them.
+#[derive(Default, Clone, Copy)]
+struct JoinFigures {
+    rows: usize,
+    keyed: usize,
+    joints: usize,
+    part_joints: usize,
+    written: usize,
+    whole: usize,
+    cut: usize,
+    merged_pieces: usize,
+    groups_merged: usize,
+    polygons: usize,
+    failed: usize,
+    copied: usize,
+}
+impl JoinFigures {
+    fn report(&self, layer: i8) -> Value {
+        match layer {
+            2 | 4 | 7 => json!({
+                "features_in_tiles": self.rows,
+                "cut_pieces_in_tiles": self.keyed,
+                "joints_at_cuts": self.joints,
+                "joints_of_parts": self.part_joints,
+                "pieces_joined_away": self.joints + self.part_joints,
+                "written": self.written,
+                "joined_at_every_cut": self.whole,
+                "cut_at_the_sets_border": self.cut,
+                "adds_up": self.rows - self.joints - self.part_joints == self.written,
+            }),
+            3 | 5 | 8 => json!({
+                "features_in_tiles": self.rows,
+                "pieces_on_shared_borders": self.merged_pieces,
+                "groups_merged": self.groups_merged,
+                "polygons_from_merges": self.polygons,
+                "groups_kept_unmerged": self.failed,
+                "copied": self.copied,
+                "written": self.written,
+            }),
+            _ => json!({"features_in_tiles": self.rows, "written": self.written}),
+        }
+    }
+}
 // The reference breaks Morton ties by the earliest contributing tile row.
 // Keep this independent of the representative ID and geometry traversal.
 type Piece = (usize, Row);
-fn weld(mut pieces: Vec<Piece>) -> Vec<Piece> {
+fn weld(mut pieces: Vec<Piece>, figures: &mut JoinFigures) -> Vec<Piece> {
     pieces.sort_by_key(|(_, r)| r.distance());
     let mut pieces = pieces.into_iter().map(Some).collect::<Vec<_>>();
     fn row(p: &Option<Piece>) -> &Row {
@@ -224,6 +267,12 @@ fn weld(mut pieces: Vec<Piece>) -> Vec<Piece> {
         {
             *first = (*first).min(position);
             let code = prev.cuts[1];
+            // a joint at a cut, or the next part of a line
+            if code == 0 {
+                figures.part_joints += 1;
+            } else {
+                figures.joints += 1;
+            }
             extend(prev, r, code);
             continue;
         }
@@ -231,6 +280,9 @@ fn weld(mut pieces: Vec<Piece>) -> Vec<Piece> {
     }
     if runs.len() == 1 && runs[0].1.distance() == 0 && runs[0].1.cuts == [0, 0] {
         runs[0].1.line = None;
+        figures.whole += 1;
+    } else {
+        figures.cut += runs.len();
     }
     runs
 }
@@ -247,7 +299,7 @@ fn shape(r: &Row) -> Result<Geometry> {
         r.parts[1..].iter().map(ring).collect::<Result<Vec<_>>>()?,
     )?)
 }
-fn polygons(src: Vec<Piece>, n: i32) -> Result<Vec<Piece>> {
+fn polygons(src: Vec<Piece>, n: i32, figures: &mut [JoinFigures; 12]) -> Result<Vec<Piece>> {
     // Only connected components sharing a positive length of a tile border can merge.
     let mut linked = BTreeMap::<_, Vec<(i32, i32, usize, bool)>>::new();
     let mut parent: Vec<_> = (0..src.len()).collect();
@@ -285,7 +337,10 @@ fn polygons(src: Vec<Piece>, n: i32) -> Result<Vec<Piece>> {
     }
     let mut out = vec![];
     for mut group in groups.into_values() {
+        let f = &mut figures[group[0].1.layer as usize];
         if group.len() == 1 {
+            f.copied += 1;
+            f.written += 1;
             out.push(group.pop().unwrap());
             continue;
         }
@@ -294,6 +349,9 @@ fn polygons(src: Vec<Piece>, n: i32) -> Result<Vec<Piece>> {
             .map(|(_, r)| shape(r))
             .collect::<Result<Vec<_>>>()?;
         let Ok(union) = Geometry::create_geometry_collection(parts)?.unary_union_prec(1.) else {
+            f.failed += 1;
+            f.copied += group.len();
+            f.written += group.len();
             out.extend(group);
             continue;
         };
@@ -325,7 +383,18 @@ fn polygons(src: Vec<Piece>, n: i32) -> Result<Vec<Piece>> {
             }
             merged.push((first, row.clone()));
         }
-        out.extend(if merged.is_empty() { group } else { merged });
+        if merged.is_empty() {
+            f.failed += 1;
+            f.copied += group.len();
+            f.written += group.len();
+            out.extend(group);
+        } else {
+            f.groups_merged += 1;
+            f.merged_pieces += group.len();
+            f.polygons += merged.len();
+            f.written += merged.len();
+            out.extend(merged);
+        }
     }
     Ok(out)
 }
@@ -375,6 +444,7 @@ pub fn city(
     ensure!(!args.ids || with_ids, "missing tile ids");
     let mut borders = HashMap::new();
     let mut tile_anchors = HashMap::new();
+    let mut figures = [JoinFigures::default(); 12];
     let mut ts = ts.to_vec();
     ts.sort_unstable_by_key(|&[i, j]| (j, i));
     let mut position = 0;
@@ -424,6 +494,9 @@ pub fn city(
                     *k = local.get(k).copied().unwrap_or((i as u64) << 32 | *k);
                 }
             }
+            let f = &mut figures[r.layer as usize];
+            f.rows += 1;
+            f.keyed += usize::from(r.line.is_some());
             if let Some((k, _)) = r.line {
                 keys.entry((r.layer, k)).or_default().push((position, r));
             } else if matches!(r.layer, 3 | 5 | 8) {
@@ -434,10 +507,16 @@ pub fn city(
             position += 1;
         }
     }
-    for v in keys.into_values() {
-        all.extend(weld(v));
+    for ((layer, _), v) in keys {
+        all.extend(weld(v, &mut figures[layer as usize]));
     }
-    all.extend(polygons(polys, g.n)?);
+    all.extend(polygons(polys, g.n, &mut figures)?);
+    for f in &mut figures {
+        f.written = 0;
+    }
+    for (_, r) in &all {
+        figures[r.layer as usize].written += 1;
+    }
     let [lo, hi] = bounds(ts.iter().copied());
     let extent = g.extent(lo, hi, 0.);
     let block = num(&h["settings"]["block_m"])?;
@@ -558,10 +637,40 @@ pub fn city(
         n,
         (extent[2] - extent[0]) * (extent[3] - extent[1]) / 1e6,
     );
-    let mut joined = json!({"area":name,"tiles":ts.len(),"rows":all.len(),"bytes":n,"release":release,"sizes":sizes,"memory":report::memory(),"tool":tool(),"settings":s,"total_seconds":clock.elapsed().as_secs_f64()});
-    if let Some(message) = report.get("extras_warning") {
-        joined["extras_warning"] = message.clone();
+    // the report as the reference's join writes it (`citybake_cli.join`)
+    let mut from = json!({"mode": g.mode()});
+    if let Some(strip) = g.strip {
+        from["strip"] = json!(strip);
     }
+    let set_report = &report["set"];
+    from["folder"] = json!(match g.strip {
+        Some(_) => format!("grid/{}", g.folder()),
+        None => name.to_owned(),
+    });
+    from["tiles"] = json!(ts.len());
+    from["size_m"] = json!(g.size);
+    from["unit_m"] = json!(g.unit);
+    from["margin_m"] = set_report["margin_m"].clone();
+    from["chunk"] = set_report["chunk"].clone();
+    from["box"] = set_report["fetched_box"].clone();
+    let layers: serde_json::Map<String, Value> = (0..12)
+        .filter(|&l| figures[l].rows > 0)
+        .map(|l| (LAYERS[l].to_owned(), figures[l].report(l as i8)))
+        .collect();
+    let rule = if with_ids {
+        "the first source of its piece of smallest Overture id, from the tiles' id files"
+    } else {
+        "the first source of its first piece in the order of the tiles (by j, then i) and of \
+         the rows in a tile; the set has no id files, which alone name the Overture ids"
+    };
+    let joined = json!({
+        "area": name, "name": label["name"], "release": release, "tool": tool(),
+        "settings": h["settings"], "joined_from": from,
+        "extent_m": extent, "block_m": block, "block_min": first, "blocks_x": nx,
+        "first_source_rule": rule, "layers": layers, "sizes": sizes,
+        "sources": credits.report(),
+        "total_seconds": clock.elapsed().as_secs_f64(), "memory": report::memory(),
+    });
     json_file(&out.join(format!("{name}.report.json")), &joined)?;
     Ok(())
 }

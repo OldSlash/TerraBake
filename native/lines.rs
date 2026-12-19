@@ -16,18 +16,10 @@ pub fn merge_spans(spans: &mut Vec<i32>) {
         }
     }
 }
-pub fn finish(
-    r: &mut Row,
-    a: &[P],
-    z: &[f64],
-    g: &Grid,
-    tol: f64,
-    reach: f64,
-) -> (Vec<f64>, Vec<usize>) {
+/// The vertices a line's simplification keeps: its ends, its spans' ends, with `nodes` its
+/// node vertices, where its grade changes and where it crosses the lattice of `reach`.
+fn marks(r: &Row, a: &[P], z: &[f64], reach: f64, nodes: bool) -> Vec<bool> {
     let n = a.len();
-    if n < 2 {
-        return (vec![], vec![]);
-    }
     let mut mark = vec![false; n];
     mark[0] = true;
     mark[n - 1] = true;
@@ -36,8 +28,10 @@ pub fn finish(
             mark[s[2] as usize] = true;
             mark[s[3] as usize] = true;
         }
-        for &(i, _) in &road.nodes {
-            mark[i] = true;
+        if nodes {
+            for &(i, _) in &road.nodes {
+                mark[i] = true;
+            }
         }
         let mut grade = 0.;
         for i in 1..n {
@@ -52,6 +46,31 @@ pub fn finish(
             }
         }
     }
+    mark
+}
+/// The vertices a line's simplification keeps for its nodes alone, as the reference's
+/// `vertices_added_for_nodes` counts them: kept with the nodes less kept without them.
+pub fn vertices_added_for_nodes(r: &Row, a: &[P], z: &[f64], tol: f64, reach: f64) -> i64 {
+    if a.len() < 2 {
+        return 0;
+    }
+    let with = simplify(a, tol, &marks(r, a, z, reach, true), false).len();
+    let without = simplify(a, tol, &marks(r, a, z, reach, false), false).len();
+    with as i64 - without as i64
+}
+pub fn finish(
+    r: &mut Row,
+    a: &[P],
+    z: &[f64],
+    g: &Grid,
+    tol: f64,
+    reach: f64,
+) -> (Vec<f64>, Vec<usize>) {
+    let n = a.len();
+    if n < 2 {
+        return (vec![], vec![]);
+    }
+    let mark = marks(r, a, z, reach, true);
     let q: Vec<_> = a.iter().map(|&p| quant(p, g.unit.recip())).collect();
     let mut ids = simplify(a, tol, &mark, false);
     clean(&q, &mut ids, &mark, false);

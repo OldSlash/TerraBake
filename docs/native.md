@@ -136,15 +136,18 @@ Keep the area definition available for the display name and grid selection.
   needing graph nodes and original feature identifiers. To include the optional
   eleventh layer, enable the types in `[infrastructure]`. A comma-separated
   `--layers` restricts the bake. Identifiers and dataset lists are side files.
-- The city report records distinct input features and emitted rows separately.
-  It includes column and tile sizes, drop reasons, estimates, chunk reads,
-  timings and process memory. The terrain report covers source counts,
-  missing anchors, elevation bounds, the reference's `finer_than_data` entries
-  and the bytes read of the strip's other terrain tiles
-  (`other_tiles_bytes_read`). `--trace-memory` adds the working set
-  peak as a top-level field. Windows counters include the host in a game.
-  Python allocator tracing does not apply to Rust. See the
-  [comparison](reports/native-workflows.md) for diagnostic differences.
+- The city, terrain and join reports hold the reference's keys and values: a
+  report of a native bake equals the reference's for the same inputs and
+  settings but for `tool.name` and the run's own figures (times, memory peaks
+  and the geodesic check of span boundaries), the fields
+  `tools/compare_bakes.py` leaves out. The figures count what the reference
+  counts the way it counts it: whole features once, by the chunk that first
+  writes them (a building, a point or an infrastructure feature by every chunk
+  that writes it), the labels of every raw row read, the height figures and,
+  with `graph = true`, the road graph figures of each chunk's network, and the
+  elevation tiles each sampling decodes. `--trace-memory` adds the working set
+  peak under `memory`. Windows counters include the host in a game. Python
+  allocator tracing does not apply to Rust.
 - `load <path>` writes binary Parquet to stdout. It checks the map version,
   coordinate system, extent, block grid, required column types, group ranges
   and checksums, and decodes a city file whole with the checks of the
@@ -325,8 +328,9 @@ distributable files. Native run reports identify the backend as `citybake-native
 
 Run `.venv/Scripts/python.exe native/tests/byte_parity.py <reference> <native>`
 to check relative paths and distributable hashes. The paired benchmark plan
-also applies this check. Use `tools/compare_bakes.py` for the separate full
-comparison including diagnostic fields. See the [byte comparison and timings](reports/native-byte-parity.md).
+also applies this check. `tools/compare_bakes.py` compares the reports as well,
+the run's own figures left out; between the two engines `tool.name` is the one
+field it still finds. See the [byte comparison and timings](reports/native-byte-parity.md).
 
 The native reader projects only required Parquet columns and skips raw row
 groups outside the chunk's read box. The read box is the box in degrees of the

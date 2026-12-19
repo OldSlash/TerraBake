@@ -175,12 +175,205 @@ impl Level {
     }
     /// The tiles whose pixels the bilinear sample of a point reads.
     fn needed(&self, frac: P, into: &mut BTreeSet<Q>) {
+        self.needed_after(frac, into, &mut [None; 4]);
+    }
+    /// As `needed`, a tile given just before by the same corner not added again.
+    fn needed_after(&self, frac: P, into: &mut BTreeSet<Q>, last: &mut [Option<Q>; 4]) {
         let [x, y] = frac.map(|x| x * 2f64.powi(self.zoom) * self.px as f64 - 0.5);
         let [i, j] = [x.floor() as i32, y.floor() as i32];
-        for k in 0..4 {
-            into.insert(owner([i + k % 2, j + k / 2], self.px));
+        for (k, seen) in last.iter_mut().enumerate() {
+            let tile = owner([i + k as i32 % 2, j + k as i32 / 2], self.px);
+            if *seen != Some(tile) {
+                into.insert(tile);
+                *seen = Some(tile);
+            }
         }
     }
+}
+/// The reference's figures of a bake's sampling (`citybake.terrain.sample_points` and its
+/// terrain report): per level the points it gave a height (None for a level no point
+/// reached) and the elevation tiles it decoded, the most tiles of one level held at once,
+/// the anchors' points, the chunks and the borders of two tiles compared.
+struct Sampling {
+    names: Vec<String>,
+    by_level: Vec<Option<usize>>,
+    decoded: Vec<usize>,
+    held: usize,
+    around: usize,
+    chunks: usize,
+    borders: usize,
+}
+impl Sampling {
+    fn new(levels: &[Level]) -> Self {
+        Self {
+            names: levels.iter().map(|l| l.name.clone()).collect(),
+            by_level: vec![None; levels.len()],
+            decoded: vec![0; levels.len()],
+            held: 0,
+            around: 0,
+            chunks: 0,
+            borders: 0,
+        }
+    }
+    /// One sampling of the points as the reference does it: level by level, finest first,
+    /// while points remain, every tile their pixels read decoded where it is stored; the
+    /// points found counted by level when `count`. None where a level asked over the whole
+    /// region lacks a tile they read (the reference stops that sampling there), else the most
+    /// tiles of one level. Each point comes with the level that gave it a height when the
+    /// bake sampled it already (`NONE` for none), else with `UNKNOWN`, and is sampled here.
+    fn sample(
+        &mut self,
+        levels: &mut [Level],
+        mut open: Vec<(P, u8)>,
+        count: bool,
+    ) -> Result<Option<usize>> {
+        let mut held = 0;
+        for (n, l) in levels.iter_mut().enumerate() {
+            if open.is_empty() {
+                break;
+            }
+            // the tiles the open points read, gathered over parts of the points at once
+            let level: &Level = l;
+            let gather = |part: &[(P, u8)]| {
+                let mut found = BTreeSet::new();
+                let mut last = [None; 4];
+                for &(f, _) in part {
+                    level.needed_after(f, &mut found, &mut last);
+                }
+                found
+            };
+            let needed = if open.len() > 1 << 16 {
+                use rayon::prelude::*;
+                open.par_chunks(1 << 16)
+                    .map(gather)
+                    .reduce(BTreeSet::new, |mut a, b| {
+                        a.extend(b);
+                        a
+                    })
+            } else {
+                gather(&open)
+            };
+            if l.strict && needed.iter().any(|t| !l.files.contains_key(t)) {
+                return Ok(None);
+            }
+            let stored = needed
+                .iter()
+                .filter(|t| matches!(l.files.get(*t), Some(Some(_))))
+                .count();
+            self.decoded[n] += stored;
+            held = held.max(stored);
+            // the points this level gives a height leave; the others go on to the next
+            let before = open.len();
+            let mut failed = None;
+            open.retain(|&(f, at)| {
+                let here = if at == UNKNOWN {
+                    match l.sample(f) {
+                        Ok(v) => v.is_some(),
+                        Err(e) => {
+                            failed.get_or_insert(e);
+                            false
+                        }
+                    }
+                } else {
+                    usize::from(at) == n
+                };
+                !here
+            });
+            if let Some(e) = failed {
+                return Err(e);
+            }
+            if count {
+                *self.by_level[n].get_or_insert(0) += before - open.len();
+            }
+        }
+        Ok(Some(held))
+    }
+    fn add(&mut self, other: &Self) {
+        for (a, b) in self.by_level.iter_mut().zip(&other.by_level) {
+            if let Some(n) = b {
+                *a.get_or_insert(0) += n;
+            }
+        }
+        for (a, b) in self.decoded.iter_mut().zip(&other.decoded) {
+            *a += b;
+        }
+        self.held = self.held.max(other.held);
+        self.around += other.around;
+        self.chunks += other.chunks;
+        self.borders += other.borders;
+    }
+}
+/// A point the bake has not sampled yet, and one no level gave a height.
+const UNKNOWN: u8 = u8::MAX;
+const NONE: u8 = u8::MAX - 1;
+/// A terrain report as the reference writes it (`citybake_cli.terrain_bake`), from the
+/// bake's own report `r`, its sampling figures and the settings of the terrain and the
+/// tiles.
+fn written_report(
+    r: &Value,
+    f: &Sampling,
+    terrain: &Value,
+    s: &Value,
+    unit: f64,
+    low: i32,
+    high: i32,
+) -> Value {
+    let round = analysis::round;
+    let mut by_source = serde_json::Map::new();
+    for (k, v) in r["points_by_source"].as_object().into_iter().flatten() {
+        if k != "none" {
+            by_source.insert(k.clone(), v.clone());
+        }
+    }
+    let by_level: serde_json::Map<String, Value> = f
+        .names
+        .iter()
+        .zip(&f.by_level)
+        .filter_map(|(n, v)| v.map(|v| (n.clone(), json!(v))))
+        .collect();
+    let decoded: serde_json::Map<String, Value> = f
+        .names
+        .iter()
+        .zip(&f.decoded)
+        .map(|(n, v)| (n.clone(), json!(v)))
+        .collect();
+    let metres = |v: i32, none: i32| (v != none).then(|| round(v as f64 * unit, 2));
+    let tiles = &r["sizes"]["tiles"];
+    let t = &s["tiles"];
+    json!({
+        "area": r["area"], "mode": r["mode"], "provider": r["provider"], "tool": r["tool"],
+        "settings": {
+            "terrain": {
+                "grid": terrain["grid"],
+                "requests": terrain["requests"],
+                "providers": terrain["providers"],
+            },
+            "tiles": {"mode": t["mode"], "size_m": t["size_m"], "margin_m": t["margin_m"], "chunk": t["chunk"]},
+        },
+        "tiles": r["tiles"],
+        "chunks": f.chunks,
+        "points": {
+            "total": r["points"],
+            "by_source": by_source,
+            "without_data": r["points_by_source"]["none"],
+            "by_level": by_level,
+            "around_anchors": f.around,
+        },
+        "anchor_cells_without_terrain": r["anchor_cells_without_terrain"],
+        "tiles_brought_up_to_date": r["tiles_brought_up_to_date"],
+        "heights_m": {"lowest": metres(low, i32::MAX), "highest": metres(high, i32::MIN)},
+        "finer_than_data": r["finer_than_data"],
+        "elevation_tiles": {"decoded": decoded, "held_at_most": f.held},
+        "bytes": {
+            "total": r["sizes"]["file_bytes"],
+            "smallest": tiles["smallest_bytes"],
+            "median": tiles["median_bytes"],
+            "largest": tiles["largest_bytes"],
+        },
+        "borders_compared": f.borders,
+        "total_seconds": r["total_seconds"],
+        "memory": r["memory"],
+    })
 }
 struct Fetch {
     levels: Vec<Level>,
@@ -190,6 +383,12 @@ struct Fetch {
     listed: u128,
     /// The level the last point sampled with a source took its height from.
     last: usize,
+    /// The last point sampled: its position in the tiles' frame and the level that gave
+    /// it a height, with a source or without, None where none did.
+    found: (P, Option<usize>),
+    /// The four points of the last anchor cell sampled, each with the level that gave it
+    /// a height (`UNKNOWN` where the cell's sampling stopped before it).
+    corners: Vec<(P, u8)>,
 }
 fn table_entry<'a>(key: &str, table: &'a Value) -> Option<(&'a String, &'a Value)> {
     table["sources"]
@@ -388,6 +587,8 @@ impl Fetch {
             coverage,
             listed: 0,
             last: 0,
+            found: ([0., 0.], None),
+            corners: Vec::with_capacity(4),
         })
     }
     /// The tile the reference names when the grid points of a chunk's tiles reach past the
@@ -463,20 +664,28 @@ impl Fetch {
             self.list(Self::frac(g, p, cell));
         }
         let mut v = [(0, -1); 4];
-        for (z, p) in v.iter_mut().zip(corners) {
+        // the corners as the report's figures take them: sampled here, else to sample
+        self.corners.clear();
+        for p in corners {
+            self.corners.push((Self::frac(g, p, cell), UNKNOWN));
+        }
+        for (n, (z, p)) in v.iter_mut().zip(corners).enumerate() {
             match self.sample(g, p, cell, unit) {
                 Ok(sample) => *z = sample,
                 Err(e) if e.is::<NotCovered>() => return Ok(None),
                 Err(e) => return Err(e),
             }
+            self.corners[n].1 = self.found.1.map_or(NONE, |n| n as u8);
         }
         Ok(Some(v))
     }
     fn sample(&mut self, g: &Grid, p: Q, cell: f64, unit: f64) -> Result<Sample> {
         let frac = Self::frac(g, p, cell);
+        self.found = (frac, None);
         let finest = self.list(frac);
         for (n, l) in self.levels.iter_mut().enumerate() {
             if let Some(h) = l.sample(frac)? {
+                self.found.1 = Some(n);
                 let src = if l.source == 0 { finest } else { l.source };
                 if src > 0 {
                     ensure!((h / unit).abs() < (1 << 30) as f64, "height overflow");
@@ -1571,8 +1780,9 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
     let mut copied_all = vec![];
     let mut refreshed = vec![];
     let mut all_finer = vec![];
-    // the bytes read of the strip's terrain tiles this bake did not write: their footers
-    let mut footer_bytes = 0u64;
+    // the settings the report gives and the figures of every grid's sampling
+    let terrain_settings = terrain_file(args)?;
+    let mut all_figures = Sampling::new(&fetch.levels);
     let make_report = |sources: &[Value],
                        samples: &[usize],
                        lengths: Vec<usize>,
@@ -1616,9 +1826,28 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
             .then(|| Held::new(strip_dir.clone(), k, HashMap::new()));
         // per source, the levels a grid point of it came from (a bit per level)
         let mut found = vec![0u64; all_samples.len()];
+        // the reference's figures of the sampling (`citybake.terrain.sample_points`)
+        let mut figures = Sampling::new(&fetch.levels);
+        figures.borders = ts
+            .iter()
+            .map(|t| {
+                usize::from(present.contains(&[t[0] + 1, t[1]]))
+                    + usize::from(present.contains(&[t[0], t[1] + 1]))
+            })
+            .sum();
         for mut piece in pipeline::chunks(ts, chunk) {
             // the chunks and their tiles in the reference's order
             piece.sort_by_key(|t| (t[1], t[0]));
+            figures.chunks += 1;
+            let mut chunk_cells = vec![];
+            // the four points of every anchor cell of the chunk, as the tiles sampled them
+            let mut anchor_points: Vec<(P, u8)> = vec![];
+            // the chunk's grid of points, as the reference samples it whole: per point its
+            // position and the level that gave it a height, as the tiles' sampling finds them
+            let [lo, hi] = bounds(piece.iter().copied());
+            let nx = ((hi[0] - lo[0] + 1) * k + 1) as usize;
+            let ny = ((hi[1] - lo[1] + 1) * k + 1) as usize;
+            let mut points = vec![([0., 0.], UNKNOWN); nx * ny];
             // the sources the fetch lacks that points copied from other terrain tiles name, in
             // the order the chunk's anchors name them: a tile lists those its anchors name in
             // that order
@@ -1655,6 +1884,10 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
                                 return Err(reach(first.as_ref().unwrap_or(here), &folder_raw));
                             }
                         };
+                        let (frac, at) = fetch.found;
+                        let row = (o[1] + j - lo[1] * k) as usize;
+                        points[row * nx + (o[0] + i - lo[0] * k) as usize] =
+                            (frac, at.map_or(NONE, |n| n as u8));
                         if v.1 > 0 {
                             found[v.1 as usize] |= 1u64 << fetch.last;
                         }
@@ -1675,9 +1908,12 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
                         .with_extension("city.parquet"),
                     spacing,
                 )?;
+                chunk_cells.extend(cells.iter().copied());
                 let mut extra = vec![];
                 for pos in cells {
-                    let v = if let Some(v) = fetch.cell(g, pos, cell, unit)? {
+                    let sampled = fetch.cell(g, pos, cell, unit)?;
+                    anchor_points.extend(fetch.corners.iter().copied());
+                    let v = if let Some(v) = sampled {
                         for z in v {
                             active |= 1u128 << z.1;
                         }
@@ -1740,6 +1976,30 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
                 lengths.push(bytes.len());
                 fs::write(dir.join(stem(t)).with_extension("terrain.parquet"), bytes)?;
             }
+            // the chunk's grid points and its anchors' points as the reference samples them;
+            // a point of the chunk's rectangle no tile of the area holds sampled here
+            for (n, p) in points.iter_mut().enumerate() {
+                if p.1 == UNKNOWN {
+                    let (i, j) = ((n % nx) as i32, (n / nx) as i32);
+                    p.0 = Fetch::frac(g, [lo[0] * k + i, lo[1] * k + j], cell);
+                }
+            }
+            let held_now = figures
+                .sample(&mut fetch.levels, points, true)?
+                .unwrap_or(0);
+            figures.held = figures.held.max(held_now);
+            if !chunk_cells.is_empty() {
+                figures.around += 4 * chunk_cells.len();
+                if figures
+                    .sample(&mut fetch.levels, anchor_points.clone(), false)?
+                    .is_none()
+                {
+                    // the reference samples cell by cell when the fetch misses one
+                    for cell_points in anchor_points.chunks(4) {
+                        figures.sample(&mut fetch.levels, cell_points.to_vec(), false)?;
+                    }
+                }
+            }
         }
         let finer_entries = finer.entries(&fetch.levels, &fetch.sources, &samples, &found);
         all_finer.extend(finer_entries.iter().cloned());
@@ -1772,8 +2032,7 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
                     spacing,
                 )?;
                 // its header from its footer; the whole file only when it is written again
-                let (h, read) = codec::file_header_at(&path, "cityterrain")?;
-                footer_bytes += read;
+                let (h, _) = codec::file_header_at(&path, "cityterrain")?;
                 let (changes, lost) =
                     anchor_changes(&h, &cells, &mut held, |c| present.contains(&owner(c, k)))?;
                 without.extend(lost);
@@ -1794,6 +2053,10 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
         all_active |= active;
         anchors_total += anchors_count;
         anchors_missing += missing;
+        // the elevation tiles decoded add up over the grids of the bake, as the reference's
+        // one fetch counts them
+        all_figures.add(&figures);
+        figures.decoded.clone_from(&all_figures.decoded);
         if g.strip.is_some() {
             let mut part = make_report(
                 &fetch.sources,
@@ -1808,8 +2071,10 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
             part["anchor_cells_without_terrain"] = json!(without.len());
             part["tiles_brought_up_to_date"] = json!(refreshed.len());
             part["finer_than_data"] = json!(finer_entries);
-            part["other_tiles_bytes_read"] = json!(footer_bytes);
-            json_file(&dir.join("terrain.report.json"), &part)?;
+            json_file(
+                &dir.join("terrain.report.json"),
+                &written_report(&part, &figures, &terrain_settings, s, unit, min, max),
+            )?;
         }
         // the reference's warning, once per grid, after its tiles
         for line in finer.lines(name, &finer_entries) {
@@ -1829,9 +2094,11 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
     report["anchor_cells_without_terrain"] = json!(without.len());
     report["tiles_brought_up_to_date"] = json!(refreshed.len());
     report["finer_than_data"] = json!(all_finer);
-    report["other_tiles_bytes_read"] = json!(footer_bytes);
     if g.strip.is_none() {
-        json_file(&home.join("terrain.report.json"), &report)?;
+        json_file(
+            &home.join("terrain.report.json"),
+            &written_report(&report, &all_figures, &terrain_settings, s, unit, low, high),
+        )?;
     }
     let mut entries = report["sources"].as_array().unwrap().clone();
     let mut known = copied_all;
@@ -2215,6 +2482,14 @@ pub fn join(
     }
     let points = w * rows;
     fs::write(out.join(format!("{name}.terrain.parquet")), &data)?;
+    let file_bytes = data.len();
+    let sha256: String = sha2::Digest::finalize(sha2::Digest::chain_update(
+        <sha2::Sha256 as sha2::Digest>::new(),
+        &data,
+    ))
+    .iter()
+    .map(|b| format!("{b:02x}"))
+    .collect();
     let (sizes, _) = analysis::summarize(data, false, cancel)?;
     let definition = if args.areas_path().join(format!("{name}.toml")).is_file() {
         area(args, name, &Value::Null)?
@@ -2241,9 +2516,58 @@ pub fn join(
         }
         .text()?,
     )?;
+    // the report as the reference's terrain join writes it (`citybake_cli.terrain_join`):
+    // the sources coarser than the spacing from the set's report, with the joined counts
+    let set_report = home.join(g.folder()).join("terrain.report.json");
+    let set_report = if g.strip.is_some() {
+        set_report
+    } else {
+        home.join("terrain.report.json")
+    };
+    let finer: Vec<Value> = read_json(&set_report)
+        .ok()
+        .and_then(|r| r["finer_than_data"].as_array().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|mut entry| {
+            let n = counts[entry["source"].as_str()?].as_u64().unwrap_or(0);
+            (n > 0).then(|| {
+                entry["points"] = json!(n);
+                entry
+            })
+        })
+        .collect();
+    let mut by_source = counts.clone();
+    by_source.as_object_mut().unwrap().remove("none");
+    let file = format!("{name}.terrain.parquet");
     json_file(
         &out.join(format!("{name}.terrain.report.json")),
-        &json!({"area":name,"tiles":ts.len(),"points":points,"sizes":sizes,"memory":report::memory(),"tool":tool(),"settings":opt,"total_seconds":clock.elapsed().as_secs_f64()}),
+        &json!({
+            "area": name,
+            "from": {
+                "folder": match g.strip {
+                    Some(_) => format!("grid/{}", g.folder()),
+                    None => name.to_owned(),
+                },
+                "tiles": ts.len(),
+            },
+            "file": {
+                "name": file,
+                "bytes": file_bytes,
+                "sha256": sha256,
+            },
+            "extent_m": ext,
+            "points": {
+                "total": points,
+                "by_source": by_source,
+                "without_data": counts["none"],
+                "in_no_tile": points - total,
+            },
+            "heights_m": sizes["heights_m"],
+            "finer_than_data": finer,
+            "total_seconds": clock.elapsed().as_secs_f64(),
+            "memory": report::memory(),
+        }),
     )
 }
 
