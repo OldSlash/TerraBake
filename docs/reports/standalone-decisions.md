@@ -1,56 +1,56 @@
-# WorldMaps для Windows. Решения для ревью
+# WorldMaps for Windows. Decisions for review
 
-13 декабря 2026 года · Windows x64 · OpenSpec `standalone-world-baker`
+13 December 2026 · Windows x64 · OpenSpec `standalone-world-baker`
 
-## Что проверить первым
+## What to check first
 
-1. **Зависимость от Edge.** Клиент запускается двойным щелчком по `worldmaps.exe`. Rust поднимает сервер на свободном порту локального интерфейса и открывает установленный Microsoft Edge в режиме приложения с отдельным временным профилем. Так мы сохраняем существующий Three.js viewer без поставки второго браузера. На машине без Edge останется запуск через `worldmaps.exe serve --port 8000` и открытие [панели локально](http://127.0.0.1:8000/viewer/index.html?bake=1) в браузере с WebGL.
-2. **Жизненный цикл задания.** Закрытие окна завершает сервер и запрашивает отмену очереди. Готовые квадраты остаются на диске. При аварийном выходе следующий запуск помечает незавершённые задания как прерванные. Для долгих расчётов стоит решить, нужен ли отдельный режим работы после закрытия окна.
-3. **Разный результат двух режимов.** Для точки включены город, рельеф и объединение. В режиме сетки я сохранил действующую схему мирового запекания городских тайлов. Если нужен рельеф для рисования кистью, потребуется определить, как показывать частичную готовность, когда у одного квадрата город уже готов, а высоты ещё загружаются.
-4. **Объём скачивания.** Встроенная подложка работает без сети. При первом запекании источники могут потребовать гигабайты трафика даже для маленькой области. Предварительный расчёт стоимости загрузки и автоматическая очистка кэша в интерактивном режиме не добавлены. Для больших регионов остаётся планировщик мира с оценкой и контролем диска.
+1. **Dependence on Edge.** The client starts with a double click on `worldmaps.exe`. Rust starts a server on a free port of the local interface and opens the installed Microsoft Edge in app mode with a separate temporary profile. This keeps the existing Three.js viewer without shipping a second browser. On a machine without Edge, what remains is starting `worldmaps.exe serve --port 8000` and opening the [panel locally](http://127.0.0.1:8000/viewer/index.html?bake=1) in a browser with WebGL.
+2. **Life cycle of a job.** Closing the window stops the server and asks to cancel the queue. Finished squares stay on disk. After a crash, the next start marks unfinished jobs as interrupted. For long runs it remains to decide whether a separate mode that keeps working after the window closes is needed.
+3. **Different results of the two modes.** For a point, city, terrain and the join are on. In grid mode I kept the current scheme of the world bake of city tiles. If terrain is needed for brush painting, it has to be decided how to show partial readiness, when a square's city is ready and its heights are still loading.
+4. **Download volume.** The built-in underlay works without a network. On the first bake the sources may need gigabytes of traffic even for a small area. A cost estimate of the download beforehand and automatic cache cleaning in interactive mode were not added. For large regions the world planner with its estimate and disk control remains.
 
-## Как устроен выбор
+## How the selection works
 
-- **Point.** После клика достаточно нажать **Bake area**. По умолчанию выбрана область 10 × 10 км и пять шагов. Координаты, размеры, форма, шаги, папка вывода, пресеты и дополнительные настройки доступны в сворачиваемых разделах. Интерфейс оставлен на английском в соответствии с остальным viewer.
-- Новая точка получает имя по координатам и уникальный ключ. Клиент сохраняет её в доступной на запись папке. Изменение геометрии даёт новый ключ. Повторный запуск сохранённой области использует прежний ключ и запрашивает подтверждение замены результата. Для повторного использования данных лучше открывать сохранённую область.
-- **World grid.** В основе та же поперечная проекция Меркатора и те же градусные полосы, что у планировщика. Адрес состоит из полосы, столбца и строки. Сторона берётся из `world.toml`, по умолчанию 4 км. При изменении размера используйте отдельную папку вывода. Панель отклонит несовместимый набор.
-- Клик переключает квадрат. **Paint** добавляет квадраты, **Erase** и **Clear** меняют только выделение. Для перемещения есть **Pan** и правая кнопка мыши. Синий плюс обозначает выбор, фиолетовое многоточие — очередь, оранжевая точка — активный квадрат, зелёная галочка — готовый. Стрелка указывает на перезапекание, красный восклицательный знак — на файл, не прошедший проверку.
-- После перезапуска покрытие определяется по набору, заголовку тайла и таблице источников. Это проверка читаемости и соответствия сетке. Она не гарантирует актуальность данных и не проверяет каждую геометрию на повреждения.
-- Одна заявка принимает до 128 квадратов в пределах примерно 110 км по каждой оси. Исходные данные загружаются на охватывающую область, а запекаются только выбранные квадраты. Это оставляет пробелы в разреженном выборе и позволяет публиковать результат постепенно. Каждый следующий квадрат заново читает часть общих данных. Для плотной большой области возможны лишние затраты времени.
-- Ключ кэша зависит от размера и упорядоченного набора адресов. При том же выпуске данных повтор этого выбора использует подходящий кэш. Другой набор адресов может вызвать новую загрузку. Опция `force` обновляет исходники, подтверждение перезапекания разрешает замену готовых файлов. Вручную можно выбирать и воду, автоматический фильтр суши здесь не применяется.
+- **Point.** After a click it is enough to press **Bake area**. The default is a 10 × 10 km area and five steps. Coordinates, sizes, shape, steps, output folder, presets and further settings are in collapsible sections. The interface is left in English, as is the rest of the viewer.
+- A new point gets a name from its coordinates and a unique key. The client saves it in a writable folder. A change of geometry gives a new key. Running a saved area again uses the same key and asks to confirm replacing the result. To reuse the data, open the saved area.
+- **World grid.** It rests on the same transverse Mercator projection and the same degree strips as the planner. An address is made of the strip, the column and the row. The side is taken from `world.toml`, 4 km by default. When the size changes, use a separate output folder. The panel refuses an incompatible set.
+- A click toggles a square. **Paint** adds squares, **Erase** and **Clear** change the selection only. To move there are **Pan** and the right mouse button. A blue plus marks a selection, a purple ellipsis the queue, an orange dot the active square, a green tick a finished one. An arrow marks a re-bake, a red exclamation mark a file that failed its check.
+- After a restart, the coverage is found from the set, the tile header and the table of sources. This checks that a file reads and fits the grid. It does not guarantee that the data is current and does not check every geometry for damage.
+- One request takes up to 128 squares within about 110 km along each axis. Source data is fetched for the enclosing area, and only the selected squares are baked. This leaves gaps in a sparse selection and lets the result be published step by step. Each further square reads part of the shared data again. For a dense large area time may be wasted.
+- The cache key depends on the size and the ordered set of addresses. With the same data release, repeating this selection uses the matching cache. Another set of addresses may cause a new download. The `force` option refreshes the sources; confirming a re-bake allows finished files to be replaced. Water can be selected by hand too; no automatic land filter applies here.
 
-## Состав проверенной сборки
+## Contents of the checked build
 
-Переносить нужно папку **WorldMaps** целиком. Она должна быть доступна для записи. Подложка Natural Earth с двумя уровнями детализации входит в поставку. Новые карты, исходники и журнал хранятся рядом с приложением в `data`. Перед заменой версии стоит сохранить эту папку.
+The **WorldMaps** folder has to be moved whole. It must be writable. The Natural Earth underlay with two levels of detail is included. New maps, sources and the log are kept beside the application in `data`. Save this folder before replacing the version.
 
-| Объект | Байт | МиБ |
+| Item | Bytes | MiB |
 |---|---:|---:|
-| WorldMaps-Windows-x64.zip | 49 084 428 | 46,81 |
-| Папка до первого запуска, 455 файлов | 126 327 691 | 120,48 |
-| В том числе worldmaps.exe | 18 488 320 | 17,63 |
-| duckdb.dll | 61 957 416 | 59,09 |
-| arrow.dll | 19 269 120 | 18,38 |
-| parquet.dll | 7 191 552 | 6,86 |
+| WorldMaps-Windows-x64.zip | 49 084 428 | 46.81 |
+| Folder before the first start, 455 files | 126 327 691 | 120.48 |
+| Of which worldmaps.exe | 18 488 320 | 17.63 |
+| duckdb.dll | 61 957 416 | 59.09 |
+| arrow.dll | 19 269 120 | 18.38 |
+| parquet.dll | 7 191 552 | 6.86 |
 
-Размер папки — сумма длин файлов без учёта кластеров диска. Один МиБ равен 1 048 576 байтам. SHA-256 этого ZIP равен `3CDBE53011BE8978C1CE7B80D497D675D9EF01D652D7FC7B6116D69B6E4E39E0`. Пересборка может изменить хеш из-за временных меток.
+The folder size is the sum of file lengths without disk clusters. One MiB is 1 048 576 bytes. SHA-256 of this ZIP is `3CDBE53011BE8978C1CE7B80D497D675D9EF01D652D7FC7B6116D69B6E4E39E0`. A rebuild may change the hash because of timestamps.
 
-Сборка содержит один исполняемый файл Rust, нативные библиотеки DuckDB, Arrow, Parquet, GEOS и Visual C++, настройки, viewer, примеры областей и уведомления о лицензиях. Python, Node, плагина Unity, второго исполняемого файла CLI и карт пользователя внутри архива нет. Для внешнего выпуска отдельно стоит проверить подпись приложения и комплект уведомлений для распространяемых библиотек.
+The build holds one Rust executable, the native libraries of DuckDB, Arrow, Parquet, GEOS and Visual C++, settings, the viewer, sample areas and licence notices. Python, Node, the Unity plugin, a second CLI executable and the user's maps are not in the archive. For an external release the application signature and the set of notices for the redistributed libraries should be checked separately.
 
-## Что проверено
+## What was checked
 
-- Распакованная копия запущена с другим рабочим каталогом и только системным каталогом Windows в `PATH`. Через loopback проверены оба масштаба подложки, список файлов, очередь, отмена, история, ошибки, переход полосы, отрицательные координаты, лимит выбора, разреженное запекание и повторная запись одного квадрата без изменения соседа.
-- Для Камикоти на локальных исходниках выпуска `2026-11-18.0` файлы всех 100 городских тайлов и объединённый файл побайтово совпали с соответствующими результатами Python. Дампы независимого JavaScript-ридера сравнивались по отдельности для набора и объединённой карты, поскольку объединение меняет разбиение полигонов.
-- Два соседних квадрата `[137, 2, 1003]` и `[137, 3, 1003]` и их таблицы источников совпали с групповым запеканием Python. В копии кэша тест привязал имеющийся экстракт к ключу выбора. Исходный экстракт остался без изменений. После перезапуска сервер нашёл оба квадрата.
-- Запекание одного квадрата с данными в кэше заняло около 0,2 с. Для видимой сетки интервал опроса сокращён до 100 мс. На ответах локального сервера проверены цвета, значки и счётчик от нуля до двух готовых квадратов. Очень быстрый шаг может закончиться между опросами.
-- Ранее в тестовой сборке проверены пять шагов для точки на локальных тестовых источниках, кисть, открытие результата сетки и объединённой карты в Three.js. После перехода на проверку без окон финальная сборка проверена через `localhost`, Node и журналы. Новый визуальный прогон финального ZIP не проводился.
+- An unpacked copy was started with another working folder and only the Windows system folder on `PATH`. Over loopback the following were checked: both scales of the underlay, the file list, the queue, cancelling, the history, errors, crossing a strip, negative coordinates, the selection limit, sparse baking and rewriting one square without changing its neighbour.
+- For Kamikōchi on local sources of release `2026-11-18.0`, the files of all 100 city tiles and the joined file were byte for byte equal to the matching Python results. Dumps of the independent JavaScript reader were compared separately for the set and for the joined map, because the join changes how polygons are split.
+- The two neighbouring squares `[137, 2, 1003]` and `[137, 3, 1003]` and their tables of sources equalled the Python group bake. In a copy of the cache the test tied the existing extract to the selection key. The original extract stayed unchanged. After a restart the server found both squares.
+- Baking one square with its data in the cache took about 0.2 s. For the visible grid the polling interval was cut to 100 ms. The colours, icons and the counter from zero to two finished squares were checked on the local server's answers. A very fast step may end between two polls.
+- Earlier, in a test build, five steps for a point on local test sources, the brush, opening a grid result and the joined map in Three.js were checked. After the move to windowless checks, the final build was checked through `localhost`, Node and logs. No new visual run of the final ZIP was made.
 
-## Автоматические проверки
+## Automatic checks
 
-- Прошли сборка Rust в режиме release, форматирование, Clippy с запретом предупреждений и 17 тестов Rust. Один сетевой тест каталога Overture отключён по умолчанию. Проверки Ruff, Pyright и 441 тест Node прошли.
-- Полный запуск pytest в изолированной копии с пятью наборами текущего формата дал 2 264 успешных теста, 15 пропусков из-за отсутствующих входных данных и один сбой. Для запроса POST к статической странице Python-сервер записал ожидаемый HTTP 501, но клиент получил `WinError 10053` при чтении ответа. Без изменения кода этот тест прошёл три раза отдельно и затем в составе всех 26 тестов `tests/test_serve.py`. Причина обрыва соединения не установлена. Постоянный исправляющий патч в эталонный Python-сервер не вносился.
+- The Rust build in release mode, formatting, Clippy with warnings denied and 17 Rust tests passed. One network test of the Overture catalogue is off by default. Ruff, Pyright and 441 Node tests passed.
+- A full pytest run in an isolated copy with five sets of the current format gave 2 264 passed tests, 15 skipped for missing input data and one failure. For a POST request to a static page the Python server wrote the expected HTTP 501, but the client got `WinError 10053` while reading the answer. Without a code change this test passed three times alone and then within all 26 tests of `tests/test_serve.py`. The cause of the dropped connection was not found. No lasting fix was made to the reference Python server.
 
-## Что осталось непроверенным
+## What was not checked
 
-Полная загрузка свежего выпуска Overture и высот из публичных сервисов, работа на чистой установке Windows без средств разработки, нестандартные политики Edge, работа на других ОС, многочасовая нагрузка, очень большие уже заполненные сетки и запекание всей планеты. Картографическая подложка обзорная. Для точной привязки предусмотрен ввод координат.
+A full download of a fresh Overture release and of heights from public services, work on a clean Windows installation without development tools, non-standard Edge policies, other operating systems, hours of load, very large grids already filled and baking the whole planet. The map underlay is an overview. Coordinates can be entered for exact placement.
 
-[Инструкция к клиенту](../../native/START.md) · [Сборка и API](../native.md) · [Панель](../viewer-panel.md)
+[Client guide](../../native/START.md) · [Build and API](../native.md) · [Panel](../viewer-panel.md)

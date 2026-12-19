@@ -1,71 +1,71 @@
-# Токио после оптимизации индексов и рельефа
+# Tokyo after optimising indices and relief
 
-Сравнение OpenSpec `optimize-road-and-relief-rendering` с предыдущим просмотрщиком на ветке `codex/cull-viewer-geometry`. Измерения обеих версий сделаны заново на одних данных с одинаковыми ракурсами. Предыдущие изменения описаны в [отчёте об отсечении геометрии](viewer-visibility.md).
+Comparison of OpenSpec `optimize-road-and-relief-rendering` with the previous viewer. Both versions were measured anew on the same data with the same views. The earlier changes are described in the [geometry culling report](viewer-visibility.md).
 
-На пролёте над Токио с рельефом и тенями медиана среднего времени кадра снизилась на 29%, с 16,65 до 11,75 мс. Время медленных кадров по p95 сократилось с 21,20 до 15,05 мс. Основной выигрыш виден уже при обычном показе высот без дополнительной окраски склонов.
+On the fly-through over Tokyo with relief and shadows, the median of the mean frame time fell by 29%, from 16.65 to 11.75 ms. The time of slow frames by p95 fell from 21.20 to 15.05 ms. The main gain shows already with plain heights, without the extra slope colouring.
 
-## Результаты пролёта
+## Fly-through results
 
-В каждой ячейке указаны значения до и после изменения. «Высоты» означают карту с высотами и детальной водой. «Окраска» добавляет эффект Relief. Тени используют заранее построенную карту 4096 × 4096. Деревья включены во всех четырёх сценах.
+Each cell gives the values before and after the change. "Heights" means the map with heights and detailed water. "Colouring" adds the Relief effect. Shadows use a map of 4096 × 4096 built beforehand. Trees are on in all four scenes.
 
-| Режим | Средний кадр, мс | p95, мс | Отбор и копирование на CPU, мс | Треугольников за кадр | Вызовов |
+| Mode | Mean frame, ms | p95, ms | Culling and copying on the CPU, ms | Triangles per frame | Calls |
 |---|---:|---:|---:|---:|---:|
-| Плоская карта | 11,62 → 8,78 | 15,60 → 12,70 | 1,75 → 1,45 | 543 523 → 272 428 | 15 → 15 |
-| Высоты | 17,02 → 8,64 | 25,90 → 11,35 | 4,66 → 1,56 | 962 696 → 415 491 | 15 → 15 |
-| Высоты и окраска | 18,41 → 12,29 | 26,85 → 18,50 | 4,67 → 2,06 | 962 698 → 415 493 | 16 → 16 |
-| Высоты, окраска и тени | 16,65 → 11,75 | 21,20 → 15,05 | 3,58 → 1,75 | 1 013 222 → 453 464 | 17 → 17 |
+| Flat map | 11.62 → 8.78 | 15.60 → 12.70 | 1.75 → 1.45 | 543 523 → 272 428 | 15 → 15 |
+| Heights | 17.02 → 8.64 | 25.90 → 11.35 | 4.66 → 1.56 | 962 696 → 415 491 | 15 → 15 |
+| Heights and colouring | 18.41 → 12.29 | 26.85 → 18.50 | 4.67 → 2.06 | 962 698 → 415 493 | 16 → 16 |
+| Heights, colouring and shadows | 16.65 → 11.75 | 21.20 → 15.05 | 3.58 → 1.75 | 1 013 222 → 453 464 | 17 → 17 |
 
-Сравнивать нужно версии в одной строке. Время зависит от нагрузки и порядка запусков. Для сцены с окраской без теней отдельные средние новой версии лежали в диапазоне 10,81–14,51 мс, с тенями в диапазоне 10,80–13,80 мс. Разница между этими режимами меньше разброса. По этой таблице нельзя заключить, что тени ускоряют кадр.
+Compare the versions within one row. The time depends on the load and the order of runs. For the scene with colouring and no shadows, the single means of the new version lay between 10.81 and 14.51 ms, with shadows between 10.80 and 13.80 ms. The difference between these modes is smaller than the spread. This table does not show that shadows speed a frame up.
 
-### Перестроение теней
+### Rebuilding the shadows
 
-На обычном пролёте за все измеряемые кадры карта теней ни разу не перестраивалась. Отдельный тест принудительно сбрасывал её перед каждым кадром. В нём сделано по две серии на версию с пятью прогревочными и 30 измеряемыми кадрами. Проверено по 35 обновлений в каждой серии.
+On a normal fly-through the shadow map was never rebuilt over all the measured frames. A separate test forced it to reset before every frame. It made two series per version with five warm-up and 30 measured frames. 35 updates were checked in each series.
 
-| Показатель | До | После |
+| Measure | Before | After |
 |---|---:|---:|
-| Среднее время кадра, мс | 26,80 / 25,39 | 22,64 / 20,68 |
-| p95, мс | 39,60 / 37,50 | 34,80 / 26,50 |
-| Вызовов в последнем кадре | 22 | 22 |
+| Mean frame time, ms | 26.80 / 25.39 | 22.64 / 20.68 |
+| p95, ms | 39.60 / 37.50 | 34.80 / 26.50 |
+| Calls in the last frame | 22 | 22 |
 
-При обновлении учитываются объекты в поле зрения источника света, даже если сама камера их не видит. Среднее по двум сериям снизилось с 26,10 до 21,66 мс. Этот режим показывает цену частого обновления карты теней.
+An update takes into account the objects in the light's view, even when the camera itself does not see them. The mean over the two series fell from 26.10 to 21.66 ms. This mode shows the price of updating the shadow map often.
 
-## Индексы дорог
+## Road indices
 
-Раньше отбор проверял короткие группы треугольников в порядке записи. Из-за удалённых друг от друга участков в одной группе проходило слишком много геометрии. Теперь просмотрщик проверяет границы пространственных ячеек и отмечает относящиеся к ним диапазоны индексов в битовой маске. Читает их в исходном порядке, объединяет соседние диапазоны и обновляет буфер с первого изменения. У дорог сохраняются приоритеты классов и уровней на перекрёстках. Тот же метод применяется к крупным слоям рельефа и зданий.
+Before, culling checked short groups of triangles in the order they were written. Because of parts far apart in one group, too much geometry passed. Now the viewer checks the bounds of spatial cells and marks the index ranges that belong to them in a bit mask. It reads them in the original order, merges neighbouring ranges and updates the buffer from the first change. Roads keep the priorities of classes and levels at crossings. The same method applies to the large relief and building layers.
 
-Отдельный прогон с инструментированием на рельефе без теней охватывает 180 кадров, включая прогрев. Объём обновления посчитан по диапазонам `BufferAttribute`, запрошенным для передачи в WebGL. Внутренние копии драйвера не измерялись.
+A separate instrumented run on relief without shadows covers 180 frames, warm-up included. The update volume is counted from the `BufferAttribute` ranges requested for transfer to WebGL. Internal copies of the driver were not measured.
 
-| Показатель | До | После |
+| Measure | Before | After |
 |---|---:|---:|
-| Проверяемых границ наземных дорожных полос | 13 922 | 1 009 |
-| Служебные таблицы этого слоя, КиБ | 979 | 515 |
-| Обновления дорожных индексов, КиБ/кадр | 2 798 | 562 |
-| Кадров с обновлением дорожных индексов из 180 | 180 | 168 |
-| Обновления индексов и матриц всех слоёв, МиБ/кадр | 9,48 | 2,66 |
-| Отбор наземных дорожных полос на CPU, мс/кадр | 1,48 | 0,47 |
+| Bounds checked for the ground road bands | 13 922 | 1 009 |
+| Helper tables of this layer, KiB | 979 | 515 |
+| Road index updates, KiB/frame | 2 798 | 562 |
+| Frames with road index updates, of 180 | 180 | 168 |
+| Index and matrix updates of all layers, MiB/frame | 9.48 | 2.66 |
+| Culling the ground road bands on the CPU, ms/frame | 1.48 | 0.47 |
 
-При выключении дорожного класса фильтр сначала подсчитывает исключаемые треугольники, затем заполняет массив нужного размера. Если в слое нет скрываемых классов, сохраняется исходный массив. Медиана десяти вызовов скрытия `residential` с возвратом между вызовами после двух прогревочных циклов составила 50,8 → 15,6 мс. Измерена синхронная работа обработчика слоя до следующей отрисовки. В этом дополнительном прогоне одновременно выполнялись нативные тесты, поэтому временные показатели здесь ориентировочные.
+When a road class is turned off, the filter first counts the triangles to leave out, then fills an array of the needed size. If the layer has no classes to hide, the original array is kept. The median of ten calls hiding `residential`, with a return between the calls, after two warm-up cycles, was 50.8 → 15.6 ms. The synchronous work of the layer's handler up to the next draw was measured. Native tests ran at the same time in this extra run, so the times here are approximate.
 
-Снижение объёма обновлений не означает такого же уменьшения постоянной памяти. Просмотрщик хранит полный исходный индекс и выходной буфер. При загрузке строятся дополнительные списки диапазонов. На далёком обзорном кадре с тенями видно почти всю карту, поэтому число треугольников изменилось гораздо меньше, с 6 234 588 до 6 060 218.
+A lower update volume does not mean the same cut in lasting memory. The viewer keeps the full original index and the output buffer. Further range lists are built on load. On a far overview frame with shadows almost the whole map is visible, so the number of triangles changed much less, from 6 234 588 to 6 060 218.
 
-## Рельеф
+## Relief
 
-Когда верхняя вершина отдельного слоя не выше 160 м, даже максимальная вариация окраски в 210,6 м не достигает первого порога 380 м. Этот вариант шейдера пропускает вычисления высотной окраски, сохраняя склоны, камень, растительность, освещение и шум. Верхняя точка грунта в окне Токио находится на 43,2 м. Для гор остаётся полный вариант.
+When the top vertex of a single layer is not above 160 m, even the largest colouring variation of 210.6 m does not reach the first threshold of 380 m. This shader variant skips the height colouring, keeping slopes, rock, vegetation, lighting and noise. The top point of the ground in the Tokyo window is at 43.2 m. Mountains keep the full variant.
 
-Чтобы отделить вклад шейдера, после исправления переключателей выполнен дополнительный тест на одной загруженной карте с новым отбором индексов. В измерительной копии принудительно выбирался полный или низинный вариант для тех же поверхностей. Четыре комбинации шейдера и теней чередовались со сменой порядка. Для каждой сделано восемь серий по 10 прогревочных и 50 измеряемых кадров. Показаны медианы средних. В фоне выполнялись нативные тесты.
+To separate the shader's share, after the switches were fixed an extra test ran on one loaded map with the new index culling. In the measuring copy the full or the lowland variant was forced for the same surfaces. The four combinations of shader and shadows alternated in a rotating order. Each had eight series of 10 warm-up and 50 measured frames. The medians of the means are shown. Native tests ran in the background.
 
-| Вариант шейдера | Без теней, мс | С кэшированными тенями, мс |
+| Shader variant | Without shadows, ms | With cached shadows, ms |
 |---|---:|---:|
-| Полный | 11,87 | 12,86 |
-| Для низких высот | 11,60 | 12,45 |
+| Full | 11.87 | 12.86 |
+| For low heights | 11.60 | 12.45 |
 
-Упрощение шейдера даёт небольшую разницу, около 0,27–0,41 мс, при заметном разбросе между сериями. В этом сравнении на одном окне включение кэшированных теней на низких высотах добавило около 0,85 мс.
+Simplifying the shader gives a small difference, about 0.27–0.41 ms, with a notable spread between the series. In this comparison on one window, turning on cached shadows at low heights added about 0.85 ms.
 
-## Методика и проверка
+## Method and checks
 
-- Локальный набор Токио из 100 тайлов, Chrome без окна, WebGL через ANGLE D3D11 на Intel Iris Xe, 1920 × 1080, масштаб 1. Исходная копия соответствует рабочему дереву перед правками просмотрщика. В измерительных копиях открыты ссылки на камеру и управление кадром.
-- Камера задана через `cam=139.7638,35.6811,1150,315,55&window=10000&still=1`. Для высот включены `terrain=1&water=1`, для окраски `relief=1`, для теней `shadows=1`. Цель фиксирована. Для доли пути t радиус равен 1450 × 0,66ᵗ м, полярный угол 46° + 11° × t, азимут 0,56 + 0,82 × t радиан от +Z к −X.
-- Порядок запусков — исходная версия, новая, новая, исходная. Каждая загрузка включает три серии из 10 прогревочных и 50 измеряемых кадров. В основной таблице медианы шести средних и шести p95. Время отсчитывается от перемещения камеры через `requestAnimationFrame` до чтения одного центрального пикселя через `gl.readPixels`. Оно включает ожидание GPU. Время CPU замерено только внутри отбора геометрии перед рендером.
-- Без принудительного чтения пикселя в двух загрузках частота отправки кадров браузером с тенями изменилась со 119,5 / 113,2 до 130,0 / 128,5 кадра/с. Измерены 100 интервалов после 20 прогревочных кадров. Частота реального дисплея и другие GPU не проверялись.
-- До готовности страницы Токио с тенями проходило 8,24 / 9,04 с до изменения и 9,06 / 8,98 с после. Двух запусков недостаточно для вывода о времени старта.
-- Два повтора по 12 контрольных снимков Токио и два снимка Камикоти с тенями совпали попиксельно. Отдельная проверка переключения рельефа выявила потерю привязки текстуры нормалей при повторном использовании шейдера в прежней версии. В окне из 36 тайлов после возврата эффекта отличались 498 073 пикселя. Исправление сохраняет параметры текстуры при переиспользовании программы. После исправления отличий от прямой загрузки нет. Оно затрагивает повторное включение эффекта, основные серии измерены при неизменном состоянии переключателей.
+- The local Tokyo set of 100 tiles, headless Chrome, WebGL through ANGLE D3D11 on Intel Iris Xe, 1920 × 1080, scale 1. The original copy matches the working tree before the viewer edits. The measuring copies expose the camera and frame control.
+- The camera is set by `cam=139.7638,35.6811,1150,315,55&window=10000&still=1`. For heights `terrain=1&water=1` are on, for colouring `relief=1`, for shadows `shadows=1`. The target is fixed. For a fraction t of the path the radius is 1450 × 0.66ᵗ m, the polar angle 46° + 11° × t, the azimuth 0.56 + 0.82 × t radians from +Z towards −X.
+- The order of runs: the original version, the new, the new, the original. Each load holds three series of 10 warm-up and 50 measured frames. The main table gives medians of six means and six p95 values. Time runs from moving the camera through `requestAnimationFrame` to reading one central pixel through `gl.readPixels`. It includes waiting for the GPU. CPU time was measured only inside the geometry culling before rendering.
+- Without the forced pixel read, in two loads the browser's frame submission rate with shadows changed from 119.5 / 113.2 to 130.0 / 128.5 frames/s. 100 intervals after 20 warm-up frames were measured. The rate of a real display and other GPUs were not checked.
+- Until the Tokyo page with shadows was ready, 8.24 / 9.04 s passed before the change and 9.06 / 8.98 s after. Two runs are not enough for a conclusion about start-up time.
+- Two repeats of 12 control shots of Tokyo and two shots of Kamikōchi with shadows were equal pixel for pixel. A separate check of switching the relief found a lost binding of the normal texture when the shader was reused in the previous version. In a window of 36 tiles, 498 073 pixels differed after the effect came back. The fix keeps the texture parameters when the program is reused. After the fix there is no difference from a direct load. It concerns turning the effect on again; the main series were measured with the switches unchanged.

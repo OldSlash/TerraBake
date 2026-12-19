@@ -160,7 +160,7 @@ $py = ".\.venv\Scripts\python.exe"
 & $env:CITYBAKE_EXE fetch --all --data-dir $env:CITYBAKE_DATA
 & $py native/tests/compare_fetch.py data/raw data/native-check/raw
 & $py native/tests/plan.py paired02
-& $py .tools/task-queue/run.py .tools/task-queue/native-paired02.json
+& $py native/tests/plan.py --run data/native-bench/paired02/plan.json
 $graph = "data/native-bench/paired02/graph"
 & $py native/tests/reports.py "$graph/py" "$graph/rs"
 & $py native/tests/workflows.py $env:CITYBAKE_EXE data/native-fixtures --measure

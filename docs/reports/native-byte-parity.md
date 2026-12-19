@@ -93,7 +93,7 @@ adds Arrow and Parquet DLLs. Power consumption was not measured.
 
 Follow the [native build instructions](../native.md). With paired raw data,
 run `native/tests/plan.py` with a fresh tag, then run its printed JSON plan
-through `.tools/task-queue/run.py`. The permanent plan includes the Tokyo
+with `native/tests/plan.py --run <plan.json>`. The permanent plan includes the Tokyo
 and grid joins. Run `native/tests/byte_parity.py` on any pair of output
 folders and `tools/compare_bakes.py` for the additional diagnostic comparison.
 

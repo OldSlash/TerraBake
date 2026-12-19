@@ -35,6 +35,10 @@ The Parquet metadata key `cityextras` holds version 1, the tile entry, units, co
 | roof_shape | 2 | Observed nonempty strings or null, one per building row |
 | facade_material | 3 | Observed nonempty strings or null, one per building row |
 | num_floors | 4 | Positive integer observations or null, one per building row |
+| building_names | 5 | Observed nonempty primary names or null, one per building row |
+| speed_limits | 6 | An object holding the segment ID and its nonempty array of speed rule objects as Overture gives them (interval, maximum and minimum speed with unit, variable flag, conditions), or null, one per segment row |
+| prohibited_transitions | 7 | An object holding the segment ID and its nonempty array of turn rule objects as Overture gives them, each with a nonempty sequence of segment and connector ID pairs, a final heading, an interval and conditions, or null, one per segment row |
+| operating_status | 8 | An array of place ID, nonempty status and the place's dataset, license and record ID triples, or null, one per place in the order of `places`; with `places` present the ID and triples equal the place's |
 
 Ordinals refer to the final rows within that tile and layer. A split road repeats its name reference on each piece. No exported ID table is needed. Positions use absolute integer units and the same half-open ownership rule as other points. Taxonomy primary takes precedence over basic category. Missing names and categories are null. Places stay independent of overlapping buildings. Building heights and their inference never fill missing observations. Check `report.json` or the grid bake report under `extras` for the per-field counts and missing-column flag.
 

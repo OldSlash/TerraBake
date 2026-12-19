@@ -148,7 +148,7 @@ fixtures and checks each pair before advancing.
 . ./tools/native-env.ps1
 $env:PYTHONPATH = "$PWD\.venv\Lib\site-packages;$PWD\src"
 .\.venv\Scripts\python.exe native/tests/plan.py paired01
-.\.venv\Scripts\python.exe .tools/task-queue/run.py .tools/task-queue/native-paired01.json
+.\.venv\Scripts\python.exe native/tests/plan.py --run data/native-bench/paired01/plan.json
 .\.venv\Scripts\python.exe native/tests/reference_tables.py
 .\.venv\Scripts\python.exe native/tests/offline.py dist/citybake/citybake-rs.exe
 .\.venv\Scripts\python.exe native/tests/abi.py dist/citybake/citybake_native.dll
