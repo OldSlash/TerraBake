@@ -56,7 +56,20 @@ MapTile tile = await MapReader.ReadAsync(path, MapLayers.Segments, token);
 
 The managed example and ABI test are in native/tests. Run native/tests/reader_reference.py with target/reader-cases as the output path before running them.
 
-The static reverse P/Invoke callback only signals completion. The adapter copies and decodes the data on the task scheduler and releases the native handle before returning the managed tile. Stop submitting work, cancel outstanding requests and await them before unloading the DLL or reloading the scripting domain. Avoid synchronous waits on the Unity main thread.
+The static reverse P/Invoke callback only signals completion. The adapter copies and decodes the data on the task scheduler and releases the native handle before returning the managed tile. Avoid synchronous waits on the Unity main thread.
+
+At a domain reload (leaving play mode, a script reload) nothing is to be called: when the domain that holds `MapReader.cs` is unloaded, the adapter refuses new reads, cancels every read it has pending, waits until each has ended and releases it, so the reader never calls into the unloaded domain. The new domain starts its own reads. A component that stops earlier cancels and awaits its own reads:
+
+```csharp
+// Inside an async method; stop is the component's CancellationTokenSource
+Task<MapTile> pending = MapReader.ReadAsync(path, MapLayers.All, stop.Token);
+stop.Cancel();
+try { await pending; } catch (OperationCanceledException) { }
+```
+
+Every job of this DLL reads, so a read never waits for a bake of the baker's DLL. In the baker's DLL, `load`, `dump`, `stats`, `inspect` and `serve` run beside a bake; a second writer is refused.
+
+The reader reads `line_key` and `piece_start_dm` columns stored as signed integers of the same width (the same bits, as the reference reader reads them) and a file holding a row group of 0 rows. A pinned snapshot compares the numbers of a tile's header with those of its manifest by value: `1000` and `1000.0` agree.
 
 ## Optional companions and snapshots
 

@@ -86,6 +86,13 @@ fn attributes(b: &RecordBatch, i: usize, r: &Row, out: &mut String) -> Result<()
             scalar!(UInt8Array);
             scalar!(UInt32Array);
             scalar!(UInt64Array);
+            // A line column stored signed prints its bits unsigned, as the reference reads it.
+            if let Some(a) = c.as_any().downcast_ref::<Int64Array>() {
+                write!(out, " {}", a.value(i) as u64)?
+            }
+            if let Some(a) = c.as_any().downcast_ref::<Int32Array>() {
+                write!(out, " {}", a.value(i) as u32)?
+            }
         }
         out.push('\n')
     }

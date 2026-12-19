@@ -67,6 +67,8 @@ for (int f = 0; f < tile.Features.Length; f++)
 }
 ```
 
+Reads need no care at a domain reload: when the scripting domain that holds `MapReader.cs` is unloaded (leaving play mode, a script reload), the adapter refuses new reads, cancels every read it has pending, waits until each has ended and releases it; the new domain starts its own reads. A component that stops earlier cancels its own reads with their token and awaits them. While a bake runs in the baker's library, `load`, `dump`, `stats`, `inspect` and `serve` start beside it; a second bake, join, fetch, world job or publication is refused until it ends. A tile read through a pinned snapshot is checked against the manifest by the values of its numbers, so `1000` and `1000.0` agree.
+
 ## Publish and roll back
 
 From the extracted native package, select an area as above or a completed plan. Use a new identifier for each publication. For example, given a plan named `coast` in `data/world`, run the following command.

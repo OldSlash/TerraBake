@@ -1,4 +1,5 @@
-"""Generate the small, reproducible full-read reference for game reader tests."""
+"""Generate the small, reproducible full-read reference for game reader tests, and with
+`--testdata` the reader's fixtures in `testdata/reader/` with the reference reader's dumps."""
 
 import hashlib
 import json
@@ -7,19 +8,28 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.parquet as pq
 
 from citymap import CityFileError, city_bytes, dump, read_city
+from citymap.schema import HEADER_KEY
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests"))
 from golden_cities import (  # noqa: E402
     GOLDEN,
+    handmade_bytes,
     layer,
     listed,
+    rewrite_city,
     tile_anchors_city,
     tile_point_city,
     with_pieces,
 )
+from handmade_parquet import Column, assemble  # noqa: E402
+
+TESTDATA = ROOT / "testdata/reader"
 
 
 def anchors_bytes() -> bytes:
@@ -80,5 +90,99 @@ def reference(folder: Path) -> None:
         )
 
 
+def signed_lines_bytes() -> bytes:
+    """`anchors_bytes` with `line_key` stored as int64 and `piece_start_dm` as int32, the
+    same bits: the rail line's key 2**63 is stored as -2**63."""
+
+    def signed(table: pa.Table) -> pa.Table:
+        for name, kind in (("line_key", pa.int64()), ("piece_start_dm", pa.int32())):
+            index = table.schema.get_field_index(name)
+            column = pc.cast(table.column(name), kind, safe=False)
+            table = table.set_column(index, pa.field(name, kind), column)
+        return table
+
+    return rewrite_city(anchors_bytes(), table_change=signed)
+
+
+class _EmptyList(Column):
+    """A list column of no rows: one data page of no values and no levels."""
+
+    @property
+    def is_list(self) -> bool:
+        return True
+
+
+def empty_group_bytes() -> bytes:
+    """The handmade area's two buildings in blocks 0 and 2 with a row group of 0 rows
+    (buildings, block 1) between them, assembled without the writer: each column chunk of
+    the empty group is one data page of no values. pyarrow writes a group of no rows
+    without pages, which the reference reader refuses."""
+    header = json.loads(
+        pq.ParquetFile(pa.BufferReader(handmade_bytes())).metadata.metadata[HEADER_KEY]
+    )
+    del header["row_groups"]
+
+    def buildings(rows: list[int]) -> list[Column]:
+        def pick(values: list) -> list:
+            return [values[r] for r in rows]
+
+        lists = {
+            "part_sizes": [[4], [3]],
+            "part_roles": [[0], [0]],
+            "xs": [[0, 100, 100, 0], [0, 100, 50]],
+            "ys": [[0, 0, 100, 100], [0, 0, 80]],
+        }
+        return [
+            Column("layer", pick([1, 1]), "int8"),
+            Column("block", [2 * r for r in rows]),
+            Column("kind", pick([1, 2]), "int16"),
+            Column("x0", pick([-300, -100])),
+            Column("y0", pick([-200, -300])),
+            *(
+                (Column if rows else _EmptyList)(
+                    name, pick(values), "int8" if name == "part_roles" else "int32"
+                )
+                for name, values in lists.items()
+            ),
+        ]
+
+    return assemble(header, [(1, 0, buildings([0])), (1, 1, buildings([])), (1, 2, buildings([1]))])
+
+
+def snapshot_tile_bytes() -> bytes:
+    """The golden anchor tile (point tile 0, 0 of 10 m) with `unit_m` in its settings, as a
+    published tile carries it, for a snapshot built around it."""
+
+    def settings(header: dict) -> None:
+        header["settings"]["unit_m"] = header["unit_m"]
+
+    return rewrite_city((GOLDEN / "tile_anchors.city.parquet").read_bytes(), settings)
+
+
+def testdata(folder: Path = TESTDATA) -> None:
+    """Each fixture and its dump by the reference reader, checked against the browser
+    reader's dump of the same file."""
+    folder.mkdir(exist_ok=True, parents=True)
+    cases = {
+        "signed_lines": signed_lines_bytes(),
+        "empty_group": empty_group_bytes(),
+        "snapshot_tile": snapshot_tile_bytes(),
+    }
+    for name, data in cases.items():
+        path = folder / (name + ".city.parquet")
+        path.write_bytes(data)
+        value = dump(read_city(data))
+        node = subprocess.run(
+            ["node", str(ROOT / "viewer/tools/dump.mjs"), str(path)], capture_output=True
+        )
+        same = node.returncode == 0 and node.stdout.decode() == value
+        (folder / (name + ".dump")).write_text(value, encoding="utf8", newline="\n")
+        print(name, len(data), hashlib.sha256(value.encode()).hexdigest()[:16], "browser", same)
+        assert same, node.stderr.decode()
+
+
 if __name__ == "__main__":
-    reference(Path(sys.argv[1]))
+    if sys.argv[1] == "--testdata":
+        testdata()
+    else:
+        reference(Path(sys.argv[1]))

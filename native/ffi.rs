@@ -14,6 +14,15 @@ fn execute(input: Vec<u8>, cancel: &AtomicBool) -> Result<Vec<u8>> {
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
     run(&parsed, cancel)
 }
+
+/// Commands that write nothing: they run beside the one writer (a command that writes map
+/// files or fetches). A request that starts otherwise counts as a writer.
+const READERS: [&[u8]; 5] = [b"load", b"dump", b"stats", b"inspect", b"serve"];
+
+fn writes(input: &[u8]) -> bool {
+    let command = input.split(|&b| b == 0).next().unwrap_or_default();
+    !READERS.contains(&command)
+}
 /// # Safety
 /// Input must point to len readable bytes for the duration of this call.
 #[unsafe(no_mangle)]
@@ -24,9 +33,7 @@ pub unsafe extern "C" fn cb_start(input: *const u8, len: usize) -> u64 {
     catch_unwind(|| {
         // SAFETY: The caller guarantees the lifetime and readable span.
         let input = unsafe { std::slice::from_raw_parts(input, len) }.to_vec();
-        jobs::start(!input.starts_with(b"load\0"), None, move |c| {
-            execute(input, c)
-        })
+        jobs::start(writes(&input), None, move |c| execute(input, c))
     })
     .unwrap_or(0)
 }
