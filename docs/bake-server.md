@@ -2,7 +2,7 @@
 
 ## Runs
 
-`citybake_cli.runs` runs the five steps for chosen areas and settings, for the bake server.
+`native/panel/jobs.rs` runs the five steps for chosen areas and settings, for the bake server.
 
 - **A run** names its areas, each by its area folder and key (folders of the server's list,
   so areas of `areas/` and of `data/areas-extra/` go in one run); its steps, any of fetch,
@@ -17,15 +17,11 @@
   libraries' checks, and with a terrain step the rule that the terrain spacing divides the
   tile edge), the options and the output folder. A refusal names its cause, and nothing is
   written.
-- **Every step is the command itself** (`Runner.steps_of`): `<python> -m citybake_cli <step>
-  <area>` with the run's settings files, the area's folder, the output folder and the
-  options, in the repository root, as a child process with its output (standard output and
-  error together) appended to the run's log, Python's output unbuffered and in UTF-8. On
-  Windows a step runs in a process group of its own, so that Ctrl+C in the server's console
-  does not reach it; on other systems in a session of its own. The command line stays the
-  only path that bakes: a run and the recorded command give the same files, a step that
-  crashes leaves the server running, and a step's memory goes back to the system when it
-  ends.
+- **Every step is the command itself**: `citybake <step> <area>` with the run's settings
+  files, the area's folder, the output folder and the options, parsed and run as the
+  command line runs it, one step at a time, its messages appended to the run's log; a stop
+  cancels it as Ctrl+C cancels the command. The command line stays the only path that
+  bakes: a run and the recorded command give the same files.
 - **The record**, `data/runs/<run>/` (`<UTC date YYYYMMDD>-<UTC time HHMMSS>-<n>`):
   `run.json` (the request, the state, and per step the command as a person types it, its
   arguments, state, start, end, seconds, exit code, the outputs it wrote, the reports it
@@ -58,15 +54,14 @@
 ## The bake server
 
 `citybake serve [--port N] [--bind ADDRESS] [--areas-dir DIR]... [--data-dir DIR]`
-(`citybake_cli.serve`) serves the repository root on `127.0.0.1:8000` by default and prints
+(`native/panel.rs`) serves the repository root on `127.0.0.1:8000` by default and prints
 the viewer's address. The area folders are `areas/` and `data/areas-extra/` unless
 `--areas-dir` is given (once per folder); a folder under the data folder is writable, any
 other read only. The data folder must lie in the repository root.
 
-- **Files as the standard server serves them.** The handler is Python's
-  `SimpleHTTPRequestHandler` with the checks below and the API; outside `/api/` the parent
-  class answers, so files, listings and status codes are those of `python -m http.server`
-  (a test compares them) and the viewer works the same under both.
+- **Files as a static file server serves them.** Outside `/api/` the server answers with
+  the files, folder listings (one link per entry) and status codes of a static file server,
+  with the checks below, so the viewer works the same under any static file server.
 - **Loopback only.** Any address that is not a loopback address is refused at start, exit
   code 2. Every request whose `Host` is not `localhost`, `127.0.0.1` or `[::1]` with the
   server's port (or without a port when it is 80) is answered 403 (`refusal`), which keeps
@@ -92,8 +87,8 @@ other read only. The data folder must lie in the repository root.
   | `GET /api/runs/<run>/log?from=N` | the run's output from byte N, cut at a whole UTF-8 character, and the next offset |
   | `POST /api/runs/<run>/stop` | stop a waiting or running run (409 for a run that is neither) |
 
-- **The settings description** (`GET /api/settings`, from `citybake_cli.setting_paths.values`,
-  `all_rules` and `citybake_cli.options.description`): per file, every described key under
+- **The settings description** (`GET /api/settings`, from `native/panel/config.rs` and
+  `native/panel_schema.json`): per file, every described key under
   its path `<file>.<key>` with its kind, unit, limits and line of help, its value, and
   whether the file gives it (a key left out shows the value the command uses without it);
   the rules that tie keys together; and the options of the five commands with their kinds,
@@ -122,10 +117,10 @@ map.
   and asks for no credit; its files give longitude and latitude (`CRS84`). Ten files: land,
   lakes, rivers with lake centre lines, country borders on land and populated places
   (`name`, `scalerank`, `pop_max` per place), each at 1:50 million (`50m`) and 1:10 million
-  (`10m`). GeoJSON is read with Python's `json` and the page's `JSON.parse`, so no reader is
+  (`10m`). GeoJSON is read with `serde_json` and the page's `JSON.parse`, so no reader is
   added; Natural Earth's zipped shapefiles would need one.
 - **`citybake fetch-basemap [--force] [--settings basemap.toml] [--fetch-settings fetch.toml]
-  [--data-dir DIR]`** (`citybake_cli.basemap.fetch_basemap`): every file into
+  [--data-dir DIR]`**: every file into
   `data/basemap/.<source>-<version>.partial/`, one request at a time with User-Agent
   `citybake/<version>` and nothing else that identifies anyone, a timeout
   (`[requests] timeout_s`, 120 s), a reset connection, HTTP 429 or 5xx retried after the

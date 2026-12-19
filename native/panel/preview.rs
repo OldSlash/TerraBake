@@ -123,7 +123,7 @@ fn terrain(
             }
         }
     }
-    let table: Value = toml::from_str(include_str!("../../src/citybake_cli/terrain_sources.toml"))?;
+    let table: Value = toml::from_str(include_str!("../../resources/terrain_sources.toml"))?;
     let unknown = sources
         .iter()
         .filter(|k| {

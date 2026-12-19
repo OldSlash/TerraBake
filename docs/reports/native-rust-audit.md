@@ -14,7 +14,7 @@ remain valid for those inputs.
 
 ### 1. High — joining can attach the wrong ID to a feature
 
-[Sidecar reader](../../native/join.rs#L7) · [Python checks](../../src/citybake_cli/join.py#L324)
+[Sidecar reader](../../native/join.rs#L7) · Python checks: `src/citybake_cli/join.py#L324`
 
 On a copy of the Kamikochi graph set I swapped two consecutive rows of the
 same layer with distinct IDs in `tiles/-1_-1.ids.tsv`. Python rejected the
@@ -35,7 +35,7 @@ failed join unchanged.
 
 ### 2. High — a valid settings file breaks byte equality
 
-[Settings validation](../../native/lib.rs#L198) · [Header construction](../../native/pipeline.rs#L4) · [Reference](../../src/citybake/settings.py#L440)
+[Settings validation](../../native/lib.rs#L198) · [Header construction](../../native/pipeline.rs#L4) · Reference: `src/citybake/settings.py#L440`
 
 I used the controlled `demo` fetch, four tiles, IDs enabled, and changed only
 `format.block_m` in a copy of the shipped configuration. Both engines accepted
@@ -81,7 +81,7 @@ regression cases for missing sources and damaged pages.
 
 ### 4. Medium — join accepts a set from a different release
 
-[Join metadata](../../native/join.rs#L249) · [Reference](../../src/citybake_cli/join.py#L383)
+[Join metadata](../../native/join.rs#L249) · Reference: `src/citybake_cli/join.py#L383`
 
 Changing only `set.json`'s city release to `2099-01-01.0` made Python refuse
 the join. Rust returned success. The first tile becomes the reference for

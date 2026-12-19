@@ -630,7 +630,7 @@ mod limits {
     }
 
     fn web(cancel: &AtomicBool) -> Result<Web<'_>> {
-        let args = Args::try_parse_from(["citybake-rs", "fetch", "kamikochi"])?;
+        let args = Args::try_parse_from(["citybake", "fetch", "kamikochi"])?;
         let mut web = Web::new(&args, cancel)?;
         web.cfg["retries"] =
             json!({"client_attempts":2,"type_retries":1,"catalog_retries":0,"pauses_s":[0]});

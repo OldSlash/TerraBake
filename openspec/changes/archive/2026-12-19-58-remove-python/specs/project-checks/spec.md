@@ -1,0 +1,87 @@
+# Spec Delta
+
+## MODIFIED Requirements
+
+### Requirement: One set of checks
+
+The project SHALL provide four checks, run from the repository root after the native
+dependencies are fetched: format check, lint, the Rust tests and the Node tests. All four
+SHALL pass before a change is committed.
+
+#### Scenario: Checks pass on a clean tree
+
+- **WHEN** `cargo fmt --check`, `cargo clippy --workspace --locked --release --all-targets
+  -- -D warnings`, `cargo test --workspace --locked --release` and
+  `node --test "viewer/**/*.test.mjs"` are run from the repository root
+- **THEN** each of them exits with code 0
+
+#### Scenario: A formatting fault is reported
+
+- **WHEN** a Rust file is changed so that it no longer matches the formatter's output
+- **THEN** `cargo fmt --check` exits with a non-zero code and names the file
+
+### Requirement: Tests that need real data are skipped without it
+
+Tests that read fetched map data SHALL pass with a printed note naming the data they need
+when the data is not present, so that the checks pass on a fresh clone.
+
+#### Scenario: Fresh clone without data
+
+- **WHEN** `cargo test` runs and the `data/` folder holds no fetched area
+- **THEN** every test that needs real data passes with a note saying which data it needs,
+  and the run passes
+
+### Requirement: Reproducible install
+
+The project SHALL build from its lock files with `--locked`, and SHALL fetch every native
+library it does not build from a pinned version checked by SHA-256. A version SHALL change
+only when the owner asks for it.
+
+#### Scenario: Re-install gives the same versions
+
+- **WHEN** the native libraries are fetched again into an empty `.tools/` and the workspace
+  is built with `--locked`
+- **THEN** every fetched file has its recorded SHA-256 and every crate its locked version
+
+### Requirement: Dependency licences stay within the allowed list
+
+A check SHALL read the licence of every crate the Windows builds of the workspace, the
+reader and the desktop client use at run time, and fail, naming the crate and its licence,
+when no choice the licence offers is one of MIT, MIT-CMU, Apache-2.0, BSD-2-Clause,
+BSD-3-Clause, 0BSD, ISC, Zlib, CC0-1.0 or PSF-2.0.
+
+#### Scenario: A copyleft package is caught
+
+- **WHEN** the licence check is given a crate whose only licence is MPL-2.0
+- **THEN** the check fails and names that crate and its licence
+
+#### Scenario: An unlisted package is caught
+
+- **WHEN** a crate is given without a licence in its metadata
+- **THEN** the check fails and names the crate
+
+#### Scenario: The image decoder passes
+
+- **WHEN** the licence check reads the `png` crate's licence, MIT OR Apache-2.0
+- **THEN** the check passes for it
+
+### Requirement: Components bundled inside packages are listed
+
+Library files that a package holds beside the crates, whose licence no crate's metadata
+shows, SHALL be listed by hand in the recorded dependency list, each with its licence and
+the reason it is accepted.
+
+#### Scenario: GEOS inside Shapely
+
+- **WHEN** the native package is staged and the recorded list is read
+- **THEN** every library file of the package that no crate builds is named in the list with
+  its licence, and the duties that apply when it is handed on
+
+## REMOVED Requirements
+
+### Requirement: Libraries inside the image decoder listed
+
+**Reason**: The image decoder was the Python package Pillow, removed with the Python
+packages.
+**Migration**: The native baker decodes images with crates, whose licences the crate
+licence check reads.

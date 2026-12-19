@@ -146,17 +146,17 @@ functions (`bake-geometry`, "Our own functions on the way to a file").
 #### Scenario: Pixel position checked
 
 - **WHEN** the pixel positions at zoom 17 of seeded random points of Tokyo's area are
-  computed by our functions and by Python's `math`
+  computed by our functions and by the Rust standard library's floating-point functions
 - **THEN** they differ by less than 1e-6 pixel
 
 ### Requirement: Terrain fetch covers the grid
 
-The terrain bake, by either baker, SHALL stop before writing, naming the area and the fetch
-command to run, when a grid point needs a tile that the fetch neither stored nor recorded
-as absent at a level the fetch asks over its whole region: every GSI level, and
-Mapterhorn's finest zoom. At a coarser Mapterhorn zoom, which the fetch asks only under an
-absent tile, a tile the fetch did not ask for SHALL count as holding no data, and the next
-level SHALL answer the point.
+The terrain bake SHALL stop before writing, naming the area and the fetch command to run,
+when a grid point needs a tile that the fetch neither stored nor recorded as absent at a
+level the fetch asks over its whole region: every GSI level, and Mapterhorn's finest zoom.
+At a coarser Mapterhorn zoom, which the fetch asks only under an absent tile, a tile the
+fetch did not ask for SHALL count as holding no data, and the next level SHALL answer the
+point.
 
 #### Scenario: Area larger than its fetch
 
@@ -170,15 +170,13 @@ level SHALL answer the point.
 - **WHEN** a Mapterhorn fetch holds a tile of its finest zoom beside an absent one that
   lies under another tile of the next coarser zoom, with the coarser tiles under both, and
   a grid point of the stored tile lies within half a pixel of the absent one
-- **THEN** neither baker stops, the point takes its height from the coarser zoom, and the
-  native terrain tile has the bytes of the reference's
+- **THEN** the bake does not stop, and the point takes its height from the coarser zoom
 
 #### Scenario: Fetch without the coarser tile beside the edge
 
 - **WHEN** the same fetch holds the coarser tile under the absent tile only, as fetches
   made before stored it
-- **THEN** neither baker stops, the point is written as a point without data, and the
-  native terrain tile has the bytes of the reference's
+- **THEN** the bake does not stop, and the point is written as a point without data
 
 ### Requirement: Terrain tiles of an area
 

@@ -1,6 +1,6 @@
 // The city file reader of the viewer: an ES module that runs unchanged in a browser and
 // under Node. Written from the city file format spec (openspec/specs/city-file-format);
-// it shares no code with the Python packages. Parquet is read with hyparquet, zstd pages
+// it shares no code with the native reader. Parquet is read with hyparquet, zstd pages
 // with fzstd. Any damage raises CityFileError, naming the row group where it can.
 
 import { parquetMetadata, parquetRead } from './vendor/hyparquet/src/index.js'
@@ -164,7 +164,7 @@ export const ANCHORLESS_ROWS = 'anchorless_rows'
 /** What is wrong with the shape of a header's `cut_anchors`, or null (also when it is
  * absent): a list of integers, three per cut end off the ground (the distance in
  * centimetres to the ground anchor at or beyond the cut, its x and y less the cut point's),
- * a distance of −1 or more, and −1 only with the point 0, 0. The same checks as the Python
+ * a distance of −1 or more, and −1 only with the point 0, 0. The same checks as the native
  * reader. */
 export function cutAnchorsError (header) {
   if (!(CUT_ANCHORS in header)) return null
@@ -256,7 +256,7 @@ export function attachCutAnchors (layer, header) {
 }
 
 /** What is wrong with the header's coordinate system, extent or block grid, naming the
- * field, or null; the same checks as the Python reader. A file baked before the anchored
+ * field, or null; the same checks as the native reader. A file baked before the anchored
  * system has no `system`. */
 export function placeError (header) {
   const system = header.system
@@ -278,7 +278,7 @@ const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key)
 const isObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 
 /** What is wrong with a tile file's `tile` object or its `extent_m`, or null; null too for a
- * file without one, which is not a tile file. The same checks as the Python reader: the edge
+ * file without one, which is not a tile file. The same checks as the native reader: the edge
  * in units is `size_m` times 1 / `unit_m` and must be a whole number; the corner must be i
  * and j times it; `extent_m` must be the tile's square in metres, [i·n, j·n, (i+1)·n,
  * (j+1)·n] for the edge n in metres. */
@@ -304,7 +304,7 @@ export function tileError (header) {
 }
 
 /** What is wrong with a joined file's `tile_grid` object, or null; null too for a file
- * without one, which is not a joined file. The same checks as the Python reader: no `tile`
+ * without one, which is not a joined file. The same checks as the native reader: no `tile`
  * beside it; the tile edge a whole number of units as a tile's is; every value of
  * `extent_m` on a tile border (a whole multiple of the edge in metres); `block_m` a whole
  * number of edges. */
@@ -338,7 +338,7 @@ function gridFieldsError (header, fields, name) {
 }
 
 // Whether `value` is k times `step` for a whole k: k the nearest whole number to
-// value / step, and k · step giving value exactly; the same operations as the Python reader.
+// value / step, and k · step giving value exactly; the same operations as the native reader.
 function multiple (value, step) {
   const quotient = value / step
   return Number.isFinite(quotient) && Math.floor(quotient + 0.5) * step === value
@@ -397,7 +397,7 @@ function readGroups (header, metadata, bytes, footerStart) {
 
 // The raw footer, parsed by hyparquet's Thrift reader alone, checked before hyparquet
 // builds its metadata from it: on some damaged schemas (a negative child count) that step
-// does not finish. The same rules as the Python reader: a consistent schema tree, leaves
+// does not finish. The same rules as the native reader: a consistent schema tree, leaves
 // with a known type, and as many column chunks per row group as leaves.
 export function checkRawFooter (buffer, footerStart, size) {
   const reader = { view: new DataView(buffer, 0, size - 8), offset: footerStart }

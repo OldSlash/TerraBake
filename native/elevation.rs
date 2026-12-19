@@ -251,7 +251,7 @@ pub fn region(a: &Value, s: &Value, cell: f64) -> Result<(Value, Vec<Box4>)> {
         for &t in &ts {
             boxes.push(border(&g, g.extent(t, t, 0.), cell))
         }
-        // the manifest names the tiles sorted by i, then j, as the reference does
+        // the manifest names the tiles sorted by i, then j
         let mut ts = ts;
         ts.sort_unstable();
         let mut entry = json!({"system":g.system(),"tiles":ts});
@@ -320,7 +320,7 @@ pub fn fetch(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<
     let mut pending = BTreeSet::new();
     let mut requests = 0;
     let mut found = json!({});
-    let table: Value = toml::from_str(include_str!("../src/citybake_cli/terrain_sources.toml"))?;
+    let table: Value = toml::from_str(include_str!("../resources/terrain_sources.toml"))?;
     let mut insert = |layer: &str, z: u32| {
         for (x, y) in indices(&boxes, z, margin) {
             pending.insert((layer.to_string(), z, x, y));

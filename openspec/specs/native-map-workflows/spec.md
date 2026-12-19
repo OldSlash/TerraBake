@@ -118,29 +118,28 @@ when another process holds the lock.
 
 ### Requirement: Ground anchors in native terrain work
 
-The native terrain bake, city bake and terrain join SHALL treat ground anchors as the
-reference does: an anchor's points taken from the strip's terrain tile that holds them
-where the fetch does not cover them, terrain tiles of other areas brought up to date,
-terrain tiles brought up to date by a city bake, and the joined file's anchors sampled
-from the fetch where no tile holds them.
+The terrain bake, city bake and terrain join SHALL treat ground anchors so: an anchor whose
+points the fetch does not cover takes its four points from the strip's terrain tile that
+holds them; a terrain bake brings the strip's terrain tiles of other areas up to date,
+rewriting their headers only; a city bake brings the strip's terrain tiles beside the city
+tiles it wrote up to date; and a joined file samples from the fetch the anchors no tile
+holds.
 
 #### Scenario: Anchor in another area's tile
 
 - **WHEN** an anchor of a grid tile lies in a tile of the strip that another area baked
-  with its terrain, past this area's fetch, and the terrain is baked natively
-- **THEN** the terrain tile has the bytes of the reference's, its anchor holding the four
-  points of the other area's terrain tile
+  with its terrain, past this area's fetch, and the terrain is baked
+- **THEN** the terrain tile's anchor holds the four points of the other area's terrain tile
 
 #### Scenario: City baked again beside terrain
 
 - **WHEN** an area is baked with its terrain into a strip, and the city alone of a
-  neighbouring area is then baked natively
-- **THEN** every terrain tile of the strip has the bytes it has after the same bakes by the
-  reference
+  neighbouring area is then baked
+- **THEN** every terrain tile of the strip holds the anchors of the city tiles now beside it,
+  and its points are unchanged
 
 #### Scenario: Joined file after the tiles are gone
 
 - **WHEN** an area is baked with `[output] join = true` and `keep_tiles = false`, and its
-  terrain is baked and joined natively
-- **THEN** the joined terrain file has the bytes of the reference's, its anchors sampled
-  from the fetch
+  terrain is baked and joined
+- **THEN** the joined terrain file's anchors are sampled from the fetch

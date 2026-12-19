@@ -550,7 +550,7 @@ function ruleAnchors (count, height, tunnel, open = () => false) {
 /**
  * The ground anchors of one part of a whole road or rail line, as indices from its first
  * vertex: the vertices `ruleAnchors` names, or its first and last vertex when it names none.
- * The bake finds the same anchors (`citybake.tiles.cut.ground_anchors`).
+ * The bake finds the same anchors.
  */
 export function groundAnchors (count, height, tunnel) {
   const found = ruleAnchors(count, height, tunnel)

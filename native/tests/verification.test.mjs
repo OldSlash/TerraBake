@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path'
 import test, { after, before } from 'node:test'
 import { promisify } from 'node:util'
 
-const exe = resolve(process.env.CITYBAKE_EXE ?? 'target/release/citybake-rs.exe')
+const exe = resolve(process.env.CITYBAKE_EXE ?? 'target/release/citybake.exe')
 const dev = resolve(process.env.CITYBAKE_DEV ?? 'target/release/citybake-dev.exe')
 // The fixture, built by `citybake-dev fixture-demo` into a temporary folder of its own:
 // the area `areas/demo.toml` and the synthetic release `point/2099-01-01.0`.
@@ -42,7 +42,7 @@ test('verification depth changes work, preserves bytes and always catches stored
   for (const mode of ['default', ...modes]) {
     const flags = mode === 'default' ? [] : ['--verify', mode]
     const [report] = await run('bake', ...args, ...flags)
-    // The bake report holds the reference's keys: it names no depth; the output check is timed.
+    // The bake report names no depth; the output check is timed.
     assert.ok(report.steps_seconds.validate_output >= 0)
     const baked = files(join(dir, 'baked')).map(hash)
     expected ??= baked

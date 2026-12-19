@@ -1,10 +1,10 @@
 # Attribution, report, notice, errors
 
-- **Attribution**: `citybake_cli/attribution.toml` mirrors Overture's attribution page
+- **Attribution**: `resources/attribution.toml` mirrors Overture's attribution page
   (address and date read are in it), keyed by the dataset names found in `sources`, because
   the data's own licence fields do not give the credit wording and no credit line is typed
-  by hand. `citybake_cli.bake.load_attribution` reads it into `Credit`s (credit, licence,
-  address). Each tile's credit line (`citybake.pipeline.attribution_line`) is Overture's
+  by hand. The baker compiles it in (`CREDITS` of `native/model.rs`: credit, licence,
+  address). Each tile's credit line (`native/notice.rs`) is Overture's
   credit with its release, "(release <id>)", then the credit of each dataset its own
   features' sources name, joined by "; ": the table's datasets in the table's order, then
   those it lacks sorted by name (`credited`). The set's notice and the joined file's credit
@@ -53,10 +53,10 @@
   `waiting_features`); the warning's
   figures beside the measured peak and total time; step times; memory (the largest chunk's
   Arrow peak and the process's peak resident and private memory, `process_peak_resident`
-  and `process_peak_private`); with `--trace-memory` also Python's tracemalloc peak of every
-  chunk and the largest of them (`tracemalloc_peak`); settings (every table), release, tool
-  version, layers baked; sources. The process's memory comes from the operating system
-  (`citybake_cli.process_memory`, standard library only): on Windows the working set and
+  and `process_peak_private`); with `--trace-memory` also the process's peak working set
+  (`process_peak_working_set_bytes`); settings (every table), release, tool
+  version, layers baked; sources. The process's memory comes from the operating system:
+  on Windows the working set and
   its peak and the peak of private bytes (`GetProcessMemoryInfo`), on Linux the resident
   set (`/proc/self/statm`) and its peak (`getrusage`), with no private peak; null elsewhere.
   The system keeps one peak per process and never lowers it, so a chunk gives the peak so
@@ -65,7 +65,8 @@
   private bytes 2.20 GB, resident memory after the four chunks 0.35, 0.41, 0.47 and
   0.52 GB.
   Sums of floating-point numbers that reach the report (water areas, wall lengths) are taken
-  with `math.fsum`, which does not depend on the order NumPy chooses.
+  exactly and rounded once, as Python's `math.fsum` takes them (`fsum` of
+  `native/report.rs`), so they do not depend on the order of the terms.
 - **Notice of a point set** (`NOTICE.txt`): the ODbL notice with its link; that each tile
   carries its own credit in its header, and that the tiles go with this notice and the set's
   `set.json`; the credit line over every tile; each dataset with its licence, the tile
@@ -91,39 +92,36 @@
   the raw rows: no time in any of them, rows sorted by id after reading, features sorted in
   each tile, `set.json` written with sorted keys, the results of parallel chunks taken in
   baking order; every transcendental step runs
-  on `citybake.ieeemath`. GEOS inside Shapely (simplify, union, difference, repair) is the
-  one part not under our control; `tools/compare_bakes.py` compares two folders of bakes
+  on `native/math.rs`. GEOS (simplify, union, difference, repair) is the
+  one part not under our control; `citybake-dev compare` compares two folders of bakes
   recursively, every file by SHA-256 and the reports without their times, memory peaks and
   `placement_error_m`.
 
 ## Errors and reports
 
-- Each library raises its own exceptions, derived from its base class. Any damage to a
-  city file raises `citymap.CityFileError` (a `CitymapError`), naming the row group by
-  layer and block where it can; nothing else leaves `read_city`. Before pyarrow sees a
-  file, the reader parses its footer with its own bounds-checked Thrift reader, checks
-  the schema and every column chunk, and hands pyarrow a rebuilt footer holding only the
-  checked fields, because pyarrow 26 aborts the process instead of raising on some damaged
-  footers (measured: a changed byte in a column's `path_in_schema` or in a column chunk's
-  size statistics). The footer check (`citymap.footer.rebuild_footer`): the footer length in
+- Any damage to a city file is refused with the format's error, naming the row group by
+  layer and block where it can. Before the Parquet crate sees a file, the reader
+  (`reader/src/codec.rs`, `reader/src/select.rs`) parses its footer with its own
+  bounds-checked Thrift reader, checks the schema and every column chunk, and hands the
+  Parquet crate only verified bytes and the checked fields. The footer check: the footer length in
   range; the footer parsed with a bounds-checked reader of Thrift's compact protocol, with
   no bytes after its end; the schema and every column chunk checked against the schema and
   the data; the row groups' rows adding up to the file's; the key-value entries text; then a
   minimal footer written from the checked fields only (statistics, page indexes, bloom
   filters and other optional entries left out). The row group CRC-32s cover the data pages
-  pyarrow then reads. The viewer's reader (`checkRawFooter` in `viewer/reader.js`) parses
+  the Parquet crate then reads. The viewer's reader (`checkRawFooter` in `viewer/reader.js`) parses
   the raw footer with hyparquet's Thrift reader and checks it before hyparquet builds its
   metadata, because that step did not finish on some damaged footers (a schema with a
   negative child count): a consistent schema tree at most five levels deep, leaves of a
   known type and repetition, and as many column chunks per row group as leaves, each with
   its metadata; it then checks each row group's range and CRC-32 and reads one column at a
   time.
-- The command line catches those two base classes only and prints one line,
-  `citybake: error: <message>`, to standard error with exit code 1. `--debug` adds the
-  traceback. Any other exception is a bug and keeps its traceback.
-- The command line's own errors (a missing area file, a refused box, a failed fetch)
-  are `citybake_cli.errors.CliError` and are reported the same way.
-- Exit codes: 0 success, 1 library or command error, 2 usage error (argparse's own).
+- The program prints an error as one line, `citybake: <message>` with its causes, to
+  standard error with exit code 1; `--debug` prints the error chain instead
+  (`RUST_BACKTRACE=1` adds the backtrace). A panic is a bug.
+- The command line's own errors (a missing area file, a refused box, a failed fetch) are
+  reported the same way.
+- Exit codes: 0 success, 1 library or command error, 2 usage error (`clap`'s own).
 - A bake refuses, before reading any raw row and writing anything, with one line naming
   what and where: a fetch whose box does not hold the area's tiles widened by the margin
   (fetch again with `--force`); a point set's `set.json` that holds a terrain part for
@@ -136,10 +134,8 @@
 - The report of a set (the **Report** above, written by the bake, [bake.md](bake.md))
   gives the size warning's figures (km², tiles, chunks,
   estimated memory per chunk and time, distortion, with their source) under `estimate`,
-  beside `measured`: the process's peak resident memory (and with `--trace-memory` the
-  largest chunk's tracemalloc peak, the figure the estimates were calibrated from) and the
-  total time; and every chunk's estimate beside its own time and memory.
-- **The size warning** (`citybake_cli.warning`). Before a fetch's first request and before
+  beside `measured`: the process's peak resident memory and the total time; and every chunk's estimate beside its own time and memory.
+- **The size warning** (`native/report.rs`, `native/panel/preview.rs`). Before a fetch's first request and before
   a bake reads its first raw row, the command prints for each area one line to standard
   error, `citybake: warning: area <name>: ...`, and goes on; no area is refused for its
   size. The line gives the area's km² (width times height, or the polygon projected in
@@ -152,15 +148,14 @@
   or west of the central meridian, with a note when it exceeds half the coordinate unit
   per kilometre (5 cm at 0.1 m). The estimates are per km², from the bake of the densest
   test area, Osaka (100 km², release `2026-11-18.0`, measured on this machine, an Intel
-  Core Ultra 9 275HX with 31.4 GB): the whole bake took 26.9 s with peaks of 0.68 GB in
-  Python's `tracemalloc` and 0.13 GB in Arrow's allocator; its segment layer alone 12.3 s
-  and 0.18 GB. Segments: 1.79 MB and 0.123 s per km² of a chunk's tiles widened by the
+  Core Ultra 9 275HX with 31.4 GB, by the bake these estimates were first calibrated on):
+  the whole bake took 26.9 s with peaks of 0.68 GB of the bake's own allocations and
+  0.13 GB in Arrow's allocator; its segment layer alone 12.3 s and 0.18 GB. Segments: 1.79 MB and 0.123 s per km² of a chunk's tiles widened by the
   margin, the network it reads; every other layer: 6.29 MB and 0.146 s per km² of the
   chunk's tiles. A chunk's estimate is the sum of the two (`Chunk.estimate`); the line
   gives the largest chunk's memory and the sum of every chunk's time (`estimate`), and the
   distortion at the largest east-west distance of a tile corner from its grid's central
-  meridian (`farthest_corner_m`). The chunks are those the bake bakes (`chunks_of`,
-  `area_chunks`): a run of columns by a run of rows that holds an area tile, in baking
+  meridian (`farthest_corner_m`). The chunks are those the bake bakes: a run of columns by a run of rows that holds an area tile, in baking
   order, strip by strip from west to east, in each the rows of chunks from south to north
   and each row from west to east. `citybake fetch --margin` changes the margin of the
   estimate as of the fetch. Computed with them at the shipped settings: Tokyo

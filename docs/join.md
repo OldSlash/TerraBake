@@ -69,7 +69,7 @@
     along the line and the side its tile lies on): per border line and kind, the edges are
     swept in order along the line, and two pieces on opposite sides whose stretches overlap
     by more than a point join one group (a union-find, the smallest row its root). Each
-    group is merged by `shapely.union_all` with a grid size of one unit, split into single
+    group is merged by a GEOS union with a grid size of one unit, split into single
     polygons (those of zero area dropped), each of the kind of the group's first piece; a
     merged polygon holds the pieces whose point on surface lies in it (the nearest piece if
     none does), which its credit and id come from. Every vertex is a whole unit and the
@@ -79,8 +79,7 @@
 
   Then every layer's features go into blocks of `block_m` counted from the origin, by the
   centre of their bounding box (a feature wider or taller than a block, and every terrain
-  point, `citymap.schema.WHOLE_MAP_LAYERS`, into the whole-map block; `citybake.blocks`,
-  `block_keys` and `in_blocks` in `citybake.tiles.join`) and into the format's order;
+  point, into the whole-map block; `native/join.rs`) and into the format's order;
   ties of the Morton order, which the format breaks by Overture id, are broken by the first
   piece of each feature in the order of the tiles (by j, then i) and of the rows in a tile,
   so that the joined file does not depend on whether the set was baked with `--ids`. For
@@ -119,7 +118,7 @@
   `set.json`; the grid's tiles are shared by every area, so in grid mode they stay.
 
   The join goes through disk in three passes over the tiles in the set's order, one tile
-  at a time (`citybake_cli.join`), because the memory of a join holding the whole set
+  at a time (`native/join.rs`), because the memory of a join holding the whole set
   grows with the set (a 100 × 100 km set of Bangkok holds 10 000 tiles of 1 km); the
   order keys reproduce the order of the join in memory, so every file keeps its bytes.
   The terrain join goes a row of blocks at a time ([terrain.md](terrain.md)). Pass 1 (`plan_join`)
@@ -133,17 +132,16 @@
   Pass 2 reads the tiles again, whole: a building, infrastructure feature, tree, road
   point or terrain point, an uncut line and a polygon alone in its group is final at once;
   the pieces of a key or a group wait in memory, with their rows, sources and ids, until
-  the group's last tile is read, and are then joined by the rules above (`citybake.tiles.join`: `join_line_keys`,
-  `merge_polygon_group`, `polygon_roots`, the same code as the join in memory). Each final
+  the group's last tile is read, and are then joined by the rules above. Each final
   feature gets its block and the keys of the format's order (`block_keys`), its first input
   row and its position inside a merged group, and goes with its credit and id into a spill
-  file per layer in `data/baked/.<area>.join-partial/` (pickled records per block, their
-  offsets held), removed on success and on failure. Pass 3 writes the file with
-  `CityWriter` per layer and per block in the file's order: the block's records read back,
+  file per layer in `data/baked/.<area>.join-partial/` (records per block, their offsets
+  held), removed on success and on failure. Pass 3 writes the file per layer and per block
+  in the file's order: the block's records read back,
   sorted by the Morton code inside the block, the first input row and the position, which
   is the stable order of the join in memory, and written as one row group; the id file
   line by line beside it, and the header last; the road graph's nodes are numbered anew
-  block by block as they are written (`citybake.graph.renumbered`). The written file's row
+  block by block as they are written. The written file's row
   group ranges and CRC-32s are then checked against the file on disk (`verify_file`) before
   it is moved into place. Held at once: one tile, the pieces still waiting and one block.
 
@@ -176,6 +174,7 @@
   under `memory` the peak of Arrow's allocator during the join, the process's peak
   resident and private memory as the operating system counts them
   (`process_peak_resident`, `process_peak_private`; a join inside a bake counts the bake)
-  and, with `--trace-memory` only, Python's tracemalloc peak (`tracemalloc_peak`), and the
+  and, with `--trace-memory` only, the process's peak working set
+  (`process_peak_working_set_bytes`), and the
   most line and polygon pieces kept waiting at once (`most_pieces_waiting`); and, after a
   bake with `[output] join`, the set's report as `tile_set_report`.

@@ -1,21 +1,12 @@
-# Licences of every package in requirements-lock.txt and of the components bundled inside
-# them. tests/test_dependency_licences.py compares the installed environment with this file.
+# The licences the project accepts, and the library files the native package holds beside
+# the crates.
 #
-# The rule: nothing that could oblige the owner to open code. Every package must carry one of
-# the allowed licences. Copyleft licences, MPL-2.0 included, are not allowed, for runtime
-# packages and for development tools alike.
-#
-# For each package:
-#   metadata  the licence exactly as the installed metadata states it: "expression: ..." for
-#             License-Expression, "classifier: ..." for License classifiers, "field: ..." for
-#             the free-text License field. A change in that text fails the check and is looked
-#             at by hand.
-#   spdx      the licence as an SPDX expression; read from the metadata where it is one, else
-#             from the licence file shipped in the wheel.
-#   use       runtime, or development (tests, lint and format only).
-#
-# Read from the installed wheels on 2026-11-23 (Windows, Python 3.14.4); Pillow and the
-# libraries inside its wheel on 2026-11-24.
+# The rule: nothing that could oblige the owner to open code. Every crate the Windows builds
+# use at run time must carry one of the allowed licences: devkit/tests/licences.rs reads
+# those of the baker and the reader from their lock files with `cargo metadata` and
+# `cargo tree`, and tools/package-native.ps1 applies the same list to the package it stages,
+# the desktop client's included. Copyleft licences, MPL-2.0 included, are not allowed. The
+# libraries in viewer/vendor/ are held to the same list.
 
 allowed = [
     "MIT",
@@ -30,260 +21,51 @@ allowed = [
     "PSF-2.0",
 ]
 
-# Installed, but not checked against the allowed list.
-[excluded.citybake]
-reason = "This project itself; MIT, see LICENSE."
-
-[excluded.pip]
-reason = """The installer that comes with Python, not a dependency of the project. It is
-never imported by the project and never handed on. pip 26.0.1 is MIT but bundles certifi
-(MPL-2.0); see the bundled entry below. The owner is to confirm this exception."""
-
-[packages.numpy]
-metadata = "expression: BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0"
-spdx = "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0"
-use = "runtime"
-
-[packages.shapely]
-metadata = "expression: BSD-3-Clause"
-spdx = "BSD-3-Clause"
-use = "runtime"
-
-[packages.geographiclib]
-metadata = "field: MIT"
-spdx = "MIT"
-use = "runtime"
-
-[packages.zstandard]
-metadata = "expression: BSD-3-Clause"
-spdx = "BSD-3-Clause"
-use = "runtime"
-
-[packages.pyarrow]
-metadata = "expression: Apache-2.0"
-spdx = "Apache-2.0"
-use = "runtime"
-
-[packages.duckdb]
-metadata = "classifier: License :: OSI Approved :: MIT License"
-spdx = "MIT"
-use = "runtime"
-
-# Added 2026-11-24 (change 18) with the owner's approval: decodes the PNG and WebP
-# elevation tiles; imported by the command line only.
-[packages.pillow]
-metadata = "expression: MIT-CMU"
-spdx = "MIT-CMU"
-use = "runtime"
-
-[packages.pytest]
-metadata = "expression: MIT"
-spdx = "MIT"
-use = "development"
-
-[packages.ruff]
-metadata = "expression: MIT"
-spdx = "MIT"
-use = "development"
-
-[packages.colorama]
-metadata = "classifier: License :: OSI Approved :: BSD License"
-spdx = "BSD-3-Clause"
-use = "development"
-note = "Pulled in by pytest on Windows. The classifier says only BSD; LICENSE.txt in the wheel is the 3-clause text."
-
-[packages.iniconfig]
-metadata = "expression: MIT"
-spdx = "MIT"
-use = "development"
-
-[packages.packaging]
-metadata = "expression: Apache-2.0 OR BSD-2-Clause"
-spdx = "Apache-2.0 OR BSD-2-Clause"
-use = "development"
-
-[packages.pluggy]
-metadata = "classifier: License :: OSI Approved :: MIT License"
-spdx = "MIT"
-use = "development"
-
-[packages.pygments]
-metadata = "expression: BSD-2-Clause"
-spdx = "BSD-2-Clause"
-use = "development"
-
-# Components bundled inside an installed package whose own metadata does not show them.
-# Each is listed with its licence and the reason it is accepted.
-
-[[bundled]]
-package = "shapely"
-component = "GEOS 3.14.1 (geos-*.dll in shapely.libs)"
-licence = "LGPL-2.1-only"
-reason = """The one copyleft exception the owner accepted. GEOS is linked as a separate
-library file, which LGPL-2.1 allows without opening the code that calls it."""
-duties = """Whenever GEOS is handed on with the tool: the LGPL-2.1 text goes with it; the GEOS
-version and the place of its source (https://libgeos.org) are named; GEOS stays a separate
-library file that the receiver can replace; and the terms given to the receiver allow
-changing the work for their own use and reverse engineering to debug such changes."""
+# Library files the native package holds beside the crates, whose licence no crate's
+# metadata shows. Each is listed with its licence and the reason it is accepted.
 
 [[bundled]]
 package = "citybake-native"
-component = "GEOS 3.14.1 (geos-*.dll and geos_c-*.dll beside citybake-rs.exe, the same files as in shapely.libs)"
+component = "GEOS 3.14.1 (geos-*.dll and geos_c-*.dll beside citybake.exe, taken unchanged from the Shapely 2.2.0 wheel)"
 licence = "LGPL-2.1-only"
-reason = """The same exception as GEOS inside Shapely, used the same way: the native baker calls
-GEOS through its C interface as a separate library file, taken unchanged from the Shapely wheel.
-The reader and a game that holds the reader alone hold no GEOS."""
-duties = """The duties of GEOS inside Shapely: whenever the native baker's package is handed on, the
-LGPL-2.1 text goes with it (licenses/LICENSE_GEOS); the GEOS version and the place of its source
-(https://libgeos.org) are named; GEOS stays a separate library file that the receiver can
-replace; and the terms given to the receiver allow changing the work for their own use and
-reverse engineering to debug such changes."""
+reason = """The one copyleft exception the owner accepted. The native baker calls GEOS through
+its C interface as a separate library file, which LGPL-2.1 allows without opening the code
+that calls it. The reader and a game that holds the reader alone hold no GEOS."""
+duties = """Whenever the native baker's package is handed on: the LGPL-2.1 text goes with it
+(licenses/LICENSE_GEOS); the GEOS version and the place of its source (https://libgeos.org)
+are named; GEOS stays a separate library file that the receiver can replace; and the terms
+given to the receiver allow changing the work for their own use and reverse engineering to
+debug such changes."""
 
 [[bundled]]
-package = "numpy"
-component = "parts of NumPy's own source (libdivide, pocketfft, random generators, highway and others)"
-licence = "0BSD, MIT, Zlib, CC0-1.0"
-reason = "All allowed licences; the package's License-Expression already names them."
+package = "citybake-native"
+component = "Apache Arrow C++ and Parquet 26.0.1 (arrow.dll and parquet.dll, from the PyArrow 26.0.1 wheel)"
+licence = "Apache-2.0"
+reason = "An allowed licence; read in LICENSE.txt of the wheel."
 
 [[bundled]]
-package = "numpy"
-component = "OpenBLAS 0.3.34 and LAPACK (libscipy_openblas64_*.dll in numpy.libs)"
-licence = "BSD-3-Clause; LAPACK under BSD-3-Clause-Open-MPI"
-reason = "Permissive BSD licences; read in LICENSE.txt of the numpy wheel."
-
-[[bundled]]
-package = "numpy"
-component = "GCC runtime library, compiled into the OpenBLAS DLL"
-licence = "GPL-3.0-or-later WITH GCC-exception-3.1"
-reason = """The GCC runtime library exception allows the runtime to be combined with code
-under any licence, closed code included, so it obliges nothing. Read in LICENSE.txt of the
-numpy wheel. Not on the planner's list; the owner is to confirm it."""
-
-[[bundled]]
-package = "numpy, shapely, pyarrow"
-component = "Microsoft Visual C++ runtime (msvcp140*.dll)"
-licence = "Microsoft Visual C++ redistributable terms"
-reason = """Redistributable with a program under Microsoft's terms, unmodified; obliges no
-opening of code. Read in LICENSE_win32 of the shapely wheel. Windows wheels only."""
-
-[[bundled]]
-package = "pyarrow"
+package = "citybake-native"
 component = "third-party code of Apache Arrow C++ (Boost, FlatBuffers, jemalloc, Snappy, protobuf, OpenSSL and others)"
 licence = "Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, BSL-1.0, Zlib, CC0-1.0, PSF-2.0, OpenSSL and SSLeay, public domain"
 reason = """All permissive; none is copyleft. Listed in LICENSE.txt (2265 lines) and
-NOTICE.txt of the pyarrow wheel."""
+NOTICE.txt of the PyArrow wheel, which the package holds as licenses/arrow/."""
 
 [[bundled]]
-package = "duckdb"
-component = "third-party code compiled into DuckDB"
-licence = "not listed in the wheel"
-reason = """The wheel ships DuckDB's own MIT licence only. DuckDB's source tree lists its
-third-party code; that list was not read for this file."""
-
-[[bundled]]
-package = "pip"
-component = "certifi (vendored)"
-licence = "MPL-2.0"
-reason = """Inside the installer only; see excluded.pip. Not imported by the project and
-never handed on."""
-
-# The libraries inside the Pillow 13.0.0 wheel, one entry per section of the wheel's
-# `pillow-13.0.0.dist-info/licenses/LICENSE` (headed `===== <name>-<version> =====`), read
-# on 2026-11-24. tests/test_dependency_licences.py compares the sections with these entries.
-# `spdx` must be satisfied by the allowed list plus the entry's own `accepted` licences,
-# which are permissive licences outside the list; a copyleft-only library cannot pass.
-
-[[bundled]]
-package = "pillow"
-component = "brotli 1.2.0"
+package = "citybake-native"
+component = "DuckDB 2.0.1 (duckdb.dll, from DuckDB's release archive duckdb-shared-libs-windows-amd64)"
 licence = "MIT"
-spdx = "MIT"
-reason = "An allowed licence."
+reason = "An allowed licence; the package holds it as licenses/DUCKDB-LICENSE.txt."
 
 [[bundled]]
-package = "pillow"
-component = "freetype 2.14.3"
-licence = "FTL OR GPL-2.0-or-later (dual, the FreeType License is taken)"
-spdx = "FTL OR GPL-2.0-or-later"
-accepted = ["FTL"]
-reason = """FreeType is offered under either licence; the FreeType License is a BSD-style
-licence that obliges no opening of code."""
-duties = """Whenever FreeType is handed on with the tool, its documentation states that
-portions of the software are copyright The FreeType Project (www.freetype.org)."""
+package = "citybake-native"
+component = "third-party code compiled into duckdb.dll"
+licence = "not listed in the release archive"
+reason = """The release archive ships DuckDB's own MIT licence only. DuckDB's source tree lists
+its third-party code; that list was not read for this file."""
 
 [[bundled]]
-package = "pillow"
-component = "harfbuzz 14.5.0"
-licence = "Old MIT (SPDX MIT-Modern-Variant)"
-spdx = "MIT-Modern-Variant"
-accepted = ["MIT-Modern-Variant"]
-reason = "A permissive MIT variant; obliges keeping the notice only."
-
-[[bundled]]
-package = "pillow"
-component = "lcms2 2.19.1"
-licence = "MIT"
-spdx = "MIT"
-reason = "An allowed licence."
-
-[[bundled]]
-package = "pillow"
-component = "libavif 1.4.2"
-licence = "BSD-2-Clause, with dav1d parts under BSD-2-Clause, iccjpeg under the IJG licence and build scripts under Apache-2.0"
-spdx = "BSD-2-Clause AND IJG AND Apache-2.0"
-accepted = ["IJG"]
-reason = """Permissive licences; the IJG licence asks the documentation to say the software
-is based in part on the work of the Independent JPEG Group."""
-
-[[bundled]]
-package = "pillow"
-component = "libjpeg-turbo 3.2.0"
-licence = "IJG, BSD-3-Clause and Zlib"
-spdx = "IJG AND BSD-3-Clause AND Zlib"
-accepted = ["IJG"]
-reason = """Permissive licences; the IJG licence asks the documentation to say the software
-is based in part on the work of the Independent JPEG Group."""
-
-[[bundled]]
-package = "pillow"
-component = "libpng 1.6.58"
-licence = "PNG Reference Library License version 2"
-spdx = "libpng-2.0"
-accepted = ["libpng-2.0"]
-reason = "A permissive licence; obliges keeping the notice only."
-
-[[bundled]]
-package = "pillow"
-component = "libwebp 1.6.0"
-licence = "BSD-3-Clause"
-spdx = "BSD-3-Clause"
-reason = "An allowed licence."
-
-[[bundled]]
-package = "pillow"
-component = "openjpeg 2.5.4"
-licence = "BSD-2-Clause"
-spdx = "BSD-2-Clause"
-reason = "An allowed licence."
-
-[[bundled]]
-package = "pillow"
-component = "tiff 4.7.2"
-licence = "LibTIFF licence"
-spdx = "libtiff"
-accepted = ["libtiff"]
-reason = "A permissive licence; obliges keeping the notice only."
-
-[[bundled]]
-package = "pillow"
-component = "xz 5.8.4 (liblzma only)"
-licence = "0BSD for liblzma; the XZ command line tools and scripts, which carry GPL and LGPL parts, are not in the wheel"
-spdx = "0BSD"
-reason = "liblzma is under 0BSD, an allowed licence."
-
-[[bundled]]
-package = "pillow"
-component = "zlib-ng 2.3.3"
-licence = "Zlib"
-spdx = "Zlib"
-reason = "An allowed licence."
+package = "citybake-native"
+component = "Microsoft Visual C++ runtime (msvcp140*.dll, from the Shapely and PyArrow wheels)"
+licence = "Microsoft Visual C++ redistributable terms"
+reason = """Redistributable with a program under Microsoft's terms, unmodified; obliges no
+opening of code. Read in LICENSE_win32 of the Shapely wheel."""

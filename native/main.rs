@@ -12,9 +12,9 @@ fn main() {
         }
         Err(e) => {
             if args.debug {
-                eprintln!("citybake-rs: {e:?}");
+                eprintln!("citybake: {e:?}");
             } else {
-                eprintln!("citybake-rs: {e:#}");
+                eprintln!("citybake: {e:#}");
             }
             std::process::exit(1)
         }

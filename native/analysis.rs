@@ -86,7 +86,7 @@ fn attributes(b: &RecordBatch, i: usize, r: &Row, out: &mut String) -> Result<()
             scalar!(UInt8Array);
             scalar!(UInt32Array);
             scalar!(UInt64Array);
-            // A line column stored signed prints its bits unsigned, as the reference reads it.
+            // A line column stored signed prints its bits unsigned.
             if let Some(a) = c.as_any().downcast_ref::<Int64Array>() {
                 write!(out, " {}", a.value(i) as u64)?
             }
@@ -112,7 +112,7 @@ fn attributes(b: &RecordBatch, i: usize, r: &Row, out: &mut String) -> Result<()
 }
 pub fn round(v: f64, n: usize) -> f64 {
     // Scaling first can erase which side of a decimal midpoint the input
-    // occupied. Round the original binary value once, as Python does.
+    // occupied. Round the original binary value once, as Python's `round` does.
     format!("{v:.n$}").parse().unwrap()
 }
 fn add(v: &mut Value, k: &str, n: i64) {
@@ -308,7 +308,7 @@ pub fn inspect(args: &Args, name: &str, cancel: &AtomicBool) -> Result<Value> {
         result["fetch"]["per_type"][kind] =
             json!({"run_seconds":t["run_seconds"],"run_bytes_read":t["run_bytes_read"]});
     }
-    for query in include_str!("../src/citybake_cli/sql/inspect.sql")
+    for query in include_str!("../resources/sql/inspect.sql")
         .split("\n-- name: ")
         .skip(1)
     {

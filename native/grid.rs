@@ -6,13 +6,12 @@ pub type P = [f64; 2];
 pub type Q = [i32; 2];
 pub type Tiles = BTreeMap<Q, Vec<Row>>;
 
-/// |x| and |y| below this keep every product of the cut in 64 bits (`COORDINATE_LIMIT` of the
-/// reference's `citybake.tiles.cut`).
+/// |x| and |y| below this keep every product of the cut in 64 bits.
 pub const COORDINATE_LIMIT: i64 = 1 << 29;
 
-/// Refuse coordinates at or beyond the cut's range before they are cut, as the reference's
-/// `check_coordinates` does: `points` in metres, `scale` units per metre, each value rounded
-/// as `quant` rounds it. Checked before `quant`, which saturates at the range of `i32`.
+/// Refuse coordinates at or beyond the cut's range before they are cut: `points` in metres,
+/// `scale` units per metre, each value rounded as `quant` rounds it. Checked before `quant`,
+/// which saturates at the range of `i32`.
 pub fn check_range(points: impl IntoIterator<Item = P>, scale: f64) -> Result<()> {
     for p in points {
         ensure!(
@@ -72,7 +71,7 @@ pub fn morton(p: Q, o: Q) -> u64 {
     spread(p[0] - o[0]) | spread(p[1] - o[1]) << 1
 }
 
-// WGS84 Krueger coefficients through n^4, as in citybake.projection.
+// WGS84 Krueger coefficients through n^4.
 const B: f64 = 6367449.145823415;
 const E: f64 = 0.08181919084262149;
 const F: [f64; 4] = [
@@ -320,7 +319,7 @@ pub fn grids(area: &Value, s: &Value) -> Result<Vec<(Grid, Vec<Q>)>> {
     }
     let mut out = vec![];
     for (g, shape) in parts {
-        // As the reference's `tiles_of_outline`: the outline cut at the strip's meridians
+        // The outline cut at the strip's meridians
         // first, then points added along its edges, projected, rounded and repaired.
         let mut geom = dense_polygons(&shape)?.transform_xy(|x, y| {
             let [a, b] = quant(g.forward([x, y]), g.unit.recip());
@@ -331,7 +330,7 @@ pub fn grids(area: &Value, s: &Value) -> Result<Vec<(Grid, Vec<Q>)>> {
         }
         let n = g.n as f64;
         let mut tiles = vec![];
-        // As the reference's `tiles_of_units`: a tile whose square's interior meets the
+        // A tile whose square's interior meets the
         // interior of the part (DE-9IM `T********`), a part that rounds to a line included.
         for j in (geom.get_y_min()? / n).floor() as i32..(geom.get_y_max()? / n).ceil() as i32 {
             for i in (geom.get_x_min()? / n).floor() as i32..(geom.get_x_max()? / n).ceil() as i32 {
@@ -343,7 +342,7 @@ pub fn grids(area: &Value, s: &Value) -> Result<Vec<(Grid, Vec<Q>)>> {
                 }
             }
         }
-        // As the reference's `grid_tiles`: a strip whose part of the outline holds no tile
+        // A strip whose part of the outline holds no tile
         // (it rounds to a point or a line on tile edges) is left out.
         if !tiles.is_empty() {
             out.push((g, tiles))
@@ -356,7 +355,7 @@ pub fn grids(area: &Value, s: &Value) -> Result<Vec<(Grid, Vec<Q>)>> {
 }
 
 /// The stop of an area whose outline meets no tile, in either mode; the command puts the
-/// area before it as the reference does ("area <name>: its outline meets no tile").
+/// area before it ("area <name>: its outline meets no tile").
 #[derive(Debug)]
 pub struct NoTile;
 impl std::fmt::Display for NoTile {

@@ -36,8 +36,9 @@ standard error and exit with code 2.
 ### Requirement: Errors become one message
 
 An error raised by one of the project's libraries SHALL be printed as one line naming
-what failed, without a traceback, and the command SHALL exit with code 1. With
-`--debug` the full traceback SHALL be printed as well.
+what failed, after the prefix `citybake: `, and the command SHALL exit with code 1. With
+`--debug` the error's whole chain SHALL be printed as well, and its backtrace when
+`RUST_BACKTRACE=1` is set.
 
 #### Scenario: Library error without debug
 
@@ -48,7 +49,7 @@ what failed, without a traceback, and the command SHALL exit with code 1. With
 #### Scenario: Library error with debug
 
 - **WHEN** the same failure happens with `--debug`
-- **THEN** the traceback is printed as well and the exit code is still 1
+- **THEN** the error's chain is printed as well and the exit code is still 1
 
 ### Requirement: Output folder apart from the raw data
 
@@ -71,13 +72,3 @@ every command SHALL write what it wrote before this change, where it wrote it.
   graph on
 - **THEN** the strips are written to `data/baked-graph/grid/`, and the strips in
   `data/baked/grid/` are neither read nor changed
-
-### Requirement: Run as a module
-
-`python -m citybake_cli` SHALL run the command line as `citybake` runs it, with the same
-arguments, output and exit codes.
-
-#### Scenario: Version through the module
-
-- **WHEN** `python -m citybake_cli --version` is run
-- **THEN** it prints what `citybake --version` prints and exits with code 0

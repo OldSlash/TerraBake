@@ -10,7 +10,7 @@ const M_LON = 90500
 
 test('same place as the bake: the inverse at the corners of Tokyo\'s box within 1 mm', () => {
   const inverse = inverseOf(TOKYO)
-  // printed by citybake.projection.TransverseMercator(139.753, 35.685).inverse on 2026-11-28
+  // the bake's inverse transverse Mercator of origin (139.753, 35.685), recorded on 2026-11-28
   const corners = [
     [-5000, -5000, 139.69779516809263, 35.63992312453977],
     [5000, -5000, 139.80820483190735, 35.63992312453977],

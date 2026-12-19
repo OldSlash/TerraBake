@@ -712,7 +712,7 @@ test('golden tile with anchors: each cut end off the ground gets its three integ
   assert.deepEqual(segments.anchorless, [false, false, false, false, true])
 })
 
-test('every refusal of anchorless_rows, as the Python reader gives it', () => {
+test('every refusal of anchorless_rows, as the native reader gives it', () => {
   const shape = v => anchorlessRowsError({ anchorless_rows: v })
   assert.equal(anchorlessRowsError({}), null)
   assert.equal(shape([4]), null)
@@ -742,7 +742,7 @@ for (const [variant, message] of Object.entries(ANCHOR_VARIANTS)) {
   })
 }
 
-test('every refusal of cut_anchors, as the Python reader gives it', () => {
+test('every refusal of cut_anchors, as the native reader gives it', () => {
   const values = [300, -30, 0, 547, 30, 40, 300, 0, 30, -1, 0, 0]
   const shape = v => cutAnchorsError({ cut_anchors: v })
   assert.equal(cutAnchorsError({}), null)

@@ -142,8 +142,8 @@ read SHALL apply the checks of the header and of the layers it returns.
 #### Scenario: Damaged files of the repository
 
 - **WHEN** each file of `testdata/damaged` is read in full by the native reader
-- **THEN** it fails for every file the reference reader fails for, and reads every file the
-  reference reader reads
+- **THEN** it fails for every file the JavaScript reader fails for, with an error naming
+  what is wrong, and reads every file the JavaScript reader reads
 
 #### Scenario: One cut end too few
 
@@ -226,16 +226,17 @@ limit on running jobs.
 ### Requirement: Native reader reads signed line columns and empty groups
 
 The native reader SHALL read a city file whose `line_key` or `piece_start_dm` column is
-stored as signed integers, and one holding a row group of 0 rows, as the reference reader
-does, and SHALL give the reference's dump for them.
+stored as signed integers of the same width, and one holding a row group of 0 rows, and
+SHALL give for them the dump committed beside the fixture.
 
 #### Scenario: Line key stored signed
 
 - **WHEN** a tile whose `line_key` column is a signed 64-bit integer is dumped by the native
   baker
-- **THEN** the dump equals that of the reference reader
+- **THEN** the dump equals `testdata/reader/signed_lines.dump`
 
 #### Scenario: Group of no rows
 
 - **WHEN** a city file holds a row group of 0 rows among its groups
-- **THEN** both readers read it and their dumps are equal
+- **THEN** the native and JavaScript readers read it, and their dumps equal
+  `testdata/reader/empty_group.dump`

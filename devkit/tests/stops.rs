@@ -533,7 +533,7 @@ fn terrain() -> Result<()> {
     let e = stop(&c, &filled(&c, &def, 4))?;
     assert_eq!(
         e,
-        "area tiny-tokyo: no city tiles and no joined city file in @/baked; the terrain bake takes the anchors of the city files: run `citybake-rs bake tiny-tokyo` first"
+        "area tiny-tokyo: no city tiles and no joined city file in @/baked; the terrain bake takes the anchors of the city files: run `citybake bake tiny-tokyo` first"
     );
     nothing_written(&c.path("baked"))?;
     let (c, _server, def) = steps("terrain-png", 2)?;

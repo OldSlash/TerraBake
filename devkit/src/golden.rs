@@ -1445,16 +1445,6 @@ pub fn settings_description(root: &Path) -> Result<Vec<u8>> {
             }
         }
     }
-    // The viewer's fixture keeps the help of the run options it was written with.
-    for (step, name, help) in OPTION_HELP {
-        if let Some(Ordered::List(options)) = d.get_mut("options").and_then(|o| o.get_mut(step)) {
-            for o in options {
-                if o.get("name").and_then(Ordered::as_str) == Some(name) {
-                    o.set("help", Ordered::Text(help.to_owned()));
-                }
-            }
-        }
-    }
     let steps = citybake_native::dev::STEPS
         .iter()
         .map(|s| Ordered::Text((*s).to_owned()))
@@ -1462,25 +1452,6 @@ pub fn settings_description(root: &Path) -> Result<Vec<u8>> {
     d.set("steps", Ordered::List(steps));
     d.pretty()
 }
-
-/// The help of the run options as the committed fixture of the viewer's tests holds it.
-const OPTION_HELP: [(&str, &str, &str); 3] = [
-    (
-        "bake",
-        "workers",
-        "chunks baked at once in separate processes; the files do not change",
-    ),
-    (
-        "bake",
-        "trace_memory",
-        "trace Python's allocations for the report (several times slower)",
-    ),
-    (
-        "join",
-        "trace_memory",
-        "trace Python's allocations for the report (several times slower)",
-    ),
-];
 
 // ------------------------------------------------------------------------- all fixtures
 

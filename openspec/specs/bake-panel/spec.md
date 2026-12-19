@@ -16,7 +16,8 @@ panel, and `?bake=1` SHALL show a message that baking needs `citybake serve`.
 
 #### Scenario: Served by the standard server
 
-- **WHEN** the repository is served by `python -m http.server` and the viewer is opened
+- **WHEN** the repository is served by a static file server without `/api/` and the viewer
+  is opened
 - **THEN** the folder list shows no bake button, and `?bake=1` shows the message naming
   `citybake serve`
 

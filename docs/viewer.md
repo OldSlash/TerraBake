@@ -1,8 +1,8 @@
 # The viewer
 
-A separate part in `viewer/` that imports nothing from `src/`, has no build step and no
-package installation, and runs from any static web server (`python -m http.server` at
-the repository root): it is static files with vendored libraries and an import map
+A separate part in `viewer/` that imports nothing from the crates, has no build step and no
+package installation, and runs from any static web server (`citybake serve` at the
+repository root, or any server without `/api/`): it is static files with vendored libraries and an import map
 (`index.html` maps `three` to `vendor/three/three.module.js`), no bundler, so nothing is
 installed or built. Libraries are copied into `viewer/vendor/` with their licence and a
 `source.json` (name, version, source, integrity, changes): hyparquet 1.33.1 (Parquet),
@@ -193,8 +193,8 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
     tilt; with terrain the target stands on the ground under it.
 
 - `folders.js`: the folder list, pure functions tested under Node. A folder is read from
-  the listing its server answers with (an HTML page with one link per entry, as Python's
-  `http.server` writes it; `readListing`): the `href` of every `<a>`, decoded, counts when
+  the listing its server answers with (an HTML page with one link per entry, as
+  `citybake serve` and static file servers write it; `readListing`): the `href` of every `<a>`, decoded, counts when
   it names something directly inside the folder (no other `/`, no `?`, `#` or `:`, not
   starting with a dot); a trailing `/` makes a folder, `.city.parquet` a map, and
   `<name>.terrain.parquet` marks the map `<name>` as having terrain (a tile set whose
@@ -217,7 +217,7 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
   list sets it to `list` (and `window.viewerState.list` to the folder, its folders and
   its maps). `window.viewerState` also holds the counters, the WebGL renderer, the camera
   and the file's SHA-256.
-- `views.json`: the named views of every area, written by `tools/find_views.py` from the
+- `views.json`: the named views of every area, written by `citybake-dev views` from the
   fetched data. Each area has an `overview` (aimed at the area's anchor from 1.25 times
   its diagonal, heading 315°, that is from the south-east, at a 45° tilt) and one view per
   landmark of its checklist. A landmark is found by its exact primary or English name
@@ -258,7 +258,7 @@ file's polygons, and the draw calls are compared from `shots.json`. `--tiles` ad
 `&tiles=1`.
 
 The views include one corner view per landmark that crosses a tile border
-(`tools/find_views.py`: the landmark's crossings with the 1 km grid lines within 1.5 km of
+(`citybake-dev views`: the landmark's crossings with the 1 km grid lines within 1.5 km of
 a reference point, the one with most others within 250 m, aimed at the nearest tile corner
 four of the area's tiles share, from 600 m at a tilt of 55°, heading 30°): Tokyo
 `seam-expressway`, Boston `seam-river` and `seam-harbour`, Bangkok and Osaka `seam-river`,

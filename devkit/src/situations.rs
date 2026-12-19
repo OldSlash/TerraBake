@@ -2,8 +2,7 @@
 //! rows lies in an area of its own (point mode, tiles of 1 km), far enough from the others
 //! that no rule of one group reaches another; inside a group each situation has its own spot,
 //! its rows named `<situation>-<role>` and its connectors prefixed the same way, so that no
-//! two situations meet. `acceptance.md` lists, per layer module of the former Python suite,
-//! each situation beside the rows that hold it.
+//! two situations meet.
 use crate::{
     cases::Def,
     files::py_json,
@@ -1334,8 +1333,7 @@ fn heights(g: &mut Group) {
         e.clone(),
     );
     s(g, "h29");
-    // a wiggling line with a bridge over some of its vertices, as the random lines of the
-    // Python suite give it
+    // a wiggling line with a bridge over some of its vertices
     let wiggle: Vec<(f64, f64)> = (0..12)
         .map(|k| {
             (

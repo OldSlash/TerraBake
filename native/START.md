@@ -3,7 +3,7 @@
 Extract the entire ZIP to a writable folder. Double-click **WorldMaps.exe**
 once. Keep **runtime** beside it. The Rust application opens the map in
 its own window using the installed Microsoft WebView2 Runtime. It needs
-no terminal, Python or Node. Keep it open during a bake. Closing cancels
+no terminal or Node. Keep it open during a bake. Closing cancels
 pending work and preserves published tiles.
 
 ## Bake an area

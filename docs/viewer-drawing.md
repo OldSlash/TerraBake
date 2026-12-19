@@ -229,8 +229,8 @@ triangles at 1 frame per second (measured on this machine).
   Ground markings lie on the level roads with their pulls. View targets lie on the
   ground. The terrain's credit is in the terrain file and its notice, not on the page.
 - Road and rail bodies are lifted by a base per vertex (`segmentBases`). Anchors lie on
-  the ground, by the format's rule (`groundAnchors`, the bake's `ground_anchors` in
-  `citybake.tiles.seams`, both tested on `testdata/anchors/lines.json`): vertices at
+  the ground, by the format's rule (`groundAnchors`, and the bake's in `native/lines.rs`,
+  both tested on `testdata/anchors/lines.json`): vertices at
   height 0 in the file, tunnel mouths (where a tunnel edge meets one that is not), and a
   part's first and last vertex unless they lie inside a tunnel, because a line cut at the
   map's box inside a tunnel ends on the hill above it (Kobe's Shinkansen, tunnel to

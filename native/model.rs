@@ -74,14 +74,14 @@ pub fn credit(release: &str, names: &BTreeSet<String>) -> String {
 pub fn ordered(names: &BTreeSet<String>) -> Vec<&String> {
     let mut names = names.iter().collect::<Vec<_>>();
     names.sort_by_key(|n| {
-        include_str!("../src/citybake_cli/attribution.toml")
+        include_str!("../resources/attribution.toml")
             .find(&format!("[datasets.\"{n}\"]"))
             .unwrap_or(usize::MAX)
     });
     names
 }
 pub static CREDITS: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
-    toml::from_str(include_str!("../src/citybake_cli/attribution.toml")).unwrap()
+    toml::from_str(include_str!("../resources/attribution.toml")).unwrap()
 });
 pub static CLASSES: std::sync::LazyLock<Value> =
     std::sync::LazyLock::new(|| serde_json::from_str(include_str!("classes.json")).unwrap());

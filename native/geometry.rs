@@ -26,8 +26,8 @@ pub fn parts(g: &impl Geom, ty: G) -> Result<Vec<Geometry>> {
     Ok(out)
 }
 /// The WGS84 length in metres of the edge a-b (degrees), from the ellipsoid's radii of
-/// curvature at its middle latitude, with the reference's `spans.edge_lengths` operations
-/// in their order, so that it is the same to the last bit.
+/// curvature at its middle latitude, with its operations in a fixed order, so that it is the
+/// same to the last bit.
 pub fn distance(a: P, b: P) -> f64 {
     const DEGREE: f64 = 0.017453292519943295;
     const A: f64 = 6378137.0;
@@ -77,7 +77,7 @@ pub fn projected(
     Ok(projected_counted(shape, g, min_area, min_hole, repair)?.0)
 }
 /// As `projected`, with the holes closed for being smaller than `min_hole` and whether the
-/// polygon was repaired, as the reference's figures count them.
+/// polygon was repaired, as the figures count them.
 pub fn projected_counted(
     shape: &Geometry,
     g: &Grid,
@@ -110,7 +110,7 @@ pub fn projected_counted(
     if area < min_area {
         return Ok((vec![], 0, false));
     }
-    // The reference never repairs a building, whatever its least area.
+    // A building is never repaired, whatever its least area.
     if repair && min_area <= 0. && !polys.is_empty() {
         let shape = if polys.len() == 1 {
             polys.pop().unwrap()
@@ -530,7 +530,7 @@ impl Areas {
                     p,
                     r.id.clone(),
                     (r.sources.clone(), r.no_first_dataset),
-                    // Python concatenates per-type ID-sorted inputs in this order.
+                    // The per-type ID-sorted inputs are concatenated in this order.
                     match source_type {
                         "land_use" => 0,
                         "land" => 1,
@@ -549,7 +549,7 @@ impl Areas {
         stats: &mut report::Chunk,
     ) -> Result<()> {
         // the polygon figures of one tile and layer, counted when the layer has a polygon
-        // in the tile, as the reference counts them
+        // in the tile
         let mut here: Option<((Q, i8), report::PolygonTiles, bool)> = None;
         let settle = |here: &mut Option<((Q, i8), report::PolygonTiles, bool)>,
                       stats: &mut report::Chunk| {

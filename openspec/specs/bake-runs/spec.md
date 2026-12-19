@@ -23,17 +23,17 @@ preset or none; changes on top of it; command options; and an output folder unde
 
 ### Requirement: Steps are the commands themselves
 
-Each step of each area SHALL be one `citybake` command run as a child process with the
-server's own Python interpreter, with the run's settings files, the area's folder, the
-output folder and the options, so that typing the recorded command gives the same result.
+Each step of each area SHALL run the `citybake` command the run records, with the run's
+settings files, the area's folder, the output folder and the options, so that typing the
+recorded command gives the same result.
 
 #### Scenario: Same bytes as typed by hand
 
 - **WHEN** Tokyo is run through the server with the steps `bake` and `join`, the shipped
   settings and the output folder `data/baked-api/`, and the same commands are typed by hand
   into `data/baked/`
-- **THEN** `tools/compare_bakes.py` finds every file of the set and the joined file equal
-  by SHA-256 (reports without their run figures)
+- **THEN** `citybake-dev compare` finds every file of the set and the joined file equal by
+  SHA-256 (reports without their run figures)
 
 #### Scenario: Grid mode with a preset
 

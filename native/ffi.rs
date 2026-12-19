@@ -10,7 +10,7 @@ pub extern "C" fn cb_abi_version() -> u32 {
 fn execute(input: Vec<u8>, cancel: &AtomicBool) -> Result<Vec<u8>> {
     check(cancel)?;
     let args = std::str::from_utf8(&input)?.split_terminator('\0');
-    let parsed = Args::try_parse_from(std::iter::once("citybake-rs").chain(args))
+    let parsed = Args::try_parse_from(std::iter::once("citybake").chain(args))
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
     run(&parsed, cancel)
 }

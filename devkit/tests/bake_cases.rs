@@ -13,7 +13,7 @@ use citybake_devkit::{
 };
 use std::{collections::BTreeMap, fs, path::Path, sync::Mutex};
 
-/// The checks a case's Python test made beyond its files.
+/// The checks of a case beyond its files.
 fn checks(name: &str, case: &Case) -> Result<()> {
     let baked = case.path("baked");
     match name {
