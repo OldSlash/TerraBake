@@ -1,19 +1,25 @@
 """Small, offline end-to-end test. Run after building the release CLI; cases named after the
 executable run alone (without the golden and synthetic join checks of `verify`)."""
 
+import hashlib
 import json
+import os
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import numpy as np
+import pyarrow as pa
 import pyarrow.parquet as pq
 from byte_parity import compare_files
 from compare import compare
-from shapely import MultiLineString
+from shapely import MultiLineString, MultiPolygon, Polygon
 
 from citybake.errors import CitybakeError
+from citybake.tiles.grid import grid_tiles
+from citybake_cli.areas import area_from_mapping
 from citybake_cli.errors import CliError
 from citybake_cli.join import join_area
 from citymap import read_city
@@ -809,13 +815,211 @@ SEGMENT_CASES = (light_deck, low_bridge_zero, two_parts, three_numbers, links, l
 SEGMENT_CASES += (small_loop,)
 
 
+def layers_paired(exe, root, name, rows, tables=None):
+    """Bake `rows` with both bakers, `tables` over the shipped settings; both bake and every
+    file but the reports is equal."""
+    py, rs, error, native = paired(exe, root, name, rows, tables or {})
+    assert error is None and native.returncode == 0, (error, native.stderr.decode())
+    print(f"{name}: files equal:", compare_files(py, rs))
+
+
+def crossing_markings(exe, root):
+    """A crossing marked `dashes:x` (the reference's "other"), one marked `yes:left` (also
+    "other") and one whose `crossing` is not listed beside a `crossing_ref` of zebra (the
+    reference's "unknown"): both bakers write the same markings."""
+    p = fixture.Place()
+
+    def crossing(identifier, x, tags):
+        return {
+            "id": identifier,
+            "geometry": p.point(x, 300),
+            "subtype": "transportation",
+            "class": "crossing",
+            "source_tags": tags,
+            "sources": fixture.source(record=identifier),
+        }
+
+    rows = {
+        "infrastructure": [
+            crossing("c-dashes", 100, {"crossing:markings": "dashes:x"}),
+            crossing("c-yes", 200, {"crossing:markings": "yes:left"}),
+            crossing("c-informal", 300, {"crossing": "informal", "crossing_ref": "zebra"}),
+        ]
+    }
+    layers_paired(exe, root, "markings", rows)
+
+
+def first_dataset(exe, root):
+    """A building whose first source entry names no dataset, its second OpenStreetMap: both
+    bakers write the same sources file."""
+    p = fixture.Place()
+    entries = [{**fixture.source(record="b-first")[0], "dataset": None}]
+    entries += fixture.source(record="b-first")
+    rows = {
+        "building": [{"id": "b-first", "geometry": p.rect(100, 100, 120, 120), "sources": entries}]
+    }
+    layers_paired(exe, root, "firstset", rows)
+
+
+def piece_distances(exe, root):
+    """A wall and a river of three parts, the second 50 m off the line and going 0.36 m out and
+    back (simplification leaves one point of it, so the bake drops it), cut at the tile border
+    x = 0 in their third part: the pieces start at the same distances in both bakers' tiles."""
+    p = fixture.Place()
+
+    def three(y):
+        return MultiLineString(
+            [
+                p.line((-900, y), (-600, y)),
+                p.line((-500, y + 50), (-499.7, y + 50.2), (-500, y + 50)),
+                p.line((-400, y), (400, y + 30)),
+            ]
+        )
+
+    rows = {
+        "infrastructure": [
+            {
+                "id": "i-wall3",
+                "geometry": three(-500),
+                "subtype": "barrier",
+                "class": "wall",
+                "sources": fixture.source(record="i-wall3"),
+            }
+        ],
+        "water": [
+            {
+                "id": "w-river3",
+                "geometry": three(-700),
+                "subtype": "river",
+                "class": "river",
+                "sources": fixture.source(record="w-river3"),
+            }
+        ],
+    }
+    layers_paired(exe, root, "pieces", rows)
+
+
+def bowtie_building(exe, root):
+    """A building whose outline crosses itself, baked with `min_area_m2 = 0`: both bakers
+    treat it alike."""
+    p = fixture.Place()
+    ring = [p.at(100, 100), p.at(130, 130), p.at(130, 100), p.at(100, 130), p.at(100, 100)]
+    rows = {
+        "building": [
+            {"id": "b-bowtie", "geometry": Polygon(ring), "sources": fixture.source(record="b-bt")},
+            {"id": "b-plain", "geometry": p.rect(200, 100, 220, 120), "sources": fixture.source()},
+        ]
+    }
+    layers_paired(exe, root, "bowtie", rows, {"buildings": {"min_area_m2": 0}})
+
+
+def split_part(exe, root):
+    """A building of two parts, one of them 30 x 10 m with a notch from the north whose tip
+    stops 0.15 m above a dip of 0.25 m in the south side: simplification at 0.3 m drops the
+    dip, the notch then crosses the south side and the part splits in two. Both bakers write
+    the same building."""
+    p = fixture.Place()
+    notch = [(100, 100.5), (115, 100.25), (130, 100.5), (130, 110), (115.5, 110)]
+    notch += [(115, 100.4), (114.5, 110), (100, 110), (100, 100.5)]
+    dumbbell = Polygon([p.at(x, y) for x, y in notch])
+    shape = MultiPolygon([p.rect(200, 100, 220, 120), dumbbell])
+    rows = {"building": [{"id": "b-neck", "geometry": shape, "sources": fixture.source()}]}
+    layers_paired(exe, root, "split", rows)
+
+
+def native_tiles(root, runs):
+    """The tiles the native baker lists (its `grids`, through the ignored test
+    `outline_tiles`) for each `{"key", "area", "settings"}` of `runs`, in their order."""
+    request, listing = root / "areas.json", root / "area-tiles.json"
+    request.write_text(json.dumps(runs), encoding="utf8")
+    env = {**os.environ, "CITYBAKE_OUTLINE_AREA": str(request)}
+    env["CITYBAKE_OUTLINE_TILES"] = str(listing)
+    cargo = ["cargo", "test", "--locked", "--release", "--lib", "outline_tiles", "--"]
+    subprocess.run([*cargo, "--ignored", "--exact", "tests::outline_tiles"], check=True, env=env)
+    found = json.loads(listing.read_text(encoding="utf8"))
+    return [found[run["key"]] for run in runs]
+
+
+def outline_across_strips(exe, root):
+    """An outline 1 000 km from south to north (40° to 49° N) across strips 8, 9 and 10: the
+    tiles the reference lists for it (`grid_tiles`) and those the native baker lists (its
+    `grids`, through the ignored test `outline_tiles`) per strip, and the tiles that differ."""
+    ring = [[8.9, 40.0], [10.1, 40.0], [10.1, 49.0], [8.9, 49.0]]
+    shipped = fixture.shipped_settings()
+    outline = area_from_mapping("long", {"name": "long", "polygon": ring}).outline()
+    reference = {
+        int(g.strip): set(ts) for g, ts in grid_tiles(outline, shipped.tiles.size_m, shipped.unit_m)
+    }
+    settings = tomllib.loads((ROOT / "bake.toml").read_text(encoding="utf8"))
+    settings["tiles"]["mode"] = "grid"
+    [listing] = native_tiles(
+        root, [{"key": "long", "area": {"polygon": ring}, "settings": settings}]
+    )
+    native = {e["strip"]: {tuple(t) for t in e["tiles"]} for e in listing}
+    print("outline across strips, tiles per strip:")
+    for strip in sorted(reference.keys() | native.keys()):
+        ref, nat = reference.get(strip, set()), native.get(strip, set())
+        print(f"  strip {strip}: reference {len(ref)}, native {len(nat)}")
+        print(f"    reference only: {sorted(ref - nat)}")
+        print(f"    native only: {sorted(nat - ref)}")
+    assert reference == native
+
+
+def large_text(exe, root):
+    """A raw building file whose `class` is large UTF-8 text: the native bake stops naming
+    `building.parquet` and `class`, and writes nothing."""
+    p = fixture.Place()
+    rows = {
+        "building": [
+            {
+                "id": "b-class",
+                "geometry": p.rect(100, 100, 120, 120),
+                "class": "house",
+                "sources": fixture.source(),
+            }
+        ]
+    }
+    area = fixture.area("large", fixture.TOKYO, 4000.0)
+    data = fixture.fetched(root / "large", [area], rows)
+    areas = fixture.write_area(
+        root / "large" / "areas",
+        "large",
+        f"anchor = {json.dumps(fixture.TOKYO)}\nsize_m = [4000, 4000]\n",
+    )
+    [path] = (data / "raw" / "large").rglob("building.parquet")
+    table = pq.read_table(path)
+    at = table.schema.get_field_index("class")
+    column = table["class"].cast(pa.large_string())
+    pq.write_table(table.set_column(at, pa.field("class", pa.large_string()), column), path)
+    manifest = path.parent / "manifest.json"
+    meta = json.loads(manifest.read_text(encoding="utf8"))
+    meta["types"]["building"]["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    meta["types"]["building"]["file_bytes"] = path.stat().st_size
+    manifest.write_text(json.dumps(meta, indent=2), encoding="utf8")
+    baked = root / "large" / "native"
+    args = ["--data-dir", data, "--areas-dir", areas, "--baked-dir", baked]
+    native = subprocess.run(
+        [exe, "bake", "large", "--settings", ROOT / "bake.toml", *args], capture_output=True
+    )
+    message = native.stderr.decode()
+    written = [f for f in baked.rglob("*") if f.is_file()] if baked.exists() else []
+    print("large text class: exit", native.returncode, "message:", message.strip())
+    print("large text class: files written", len(written))
+    assert native.returncode != 0 and "building.parquet" in message and "class" in message
+    assert not any(f.name.endswith((".city.parquet", ".sources.parquet")) for f in written)
+
+
+LAYER_CASES = (crossing_markings, first_dataset, piece_distances, bowtie_building, split_part)
+LAYER_CASES += (outline_across_strips, large_text)
+
+
 if __name__ == "__main__":
     named = sys.argv[2:]
     if not named:
         with TemporaryDirectory(dir=ROOT / "target") as folder:
             verify(Path(sys.argv[1]).resolve(), Path(folder))
     cases = (wide_chunk, infrastructure_order, coordinate_range, edges_along_one_line)
-    cases += JOIN_CASES + SEGMENT_CASES
+    cases += JOIN_CASES + SEGMENT_CASES + LAYER_CASES
     for case in [c for c in cases if c.__name__ in named] if named else cases:
         with TemporaryDirectory(dir=ROOT / "target") as folder:
             case(Path(sys.argv[1]).resolve(), Path(folder))

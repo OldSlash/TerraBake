@@ -68,6 +68,7 @@ pub fn projected(
     g: &Grid,
     min_area: f64,
     min_hole: f64,
+    repair: bool,
 ) -> Result<Vec<Geometry>> {
     let mut polys = vec![];
     let mut area = 0.;
@@ -92,7 +93,8 @@ pub fn projected(
     if area < min_area {
         return Ok(vec![]);
     }
-    if min_area <= 0. && !polys.is_empty() {
+    // The reference never repairs a building, whatever its least area.
+    if repair && min_area <= 0. && !polys.is_empty() {
         let shape = if polys.len() == 1 {
             polys.pop().unwrap()
         } else {
@@ -397,7 +399,12 @@ pub(super) fn twice_area(ring: &[Q]) -> i128 {
         .abs()
 }
 
-type Piece = (Geometry, std::sync::Arc<str>, std::sync::Arc<[String]>, u8);
+type Piece = (
+    Geometry,
+    std::sync::Arc<str>,
+    (std::sync::Arc<[String]>, bool),
+    u8,
+);
 #[derive(Default)]
 pub struct Areas(BTreeMap<(Q, i8, i16), Vec<Piece>>);
 impl Areas {
@@ -482,7 +489,7 @@ impl Areas {
                 self.0.entry((t, r.layer, r.kind)).or_default().push((
                     p,
                     r.id.clone(),
-                    r.sources.clone(),
+                    (r.sources.clone(), r.no_first_dataset),
                     // Python concatenates per-type ID-sorted inputs in this order.
                     match source_type {
                         "land_use" => 0,
@@ -568,9 +575,10 @@ impl Areas {
                 }
                 let standing = *owners.iter().min_by_key(|&&j| &ids[j].0).unwrap();
                 let id = ids[standing].0.clone();
-                let mut sources = ids[standing].1.to_vec();
+                let (named, no_first_dataset) = &ids[standing].1;
+                let mut sources = named.to_vec();
                 for &j in &owners {
-                    for d in &*ids[j].1 {
+                    for d in &*ids[j].1.0 {
                         if !sources.contains(d) {
                             sources.push(d.clone());
                         }
@@ -586,6 +594,7 @@ impl Areas {
                         kind,
                         id,
                         sources: sources.into(),
+                        no_first_dataset: *no_first_dataset,
                         parts,
                         ..Row::default()
                     });

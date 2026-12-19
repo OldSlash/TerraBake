@@ -220,6 +220,24 @@ pub fn polygon(mut a: Vec<P>) -> Result<Geometry> {
         vec![],
     )?)
 }
+/// Polygons in degrees with points added along their edges (`geometry::dense`, ring by ring).
+fn dense_polygons(shape: &Geometry) -> Result<Geometry> {
+    let ring = |pts: Vec<P>| -> Result<Geometry> {
+        Ok(Geometry::create_linear_ring(CoordSeq::new_from_vec(
+            &geometry::dense(&pts),
+        )?)?)
+    };
+    let mut out = vec![];
+    for p in geometry::parts(shape, geos::GeometryTypes::Polygon)? {
+        let shell = ring(geometry::coords(&p.get_exterior_ring()?)?)?;
+        let mut holes = vec![];
+        for i in 0..p.get_num_interior_rings()? {
+            holes.push(ring(geometry::coords(&p.get_interior_ring_n(i)?)?)?);
+        }
+        out.push(Geometry::create_polygon(shell, holes)?);
+    }
+    Ok(Geometry::create_multipolygon(out)?)
+}
 pub fn grids(area: &Value, s: &Value) -> Result<Vec<(Grid, Vec<Q>)>> {
     let mode = s["tiles"]["mode"].as_str().context("tiles.mode")?;
     ensure!(matches!(mode, "point" | "grid"), "invalid tile mode");
@@ -280,7 +298,7 @@ pub fn grids(area: &Value, s: &Value) -> Result<Vec<(Grid, Vec<Q>)>> {
     if ring.first() != ring.last() {
         ring.push(ring[0]);
     }
-    let outline = polygon(geometry::dense(&ring))?;
+    let outline = polygon(ring)?;
     ensure!(outline.is_valid()?, "invalid outline");
     let mut parts = vec![];
     if mode == "point" {
@@ -302,10 +320,15 @@ pub fn grids(area: &Value, s: &Value) -> Result<Vec<(Grid, Vec<Q>)>> {
     }
     let mut out = vec![];
     for (g, shape) in parts {
-        let geom = shape.transform_xy(|x, y| {
+        // As the reference's `tiles_of_outline`: the outline cut at the strip's meridians
+        // first, then points added along its edges, projected, rounded and repaired.
+        let mut geom = dense_polygons(&shape)?.transform_xy(|x, y| {
             let [a, b] = quant(g.forward([x, y]), g.unit.recip());
             Ok::<_, geos::Error>((a as f64, b as f64))
         })?;
+        if !geom.is_valid()? {
+            geom = geom.make_valid()?;
+        }
         let n = g.n as f64;
         let mut tiles = vec![];
         for j in (geom.get_y_min()? / n).floor() as i32..(geom.get_y_max()? / n).ceil() as i32 {

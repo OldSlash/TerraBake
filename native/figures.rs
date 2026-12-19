@@ -127,7 +127,7 @@ impl Plane {
             } else {
                 valid
             };
-            shapes.extend(geometry::projected(&a, &self.grid, 0., 0.)?);
+            shapes.extend(geometry::projected(&a, &self.grid, 0., 0., true)?);
         }
         Ok((
             count,
@@ -289,7 +289,7 @@ impl Plane {
         let castles_sql = "SELECT coalesce(names.primary,'(no name)') AS label,subtype,class,hex(geometry_wkb) AS shape FROM land_use WHERE source_tags['historic']='castle' ORDER BY id";
         for r in db.rows(castles_sql)? {
             let g = geom(&r["shape"])?.make_valid()?.intersection(&self.rect)?;
-            let polygons = geometry::projected(&g, &self.grid, 0., 0.)?;
+            let polygons = geometry::projected(&g, &self.grid, 0., 0., true)?;
             castles.push(json!({"name":r["label"],"subtype":r["subtype"],"class":r["class"],"km2_in_box":km(&Geometry::create_geometry_collection(polygons)?.unary_union()?)?}))
         }
         out["castle_areas"] = json!(castles);
@@ -307,7 +307,7 @@ pub fn measure(db: &Db, dir: &Path, result: &mut Value, cancel: &AtomicBool) -> 
         &toml::from_str(include_str!("../bake.toml"))?,
     )?;
     let rect = Geometry::create_rectangle(w, s, e, n)?;
-    let boundary = geometry::projected(&rect, &grid, 0., 0.)?
+    let boundary = geometry::projected(&rect, &grid, 0., 0., true)?
         .pop()
         .context("bad region")?;
     let plane = Plane {

@@ -124,9 +124,10 @@ pub(super) fn scan_source_file(
                     names.swap(0, pos);
                 }
                 row.sources = names.into();
+                row.no_first_dataset = pos.is_none();
             } else {
                 for (index, name) in names.enumerate() {
-                    observe(layer as i8, name, index == pos.unwrap_or(0));
+                    observe(layer as i8, name, pos == Some(index));
                 }
             }
             off += 1;
@@ -308,7 +309,9 @@ fn polygons(src: Vec<Piece>, n: i32) -> Result<Vec<Piece>> {
             .flat_map(|(_, r)| r.sources.iter().cloned())
             .collect::<BTreeSet<_>>();
         let mut sources = Vec::with_capacity(names.len());
-        if let Some(name) = row.sources.first() {
+        if !row.no_first_dataset
+            && let Some(name) = row.sources.first()
+        {
             sources.push(names.take(name).unwrap());
         }
         sources.extend(names);

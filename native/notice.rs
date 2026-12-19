@@ -84,7 +84,7 @@ impl Counts {
 
     pub fn add(&mut self, row: &Row) {
         for (i, name) in row.sources.iter().enumerate() {
-            self.observe(row.layer, name, i == 0);
+            self.observe(row.layer, name, i == 0 && !row.no_first_dataset);
         }
     }
 }
