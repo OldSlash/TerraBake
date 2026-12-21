@@ -23,34 +23,88 @@ pub fn world_file(root: &Path, path: &Path, changes: &[(&str, &str, Value)]) -> 
 
 /// A FeatureCollection of boxes with their properties, as Python's `json.dumps` writes it.
 fn collection(features: &[([f64; 4], Value)]) -> Result<String> {
-    let list: Vec<Value> = features
+    let list: Vec<(&str, Value, Value)> = features
         .iter()
         .map(|([w, s, e, n], props)| {
             // a box counter-clockwise from its south-east corner
-            json!({
-                "type": "Feature",
-                "properties": props,
-                "geometry": {"type": "Polygon", "coordinates": [[[e, s], [e, n], [w, n], [w, s], [e, s]]]},
-            })
+            (
+                "Polygon",
+                json!([[[e, s], [e, n], [w, n], [w, s], [e, s]]]),
+                props.clone(),
+            )
         })
         .collect();
-    let v = json!({"type": "FeatureCollection", "features": list});
-    // Python keeps the keys in the order given; these are written in that order by hand
+    geometries(&list)
+}
+
+/// A FeatureCollection of geometries (type, coordinates) with their properties, keys in the
+/// order `json.dumps` keeps them.
+fn geometries(features: &[(&str, Value, Value)]) -> Result<String> {
     let mut text = String::from("{\"type\": \"FeatureCollection\", \"features\": [");
-    for (n, f) in v["features"].as_array().unwrap().iter().enumerate() {
+    for (n, (kind, coordinates, props)) in features.iter().enumerate() {
         if n > 0 {
             text.push_str(", ");
         }
         text.push_str("{\"type\": \"Feature\", \"properties\": ");
-        text.push_str(&citybake_native::dev::canonical_header(&f["properties"])?);
-        text.push_str(", \"geometry\": {\"type\": \"Polygon\", \"coordinates\": ");
-        text.push_str(&citybake_native::dev::canonical_header(
-            &f["geometry"]["coordinates"],
-        )?);
+        text.push_str(&citybake_native::dev::canonical_header(props)?);
+        text.push_str(&format!(
+            ", \"geometry\": {{\"type\": \"{kind}\", \"coordinates\": "
+        ));
+        text.push_str(&citybake_native::dev::canonical_header(coordinates)?);
         text.push_str("}}");
     }
     text.push_str("]}");
     Ok(text)
+}
+
+/// The east and west borders of XBE, a country on the coast of the pole outline.
+pub const XBE: [f64; 2] = [0.112345, 0.612345];
+
+/// The coast of the pole outline from 180° to −180°: a point on every meridian of whole degrees
+/// and on XBE's borders, at latitudes from 89.61° to 89.589826° S given to the millionth of a
+/// degree, as Natural Earth's are.
+fn pole_coast() -> Vec<[f64; 2]> {
+    let mut lons: Vec<f64> = (-180..=180).map(f64::from).chain(XBE).collect();
+    lons.sort_by(|a, b| b.total_cmp(a));
+    lons.iter()
+        .enumerate()
+        .map(|(k, &lon)| [lon, -89.61 + ((k * 37) % 23) as f64 * 0.000917])
+        .map(|[lon, lat]| [lon, (lat * 1e6).round() / 1e6])
+        .collect()
+}
+
+/// The pole outline as Natural Earth's three files (name, text): land round the south pole from
+/// −180° to 180° up to a coast near 89.6° S, held by XAN but for the stretch of XBE between
+/// `XBE`'s meridians; both countries share the land's coast and XAN its edge at −90°. No
+/// minor island.
+pub fn pole_outline(country_field: &str) -> Result<Vec<(&'static str, String)>> {
+    let coast = pole_coast();
+    let closed = |mut ring: Vec<[f64; 2]>| {
+        ring.push(ring[0]);
+        ring
+    };
+    let part = |west: f64, east: f64| {
+        let mut ring = vec![[west, -90.0], [east, -90.0]];
+        ring.extend(coast.iter().filter(|p| west <= p[0] && p[0] <= east));
+        closed(ring)
+    };
+    let land = part(-180.0, 180.0);
+    let xan = json!([[part(-180.0, XBE[0])], [part(XBE[1], 180.0)]]);
+    let xbe = json!([part(XBE[0], XBE[1])]);
+    Ok(vec![
+        (
+            "ne_10m_land.geojson",
+            geometries(&[("Polygon", json!([land]), json!({}))])?,
+        ),
+        ("ne_10m_minor_islands.geojson", geometries(&[])?),
+        (
+            "ne_10m_admin_0_countries.geojson",
+            geometries(&[
+                ("MultiPolygon", xan, json!({country_field: "XAN"})),
+                ("Polygon", xbe, json!({country_field: "XBE"})),
+            ])?,
+        ),
+    ])
 }
 
 /// The synthetic outline in `<world_dir>/natural-earth-5.1.2/` with a manifest, so that the

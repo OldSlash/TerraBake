@@ -26,6 +26,7 @@ pub fn apply(name: &str, folder: &Path) -> Result<()> {
         "deck_tile" => deck_tile(folder),
         "world_joint" => world_joint(folder),
         "world_reverse" => world_reverse(folder),
+        "plan_choice" => plan_choice(folder),
         _ => bail!("no edit {name}"),
     }
 }
@@ -376,6 +377,25 @@ fn world_reverse(data: &Path) -> Result<()> {
     let (x, y) = (fs::read(&a)?, fs::read(&b)?);
     fs::write(&a, y)?;
     fs::write(&b, x)?;
+    Ok(())
+}
+
+/// The choice of the world plan as outputs of a case: its summary and its areas copied into
+/// `<baked>/plan/`, from the data folder beside it (`data` for `baked`, `data4` for `baked4`).
+fn plan_choice(baked: &Path) -> Result<()> {
+    let name = baked
+        .file_name()
+        .context("no folder name")?
+        .to_string_lossy()
+        .replace("baked", "data");
+    let plan = plan_folder(&baked.with_file_name(name));
+    let out = baked.join("plan");
+    fs::create_dir_all(out.join("areas"))?;
+    fs::copy(plan.join("summary.txt"), out.join("summary.txt"))?;
+    for area in files_ending(&plan.join("areas"), ".toml")? {
+        let file = area.file_name().context("no file name")?;
+        fs::copy(&area, out.join("areas").join(file))?;
+    }
     Ok(())
 }
 

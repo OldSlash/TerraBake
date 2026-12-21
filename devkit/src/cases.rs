@@ -1447,6 +1447,48 @@ fn world_case(mode: &str) -> Result<Def> {
     Ok(d)
 }
 
+/// The default world plan of the pole outline (`crate::world::pole_outline`) with XAN excluded:
+/// land round the south pole whose coast and edge at −90° XAN shares, and XBE on a stretch of
+/// the coast. The plan takes the six cells that hold land of XBE, from 0° to 0.75° E in the two
+/// rows at the pole, and no cell of XAN's land alone; its summary and areas are the outputs.
+fn plan_exclusions() -> Result<Def> {
+    let mut d = Def::new("plan-exclusions");
+    d.replay = Replay::All;
+    d.rows = Some(world_rows());
+    for data in ["data", "data4"] {
+        for (file, text) in crate::world::pole_outline("ADM0_A3")? {
+            d.file(&format!("{data}/world/natural-earth-5.1.2/{file}"), text);
+        }
+    }
+    d.file(
+        "world.toml",
+        settings_text(
+            &crate::repo().join("world.toml"),
+            &[("land", "exclude", json!(["XAN"]))],
+            &[],
+            "",
+        )?,
+    );
+    d.bake_settings("bake.toml", vec![]);
+    d.run(&[
+        "world",
+        "plan",
+        "w",
+        "--world",
+        "@/world.toml",
+        "--settings",
+        "@/bake.toml",
+        "--source",
+        "@/bucket",
+        "--release",
+        RELEASE,
+        "--data-dir",
+        "@/data",
+    ]);
+    d.edit("plan_choice", "baked");
+    Ok(d)
+}
+
 /// Every bake case.
 pub fn all() -> Result<Vec<Def>> {
     let mut out: Vec<Def> = SIZES.iter().map(|&s| point_case(s)).collect();
@@ -1486,6 +1528,7 @@ pub fn all() -> Result<Vec<Def>> {
         world_case("forward")?,
         world_case("reverse")?,
         world_case("joint")?,
+        plan_exclusions()?,
         crate::situations::case(),
     ]);
     for f in ["base", "all"].into_iter().chain(EXTRAS) {
