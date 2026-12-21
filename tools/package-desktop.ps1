@@ -7,7 +7,11 @@ param(
 $ErrorActionPreference = "Stop"
 if (Test-Path -LiteralPath $Archive) { throw "Choose a new archive path. Already exists: $Archive" }
 $manifestPath = Join-Path $Basemap "manifest.json"
-$manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json -DateKind String
+# Keep dates as text: PowerShell 7.5 needs -DateKind String, Windows PowerShell 5.1 has no
+# such parameter and keeps them as text anyway.
+$dates = @{}
+if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey("DateKind")) { $dates.DateKind = "String" }
+$manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json @dates
 if ($manifest.source -ne "natural-earth" -or $manifest.files.Count -ne 10) {
     throw "Expected a complete Natural Earth fetch-basemap manifest"
 }
@@ -49,12 +53,18 @@ foreach ($item in $manifest.files) {
     $item.bytes = (Get-Item -LiteralPath $dest).Length
     $item.sha256 = (Get-FileHash -LiteralPath $dest).Hash.ToLowerInvariant()
 }
-$manifest | ConvertTo-Json -Depth 30 | Set-Content -Encoding utf8 -LiteralPath "$map/manifest.json"
+# UTF-8 without a byte order mark on every PowerShell version.
+$manifestOut = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath("$map/manifest.json")
+[IO.File]::WriteAllText($manifestOut, ($manifest | ConvertTo-Json -Depth 30) + [Environment]::NewLine)
 foreach ($asset in "world.js", "regions.js", "world-land.bin", "panel.css", "mark.svg",
         "basemap.js", "map-worker.js", "map-layer.js", "map-raster.js", "vendor/three/three.module.js") {
     if (!(Test-Path -LiteralPath "$app/viewer/$asset")) { throw "Missing viewer asset: $asset" }
 }
 if ((Get-Item -LiteralPath "$app/viewer/world-land.bin").Length -ne 129600) { throw "Invalid land preset" }
+# Windows PowerShell 5.1 runs on .NET Framework, whose ZipFile writes backslashes in entry
+# names unless this switch is off; the zip format and PowerShell 7 use forward slashes.
+[AppContext]::SetSwitch("Switch.System.IO.Compression.ZipFile.UseBackslash", $false)
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archivePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Archive)
 [IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path $staging).Path, $archivePath, [IO.Compression.CompressionLevel]::Optimal, $true)
 Get-Item -LiteralPath $archivePath | Select-Object FullName, Length
