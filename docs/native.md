@@ -27,7 +27,8 @@ package manager is needed on that machine.
 ## Build and package
 
 Use Rust stable for x86_64-pc-windows-msvc,
-Visual Studio C++ build tools, the Windows SDK and PowerShell 7. Run from the
+Visual Studio C++ build tools, the Windows SDK and PowerShell: the environment and packaging
+scripts run on Windows PowerShell 5.1 and on PowerShell 7.5 or later. Run from the
 repository root. A first Cargo build needs access to the locked crates.
 
 ```powershell
@@ -43,13 +44,19 @@ cargo clippy --workspace --locked --release --all-targets -- -D warnings
 The workspace holds the baker and `devkit/`, the developer kit: the generator of every
 synthetic input of the tests, the bake cases and the developer program `citybake-dev`, which
 the package does not hold. The reader (`reader/`) and the desktop client (`client/`) keep
-their own lock files and build folders.
+their own lock files. The reader builds into its own folder; the client builds into `target/`
+and writes `target/release/citybake_native.dll` again, so build the workspace again after it
+before staging the baker's package.
 
-To produce the separate desktop ZIP after the release build, use PowerShell
-7.5 or later. Acquire the base map once, or pass an existing full Natural
-Earth directory to the packaging script with `-Basemap`.
+To produce the separate desktop ZIP after the release build, stay in the same session, on
+either PowerShell named above. The client's crates must be in Cargo's local cache, since its
+lock file is separate from the workspace's: fetch them once for the Windows target with the
+`cargo fetch` line below, which changes no locked version and needs network access. Acquire
+the base map once, or pass an existing full Natural Earth directory to the packaging script
+with `-Basemap`.
 
 ```powershell
+cargo fetch --manifest-path client/Cargo.toml --locked --target x86_64-pc-windows-msvc
 ./target/release/citybake.exe fetch-basemap
 cargo build --manifest-path client/Cargo.toml --target-dir target --locked --release
 rustc --edition=2024 -O -C target-feature=+crt-static client/launcher.rs -o target/release/WorldMaps.exe
