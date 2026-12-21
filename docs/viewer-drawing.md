@@ -48,6 +48,9 @@ tables are starting values, judged from pictures.
   stored, since a game builds its own structures from the heights and widths.
 - Tunnels, indoor, classes: tunnel stretches are hidden; with `?tunnels=1` or the switch
   they show as translucent ribbons (opacity 0.45) at height 0 that buildings still hide.
+  Only the first request for tunnels in a loaded window builds the ribbons, projects
+  them onto terrain and creates a mesh. It honours the current class filters. Following
+  toggles reuse that mesh until a new window replaces the map.
   Indoor and covered stretches are left out unless `?indoor=1`, which draws them as a
   strip at their height, never below the ground. Classes (and the groups road and rail)
   can be hidden with `?hide=` or the switches of the "Roads and rail" panel; a switch
@@ -77,7 +80,7 @@ tables are starting values, judged from pictures.
   - The viewer also leaves out a tree on a drawn road, rail or trail ribbon (its half
     width), on a water line ribbon, on water or in a building (grids of edges and polygons:
     `ribbonClearance`, `polygonClearance`).
-  - Trees are one `InstancedMesh` of a cone on a trunk, 8 m tall at size 1. The rule has
+  - Trees are one `InstancedMesh` of an indexed cone and trunk, 8 m tall at size 1. The rule has
     no second copy; the viewer's tests pin the candidates of a few cells as fixed numbers.
   The mapped trees of the `trees` layer are read but not drawn, and so are the points of
   the `terrain_points` layer.
@@ -120,9 +123,42 @@ column is missing): two triangles per ring edge for the walls (holes get inner w
 a flat roof triangulated with its holes left open. No normals are stored: the material
 shades each face flat. Colours are per vertex: walls and roofs a grey that brightens with
 height up to 150 m, or with `?colour=height-source` one colour per height source (roofs
-lighter), with a legend. The buildings are drawn in one indexed geometry per 2 000 m
+lighter), with a legend. The buildings are triangulated in groups by the 2 000 m
 square of the system's origin that holds their box centre (`featuresBySquare`, see
-[viewer.md](viewer.md#reader-and-tile-sets)).
+[viewer.md](viewer.md#reader-and-tile-sets)). They share one indexed draw.
+
+## Visible geometry
+
+`visibility.js` keeps an ordered source and a reusable output buffer for each
+large layer. It tests bounding boxes against the camera after updating its
+projection. A box intersecting the frustum keeps its entire range. On shadow
+refreshes the light volume also keeps any intersecting casters. The shadow
+receiver uses the ground's selected indices. Primitive order within flat
+layers is unchanged.
+
+Trees and piers are grouped in 128 m cells by the translation of each
+instance. Bounds include the whole transformed template. At least 64
+instances or 4,096 triangles trigger range selection. Below 16,384 triangles
+the index runs cover 64 triangles for road and rail class meshes and 256
+elsewhere.
+
+Larger meshes use 320 m cells. The first vertex assigns a triangle to a cell.
+A 40 m allowance beyond each side keeps neighbouring triangles together.
+Every vertex contributes to the actual bounds, including long spans outside
+the cell. Successive visits to a cell are separate ranges of the original
+indices. A visibility bit per range lets the viewer test each cell once and
+still copy visible triangles in source order. Cached output offsets let a
+change start in the middle of a buffer. Uploads stop at the end of the active
+indices or matrices. A shorter draw with an unchanged prefix needs no upload.
+These sizes affect rendering only. The class filter counts excluded triangles
+before allocating a typed array and keeps the original indices when the
+filter excludes nothing. Changes reset pier bounds.
+
+When relief detail is on, the viewer checks the highest vertex of each
+styled mesh. Up to 160 m, even the largest colour variation (210.6 m) stays
+below the first elevation ramp at 380 m. This shader variant keeps slope,
+rock, vegetation, noise and lighting. Other meshes retain the full altitude
+calculation. The two variants have separate program cache keys.
 
 ## Terrain
 
@@ -193,8 +229,8 @@ triangles at 1 frame per second (measured on this machine).
   Ground markings lie on the level roads with their pulls. View targets lie on the
   ground. The terrain's credit is in the terrain file and its notice, not on the page.
 - Road and rail bodies are lifted by a base per vertex (`segmentBases`). Anchors lie on
-  the ground, by the format's rule (`groundAnchors`, the bake's `ground_anchors` in
-  `citybake.tiles.seams`, both tested on `testdata/anchors/lines.json`): vertices at
+  the ground, by the format's rule (`groundAnchors`, and the bake's in `native/lines.rs`,
+  both tested on `testdata/anchors/lines.json`): vertices at
   height 0 in the file, tunnel mouths (where a tunnel edge meets one that is not), and a
   part's first and last vertex unless they lie inside a tunnel, because a line cut at the
   map's box inside a tunnel ends on the hill above it (Kobe's Shinkansen, tunnel to
@@ -236,9 +272,10 @@ triangles at 1 frame per second (measured on this machine).
   ground continues its edges); the ground's heights, the file's surface and the shade are
   looked up in it, so nothing near a tile edge depends on the tile it belongs to, and a
   set's ground equals its joined file's. The terrain tiles' anchor points are merged with
-  their grids. The ground is drawn as one mesh per terrain tile (`Ground.tileRanges`),
-  every node placed from its index in that grid, so two neighbours' border nodes are the
-  same numbers; `?terrainstep=` must also divide the tile edge.
+  their grids. The ground is drawn as one mesh of the ranges in `Ground.tileRanges`.
+  Each loaded tile is triangulated separately, leaving holes for absent tiles.
+  Every node is placed from its index in that grid, so two neighbours' border nodes
+  are identical. `?terrainstep=` must also divide the tile edge.
 - The merge of the city tiles joins the loaded pieces of a cut line into one line (see
   [viewer.md](viewer.md#reader-and-tile-sets)), so bases, anchors and level roads see
   whole lines; it keeps the stored anchor of a cut end it leaves open (on the edge of the

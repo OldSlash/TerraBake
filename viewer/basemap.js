@@ -241,6 +241,14 @@ function pathDegrees (ctx, view, ring, close) {
  * view's scale; `overlay` the area's `outline`, its tiles' `squares`, its `fetch` rings and
  * the `others`' boxes, all in degrees, and the `point` set. Returns what was drawn. */
 export function drawBasemap (ctx, view, layers, overlay = {}, measure) {
+  const counts = drawGeography(ctx, view, layers)
+  counts.labels = drawOverlay(ctx, view, layers.places, overlay, measure)
+  return counts
+}
+
+// Only this part depends on the Natural Earth paths. Cache it independently of
+// interactive overlays, labels (screen sized) and the user's point.
+export function drawGeography (ctx, view, layers) {
   const rect = viewRect(view)
   const counts = {}
   ctx.fillStyle = COLOURS.sea
@@ -268,6 +276,10 @@ export function drawBasemap (ctx, view, layers, overlay = {}, measure) {
   ctx.setLineDash?.([4, 3])
   stroke(layers.borders, COLOURS.border, 1, 'borders')
   ctx.setLineDash?.([])
+  return counts
+}
+
+export function drawOverlay (ctx, view, places, overlay, measure) {
   for (const box of overlay.others || []) {
     ctx.beginPath()
     pathDegrees(ctx, view, [[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]]], true)
@@ -298,9 +310,8 @@ export function drawBasemap (ctx, view, layers, overlay = {}, measure) {
     ctx.lineWidth = 2
     ctx.stroke()
   }
-  const labels = keptLabels(layers.places || [], view, measure)
-  counts.labels = labels.length
   ctx.font = '12px system-ui, sans-serif'
+  const labels = keptLabels(places || [], view, measure)
   ctx.textBaseline = 'middle'
   for (const label of labels) {
     ctx.fillStyle = COLOURS.place
@@ -319,5 +330,5 @@ export function drawBasemap (ctx, view, layers, overlay = {}, measure) {
     ctx.lineWidth = 2
     ctx.stroke()
   }
-  return counts
+  return labels.length
 }

@@ -1,6 +1,6 @@
 // The city file reader of the viewer: an ES module that runs unchanged in a browser and
 // under Node. Written from the city file format spec (openspec/specs/city-file-format);
-// it shares no code with the Python packages. Parquet is read with hyparquet, zstd pages
+// it shares no code with the native reader. Parquet is read with hyparquet, zstd pages
 // with fzstd. Any damage raises CityFileError, naming the row group where it can.
 
 import { parquetMetadata, parquetRead } from './vendor/hyparquet/src/index.js'
@@ -164,7 +164,7 @@ export const ANCHORLESS_ROWS = 'anchorless_rows'
 /** What is wrong with the shape of a header's `cut_anchors`, or null (also when it is
  * absent): a list of integers, three per cut end off the ground (the distance in
  * centimetres to the ground anchor at or beyond the cut, its x and y less the cut point's),
- * a distance of −1 or more, and −1 only with the point 0, 0. The same checks as the Python
+ * a distance of −1 or more, and −1 only with the point 0, 0. The same checks as the native
  * reader. */
 export function cutAnchorsError (header) {
   if (!(CUT_ANCHORS in header)) return null
@@ -256,7 +256,7 @@ export function attachCutAnchors (layer, header) {
 }
 
 /** What is wrong with the header's coordinate system, extent or block grid, naming the
- * field, or null; the same checks as the Python reader. A file baked before the anchored
+ * field, or null; the same checks as the native reader. A file baked before the anchored
  * system has no `system`. */
 export function placeError (header) {
   const system = header.system
@@ -278,7 +278,7 @@ const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key)
 const isObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 
 /** What is wrong with a tile file's `tile` object or its `extent_m`, or null; null too for a
- * file without one, which is not a tile file. The same checks as the Python reader: the edge
+ * file without one, which is not a tile file. The same checks as the native reader: the edge
  * in units is `size_m` times 1 / `unit_m` and must be a whole number; the corner must be i
  * and j times it; `extent_m` must be the tile's square in metres, [i·n, j·n, (i+1)·n,
  * (j+1)·n] for the edge n in metres. */
@@ -304,7 +304,7 @@ export function tileError (header) {
 }
 
 /** What is wrong with a joined file's `tile_grid` object, or null; null too for a file
- * without one, which is not a joined file. The same checks as the Python reader: no `tile`
+ * without one, which is not a joined file. The same checks as the native reader: no `tile`
  * beside it; the tile edge a whole number of units as a tile's is; every value of
  * `extent_m` on a tile border (a whole multiple of the edge in metres); `block_m` a whole
  * number of edges. */
@@ -338,7 +338,7 @@ function gridFieldsError (header, fields, name) {
 }
 
 // Whether `value` is k times `step` for a whole k: k the nearest whole number to
-// value / step, and k · step giving value exactly; the same operations as the Python reader.
+// value / step, and k · step giving value exactly; the same operations as the native reader.
 function multiple (value, step) {
   const quotient = value / step
   return Number.isFinite(quotient) && Math.floor(quotient + 0.5) * step === value
@@ -397,7 +397,7 @@ function readGroups (header, metadata, bytes, footerStart) {
 
 // The raw footer, parsed by hyparquet's Thrift reader alone, checked before hyparquet
 // builds its metadata from it: on some damaged schemas (a negative child count) that step
-// does not finish. The same rules as the Python reader: a consistent schema tree, leaves
+// does not finish. The same rules as the native reader: a consistent schema tree, leaves
 // with a known type, and as many column chunks per row group as leaves.
 export function checkRawFooter (buffer, footerStart, size) {
   const reader = { view: new DataView(buffer, 0, size - 8), offset: footerStart }
@@ -514,22 +514,32 @@ async function readColumn (buffer, metadata, info, name) {
 
 async function readGroup (buffer, metadata, info, known, pieces) {
   const { where } = info
-  // One column at a time, so that an error while decoding one cannot leave the reads of
-  // other columns pending.
-  const columns = {}
-  for (const name of [...COMMON, ...known]) columns[name] = await readColumn(buffer, metadata, info, name)
-  const rows = Array.from({ length: info.rows }, (_, i) => {
-    const row = {}
-    for (const name in columns) row[name] = columns[name][i]
-    return row
+  // The vendored reader settles all sibling column reads before returning rows
+  // or propagating an error. Plan and transpose only once per group.
+  const columns = [...COMMON, ...known]
+  let rows
+  await parquetRead({
+    file: buffer,
+    metadata,
+    compressors,
+    rowStart: info.rowStart,
+    rowEnd: info.rowStart + info.rows,
+    columns,
+    rowFormat: 'object',
+    onComplete: data => { rows = data }
   })
-  if (rows.length !== info.rows) throw new CityFileError('row count differs from the data', where)
+  if (rows?.length !== info.rows) throw new CityFileError('row count differs from the data', where)
+  // Object output can omit a column that was not assembled, even if nullable.
+  for (const name of columns) {
+    if (rows.length && !Object.hasOwn(rows[0], name)) throw new CityFileError(`column ${name} is missing`, where)
+  }
   const pieceColumns = known.filter(name => PIECE_COLUMNS.includes(name))
   if (pieceColumns.length && pieceColumns.length !== PIECE_COLUMNS.length) throw new CityFileError('the line piece columns are not all four', where)
   const graphColumns = known.filter(name => GRAPH_COLUMNS.includes(name))
   if (graphColumns.length && graphColumns.length !== GRAPH_COLUMNS.length) throw new CityFileError("the road graph's columns are not both there", where)
   for (const row of rows) {
     if (row.layer !== info.layer || row.block !== info.block) throw new CityFileError('rows of another layer or block', where)
+    if (row.kind == null || row.x0 == null || row.y0 == null) throw new CityFileError('missing feature kind or origin', where)
     for (const name of LISTS) {
       if (!Array.isArray(row[name])) throw new CityFileError(`column ${name} is not a list`, where)
     }
@@ -786,4 +796,112 @@ export function dumpCity (city) {
     }
   }
   return lines.join('\n') + '\n'
+}
+
+// Optional companions are addressed by field and final ordinal within a layer.
+export const EXTRA_FIELDS = ['street_names', 'places', 'roof_shape', 'facade_material', 'num_floors',
+  'building_names', 'speed_limits', 'prohibited_transitions', 'operating_status']
+
+function sameIdentity (a, b) {
+  if (a === b) return true
+  return a && b && typeof a === 'object' && typeof b === 'object' &&
+    Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => sameIdentity(a[k], b[k]))
+}
+
+function validateExtra (header, group, data) {
+  const k = group.field
+  const count = layer => header.row_groups.reduce((n, g) => n + (g.layer === layer ? g.rows : 0), 0)
+  const string = s => typeof s === 'string'
+  const text = s => string(s) && s.trim().length > 0
+  const ordered = (s, prev) => text(s) && (!prev || compareUtf8(prev, s) < 0)
+  if (k === 'street_names') {
+    const [names, refs] = data
+    if (data.length !== 2 || !names.every((s, i) => ordered(s, names[i - 1])) ||
+        refs.length !== count(2) || refs.some(v => v !== null && !(Number.isInteger(v) && v >= 0 && v < names.length))) {
+      throw new CityFileError('invalid street reference')
+    }
+    data = refs
+  } else if (k === 'speed_limits' || k === 'prohibited_transitions') {
+    const validRule = r => r && typeof r === 'object' && !Array.isArray(r) &&
+      (k !== 'prohibited_transitions' || (Array.isArray(r.sequence) && r.sequence.length &&
+       r.sequence.every(s => string(s.segment_id) && string(s.connector_id))))
+    if (data.length !== count(2) || data.some(v => v !== null &&
+        !(text(v.segment_id) && Array.isArray(v.rules) && v.rules.length && v.rules.every(validRule)))) {
+      throw new CityFileError('invalid segment restriction')
+    }
+  } else if (k === 'operating_status') {
+    let previous
+    for (const p of data) {
+      if (p === null) continue
+      if (p.length !== 3 || !ordered(p[0], previous) || !text(p[1]) ||
+          !p[2].every(s => s.length === 3 && text(s[0]) && s.every(string))) throw new CityFileError('invalid place status')
+      previous = p[0]
+    }
+  } else if (k === 'places') {
+    const edge = Math.round(header.tile.size_m / header.unit_m)
+    const inside = (v, i) => Number.isInteger(v) && v >= header.tile.corner[i] && v < header.tile.corner[i] + edge
+    for (const [i, p] of data.entries()) {
+      if (p.length !== 6 || !ordered(p[0], data[i - 1]?.[0]) || !inside(p[1], 0) || !inside(p[2], 1) ||
+          !p.slice(3, 5).every(v => v === null || string(v)) ||
+          !p[5].every(s => s.length === 3 && text(s[0]) && s.every(string))) throw new CityFileError('invalid place')
+    }
+  } else if (data.length !== count(1) || data.some(v => v !== null &&
+    !(k === 'num_floors' ? Number.isInteger(v) && v > 0 && v <= 2147483647 : text(v)))) {
+    throw new CityFileError('invalid building data')
+  }
+  if (group.total !== data.length || group.known !== data.filter(v => v !== null).length) throw new CityFileError('extra coverage')
+}
+
+function compareUtf8 (a, b) {
+  const x = Array.from(a)
+  const y = Array.from(b)
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const d = x[i].codePointAt(0) - y[i].codePointAt(0)
+    if (d) return d
+  }
+  return x.length - y.length
+}
+
+export async function readExtras (header, buffer, fields = EXTRA_FIELDS) {
+  if (fields.some(f => !EXTRA_FIELDS.includes(f))) throw new CityFileError('invalid extra field')
+  const metadata = parquetMetadata(buffer)
+  const entry = metadata.key_value_metadata?.find(kv => kv.key === 'cityextras')
+  const h = JSON.parse(entry?.value || '{}')
+  if (h.version !== 1 || !['tile', 'unit_m', 'system', 'release', 'row_groups'].every(k => sameIdentity(h.base[k], header[k]))) {
+    throw new CityFileError('mismatched extras tile, release or row directory')
+  }
+  const available = h.groups.map(g => g.field)
+  if (!available.length || available.length !== metadata.row_groups.length ||
+      !sameIdentity(available, EXTRA_FIELDS.filter(k => available.includes(k)))) throw new CityFileError('invalid extra directory')
+  const values = {}
+  const bytes = new Uint8Array(buffer)
+  const end = bytes.length - 8 - new DataView(buffer).getUint32(bytes.length - 8, true)
+  let pos = 4
+  for (const [i, g] of h.groups.entries()) {
+    const rg = metadata.row_groups[i]
+    const [start, length] = chunkRange(rg)
+    if (num(rg.num_rows) !== 1 || rg.columns.length !== 1 || start !== pos || g.start !== start ||
+        g.length !== length || start + length > end) throw new CityFileError('invalid extras range')
+    pos += length
+    if (fields.includes(g.field)) {
+      if (crc32(bytes.subarray(start, pos)) !== g.crc32) throw new CityFileError('extras checksum mismatch')
+      const [payload] = await readColumn(buffer, metadata, { rowStart: i, rows: 1 }, 'payload')
+      const data = JSON.parse(typeof payload === 'string' ? payload : new TextDecoder('utf-8', { fatal: true }).decode(payload))
+      validateExtra(header, g, data)
+      values[g.field] = data
+    }
+  }
+  if (pos !== end) throw new CityFileError('invalid extras length')
+  if (values.places && values.operating_status &&
+      (values.places.length !== values.operating_status.length || values.operating_status.some((s, i) =>
+        s !== null && (s[0] !== values.places[i][0] || !sameIdentity(s[2], values.places[i][5]))))) {
+    throw new CityFileError('mismatched place statuses')
+  }
+  if (values.places || (values.operating_status && !available.includes('places'))) {
+    const sources = new Set((values.places || values.operating_status).filter(Boolean).flatMap(p =>
+      p.at(-1).map(([d, l]) => d + ' (' + (l || 'license unspecified') + ')')))
+    const expected = ['Overture Maps Foundation (release ' + header.release + ') - Places', ...Array.from(sources).sort(compareUtf8)]
+    if (!sameIdentity(h.notices, expected)) throw new CityFileError('incorrect Places credits')
+  }
+  return { available, values, groups: h.groups, notices: h.notices || [] }
 }

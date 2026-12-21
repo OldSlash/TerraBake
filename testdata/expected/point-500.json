@@ -1,0 +1,4596 @@
+{
+  "files": {
+    "joined/synthetic.NOTICE.txt": "73eae478272b76d846be675bce47c30dc07dbf91046bdd9d5d713d2e48f92af9",
+    "joined/synthetic.city.parquet": "5411bf9e9b55241fca1876f8ba73b59e0a16be276bd799da866d629c03860484",
+    "tiles/synthetic.NOTICE.txt": "a74a3989c3b5818bbf7d5e60a15622948de8c0cedcdd8b3ecbccd1fc03587fa0",
+    "tiles/synthetic.city.parquet": "5411bf9e9b55241fca1876f8ba73b59e0a16be276bd799da866d629c03860484",
+    "tiles/synthetic.ids.tsv": "b182c484660f8d74c5894831af7d13c3ebf8572e1ebce3ad5a270932fb8e3b3b",
+    "tiles/synthetic/NOTICE.txt": "1384fe56b685836f1023c1b55d50828b81fb2aec946b857302cd05dce2f31e90",
+    "tiles/synthetic/set.json": "ee3c3384d29507cec7a59d6db828c91d2c8603600f1c8ceae3ca09736083a41e",
+    "tiles/synthetic/tiles/-1_-1.city.parquet": "49a472e6c5f035ade0246c2a101860bb342b4ddccdba626518fd08139433c5a5",
+    "tiles/synthetic/tiles/-1_-1.ids.tsv": "68b140c13f62655486b2762bcbc8e6b35eba4081da4bd9f4c4bccc8462787c8d",
+    "tiles/synthetic/tiles/-1_-1.sources.parquet": "bcdd97f19e4f217925a5774f76f6d08f21f75b585a8d857a15f2b3e4d136d642",
+    "tiles/synthetic/tiles/-1_-2.city.parquet": "d2683172b603fa914d610d8b56bd937789f643d712947332f232e6d014cd8954",
+    "tiles/synthetic/tiles/-1_-2.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/-1_-2.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/-1_-3.city.parquet": "b17b0eb2afbb0aefe3cacb5ed2e7a37ed3ddec80418338d8894af673fbf85dc3",
+    "tiles/synthetic/tiles/-1_-3.ids.tsv": "7cd158db54c0690fcc14eaa3f0f62240d6280e324d44277b200e5628edcd276f",
+    "tiles/synthetic/tiles/-1_-3.sources.parquet": "eae597c4a6bafa9948aac48c0a9f8785dbe259e39087a1967f2b41f4876a6715",
+    "tiles/synthetic/tiles/-1_-4.city.parquet": "0ac00da0f3e818f174282ae748c5004ea7a4668eec7f6070757a465b838cd473",
+    "tiles/synthetic/tiles/-1_-4.ids.tsv": "f45e9207d216150979f49b905406ffa5e44958bfc96e81be80d2ea317dc70e34",
+    "tiles/synthetic/tiles/-1_-4.sources.parquet": "20fd85e0cdea0757ba43cbf7fc035e251a8c6e5ada81e83a46f0937d1406f256",
+    "tiles/synthetic/tiles/-1_0.city.parquet": "e7c3acd47742dbdf3c31e7cf3f17874af787f5db263d6b846dfe19f8b62799fd",
+    "tiles/synthetic/tiles/-1_0.ids.tsv": "e7fc42521df02d52d050bb7bd8d727d40bff4405945b58edb7782feb1b6ac0f4",
+    "tiles/synthetic/tiles/-1_0.sources.parquet": "ccdc727cb7240ed27f398c55cbd8c36ebfd9af452c521220b82dcf9c39611e3d",
+    "tiles/synthetic/tiles/-1_1.city.parquet": "8d452bb80dd2b8057dff2ab02d89b9e03ac75981ad39c87681ec69e704a31ad8",
+    "tiles/synthetic/tiles/-1_1.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/-1_1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/-1_2.city.parquet": "88586cae0e1640808e6e10326e2701f49ead5a4da084ef41cdb9bb93e8e37434",
+    "tiles/synthetic/tiles/-1_2.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/-1_2.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/-1_3.city.parquet": "e7affbf26f0d60d715a0187a8a850f667c117f168595823699bff608bc7484b8",
+    "tiles/synthetic/tiles/-1_3.ids.tsv": "9477c914e20e82d841a6b741963cb40df07e669766e176c0b19f1237bca3b019",
+    "tiles/synthetic/tiles/-1_3.sources.parquet": "eae597c4a6bafa9948aac48c0a9f8785dbe259e39087a1967f2b41f4876a6715",
+    "tiles/synthetic/tiles/-2_-1.city.parquet": "0e69db16a15d0a6c28fb18a12929bbf0b4611714d468722f82c7f47c1a580b9d",
+    "tiles/synthetic/tiles/-2_-1.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/-2_-1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/-2_-2.city.parquet": "6cf7a5cc4a19631a5e40120dc7f66e8dd534a6f7e7f4a58cce44fccde1d864b0",
+    "tiles/synthetic/tiles/-2_-2.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/-2_-2.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/-2_-3.city.parquet": "e4cda7c2631d0920af1968a98f408cc38f39f886d4d37ac5d71f83a9840137d7",
+    "tiles/synthetic/tiles/-2_-3.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/-2_-3.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/-2_-4.city.parquet": "1796e489433f71d3292d59725d6576a25cbcb6a9062b7e44ca4c9c5a62b7c986",
+    "tiles/synthetic/tiles/-2_-4.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/-2_-4.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/-2_0.city.parquet": "fddce158a54a85f4cdf29256fa1baa222fd21f53ff89894660c9a33b6c7407f0",
+    "tiles/synthetic/tiles/-2_0.ids.tsv": "bfe86aa4edc6eaa80ed7b14f260ad765a8082a651e9607ec2424491a3e6f144b",
+    "tiles/synthetic/tiles/-2_0.sources.parquet": "724c863848d78608267c169913b4da3203b4ac0d9bcf22144dad1497a857c760",
+    "tiles/synthetic/tiles/-2_1.city.parquet": "c07b9fd235ea8a0c997ecc9d1be51631994f4b56f689f335d577449b5e068716",
+    "tiles/synthetic/tiles/-2_1.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/-2_1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/-2_2.city.parquet": "7dac9a6519650f1d198e4870a74e5682d0d211416277a68be2c35e3591cd46a4",
+    "tiles/synthetic/tiles/-2_2.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/-2_2.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/-2_3.city.parquet": "2139694b6bbfdb2e5cc1d0c048c3053c5bd599418edab4a2433ad6743e4c3862",
+    "tiles/synthetic/tiles/-2_3.ids.tsv": "520cdcfed054ec3512d37be9f3ba74f72c4d1eab10c79efd2b3ce2faa92652fb",
+    "tiles/synthetic/tiles/-2_3.sources.parquet": "20fd85e0cdea0757ba43cbf7fc035e251a8c6e5ada81e83a46f0937d1406f256",
+    "tiles/synthetic/tiles/-3_-1.city.parquet": "30c33f6413b86a6360ef68c897b814e564c22398189b38a253d86ca6430cd896",
+    "tiles/synthetic/tiles/-3_-1.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/-3_-1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/-3_-2.city.parquet": "0fd7d1da5522ee4b5c214f930bdfa8fc1665bc0912d99e6b819681b30528848a",
+    "tiles/synthetic/tiles/-3_-2.ids.tsv": "acc86e48ec3f2e2818458c9e1c07daddc1cfb4cc95952d751c08a5e0e8c50185",
+    "tiles/synthetic/tiles/-3_-2.sources.parquet": "9bb39a45735fe45309aba5420e618803d0462452ecaf4173fef22838cf1d2f70",
+    "tiles/synthetic/tiles/-3_-3.city.parquet": "cf624e55c3b826105d9197a859a0157e59eeeade349895d4bcff198a53b99376",
+    "tiles/synthetic/tiles/-3_-3.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/-3_-3.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/-3_-4.city.parquet": "732b9ef1dd3f05d44533d780c01cb73e2cd78e89eeb73d46426f3c41a9d5263e",
+    "tiles/synthetic/tiles/-3_-4.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/-3_-4.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/-3_0.city.parquet": "78b4e3272b3bace7a3627e7ea273f4e11be47d28b6a2b941e350bcd33a691750",
+    "tiles/synthetic/tiles/-3_0.ids.tsv": "e65db3f48cc2e823112728e12ef5c6cb627e81c6d0195ed72321f5a3978c97e4",
+    "tiles/synthetic/tiles/-3_0.sources.parquet": "20fd85e0cdea0757ba43cbf7fc035e251a8c6e5ada81e83a46f0937d1406f256",
+    "tiles/synthetic/tiles/-3_1.city.parquet": "4c5e2f077c9a16c7bf837f1e5f69e134ca0e49183cd0bbd3f0dfd9fd2eedd163",
+    "tiles/synthetic/tiles/-3_1.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/-3_1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/-3_2.city.parquet": "a46a8a40d2c9634aa8d9646cc7ac9a510d8b8f20e57be574804927ac478f7570",
+    "tiles/synthetic/tiles/-3_2.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/-3_2.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/-3_3.city.parquet": "50a6c456ad9ece6da9d58d921f4637fa852666b16043f534d58d71cd78f1fd7f",
+    "tiles/synthetic/tiles/-3_3.ids.tsv": "520cdcfed054ec3512d37be9f3ba74f72c4d1eab10c79efd2b3ce2faa92652fb",
+    "tiles/synthetic/tiles/-3_3.sources.parquet": "20fd85e0cdea0757ba43cbf7fc035e251a8c6e5ada81e83a46f0937d1406f256",
+    "tiles/synthetic/tiles/-4_-1.city.parquet": "a50c864bc2504965c768cee0b1acd4c2cae252a7d4ec898dbbebcae9a75a73a6",
+    "tiles/synthetic/tiles/-4_-1.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/-4_-1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/-4_-2.city.parquet": "806876e4c24ba647efb17f739c653be7697cc562e86730cb044f66cfb3819e3f",
+    "tiles/synthetic/tiles/-4_-2.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/-4_-2.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/-4_-3.city.parquet": "dd88eeca5aa6a7def57f19e4a2bf4719b312b827b1cb78a782ab61b528523352",
+    "tiles/synthetic/tiles/-4_-3.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/-4_-3.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/-4_-4.city.parquet": "b23073bf21289cbff6128a69fdb383c444d227a1a3c75fd9a76c55aa05e6efa2",
+    "tiles/synthetic/tiles/-4_-4.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/-4_-4.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/-4_0.city.parquet": "62c0cff76ce8784904b65137ddf62da3fc38d6b3ada2ca0bce970841004f3d7c",
+    "tiles/synthetic/tiles/-4_0.ids.tsv": "e65db3f48cc2e823112728e12ef5c6cb627e81c6d0195ed72321f5a3978c97e4",
+    "tiles/synthetic/tiles/-4_0.sources.parquet": "20fd85e0cdea0757ba43cbf7fc035e251a8c6e5ada81e83a46f0937d1406f256",
+    "tiles/synthetic/tiles/-4_1.city.parquet": "47613e8c3a2637982735e68026573fe0b2bb2f6c6d175841b56afbed7f2212a6",
+    "tiles/synthetic/tiles/-4_1.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/-4_1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/-4_2.city.parquet": "aba7d8fb50ae170daee89154e9f5487ca9b003a89df5dae50d7bbbad25ea25d7",
+    "tiles/synthetic/tiles/-4_2.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/-4_2.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/-4_3.city.parquet": "e22fcab9a333638c7a4fa1a05769c970f10b2050aa367a3cc46cdda02dcc0c0c",
+    "tiles/synthetic/tiles/-4_3.ids.tsv": "d30cac74a48364152bcf0534d79af94825111f4315864c2107f5333626fbfc25",
+    "tiles/synthetic/tiles/-4_3.sources.parquet": "6aecb818acbe04c814de3c74046b2633ba7a02d31c281ee071c3eed468e54d4d",
+    "tiles/synthetic/tiles/0_-1.city.parquet": "5e779ca116b80c510ec01d162a73ff203599ce9be99270dad8ad014721cc9fcf",
+    "tiles/synthetic/tiles/0_-1.ids.tsv": "68b140c13f62655486b2762bcbc8e6b35eba4081da4bd9f4c4bccc8462787c8d",
+    "tiles/synthetic/tiles/0_-1.sources.parquet": "bcdd97f19e4f217925a5774f76f6d08f21f75b585a8d857a15f2b3e4d136d642",
+    "tiles/synthetic/tiles/0_-2.city.parquet": "f5e78cb838066039148cc03c586e792c08da1d81ac42d45d1808b439f6b2aaa4",
+    "tiles/synthetic/tiles/0_-2.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/0_-2.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/0_-3.city.parquet": "440a176a058c452358fe1162e5d8749ba8237baf64e084710848ab80de03d497",
+    "tiles/synthetic/tiles/0_-3.ids.tsv": "eee7df79dc6b7526630e92fc5d5e932397a4347e4786bf0c6c79cee44d53eaf8",
+    "tiles/synthetic/tiles/0_-3.sources.parquet": "eae597c4a6bafa9948aac48c0a9f8785dbe259e39087a1967f2b41f4876a6715",
+    "tiles/synthetic/tiles/0_-4.city.parquet": "410a7ad85b9590c8f5103daf68a6bcc6fe2595d87333af81763937500bdf086f",
+    "tiles/synthetic/tiles/0_-4.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/0_-4.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/0_0.city.parquet": "7b82deb089809febddfa3aa12b10956f843bbf2ac1b063ea65f8e388b1ad4545",
+    "tiles/synthetic/tiles/0_0.ids.tsv": "be87b443502cd47a50dc4ef1700e2aa7898f3e12c7d00af9c318a6ed9d6562b7",
+    "tiles/synthetic/tiles/0_0.sources.parquet": "a60b87343afadb49e41927793041f17ac8a71a952f4dcbd53a86221fb4388506",
+    "tiles/synthetic/tiles/0_1.city.parquet": "6aa807e52c1ef2fb981558b9f1abe5a6636133d70bc10753460b64082db99463",
+    "tiles/synthetic/tiles/0_1.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/0_1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/0_2.city.parquet": "75530653703ac7f72fa6aee7e8bb11bc001831f80d3213c8b0d9089eec7d4b3d",
+    "tiles/synthetic/tiles/0_2.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/0_2.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/0_3.city.parquet": "51714dfeaf817b774ceabb91f9c26e9872908ae146403b751104448bdddc656b",
+    "tiles/synthetic/tiles/0_3.ids.tsv": "6b25b6e56b03c26a2ffec8ee225fd281bd6cfa6c5fb46872d77dfbb8ed51ea8a",
+    "tiles/synthetic/tiles/0_3.sources.parquet": "eae597c4a6bafa9948aac48c0a9f8785dbe259e39087a1967f2b41f4876a6715",
+    "tiles/synthetic/tiles/1_-1.city.parquet": "954e6b48a001a3f28db1f864b5b33a68afcac73a26beb9dfa6b887d7dffca878",
+    "tiles/synthetic/tiles/1_-1.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/1_-1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/1_-2.city.parquet": "2ea64336284c4da3d987e6efcbe51f15dc03d99c50922304e183c32abe4482f9",
+    "tiles/synthetic/tiles/1_-2.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/1_-2.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/1_-3.city.parquet": "16fdd3b0e71649001b406a6e2e6a9b4db8b3adfa9b5e0ec1ffd78f78c8e58a49",
+    "tiles/synthetic/tiles/1_-3.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/1_-3.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/1_-4.city.parquet": "b593bb159469fc0e4db2b5abefba317fdcb6e63ef85e24d1d78de69deb5eca50",
+    "tiles/synthetic/tiles/1_-4.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/1_-4.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/1_0.city.parquet": "bacc1f4de1d7891109a88cfd14dcd74b2b4d79e80f5f9474d15869490187dd24",
+    "tiles/synthetic/tiles/1_0.ids.tsv": "e65db3f48cc2e823112728e12ef5c6cb627e81c6d0195ed72321f5a3978c97e4",
+    "tiles/synthetic/tiles/1_0.sources.parquet": "20fd85e0cdea0757ba43cbf7fc035e251a8c6e5ada81e83a46f0937d1406f256",
+    "tiles/synthetic/tiles/1_1.city.parquet": "a12446d7e85a74ed37d2cd0a67f9670222d27b0ce60564fabc31960726173fa3",
+    "tiles/synthetic/tiles/1_1.ids.tsv": "54902740ec51e7ad6aa91fef65f686076ff9323f013c4962cab6ea8a5252d232",
+    "tiles/synthetic/tiles/1_1.sources.parquet": "796169308f318f2cfece28f6fe924562d8527a381710bb1bc79d34b9b1a38ca8",
+    "tiles/synthetic/tiles/1_2.city.parquet": "9095fa12086cce6a1769e87e74474255d72a5ad960c3e81e16dc55d4d1c0f691",
+    "tiles/synthetic/tiles/1_2.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/1_2.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/1_3.city.parquet": "dc1692ae25a94776bfdc97539c3147217776c9662e0c113547695b797abfedfa",
+    "tiles/synthetic/tiles/1_3.ids.tsv": "91fffef50b331e6c58ba1beacce4d1903b0e3dd7915f996bd7dbc0b584f6c508",
+    "tiles/synthetic/tiles/1_3.sources.parquet": "20fd85e0cdea0757ba43cbf7fc035e251a8c6e5ada81e83a46f0937d1406f256",
+    "tiles/synthetic/tiles/2_-1.city.parquet": "334430e54dfc999f7e4e4166385fbf81306280be394dcccc4c9255cc721c1f04",
+    "tiles/synthetic/tiles/2_-1.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/2_-1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/2_-2.city.parquet": "0db961dcdbff3612366e2b230d58751153cc1697bbf19219077f670efb1dacee",
+    "tiles/synthetic/tiles/2_-2.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/2_-2.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/2_-3.city.parquet": "a8b9e5cf0ca2adab18dad0843350ea2bce5bccbee0297aceb6f1ee7a37fdcb75",
+    "tiles/synthetic/tiles/2_-3.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/2_-3.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/2_-4.city.parquet": "4bca6bb3aad94bac3cbba693113ec415709903cb74f30c5178c49fab37613fa5",
+    "tiles/synthetic/tiles/2_-4.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/2_-4.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/2_0.city.parquet": "b953dcc02b24ccca8817ba8ac4cd57e1568bd1a774c2dbed5ae35c1f59f681ec",
+    "tiles/synthetic/tiles/2_0.ids.tsv": "e65db3f48cc2e823112728e12ef5c6cb627e81c6d0195ed72321f5a3978c97e4",
+    "tiles/synthetic/tiles/2_0.sources.parquet": "20fd85e0cdea0757ba43cbf7fc035e251a8c6e5ada81e83a46f0937d1406f256",
+    "tiles/synthetic/tiles/2_1.city.parquet": "e665321c58a7605eb2639b941e171a71b9a53b1c677076ce5f9e9fc8d5d5781c",
+    "tiles/synthetic/tiles/2_1.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/2_1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/2_2.city.parquet": "efcd6906b7a1d4ac9f118c29a3d51aa988b07dccef83c4ff8a65826841d0dd50",
+    "tiles/synthetic/tiles/2_2.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/2_2.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/2_3.city.parquet": "ede1799d4475611d113434431bb046ede01ee93596ecf157d78d528984faafc4",
+    "tiles/synthetic/tiles/2_3.ids.tsv": "91fffef50b331e6c58ba1beacce4d1903b0e3dd7915f996bd7dbc0b584f6c508",
+    "tiles/synthetic/tiles/2_3.sources.parquet": "20fd85e0cdea0757ba43cbf7fc035e251a8c6e5ada81e83a46f0937d1406f256",
+    "tiles/synthetic/tiles/3_-1.city.parquet": "72d9e2bcda5ab8d24224b822aea771875021e1d362adfaed3d1183539accb48a",
+    "tiles/synthetic/tiles/3_-1.ids.tsv": "6f6085dc067542f852b3cdaf48c6fff6ccd9cc129dbbc21bf946cc1bc8e75213",
+    "tiles/synthetic/tiles/3_-1.sources.parquet": "15cafe3e9ac558b127b162ecb5482c7adfb5becde130b847db0d42782d577d31",
+    "tiles/synthetic/tiles/3_-2.city.parquet": "dbea797f5b1969047852725b24f051941ac1f29493adc400afaf59e7c83a00b6",
+    "tiles/synthetic/tiles/3_-2.ids.tsv": "6f6085dc067542f852b3cdaf48c6fff6ccd9cc129dbbc21bf946cc1bc8e75213",
+    "tiles/synthetic/tiles/3_-2.sources.parquet": "15cafe3e9ac558b127b162ecb5482c7adfb5becde130b847db0d42782d577d31",
+    "tiles/synthetic/tiles/3_-3.city.parquet": "f841d447f4bd190605013caaac92c1577a2f0b7ccce6a4d603b5a23ee2a4be0a",
+    "tiles/synthetic/tiles/3_-3.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/3_-3.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/3_-4.city.parquet": "5ad9ca7724d4bd394f941d02126c77a1c24fec48b638d3520b39df317d9237cb",
+    "tiles/synthetic/tiles/3_-4.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/3_-4.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/3_0.city.parquet": "2d78d4e252349493f3eec9e2386e38eb9c5111854917521589cafed139f64c1d",
+    "tiles/synthetic/tiles/3_0.ids.tsv": "e65db3f48cc2e823112728e12ef5c6cb627e81c6d0195ed72321f5a3978c97e4",
+    "tiles/synthetic/tiles/3_0.sources.parquet": "20fd85e0cdea0757ba43cbf7fc035e251a8c6e5ada81e83a46f0937d1406f256",
+    "tiles/synthetic/tiles/3_1.city.parquet": "a6a8702667abe35bbd6c83054f7cb9683428a32dc57620f847a3b52ef08d465f",
+    "tiles/synthetic/tiles/3_1.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/3_1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/3_2.city.parquet": "1aac3bc999a69d3436bdfd8a0e57799b17662c17594d9057b32bb6b6e6f45523",
+    "tiles/synthetic/tiles/3_2.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/3_2.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiles/synthetic/tiles/3_3.city.parquet": "927a9d48a9b963f1f93e38fe83b3f8eadf0c8dcf7946505c08f3c4b30639be82",
+    "tiles/synthetic/tiles/3_3.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "tiles/synthetic/tiles/3_3.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6"
+  },
+  "reports": {
+    "joined/synthetic.report.json": {
+      "area": "synthetic",
+      "block_m": 2000.0,
+      "block_min": [
+        -1,
+        -1
+      ],
+      "blocks_x": 3,
+      "extent_m": [
+        -2000.0,
+        -2000.0,
+        2000.0,
+        2000.0
+      ],
+      "first_source_rule": "the first source of its first piece in the order of the tiles (by j, then i) and of the rows in a tile; the set has no id files, which alone name the Overture ids",
+      "joined_from": {
+        "box": [
+          139.6977330435734,
+          35.63992312453977,
+          139.80826695642656,
+          35.730063887293575
+        ],
+        "chunk": 2,
+        "folder": "synthetic",
+        "margin_m": 3000.0,
+        "mode": "point",
+        "size_m": 500.0,
+        "tiles": 64,
+        "unit_m": 0.1
+      },
+      "layers": {
+        "buildings": {
+          "features_in_tiles": 3,
+          "written": 3
+        },
+        "green_areas": {
+          "copied": 0,
+          "features_in_tiles": 2,
+          "groups_kept_unmerged": 0,
+          "groups_merged": 1,
+          "pieces_on_shared_borders": 2,
+          "polygons_from_merges": 1,
+          "written": 1
+        },
+        "land_use": {
+          "copied": 1,
+          "features_in_tiles": 1,
+          "groups_kept_unmerged": 0,
+          "groups_merged": 0,
+          "pieces_on_shared_borders": 0,
+          "polygons_from_merges": 0,
+          "written": 1
+        },
+        "road_points": {
+          "features_in_tiles": 1,
+          "written": 1
+        },
+        "segments": {
+          "adds_up": true,
+          "cut_at_the_sets_border": 1,
+          "cut_pieces_in_tiles": 18,
+          "features_in_tiles": 21,
+          "joined_at_every_cut": 4,
+          "joints_at_cuts": 13,
+          "joints_of_parts": 0,
+          "pieces_joined_away": 13,
+          "written": 8
+        },
+        "trees": {
+          "features_in_tiles": 1,
+          "written": 1
+        },
+        "water_areas": {
+          "copied": 0,
+          "features_in_tiles": 4,
+          "groups_kept_unmerged": 0,
+          "groups_merged": 1,
+          "pieces_on_shared_borders": 4,
+          "polygons_from_merges": 1,
+          "written": 1
+        }
+      },
+      "name": "synthetic",
+      "release": "2099-01-01.0",
+      "settings": {
+        "block_m": 2000.0,
+        "buildings": {
+          "class_height_m": {
+            "apartments": 15.0,
+            "church": 15.0,
+            "commercial": 12.0,
+            "detached": 6.0,
+            "garage": 3.0,
+            "house": 6.0,
+            "industrial": 8.0,
+            "office": 20.0,
+            "residential": 9.0,
+            "retail": 12.0,
+            "roof": 3.0,
+            "school": 10.0,
+            "shed": 3.0,
+            "warehouse": 8.0
+          },
+          "fallback_height_m": 6.0,
+          "floor_height_m": 3.0,
+          "min_area_m2": 10.0,
+          "min_hole_area_m2": 20.0
+        },
+        "green": {
+          "forest_source": "land_cover",
+          "land_cover_level": 8
+        },
+        "heights": {
+          "clearance_light_m": 2.5,
+          "clearance_rail_m": 6.0,
+          "clearance_road_m": 5.0,
+          "deck_thickness_m": 1.5,
+          "grade_light": 0.08,
+          "grade_motorway": 0.05,
+          "grade_motorway_link": 0.07,
+          "grade_rail": 0.035,
+          "grade_road": 0.08,
+          "grade_steps": 0.5,
+          "grade_trunk_primary": 0.06,
+          "height_per_level_m": 6.5,
+          "light_deck_thickness_m": 0.6,
+          "low_bridge_m": 3.0,
+          "open_depth_per_level_m": 6.5,
+          "portal_depth_m": 6.5,
+          "reach_m": 1400.0,
+          "tunnel_depth_per_level_m": 8.0
+        },
+        "segments": {
+          "rail_classes": [
+            "unknown",
+            "standard_gauge",
+            "narrow_gauge",
+            "subway",
+            "light_rail",
+            "monorail",
+            "tram",
+            "funicular"
+          ],
+          "road_classes": [
+            "unknown",
+            "motorway",
+            "trunk",
+            "primary",
+            "secondary",
+            "tertiary",
+            "residential",
+            "living_street",
+            "unclassified",
+            "service",
+            "pedestrian",
+            "footway",
+            "steps",
+            "path",
+            "track",
+            "cycleway",
+            "bridleway"
+          ]
+        },
+        "tolerance_m": {
+          "buildings": 0.3,
+          "green": 2.0,
+          "land_use": 2.0,
+          "segments": 1.0,
+          "water": 1.0
+        },
+        "unit_m": 0.1,
+        "walls": {
+          "city_wall_m": 6.0,
+          "retaining_wall_m": 1.0,
+          "tolerance_m": 0.5,
+          "wall_m": 2.0
+        },
+        "zstd_level": 19
+      },
+      "sizes": {
+        "bytes_per_building": 542.333,
+        "bytes_per_building_vertex": 135.583,
+        "bytes_per_km2": 2177.2,
+        "bytes_per_line_vertex": 175.583,
+        "file_bytes": 34835,
+        "header_bytes": 25128,
+        "layers": {
+          "buildings": {
+            "columns": {
+              "block": {
+                "raw": 46,
+                "stored": 64
+              },
+              "class": {
+                "raw": 46,
+                "stored": 64
+              },
+              "cut_end": {
+                "raw": 46,
+                "stored": 64
+              },
+              "cut_start": {
+                "raw": 46,
+                "stored": 64
+              },
+              "has_parts": {
+                "raw": 48,
+                "stored": 66
+              },
+              "height_dm": {
+                "raw": 58,
+                "stored": 76
+              },
+              "height_source": {
+                "raw": 58,
+                "stored": 76
+              },
+              "kind": {
+                "raw": 46,
+                "stored": 59
+              },
+              "layer": {
+                "raw": 46,
+                "stored": 64
+              },
+              "line_key": {
+                "raw": 46,
+                "stored": 64
+              },
+              "marking": {
+                "raw": 46,
+                "stored": 64
+              },
+              "min_height_dm": {
+                "raw": 58,
+                "stored": 76
+              },
+              "oneway": {
+                "raw": 46,
+                "stored": 64
+              },
+              "part_roles": {
+                "raw": 70,
+                "stored": 72
+              },
+              "part_sizes": {
+                "raw": 70,
+                "stored": 74
+              },
+              "piece_start_dm": {
+                "raw": 46,
+                "stored": 64
+              },
+              "spans": {
+                "raw": 58,
+                "stored": 76
+              },
+              "subclass": {
+                "raw": 46,
+                "stored": 64
+              },
+              "x0": {
+                "raw": 46,
+                "stored": 64
+              },
+              "xs": {
+                "raw": 106,
+                "stored": 104
+              },
+              "y0": {
+                "raw": 46,
+                "stored": 64
+              },
+              "ys": {
+                "raw": 106,
+                "stored": 104
+              },
+              "zs": {
+                "raw": 58,
+                "stored": 76
+              }
+            },
+            "features": 3,
+            "raw": 1288,
+            "stored": 1627,
+            "vertices": 12
+          },
+          "green_areas": {
+            "columns": {
+              "block": {
+                "raw": 21,
+                "stored": 30
+              },
+              "class": {
+                "raw": 23,
+                "stored": 32
+              },
+              "cut_end": {
+                "raw": 23,
+                "stored": 32
+              },
+              "cut_start": {
+                "raw": 23,
+                "stored": 32
+              },
+              "has_parts": {
+                "raw": 23,
+                "stored": 32
+              },
+              "height_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "height_source": {
+                "raw": 23,
+                "stored": 32
+              },
+              "kind": {
+                "raw": 21,
+                "stored": 30
+              },
+              "layer": {
+                "raw": 21,
+                "stored": 30
+              },
+              "line_key": {
+                "raw": 23,
+                "stored": 32
+              },
+              "marking": {
+                "raw": 23,
+                "stored": 32
+              },
+              "min_height_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "oneway": {
+                "raw": 23,
+                "stored": 32
+              },
+              "part_roles": {
+                "raw": 33,
+                "stored": 35
+              },
+              "part_sizes": {
+                "raw": 33,
+                "stored": 37
+              },
+              "piece_start_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "spans": {
+                "raw": 29,
+                "stored": 38
+              },
+              "subclass": {
+                "raw": 23,
+                "stored": 32
+              },
+              "x0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "xs": {
+                "raw": 45,
+                "stored": 54
+              },
+              "y0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "ys": {
+                "raw": 45,
+                "stored": 50
+              },
+              "zs": {
+                "raw": 29,
+                "stored": 38
+              }
+            },
+            "features": 1,
+            "raw": 595,
+            "stored": 786,
+            "vertices": 4
+          },
+          "land_use": {
+            "columns": {
+              "block": {
+                "raw": 21,
+                "stored": 30
+              },
+              "class": {
+                "raw": 23,
+                "stored": 32
+              },
+              "cut_end": {
+                "raw": 23,
+                "stored": 32
+              },
+              "cut_start": {
+                "raw": 23,
+                "stored": 32
+              },
+              "has_parts": {
+                "raw": 23,
+                "stored": 32
+              },
+              "height_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "height_source": {
+                "raw": 23,
+                "stored": 32
+              },
+              "kind": {
+                "raw": 21,
+                "stored": 30
+              },
+              "layer": {
+                "raw": 21,
+                "stored": 30
+              },
+              "line_key": {
+                "raw": 23,
+                "stored": 32
+              },
+              "marking": {
+                "raw": 23,
+                "stored": 32
+              },
+              "min_height_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "oneway": {
+                "raw": 23,
+                "stored": 32
+              },
+              "part_roles": {
+                "raw": 33,
+                "stored": 35
+              },
+              "part_sizes": {
+                "raw": 33,
+                "stored": 37
+              },
+              "piece_start_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "spans": {
+                "raw": 29,
+                "stored": 38
+              },
+              "subclass": {
+                "raw": 23,
+                "stored": 32
+              },
+              "x0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "xs": {
+                "raw": 45,
+                "stored": 54
+              },
+              "y0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "ys": {
+                "raw": 45,
+                "stored": 54
+              },
+              "zs": {
+                "raw": 29,
+                "stored": 38
+              }
+            },
+            "features": 1,
+            "raw": 595,
+            "stored": 790,
+            "vertices": 4
+          },
+          "road_points": {
+            "columns": {
+              "block": {
+                "raw": 21,
+                "stored": 30
+              },
+              "class": {
+                "raw": 23,
+                "stored": 32
+              },
+              "cut_end": {
+                "raw": 23,
+                "stored": 32
+              },
+              "cut_start": {
+                "raw": 23,
+                "stored": 32
+              },
+              "has_parts": {
+                "raw": 23,
+                "stored": 32
+              },
+              "height_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "height_source": {
+                "raw": 23,
+                "stored": 32
+              },
+              "kind": {
+                "raw": 21,
+                "stored": 30
+              },
+              "layer": {
+                "raw": 21,
+                "stored": 30
+              },
+              "line_key": {
+                "raw": 23,
+                "stored": 32
+              },
+              "marking": {
+                "raw": 27,
+                "stored": 36
+              },
+              "min_height_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "oneway": {
+                "raw": 23,
+                "stored": 32
+              },
+              "part_roles": {
+                "raw": 33,
+                "stored": 35
+              },
+              "part_sizes": {
+                "raw": 33,
+                "stored": 35
+              },
+              "piece_start_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "spans": {
+                "raw": 29,
+                "stored": 38
+              },
+              "subclass": {
+                "raw": 23,
+                "stored": 32
+              },
+              "x0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "xs": {
+                "raw": 33,
+                "stored": 35
+              },
+              "y0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "ys": {
+                "raw": 33,
+                "stored": 35
+              },
+              "zs": {
+                "raw": 29,
+                "stored": 38
+              }
+            },
+            "features": 1,
+            "raw": 575,
+            "stored": 754,
+            "vertices": 1
+          },
+          "segments": {
+            "columns": {
+              "block": {
+                "raw": 117,
+                "stored": 157
+              },
+              "class": {
+                "raw": 147,
+                "stored": 192
+              },
+              "cut_end": {
+                "raw": 147,
+                "stored": 192
+              },
+              "cut_start": {
+                "raw": 147,
+                "stored": 192
+              },
+              "has_parts": {
+                "raw": 115,
+                "stored": 160
+              },
+              "height_dm": {
+                "raw": 115,
+                "stored": 160
+              },
+              "height_source": {
+                "raw": 115,
+                "stored": 160
+              },
+              "kind": {
+                "raw": 117,
+                "stored": 162
+              },
+              "layer": {
+                "raw": 117,
+                "stored": 162
+              },
+              "line_key": {
+                "raw": 123,
+                "stored": 168
+              },
+              "marking": {
+                "raw": 115,
+                "stored": 160
+              },
+              "min_height_dm": {
+                "raw": 115,
+                "stored": 160
+              },
+              "oneway": {
+                "raw": 120,
+                "stored": 165
+              },
+              "part_roles": {
+                "raw": 177,
+                "stored": 181
+              },
+              "part_sizes": {
+                "raw": 177,
+                "stored": 190
+              },
+              "piece_start_dm": {
+                "raw": 119,
+                "stored": 164
+              },
+              "spans": {
+                "raw": 216,
+                "stored": 234
+              },
+              "subclass": {
+                "raw": 147,
+                "stored": 192
+              },
+              "x0": {
+                "raw": 117,
+                "stored": 162
+              },
+              "xs": {
+                "raw": 241,
+                "stored": 275
+              },
+              "y0": {
+                "raw": 117,
+                "stored": 162
+              },
+              "ys": {
+                "raw": 241,
+                "stored": 235
+              },
+              "zs": {
+                "raw": 201,
+                "stored": 229
+              }
+            },
+            "features": 8,
+            "raw": 3363,
+            "stored": 4214,
+            "vertices": 24
+          },
+          "trees": {
+            "columns": {
+              "block": {
+                "raw": 21,
+                "stored": 30
+              },
+              "class": {
+                "raw": 23,
+                "stored": 32
+              },
+              "cut_end": {
+                "raw": 23,
+                "stored": 32
+              },
+              "cut_start": {
+                "raw": 23,
+                "stored": 32
+              },
+              "has_parts": {
+                "raw": 23,
+                "stored": 32
+              },
+              "height_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "height_source": {
+                "raw": 23,
+                "stored": 32
+              },
+              "kind": {
+                "raw": 21,
+                "stored": 30
+              },
+              "layer": {
+                "raw": 21,
+                "stored": 30
+              },
+              "line_key": {
+                "raw": 23,
+                "stored": 32
+              },
+              "marking": {
+                "raw": 23,
+                "stored": 32
+              },
+              "min_height_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "oneway": {
+                "raw": 23,
+                "stored": 32
+              },
+              "part_roles": {
+                "raw": 33,
+                "stored": 35
+              },
+              "part_sizes": {
+                "raw": 33,
+                "stored": 35
+              },
+              "piece_start_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "spans": {
+                "raw": 29,
+                "stored": 38
+              },
+              "subclass": {
+                "raw": 23,
+                "stored": 32
+              },
+              "x0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "xs": {
+                "raw": 33,
+                "stored": 35
+              },
+              "y0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "ys": {
+                "raw": 33,
+                "stored": 35
+              },
+              "zs": {
+                "raw": 29,
+                "stored": 38
+              }
+            },
+            "features": 1,
+            "raw": 571,
+            "stored": 750,
+            "vertices": 1
+          },
+          "water_areas": {
+            "columns": {
+              "block": {
+                "raw": 21,
+                "stored": 30
+              },
+              "class": {
+                "raw": 23,
+                "stored": 32
+              },
+              "cut_end": {
+                "raw": 23,
+                "stored": 32
+              },
+              "cut_start": {
+                "raw": 23,
+                "stored": 32
+              },
+              "has_parts": {
+                "raw": 23,
+                "stored": 32
+              },
+              "height_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "height_source": {
+                "raw": 23,
+                "stored": 32
+              },
+              "kind": {
+                "raw": 21,
+                "stored": 30
+              },
+              "layer": {
+                "raw": 21,
+                "stored": 30
+              },
+              "line_key": {
+                "raw": 23,
+                "stored": 32
+              },
+              "marking": {
+                "raw": 23,
+                "stored": 32
+              },
+              "min_height_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "oneway": {
+                "raw": 23,
+                "stored": 32
+              },
+              "part_roles": {
+                "raw": 33,
+                "stored": 35
+              },
+              "part_sizes": {
+                "raw": 33,
+                "stored": 37
+              },
+              "piece_start_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "spans": {
+                "raw": 29,
+                "stored": 38
+              },
+              "subclass": {
+                "raw": 23,
+                "stored": 32
+              },
+              "x0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "xs": {
+                "raw": 45,
+                "stored": 54
+              },
+              "y0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "ys": {
+                "raw": 45,
+                "stored": 50
+              },
+              "zs": {
+                "raw": 29,
+                "stored": 38
+              }
+            },
+            "features": 1,
+            "raw": 595,
+            "stored": 786,
+            "vertices": 4
+          }
+        }
+      },
+      "sources": {
+        "Microsoft ML Buildings": {
+          "credit": "Global ML Building Footprints, licensed by Microsoft under the Open Database License",
+          "first_source": {
+            "buildings": 1
+          },
+          "licence": "ODbL-1.0",
+          "named": {
+            "buildings": 1
+          },
+          "url": "https://github.com/microsoft/GlobalMLBuildingFootprints"
+        },
+        "OpenStreetMap": {
+          "credit": "© OpenStreetMap contributors",
+          "first_source": {
+            "buildings": 2,
+            "green_areas": 1,
+            "land_use": 1,
+            "road_points": 1,
+            "segments": 8,
+            "trees": 1,
+            "water_areas": 1
+          },
+          "licence": "ODbL-1.0",
+          "named": {
+            "buildings": 2,
+            "green_areas": 1,
+            "land_use": 1,
+            "road_points": 1,
+            "segments": 8,
+            "trees": 1,
+            "water_areas": 1
+          },
+          "url": "https://www.openstreetmap.org/copyright"
+        }
+      },
+      "tool": {
+        "name": "citybake-native",
+        "version": "0.1.0"
+      }
+    },
+    "tiles/synthetic.report.json": {
+      "area": "synthetic",
+      "block_m": 2000.0,
+      "block_min": [
+        -1,
+        -1
+      ],
+      "blocks_x": 3,
+      "extent_m": [
+        -2000.0,
+        -2000.0,
+        2000.0,
+        2000.0
+      ],
+      "first_source_rule": "the first source of its piece of smallest Overture id, from the tiles' id files",
+      "joined_from": {
+        "box": [
+          139.6977330435734,
+          35.63992312453977,
+          139.80826695642656,
+          35.730063887293575
+        ],
+        "chunk": 2,
+        "folder": "synthetic",
+        "margin_m": 3000.0,
+        "mode": "point",
+        "size_m": 500.0,
+        "tiles": 64,
+        "unit_m": 0.1
+      },
+      "layers": {
+        "buildings": {
+          "features_in_tiles": 3,
+          "written": 3
+        },
+        "green_areas": {
+          "copied": 0,
+          "features_in_tiles": 2,
+          "groups_kept_unmerged": 0,
+          "groups_merged": 1,
+          "pieces_on_shared_borders": 2,
+          "polygons_from_merges": 1,
+          "written": 1
+        },
+        "land_use": {
+          "copied": 1,
+          "features_in_tiles": 1,
+          "groups_kept_unmerged": 0,
+          "groups_merged": 0,
+          "pieces_on_shared_borders": 0,
+          "polygons_from_merges": 0,
+          "written": 1
+        },
+        "road_points": {
+          "features_in_tiles": 1,
+          "written": 1
+        },
+        "segments": {
+          "adds_up": true,
+          "cut_at_the_sets_border": 1,
+          "cut_pieces_in_tiles": 18,
+          "features_in_tiles": 21,
+          "joined_at_every_cut": 4,
+          "joints_at_cuts": 13,
+          "joints_of_parts": 0,
+          "pieces_joined_away": 13,
+          "written": 8
+        },
+        "trees": {
+          "features_in_tiles": 1,
+          "written": 1
+        },
+        "water_areas": {
+          "copied": 0,
+          "features_in_tiles": 4,
+          "groups_kept_unmerged": 0,
+          "groups_merged": 1,
+          "pieces_on_shared_borders": 4,
+          "polygons_from_merges": 1,
+          "written": 1
+        }
+      },
+      "name": "synthetic",
+      "release": "2099-01-01.0",
+      "settings": {
+        "block_m": 2000.0,
+        "buildings": {
+          "class_height_m": {
+            "apartments": 15.0,
+            "church": 15.0,
+            "commercial": 12.0,
+            "detached": 6.0,
+            "garage": 3.0,
+            "house": 6.0,
+            "industrial": 8.0,
+            "office": 20.0,
+            "residential": 9.0,
+            "retail": 12.0,
+            "roof": 3.0,
+            "school": 10.0,
+            "shed": 3.0,
+            "warehouse": 8.0
+          },
+          "fallback_height_m": 6.0,
+          "floor_height_m": 3.0,
+          "min_area_m2": 10.0,
+          "min_hole_area_m2": 20.0
+        },
+        "green": {
+          "forest_source": "land_cover",
+          "land_cover_level": 8
+        },
+        "heights": {
+          "clearance_light_m": 2.5,
+          "clearance_rail_m": 6.0,
+          "clearance_road_m": 5.0,
+          "deck_thickness_m": 1.5,
+          "grade_light": 0.08,
+          "grade_motorway": 0.05,
+          "grade_motorway_link": 0.07,
+          "grade_rail": 0.035,
+          "grade_road": 0.08,
+          "grade_steps": 0.5,
+          "grade_trunk_primary": 0.06,
+          "height_per_level_m": 6.5,
+          "light_deck_thickness_m": 0.6,
+          "low_bridge_m": 3.0,
+          "open_depth_per_level_m": 6.5,
+          "portal_depth_m": 6.5,
+          "reach_m": 1400.0,
+          "tunnel_depth_per_level_m": 8.0
+        },
+        "segments": {
+          "rail_classes": [
+            "unknown",
+            "standard_gauge",
+            "narrow_gauge",
+            "subway",
+            "light_rail",
+            "monorail",
+            "tram",
+            "funicular"
+          ],
+          "road_classes": [
+            "unknown",
+            "motorway",
+            "trunk",
+            "primary",
+            "secondary",
+            "tertiary",
+            "residential",
+            "living_street",
+            "unclassified",
+            "service",
+            "pedestrian",
+            "footway",
+            "steps",
+            "path",
+            "track",
+            "cycleway",
+            "bridleway"
+          ]
+        },
+        "tolerance_m": {
+          "buildings": 0.3,
+          "green": 2.0,
+          "land_use": 2.0,
+          "segments": 1.0,
+          "water": 1.0
+        },
+        "unit_m": 0.1,
+        "walls": {
+          "city_wall_m": 6.0,
+          "retaining_wall_m": 1.0,
+          "tolerance_m": 0.5,
+          "wall_m": 2.0
+        },
+        "zstd_level": 19
+      },
+      "sizes": {
+        "bytes_per_building": 542.333,
+        "bytes_per_building_vertex": 135.583,
+        "bytes_per_km2": 2177.2,
+        "bytes_per_line_vertex": 175.583,
+        "file_bytes": 34835,
+        "header_bytes": 25128,
+        "layers": {
+          "buildings": {
+            "columns": {
+              "block": {
+                "raw": 46,
+                "stored": 64
+              },
+              "class": {
+                "raw": 46,
+                "stored": 64
+              },
+              "cut_end": {
+                "raw": 46,
+                "stored": 64
+              },
+              "cut_start": {
+                "raw": 46,
+                "stored": 64
+              },
+              "has_parts": {
+                "raw": 48,
+                "stored": 66
+              },
+              "height_dm": {
+                "raw": 58,
+                "stored": 76
+              },
+              "height_source": {
+                "raw": 58,
+                "stored": 76
+              },
+              "kind": {
+                "raw": 46,
+                "stored": 59
+              },
+              "layer": {
+                "raw": 46,
+                "stored": 64
+              },
+              "line_key": {
+                "raw": 46,
+                "stored": 64
+              },
+              "marking": {
+                "raw": 46,
+                "stored": 64
+              },
+              "min_height_dm": {
+                "raw": 58,
+                "stored": 76
+              },
+              "oneway": {
+                "raw": 46,
+                "stored": 64
+              },
+              "part_roles": {
+                "raw": 70,
+                "stored": 72
+              },
+              "part_sizes": {
+                "raw": 70,
+                "stored": 74
+              },
+              "piece_start_dm": {
+                "raw": 46,
+                "stored": 64
+              },
+              "spans": {
+                "raw": 58,
+                "stored": 76
+              },
+              "subclass": {
+                "raw": 46,
+                "stored": 64
+              },
+              "x0": {
+                "raw": 46,
+                "stored": 64
+              },
+              "xs": {
+                "raw": 106,
+                "stored": 104
+              },
+              "y0": {
+                "raw": 46,
+                "stored": 64
+              },
+              "ys": {
+                "raw": 106,
+                "stored": 104
+              },
+              "zs": {
+                "raw": 58,
+                "stored": 76
+              }
+            },
+            "features": 3,
+            "raw": 1288,
+            "stored": 1627,
+            "vertices": 12
+          },
+          "green_areas": {
+            "columns": {
+              "block": {
+                "raw": 21,
+                "stored": 30
+              },
+              "class": {
+                "raw": 23,
+                "stored": 32
+              },
+              "cut_end": {
+                "raw": 23,
+                "stored": 32
+              },
+              "cut_start": {
+                "raw": 23,
+                "stored": 32
+              },
+              "has_parts": {
+                "raw": 23,
+                "stored": 32
+              },
+              "height_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "height_source": {
+                "raw": 23,
+                "stored": 32
+              },
+              "kind": {
+                "raw": 21,
+                "stored": 30
+              },
+              "layer": {
+                "raw": 21,
+                "stored": 30
+              },
+              "line_key": {
+                "raw": 23,
+                "stored": 32
+              },
+              "marking": {
+                "raw": 23,
+                "stored": 32
+              },
+              "min_height_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "oneway": {
+                "raw": 23,
+                "stored": 32
+              },
+              "part_roles": {
+                "raw": 33,
+                "stored": 35
+              },
+              "part_sizes": {
+                "raw": 33,
+                "stored": 37
+              },
+              "piece_start_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "spans": {
+                "raw": 29,
+                "stored": 38
+              },
+              "subclass": {
+                "raw": 23,
+                "stored": 32
+              },
+              "x0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "xs": {
+                "raw": 45,
+                "stored": 54
+              },
+              "y0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "ys": {
+                "raw": 45,
+                "stored": 50
+              },
+              "zs": {
+                "raw": 29,
+                "stored": 38
+              }
+            },
+            "features": 1,
+            "raw": 595,
+            "stored": 786,
+            "vertices": 4
+          },
+          "land_use": {
+            "columns": {
+              "block": {
+                "raw": 21,
+                "stored": 30
+              },
+              "class": {
+                "raw": 23,
+                "stored": 32
+              },
+              "cut_end": {
+                "raw": 23,
+                "stored": 32
+              },
+              "cut_start": {
+                "raw": 23,
+                "stored": 32
+              },
+              "has_parts": {
+                "raw": 23,
+                "stored": 32
+              },
+              "height_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "height_source": {
+                "raw": 23,
+                "stored": 32
+              },
+              "kind": {
+                "raw": 21,
+                "stored": 30
+              },
+              "layer": {
+                "raw": 21,
+                "stored": 30
+              },
+              "line_key": {
+                "raw": 23,
+                "stored": 32
+              },
+              "marking": {
+                "raw": 23,
+                "stored": 32
+              },
+              "min_height_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "oneway": {
+                "raw": 23,
+                "stored": 32
+              },
+              "part_roles": {
+                "raw": 33,
+                "stored": 35
+              },
+              "part_sizes": {
+                "raw": 33,
+                "stored": 37
+              },
+              "piece_start_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "spans": {
+                "raw": 29,
+                "stored": 38
+              },
+              "subclass": {
+                "raw": 23,
+                "stored": 32
+              },
+              "x0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "xs": {
+                "raw": 45,
+                "stored": 54
+              },
+              "y0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "ys": {
+                "raw": 45,
+                "stored": 54
+              },
+              "zs": {
+                "raw": 29,
+                "stored": 38
+              }
+            },
+            "features": 1,
+            "raw": 595,
+            "stored": 790,
+            "vertices": 4
+          },
+          "road_points": {
+            "columns": {
+              "block": {
+                "raw": 21,
+                "stored": 30
+              },
+              "class": {
+                "raw": 23,
+                "stored": 32
+              },
+              "cut_end": {
+                "raw": 23,
+                "stored": 32
+              },
+              "cut_start": {
+                "raw": 23,
+                "stored": 32
+              },
+              "has_parts": {
+                "raw": 23,
+                "stored": 32
+              },
+              "height_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "height_source": {
+                "raw": 23,
+                "stored": 32
+              },
+              "kind": {
+                "raw": 21,
+                "stored": 30
+              },
+              "layer": {
+                "raw": 21,
+                "stored": 30
+              },
+              "line_key": {
+                "raw": 23,
+                "stored": 32
+              },
+              "marking": {
+                "raw": 27,
+                "stored": 36
+              },
+              "min_height_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "oneway": {
+                "raw": 23,
+                "stored": 32
+              },
+              "part_roles": {
+                "raw": 33,
+                "stored": 35
+              },
+              "part_sizes": {
+                "raw": 33,
+                "stored": 35
+              },
+              "piece_start_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "spans": {
+                "raw": 29,
+                "stored": 38
+              },
+              "subclass": {
+                "raw": 23,
+                "stored": 32
+              },
+              "x0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "xs": {
+                "raw": 33,
+                "stored": 35
+              },
+              "y0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "ys": {
+                "raw": 33,
+                "stored": 35
+              },
+              "zs": {
+                "raw": 29,
+                "stored": 38
+              }
+            },
+            "features": 1,
+            "raw": 575,
+            "stored": 754,
+            "vertices": 1
+          },
+          "segments": {
+            "columns": {
+              "block": {
+                "raw": 117,
+                "stored": 157
+              },
+              "class": {
+                "raw": 147,
+                "stored": 192
+              },
+              "cut_end": {
+                "raw": 147,
+                "stored": 192
+              },
+              "cut_start": {
+                "raw": 147,
+                "stored": 192
+              },
+              "has_parts": {
+                "raw": 115,
+                "stored": 160
+              },
+              "height_dm": {
+                "raw": 115,
+                "stored": 160
+              },
+              "height_source": {
+                "raw": 115,
+                "stored": 160
+              },
+              "kind": {
+                "raw": 117,
+                "stored": 162
+              },
+              "layer": {
+                "raw": 117,
+                "stored": 162
+              },
+              "line_key": {
+                "raw": 123,
+                "stored": 168
+              },
+              "marking": {
+                "raw": 115,
+                "stored": 160
+              },
+              "min_height_dm": {
+                "raw": 115,
+                "stored": 160
+              },
+              "oneway": {
+                "raw": 120,
+                "stored": 165
+              },
+              "part_roles": {
+                "raw": 177,
+                "stored": 181
+              },
+              "part_sizes": {
+                "raw": 177,
+                "stored": 190
+              },
+              "piece_start_dm": {
+                "raw": 119,
+                "stored": 164
+              },
+              "spans": {
+                "raw": 216,
+                "stored": 234
+              },
+              "subclass": {
+                "raw": 147,
+                "stored": 192
+              },
+              "x0": {
+                "raw": 117,
+                "stored": 162
+              },
+              "xs": {
+                "raw": 241,
+                "stored": 275
+              },
+              "y0": {
+                "raw": 117,
+                "stored": 162
+              },
+              "ys": {
+                "raw": 241,
+                "stored": 235
+              },
+              "zs": {
+                "raw": 201,
+                "stored": 229
+              }
+            },
+            "features": 8,
+            "raw": 3363,
+            "stored": 4214,
+            "vertices": 24
+          },
+          "trees": {
+            "columns": {
+              "block": {
+                "raw": 21,
+                "stored": 30
+              },
+              "class": {
+                "raw": 23,
+                "stored": 32
+              },
+              "cut_end": {
+                "raw": 23,
+                "stored": 32
+              },
+              "cut_start": {
+                "raw": 23,
+                "stored": 32
+              },
+              "has_parts": {
+                "raw": 23,
+                "stored": 32
+              },
+              "height_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "height_source": {
+                "raw": 23,
+                "stored": 32
+              },
+              "kind": {
+                "raw": 21,
+                "stored": 30
+              },
+              "layer": {
+                "raw": 21,
+                "stored": 30
+              },
+              "line_key": {
+                "raw": 23,
+                "stored": 32
+              },
+              "marking": {
+                "raw": 23,
+                "stored": 32
+              },
+              "min_height_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "oneway": {
+                "raw": 23,
+                "stored": 32
+              },
+              "part_roles": {
+                "raw": 33,
+                "stored": 35
+              },
+              "part_sizes": {
+                "raw": 33,
+                "stored": 35
+              },
+              "piece_start_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "spans": {
+                "raw": 29,
+                "stored": 38
+              },
+              "subclass": {
+                "raw": 23,
+                "stored": 32
+              },
+              "x0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "xs": {
+                "raw": 33,
+                "stored": 35
+              },
+              "y0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "ys": {
+                "raw": 33,
+                "stored": 35
+              },
+              "zs": {
+                "raw": 29,
+                "stored": 38
+              }
+            },
+            "features": 1,
+            "raw": 571,
+            "stored": 750,
+            "vertices": 1
+          },
+          "water_areas": {
+            "columns": {
+              "block": {
+                "raw": 21,
+                "stored": 30
+              },
+              "class": {
+                "raw": 23,
+                "stored": 32
+              },
+              "cut_end": {
+                "raw": 23,
+                "stored": 32
+              },
+              "cut_start": {
+                "raw": 23,
+                "stored": 32
+              },
+              "has_parts": {
+                "raw": 23,
+                "stored": 32
+              },
+              "height_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "height_source": {
+                "raw": 23,
+                "stored": 32
+              },
+              "kind": {
+                "raw": 21,
+                "stored": 30
+              },
+              "layer": {
+                "raw": 21,
+                "stored": 30
+              },
+              "line_key": {
+                "raw": 23,
+                "stored": 32
+              },
+              "marking": {
+                "raw": 23,
+                "stored": 32
+              },
+              "min_height_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "oneway": {
+                "raw": 23,
+                "stored": 32
+              },
+              "part_roles": {
+                "raw": 33,
+                "stored": 35
+              },
+              "part_sizes": {
+                "raw": 33,
+                "stored": 37
+              },
+              "piece_start_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "spans": {
+                "raw": 29,
+                "stored": 38
+              },
+              "subclass": {
+                "raw": 23,
+                "stored": 32
+              },
+              "x0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "xs": {
+                "raw": 45,
+                "stored": 54
+              },
+              "y0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "ys": {
+                "raw": 45,
+                "stored": 50
+              },
+              "zs": {
+                "raw": 29,
+                "stored": 38
+              }
+            },
+            "features": 1,
+            "raw": 595,
+            "stored": 786,
+            "vertices": 4
+          }
+        }
+      },
+      "sources": {
+        "Microsoft ML Buildings": {
+          "credit": "Global ML Building Footprints, licensed by Microsoft under the Open Database License",
+          "first_source": {
+            "buildings": 1
+          },
+          "licence": "ODbL-1.0",
+          "named": {
+            "buildings": 1
+          },
+          "url": "https://github.com/microsoft/GlobalMLBuildingFootprints"
+        },
+        "OpenStreetMap": {
+          "credit": "© OpenStreetMap contributors",
+          "first_source": {
+            "buildings": 2,
+            "green_areas": 1,
+            "land_use": 1,
+            "road_points": 1,
+            "segments": 8,
+            "trees": 1,
+            "water_areas": 1
+          },
+          "licence": "ODbL-1.0",
+          "named": {
+            "buildings": 2,
+            "green_areas": 1,
+            "land_use": 1,
+            "road_points": 1,
+            "segments": 8,
+            "trees": 1,
+            "water_areas": 1
+          },
+          "url": "https://www.openstreetmap.org/copyright"
+        }
+      },
+      "tool": {
+        "name": "citybake-native",
+        "version": "0.1.0"
+      }
+    },
+    "tiles/synthetic/report.json": {
+      "area": "synthetic",
+      "chunks": [
+        {
+          "columns": [
+            -4,
+            -3
+          ],
+          "estimate": {
+            "memory_bytes": 94000000,
+            "seconds": 6.2
+          },
+          "network": {
+            "segments": {
+              "heights": {
+                "clearances short": 0,
+                "crossings checked": 0,
+                "decks raised": 0,
+                "nodes where a ramp did not fit": 0,
+                "ramp ends inserted": 2
+              },
+              "segments": 8
+            }
+          },
+          "number": 0,
+          "read": {
+            "building": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "infrastructure": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_cover": {
+              "row_groups": 0,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_use": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "segment": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 9,
+              "rows_in_groups_read": 9
+            },
+            "water": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 0,
+              "rows_in_groups_read": 3
+            }
+          },
+          "rows": [
+            -4,
+            -3
+          ],
+          "strip": null,
+          "tiles": 4,
+          "written": {
+            "buildings": 0,
+            "green_areas": 0,
+            "land_use": 0,
+            "road_points": 0,
+            "segments": 0,
+            "terrain_points": 0,
+            "trees": 0,
+            "walls": 0,
+            "water_areas": 0,
+            "water_lines": 0
+          }
+        },
+        {
+          "columns": [
+            -2,
+            -1
+          ],
+          "estimate": {
+            "memory_bytes": 94000000,
+            "seconds": 6.2
+          },
+          "network": {
+            "segments": {
+              "heights": {
+                "clearances short": 0,
+                "crossings checked": 0,
+                "decks raised": 0,
+                "nodes where a ramp did not fit": 0,
+                "ramp ends inserted": 2
+              },
+              "segments": 8
+            }
+          },
+          "number": 1,
+          "read": {
+            "building": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "infrastructure": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 0,
+              "rows_in_groups_read": 2
+            },
+            "land": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_cover": {
+              "row_groups": 0,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_use": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "segment": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 9,
+              "rows_in_groups_read": 9
+            },
+            "water": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 1,
+              "rows_in_groups_read": 3
+            }
+          },
+          "rows": [
+            -4,
+            -3
+          ],
+          "strip": null,
+          "tiles": 4,
+          "written": {
+            "buildings": 0,
+            "green_areas": 0,
+            "land_use": 0,
+            "road_points": 0,
+            "segments": 3,
+            "terrain_points": 0,
+            "trees": 0,
+            "walls": 0,
+            "water_areas": 0,
+            "water_lines": 0
+          }
+        },
+        {
+          "columns": [
+            0,
+            1
+          ],
+          "estimate": {
+            "memory_bytes": 94000000,
+            "seconds": 6.2
+          },
+          "network": {
+            "segments": {
+              "heights": {
+                "clearances short": 0,
+                "crossings checked": 0,
+                "decks raised": 0,
+                "nodes where a ramp did not fit": 0,
+                "ramp ends inserted": 2
+              },
+              "segments": 8
+            }
+          },
+          "number": 2,
+          "read": {
+            "building": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "infrastructure": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 0,
+              "rows_in_groups_read": 2
+            },
+            "land": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_cover": {
+              "row_groups": 0,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_use": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "segment": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 9,
+              "rows_in_groups_read": 9
+            },
+            "water": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 1,
+              "rows_in_groups_read": 3
+            }
+          },
+          "rows": [
+            -4,
+            -3
+          ],
+          "strip": null,
+          "tiles": 4,
+          "written": {
+            "buildings": 0,
+            "green_areas": 0,
+            "land_use": 0,
+            "road_points": 0,
+            "segments": 2,
+            "terrain_points": 0,
+            "trees": 0,
+            "walls": 0,
+            "water_areas": 0,
+            "water_lines": 0
+          }
+        },
+        {
+          "columns": [
+            2,
+            3
+          ],
+          "estimate": {
+            "memory_bytes": 94000000,
+            "seconds": 6.2
+          },
+          "network": {
+            "segments": {
+              "heights": {
+                "clearances short": 0,
+                "crossings checked": 0,
+                "decks raised": 0,
+                "nodes where a ramp did not fit": 0,
+                "ramp ends inserted": 2
+              },
+              "segments": 8
+            }
+          },
+          "number": 3,
+          "read": {
+            "building": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "infrastructure": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_cover": {
+              "row_groups": 0,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_use": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "segment": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 9,
+              "rows_in_groups_read": 9
+            },
+            "water": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            }
+          },
+          "rows": [
+            -4,
+            -3
+          ],
+          "strip": null,
+          "tiles": 4,
+          "written": {
+            "buildings": 0,
+            "green_areas": 0,
+            "land_use": 0,
+            "road_points": 0,
+            "segments": 0,
+            "terrain_points": 0,
+            "trees": 0,
+            "walls": 0,
+            "water_areas": 0,
+            "water_lines": 0
+          }
+        },
+        {
+          "columns": [
+            -4,
+            -3
+          ],
+          "estimate": {
+            "memory_bytes": 94000000,
+            "seconds": 6.2
+          },
+          "network": {
+            "segments": {
+              "heights": {
+                "clearances short": 0,
+                "crossings checked": 0,
+                "decks raised": 0,
+                "nodes where a ramp did not fit": 0,
+                "ramp ends inserted": 2
+              },
+              "segments": 8
+            }
+          },
+          "number": 4,
+          "read": {
+            "building": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "infrastructure": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 1,
+              "rows_in_groups_read": 1
+            },
+            "land_cover": {
+              "row_groups": 0,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_use": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 0,
+              "rows_in_groups_read": 2
+            },
+            "segment": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 9,
+              "rows_in_groups_read": 9
+            },
+            "water": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 0,
+              "rows_in_groups_read": 3
+            }
+          },
+          "rows": [
+            -2,
+            -1
+          ],
+          "strip": null,
+          "tiles": 4,
+          "written": {
+            "buildings": 0,
+            "green_areas": 0,
+            "land_use": 0,
+            "road_points": 0,
+            "segments": 0,
+            "terrain_points": 0,
+            "trees": 1,
+            "walls": 0,
+            "water_areas": 0,
+            "water_lines": 0
+          }
+        },
+        {
+          "columns": [
+            -2,
+            -1
+          ],
+          "estimate": {
+            "memory_bytes": 94000000,
+            "seconds": 6.2
+          },
+          "network": {
+            "segments": {
+              "heights": {
+                "clearances short": 0,
+                "crossings checked": 0,
+                "decks raised": 0,
+                "nodes where a ramp did not fit": 0,
+                "ramp ends inserted": 2
+              },
+              "segments": 8
+            }
+          },
+          "number": 5,
+          "read": {
+            "building": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "infrastructure": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 0,
+              "rows_in_groups_read": 2
+            },
+            "land": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_cover": {
+              "row_groups": 0,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_use": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 0,
+              "rows_in_groups_read": 2
+            },
+            "segment": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 9,
+              "rows_in_groups_read": 9
+            },
+            "water": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 1,
+              "rows_in_groups_read": 3
+            }
+          },
+          "rows": [
+            -2,
+            -1
+          ],
+          "strip": null,
+          "tiles": 4,
+          "written": {
+            "buildings": 0,
+            "green_areas": 0,
+            "land_use": 0,
+            "road_points": 0,
+            "segments": 0,
+            "terrain_points": 0,
+            "trees": 0,
+            "walls": 0,
+            "water_areas": 1,
+            "water_lines": 0
+          }
+        },
+        {
+          "columns": [
+            0,
+            1
+          ],
+          "estimate": {
+            "memory_bytes": 94000000,
+            "seconds": 6.2
+          },
+          "network": {
+            "segments": {
+              "heights": {
+                "clearances short": 0,
+                "crossings checked": 0,
+                "decks raised": 0,
+                "nodes where a ramp did not fit": 0,
+                "ramp ends inserted": 2
+              },
+              "segments": 8
+            }
+          },
+          "number": 6,
+          "read": {
+            "building": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "infrastructure": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 0,
+              "rows_in_groups_read": 2
+            },
+            "land": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_cover": {
+              "row_groups": 0,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_use": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 0,
+              "rows_in_groups_read": 2
+            },
+            "segment": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 9,
+              "rows_in_groups_read": 9
+            },
+            "water": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 1,
+              "rows_in_groups_read": 3
+            }
+          },
+          "rows": [
+            -2,
+            -1
+          ],
+          "strip": null,
+          "tiles": 4,
+          "written": {
+            "buildings": 0,
+            "green_areas": 0,
+            "land_use": 0,
+            "road_points": 0,
+            "segments": 0,
+            "terrain_points": 0,
+            "trees": 0,
+            "walls": 0,
+            "water_areas": 1,
+            "water_lines": 0
+          }
+        },
+        {
+          "columns": [
+            2,
+            3
+          ],
+          "estimate": {
+            "memory_bytes": 94000000,
+            "seconds": 6.2
+          },
+          "network": {
+            "segments": {
+              "heights": {
+                "clearances short": 0,
+                "crossings checked": 0,
+                "decks raised": 0,
+                "nodes where a ramp did not fit": 0,
+                "ramp ends inserted": 2
+              },
+              "segments": 8
+            }
+          },
+          "number": 7,
+          "read": {
+            "building": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "infrastructure": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_cover": {
+              "row_groups": 0,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_use": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 1,
+              "rows_in_groups_read": 2
+            },
+            "segment": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 9,
+              "rows_in_groups_read": 9
+            },
+            "water": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            }
+          },
+          "rows": [
+            -2,
+            -1
+          ],
+          "strip": null,
+          "tiles": 4,
+          "written": {
+            "buildings": 0,
+            "green_areas": 1,
+            "land_use": 0,
+            "road_points": 0,
+            "segments": 0,
+            "terrain_points": 0,
+            "trees": 0,
+            "walls": 0,
+            "water_areas": 0,
+            "water_lines": 0
+          }
+        },
+        {
+          "columns": [
+            -4,
+            -3
+          ],
+          "estimate": {
+            "memory_bytes": 94000000,
+            "seconds": 6.2
+          },
+          "network": {
+            "segments": {
+              "heights": {
+                "clearances short": 0,
+                "crossings checked": 0,
+                "decks raised": 0,
+                "nodes where a ramp did not fit": 0,
+                "ramp ends inserted": 2
+              },
+              "segments": 8
+            }
+          },
+          "number": 8,
+          "read": {
+            "building": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 0,
+              "rows_in_groups_read": 7
+            },
+            "infrastructure": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_cover": {
+              "row_groups": 0,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_use": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 0,
+              "rows_in_groups_read": 2
+            },
+            "segment": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 9,
+              "rows_in_groups_read": 9
+            },
+            "water": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 0,
+              "rows_in_groups_read": 3
+            }
+          },
+          "rows": [
+            0,
+            1
+          ],
+          "strip": null,
+          "tiles": 4,
+          "written": {
+            "buildings": 0,
+            "green_areas": 0,
+            "land_use": 0,
+            "road_points": 0,
+            "segments": 1,
+            "terrain_points": 0,
+            "trees": 0,
+            "walls": 0,
+            "water_areas": 0,
+            "water_lines": 0
+          }
+        },
+        {
+          "columns": [
+            -2,
+            -1
+          ],
+          "estimate": {
+            "memory_bytes": 94000000,
+            "seconds": 6.2
+          },
+          "network": {
+            "segments": {
+              "heights": {
+                "clearances short": 0,
+                "crossings checked": 0,
+                "decks raised": 0,
+                "nodes where a ramp did not fit": 0,
+                "ramp ends inserted": 2
+              },
+              "segments": 8
+            }
+          },
+          "number": 9,
+          "read": {
+            "building": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 1,
+              "rows_in_groups_read": 7
+            },
+            "infrastructure": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 0,
+              "rows_in_groups_read": 2
+            },
+            "land": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_cover": {
+              "row_groups": 0,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_use": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 0,
+              "rows_in_groups_read": 2
+            },
+            "segment": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 9,
+              "rows_in_groups_read": 9
+            },
+            "water": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 1,
+              "rows_in_groups_read": 3
+            }
+          },
+          "rows": [
+            0,
+            1
+          ],
+          "strip": null,
+          "tiles": 4,
+          "written": {
+            "buildings": 1,
+            "green_areas": 0,
+            "land_use": 0,
+            "road_points": 0,
+            "segments": 1,
+            "terrain_points": 0,
+            "trees": 0,
+            "walls": 0,
+            "water_areas": 1,
+            "water_lines": 0
+          }
+        },
+        {
+          "columns": [
+            0,
+            1
+          ],
+          "estimate": {
+            "memory_bytes": 94000000,
+            "seconds": 6.2
+          },
+          "network": {
+            "segments": {
+              "heights": {
+                "clearances short": 0,
+                "crossings checked": 0,
+                "decks raised": 0,
+                "nodes where a ramp did not fit": 0,
+                "ramp ends inserted": 2
+              },
+              "segments": 8
+            }
+          },
+          "number": 10,
+          "read": {
+            "building": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 2,
+              "rows_in_groups_read": 7
+            },
+            "infrastructure": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 1,
+              "rows_in_groups_read": 2
+            },
+            "land": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_cover": {
+              "row_groups": 0,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_use": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 0,
+              "rows_in_groups_read": 2
+            },
+            "segment": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 9,
+              "rows_in_groups_read": 9
+            },
+            "water": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 1,
+              "rows_in_groups_read": 3
+            }
+          },
+          "rows": [
+            0,
+            1
+          ],
+          "strip": null,
+          "tiles": 4,
+          "written": {
+            "buildings": 2,
+            "green_areas": 0,
+            "land_use": 0,
+            "road_points": 1,
+            "segments": 1,
+            "terrain_points": 0,
+            "trees": 0,
+            "walls": 0,
+            "water_areas": 1,
+            "water_lines": 0
+          }
+        },
+        {
+          "columns": [
+            2,
+            3
+          ],
+          "estimate": {
+            "memory_bytes": 94000000,
+            "seconds": 6.2
+          },
+          "network": {
+            "segments": {
+              "heights": {
+                "clearances short": 0,
+                "crossings checked": 0,
+                "decks raised": 0,
+                "nodes where a ramp did not fit": 0,
+                "ramp ends inserted": 2
+              },
+              "segments": 8
+            }
+          },
+          "number": 11,
+          "read": {
+            "building": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 0,
+              "rows_in_groups_read": 7
+            },
+            "infrastructure": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_cover": {
+              "row_groups": 0,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_use": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 0,
+              "rows_in_groups_read": 2
+            },
+            "segment": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 9,
+              "rows_in_groups_read": 9
+            },
+            "water": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            }
+          },
+          "rows": [
+            0,
+            1
+          ],
+          "strip": null,
+          "tiles": 4,
+          "written": {
+            "buildings": 0,
+            "green_areas": 0,
+            "land_use": 0,
+            "road_points": 0,
+            "segments": 1,
+            "terrain_points": 0,
+            "trees": 0,
+            "walls": 0,
+            "water_areas": 0,
+            "water_lines": 0
+          }
+        },
+        {
+          "columns": [
+            -4,
+            -3
+          ],
+          "estimate": {
+            "memory_bytes": 94000000,
+            "seconds": 6.2
+          },
+          "network": {
+            "segments": {
+              "heights": {
+                "clearances short": 0,
+                "crossings checked": 0,
+                "decks raised": 0,
+                "nodes where a ramp did not fit": 0,
+                "ramp ends inserted": 2
+              },
+              "segments": 8
+            }
+          },
+          "number": 12,
+          "read": {
+            "building": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 0,
+              "rows_in_groups_read": 7
+            },
+            "infrastructure": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_cover": {
+              "row_groups": 0,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_use": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 1,
+              "rows_in_groups_read": 2
+            },
+            "segment": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 8,
+              "rows_in_groups_read": 9
+            },
+            "water": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            }
+          },
+          "rows": [
+            2,
+            3
+          ],
+          "strip": null,
+          "tiles": 4,
+          "written": {
+            "buildings": 0,
+            "green_areas": 0,
+            "land_use": 1,
+            "road_points": 0,
+            "segments": 1,
+            "terrain_points": 0,
+            "trees": 0,
+            "walls": 0,
+            "water_areas": 0,
+            "water_lines": 0
+          }
+        },
+        {
+          "columns": [
+            -2,
+            -1
+          ],
+          "estimate": {
+            "memory_bytes": 94000000,
+            "seconds": 6.2
+          },
+          "network": {
+            "segments": {
+              "heights": {
+                "clearances short": 0,
+                "crossings checked": 0,
+                "decks raised": 0,
+                "nodes where a ramp did not fit": 0,
+                "ramp ends inserted": 2
+              },
+              "segments": 8
+            }
+          },
+          "number": 13,
+          "read": {
+            "building": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 0,
+              "rows_in_groups_read": 7
+            },
+            "infrastructure": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_cover": {
+              "row_groups": 0,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_use": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 0,
+              "rows_in_groups_read": 2
+            },
+            "segment": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 8,
+              "rows_in_groups_read": 9
+            },
+            "water": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            }
+          },
+          "rows": [
+            2,
+            3
+          ],
+          "strip": null,
+          "tiles": 4,
+          "written": {
+            "buildings": 0,
+            "green_areas": 0,
+            "land_use": 0,
+            "road_points": 0,
+            "segments": 2,
+            "terrain_points": 0,
+            "trees": 0,
+            "walls": 0,
+            "water_areas": 0,
+            "water_lines": 0
+          }
+        },
+        {
+          "columns": [
+            0,
+            1
+          ],
+          "estimate": {
+            "memory_bytes": 94000000,
+            "seconds": 6.2
+          },
+          "network": {
+            "segments": {
+              "heights": {
+                "clearances short": 0,
+                "crossings checked": 0,
+                "decks raised": 0,
+                "nodes where a ramp did not fit": 0,
+                "ramp ends inserted": 2
+              },
+              "segments": 8
+            }
+          },
+          "number": 14,
+          "read": {
+            "building": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 0,
+              "rows_in_groups_read": 7
+            },
+            "infrastructure": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_cover": {
+              "row_groups": 0,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_use": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 0,
+              "rows_in_groups_read": 2
+            },
+            "segment": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 8,
+              "rows_in_groups_read": 9
+            },
+            "water": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            }
+          },
+          "rows": [
+            2,
+            3
+          ],
+          "strip": null,
+          "tiles": 4,
+          "written": {
+            "buildings": 0,
+            "green_areas": 0,
+            "land_use": 0,
+            "road_points": 0,
+            "segments": 2,
+            "terrain_points": 0,
+            "trees": 0,
+            "walls": 0,
+            "water_areas": 0,
+            "water_lines": 0
+          }
+        },
+        {
+          "columns": [
+            2,
+            3
+          ],
+          "estimate": {
+            "memory_bytes": 94000000,
+            "seconds": 6.2
+          },
+          "network": {
+            "segments": {
+              "heights": {
+                "clearances short": 0,
+                "crossings checked": 0,
+                "decks raised": 0,
+                "nodes where a ramp did not fit": 0,
+                "ramp ends inserted": 2
+              },
+              "segments": 8
+            }
+          },
+          "number": 15,
+          "read": {
+            "building": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 0,
+              "rows_in_groups_read": 7
+            },
+            "infrastructure": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_cover": {
+              "row_groups": 0,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_use": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 0,
+              "rows_in_groups_read": 2
+            },
+            "segment": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 8,
+              "rows_in_groups_read": 9
+            },
+            "water": {
+              "row_groups": 1,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            }
+          },
+          "rows": [
+            2,
+            3
+          ],
+          "strip": null,
+          "tiles": 4,
+          "written": {
+            "buildings": 0,
+            "green_areas": 0,
+            "land_use": 0,
+            "road_points": 0,
+            "segments": 1,
+            "terrain_points": 0,
+            "trees": 0,
+            "walls": 0,
+            "water_areas": 0,
+            "water_lines": 0
+          }
+        }
+      ],
+      "estimate": {
+        "chunk": 2,
+        "chunk_bytes": 94000000.0,
+        "chunks": 16,
+        "distortion_cm_per_km": 0.004927365580789444,
+        "farthest_m": 2000.0,
+        "key": "synthetic",
+        "km2": 16.0,
+        "margin_m": 3000.0,
+        "seconds": 98.76800000000001,
+        "size_m": 500.0,
+        "source": "the size warning",
+        "tiles": 64,
+        "unit_m": 0.1
+      },
+      "figures": {
+        "buildings": {
+          "class_default_used": {},
+          "data_source": {
+            "Microsoft ML Buildings": 1,
+            "OpenStreetMap": 2
+          },
+          "group": {
+            "0": 3,
+            "1": 0,
+            "2": 0,
+            "3": 0,
+            "4": 0,
+            "5": 0,
+            "6": 0,
+            "7": 0,
+            "8": 0,
+            "9": 0
+          },
+          "height_source": {
+            "class default": 0,
+            "fallback": 3,
+            "floors": 0,
+            "measured": 0,
+            "unknown": 0
+          },
+          "holes_closed": 0,
+          "in_tiles": {
+            "rows": 3
+          },
+          "kept_unsimplified": 0,
+          "vertices_after_simplification": {
+            "mean": 4.0,
+            "median": 4.0,
+            "p95": 4.0
+          },
+          "vertices_before_simplification": {
+            "mean": 4.0,
+            "median": 4.0,
+            "p95": 4.0
+          },
+          "with_lower_height": 0,
+          "with_parts": 0
+        },
+        "green_areas": {
+          "area_km2_inputs": 0.48,
+          "areas_consistent": true,
+          "forest_source": "land_cover",
+          "in_tiles": {
+            "area_km2_in_tiles": 0.12,
+            "by_kind": {
+              "park": {
+                "area_km2_in_tiles": 0.12,
+                "polygons": 2
+              }
+            },
+            "dropped_invalid": 0,
+            "forest_over_park_or_grass_km2": 0.0,
+            "holes": 0,
+            "kept_unsimplified": 0,
+            "kinds_unmerged": 0,
+            "perimeter_km_in_tiles": 2.0,
+            "polygons": 2,
+            "polygons_into_merge": 2,
+            "tiles_km2": 16.0,
+            "with_holes": 0
+          },
+          "read_by_kind": {
+            "park": 1
+          },
+          "read_by_type_subtype_class": {
+            "land_use/park/park": 1
+          },
+          "repaired_before_merge": 0,
+          "skipped_not_green": 2,
+          "written_by_kind": {
+            "forest": 0,
+            "grass": 0,
+            "park": 1
+          }
+        },
+        "land_use": {
+          "area_km2_inputs": 0.64,
+          "areas_consistent": true,
+          "in_tiles": {
+            "area_km2_in_tiles": 0.04,
+            "by_kind": {
+              "residential": {
+                "area_km2_in_tiles": 0.04,
+                "polygons": 1
+              }
+            },
+            "dropped_invalid": 0,
+            "holes": 0,
+            "kept_unsimplified": 0,
+            "kinds_unmerged": 0,
+            "perimeter_km_in_tiles": 0.8,
+            "polygons": 1,
+            "polygons_into_merge": 1,
+            "tiles_km2": 16.0,
+            "with_holes": 0
+          },
+          "kind_0_by_subtype_and_class": {},
+          "read_by_kind": {
+            "residential": 1
+          },
+          "read_by_type_subtype_class": {
+            "land_use/residential/residential": 1
+          },
+          "repaired_before_merge": 0,
+          "skipped": {
+            "as green": 1,
+            "not land use": 2
+          },
+          "written_by_kind": {
+            "residential": 1
+          }
+        },
+        "road_points": {
+          "crossing_markings_values_as_other": {},
+          "crossings_by_marking": {
+            "dashes": 0,
+            "dots": 0,
+            "ladder": 0,
+            "lines": 0,
+            "marked": 0,
+            "none": 0,
+            "other": 0,
+            "surface": 0,
+            "unknown": 0,
+            "zebra": 1
+          },
+          "in_tiles": {
+            "rows": 1
+          },
+          "read_by_class": {
+            "crossing": 1
+          },
+          "written_by_kind": {
+            "crossing": 1,
+            "give_way": 0,
+            "stop": 0
+          }
+        },
+        "segments": {
+          "boundaries": {
+            "inserted": 0,
+            "on_vertex": 0
+          },
+          "by_kind_and_class": {
+            "rail": {},
+            "road": {
+              "primary": 8
+            }
+          },
+          "class_outside_table": 0,
+          "heights": {
+            "grades_by_class": {
+              "road/primary": {
+                "edges": 3,
+                "max": 0.325,
+                "p95": 0.2985
+              }
+            },
+            "one_way": {},
+            "ramps_steeper_than_allowed": 1,
+            "segments_with_heights": {
+              "road/primary": 5
+            },
+            "steeper_ramps": [
+              {
+                "grade": 0.325,
+                "id": "s-r2"
+              }
+            ]
+          },
+          "in_tiles": {
+            "pieces": 18,
+            "rows": 21
+          },
+          "kept_unsimplified": 0,
+          "rules_not_used": {
+            "malformed": 0,
+            "no length": 0
+          },
+          "segments_with_spans": 2,
+          "spans": {
+            "bridge": 1,
+            "covered": 0,
+            "indoor": 0,
+            "order": 2,
+            "tunnel": 1,
+            "width": 0
+          },
+          "spans_dropped": {
+            "lost with a part": 0,
+            "no length": 0
+          },
+          "subclass_from": {
+            "none": 8
+          },
+          "vertices_per_segment": {
+            "mean": 3.0,
+            "median": 2.0,
+            "p95": 5.299999999999999
+          },
+          "with_several_parts": 0
+        },
+        "terrain_points": {
+          "in_tiles": {},
+          "kind_0_by_class": {},
+          "read_by_subtype_and_class": {},
+          "with_elevation": 0,
+          "with_elevation_by_kind": {
+            "cave_entrance": 0,
+            "cliff": 0,
+            "hill": 0,
+            "other": 0,
+            "peak": 0,
+            "rock": 0,
+            "saddle": 0,
+            "volcano": 0
+          },
+          "written_by_kind": {
+            "cave_entrance": 0,
+            "cliff": 0,
+            "hill": 0,
+            "other": 0,
+            "peak": 0,
+            "rock": 0,
+            "saddle": 0,
+            "volcano": 0
+          }
+        },
+        "trees": {
+          "in_tiles": {
+            "rows": 1
+          },
+          "mapped_points": 1,
+          "written": 1
+        },
+        "walls": {
+          "by_kind_and_height_source": {
+            "city_wall": {
+              "class default": 0,
+              "measured": 0,
+              "unknown": 0
+            },
+            "cliff": {
+              "class default": 0,
+              "measured": 0,
+              "unknown": 0
+            },
+            "retaining_wall": {
+              "class default": 0,
+              "measured": 0,
+              "unknown": 0
+            },
+            "wall": {
+              "class default": 0,
+              "measured": 0,
+              "unknown": 0
+            }
+          },
+          "height_source": {
+            "class default": 0,
+            "measured": 0,
+            "unknown": 0
+          },
+          "in_tiles": {},
+          "kept_unsimplified": 0,
+          "length_km_by_kind": {
+            "city_wall": 0.0,
+            "cliff": 0.0,
+            "retaining_wall": 0.0,
+            "wall": 0.0
+          },
+          "polygons_as_outlines": 0,
+          "read_by_class_and_type": {},
+          "with_several_parts": 0,
+          "written_by_kind": {
+            "city_wall": 0,
+            "cliff": 0,
+            "retaining_wall": 0,
+            "wall": 0
+          }
+        },
+        "water_areas": {
+          "area_km2_inputs": 0.36,
+          "areas_consistent": true,
+          "in_tiles": {
+            "area_km2_in_tiles": 0.36,
+            "dropped_invalid": 0,
+            "holes": 0,
+            "kept_unsimplified": 0,
+            "kinds_unmerged": 0,
+            "perimeter_km_in_tiles": 4.8,
+            "polygons": 4,
+            "polygons_into_merge": 4,
+            "tiles_km2": 16.0,
+            "with_holes": 0
+          },
+          "read_by_subtype_and_type": {
+            "lake/polygon": 1,
+            "physical/point": 1
+          },
+          "repaired_before_merge": 0
+        },
+        "water_lines": {
+          "by_kind": {
+            "canal": 0,
+            "ditch": 0,
+            "drain": 0,
+            "other": 0,
+            "river": 0,
+            "stream": 0,
+            "unknown": 0
+          },
+          "classes_outside_table": 0,
+          "in_tiles": {},
+          "kept_unsimplified": 0,
+          "with_several_parts": 0
+        }
+      },
+      "layers": {
+        "buildings": {
+          "adds_up": true,
+          "dropped": {
+            "below minimum area": 0,
+            "invalid geometry": 0,
+            "outside the tiles": 0,
+            "underground": 0,
+            "wrong geometry type": 0
+          },
+          "read": 3,
+          "rows_in_tiles": 3,
+          "written": 3
+        },
+        "green_areas": {
+          "adds_up": true,
+          "dropped": {
+            "coarser level": 0,
+            "invalid geometry": 0,
+            "outside the tiles": 0,
+            "wrong geometry type": 0
+          },
+          "read": 1,
+          "rows_in_tiles": 2,
+          "written": 1
+        },
+        "land_use": {
+          "adds_up": true,
+          "dropped": {
+            "invalid geometry": 0,
+            "line": 0,
+            "outside the tiles": 0,
+            "point": 0,
+            "wrong geometry type": 0
+          },
+          "read": 1,
+          "rows_in_tiles": 1,
+          "written": 1
+        },
+        "road_points": {
+          "adds_up": true,
+          "dropped": {
+            "not a point": 0,
+            "outside the tiles": 0
+          },
+          "read": 1,
+          "rows_in_tiles": 1,
+          "written": 1
+        },
+        "segments": {
+          "adds_up": true,
+          "dropped": {
+            "class not baked": 0,
+            "ferry route": 1,
+            "no length after rounding": 0,
+            "outside the tiles": 0,
+            "wrong geometry type": 0
+          },
+          "read": 9,
+          "rows_in_tiles": 21,
+          "written": 8
+        },
+        "terrain_points": {
+          "adds_up": true,
+          "dropped": {
+            "outside the tiles": 0
+          },
+          "read": 0,
+          "rows_in_tiles": 0,
+          "written": 0
+        },
+        "trees": {
+          "adds_up": true,
+          "dropped": {
+            "outside the tiles": 0
+          },
+          "read": 1,
+          "rows_in_tiles": 1,
+          "written": 1
+        },
+        "walls": {
+          "adds_up": true,
+          "dropped": {
+            "invalid geometry": 0,
+            "outside the tiles": 0,
+            "point": 0,
+            "wrong geometry type": 0
+          },
+          "read": 0,
+          "rows_in_tiles": 0,
+          "written": 0
+        },
+        "water_areas": {
+          "adds_up": true,
+          "dropped": {
+            "invalid geometry": 0,
+            "label only": 1,
+            "line (in water_lines)": 0,
+            "outside the tiles": 0,
+            "point": 0,
+            "wrong geometry type": 0
+          },
+          "read": 2,
+          "rows_in_tiles": 4,
+          "written": 1
+        },
+        "water_lines": {
+          "adds_up": true,
+          "dropped": {
+            "invalid geometry": 0,
+            "label only": 1,
+            "outside the tiles": 0,
+            "point": 0,
+            "polygon (in water_areas)": 1,
+            "wrong geometry type": 0
+          },
+          "read": 2,
+          "rows_in_tiles": 0,
+          "written": 0
+        }
+      },
+      "layers_baked": [
+        "buildings",
+        "segments",
+        "water_areas",
+        "water_lines",
+        "green_areas",
+        "trees",
+        "walls",
+        "land_use",
+        "road_points",
+        "terrain_points"
+      ],
+      "measured": {},
+      "name": "synthetic",
+      "release": "2099-01-01.0",
+      "set": {
+        "chunk": 2,
+        "chunks": 16,
+        "fetched_box": [
+          139.6977330435734,
+          35.63992312453977,
+          139.80826695642656,
+          35.730063887293575
+        ],
+        "km2": 16.0,
+        "margin_m": 3000.0,
+        "mode": "point",
+        "outline": {
+          "anchor": [
+            139.753,
+            35.685
+          ],
+          "box": [
+            139.73090068009452,
+            35.66697232439599,
+            139.77509931990545,
+            35.70302559549072
+          ],
+          "polygon": null,
+          "size_m": [
+            4000,
+            4000
+          ]
+        },
+        "overhang_m": 0.0,
+        "size_m": 500.0,
+        "systems": [
+          {
+            "anchor": [
+              139.753,
+              35.685
+            ],
+            "mode": "point",
+            "size_m": 500.0,
+            "system": {
+              "ellipsoid": "WGS84",
+              "latitude_of_origin": 35.685,
+              "longitude_of_origin": 139.753,
+              "projection": "transverse-mercator",
+              "scale_factor": 1.0
+            },
+            "unit_m": 0.1
+          }
+        ],
+        "tiles": 64,
+        "tiles_km2": 16.0,
+        "unit_m": 0.1
+      },
+      "settings": {
+        "block_m": 2000.0,
+        "buildings": {
+          "class_height_m": {
+            "apartments": 15.0,
+            "church": 15.0,
+            "commercial": 12.0,
+            "detached": 6.0,
+            "garage": 3.0,
+            "house": 6.0,
+            "industrial": 8.0,
+            "office": 20.0,
+            "residential": 9.0,
+            "retail": 12.0,
+            "roof": 3.0,
+            "school": 10.0,
+            "shed": 3.0,
+            "warehouse": 8.0
+          },
+          "fallback_height_m": 6.0,
+          "floor_height_m": 3.0,
+          "min_area_m2": 10.0,
+          "min_hole_area_m2": 20.0
+        },
+        "extras": {
+          "facade_material": false,
+          "num_floors": false,
+          "places": false,
+          "roof_shape": false,
+          "street_names": false
+        },
+        "green": {
+          "forest_source": "land_cover",
+          "land_cover_level": 8
+        },
+        "heights": {
+          "clearance_light_m": 2.5,
+          "clearance_rail_m": 6.0,
+          "clearance_road_m": 5.0,
+          "deck_thickness_m": 1.5,
+          "grade_light": 0.08,
+          "grade_motorway": 0.05,
+          "grade_motorway_link": 0.07,
+          "grade_rail": 0.035,
+          "grade_road": 0.08,
+          "grade_steps": 0.5,
+          "grade_trunk_primary": 0.06,
+          "height_per_level_m": 6.5,
+          "light_deck_thickness_m": 0.6,
+          "low_bridge_m": 3.0,
+          "open_depth_per_level_m": 6.5,
+          "portal_depth_m": 6.5,
+          "reach_m": 1400.0,
+          "tunnel_depth_per_level_m": 8.0
+        },
+        "output": {
+          "join": false,
+          "keep_tiles": false
+        },
+        "segments": {
+          "rail_classes": [
+            "unknown",
+            "standard_gauge",
+            "narrow_gauge",
+            "subway",
+            "light_rail",
+            "monorail",
+            "tram",
+            "funicular"
+          ],
+          "road_classes": [
+            "unknown",
+            "motorway",
+            "trunk",
+            "primary",
+            "secondary",
+            "tertiary",
+            "residential",
+            "living_street",
+            "unclassified",
+            "service",
+            "pedestrian",
+            "footway",
+            "steps",
+            "path",
+            "track",
+            "cycleway",
+            "bridleway"
+          ]
+        },
+        "tiles": {
+          "chunk": 2,
+          "margin_m": 3000.0,
+          "mode": "point",
+          "size_m": 500.0
+        },
+        "tolerance_m": {
+          "buildings": 0.3,
+          "green": 2.0,
+          "land_use": 2.0,
+          "segments": 1.0,
+          "water": 1.0
+        },
+        "unit_m": 0.1,
+        "walls": {
+          "city_wall_m": 6.0,
+          "retaining_wall_m": 1.0,
+          "tolerance_m": 0.5,
+          "wall_m": 2.0
+        },
+        "zstd_level": 19
+      },
+      "sizes": {
+        "bytes_per_building": 519.333,
+        "bytes_per_building_vertex": 129.833,
+        "bytes_per_km2": 18683.3,
+        "bytes_per_line_vertex": 247.283,
+        "file_bytes": 298933,
+        "header_bytes": 282358,
+        "layers": {
+          "buildings": {
+            "columns": {
+              "block": {
+                "raw": 46,
+                "stored": 59
+              },
+              "class": {
+                "raw": 46,
+                "stored": 64
+              },
+              "cut_end": {
+                "raw": 46,
+                "stored": 64
+              },
+              "cut_start": {
+                "raw": 46,
+                "stored": 64
+              },
+              "has_parts": {
+                "raw": 48,
+                "stored": 66
+              },
+              "height_dm": {
+                "raw": 58,
+                "stored": 76
+              },
+              "height_source": {
+                "raw": 58,
+                "stored": 76
+              },
+              "kind": {
+                "raw": 46,
+                "stored": 59
+              },
+              "layer": {
+                "raw": 46,
+                "stored": 64
+              },
+              "line_key": {
+                "raw": 46,
+                "stored": 64
+              },
+              "min_height_dm": {
+                "raw": 58,
+                "stored": 76
+              },
+              "oneway": {
+                "raw": 46,
+                "stored": 64
+              },
+              "part_roles": {
+                "raw": 70,
+                "stored": 72
+              },
+              "part_sizes": {
+                "raw": 70,
+                "stored": 74
+              },
+              "piece_start_dm": {
+                "raw": 46,
+                "stored": 64
+              },
+              "spans": {
+                "raw": 58,
+                "stored": 76
+              },
+              "subclass": {
+                "raw": 46,
+                "stored": 64
+              },
+              "x0": {
+                "raw": 46,
+                "stored": 64
+              },
+              "xs": {
+                "raw": 106,
+                "stored": 104
+              },
+              "y0": {
+                "raw": 46,
+                "stored": 64
+              },
+              "ys": {
+                "raw": 106,
+                "stored": 104
+              },
+              "zs": {
+                "raw": 58,
+                "stored": 76
+              }
+            },
+            "features": 3,
+            "raw": 1242,
+            "stored": 1558,
+            "vertices": 12
+          },
+          "green_areas": {
+            "columns": {
+              "block": {
+                "raw": 42,
+                "stored": 60
+              },
+              "kind": {
+                "raw": 42,
+                "stored": 60
+              },
+              "layer": {
+                "raw": 42,
+                "stored": 60
+              },
+              "part_roles": {
+                "raw": 66,
+                "stored": 70
+              },
+              "part_sizes": {
+                "raw": 66,
+                "stored": 74
+              },
+              "x0": {
+                "raw": 42,
+                "stored": 60
+              },
+              "xs": {
+                "raw": 90,
+                "stored": 108
+              },
+              "y0": {
+                "raw": 42,
+                "stored": 60
+              },
+              "ys": {
+                "raw": 90,
+                "stored": 108
+              }
+            },
+            "features": 2,
+            "raw": 522,
+            "stored": 660,
+            "vertices": 8
+          },
+          "land_use": {
+            "columns": {
+              "block": {
+                "raw": 21,
+                "stored": 30
+              },
+              "kind": {
+                "raw": 21,
+                "stored": 30
+              },
+              "layer": {
+                "raw": 21,
+                "stored": 30
+              },
+              "part_roles": {
+                "raw": 33,
+                "stored": 35
+              },
+              "part_sizes": {
+                "raw": 33,
+                "stored": 37
+              },
+              "x0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "xs": {
+                "raw": 45,
+                "stored": 54
+              },
+              "y0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "ys": {
+                "raw": 45,
+                "stored": 54
+              }
+            },
+            "features": 1,
+            "raw": 261,
+            "stored": 330,
+            "vertices": 4
+          },
+          "road_points": {
+            "columns": {
+              "block": {
+                "raw": 21,
+                "stored": 30
+              },
+              "kind": {
+                "raw": 21,
+                "stored": 30
+              },
+              "layer": {
+                "raw": 21,
+                "stored": 30
+              },
+              "marking": {
+                "raw": 27,
+                "stored": 36
+              },
+              "part_roles": {
+                "raw": 33,
+                "stored": 35
+              },
+              "part_sizes": {
+                "raw": 33,
+                "stored": 35
+              },
+              "x0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "xs": {
+                "raw": 33,
+                "stored": 35
+              },
+              "y0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "ys": {
+                "raw": 33,
+                "stored": 35
+              }
+            },
+            "features": 1,
+            "raw": 264,
+            "stored": 326,
+            "vertices": 1
+          },
+          "segments": {
+            "columns": {
+              "block": {
+                "raw": 373,
+                "stored": 506
+              },
+              "class": {
+                "raw": 475,
+                "stored": 628
+              },
+              "cut_end": {
+                "raw": 475,
+                "stored": 628
+              },
+              "cut_start": {
+                "raw": 475,
+                "stored": 628
+              },
+              "has_parts": {
+                "raw": 46,
+                "stored": 64
+              },
+              "height_dm": {
+                "raw": 46,
+                "stored": 64
+              },
+              "height_source": {
+                "raw": 46,
+                "stored": 64
+              },
+              "kind": {
+                "raw": 373,
+                "stored": 526
+              },
+              "layer": {
+                "raw": 373,
+                "stored": 526
+              },
+              "line_key": {
+                "raw": 535,
+                "stored": 688
+              },
+              "min_height_dm": {
+                "raw": 46,
+                "stored": 64
+              },
+              "oneway": {
+                "raw": 408,
+                "stored": 561
+              },
+              "part_roles": {
+                "raw": 577,
+                "stored": 603
+              },
+              "part_sizes": {
+                "raw": 577,
+                "stored": 609
+              },
+              "piece_start_dm": {
+                "raw": 463,
+                "stored": 616
+              },
+              "spans": {
+                "raw": 600,
+                "stored": 710
+              },
+              "subclass": {
+                "raw": 475,
+                "stored": 628
+              },
+              "x0": {
+                "raw": 373,
+                "stored": 526
+              },
+              "xs": {
+                "raw": 677,
+                "stored": 814
+              },
+              "y0": {
+                "raw": 373,
+                "stored": 526
+              },
+              "ys": {
+                "raw": 677,
+                "stored": 697
+              },
+              "zs": {
+                "raw": 558,
+                "stored": 699
+              }
+            },
+            "features": 21,
+            "raw": 9021,
+            "stored": 11375,
+            "vertices": 46
+          },
+          "trees": {
+            "columns": {
+              "block": {
+                "raw": 21,
+                "stored": 30
+              },
+              "kind": {
+                "raw": 21,
+                "stored": 30
+              },
+              "layer": {
+                "raw": 21,
+                "stored": 30
+              },
+              "part_roles": {
+                "raw": 33,
+                "stored": 35
+              },
+              "part_sizes": {
+                "raw": 33,
+                "stored": 35
+              },
+              "x0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "xs": {
+                "raw": 33,
+                "stored": 35
+              },
+              "y0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "ys": {
+                "raw": 33,
+                "stored": 35
+              }
+            },
+            "features": 1,
+            "raw": 237,
+            "stored": 290,
+            "vertices": 1
+          },
+          "water_areas": {
+            "columns": {
+              "block": {
+                "raw": 84,
+                "stored": 120
+              },
+              "class": {
+                "raw": 46,
+                "stored": 64
+              },
+              "cut_end": {
+                "raw": 46,
+                "stored": 64
+              },
+              "cut_start": {
+                "raw": 46,
+                "stored": 64
+              },
+              "has_parts": {
+                "raw": 23,
+                "stored": 32
+              },
+              "height_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "height_source": {
+                "raw": 23,
+                "stored": 32
+              },
+              "kind": {
+                "raw": 84,
+                "stored": 120
+              },
+              "layer": {
+                "raw": 84,
+                "stored": 120
+              },
+              "line_key": {
+                "raw": 46,
+                "stored": 64
+              },
+              "min_height_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "oneway": {
+                "raw": 46,
+                "stored": 64
+              },
+              "part_roles": {
+                "raw": 132,
+                "stored": 140
+              },
+              "part_sizes": {
+                "raw": 132,
+                "stored": 148
+              },
+              "piece_start_dm": {
+                "raw": 46,
+                "stored": 64
+              },
+              "spans": {
+                "raw": 58,
+                "stored": 76
+              },
+              "subclass": {
+                "raw": 46,
+                "stored": 64
+              },
+              "x0": {
+                "raw": 84,
+                "stored": 120
+              },
+              "xs": {
+                "raw": 180,
+                "stored": 204
+              },
+              "y0": {
+                "raw": 84,
+                "stored": 120
+              },
+              "ys": {
+                "raw": 180,
+                "stored": 216
+              },
+              "zs": {
+                "raw": 58,
+                "stored": 76
+              }
+            },
+            "features": 4,
+            "raw": 1574,
+            "stored": 2036,
+            "vertices": 16
+          }
+        },
+        "side_files_bytes": 58831,
+        "tiles": {
+          "count": 64,
+          "largest_bytes": 12198,
+          "median_bytes": 3541.0,
+          "smallest_bytes": 3515,
+          "without_features": 40
+        }
+      },
+      "sources": {
+        "Microsoft ML Buildings": {
+          "credit": "Global ML Building Footprints, licensed by Microsoft under the Open Database License",
+          "first_source": {
+            "buildings": 1
+          },
+          "licence": "ODbL-1.0",
+          "named": {
+            "buildings": 1
+          },
+          "url": "https://github.com/microsoft/GlobalMLBuildingFootprints"
+        },
+        "OpenStreetMap": {
+          "credit": "© OpenStreetMap contributors",
+          "first_source": {
+            "buildings": 2,
+            "green_areas": 2,
+            "land_use": 1,
+            "road_points": 1,
+            "segments": 21,
+            "trees": 1,
+            "water_areas": 4
+          },
+          "licence": "ODbL-1.0",
+          "named": {
+            "buildings": 2,
+            "green_areas": 2,
+            "land_use": 1,
+            "road_points": 1,
+            "segments": 21,
+            "trees": 1,
+            "water_areas": 4
+          },
+          "url": "https://www.openstreetmap.org/copyright"
+        }
+      },
+      "tool": {
+        "name": "citybake-native",
+        "version": "0.1.0"
+      }
+    }
+  }
+}

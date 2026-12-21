@@ -1,12 +1,12 @@
 # The bake: layers
 
-One module per layer under `citybake.layers` ([bake.md](bake.md) has the registry). Each takes
+The rules of each layer are in `native/raw.rs` and `native/geometry.rs` ([bake.md](bake.md) has the registry). Each takes
 the raw rows a chunk read and gives whole features in the steps of [geometry.md](geometry.md);
 the tiles cut, clip and place them ([tiles.md](tiles.md)).
 
 ## Buildings
 
-- **Buildings** (`citybake.layers.buildings`): dropped when underground or when the
+- **Buildings**: dropped when underground or when the
   projected footprint, measured whole, is below `buildings.min_area_m2` (10 m²); holes below
   `min_hole_area_m2` (20 m²) closed. Height: `height` where above 0, else floors (above 0) ×
   `floor_height_m` (3 m), else the class default of `[buildings.class_height_m]`, else
@@ -23,7 +23,7 @@ the tiles cut, clip and place them ([tiles.md](tiles.md)).
 
 ## Segments
 
-`citybake.layers.segments`, reading the raw `segment` type.
+Reading the raw `segment` type.
 
 - **Classes and kinds**: roads and rail of the classes listed in `[segments]` of `bake.toml`
   (all by default) are kept, ferry routes (subtype water) dropped. Each segment stays one
@@ -32,9 +32,8 @@ the tiles cut, clip and place them ([tiles.md](tiles.md)).
   road, 2 rail) is the layer's `kind`; `class` and `subclass` hold the codes of the format's
   tables (a subclass missing but `is_link` in the road flags gives the link subclass). A road
   is one-way when an access restriction denies travel heading backward with no condition of
-  mode, vehicle, time, use, recognition or range (`oneway`,
-  `citybake.heights.is_one_way`).
-- **Spans** (`citybake.spans`): what changes along a segment becomes spans, four integers
+  mode, vehicle, time, use, recognition or range (`oneway`).
+- **Spans** (`native/network.rs`): what changes along a segment becomes spans, four integers
   each: kind (1 bridge, 2 tunnel, 3 order with the level as value, 4 width in decimetres, 5
   indoor, 6 covered), value, first and last vertex. Segments stay whole and carry spans
   between protected vertices, because cutting at every boundary would multiply features and
@@ -71,8 +70,8 @@ the tiles cut, clip and place them ([tiles.md](tiles.md)).
   that differ from chunk to chunk, so that two chunks beside a border would leave the line
   at different points. The lattice does not depend on the tile edge, so the
   joined lines stay the same at every tile edge. Simplification works on the stretches between protected vertices
-  (`_simplify_keep`: Douglas–Peucker on all stretches at once, each vertex carrying its
-  index through GEOS as Z), then rounding and cleaning, which keeps protected vertices. A
+  (`_simplify_keep`: Douglas–Peucker on all stretches at once, each vertex keeping its
+  index), then rounding and cleaning, which keeps protected vertices. A
   segment takes its unsimplified form when that keeps more of its parts; one with no part
   left is dropped as "no length after rounding". Heights are stored per vertex in
   decimetres, halves away from zero, in the `zs` list column, empty when every height of the
@@ -83,7 +82,7 @@ the tiles cut, clip and place them ([tiles.md](tiles.md)).
 
 ## Road graph
 
-- **Road graph** (`citybake.graph`, with `[segments] graph = true`; off by default, and then
+- **Road graph** (`native/network.rs`, with `[segments] graph = true`; off by default, and then
   nothing below happens and the files keep their bytes): every connector a kept segment names
   is a node, on the vertex the height rules joined it to; connectors one line holds on one
   vertex are one node, through any number of lines, keyed by the smallest of their 64-bit keys
@@ -109,7 +108,7 @@ the tiles cut, clip and place them ([tiles.md](tiles.md)).
 
 ## Heights
 
-`citybake.heights.set_heights`, values in `[heights]` of `bake.toml`. Overture has no elevation
+`native/network.rs`, values in `[heights]` of `bake.toml`. Overture has no elevation
 of decks or tunnels, so every vertex of a segment gets a height derived by rules, on the whole
 network a chunk read (its tiles widened by the margin), before any cut, in metres from the
 anchor. The bake computes them and stores them per vertex rather than leaving them to each
@@ -189,39 +188,33 @@ reader, so that every reader draws the same decks, ramps and tunnels.
   cycleway on the ground lies at 0 unless it meets a deck it does not run under: footways
   beside a road ramp stay on the ground, and only a footway's edge at a footbridge's end
   slopes.
-- **Lengths and searches**: the running lengths and positions of the rules are computed for
-  all lines of a chunk at once (`cumulative_many`, `positions_many`): lines of one vertex
-  count are summed as the rows of one table, so that each line's lengths are added in its
-  own order and give the same bits and files as one call per line (one running sum over the
-  chunk less each line's start would round otherwise). Measured on this machine: the heights
-  step 29 % shorter in Tokyo and 34 % in Kobe, the whole bake 10 and 11 %. A vertex the rules
-  insert takes the position of the vertex before it plus its distance from it. The two
-  searches stay on NumPy arrays, and the JSON copies of a segment are parsed row by row:
-  measured without the memory tracer, on lists copied from the arrays the eight searches of
-  Tokyo's set took 1.7 to 1.8 s against 1.2 s, as they visit few nodes; one parse per column
-  saved at most 0.2 s of Tokyo's 38 s and raised the peak of a segments bake by about 0.07 GB,
-  the parsed connectors of a chunk held at once.
+- **Lengths and searches**: each line's running lengths and positions of the rules are
+  added in its own order, so that they give the same bits and files however the chunk's
+  lines are grouped (one running sum over the chunk less each line's start would round
+  otherwise). A vertex the rules insert takes the position of the vertex before it plus its
+  distance from it. The JSON copies of a segment are parsed row by row.
 - Measured on Tokyo (release `2026-11-18.0`): 302 ramps of roads other than footways and 40
   of rail left steeper than their grade, where a portal or deck lies a few metres from a
   junction; 949 nodes where a ramp did not fit.
 
 ## Water, green and trees
 
-- **Water** (`citybake.layers.water`, registered as `water_areas` and `water_lines`, both
+- **Water** (registered as `water_areas` and `water_lines`, both
   reading the raw `water` type): the registry maps one module to one layer, so the two
   layers are two entries over one module of rules. Features of subtype `physical` (bays,
   seas, shoals, waterfalls: they exist for labels and overlap the real water) and points are
   dropped; each layer counts the other's geometry type as dropped to it, so each adds up on
-  its own. Polygons are projected, repaired with `make_valid` when invalid, rounded at full
+  its own. Polygons are projected, repaired when invalid (each shell filled under the
+  non-zero rule less its holes, [geometry.md](geometry.md)), rounded at full
   detail and given whole, one feature per input. Each tile clips them in integers, merges all
   its pieces by a union on the unit grid, and passes the result through the polygon steps
   with its border kept; holes stay holes. A merged polygon is credited to every input inside
   it (for the side file and the notice) and takes the smallest id of them (for order and the
-  id file). A union that would move the border, or a GEOS error, keeps the pieces unmerged in
+  id file). A union that would move the border keeps the pieces unmerged in
   that tile and is counted. Water polygons carry no kind. Lines are simplified whole; the
   tiles cut them. A line has a kind from a table in the module (1 river, 2 stream, 3 canal, 4
   drain, 5 ditch; fish pass and tidal channel as 6 other; any other class 0).
-- **Green** (`citybake.layers.green_areas`, reading `land_use`, `land` and
+- **Green** (reading `land_use`, `land` and
   `land_cover`): parks (kind 1) are `land_use` of subtype park; grass (2) is `land_use` of
   class grass and `land` of subtype grass; forest (3) comes from `[green] forest_source`:
   `land_cover` by default (subtype forest, only the level whose `min_zoom` is
@@ -231,7 +224,7 @@ reader, so that every reader draws the same decks, ramps and tunnels.
   counted. Each polygon is repaired and rounded whole with its kind; each tile merges the
   pieces of each kind on their own, never with another kind, so a forest in a park is two
   features. Trees mapped as points are skipped here like any row the layer does not take.
-- **Trees** (`citybake.layers.trees`, reading `land`): every point of subtype tree is a
+- **Trees** (reading `land`): every point of subtype tree is a
   feature of one vertex, kind 0, written whenever the bake includes the layer; each point
   goes to the tile that owns it. An area whose data has no tree points (Kamikōchi) gets the
   layer with no features. The template trees of forests are the viewer's, placed by its
@@ -242,7 +235,7 @@ reader, so that every reader draws the same decks, ramps and tunnels.
 
 ## Walls and land use
 
-- **Walls** (`citybake.layers.walls`, layer code 7, reading `infrastructure` and `land`): a
+- **Walls** (layer code 7, reading `infrastructure` and `land`): a
   layer of its own, lines with a height and its source, since no other layer's codes fit;
   measured on this machine's bake: +81 KB for Tokyo (1.6 %) and +84 KB for Osaka, of which
   the layer's row groups store 47 and 49 KB and the footer the rest. It takes barriers of
@@ -258,7 +251,7 @@ reader, so that every reader draws the same decks, ramps and tunnels.
   retaining wall. The map's rules hold in any city; a rule for walls along moats or in
   castle grounds would fit only a few places. A cliff has height 0 and source unknown
   whatever its data states: its height is the terrain's.
-- **Land use** (`citybake.layers.land_use`, layer code 8, reading `land_use`, `land` and
+- **Land use** (layer code 8, reading `land_use`, `land` and
   `infrastructure`): a layer of its own, apart from the green layer, which keeps its meaning
   for parks, grass and forest; residential, commercial and industrial stay three kinds
   though the viewer draws them alike. Measured on this machine's bake: +289 KB for Tokyo
@@ -283,7 +276,7 @@ reader, so that every reader draws the same decks, ramps and tunnels.
 
 ## Points
 
-- **Road points** (`citybake.layers.road_points`, layer code 9, reading `infrastructure`):
+- **Road points** (layer code 9, reading `infrastructure`):
   points of subtype transportation and class crossing, stop or give_way (kinds 1, 2, 3), one
   vertex each; other rows are skipped and not counted, other geometries dropped as "not a
   point"; each point goes to the tile that owns it. They are a layer of their own because
@@ -297,7 +290,7 @@ reader, so that every reader draws the same decks, ramps and tunnels.
   marking 0. In the fetched data `crossing:markings` is on 6 176 of Tokyo's 16 022 crossings
   and 14 799 of Boston's 17 427. The report gives rows read by class, points written by
   kind, crossings by marking and the `crossing:markings` values counted as other.
-- **Terrain points** (`citybake.layers.terrain_points`, reading `land`): the points of
+- **Terrain points** (reading `land`): the points of
   subtype physical by class (peak, saddle, volcano, hill, cliff, cave entrance: kinds 1
   to 6; any other class kind 0, counted by class) and every point of subtype rock (kind
   7), one vertex each; lines and polygons of these subtypes are the wall and land use
@@ -310,7 +303,7 @@ reader, so that every reader draws the same decks, ramps and tunnels.
 
 ## Infrastructure
 
-- **Infrastructure** (`citybake.layers.infrastructure`, reading `infrastructure`): the
+- **Infrastructure** (reading `infrastructure`): the
   features whose subtype is one of the types of `[infrastructure] types` (none by default: the
   layer is then not baked, is not in the default layers, and the files, headers and reports hold
   no trace of it), points, lines and areas together, each kept with its geometry (a point one

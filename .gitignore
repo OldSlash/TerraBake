@@ -18,17 +18,14 @@ map-format-reference.md
 # Local tools: OpenSpec CLI, DuckDB CLI (the specs in openspec/ are tracked)
 .tools/
 
-# Python: virtual environment, caches, build output
-/.venv/
-__pycache__/
-*.egg-info/
-/build/
+# Packages staged and maps published by the tools
 /dist/
-.pytest_cache/
-.ruff_cache/
+/releases/
 
-# Rust build output, for a later rewrite
+# Rust build output
 /target/
+/client/target/
+/reader/target/
 
 # Report pictures stay local: screenshots made for a report are kept on the owner's
 # machine, not in git; the reports themselves are text and numbers.

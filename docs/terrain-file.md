@@ -22,9 +22,8 @@
   position in `sources` plus one). zstd at level 19, PLAIN encoding, like the city file.
   The terrain file uses the city file's envelope (Parquet, a JSON header in the key-value
   metadata, a CRC-32 per row group) because the footer checks and both readers' Parquet
-  and zstd libraries are already there and tested against damage: `citymap.terrain`
-  checks and rebuilds the footer with `citymap.footer` as `read_city` does and raises
-  `CityFileError` for any damage.
+  and zstd libraries are already there and tested against damage: the readers check and
+  rebuild the footer of a terrain file as of a city file and refuse it for any damage.
   The canonical dump prints the header as the city file's does and, per block, its
   points across and up, the smallest, largest and summed height, the CRC-32 of its
   decoded heights as little-endian 32-bit integers and its points per source.
@@ -45,7 +44,7 @@
   in height units and as `sources` rows hold them, for the points (I, J), (I + 1, J), (I,
   J + 1) and (I + 1, J + 1)), equal to those grid points of the terrain tile that holds
   them; else none of the three. An anchor where no terrain is baked holds the source −1 and
-  the height 0 for its four points (`citymap.terrain.NOT_BAKED`; −1 for some points only is
+  the height 0 for its four points (−1 for some points only is
   refused) and reads as no anchor beyond; source 0 stays a point the provider has no data
   for, at 0 m.
   Four points, not one height, are stored so that a tile read alone takes the same height

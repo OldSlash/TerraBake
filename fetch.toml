@@ -16,6 +16,10 @@ pauses_s = [10, 30, 90]
 [timeouts]
 # Seconds for the catalogue read; 0 for no limit.
 catalog_s = 60
-# Seconds for the S3 client to connect and to finish a request; 0 for the client's own.
+# Seconds for the S3 client to connect; 0 for the client's own. With 0 the baker connects
+# within 30 s.
 s3_connect_s = 0
+# Seconds for the S3 client to finish a request; 0 for the client's own. With 0 the baker
+# waits at most 120 s for the next data of a response, however long the whole response
+# takes.
 s3_request_s = 0

@@ -1,0 +1,59 @@
+[workspace]
+# The root package is a member as the workspace's root; "." would make every folder under it
+# an explicit member and defeat `exclude`.
+members = ["devkit"]
+# The reader and the desktop client keep their own lock files and build folders.
+exclude = ["reader", "client"]
+
+[package]
+name = "citybake-native"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+default-run = "citybake"
+
+[lib]
+name = "citybake_native"
+path = "native/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "citybake"
+path = "native/main.rs"
+
+[dependencies]
+worldmaps-reader = { path = "reader" }
+anyhow = "1"
+base64 = "0.22"
+chrono = "0.4"
+reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
+tokio = { version = "1", features = ["rt", "time"] }
+quick-xml = { version = "0.38", features = ["serialize"] }
+serde = { version = "1", features = ["derive"] }
+tiny_http = "0.12"
+# Cargo.lock selects idna_adapter 1.0.0. web::request_url uses Windows IDN.
+url = "2"
+flate2 = "1"
+fs2 = "0.4"
+geographiclib-rs = { version = "0.2", default-features = false }
+tempfile = "3"
+arrow-array = "60.2.0"
+arrow-schema = "60.2.0"
+bytes = "1"
+clap = { version = "4", features = ["derive"] }
+crc32fast = "1"
+geo = { version = "=0.33.1", default-features = false }
+# The version geo 0.33.1 uses, so that the build holds one.
+i_overlay = { version = "~4.5.1", default-features = false }
+image-webp = "0.2"
+thrift = {version = "0.23", default-features = false}
+parquet = { version = "60.2.0", default-features = false, features = ["arrow", "zstd", "snap", "crc"] }
+png = "0.18"
+rayon = "1"
+serde_json = {version = "1", features = ["float_roundtrip"]}
+sha2 = "0.10"
+toml = "0.9"
+zmij = "1"
+
+[profile.release]
+debug = "line-tables-only"

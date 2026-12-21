@@ -12,6 +12,30 @@ as Overture's attribution page words it, for example "© OpenStreetMap contribut
 Data: ODbL 1.0
 ```
 
+## Game data
+
+For a standalone Windows x64 reader, C# layer selection, optional tile fields and
+offline snapshots, see [prepared game maps](docs/game-map-data.md).
+
+## Portable Windows client
+
+The desktop archive `WorldMaps-Windows-x64.zip` is not in the repository: after the release
+build, `tools/package-desktop.ps1` stages it into `releases/`, as "Build and package" in
+[docs/native.md](docs/native.md) gives the steps. Extract it to a writable folder and open
+`WorldMaps.exe`. Click a point and press **Bake area**, or use **World grid**
+to brush regions, cut holes and select a tile size. **View maps** opens the
+Three.js viewer. The Rust client uses the system WebView2 runtime and
+includes its own Natural Earth overview.
+New bakes can download gigabytes of source data. See the
+[quick start](native/START.md) and the [build instructions](docs/native.md).
+
+## Native bake and Unity
+
+The [Rust CLI and Unity plugin](docs/native.md) run the complete map workflow on
+Windows x64, from fetching and planning through city and terrain tiles, joins,
+inspection and the local web panel. How a snapshot is produced, verified and handed on is in
+[the offline preview guide](docs/interim-release.md).
+
 ## What this is
 
 3DMap (a working name) bakes the open map data of an area into small binary files and
@@ -38,9 +62,10 @@ The format and the bake are libraries meant to go into a game later; the command
   asked, and has a panel that starts bakes on a local `citybake serve`.
 
 ```text
-src/citymap/       the city and terrain file formats: types, writer, reader
-src/citybake/      the bake rules, a library with no file or network access
-src/citybake_cli/  the command `citybake`: fetch, bake, join, serve, ...
+native/            the bake and the command `citybake`: fetch, bake, join, serve, ...
+reader/            the city file reader, a crate of its own
+devkit/            the synthetic inputs, the tests and the developer program citybake-dev
+resources/         the fetch's SQL and the tables of credits and terrain providers
 viewer/            the browser viewer; viewer/tools/shoot.mjs takes its screenshots
 openspec/specs/    the specs of what the project does
 ```
@@ -50,41 +75,37 @@ document per topic.
 
 ## Install and check
 
-Windows is the supported platform for now; the code uses nothing Windows-only. Python 3.14
-and Node 24 are needed.
+Windows is the supported platform for now. A Rust MSVC toolchain with the Visual C++ build
+tools and Node 24 are needed ([docs/native.md](docs/native.md)).
 
 ```powershell
-py -3.14 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-lock.txt
-.\.venv\Scripts\python.exe -m pip install --no-deps -e .
-npm install --prefix .tools/pyright pyright@1.1.414
+.\tools\get-native-deps.ps1
+. .\tools\native-env.ps1
+cargo build --workspace --locked --release
 ```
 
 ```powershell
-.\.venv\Scripts\ruff.exe format --check
-.\.venv\Scripts\ruff.exe check
-.\.tools\pyright\node_modules\.bin\pyright.cmd
-.\.venv\Scripts\python.exe -m pytest
+cargo fmt --check
+cargo clippy --workspace --locked --release --all-targets -- -D warnings
+cargo test --workspace --locked --release
 node --test "viewer/**/*.test.mjs"
 ```
 
 ## Use
 
 Fetch an area's raw data, bake it into tiles, join the tiles into one file, and open it in
-the viewer (`.\.venv\Scripts\citybake.exe --help` lists every command, and each command has
-its own `--help`):
+the viewer (`.\target\release\citybake.exe --help` lists every command):
 
 ```powershell
-.\.venv\Scripts\citybake.exe fetch tokyo
-.\.venv\Scripts\citybake.exe bake tokyo
-.\.venv\Scripts\citybake.exe join tokyo
-.\.venv\Scripts\python.exe -m http.server 8000 --bind 127.0.0.1
+.\target\release\citybake.exe fetch tokyo
+.\target\release\citybake.exe bake tokyo
+.\target\release\citybake.exe join tokyo
+.\target\release\citybake.exe serve --port 8000
 ```
 
 Then open `http://localhost:8000/viewer/index.html`: the page lists the folder of baked
 files, and `?file=/data/baked/tokyo.city.parquet` opens one. For terrain, run `fetch-terrain tokyo`
 before the bake and `bake-terrain tokyo` after it, both before the join, and add
-`&terrain=1`. To bake from the browser instead, run `citybake serve` in place of
-`http.server` and open `?bake=1`. Settings are in `bake.toml`, `fetch.toml`, `terrain.toml` and `basemap.toml`.
+`&terrain=1`. To bake from the browser instead, open `?bake=1`. Settings are in `bake.toml`, `fetch.toml`, `terrain.toml` and `basemap.toml`.
 
 Third-party licences are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

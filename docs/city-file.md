@@ -24,13 +24,13 @@
   grid counted from the origin), provenance
   (`release`, `license`, `attribution`, `tool`, `settings`) and contents (`layers`,
   `row_groups` with each group's byte range and CRC-32). The format carries its own CRC-32
-  per row group because the browser's reader does not check Parquet's page checksums (the
-  writer writes those too). Written with zstd at level 19, PLAIN encoding, no dictionary;
+  per row group; the writer writes no Parquet page checksums. Written with zstd at level 19,
+  PLAIN encoding, no dictionary, statistics per column chunk and no page index;
   defaults unit 0.1 m and block edge 2 km. Blocks are counted from the origin, not from the
   extent's corner, so that the blocks of an area's file and of its tiles line up; the block
   edge is a setting (`[format] block_m`), and what a 2 km block costs against larger ones is
   measured in [bake.md](bake.md).
-- Writing (`citymap.writer`): the file's columns are the nine common ones, then every
+- Writing (`native/codec.rs`): the file's columns are the nine common ones, then every
   column of its layers sorted by name, null in the rows of a layer without it (common types:
   `layer` int8, `block` int32, `kind` int16, `x0` and `y0` int32, `part_sizes`, `xs` and
   `ys` lists of int32, `part_roles` a list of int8). `CityWriter.write` takes a layer's
@@ -42,11 +42,12 @@
   written), adds `format`, `format_version`, `layers`, `row_groups` and
   `settings.zstd_level`, and stores the header as JSON with sorted keys. `city_bytes` checks
   the recorded ranges and CRC-32s against the finished bytes, `verify_file` against a file
-  on disk. `rewrite_header` sets header fields of a written file and writes only its footer
-  again, which gives the bytes of the file written whole with that header (the bake adds
+  on disk. `rewrite_header` sets header fields of a written file and writes only the
+  key-value pairs of its footer and the footer's length again (read and written with the
+  `thrift` crate's compact protocol, every other byte kept), which gives the bytes of the file written whole with that header (the bake adds
   `cut_anchors` and `anchorless_rows` this way once its seams are complete).
-- Reading (`citymap.reader.read_city`): the magic bytes and footer length; the footer
-  checked and rebuilt (`citymap.footer.rebuild_footer`, see
+- Reading (`reader/src/select.rs`): the magic bytes and footer length; the footer
+  checked and rebuilt (`reader/src/codec.rs`, see
   [reports.md](reports.md#errors-and-reports)); the physical type of every known column; the header against the
   [limits of the format](../openspec/specs/city-file-format/spec.md) (header size, row
   groups, rows and list values per group, uncompressed size); every row group's range and
@@ -83,7 +84,7 @@
   `height_dm`, the building layer's column, holds the height the data states, 0 when it
   states none; the dump writes `part line <n>` and `part point <n>`). Its `kind` is a class
   code from one table of 145 codes in which each code belongs to one type, a type's first
-  code being its "other" (`citymap.schema.INFRASTRUCTURE_CLASSES`: 1 to 6 aerialway, 7 to 18
+  code being its "other" (`native/classes.json`: 1 to 6 aerialway, 7 to 18
   airport, 19 to 44 barrier, 45 to 54 bridge, 55 to 58 communication, 59 and 60 emergency,
   61 to 64 manhole, 65 to 74 pedestrian, 75 and 76 pier, 77 to 92 power, 93 and 94 quay,
   95 to 97 recreation, 98 to 105 tower, 106 to 120 transit, 121 to 127 transportation,
@@ -185,9 +186,7 @@
   there: inside the piece when the piece also holds a longer such span reaching that
   vertex, otherwise in the neighbouring tile. Readers refuse a row where exactly one of
   key and distance is null, naming the row group, and a layer with only some of the four
-  columns, and read the key without floating point: `citymap.read_city` gives it as
-  `np.uint64` in `LayerArrays.columns`, with the null masks of key and distance in
-  `LayerArrays.nulls` (the value under a null is 0), the writer takes them the same way,
-  and `viewer/reader.js` gives the key as a BigInt and a null as `null`. The dump prints
+  columns, and read the key without floating point: the native reader gives it as a `u64`,
+  a null as `None`, the writer takes them the same way, and `viewer/reader.js` gives the key as a BigInt and a null as `null`. The dump prints
   the four as `attr` lines like any layer column, a null as `null`, and the key in decimal
   at any size, where the `f64:` notation would not be exact.

@@ -1,6 +1,6 @@
 # The world plan and run
 
-`citybake world plan` and `citybake world run` (`citybake_cli.world`) bake grid tiles of
+`citybake world plan` and `citybake world run` (`native/world.rs`) bake grid tiles of
 large parts of the world, up to all of its land, into one grid folder. The raw data of a
 whole release does not fit on the disk beside the output, and a run of days must survive a
 stop, so the tiles are grouped into pieces that are fetched, baked and cleared one at a
@@ -19,6 +19,18 @@ time, and each piece is baked in steps placed in the grid as they are done.
   settings) of one piece, baked as one grid bake of a list of tiles and placed in the grid
   when done. A run stopped loses at most one step.
 
+## Offline panel preset
+
+The native panel ships `viewer/world-land.bin`, generated from the three
+Natural Earth 5.1.2 layers listed below. To rebuild it from a directory
+containing the unmodified GeoJSON files, run
+`citybake-dev mask PATH` from the repository root.
+The generator verifies input digests, intersects land and island cells with
+the configured coast margin and removes cells meeting excluded countries
+unless they also meet an included country. The bitmap is fixed at build time.
+Rebuild it after changing the preset. See [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)
+and the [regional API](native.md#interactive-world-api).
+
 ## The plan
 
 `citybake world plan <name>` writes `data/world/plans/<name>/` and fetches no map data.
@@ -26,8 +38,15 @@ time, and each piece is baked in steps placed in the grid as they are done.
 - **Cells.** By default every cell of the world whose box, widened by `[cells]
   coast_margin_deg` (0.05°, because the outline is coarse at the coast), meets the land or
   the minor islands of the outline, unless the land it meets lies wholly in the excluded
-  countries (`[land] exclude`: Antarctica, Syria, Iraq). A cell holding land of another
-  country as well is taken whole. The outline is Natural Earth 5.1.2's `ne_10m_land`,
+  countries (`[land] exclude`: Antarctica, Syria, Iran). A cell holding land of another
+  country as well is taken whole. A cell is left out when an excluded country covers its
+  widened box, or when the land in that box less the excluded countries has no area at all;
+  the countries enter that difference as the outline gives them, not merged beforehand,
+  because a union over their whole extent puts their points on a grid (2^-22° with
+  Antarctica among them) and moves the coast and the edge at the pole they share with the
+  land, which leaves slivers of land (the bake case `plan-exclusions`: land round the pole
+  whose coast an excluded country shares, and a second country on a stretch of it). The
+  outline is Natural Earth 5.1.2's `ne_10m_land`,
   `ne_10m_minor_islands` and `ne_10m_admin_0_countries`, downloaded once into
   `data/world/natural-earth-5.1.2/` with a manifest of their SHA-256; a country is named
   by its `ADM0_A3` property, because `ISO_A3` is `-99` for France, Norway and 20 other
@@ -45,17 +64,16 @@ time, and each piece is baked in steps placed in the grid as they are done.
   the cell grid. `#` starts a comment. A line of neither form stops the command, naming the
   file, the line number and the line.
 - **Tiles.** Per strip, the tiles that meet the union of the strip's cells
-  (`citybake.tiles.grid.tiles_of_outline`); a cell never crosses a strip's meridians.
+  (`native/grid.rs`); a cell never crosses a strip's meridians.
 - **The release.** `--release ID`, else the newest the catalogue names. The plan writes
   `catalog.json` naming it, and every fetch of the run takes the plan's release, so a
   release that appears during a run of days is not taken.
-- **The footers.** Every fetch reads the footer of every file of the ten types (866 MB for
-  release 2026-11-18.0, measured) and the row groups whose `bbox` statistics meet one box
-  of its region. The plan reads the footers once into `data/world/footers/<release>/`
-  (`<type>.npz`: per row group the smallest `bbox.xmin`, the largest `bbox.xmax`, the
-  smallest `bbox.ymin`, the largest `bbox.ymax` and the compressed bytes; and the footer
-  bytes of the type), so the download of any group of tiles is computed exactly as the
-  fetch's filter chooses row groups, without fetching.
+- **The footers.** The cold estimate includes every serialized footer of the ten types
+  and the selected row groups. Remote plans and fetches recheck object identity. They
+  can reuse verified metadata in `data/world/source-footers/` across pieces. The
+  `transfer` report counts footer body bytes, group body bytes and cache hits.
+  Historical figures below predate metadata reuse. See the [transfer measurements](
+  reports/game-map-data.md) for cache lifetime, suffix reads and retry accounting.
 - **Pieces.** The tiles are put in blocks of `[pieces] block_deg` (10°) by the longitude and
   latitude of their centre. A block whose download is over the limit is halved along its
   longer side (at its middle whole degree), down to `smallest_deg` (1°); a block of that
@@ -73,17 +91,27 @@ time, and each piece is baked in steps placed in the grid as they are done.
 
 `citybake world run <name>` goes through the plan's pieces in their order.
 
-- **Done tiles.** A tile is done when the grid holds its file and the header in the file's
-  footer names the plan's release, the current tile header settings and the current tool
-  version. No list of tiles is kept; a piece whose tiles are all done gets a marker
-  `done/<piece>` in the plan folder, so that a later run skips it without reading its tiles.
+- **Done tiles.** Resume verifies the tile's release, grid, settings, tool version,
+  row groups, source rows and any requested [extra fields](game-map-data.md).
+  The marker in `done/<piece>` is written only after every tile of the piece passed
+  that check, and names the release. A piece whose marker names the plan's release
+  counts as done: no tile of it is read or written, and the run goes on with the next
+  piece. Only incomplete tiles of the other pieces are scheduled for repair. A tile
+  damaged or deleted after its piece was marked is found by `--recheck` or by a
+  publication, not by the next start; a full check of every tile at each start would
+  cost about 5 minutes for Japan (below).
+- **`--recheck`.** Checks the tiles of marked pieces as those of the others, removes the
+  marker of a piece holding a tile that is not done and works on that piece as on one
+  without a marker; a marker whose piece passes stays as it was. Changed bake settings
+  in the plan's `bake.toml` reach marked pieces only through `--recheck` or `--again`:
+  `citybake world run <name> --recheck`.
 - **A piece.** Its done tiles are read; with tiles left, the disk of `data/world/raw/` is
   checked (free space at least the piece's download times `[run] raw_per_download`, plus
   `keep_free_gb`, else the run stops before fetching, naming both figures); the piece is
   fetched into `data/world/raw/<piece>/<release>/` unless a complete fetch of the release
   is there (a stopped fetch leaves only a partial folder, which the next fetch removes);
   then its missing tiles are baked step by step: the piece's tiles in the bake's chunks,
-  `chunks_per_step` chunks a step, each step a grid bake (`citybake_cli.tile_bake.bake_area`)
+  `chunks_per_step` chunks a step, each step a grid bake
   of an area of the step's missing tiles, whose report goes to
   `<grid>/<piece>-s<step>.report.json`. When every tile is done, `data/world/raw/<piece>/`
   is removed (unless `--keep-raw`) and the marker written. The run removes no other file.
@@ -102,7 +130,8 @@ time, and each piece is baked in steps placed in the grid as they are done.
 - **Baking tiles again.** A plan of chosen tiles (`--tiles`), from another release
   (`--release`), run into a grid that holds them, bakes them again: the grid replaces each,
   and records the release in its `set.json`. Tiles the grid holds from the plan's own
-  release, settings and tool version count as done; `--again` bakes every tile of the plan
+  release, settings and tool version count as done (as does every tile of a piece with its
+  marker); `--again` bakes every tile of the plan
   anyway, after clearing the plan's markers (a run with `--again` stopped and started again
   with it bakes its tiles from the start), and the bake stops if one comes out with other
   bytes than the tile it replaces. A tile of a newer release
@@ -111,10 +140,10 @@ time, and each piece is baked in steps placed in the grid as they are done.
 
 ## The seams check
 
-`tools/check_seams.py <grid folder>` checks every border two tiles of a strip share: a cut
+`citybake-dev seams <grid folder>` checks every border two tiles of a strip share: a cut
 end of a line in one tile meets a cut end of the same line at the same point in the
 neighbour, and the anchors stored in both headers (`cut_anchors`, `anchorless_rows`) equal
-those the lines of the strip's tiles give joined (`citybake.tiles.seams.resolve`). It
+those the lines of the strip's tiles give joined (`native/lines.rs`). It
 covers the layers `segments`, `water_lines` and `walls`, reading only those layers and the
 piece columns, tile row after tile row: a meeting point is checked once every tile touching
 it is read, and a line's pieces are resolved and dropped once no cut end of theirs waits on
@@ -166,5 +195,10 @@ tiles, chunk 4, 12 chunks a step, release 2026-11-18.0, on this machine.
   0.33 GB of side files, 2.59 GB in the grid folder: 48.9 KB a tile, 3.06 KB per km².
 - **Read back**: every tile read with the reader, its side file and its credit line: no
   failure; `set.json` and the notice list the release and the six datasets the tiles name.
-- **Seams** (`tools/check_seams.py`): 87 295 borders, 7 154 open, 1 586 302 cut ends checked,
-  60 345 off the ground with their anchors equal, no failure.
+- **A full check of the tiles**: reading a 4 km tile of the grid in full with the reader
+  took 13.08 ms on a first pass and 6.73 ms on a second, over 400 tiles chosen at random of
+  the 45 436; at the second rate a check of every tile takes 306 s (computed), the cost a
+  start would pay without the markers, and that of `--recheck` of the whole plan (estimate).
+- **Seams** (the seams check, measured with its earlier script, after Japan was baked again
+  with the seam fix): 87 295 borders, 7 154 open, 1 586 302 cut ends checked, 60 345 off the
+  ground with their anchors equal, no failure.

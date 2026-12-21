@@ -2,7 +2,7 @@
 // more. Without ?file= it lists a folder of city files and tile sets (?dir=, or default_dir
 // of settings.json) and each map is a link to the page's address for it; a map leads back
 // to its folder's list. A tile set (?file=…/set.json, a grid strip with &strip=) is drawn
-// from its tiles, named by the server's listing of the tile folder and each checked by its
+// from its tiles, named by an index or folder listing and each checked by its
 // own header, merged into one layer per name (tiles.js), every vertex less one scene origin; a set wider than
 // ?window= is loaded around the camera's target and loaded again when the target moves.
 // Under `citybake serve` the folder list offers the bake panel (?bake=1, panel.js) and a
@@ -25,6 +25,10 @@ import { cliffGeometry, wallGeometry } from './walls.js'
 import { infrastructureGeometry } from './infrastructure.js'
 import { landUseGeometry, surfaceClearance } from './landuse.js'
 import { ORDER } from './order.js'
+import { CityLighting, palette } from './lighting.js'
+import { ViewMotion } from './motion.js'
+import { landscapeMaterial, landscapeSky, ReliefGrid } from './landscape.js'
+import { combineParts, resetInstances, selectView } from './visibility.js'
 import { WATER_LINE_KINDS } from './reader.js'
 import { parseParams, findView, cameraPose, layerDrawn, checkTerrainStep, checkTileStep, terrainMismatch, treeGrid } from './params.js'
 import { forwardOf, inverseOf } from './projection.js'
@@ -33,8 +37,8 @@ import { readTerrain, terrainTileMismatch, terrainAnchorProblem } from './terrai
 import { Ground, cutToGround, liftToGround, buildingBases, segmentBases, levelLine, mergeTerrainTiles, terrainBorderProblem, LEVEL, FACE_COLOUR } from './drape.js'
 import { markingGeometry } from './markings.js'
 import { HEIGHT_SOURCES } from './reader.js'
-import { backFolder, defaultFolder, entryLink, listAddress, listEntries, mapAddress, parentLink, readListing, setFileLink, stripFolders, sizeText } from './folders.js'
-import { readSet, tileFolder, tilesOfListing, chooseTiles, loadedWhole, windowMoved, sceneOrigin, fileOrigin, tileProblem, tileError, mergeLayers, setCredit, borderLines, gridTiles, tileRange, setArea, sceneCamera, terrainCredit, SetError } from './tiles.js'
+import { backFolder, defaultFolder, discoverTiles, entryLink, listAddress, listEntries, mapAddress, parentLink, readListing, setFileLink, stripFolders, sizeText } from './folders.js'
+import { readSet, tileFolder, chooseTiles, loadedWhole, windowMoved, sceneOrigin, fileOrigin, tileProblem, tileError, mergeLayers, setCredit, borderLines, gridTiles, tileRange, setArea, sceneCamera, terrainCredit, SetError } from './tiles.js'
 
 const root = document.documentElement
 const state = { state: 'loading', error: null, counters: {}, renderer: null, sha256: null, file: null }
@@ -74,26 +78,12 @@ function makeRenderer () {
   return renderer
 }
 
-// The ground: a plane over the extent, or the terrain's mesh; on a tile set's terrain one
-// mesh per terrain tile, their border nodes shared bit for bit.
+// Batch only the loaded terrain ranges. Shared border nodes are bit-identical.
 function ground (extent, surface = null) {
-  const ranges = surface ? surface.tileRanges() : null
-  if (ranges) {
-    const group = new THREE.Group()
-    for (const range of ranges) group.add(groundMesh(extent, surface, range))
-    return group
-  }
-  return groundMesh(extent, surface)
-}
-
-function groundMesh (extent, surface = null, range = null) {
   let geometry
   if (surface) {
-    const mesh = surface.mesh(undefined, range)
-    geometry = new THREE.BufferGeometry()
-    geometry.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3))
-    geometry.setAttribute('color', new THREE.BufferAttribute(mesh.colours, 3, true))
-    geometry.setIndex(new THREE.BufferAttribute(mesh.index, 1))
+    const ranges = surface.tileRanges()
+    geometry = geometryOf(ranges ? combineParts(ranges.map(range => surface.mesh(undefined, range))) : surface.mesh())
   } else {
     const [west, south, east, north] = extent
     geometry = new THREE.PlaneGeometry(east - west, north - south)
@@ -104,7 +94,7 @@ function groundMesh (extent, surface = null, range = null) {
   const material = new THREE.MeshBasicMaterial({
     side: surface ? THREE.DoubleSide : THREE.FrontSide,
     // with terrain the colour, shaded by slope, comes per vertex from the ground mesh
-    color: surface ? 0xffffff : 0xe9e6df,
+    color: surface ? 0xffffff : palette.ground,
     vertexColors: Boolean(surface),
     depthWrite: true,
     polygonOffset: true,
@@ -124,8 +114,8 @@ function groundMesh (extent, surface = null, range = null) {
 }
 
 // A flat layer on the ground: drawn in its order, without writing depth.
-function flatMaterial () {
-  return new THREE.MeshBasicMaterial({ vertexColors: true, depthWrite: false, side: THREE.DoubleSide })
+function flatMaterial (color = 0xffffff) {
+  return new THREE.MeshBasicMaterial({ color, vertexColors: true, depthWrite: false, side: THREE.DoubleSide })
 }
 
 // The least sine of a line of sight's angle above the horizon that a pull is divided by.
@@ -167,9 +157,9 @@ function waterLinePieces (layer, unit) {
 
 // One template tree, a cone on a short trunk, 8 m tall at size 1, drawn as instances.
 function treeMesh (trees, unit, surface = null) {
-  const cone = new THREE.ConeGeometry(2.2, 6, 7).toNonIndexed()
+  const cone = new THREE.ConeGeometry(2.2, 6, 7)
   cone.translate(0, 5, 0)
-  const trunk = new THREE.CylinderGeometry(0.35, 0.35, 2, 5).toNonIndexed()
+  const trunk = new THREE.CylinderGeometry(0.35, 0.35, 2, 5)
   trunk.translate(0, 1, 0)
   const positions = new Float32Array([...cone.attributes.position.array, ...trunk.attributes.position.array])
   const normals = new Float32Array([...cone.attributes.normal.array, ...trunk.attributes.normal.array])
@@ -180,6 +170,7 @@ function treeMesh (trees, unit, surface = null) {
     colours.set([c[0] / 255, c[1] / 255, c[2] / 255], 3 * v)
   }
   const geometry = new THREE.BufferGeometry()
+  geometry.setIndex([...cone.index.array, ...trunk.index.array.map(i => i + coneVertices)])
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
   geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
   geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3))
@@ -219,7 +210,7 @@ function levelOption (surface) {
 // Roads and rail in a fixed number of meshes: the ground ribbons (sorted by level and
 // class rank), the bodies (decks, ramps, trenches, portals), the piers, the openings of the
 // trenches, and the ghost tunnels. A class is switched off by rebuilding the indices.
-function segmentMeshes (layer, unit, header, params, surface = null) {
+function segmentMeshes (layer, unit, header, params, surface, addTunnelMesh) {
   const heights = (header.settings && header.settings.heights) || {}
   const data = segmentGeometry(layer, Array.from({ length: layer.featureCount }, (_, f) => f), unit, {
     showIndoor: params.indoor,
@@ -229,15 +220,9 @@ function segmentMeshes (layer, unit, header, params, surface = null) {
     groundAt: surface ? (x, y) => surface.heightAt(x, y) : undefined,
     level: surface ? levelOption(surface) : undefined
   })
-  if (surface) {
-    // ribbons are level (data.level); trench openings and ghost tunnels lie on the ground
-    for (const name of ['openings', 'ghosts']) {
-      if (data[name].triangles) data[name] = cutToGround(data[name], surface)
-    }
-  }
+  if (surface && data.openings.triangles) data.openings = cutToGround(data.openings, surface)
   const flat = new THREE.MeshBasicMaterial({ vertexColors: true, depthWrite: false, side: THREE.DoubleSide })
   const solid = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide })
-  const ghost = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide })
   const mask = new THREE.MeshBasicMaterial({
     colorWrite: false,
     depthWrite: false,
@@ -252,7 +237,6 @@ function segmentMeshes (layer, unit, header, params, surface = null) {
   for (const [name, packed, material, order] of [
     surface ? ['ground', data.level, pulledMaterial(), ORDER.ribbons] : ['ground', data.ground, flat, ORDER.ribbons],
     ['bodies', data.bodies, solid, ORDER.raised],
-    ['ghosts', data.ghosts, ghost, ORDER.ghosts],
     ['openings', data.openings, mask, ORDER.openings]
   ]) {
     if (!packed.triangles) continue
@@ -262,8 +246,7 @@ function segmentMeshes (layer, unit, header, params, surface = null) {
     meshes[name] = mesh
     bytes += packed.positions.byteLength + packed.colours.byteLength + packed.index.byteLength + (packed.pulls ? packed.pulls.byteLength : 0)
   }
-  if (meshes.ghosts) meshes.ghosts.visible = params.tunnels
-  const box = new THREE.BoxGeometry(1, 1, 1).toNonIndexed()
+  const box = new THREE.BoxGeometry(1, 1, 1)
   box.translate(0, 0.5, 0)
   const colours = new Float32Array(box.attributes.position.count * 3).fill(0.69)
   box.setAttribute('color', new THREE.BufferAttribute(colours, 3))
@@ -274,10 +257,29 @@ function segmentMeshes (layer, unit, header, params, surface = null) {
   const classes = data.classes
     .map(c => ({ ...c, visible: true }))
     .sort((a, b) => (a.group === b.group ? b.rank - a.rank : a.group.localeCompare(b.group)) || a.name.localeCompare(b.name))
-  const apply = hidden => {
-    for (const mesh of Object.values(meshes)) {
-      mesh.geometry.setIndex(new THREE.BufferAttribute(visibleIndex(mesh.userData.packed, hidden), 1))
+  function select (mesh, hidden) {
+    const index = visibleIndex(mesh.userData.packed, hidden)
+    if (index === mesh.userData.selected) return
+    mesh.userData.selected = index
+    mesh.geometry.setIndex(new THREE.BufferAttribute(index, 1))
+  }
+  let hidden
+  const setTunnels = enabled => {
+    if (enabled && !meshes.ghosts && data.counts.tunnels) {
+      const packed = surface ? cutToGround(data.ghosts, surface) : data.ghosts
+      const material = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide })
+      const mesh = new THREE.Mesh(geometryOf(packed), material)
+      mesh.renderOrder = ORDER.ghosts
+      mesh.userData.packed = packed
+      select(mesh, hidden)
+      meshes.ghosts = mesh
+      addTunnelMesh(mesh, packed.positions.byteLength + packed.colours.byteLength + packed.index.byteLength)
     }
+    if (meshes.ghosts) meshes.ghosts.visible = enabled
+  }
+  const switchOff = names => {
+    hidden = hiddenIds(data.classes, names)
+    for (const mesh of Object.values(meshes)) select(mesh, hidden)
     const matrix = new THREE.Matrix4()
     const rotation = new THREE.Quaternion()
     const up = new THREE.Vector3(0, 1, 0)
@@ -290,12 +292,12 @@ function segmentMeshes (layer, unit, header, params, surface = null) {
       piers.setMatrixAt(n++, matrix)
     }
     piers.count = n
+    resetInstances(piers)
     piers.instanceMatrix.needsUpdate = true
     for (const c of classes) c.visible = !hidden.has(c.id)
   }
-  const switchOff = names => apply(hiddenIds(data.classes, names))
   switchOff(new Set(params.hide))
-  return { meshes: [...Object.values(meshes), piers], ghosts: meshes.ghosts, classes, bytes, counts: data.counts, switchOff }
+  return { meshes: [...Object.values(meshes), piers], setTunnels, classes, bytes, counts: data.counts, switchOff }
 }
 
 function showClassSwitches (segments, params) {
@@ -310,6 +312,7 @@ function showClassSwitches (segments, params) {
     box.addEventListener('change', () => {
       if (box.checked) hidden.delete(item.name)
       else hidden.add(item.name)
+      params.hide = [...hidden]
       segments.switchOff(hidden)
     })
     label.append(box, document.createTextNode(` ${item.group} ${item.name}`))
@@ -319,7 +322,10 @@ function showClassSwitches (segments, params) {
   const tunnelBox = document.createElement('input')
   tunnelBox.type = 'checkbox'
   tunnelBox.checked = params.tunnels
-  tunnelBox.addEventListener('change', () => { if (segments.ghosts) segments.ghosts.visible = tunnelBox.checked })
+  tunnelBox.addEventListener('change', () => {
+    params.tunnels = tunnelBox.checked
+    segments.setTunnels(params.tunnels)
+  })
   tunnels.append(tunnelBox, document.createTextNode(' tunnels (as ghosts)'))
   panel.append(tunnels)
   // terrain switches by loading the page again with or without ?terrain=1
@@ -354,23 +360,13 @@ function showClassSwitches (segments, params) {
   panel.hidden = false
 }
 
-function buildingMeshes (layer, unit, mode, surface = null, origin = [0, 0]) {
+function buildingBatch (layer, unit, mode, surface = null, origin = [0, 0]) {
   const bases = surface ? buildingBases(layer, unit, surface) : null
-  const material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide })
-  const meshes = []
-  let bytes = 0
+  const parts = []
   for (const [, features] of featuresBySquare(layer, unit, origin)) {
-    const data = buildingGeometry(layer, features, unit, mode, bases)
-    const geometry = new THREE.BufferGeometry()
-    geometry.setAttribute('position', new THREE.BufferAttribute(data.positions, 3))
-    geometry.setAttribute('color', new THREE.BufferAttribute(data.colours, 3, true))
-    geometry.setIndex(new THREE.BufferAttribute(data.index, 1))
-    bytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
-    const mesh = new THREE.Mesh(geometry, material)
-    mesh.renderOrder = ORDER.buildings
-    meshes.push(mesh)
+    parts.push(buildingGeometry(layer, features, unit, mode, bases))
   }
-  return { meshes, bytes }
+  return combineParts(parts)
 }
 
 function showLegend () {
@@ -387,11 +383,20 @@ function showLegend () {
   legend.hidden = false
 }
 
-function keyboardFlight (camera, controls, onMove) {
+function keyboardFlight (camera, controls, invalidate) {
   const held = new Set()
-  window.addEventListener('keydown', e => { held.add(e.key.toLowerCase()) })
-  window.addEventListener('keyup', e => { held.delete(e.key.toLowerCase()) })
   let last = performance.now()
+  window.addEventListener('keydown', e => {
+    const key = e.key.toLowerCase()
+    if (!['w', 'a', 's', 'd', 'e', 'q'].includes(key)) return
+    if (!held.size) last = performance.now()
+    held.add(key)
+    invalidate()
+  })
+  window.addEventListener('keyup', e => {
+    if (held.delete(e.key.toLowerCase()) && held.size) invalidate()
+  })
+  window.addEventListener('blur', () => held.clear())
   return () => {
     const now = performance.now()
     const dt = Math.min((now - last) / 1000, 0.1)
@@ -415,7 +420,8 @@ function keyboardFlight (camera, controls, onMove) {
     move.normalize().multiplyScalar(speed)
     camera.position.add(move)
     controls.target.add(new THREE.Vector3(move.x, 0, move.z))
-    onMove()
+    controls.update()
+    invalidate()
   }
 }
 
@@ -666,10 +672,14 @@ async function loadFile (params) {
 // Back to the list by the button in the top-left corner or the Escape key: the folder the
 // file's link points into, or the default folder (the page without parameters) for a
 // dropped file. No view option is carried. The button is not drawn with ?still=1.
-function showBack (params) {
+function showBack (params, motion) {
   const target = params.file ? listAddress(backFolder(params.file, params.strip)) : window.location.pathname
   const leave = () => window.location.assign(target)
-  window.addEventListener('keydown', e => { if (e.key === 'Escape') leave() })
+  window.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || e.defaultPrevented) return
+    if (motion.mode) motion.stop()
+    else leave()
+  })
   if (params.still) return
   const button = $('back')
   button.hidden = false
@@ -710,7 +720,7 @@ async function loadTiles (set, chosen, held = new Map()) {
 }
 
 // A set opened by the link of its set.json: the set.json read and checked, the tiles of its
-// folder named by the server's listing, the first of them read for the system of a strip (a
+// folder named by the index or listing, the first of them read for the system of a strip (a
 // point set's system is its set.json's).
 async function openSet (link, buffer, strip) {
   let json
@@ -721,14 +731,7 @@ async function openSet (link, buffer, strip) {
   }
   const set = { ...readSet(json, link, strip), link }
   set.folder = tileFolder(link, set)
-  let answer
-  try {
-    answer = await fetch(set.folder)
-  } catch {
-    throw new Error(`cannot read the folder ${set.folder}: the server refused the read or could not be reached`)
-  }
-  if (!answer.ok) throw new Error(`cannot read the folder ${set.folder}: HTTP ${answer.status}`)
-  set.tiles = tilesOfListing(readListing(await answer.text()), set.folder)
+  set.tiles = await discoverTiles(set.folder, fetch)
   set.held = new Map()
   if (!set.system) {
     const [first] = await loadTiles(set, [set.tiles[0]])
@@ -769,7 +772,15 @@ function borderMesh (lines, unit, surface = null) {
 function buildMap (layers, header, unit, origin, surface, params, extent, borders) {
   const group = new THREE.Group()
   const add = mesh => group.add(mesh)
-  add(ground(extent, surface))
+  const floor = ground(extent, surface)
+  const offset = origin.map(x => x * unit)
+  const grid = surface ? new ReliefGrid(surface) : null
+  grid?.enable(params.relief)
+  group.userData.relief = grid
+  if (surface) floor.traverse(mesh => {
+    if (mesh.isMesh) landscapeMaterial(mesh.material, 'ground', offset, params.relief, grid, mesh.geometry)
+  })
+  add(floor)
   const wanted = params.layers
   const result = { group, geometryBytes: 0, segments: null, markings: null, trees: null, walls: null, infrastructure: null }
   const layerOf = name => layers.find(l => l.name === name)
@@ -777,15 +788,24 @@ function buildMap (layers, header, unit, origin, surface, params, extent, border
   const onGround = data => (surface && data.triangles ? cutToGround(data, surface) : data)
   const buildings = layerOf('buildings')
   if (buildings && (!wanted || wanted.includes('buildings'))) {
-    const { meshes, bytes } = buildingMeshes(buildings, unit, params.colour, surface, origin)
-    for (const mesh of meshes) add(mesh)
-    result.geometryBytes += bytes
+    const data = buildingBatch(buildings, unit, params.colour, surface, origin)
+    if (data.triangles) {
+      const material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide })
+      const mesh = new THREE.Mesh(geometryOf(data), material)
+      mesh.renderOrder = ORDER.buildings
+      add(mesh)
+      result.geometryBytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
+    }
   }
   const segments = layerOf('segments')
   if (segments && (!wanted || wanted.includes('segments'))) {
-    const built = segmentMeshes(segments, unit, header, params, surface)
+    const built = segmentMeshes(segments, unit, header, params, surface, (mesh, bytes) => {
+      add(mesh)
+      result.geometryBytes += bytes
+    })
     for (const mesh of built.meshes) add(mesh)
     result.geometryBytes += built.bytes
+    built.setTunnels(params.tunnels)
     result.segments = built
     if (params.markings) {
       // ground markings after the ribbons without depth (with terrain on the level roads,
@@ -810,7 +830,8 @@ function buildMap (layers, header, unit, origin, surface, params, extent, border
     if (!layer || (wanted && !wanted.includes(name) && !wanted.includes('water'))) continue
     const data = onGround(build(layer, Array.from({ length: layer.featureCount }, (_, f) => f), unit))
     if (!data.triangles) continue
-    const mesh = new THREE.Mesh(geometryOf(data), flatMaterial())
+    const material = landscapeMaterial(flatMaterial(palette.water), 'water', offset, params.water)
+    const mesh = new THREE.Mesh(geometryOf(data), material)
     mesh.renderOrder = order
     add(mesh)
     result.geometryBytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
@@ -821,7 +842,9 @@ function buildMap (layers, header, unit, origin, surface, params, extent, border
     for (const [surfaceKinds, order] of [[false, ORDER.landUseBase], [true, ORDER.landUseSurface]]) {
       const data = onGround(landUseGeometry(landUse, all, unit, surfaceKinds))
       if (!data.triangles) continue
-      const mesh = new THREE.Mesh(geometryOf(data), flatMaterial())
+      const material = flatMaterial(surfaceKinds ? undefined : palette.land)
+      const mesh = new THREE.Mesh(geometryOf(data), material)
+      if (surface && !surfaceKinds) landscapeMaterial(material, 'land', offset, params.relief, grid, mesh.geometry)
       mesh.renderOrder = order
       add(mesh)
       result.geometryBytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
@@ -833,32 +856,49 @@ function buildMap (layers, header, unit, origin, surface, params, extent, border
     for (const [forest, order] of [[false, ORDER.green], [true, ORDER.forest]]) {
       const data = onGround(greenGeometry(green, all, unit, forest))
       if (!data.triangles) continue
-      const mesh = new THREE.Mesh(geometryOf(data), flatMaterial())
+      const material = flatMaterial(palette.green)
+      const mesh = new THREE.Mesh(geometryOf(data), material)
+      if (surface) landscapeMaterial(material, forest ? 'forest' : 'meadow', offset, params.relief, grid, mesh.geometry)
       mesh.renderOrder = order
       add(mesh)
       result.geometryBytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
     }
-    // the grid is the viewer's (?treestep=), counted from the system's origin whatever the
-    // scene origin; a `tree_spacing` in an older file's header is not used
-    const spacing = treeGrid(params.treeStep, header)
-    const tests = []
-    const drawn = name => !wanted || wanted.includes(name) || (name.startsWith('water') && wanted.includes('water'))
-    const every = layer => Array.from({ length: layer.featureCount }, (_, f) => f)
-    if (segments && drawn('segments')) tests.push(ribbonClearance(ribbonPieces(segments, every(segments), unit, new Set(params.hide), params.indoor)))
-    for (const name of ['water_areas', 'buildings']) {
-      const layer = layerOf(name)
-      if (layer && drawn(name)) tests.push(polygonClearance(layer, every(layer)))
+    let instances = null
+    result.setTrees = enabled => {
+      if (instances) {
+        instances.removeFromParent()
+        disposeGroup(instances)
+        result.geometryBytes -= result.trees * 16 * 4
+        instances = null
+      }
+      result.trees = 0
+      if (enabled) {
+        // the grid is the viewer's (?treestep=), counted from the system's origin whatever the
+        // scene origin; a `tree_spacing` in an older file's header is not used
+        const spacing = treeGrid(params.treeStep, header)
+        const tests = []
+        const drawn = name => !wanted || wanted.includes(name) || (name.startsWith('water') && wanted.includes('water'))
+        const every = layer => Array.from({ length: layer.featureCount }, (_, f) => f)
+        if (segments && drawn('segments')) tests.push(ribbonClearance(ribbonPieces(segments, every(segments), unit, new Set(params.hide), params.indoor)))
+        for (const name of ['water_areas', 'buildings']) {
+          const layer = layerOf(name)
+          if (layer && drawn(name)) tests.push(polygonClearance(layer, every(layer)))
+        }
+        // no tree on a pitch, playground, plaza or parking lot, drawn or not
+        if (landUse) tests.push(surfaceClearance(landUse))
+        const waterLines = layerOf('water_lines')
+        if (waterLines && drawn('water_lines')) tests.push(ribbonClearance(waterLinePieces(waterLines, unit)))
+        const trees = placeTrees(green, all, spacing, (x, y) => tests.some(t => t(x, y)), origin)
+        if (trees.length) {
+          instances = treeMesh(trees, unit, surface)
+          add(instances)
+          result.geometryBytes += trees.length * 16 * 4
+        }
+        result.trees = trees.length
+      }
+      result.solids = shadowCasters(group)
+      result.treeMesh = instances
     }
-    // no tree on a pitch, playground, plaza or parking lot, drawn or not
-    if (landUse) tests.push(surfaceClearance(landUse))
-    const waterLines = layerOf('water_lines')
-    if (waterLines && drawn('water_lines')) tests.push(ribbonClearance(waterLinePieces(waterLines, unit)))
-    const trees = placeTrees(green, all, spacing, (x, y) => tests.some(t => t(x, y)), origin)
-    if (trees.length) {
-      add(treeMesh(trees, unit, surface))
-      result.geometryBytes += trees.length * 16 * 4
-    }
-    result.trees = trees.length
   }
   const walls = layerOf('walls')
   if (walls && layerDrawn(wanted, 'walls')) {
@@ -905,12 +945,22 @@ function buildMap (layers, header, unit, origin, surface, params, extent, border
     result.infrastructure = built.counts
   }
   if (params.tiles && borders && borders.length) add(borderMesh(borders, unit, surface))
+  result.ground = floor
+  if (result.setTrees) result.setTrees(params.trees)
+  else result.solids = shadowCasters(group)
   return result
 }
 
+function shadowCasters (group) {
+  return group.children.filter(mesh => mesh.material?.isMeshLambertMaterial && mesh.renderOrder === ORDER.raised)
+}
+
 function disposeGroup (group) {
+  group.userData.relief?.enable(false)
   group.traverse(object => {
-    if (object.geometry) object.geometry.dispose()
+    if (object.isInstancedMesh) object.dispose()
+    if (object.isBatchedMesh) object.dispose()
+    else if (object.geometry) object.geometry.dispose()
     if (object.material) for (const m of [].concat(object.material)) m.dispose()
   })
 }
@@ -930,7 +980,6 @@ async function main () {
   } else {
     source = await loadFile(params)
   }
-  showBack(params)
   state.file = source.name
   state.sha256 = await sha256(source.buffer)
 
@@ -1006,15 +1055,14 @@ async function main () {
 
   const renderer = makeRenderer()
   const scene = new THREE.Scene()
-  scene.background = new THREE.Color(0xc9d6e3)
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8478, 1.6))
-  const sun = new THREE.DirectionalLight(0xffffff, 1.6)
-  sun.position.set(-0.5, 1.0, 0.35)
-  scene.add(sun)
+  const lighting = new CityLighting(scene, renderer)
+  const setSky = landscapeSky(scene)
+  setSky(Boolean(surface) && params.relief)
 
   let extent = sceneExtent(set ? extentOf(chosen) : header.extent_m, origin)
   let map = buildMap(mergeLayers(cities, origin), header, unit, origin, surface, params, extent, bordersOf(chosen || [], origin))
   scene.add(map.group)
+  lighting.attach(map, params.shadows)
   const record = () => {
     state.origin = origin
     // the ground plane's rectangle in metres from the system's origin
@@ -1028,7 +1076,17 @@ async function main () {
     if (map.infrastructure !== null) state.infrastructure = map.infrastructure
   }
   record()
-  if (map.segments && !params.still) showClassSwitches(map.segments, params)
+  function syncControls () {
+    if (params.still) return
+    $('classes').hidden = !map.segments
+    if (map.segments) showClassSwitches(map.segments, params)
+    $('assemble').hidden = Boolean(surface) || !(chosen?.length > 1)
+    $('shadows').disabled = !map.solids.length
+    $('relief').parentElement.hidden = !surface
+    $('water').parentElement.hidden = !map.group.children.some(m => m.material?.userData.effect === 'water')
+    $('trees').parentElement.hidden = !map.setTrees
+  }
+  syncControls()
   if (params.colour === 'height-source') showLegend()
 
   const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 1, 100000)
@@ -1077,6 +1135,7 @@ async function main () {
       controls.target.x += dx
       controls.target.z -= dy
       controls.update()
+      lighting.attach(nextMap, params.shadows)
       scene.remove(map.group)
       disposeGroup(map.group)
       scene.add(nextMap.group)
@@ -1092,6 +1151,8 @@ async function main () {
       map = nextMap
       chosenAt = target
       record()
+      syncControls()
+      invalidate()
     } catch (error) {
       fail(error)
     } finally {
@@ -1099,25 +1160,98 @@ async function main () {
     }
   }
 
-  const fly = keyboardFlight(camera, controls, () => controls.update())
+  // Only active navigation and explicitly requested motion need more frames.
+  let pending = false
+  function invalidate () {
+    if (pending) return
+    pending = true
+    requestAnimationFrame(frame)
+  }
+  const fly = keyboardFlight(camera, controls, invalidate)
+  controls.addEventListener('change', invalidate)
+  const motion = new ViewMotion(scene, camera, controls, invalidate, disposeGroup, renderer.extensions.has('WEBGL_multi_draw'))
+  showBack(params, motion)
+  if (!params.still) {
+    $('view-tools').hidden = false
+    for (const key of ['shadows', 'relief', 'water', 'trees']) {
+      $(key).checked = params[key]
+      $(key).addEventListener('change', event => {
+        motion.stop()
+        const enabled = params[key] = event.target.checked
+        if (key === 'relief') {
+          setSky(enabled)
+          map.group.userData.relief.enable(enabled)
+        }
+        if (key === 'trees') {
+          lighting.detach()
+          map.setTrees(enabled)
+          state.trees = map.trees
+          $('shadows').disabled = !map.solids.length
+        }
+        if (key === 'shadows' || key === 'trees') lighting.attach(map, params.shadows)
+        else map.group.traverse(mesh => {
+          if (mesh.material?.userData.effect === key) mesh.material.setDetail(enabled)
+        })
+        const url = new URL(location.href)
+        if (enabled === (key === 'trees')) url.searchParams.delete(key)
+        else url.searchParams.set(key, enabled ? '1' : '0')
+        history.replaceState(history.state, '', url)
+        invalidate()
+      })
+    }
+    $('flyover').addEventListener('click', () => motion.fly(extent))
+    $('assemble').addEventListener('click', () => {
+      if (loading || surface || !chosen) return
+      motion.assemble(map.group, chosen, extent, set.sizeM, i => {
+        const tile = cities[i]
+        const area = sceneExtent(extentOf([chosen[i]]), origin)
+        return buildMap(mergeLayers([tile], origin), tile.header, unit, origin, null, params, area, []).group
+      })
+    })
+    controls.addEventListener('start', () => motion.stop())
+    window.addEventListener('keydown', event => {
+      if (['w', 'a', 's', 'd', 'q', 'e'].includes(event.key.toLowerCase())) motion.stop()
+    })
+  }
+  $('classes').addEventListener('change', () => {
+    motion.stop()
+    lighting.invalidate()
+    invalidate()
+  })
+  renderer.domElement.addEventListener('webglcontextrestored', () => {
+    lighting.attach(map, params.shadows)
+    invalidate()
+  })
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) invalidate() })
   let frames = 0
   let fpsStart = performance.now()
+  let lastDraw = fpsStart
   const counters = $('counters')
-  function frame () {
+  function frame (time) {
+    pending = false
     fly()
-    if (chosenAt && !loading) {
+    motion.step(time, surface)
+    if (chosenAt && !loading && !motion.assembling) {
       const [cx, cy] = originM(origin)
       const target = [controls.target.x + cx, -controls.target.z + cy]
       if (windowMoved(chosenAt, target, params.window)) moveWindow(target)
     }
     const distance = camera.position.distanceTo(controls.target)
+    lighting.update(controls.target, distance, map.group.visible)
     camera.near = Math.max(1, distance / 1000)
     camera.far = Math.max(50000, distance * 20)
     camera.updateProjectionMatrix()
+    selectView(map, camera, lighting.refreshFrustum())
     renderer.render(scene, camera)
-    frames++
     const now = performance.now()
     let fps = state.counters.fps
+    if (now - lastDraw > 500) {
+      fpsStart = now
+      frames = 0
+      fps = null
+    }
+    lastDraw = now
+    frames++
     if (now - fpsStart > 500) {
       fps = Math.round(frames * 1000 / (now - fpsStart))
       frames = 0
@@ -1130,21 +1264,25 @@ async function main () {
       geometryBytes: map.geometryBytes
     }
     state.camera = { position: camera.position.toArray(), target: controls.target.toArray() }
-    counters.textContent = [
+    state.shadows = { enabled: lighting.sun.castShadow, updates: lighting.updates, size: lighting.sun.shadow.map?.width ?? 0 }
+    state.motion = motion.mode
+    state.treeInstances = map.treeMesh?.count ?? 0
+    const text = [
       `fps ${params.still ? '–' : (fps ?? '…')}`,
       `draw calls ${state.counters.drawCalls}`,
       `triangles ${state.counters.triangles.toLocaleString('en-US')}`,
       `geometry ${(map.geometryBytes / 2 ** 20).toFixed(1)} MiB`
     ].join('  ·  ')
-    requestAnimationFrame(frame)
+    if (counters.textContent !== text) counters.textContent = text
   }
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight
     camera.updateProjectionMatrix()
     renderer.setSize(window.innerWidth, window.innerHeight)
+    invalidate()
   })
+  invalidate()
   requestAnimationFrame(() => {
-    frame()
     requestAnimationFrame(() => {
       state.state = 'ready'
       root.dataset.state = 'ready'

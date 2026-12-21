@@ -255,7 +255,7 @@ corner and an outline lying on the border line before the cut.
 #### Scenario: Every border of a test area
 
 - **WHEN** the 1 000 m point set of each test area and Kobe, and every set in
-  `data/baked/`, is checked by `pytest`
+  `data/baked/`, is checked by `cargo test`
 - **THEN** every shared border passes, and a failure names the two tiles, the layer and the
   point
 
@@ -383,21 +383,17 @@ grid's `terrain.NOTICE.txt`, without reading another terrain tile.
 
 ### Requirement: What a set was baked with
 
-A point set's folder and the grid folder SHALL each hold one `set.json` giving the mode,
-the system and anchor (point), the tile edge and unit, and in its `city` part the datasets
-credited and, for a point set, the release, the tile header settings, the layers and the
-tool, for the grid the releases of its tiles. It SHALL list no tile and no area, and hold
-no time.
+A point set's folder and the grid folder SHALL each hold one set.json giving the mode, the system and anchor (point), the tile edge and unit, and in its city part the datasets credited and, for a point set, the release, tile header settings, layers and tool, for the grid the releases of its tiles. It SHALL list no tile and no area and hold no time.
 
 #### Scenario: Tokyo's set
-- **WHEN** Tokyo's 1 000 m point set has been baked
-- **THEN** its `set.json` holds the fields above, and neither it nor any other file of the
-  set lists the tiles
+
+- **WHEN** the city tiles of Tokyo have been baked
+- **THEN** set.json holds the metadata above while the folder index contains the coordinates
 
 #### Scenario: A larger set
-- **WHEN** two sets baked with the same settings hold 36 and 100 tiles of the same
-  datasets
-- **THEN** their `set.json` files differ only in the anchor and the system
+
+- **WHEN** two point sets with different tile counts are baked from the same datasets and settings
+- **THEN** their set.json files differ only in the anchor and the system
 
 ### Requirement: Grid tiles of the same inputs have the same bytes
 
@@ -456,3 +452,45 @@ another tile edge or unit than the grid's SHALL be refused likewise, naming both
 #### Scenario: Strips baked before
 - **WHEN** a grid bake runs into a folder holding strip tiles and no `set.json`
 - **THEN** it exits with code 1 and writes nothing
+
+### Requirement: Seam agreement across independent runs
+For adjacent tiles of one strip with matching inputs, release, grid and settings, the completed shared border SHALL give the same cut points, line keys, heights, cut codes, span continuity and resolved anchors whether baked together, in either order or after a restart. Comparisons SHALL use stored integer coordinates. The existing polygon edge exceptions and strip boundaries remain unchanged.
+
+#### Scenario: A deck crosses a piece boundary
+- **WHEN** the same elevated crossing is baked as one piece, as two pieces in both orders and with a stop between them
+- **THEN** after seam completion each result passes the shared-edge check and the paired ends and anchors match the uninterrupted reference
+
+#### Scenario: Displaced crossing
+- **WHEN** the cut endpoint on one side of a completed shared line is displaced by one stored coordinate unit as measured from its neighbour
+- **THEN** the seam check reports both tile addresses, the layer, the line key and both positions
+
+#### Scenario: Missing neighbour
+- **WHEN** a cut end has no adjacent tile in the selected grid
+- **THEN** the checker records the boundary as open and does not fabricate a matching endpoint
+
+### Requirement: Warn before discarding enabled tile fields
+
+A point city bake with any enabled extra field, automatic joining and tile retention disabled SHALL warn before baking, identify a way to keep the data and include the warning in its report. The panel SHALL display the warning and seek confirmation before submitting that bake.
+
+#### Scenario: Discarded optional fields
+- **WHEN** a point bake enables street names with automatic join and removal of tiles
+- **THEN** the CLI warns on standard error and the report identifies how to retain the fields
+
+#### Scenario: Cancel in the panel
+- **WHEN** the user declines the prompt
+- **THEN** no area is saved and no run is submitted
+
+#### Scenario: Safe combinations
+- **WHEN** the run retains tiles, uses a grid, enables no extra fields or only performs a separate join
+- **THEN** the loss warning is absent
+
+### Requirement: Tile folder without an index
+
+A bake SHALL write into a tile folder no file that lists its tiles, and SHALL write files of
+the same names for the same area and settings on every run.
+
+#### Scenario: Same names from both bakers
+
+- **WHEN** Kamikōchi is baked twice in point mode into two empty folders
+- **THEN** the two folders hold files of the same names, and neither holds
+  `tile-index.json`

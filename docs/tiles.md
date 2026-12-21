@@ -2,7 +2,7 @@
 
 ## The grid
 
-**Tiles** (`citybake.tiles`). A tile grid (`citybake.tiles.grid.TileGrid`) is one transverse
+**Tiles** (`native/grid.rs`, `native/lines.rs`). A tile grid (`Grid`) is one transverse
 Mercator system and a tile edge of n metres that must be a whole number N of coordinate units
 (n × 1/unit, scaled as `round_half_away` scales metres; 1 000 m at 0.1 m is 10 000 units,
 1 000.05 m is refused; `edge_units`). Tile (i, j) covers x from i·N inclusive to (i+1)·N
@@ -25,7 +25,8 @@ tile. The tiles of an area are the tiles whose square's interior meets the inter
 area's outline (DE-9IM `T********`, `tiles_of_units`), found on the outline densified as the
 bake densifies, projected and rounded to units; in grid mode the outline is first cut in
 degrees at the strip's two meridians (`tiles_of_outline`, `grid_tiles` per strip from west to
-east). A tile touching the outline only along an edge or at a corner is not among them: a
+east), and a strip whose part holds no tile is left out (a part that rounds to a point or a
+line on tile edges). A tile touching the outline only along an edge or at a corner is not among them: a
 10 × 10 km area centred on its anchor has 100 tiles at 1 km (i and j from −5 to 4), where
 every tile the closed outline touches would be 121, and 36 at 2 km (computed, and checked in
 the tests). Every tile is baked whole: which tiles exist depends on the outline, what a tile
@@ -36,9 +37,8 @@ holds does not.
 For a border line x = X and an edge from P to Q, the crossing's y is the exact fraction
 (P_y (Q_x − P_x) + (Q_y − P_y)(X − P_x)) / (Q_x − P_x) of integers, rounded to a whole unit with
 halves away from zero by integer division, and likewise with the axes swapped
-(`citybake.tiles.cut.cut_points`, `divide_half_away`). The exact value does not depend on the
-edge's direction, so both tiles of a border get the same point. GEOS cannot give this point: its
-fixed precision rounds halves upward (measured with Shapely 2.2.0 and GEOS 3.14.1). A vertex on
+(`native/grid.rs`). The exact value does not depend on the
+edge's direction, so both tiles of a border get the same point. A vertex on
 the border is itself the cut point. Coordinates must lie within ±2^29 units, so every product
 fits in 64 bits (`check_coordinates`). The same function cuts lines and polygon rings.
 
@@ -101,8 +101,8 @@ whose pieces all lie in the area's tiles (measured on the city file baked from r
 ## Seam anchors
 
 For a road or rail piece's cut end whose height is not 0, the anchor beyond it comes from the
-line the tiles hold (`citybake.tiles.seams`): each tile's segment rows with a cut end off the
-ground become `Piece`s (`pieces_of`: key, distance, ends with their point, height, cut code and
+line the tiles hold (`native/lines.rs`): each tile's segment rows with a cut end off the
+ground become pieces (key, distance, ends with their point, height, cut code and
 whether the edge there is in a tunnel, length, first and last own anchor by the format's rule,
 `rule_anchors`, its cut ends off the ground not ends); `resolve` joins pieces of one key and
 strip at their cut points off the ground (the same point, height and code; of two, the
@@ -127,7 +127,7 @@ With the road graph, a segment's node references (each a vertex of the line and 
 go to every piece holding the vertex, counted from the piece's first vertex: a node on a vertex
 at a cut of code 2 is the last node of one piece and the first of the other, and a point the cut
 adds never holds one. When a tile's rows are in their order, its node keys become node numbers
-from 0 by first appearance (rows in file order, nodes by vertex; `citybake.graph.number_nodes`);
+from 0 by first appearance (rows in file order, nodes by vertex; `number_nodes`);
 the keys are not written, so a tile's numbers depend on its own rows only, whatever the chunks
 or workers.
 
@@ -135,23 +135,23 @@ or workers.
 
 Areas (water areas, green areas, land use) arrive rounded at full detail and repaired. Each ring
 of a feature overlapping a tile is clipped against the tile's four border lines one after the
-other (Sutherland–Hodgman) in integers (`citybake.tiles.clip.clip_ring`); every crossing comes
+other (Sutherland–Hodgman) in integers (`native/grid.rs`); every crossing comes
 from the one cut function applied to the ring's own edge as it came, never to an edge an earlier
 border line shortened (from the shortened edge the two tiles of a border could compute points a
 unit apart), and a stretch the clip lays along a border line meets the next border line only at
-the tile's corner. GEOS's own clip is not used, as its points are not those of the cut function.
-A ring that leaves the tile and comes back comes out as one ring running along the border and
-back; GEOS takes it apart on the unit grid (`make_valid` with the method `structure` where the
-ring is invalid, then `set_precision` at grid 1, which alone failed with a topology error on
-some such rings). Holes are clipped like outer rings and taken out by a difference at grid 1.
-The pieces of one kind in the tile (water areas all together, green areas and land use per
-kind) are merged by a union at grid 1 (`merge_pieces`, `shapely.union_all`; a coverage union
-would fail on overlapping water). Clipping before merging keeps large sea polygons small. GEOS
-snaps a point where two pieces cross to the grid, and one lying within half a unit of a border
-line can land on it and change the stretches of the border the merged polygon covers on that
-side only; a union that changes them (`border_runs` before and after), or that fails with a
-GEOS error, is not used, and the pieces of that kind stay unmerged in that tile and are
-counted. Each merged polygon stands for the smallest Overture id of the inputs merged into it and lists them all. Then the polygon steps
+the tile's corner. An overlay's own clip is not used, as its points are not those of the cut
+function. A ring that leaves the tile and comes back comes out as one ring running along the
+border and back; the integer overlay of the `i_overlay` crate takes it apart on the unit grid
+(`native/planar.rs`): the clipped outer ring filled under the non-zero rule, less the clipped
+holes (turned alike, so that overlapping holes do not cancel), in one overlay. The pieces of
+one kind in the tile (water areas all together, green areas and land use per kind) are merged
+by an integer union (`merge_pieces`: every ring turned, outer rings counter-clockwise and holes
+clockwise, filled under the non-zero rule). Clipping before merging keeps large sea polygons
+small. The overlay rounds a point where two pieces cross to the nearest unit, and one lying
+within half a unit of a border line can land on it and change the stretches of the border the
+merged polygon covers on that side only; a union that changes them (`border_runs` before and
+after) is not used, and the pieces of that kind stay unmerged in that tile and are counted. A
+union leaves out the vertices that lie on a straight line between their neighbours. Each merged polygon stands for the smallest Overture id of the inputs merged into it and lists them all. Then the polygon steps
 run as in the bake with every vertex on the tile's border protected (`finish_tile_polygons`):
 simplify (Douglas–Peucker between protected vertices, `simplify_rings`; a ring without a
 protected vertex is one closed stretch from its first vertex; a stretch between two vertices on
@@ -184,7 +184,7 @@ road points and terrain points go unchanged to the tile owning their vertex.
 
 ## Tile layers and header
 
-`citybake.tiles.tiling.cut_area` gives each tile's layers in the writer's form: one block,
+The cut gives each tile's layers in the writer's form: one block,
 index 0; features along the Morton curve of their box centre counted from the tile's corner,
 ties broken by Overture id and then by distance; the four line piece columns on every line
 layer (`line_key` and `piece_start_dm` null on a line that was not cut); a tile holding no

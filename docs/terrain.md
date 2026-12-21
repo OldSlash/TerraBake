@@ -10,7 +10,7 @@ other terms than the ODbL city file, and because a grid is large: a 10 × 10 km 
 Terrain is baked in the same tiles and system as the city: a terrain tile per city tile,
 and from the tiles alone a joined terrain file. The terrain bake runs after the city bake:
 it reads the anchors beyond the cut ends of the area's city files (`cut_anchors`;
-`citybake_cli.anchors`: the cut point moved by the anchor's x and y, and its grid cell (I,
+`native/terrain.rs`: the cut point moved by the anchor's x and y, and its grid cell (I,
 J), the point in units over the spacing in units rounded down, whose four grid points (I,
 J), (I + 1, J), (I, J + 1), (I + 1, J + 1) surround it, `cell_points`), from the city tiles
 in the set or strip folder, or from the joined city file where the tiles are gone; without
@@ -20,11 +20,11 @@ another area's terrain tile does; the terrain fetch reads no city file.
 
 ## Fetch
 
-`citybake fetch-terrain` (`citybake_cli.terrain_fetch.fetch_terrain`), settings in
-`terrain.toml` (`citybake_cli.terrain_settings`), retries by `[retries]` of `fetch.toml`.
+`citybake fetch-terrain` (`native/elevation.rs`), settings in `terrain.toml`, retries by
+`[retries]` of `fetch.toml`.
 
 - **Tiles**: the terrain fetch and bake find the area's tiles themselves, by the city
-  bake's rule and the `[tiles]` settings of `bake.toml` (`citybake_cli.areas.area_tiles`),
+  bake's rule and the `[tiles]` settings of `bake.toml` (`native/grid.rs`),
   and read of the city set only its anchors. A terrain tile covers its tile's closed square:
   (n / `cell_m` + 1)² points, 201 × 201 for 1 km at 5 m, both borders included, so a
   border's points are held by both tiles. `cell_m` must divide the tile edge; the fetch and
@@ -46,9 +46,8 @@ another area's terrain tile does; the terrain fetch reads no city file.
   (`margin_m`), since the grid's last points lie up to one spacing past the box and the
   bilinear sampling needs the pixel beyond them. The margin is turned into degrees by the
   metres per degree of longitude and of latitude at the box's middle latitude, from the
-  WGS84 radii of curvature (`citybake.terrain.metres_per_degree`). The elevation tiles of
-  each zoom are the union over the terrain tiles of the tiles that meet each widened box
-  (`Region.tiles_at`, `citybake.terrain.tile_range`). The manifest names the tiles it covers
+  WGS84 radii of curvature. The elevation tiles of each zoom are the union over the terrain
+  tiles of the tiles that meet each widened box. The manifest names the tiles it covers
   (`area_tiles`: mode, tile edge, per grid its system, strip and tiles). `fetch-terrain`
   skips an area fetched the same day only when that fetch has the same mode and tile edge
   and names every tile the area now needs (`covers`), and fetches it again otherwise; so it
@@ -65,15 +64,22 @@ another area's terrain tile does; the terrain fetch reads no city file.
 - **Mapterhorn**: 512 px Terrarium tiles in lossless WebP, h = 256R + G + B/256 − 32768 m
   (`terrain_bake.decode_terrarium`), asked at the zoom the provider's `zoom` sets by hand or,
   when it gives none, the zoom the fetch chooses (below). For each 404 the fetch asks the
-  tile of the next coarser zoom that holds it (x and y halved), down to `min_zoom` (12); a
-  404 at `min_zoom` stops the area. The version (`download_urls.json`) goes into the
-  manifest.
-- **Mapterhorn's zoom** (`choose_zoom`, `citybake.terrain_spacing.chosen_zoom`): the provider
+  tile of the next coarser zoom that holds it (x and y halved), and the tiles of that zoom
+  under the stored tiles that share an edge or a corner with the absent one, down to
+  `min_zoom` (12); a 404 at `min_zoom` stops the area. A grid point of a stored tile within
+  half a pixel of an absent one has a pixel in the absent tile, so it takes its height from
+  the coarser zoom, whose four pixels around it the fetch now holds even where the two tiles
+  lie under different coarser tiles; a fetch that stored the coarser tile under the absent
+  tile only (as fetches did before) leaves such points without data. For an absent tile and
+  each coarser zoom that is at most three tiles more (those under its eight neighbours); a
+  synthetic fetch of a 3.6 km wide area with one absent zoom-15 tile stored one zoom-14 tile
+  more. The version (`download_urls.json`) goes into the manifest.
+- **Mapterhorn's zoom** (`choose` of `native/elevation.rs`): the provider
   gives `max_zoom`, the finest zoom it serves (16), and may give `zoom`. A `zoom` is used as
   it is, however fine the spacing. Without one the fetch takes the coarsest zoom from
   `min_zoom` to `max_zoom` whose pixel, 2π · 6 378 137 m · cos φ / (512 · 2^z), at the
   latitude φ of the region nearest the equator (`pixel_m`, `nearest_equator`; the cosine from
-  `citybake.ieeemath`, so the same on every system), is at most half of the larger of
+  `native/math.rs`, so the same on every system), is at most half of the larger of
   `grid.cell_m` and the finest resolution the coverage index lists over the region, and
   `max_zoom` where none is: a grid point is mixed from four pixels, so the pixel must be well
   within the spacing, and tiles finer than half a coarse source's own resolution hold
@@ -92,7 +98,7 @@ another area's terrain tile does; the terrain fetch reads no city file.
   source's resolution and pixel, so that the check of a run can work the rounding out again
   for another tile edge (`spacing_for`). The fetch prints it in one line per area.
 - **Mapterhorn's coverage index** is a PMTiles archive of version 3, downloaded whole and
-  read in memory by `citybake_cli.pmtiles.PMTiles`: the fixed header, root and leaf
+  read in memory by `native/elevation.rs`: the fixed header, root and leaf
   directories (plain or gzip) of variable-length integers, the tile ids along the Hilbert
   curve of each zoom after the tiles of all lower zooms (`tile_id`), and a binary search of
   each directory, at most four levels deep. Each zoom-12 tile over the region holds a JSON
@@ -113,10 +119,8 @@ another area's terrain tile does; the terrain fetch reads no city file.
 
 ## Bake
 
-`citybake bake-terrain`; `citybake.terrain` samples, `citybake_cli.terrain_bake` reads,
-decodes and writes. Pillow decodes the elevation tiles, in the command line only, because
-WebP cannot be decoded without a codec and Pillow is the one candidate with wheels for
-Python 3.14 on Windows and Linux; its licence, MIT-CMU, is on the allowed list of
+`citybake bake-terrain`; `native/terrain.rs` reads, samples, decodes and writes. The crates
+`png` and `image-webp` decode the elevation tiles; their licences are on the allowed list of
 `licences.toml`.
 
 - **The fetch** (`open_fetch`): the newest terrain fetch (`latest_terrain`), every tile
@@ -141,21 +145,24 @@ Python 3.14 on Windows and Linux; its licence, MIT-CMU, is on the allowed list o
 - **Chunks** (`bake_chunk_tiles`): the tiles go in the city bake's chunks (`[tiles] chunk`,
   8 × 8 by default); per chunk every grid point of the rectangle of the chunk's tiles is
   sampled once and each tile's square cut out.
-- **Sampling** (`citybake.terrain.sample_points`): a point goes back to longitude and
+- **Sampling** (`native/terrain.rs`): a point goes back to longitude and
   latitude by the inverse transverse Mercator of the system, then to global Web Mercator
   pixels at a level's zoom by gx = (λ + 180) / 360 · 2^z · size − ½ and
   gy = (½ − atanh(sin φ) / 2π) · 2^z · size − ½, the latitude clipped to ±85.0511°, so that
-  pixel (i, j) has its centre at (i, j) (`pixel_position`, on our own math,
-  `citybake.ieeemath`). Its height is the bilinear mix of the four pixel centres around it
+  pixel (i, j) has its centre at (i, j) (`pixel`, on our own math, `native/math.rs`). Its height is the bilinear mix of the four pixel centres around it
   (`sample_level`). A point takes the first level whose four pixels all hold data; one no
   level covers gets height 0 and source 0. Heights are rounded to the unit
   (`[grid] height_unit_m`, 0.1 m), halves away from zero (`round_units`). Per chunk and level
   only the elevation tiles its open points read are decoded (`LevelSource`, `needed_tiles`,
   `TileStore`), so the elevation tiles held at once depend on the chunk, not the area;
   tiles under a chunk border are decoded twice. A tile the fetch neither stored nor
-  recorded as absent stops the bake (`FetchTooSmall`), naming
-  `citybake fetch-terrain <area> --force`. For Mapterhorn only the finest zoom is checked
-  this way, since the fetch asks a coarser zoom only under an absent tile.
+  recorded as absent stops the bake before any write (`FetchTooSmall`), naming the level, the
+  first such tile in (x, y) order among those the chunk's open points read, and
+  `citybake fetch-terrain <area> --force`, at a level the fetch asks over its whole region:
+  every GSI level and Mapterhorn's finest zoom. At a coarser Mapterhorn zoom, which the fetch
+  asks only under and beside an absent tile, such a tile holds no data and the next level
+  answers the point. The native baker applies the same levels (`strict` levels of
+  `native/terrain.rs`).
 - **Anchor points** (`sample_anchor_points`): per chunk the four grid points of every
   anchor of its city tiles are sampled once, from their whole indices, as grid points are
   (the same function of the same point, so an anchor's points equal those of the terrain
@@ -192,6 +199,17 @@ Python 3.14 on Windows and Linux; its licence, MIT-CMU, is on the allowed list o
   other terrain tile (`terrain_sources_after_headers`). A city bake of a neighbour without
   terrain thus leaves no terrain tile that the viewer refuses. A point set's city bake
   leaves its terrain tiles alone: its own terrain bake follows it.
+- **In the strip**: the terrain bake takes an anchor's points from the strip's terrain
+  tile that holds them, writes an anchor no tile holds as not baked and counts it, brings
+  other areas' terrain tiles up to date as its last step, and the city bake answers the
+  strip's terrain tiles, all by the rules above (header rewrites keep every byte before the
+  footer, as `codec::rewrite_header` writes it). The bake goes through the tiles in the
+  bake's chunks and lists the sources the fetch lacks that copied points name in the order
+  the chunk's anchors name them; it stops with a whole message (no city files, a strip's
+  tiles made otherwise, a tile the fetch did not ask for, the tile named), clips the
+  latitude past 85.0511°, and gives its `finer_than_data` entries and warning lines. Of the
+  strip's terrain tiles it did not write, the bake reads only the footer
+  (`codec::file_header_at`), the whole tile only when it writes its header again.
 - **Shared borders compared** (`compare_border`): after each chunk the bake compares the
   border rows of each new tile with those of every neighbour written, heights and source
   keys, and stops on a difference naming both tiles and the point, before anything is moved
@@ -206,7 +224,7 @@ Python 3.14 on Windows and Linux; its licence, MIT-CMU, is on the allowed list o
   tiles (Copernicus GLO-30 is listed everywhere as the world's filler). A height whose
   zoom-12 tile lists no source cannot be credited and counts as no data: height 0, source 0
   (`points_with_data_but_no_listed_source` in the report). Credit, licence, kind, datum and
-  the page each wording follows come from `src/citybake_cli/terrain_sources.toml` (keys may
+  the page each wording follows come from `resources/terrain_sources.toml` (keys may
   end in `*` for a source split into parts, `table_entry`). A source missing from it never
   stops the bake and its points are kept: it is credited from the provider's own listing
   (`listed_source`; Mapterhorn's coverage index: name, producer, licence, resolution; its
@@ -242,8 +260,9 @@ Python 3.14 on Windows and Linux; its licence, MIT-CMU, is on the allowed list o
   the terrain part of the grid's `set.json` with its licence, credit, kind and datum, the
   provider, version and fetch date, the tile edge, the cell and how the files were made, and
   no point, area or tile count; it is written from that part alone, reading no tile. A bake
-  whose provider, provider version, fetch date, settings or tool version differ from the
-  grid's terrain part stops, naming the field (`check_identity`), so the grid's terrain
+  whose provider, provider version, fetch date, spacing, height unit, settings or tool
+  version differ from the grid's terrain part stops, naming the field and the folder, and
+  writes nothing (`check_identity`), so the grid's terrain
   tiles come from one fetch date and one provider version. The part's `sources` is a union:
   a bake adds the sources of its tiles, and a city bake that rewrites the header of a
   terrain tile listing a source the part lacks adds that source too. The same grid tile from
@@ -251,7 +270,7 @@ Python 3.14 on Windows and Linux; its licence, MIT-CMU, is on the allowed list o
 
 ## Joined terrain file
 
-`citybake join`, or the bake with `[output] join`; `citybake_cli.terrain_join.join_terrain`.
+`citybake join`, or the bake with `[output] join`; `native/terrain.rs`.
 From the baked tiles alone, one grid over the smallest rectangle of whole tiles holding the
 area's tiles (the joined city file's `extent_m`) in the set's system, blocks of
 `[grid] block_m` of `terrain.toml` (a whole multiple of the tile edge, else refused) counted
@@ -264,7 +283,9 @@ which must agree; a point no tile holds gets height 0 and source 0 and is counte
   terrain tiles hold none) sampled from the fetch as grid points are, or as not baked
   (source −1) where the fetch does not cover them either; `citybake join` of a set has its
   city tiles, and writes a joined anchor no terrain tile holds as not baked, never stopping.
-  A cell's points from baked terrain come before those not baked.
+  A cell's points from baked terrain come before those not baked, and of two tiles' baked
+  points for one cell the first tile's are kept, in either baker. A cell a tile holds as not
+  baked is written as not baked, not sampled.
 - **Sources** are those the tiles and the anchor points list, in the table's order; counts
   and credits recomputed.
 - **Outputs**: `<area>.terrain.parquet`, `<area>.terrain.NOTICE.txt` and
@@ -281,6 +302,6 @@ which must agree; a point no tile holds gets height 0 and source 0 and is counte
   each tile of the row before, the east column of each tile of its own row), naming the
   first point that differs in the tile's row-major order; the second fills the joined grid
   one row of blocks at a time from the tiles that touch it and writes each block
-  (`citymap.TerrainWriter`), summing the counts row by row. Held at once: one row of blocks
+  (`native/codec.rs`), summing the counts row by row. Held at once: one row of blocks
   and the edges kept (estimate for a 100 km wide set with blocks of 2 km at 5 m:
   400 × 20 001 points, about 140 MB, against the whole grid).

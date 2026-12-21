@@ -3,10 +3,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { BUILT_IN_DIR, FolderError, defaultFolder, entryLink, folderLink, folderOf, listAddress, mapAddress, parentLink, readListing, sizeText } from './folders.js'
 
-// The page Python 3.14's http.server writes for a folder without an index.html
-// (Lib/http/server.py, list_directory): one <li><a> per entry, the link URL-quoted, a
+// The page a static file server writes for a folder without an index.html, in the form of
+// Python 3.14's http.server, a common one: one <li><a> per entry, the link URL-quoted, a
 // folder's name with a trailing '/', the shown name HTML-escaped.
-function pythonListing (path, names) {
+function listingPage (path, names) {
   const escape = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   const quote = s => encodeURIComponent(s).replace(/%2F/g, '/')
   const items = names.map(name => `<li><a href="${quote(name)}">${escape(name)}</a></li>`)
@@ -21,23 +21,23 @@ function pythonListing (path, names) {
 const PAGE = 'http://127.0.0.1:8000/viewer/index.html'
 
 test('other files left out', () => {
-  const listing = readListing(pythonListing('/data/baked/', ['.cache/', 'tokyo.NOTICE.txt', 'tokyo.city.parquet', 'tokyo.report.json', 'tokyo.terrain.parquet']))
+  const listing = readListing(listingPage('/data/baked/', ['.cache/', 'tokyo.NOTICE.txt', 'tokyo.city.parquet', 'tokyo.report.json', 'tokyo.terrain.parquet']))
   assert.deepEqual(listing, { folders: [], maps: [{ name: 'tokyo', file: 'tokyo.city.parquet', terrain: true }], hasSet: false, hasTerrainTiles: true })
 })
 
 test('one map with terrain', () => {
-  const listing = readListing(pythonListing('/x/', ['boston.city.parquet', 'boston.terrain.parquet', 'london.city.parquet']))
+  const listing = readListing(listingPage('/x/', ['boston.city.parquet', 'boston.terrain.parquet', 'london.city.parquet']))
   assert.deepEqual(listing.maps.map(m => [m.name, m.terrain]), [['boston', true], ['london', false]])
 })
 
 test('folders and maps sorted by name without regard to case', () => {
-  const listing = readListing(pythonListing('/x/', ['tokyo.city.parquet', 'Osaka.city.parquet', 'bangkok.city.parquet', 'raw/', 'Baked/']))
+  const listing = readListing(listingPage('/x/', ['tokyo.city.parquet', 'Osaka.city.parquet', 'bangkok.city.parquet', 'raw/', 'Baked/']))
   assert.deepEqual(listing.folders, ['Baked', 'raw'])
   assert.deepEqual(listing.maps.map(m => m.name), ['bangkok', 'Osaka', 'tokyo'])
 })
 
 test('a name with a space', () => {
-  const listing = readListing(pythonListing('/x/', ['new town.city.parquet', 'old maps/']))
+  const listing = readListing(listingPage('/x/', ['new town.city.parquet', 'old maps/']))
   assert.deepEqual(listing.maps[0], { name: 'new town', file: 'new town.city.parquet', terrain: false })
   assert.deepEqual(listing.folders, ['old maps'])
   assert.equal(entryLink('../data/baked/', 'new town.city.parquet'), '../data/baked/new%20town.city.parquet')
@@ -147,7 +147,7 @@ test('a broken settings file is an error naming it', () => {
 
 test('Set beside its joined file', async () => {
   const { listEntries } = await import('./folders.js')
-  const listing = readListing(pythonListing('/x/', ['tokyo.city.parquet', 'tokyo/', 'grid/', 'tokyo.report.json']))
+  const listing = readListing(listingPage('/x/', ['tokyo.city.parquet', 'tokyo/', 'grid/', 'tokyo.report.json']))
   const entries = listEntries(listing, new Map([['tokyo', { terrain: false }]]))
   assert.deepEqual(entries.folders, ['grid'])
   assert.deepEqual(entries.maps.map(m => [m.name, m.kind]), [['tokyo', 'file'], ['tokyo', 'set']])
@@ -156,8 +156,8 @@ test('Set beside its joined file', async () => {
 
 test("Tokyo's set listed", async () => {
   const { setFileLink } = await import('./folders.js')
-  assert.ok(readListing(pythonListing('/x/tokyo/', ['set.json', 'NOTICE.txt', 'tiles/'])).hasSet)
-  assert.ok(!readListing(pythonListing('/x/tokyo/', ['NOTICE.txt', 'tiles/'])).hasSet)
+  assert.ok(readListing(listingPage('/x/tokyo/', ['set.json', 'NOTICE.txt', 'tiles/'])).hasSet)
+  assert.ok(!readListing(listingPage('/x/tokyo/', ['NOTICE.txt', 'tiles/'])).hasSet)
   const file = setFileLink('../data/baked/', { name: 'tokyo', strip: null })
   assert.equal(file, '../data/baked/tokyo/set.json')
   assert.equal(mapAddress(file), '?file=../data/baked/tokyo/set.json')
@@ -165,7 +165,7 @@ test("Tokyo's set listed", async () => {
 
 test('Strips listed', async () => {
   const { listEntries, stripFolders, setFileLink } = await import('./folders.js')
-  const listing = readListing(pythonListing('/x/grid/', ['139/', '140/', 'other/', '-3/', 'set.json', 'NOTICE.txt']))
+  const listing = readListing(listingPage('/x/grid/', ['139/', '140/', 'other/', '-3/', 'set.json', 'NOTICE.txt']))
   assert.ok(listing.hasSet)
   assert.deepEqual(stripFolders(listing), ['-3', '139', '140'])
   const entries = listEntries(listing, new Map(stripFolders(listing).map(name => [name, { strip: true, terrain: name === '140' }])))
@@ -189,7 +189,7 @@ test('Back from a tile set', async () => {
 
 test('Set with terrain listed', async () => {
   const { listEntries, mapAddress } = await import('./folders.js')
-  const listing = readListing(pythonListing('/x/', ['kamikochi/', 'osaka/']))
+  const listing = readListing(listingPage('/x/', ['kamikochi/', 'osaka/']))
   const entries = listEntries(listing, new Map([
     ['kamikochi', { terrain: true }],
     ['osaka', { terrain: false }]
@@ -199,6 +199,6 @@ test('Set with terrain listed', async () => {
 })
 
 test('a folder holding some terrain tile is told so', () => {
-  assert.ok(readListing(pythonListing('/x/grid/139/', ['0_0.city.parquet', '0_0.terrain.parquet'])).hasTerrainTiles)
-  assert.ok(!readListing(pythonListing('/x/grid/139/', ['0_0.city.parquet'])).hasTerrainTiles)
+  assert.ok(readListing(listingPage('/x/grid/139/', ['0_0.city.parquet', '0_0.terrain.parquet'])).hasTerrainTiles)
+  assert.ok(!readListing(listingPage('/x/grid/139/', ['0_0.city.parquet'])).hasTerrainTiles)
 })

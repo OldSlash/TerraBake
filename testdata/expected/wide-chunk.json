@@ -1,0 +1,1366 @@
+{
+  "files": {
+    "grid/8/-1_1297.city.parquet": "dccac745cb6fe2446e22daa1faab7c864d1cbb74f3467fbfcf7f8e62f66bace3",
+    "grid/8/-1_1297.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-1_1297.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-1_1298.city.parquet": "ce2b03238d9bd41e261e274040a231a004df5c8aa465acc960fbec1720cf78ae",
+    "grid/8/-1_1298.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-1_1298.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-1_1299.city.parquet": "b69a648e43a7950bd8114caf5fc4425581c9d8feeefac56cf5bf8072355d0455",
+    "grid/8/-1_1299.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-1_1299.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-1_1300.city.parquet": "0211d88d6256991d11c6e0520bcbfa4d09bc48adcd582ff8c718afefe5e91edc",
+    "grid/8/-1_1300.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-1_1300.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-1_1301.city.parquet": "eee5adbe99d421459aca79ed6b70585ab4813bdb8d61d8ede25ea5eac86443a6",
+    "grid/8/-1_1301.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-1_1301.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-1_1302.city.parquet": "57a316975ba81dccf810cde47880616304d5287769d26c0d3d22821ba8c36e07",
+    "grid/8/-1_1302.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-1_1302.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-1_1303.city.parquet": "4f8ecbd478ea540c3d6fdc3c9ac2f8f1256811775a99706e7ca346abd4fca975",
+    "grid/8/-1_1303.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-1_1303.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-1_1304.city.parquet": "64ae648dbfb2438cd3bc9a12205aeddab5b1051f810fd1a510e5bf6a79f59579",
+    "grid/8/-1_1304.ids.tsv": "cebe1c11d943955a2993007fc807e3e24b2352117a3c7b4ce90907dc327e7edc",
+    "grid/8/-1_1304.sources.parquet": "796169308f318f2cfece28f6fe924562d8527a381710bb1bc79d34b9b1a38ca8",
+    "grid/8/-2_1297.city.parquet": "7f751cdd212a9e13cd301c0e44d6d6a0dd5c981873d9616d9d9a941e41532c79",
+    "grid/8/-2_1297.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-2_1297.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-2_1298.city.parquet": "a2c92b05e0e6b44394c763b7a2473746d06f2df8944acf6b497c0dddf0ba2ff0",
+    "grid/8/-2_1298.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-2_1298.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-2_1299.city.parquet": "8f74d2ca2a4463f4b173640479e0044b3f47c3af1b32ce2cb346d0efcff7d55d",
+    "grid/8/-2_1299.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-2_1299.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-2_1300.city.parquet": "88cd57ee8a182e64ae279be5e0073f45e940f49a1b0ccd09ed3e2d4c90f9dfa4",
+    "grid/8/-2_1300.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-2_1300.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-2_1301.city.parquet": "9b0667f9e2e613e2c5738d54ddf8410d9e4990c49b8b65a431ceeb6687b7102a",
+    "grid/8/-2_1301.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-2_1301.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-2_1302.city.parquet": "78f3d4bf2c1a479e6000e4afa17c9d039511697b9ef8756bc7a5716f7fbed61c",
+    "grid/8/-2_1302.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-2_1302.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-2_1303.city.parquet": "e84209d5c1a6311f1ee6629c5c1d2ff99c9ab19265146b874a35ad01576c7a7e",
+    "grid/8/-2_1303.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-2_1303.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-2_1304.city.parquet": "59da4eb4b9ce89f3039240f5d2ad92951a1a55e74deaa27ccdc79006fef2dfd2",
+    "grid/8/-2_1304.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-2_1304.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-3_1297.city.parquet": "30594fc3973a86b3d29953d8d8274e4d4332ff9bb3fac4e9536e35f49ad25962",
+    "grid/8/-3_1297.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-3_1297.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-3_1298.city.parquet": "8517fa3ed15c47fe19dc3ca6a92da73977f0c5ed228631693d0cf23167e44a93",
+    "grid/8/-3_1298.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-3_1298.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-3_1299.city.parquet": "fafd2205f941a3446a3bced609ad081dc28307bf3756c9f2e13547e3ec473d9b",
+    "grid/8/-3_1299.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-3_1299.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-3_1300.city.parquet": "1a2c402410c3897488d41ed6d71fc1f316d355bcb6487acf6dae682f8f1d38de",
+    "grid/8/-3_1300.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-3_1300.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-3_1301.city.parquet": "c1d8062c7bf850d8ac65208c4333db0e8a4bbe2affc6ffdf66e0d8f66806c8af",
+    "grid/8/-3_1301.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-3_1301.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-3_1302.city.parquet": "df2beb0afe2817f3b40d56d7e08e171113db004ef82271e18e2672b20c1bbea3",
+    "grid/8/-3_1302.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-3_1302.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-3_1303.city.parquet": "51a2222bb46ef04fd339217a25174947cce3e9ced02ca945ad55155712cb8bd2",
+    "grid/8/-3_1303.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-3_1303.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-3_1304.city.parquet": "36174803b8c09fae5f83d995f46f5cdbe652eac0424bba0a4241c748d39da728",
+    "grid/8/-3_1304.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-3_1304.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-4_1297.city.parquet": "5b15fe395e2fec14567b2be834647f47ae0dc4ec009a69a30dab36b15c43fad7",
+    "grid/8/-4_1297.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-4_1297.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-4_1298.city.parquet": "3534143540c59bb47c7180e6b75a87e0924ffd5141a7c110850a02ec7a0357a1",
+    "grid/8/-4_1298.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-4_1298.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-4_1299.city.parquet": "9f5d536d55c6e0ea9de008e2f42e1f08f98e3c5175263304494d4bd70f81ba56",
+    "grid/8/-4_1299.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-4_1299.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-4_1300.city.parquet": "3481bc7a4cabba4132a9ab97214195f160eca5d7c96cea96628879e7e212675f",
+    "grid/8/-4_1300.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-4_1300.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-4_1301.city.parquet": "8115419a3444e73f94b50c1fdf01fd86d4f4147181b5295570b4ee7820c020c0",
+    "grid/8/-4_1301.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-4_1301.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-4_1302.city.parquet": "b6590b490d795e2fd8bf12bc3d2697ffd9fa97df3a23060a942dd3fb211f24bf",
+    "grid/8/-4_1302.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-4_1302.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-4_1303.city.parquet": "62f850f1b9bad4b4c932f6da0d789bed07445e124fdf9e271ea9312898c624db",
+    "grid/8/-4_1303.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-4_1303.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/-4_1304.city.parquet": "646272538b4f85e6690a754721bbc4088ae8b79611d47ef8539fa7ffcf9aad03",
+    "grid/8/-4_1304.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/-4_1304.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/0_1297.city.parquet": "a1a431aa25fb3fe56c8f8e823e8f501571e85b234e936f22e45d47f60b75730e",
+    "grid/8/0_1297.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/0_1297.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/0_1298.city.parquet": "868423372ab2a27fa82d9e16c243dc65d6d59ca64fad9926e125165781e4d761",
+    "grid/8/0_1298.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/0_1298.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/0_1299.city.parquet": "d4dc6c258b88f24efe9b4bf583cf2f5c38b48752a8aaa3d7029c1c11b3d918c1",
+    "grid/8/0_1299.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/0_1299.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/0_1300.city.parquet": "e62178fdbc36fe764b8ecf35196577bb6ebb820f3aa33cc604bf1ddb9e94877c",
+    "grid/8/0_1300.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/0_1300.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/0_1301.city.parquet": "d42e524dbc7d8395dd9ddea449a358ddcf3d915bb1b1fd98f5df5319756fd9bc",
+    "grid/8/0_1301.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/0_1301.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/0_1302.city.parquet": "82a8fd80e010eea5e6214c401c4f9ba019a8c7511d52d177c5ab6ee8be374151",
+    "grid/8/0_1302.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/0_1302.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/0_1303.city.parquet": "32a4ac2a67b1bb7db8f03ac4e806f60320bbeabaa1757e76d6304a2ca1164c38",
+    "grid/8/0_1303.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/0_1303.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/0_1304.city.parquet": "e7ff0fde5bdd6642afc86cd8be796652a54af9f0d0c2237271df299bfe13d332",
+    "grid/8/0_1304.ids.tsv": "e67610be8adff0a71ca52cced69bf87cdad781f834dba79a406cabf1273ccb88",
+    "grid/8/0_1304.sources.parquet": "fafb68ec2368f5b8f2b04de96cc698adb90754f87c1c4c5583399280f9b78692",
+    "grid/8/1_1297.city.parquet": "85d3f31502d97037ed4e62d02cd341fa9b7503e8240f45d3ac7f30cf65387358",
+    "grid/8/1_1297.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/1_1297.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/1_1298.city.parquet": "bd0ff1730d2bd1756c32ceabaab6cb84fa24e9e12e7621ddbc93fe996747936a",
+    "grid/8/1_1298.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/1_1298.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/1_1299.city.parquet": "69a5f780011251d927cd86e2d3b74fa4e21d08813f1b3e65e13b2dd405a3ec7e",
+    "grid/8/1_1299.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/1_1299.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/1_1300.city.parquet": "4a25dbccb221f9a2bec2f24de391d8834c147e349ba3d50f0065018c03a47abd",
+    "grid/8/1_1300.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/1_1300.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/1_1301.city.parquet": "9e915cf75bb7a5e5b46cf7993d0a1d86b45946e25fcabe4469998f16550e44b6",
+    "grid/8/1_1301.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/1_1301.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/1_1302.city.parquet": "a355014bf1a09840f92a6cf4546f3223bc672f4b2b10891139255eefb2f04830",
+    "grid/8/1_1302.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/1_1302.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/1_1303.city.parquet": "6850bdc1b802787578586615e1b89be7abe7a3eb55e56794971dfa6bfb1d19db",
+    "grid/8/1_1303.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/1_1303.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/1_1304.city.parquet": "1bf869546aa73af776484eacf42ac8e5edbe85c4193bc81dfb6e09b5af451dc8",
+    "grid/8/1_1304.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/1_1304.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/2_1297.city.parquet": "cfafdae72aa64dc98adc11284c2e2e623cfa75b48b40d0772679266f63d3123c",
+    "grid/8/2_1297.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/2_1297.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/2_1298.city.parquet": "23fc087c3e2df815bf2906736ba96acb2206bec40f8bae988f29ce75514ac4a2",
+    "grid/8/2_1298.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/2_1298.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/2_1299.city.parquet": "547efccc93660a938a304de2718e3257c6fb0854c06cc8f270aa52dee14b093c",
+    "grid/8/2_1299.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/2_1299.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/2_1300.city.parquet": "3b1b1a5248608f6e2bf5ea52d650d9e09af1cdf3dc595c8eed4b5c726e7fb0be",
+    "grid/8/2_1300.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/2_1300.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/2_1301.city.parquet": "85db329a5536fb15bfdb333d568e8b2aa7266d87bbb37baa4b34b8911d0d02b9",
+    "grid/8/2_1301.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/2_1301.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/2_1302.city.parquet": "cfcb151f116506997a0e97060cb88abed6614d8c6d579faeaf8ec23d72c010e7",
+    "grid/8/2_1302.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/2_1302.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/2_1303.city.parquet": "b0e15d8ef70de3140076487ae6c46daeb8851912d84386d177d3407c1e061e75",
+    "grid/8/2_1303.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/2_1303.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/2_1304.city.parquet": "827609539b40a379d60db41d4b72151d0526b7c7ec34fb0ce91baff29e4eba0d",
+    "grid/8/2_1304.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/2_1304.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/3_1297.city.parquet": "3d2cbec272ce8681f4f254f7dfa69618aca0dfe4b8b924cce8f3a18d5058f641",
+    "grid/8/3_1297.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/3_1297.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/3_1298.city.parquet": "7e46942b668fbb936de164578f93f64b94d7d393feec3f64ba806a59d495584a",
+    "grid/8/3_1298.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/3_1298.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/3_1299.city.parquet": "2d44cf2ca471e1261aacac9ea31f0076cfce96bb686d7cecacaf26304404fe27",
+    "grid/8/3_1299.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/3_1299.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/3_1300.city.parquet": "b670bc17cc7399b9c0d169b1c2e11dfbd5bec063d7f743e8609649a1a3e4a10a",
+    "grid/8/3_1300.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/3_1300.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/3_1301.city.parquet": "d38efed9484825d9d397ce0a2884b0f90dd152fc24695bfa186a61f5784fdea6",
+    "grid/8/3_1301.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/3_1301.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/3_1302.city.parquet": "e38deffbba89b7238b36bb487ee9e29d6602d81bda407950aea01545b927065f",
+    "grid/8/3_1302.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/3_1302.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/3_1303.city.parquet": "124ea86b96188a5ce913ea0dfe7b1902d046e0dae5cf9cc08c11292576976066",
+    "grid/8/3_1303.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/3_1303.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/3_1304.city.parquet": "6f9800bac0a4e1ae08a4a23b6b4f968d07b19121e76c774e146529886d57bda5",
+    "grid/8/3_1304.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
+    "grid/8/3_1304.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/NOTICE.txt": "86e511e7e11f2a653f688eeaa9ed633d61337843532f07f0174ace6f5f82ec04",
+    "grid/set.json": "7c1496abb8f8a7f312681d3244e49980c1d6b8cb742a6879b41210fa81053907"
+  },
+  "reports": {
+    "grid/wide.report.json": {
+      "area": "wide",
+      "chunks": [
+        {
+          "columns": [
+            -4,
+            3
+          ],
+          "estimate": {
+            "memory_bytes": 9025720000,
+            "seconds": 327.1
+          },
+          "network": {
+            "segments": {
+              "heights": {},
+              "segments": 0
+            }
+          },
+          "number": 0,
+          "read": {
+            "building": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 1,
+              "rows_in_groups_read": 1
+            },
+            "infrastructure": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 1,
+              "rows_in_groups_read": 1
+            },
+            "land": {
+              "row_groups": 1,
+              "row_groups_read": 1,
+              "rows": 1,
+              "rows_in_groups_read": 1
+            },
+            "land_cover": {
+              "row_groups": 0,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "land_use": {
+              "row_groups": 0,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "segment": {
+              "row_groups": 0,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            },
+            "water": {
+              "row_groups": 0,
+              "row_groups_read": 0,
+              "rows": 0,
+              "rows_in_groups_read": 0
+            }
+          },
+          "rows": [
+            1297,
+            1304
+          ],
+          "strip": 8,
+          "tiles": 64,
+          "written": {
+            "buildings": 1,
+            "green_areas": 0,
+            "land_use": 0,
+            "road_points": 1,
+            "segments": 0,
+            "terrain_points": 0,
+            "trees": 1,
+            "walls": 0,
+            "water_areas": 0,
+            "water_lines": 0
+          }
+        }
+      ],
+      "estimate": {
+        "chunk": 8,
+        "chunk_bytes": 9025720000.0,
+        "chunks": 1,
+        "distortion_cm_per_km": 0.3153513971705244,
+        "farthest_m": 16000.0,
+        "key": "wide",
+        "km2": 1024.0,
+        "margin_m": 3000.0,
+        "seconds": 327.116,
+        "size_m": 4000.0,
+        "source": "the size warning",
+        "tiles": 64,
+        "unit_m": 0.1
+      },
+      "figures": {
+        "buildings": {
+          "class_default_used": {},
+          "data_source": {
+            "OpenStreetMap": 1
+          },
+          "group": {
+            "0": 1,
+            "1": 0,
+            "2": 0,
+            "3": 0,
+            "4": 0,
+            "5": 0,
+            "6": 0,
+            "7": 0,
+            "8": 0,
+            "9": 0
+          },
+          "height_source": {
+            "class default": 0,
+            "fallback": 1,
+            "floors": 0,
+            "measured": 0,
+            "unknown": 0
+          },
+          "holes_closed": 0,
+          "in_tiles": {
+            "rows": 1
+          },
+          "kept_unsimplified": 0,
+          "vertices_after_simplification": {
+            "mean": 4.0,
+            "median": 4.0,
+            "p95": 4.0
+          },
+          "vertices_before_simplification": {
+            "mean": 4.0,
+            "median": 4.0,
+            "p95": 4.0
+          },
+          "with_lower_height": 0,
+          "with_parts": 0
+        },
+        "green_areas": {
+          "area_km2_inputs": 0.0,
+          "areas_consistent": true,
+          "forest_source": "land_cover",
+          "in_tiles": {
+            "tiles_km2": 1024.0
+          },
+          "read_by_kind": {},
+          "read_by_type_subtype_class": {},
+          "repaired_before_merge": 0,
+          "skipped_not_green": 1,
+          "written_by_kind": {
+            "forest": 0,
+            "grass": 0,
+            "park": 0
+          }
+        },
+        "land_use": {
+          "area_km2_inputs": 0.0,
+          "areas_consistent": true,
+          "in_tiles": {
+            "tiles_km2": 1024.0
+          },
+          "kind_0_by_subtype_and_class": {},
+          "read_by_kind": {},
+          "read_by_type_subtype_class": {},
+          "repaired_before_merge": 0,
+          "skipped": {
+            "not land use": 2
+          },
+          "written_by_kind": {}
+        },
+        "road_points": {
+          "crossing_markings_values_as_other": {},
+          "crossings_by_marking": {
+            "dashes": 0,
+            "dots": 0,
+            "ladder": 0,
+            "lines": 0,
+            "marked": 0,
+            "none": 0,
+            "other": 0,
+            "surface": 0,
+            "unknown": 1,
+            "zebra": 0
+          },
+          "in_tiles": {
+            "rows": 1
+          },
+          "read_by_class": {
+            "crossing": 1
+          },
+          "written_by_kind": {
+            "crossing": 1,
+            "give_way": 0,
+            "stop": 0
+          }
+        },
+        "segments": {
+          "boundaries": {
+            "inserted": 0,
+            "on_vertex": 0
+          },
+          "by_kind_and_class": {
+            "rail": {},
+            "road": {}
+          },
+          "class_outside_table": 0,
+          "heights": {
+            "grades_by_class": {},
+            "one_way": {},
+            "ramps_steeper_than_allowed": 0,
+            "segments_with_heights": {},
+            "steeper_ramps": []
+          },
+          "in_tiles": {},
+          "kept_unsimplified": 0,
+          "rules_not_used": {
+            "malformed": 0,
+            "no length": 0
+          },
+          "segments_with_spans": 0,
+          "spans": {
+            "bridge": 0,
+            "covered": 0,
+            "indoor": 0,
+            "order": 0,
+            "tunnel": 0,
+            "width": 0
+          },
+          "spans_dropped": {
+            "lost with a part": 0,
+            "no length": 0
+          },
+          "subclass_from": {},
+          "vertices_per_segment": {
+            "mean": 0.0,
+            "median": 0.0,
+            "p95": 0.0
+          },
+          "with_several_parts": 0
+        },
+        "terrain_points": {
+          "in_tiles": {},
+          "kind_0_by_class": {},
+          "read_by_subtype_and_class": {},
+          "with_elevation": 0,
+          "with_elevation_by_kind": {
+            "cave_entrance": 0,
+            "cliff": 0,
+            "hill": 0,
+            "other": 0,
+            "peak": 0,
+            "rock": 0,
+            "saddle": 0,
+            "volcano": 0
+          },
+          "written_by_kind": {
+            "cave_entrance": 0,
+            "cliff": 0,
+            "hill": 0,
+            "other": 0,
+            "peak": 0,
+            "rock": 0,
+            "saddle": 0,
+            "volcano": 0
+          }
+        },
+        "trees": {
+          "in_tiles": {
+            "rows": 1
+          },
+          "mapped_points": 1,
+          "written": 1
+        },
+        "walls": {
+          "by_kind_and_height_source": {
+            "city_wall": {
+              "class default": 0,
+              "measured": 0,
+              "unknown": 0
+            },
+            "cliff": {
+              "class default": 0,
+              "measured": 0,
+              "unknown": 0
+            },
+            "retaining_wall": {
+              "class default": 0,
+              "measured": 0,
+              "unknown": 0
+            },
+            "wall": {
+              "class default": 0,
+              "measured": 0,
+              "unknown": 0
+            }
+          },
+          "height_source": {
+            "class default": 0,
+            "measured": 0,
+            "unknown": 0
+          },
+          "in_tiles": {},
+          "kept_unsimplified": 0,
+          "length_km_by_kind": {
+            "city_wall": 0.0,
+            "cliff": 0.0,
+            "retaining_wall": 0.0,
+            "wall": 0.0
+          },
+          "polygons_as_outlines": 0,
+          "read_by_class_and_type": {},
+          "with_several_parts": 0,
+          "written_by_kind": {
+            "city_wall": 0,
+            "cliff": 0,
+            "retaining_wall": 0,
+            "wall": 0
+          }
+        },
+        "water_areas": {
+          "area_km2_inputs": 0.0,
+          "areas_consistent": true,
+          "in_tiles": {
+            "tiles_km2": 1024.0
+          },
+          "read_by_subtype_and_type": {},
+          "repaired_before_merge": 0
+        },
+        "water_lines": {
+          "by_kind": {
+            "canal": 0,
+            "ditch": 0,
+            "drain": 0,
+            "other": 0,
+            "river": 0,
+            "stream": 0,
+            "unknown": 0
+          },
+          "classes_outside_table": 0,
+          "in_tiles": {},
+          "kept_unsimplified": 0,
+          "with_several_parts": 0
+        }
+      },
+      "layers": {
+        "buildings": {
+          "adds_up": true,
+          "dropped": {
+            "below minimum area": 0,
+            "invalid geometry": 0,
+            "outside the tiles": 0,
+            "underground": 0,
+            "wrong geometry type": 0
+          },
+          "read": 1,
+          "rows_in_tiles": 1,
+          "written": 1
+        },
+        "green_areas": {
+          "adds_up": true,
+          "dropped": {
+            "coarser level": 0,
+            "invalid geometry": 0,
+            "outside the tiles": 0,
+            "wrong geometry type": 0
+          },
+          "read": 0,
+          "rows_in_tiles": 0,
+          "written": 0
+        },
+        "land_use": {
+          "adds_up": true,
+          "dropped": {
+            "invalid geometry": 0,
+            "line": 0,
+            "outside the tiles": 0,
+            "point": 0,
+            "wrong geometry type": 0
+          },
+          "read": 0,
+          "rows_in_tiles": 0,
+          "written": 0
+        },
+        "road_points": {
+          "adds_up": true,
+          "dropped": {
+            "not a point": 0,
+            "outside the tiles": 0
+          },
+          "read": 1,
+          "rows_in_tiles": 1,
+          "written": 1
+        },
+        "segments": {
+          "adds_up": true,
+          "dropped": {
+            "class not baked": 0,
+            "ferry route": 0,
+            "no length after rounding": 0,
+            "outside the tiles": 0,
+            "wrong geometry type": 0
+          },
+          "read": 0,
+          "rows_in_tiles": 0,
+          "written": 0
+        },
+        "terrain_points": {
+          "adds_up": true,
+          "dropped": {
+            "outside the tiles": 0
+          },
+          "read": 0,
+          "rows_in_tiles": 0,
+          "written": 0
+        },
+        "trees": {
+          "adds_up": true,
+          "dropped": {
+            "outside the tiles": 0
+          },
+          "read": 1,
+          "rows_in_tiles": 1,
+          "written": 1
+        },
+        "walls": {
+          "adds_up": true,
+          "dropped": {
+            "invalid geometry": 0,
+            "outside the tiles": 0,
+            "point": 0,
+            "wrong geometry type": 0
+          },
+          "read": 0,
+          "rows_in_tiles": 0,
+          "written": 0
+        },
+        "water_areas": {
+          "adds_up": true,
+          "dropped": {
+            "invalid geometry": 0,
+            "label only": 0,
+            "line (in water_lines)": 0,
+            "outside the tiles": 0,
+            "point": 0,
+            "wrong geometry type": 0
+          },
+          "read": 0,
+          "rows_in_tiles": 0,
+          "written": 0
+        },
+        "water_lines": {
+          "adds_up": true,
+          "dropped": {
+            "invalid geometry": 0,
+            "label only": 0,
+            "outside the tiles": 0,
+            "point": 0,
+            "polygon (in water_areas)": 0,
+            "wrong geometry type": 0
+          },
+          "read": 0,
+          "rows_in_tiles": 0,
+          "written": 0
+        }
+      },
+      "layers_baked": [
+        "buildings",
+        "segments",
+        "water_areas",
+        "water_lines",
+        "green_areas",
+        "trees",
+        "walls",
+        "land_use",
+        "road_points",
+        "terrain_points"
+      ],
+      "measured": {},
+      "name": "wide",
+      "release": "2099-01-01.0",
+      "set": {
+        "chunk": 8,
+        "chunks": 1,
+        "fetched_box": [
+          8.249522309073239,
+          46.7996103779107,
+          8.750477690926761,
+          47.141698983516854
+        ],
+        "km2": 1024.0,
+        "margin_m": 3000.0,
+        "mode": "grid",
+        "outline": {
+          "box": [
+            8,
+            -90,
+            9,
+            90
+          ],
+          "tiles": [
+            [
+              8,
+              -4,
+              1297
+            ],
+            [
+              8,
+              -4,
+              1298
+            ],
+            [
+              8,
+              -4,
+              1299
+            ],
+            [
+              8,
+              -4,
+              1300
+            ],
+            [
+              8,
+              -4,
+              1301
+            ],
+            [
+              8,
+              -4,
+              1302
+            ],
+            [
+              8,
+              -4,
+              1303
+            ],
+            [
+              8,
+              -4,
+              1304
+            ],
+            [
+              8,
+              -3,
+              1297
+            ],
+            [
+              8,
+              -3,
+              1298
+            ],
+            [
+              8,
+              -3,
+              1299
+            ],
+            [
+              8,
+              -3,
+              1300
+            ],
+            [
+              8,
+              -3,
+              1301
+            ],
+            [
+              8,
+              -3,
+              1302
+            ],
+            [
+              8,
+              -3,
+              1303
+            ],
+            [
+              8,
+              -3,
+              1304
+            ],
+            [
+              8,
+              -2,
+              1297
+            ],
+            [
+              8,
+              -2,
+              1298
+            ],
+            [
+              8,
+              -2,
+              1299
+            ],
+            [
+              8,
+              -2,
+              1300
+            ],
+            [
+              8,
+              -2,
+              1301
+            ],
+            [
+              8,
+              -2,
+              1302
+            ],
+            [
+              8,
+              -2,
+              1303
+            ],
+            [
+              8,
+              -2,
+              1304
+            ],
+            [
+              8,
+              -1,
+              1297
+            ],
+            [
+              8,
+              -1,
+              1298
+            ],
+            [
+              8,
+              -1,
+              1299
+            ],
+            [
+              8,
+              -1,
+              1300
+            ],
+            [
+              8,
+              -1,
+              1301
+            ],
+            [
+              8,
+              -1,
+              1302
+            ],
+            [
+              8,
+              -1,
+              1303
+            ],
+            [
+              8,
+              -1,
+              1304
+            ],
+            [
+              8,
+              0,
+              1297
+            ],
+            [
+              8,
+              0,
+              1298
+            ],
+            [
+              8,
+              0,
+              1299
+            ],
+            [
+              8,
+              0,
+              1300
+            ],
+            [
+              8,
+              0,
+              1301
+            ],
+            [
+              8,
+              0,
+              1302
+            ],
+            [
+              8,
+              0,
+              1303
+            ],
+            [
+              8,
+              0,
+              1304
+            ],
+            [
+              8,
+              1,
+              1297
+            ],
+            [
+              8,
+              1,
+              1298
+            ],
+            [
+              8,
+              1,
+              1299
+            ],
+            [
+              8,
+              1,
+              1300
+            ],
+            [
+              8,
+              1,
+              1301
+            ],
+            [
+              8,
+              1,
+              1302
+            ],
+            [
+              8,
+              1,
+              1303
+            ],
+            [
+              8,
+              1,
+              1304
+            ],
+            [
+              8,
+              2,
+              1297
+            ],
+            [
+              8,
+              2,
+              1298
+            ],
+            [
+              8,
+              2,
+              1299
+            ],
+            [
+              8,
+              2,
+              1300
+            ],
+            [
+              8,
+              2,
+              1301
+            ],
+            [
+              8,
+              2,
+              1302
+            ],
+            [
+              8,
+              2,
+              1303
+            ],
+            [
+              8,
+              2,
+              1304
+            ],
+            [
+              8,
+              3,
+              1297
+            ],
+            [
+              8,
+              3,
+              1298
+            ],
+            [
+              8,
+              3,
+              1299
+            ],
+            [
+              8,
+              3,
+              1300
+            ],
+            [
+              8,
+              3,
+              1301
+            ],
+            [
+              8,
+              3,
+              1302
+            ],
+            [
+              8,
+              3,
+              1303
+            ],
+            [
+              8,
+              3,
+              1304
+            ]
+          ]
+        },
+        "overhang_m": 3.5,
+        "size_m": 4000.0,
+        "systems": [
+          {
+            "mode": "grid",
+            "size_m": 4000.0,
+            "strip": 8,
+            "system": {
+              "ellipsoid": "WGS84",
+              "latitude_of_origin": 0.0,
+              "longitude_of_origin": 8.5,
+              "projection": "transverse-mercator",
+              "scale_factor": 1.0
+            },
+            "unit_m": 0.1
+          }
+        ],
+        "tiles": 64,
+        "tiles_km2": 1024.0,
+        "unit_m": 0.1
+      },
+      "settings": {
+        "block_m": 2000.0,
+        "buildings": {
+          "class_height_m": {
+            "apartments": 15.0,
+            "church": 15.0,
+            "commercial": 12.0,
+            "detached": 6.0,
+            "garage": 3.0,
+            "house": 6.0,
+            "industrial": 8.0,
+            "office": 20.0,
+            "residential": 9.0,
+            "retail": 12.0,
+            "roof": 3.0,
+            "school": 10.0,
+            "shed": 3.0,
+            "warehouse": 8.0
+          },
+          "fallback_height_m": 6.0,
+          "floor_height_m": 3.0,
+          "min_area_m2": 10.0,
+          "min_hole_area_m2": 20.0
+        },
+        "extras": {
+          "facade_material": false,
+          "num_floors": false,
+          "places": false,
+          "roof_shape": false,
+          "street_names": false
+        },
+        "green": {
+          "forest_source": "land_cover",
+          "land_cover_level": 8
+        },
+        "heights": {
+          "clearance_light_m": 2.5,
+          "clearance_rail_m": 6.0,
+          "clearance_road_m": 5.0,
+          "deck_thickness_m": 1.5,
+          "grade_light": 0.08,
+          "grade_motorway": 0.05,
+          "grade_motorway_link": 0.07,
+          "grade_rail": 0.035,
+          "grade_road": 0.08,
+          "grade_steps": 0.5,
+          "grade_trunk_primary": 0.06,
+          "height_per_level_m": 6.5,
+          "light_deck_thickness_m": 0.6,
+          "low_bridge_m": 3.0,
+          "open_depth_per_level_m": 6.5,
+          "portal_depth_m": 6.5,
+          "reach_m": 1400.0,
+          "tunnel_depth_per_level_m": 8.0
+        },
+        "output": {
+          "join": false,
+          "keep_tiles": false
+        },
+        "segments": {
+          "rail_classes": [
+            "unknown",
+            "standard_gauge",
+            "narrow_gauge",
+            "subway",
+            "light_rail",
+            "monorail",
+            "tram",
+            "funicular"
+          ],
+          "road_classes": [
+            "unknown",
+            "motorway",
+            "trunk",
+            "primary",
+            "secondary",
+            "tertiary",
+            "residential",
+            "living_street",
+            "unclassified",
+            "service",
+            "pedestrian",
+            "footway",
+            "steps",
+            "path",
+            "track",
+            "cycleway",
+            "bridleway"
+          ]
+        },
+        "tiles": {
+          "chunk": 8,
+          "margin_m": 3000.0,
+          "mode": "grid",
+          "size_m": 4000.0
+        },
+        "tolerance_m": {
+          "buildings": 0.3,
+          "green": 2.0,
+          "land_use": 2.0,
+          "segments": 1.0,
+          "water": 1.0
+        },
+        "unit_m": 0.1,
+        "walls": {
+          "city_wall_m": 6.0,
+          "retaining_wall_m": 1.0,
+          "tolerance_m": 0.5,
+          "wall_m": 2.0
+        },
+        "zstd_level": 19
+      },
+      "sizes": {
+        "bytes_per_building": 459.0,
+        "bytes_per_building_vertex": 114.75,
+        "bytes_per_km2": 226.8,
+        "bytes_per_line_vertex": null,
+        "file_bytes": 232197,
+        "header_bytes": 230994,
+        "layers": {
+          "buildings": {
+            "columns": {
+              "block": {
+                "raw": 21,
+                "stored": 30
+              },
+              "has_parts": {
+                "raw": 24,
+                "stored": 33
+              },
+              "height_dm": {
+                "raw": 27,
+                "stored": 36
+              },
+              "height_source": {
+                "raw": 27,
+                "stored": 36
+              },
+              "kind": {
+                "raw": 21,
+                "stored": 30
+              },
+              "layer": {
+                "raw": 21,
+                "stored": 30
+              },
+              "min_height_dm": {
+                "raw": 27,
+                "stored": 36
+              },
+              "part_roles": {
+                "raw": 33,
+                "stored": 35
+              },
+              "part_sizes": {
+                "raw": 33,
+                "stored": 37
+              },
+              "x0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "xs": {
+                "raw": 45,
+                "stored": 48
+              },
+              "y0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "ys": {
+                "raw": 45,
+                "stored": 48
+              }
+            },
+            "features": 1,
+            "raw": 366,
+            "stored": 459,
+            "vertices": 4
+          },
+          "road_points": {
+            "columns": {
+              "block": {
+                "raw": 21,
+                "stored": 30
+              },
+              "kind": {
+                "raw": 21,
+                "stored": 30
+              },
+              "layer": {
+                "raw": 21,
+                "stored": 30
+              },
+              "marking": {
+                "raw": 27,
+                "stored": 36
+              },
+              "part_roles": {
+                "raw": 33,
+                "stored": 35
+              },
+              "part_sizes": {
+                "raw": 33,
+                "stored": 35
+              },
+              "x0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "xs": {
+                "raw": 33,
+                "stored": 35
+              },
+              "y0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "ys": {
+                "raw": 33,
+                "stored": 35
+              }
+            },
+            "features": 1,
+            "raw": 264,
+            "stored": 326,
+            "vertices": 1
+          },
+          "trees": {
+            "columns": {
+              "block": {
+                "raw": 21,
+                "stored": 30
+              },
+              "has_parts": {
+                "raw": 23,
+                "stored": 32
+              },
+              "height_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "height_source": {
+                "raw": 23,
+                "stored": 32
+              },
+              "kind": {
+                "raw": 21,
+                "stored": 30
+              },
+              "layer": {
+                "raw": 21,
+                "stored": 30
+              },
+              "min_height_dm": {
+                "raw": 23,
+                "stored": 32
+              },
+              "part_roles": {
+                "raw": 33,
+                "stored": 35
+              },
+              "part_sizes": {
+                "raw": 33,
+                "stored": 35
+              },
+              "x0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "xs": {
+                "raw": 33,
+                "stored": 35
+              },
+              "y0": {
+                "raw": 21,
+                "stored": 30
+              },
+              "ys": {
+                "raw": 33,
+                "stored": 35
+              }
+            },
+            "features": 1,
+            "raw": 329,
+            "stored": 418,
+            "vertices": 1
+          }
+        },
+        "side_files_bytes": 44322,
+        "tiles": {
+          "count": 64,
+          "largest_bytes": 7025,
+          "median_bytes": 3556.5,
+          "smallest_bytes": 3531,
+          "without_features": 62
+        }
+      },
+      "sources": {
+        "OpenStreetMap": {
+          "credit": "© OpenStreetMap contributors",
+          "first_source": {
+            "buildings": 1,
+            "road_points": 1,
+            "trees": 1
+          },
+          "licence": "ODbL-1.0",
+          "named": {
+            "buildings": 1,
+            "road_points": 1,
+            "trees": 1
+          },
+          "url": "https://www.openstreetmap.org/copyright"
+        }
+      },
+      "tool": {
+        "name": "citybake-native",
+        "version": "0.1.0"
+      }
+    }
+  }
+}

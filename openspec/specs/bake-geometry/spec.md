@@ -111,15 +111,15 @@ way.
 
 #### Scenario: No library function in the bake path
 
-- **WHEN** a module of `citybake`, or of the area files, bake or terrain commands, calls a
-  trigonometric, hyperbolic, exponential or logarithmic function of Python's `math` or of
-  NumPy, `hypot`, `dist`, `pow` or `**` with an exponent other than an integer literal
+- **WHEN** a Rust module of the native baker that writes or computes what a baked file
+  holds calls a trigonometric, hyperbolic, exponential or logarithmic method of `f64`,
+  `hypot` or `powf`
 - **THEN** the test that reads those modules fails, naming the module and the line
 
 #### Scenario: Close to the system's own
 
-- **WHEN** each of our functions is compared with Python's `math` on seeded inputs over
-  the range the bake uses it in
+- **WHEN** each of our functions is compared with the Rust standard library's `f64`
+  function on seeded inputs over the range the bake uses it in
 - **THEN** no result differs by more than 4 units in the last place
 
 ### Requirement: Long edges densified

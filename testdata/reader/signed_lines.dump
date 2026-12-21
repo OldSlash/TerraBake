@@ -1,0 +1,149 @@
+citymap-dump 0
+header anchorless_rows.0 7
+header attribution "© Example contributors"
+header block_m 10
+header block_min.0 0
+header block_min.1 0
+header blocks_x 1
+header box.0 10
+header box.1 f64:4048ffffffffd26b
+header box.2 f64:40240012481f7d24
+header box.3 f64:40490002f22c9263
+header cut_anchors.0 42000
+header cut_anchors.1 3000
+header cut_anchors.2 2939
+header extent_m.0 0
+header extent_m.1 0
+header extent_m.2 10
+header extent_m.3 10
+header format "citymap"
+header format_version 0
+header layers.segments 2
+header license "ODbL-1.0"
+header release "2099-01-01.0"
+header row_groups.0.block 0
+header row_groups.0.crc32 675323225
+header row_groups.0.layer 2
+header row_groups.0.length 781
+header row_groups.0.rows 8
+header row_groups.0.start 4
+header settings.zstd_level 19
+header system.ellipsoid "WGS84"
+header system.latitude_of_origin 50
+header system.longitude_of_origin 10
+header system.projection "transverse-mercator"
+header system.scale_factor 1
+header tile.corner.0 0
+header tile.corner.1 0
+header tile.i 0
+header tile.j 0
+header tile.mode "point"
+header tile.size_m 10
+header tool.name "citybake"
+header tool.version "0.1.0"
+header unit_m f64:3fb999999999999a
+layer segments 2 8
+feature 0 block 0 kind 1
+attr class 6
+attr cut_end 0
+attr cut_start 0
+attr line_key null
+attr oneway false
+attr piece_start_dm null
+attr spans
+attr subclass 0
+attr zs
+part outer 2
+vertex 0 10
+vertex 0 90
+feature 1 block 0 kind 1
+attr class 6
+attr cut_end 0
+attr cut_start 0
+attr line_key null
+attr oneway false
+attr piece_start_dm null
+attr spans
+attr subclass 0
+attr zs
+part outer 2
+vertex 10 10
+vertex 10 90
+feature 2 block 0 kind 1
+attr class 6
+attr cut_end 0
+attr cut_start 0
+attr line_key null
+attr oneway false
+attr piece_start_dm null
+attr spans
+attr subclass 0
+attr zs
+part outer 2
+vertex 20 10
+vertex 20 90
+feature 3 block 0 kind 1
+attr class 6
+attr cut_end 0
+attr cut_start 0
+attr line_key null
+attr oneway false
+attr piece_start_dm null
+attr spans
+attr subclass 0
+attr zs
+part outer 2
+vertex 30 10
+vertex 30 90
+feature 4 block 0 kind 1
+attr class 6
+attr cut_end 0
+attr cut_start 0
+attr line_key null
+attr oneway false
+attr piece_start_dm null
+attr spans
+attr subclass 0
+attr zs
+part outer 2
+vertex 40 10
+vertex 40 90
+feature 5 block 0 kind 1
+attr class 6
+attr cut_end 0
+attr cut_start 0
+attr line_key null
+attr oneway false
+attr piece_start_dm null
+attr spans
+attr subclass 0
+attr zs
+part outer 2
+vertex 50 10
+vertex 50 90
+feature 6 block 0 kind 1
+attr class 6
+attr cut_end 0
+attr cut_start 0
+attr line_key null
+attr oneway false
+attr piece_start_dm null
+attr spans
+attr subclass 0
+attr zs
+part outer 2
+vertex 60 10
+vertex 60 90
+feature 7 block 0 kind 2
+attr class 1
+attr cut_end 1
+attr cut_start 0
+attr line_key 9223372036854775808
+attr oneway false
+attr piece_start_dm 0
+attr spans 2 0 0 1
+attr subclass 0
+attr zs -60 -60
+part outer 2
+vertex 80 50
+vertex 100 50

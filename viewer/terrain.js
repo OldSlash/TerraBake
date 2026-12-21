@@ -31,7 +31,7 @@ export function blockPoints (blockM, cellM) {
 /** The grid over an extent (west, south, east, north in metres from the origin):
  * { i0, j0, pointsX, pointsY }, its first point on or before the west and south edges at a
  * whole multiple of the spacing, its last on or beyond the east and north edges; the same
- * rule as the Python writer. */
+ * rule as the bake's writer. */
 export function gridOver (extent, cell) {
   const [west, south, east, north] = extent
   const i0 = Math.floor(west / cell + 1e-9)
@@ -78,7 +78,7 @@ const sameList = (a, b) => Array.isArray(a) && a.length === b.length && a.every(
 
 /**
  * What is wrong with a terrain tile header's `tile` object and the grid and block fields it
- * fixes, or null: the same checks as the Python reader. Only for a header with `tile`.
+ * fixes, or null: the same checks as the native reader. Only for a header with `tile`.
  */
 export function terrainTileProblem (header) {
   const tile = header.tile
@@ -197,7 +197,7 @@ export const NOT_BAKED = -1
  * `anchor_cells`, `anchor_heights` and `anchor_sources` all or none; lists of integers, four
  * heights and four sources per anchor and two cells; a source within the header's list, or
  * −1 for all four points of an anchor; and a point of source 0 or −1 at height 0. The same
- * checks as the Python reader. */
+ * checks as the native reader. */
 export function anchorFieldsError (header) {
   const given = ANCHOR_FIELDS.filter(name => name in header)
   if (!given.length) return null

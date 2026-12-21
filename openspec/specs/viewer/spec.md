@@ -10,13 +10,13 @@ move around; nothing more.
 
 ### Requirement: Separate and without a build step
 
-The viewer SHALL live in `viewer/`, SHALL import nothing from the Python packages, and
-SHALL run as static files served by any static web server, with no build step and no
-package installation.
+The viewer SHALL live in `viewer/`, SHALL import nothing from outside `viewer/`, and SHALL
+run as static files served by any static web server, with no build step and no package
+installation.
 
 #### Scenario: Served by the standard library
 
-- **WHEN** `python -m http.server` runs at the repository root and
+- **WHEN** a static file server without `/api/` serves the repository root and
   `/viewer/index.html?file=/data/baked/tokyo.<ext>` is opened
 - **THEN** the page loads the file and draws it
 
@@ -755,7 +755,7 @@ shown.
 
 #### Scenario: Default folder
 
-- **WHEN** `python -m http.server` serves the repository root, `data/baked/` holds
+- **WHEN** `citybake serve` serves the repository root, `data/baked/` holds
   `tokyo.city.parquet` and `osaka.city.parquet`, `viewer/settings.json` is as shipped,
   and `viewer/index.html` is opened with no parameters
 - **THEN** the page shows the list of `../data/baked/` with the maps `osaka` and `tokyo`,
@@ -1089,10 +1089,10 @@ naming the missing field, and the page SHALL mark itself failed.
 ### Requirement: Loading a tile set
 
 `?file=` naming a file called `set.json` SHALL open a point set, or with `&strip=<k>` one
-strip of a grid. The viewer takes the tile names from the server's listing of the tile
-folder, reads each tile it loads with its own reader, and shows any error naming the file.
-A `set.json` dropped onto the page SHALL be refused with an error saying that a set is
-opened by its link.
+strip of a grid. The viewer SHALL take the tile names from the server's listing of the tile
+folder and from nothing else, SHALL read each tile it loads with its own reader and SHALL
+show any error naming the file. A `set.json` dropped onto the page SHALL be refused with an
+error saying that a set is opened by its link.
 
 #### Scenario: Tokyo's set opened
 
@@ -1100,23 +1100,26 @@ opened by its link.
 - **THEN** its 100 tiles are read from `../data/baked/tokyo/tiles/`, drawn, and the page
   is marked ready
 
+#### Scenario: Legacy folder
+
+- **WHEN** a tile folder holds a `tile-index.json` naming three of its ten tiles, left by
+  an earlier native bake
+- **THEN** the viewer does not ask for that file and opens the ten tiles of the listing
+
 #### Scenario: Tile missing
 
-- **WHEN** the server answers one tile of a set with 404
-- **THEN** the page shows an error naming that tile and the status 404, and is marked
-  failed
+- **WHEN** the server answers a selected tile with 404
+- **THEN** the page shows an error naming that tile and the status 404 and is marked failed
 
 #### Scenario: Index without city tiles
 
-- **WHEN** a `set.json` without a city part is opened
-- **THEN** the page shows an error saying that the set has no city tiles and naming
-  `citybake bake`, and is marked failed
+- **WHEN** a set.json without a city part is opened
+- **THEN** the page fails with an error naming the set and the city bake command
 
 #### Scenario: Dropped index
 
-- **WHEN** a `set.json` is dropped onto the folder list
-- **THEN** the page shows an error saying that a tile set is opened by its link, and is
-  marked failed
+- **WHEN** a set.json is dropped onto the folder list
+- **THEN** the page shows an error saying that a tile set is opened by its link and is marked failed
 
 ### Requirement: Tiles placed by one translation
 
@@ -1207,21 +1210,17 @@ features takes.
 
 ### Requirement: Buildings by 2 km squares
 
-Buildings SHALL be drawn in one mesh per square of 2 000 m counted from the system's
-origin, holding the buildings whose bounding-box centre, half the sum of their extremes
-rounded down in units, lies in it, for a set and for any file alike. A building SHALL be
-drawn whole and once, from the one tile that holds it, also where it reaches into another
-tile.
+The viewer SHALL group buildings by the square of 2 000 m counted from the system's origin that holds their bounding-box centre, half the sum of their extremes rounded down in units. It SHALL combine the squares in deterministic order into one indexed building draw per pass. A building SHALL appear once with no cuts at tile boundaries.
 
 #### Scenario: Building past its tile
 
-- **WHEN** a building of tile (0, 0) reaches 120 m into tile (1, 0) and both are loaded
-- **THEN** it is drawn whole, once, with no wall or roof cut at the border
+- **WHEN** a building reaches into an adjacent tile and both are loaded
+- **THEN** the building is drawn once and its wall and roof remain intact
 
 #### Scenario: Same building meshes
 
 - **WHEN** the buildings of Tokyo's set and of its joined file are built
-- **THEN** both give the same meshes with the same vertices in the same order
+- **THEN** both have the same full geometry and vertex order
 
 ### Requirement: Pieces of a cut line joined
 
@@ -1255,8 +1254,8 @@ two parts of one line.
 - **WHEN** a baked set loaded whole and its joined file are printed by
   `node viewer/tools/dump.mjs --merged`
 - **THEN** their segment, water line and wall layers, their buildings, road points and
-  trees are equal feature by feature, as `tests/test_viewer_sets.py` checks for every set
-  in `data/baked/`
+  trees are equal feature by feature, as the test suite checks for a baked case and for
+  every set in `data/baked/`
 
 ### Requirement: Joined pieces drawn as one line
 
@@ -1491,22 +1490,22 @@ holding the grid's `set.json`, each strip folder SHALL be listed so, linking wit
 
 ### Requirement: Ground meshes of a tile set
 
-With terrain on a tile set, the ground SHALL be one mesh per terrain tile over its
-square, built as "Ground from the terrain grid" says; `?terrainstep=` SHALL also divide the
-tile edge, and a mesh's points on a shared border SHALL have the same positions and heights
-in the scene, bit for bit, as the neighbour's.
+The viewer SHALL build terrain only over loaded tiles as specified in "Ground from the terrain grid". It SHALL batch their ranges in one ground mesh with bit-identical coordinates and heights on shared borders. The terrain step SHALL divide the tile edge.
 
 #### Scenario: No crack at a tile edge
 
-- **WHEN** the ground meshes of two neighbouring terrain tiles are built
-- **THEN** every point of one on their shared border has the position and height of the
-  neighbour's point there, and no gap opens between them in any view
+- **WHEN** neighbouring terrain ranges are batched
+- **THEN** the border vertices coincide and no gap is visible
+
+#### Scenario: Sparse tile set
+
+- **WHEN** the loaded tiles leave a hole
+- **THEN** the batch contains no ground faces for the missing tile
 
 #### Scenario: Step that does not divide the tile
 
 - **WHEN** a set of 1 000 m tiles is opened with `?terrain=1&terrainstep=30`
-- **THEN** the page shows an error naming `terrainstep` and the tile edge, and marks itself
-  failed
+- **THEN** the page shows an error naming the step and tile edge and marks itself failed
 
 ### Requirement: Terrain tile must belong to its city tile
 
@@ -1653,7 +1652,7 @@ cover the back button, the counters or the switches.
 
 #### Scenario: Map under the standard server
 
-- **WHEN** Tokyo is shown under `python -m http.server`
+- **WHEN** Tokyo is shown under a static file server without `/api/`
 - **THEN** no "New area here" button is drawn, and the page looks as before this change
 
 ### Requirement: Terrain file answers its city file's anchors
@@ -1797,3 +1796,144 @@ SHALL show an error naming the tile and the field, draw nothing, and mark itself
 #### Scenario: Damaged tile
 - **WHEN** one byte of a tile's data is changed after the bake
 - **THEN** the page shows an error naming that tile, and is marked failed
+
+### Requirement: Rendering a stationary map
+The Three.js viewer SHALL avoid submitting repeated unchanged frames while idle and SHALL redraw after camera movement, changes of visible layers, tile replacement, and resize.
+
+#### Scenario: Resume after idle
+- **WHEN** the camera remains still and then the user moves it
+- **THEN** the completed scene stays visible without repeated draws and the next view is rendered with updated counters
+
+### Requirement: City lighting and optional shadows
+The viewer SHALL use a warm sun, cool sky, more distinct water and vegetation, and fog whose near and far limits follow the camera distance. The viewer SHALL keep shadows disabled by default and allow a URL and an interactive switch to enable shadows without altering the dataset. The shadow map SHALL be reused between camera frames within its coverage, updated on scene changes and released on disabling.
+
+#### Scenario: Default render
+- **WHEN** a map is opened without shadow options
+- **THEN** the new palette, lighting and fog are visible and no shadow texture is allocated
+
+#### Scenario: Shadows over a moving window
+- **WHEN** a user enables shadows and moves onto a new group of tiles
+- **THEN** the current solids cast shadows on the visible ground and the new meshes retain the palette
+
+#### Scenario: Disable shadows
+- **WHEN** a user disables shadows
+- **THEN** the same camera and map remain visible, the shadow pass stops and the shadow target is released
+
+### Requirement: Optional viewer movement
+The viewer SHALL provide an explicit smooth flyover and an assembly animation for loaded flat tile sets. Each action SHALL stop on completion, a stop request or navigation input. The viewer SHALL preserve the initial camera and stationary rendering until the user requests motion. Still captures SHALL omit the new controls.
+
+#### Scenario: Assembly
+- **WHEN** assembly is requested on a flat tile set
+- **THEN** the loaded tile meshes move together before normal merged rendering resumes
+
+#### Scenario: Interrupt flight
+- **WHEN** the user takes control during a flight
+- **THEN** camera navigation resumes from the current pose and automatic motion stops
+
+### Requirement: Optional landscape styling
+The viewer SHALL allow independent control of terrain shading, water detail, and tree instances through the interactive view and its URL. The additional terrain and water shading SHALL default to off. The viewer SHALL preserve the geometry, layers, camera and on-demand rendering when styles change.
+
+#### Scenario: Mountain relief
+- **WHEN** relief detail is selected on terrain with green polygons
+- **THEN** rock, vegetation and high-altitude colours follow the surface consistently across ground and vegetation meshes
+
+#### Scenario: River shading
+- **WHEN** water detail is enabled without shadows
+- **THEN** visible water areas and lines have view-dependent highlights with no continuous drawing at rest
+
+#### Scenario: Reduced rendering cost
+- **WHEN** tree instances and new shading are disabled
+- **THEN** the map uses the ordinary flat materials and skips instance construction on load and window changes
+
+#### Scenario: Replacing a window
+- **WHEN** navigation loads new map tiles
+- **THEN** the chosen styles and tree visibility apply to the replacement meshes
+
+### Requirement: Conservative visibility within draws
+
+The viewer SHALL exclude out-of-view groups of trees, piers and large indexed layers from ordinary camera submissions without changing tree placement or removing visible geometry. The retained primitives SHALL preserve the drawing order of overlapping flat layers. Shadow updates SHALL include casters outside the visible camera that can affect the shadow projection.
+
+#### Scenario: Forest close-up
+
+- **WHEN** the camera frames a small part of a large forest
+- **THEN** fewer instances than the loaded tree count are submitted in a single instanced tree draw and the visible trees keep their original shapes and positions
+
+#### Scenario: Camera and class changes
+
+- **WHEN** a user moves, hides a road class and then restores it
+- **THEN** the camera sees the currently enabled ribbons and piers, including previously culled groups
+
+#### Scenario: Shadows from the edge
+
+- **WHEN** shadows are updated with an off-screen caster in the shadow volume
+- **THEN** its shadow is retained on the visible map
+
+### Requirement: Batched tile assembly
+
+The viewer SHALL retain independent motion for loaded tiles and use grouped submissions for compatible moving surfaces on browsers with WEBGL_multi_draw. It SHALL release temporary buffers at completion or cancellation and retain individual tile rendering on browsers without the extension.
+
+#### Scenario: Finishing assembly
+
+- **WHEN** an assembly finishes or is interrupted
+- **THEN** the temporary batches are released and the ordinary merged map returns
+
+### Requirement: Ordered road and terrain submissions
+
+The viewer SHALL limit index updates and overdraw in large road and draped surface layers while preserving the order of visible triangles, their coordinates, class filters and stencil coverage. Unchanged selections SHALL reuse the active index buffer. Changes in camera or light visibility SHALL restore needed ranges.
+
+#### Scenario: Overlapping classes
+
+- **WHEN** a user hides and restores a road class while moving over terrain
+- **THEN** the enabled ribbons, faces and bridge geometry return in the same order as in the source mesh
+
+#### Scenario: Moving across a terrain edge
+
+- **WHEN** a triangle crosses the edge of a visible region
+- **THEN** the viewer retains it if its bounds intersect the camera or a relevant shadow refresh volume
+
+### Requirement: Terrain shading with bounded height
+
+The viewer SHALL avoid redundant work for low terrain where height-dependent shader contributions are known to vanish. It SHALL preserve slope shading, hill colours, the general mountain path and independent relief and shadow switches.
+
+#### Scenario: Changing terrain
+
+- **WHEN** moving from low terrain to a window that can include high mountains
+- **THEN** the current surface selects the appropriate shading with no stale lowland program or pattern shift
+
+#### Scenario: Lowland shadows
+
+- **WHEN** relief is enabled with shadows on or off
+- **THEN** the lowland path keeps its surface appearance and only the requested shadow state is used
+
+#### Scenario: Returning to a cached program
+
+- **WHEN** a user switches relief off and back on at the same pose
+- **THEN** the viewer releases the disabled texture and restores the same shading as on initial display
+
+### Requirement: Ordered and checked startup
+
+The viewer SHALL read the required columns of a city row group together and retain metadata, checksum, type and geometry checks. The merged layers SHALL retain coordinates, ordering, attributes and seams when translating during the first copy and comparing leading coordinates first.
+
+#### Scenario: Partial or damaged group
+
+- **WHEN** a city group fails its column or integrity checks
+- **THEN** the read rejects without returning a partial city or leaving an unhandled sibling rejection
+
+#### Scenario: Equal first vertex
+
+- **WHEN** two translated features start at the same point
+- **THEN** the remaining coordinates, parts, kinds and columns still determine their order
+
+### Requirement: On-demand tunnel overlay
+
+The viewer SHALL defer constructing hidden tunnel ribbons and their terrain cuts until the overlay is first enabled on a map. It SHALL use the current road and rail filters, reuse the geometry for later toggles and honour the URL on initial and replacement maps.
+
+#### Scenario: First reveal
+
+- **WHEN** a user hides a road class and then enables tunnels
+- **THEN** only enabled classes are visible and restoring the class restores its tunnel ribbons
+
+#### Scenario: Requested at load
+
+- **WHEN** tunnels are enabled by the link or the loaded tile window changes with tunnels enabled
+- **THEN** the first displayed frame of the new map includes the enabled tunnels

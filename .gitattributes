@@ -12,3 +12,4 @@
 *.zip binary
 *.parquet binary
 *.cmap binary
+*.bin binary

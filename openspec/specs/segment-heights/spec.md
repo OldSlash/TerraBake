@@ -291,3 +291,22 @@ humps of its own crossings that reach it, levels settled from the lowest up.
 - **WHEN** a level-1 footbridge, 6.5 m high, crosses a level-0 railway
 - **THEN** it is 6.6 m high at the crossing (6.0 m clearance over rail plus 0.6 m
   thickness) and comes back to 6.5 m at 8 % within 1.25 m on each side
+
+### Requirement: Edges along the same line cross
+
+Two kept segments of different levels that share no connector and have edges lying along
+the same line over a stretch SHALL be taken to cross at an end of the stretch each such
+pair of edges shares, the same end on every bake, and "Clearance where lines cross" SHALL
+hold there.
+
+#### Scenario: Road drawn on a railway
+
+- **WHEN** a level-1 road is drawn on the coordinates of a level-0 railway over one edge
+  200 m long, with nodes of its own
+- **THEN** its deck is 7.5 m high at an end of that stretch (6.0 m clearance plus 1.5 m
+  thickness)
+
+#### Scenario: Parallel lines apart
+
+- **WHEN** a level-1 road runs parallel to a level-0 railway 5 m to its side
+- **THEN** the two do not cross and no hump is added

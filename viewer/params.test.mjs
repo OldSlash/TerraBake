@@ -11,7 +11,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const views = JSON.parse(readFileSync(join(here, 'views.json'), 'utf8'))
 
 test('defaults when nothing is given', () => {
-  assert.deepEqual(parseParams(''), { file: null, dir: null, view: null, cam: null, layers: null, colour: 'default', hide: [], tunnels: false, indoor: false, still: false, terrain: null, terrainStep: 20, treeStep: 20, markings: false, set: false, strip: null, window: 10000, tiles: false, bake: false, area: null, anchor: null, run: null })
+  assert.deepEqual(parseParams(''), { file: null, dir: null, view: null, cam: null, layers: null, colour: 'default', hide: [], tunnels: false, indoor: false, still: false, shadows: false, relief: false, water: false, trees: true, terrain: null, terrainStep: 20, treeStep: 20, markings: false, set: false, strip: null, window: 10000, tiles: false, bake: false, area: null, anchor: null, run: null })
 })
 
 test('Addresses of the panel parse and are written back unchanged', () => {
@@ -203,9 +203,9 @@ test('markings on request', () => {
   assert.equal(parseParams('').markings, false)
 })
 
-test('same place as the bake: Tokyo box corners within 1 mm of the Python projection', () => {
+test('same place as the bake: Tokyo box corners within 1 mm of the bake\'s projection', () => {
   const forward = forwardOf({ projection: 'transverse-mercator', ellipsoid: 'WGS84', longitude_of_origin: 139.753, latitude_of_origin: 35.685, scale_factor: 1 })
-  // printed by citybake.projection.TransverseMercator(139.753, 35.685) on 2026-11-25
+  // the bake's transverse Mercator of origin (139.753, 35.685), recorded on 2026-11-25
   const corners = [
     [139.6978, 35.6399, -4999.563805830056, -5002.565967897885],
     [139.8082, 35.6399, 4999.563805832629, -5002.565967897885],

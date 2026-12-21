@@ -16,7 +16,8 @@ panel, and `?bake=1` SHALL show a message that baking needs `citybake serve`.
 
 #### Scenario: Served by the standard server
 
-- **WHEN** the repository is served by `python -m http.server` and the viewer is opened
+- **WHEN** the repository is served by a static file server without `/api/` and the viewer
+  is opened
 - **THEN** the folder list shows no bake button, and `?bake=1` shows the message naming
   `citybake serve`
 
@@ -338,3 +339,51 @@ rule's, the rule's zoom.
 - **WHEN** Boston is checked with `cell_m` 1 m and the providers' text gives `zoom = 15`
 - **THEN** the panel shows zoom 15 set by hand beside the terrain fetch step and that the
   rule gives 16, and the run can start
+
+### Requirement: Quick point bake
+The panel SHALL put the map, selection summary and bake action ahead of advanced controls. After the user picks a valid new point, one press of the bake action SHALL check, name, save and queue the area with the shipped defaults or edited settings. It SHALL report invalid inputs and require confirmation before replacing outputs.
+
+#### Scenario: Fresh selection
+- **WHEN** a user clicks the map and immediately presses Bake without naming an area
+- **THEN** one run appears with the selected anchor, default rectangle and default steps
+
+#### Scenario: Custom settings
+- **WHEN** the user changes dimensions or steps before baking
+- **THEN** the submitted run uses those changes and remains accessible in history
+
+### Requirement: Paint world tiles
+When the native service offers world mode the panel SHALL show its grid at usable zoom, distinguish selected, queued, active and published tiles, and support clicking, painting, erasing and clearing. It SHALL let the user explicitly rebake published cells, track the run, and open results.
+
+#### Scenario: Paint across cells
+- **WHEN** a stroke goes across adjacent squares and back over one, then the user erases another
+- **THEN** only the remaining distinct squares are submitted
+
+#### Scenario: Follow a rebake
+- **WHEN** a user selects a published square and confirms replacement
+- **THEN** the map distinguishes the active bake from earlier output and shows published coverage again after reopening
+
+### Requirement: World overview editing
+The panel SHALL start world mode with the default land selection. It SHALL allow filling the whole Earth, clearing, restoring the preset, painting or erasing continuous regions with a resizable brush, and editing individual tiles at detail scale. Selection operations SHALL preserve the camera. The user SHALL be able to set the tile edge independently of the brush width.
+
+#### Scenario: Overview stroke
+- **WHEN** the operator clears and paints a broad area with the world in view
+- **THEN** the stroke visibly selects that area at the same zoom and centre and is retained on zooming in
+
+#### Scenario: Subtract a region
+- **WHEN** the operator fills the whole Earth and uses the eraser
+- **THEN** the erased region is visibly omitted and the rest stays selected
+
+#### Scenario: Change physical size
+- **WHEN** the operator changes tile size
+- **THEN** the indicated grid and bake request use the selected physical edge and the overview selection is retained
+
+### Requirement: Interactive map redraw
+The panel SHALL reuse unchanged base geography during selection updates, keep the map and selection aligned during pan and zoom, and restore the correct full-detail view after navigation. An older result SHALL NOT move the camera or replace a newer settled view.
+
+#### Scenario: Paint without rebuilding geography
+- **WHEN** the user drags a brush across a loaded map at a fixed scale
+- **THEN** the stroke appears continuously without replaying the underlying geographic paths
+
+#### Scenario: Navigate while detail is loading
+- **WHEN** the user zooms and pans again before the fine map is ready
+- **THEN** input continues to update the camera and the map settles at the last chosen position and scale

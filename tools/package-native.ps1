@@ -1,0 +1,101 @@
+# Stage the Windows x64 plugin with its DuckDB library.
+param([string]$Output = "dist/citybake", [switch]$Desktop, [switch]$Reader)
+$ErrorActionPreference = "Stop"
+if ($Reader -and $Desktop) {throw "Choose one package"}
+if ($Reader -and !$PSBoundParameters.ContainsKey("Output")) {$Output="dist/reader"}
+New-Item -Force -ItemType Directory $Output | Out-Null
+if ($Reader) {
+    # The reader builds into its own folder: in target/ its crates clash with the baker's.
+    $files=@("reader/target/release/worldmaps_reader.dll","reader/worldmaps_reader.h","reader/README.md","LICENSE","DATA-LICENSE.md")
+    if (Test-Path native/unity/MapReader.cs) {$files+="native/unity/MapReader.cs"}
+    Copy-Item -LiteralPath $files -Destination $Output
+    New-Item -Force -ItemType Directory "$Output/licenses" | Out-Null
+} else {
+$product = if ($Desktop) {
+    @("target/release/worldmaps_client.dll")
+} else {
+    @("target/release/citybake_native.dll", "target/release/citybake.exe",
+        "native/citybake.h", "native/unity/CityBake.cs", "native/USAGE.md")
+}
+foreach ($file in @($product) + @("bake.toml", "terrain.toml",
+    "fetch.toml", "basemap.toml", "world.toml", ".tools/duckdb/duckdb.dll",
+    "LICENSE", "THIRD-PARTY-NOTICES.md", "DATA-LICENSE.md")) {
+    Copy-Item -LiteralPath $file -Destination $Output
+}
+New-Item -ItemType Directory -Force "$Output/licenses" | Out-Null
+Copy-Item -LiteralPath ".tools/duckdb/DUCKDB-LICENSE.txt" -Destination "$Output/licenses"
+# The licences of the third-party code compiled into duckdb.dll, one folder per component.
+if (!(Test-Path -LiteralPath ".tools/duckdb/licenses")) { throw "Run tools/get-native-deps.ps1 first" }
+New-Item -ItemType Directory -Force "$Output/licenses/duckdb" | Out-Null
+Copy-Item -Path ".tools/duckdb/licenses/*" -Recurse -Force -Destination "$Output/licenses/duckdb"
+foreach ($folder in @("areas", "viewer")) {
+    foreach ($name in (git ls-files -- $folder)) {
+        if ($name -match '\.test\.mjs$|^viewer/tools/') { continue }
+        $file = Join-Path $Output $name
+        New-Item -ItemType Directory -Force (Split-Path -Parent $file) | Out-Null
+        Copy-Item -LiteralPath $name -Destination $file
+    }
+}
+}
+# Include notices from exactly the packages resolved for this target. This
+# includes build dependencies, so a source rebuild has the same inventory.
+$manifest = if ($Reader) { "reader/Cargo.toml" } elseif ($Desktop) { "client/Cargo.toml" } else { "Cargo.toml" }
+$metadata = cargo metadata --manifest-path $manifest --locked --offline --format-version 1 --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json
+if ($LASTEXITCODE) { throw "Cargo metadata failed. Build the release first." }
+$packages = $metadata.packages | Where-Object source | Sort-Object name, version
+# Verify runtime crates separately from build tools such as procedural macros.
+# Accept an OR choice when at least one option is on the project list. For
+# compound or unfamiliar expressions, require explicit review before staging.
+$runtime = cargo tree --manifest-path $manifest --locked --offline --target x86_64-pc-windows-msvc --prefix none --edges normal,no-proc-macro --format "{p}"
+if ($LASTEXITCODE) { throw "Cannot inspect runtime dependencies" }
+$allowed = @('MIT', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', '0BSD', 'ISC', 'Zlib', 'CC0-1.0', 'PSF-2.0', 'MIT-CMU')
+foreach ($crate in ($runtime | Sort-Object -Unique)) {
+    if ($crate -notmatch '^([^ ]+) v([^ ]+)') { throw "Cannot parse crate $crate" }
+    $name = $Matches[1]
+    $version = $Matches[2]
+    if ($name -in 'citybake-native', 'worldmaps-client', 'worldmaps-reader') { continue }
+    $record = $packages | Where-Object { $_.name -eq $name -and $_.version -eq $version }
+    if (!$record -or !$record.license) { throw "Missing licence for $crate" }
+    foreach ($part in ($record.license -split ' AND ')) {
+        if (!(($part -split ' OR |/') | Where-Object { $allowed -contains $_ })) {
+            throw "Review runtime dependency $crate ($($record.license))"
+        }
+    }
+}
+$packages | Select-Object name, version, license, repository | ConvertTo-Json |
+    Set-Content -LiteralPath "$Output/licenses/crates.json" -Encoding UTF8
+foreach ($p in $packages) {
+    $folder = Split-Path $p.manifest_path
+    $dest = "$Output/licenses/$($p.name)-$($p.version)"
+    New-Item -ItemType Directory -Force $dest | Out-Null
+    $texts = Get-ChildItem -LiteralPath $folder -File |
+        Where-Object Name -Match '^(NOTICE|LICEN[SC]E|COPYING|COPYRIGHT)'
+    if ($p.name -eq 'flatbuffers') {
+        # The published crate puts its Apache-2.0 notice in the source header.
+        $arrow = $packages | Where-Object name -EQ 'arrow-array' | Select-Object -First 1
+        Copy-Item -LiteralPath "$(Split-Path $arrow.manifest_path)/LICENSE.txt" -Destination $dest
+        Get-Content -LiteralPath "$folder/src/lib.rs" -TotalCount 15 |
+            Set-Content -LiteralPath "$dest/NOTICE.txt"
+    } elseif ($p.name -in 'webview2-com','webview2-com-sys','webview2-com-macros' -and !$texts) {
+        # The registry tarballs omit the repository-level notice. Its bytes match
+        # both revisions recorded in these packages' .cargo_vcs_info.json.
+        Copy-Item -LiteralPath 'client/webview2-rs-LICENSE.txt' -Destination $dest
+    } elseif ($p.name -in 'geo','i_overlay','i_key_sort','rstar' -and !$texts) {
+        # The registry tarballs hold no licence file. geo takes those of geo-types, from the
+        # same repository; i_key_sort (MIT) the MIT text of i_float, from the same author and
+        # organisation; i_overlay and rstar, offered under MIT or Apache-2.0, the Apache-2.0
+        # text, which names no holder.
+        $source = switch ($p.name) {
+            'geo' { @('geo-types', 'LICENSE-MIT', 'LICENSE-APACHE') }
+            'i_key_sort' { @('i_float', 'LICENSE') }
+            default { @('geo-types', 'LICENSE-APACHE') }
+        }
+        $from = $packages | Where-Object name -EQ $source[0] | Select-Object -First 1
+        foreach ($name in $source[1..($source.Count - 1)]) {
+            Copy-Item -LiteralPath "$(Split-Path $from.manifest_path)/$name" -Destination $dest
+        }
+    } elseif (!$texts) {
+        throw "Missing license files for $($p.name)"
+    }
+    foreach ($file in $texts) { Copy-Item -LiteralPath $file.FullName -Destination $dest }
+}

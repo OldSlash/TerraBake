@@ -1,0 +1,58 @@
+citymap-dump 0
+header attribution "© Example contributors"
+header block_m 2000
+header block_min.0 -1
+header block_min.1 -1
+header blocks_x 2
+header box.0 10
+header box.1 50
+header box.2 f64:4024333333333333
+header box.3 f64:40490ccccccccccd
+header extent_m.0 -1000
+header extent_m.1 -1000
+header extent_m.2 1000
+header extent_m.3 1000
+header format "citymap"
+header format_version 0
+header layers.buildings 1
+header license "ODbL-1.0"
+header release "2099-01-01.0"
+header row_groups.0.block 0
+header row_groups.0.crc32 3757063688
+header row_groups.0.layer 1
+header row_groups.0.length 318
+header row_groups.0.rows 1
+header row_groups.0.start 4
+header row_groups.1.block 1
+header row_groups.1.crc32 424968199
+header row_groups.1.layer 1
+header row_groups.1.length 246
+header row_groups.1.rows 0
+header row_groups.1.start 322
+header row_groups.2.block 2
+header row_groups.2.crc32 3795831175
+header row_groups.2.layer 1
+header row_groups.2.length 315
+header row_groups.2.rows 1
+header row_groups.2.start 568
+header settings.zstd_level 19
+header system.ellipsoid "WGS84"
+header system.latitude_of_origin 50
+header system.longitude_of_origin 10
+header system.projection "transverse-mercator"
+header system.scale_factor 1
+header tool.name "citybake"
+header tool.version "0.1.0"
+header unit_m f64:3fb999999999999a
+layer buildings 1 2
+feature 0 block 0 kind 1
+part outer 4
+vertex -300 -200
+vertex -200 -200
+vertex -200 -100
+vertex -300 -100
+feature 1 block 2 kind 2
+part outer 3
+vertex -100 -300
+vertex 0 -300
+vertex -50 -220

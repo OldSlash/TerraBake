@@ -49,20 +49,6 @@ files, and SHALL show the form of the credit line.
 - **WHEN** `README.md` is read
 - **THEN** both licences and the credit line form are given near the top
 
-### Requirement: Third-party notices
-
-`THIRD-PARTY-NOTICES.md` SHALL list every runtime dependency and every bundled component
-with its licence. For GEOS, under LGPL-2.1, it SHALL state what is owed whenever GEOS is
-handed on with the tool.
-
-#### Scenario: GEOS duties stated
-
-- **WHEN** the notices are read
-- **THEN** GEOS is listed with LGPL-2.1, and the duties are stated: the licence text goes
-  with it, its version and the place of its source are named, it stays a separate
-  library file that can be replaced, and the terms given to the receiver allow changing
-  the work for their own use and reverse engineering to debug such changes
-
 ### Requirement: Licence fields built from the data
 
 The bake SHALL set every city file's licence to `ODbL-1.0` and build its attribution line
@@ -235,3 +221,23 @@ be written without reading a tile of another bake.
 #### Scenario: Either order
 - **WHEN** two areas are baked into an empty grid folder in one order and in the other
 - **THEN** both notices have the same SHA-256
+
+### Requirement: Notices of every bundled component
+
+`THIRD-PARTY-NOTICES.md` SHALL list every runtime dependency and every bundled component
+with its licence, the third-party code compiled into a bundled library file included, and
+every package SHALL hold the licence texts of what it bundles. No component SHALL be offered
+only under a copyleft licence.
+
+#### Scenario: Every component of the packages listed
+
+- **WHEN** the notices are read
+- **THEN** every runtime crate and every library file of the packages is listed with its
+  licence, and none is offered only under LGPL, GPL, MPL or another copyleft licence
+
+#### Scenario: Code inside DuckDB
+
+- **WHEN** the baker's package is staged and its `licenses/` folder and the notices are read
+- **THEN** every third-party component compiled into `duckdb.dll` is named with its licence,
+  and the package holds that licence's text as DuckDB's source gives it at the version the
+  package holds

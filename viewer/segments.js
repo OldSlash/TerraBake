@@ -291,6 +291,7 @@ function modeOf (h0, h1) {
  * bodies, openings, ghosts, piers, counts }, buffers packed as { positions, colours,
  * index, cls, triangles } (`level` also with `pulls`, metres per vertex), piers as
  * { x, y, angle, height, bottom, along, across, cls } in metres (y north).
+ * Reading ghosts for the first time builds the optional tunnel strips.
  */
 export function segmentGeometry (layer, features, unit, options = {}) {
   const showIndoor = Boolean(options.showIndoor)
@@ -303,7 +304,7 @@ export function segmentGeometry (layer, features, unit, options = {}) {
   const bodies = newBuffer()
   bodies.lift = true
   const openings = newBuffer()
-  const ghosts = newBuffer()
+  const tunnels = []
   const candidates = []
   for (const f of features) {
     const style = segmentStyle(layer.kind[f], layer.columns.class ? layer.columns.class[f] : 0)
@@ -342,6 +343,13 @@ export function segmentGeometry (layer, features, unit, options = {}) {
         while (last + 1 < b - 1 && same(last + 1, s, md)) last++
         // edges e..last, vertices e..last+1
         const half = halfWidth(style, s, oneway)
+        if (s.tunnel) {
+          // Keep the part's original miters at the joins with adjacent stretches.
+          tunnels.push({ xs, ys, m, start: e - a, end: last + 1 - a, half, colour: style.colour, cls })
+          counts.tunnels++
+          e = last + 1
+          continue
+        }
         const points = []
         for (let v = e; v <= last + 1; v++) {
           const i = v - a
@@ -349,10 +357,7 @@ export function segmentGeometry (layer, features, unit, options = {}) {
         }
         const sx = xs.slice(e - a, last + 2 - a)
         const sy = ys.slice(e - a, last + 2 - a)
-        if (s.tunnel) {
-          counts.tunnels++
-          strip(ghosts, points, style.colour, cls, () => 0)
-        } else if (hidden(e)) {
+        if (hidden(e)) {
           counts.enclosed++
         } else if (s.enclosed) {
           counts.stretches++
@@ -409,7 +414,25 @@ export function segmentGeometry (layer, features, unit, options = {}) {
   }
   const piers = placePiers(candidates, groundStretches, unit, options.groundAt || null)
   counts.piers = piers.length
-  return { classes, ground: pack(ground), level: pack(level), bodies: pack(bodies), openings: pack(openings), ghosts: pack(ghosts), piers, counts }
+  let ghosts
+  return {
+    classes, ground: pack(ground), level: pack(level), bodies: pack(bodies), openings: pack(openings), piers, counts,
+    get ghosts () {
+      if (!ghosts) {
+        const buffer = newBuffer()
+        for (const { xs, ys, m, start, end, half, colour, cls } of tunnels) {
+          const points = []
+          for (let i = start; i <= end; i++) {
+            points.push({ x: xs[i], z: -ys[i], y: 0, ox: m[i].x * half * m[i].scale, oz: -m[i].y * half * m[i].scale })
+          }
+          strip(buffer, points, colour, cls)
+        }
+        ghosts = pack(buffer)
+        tunnels.length = 0
+      }
+      return ghosts
+    }
+  }
 }
 
 /**
@@ -510,13 +533,24 @@ export function pack (buffer) {
 
 /** The index of the triangles whose class is not switched off, in their order. */
 export function visibleIndex (packed, hidden) {
-  if (!hidden.size) return packed.index
-  const out = []
-  for (let t = 0; t < packed.cls.length; t++) {
-    if (hidden.has(packed.cls[t])) continue
-    out.push(packed.index[3 * t], packed.index[3 * t + 1], packed.index[3 * t + 2])
+  const { cls, index } = packed
+  if (!hidden.size) return index
+  // Classes are Uint16. Count first so even a large road layer needs only
+  // one correctly sized typed buffer, without a growing JS number array.
+  const skip = new Uint8Array(65536)
+  for (const id of hidden) skip[id] = 1
+  let excluded = 0
+  for (let t = 0; t < cls.length; t++) excluded += skip[cls[t]]
+  if (!excluded) return index
+  const out = new Uint32Array(index.length - 3 * excluded)
+  let cursor = 0
+  for (let t = 0; t < cls.length; t++) {
+    if (skip[cls[t]]) continue
+    out[cursor++] = index[3 * t]
+    out[cursor++] = index[3 * t + 1]
+    out[cursor++] = index[3 * t + 2]
   }
-  return new Uint32Array(out)
+  return out
 }
 
 /** The numbers of the classes that a set of names (class names, or road and rail) hides. */

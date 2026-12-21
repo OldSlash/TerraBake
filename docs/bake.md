@@ -1,7 +1,7 @@
 # The bake
 
-`citybake bake` reads, `citybake.pipeline.bake_chunk` transforms one chunk of tiles,
-`citymap` encodes each tile; the library reads no file. Every bake works by tiles; one file
+`citybake bake` reads (`native/raw.rs`), `native/pipeline.rs` transforms one chunk of tiles
+and encodes each tile (`native/codec.rs`). Every bake works by tiles; one file
 of an area exists only as the join of its tiles ([join.md](join.md)). So every area has one
 bake path whose memory per chunk does not grow with the area; a bake of one file beside the
 tiles would differ from them at the area's edge (heights set with and without the network
@@ -11,21 +11,18 @@ tiles cut and place features in [tiles.md](tiles.md).
 
 ## Layers and tiles
 
-- **Layer registry** (`citybake.layers.LAYERS`). A layer module declares `NAME`, `CODE`,
-  `RAW_TYPE`, `COLUMNS` (the raw columns it reads), `DROP_REASONS` and
-  `bake(raw, projection, settings, timer) -> LayerOutput`; a module reading several raw types
-  declares `RAW_TYPES` and `COLUMNS_BY_TYPE` too (`raw_types`, `columns_of`). The pipeline,
-  the input checks, `--layers` and the report iterate over the registry: a new layer is a
-  new module and one entry there, not an edit to shared code. With no `--layers`, every
-  layer is baked, the infrastructure layer only when the settings choose types
-  (`default_layers`). Its columns in the city file are declared in
-  `citymap.schema.LAYER_COLUMNS` and in `viewer/reader.js`.
+- **Layer registry** (`LAYERS` of the reader, by layer code): each layer's raw types and
+  columns, its rules (`native/raw.rs`) and the reasons it drops a row (`REASONS` of
+  `native/report.rs`). The pipeline, the input checks, `--layers` and the report iterate
+  over the layer codes. With no `--layers`, every layer is baked, the infrastructure layer
+  only when the settings choose types. Its columns in the city file are declared in the
+  codec of the reader and the writer and in `viewer/reader.js`.
 - **The area and its tiles**: the outline comes from the area file (`--areas-dir`, `areas/`
   by default), else from the outline the fetch recorded in its manifest, else from the
   fetched box. Every tile that meets the outline is baked whole, by the rules of `tile-grid`
   ([tiles.md](tiles.md)): in point mode the tiles of the anchor (`[tiles] size_m`, 1 000 m by
   default), in grid mode the tiles of each strip of 1° the outline reaches
-  (`citybake_cli.areas.area_tiles`). No feature is cut at the outline, and the layers give
+  (`native/grid.rs`). No feature is cut at the outline, and the layers give
   whole features without clipping them to the area: a tile's content depends on its square,
   the fetch and the settings alone.
 - **Checks before reading**: the input checks of the manifest; the fetched box must hold
@@ -43,7 +40,7 @@ tiles cut and place features in [tiles.md](tiles.md).
 
 ## Chunks
 
-- **Chunks** (`citybake_cli.warning.area_chunks`, `chunks_of`, `runs`): on each axis the
+- **Chunks** (`chunks` of `native/pipeline.rs`): on each axis the
   range of the area's tiles (per strip in grid mode) is split into the fewest runs of at most
   `[tiles] chunk` tiles (8 by default), longer runs first and differing by at most one tile;
   a chunk is a run of columns by a run of rows and holds the area's tiles in it, and a run
@@ -53,28 +50,18 @@ tiles cut and place features in [tiles.md](tiles.md).
   100 km² of network, as four chunks counted from the origin 256 km²). Chunks are taken one
   after the other, strips from west to east, rows of chunks from south to north, each row
   from west to east.
-- **Chunks in parallel** (`citybake bake --workers N`, default 1): with N above 1 a pool of
-  N `spawn` processes (the start method of every system, so that Windows and Linux behave
-  alike) bakes the chunks, handed out in baking order: each worker reads its chunk, bakes
-  it and encodes its tiles (`citybake_cli.tile_bake.work_chunk`); the main process takes the
-  results in baking order (a result that arrives early waits), writes the tiles and keeps
-  the books, so the report, `set.json` and notice are those of one process. What a chunk gives
-  for the report crosses the process boundary as data: each layer's figures of a subset of
-  its features are a top-level function and the per-feature arrays it reads
-  (`citybake.layers.base.Figures`), not a closure. A failure in a worker stops the pool,
-  names the chunk and leaves the set as it was. Each worker holds one chunk, so the memory
-  is about N chunk peaks, and N is chosen per run for that reason; the report gives
-  `workers` and every worker's peaks under `memory`, and each chunk entry its worker's.
-  Measured on this machine with `experiments/parallel-bench/`: the 100 × 100 km Bangkok
-  set's chunks in 394.7 s by one process, 206.6 s by 2, 116.3 s by 4 and 68.2 s by 8
-  (5.8 times faster), every tile and side file the same; each worker peaked at 0.9 to
-  1.2 GB working set.
+- **Chunks in parallel** (`citybake bake --workers N`, default 1): the chunks are taken N at
+  a time in baking order, each read and transformed on a thread of its own; their results
+  are taken in baking order, and their tiles encoded in parallel and written, so the report,
+  `set.json` and notice are those of one bake. A failure in a chunk stops the bake, names
+  the chunk and leaves the set as it was. Each chunk in work holds its memory, so the memory
+  is about N chunk peaks, and N is chosen per run for that reason; no file but the report's
+  run figures depends on N.
 - **Memory figures**: the reports always give the process's memory as the operating system
-  counts it ([reports.md](reports.md)); Python's allocations are traced only with
-  `--trace-memory`, since the tracer slowed Tokyo's bake from 37.8 to 131.5 s (measured on
-  this machine) and sees Python's allocator only. It is a flag rather than a setting because
-  `bake.toml` goes into the notice and `set.json`.
-- **What a chunk reads** (`citybake_cli.raw_read.read_region`): segments whose `bbox`
+  counts it ([reports.md](reports.md)); with `--trace-memory` the report also gives the
+  process's peak working set. It is a flag rather than a setting because `bake.toml` goes
+  into the notice and `set.json`.
+- **What a chunk reads** (`native/raw.rs`): segments whose `bbox`
   overlaps the chunk's tiles widened by the margin, every other type whose `bbox` overlaps
   the chunk's tiles (each rectangle widened by 10 m, `READ_PAD_M`, and taken in degrees as
   the fetch takes its region: its outline at points at most 100 m apart through the inverse
@@ -98,7 +85,7 @@ tiles cut and place features in [tiles.md](tiles.md).
   so that a later chunk writing it too does not count its figures again. The per-feature
   values behind medians and percentiles and the listed steep ramps are appended to files in
   the partial folder (`figures/`, one file per leaf of a layer's figure tree: doubles, or one
-  JSON line per entry; `citybake_cli.figure_store.FigureStore`) as each chunk gives them, and
+  JSON line per entry) as each chunk gives them, and
   read back one leaf at a time when the report is finished, every value as given and in the
   order given. After each chunk the report gives the raw rows and whole features still
   waiting (`waiting_rows`, `waiting_features`, in the chunk's `memory`); both are 0 after the
@@ -115,12 +102,12 @@ tiles cut and place features in [tiles.md](tiles.md).
 
 ## Steps
 
-- **Order of steps** (the read, then `citybake.pipeline.STEP_ORDER`), each timed over the
+- **Order of steps** (the read, then the steps of `native/pipeline.rs`), each timed over the
   whole set: read, decode, densify long edges, project, place span boundaries (segments),
   set heights (segments), filter by metric rules (a building's area in projected metres on the whole
   footprint), repair (polygons), then finished whole: simplify, round, clean, validate, wind
   (lines simplified, rounded and cleaned whole; polygons repaired and rounded at full
-  detail, unsimplified; buildings finished); cut (the tile rules of `citybake.tiles`: lines
+  detail, unsimplified; buildings finished); cut (the tile rules of `native/grid.rs` and `native/lines.rs`: lines
   cut at every border, polygons clipped, merged and simplified in each tile with its border
   kept, buildings and points to the tile owning their box centre or point, each tile's
   features sorted by the Morton code of their box centre from the tile's corner, then id,
@@ -159,16 +146,15 @@ tiles cut and place features in [tiles.md](tiles.md).
   anchors only where the lines still meet. A failure removes the partial folder and leaves
   the set or strips as they were.
 - **Seams**: each chunk returns the pieces of its tiles with a cut end off the ground
-  (`citybake.tiles.seams.Piece`, a few numbers each, kept by the main process until the
-  last chunk) and writes its tiles with the anchors of the lines through its own tiles.
-  After the last chunk (`SetBake.complete_seams`, the report's step `seams_after`) all
+  (`SeamRows` of `native/lines.rs`, a few numbers each, kept until the last chunk) and writes its tiles with the anchors of the lines through its own tiles.
+  After the last chunk (the report's step `seams_after`) all
   pieces are resolved together; in grid mode the strip's tiles of other bakes that those
   lines enter are read too (their segment layer only), one after another while a line
-  leaves the pieces read off the ground into a tile the strip holds (`_load_others`), and
+  leaves the pieces read off the ground into a tile the strip holds, and
   only the lines through this bake's tiles are resolved, the other cut ends of those tiles
   kept. A tile whose `cut_anchors` or `anchorless_rows` change gets only its footer written
-  again (`citymap.writer.rewrite_header`: the header's value replaced in the footer's
-  key-value metadata, its length written again, the bytes before the footer kept), which
+  again (`rewrite_header` of `native/codec.rs`: the header's value replaced in the footer's
+  key-value metadata, its length written again, every other byte of the file kept), which
   gives the bytes of the tile written whole with that header; the report's sizes follow. A tile of another bake goes through the partial folder with its new
   header and replaces the strip's when the bake is placed. So a tile's bytes depend only on
   the tiles of the output folder, not on the chunks, the margin, the workers or the order of
@@ -186,7 +172,7 @@ tiles cut and place features in [tiles.md](tiles.md).
   Measured on this machine: Tokyo's 43 tiles that differed between one chunk and four had the
   same bytes before their footer, and rewriting the 100 footers in place and hashing them
   took 0.36 s and 0.34 s.
-- **Tile header**: `citybake.tiles.tile_header`: the unit, the tile edge as `block_m`, the
+- **Tile header** (`native/pipeline.rs`): the unit, the tile edge as `block_m`, the
   grid's `system`, `extent_m` the tile's own square, `box` the box in degrees of its corners,
   `block_min`, `blocks_x`, `tile`, the release, `ODbL-1.0`, the credit line built from the
   tile's own features, the tool, and as `settings` every setting but `[tiles]` and
@@ -202,7 +188,7 @@ from the same or a newer release ([world.md](world.md)). The seams of a whole gr
 are checked with
 
 ```
-python tools/check_seams.py <grid folder> [--json <path>]
+citybake-dev seams <grid folder> [--json <path>]
 ```
 
 which reads only the line layers of each tile, strip by strip, row after row, and exits 1

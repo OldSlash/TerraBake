@@ -6,7 +6,20 @@
 // server's root, or full. Every link written is the folder link with a name appended, so
 // the viewer adds no host, port or path of its own.
 
-import { isSetLink } from './tiles.js'
+import { isSetLink, tilesOfListing } from './tiles.js'
+
+/** The tiles of a set's or a strip's folder, from the folder's listing: the city files it
+ * holds are the tiles. Each tile is then read and checked by the tile loader. */
+export async function discoverTiles (folder, request) {
+  let answer
+  try {
+    answer = await request(folder)
+  } catch {
+    throw new Error(`cannot read the folder ${folder}: the server refused the read or could not be reached`)
+  }
+  if (!answer.ok) throw new Error(`cannot read the folder ${folder}: HTTP ${answer.status}`)
+  return tilesOfListing(readListing(await answer.text()), folder)
+}
 
 export const BUILT_IN_DIR = '../data/baked/'
 export const SETTINGS_FILE = 'viewer/settings.json'
@@ -66,7 +79,7 @@ const LINK = /<a\s[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/gi
 
 /**
  * The folders and maps of a folder listing (an HTML page with one link per entry, as
- * Python's `http.server` writes it): only names directly inside the folder count, not
+ * `citybake serve` and static file servers write it): only names directly inside the folder count, not
  * names that start with a dot; a name ending in `/` is a folder, one ending in
  * `.city.parquet` a map, marked as having terrain when `<name>.terrain.parquet` is listed
  * too. Each sorted by name, each name once. `hasSet` tells that a `set.json` is listed;

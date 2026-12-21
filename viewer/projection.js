@@ -1,5 +1,5 @@
 // The transverse Mercator of a city file's `system` (EPSG method 9807 on WGS84, Krüger's
-// fourth-order series, the formulas of the bake's `citybake.projection`), forward and
+// fourth-order series, the formulas of the bake's projection), forward and
 // inverse, on JavaScript's own Math functions. The viewer uses the forward one to turn a
 // camera target given in degrees (`?cam=`, the named views) into the map's metres, and the
 // inverse one to turn the camera's target back into degrees for the bake panel's "New area

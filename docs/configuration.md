@@ -2,11 +2,10 @@
 
 ## Configuration
 
-- `pyproject.toml`: the distribution, its pinned direct dependencies, and the settings of
-  ruff, pyright and pytest.
-- `requirements-lock.txt`: every installed package with its exact version, written by
-  `pip freeze --exclude-editable`.
-- `licences.toml`: the licence of every package and of the components bundled inside them.
+- `Cargo.toml` and `Cargo.lock` (and those of `reader/` and `client/`): the crates, their
+  direct dependencies and every crate's exact version.
+- `licences.toml`: the allowed licences and the library files the package holds beside the
+  crates.
 - `bake.toml`: the bake settings, written into every city file's header except `[tiles]`
   and `[output]`: `[heights]` (the rules of the segment heights and `reach_m`), `[format]`
   (unit 0.1 m, block edge 2 km, zstd level 1 to 19, 19 by default), `[tolerance_m]` per
@@ -17,7 +16,7 @@
   (forest source and land cover level), `[walls]` (tolerance and the height of each kind),
   `[infrastructure]` (`types`, the infrastructure types to bake, none by default, and
   `tolerance_m`, 0.5 m; the shipped file holds it commented out), `[tiles]`, `[output]`
-  and `[tool].source`. Read by `citybake.settings.BakeSettings.from_mapping`: a key left
+  and `[tool].source`. Read and checked by the baker (`native/panel/config.rs`): a key left
   out takes its default; an unknown key in `[tolerance_m]`, `[heights]`, `[walls]`,
   `[green]`, `[infrastructure]`, `[tiles]` or `[output]` stops the command, naming it, while
   `[format]`, `[buildings]` and `[segments]` pass over unknown keys; a class or type name
@@ -45,23 +44,20 @@
   last pause repeating when there are more retries than pauses) and `[timeouts]`
   (`catalog_s`, `s3_connect_s`, `s3_request_s`; 0 means no limit of our own). Every key may be left out, and without the file the defaults hold; a wrong value
   or an unknown key stops the fetch before any network access.
-- The description of the settings, for programs: every key of `bake.toml`
-  (`citybake.settings.BAKE_SETTINGS`), `fetch.toml` (`citybake_cli.retries.FETCH_SETTINGS`)
-  and `terrain.toml` (`citybake_cli.terrain_settings.TERRAIN_SETTINGS`) as a
-  `SettingInfo`: its place in the file, kind (number, whole number, true or false, one of a
+- The description of the settings, for programs (`native/panel_schema.json`): every key of
+  `bake.toml`, `fetch.toml` and `terrain.toml` with its place in the file, kind (number, whole number, true or false, one of a
   list, a list of names, a table of numbers by name, text, a list of numbers, the providers),
   unit, bounds, choices, the value the checks use when it is left out, whether the checks
   require it, whether it goes into a file's header, and a line of help; the rules that tie
-  keys together as `SettingRule`s with the keys they tie. The options of the five commands
-  that a run can set are described the same way in `citybake_cli.options`. The checks stay
-  the only judges; tests drive every bound and choice through them and read the options'
-  defaults from the parsers. `citybake_cli.setting_paths` names a key across the three
+  keys together with the keys they tie. The options of the five commands that a run can set
+  are described the same way. The checks stay the only judges. `native/panel/config.rs`
+  names a key across the three
   files by a path with the file in front (`bake.tiles.margin_m`; a name of a table of
   numbers one step further, `bake.buildings.class_height_m.tower`), refuses a path no
   description knows (the checks of `[format]`, `[buildings]` and `[segments]` pass over
   unknown keys) and a value of the wrong kind, applies changes and keys left out to the
   parsed files, and gives every key with its value and whether the file gives it.
-- Presets (`citybake_cli.presets`): `data/presets/<name>.toml` holds only what differs
+- Presets (`native/panel/config.rs`): `data/presets/<name>.toml` holds only what differs
   from the shipped files: keys set under the tables `bake`, `fetch` and `terrain` (their
   paths below the file, a name of a table of numbers a key of that table), `unset`, a list
   of paths of keys left out ("every class" is `bake.segments.road_classes` left out, never
@@ -71,14 +67,11 @@
   stays as the shipped file has it, given or left out. A preset is checked when it is saved
   and again when a run uses it. Names are lower-case letters, digits and hyphens. Presets
   are under `data/` and never committed.
-- `citybake_cli.tomlwrite`: the writer of the TOML the project's files use (the standard
-  library only reads TOML): tables, text, true and false, whole numbers, floats by `repr`,
-  lists, inline tables in lists and arrays of tables. Every text written is read back with
-  `tomllib` and compared, kind and value, before it replaces a file.
-- `src/citybake_cli/attribution.toml`: the credit of every source dataset of Overture data
-  ([reports.md](reports.md)); `src/citybake_cli/terrain_sources.toml`: the credit of every
-  elevation source ([terrain.md](terrain.md)). Both ship inside the package and are not
-  settings: a run cannot change them.
+- `resources/attribution.toml`: the credit of every source dataset of Overture data
+  ([reports.md](reports.md)); `resources/terrain_sources.toml`: the credit of every
+  elevation source ([terrain.md](terrain.md)). Both are compiled into the baker and are not
+  settings: a run cannot change them. `resources/sql/` holds the SQL of the fetch and the
+  inspection, compiled in the same way.
 - `areas/<name>.toml`: the area files ([data-layout.md](data-layout.md)).
 - `terrain.toml`: `[grid]` (spacing 5 m, height unit 0.1 m, block edge 2 km, zstd level),
   `[requests]` (requests at a time, timeout) and `[[providers]]` in order (name, coverage
@@ -87,7 +80,7 @@
   coverage index and version list; Mapterhorn needs `zoom`, `max_zoom` or both, and the
   fetch chooses the zoom when `zoom` is left out, [terrain.md](terrain.md)). Every other key
   is required and checked before any network access, and an
-  unknown key stops the command, naming it (`citybake_cli.terrain_settings`). The grid
+  unknown key stops the command, naming it. The grid
   goes into each terrain file's header, the whole file into each terrain manifest.
 - `basemap.toml`: `[source]` (name, version, address template with `{version}` and
   `{file}`), `[requests]` (timeout) and `[scales.50m]` and `[scales.10m]`, each naming the
@@ -100,13 +93,12 @@
   the block sizes), `[run]` (chunks per step, space kept free, raw bytes per byte
   downloaded) and `[estimate]` (bytes per km² of the output, low and high). Every key is
   required, an unknown key stops the command before any network access, naming it
-  (`citybake_cli.world`); [world.md](world.md).
+  (`native/world.rs`); [world.md](world.md).
 
 ## Platform and running
 
-- Python 3.14 in a virtual environment `.venv/` in the repository root; Node 24 for
-  pyright, installed with npm into `.tools/pyright/`.
-- Install: `pip install -r requirements-lock.txt`, then `pip install --no-deps -e .`.
-  setuptools builds the project in pip's temporary build environment and is not installed
-  into `.venv/`.
-- The command `citybake` is a console script of the distribution.
+- A Rust MSVC toolchain with the Visual C++ build tools; Node 24 for the viewer's tests.
+- Install: `tools/get-native-deps.ps1` fetches DuckDB and the licence texts of the code
+  compiled into it into `.tools/`, from DuckDB's release and source, checked by SHA-256; `. tools/native-env.ps1` sets the build's environment; then
+  `cargo build --workspace --locked --release` ([native.md](native.md)).
+- The command `citybake` is the program `target/release/citybake.exe` of the build.

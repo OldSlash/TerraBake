@@ -1,0 +1,11 @@
+# Verification
+
+The release CLI baked Tokyo in a separate destination with full verification. All 100 city files matched the measurement input byte for byte. The 701-byte index had the expected 100 coordinates. A second CLI fixture confirmed that joining without retained city tiles removes the old index. Native tests cover retained strip tiles, deduplication, canonical names, obsolete index removal and rollback after metadata failure. A workflow test exercised incremental grid repair.
+
+- All 479 viewer tests passed on Node 24, including two corrupt columns with a recomputed checksum and no unhandled rejection. A separate deep comparison against the initial working tree matched all 100 city reads and 10 merged layers at two origins.
+- All 70 native workflow and conformance tests passed with 2,496 real canonical dumps compared against the independent reader. After extra checks for missing fields in object rows, the same suite passed with the real-data selection restricted to the 200 Tokyo city and terrain files. The viewer suite and deep comparison also passed again.
+- The release library tests had 31 passes and one intentionally ignored remote catalogue test. The changed Rust file passed rustfmt. Strict OpenSpec validation covered all specifications and changes.
+- The Chrome comparison covered 20 before/after pairs on the same local hardware. First-frame PNG hashes and rendering counters matched. Fresh-profile and repeat median readiness times in uninstrumented runs changed from 8,792 to 7,435 ms and from 6,863 to 5,477 ms. The measurement used the next animation frame observing viewer readiness. Details and stage timings are in [the Tokyo report](../../../docs/reports/tokyo-startup-optimized.md).
+- Chrome exercised links with and without tunnels, first and repeated toggles, class filtering before first use, window replacement and disposal. Both missing and malformed indexes fell back to a listing. A missing indexed tile produced an error naming the file and HTTP 404.
+
+The supplied working tree had no Python source package, project configuration or Python test suite, so Ruff, Pyright and pytest did not apply. No remote catalogue, physical screen latency, other GPU, browser or WAN tests were performed. Old grid directories with manually changed coverage require index removal or regeneration.

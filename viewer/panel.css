@@ -1,0 +1,114 @@
+/* Only the bake workspace uses these controls. Keep the 3D overlay unchanged. */
+#panel {
+  --ink: #172d3c; --sub: #526776; --line: #dbe4e8; --accent: #076f63;
+  color: var(--ink); font: 14px/1.48 "Segoe UI", system-ui, sans-serif;
+  background: #bedce8; accent-color: var(--accent);
+}
+#panel [hidden] { display: none }
+#panel * { box-sizing: border-box }
+#panel-side {
+  width: clamp(365px, 31vw, 445px); max-width: 50%; padding: 0 0 32px;
+  border: none; box-shadow: 3px 0 15px #18394e18; z-index: 1; overflow-wrap: anywhere;
+}
+#panel-head { align-items: center; gap: 11px; padding: 17px 22px; border-bottom: 1px solid var(--line) }
+#panel-head h1 { margin: 0; font-size: 20px; letter-spacing: -.6px }
+#panel a { color: #08675e; text-underline-offset: 3px }
+#panel-head a { margin-left: auto; font-size: 13px; font-weight: 600; text-decoration: none }
+#panel a:hover { text-decoration: underline }
+#panel #intro { padding: 20px 22px 22px }
+#panel h2 { font-size: 21px; letter-spacing: -.5px; margin: 20px 0 3px; border: none }
+#panel h3 { color: var(--sub); font-size: 14px }
+#panel p { margin: 0 0 13px; color: var(--sub) }
+#panel button, #panel select, #panel input[type=text], #panel textarea {
+  color: var(--ink); font: inherit; max-width: 100%; min-width: 0; padding: 7px 10px;
+  background: white; border: 1px solid #c8d6dd; border-radius: 7px;
+}
+#panel button { cursor: pointer; font-weight: 600; font-size: 13px }
+#panel button:not(:disabled):hover, #panel summary:hover { background: #ebf6f4; color: #07574f }
+#panel button:disabled { cursor: default; color: #72838c; background: #edf2f4 }
+#panel :focus-visible { outline: 3px solid #3674cc; outline-offset: 1px }
+#panel .modes, #panel .tools { display: flex; gap: 4px }
+#panel .modes { background: #eaf0f2; border-radius: 10px; padding: 4px }
+#panel .modes button, #panel .tools button { flex: 1; white-space: nowrap }
+#panel .modes button { border: 0; background: transparent; font-size: 14px; color: var(--sub) }
+#panel .modes button[aria-pressed=true] { background: white; color: var(--accent); box-shadow: 0 1px 5px #20394920 }
+#panel .tools button[aria-pressed=true] { background: #ddf3ee; border-color: var(--accent); color: #07544a }
+#panel .tools button { padding: 7px 5px }
+#panel .fills { display: grid; grid-template-columns: auto auto 1fr 1fr; gap: 4px }
+#panel .fills button { padding: 6px; font-size: 12px }
+#panel #world-land { color: #07574f; background: #eef9f6 }
+#panel .fills + p { margin: 6px 0 14px; font-size: 12px }
+#panel .world-options {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) 50px; align-items: center;
+  gap: 9px 12px; padding: 12px 0; font-size: 13px; border-bottom: 1px solid var(--line);
+}
+#panel #world-size { grid-column: 2 / -1; font-weight: 600; padding: 5px 8px }
+#panel #world-brush { width: 100%; cursor: pointer }
+#panel .world-options output { text-align: right; font-variant-numeric: tabular-nums }
+#panel #world .choice { font-size: 13px }
+#brush-preview {
+  position: absolute; pointer-events: none; transform: translate(-50%,-50%);
+  border: 2px solid #2456db; border-radius: 50%; box-shadow: 0 0 0 1px white;
+  background: #2456db22;
+}
+#brush-preview.erase { border-color: #bf3044; background: #fff9 }
+#panel .grid-key { display: flex; gap: 6px 12px; flex-wrap: wrap; margin: 14px 0 8px; font-size: 12px }
+.grid-key b { display: inline-block; width: 16px; margin-right: 4px; border-radius: 4px; text-align: center; line-height: 16px; color: white; background: #2456db }
+.grid-key span:nth-child(2) b { background: #7652b5 }
+.grid-key span:nth-child(3) b { background: #c35b00 }
+.grid-key span:nth-child(4) b { background: #058060 }
+#selection { display: grid; gap: 3px; margin: 16px 0 12px; background: #f3f7f8; border: 1px solid #e2e9eb; border-radius: 10px; padding: 13px 15px; font-variant-numeric: tabular-nums }
+#selection strong { font-size: 15px }
+#selection span { color: var(--sub); font-size: 13px; white-space: pre-wrap }
+#panel #start { width: 100%; font-size: 15px; padding: 11px 12px; border: 0; color: white; background: var(--accent) }
+#panel #start:hover:not(:disabled) { background: #065a51 }
+#panel #start:disabled { color: #49645e; background: #d8e9e5 }
+#panel .fold { border-top: 1px solid var(--line) }
+#panel #options { border-bottom: 1px solid var(--line) }
+#panel .fold > summary { padding: 15px 22px; font-weight: 600; cursor: pointer; list-style: none }
+#panel .fold > summary::after { content: '＋'; float: right; color: var(--sub) }
+#panel .fold[open] > summary::after { content: '−' }
+#panel .fold > :nth-child(2) { padding: 0 22px 16px }
+#panel .fold h2 { display: none }
+#panel .row { gap: 7px; margin: 8px 0 }
+#panel .row > label:first-child { color: var(--sub) }
+#panel .row input[type=text] { flex: 1 1 100px; min-width: 75px }
+#panel .row .unit, #panel .note, #panel .help, #panel .rule { font-size: 13px; color: var(--sub) }
+#panel .row .unit { flex-basis: 100% }
+#panel .error-line, #panel .warning-line { font-size: 13px; margin-top: 8px }
+#panel .error-line { color: #ab2938 }
+#panel .small { font-size: 12px; padding: 3px 7px }
+#panel details.group { padding: 0; margin: 5px 0; border-color: var(--line); border-radius: 6px }
+#panel details.group > summary { padding: 9px; font-weight: 500 }
+#panel .field { padding: 10px; border-top: 1px solid var(--line) }
+#panel .table-row { flex-wrap: wrap }
+#panel .field-head { margin-bottom: 6px }
+#panel .help { margin-top: 6px }
+#panel #run-view { padding: 12px 20px; border-top: 1px solid var(--line); background: #f6fafb; margin: 0 }
+#panel #run-view .steps { width: 100%; table-layout: fixed; overflow-wrap: anywhere }
+#panel #run-view .steps th:nth-child(2) { width: 30% }
+#panel #run-view .steps th:last-child { width: 10% }
+#panel .steps-wrap { max-height: 155px; overflow: auto }
+#panel #run-log { max-height: 130px; background: #183345; color: #f0f9ff; padding: 10px; border-radius: 6px }
+#panel #runs-list { font-size: 13px }
+#panel #runs-list li { margin-bottom: 12px }
+#panel progress { width: 100%; height: 9px }
+#basemap { touch-action: none }
+#panel .map-top { position: absolute; inset: 16px 16px auto; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; pointer-events: none }
+#panel .map-top button { pointer-events: auto }
+#panel .map-top span:not(:empty), #panel #basemap-hint { color: var(--ink); font-size: 12px; background: #ffffffef; padding: 6px 10px; border-radius: 7px; font-variant-numeric: tabular-nums }
+#panel #basemap-hint { bottom: 14px; left: 16px; right: auto; max-width: calc(100% - 32px); pointer-events: none }
+#panel .map-zoom { position: absolute; right: 16px; top: 16px; display: grid; box-shadow: 0 2px 8px #163d5326; border-radius: 9px; overflow: hidden }
+#panel .map-zoom button { width: 40px; height: 40px; padding: 0; border: none; border-radius: 0; font-size: 21px }
+#panel .map-zoom button + button { border-top: 1px solid var(--line) }
+@media (max-width: 720px) {
+  #panel { flex-direction: column-reverse }
+  #panel-side { width: 100%; max-width: none; height: 53%; border-top: 1px solid var(--line) }
+  #panel-head { padding: 9px 16px }
+  #panel #intro { padding: 12px 16px 16px }
+  #panel h2 { margin-top: 8px; font-size: 18px }
+  #panel #selection { margin: 8px 0; padding: 8px 10px }
+  #panel .map-top span { display: none }
+  #panel p { margin-bottom: 8px }
+  #panel #basemap-hint { font-size: 11px; bottom: 5px; left: 5px }
+}

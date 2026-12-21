@@ -1,8 +1,8 @@
 # The viewer
 
-A separate part in `viewer/` that imports nothing from `src/`, has no build step and no
-package installation, and runs from any static web server (`python -m http.server` at
-the repository root): it is static files with vendored libraries and an import map
+A separate part in `viewer/` that imports nothing from the crates, has no build step and no
+package installation, and runs from any static web server (`citybake serve` at the
+repository root, or any server without `/api/`): it is static files with vendored libraries and an import map
 (`index.html` maps `three` to `vendor/three/three.module.js`), no bundler, so nothing is
 installed or built. Libraries are copied into `viewer/vendor/` with their licence and a
 `source.json` (name, version, source, integrity, changes): hyparquet 1.33.1 (Parquet),
@@ -25,11 +25,12 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
     the tiles are fetched from beside it. `set.json` holds the mode, the tile edge and unit,
     the point set's `system` and whether it has a city and a terrain part (`readSet`): one
     without a city part fails naming `citybake bake`, and `?terrain=1` on one without a
-    terrain part fails naming `citybake bake-terrain`. No list of tiles is stored: the tiles
+    terrain part fails naming `citybake bake-terrain`. The tiles
     are the `<i>_<j>.city.parquet` files of the tile folder, `tiles/` beside a point set's
-    `set.json` and the strip's folder beside the grid's, named by the server's listing of
-    that folder (`tilesOfListing`, by j, then i; a folder without any fails naming
-    `citybake bake`). Each tile loaded is checked by its own header (`tileProblem`): its
+    `set.json` and the strip's folder beside the grid's, as the folder's listing names
+    them (`discoverTiles`), sorted by j then i; no other file of the folder is read to find
+    them. A missing selected file is an error. A folder without any tiles
+    fails naming `citybake bake`. Each tile loaded is checked by its own header (`tileProblem`): its
     `tile` object (mode, edge, i and j from its file name, the strip from its folder), its
     `unit_m` and its `system`, which is the point set's from `set.json` and, for a strip,
     that of the first tile read, so all loaded tiles share one; any difference fails the
@@ -66,10 +67,11 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
     its SHA-256 and the loaded tiles' i and j in `window.viewerState`.
   - Drawing a set as its joined file: at a cut end left after joining (its neighbouring
     piece not loaded) nothing is drawn as an end: no portal unless a span of that vertex
-    alone says a tunnel begins there, no wall end face. Buildings are drawn in one mesh per
+    alone says a tunnel begins there, no wall end face. Buildings are ordered by the
     2 000 m square of the system's origin that holds their box centre (`featuresBySquare`
-    in `mesh.js`); template trees are counted on the grid from the system's origin whatever
-    the scene origin and placed in the order of their cells; dashes are counted along the
+    in `mesh.js`) and combined into one indexed mesh. Template trees are counted
+    on the grid from the system's origin whatever the scene origin. They are
+    placed in the order of their cells. Dashes are counted along the
     centre line from the line's first vertex, from its `piece_start_dm` when it begins at a
     cut end, every line beside it taking its dash ends at the same places.
 
@@ -120,8 +122,45 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
     the credit is in every file's header and its notice, and the hash in
     `window.viewerState` and `shots.json`. The SHA-256 of the loaded city file is kept in
     `window.viewerState.sha256` for the tools.
-  - The counters: the box at the top shows the frame rate, draw calls, triangles and the
-    bytes of geometry uploaded.
+  - The counters show the frame rate during motion, draw calls, triangles and
+    the bytes of geometry uploaded. The viewer keeps the last frame on screen
+    while idle. Camera movement, keyboard flight, visibility switches, new tiles,
+    context restoration and resizing request another frame. The frame rate resets
+    after a pause. See the [interaction measurements](reports/map-performance.md).
+  - The viewer selects ranges within large meshes and instanced draws before
+    rendering. `window.viewerState.trees` counts placed trees and
+    `window.viewerState.treeInstances` counts submitted tree instances for the
+    merged map. A group touching the edge may contain trees outside the view.
+    A frame refreshing the shadow map also retains groups in the light's view.
+    See the [rendering measurements](reports/viewer-visibility.md) and
+    [Tokyo road and terrain comparison](reports/tokyo-roads-relief.md).
+  - Warm sunlight, cool skylight and distance fog follow the current view. **Shadows**
+    (`?shadows=1`) adds a cached directional shadow map, off by default. Disabling
+    it releases the render target. See the [Tokyo measurements](reports/tokyo-viewer-lighting.md).
+  - **Fly over** starts an eight-second camera move. **Assemble tiles** is available
+    on a flat set with several tiles loaded. It builds temporary meshes from the
+    current window, moves them together over nine seconds and restores the merged
+    map. This is a visual demonstration of the loaded tiles. It does not fetch or
+    bake a tile during assembly. Navigation, Stop or Escape ends an active move.
+    Another Escape returns to the list. Neither animation starts automatically.
+    Still mode hides these controls.
+    With `WEBGL_multi_draw`, compatible tile surfaces share submissions during
+    assembly and instances share one draw per template. Other browsers draw
+    the moving tile groups individually.
+  - **Relief** (`?terrain=1&relief=1`) adds a sky gradient and colours mountains
+    and vegetation by elevation and slope. It needs a terrain file. Snow and rock
+    colours are illustrative. A single normal texture across the visible terrain
+    smooths the slopes up to the tile edges. The viewer releases it and the sky
+    texture when you turn Relief off. During Fly over the camera follows the
+    terrain under the target and stays above the loaded ground.
+  - **Water detail** (`?water=1`) adds view-dependent highlights on rivers,
+    lakes and other water. The ripple pattern stays fixed to the map and needs
+    no animation. Both visual effects default to off, independently of Shadows.
+  - **Trees** is enabled by default on maps with vegetation. Turn it off
+    (`?trees=0`) to skip placement and instanced drawing on forested maps.
+    Existing trees are freed immediately. Turning the switch on builds them
+    from the loaded polygons without reloading the tiles. The forest cover
+    remains visible in both modes. See the [landscape measurements](reports/landscape-viewer.md).
   - `?tiles=1` draws the loaded tiles' borders (a joined file's tile grid over its
     extent), each shared border once (`borderLines`), as one line mesh over the flat layers
     without writing depth, 0.05 m above the plane, or with terrain 0.3 m above the ground
@@ -154,8 +193,8 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
     tilt; with terrain the target stands on the ground under it.
 
 - `folders.js`: the folder list, pure functions tested under Node. A folder is read from
-  the listing its server answers with (an HTML page with one link per entry, as Python's
-  `http.server` writes it; `readListing`): the `href` of every `<a>`, decoded, counts when
+  the listing its server answers with (an HTML page with one link per entry, as
+  `citybake serve` and static file servers write it; `readListing`): the `href` of every `<a>`, decoded, counts when
   it names something directly inside the folder (no other `/`, no `?`, `#` or `:`, not
   starting with a dot); a trailing `/` makes a folder, `.city.parquet` a map, and
   `<name>.terrain.parquet` marks the map `<name>` as having terrain (a tile set whose
@@ -178,7 +217,7 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
   list sets it to `list` (and `window.viewerState.list` to the folder, its folders and
   its maps). `window.viewerState` also holds the counters, the WebGL renderer, the camera
   and the file's SHA-256.
-- `views.json`: the named views of every area, written by `tools/find_views.py` from the
+- `views.json`: the named views of every area, written by `citybake-dev views` from the
   fetched data. Each area has an `overview` (aimed at the area's anchor from 1.25 times
   its diagonal, heading 315°, that is from the south-east, at a 45° tilt) and one view per
   landmark of its checklist. A landmark is found by its exact primary or English name
@@ -219,7 +258,7 @@ file's polygons, and the draw calls are compared from `shots.json`. `--tiles` ad
 `&tiles=1`.
 
 The views include one corner view per landmark that crosses a tile border
-(`tools/find_views.py`: the landmark's crossings with the 1 km grid lines within 1.5 km of
+(`citybake-dev views`: the landmark's crossings with the 1 km grid lines within 1.5 km of
 a reference point, the one with most others within 250 m, aimed at the nearest tile corner
 four of the area's tiles share, from 600 m at a tilt of 55°, heading 30°): Tokyo
 `seam-expressway`, Boston `seam-river` and `seam-harbour`, Bangkok and Osaka `seam-river`,

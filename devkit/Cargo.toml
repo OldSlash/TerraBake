@@ -1,0 +1,43 @@
+[package]
+name = "citybake-devkit"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Generator of synthetic inputs, integration tests and developer tools of the native baker"
+
+[lib]
+name = "citybake_devkit"
+path = "src/lib.rs"
+
+[[bin]]
+name = "citybake-dev"
+path = "src/main.rs"
+
+[dependencies]
+citybake-native = { path = ".." }
+worldmaps-reader = { path = "../reader" }
+anyhow = "1"
+arrow-array = { version = "60.2.0", features = ["ffi"] }
+arrow-buffer = "60.2.0"
+arrow-schema = "60.2.0"
+bytes = "1"
+clap = { version = "4", features = ["derive"] }
+crc32fast = "1"
+flate2 = "1"
+geographiclib-rs = { version = "0.2", default-features = false }
+image-webp = "0.2"
+parquet = { version = "60.2.0", default-features = false, features = ["arrow", "zstd", "snap", "crc"] }
+png = "0.18"
+serde = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.10"
+tempfile = "3"
+thrift = { version = "0.23", default-features = false }
+tiny_http = "0.12"
+toml = "0.9"
+zstd = { version = "0.13", default-features = false }
+
+[dev-dependencies]
+geo = { version = "=0.33.1", default-features = false }
+i_overlay = { version = "~4.5.1", default-features = false }

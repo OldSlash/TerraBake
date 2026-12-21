@@ -9,77 +9,66 @@ and how the licences of its dependencies are kept within the allowed list.
 
 ### Requirement: One set of checks
 
-The project SHALL provide four checks, run from the repository root after installation:
-format check, lint, type check and tests. All four SHALL pass before a change is
-committed.
+The project SHALL provide four checks, run from the repository root after the native
+dependencies are fetched: format check, lint, the Rust tests and the Node tests. All four
+SHALL pass before a change is committed.
 
 #### Scenario: Checks pass on a clean tree
 
-- **WHEN** the project is installed from the frozen list and `ruff format --check`,
-  `ruff check`, `pyright` and `pytest` are run from the repository root
+- **WHEN** `cargo fmt --check`, `cargo clippy --workspace --locked --release --all-targets
+  -- -D warnings`, `cargo test --workspace --locked --release` and
+  `node --test "viewer/**/*.test.mjs"` are run from the repository root
 - **THEN** each of them exits with code 0
 
 #### Scenario: A formatting fault is reported
 
-- **WHEN** a Python file is changed so that it no longer matches the formatter's output
-- **THEN** `ruff format --check` exits with a non-zero code and names the file
+- **WHEN** a Rust file is changed so that it no longer matches the formatter's output
+- **THEN** `cargo fmt --check` exits with a non-zero code and names the file
 
 ### Requirement: Tests that need real data are skipped without it
 
-Tests that read fetched map data SHALL be marked as such and SHALL be skipped, with a
-printed note, when the data is not present, so that the checks pass on a fresh clone.
+Tests that read fetched map data SHALL pass with a printed note naming the data they need
+when the data is not present, so that the checks pass on a fresh clone.
 
 #### Scenario: Fresh clone without data
 
-- **WHEN** `pytest` runs and the `data/` folder holds no fetched area
-- **THEN** every test that needs real data is reported as skipped with a note saying
-  which data it needs, and the run passes
+- **WHEN** `cargo test` runs and the `data/` folder holds no fetched area
+- **THEN** every test that needs real data passes with a note saying which data it needs,
+  and the run passes
 
 ### Requirement: Reproducible install
 
-The project SHALL keep a frozen list of every installed package with its exact version.
-Installing from that list SHALL give the same versions on every run. A version in it
-SHALL change only when the owner asks for it.
+The project SHALL build from its lock files with `--locked`, and SHALL fetch every native
+library it does not build from a pinned version checked by SHA-256. A version SHALL change
+only when the owner asks for it.
 
 #### Scenario: Re-install gives the same versions
 
-- **WHEN** a new virtual environment is created and the project is installed from the
-  frozen list
-- **THEN** the list of installed packages and versions equals the frozen list
+- **WHEN** the native libraries are fetched again into an empty `.tools/` and the workspace
+  is built with `--locked`
+- **THEN** every fetched file has its recorded SHA-256 and every crate its locked version
 
 ### Requirement: Dependency licences stay within the allowed list
 
-A test SHALL read the licence of every installed package and fail, naming the package and
-its licence, when the licence is not one of MIT, MIT-CMU, Apache-2.0, BSD-2-Clause,
-BSD-3-Clause, 0BSD, ISC, Zlib, CC0-1.0 or PSF-2.0, or when a package is installed that the
-recorded dependency list does not name.
+A check SHALL read the licence of every crate the Windows builds of the workspace, the
+reader and the desktop client use at run time, and fail, naming the crate and its licence,
+when no choice the licence offers is one of MIT, MIT-CMU, Apache-2.0, BSD-2-Clause,
+BSD-3-Clause, 0BSD, ISC, Zlib, CC0-1.0 or PSF-2.0.
 
 #### Scenario: A copyleft package is caught
 
-- **WHEN** the licence check is given a package whose licence is MPL-2.0
-- **THEN** the check fails and names that package and its licence
+- **WHEN** the licence check is given a crate whose only licence is MPL-2.0
+- **THEN** the check fails and names that crate and its licence
 
 #### Scenario: An unlisted package is caught
 
-- **WHEN** a package that the recorded dependency list does not name is installed
-- **THEN** the check fails and names the package
+- **WHEN** a crate is given without a licence in its metadata
+- **THEN** the check fails and names the crate
 
 #### Scenario: The image decoder passes
 
-- **WHEN** the licence check reads Pillow's licence, MIT-CMU
-- **THEN** the check passes for Pillow
-
-### Requirement: Components bundled inside packages are listed
-
-Licences of components bundled inside an installed package, which the package's own
-metadata does not show, SHALL be listed by hand next to the recorded dependency list,
-each with its licence and the reason it is accepted.
-
-#### Scenario: GEOS inside Shapely
-
-- **WHEN** the recorded list is read
-- **THEN** it names GEOS, bundled in Shapely, under LGPL-2.1, accepted as a separate
-  library file, and the duties that apply when it is handed on
+- **WHEN** the licence check reads the `png` crate's licence, MIT OR Apache-2.0
+- **THEN** the check passes for it
 
 ### Requirement: Viewer tests are part of the checks
 
@@ -114,15 +103,61 @@ memory, without starting a browser.
 - **WHEN** the tests feed a one-colour PNG to the blank check
 - **THEN** the check reports it as blank
 
-### Requirement: Libraries inside the image decoder listed
+### Requirement: Bundled library files and their contents listed
 
-The recorded list SHALL name every library bundled in the installed Pillow wheel, read
-from the licence file the wheel ships, each with its licence and why it is accepted; a
-library offered only under a copyleft licence SHALL fail the check.
+Library files that a package holds beside the crates, whose licence no crate's metadata
+shows, SHALL be listed by hand in the recorded dependency list, each with its licence, the
+third-party code compiled into it and the reason it is accepted. A reason SHALL rest on the
+component's own licence text or its publisher's terms.
 
-#### Scenario: Bundled libraries listed
+#### Scenario: Every library file named
 
-- **WHEN** the recorded list is compared with the libraries named in Pillow's bundled
-  licence file
-- **THEN** every one of them is in the list with a licence that is allowed or accepted
-  with a reason
+- **WHEN** the native package is staged and the recorded list is read
+- **THEN** every library file of the package that no crate builds is named in the list with
+  its licence, the code compiled into it, and the duties that apply when it is handed on
+
+#### Scenario: Reason from the publisher
+
+- **WHEN** the entry of the Microsoft runtime libraries is read
+- **THEN** its reason names Microsoft's own redistribution terms, not a file of another
+  project's package
+
+### Requirement: Packages checked before a release
+
+Before a release is handed on, the baker's, the reader's and the desktop packages SHALL be
+staged from one tree, each as an archive whose SHA-256 is recorded beside it, and the suites
+that run a package SHALL run on the staged copies, not on the build folder.
+
+#### Scenario: Suites on the staged copies
+
+- **WHEN** the release is checked
+- **THEN** the Node tests of the native program, the managed C# programs and the desktop
+  client's hidden check run on files of the staged packages, with no developer tool on the
+  path where the suite allows it, and all pass
+
+#### Scenario: Reader alone
+
+- **WHEN** the reader package is put in a folder with tile files and nothing of the baker
+- **THEN** a C# host reads typed layers and a pinned snapshot through it
+
+#### Scenario: Digests beside the archives
+
+- **WHEN** the archives of the release are listed
+- **THEN** a file beside them gives the SHA-256 of each, equal to the archive's own
+
+### Requirement: Real data through the staged baker
+
+Before a release is handed on, the staged baker SHALL bake the five test areas in point mode
+with terrain and the grid strips, and its files SHALL equal those of the last accepted bakes,
+the reports' run figures aside; every other difference SHALL be listed with its cause.
+
+#### Scenario: Equal to the accepted bake
+
+- **WHEN** the staged baker bakes Tokyo's point set with terrain into a fresh folder
+- **THEN** `citybake-dev compare` against the accepted set finds no file that differs but by
+  the reports' times and memory figures
+
+#### Scenario: Seams of the strips
+
+- **WHEN** the staged baker has baked the grid strips
+- **THEN** `citybake-dev seams` finds no failing border
