@@ -84,7 +84,9 @@ notice files also appear in the inventory. Four crates publish no licence file
 (`geo`, `i_overlay`, `i_key_sort`, `rstar`); the staging script takes `geo`'s from
 `geo-types` of the same repository, `i_key_sort`'s MIT text from `i_float` of the same
 author, and the Apache-2.0 text, one of the two licences they offer, for `i_overlay` and
-`rstar`.
+`rstar`. The licence texts of the third-party code compiled into `duckdb.dll` are fetched by
+`tools/get-native-deps.ps1` from DuckDB's source at tag `v2.0.1`, each checked by SHA-256,
+and staged into `licenses/duckdb/`, one folder per component; `licences.toml` names them.
 
 The environment script puts Cargo, MSVC (with `dumpbin`) and the native libraries on the
 session path. It changes no global environment variables. The staging script uses Cargo's

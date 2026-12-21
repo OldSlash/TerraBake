@@ -28,6 +28,10 @@ New-Item -ItemType Directory -Force "$Output/licenses/arrow" | Out-Null
 Copy-Item -Path ".tools/arrow/pyarrow-*.dist-info/licenses/*" -Recurse -Force -Destination "$Output/licenses/arrow"
 
 Copy-Item -LiteralPath ".tools/duckdb/DUCKDB-LICENSE.txt" -Destination "$Output/licenses"
+# The licences of the third-party code compiled into duckdb.dll, one folder per component.
+if (!(Test-Path -LiteralPath ".tools/duckdb/licenses")) { throw "Run tools/get-native-deps.ps1 first" }
+New-Item -ItemType Directory -Force "$Output/licenses/duckdb" | Out-Null
+Copy-Item -Path ".tools/duckdb/licenses/*" -Recurse -Force -Destination "$Output/licenses/duckdb"
 foreach ($folder in @("areas", "viewer")) {
     foreach ($name in (git ls-files -- $folder)) {
         if ($name -match '\.test\.mjs$|^viewer/tools/') { continue }

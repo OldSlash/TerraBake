@@ -66,7 +66,7 @@ The time of repeated navigation in the series with timers. With so few runs thes
 
 In all 20 pairs of comparisons the SHA-256 of the first frame's image (PNG from the canvas) and the counters of draw calls, triangles and trees were equal. This checks a fixed view. In the browser, opening without an index and with a wrong index was checked separately. In both cases the folder listing was used and the same frame came out. With a correct index and a missing selected file, the page reported the tile's name and HTTP 404.
 
-Used were a snapshot of the working tree on `90495ef` before the changes and the updated viewer. Both versions ran in turn through the same local `citybake-rs serve` with copies of `data/baked/landscapes/tokyo` of release `2026-11-18.0`. They hold the same 100 city files (8 740 546 bytes) and 100 height files (675 721 bytes). Only the index was added to the new copy. The camera and the window size are the same.
+Used were a snapshot of the working tree on `90495ef` before the changes and the updated viewer. Both versions ran in turn through the same local `citybake serve` with copies of `data/baked/landscapes/tokyo` of release `2026-11-18.0`. They hold the same 100 city files (8 740 546 bytes) and 100 height files (675 721 bytes). Only the index was added to the new copy. The camera and the window size are the same.
 
 ```text
 /viewer/index.html?file=/data/baked/tokyo/set.json&cam=139.7638,35.6811,1150,315,55&window=10000&terrain=1&water=1&relief=1&shadows=1&still=1

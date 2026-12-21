@@ -110,7 +110,7 @@ was looked at and passed. To see them, bake the areas and open a view in the vie
 serve the repository and take one screenshot per named view:
 
 ```powershell
-.\.venv\Scripts\citybake.exe bake --all
+.\target\release\citybake.exe bake --all
 node viewer/tools/shoot.mjs --all
 ```
 

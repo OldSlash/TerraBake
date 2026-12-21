@@ -153,18 +153,12 @@ extracts for the same five areas and release already exist in `data/raw`.
 
 ```powershell
 . ./tools/native-env.ps1
-$env:CITYBAKE_EXE = "dist/citybake/citybake-rs.exe"
+$env:CITYBAKE_EXE = "dist/citybake/citybake.exe"
 $env:CITYBAKE_DATA = "data/native-check"
-$env:PYTHONPATH = "$PWD\.venv\Lib\site-packages;$PWD\src"
-$py = ".\.venv\Scripts\python.exe"
 & $env:CITYBAKE_EXE fetch --all --data-dir $env:CITYBAKE_DATA
-& $py native/tests/compare_fetch.py data/raw data/native-check/raw
-& $py native/tests/plan.py paired02
-& $py native/tests/plan.py --run data/native-bench/paired02/plan.json
-$graph = "data/native-bench/paired02/graph"
-& $py native/tests/reports.py "$graph/py" "$graph/rs"
-& $py native/tests/workflows.py $env:CITYBAKE_EXE data/native-fixtures --measure
-& $py native/tests/panel.py dist/citybake data/native-panel data/native-fixtures/bucket
-& $py native/tests/abi.py dist/citybake/citybake_native.dll
-& $py native/tests/offline.py $env:CITYBAKE_EXE
 ```
+
+The fetched extracts were then compared with the Python reference extracts, the paired runs
+planned and made, their graph reports compared, and the workflows (with their timings), the
+panel, the C ABI and the offline cases tested, each by a script since removed from the
+repository.

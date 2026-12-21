@@ -42,7 +42,7 @@ and 10 terrain files. Python and Node agreed on 119 canonical dumps.
 
 ### Sparse terrain join
 
-The benchmark (`native/tests/sparse_terrain.py`, since removed) places two valid
+The benchmark (a script since removed) places two valid
 terrain tiles at opposite corners of a 4,801 by 4,801 grid. It runs three
 alternating pairs of fresh release processes and checks the full SHA-256
 of both the map and notice each time. Windows peak working set includes
@@ -64,12 +64,8 @@ terrain block per batch. The memory measurement covers these changes
 together. The small time difference is insufficient to establish a general
 speedup.
 
-Run from the repository root with two packaged CLIs and the project virtual
-environment. The test uses the checked-in golden tile.
-
-```powershell
-.\.venv\Scripts\python.exe native/tests/sparse_terrain.py $beforeExe $afterExe
-```
+It ran from the repository root with two packaged CLIs and used the checked-in golden
+tile.
 
 ### Other decisions
 

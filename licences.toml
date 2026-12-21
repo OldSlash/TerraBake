@@ -43,17 +43,105 @@ component = "DuckDB 2.0.1 (duckdb.dll, from DuckDB's release archive duckdb-shar
 licence = "MIT"
 reason = "An allowed licence; the package holds it as licenses/DUCKDB-LICENSE.txt."
 
+# The third-party code compiled into duckdb.dll 2.0.1, read in DuckDB's source at tag v2.0.1:
+# the third_party/ folders the core builds, the code of the extensions the Windows release
+# links in (core_functions, parquet, json, icu, autocomplete), and the code of the core under
+# its own notice. Each licence text is fetched at the tag by tools/get-native-deps.ps1, checked
+# by SHA-256, and staged in licenses/duckdb/<folder>/ of the baker's and the desktop packages.
+
 [[bundled]]
 package = "citybake-native"
-component = "third-party code compiled into duckdb.dll"
-licence = "not listed in the release archive"
-reason = """The release archive ships DuckDB's own MIT licence only. DuckDB's source tree lists
-its third-party code; that list was not read for this file."""
+component = """code compiled into duckdb.dll under MIT: Brotli, fast_float, {fmt}, FSST,
+cpp-httplib, HyperLogLog (Art.sy), jaro_winkler, miniz, PCG (offered under Apache-2.0 or MIT,
+taken under MIT), skiplist, utf8proc, vergesort, yyjson, ALP, ALP-RD, merge sort tree
+(salesforce.com), robin-hood-hashing's hash"""
+licence = "MIT"
+duties = "Keep each copyright and permission notice with every copy."
+texts = """licenses/duckdb/: brotli, fast_float, fmt, fsst, httplib, hyperloglog, jaro_winkler,
+miniz, pcg, skiplist, utf8proc, vergesort, yyjson, alp, alprd, merge_sort_tree, robin_hood"""
+reason = """An allowed licence; read in each component's LICENSE in DuckDB's source, in the
+header of merge_sort_tree.hpp, and for the robin-hood hash in the licence at
+robin-hood-hashing 3.11.5 that DuckDB's checksum.cpp and hash.cpp cite."""
+
+[[bundled]]
+package = "citybake-native"
+component = """code compiled into duckdb.dll under BSD-2-Clause: LZ4, moodycamel ConcurrentQueue
+(offered under the Simplified BSD licence or BSL-1.0, taken under BSD)"""
+licence = "BSD-2-Clause"
+duties = "A binary copy reproduces the copyright notice, the conditions and the disclaimer."
+texts = "licenses/duckdb/: lz4, concurrentqueue"
+reason = "An allowed licence; read in each component's LICENSE in DuckDB's source."
+
+[[bundled]]
+package = "citybake-native"
+component = """code compiled into duckdb.dll under BSD-3-Clause: RE2, Snappy, Zstandard (its
+sources offered under BSD or GPLv2, taken under BSD), the Redis code of HyperLogLog
+(hyperloglog.cpp, sds.cpp)"""
+licence = "BSD-3-Clause"
+duties = """A binary copy reproduces the copyright notice, the conditions and the disclaimer; the
+holders' names are not used to promote the product."""
+texts = "licenses/duckdb/: re2, snappy, zstd, hyperloglog (NOTICE-hyperloglog.txt, NOTICE-sds.txt)"
+reason = """An allowed licence; read in each component's LICENSE in DuckDB's source, and for the
+Redis code in the headers of hyperloglog.cpp and sds.cpp."""
+
+[[bundled]]
+package = "citybake-native"
+component = """code compiled into duckdb.dll under Apache-2.0: Mbed TLS 3.6.7 (offered under
+Apache-2.0 or GPL-2.0-or-later, taken under Apache-2.0), FastPFor, the Apache Parquet format
+types, Apache Thrift, t-digest, the nanoarrow and ADBC code of Apache Arrow"""
+licence = "Apache-2.0"
+duties = """A copy of the licence and the NOTICE texts go with every copy: t-digest's NOTICES, and
+Apache Arrow's NOTICE (licenses/arrow/NOTICE.txt) for nanoarrow and ADBC."""
+texts = "licenses/duckdb/: mbedtls, fastpforlib, parquet, thrift, tdigest, nanoarrow_adbc"
+reason = """An allowed licence; read in each component's LICENSE in DuckDB's source, and for
+nanoarrow and ADBC in the header of adbc.h."""
+
+[[bundled]]
+package = "citybake-native"
+component = "code compiled into duckdb.dll under Zlib: pdqsort"
+licence = "Zlib"
+duties = "None for a binary; the notice stays in any copy of the source."
+texts = "licenses/duckdb/pdqsort"
+reason = "An allowed licence; read in third_party/pdqsort/LICENSE of DuckDB's source."
+
+[[bundled]]
+package = "citybake-native"
+component = "code compiled into duckdb.dll under BSL-1.0: ska_sort"
+licence = "BSL-1.0"
+duties = "None for machine-executable object code; the licence goes with copies of the source."
+texts = "licenses/duckdb/ska_sort"
+reason = """Permissive; obliges no opening of code. Read in third_party/ska_sort/LICENSE of
+DuckDB's source, which names the Boost Software License 1.0."""
+
+[[bundled]]
+package = "citybake-native"
+component = """Unicode data compiled into duckdb.dll: the collation and time zone data of the
+icu extension (CLDR 48, UCD 17.0.0, the Unicode time zone dataset of IANA release 2026f), and
+the Unicode data of utf8proc"""
+licence = "Unicode-3.0"
+duties = "The Unicode copyright and permission notice goes with every copy."
+texts = "licenses/duckdb/: unicode_data (Unicode License V3), utf8proc (its Unicode data licence)"
+reason = """Permissive; obliges no opening of code. The icu extension at v2.0.1 builds no ICU
+library: its README and the headers of its generated files name the Unicode data they hold;
+the licence is read at the tag release-48 of unicode-org/cldr, the CLDR release they name."""
+
+[[bundled]]
+package = "citybake-native"
+component = "code compiled into duckdb.dll in the public domain: MD5 (Colin Plumb), IANA time zone data"
+licence = "public domain"
+duties = "None."
+texts = "none"
+reason = "No licence applies; read in the header of src/common/crypto/md5.cpp of DuckDB's source."
 
 [[bundled]]
 package = "citybake-native"
 component = "Microsoft Visual C++ runtime (msvcp140*.dll, from the PyArrow 26.0.1 wheel)"
 licence = "Microsoft Visual C++ redistributable terms"
-reason = """Redistributable with a program under Microsoft's terms, unmodified; obliges no
-opening of code. Read in LICENSE_win32 of the Shapely 2.2.0 wheel, which holds the same
-msvcp140 file."""
+reason = """Microsoft's terms, read 21 December 2026: section 4 (Distributable Code) of the
+Visual Studio Community 2022 licence allows the files on the Distributable List,
+https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution, which allows
+"the unmodified form" of the files in VC\\redist ("You may not modify these files"); they oblige
+no opening of code. msvcp140-<hash>.dll is Microsoft-signed and only renamed.
+msvcp140_atomic_wait-<hash>.dll is not covered: the PyArrow package's build rewrote its import
+table (it is unsigned and imports msvcp140-<hash>.dll). Both files leave the packages with
+Arrow C++ and Parquet in the next change."""
