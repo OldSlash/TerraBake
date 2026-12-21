@@ -18,9 +18,9 @@ header layers.walls 7
 header license "ODbL-1.0"
 header release "2099-01-01.0"
 header row_groups.0.block 0
-header row_groups.0.crc32 1790995076
+header row_groups.0.crc32 2209718734
 header row_groups.0.layer 7
-header row_groups.0.length 852
+header row_groups.0.length 480
 header row_groups.0.rows 4
 header row_groups.0.start 4
 header settings.zstd_level 19

@@ -2,54 +2,54 @@
   "files": {
     "infra/NOTICE.txt": "ad45521a7ce648bc54231b67a06f378007673bb7fe2bc153db277b2ea3748964",
     "infra/set.json": "bf871d894c32f73bd57596aba24cda8d04be0cace7e3fa93709f02dd2559b3da",
-    "infra/tiles/-1_-1.city.parquet": "7476442733d30cff41ac214742c17efb9d9cd8cf3f04d07c387d428dc5d35904",
+    "infra/tiles/-1_-1.city.parquet": "48a06509fd3b98e2976650601ce4bb7872c0ba27f312729f0e4d8c18ad5b3047",
     "infra/tiles/-1_-1.ids.tsv": "68b140c13f62655486b2762bcbc8e6b35eba4081da4bd9f4c4bccc8462787c8d",
-    "infra/tiles/-1_-1.sources.parquet": "212a5d283f3cea73ae40fe7bb20fea78ae8069020f35b52d75a74e4854ad817b",
-    "infra/tiles/-1_-2.city.parquet": "265801220249ba0a63bbbd6f60173eaaa9af104200fd6688dc8c697f0dfe0e10",
+    "infra/tiles/-1_-1.sources.parquet": "bcdd97f19e4f217925a5774f76f6d08f21f75b585a8d857a15f2b3e4d136d642",
+    "infra/tiles/-1_-2.city.parquet": "fb9106f136f2fa1eae80f96e5e0862cea32ddb19ee52a207532fe8d0c568495c",
     "infra/tiles/-1_-2.ids.tsv": "98f6347dd299a7a9450120ccc7151deb676b99ea5a9a77d1657506e560b16847",
-    "infra/tiles/-1_-2.sources.parquet": "9e0aa5ae42d110f9529c06e7bd52d7f322b6ba3d3fa1ba5e0c51953d8183b4ae",
-    "infra/tiles/-1_0.city.parquet": "c11ba62e54dda3ee897cc1e72893996520e2d9e914174779bbe83a5a1ba2e357",
+    "infra/tiles/-1_-2.sources.parquet": "ed1647709e55aedb608f8c78f6653dfd801e92b930a23650db41b2e89f3ea2d0",
+    "infra/tiles/-1_0.city.parquet": "446be4c7575c1148691d565f5b47840a794e08afb363d63f3545f5ac1c7efb75",
     "infra/tiles/-1_0.ids.tsv": "f150981978dccab449af2cf128c3d7b6b046a8bafecc8a86af931cf82c84839e",
-    "infra/tiles/-1_0.sources.parquet": "8ff47e961abf1ec7dcf641e7f77d43130fcaf17cdd92c8cbbce4aeec2c328171",
-    "infra/tiles/-1_1.city.parquet": "2c171ec66fd6728cdbdf296de09874cb0173e30dc647d7918a3622d403cdca78",
+    "infra/tiles/-1_0.sources.parquet": "bc8e54dace0da24880553032ce62eb3f957e799314ea33b0d0079de036813d52",
+    "infra/tiles/-1_1.city.parquet": "a2d32a1cbf0b9bc27b50c079c618127c4fdbda1db1bc56ba9b04e9fb4aadc972",
     "infra/tiles/-1_1.ids.tsv": "9477c914e20e82d841a6b741963cb40df07e669766e176c0b19f1237bca3b019",
-    "infra/tiles/-1_1.sources.parquet": "b3981338e407ee7224ca47bcc408907386d5677836885886380b70b2cfa5f477",
-    "infra/tiles/-2_-1.city.parquet": "c4e552f10adaf1461c74c5163f88134aa79f2a5bd12a63b06ddb4f7c50917611",
+    "infra/tiles/-1_1.sources.parquet": "eae597c4a6bafa9948aac48c0a9f8785dbe259e39087a1967f2b41f4876a6715",
+    "infra/tiles/-2_-1.city.parquet": "5e4360bc87fd0eb30cba9b61c8b4fbcacc6c4e7a082146465b6d4fe17d2d7937",
     "infra/tiles/-2_-1.ids.tsv": "acc86e48ec3f2e2818458c9e1c07daddc1cfb4cc95952d751c08a5e0e8c50185",
-    "infra/tiles/-2_-1.sources.parquet": "6705a134f869ac123416b1e0b296d44591c7346d53d0bc8a12a3fe54dcee584a",
-    "infra/tiles/-2_-2.city.parquet": "e7d2c45f33d49c39cc377d889eb7dc86a8f20f4a3a28cdac13d4e4e456788c7f",
+    "infra/tiles/-2_-1.sources.parquet": "9bb39a45735fe45309aba5420e618803d0462452ecaf4173fef22838cf1d2f70",
+    "infra/tiles/-2_-2.city.parquet": "b768f4b5195fa5be797300597552f4821cd95c2a206cd84e09bec793b6089637",
     "infra/tiles/-2_-2.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
-    "infra/tiles/-2_-2.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "infra/tiles/-2_0.city.parquet": "b6249bc0b08554b6191a7ceda62b01e72a4d1c3fbf93742e64c99ca74e424175",
+    "infra/tiles/-2_-2.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "infra/tiles/-2_0.city.parquet": "6642b92fc6bfca7e977b87bdcb832ef87ffaa06dec51c83309afac2d7ca8c15b",
     "infra/tiles/-2_0.ids.tsv": "e65db3f48cc2e823112728e12ef5c6cb627e81c6d0195ed72321f5a3978c97e4",
-    "infra/tiles/-2_0.sources.parquet": "6d7667915aa7d59fac549ee721592e02af3978c2cc9882ecfa7f284793a088d4",
-    "infra/tiles/-2_1.city.parquet": "547c068638dd6fec3b1d9e13ec4dbc5a7c691d375998f5b09a851549eeaa01e8",
+    "infra/tiles/-2_0.sources.parquet": "20fd85e0cdea0757ba43cbf7fc035e251a8c6e5ada81e83a46f0937d1406f256",
+    "infra/tiles/-2_1.city.parquet": "0f7dbca20ebe701a551f7d1a41d18251707d4356df4c80c264201d1dabfa597b",
     "infra/tiles/-2_1.ids.tsv": "dc219d7fac49a4a6cc4d6beeee1d35e87332cd99416714c60f31f23e0a0cf035",
-    "infra/tiles/-2_1.sources.parquet": "a12604a22e9498abbaa0e059998c3a2f2b00a8c7e4ff813a48e8bb3c757ffecd",
-    "infra/tiles/0_-1.city.parquet": "ce17b234d938a01a524764861b5f0945891395942d5e12690cc44464f089f855",
+    "infra/tiles/-2_1.sources.parquet": "b2b5b7da773e1d4209347e7bc630943da16423fce4145dbecf5ced5f40c0a9ed",
+    "infra/tiles/0_-1.city.parquet": "5c866acad0f32b8f678d4fc3821b85878c3205ebc9e0eea4099363e57ae44dd4",
     "infra/tiles/0_-1.ids.tsv": "c1f3257dd01b0c8e1ed31f1080ced33e10a4a43019cc443f052539d48384a1e4",
-    "infra/tiles/0_-1.sources.parquet": "91036635632b87b73b937e0f725a85d84e49988d3618dd8fd370839c20f6ba3c",
-    "infra/tiles/0_-2.city.parquet": "df6fd4709f4509b2381513f87789ac0f50021185438403c00a2e40da28a74216",
+    "infra/tiles/0_-1.sources.parquet": "29502aac095e3dc2473c7c91874205d30dbd8ec2d03d5643441b4ec08413200a",
+    "infra/tiles/0_-2.city.parquet": "d8278b6a0f77c199bc266c8e9974cc5ba48a724918a26cd3e8fd8a2489208f9c",
     "infra/tiles/0_-2.ids.tsv": "eee7df79dc6b7526630e92fc5d5e932397a4347e4786bf0c6c79cee44d53eaf8",
-    "infra/tiles/0_-2.sources.parquet": "b3981338e407ee7224ca47bcc408907386d5677836885886380b70b2cfa5f477",
-    "infra/tiles/0_0.city.parquet": "5a01e0d961f5b0109519fcbd29907289cf07fec198fc48258136f5a219c2b348",
+    "infra/tiles/0_-2.sources.parquet": "eae597c4a6bafa9948aac48c0a9f8785dbe259e39087a1967f2b41f4876a6715",
+    "infra/tiles/0_0.city.parquet": "1fc3d8fdfb3deb5d0878322ac82c2bbee504af9e17eb9ced8d8228305796f597",
     "infra/tiles/0_0.ids.tsv": "0c150c8c0912a2a494b0a8565bf808a50b3377e4dd738ac5d2e266c1e15f3008",
-    "infra/tiles/0_0.sources.parquet": "c98801407c3608876b7a5caa75d843bb15ee90830397cbfcf4e9cd14d08d0192",
-    "infra/tiles/0_1.city.parquet": "6e6f47868b42a04ad5fdeead06b8eca335f5e4cd622a6509fe63dc77d2a4eaef",
+    "infra/tiles/0_0.sources.parquet": "f6c32477aaac41c7fc954093a887e89fe4eb08ed6fc15592a9dc0b29e03638bc",
+    "infra/tiles/0_1.city.parquet": "f9cbdea8aff4e11f3470bb3032cfec3a58757531f6f2622f7f999f08ce34e982",
     "infra/tiles/0_1.ids.tsv": "6b25b6e56b03c26a2ffec8ee225fd281bd6cfa6c5fb46872d77dfbb8ed51ea8a",
-    "infra/tiles/0_1.sources.parquet": "b3981338e407ee7224ca47bcc408907386d5677836885886380b70b2cfa5f477",
-    "infra/tiles/1_-1.city.parquet": "60970616ede101c6c2d3e3b69cdc9216af0693f7030ccba5af5ee646e694678a",
+    "infra/tiles/0_1.sources.parquet": "eae597c4a6bafa9948aac48c0a9f8785dbe259e39087a1967f2b41f4876a6715",
+    "infra/tiles/1_-1.city.parquet": "963768ad677ca74cd573704ba029eb24be07c56d21c0cab18a116b7fab54b01b",
     "infra/tiles/1_-1.ids.tsv": "6f6085dc067542f852b3cdaf48c6fff6ccd9cc129dbbc21bf946cc1bc8e75213",
-    "infra/tiles/1_-1.sources.parquet": "c2b79f8ffb956b1a2229526fafbdd8b27a3c8686b98796f0af9da5f2c7791d1d",
-    "infra/tiles/1_-2.city.parquet": "7e86ee913e8fa171c17701c540731c2a9ed4a2a66332d5f123c7920f8acbb965",
+    "infra/tiles/1_-1.sources.parquet": "15cafe3e9ac558b127b162ecb5482c7adfb5becde130b847db0d42782d577d31",
+    "infra/tiles/1_-2.city.parquet": "4d5a6cbe33bc6f6421808e092e01127d1bfa6b8550101d6e612c6bfcc85133d5",
     "infra/tiles/1_-2.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
-    "infra/tiles/1_-2.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "infra/tiles/1_0.city.parquet": "28fba2c1f199dc3a7ca05ed0b3aa130ab571fbae667df7ec9a505be2f75e28cb",
+    "infra/tiles/1_-2.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "infra/tiles/1_0.city.parquet": "a7267d8bb42cb5b01402315d0936196a1eac7e434eb9c961bb0df0fe4e95c99c",
     "infra/tiles/1_0.ids.tsv": "e65db3f48cc2e823112728e12ef5c6cb627e81c6d0195ed72321f5a3978c97e4",
-    "infra/tiles/1_0.sources.parquet": "6d7667915aa7d59fac549ee721592e02af3978c2cc9882ecfa7f284793a088d4",
-    "infra/tiles/1_1.city.parquet": "35fbee049d88c1aafb8c4ca6a1d41d4a6e8d844af5ed9da5887a2627b2e33905",
+    "infra/tiles/1_0.sources.parquet": "20fd85e0cdea0757ba43cbf7fc035e251a8c6e5ada81e83a46f0937d1406f256",
+    "infra/tiles/1_1.city.parquet": "0eea5e173c988ef355162d9d50d8f5d12613bb8ab93383bb2bde1c3724a6af29",
     "infra/tiles/1_1.ids.tsv": "91fffef50b331e6c58ba1beacce4d1903b0e3dd7915f996bd7dbc0b584f6c508",
-    "infra/tiles/1_1.sources.parquet": "6d7667915aa7d59fac549ee721592e02af3978c2cc9882ecfa7f284793a088d4"
+    "infra/tiles/1_1.sources.parquet": "20fd85e0cdea0757ba43cbf7fc035e251a8c6e5ada81e83a46f0937d1406f256"
   },
   "reports": {
     "infra/report.json": {
@@ -833,688 +833,688 @@
         "zstd_level": 19
       },
       "sizes": {
-        "bytes_per_building": 872.333,
-        "bytes_per_building_vertex": 218.083,
-        "bytes_per_km2": 7791.7,
-        "bytes_per_line_vertex": 329.132,
-        "file_bytes": 124667,
-        "header_bytes": 100266,
+        "bytes_per_building": 530.0,
+        "bytes_per_building_vertex": 132.5,
+        "bytes_per_km2": 7115.8,
+        "bytes_per_line_vertex": 185.368,
+        "file_bytes": 113852,
+        "header_bytes": 99882,
         "layers": {
           "buildings": {
             "columns": {
               "block": {
-                "raw": 118,
-                "stored": 131
+                "raw": 46,
+                "stored": 59
               },
               "class": {
-                "raw": 66,
-                "stored": 84
+                "raw": 46,
+                "stored": 64
               },
               "cut_end": {
-                "raw": 66,
-                "stored": 84
+                "raw": 46,
+                "stored": 64
               },
               "cut_start": {
-                "raw": 66,
-                "stored": 84
+                "raw": 46,
+                "stored": 64
               },
               "has_parts": {
-                "raw": 96,
-                "stored": 114
+                "raw": 48,
+                "stored": 66
               },
               "height_dm": {
-                "raw": 106,
-                "stored": 124
+                "raw": 58,
+                "stored": 76
               },
               "height_source": {
-                "raw": 106,
-                "stored": 124
+                "raw": 58,
+                "stored": 76
               },
               "kind": {
-                "raw": 118,
-                "stored": 131
+                "raw": 46,
+                "stored": 59
               },
               "layer": {
-                "raw": 117,
-                "stored": 135
+                "raw": 46,
+                "stored": 64
               },
               "line_key": {
-                "raw": 66,
-                "stored": 84
+                "raw": 46,
+                "stored": 64
               },
               "marking": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "min_height_dm": {
-                "raw": 106,
-                "stored": 124
+                "raw": 58,
+                "stored": 76
               },
               "oneway": {
-                "raw": 66,
-                "stored": 84
+                "raw": 46,
+                "stored": 64
               },
               "part_roles": {
-                "raw": 142,
-                "stored": 144
+                "raw": 70,
+                "stored": 72
               },
               "part_sizes": {
-                "raw": 142,
-                "stored": 146
+                "raw": 70,
+                "stored": 74
               },
               "piece_start_dm": {
-                "raw": 66,
-                "stored": 84
+                "raw": 46,
+                "stored": 64
               },
               "spans": {
-                "raw": 78,
-                "stored": 96
+                "raw": 58,
+                "stored": 76
               },
               "subclass": {
-                "raw": 66,
-                "stored": 84
+                "raw": 46,
+                "stored": 64
               },
               "x0": {
-                "raw": 118,
-                "stored": 136
+                "raw": 46,
+                "stored": 64
               },
               "xs": {
-                "raw": 177,
-                "stored": 175
+                "raw": 106,
+                "stored": 104
               },
               "y0": {
-                "raw": 117,
-                "stored": 135
+                "raw": 46,
+                "stored": 64
               },
               "ys": {
-                "raw": 178,
-                "stored": 176
+                "raw": 106,
+                "stored": 104
               },
               "zs": {
-                "raw": 78,
-                "stored": 96
+                "raw": 58,
+                "stored": 76
               }
             },
             "features": 3,
-            "raw": 2292,
-            "stored": 2617,
+            "raw": 1265,
+            "stored": 1590,
             "vertices": 12
           },
           "green_areas": {
             "columns": {
               "block": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "kind": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "layer": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "part_roles": {
-                "raw": 69,
-                "stored": 71
+                "raw": 33,
+                "stored": 35
               },
               "part_sizes": {
-                "raw": 69,
-                "stored": 73
+                "raw": 33,
+                "stored": 37
               },
               "x0": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "xs": {
-                "raw": 81,
-                "stored": 90
+                "raw": 45,
+                "stored": 54
               },
               "y0": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "ys": {
-                "raw": 81,
-                "stored": 90
+                "raw": 45,
+                "stored": 54
               }
             },
             "features": 1,
-            "raw": 585,
-            "stored": 654,
+            "raw": 261,
+            "stored": 330,
             "vertices": 4
           },
           "infrastructure": {
             "columns": {
               "block": {
-                "raw": 114,
-                "stored": 132
+                "raw": 42,
+                "stored": 60
               },
               "class": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "cut_end": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "cut_start": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "has_parts": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "height_dm": {
-                "raw": 102,
-                "stored": 120
+                "raw": 54,
+                "stored": 72
               },
               "height_source": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "kind": {
-                "raw": 114,
-                "stored": 132
+                "raw": 42,
+                "stored": 60
               },
               "layer": {
-                "raw": 114,
-                "stored": 132
+                "raw": 42,
+                "stored": 60
               },
               "line_key": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "marking": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "min_height_dm": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "oneway": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "part_roles": {
-                "raw": 138,
-                "stored": 144
+                "raw": 66,
+                "stored": 72
               },
               "part_sizes": {
-                "raw": 138,
-                "stored": 142
+                "raw": 66,
+                "stored": 70
               },
               "piece_start_dm": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "spans": {
-                "raw": 39,
-                "stored": 48
+                "raw": 29,
+                "stored": 38
               },
               "subclass": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "x0": {
-                "raw": 114,
-                "stored": 132
+                "raw": 42,
+                "stored": 60
               },
               "xs": {
-                "raw": 142,
-                "stored": 153
+                "raw": 70,
+                "stored": 81
               },
               "y0": {
-                "raw": 114,
-                "stored": 132
+                "raw": 42,
+                "stored": 60
               },
               "ys": {
-                "raw": 142,
-                "stored": 153
+                "raw": 70,
+                "stored": 81
               },
               "zs": {
-                "raw": 39,
-                "stored": 48
+                "raw": 29,
+                "stored": 38
               }
             },
             "features": 2,
-            "raw": 1673,
-            "stored": 1930,
+            "raw": 847,
+            "stored": 1104,
             "vertices": 3
           },
           "land_use": {
             "columns": {
               "block": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "class": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "cut_end": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "cut_start": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "kind": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "layer": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "line_key": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "oneway": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "part_roles": {
-                "raw": 69,
-                "stored": 71
+                "raw": 33,
+                "stored": 35
               },
               "part_sizes": {
-                "raw": 69,
-                "stored": 73
+                "raw": 33,
+                "stored": 37
               },
               "piece_start_dm": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "spans": {
-                "raw": 39,
-                "stored": 48
+                "raw": 29,
+                "stored": 38
               },
               "subclass": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "x0": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "xs": {
-                "raw": 81,
-                "stored": 90
+                "raw": 45,
+                "stored": 54
               },
               "y0": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "ys": {
-                "raw": 81,
-                "stored": 90
+                "raw": 45,
+                "stored": 54
               },
               "zs": {
-                "raw": 39,
-                "stored": 48
+                "raw": 29,
+                "stored": 38
               }
             },
             "features": 1,
-            "raw": 894,
-            "stored": 1044,
+            "raw": 480,
+            "stored": 630,
             "vertices": 4
           },
           "road_points": {
             "columns": {
               "block": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "class": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "cut_end": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "cut_start": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "has_parts": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "height_dm": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "height_source": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "kind": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "layer": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "line_key": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "marking": {
-                "raw": 51,
-                "stored": 60
+                "raw": 27,
+                "stored": 36
               },
               "min_height_dm": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "oneway": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "part_roles": {
-                "raw": 69,
-                "stored": 71
+                "raw": 33,
+                "stored": 35
               },
               "part_sizes": {
-                "raw": 69,
-                "stored": 71
+                "raw": 33,
+                "stored": 35
               },
               "piece_start_dm": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "spans": {
-                "raw": 39,
-                "stored": 48
+                "raw": 29,
+                "stored": 38
               },
               "subclass": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "x0": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "xs": {
-                "raw": 69,
-                "stored": 71
+                "raw": 33,
+                "stored": 35
               },
               "y0": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "ys": {
-                "raw": 69,
-                "stored": 71
+                "raw": 33,
+                "stored": 35
               },
               "zs": {
-                "raw": 39,
-                "stored": 48
+                "raw": 29,
+                "stored": 38
               }
             },
             "features": 1,
-            "raw": 1053,
-            "stored": 1232,
+            "raw": 575,
+            "stored": 754,
             "vertices": 1
           },
           "segments": {
             "columns": {
               "block": {
-                "raw": 590,
-                "stored": 661
+                "raw": 230,
+                "stored": 301
               },
               "class": {
-                "raw": 530,
-                "stored": 614
+                "raw": 290,
+                "stored": 374
               },
               "cut_end": {
-                "raw": 528,
-                "stored": 612
+                "raw": 290,
+                "stored": 374
               },
               "cut_start": {
-                "raw": 530,
-                "stored": 615
+                "raw": 290,
+                "stored": 375
               },
               "has_parts": {
-                "raw": 66,
-                "stored": 84
+                "raw": 46,
+                "stored": 64
               },
               "height_dm": {
-                "raw": 66,
-                "stored": 84
+                "raw": 46,
+                "stored": 64
               },
               "height_source": {
-                "raw": 66,
-                "stored": 84
+                "raw": 46,
+                "stored": 64
               },
               "kind": {
-                "raw": 587,
-                "stored": 677
+                "raw": 230,
+                "stored": 320
               },
               "layer": {
-                "raw": 590,
-                "stored": 680
+                "raw": 230,
+                "stored": 320
               },
               "line_key": {
-                "raw": 646,
-                "stored": 736
+                "raw": 326,
+                "stored": 416
               },
               "marking": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "min_height_dm": {
-                "raw": 66,
-                "stored": 84
+                "raw": 46,
+                "stored": 64
               },
               "oneway": {
-                "raw": 480,
-                "stored": 570
+                "raw": 240,
+                "stored": 330
               },
               "part_roles": {
-                "raw": 710,
-                "stored": 726
+                "raw": 350,
+                "stored": 366
               },
               "part_sizes": {
-                "raw": 710,
-                "stored": 739
+                "raw": 350,
+                "stored": 379
               },
               "piece_start_dm": {
-                "raw": 517,
-                "stored": 607
+                "raw": 278,
+                "stored": 368
               },
               "spans": {
-                "raw": 575,
-                "stored": 622
+                "raw": 397,
+                "stored": 444
               },
               "subclass": {
-                "raw": 530,
-                "stored": 615
+                "raw": 290,
+                "stored": 375
               },
               "x0": {
-                "raw": 588,
-                "stored": 678
+                "raw": 230,
+                "stored": 320
               },
               "xs": {
-                "raw": 802,
-                "stored": 874
+                "raw": 442,
+                "stored": 514
               },
               "y0": {
-                "raw": 589,
-                "stored": 679
+                "raw": 230,
+                "stored": 320
               },
               "ys": {
-                "raw": 802,
-                "stored": 792
+                "raw": 442,
+                "stored": 432
               },
               "zs": {
-                "raw": 567,
-                "stored": 632
+                "raw": 363,
+                "stored": 428
               }
             },
             "features": 15,
-            "raw": 11168,
-            "stored": 12507,
+            "raw": 5705,
+            "stored": 7044,
             "vertices": 38
           },
           "trees": {
             "columns": {
               "block": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "kind": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "layer": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "part_roles": {
-                "raw": 69,
-                "stored": 71
+                "raw": 33,
+                "stored": 35
               },
               "part_sizes": {
-                "raw": 69,
-                "stored": 71
+                "raw": 33,
+                "stored": 35
               },
               "x0": {
-                "raw": 56,
-                "stored": 65
+                "raw": 21,
+                "stored": 30
               },
               "xs": {
-                "raw": 69,
-                "stored": 71
+                "raw": 33,
+                "stored": 35
               },
               "y0": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "ys": {
-                "raw": 69,
-                "stored": 71
+                "raw": 33,
+                "stored": 35
               }
             },
             "features": 1,
-            "raw": 560,
-            "stored": 613,
+            "raw": 237,
+            "stored": 290,
             "vertices": 1
           },
           "water_areas": {
             "columns": {
               "block": {
-                "raw": 228,
-                "stored": 264
+                "raw": 84,
+                "stored": 120
               },
               "class": {
-                "raw": 66,
-                "stored": 84
+                "raw": 46,
+                "stored": 64
               },
               "cut_end": {
-                "raw": 66,
-                "stored": 84
+                "raw": 46,
+                "stored": 64
               },
               "cut_start": {
-                "raw": 66,
-                "stored": 84
+                "raw": 46,
+                "stored": 64
               },
               "has_parts": {
-                "raw": 66,
-                "stored": 84
+                "raw": 46,
+                "stored": 64
               },
               "height_dm": {
-                "raw": 99,
-                "stored": 126
+                "raw": 69,
+                "stored": 96
               },
               "height_source": {
-                "raw": 66,
-                "stored": 84
+                "raw": 46,
+                "stored": 64
               },
               "kind": {
-                "raw": 228,
-                "stored": 264
+                "raw": 84,
+                "stored": 120
               },
               "layer": {
-                "raw": 228,
-                "stored": 264
+                "raw": 84,
+                "stored": 120
               },
               "line_key": {
-                "raw": 66,
-                "stored": 84
+                "raw": 46,
+                "stored": 64
               },
               "marking": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "min_height_dm": {
-                "raw": 66,
-                "stored": 84
+                "raw": 46,
+                "stored": 64
               },
               "oneway": {
-                "raw": 66,
-                "stored": 84
+                "raw": 46,
+                "stored": 64
               },
               "part_roles": {
-                "raw": 276,
-                "stored": 284
+                "raw": 132,
+                "stored": 140
               },
               "part_sizes": {
-                "raw": 276,
-                "stored": 292
+                "raw": 132,
+                "stored": 148
               },
               "piece_start_dm": {
-                "raw": 66,
-                "stored": 84
+                "raw": 46,
+                "stored": 64
               },
               "spans": {
-                "raw": 78,
-                "stored": 96
+                "raw": 58,
+                "stored": 76
               },
               "subclass": {
-                "raw": 66,
-                "stored": 84
+                "raw": 46,
+                "stored": 64
               },
               "x0": {
-                "raw": 228,
-                "stored": 264
+                "raw": 84,
+                "stored": 120
               },
               "xs": {
-                "raw": 324,
-                "stored": 348
+                "raw": 180,
+                "stored": 204
               },
               "y0": {
-                "raw": 228,
-                "stored": 264
+                "raw": 84,
+                "stored": 120
               },
               "ys": {
-                "raw": 324,
-                "stored": 360
+                "raw": 180,
+                "stored": 216
               },
               "zs": {
-                "raw": 78,
-                "stored": 96
+                "raw": 58,
+                "stored": 76
               }
             },
             "features": 4,
-            "raw": 3288,
-            "stored": 3804,
+            "raw": 1712,
+            "stored": 2228,
             "vertices": 16
           }
         },
-        "side_files_bytes": 22015,
+        "side_files_bytes": 20062,
         "tiles": {
           "count": 16,
-          "largest_bytes": 20029,
-          "median_bytes": 7271.5,
-          "smallest_bytes": 3613,
+          "largest_bytes": 17428,
+          "median_bytes": 6742.0,
+          "smallest_bytes": 3610,
           "without_features": 2
         }
       },

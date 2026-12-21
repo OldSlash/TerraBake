@@ -303,6 +303,96 @@ fn reject_mismatched_arrow_schema() -> Result<()> {
     Ok(())
 }
 
+/// A map file holds ZSTD pages of PLAIN values without a dictionary, one row group per push
+/// ending where the push's bytes end, no page index, the Arrow schema and the one key-value
+/// pair; the level reaches the compressor (Parquet does not store it).
+#[test]
+fn map_file_metadata() -> Result<()> {
+    use arrow_array::{ArrayRef, BooleanArray, Int32Array, ListArray, RecordBatch, types};
+    use parquet::{
+        basic::{Compression, Encoding},
+        file::reader::{FileReader, SerializedFileReader},
+    };
+    use std::sync::Arc;
+    let batch = |n: i32| -> Result<RecordBatch> {
+        let ints = Int32Array::from_iter_values((0..n).map(|i| (i * 7919) % 1000));
+        let lists = ListArray::from_iter_primitive::<types::Int32Type, _, _>(
+            (0..n).map(|i| Some(vec![Some(i), Some(i % 13)])),
+        );
+        let flags = BooleanArray::from_iter((0..n).map(|i| Some(i % 3 == 0)));
+        Ok(RecordBatch::try_from_iter([
+            ("n", Arc::new(ints) as ArrayRef),
+            ("xs", Arc::new(lists) as ArrayRef),
+            ("f", Arc::new(flags) as ArrayRef),
+        ])?)
+    };
+    let write = |level: i32| -> Result<(Vec<u8>, Vec<usize>)> {
+        let mut w = arrow_writer::Writer::new(batch(1)?.schema(), Some(level))?;
+        let mut ends = vec![];
+        for n in [30_000, 5] {
+            ends.push(w.push(batch(n)?)?.len());
+        }
+        Ok((w.finish(Some(("citymap", "{}")), |d| Ok(d.to_vec()))?, ends))
+    };
+    let (data, ends) = write(19)?;
+    let file = SerializedFileReader::new(bytes::Bytes::from(data.clone()))?;
+    let meta = file.metadata();
+    assert_eq!(meta.num_row_groups(), 2);
+    let mut start = 4;
+    for (g, (rows, end)) in meta
+        .row_groups()
+        .iter()
+        .zip([(30_000, ends[0]), (5, ends[1])])
+    {
+        assert_eq!(g.num_rows(), rows);
+        for c in g.columns() {
+            assert!(matches!(c.compression(), Compression::ZSTD(_)));
+            assert_eq!(c.dictionary_page_offset(), None);
+            assert!(
+                c.encodings()
+                    .all(|e| e == Encoding::PLAIN || e == Encoding::RLE)
+            );
+            assert!(c.encodings().any(|e| e == Encoding::PLAIN));
+            assert_eq!(c.column_index_offset(), None);
+            assert_eq!(c.offset_index_offset(), None);
+            let (at, len) = c.byte_range();
+            assert!(at as usize >= start && (at + len) as usize <= end);
+        }
+        start = end;
+    }
+    let kv = meta.file_metadata().key_value_metadata().unwrap();
+    let keys: Vec<_> = kv.iter().map(|k| k.key.as_str()).collect();
+    assert_eq!(keys, ["ARROW:schema", "citymap"]);
+    // the seams step's header rewrite keeps every group's bytes and a footer that reads
+    let new = codec::rewrite_header(data.clone(), "citymap", |h| {
+        h["seams"] = json!(1);
+        Ok(())
+    })?
+    .unwrap();
+    assert_eq!(new[..ends[1]], data[..ends[1]]);
+    assert_eq!(codec::file_header(&new, "citymap")?, json!({"seams": 1}));
+    // and writes the rest of the footer as it was: taking the change back gives the file back
+    let back = codec::rewrite_header(new.clone(), "citymap", |h| {
+        h.as_object_mut().unwrap().remove("seams");
+        Ok(())
+    })?
+    .unwrap();
+    assert!(back == data);
+    let again = SerializedFileReader::new(bytes::Bytes::from(new))?;
+    let rows: Vec<_> = again
+        .metadata()
+        .row_groups()
+        .iter()
+        .map(|g| g.num_rows())
+        .collect();
+    assert_eq!(rows, [30_000, 5]);
+    assert_eq!(again.get_row_iter(None)?.count(), 30_005);
+    let (fast, _) = write(1)?;
+    assert_ne!(fast, data);
+    assert!(data.len() < fast.len());
+    Ok(())
+}
+
 #[test]
 fn stats_round_the_original_float() {
     assert_eq!(analysis::round(14.9625, 3), 14.963);

@@ -1,5 +1,5 @@
-# Native Windows x64 dependencies. Digests from the release assets, the sources at their tags
-# and PyPI.
+# Native Windows x64 dependencies. Digests from the release assets and the sources at their
+# tags.
 $ErrorActionPreference = 'Stop'
 $dir = '.tools/duckdb'
 New-Item -ItemType Directory -Force $dir | Out-Null
@@ -81,19 +81,3 @@ foreach ($text in $texts) {
         [IO.File]::WriteAllLines((Join-Path (Resolve-Path -LiteralPath $folder).Path $text[1]), [string[]]$lines[($text[4] - 1)..($text[5] - 1)])
     }
 }
-
-# Use the exact Arrow C++ build of the PyArrow 26.0.1 wheel. Only its C++ libraries,
-# headers and licences are extracted, linked or loaded by the native application.
-$dir = '.tools/arrow'
-New-Item -ItemType Directory -Force $dir | Out-Null
-$archive = "$dir/pyarrow-26.0.1-cp314-cp314-win_amd64.whl"
-if (!(Test-Path -LiteralPath $archive)) {
-    curl.exe -fSL --retry 3 -o "$archive.partial" 'https://files.pythonhosted.org/packages/1c/18/2cd453cc2e282d465e9c9b60834d6ca17601dc08e2d402751cb40af92356/pyarrow-26.0.1-cp314-cp314-win_amd64.whl'
-    if ($LASTEXITCODE) { throw 'Arrow download failed' }
-    Move-Item -LiteralPath "$archive.partial" -Destination $archive
-}
-if ((Get-FileHash -LiteralPath $archive).Hash -ne '492dc499097968e51cac46e03e0054c68dd3c5f39d75098343f5ad05ec79f7df') {
-    throw 'Unexpected Arrow archive digest'
-}
-tar -xf $archive -C $dir pyarrow/arrow.dll pyarrow/arrow.lib pyarrow/parquet.dll pyarrow/parquet.lib pyarrow/include pyarrow.libs pyarrow-26.0.1.dist-info/licenses
-if ($LASTEXITCODE) { throw 'Arrow extraction failed' }

@@ -1,17 +1,17 @@
 {
   "files": {
-    "grid/8/37_5206.city.parquet": "f062e7e67282bcf0e35dad2702c0e6f1d0dfae9abe4fea297d8c9735d262fca9",
+    "grid/8/37_5206.city.parquet": "5eb748ca4f6687310e6ef5b33d130b3324a2acfbb95e4a3f737f019c619a91f7",
     "grid/8/37_5206.ids.tsv": "9e3e607872e86e93db75ee323ece75e0031504854586051c5e3b58ca27ffdac4",
-    "grid/8/37_5206.sources.parquet": "1e1ce8f2427f1ffe61dab63b61a0f9fdf86dcf5a24c1473ac30840bfbbeaa74d",
-    "grid/8/37_5207.city.parquet": "4e929d08ea24cb731dd94e8d38ee9589321c8a8926c4ec72d4e47d8fa523eaf5",
+    "grid/8/37_5206.sources.parquet": "9c7bb36eccb856b5404595d562e0ec039d293ec25c3b55f76cd864ac45a108cb",
+    "grid/8/37_5207.city.parquet": "cef14f9fc9693c504c31056a0cf418ec081573e1e44cb7ec3e7165aeaa5b508c",
     "grid/8/37_5207.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
-    "grid/8/37_5207.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "grid/8/38_5206.city.parquet": "84d1ed5a2ac04919bff4bb952e8c9004dd879499ebe60b01c40e89c2ca52a573",
+    "grid/8/37_5207.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/38_5206.city.parquet": "4c484c47a18a797d19c7d468172822a587313d9445975d4fcde61e10f1bd273a",
     "grid/8/38_5206.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
-    "grid/8/38_5206.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "grid/8/38_5207.city.parquet": "8587ab5fd4ceb21ef7d89bf5d8a681b85c04ccdb351ebf53674652b01965ce1f",
+    "grid/8/38_5206.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/38_5207.city.parquet": "149463061cc6040c9d3e6ba8995d4a60f6f47f7a6bea3dcad5dcc301d93f5e3a",
     "grid/8/38_5207.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
-    "grid/8/38_5207.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
+    "grid/8/38_5207.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
     "grid/NOTICE.txt": "86e511e7e11f2a653f688eeaa9ed633d61337843532f07f0174ace6f5f82ec04",
     "grid/set.json": "c7ea688992796b10f8c2bd07694ef2af7e972036d39cd6398019c953766a6dd4"
   },
@@ -665,80 +665,80 @@
         "zstd_level": 19
       },
       "sizes": {
-        "bytes_per_building": 887.0,
-        "bytes_per_building_vertex": 221.75,
-        "bytes_per_km2": 4176.0,
+        "bytes_per_building": 467.0,
+        "bytes_per_building_vertex": 116.75,
+        "bytes_per_km2": 4066.2,
         "bytes_per_line_vertex": null,
-        "file_bytes": 16704,
-        "header_bytes": 15817,
+        "file_bytes": 16265,
+        "header_bytes": 15798,
         "layers": {
           "buildings": {
             "columns": {
               "block": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "has_parts": {
-                "raw": 48,
-                "stored": 57
+                "raw": 24,
+                "stored": 33
               },
               "height_dm": {
-                "raw": 51,
-                "stored": 60
+                "raw": 27,
+                "stored": 36
               },
               "height_source": {
-                "raw": 51,
-                "stored": 60
+                "raw": 27,
+                "stored": 36
               },
               "kind": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "layer": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "min_height_dm": {
-                "raw": 51,
-                "stored": 60
+                "raw": 27,
+                "stored": 36
               },
               "part_roles": {
-                "raw": 69,
-                "stored": 71
+                "raw": 33,
+                "stored": 35
               },
               "part_sizes": {
-                "raw": 69,
-                "stored": 73
+                "raw": 33,
+                "stored": 37
               },
               "x0": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "xs": {
-                "raw": 81,
-                "stored": 90
+                "raw": 45,
+                "stored": 54
               },
               "y0": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "ys": {
-                "raw": 81,
-                "stored": 86
+                "raw": 45,
+                "stored": 50
               }
             },
             "features": 1,
-            "raw": 786,
-            "stored": 887,
+            "raw": 366,
+            "stored": 467,
             "vertices": 4
           }
         },
-        "side_files_bytes": 4244,
+        "side_files_bytes": 3342,
         "tiles": {
           "count": 4,
-          "largest_bytes": 6020,
-          "median_bytes": 3561.5,
-          "smallest_bytes": 3561,
+          "largest_bytes": 5590,
+          "median_bytes": 3558.5,
+          "smallest_bytes": 3558,
           "without_features": 3
         }
       },

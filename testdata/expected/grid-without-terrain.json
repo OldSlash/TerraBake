@@ -1,13 +1,13 @@
 {
   "files": {
-    "grid/8/0_5207.city.parquet": "89fbe7769874fb0e959dd734c4abed0f5aa8c2736361db18338d6112bf6c7355",
-    "grid/8/0_5207.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "grid/8/1_5207.city.parquet": "3dac0147975f3beff457e147d073418fb3779d4c91965234dd12a6233f289faa",
-    "grid/8/1_5207.sources.parquet": "1e1ce8f2427f1ffe61dab63b61a0f9fdf86dcf5a24c1473ac30840bfbbeaa74d",
+    "grid/8/0_5207.city.parquet": "a584eaa32076aa9df95b5f0b31cda1122069fdffe9a92687663d976e628a8c6e",
+    "grid/8/0_5207.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/8/1_5207.city.parquet": "f54dbb03fc74d8b126622987cc5b5bd23f47c3cdbe162c50e2f2f0f477adb45c",
+    "grid/8/1_5207.sources.parquet": "9c7bb36eccb856b5404595d562e0ec039d293ec25c3b55f76cd864ac45a108cb",
     "grid/NOTICE.txt": "86e511e7e11f2a653f688eeaa9ed633d61337843532f07f0174ace6f5f82ec04",
     "grid/set.json": "2f9cad2eccc157dbb223cfd0b7b561bf537d5a8f8c30f2e2659618f466795a57",
     "near.NOTICE.txt": "ee36193b77768cdc276963c0a6b68a323daadd449d8ed5aec5453f35ec3cec0e",
-    "near.city.parquet": "951411bc8c57b84b912e2ce3e932ac4bb5e26feab21116028a75ac6e0305a4f1"
+    "near.city.parquet": "7532078acbf11c72441b2369b34ce17a98d9579d468522d2428002af7c9a61c4"
   },
   "reports": {
     "grid/near.report.json": {
@@ -651,80 +651,80 @@
         "zstd_level": 19
       },
       "sizes": {
-        "bytes_per_building": 887.0,
-        "bytes_per_building_vertex": 221.75,
-        "bytes_per_km2": 4776.5,
+        "bytes_per_building": 467.0,
+        "bytes_per_building_vertex": 116.75,
+        "bytes_per_km2": 4560.0,
         "bytes_per_line_vertex": null,
-        "file_bytes": 9553,
-        "header_bytes": 8666,
+        "file_bytes": 9120,
+        "header_bytes": 8653,
         "layers": {
           "buildings": {
             "columns": {
               "block": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "has_parts": {
-                "raw": 48,
-                "stored": 57
+                "raw": 24,
+                "stored": 33
               },
               "height_dm": {
-                "raw": 51,
-                "stored": 60
+                "raw": 27,
+                "stored": 36
               },
               "height_source": {
-                "raw": 51,
-                "stored": 60
+                "raw": 27,
+                "stored": 36
               },
               "kind": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "layer": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "min_height_dm": {
-                "raw": 51,
-                "stored": 60
+                "raw": 27,
+                "stored": 36
               },
               "part_roles": {
-                "raw": 69,
-                "stored": 71
+                "raw": 33,
+                "stored": 35
               },
               "part_sizes": {
-                "raw": 69,
-                "stored": 73
+                "raw": 33,
+                "stored": 37
               },
               "x0": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "xs": {
-                "raw": 81,
-                "stored": 90
+                "raw": 45,
+                "stored": 54
               },
               "y0": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "ys": {
-                "raw": 81,
-                "stored": 86
+                "raw": 45,
+                "stored": 50
               }
             },
             "features": 1,
-            "raw": 786,
-            "stored": 887,
+            "raw": 366,
+            "stored": 467,
             "vertices": 4
           }
         },
-        "side_files_bytes": 2366,
+        "side_files_bytes": 1998,
         "tiles": {
           "count": 2,
-          "largest_bytes": 6018,
-          "median_bytes": 4776.5,
-          "smallest_bytes": 3535,
+          "largest_bytes": 5588,
+          "median_bytes": 4560.0,
+          "smallest_bytes": 3532,
           "without_features": 1
         }
       },
@@ -881,71 +881,71 @@
         "zstd_level": 19
       },
       "sizes": {
-        "bytes_per_building": 887.0,
-        "bytes_per_building_vertex": 221.75,
-        "bytes_per_km2": 2999.5,
+        "bytes_per_building": 467.0,
+        "bytes_per_building_vertex": 116.75,
+        "bytes_per_km2": 2784.5,
         "bytes_per_line_vertex": null,
-        "file_bytes": 5999,
-        "header_bytes": 5112,
+        "file_bytes": 5569,
+        "header_bytes": 5102,
         "layers": {
           "buildings": {
             "columns": {
               "block": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "has_parts": {
-                "raw": 48,
-                "stored": 57
+                "raw": 24,
+                "stored": 33
               },
               "height_dm": {
-                "raw": 51,
-                "stored": 60
+                "raw": 27,
+                "stored": 36
               },
               "height_source": {
-                "raw": 51,
-                "stored": 60
+                "raw": 27,
+                "stored": 36
               },
               "kind": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "layer": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "min_height_dm": {
-                "raw": 51,
-                "stored": 60
+                "raw": 27,
+                "stored": 36
               },
               "part_roles": {
-                "raw": 69,
-                "stored": 71
+                "raw": 33,
+                "stored": 35
               },
               "part_sizes": {
-                "raw": 69,
-                "stored": 73
+                "raw": 33,
+                "stored": 37
               },
               "x0": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "xs": {
-                "raw": 81,
-                "stored": 90
+                "raw": 45,
+                "stored": 54
               },
               "y0": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "ys": {
-                "raw": 81,
-                "stored": 86
+                "raw": 45,
+                "stored": 50
               }
             },
             "features": 1,
-            "raw": 786,
-            "stored": 887,
+            "raw": 366,
+            "stored": 467,
             "vertices": 4
           }
         }

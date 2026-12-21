@@ -1,29 +1,29 @@
 {
   "files": {
     "tiny-boston.NOTICE.txt": "2a4edff8d5fdee816b336cf3f3403b2e04589ee0e10e3ffeaca52d07424c0630",
-    "tiny-boston.city.parquet": "3bee0ccae625b1d733623cbbef4e5153de493c02d861d0013fb816dc06cc4829",
+    "tiny-boston.city.parquet": "92b1b047e3d12424af902b5ecd21754016bf10a6017f2d2b3ab71d7120099a56",
     "tiny-boston.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
     "tiny-boston.terrain.NOTICE.txt": "b53dd508b1e0a4be587a0bba347e88e079830d7e10ec7cf0d6e16ea5ff2a0f71",
-    "tiny-boston.terrain.parquet": "495b77e46c13bb31d92306cb9115b1b06c5cda38ee5bd4ef7accad42c03d4c43",
+    "tiny-boston.terrain.parquet": "86fcc45dacb8cd9ec5f1ac2476c29a90f68b770e041e97431190fbfbaef10902",
     "tiny-boston/NOTICE.txt": "a27d19cf1b8b7c0101b75f422b23dffa972fe763f132c2e4bed418a73aaffc13",
     "tiny-boston/set.json": "3cbc1ceba8dc02bf772c8c484ebf6f6a0f09f141367e2028c20e1778a693a432",
     "tiny-boston/terrain.NOTICE.txt": "7c338b563551f169cfa304f57b6a0f24c3109561fe3960d198a718d1d7a13ef1",
-    "tiny-boston/tiles/-1_-1.city.parquet": "5734816124a8fb63b4ffd247330abf0bdc899d01c6bc2b75297f02f5134be57d",
+    "tiny-boston/tiles/-1_-1.city.parquet": "ccbf1d7b73a49a8e23ca8c43bd7053a54664964360400da3bda90d018ed7731f",
     "tiny-boston/tiles/-1_-1.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
-    "tiny-boston/tiles/-1_-1.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "tiny-boston/tiles/-1_-1.terrain.parquet": "44d47ecdc0cbbfa23893b387fc5bbd193bb70fcf45870781434f65542663aca1",
-    "tiny-boston/tiles/-1_0.city.parquet": "7570fb8459a7b8acdae62d088e53d1ff0ba457a706d4a6888ae0d39556e482c0",
+    "tiny-boston/tiles/-1_-1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiny-boston/tiles/-1_-1.terrain.parquet": "91ac5059d93f189c38bec0a44ac24593b81a3c5100912cedfdf38adf72d755cb",
+    "tiny-boston/tiles/-1_0.city.parquet": "d72927b4347155cfbc7735019bda7adfdd24ad8bf762cef01dae967bc4af9c13",
     "tiny-boston/tiles/-1_0.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
-    "tiny-boston/tiles/-1_0.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "tiny-boston/tiles/-1_0.terrain.parquet": "b8501ded7c778aadee4db27702378cfc7adb539e1e5e828933d37c53d297081b",
-    "tiny-boston/tiles/0_-1.city.parquet": "a99208dd6b40b769442ef1a205f51597066174e58445b8722e11ea9db1d3aa13",
+    "tiny-boston/tiles/-1_0.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiny-boston/tiles/-1_0.terrain.parquet": "798322d2f7d6517a8cefa8a82b21440a910f315923279756b9be87d0748880a9",
+    "tiny-boston/tiles/0_-1.city.parquet": "d8f415f892dc2066f51dfe0b070725ddb9b79b1812692f75c815618c088b1440",
     "tiny-boston/tiles/0_-1.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
-    "tiny-boston/tiles/0_-1.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "tiny-boston/tiles/0_-1.terrain.parquet": "366390d7742ab9b087805edb90e6aeccf0b3af6d7fa40f45600d32393da23487",
-    "tiny-boston/tiles/0_0.city.parquet": "f1fe07b198612c52678d718630992eda0b7660e28b31fdb39f2803ff2ac9be0c",
+    "tiny-boston/tiles/0_-1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiny-boston/tiles/0_-1.terrain.parquet": "e5f8debd5d1a3f1ca2315ed003b767b6dc832cd93aed1dd22b8363644d6c0c83",
+    "tiny-boston/tiles/0_0.city.parquet": "04e76b8a6812d7814ad34c529e06ea559b6bed72f5cf8cde2a44a3eb9ec2e9e1",
     "tiny-boston/tiles/0_0.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
-    "tiny-boston/tiles/0_0.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "tiny-boston/tiles/0_0.terrain.parquet": "10db07038732550652a264243a23d6b49ab7e92621b5749840c629cddb4a6e20"
+    "tiny-boston/tiles/0_0.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "tiny-boston/tiles/0_0.terrain.parquet": "57672b5acdccd92c79c53dd0d523474a0c43f36b11eca8c1b1891b8ee368167b"
   },
   "reports": {
     "tiny-boston.report.json": {
@@ -157,10 +157,10 @@
       "sizes": {
         "bytes_per_building": null,
         "bytes_per_building_vertex": null,
-        "bytes_per_km2": 89150.0,
+        "bytes_per_km2": 89075.0,
         "bytes_per_line_vertex": null,
-        "file_bytes": 3566,
-        "header_bytes": 3566,
+        "file_bytes": 3563,
+        "header_bytes": 3563,
         "layers": {}
       },
       "sources": {},
@@ -178,9 +178,9 @@
         100.0
       ],
       "file": {
-        "bytes": 5056,
+        "bytes": 4615,
         "name": "tiny-boston.terrain.parquet",
-        "sha256": "495b77e46c13bb31d92306cb9115b1b06c5cda38ee5bd4ef7accad42c03d4c43"
+        "sha256": "86fcc45dacb8cd9ec5f1ac2476c29a90f68b770e041e97431190fbfbaef10902"
       },
       "finer_than_data": [],
       "from": {
@@ -840,17 +840,17 @@
       "sizes": {
         "bytes_per_building": null,
         "bytes_per_building_vertex": null,
-        "bytes_per_km2": 351925.0,
+        "bytes_per_km2": 351625.0,
         "bytes_per_line_vertex": null,
-        "file_bytes": 14077,
-        "header_bytes": 14077,
+        "file_bytes": 14065,
+        "header_bytes": 14065,
         "layers": {},
-        "side_files_bytes": 3756,
+        "side_files_bytes": 2688,
         "tiles": {
           "count": 4,
-          "largest_bytes": 3527,
-          "median_bytes": 3519.5,
-          "smallest_bytes": 3511,
+          "largest_bytes": 3524,
+          "median_bytes": 3516.5,
+          "smallest_bytes": 3508,
           "without_features": 4
         }
       },
@@ -865,10 +865,10 @@
       "area": "tiny-boston",
       "borders_compared": 4,
       "bytes": {
-        "largest": 3129,
-        "median": 3121.0,
-        "smallest": 3112,
-        "total": 12483
+        "largest": 3017,
+        "median": 3008.0,
+        "smallest": 2998,
+        "total": 12031
       },
       "chunks": 1,
       "elevation_tiles": {

@@ -570,7 +570,7 @@ pub fn write_type(
     let props = WriterProperties::builder()
         .set_compression(Compression::SNAPPY)
         .set_dictionary_enabled(false)
-        .set_max_row_group_size(group_rows.unwrap_or(122_880).max(1))
+        .set_max_row_group_row_count(Some(group_rows.unwrap_or(122_880).max(1)))
         .set_key_value_metadata(Some(vec![KeyValue::new("geo".into(), geo.to_string())]))
         .build();
     fs::create_dir_all(path.parent().context("no parent")?)?;

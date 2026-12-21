@@ -1,4 +1,4 @@
-# Stage the Windows x64 plugin with its DuckDB, Arrow and Parquet libraries.
+# Stage the Windows x64 plugin with its DuckDB library.
 param([string]$Output = "dist/citybake", [switch]$Desktop, [switch]$Reader)
 $ErrorActionPreference = "Stop"
 if ($Reader -and $Desktop) {throw "Choose one package"}
@@ -22,11 +22,7 @@ foreach ($file in @($product) + @("bake.toml", "terrain.toml",
     "LICENSE", "THIRD-PARTY-NOTICES.md", "DATA-LICENSE.md")) {
     Copy-Item -LiteralPath $file -Destination $Output
 }
-Copy-Item -LiteralPath ".tools/arrow/pyarrow/arrow.dll", ".tools/arrow/pyarrow/parquet.dll" -Destination $Output
-Copy-Item -Path ".tools/arrow/pyarrow.libs/*.dll" -Destination $Output
-New-Item -ItemType Directory -Force "$Output/licenses/arrow" | Out-Null
-Copy-Item -Path ".tools/arrow/pyarrow-*.dist-info/licenses/*" -Recurse -Force -Destination "$Output/licenses/arrow"
-
+New-Item -ItemType Directory -Force "$Output/licenses" | Out-Null
 Copy-Item -LiteralPath ".tools/duckdb/DUCKDB-LICENSE.txt" -Destination "$Output/licenses"
 # The licences of the third-party code compiled into duckdb.dll, one folder per component.
 if (!(Test-Path -LiteralPath ".tools/duckdb/licenses")) { throw "Run tools/get-native-deps.ps1 first" }

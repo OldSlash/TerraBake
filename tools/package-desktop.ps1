@@ -1,8 +1,7 @@
 # Build a clean desktop distribution. Never copy an existing data directory.
 param(
     [string]$Basemap = "data/basemap/natural-earth-5.1.2",
-    [string]$Archive = "releases/WorldMaps-Windows-x64.zip",
-    [string]$Runtime
+    [string]$Archive = "releases/WorldMaps-Windows-x64.zip"
 )
 $ErrorActionPreference = "Stop"
 if (Test-Path -LiteralPath $Archive) { throw "Choose a new archive path. Already exists: $Archive" }
@@ -15,14 +14,6 @@ $manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json @date
 if ($manifest.source -ne "natural-earth" -or $manifest.files.Count -ne 10) {
     throw "Expected a complete Natural Earth fetch-basemap manifest"
 }
-if (!$Runtime) {
-    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-    $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-    if (!$vs) { $vs = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2019\BuildTools" }
-    $Runtime = Get-ChildItem "$vs/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT" -Directory |
-        Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
-}
-if (!$Runtime) { throw "Specify -Runtime with the x64 Visual C++ redistributable CRT directory" }
 if ([IO.Path]::GetExtension($Archive) -ne ".zip") { throw "Archive must have a .zip extension" }
 $staging = $Archive.Substring(0, $Archive.Length - 4)
 if (Test-Path -LiteralPath $staging) { throw "Choose a new staging path. Already exists: $staging" }
@@ -30,9 +21,6 @@ $app = Join-Path $staging "runtime"
 & "$PSScriptRoot/package-native.ps1" -Output $app -Desktop
 Copy-Item -LiteralPath "target/release/WorldMaps.exe" -Destination "$staging/WorldMaps.exe"
 Copy-Item -LiteralPath "native/START.md" -Destination $staging
-foreach ($dll in "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll") {
-    Copy-Item -LiteralPath (Join-Path $Runtime $dll) -Destination $app
-}
 # Keep both map scales immediately usable offline. Preserve the source manifest and
 # write a separate one for the smaller on-disk representation in the application.
 $map = Join-Path $app "data/basemap/overview"

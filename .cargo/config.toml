@@ -1,0 +1,4 @@
+# The Rust code carries the C runtime, so no program or library needs Microsoft's runtime
+# files installed beside it.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -18,9 +18,9 @@ header layers.segments 2
 header license "ODbL-1.0"
 header release "2099-01-01.0"
 header row_groups.0.block 0
-header row_groups.0.crc32 419912547
+header row_groups.0.crc32 3815251920
 header row_groups.0.layer 2
-header row_groups.0.length 1420
+header row_groups.0.length 828
 header row_groups.0.rows 3
 header row_groups.0.start 4
 header settings.zstd_level 19

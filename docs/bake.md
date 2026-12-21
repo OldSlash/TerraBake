@@ -154,7 +154,7 @@ tiles cut and place features in [tiles.md](tiles.md).
   only the lines through this bake's tiles are resolved, the other cut ends of those tiles
   kept. A tile whose `cut_anchors` or `anchorless_rows` change gets only its footer written
   again (`rewrite_header` of `native/codec.rs`: the header's value replaced in the footer's
-  key-value metadata, its length written again, the bytes before the footer kept), which
+  key-value metadata, its length written again, every other byte of the file kept), which
   gives the bytes of the tile written whole with that header; the report's sizes follow. A tile of another bake goes through the partial folder with its new
   header and replaces the strip's when the bake is placed. So a tile's bytes depend only on
   the tiles of the output folder, not on the chunks, the margin, the workers or the order of

@@ -9,7 +9,7 @@ cargo build --release --locked --manifest-path reader/Cargo.toml
 
 The reader builds into its own folder, `reader/target/`, where the packaging script takes it from. Built into the root `target/`, its copies of the shared crates stop the next build of the native crate there.
 
-Copy the resulting dist/reader package to the host. Keep the notices with the package. The full citybake distribution remains the choice for baking and whole-file verification. The reader needs no data services, DuckDB, GEOS or Arrow C++ DLLs.
+Copy the resulting dist/reader package to the host. Keep the notices with the package. The full citybake distribution remains the choice for baking and whole-file verification. The reader needs no data services, DuckDB or other DLLs.
 
 The C interface uses caller-owned input spans and job-owned immutable results. On success use wm_size and wm_copy before wm_release. Failure data is UTF-8. Cancellation is cooperative. Wait for every job before unloading. The four leading little-endian doubles give unit in metres, longitude and latitude of origin, then projection scale. Seven arrays follow. Each has a signed 32-bit element count and that many 32-bit integers. They hold verified group indices, features, parts (role and first point), interleaved XY, four-value spans, graph (vertex and node) pairs and heights. Each feature has 21 entries in this order.
 

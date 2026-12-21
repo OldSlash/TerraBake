@@ -213,25 +213,71 @@ pub fn set_seams(path: &Path, out: &Path, seams: Option<&lines::Seams>) -> Resul
     Ok(new.len() as isize - size as isize)
 }
 
-/// The header of the map metadata `key` (`citymap` or `cityterrain`) read from a file's
-/// footer.
-#[allow(deprecated)]
-pub fn file_header(input: &[u8], key: &str) -> Result<Value> {
-    use parquet::{format::FileMetaData, thrift::TSerializable};
-    use thrift::protocol::TCompactInputProtocol as In;
+/// The key-value pairs of a file's footer (field 5 of the Thrift `FileMetaData`) and the
+/// byte range of their value in the file, read without decoding the rest of the footer, so
+/// that a rewrite changes those bytes and keeps every other byte of the footer.
+type Pairs = Vec<(String, Option<String>)>;
+fn footer_pairs(input: &[u8]) -> Result<(Pairs, std::ops::Range<usize>, usize)> {
+    use std::cell::Cell;
+    use thrift::protocol::{TCompactInputProtocol, TInputProtocol, TType};
+    // A reader over the footer that tells how far the protocol has read.
+    struct Tracked<'a>(&'a [u8], &'a Cell<usize>);
+    impl std::io::Read for Tracked<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = std::io::Read::read(&mut &self.0[self.1.get()..], buf)?;
+            self.1.set(self.1.get() + n);
+            Ok(n)
+        }
+    }
     let end = input.len().checked_sub(8).context("short file")?;
     let len = u32::from_le_bytes(input[end..end + 4].try_into()?) as usize;
     let start = end.checked_sub(len).context("bad footer length")?;
-    let meta = FileMetaData::read_from_in_protocol(&mut In::new(&input[start..end]))?;
-    let kv = meta
-        .key_value_metadata
-        .as_ref()
-        .context("metadata")?
+    let at = Cell::new(0);
+    let mut p = TCompactInputProtocol::new(Tracked(&input[start..end], &at));
+    p.read_struct_begin()?;
+    loop {
+        let f = p.read_field_begin()?;
+        if f.field_type == TType::Stop {
+            bail!("no key-value metadata");
+        }
+        if f.id != Some(5) || f.field_type != TType::List {
+            p.skip(f.field_type)?;
+            continue;
+        }
+        let from = at.get();
+        let list = p.read_list_begin()?;
+        let mut pairs = vec![];
+        for _ in 0..list.size {
+            p.read_struct_begin()?;
+            let (mut k, mut v) = (None, None);
+            loop {
+                let g = p.read_field_begin()?;
+                match (g.id, g.field_type) {
+                    (_, TType::Stop) => break,
+                    (Some(1), TType::String) => k = Some(p.read_string()?),
+                    (Some(2), TType::String) => v = Some(p.read_string()?),
+                    (_, t) => p.skip(t)?,
+                }
+                p.read_field_end()?;
+            }
+            p.read_struct_end()?;
+            pairs.push((k.context("key-value pair without a key")?, v));
+        }
+        p.read_list_end()?;
+        return Ok((pairs, start + from..start + at.get(), start));
+    }
+}
+
+/// The header of the map metadata `key` (`citymap` or `cityterrain`) read from a file's
+/// footer.
+pub fn file_header(input: &[u8], key: &str) -> Result<Value> {
+    let (pairs, _, _) = footer_pairs(input)?;
+    let (_, value) = pairs
         .iter()
-        .find(|v| v.key == key)
+        .find(|(k, _)| k == key)
         .with_context(|| format!("no {key} header"))?;
     Ok(serde_json::from_str(
-        kv.value.as_deref().context("no header")?,
+        value.as_deref().context("no header")?,
     )?)
 }
 
@@ -261,37 +307,54 @@ pub fn file_header_at(path: &Path, key: &str) -> Result<(Value, u64)> {
     Ok((file_header(&footer, key)?, len + 8 + 8))
 }
 
-/// A file's bytes with its header changed by `change` and only its footer written again,
-/// or None when the header stays as it was.
-#[allow(deprecated)]
+/// A file's bytes with its header changed by `change`: only the footer's key-value pairs and
+/// its length are written again, every other byte stays. None when the header stays as it was.
 pub fn rewrite_header(
-    mut input: Vec<u8>,
+    input: Vec<u8>,
     key: &str,
     change: impl FnOnce(&mut Value) -> Result<()>,
 ) -> Result<Option<Vec<u8>>> {
-    use parquet::{format::FileMetaData, thrift::TSerializable};
-    use thrift::protocol::{TCompactInputProtocol as In, TCompactOutputProtocol as Out};
-    let end = input.len().checked_sub(8).context("short file")?;
-    let len = u32::from_le_bytes(input[end..end + 4].try_into()?) as usize;
-    let start = end.checked_sub(len).context("bad footer length")?;
-    let mut meta = FileMetaData::read_from_in_protocol(&mut In::new(&input[start..end]))?;
-    let kv = meta
-        .key_value_metadata
-        .as_mut()
-        .context("metadata")?
+    use thrift::protocol::{
+        TCompactOutputProtocol, TFieldIdentifier, TListIdentifier, TOutputProtocol,
+        TStructIdentifier, TType,
+    };
+    let (mut pairs, range, start) = footer_pairs(&input)?;
+    let (_, value) = pairs
         .iter_mut()
-        .find(|v| v.key == key)
+        .find(|(k, _)| k == key)
         .with_context(|| format!("no {key} header"))?;
-    let mut h: Value = serde_json::from_str(kv.value.as_deref().context("no header")?)?;
+    let mut h: Value = serde_json::from_str(value.as_deref().context("no header")?)?;
     let old = h.clone();
     change(&mut h)?;
     if h == old {
         return Ok(None);
     }
-    kv.value = Some(canonical::header(&h)?);
-    input.truncate(start);
-    meta.write_to_out_protocol(&mut Out::new(&mut input))?;
-    input.extend(((input.len() - start) as u32).to_le_bytes());
-    input.extend(b"PAR1");
-    Ok(Some(input))
+    *value = Some(canonical::header(&h)?);
+    // the list of pairs encoded again; the field header before it and the rest stay
+    let mut list = vec![];
+    let mut p = TCompactOutputProtocol::new(&mut list);
+    p.write_list_begin(&TListIdentifier::new(TType::Struct, pairs.len() as i32))?;
+    for (k, v) in &pairs {
+        p.write_struct_begin(&TStructIdentifier::new("KeyValue"))?;
+        p.write_field_begin(&TFieldIdentifier::new("key", TType::String, 1))?;
+        p.write_string(k)?;
+        p.write_field_end()?;
+        if let Some(v) = v {
+            p.write_field_begin(&TFieldIdentifier::new("value", TType::String, 2))?;
+            p.write_string(v)?;
+            p.write_field_end()?;
+        }
+        p.write_field_stop()?;
+        p.write_struct_end()?;
+    }
+    p.write_list_end()?;
+    p.flush()?;
+    drop(p);
+    let end = input.len() - 8;
+    let mut out = input[..range.start].to_vec();
+    out.extend(&list);
+    out.extend(&input[range.end..end]);
+    out.extend(((out.len() - start) as u32).to_le_bytes());
+    out.extend(b"PAR1");
+    Ok(Some(out))
 }

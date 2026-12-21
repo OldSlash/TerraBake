@@ -1,99 +1,60 @@
-//! Safe, single-owner wrapper around Arrow C++'s Parquet writer.
-use anyhow::{Result, anyhow};
-use arrow_array::{
-    Array, RecordBatch, StructArray,
-    ffi::{FFI_ArrowArray, FFI_ArrowSchema},
-};
+//! Single-owner Parquet writer over the `parquet` crate's `ArrowWriter`, writing into memory.
+use anyhow::{Result, ensure};
+use arrow_array::RecordBatch;
 use arrow_schema::SchemaRef;
-use std::{
-    ffi::{CStr, CString, c_char, c_void},
-    ptr::{self, NonNull},
+use parquet::{
+    arrow::{ArrowWriter, arrow_writer::ArrowWriterOptions},
+    basic::{Compression, Encoding, ZstdLevel},
+    file::{
+        metadata::KeyValue,
+        properties::{EnabledStatistics, WriterProperties},
+    },
 };
 
-unsafe extern "C" {
-    fn cb_arrow_open(schema: *mut FFI_ArrowSchema, level: i32, error: *mut c_char) -> *mut c_void;
-    fn cb_arrow_write(
-        writer: *mut c_void,
-        batch: *mut FFI_ArrowArray,
-        key: *const c_char,
-        value: *const c_char,
-        size: *mut usize,
-        error: *mut c_char,
-    ) -> *const u8;
-    fn cb_arrow_destroy(writer: *mut c_void);
-}
-
-fn failure(error: &[c_char; 1024]) -> anyhow::Error {
-    // SAFETY: the bridge terminates every error message with NUL.
-    let msg = unsafe { CStr::from_ptr(error.as_ptr()) };
-    anyhow!("Arrow writer: {}", msg.to_string_lossy())
-}
-
-pub struct Writer(NonNull<c_void>, SchemaRef);
+pub struct Writer(ArrowWriter<Vec<u8>>, SchemaRef);
 
 impl Writer {
-    /// None selects the standard source table settings.
+    /// `Some(level)`: a map file, ZSTD at `level`, PLAIN values without a dictionary, one row
+    /// group per `push`. `None`: a source table, dictionary on, ZSTD at the crate's default
+    /// level, row groups of the crate's default size. Neither writes a page index.
     pub fn new(fields: SchemaRef, level: Option<i32>) -> Result<Self> {
-        let mut schema = FFI_ArrowSchema::try_from(fields.as_ref())?;
-        let mut error = [0; 1024];
-        // SAFETY: ImportSchema consumes the release callback or leaves it for Drop.
-        let ptr =
-            unsafe { cb_arrow_open(&mut schema, level.unwrap_or_default(), error.as_mut_ptr()) };
-        Ok(Self(
-            NonNull::new(ptr).ok_or_else(|| failure(&error))?,
-            fields,
-        ))
+        let props = WriterProperties::builder()
+            .set_statistics_enabled(EnabledStatistics::Chunk)
+            .set_offset_index_disabled(true);
+        let props = match level {
+            Some(level) => props
+                .set_compression(Compression::ZSTD(ZstdLevel::try_new(level)?))
+                .set_dictionary_enabled(false)
+                .set_encoding(Encoding::PLAIN)
+                .set_max_row_group_row_count(None),
+            None => props.set_compression(Compression::ZSTD(ZstdLevel::default())),
+        };
+        let options = ArrowWriterOptions::new().with_properties(props.build());
+        let writer = ArrowWriter::try_new_with_options(Vec::new(), fields.clone(), options)?;
+        Ok(Self(writer, fields))
     }
 
+    /// Writes `batch` (closing its row group for a map file) and returns the file's bytes so
+    /// far.
     pub fn push(&mut self, batch: RecordBatch) -> Result<&[u8]> {
-        // An ArrowArray carries no type information of its own. Never let the
-        // importer interpret its buffers using an incompatible schema.
-        anyhow::ensure!(batch.schema_ref() == &self.1, "Arrow batch schema mismatch");
-        let mut array = FFI_ArrowArray::new(&StructArray::from(batch).to_data());
-        self.write(&mut array, None)
+        ensure!(batch.schema_ref() == &self.1, "Arrow batch schema mismatch");
+        self.0.write(&batch)?;
+        self.0.flush()?;
+        self.0.sync()?;
+        Ok(self.0.inner())
     }
 
+    /// Adds the one key-value pair, if any, writes the footer and hands the whole file to
+    /// `consume`.
     pub fn finish<T>(
         mut self,
         metadata: Option<(&str, &str)>,
         consume: impl FnOnce(&[u8]) -> Result<T>,
     ) -> Result<T> {
-        let strings = if let Some((k, v)) = metadata {
-            Some((CString::new(k)?, CString::new(v)?))
-        } else {
-            None
-        };
-        consume(self.write(ptr::null_mut(), strings)?)
-    }
-
-    fn write(
-        &mut self,
-        batch: *mut FFI_ArrowArray,
-        metadata: Option<(CString, CString)>,
-    ) -> Result<&[u8]> {
-        let mut size = 0;
-        let mut error = [0; 1024];
-        let (k, v) = metadata
-            .as_ref()
-            .map_or((ptr::null(), ptr::null()), |(k, v)| {
-                (k.as_ptr(), v.as_ptr())
-            });
-        // SAFETY: push supplies a live ArrowArray, finish supplies null. Imported
-        // buffers are retained by their Arrow release callbacks. The bridge owns
-        // the returned bytes and cannot mutate or drop them during this borrow.
-        unsafe {
-            let bytes = cb_arrow_write(self.0.as_ptr(), batch, k, v, &mut size, error.as_mut_ptr());
-            if bytes.is_null() {
-                return Err(failure(&error));
-            }
-            Ok(std::slice::from_raw_parts(bytes, size))
+        if let Some((k, v)) = metadata {
+            self.0
+                .append_key_value_metadata(KeyValue::new(k.to_owned(), v.to_owned()));
         }
-    }
-}
-
-impl Drop for Writer {
-    fn drop(&mut self) {
-        // SAFETY: unique owner, only constructed on a successful open.
-        unsafe { cb_arrow_destroy(self.0.as_ptr()) }
+        consume(&self.0.into_inner()?)
     }
 }

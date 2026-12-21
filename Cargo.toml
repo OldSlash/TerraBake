@@ -37,8 +37,8 @@ flate2 = "1"
 fs2 = "0.4"
 geographiclib-rs = { version = "0.2", default-features = false }
 tempfile = "3"
-arrow-array = { version = "57", features = ["ffi"] }
-arrow-schema = "57"
+arrow-array = "60.2.0"
+arrow-schema = "60.2.0"
 bytes = "1"
 clap = { version = "4", features = ["derive"] }
 crc32fast = "1"
@@ -47,16 +47,13 @@ geo = { version = "=0.33.1", default-features = false }
 i_overlay = { version = "~4.5.1", default-features = false }
 image-webp = "0.2"
 thrift = {version = "0.23", default-features = false}
-parquet = { version = "57", default-features = false, features = ["arrow", "zstd", "snap", "crc"] }
+parquet = { version = "60.2.0", default-features = false, features = ["arrow", "zstd", "snap", "crc"] }
 png = "0.18"
 rayon = "1"
 serde_json = {version = "1", features = ["float_roundtrip"]}
 sha2 = "0.10"
 toml = "0.9"
 zmij = "1"
-
-[build-dependencies]
-cc = "1"
 
 [profile.release]
 debug = "line-tables-only"
