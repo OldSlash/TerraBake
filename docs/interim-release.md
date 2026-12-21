@@ -2,6 +2,21 @@
 
 WorldMaps bakes Overture extracts into local datasets. The Windows x64 desktop app includes a Three.js example viewer. The baker package provides command-line and library access. The separate reader loads city layers without the desktop app or a rendering engine. This preview works with local files. It has no PMTiles streaming service.
 
+## The archives
+
+The preview is three ZIP archives. Each unpacks into a folder of its own name. They run on
+Windows x64.
+
+| Archive | Holds | Read first |
+| --- | --- | --- |
+| `WorldMaps-Windows-x64.zip` | The desktop client: `WorldMaps.exe`, and in `runtime/` the client library, DuckDB, the viewer and the offline overview map. It also needs the Microsoft WebView2 Runtime. | `START.md` |
+| `citybake-Windows-x64.zip` | The baker: `citybake.exe`, the library `citybake_native.dll` with `citybake.h` and the C# wrapper `CityBake.cs`, DuckDB, the settings files, the test areas and the viewer | `USAGE.md` |
+| `worldmaps-reader-Windows-x64.zip` | The reader alone: `worldmaps_reader.dll`, `worldmaps_reader.h` and the C# wrapper `MapReader.cs`. It holds no baker and no DuckDB. | `README.md` |
+
+Each archive holds the licence (`LICENSE`), the data licence (`DATA-LICENSE.md`) and a
+`licenses/` folder for the code it contains; the desktop client keeps them in `runtime/`. `SHA256SUMS.txt` beside the archives gives the
+SHA-256 of each. Compare it with `Get-FileHash <archive>` before unpacking.
+
 ## Produce a snapshot
 
 Use a copy of `bake.toml` called `local.toml`. Keep individual tiles for publication by setting `keep_tiles = true` in the existing `[output]` section. Joined files omit optional fields. Run these commands in the extracted baker folder with the source release available for the named area.
