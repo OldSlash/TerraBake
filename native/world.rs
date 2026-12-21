@@ -303,7 +303,8 @@ impl Cells {
     fn meets(&self, i: i32, j: i32) -> bool {
         self.get(i, j) & 5 != 0
     }
-    /// Whether the polygons, disjoint, cover the cell's box.
+    /// Whether the polygons cover the cell's box: its centre lies inside one of them and no
+    /// edge enters the open box, so the box lies wholly inside that one.
     fn covers(&self, i: i32, j: i32) -> bool {
         self.get(i, j) & 6 == 4
     }
@@ -468,15 +469,21 @@ fn select(args: &Args, root: &Path, w: &Value, s: &Value, web: &Web<'_>) -> Resu
             for k in ["land_file", "islands_file"] {
                 land.extend(features(&folder, w, k)?.into_values().flatten())
             }
+            // the excluded countries as read, not merged: a union is an overlay over their whole
+            // extent, whose grid (2^-22° for the world) moves their edges off the coast and the
+            // pole they share with the land; `bare` merges them in each box at the box's scale
             let mut excluded = vec![];
             for k in w["exclude"].as_array().unwrap() {
-                excluded.extend(country(string(k)?)?);
+                let code = string(k)?;
+                excluded.extend(
+                    countries
+                        .get(code)
+                        .with_context(|| format!("unknown country {code}"))?
+                        .iter()
+                        .cloned(),
+                );
             }
-            let mask = if excluded.is_empty() {
-                None
-            } else {
-                Some(planar::union(&excluded))
-            };
+            let mask = (!excluded.is_empty()).then_some(excluded);
             let all = [[-180., -90., 180., 90.]];
             meeting(
                 &mut cells,

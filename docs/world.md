@@ -39,7 +39,14 @@ and the [regional API](native.md#interactive-world-api).
   coast_margin_deg` (0.05°, because the outline is coarse at the coast), meets the land or
   the minor islands of the outline, unless the land it meets lies wholly in the excluded
   countries (`[land] exclude`: Antarctica, Syria, Iran). A cell holding land of another
-  country as well is taken whole. The outline is Natural Earth 5.1.2's `ne_10m_land`,
+  country as well is taken whole. A cell is left out when an excluded country covers its
+  widened box, or when the land in that box less the excluded countries has no area at all;
+  the countries enter that difference as the outline gives them, not merged beforehand,
+  because a union over their whole extent puts their points on a grid (2^-22° with
+  Antarctica among them) and moves the coast and the edge at the pole they share with the
+  land, which leaves slivers of land (the bake case `plan-exclusions`: land round the pole
+  whose coast an excluded country shares, and a second country on a stretch of it). The
+  outline is Natural Earth 5.1.2's `ne_10m_land`,
   `ne_10m_minor_islands` and `ne_10m_admin_0_countries`, downloaded once into
   `data/world/natural-earth-5.1.2/` with a manifest of their SHA-256; a country is named
   by its `ADM0_A3` property, because `ISO_A3` is `-99` for France, Norway and 20 other

@@ -23,6 +23,17 @@ countries, and the tiles that meet those cells. It SHALL write each piece as an 
 - **WHEN** the plan is made for a box of sea and coast
 - **THEN** no tile of a cell farther from land than the coast margin is in a piece
 
+#### Scenario: Excluded country at the pole
+- **WHEN** the plan is made with a country excluded whose outline reaches the pole and the
+  antimeridian
+- **THEN** no cell whose land lies in that country alone is in the plan, the rows of cells at
+  the pole included
+
+#### Scenario: Coast shared with an excluded country
+- **WHEN** the land outline and an excluded country's outline follow the same coast
+- **THEN** a coastal cell whose land lies in that country alone is not in the plan, and a cell
+  that also holds land of another country is
+
 ### Requirement: Tiles chosen on the command line
 
 `--box` (repeatable) SHALL keep the land cells in the boxes, `--cells <file>` and
