@@ -1,86 +1,86 @@
 {
   "files": {
-    "grid/139/228_39502.city.parquet": "df96c5e5fe793c7b3edf7b4a99373fc0c67e082a6bfa4b5597713df7d173d2f4",
-    "grid/139/228_39502.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "grid/139/228_39502.terrain.parquet": "40f977edc8b8dc9211ebbd94d34ea49ced0b8152a8501d8e33a178ec86b341b0",
-    "grid/139/228_39503.city.parquet": "c22142659ac1f2482bf043c2f57260efde30e2c1b390dc244c4edfcf44880ea4",
-    "grid/139/228_39503.sources.parquet": "212a5d283f3cea73ae40fe7bb20fea78ae8069020f35b52d75a74e4854ad817b",
-    "grid/139/228_39503.terrain.parquet": "185cf400a893c4409851ac0ddb2e3892564526b478c157726cab5e1f4b808484",
-    "grid/139/228_39504.city.parquet": "25bb9f0cf4050ac94265e81266fded72c2e7ef530ca7779a126b906570f0143a",
-    "grid/139/228_39504.sources.parquet": "212a5d283f3cea73ae40fe7bb20fea78ae8069020f35b52d75a74e4854ad817b",
-    "grid/139/228_39504.terrain.parquet": "4c8238e1d26bcbcdddd2238aa0ea8755c344bad9715920ddef79d62468b4af66",
-    "grid/139/228_39505.city.parquet": "1b1926a4b3c6ab18639201ceaa990967d853ae173fdc69b90a454631aa2a75cd",
-    "grid/139/228_39505.sources.parquet": "212a5d283f3cea73ae40fe7bb20fea78ae8069020f35b52d75a74e4854ad817b",
-    "grid/139/228_39505.terrain.parquet": "95ae69999cd87844363620ce9c06db71d8a89cb788ff997a95a71ab926c1df86",
-    "grid/139/228_39506.city.parquet": "22761945f01cb9f444b3707db28bb293904baa86edc127e03ecdb7dbc1f24156",
-    "grid/139/228_39506.sources.parquet": "212a5d283f3cea73ae40fe7bb20fea78ae8069020f35b52d75a74e4854ad817b",
-    "grid/139/228_39506.terrain.parquet": "f219c6f0ea6727e78f3a515375d9869956e27e43a211f2c67c5967f68dedbc35",
-    "grid/139/228_39507.city.parquet": "8cde4f19527da658f5c0e2edb889cfd6f64029473f7a3cca62b62cd04c1db63c",
-    "grid/139/228_39507.sources.parquet": "212a5d283f3cea73ae40fe7bb20fea78ae8069020f35b52d75a74e4854ad817b",
-    "grid/139/228_39507.terrain.parquet": "72afaeb3c0a718e6c7822881f42e471ea3a8d5137ab7c1dfe6760981214be022",
-    "grid/139/228_39508.city.parquet": "b1c3ed0839a7ec85622f4a49f2af4a98643608acf8ec510e2764e6de375411fc",
-    "grid/139/228_39508.sources.parquet": "212a5d283f3cea73ae40fe7bb20fea78ae8069020f35b52d75a74e4854ad817b",
-    "grid/139/228_39508.terrain.parquet": "b916349ebac3cb9a58c73b7eae2e867326b37606e5ed0770f1fa66013b71f492",
-    "grid/139/228_39509.city.parquet": "64aa7678a3480cb59dfdf6fdfe29caeaf282c3d404fe62ae8c76682808e5157f",
-    "grid/139/228_39509.sources.parquet": "212a5d283f3cea73ae40fe7bb20fea78ae8069020f35b52d75a74e4854ad817b",
-    "grid/139/228_39509.terrain.parquet": "6a78f2d793d289572a3665d67c4c664f718088fb50683d88cfcd3a3af836b996",
-    "grid/139/228_39510.city.parquet": "fc553d722eb79f5ebbd68e3ca2ea0be248ccc3427754cd3ba381bdb160fc9367",
-    "grid/139/228_39510.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "grid/139/228_39510.terrain.parquet": "1f70b7495f626841c7825566371c05a221142478a7717312710c1e596daefb24",
-    "grid/139/229_39502.city.parquet": "948c206e1b080791b5b9ab34de4c266a8bdbd73032beb9e2cddb7e8c4a054734",
-    "grid/139/229_39502.sources.parquet": "6d7667915aa7d59fac549ee721592e02af3978c2cc9882ecfa7f284793a088d4",
-    "grid/139/229_39502.terrain.parquet": "11eb92880dbb439a7a7561e3291c3ef5549da3705a4457a61670d9aa890ca0e9",
-    "grid/139/229_39503.city.parquet": "94231b26fff7d1dbb71cbc07ce9025f255bc47d75901c350bee3fab47c8ca4ac",
-    "grid/139/229_39503.sources.parquet": "d834f3e419263f52a3634e18b1bdcba9a2e55b2087a1139428630713bb26f1a7",
-    "grid/139/229_39503.terrain.parquet": "9522d10200f58fcba5860f619da361d0cb408115215b746c14f8ccdbb28503a2",
-    "grid/139/229_39504.city.parquet": "c765a8bf631f351a7310dc4b78c7f5b417c289dcc7223aacc2fd14464ff5bada",
-    "grid/139/229_39504.sources.parquet": "2ac5bb923d6b05a0a9d6a6d2601e47eeebb83531811610f6e00493b874ab5e5c",
-    "grid/139/229_39504.terrain.parquet": "d4da3dc9855ab0a12ef9a56ab3ef2e7bc0ee2f5b563ca2efd55a316087513e60",
-    "grid/139/229_39505.city.parquet": "6911bad6887c58befa385bc2377357f44c714b2a698940c1464cc0f431f5fb18",
-    "grid/139/229_39505.sources.parquet": "d834f3e419263f52a3634e18b1bdcba9a2e55b2087a1139428630713bb26f1a7",
-    "grid/139/229_39505.terrain.parquet": "5a37cb48c08c70d79b02b6863b9066c39cddd539c05979242f9b44833ef8ba88",
-    "grid/139/229_39506.city.parquet": "80631b66302911b99084a9fb1ac35652e12fe0e7fa15f33e77f88102b58b9d88",
-    "grid/139/229_39506.sources.parquet": "d834f3e419263f52a3634e18b1bdcba9a2e55b2087a1139428630713bb26f1a7",
-    "grid/139/229_39506.terrain.parquet": "166049d554cc194f83bab5c1af03418bfc697e3a28eba99ce224e92a483dabc1",
-    "grid/139/229_39507.city.parquet": "a6a09ce138f3c3f8be850452dba5742987a57ac3296f4c72701e80c268aa435e",
-    "grid/139/229_39507.sources.parquet": "2ac5bb923d6b05a0a9d6a6d2601e47eeebb83531811610f6e00493b874ab5e5c",
-    "grid/139/229_39507.terrain.parquet": "771985bae9e3e3916b202b49ea326cf6eaaf71f0f0dc1b0d3dcc833695975e05",
-    "grid/139/229_39508.city.parquet": "5113e1cb2132028b63a7679e97848e3ce86ee2899e41c0e21bd21b7efed1d39c",
-    "grid/139/229_39508.sources.parquet": "d834f3e419263f52a3634e18b1bdcba9a2e55b2087a1139428630713bb26f1a7",
-    "grid/139/229_39508.terrain.parquet": "d75e3f2fb08cb5f27993e2f5d28405f8ba2f1e406fb6bafcbd7ec74cac1f2c1b",
-    "grid/139/229_39509.city.parquet": "fef4cc299c19a106d76dfabe7f0afc253fcfc3b2de6f4370df2911f22bb1afe2",
-    "grid/139/229_39509.sources.parquet": "d834f3e419263f52a3634e18b1bdcba9a2e55b2087a1139428630713bb26f1a7",
-    "grid/139/229_39509.terrain.parquet": "197055601248e4e46cab6013153cb01e28f0c2f3cd090dcc15ade3cb3833a23f",
-    "grid/139/229_39510.city.parquet": "2fe273f4eca05013ffc8a019b61549ce286288b0028c49ccca07f436dffca602",
-    "grid/139/229_39510.sources.parquet": "6d7667915aa7d59fac549ee721592e02af3978c2cc9882ecfa7f284793a088d4",
-    "grid/139/229_39510.terrain.parquet": "39672c89ce165b0d53b9a07b07c9fe41ba5794102eff5bc15015a6aa373865c2",
-    "grid/139/230_39502.city.parquet": "f25125a9a1ddfbbafd7f3fad7b38978c4df1c2c8095f286d62d5c02b1d632dc7",
-    "grid/139/230_39502.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "grid/139/230_39502.terrain.parquet": "792f5ae99bdbbba2a5adc17898ef654d14a47232d2fdeb463f7c46f570d6d57e",
-    "grid/139/230_39503.city.parquet": "9157ce2871d8a94ed6a7e60f00e2de679e87be076519a3a02f61ee72507e1710",
-    "grid/139/230_39503.sources.parquet": "212a5d283f3cea73ae40fe7bb20fea78ae8069020f35b52d75a74e4854ad817b",
-    "grid/139/230_39503.terrain.parquet": "ae6e716f9fdd802388fa0014ad16d3e5937d074323508eaa02e7e00d6f1d1221",
-    "grid/139/230_39504.city.parquet": "9ada225fe030b2b8899b224e2ea56d6b7640e6b91e240e6c422c95219dc10c04",
-    "grid/139/230_39504.sources.parquet": "212a5d283f3cea73ae40fe7bb20fea78ae8069020f35b52d75a74e4854ad817b",
-    "grid/139/230_39504.terrain.parquet": "e7ca43b8dca2478450e51187119b1ef05d8cb54a9be1f0139f4c9647a2807c88",
-    "grid/139/230_39505.city.parquet": "161425aaadb2053ef2923bf3fa7fdf4a32c6f759a52bbcc37555430a8675e657",
-    "grid/139/230_39505.sources.parquet": "212a5d283f3cea73ae40fe7bb20fea78ae8069020f35b52d75a74e4854ad817b",
-    "grid/139/230_39505.terrain.parquet": "daa2dd3613309e0fc3a2ebff19652e34454b30ff65959c8c43986a863481885b",
-    "grid/139/230_39506.city.parquet": "586dfe716a06057e7ce7dacb17427ffda520981fa11025e34f16374a583504a8",
-    "grid/139/230_39506.sources.parquet": "212a5d283f3cea73ae40fe7bb20fea78ae8069020f35b52d75a74e4854ad817b",
-    "grid/139/230_39506.terrain.parquet": "60e1d900f6fdd25adf958f57df19b577d828fc002276c1543ccec6b05b428bdd",
-    "grid/139/230_39507.city.parquet": "f951b19c9f8080eb0c68fdbe316e2e7cb1042492ca0777fff77cff5f02881fab",
-    "grid/139/230_39507.sources.parquet": "bca611ec15975b8659d7d0641716088b3d6db1fa1509d66eab0b2c4df6a6f322",
-    "grid/139/230_39507.terrain.parquet": "4575aee9ae202109561a4cabb466ab264ec7d137cc1c42ccff5bf1aefaf8efde",
-    "grid/139/230_39508.city.parquet": "7f307028d4c9e4a42ebbba202ef6b5e13a7c296a34d999cc8eadb97c8e9002af",
-    "grid/139/230_39508.sources.parquet": "212a5d283f3cea73ae40fe7bb20fea78ae8069020f35b52d75a74e4854ad817b",
-    "grid/139/230_39508.terrain.parquet": "4250546b372c4553ab870d1aa0f7bfc34a3e01598be1eb2708ae95c78d6fe65e",
-    "grid/139/230_39509.city.parquet": "6cbc0dba2d694192f7ca416def348732ae9243ae85375309212651dcb5299ac7",
-    "grid/139/230_39509.sources.parquet": "212a5d283f3cea73ae40fe7bb20fea78ae8069020f35b52d75a74e4854ad817b",
-    "grid/139/230_39509.terrain.parquet": "6dbefcf4f18b1810183f27a9aa25f2c563477382b08ee7015b694130452ffd8c",
-    "grid/139/230_39510.city.parquet": "cfb4193c0b60f1731c9dfa09b3eb1037344b5ab71b5750e7cb2141d7bebfecb9",
-    "grid/139/230_39510.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "grid/139/230_39510.terrain.parquet": "e74b12a57328880cd06d9a74c0f4424a640e9fdd3bb126bb29ce6de6b5e01296",
+    "grid/139/228_39502.city.parquet": "ed669fe98162cf2123659df9667518b292b941087505dc9ac9a88d5500b41102",
+    "grid/139/228_39502.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/139/228_39502.terrain.parquet": "eaeed0c4cfdfc9e25abd0050e3c2375a5c4a3064417521bfbb5d5161b1b1689c",
+    "grid/139/228_39503.city.parquet": "5def1af0818c95a5933243f7e85055bfd27c5751c4d787f52118b1e6cd2358b1",
+    "grid/139/228_39503.sources.parquet": "bcdd97f19e4f217925a5774f76f6d08f21f75b585a8d857a15f2b3e4d136d642",
+    "grid/139/228_39503.terrain.parquet": "67a2759615fca8ec3b5d8eb96f943c94b589da45159d86d475c3b52247739861",
+    "grid/139/228_39504.city.parquet": "c615e43b9308c38b7590bce2ac4b5408668053a9fb435946cb3f450721d5e5e4",
+    "grid/139/228_39504.sources.parquet": "bcdd97f19e4f217925a5774f76f6d08f21f75b585a8d857a15f2b3e4d136d642",
+    "grid/139/228_39504.terrain.parquet": "1f7359089299a2b171f3275c0f0aed6c243b32a2f2a7e6fa7a4e6ef5265bccfa",
+    "grid/139/228_39505.city.parquet": "bf615b11ae7d4e98a02e7794883e269101f379b22e202264f3cf7f032a0b2546",
+    "grid/139/228_39505.sources.parquet": "bcdd97f19e4f217925a5774f76f6d08f21f75b585a8d857a15f2b3e4d136d642",
+    "grid/139/228_39505.terrain.parquet": "d362d23e981ae86d114f350cb392913b7ffcb401cde910c7b2d7d798e731a253",
+    "grid/139/228_39506.city.parquet": "536a52595c24c658b4f1b834394ac491eb77b8eea07190ac58c81c208a6193e9",
+    "grid/139/228_39506.sources.parquet": "bcdd97f19e4f217925a5774f76f6d08f21f75b585a8d857a15f2b3e4d136d642",
+    "grid/139/228_39506.terrain.parquet": "09d3067a5d8ecc607a31fc24bd5d1e29050065ea6a1396a32aa7c45b2335e851",
+    "grid/139/228_39507.city.parquet": "260f86eb0e0fab03a15014178bc14388b80621baa9e95779de63fb6ac2a6962c",
+    "grid/139/228_39507.sources.parquet": "bcdd97f19e4f217925a5774f76f6d08f21f75b585a8d857a15f2b3e4d136d642",
+    "grid/139/228_39507.terrain.parquet": "bed1e79ef4b27078e270c7991fe2c08d2babcb293e54f516fbdf5b0ea99793b3",
+    "grid/139/228_39508.city.parquet": "41ad0af64d48b977e764aaf102367dfa6d5a403c9e318601ac404255e600ae8a",
+    "grid/139/228_39508.sources.parquet": "bcdd97f19e4f217925a5774f76f6d08f21f75b585a8d857a15f2b3e4d136d642",
+    "grid/139/228_39508.terrain.parquet": "e32d5dcdedc72d24cfd7e90f03da744bfed5fa534c849958da4eab3d3df205c2",
+    "grid/139/228_39509.city.parquet": "15a1319db0244140aabf608ce99417da02cee6100310a456f862b093f020138e",
+    "grid/139/228_39509.sources.parquet": "bcdd97f19e4f217925a5774f76f6d08f21f75b585a8d857a15f2b3e4d136d642",
+    "grid/139/228_39509.terrain.parquet": "83f7026d05d79f06cdb815659ec65d6613b7a294bfca975ad3b9ac2835c6da49",
+    "grid/139/228_39510.city.parquet": "777abe8a2abeb6b3fd48675ee5e4932dd7491bf6de3e146021c8408cd094c7c6",
+    "grid/139/228_39510.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/139/228_39510.terrain.parquet": "1e0339caa40ed18744cba0ae62b3a9298e98954063315b1f0f6776010abb9028",
+    "grid/139/229_39502.city.parquet": "4ce52770437f5344bfe0092f73bfa02530271d6d6ea905d23c2c81f91f3f007e",
+    "grid/139/229_39502.sources.parquet": "20fd85e0cdea0757ba43cbf7fc035e251a8c6e5ada81e83a46f0937d1406f256",
+    "grid/139/229_39502.terrain.parquet": "957d9661f6b67100f7503ad38cf690af58e1240c4be0915fd4eea67f80021290",
+    "grid/139/229_39503.city.parquet": "552ae76994ee80dd3ae5f29c18af0fc2ee180fc95b51e347d80142efa209d5e0",
+    "grid/139/229_39503.sources.parquet": "ccdc727cb7240ed27f398c55cbd8c36ebfd9af452c521220b82dcf9c39611e3d",
+    "grid/139/229_39503.terrain.parquet": "6b77bbb9bf58c98c2f80291f9d1497b7636b1b7a34a04af83de38570b1d98eaf",
+    "grid/139/229_39504.city.parquet": "ffd31cbc03d85bdfbb75dfeaba11bb43567441b3fb1d6faa60adfe5660971ce3",
+    "grid/139/229_39504.sources.parquet": "35fdce27e399b0a8216acb91019db605e4b7169f916fd56e3e053d89bc332805",
+    "grid/139/229_39504.terrain.parquet": "f8669014cf0d0e255089019f1cc97a58e623e6be154f9adb19d5a97ddb11e279",
+    "grid/139/229_39505.city.parquet": "79b71c75e9f8bc46bbeee96459becd2f3c0f0aff24fad347087f53f6ce91985c",
+    "grid/139/229_39505.sources.parquet": "ccdc727cb7240ed27f398c55cbd8c36ebfd9af452c521220b82dcf9c39611e3d",
+    "grid/139/229_39505.terrain.parquet": "d3ede7cd34ee14612cd57ad33191acc25aa0ce5d0f05b2d7acc21537d192236f",
+    "grid/139/229_39506.city.parquet": "f05295e196af97e89e133782de8e04e5d9fabb984e339650ca401ac4817cde61",
+    "grid/139/229_39506.sources.parquet": "ccdc727cb7240ed27f398c55cbd8c36ebfd9af452c521220b82dcf9c39611e3d",
+    "grid/139/229_39506.terrain.parquet": "f61ec6de805b67ae9e75c9058257c61b807743eedc11b5ffd5fb362898be27ee",
+    "grid/139/229_39507.city.parquet": "6a70b676edd73bf7c9cc79d6c49f7cd0995418768c5909814e2b526d6475dd0e",
+    "grid/139/229_39507.sources.parquet": "35fdce27e399b0a8216acb91019db605e4b7169f916fd56e3e053d89bc332805",
+    "grid/139/229_39507.terrain.parquet": "34549236fec5537b08a0506e9ed33542a9ec5acbbfb62885cc56ce9c927ff780",
+    "grid/139/229_39508.city.parquet": "8d2a20a3efcb0d7410a95818fd8ff406bc892c382145ab18b1469b8d7f4a524b",
+    "grid/139/229_39508.sources.parquet": "ccdc727cb7240ed27f398c55cbd8c36ebfd9af452c521220b82dcf9c39611e3d",
+    "grid/139/229_39508.terrain.parquet": "9eaecda6fdca2d33e3ce1dcad661bc62832edac7079795c7ff8537264822c5ca",
+    "grid/139/229_39509.city.parquet": "ad784aac7f22c8539ad062639d9c00e779fcfad706ffaf0b23b10b16c2be0d51",
+    "grid/139/229_39509.sources.parquet": "ccdc727cb7240ed27f398c55cbd8c36ebfd9af452c521220b82dcf9c39611e3d",
+    "grid/139/229_39509.terrain.parquet": "be590b3f36cdb7895db020d46e87b165d5ca653dcc727f50dc9b83693bbfbc2f",
+    "grid/139/229_39510.city.parquet": "124baa5255a66364a76be5f01592b5a2d1f59aac79191c48bc1b6853710d6932",
+    "grid/139/229_39510.sources.parquet": "20fd85e0cdea0757ba43cbf7fc035e251a8c6e5ada81e83a46f0937d1406f256",
+    "grid/139/229_39510.terrain.parquet": "f40d9d8a64d0763e0905a02746b871605376df096259bbdeb726b09300bf9a57",
+    "grid/139/230_39502.city.parquet": "014e9248d35f37bef32ccf60952d10e01a347879bc069c9118faf86d55f7845e",
+    "grid/139/230_39502.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/139/230_39502.terrain.parquet": "d6c3d388b2f06e19e1329c99f3eeb17e35a014bf346a9f08c048dcebf96be0c6",
+    "grid/139/230_39503.city.parquet": "b2043014fbd7993ab959fa81179c8c0c91f500ef883e107c50de07daca31fb03",
+    "grid/139/230_39503.sources.parquet": "bcdd97f19e4f217925a5774f76f6d08f21f75b585a8d857a15f2b3e4d136d642",
+    "grid/139/230_39503.terrain.parquet": "dcd0f6e99a8d9b40856fae959bb9755e93dd0d81c319efbfde6ce313c0d923a7",
+    "grid/139/230_39504.city.parquet": "13e90ba591725a3f2ebba321fcde353c4f8a3d149ad69017317dc42fc0487b2b",
+    "grid/139/230_39504.sources.parquet": "bcdd97f19e4f217925a5774f76f6d08f21f75b585a8d857a15f2b3e4d136d642",
+    "grid/139/230_39504.terrain.parquet": "c9feceb5efc3acc4dafb60165f59fc0af27e0c249d4cceedc6dffebaa4b18163",
+    "grid/139/230_39505.city.parquet": "f571bc8d403fee50311beef5d947f97df9565dcfb350988f0f3cc8a715db8665",
+    "grid/139/230_39505.sources.parquet": "bcdd97f19e4f217925a5774f76f6d08f21f75b585a8d857a15f2b3e4d136d642",
+    "grid/139/230_39505.terrain.parquet": "481d749609eab6c72ccfe9ec1798f6a5a298b5ccedb7e3bf98bb43abb19be710",
+    "grid/139/230_39506.city.parquet": "623d1efb4f59539e26a54f89715b898cbd7f7a802e9ca5b3b83332f60128ed4b",
+    "grid/139/230_39506.sources.parquet": "bcdd97f19e4f217925a5774f76f6d08f21f75b585a8d857a15f2b3e4d136d642",
+    "grid/139/230_39506.terrain.parquet": "785938f307c403c36e19deb66611b842439022af26a0aebdfe73ef5de9dcef5e",
+    "grid/139/230_39507.city.parquet": "aa2cea41b3382f20e75a3527dfec7ee8feaee59cd742b0caaf7df36b784239a2",
+    "grid/139/230_39507.sources.parquet": "ef6ec3cba10ec58d2d4cf132c21bee393b6c95e9ec3823889df11990143b8de2",
+    "grid/139/230_39507.terrain.parquet": "89b37e0135af08b5776dd1e469115075d756a2a1a2470d231aedfa254c0a53b7",
+    "grid/139/230_39508.city.parquet": "d0c35c88e2ecc6c75fe3c35a76625a61a1bc9396f9d0715cf38582874f3eeaf1",
+    "grid/139/230_39508.sources.parquet": "bcdd97f19e4f217925a5774f76f6d08f21f75b585a8d857a15f2b3e4d136d642",
+    "grid/139/230_39508.terrain.parquet": "5857edf7d326bf9bbe61bdddb6789d9f091191e3b3b943276cb9b03eb8777674",
+    "grid/139/230_39509.city.parquet": "1d06642119ac3ec0e9db97def31e20a03e5a42a668effd6d2a508edd2649e778",
+    "grid/139/230_39509.sources.parquet": "bcdd97f19e4f217925a5774f76f6d08f21f75b585a8d857a15f2b3e4d136d642",
+    "grid/139/230_39509.terrain.parquet": "6049208ee8e53e56892098d8432d748d8a89c3bed9edba7b79eeef950d815807",
+    "grid/139/230_39510.city.parquet": "e9f8ccb092448aa29ecfdf4b7a75741d6dbc798c8833762a084458f4cf8ff32c",
+    "grid/139/230_39510.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "grid/139/230_39510.terrain.parquet": "2d700e4191b4280de4cfcee51ff646b51e9a29b36d37be2664b6902aa3faefcd",
     "grid/NOTICE.txt": "86e511e7e11f2a653f688eeaa9ed633d61337843532f07f0174ace6f5f82ec04",
     "grid/set.json": "83f7d6a4d76bf952ec03f9e19489e8ca3f5787a7ab4c2f7be3d6e5a3df665e50",
     "grid/terrain.NOTICE.txt": "433a4f9e165c3062f57192caa99472edce14fabae637d9ebd48a12cdb3f32085"
@@ -91,10 +91,10 @@
       "area": "north",
       "borders_compared": 22,
       "bytes": {
-        "largest": 3240,
-        "median": 3114.0,
-        "smallest": 3088,
-        "total": 47074
+        "largest": 3125,
+        "median": 3001.0,
+        "smallest": 2974,
+        "total": 45368
       },
       "chunks": 1,
       "elevation_tiles": {
@@ -940,256 +940,256 @@
         "zstd_level": 19
       },
       "sizes": {
-        "bytes_per_building": 887.0,
-        "bytes_per_building_vertex": 221.75,
-        "bytes_per_km2": 646233.3,
-        "bytes_per_line_vertex": 466.308,
-        "file_bytes": 96935,
-        "header_bytes": 80459,
+        "bytes_per_building": 467.0,
+        "bytes_per_building_vertex": 116.75,
+        "bytes_per_km2": 594666.7,
+        "bytes_per_line_vertex": 256.462,
+        "file_bytes": 89200,
+        "header_bytes": 80159,
         "layers": {
           "buildings": {
             "columns": {
               "block": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "has_parts": {
-                "raw": 48,
-                "stored": 57
+                "raw": 24,
+                "stored": 33
               },
               "height_dm": {
-                "raw": 51,
-                "stored": 60
+                "raw": 27,
+                "stored": 36
               },
               "height_source": {
-                "raw": 51,
-                "stored": 60
+                "raw": 27,
+                "stored": 36
               },
               "kind": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "layer": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "min_height_dm": {
-                "raw": 51,
-                "stored": 60
+                "raw": 27,
+                "stored": 36
               },
               "part_roles": {
-                "raw": 69,
-                "stored": 71
+                "raw": 33,
+                "stored": 35
               },
               "part_sizes": {
-                "raw": 69,
-                "stored": 73
+                "raw": 33,
+                "stored": 37
               },
               "x0": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "xs": {
-                "raw": 81,
-                "stored": 90
+                "raw": 45,
+                "stored": 54
               },
               "y0": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "ys": {
-                "raw": 81,
-                "stored": 86
+                "raw": 45,
+                "stored": 50
               }
             },
             "features": 1,
-            "raw": 786,
-            "stored": 887,
+            "raw": 366,
+            "stored": 467,
             "vertices": 4
           },
           "segments": {
             "columns": {
               "block": {
-                "raw": 289,
-                "stored": 329
+                "raw": 109,
+                "stored": 149
               },
               "class": {
-                "raw": 259,
-                "stored": 304
+                "raw": 139,
+                "stored": 184
               },
               "cut_end": {
-                "raw": 258,
-                "stored": 303
+                "raw": 139,
+                "stored": 184
               },
               "cut_start": {
-                "raw": 259,
-                "stored": 304
+                "raw": 139,
+                "stored": 184
               },
               "kind": {
-                "raw": 288,
-                "stored": 333
+                "raw": 109,
+                "stored": 154
               },
               "layer": {
-                "raw": 289,
-                "stored": 334
+                "raw": 109,
+                "stored": 154
               },
               "line_key": {
-                "raw": 323,
-                "stored": 368
+                "raw": 163,
+                "stored": 208
               },
               "oneway": {
-                "raw": 240,
-                "stored": 285
+                "raw": 120,
+                "stored": 165
               },
               "part_roles": {
-                "raw": 349,
-                "stored": 357
+                "raw": 169,
+                "stored": 177
               },
               "part_sizes": {
-                "raw": 349,
-                "stored": 359
+                "raw": 169,
+                "stored": 179
               },
               "piece_start_dm": {
-                "raw": 259,
-                "stored": 304
+                "raw": 139,
+                "stored": 184
               },
               "spans": {
-                "raw": 314,
-                "stored": 333
+                "raw": 212,
+                "stored": 231
               },
               "subclass": {
-                "raw": 259,
-                "stored": 304
+                "raw": 139,
+                "stored": 184
               },
               "x0": {
-                "raw": 289,
-                "stored": 334
+                "raw": 109,
+                "stored": 154
               },
               "xs": {
-                "raw": 377,
-                "stored": 409
+                "raw": 197,
+                "stored": 229
               },
               "y0": {
-                "raw": 289,
-                "stored": 334
+                "raw": 109,
+                "stored": 154
               },
               "ys": {
-                "raw": 377,
-                "stored": 418
+                "raw": 197,
+                "stored": 238
               },
               "zs": {
-                "raw": 309,
-                "stored": 350
+                "raw": 181,
+                "stored": 222
               }
             },
             "features": 6,
-            "raw": 5376,
-            "stored": 6062,
+            "raw": 2648,
+            "stored": 3334,
             "vertices": 13
           },
           "water_areas": {
             "columns": {
               "block": {
-                "raw": 684,
-                "stored": 792
+                "raw": 252,
+                "stored": 360
               },
               "class": {
-                "raw": 132,
-                "stored": 168
+                "raw": 92,
+                "stored": 128
               },
               "cut_end": {
-                "raw": 132,
-                "stored": 168
+                "raw": 92,
+                "stored": 128
               },
               "cut_start": {
-                "raw": 132,
-                "stored": 168
+                "raw": 92,
+                "stored": 128
               },
               "has_parts": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "height_dm": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "height_source": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "kind": {
-                "raw": 684,
-                "stored": 792
+                "raw": 252,
+                "stored": 360
               },
               "layer": {
-                "raw": 684,
-                "stored": 792
+                "raw": 252,
+                "stored": 360
               },
               "line_key": {
-                "raw": 132,
-                "stored": 168
+                "raw": 92,
+                "stored": 128
               },
               "min_height_dm": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "oneway": {
-                "raw": 132,
-                "stored": 168
+                "raw": 92,
+                "stored": 128
               },
               "part_roles": {
-                "raw": 828,
-                "stored": 852
+                "raw": 396,
+                "stored": 420
               },
               "part_sizes": {
-                "raw": 828,
-                "stored": 876
+                "raw": 396,
+                "stored": 444
               },
               "piece_start_dm": {
-                "raw": 132,
-                "stored": 168
+                "raw": 92,
+                "stored": 128
               },
               "spans": {
-                "raw": 156,
-                "stored": 192
+                "raw": 116,
+                "stored": 152
               },
               "subclass": {
-                "raw": 132,
-                "stored": 168
+                "raw": 92,
+                "stored": 128
               },
               "x0": {
-                "raw": 684,
-                "stored": 792
+                "raw": 252,
+                "stored": 360
               },
               "xs": {
-                "raw": 972,
-                "stored": 1032
+                "raw": 540,
+                "stored": 600
               },
               "y0": {
-                "raw": 683,
-                "stored": 791
+                "raw": 252,
+                "stored": 360
               },
               "ys": {
-                "raw": 972,
-                "stored": 1080
+                "raw": 540,
+                "stored": 648
               },
               "zs": {
-                "raw": 156,
-                "stored": 192
+                "raw": 116,
+                "stored": 152
               }
             },
             "features": 12,
-            "raw": 8387,
-            "stored": 9527,
+            "raw": 4100,
+            "stored": 5240,
             "vertices": 48
           }
         },
-        "side_files_bytes": 20459,
+        "side_files_bytes": 18618,
         "tiles": {
           "count": 15,
-          "largest_bytes": 9875,
-          "median_bytes": 5089.0,
-          "smallest_bytes": 3569,
+          "largest_bytes": 8856,
+          "median_bytes": 4745.0,
+          "smallest_bytes": 3566,
           "without_features": 2
         }
       },
@@ -1936,178 +1936,178 @@
       "sizes": {
         "bytes_per_building": null,
         "bytes_per_building_vertex": null,
-        "bytes_per_km2": 619175.0,
-        "bytes_per_line_vertex": 445.273,
-        "file_bytes": 74301,
-        "header_bytes": 62383,
+        "bytes_per_km2": 572308.3,
+        "bytes_per_line_vertex": 244.545,
+        "file_bytes": 68677,
+        "header_bytes": 62153,
         "layers": {
           "segments": {
             "columns": {
               "block": {
-                "raw": 232,
-                "stored": 263
+                "raw": 88,
+                "stored": 119
               },
               "class": {
-                "raw": 208,
-                "stored": 244
+                "raw": 112,
+                "stored": 148
               },
               "cut_end": {
-                "raw": 207,
-                "stored": 243
+                "raw": 112,
+                "stored": 148
               },
               "cut_start": {
-                "raw": 208,
-                "stored": 244
+                "raw": 112,
+                "stored": 148
               },
               "kind": {
-                "raw": 231,
-                "stored": 267
+                "raw": 88,
+                "stored": 124
               },
               "layer": {
-                "raw": 232,
-                "stored": 268
+                "raw": 88,
+                "stored": 124
               },
               "line_key": {
-                "raw": 260,
-                "stored": 296
+                "raw": 132,
+                "stored": 168
               },
               "oneway": {
-                "raw": 192,
-                "stored": 228
+                "raw": 96,
+                "stored": 132
               },
               "part_roles": {
-                "raw": 280,
-                "stored": 286
+                "raw": 136,
+                "stored": 142
               },
               "part_sizes": {
-                "raw": 280,
-                "stored": 288
+                "raw": 136,
+                "stored": 144
               },
               "piece_start_dm": {
-                "raw": 208,
-                "stored": 244
+                "raw": 112,
+                "stored": 148
               },
               "spans": {
-                "raw": 276,
-                "stored": 283
+                "raw": 184,
+                "stored": 191
               },
               "subclass": {
-                "raw": 208,
-                "stored": 244
+                "raw": 112,
+                "stored": 148
               },
               "x0": {
-                "raw": 232,
-                "stored": 268
+                "raw": 88,
+                "stored": 124
               },
               "xs": {
-                "raw": 304,
-                "stored": 336
+                "raw": 160,
+                "stored": 192
               },
               "y0": {
-                "raw": 232,
-                "stored": 268
+                "raw": 88,
+                "stored": 124
               },
               "ys": {
-                "raw": 304,
-                "stored": 333
+                "raw": 160,
+                "stored": 189
               },
               "zs": {
-                "raw": 270,
-                "stored": 295
+                "raw": 152,
+                "stored": 177
               }
             },
             "features": 5,
-            "raw": 4364,
-            "stored": 4898,
+            "raw": 2156,
+            "stored": 2690,
             "vertices": 11
           },
           "water_areas": {
             "columns": {
               "block": {
-                "raw": 513,
-                "stored": 594
+                "raw": 189,
+                "stored": 270
               },
               "class": {
-                "raw": 99,
-                "stored": 126
+                "raw": 69,
+                "stored": 96
               },
               "cut_end": {
-                "raw": 99,
-                "stored": 126
+                "raw": 69,
+                "stored": 96
               },
               "cut_start": {
-                "raw": 99,
-                "stored": 126
+                "raw": 69,
+                "stored": 96
               },
               "kind": {
-                "raw": 513,
-                "stored": 594
+                "raw": 189,
+                "stored": 270
               },
               "layer": {
-                "raw": 513,
-                "stored": 594
+                "raw": 189,
+                "stored": 270
               },
               "line_key": {
-                "raw": 99,
-                "stored": 126
+                "raw": 69,
+                "stored": 96
               },
               "oneway": {
-                "raw": 99,
-                "stored": 126
+                "raw": 69,
+                "stored": 96
               },
               "part_roles": {
-                "raw": 621,
-                "stored": 639
+                "raw": 297,
+                "stored": 315
               },
               "part_sizes": {
-                "raw": 621,
-                "stored": 657
+                "raw": 297,
+                "stored": 333
               },
               "piece_start_dm": {
-                "raw": 99,
-                "stored": 126
+                "raw": 69,
+                "stored": 96
               },
               "spans": {
-                "raw": 117,
-                "stored": 144
+                "raw": 87,
+                "stored": 114
               },
               "subclass": {
-                "raw": 99,
-                "stored": 126
+                "raw": 69,
+                "stored": 96
               },
               "x0": {
-                "raw": 513,
-                "stored": 594
+                "raw": 189,
+                "stored": 270
               },
               "xs": {
-                "raw": 729,
-                "stored": 774
+                "raw": 405,
+                "stored": 450
               },
               "y0": {
-                "raw": 513,
-                "stored": 594
+                "raw": 189,
+                "stored": 270
               },
               "ys": {
-                "raw": 729,
-                "stored": 810
+                "raw": 405,
+                "stored": 486
               },
               "zs": {
-                "raw": 117,
-                "stored": 144
+                "raw": 87,
+                "stored": 114
               }
             },
             "features": 9,
-            "raw": 6192,
-            "stored": 7020,
+            "raw": 3006,
+            "stored": 3834,
             "vertices": 36
           }
         },
-        "side_files_bytes": 16168,
+        "side_files_bytes": 14628,
         "tiles": {
           "count": 12,
-          "largest_bytes": 9874,
-          "median_bytes": 5087.0,
-          "smallest_bytes": 3568,
+          "largest_bytes": 8854,
+          "median_bytes": 4743.5,
+          "smallest_bytes": 3565,
           "without_features": 2
         }
       },

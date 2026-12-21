@@ -87,7 +87,8 @@ The Rust crate under `native/` runs acquisition, world scheduling, inspection,
 city and terrain baking, joins, file analysis and the loopback panel. Its CLI and
 C ABI share the same implementation. The DLL owns background workers and
 transfers results to the caller on demand. The native distribution includes
-DuckDB, Arrow C++ and Parquet; the geometry runs on the Rust crates `geo` and `i_overlay`.
+DuckDB; the geometry runs on the Rust crates `geo` and `i_overlay`, and the Parquet files are
+written with the Rust crate `parquet`. The Rust code links the C runtime statically.
 The Rust build embeds the project SQL and attribution data from
 `resources/`.
 The crate `devkit/`, in one workspace with the baker, generates the inputs of the
@@ -97,7 +98,7 @@ developer program `citybake-dev`, which the package does not hold.
 | Part | Is | Depends on |
 |---|---|---|
 | `reader/` | the city and terrain file formats, read: layouts, checks, selective reads, snapshots | the Parquet and Arrow crates |
-| `native/` | the bake and the program `citybake`: fetch, projection, geometry, heights, tiles, layers, figures, join, terrain, world, publication, the bake server | `reader/`, `geo` and `i_overlay`, DuckDB, Arrow C++ and Parquet |
+| `native/` | the bake and the program `citybake`: fetch, projection, geometry, heights, tiles, layers, figures, join, terrain, world, publication, the bake server | `reader/`, `geo` and `i_overlay`, the Parquet and Arrow crates, DuckDB |
 | `devkit/` | synthetic inputs, bake cases, tests, `citybake-dev` | `native/`, `reader/` |
 | `viewer/` | a static page that imports nothing from the crates, has no build step, and has its own reader of both file kinds | libraries copied into `viewer/vendor/` |
 

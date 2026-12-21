@@ -1,9 +1,9 @@
 {
   "files": {
     "joined.NOTICE.txt": "d93ea197e0fe13a5ed5a87c8d564953a97650aee8983a909673254e889cd5fd5",
-    "joined.city.parquet": "7e57ec7782ee6adb00834b3be3160e545e397f4ef14e200e4de652bef0b39ec6",
+    "joined.city.parquet": "f4248f8342501eb307e8c5125067798b95a1c27c733fea1db308296305811317",
     "joined.terrain.NOTICE.txt": "6ca2d5f980441c46a671953b02a577cb6dccdea1b5b451c022ce3fdeeac25ff1",
-    "joined.terrain.parquet": "dbebdad5dc3c694b1a711101f037354c62d68895d73536b439b54c5aa536f26a"
+    "joined.terrain.parquet": "a3b76417914b1cb2614180e27051dc1672806f0f8764fb8dc996a2ff89373d24"
   },
   "reports": {
     "joined.report.json": {
@@ -158,169 +158,169 @@
       "sizes": {
         "bytes_per_building": null,
         "bytes_per_building_vertex": null,
-        "bytes_per_km2": 244150.0,
-        "bytes_per_line_vertex": 615.0,
-        "file_bytes": 9766,
-        "header_bytes": 7494,
+        "bytes_per_km2": 218775.0,
+        "bytes_per_line_vertex": 329.5,
+        "file_bytes": 8751,
+        "header_bytes": 7462,
         "layers": {
           "segments": {
             "columns": {
               "block": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "class": {
-                "raw": 51,
-                "stored": 60
+                "raw": 27,
+                "stored": 36
               },
               "cut_end": {
-                "raw": 51,
-                "stored": 60
+                "raw": 27,
+                "stored": 36
               },
               "cut_start": {
-                "raw": 51,
-                "stored": 60
+                "raw": 27,
+                "stored": 36
               },
               "kind": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "layer": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "line_key": {
-                "raw": 63,
-                "stored": 72
+                "raw": 31,
+                "stored": 40
               },
               "oneway": {
-                "raw": 48,
-                "stored": 57
+                "raw": 24,
+                "stored": 33
               },
               "part_roles": {
-                "raw": 69,
-                "stored": 71
+                "raw": 33,
+                "stored": 35
               },
               "part_sizes": {
-                "raw": 69,
-                "stored": 71
+                "raw": 33,
+                "stored": 35
               },
               "piece_start_dm": {
-                "raw": 51,
-                "stored": 60
+                "raw": 27,
+                "stored": 36
               },
               "spans": {
-                "raw": 97,
-                "stored": 93
+                "raw": 61,
+                "stored": 57
               },
               "subclass": {
-                "raw": 51,
-                "stored": 60
+                "raw": 27,
+                "stored": 36
               },
               "x0": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "xs": {
-                "raw": 73,
-                "stored": 73
+                "raw": 37,
+                "stored": 37
               },
               "y0": {
-                "raw": 56,
-                "stored": 65
+                "raw": 21,
+                "stored": 30
               },
               "ys": {
-                "raw": 73,
-                "stored": 82
+                "raw": 37,
+                "stored": 46
               },
               "zs": {
-                "raw": 73,
-                "stored": 82
+                "raw": 37,
+                "stored": 46
               }
             },
             "features": 1,
-            "raw": 1104,
-            "stored": 1230,
+            "raw": 533,
+            "stored": 659,
             "vertices": 2
           },
           "water_areas": {
             "columns": {
               "block": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "class": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "cut_end": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "cut_start": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "kind": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "layer": {
-                "raw": 57,
-                "stored": 66
+                "raw": 21,
+                "stored": 30
               },
               "line_key": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "oneway": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "part_roles": {
-                "raw": 69,
-                "stored": 71
+                "raw": 33,
+                "stored": 35
               },
               "part_sizes": {
-                "raw": 69,
-                "stored": 73
+                "raw": 33,
+                "stored": 37
               },
               "piece_start_dm": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "spans": {
-                "raw": 39,
-                "stored": 48
+                "raw": 29,
+                "stored": 38
               },
               "subclass": {
-                "raw": 33,
-                "stored": 42
+                "raw": 23,
+                "stored": 32
               },
               "x0": {
-                "raw": 56,
-                "stored": 65
+                "raw": 21,
+                "stored": 30
               },
               "xs": {
-                "raw": 81,
-                "stored": 90
+                "raw": 45,
+                "stored": 54
               },
               "y0": {
-                "raw": 56,
-                "stored": 65
+                "raw": 21,
+                "stored": 30
               },
               "ys": {
-                "raw": 81,
-                "stored": 90
+                "raw": 45,
+                "stored": 54
               },
               "zs": {
-                "raw": 39,
-                "stored": 48
+                "raw": 29,
+                "stored": 38
               }
             },
             "features": 1,
-            "raw": 892,
-            "stored": 1042,
+            "raw": 480,
+            "stored": 630,
             "vertices": 4
           }
         }
@@ -354,9 +354,9 @@
         100.0
       ],
       "file": {
-        "bytes": 5212,
+        "bytes": 4771,
         "name": "joined.terrain.parquet",
-        "sha256": "dbebdad5dc3c694b1a711101f037354c62d68895d73536b439b54c5aa536f26a"
+        "sha256": "a3b76417914b1cb2614180e27051dc1672806f0f8764fb8dc996a2ff89373d24"
       },
       "finer_than_data": [],
       "from": {

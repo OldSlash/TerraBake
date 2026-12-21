@@ -34,9 +34,9 @@ header layers.segments 2
 header license "ODbL-1.0"
 header release "2099-01-01.0"
 header row_groups.0.block 0
-header row_groups.0.crc32 3071815491
+header row_groups.0.crc32 3385738745
 header row_groups.0.layer 2
-header row_groups.0.length 1444
+header row_groups.0.length 872
 header row_groups.0.rows 5
 header row_groups.0.start 4
 header settings.unit_m f64:3fb999999999999a

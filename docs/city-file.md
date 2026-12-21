@@ -24,8 +24,8 @@
   grid counted from the origin), provenance
   (`release`, `license`, `attribution`, `tool`, `settings`) and contents (`layers`,
   `row_groups` with each group's byte range and CRC-32). The format carries its own CRC-32
-  per row group because the browser's reader does not check Parquet's page checksums (the
-  writer writes those too). Written with zstd at level 19, PLAIN encoding, no dictionary;
+  per row group; the writer writes no Parquet page checksums. Written with zstd at level 19,
+  PLAIN encoding, no dictionary, statistics per column chunk and no page index;
   defaults unit 0.1 m and block edge 2 km. Blocks are counted from the origin, not from the
   extent's corner, so that the blocks of an area's file and of its tiles line up; the block
   edge is a setting (`[format] block_m`), and what a 2 km block costs against larger ones is
@@ -42,8 +42,9 @@
   written), adds `format`, `format_version`, `layers`, `row_groups` and
   `settings.zstd_level`, and stores the header as JSON with sorted keys. `city_bytes` checks
   the recorded ranges and CRC-32s against the finished bytes, `verify_file` against a file
-  on disk. `rewrite_header` sets header fields of a written file and writes only its footer
-  again, which gives the bytes of the file written whole with that header (the bake adds
+  on disk. `rewrite_header` sets header fields of a written file and writes only the
+  key-value pairs of its footer and the footer's length again (read and written with the
+  `thrift` crate's compact protocol, every other byte kept), which gives the bytes of the file written whole with that header (the bake adds
   `cut_anchors` and `anchorless_rows` this way once its seams are complete).
 - Reading (`reader/src/select.rs`): the magic bytes and footer length; the footer
   checked and rebuilt (`reader/src/codec.rs`, see

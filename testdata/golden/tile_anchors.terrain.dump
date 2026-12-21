@@ -64,8 +64,8 @@ header provider.fetched "2099-01-01"
 header provider.name "example"
 header provider.version "1"
 header row_groups.0.block 0
-header row_groups.0.crc32 2888426334
-header row_groups.0.length 252
+header row_groups.0.crc32 666084915
+header row_groups.0.length 144
 header row_groups.0.rows 1
 header row_groups.0.start 4
 header settings.cell_m 5

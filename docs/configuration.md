@@ -98,7 +98,7 @@
 ## Platform and running
 
 - A Rust MSVC toolchain with the Visual C++ build tools; Node 24 for the viewer's tests.
-- Install: `tools/get-native-deps.ps1` fetches DuckDB and Arrow C++ into `.tools/`,
-  checked by SHA-256; `. tools/native-env.ps1` sets the build's environment; then
+- Install: `tools/get-native-deps.ps1` fetches DuckDB and the licence texts of the code
+  compiled into it into `.tools/`, from DuckDB's release and source, checked by SHA-256; `. tools/native-env.ps1` sets the build's environment; then
   `cargo build --workspace --locked --release` ([native.md](native.md)).
 - The command `citybake` is the program `target/release/citybake.exe` of the build.

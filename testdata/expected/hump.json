@@ -2,54 +2,54 @@
   "files": {
     "hump/NOTICE.txt": "e47f0dc544bc68e0cdcad6c2e82e338327da496d21ea83e330c26263c1008f3f",
     "hump/set.json": "6ed5982e1c17828777ceac324b569f75305eb2e7b7d205985f2f9cadf515b9fe",
-    "hump/tiles/-1_-1.city.parquet": "fb65413f676bedc1d12d6b82c376097b0d787ff849121655e2c10a16def55b8d",
+    "hump/tiles/-1_-1.city.parquet": "aab405e8e7d9d10aca65cc85f06b17a756c9e8d63bb68150d632e3f906ac4777",
     "hump/tiles/-1_-1.ids.tsv": "64f60918023533e4bb666ac5f5f1d0dc060152328094c9486ef1cd65b8dc4317",
-    "hump/tiles/-1_-1.sources.parquet": "6d7667915aa7d59fac549ee721592e02af3978c2cc9882ecfa7f284793a088d4",
-    "hump/tiles/-1_-2.city.parquet": "952324fe8017211632d0dd345dd9ab9108a084bb2482f98b7bfc5bc6c23f24f8",
+    "hump/tiles/-1_-1.sources.parquet": "20fd85e0cdea0757ba43cbf7fc035e251a8c6e5ada81e83a46f0937d1406f256",
+    "hump/tiles/-1_-2.city.parquet": "f748267892ff199aea6bbf25025da7d8342e5ef436ea0d43993a1a6d6e162275",
     "hump/tiles/-1_-2.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
-    "hump/tiles/-1_-2.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "hump/tiles/-1_0.city.parquet": "a8ac3d403d369b0852715af60055476a33df42323788e150039ff67e5bc50711",
+    "hump/tiles/-1_-2.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "hump/tiles/-1_0.city.parquet": "3c13037b3a29cf56f31dc63a4eb0393b0046e217b82ee1d7fddd14ca62601858",
     "hump/tiles/-1_0.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
-    "hump/tiles/-1_0.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "hump/tiles/-1_1.city.parquet": "1a406a0d521450d2c6c001fdf7f4e923c5f58961e2b002f043f651e246aa53a0",
+    "hump/tiles/-1_0.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "hump/tiles/-1_1.city.parquet": "6df93aae142c3a1ab5692a0b6f4af4008ccf975e26f091e6688fee3f746a4dd7",
     "hump/tiles/-1_1.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
-    "hump/tiles/-1_1.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "hump/tiles/-2_-1.city.parquet": "7ce9e14dd6731a794b49862093122b924df377b30bdadc831ed763a12091e017",
+    "hump/tiles/-1_1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "hump/tiles/-2_-1.city.parquet": "b44227abf9e72fcf055c422da13d7a1ab53990739702577cb04ddae02b36ceda",
     "hump/tiles/-2_-1.ids.tsv": "64f60918023533e4bb666ac5f5f1d0dc060152328094c9486ef1cd65b8dc4317",
-    "hump/tiles/-2_-1.sources.parquet": "6d7667915aa7d59fac549ee721592e02af3978c2cc9882ecfa7f284793a088d4",
-    "hump/tiles/-2_-2.city.parquet": "d932c2f5b40fdfd631cc8d4fdbbbd3b50902e8a858ced67afda2b5ff6b4e744a",
+    "hump/tiles/-2_-1.sources.parquet": "20fd85e0cdea0757ba43cbf7fc035e251a8c6e5ada81e83a46f0937d1406f256",
+    "hump/tiles/-2_-2.city.parquet": "d8d915b2a6319196fe1b95c6f0bb003ce8e0d10e5cb2d053b5274c1fc6373a74",
     "hump/tiles/-2_-2.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
-    "hump/tiles/-2_-2.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "hump/tiles/-2_0.city.parquet": "70ebb1739afa542262a33d761b476aae95a30ce1be994ac7fd892fc5613be013",
+    "hump/tiles/-2_-2.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "hump/tiles/-2_0.city.parquet": "1fa392b9a517c9e8c9f17184142d6730218e122b71e234c27cd94ba823d85ed6",
     "hump/tiles/-2_0.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
-    "hump/tiles/-2_0.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "hump/tiles/-2_1.city.parquet": "e03594c41523953aee8dfa01699015275a4d5e5ec620cf8b90560f6870e5d4c3",
+    "hump/tiles/-2_0.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "hump/tiles/-2_1.city.parquet": "06d538b65c3c5089da9ef0f75cbf9badb25fd838f81b086a43c8c7ab0ae1bf78",
     "hump/tiles/-2_1.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
-    "hump/tiles/-2_1.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "hump/tiles/0_-1.city.parquet": "170f9249bf5f2ecc66c26af21732d8ebfc2f99fadfaefd0ca880ed6c5ee32335",
+    "hump/tiles/-2_1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "hump/tiles/0_-1.city.parquet": "1dabac1700fdf63db5ac04f9bf8b705b6e61bde9f119ab2c935d7a359706bcff",
     "hump/tiles/0_-1.ids.tsv": "cafe420a06bc137c1b01f507eddcc3a66c6b57efadd89fd7b5a07d498755b55f",
-    "hump/tiles/0_-1.sources.parquet": "b3981338e407ee7224ca47bcc408907386d5677836885886380b70b2cfa5f477",
-    "hump/tiles/0_-2.city.parquet": "ffbb261215654e16b03cecbcaef206f925a76314a5e8f47951cd3aa231767e0f",
+    "hump/tiles/0_-1.sources.parquet": "eae597c4a6bafa9948aac48c0a9f8785dbe259e39087a1967f2b41f4876a6715",
+    "hump/tiles/0_-2.city.parquet": "bfac17ff9c104838005de587705cf060dbf9b2308c1d2f697fbbf1e3badca45b",
     "hump/tiles/0_-2.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
-    "hump/tiles/0_-2.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "hump/tiles/0_0.city.parquet": "6098d9569045321cab12f70a41766846ab2d28f74b03e92246f7a92e3b52b517",
+    "hump/tiles/0_-2.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "hump/tiles/0_0.city.parquet": "f7a4d3bb8f3a2ad040cd9ef33ec31094238ac87afd034fe00475808dbb8ab577",
     "hump/tiles/0_0.ids.tsv": "4ff8d09c07bc584e6ed8051b134627fe625c66eba010266c9e7549ae274d3e97",
-    "hump/tiles/0_0.sources.parquet": "6d7667915aa7d59fac549ee721592e02af3978c2cc9882ecfa7f284793a088d4",
-    "hump/tiles/0_1.city.parquet": "a2b4393aa4b3b2aaba5906c767702947f6c4a928442f014bebe51b565187aa4b",
+    "hump/tiles/0_0.sources.parquet": "20fd85e0cdea0757ba43cbf7fc035e251a8c6e5ada81e83a46f0937d1406f256",
+    "hump/tiles/0_1.city.parquet": "db6f0cb7824c98b31b2529215a9bc0a07957d95c8dd0df0eddb6fe1710e53e58",
     "hump/tiles/0_1.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
-    "hump/tiles/0_1.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "hump/tiles/1_-1.city.parquet": "07baa5a595f4db9489cafe6731b44a9a23cf95a9ccaf418f2342e285847fdb08",
+    "hump/tiles/0_1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "hump/tiles/1_-1.city.parquet": "b2504f365175bdeb7d7b443989dc17c6d010e72118cf004c488d3eb96c7d60f6",
     "hump/tiles/1_-1.ids.tsv": "64f60918023533e4bb666ac5f5f1d0dc060152328094c9486ef1cd65b8dc4317",
-    "hump/tiles/1_-1.sources.parquet": "6d7667915aa7d59fac549ee721592e02af3978c2cc9882ecfa7f284793a088d4",
-    "hump/tiles/1_-2.city.parquet": "abaa8a839588b47efdb38663d76cd71eb4c6747f6fb5ca4b09cecb0d82d9e19d",
+    "hump/tiles/1_-1.sources.parquet": "20fd85e0cdea0757ba43cbf7fc035e251a8c6e5ada81e83a46f0937d1406f256",
+    "hump/tiles/1_-2.city.parquet": "176a6024f2d5bd5e18b69aba4b474aac9fef8a0d14208369bd6b931809329681",
     "hump/tiles/1_-2.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
-    "hump/tiles/1_-2.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "hump/tiles/1_0.city.parquet": "76a96e32c6343240c5858a5ed8c56e893b5c90180c7a366d13efd331872ae7dc",
+    "hump/tiles/1_-2.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "hump/tiles/1_0.city.parquet": "2b50c938e27f5b59918567402dc321f634265ae1d1129806b372578242a3e258",
     "hump/tiles/1_0.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
-    "hump/tiles/1_0.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "hump/tiles/1_1.city.parquet": "f63246a1d9af1e3bd7a166881dffea63ed6de33a5e3a399425fd4556543d5a71",
+    "hump/tiles/1_0.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "hump/tiles/1_1.city.parquet": "a8ddbf3fe4307899bcf17b0a178881932fe6318b68381e8346bcb8b297256236",
     "hump/tiles/1_1.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
-    "hump/tiles/1_1.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6"
+    "hump/tiles/1_1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6"
   },
   "reports": {
     "hump/report.json": {
@@ -715,98 +715,98 @@
       "sizes": {
         "bytes_per_building": null,
         "bytes_per_building_vertex": null,
-        "bytes_per_km2": 4726.8,
-        "bytes_per_line_vertex": 307.85,
-        "file_bytes": 75628,
-        "header_bytes": 69471,
+        "bytes_per_km2": 4544.2,
+        "bytes_per_line_vertex": 167.75,
+        "file_bytes": 72707,
+        "header_bytes": 69352,
         "layers": {
           "segments": {
             "columns": {
               "block": {
-                "raw": 289,
-                "stored": 329
+                "raw": 109,
+                "stored": 149
               },
               "class": {
-                "raw": 259,
-                "stored": 304
+                "raw": 139,
+                "stored": 184
               },
               "cut_end": {
-                "raw": 259,
-                "stored": 304
+                "raw": 139,
+                "stored": 184
               },
               "cut_start": {
-                "raw": 258,
-                "stored": 303
+                "raw": 139,
+                "stored": 184
               },
               "kind": {
-                "raw": 289,
-                "stored": 334
+                "raw": 109,
+                "stored": 154
               },
               "layer": {
-                "raw": 289,
-                "stored": 334
+                "raw": 109,
+                "stored": 154
               },
               "line_key": {
-                "raw": 322,
-                "stored": 367
+                "raw": 163,
+                "stored": 208
               },
               "oneway": {
-                "raw": 240,
-                "stored": 285
+                "raw": 120,
+                "stored": 165
               },
               "part_roles": {
-                "raw": 349,
-                "stored": 357
+                "raw": 169,
+                "stored": 177
               },
               "part_sizes": {
-                "raw": 349,
-                "stored": 365
+                "raw": 169,
+                "stored": 185
               },
               "piece_start_dm": {
-                "raw": 258,
-                "stored": 303
+                "raw": 139,
+                "stored": 184
               },
               "spans": {
-                "raw": 364,
-                "stored": 374
+                "raw": 210,
+                "stored": 220
               },
               "subclass": {
-                "raw": 259,
-                "stored": 304
+                "raw": 139,
+                "stored": 184
               },
               "x0": {
-                "raw": 288,
-                "stored": 333
+                "raw": 109,
+                "stored": 154
               },
               "xs": {
-                "raw": 405,
-                "stored": 432
+                "raw": 225,
+                "stored": 252
               },
               "y0": {
-                "raw": 289,
-                "stored": 334
+                "raw": 109,
+                "stored": 154
               },
               "ys": {
-                "raw": 405,
-                "stored": 411
+                "raw": 225,
+                "stored": 231
               },
               "zs": {
-                "raw": 362,
-                "stored": 384
+                "raw": 210,
+                "stored": 232
               }
             },
             "features": 6,
-            "raw": 5533,
-            "stored": 6157,
+            "raw": 2731,
+            "stored": 3355,
             "vertices": 20
           }
         },
-        "side_files_bytes": 17469,
+        "side_files_bytes": 14028,
         "tiles": {
           "count": 16,
-          "largest_bytes": 7453,
-          "median_bytes": 3540.0,
-          "smallest_bytes": 3521,
+          "largest_bytes": 6860,
+          "median_bytes": 3537.0,
+          "smallest_bytes": 3518,
           "without_features": 11
         }
       },

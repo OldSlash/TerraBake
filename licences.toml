@@ -26,19 +26,6 @@ allowed = [
 
 [[bundled]]
 package = "citybake-native"
-component = "Apache Arrow C++ and Parquet 26.0.1 (arrow.dll and parquet.dll, from the PyArrow 26.0.1 wheel)"
-licence = "Apache-2.0"
-reason = "An allowed licence; read in LICENSE.txt of the wheel."
-
-[[bundled]]
-package = "citybake-native"
-component = "third-party code of Apache Arrow C++ (Boost, FlatBuffers, jemalloc, Snappy, protobuf, OpenSSL and others)"
-licence = "Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, BSL-1.0, Zlib, CC0-1.0, PSF-2.0, OpenSSL and SSLeay, public domain"
-reason = """All permissive; none is copyleft. Listed in LICENSE.txt (2265 lines) and
-NOTICE.txt of the PyArrow wheel, which the package holds as licenses/arrow/."""
-
-[[bundled]]
-package = "citybake-native"
 component = "DuckDB 2.0.1 (duckdb.dll, from DuckDB's release archive duckdb-shared-libs-windows-amd64)"
 licence = "MIT"
 reason = "An allowed licence; the package holds it as licenses/DUCKDB-LICENSE.txt."
@@ -91,7 +78,8 @@ Apache-2.0 or GPL-2.0-or-later, taken under Apache-2.0), FastPFor, the Apache Pa
 types, Apache Thrift, t-digest, the nanoarrow and ADBC code of Apache Arrow"""
 licence = "Apache-2.0"
 duties = """A copy of the licence and the NOTICE texts go with every copy: t-digest's NOTICES, and
-Apache Arrow's NOTICE (licenses/arrow/NOTICE.txt) for nanoarrow and ADBC."""
+Apache Arrow's NOTICE for nanoarrow and ADBC, which the packages hold with the parquet crate
+(licenses/parquet-<version>/NOTICE.txt)."""
 texts = "licenses/duckdb/: mbedtls, fastpforlib, parquet, thrift, tdigest, nanoarrow_adbc"
 reason = """An allowed licence; read in each component's LICENSE in DuckDB's source, and for
 nanoarrow and ADBC in the header of adbc.h."""
@@ -132,16 +120,3 @@ licence = "public domain"
 duties = "None."
 texts = "none"
 reason = "No licence applies; read in the header of src/common/crypto/md5.cpp of DuckDB's source."
-
-[[bundled]]
-package = "citybake-native"
-component = "Microsoft Visual C++ runtime (msvcp140*.dll, from the PyArrow 26.0.1 wheel)"
-licence = "Microsoft Visual C++ redistributable terms"
-reason = """Microsoft's terms, read 21 December 2026: section 4 (Distributable Code) of the
-Visual Studio Community 2022 licence allows the files on the Distributable List,
-https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution, which allows
-"the unmodified form" of the files in VC\\redist ("You may not modify these files"); they oblige
-no opening of code. msvcp140-<hash>.dll is Microsoft-signed and only renamed.
-msvcp140_atomic_wait-<hash>.dll is not covered: the PyArrow package's build rewrote its import
-table (it is unsigned and imports msvcp140-<hash>.dll). Both files leave the packages with
-Arrow C++ and Parquet in the next change."""

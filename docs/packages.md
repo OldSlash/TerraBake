@@ -13,8 +13,7 @@ client depends on the baker; nothing depends on `devkit`.
 
 - Responsibility: the layouts of the city and terrain files, their checks, and the reads of
   a whole file, of chosen layers, of the companion files and of a published snapshot.
-- Depends on: the Parquet and Arrow crates, `serde_json`; no geometry crate, DuckDB or
-  Arrow C++.
+- Depends on: the Parquet and Arrow crates, `serde_json`; no geometry crate or DuckDB.
 - Must not depend on: the baker, the network.
 - Modules: `codec` (the Parquet envelope of both file kinds shared with the baker: header,
   footer and row group checks, the row decoder, `place` naming a row group in a message),
@@ -34,8 +33,8 @@ client depends on the baker; nothing depends on `devkit`.
   plans, publication, the dump and size figures, the local server with its panel; the
   program's command line and the plugin's C interface.
 - Depends on: `worldmaps-reader`; the crates `geo` and `i_overlay` (the geometry),
-  DuckDB (the fetch, through its C interface), Arrow C++ and Parquet (the writer, through
-  their C interface), the Rust crates of `Cargo.toml`.
+  DuckDB (the fetch, through its C interface), the `parquet` crate (the writer), the Rust
+  crates of `Cargo.toml`.
 - Modules, by step:
   - shared: `model` (rows, parts and roads, the credit table `CREDITS` read from
     `resources/attribution.toml`, the class table), `codec` (the writer's side of the file
@@ -43,7 +42,7 @@ client depends on the baker; nothing depends on `devkit`.
     project's own transcendental functions), `grid` (the tile grids of point and grid mode,
     their transverse Mercator, the cut of coordinates into tiles, the tiles of an outline),
     `areas` (area files and their outlines), `notice` (credit lines and notice files),
-    `arrow_writer` (the Parquet writer of Arrow C++), `planar` (shapes read from WKB and
+    `arrow_writer` (the Parquet writer, on the `parquet` crate's `ArrowWriter`), `planar` (shapes read from WKB and
     GeoJSON, their validity, repair, and the overlays: in integers on the unit grid, in
     floating point elsewhere);
   - fetch and inspection: `acquire` (the Overture catalogue and the ten types, with the

@@ -4,7 +4,7 @@ $env:PATH = "$HOME\.cargo\bin;$env:PATH"
 if (!$env:CARGO_HOME -and (Test-Path -LiteralPath '.tools/rust-cargo/registry')) {
     $env:CARGO_HOME = "$PWD\.tools\rust-cargo"
 }
-$env:PATH = "$PWD\.tools\arrow\pyarrow;$PWD\.tools\arrow\pyarrow.libs;$PWD\.tools\duckdb;$env:PATH"
+$env:PATH = "$PWD\.tools\duckdb;$env:PATH"
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (!$vs) { $vs = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2019\BuildTools" }

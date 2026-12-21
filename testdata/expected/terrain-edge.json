@@ -3,18 +3,18 @@
     "edge/NOTICE.txt": "6fae99cb2c7d3403cc255bdc835cb39c3e8138274970a63f19887010fa885473",
     "edge/set.json": "a325064dcc7c2b5ec269ada173e814913ac0accda488e2b217281407b8484752",
     "edge/terrain.NOTICE.txt": "92e0b55d885d6070d954821496b215450601840728391e1e6932f3a32d084b06",
-    "edge/tiles/-1_-1.city.parquet": "02baff6ee456453106874987506bfd9c583951eeaef333d1075aefaa59dc51c0",
-    "edge/tiles/-1_-1.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "edge/tiles/-1_-1.terrain.parquet": "f27509152e5bc509237b8b4872e2d91a45aa07be8ffa958f8da5482dd4a7a17b",
-    "edge/tiles/-1_0.city.parquet": "e0b14ddef81bd9b847791705fa8a837809e48a3816f16788b040c0d5c98dd25f",
-    "edge/tiles/-1_0.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "edge/tiles/-1_0.terrain.parquet": "a7d658e80679926ebd446021e610a30644c9cca5cf29f593edb82d42acf74fbc",
-    "edge/tiles/0_-1.city.parquet": "592bdc38493a40415ba34ba7eb602cbd07a9174b320828e0455bf788ab7ed181",
-    "edge/tiles/0_-1.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "edge/tiles/0_-1.terrain.parquet": "c696fdb866fff3e09380da050d3772b34188680008941f31bcd529072f1cc61f",
-    "edge/tiles/0_0.city.parquet": "abfa3c8f54b81a8d4b5e0c0a8960314d2eb5b5abaa10faded2ad31641f644922",
-    "edge/tiles/0_0.sources.parquet": "61b4f26da30773c33d753554b5cd9f21d4279f1f6dc258af41fb33b66f67f7c6",
-    "edge/tiles/0_0.terrain.parquet": "070199e58a9e9bf67dc343d479ba8cce91d5fb6198e46f09091127c5cf44741b"
+    "edge/tiles/-1_-1.city.parquet": "9b842d748b08ce8a0501783bf48d84d6b3edd6c13bac00092d166edfdcd03c09",
+    "edge/tiles/-1_-1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "edge/tiles/-1_-1.terrain.parquet": "79501cbf743b36cc7cdcad7ff1b0d696af56c79190bcad762a50a41a8b03281c",
+    "edge/tiles/-1_0.city.parquet": "88981ce8c120bd4b2fbf0dc2c9822af854e581c4beb8f47c7e564f49e6105a15",
+    "edge/tiles/-1_0.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "edge/tiles/-1_0.terrain.parquet": "c16f97f2ed57ea7f382c37a577e139b24877febec15d65ada7148bdf56de24ab",
+    "edge/tiles/0_-1.city.parquet": "fcdede030f636596e3da4d53b6b06a7a77e22e74310b9de012d66c75dd264dcf",
+    "edge/tiles/0_-1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "edge/tiles/0_-1.terrain.parquet": "4e934063ab2f808e2e57837a7f880dd9b4e512c2b723770ea5a7a4fed021c2d3",
+    "edge/tiles/0_0.city.parquet": "3f5cb7a366dcfce514939bf2e5518610e546377839c18075d3f44ea2dfd5f6c0",
+    "edge/tiles/0_0.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
+    "edge/tiles/0_0.terrain.parquet": "6adc1f332b0371f1bc1f6522d80637323efed9e3fa0ad2f7c295b7d613128aa2"
   },
   "reports": {
     "edge/report.json": {
@@ -656,17 +656,17 @@
       "sizes": {
         "bytes_per_building": null,
         "bytes_per_building_vertex": null,
-        "bytes_per_km2": 354300.0,
+        "bytes_per_km2": 354000.0,
         "bytes_per_line_vertex": null,
-        "file_bytes": 14172,
-        "header_bytes": 14172,
+        "file_bytes": 14160,
+        "header_bytes": 14160,
         "layers": {},
-        "side_files_bytes": 3756,
+        "side_files_bytes": 2688,
         "tiles": {
           "count": 4,
-          "largest_bytes": 3550,
-          "median_bytes": 3543.0,
-          "smallest_bytes": 3536,
+          "largest_bytes": 3547,
+          "median_bytes": 3540.0,
+          "smallest_bytes": 3533,
           "without_features": 4
         }
       },
@@ -681,10 +681,10 @@
       "area": "edge",
       "borders_compared": 4,
       "bytes": {
-        "largest": 3197,
-        "median": 3185.0,
-        "smallest": 3173,
-        "total": 12740
+        "largest": 3085,
+        "median": 3073.5,
+        "smallest": 3062,
+        "total": 12294
       },
       "chunks": 1,
       "elevation_tiles": {

@@ -65,18 +65,17 @@ rustc --edition=2024 -O -C target-feature=+crt-static client/launcher.rs -o targ
 
 The script creates a runnable folder next to
 `releases/WorldMaps-Windows-x64.zip`. Use `-Archive` to choose a new output
-filename. It reads the x64 CRT redistribution folder from Visual Studio
-or `-Runtime`. It keeps the required DLLs, settings, viewer, attribution
+filename. The client and the launcher carry the C runtime, so the package
+holds no Microsoft runtime file. It keeps the required DLLs, settings, viewer, attribution
 and notices and omits the plugin, CLI and developer files. It checks
 the map hashes and bundles both scales as gzip streams with the source
 manifest under `runtime/licenses`. The viewer decompresses them locally.
 
-The downloader verifies SHA-256 digests for DuckDB 2.0.1 and PyArrow 26.0.1
-containing Arrow C++ and Parquet. The extracted native dependencies are in
-`.tools/duckdb` and `.tools/arrow`; only their library files are extracted from the
-wheel. The C++ adapter builds with MSVC in C++20 mode. The geometry runs on the crates
-`geo` 0.33.1 and `i_overlay` 4.5.2 (the version `geo` uses), compiled into the program and
-the DLL.
+The downloader fetches DuckDB 2.0.1 from DuckDB's release and verifies its SHA-256
+digests; the extracted library is in `.tools/duckdb`. The geometry runs on the crates
+`geo` 0.33.1 and `i_overlay` 4.5.2 (the version `geo` uses), and the Parquet writer on the
+crate `parquet`, compiled into the program and the DLL. `.cargo/config.toml` links the C
+runtime statically (`+crt-static`) into every Rust program and DLL of the build.
 The lock file selects `idna_adapter` 1.0.0. Windows converts international
 host names with `IdnToAscii` before URL parsing. The package step checks
 runtime crates against the project's licence list. Build tools and their
@@ -91,9 +90,9 @@ and staged into `licenses/duckdb/`, one folder per component; `licences.toml` na
 The environment script puts Cargo, MSVC (with `dumpbin`) and the native libraries on the
 session path. It changes no global environment variables. The staging script uses Cargo's
 local cache.
-Keep all six DLLs together: `citybake_native.dll`, `duckdb.dll`, `arrow.dll`,
-`parquet.dll` and the two versioned Microsoft runtime libraries in `dist/citybake`. The
-program and the DLL load no other library but Windows'. The package includes the C header,
+Keep both DLLs together: `citybake_native.dll` and `duckdb.dll` in `dist/citybake`. The
+program and the DLL load no other library but Windows'; no separately installed runtime is
+needed. The package includes the C header,
 managed wrapper, licences, notice files, area definitions, static viewer and default
 settings. It contains no map data. Preserve the notices and review redistribution terms
 before shipping a game.
@@ -332,12 +331,13 @@ native hosts that already own a worker pool.
 
 ## Implementation and operating limits
 
-Rust hands batches to the Parquet library of Arrow C++ through the Arrow C Data
-Interface. The build compiles the small adapter in
-`native/arrow_bridge.cpp`. Its input buffers are shared with Rust. The final
-file is copied into a Rust-owned buffer before the native writer is released.
-The map writer records CRCs over the stored groups, with statistics on each page.
-Source tables use dictionary encoding. The baker writes `citybake` into
+The baker writes Parquet with the `parquet` crate's `ArrowWriter` into memory
+(`native/arrow_writer.rs`). A map file's writer closes one row group per batch and
+hands back the file's bytes so far, over which the encoder records each group's
+range and CRC-32; it writes ZSTD at the set level, PLAIN values without a
+dictionary, statistics per column chunk, no page index and no page checksums.
+Source tables use dictionary encoding, ZSTD at the crate's default level and row
+groups of 1 048 576 rows. The baker writes `citybake` into
 distributable files; run reports identify the tool as `citybake-native`.
 
 `citybake-dev compare <folder A> <folder B>` compares two baked folders: every
