@@ -19,22 +19,22 @@ offline snapshots, see [prepared game maps](docs/game-map-data.md).
 
 ## Portable Windows client
 
-Extract `releases/WorldMaps-Windows-x64.zip` to a writable folder and open
+The desktop archive `WorldMaps-Windows-x64.zip` is not in the repository: after the release
+build, `tools/package-desktop.ps1` stages it into `releases/`, as "Build and package" in
+[docs/native.md](docs/native.md) gives the steps. Extract it to a writable folder and open
 `WorldMaps.exe`. Click a point and press **Bake area**, or use **World grid**
 to brush regions, cut holes and select a tile size. **View maps** opens the
 Three.js viewer. The Rust client uses the system WebView2 runtime and
 includes its own Natural Earth overview.
 New bakes can download gigabytes of source data. See the
-[quick start](native/START.md), [build instructions](docs/native.md) and
-[release decisions and test results](docs/reports/world-studio-decisions.md).
+[quick start](native/START.md) and the [build instructions](docs/native.md).
 
 ## Native bake and Unity
 
 The [Rust CLI and Unity plugin](docs/native.md) run the complete map workflow on
 Windows x64, from fetching and planning through city and terrain tiles, joins,
-inspection and the local web panel. See the
-[byte comparison and updated timings](docs/reports/native-byte-parity.md)
-and [workflow checks](docs/reports/native-workflows.md).
+inspection and the local web panel. How a snapshot is produced, verified and handed on is in
+[the offline preview guide](docs/interim-release.md).
 
 ## What this is
 

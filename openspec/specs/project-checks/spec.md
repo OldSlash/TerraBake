@@ -70,18 +70,6 @@ BSD-3-Clause, 0BSD, ISC, Zlib, CC0-1.0 or PSF-2.0.
 - **WHEN** the licence check reads the `png` crate's licence, MIT OR Apache-2.0
 - **THEN** the check passes for it
 
-### Requirement: Components bundled inside packages are listed
-
-Library files that a package holds beside the crates, whose licence no crate's metadata
-shows, SHALL be listed by hand in the recorded dependency list, each with its licence and
-the reason it is accepted.
-
-#### Scenario: GEOS inside Shapely
-
-- **WHEN** the native package is staged and the recorded list is read
-- **THEN** every library file of the package that no crate builds is named in the list with
-  its licence, and the duties that apply when it is handed on
-
 ### Requirement: Viewer tests are part of the checks
 
 The viewer's JavaScript SHALL have its own tests, run with `node --test "viewer/**/*.test.mjs"`, and that
@@ -114,3 +102,22 @@ memory, without starting a browser.
 
 - **WHEN** the tests feed a one-colour PNG to the blank check
 - **THEN** the check reports it as blank
+
+### Requirement: Bundled library files and their contents listed
+
+Library files that a package holds beside the crates, whose licence no crate's metadata
+shows, SHALL be listed by hand in the recorded dependency list, each with its licence, the
+third-party code compiled into it and the reason it is accepted. A reason SHALL rest on the
+component's own licence text or its publisher's terms.
+
+#### Scenario: Every library file named
+
+- **WHEN** the native package is staged and the recorded list is read
+- **THEN** every library file of the package that no crate builds is named in the list with
+  its licence, the code compiled into it, and the duties that apply when it is handed on
+
+#### Scenario: Reason from the publisher
+
+- **WHEN** the entry of the Microsoft runtime libraries is read
+- **THEN** its reason names Microsoft's own redistribution terms, not a file of another
+  project's package

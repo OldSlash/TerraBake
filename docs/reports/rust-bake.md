@@ -105,7 +105,7 @@ substantial memory, especially for a large sparse terrain rectangle.
 | Tokyo | 100 | 339,755 | 0 |
 | Total | 500 | 1,171,675 | 0 |
 
-The comparison (`native/tests/compare.py`, since removed) validates both files with
+The comparison (a script since removed) validates both files with
 the Python reader. It checks header fields except the producing tool and
 physical row-group descriptions, then compares decoded Arrow rows per
 layer and block. For groups with a different order or schema it compares
@@ -116,7 +116,7 @@ for Rust in the final paired run, excluding sidecars. The two
 encoders use different layouts. File hashes across engines will differ.
 
 - Graph mode matched across the 100 tiles and joined file, including all
-  101 ID files. The adjacent GooGame checkout's `Tools/Maps/city_reader.py`
+  101 ID files. The Python city reader of the adjacent GooGame checkout
   loaded the joined city and exposed 1,380 identifiers and graph lists.
   No Rust reader was present in that checkout.
 - Grid mode matched on 121 tiles. The seam checker verified all 220 shared
@@ -140,29 +140,19 @@ encoders use different layouts. File hashes across engines will differ.
 ## Reproduction
 
 Build and stage using [native.md](../native.md). Supply the five local
-fetches for the same release. Use a new run name each time. The plan
-generates its settings from `bake.toml`, prepares its own offline elevation
-fixtures and checks each pair before advancing.
+fetches for the same release. The paired runs were planned and made, and the reference
+tables, the offline cases, the C ABI, the readers of the nine cases and the process-tree
+timings checked, by scripts since removed from the repository. The plan generated its
+settings from `bake.toml`, prepared its own offline elevation fixtures, checked each pair
+before advancing, and wrote timing JSON, comparison JSON and maps under
+`data/native-bench/paired01`. The seams of the grid case are checked with:
 
 ```powershell
 . ./tools/native-env.ps1
-$env:PYTHONPATH = "$PWD\.venv\Lib\site-packages;$PWD\src"
-.\.venv\Scripts\python.exe native/tests/plan.py paired01
-.\.venv\Scripts\python.exe native/tests/plan.py --run data/native-bench/paired01/plan.json
-.\.venv\Scripts\python.exe native/tests/reference_tables.py
-.\.venv\Scripts\python.exe native/tests/offline.py dist/citybake/citybake-rs.exe
-.\.venv\Scripts\python.exe native/tests/abi.py dist/citybake/citybake_native.dll
-$root = 'data/native-bench/paired01'
-$cases = 'kamikochi','bangkok','boston','osaka','tokyo','graph','roads','grid','parallel'
-$folders = $cases | ForEach-Object { "$root/$_/rs" }
-.\.venv\Scripts\python.exe native/tests/readers.py @folders
-.\.venv\Scripts\python.exe tools/check_seams.py data/native-bench/paired01/grid/rs/grid
-.\.venv\Scripts\python.exe native/tests/tree_bench.py py data/native-bench/py-tree01 tokyo
-.\.venv\Scripts\python.exe native/tests/tree_bench.py rs data/native-bench/rs-tree01 tokyo
+.\target\release\citybake-dev.exe seams data/native-bench/paired01/grid/rs/grid
 ```
 
-The plan writes timing JSON, comparison JSON and maps under
-`data/native-bench/paired01`. Compile the managed smoke test with a Windows
+Compile the managed smoke test with a Windows
 x64 C# compiler and run it from the repository root with a fresh output path.
 
 ```powershell

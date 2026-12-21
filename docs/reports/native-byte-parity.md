@@ -29,7 +29,7 @@ including joins with and without ID files. Tests also reject an extra path or
 a changed byte even when parsed JSON is equivalent.
 
 **The complete directory comparison still reports 22 differences.** All are
-run reports. `tools/compare_bakes.py` ignores step times, total time, memory
+run reports. The directory comparison ignores step times, total time, memory
 and placement error. Even then, the native tool identity, chunk and layer
 counters, estimates, source summaries and nested join reports differ. The
 native report retains its own fields for clients. The graph check agrees on
@@ -91,11 +91,12 @@ adds Arrow and Parquet DLLs. Power consumption was not measured.
 
 ## Reproduction and limits
 
-Follow the [native build instructions](../native.md). With paired raw data,
-run `native/tests/plan.py` with a fresh tag, then run its printed JSON plan
-with `native/tests/plan.py --run <plan.json>`. The permanent plan includes the Tokyo
-and grid joins. Run `native/tests/byte_parity.py` on any pair of output
-folders and `tools/compare_bakes.py` for the additional diagnostic comparison.
+Follow the [native build instructions](../native.md). With paired raw data, the
+runs were planned and made by a script since removed from the repository; its permanent
+plan included the Tokyo and grid joins. The five shared fields of the output folders were
+compared by another script since removed. The additional diagnostic comparison of two
+output folders, which leaves out the run's own figures, is
+`citybake-dev compare <folder A> <folder B>`.
 
 The packaged C# test ran without Python on PATH. It exercised fetch, bake,
 join, asynchronous load, dump, statistics and world jobs. The ABI test

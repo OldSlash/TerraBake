@@ -47,7 +47,7 @@ The build holds one Rust executable, the native libraries of DuckDB, Arrow, Parq
 ## Automatic checks
 
 - The Rust build in release mode, formatting, Clippy with warnings denied and 17 Rust tests passed. One network test of the Overture catalogue is off by default. Ruff, Pyright and 441 Node tests passed.
-- A full pytest run in an isolated copy with five sets of the current format gave 2 264 passed tests, 15 skipped for missing input data and one failure. For a POST request to a static page the Python server wrote the expected HTTP 501, but the client got `WinError 10053` while reading the answer. Without a code change this test passed three times alone and then within all 26 tests of `tests/test_serve.py`. The cause of the dropped connection was not found. No lasting fix was made to the reference Python server.
+- A full pytest run in an isolated copy with five sets of the current format gave 2 264 passed tests, 15 skipped for missing input data and one failure. For a POST request to a static page the Python server wrote the expected HTTP 501, but the client got `WinError 10053` while reading the answer. Without a code change this test passed three times alone and then within all 26 tests of the Python server's test file, since removed. The cause of the dropped connection was not found. No lasting fix was made to the reference Python server.
 
 ## What was not checked
 

@@ -33,13 +33,7 @@ In Three.js a real Tokyo tile with 66 901 triangles was used. Over 20 ticks of s
 
 ## Reproduction
 
-Run from the project root for each unpacked clean build. Give a new working folder for each run. The tool copies the application, puts the test scenario into the copy only and starts the hidden `--self-test`. The result is written to `profile.json` inside the test folder.
-
-```powershell
-.\.venv\Scripts\python.exe native/tests/map_profile.py releases/WorldMaps-Windows-x64 data/map-profile-01 data/rust-comparison/py/tokyo/tiles/3_3.city.parquet
-```
-
-Add `--fallback` for a check without the background thread. For a plain start check use `WorldMaps.exe --self-test` with its output redirected to a file.
+The profile was taken for each unpacked clean build, in a new working folder for each run, by a script since removed from the repository. It copied the application, put the test scenario into the copy only and started the hidden `--self-test`; the result was written to `profile.json` inside the test folder. The check without the background thread was a switch of that script. For a plain start check use `WorldMaps.exe --self-test` with its output redirected to a file.
 
 ## Project checks
 
