@@ -99,13 +99,31 @@ pub struct Attributes<'a> {
 
 type SpanRule = (i32, i32, f64, f64);
 
-fn entries(text: &str) -> impl Iterator<Item = (Value, f64, f64)> {
-    let values = if text.is_empty() {
-        Vec::new()
-    } else {
-        serde_json::from_str::<Vec<Value>>(text).unwrap_or_default()
-    };
-    values.into_iter().filter_map(|entry| {
+/// The entries of a JSON column, its text parsed once.
+struct Rules {
+    entries: Vec<Value>,
+    /// Whether the text is neither empty, `null` nor a list.
+    malformed: bool,
+}
+
+impl Rules {
+    fn parse(text: &str) -> Self {
+        let value = if text.is_empty() {
+            Ok(Value::Null)
+        } else {
+            serde_json::from_str(text)
+        };
+        let (entries, malformed) = match value {
+            Ok(Value::Array(entries)) => (entries, false),
+            Ok(Value::Null) => (vec![], false),
+            _ => (vec![], true),
+        };
+        Self { entries, malformed }
+    }
+}
+
+fn entries(rules: &Rules) -> impl Iterator<Item = (&Value, f64, f64)> {
+    rules.entries.iter().filter_map(|entry| {
         // A stretch that is not a pair of numbers drops the rule.
         let [a, b] = match &entry["between"] {
             Value::Null => [0., 1.],
@@ -118,49 +136,24 @@ fn entries(text: &str) -> impl Iterator<Item = (Value, f64, f64)> {
 
 // A link is marked where the subclass is not given and any flag entry lists
 // `is_link`, whatever its stretch.
-fn has_link(flags: &str) -> bool {
-    serde_json::from_str::<Vec<Value>>(flags)
-        .unwrap_or_default()
-        .iter()
-        .any(|e| {
-            e["values"]
-                .as_array()
-                .is_some_and(|v| v.iter().any(|f| f == "is_link"))
-        })
+fn has_link(flags: &Rules) -> bool {
+    flags.entries.iter().any(|e| {
+        e["values"]
+            .as_array()
+            .is_some_and(|v| v.iter().any(|f| f == "is_link"))
+    })
 }
 
 /// The rules of a segment that cannot become spans: malformed, and with a range of no
 /// length.
-fn rule_counts(fields: &Attributes) -> (usize, usize) {
+fn rule_counts(flags: &Rules, levels: &Rules, widths: &Rules) -> (usize, usize) {
+    // a text that is no list counts as one malformed rule, so does an entry that is no object
     let mut malformed = 0;
+    for rules in [flags, levels, widths] {
+        malformed += usize::from(rules.malformed);
+        malformed += rules.entries.iter().filter(|e| !e.is_object()).count();
+    }
     let mut empty = 0;
-    let mut objects = |text: &str| -> Vec<serde_json::Map<String, Value>> {
-        if text.is_empty() {
-            return vec![];
-        }
-        match serde_json::from_str::<Value>(text) {
-            Ok(Value::Null) => vec![],
-            Ok(Value::Array(items)) => {
-                let n = items.len();
-                let found: Vec<_> = items
-                    .into_iter()
-                    .filter_map(|e| match e {
-                        Value::Object(m) => Some(m),
-                        _ => None,
-                    })
-                    .collect();
-                malformed += n - found.len();
-                found
-            }
-            _ => {
-                malformed += 1;
-                vec![]
-            }
-        }
-    };
-    let flags = objects(fields.flags);
-    let levels = objects(fields.levels);
-    let widths = objects(fields.widths);
     // a rule's range: 0 usable, 1 malformed, 2 of no length
     let between = |e: &serde_json::Map<String, Value>| match e.get("between") {
         None | Some(Value::Null) => 0,
@@ -181,7 +174,7 @@ fn rule_counts(fields: &Attributes) -> (usize, usize) {
         2 => empty += 1,
         _ => (),
     };
-    for e in &flags {
+    for e in flags.entries.iter().filter_map(Value::as_object) {
         let Some(Value::Array(values)) = e.get("values") else {
             count(1);
             continue;
@@ -196,8 +189,8 @@ fn rule_counts(fields: &Attributes) -> (usize, usize) {
             count(between(e));
         }
     }
-    for (level, entries) in [(true, &levels), (false, &widths)] {
-        for e in entries {
+    for (level, rules) in [(true, levels), (false, widths)] {
+        for e in rules.entries.iter().filter_map(Value::as_object) {
             match e.get("value") {
                 Some(Value::Number(n)) => {
                     let v = n.as_f64().unwrap_or(f64::NAN);
@@ -214,9 +207,9 @@ fn rule_counts(fields: &Attributes) -> (usize, usize) {
     (malformed, empty)
 }
 
-fn span_rules(fields: &Attributes) -> Vec<SpanRule> {
+fn span_rules(flags: &Rules, levels: &Rules, widths: &Rules) -> Vec<SpanRule> {
     let mut rules = Vec::new();
-    for (entry, a, b) in entries(fields.flags) {
+    for (entry, a, b) in entries(flags) {
         let Some(flags) = entry["values"].as_array() else {
             continue;
         };
@@ -231,14 +224,14 @@ fn span_rules(fields: &Attributes) -> Vec<SpanRule> {
             rules.push((kind, 0, a, b));
         }
     }
-    for (entry, a, b) in entries(fields.levels) {
+    for (entry, a, b) in entries(levels) {
         if let Some(v) = entry["value"].as_f64()
             && v.fract() == 0.
         {
             rules.push((3, v as i32, a, b));
         }
     }
-    for (entry, a, b) in entries(fields.widths) {
+    for (entry, a, b) in entries(widths) {
         if let Some(v) = entry["value"].as_f64() {
             rules.push((4, (v * 10.).round() as i32, a, b));
         }
@@ -246,7 +239,7 @@ fn span_rules(fields: &Attributes) -> Vec<SpanRule> {
     rules
 }
 
-fn one_way(access: &str) -> bool {
+fn one_way(access: &Rules) -> bool {
     entries(access).any(|(e, _, _)| {
         let w = &e["when"];
         e["access_type"] == "denied"
@@ -260,9 +253,9 @@ fn one_way(access: &str) -> bool {
 
 /// The connectors of a segment, each at its nearest vertex with its key, and per connector
 /// its distance in metres from that vertex along the line.
-fn connectors(text: &str, distances: &[f64], total: f64) -> (Vec<(usize, u64)>, Vec<f64>) {
+fn connectors(rules: &Rules, distances: &[f64], total: f64) -> (Vec<(usize, u64)>, Vec<f64>) {
     // Keep the segment's compact pairs separate from the temporary JSON buffer.
-    let fields = entries(text);
+    let fields = entries(rules);
     let mut nodes = Vec::with_capacity(fields.size_hint().1.unwrap_or_default());
     let mut offsets = Vec::with_capacity(nodes.capacity());
     for (entry, _, _) in fields {
@@ -410,11 +403,15 @@ pub fn parse(mut row: Row, raw: &[P], g: &Grid, s: &Value, fields: &Attributes) 
         ..Road::default()
     };
 
-    road.oneway = !rail && one_way(fields.access);
-    if !rail && fields.subclass.is_empty() && has_link(fields.flags) {
+    road.oneway = !rail && one_way(&Rules::parse(fields.access));
+    let flags = Rules::parse(fields.flags);
+    let levels = Rules::parse(fields.levels);
+    let widths = Rules::parse(fields.widths);
+    let link = !rail && fields.subclass.is_empty() && has_link(&flags);
+    if link {
         road.subclass = 1;
     }
-    let rules = span_rules(fields);
+    let rules = span_rules(&flags, &levels, &widths);
     let raw = dense(raw);
     if raw.len() < 2 {
         return None;
@@ -422,7 +419,7 @@ pub fn parse(mut row: Row, raw: &[P], g: &Grid, s: &Value, fields: &Attributes) 
     let mut pts = raw.iter().map(|&p| g.forward(p)).collect::<Vec<_>>();
 
     let (inserted, placed, no_length) = place_spans(&raw, &mut pts, g.unit, rules, &mut road);
-    let (malformed, rules_no_length) = rule_counts(fields);
+    let (malformed, rules_no_length) = rule_counts(&flags, &levels, &widths);
     let mut span_kinds = [0u32; 6];
     for sp in road.spans.as_chunks::<4>().0 {
         span_kinds[sp[0] as usize - 1] += 1;
@@ -443,7 +440,7 @@ pub fn parse(mut row: Row, raw: &[P], g: &Grid, s: &Value, fields: &Attributes) 
             } else {
                 "outside the table"
             }
-        } else if !rail && has_link(fields.flags) {
+        } else if link {
             "is_link flag"
         } else {
             "none"
@@ -455,7 +452,7 @@ pub fn parse(mut row: Row, raw: &[P], g: &Grid, s: &Value, fields: &Attributes) 
         return None;
     }
 
-    let (connectors, offsets) = connectors(fields.connectors, &d, total);
+    let (connectors, offsets) = connectors(&Rules::parse(fields.connectors), &d, total);
     let edges = road_edges(&road, s, pts.len() - 1);
     let h = |k| setting(s, k);
     let steps = !rail && c == 12;
@@ -1301,4 +1298,185 @@ fn graph_along(lines: &[Segment]) -> Vec<Vec<f64>> {
         out.push(sums.into_iter().map(|s| s - start).collect());
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What `parse` makes of one JSON column of a road or rail segment 100 m long with a
+    /// vertex in its middle: the spans as kind:value@first-last vertex, the rule counts, the
+    /// link subclass, one way, and per connector its vertex and distance.
+    fn read(subtype: &str, column: &str, text: &str) -> Result<String> {
+        let s = toml::from_str(include_str!("../bake.toml"))?;
+        let g = Grid::new([137.64, 36.26], None, &s)?;
+        let of = |k| if k == column { text } else { "" };
+        let fields = Attributes {
+            subtype,
+            class: "",
+            subclass: "",
+            flags: of("flags"),
+            levels: of("levels"),
+            widths: of("widths"),
+            connectors: of("connectors"),
+            access: of("access"),
+        };
+        let line = [0., 50., 100.].map(|x| g.inverse([x, 0.]));
+        let l = parse(Row::default(), &line, &g, &s, &fields).context("no segment")?;
+        let road = l.row.road.as_ref().context("no road")?;
+        let mut out = vec![];
+        for r in road.spans.as_chunks::<4>().0 {
+            out.push(format!("{}:{}@{}-{}", r[0], r[1], r[2], r[3]));
+        }
+        for (name, n) in [
+            ("malformed", l.facts.malformed),
+            ("no length", l.facts.rules_no_length),
+            ("empty span", l.facts.spans_no_length),
+        ] {
+            if n > 0 {
+                out.push(format!("{name} {n}"));
+            }
+        }
+        if road.subclass == 1 || l.facts.subclass_from != "none" {
+            out.push(format!("{} {}", l.facts.subclass_from, road.subclass));
+        }
+        if road.oneway {
+            out.push("one way".into());
+        }
+        for ((vertex, id), offset) in l.connectors.iter().zip(&l.offsets) {
+            assert_eq!(*id, key("a"));
+            out.push(format!("a at {vertex} + {offset:.1}"));
+        }
+        if out.is_empty() {
+            out.push("nothing".into());
+        }
+        Ok(out.join(", "))
+    }
+
+    /// A subtype, a column, its text and what `read` gives.
+    const CASES: &str = r#"
+road flags => nothing
+road flags null => nothing
+road flags {} => malformed 1
+road flags 7 => malformed 1
+road flags "is_bridge" => malformed 1
+road flags [ => malformed 1
+road flags [] x => malformed 1
+road flags [] => nothing
+road flags [7,null,"is_bridge",[]] => malformed 4
+road flags [{}] => malformed 1
+road flags [{"values":null}] => malformed 1
+road flags [{"values":"is_bridge"}] => malformed 1
+road flags [{"values":{"is_bridge":true}}] => malformed 1
+road flags [{"values":[]}] => nothing
+road flags [{"values":["is_new"],"between":7}] => nothing
+road flags [{"values":[7,null,"is_bridge"]}] => 1:0@0-2
+road flags [7,{"values":["is_covered","is_indoor"]}] => 6:0@0-2, 5:0@0-2, malformed 1
+road flags [{"values":["is_tunnel"],"between":null}] => 2:0@0-2
+road flags [{"values":["is_bridge"],"between":[0.25,0.75]}] => 1:0@1-3
+road flags [{"values":["is_bridge"],"between":[0.5]}] => malformed 1
+road flags [{"values":["is_bridge"],"between":[0.25,0.5,0.75]}] => malformed 1
+road flags [{"values":["is_bridge"],"between":[0.75,0.25]}] => malformed 1
+road flags [{"values":["is_bridge"],"between":[0.5,0.5]}] => no length 1
+road flags [{"values":["is_bridge"],"between":[-0.1,0.5]}] => malformed 1
+road flags [{"values":["is_bridge"],"between":[0.5,1.1]}] => malformed 1
+road flags [{"values":["is_bridge"],"between":["0","1"]}] => malformed 1
+road flags [{"values":["is_bridge"],"between":{}}] => malformed 1
+road flags [{"values":["is_bridge"],"between":[0.001,0.002]}] => 1:0@0-1
+road flags [{"values":["is_link"]}] => is_link flag 1
+road flags [{"values":["is_link"],"between":[0.5,0.5]}] => is_link flag 1
+road flags [{"values":["is_link"],"between":7}] => is_link flag 1
+road flags [{"values":["is_link","is_tunnel"],"between":7}] => malformed 1, is_link flag 1
+road flags [{"values":"is_link"},{"values":[7,"is_link"]}] => malformed 1, is_link flag 1
+rail flags [{"values":["is_link","is_bridge"],"between":[0,0.5]}] => 1:0@0-1
+rail flags {} => malformed 1
+road levels => nothing
+road levels null => nothing
+road levels {} => malformed 1
+road levels 1 => malformed 1
+road levels "1" => malformed 1
+road levels [ => malformed 1
+road levels [] => nothing
+road levels [1,null] => malformed 2
+road levels [{}] => malformed 1
+road levels [{"value":null}] => malformed 1
+road levels [{"value":"1"}] => malformed 1
+road levels [{"value":true}] => malformed 1
+road levels [{"value":1.5}] => malformed 1
+road levels [{"value":1.5,"between":[0.5,0.5]}] => malformed 1
+road levels [{"value":1.0}] => 3:1@0-2
+road levels [{"value":-1,"between":[0,0.5]}] => 3:-1@0-1
+road levels [{"value":0,"between":null}] => 3:0@0-2
+road levels [{"value":1,"between":[0.5]}] => malformed 1
+road levels [{"value":1,"between":[1,0.5]}] => malformed 1
+road levels [{"value":1,"between":[0.5,0.5]}] => no length 1
+road levels [{"value":1,"between":[0,2]}] => malformed 1
+road widths => nothing
+road widths null => nothing
+road widths {} => malformed 1
+road widths 3 => malformed 1
+road widths "3" => malformed 1
+road widths [ => malformed 1
+road widths [] => nothing
+road widths [3,{"value":3.25}] => 4:33@0-2, malformed 1
+road widths [{}] => malformed 1
+road widths [{"value":null}] => malformed 1
+road widths [{"value":"3"}] => malformed 1
+road widths [{"value":[3]}] => malformed 1
+road widths [{"value":3,"between":[0.5,1]}] => 4:30@1-2
+road widths [{"value":3,"between":[0.5]}] => malformed 1
+road widths [{"value":3,"between":[1,0]}] => malformed 1
+road widths [{"value":3,"between":[0,0]}] => no length 1
+road widths [{"value":3,"between":[-1,1]}] => malformed 1
+road access => nothing
+road access null => nothing
+road access {} => nothing
+road access 7 => nothing
+road access "denied" => nothing
+road access [ => nothing
+road access [7,null] => nothing
+road access [{"access_type":"denied"}] => nothing
+road access [{"access_type":"denied","when":"backward"}] => nothing
+road access [{"access_type":"denied","when":{"heading":"backward"}}] => one way
+road access {"access_type":"denied","when":{"heading":"backward"}} => nothing
+road access [7,{"access_type":"denied","when":{"heading":"backward","mode":null},"between":null}] => one way
+road access [{"access_type":"denied","when":{"heading":"backward","mode":["bus"]}}] => nothing
+road access [{"access_type":"denied","when":{"heading":"forward"}}] => nothing
+road access [{"access_type":"allowed","when":{"heading":"backward"}}] => nothing
+road access [{"access_type":"denied","when":{"heading":"backward"},"between":[0,1]}] => nothing
+road access [{"access_type":"denied","when":{"heading":"backward"},"between":7}] => nothing
+rail access [{"access_type":"denied","when":{"heading":"backward"}}] => nothing
+road connectors => nothing
+road connectors null => nothing
+road connectors {} => nothing
+road connectors 7 => nothing
+road connectors "a" => nothing
+road connectors [ => nothing
+road connectors ["a",null] => nothing
+road connectors [{"connector_id":"a","at":0},{"connector_id":"a","at":0.6}] => a at 0 + 0.0, a at 1 + 10.0
+road connectors {"connector_id":"a","at":0} => nothing
+road connectors [{"connector_id":"a"}] => nothing
+road connectors [{"at":0}] => nothing
+road connectors [{"connector_id":7,"at":0}] => nothing
+road connectors [{"connector_id":"a","at":"0"}] => nothing
+road connectors [{"connector_id":"a","at":null},{"connector_id":"a","at":1}] => a at 2 + 0.0
+road connectors [{"connector_id":"a","at":1.5}] => a at 2 + 0.0
+road connectors [{"connector_id":"a","at":-0.5}] => a at 0 + 0.0
+road connectors [{"connector_id":"a","at":1,"between":[0.5]}] => nothing
+road connectors [{"connector_id":"a","at":1,"between":[1,0]}] => nothing
+"#;
+
+    #[test]
+    fn odd_json_columns() -> Result<()> {
+        let mut found = String::from("\n");
+        for line in CASES.trim().lines() {
+            let (case, _) = line.split_once(" => ").context("no result")?;
+            let mut words = case.splitn(3, ' ');
+            let mut word = || words.next().unwrap_or("");
+            let result = read(word(), word(), word())?;
+            found += &format!("{case} => {result}\n");
+        }
+        assert!(found == CASES, "{found}");
+        Ok(())
+    }
 }

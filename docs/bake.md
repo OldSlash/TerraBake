@@ -76,8 +76,14 @@ tiles cut and place features in [tiles.md](tiles.md).
   `border` of `native/acquire.rs`). Only the heights need the network beyond the tiles;
   reading buildings over the margin would read about three times the buildings for nothing
   (196 against 64 km² for an 8 × 8 chunk, computed). Row groups whose `bbox` statistics miss
-  the box are skipped; the others are read in batches of 4 096 rows and each row's own box
-  is tested as it is read (`run` of `native/raw.rs`).
+  the box are skipped. The others are read one after the other (`run` of `native/raw.rs`):
+  first a filter reads the four `bbox` columns alone and keeps the rows whose own box meets
+  the chunk's, the edges included (`box_filter`); then the other columns are read for the rows
+  kept, in batches of at most 4 096 rows. The `parquet` crate skips the rows left out before
+  it decodes them, except where they alternate closely with rows kept: there it decodes the
+  whole stretch and drops them after. The report's `rows` counts the rows kept, its
+  `rows_in_groups_read` all rows of the groups read, from the file's metadata. An error in a
+  row names the file and the feature's id.
 - **Bookkeeping between chunks** (`Set` of `native/report.rs`): raw features are accounted
   by their 64-bit key over the chunks, so that a feature read by several chunks counts once
   and medians and percentiles cover the whole set. The set holds, until the report is

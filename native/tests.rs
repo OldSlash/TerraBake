@@ -53,6 +53,206 @@ fn read_box_reaches_the_north_edge_of_a_wide_chunk() -> Result<()> {
     Ok(())
 }
 
+/// A raw row of the reading tests: its id and its box as xmin, ymin, xmax, ymax, or no box.
+type BoxedRow = (String, Option<[Option<f64>; 4]>);
+
+/// A raw file of the type `ty` with the columns the bake reads, one row group per entry of
+/// `groups`. Segments are the line `line`; the other types have no geometry.
+fn raw_file(path: &Path, ty: &str, groups: &[Vec<BoxedRow>], line: &[u8]) -> Result<()> {
+    use arrow_array::*;
+    use arrow_schema::{DataType as D, Field, Schema};
+    use std::sync::Arc;
+    let dataset = D::Struct(vec![Field::new("dataset", D::Utf8, true)].into());
+    let mut columns = vec![
+        ("subtype", D::Utf8),
+        ("class", D::Utf8),
+        (
+            "sources",
+            D::List(Arc::new(Field::new("item", dataset, true))),
+        ),
+    ];
+    columns.extend(match ty {
+        "building" => vec![
+            ("height", D::Float64),
+            ("num_floors", D::Int32),
+            ("min_height", D::Float64),
+            ("has_parts", D::Boolean),
+            ("is_underground", D::Boolean),
+        ],
+        "segment" => [
+            "subclass",
+            "road_flags_json",
+            "rail_flags_json",
+            "connectors_json",
+            "access_restrictions_json",
+            "level_rules_json",
+            "width_rules_json",
+        ]
+        .map(|k| (k, D::Utf8))
+        .to_vec(),
+        "infrastructure" => {
+            let pair = D::Struct(
+                vec![
+                    Field::new("key", D::Utf8, false),
+                    Field::new("value", D::Utf8, true),
+                ]
+                .into(),
+            );
+            let tags = D::Map(Arc::new(Field::new("key_value", pair, false)), false);
+            vec![("height", D::Float64), ("source_tags", tags)]
+        }
+        "land" => vec![("elevation", D::Int32)],
+        "land_cover" => vec![(
+            "cartography",
+            D::Struct(vec![Field::new("min_zoom", D::Int32, true)].into()),
+        )],
+        _ => vec![],
+    });
+    let corners = ["xmin", "ymin", "xmax", "ymax"].map(|k| Field::new(k, D::Float64, true));
+    let mut fields = vec![
+        Field::new("id", D::Utf8, false),
+        Field::new("geometry_wkb", D::Binary, true),
+        Field::new("bbox", D::Struct(corners.to_vec().into()), true),
+    ];
+    fields.extend(columns.iter().map(|(k, t)| Field::new(*k, t.clone(), true)));
+    let schema = Arc::new(Schema::new(fields));
+    let mut writer =
+        parquet::arrow::ArrowWriter::try_new(fs::File::create(path)?, schema.clone(), None)?;
+    for rows in groups {
+        let n = rows.len();
+        let boxed = Int32Array::from_iter(rows.iter().map(|(_, b)| b.map(|_| 0)));
+        let sides = (0..4)
+            .map(|k| {
+                let side = rows.iter().map(|(_, b)| b.and_then(|b| b[k]));
+                Arc::new(Float64Array::from_iter(side)) as ArrayRef
+            })
+            .collect();
+        let geometry = (ty == "segment").then_some(line);
+        let mut arrays: Vec<ArrayRef> = vec![
+            Arc::new(StringArray::from_iter_values(rows.iter().map(|(id, _)| id))),
+            Arc::new(BinaryArray::from_iter(std::iter::repeat_n(geometry, n))),
+            Arc::new(StructArray::try_new(
+                corners.to_vec().into(),
+                sides,
+                boxed.nulls().cloned(),
+            )?),
+        ];
+        for (k, t) in &columns {
+            arrays.push(if ty == "segment" && *k == "subtype" {
+                Arc::new(StringArray::from_iter_values(std::iter::repeat_n(
+                    "road", n,
+                )))
+            } else {
+                new_null_array(t, n)
+            });
+        }
+        writer.write(&RecordBatch::try_new(schema.clone(), arrays)?)?;
+        writer.flush()?;
+    }
+    writer.close()?;
+    Ok(())
+}
+
+#[test]
+fn rows_are_taken_by_their_box() -> Result<()> {
+    let tmp = pipeline::Stage::new(Path::new("target"), "rows-by-box")?;
+    let s = settings_fixture();
+    let g = Grid::new([137.64, 36.26], None, &s)?;
+    let mut line = vec![1, 2, 0, 0, 0, 2, 0, 0, 0];
+    for x in [400., 600.] {
+        line.extend(g.inverse([x, 500.]).into_iter().flat_map(f64::to_le_bytes));
+    }
+    for (ty, layers) in TYPES {
+        // the box the bake reads the type in: the tile, for segments with the margin
+        let [w0, s0, e0, n0] = g.extent([0, 0], [0, 0], if ty == "segment" { 3000. } else { 0. });
+        let [w, south, e, north] =
+            acquire::border(&g, [w0 - 10., s0 - 10., e0 + 10., n0 + 10.], 100.);
+        let (x, y) = ((w + e) / 2., (south + north) / 2.);
+        let row = |id: &str, b: [f64; 4]| (id.to_owned(), Some(b.map(Some)));
+        let inside = |id: &str| row(id, [x, y, x, y]);
+        let edges = vec![
+            inside("inside"),
+            row("around", [w - 1., south - 1., e + 1., north + 1.]),
+            row("on west", [w - 1., y, w, y]),
+            row("off west", [w - 1., y, w.next_down(), y]),
+            row("on east", [e, y, e + 1., y]),
+            row("off east", [e.next_up(), y, e + 1., y]),
+            row("on south", [x, south - 1., x, south]),
+            row("off south", [x, south - 1., x, south.next_down()]),
+            row("on north", [x, north, x, north + 1.]),
+            row("off north", [x, north.next_up(), x, north + 1.]),
+            row("on the corner", [w - 1., south - 1., w, south]),
+            row("no number", [f64::NAN, y, x, y]),
+        ];
+        // the statistics of the first of these leave it out, those of the second do not
+        let east = vec![
+            row("east 1", [e + 1., y, e + 1., y]),
+            row("east 2", [e + 2., y, e + 2., y]),
+        ];
+        let sides = vec![
+            row("west", [w - 1., y, w - 1., y]),
+            row("east", [e + 1., y, e + 1., y]),
+        ];
+        let nulls = vec![
+            inside("before null"),
+            ("null before a row outside".into(), None),
+            row("outside", [w - 1., y, w - 1., y]),
+            ("null before a row inside".into(), None),
+            inside("after null"),
+            ("null xmin".into(), Some([None, Some(y), Some(x), Some(y)])),
+            ("null at the end".into(), None),
+        ];
+        // more than one batch, every seventh row inside
+        let many = (0..5000)
+            .map(|i| match i % 7 {
+                0 => inside(&format!("many {i}")),
+                _ => row(&format!("many {i}"), [e + 1., y, e + 1., y]),
+            })
+            .collect();
+        let path = tmp.0.join(format!("{ty}.parquet"));
+        raw_file(&path, ty, &[edges, east, sides, nulls, many], &line)?;
+        let mut tiles = Tiles::from([([0, 0], vec![])]);
+        let cancel = AtomicBool::new(false);
+        let found = raw::run(&[(ty, path)], &mut tiles, &g, &s, layers, &cancel)?;
+
+        let taken = [
+            "inside",
+            "around",
+            "on west",
+            "on east",
+            "on south",
+            "on north",
+            "on the corner",
+            "before null",
+            // a missing number reads as what the reader left in its place: the null row's
+            // slot holds the numbers of a row after it, a slot past them 0
+            "null before a row inside",
+            "after null",
+            "null xmin",
+        ];
+        let many = (0..5000).step_by(7).map(|i| format!("many {i}"));
+        let mut expected: Vec<String> = taken.map(String::from).into_iter().chain(many).collect();
+        assert_eq!(
+            found.read[ty],
+            json!({"rows": expected.len(), "row_groups": 5, "row_groups_read": 4, "rows_in_groups_read": 5021}),
+            "{ty}"
+        );
+        if ty == "segment" {
+            // the network is baked in the order of the ids
+            expected.sort();
+            let rows: Vec<_> = tiles[&[0, 0]].iter().map(|r| r.id.to_string()).collect();
+            assert_eq!(rows, expected);
+        } else if ty != "building" {
+            // one label per row and layer; a building without a geometry has none
+            let mut keys: Vec<_> = found.labels.iter().map(|(_, k, _)| *k).collect();
+            keys.dedup();
+            let expected: Vec<_> = expected.iter().map(|id| key(id)).collect();
+            assert_eq!(keys, expected, "{ty}");
+        }
+    }
+    Ok(())
+}
+
 fn segment() -> Row {
     Row {
         layer: 2,

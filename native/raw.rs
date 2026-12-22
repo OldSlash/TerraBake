@@ -1,10 +1,18 @@
 use super::*;
 use arrow_array::*;
+use arrow_schema::ArrowError;
 use codec::array;
 use geometry::*;
 use parquet::{
-    arrow::{ProjectionMask, arrow_reader::ParquetRecordBatchReaderBuilder as Reader},
+    arrow::{
+        ProjectionMask,
+        arrow_reader::{
+            ArrowPredicateFn, ArrowReaderMetadata, ArrowReaderOptions,
+            ParquetRecordBatchReaderBuilder as Reader, RowFilter,
+        },
+    },
     file::statistics::Statistics,
+    schema::types::SchemaDescriptor,
 };
 use planar::{Kind as G, Shape};
 use sha2::{Digest, Sha256};
@@ -1025,6 +1033,39 @@ impl Chunk<'_> {
 pub fn read_box(g: &Grid, lo: Q, hi: Q, pad: f64) -> acquire::Box4 {
     acquire::border(g, g.extent(lo, hi, pad), 100.)
 }
+/// The filter that keeps the rows whose own box meets the box `[w, south, e, north]`, the
+/// edges included. It reads the box columns alone, so that the others are decoded only for
+/// the rows it keeps.
+fn box_filter(schema: &SchemaDescriptor, [w, south, e, north]: acquire::Box4) -> RowFilter {
+    let sides = schema.columns().iter().enumerate().filter_map(|(i, c)| {
+        let side = matches!(
+            c.path().string().as_str(),
+            "bbox.xmin" | "bbox.xmax" | "bbox.ymin" | "bbox.ymax"
+        );
+        side.then_some(i)
+    });
+    let meets = move |b: RecordBatch| {
+        let side = |k: &str| {
+            array::<StructArray>(&b, "bbox")
+                .and_then(|a| a.column_by_name(k))
+                .and_then(|a| a.as_any().downcast_ref::<Float64Array>())
+                .ok_or_else(|| ArrowError::SchemaError(format!("missing bbox field {k}")))
+        };
+        let (xmin, xmax) = (side("xmin")?, side("xmax")?);
+        let (ymin, ymax) = (side("ymin")?, side("ymax")?);
+        let kept: Vec<bool> = (0..b.num_rows())
+            .map(|i| {
+                xmin.value(i) <= e
+                    && xmax.value(i) >= w
+                    && ymin.value(i) <= north
+                    && ymax.value(i) >= south
+            })
+            .collect();
+        Ok(BooleanArray::from(kept))
+    };
+    let predicate = ArrowPredicateFn::new(ProjectionMask::leaves(schema, sides), meets);
+    RowFilter::new(vec![Box::new(predicate)])
+}
 pub fn run(
     files: &[(&str, PathBuf)],
     tiles: &mut Tiles,
@@ -1056,7 +1097,8 @@ pub fn run(
         let [w0, s0, e0, n0] = g.extent(lo, hi, margin);
         let [w, south, e, north] =
             acquire::border(g, [w0 - 10., s0 - 10., e0 + 10., n0 + 10.], 100.);
-        let reader = Reader::try_new(fs::File::open(path)?)?;
+        let file = fs::File::open(path)?;
+        let reader = ArrowReaderMetadata::load(&file, ArrowReaderOptions::default())?;
         let mut names = vec!["geometry_wkb", "id", "subtype", "sources", "bbox"];
         if *ty != "land_cover" {
             names.push("class");
@@ -1141,37 +1183,33 @@ pub fn run(
                 .filter_map(|(i, c)| {
                     let p = c.path().parts();
                     let name = p[0].as_str();
+                    // the box is read by the filter alone
                     (names.contains(&name)
+                        && name != "bbox"
                         && (name != "sources" || c.name() == "dataset")
                         && (name != "cartography" || c.name() == "min_zoom"))
                         .then_some(i)
                 }),
         );
-        for b in reader
-            .with_projection(mask)
-            .with_batch_size(4096)
-            .with_row_groups(groups)
-            .build()?
-        {
+        // One reader per row group: a reader tests the boxes of all its rows when it is built,
+        // and a cancelled bake stops between two groups.
+        for group in groups {
             check(cancel)?;
-            let b = b?;
-            let bb = array::<StructArray>(&b, "bbox").context("bbox missing")?;
-            let get = |k| {
-                bb.column_by_name(k)
-                    .and_then(|a| a.as_any().downcast_ref::<Float64Array>())
-                    .context("missing bbox field")
-            };
-            let (xmin, xmax, ymin, ymax) = (get("xmin")?, get("xmax")?, get("ymin")?, get("ymax")?);
-            for i in 0..b.num_rows() {
-                if xmin.value(i) <= e
-                    && xmax.value(i) >= w
-                    && ymin.value(i) <= north
-                    && ymax.value(i) >= south
-                {
-                    rows += 1;
-                    chunk
-                        .row(ty, &b, i)
-                        .with_context(|| format!("{} row {i}", path.display()))?;
+            let batches = Reader::new_with_metadata(file.try_clone()?, reader.clone())
+                .with_projection(mask.clone())
+                .with_batch_size(4096)
+                .with_row_groups(vec![group])
+                .with_row_filter(box_filter(reader.parquet_schema(), [w, south, e, north]))
+                .build()?;
+            for b in batches {
+                check(cancel)?;
+                let b = b?;
+                rows += b.num_rows();
+                for i in 0..b.num_rows() {
+                    chunk.row(ty, &b, i).with_context(|| {
+                        let id = b.column_by_name("id").map_or("", |a| string(a, i));
+                        format!("{} feature {id}", path.display())
+                    })?;
                 }
             }
         }
