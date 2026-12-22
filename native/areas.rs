@@ -72,11 +72,11 @@ pub fn normalize(doc: &Value) -> Result<Value> {
         }
         return Ok(a);
     }
-    let cfg = json!({"tiles":{"size_m":1000.},"format":{"unit_m":0.1}});
+    let centred = |anchor| Grid::new(anchor, None, 1000., 0.1);
     if !a["box"].is_null() {
         let [w, s, e, n]: Box4 = serde_json::from_value(a["box"].clone())?;
         let (x, y) = ((w + e) * 0.5, (s + n) * 0.5);
-        let g = Grid::new([x, y], None, &cfg)?;
+        let g = centred([x, y])?;
         if a["anchor"].is_null() {
             a["anchor"] = json!([x, y])
         }
@@ -87,7 +87,7 @@ pub fn normalize(doc: &Value) -> Result<Value> {
             ])
         }
     }
-    let g = Grid::new(pair(&a["anchor"])?, None, &cfg)?;
+    let g = centred(pair(&a["anchor"])?)?;
     let [x, y] = pair(&a["size_m"])?.map(|v| v * 0.5);
     ensure!(x > 0. && y > 0. && x + y < 2e7, "bad area size");
     if a["box"].is_null() {
@@ -95,14 +95,14 @@ pub fn normalize(doc: &Value) -> Result<Value> {
     }
     Ok(a)
 }
-pub fn preview(a: &Value, s: &Value) -> Result<Value> {
+pub fn preview(a: &Value, s: &settings::Bake) -> Result<Value> {
     let [w, south, e, n]: Box4 = serde_json::from_value(a["box"].clone())?;
     let anchor = if a["anchor"].is_array() {
         pair(&a["anchor"])?
     } else {
         [(w + e) / 2., (south + n) / 2.]
     };
-    let g = Grid::new(anchor, None, s)?;
+    let g = Grid::new(anchor, None, s.tiles.size_m, s.format.unit_m)?;
     let (size, outline, km2) = if let Some(pts) = a["polygon"].as_array() {
         let points = pts.iter().map(pair).collect::<Result<Vec<_>>>()?;
         let projected = geometry::dense(&points)

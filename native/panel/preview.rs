@@ -1,8 +1,7 @@
 use super::*;
 use acquire::{Box4, contains};
 pub struct Prepared {
-    pub config: Value,
-    pub options: Value,
+    pub asked: config::Resolved,
     pub baked: PathBuf,
     pub entries: Vec<(String, String, Value)>,
     pub steps: Vec<String>,
@@ -37,7 +36,7 @@ pub fn prepare(api: &Api, v: &Value, preview: bool) -> Result<Prepared> {
     if base {
         read_toml(Path::new("basemap.toml"))?;
     }
-    let (config, options) = config::resolve(
+    let asked = config::resolve(
         &api.data,
         v,
         !preview && steps.iter().any(|k| k.ends_with("-terrain"))
@@ -46,8 +45,6 @@ pub fn prepare(api: &Api, v: &Value, preview: bool) -> Result<Prepared> {
                     .any(|k| k == "fetch-terrain" || k == "bake-terrain")
             }),
     )?;
-    let mut s = config["bake"].clone();
-    validate_settings(&mut s)?;
     let baked = match v["baked_dir"].as_str() {
         None | Some("") => api.data.join("baked"),
         Some(p) => PathBuf::from(p),
@@ -79,7 +76,7 @@ pub fn prepare(api: &Api, v: &Value, preview: bool) -> Result<Prepared> {
                 )?)?
             };
             ensure!(
-                s["tiles"]["mode"] == "grid" || area["anchor"].is_array(),
+                asked.bake.tiles.mode == settings::Mode::Grid || area["anchor"].is_array(),
                 "point mode needs an anchor"
             );
             entries.push((folder.to_owned(), key.to_owned(), area));
@@ -90,22 +87,15 @@ pub fn prepare(api: &Api, v: &Value, preview: bool) -> Result<Prepared> {
         "fetch-basemap takes no area and other steps require areas"
     );
     Ok(Prepared {
-        config,
-        options,
+        asked,
         baked,
         entries,
         steps,
     })
 }
-fn terrain(
-    m: &Value,
-    cfg: &Value,
-    edge: f64,
-    area: &Value,
-    s: &Value,
-    path: &Path,
-) -> Result<Value> {
-    let cell = num(&cfg["grid"]["cell_m"])?;
+fn terrain(m: &Value, asked: &config::Resolved, area: &Value, path: &Path) -> Result<Value> {
+    let (s, cfg) = (&asked.bake, &asked.terrain);
+    let (edge, cell) = (s.tiles.size_m, cfg.grid.cell_m.get());
     let (named, _) = elevation::region(area, s, cell)?;
     let mut sources = BTreeSet::new();
     if let Some(obj) = m["coverage"]["sources"].as_object() {
@@ -140,14 +130,12 @@ fn terrain(
         out["recommendation"] = json!({"spacing_m":d,"source":rec["source"],"resolution_m":rec["data_resolution_m"],"tile_edge_m":edge,"finer":cell<d})
     }
     if m["provider"]["name"] == "mapterhorn"
-        && let Some(provider) = cfg["providers"]
-            .as_array()
-            .and_then(|a| a.iter().find(|p| p["name"] == "mapterhorn"))
+        && let Some(p) = cfg.mapterhorn()
     {
         let lat = 0f64
             .clamp(num(&m["region"][1])?, num(&m["region"][3])?)
             .abs();
-        let (z, choice) = elevation::choose(provider, &m["coverage"]["sources"], cell, lat)?;
+        let (z, choice) = elevation::choose(p.zooms(), &m["coverage"]["sources"], cell, lat)?;
         let old = m["zoom"]["asked"].as_u64().unwrap_or(0);
         out["zoom"] = choice;
         out["needs_force"] = if old < (z as u64) {
@@ -160,24 +148,21 @@ fn terrain(
 }
 pub fn check_run(api: &Api, body: &Value) -> Result<Value> {
     let plan = prepare(api, body, true)?;
-    let mut s = plan.config["bake"].clone();
-    validate_settings(&mut s)?;
+    let s = &plan.asked.bake;
     let mut out = vec![];
-    let edge = num(&s["tiles"]["size_m"])?;
-    let unit = num(&s["format"]["unit_m"])?;
-    let flag = plan.options["bake"]["workers"].as_u64();
-    let workers = bake_workers(flag.map(|n| n as usize), &s);
+    let flag = plan.asked.options["bake"]["workers"].as_u64();
+    let workers = bake_workers(flag.map(|n| n as usize), s);
     for (idx, (folder, key, a)) in plan.entries.iter().enumerate() {
-        let mut entry = areas::preview(a, &s)?;
+        let mut entry = areas::preview(a, s)?;
         entry["folder"] = json!(folder);
         entry["key"] = json!(key);
         entry["inline"] = json!(!body["areas"][idx]["inline"].is_null());
-        let (region, bbox) = acquire::region(a, &s, None)?;
+        let (region, bbox) = acquire::region(a, s, None)?;
         let mut shapes = vec![];
         let mut parts = vec![];
         let mut replaces = BTreeSet::new();
         let has = |k: &str| plan.steps.iter().any(|n| n == k);
-        for (i, (g, mut ts)) in grids(a, &s)?.into_iter().enumerate() {
+        for (i, (g, mut ts)) in grids(a, s)?.into_iter().enumerate() {
             ts.sort();
             let squares = ts
                 .iter()
@@ -215,21 +200,21 @@ pub fn check_run(api: &Api, body: &Value) -> Result<Value> {
         }
         for (step, suffix) in [("bake", "city"), ("bake-terrain", "terrain")] {
             let target = plan.baked.join(format!("{key}.{suffix}.parquet"));
-            if target.is_file() && (has("join") || has(step) && s["output"]["join"] == true) {
+            if target.is_file() && (has("join") || has(step) && s.output.join) {
                 replaces.insert(posix(&target));
             }
         }
         entry["replaces"] = json!(replaces);
-        let expected = estimate::Bake::of(a, &s)?;
+        let expected = estimate::Bake::of(a, s)?;
         entry["tiles"] = json!(expected.tiles);
         entry["chunks"] = json!(expected.chunks);
         if has("bake")
-            && let Some(message) = pipeline::extras_warning(&s)
+            && let Some(message) = pipeline::extras_warning(s)
         {
             entry["extras_warning"] = json!(message);
         }
         let km2 = num(&entry["km2"])?;
-        entry["warning"] = json!(expected.warning(key, km2, unit, workers));
+        entry["warning"] = json!(expected.warning(key, km2, s.format.unit_m, workers));
         entry["grids"] = Value::Array(shapes);
         entry["fetch_region"] = json!({"box":bbox,"parts":parts});
         let root = api.data.join("raw").join(key);
@@ -239,8 +224,7 @@ pub fn check_run(api: &Api, body: &Value) -> Result<Value> {
             Value::Null
         };
         entry["terrain_fetch"] = if let Ok((path, m)) = raw::latest(&root.join("terrain")) {
-            terrain(&m, &plan.config["terrain"], edge, a, &s, &path)
-                .unwrap_or_else(|e| json!({"error":e.to_string()}))
+            terrain(&m, &plan.asked, a, &path).unwrap_or_else(|e| json!({"error":e.to_string()}))
         } else {
             Value::Null
         };

@@ -62,10 +62,11 @@ mod join;
 mod panel;
 mod pipeline;
 mod publish;
+mod settings;
 mod terrain;
 mod web;
 mod world;
-use clap::Parser;
+use clap::{CommandFactory, FromArgMatches, Parser, error::ErrorKind, parser::ValueSource};
 
 pub use panel::DesktopPanel;
 
@@ -81,11 +82,23 @@ pub mod dev {
     pub use crate::elevation::{choose, pixel, recommendation};
     pub use crate::ffi::{cb_cancel, cb_copy, cb_poll, cb_release, cb_size, cb_start};
     pub use crate::geometry::dense;
-    pub use crate::grid::{Grid, grids};
+    pub use crate::grid::Grid;
     pub use crate::lines::{SeamRows, Seams, cut_ends, seams};
     pub use crate::math::{asin, asinh, atan, atanh, sincos, sinhcosh, tanh};
     pub use crate::panel::STEPS;
     pub use crate::terrain::nearest_equator;
+    /// The grids an area meets with their tiles, for tiles of `size_m` in units of `unit_m`:
+    /// on the world's strips, or else counted from the area's anchor.
+    pub fn grids(
+        area: &serde_json::Value,
+        strips: bool,
+        size_m: f64,
+        unit_m: f64,
+    ) -> anyhow::Result<Vec<(Grid, Vec<[i32; 2]>)>> {
+        use crate::settings::Mode;
+        let mode = if strips { Mode::Grid } else { Mode::Point };
+        crate::grid::grids_of(area, mode, size_m, unit_m)
+    }
     /// Whether a polygon given by its rings (its shell, then its holes) is valid.
     pub fn valid_polygon(rings: &[Vec<[f64; 2]>]) -> bool {
         crate::planar::valid(&[crate::planar::polygon(rings.to_vec())])
@@ -97,16 +110,7 @@ pub mod dev {
     name = "citybake",
     version,
     about = "Fetch, plan, bake, inspect and serve city and terrain maps",
-    after_help = "Area commands accept one or more area names or --all.\n\
-    fetch [--release VERSION] [--source PATH_OR_URL] [--force]\n\
-    fetch-terrain | bake-terrain [--bake-settings FILE] [--settings FILE]\n\
-    bake [--layers LIST] [--ids] [--workers N] | join | inspect\n\
-    fetch-basemap [--settings FILE]\n\
-    world plan NAME [--box W,S,E,N] [--country CODE] [--cells FILE] [--tiles FILE]\n\
-    world run NAME [--pieces N] [--keep-raw] [--again] [--recheck]\n\
-    publish ROOT DATASET (--area NAME | --plan NAME) [--baked-dir PATH]\n\
-    dump FILE | stats FILE | load FILE (binary)\n\
-    serve [--bind LOOPBACK_IP] [--port PORT]"
+    after_help = after_help()
 )]
 pub struct Args {
     #[arg(value_parser=["bake","bake-terrain","join","load","fetch","fetch-terrain","fetch-basemap","inspect","dump","stats","world","publish","serve"])]
@@ -189,7 +193,235 @@ pub struct Args {
     #[arg(long, default_value_t = 8000)]
     port: u16,
 }
+/// What each command reads of its arguments: `NAME`, what stands after the command, and the
+/// flags. `Args::read` refuses the others. The first name after `world` chooses the row, and
+/// `world` alone is a region the panel bakes. `--debug` goes with every command.
+const READS: [(&str, &[&str]); 15] = [
+    (
+        "fetch",
+        &[
+            "NAME",
+            "--all",
+            "--data-dir",
+            "--areas-dir",
+            "--settings",
+            "--bake-settings",
+            "--release",
+            "--source",
+            "--catalog",
+            "--margin",
+            "--force",
+            "--workers",
+        ],
+    ),
+    (
+        "fetch-terrain",
+        &[
+            "NAME",
+            "--all",
+            "--data-dir",
+            "--areas-dir",
+            "--settings",
+            "--bake-settings",
+            "--fetch-settings",
+            "--force",
+        ],
+    ),
+    (
+        "fetch-basemap",
+        &["--data-dir", "--settings", "--fetch-settings", "--force"],
+    ),
+    (
+        "bake",
+        &[
+            "NAME",
+            "--all",
+            "--data-dir",
+            "--areas-dir",
+            "--baked-dir",
+            "--settings",
+            "--release",
+            "--layers",
+            "--ids",
+            "--workers",
+            "--verify",
+            "--trace-memory",
+        ],
+    ),
+    (
+        "bake-terrain",
+        &[
+            "NAME",
+            "--all",
+            "--data-dir",
+            "--areas-dir",
+            "--baked-dir",
+            "--settings",
+            "--bake-settings",
+            "--workers",
+        ],
+    ),
+    (
+        "join",
+        &[
+            "NAME",
+            "--all",
+            "--data-dir",
+            "--areas-dir",
+            "--baked-dir",
+            "--settings",
+            "--terrain-settings",
+            "--ids",
+            "--trace-memory",
+        ],
+    ),
+    (
+        "inspect",
+        &["NAME", "--all", "--data-dir", "--areas-dir", "--workers"],
+    ),
+    (
+        "world plan",
+        &[
+            "NAME",
+            "--data-dir",
+            "--world",
+            "--settings",
+            "--fetch-settings",
+            "--release",
+            "--source",
+            "--catalog",
+            "--box",
+            "--country",
+            "--cells",
+            "--tiles",
+            "--skip-tiles",
+            "--force",
+        ],
+    ),
+    // the plan holds the world and bake settings, the release and its source
+    (
+        "world run",
+        &[
+            "NAME",
+            "--data-dir",
+            "--baked-dir",
+            "--fetch-settings",
+            "--margin",
+            "--force",
+            "--layers",
+            "--ids",
+            "--workers",
+            "--verify",
+            "--trace-memory",
+            "--pieces",
+            "--keep-raw",
+            "--again",
+            "--recheck",
+        ],
+    ),
+    // a plan and its run in one, with the tiles of the panel's request
+    (
+        "world",
+        &[
+            "NAME",
+            "--data-dir",
+            "--baked-dir",
+            "--world",
+            "--settings",
+            "--fetch-settings",
+            "--source",
+            "--catalog",
+            "--margin",
+            "--force",
+            "--layers",
+            "--ids",
+            "--workers",
+            "--verify",
+            "--trace-memory",
+            "--pieces",
+            "--keep-raw",
+            "--again",
+            "--recheck",
+        ],
+    ),
+    (
+        "publish",
+        &[
+            "NAME",
+            "--area",
+            "--plan",
+            "--data-dir",
+            "--areas-dir",
+            "--baked-dir",
+            "--settings",
+            "--verify",
+            "--workers",
+            "--skip-credit-check",
+        ],
+    ),
+    ("dump", &["NAME"]),
+    ("stats", &["NAME"]),
+    ("load", &["NAME"]),
+    ("serve", &["--data-dir", "--areas-dir", "--bind", "--port"]),
+];
+/// The forms of the commands, then the flags of each.
+fn after_help() -> String {
+    let mut text = "Area commands accept one or more area names or --all.\n\
+        world plan NAME | world run NAME\n\
+        publish ROOT DATASET (--area NAME | --plan NAME)\n\
+        dump FILE | stats FILE | load FILE (binary)\n\n\
+        A command refuses the flags it does not read:"
+        .to_owned();
+    for (command, reads) in READS.iter().filter(|r| r.0 != "world") {
+        let flags: Vec<_> = reads.iter().filter(|f| **f != "NAME").copied().collect();
+        if !flags.is_empty() {
+            text += &format!("\n{command}: {}", flags.join(" "));
+        }
+    }
+    text
+}
+/// An argument as `READS` names it.
+fn argument_name(a: &clap::Arg) -> String {
+    a.get_long().map_or("NAME".into(), |f| format!("--{f}"))
+}
+
 impl Args {
+    /// The arguments of one command, the program's name first. A flag the command does not
+    /// read is refused as a usage error, whether or not it names the flag's default.
+    pub fn read<I>(argv: I) -> Result<Self, clap::Error>
+    where
+        I: IntoIterator<Item: Into<std::ffi::OsString> + Clone>,
+    {
+        let mut grammar = Self::command();
+        let found = grammar.try_get_matches_from_mut(argv)?;
+        let args = Self::from_arg_matches(&found).map_err(|e| e.format(&mut grammar))?;
+        let command = args.row();
+        let reads = READS
+            .iter()
+            .find(|r| r.0 == command)
+            .map_or(&[][..], |r| r.1);
+        let refused = grammar.get_arguments().find(|a| {
+            !matches!(a.get_id().as_str(), "command" | "debug")
+                && found.value_source(a.get_id().as_str()) == Some(ValueSource::CommandLine)
+                && !reads.contains(&argument_name(a).as_str())
+        });
+        if let Some(name) = refused.map(argument_name) {
+            let message = format!("{command} does not take {name}");
+            return Err(grammar.error(ErrorKind::ArgumentConflict, message));
+        }
+        Ok(args)
+    }
+    /// The command's name in `READS`.
+    fn row(&self) -> &str {
+        match (
+            self.command.as_str(),
+            self.areas.first().map(String::as_str),
+        ) {
+            ("world", Some("plan")) => "world plan",
+            ("world", Some("run")) => "world run",
+            (command, _) => command,
+        }
+    }
     fn areas_path(&self) -> &Path {
         self.areas_dir
             .first()
@@ -206,10 +438,8 @@ impl Args {
         let default = if self.command == "publish" { 4 } else { 1 };
         self.workers.unwrap_or(default)
     }
-    fn layers(&self, s: &Value) -> Result<Vec<i8>> {
-        let infra = s["infrastructure"]["types"]
-            .as_array()
-            .is_some_and(|a| !a.is_empty());
+    fn layers(&self, s: &settings::Bake) -> Result<Vec<i8>> {
+        let infra = !s.infrastructure.types.is_empty();
         if self.layers.is_empty() {
             return Ok((1..=if infra { 11 } else { 10 }).collect());
         }
@@ -230,14 +460,14 @@ impl Args {
     }
 }
 /// Whether a number of workers is in the range the commands and the settings take.
-fn workers_in_range(n: u64) -> bool {
+fn workers_in_range(n: usize) -> bool {
     (1..=64).contains(&n)
 }
 /// How many chunks a bake takes at once: the flag as given, else `[run] workers` of the
-/// validated settings, at most one per processor the system reports.
-fn bake_workers(flag: Option<usize>, s: &Value) -> usize {
+/// settings, at most one per processor the system reports.
+fn bake_workers(flag: Option<usize>, s: &settings::Bake) -> usize {
     flag.unwrap_or_else(|| {
-        let set = s["run"]["workers"].as_u64().unwrap_or(1) as usize;
+        let set = s.run.workers;
         std::thread::available_parallelism().map_or(set, |n| set.min(n.get()))
     })
 }
@@ -245,7 +475,7 @@ fn read_toml(path: &Path) -> Result<Value> {
     toml::from_str(&fs::read_to_string(path).with_context(|| path.display().to_string())?)
         .with_context(|| path.display().to_string())
 }
-fn settings(args: &Args) -> Result<Value> {
+fn settings(args: &Args) -> Result<settings::Bake> {
     let path = if matches!(
         args.command.as_str(),
         "bake-terrain" | "fetch" | "fetch-terrain"
@@ -254,214 +484,9 @@ fn settings(args: &Args) -> Result<Value> {
     } else {
         &args.settings
     };
-    let mut s = read_toml(path.as_deref().unwrap_or(Path::new("bake.toml")))?;
-    validate_settings(&mut s)?;
-    Ok(s)
-}
-
-// TOML distinguishes 2000 from 2000.0. Physical settings have one on-disk type.
-fn normalize_measures(s: &mut Value) -> Result<()> {
-    for section in [
-        "format",
-        "tiles",
-        "heights",
-        "tolerance_m",
-        "walls",
-        "buildings",
-        "infrastructure",
-    ] {
-        for (key, value) in s[section]
-            .as_object_mut()
-            .context("invalid settings section")?
-        {
-            match (section, key.as_str()) {
-                ("format", "zstd_level")
-                | ("tiles", "mode" | "chunk")
-                | ("infrastructure", "types") => {}
-                ("buildings", "class_height_m") => {
-                    for height in value
-                        .as_object_mut()
-                        .context("invalid building classes")?
-                        .values_mut()
-                    {
-                        *height = json!(num(height)?);
-                    }
-                }
-                _ => {
-                    *value = json!(num(value).with_context(|| format!("invalid {section}.{key}"))?)
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-fn validate_settings(s: &mut Value) -> Result<()> {
-    let mut defaults: Value = toml::from_str(include_str!("../bake.toml"))?;
-    defaults["buildings"]["class_height_m"] = json!({});
-    defaults["segments"] = json!({});
-    defaults["infrastructure"] = json!({"types":[],"tolerance_m":0.5});
-    let tolerance = s["tolerance_m"]
-        .as_object()
-        .context("missing tolerance_m")?;
-    for k in ["buildings", "segments", "green", "water"] {
-        ensure!(tolerance.contains_key(k), "missing tolerance_m.{k}");
-    }
-    for key in [
-        "format",
-        "tiles",
-        "output",
-        "extras",
-        "walls",
-        "heights",
-        "tolerance_m",
-        "green",
-        "buildings",
-        "segments",
-        "infrastructure",
-        "run",
-    ] {
-        if s[key].is_null() {
-            s[key] = defaults[key].clone();
-        }
-        let section = s[key]
-            .as_object_mut()
-            .with_context(|| format!("bad [{key}]"))?;
-        let values = defaults[key].as_object().unwrap();
-        if matches!(
-            key,
-            "extras"
-                | "output"
-                | "tiles"
-                | "walls"
-                | "heights"
-                | "tolerance_m"
-                | "green"
-                | "infrastructure"
-                | "run"
-        ) {
-            for name in section.keys() {
-                ensure!(values.contains_key(name), "unknown {key}.{name}");
-            }
-        }
-        for (name, v) in values {
-            section.entry(name.clone()).or_insert_with(|| v.clone());
-        }
-    }
-    for (k, v) in s["extras"].as_object().unwrap() {
-        ensure!(v.is_boolean(), "invalid extras.{k}");
-    }
-    normalize_measures(s)?;
-    for k in ["join", "keep_tiles"] {
-        ensure!(s["output"][k].is_boolean(), "invalid output.{k}");
-    }
-    let fmt = &s["format"];
-    ensure!(
-        num(&fmt["block_m"])? > 0. && num(&fmt["unit_m"])? > 0.,
-        "invalid format dimensions"
-    );
-    // a joined file's blocks hold whole tiles, so that they line up with the tiles
-    if s["output"]["join"] == true {
-        let (size, block) = (num(&s["tiles"]["size_m"])?, num(&fmt["block_m"])?);
-        let units = |v: f64| v * num(&fmt["unit_m"]).unwrap_or(1.).recip();
-        let whole = |v: f64| v.is_finite() && v >= 1. && v.fract() == 0.;
-        let (edge, block_units) = (units(size), units(block));
-        ensure!(
-            whole(edge) && whole(block_units) && block_units % edge == 0.,
-            "bake settings: with output.join, format.block_m ({block} m) must be a whole \
-             number of tile edges, tiles.size_m ({size} m)"
-        );
-    }
-    ensure!(
-        s["segments"]["graph"].is_null() || s["segments"]["graph"].is_boolean(),
-        "invalid segments.graph"
-    );
-    for (k, group) in [("road_classes", "roads"), ("rail_classes", "rail")] {
-        if s["segments"][k].is_null() {
-            continue;
-        }
-        for class in s["segments"][k].as_array().context("expected class list")? {
-            ensure!(
-                CLASSES[group].as_array().unwrap().contains(class),
-                "unknown {k} class {class}"
-            );
-        }
-    }
-    let infra = &s["infrastructure"];
-    ensure!(
-        num(&infra["tolerance_m"])? >= 0.,
-        "negative infrastructure tolerance"
-    );
-    for ty in infra["types"]
-        .as_array()
-        .context("invalid infrastructure types")?
-    {
-        let name = ty.as_str().context("invalid infrastructure type")?;
-        ensure!(
-            CLASSES["infra"]
-                .as_object()
-                .unwrap()
-                .keys()
-                .any(|k| k.split('/').next() == Some(name)),
-            "unknown infrastructure type {name}"
-        );
-    }
-    ensure!(
-        matches!(
-            s["green"]["forest_source"].as_str(),
-            Some("land" | "land_cover" | "both")
-        ) && s["green"]["land_cover_level"].is_u64(),
-        "invalid green settings"
-    );
-    for value in s["tolerance_m"].as_object().unwrap().values() {
-        ensure!(num(value)? >= 0., "negative tolerance");
-    }
-    for (k, value) in s["walls"].as_object().unwrap() {
-        ensure!(
-            num(value)? > 0. || k == "tolerance_m" && num(value)? == 0.,
-            "invalid walls.{k}"
-        );
-    }
-    for (k, value) in s["buildings"].as_object().unwrap() {
-        if k == "class_height_m" {
-            for height in value
-                .as_object()
-                .context("invalid building classes")?
-                .values()
-            {
-                ensure!(num(height)? >= 0., "negative class height");
-            }
-        } else {
-            ensure!(num(value)? >= 0., "negative buildings.{k}");
-        }
-    }
-    let margin = num(&s["tiles"]["margin_m"])?;
-    ensure!(
-        margin >= 2. * num(&s["heights"]["reach_m"])?,
-        "tiles.margin_m must cover twice heights.reach_m"
-    );
-    ensure!(
-        s["tiles"]["chunk"].as_u64().is_some_and(|c| c > 0),
-        "invalid chunk"
-    );
-    ensure!(
-        s["run"]["workers"].as_u64().is_some_and(workers_in_range),
-        "run.workers must be in 1..64"
-    );
-    ensure!(
-        (1..=19).contains(&s["format"]["zstd_level"].as_i64().unwrap_or(0)),
-        "invalid zstd_level"
-    );
-    for (k, v) in s["heights"].as_object().context("bad heights")? {
-        // The grades and the reach must be above 0, the other heights 0 or more.
-        let least = num(v)?;
-        if k.starts_with("grade_") || k == "reach_m" {
-            ensure!(least > 0., "invalid height setting {k}");
-        } else {
-            ensure!(least >= 0., "invalid height setting {k}");
-        }
-    }
-    Ok(())
+    settings::bake(read_toml(
+        path.as_deref().unwrap_or(Path::new("bake.toml")),
+    )?)
 }
 // The on-disk format uses the shared product name. Diagnostics identify the backend.
 fn producer() -> Value {
@@ -472,27 +497,13 @@ fn tool() -> Value {
 }
 pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
     ensure!(
-        args.verify.is_none()
-            || matches!(args.command.as_str(), "bake" | "publish")
-            || (args.command == "world" && args.areas.first().is_some_and(|s| s == "run")),
-        "--verify requires bake, publish or world run"
-    );
-    ensure!(
-        args.workers.is_none_or(|n| workers_in_range(n as u64)),
+        args.workers.is_none_or(workers_in_range),
         "workers must be in 1..64"
     );
     if args.command == "publish" {
         check(cancel)?;
         return publish::run(args, cancel).and_then(output);
     }
-    ensure!(
-        !args.skip_credit_check,
-        "--skip-credit-check requires publish"
-    );
-    ensure!(
-        args.publish_area.is_none() && args.publish_plan.is_none(),
-        "--area and --plan require publish"
-    );
     if args.command == "load" {
         ensure!(args.areas.len() == 1, "load expects one file");
         check(cancel)?;

@@ -1,57 +1,35 @@
 use super::*;
 use rayon::prelude::*;
+use settings::{Bake, Mode};
 use std::{io::Write, time::Instant};
-/// The settings a city file's header holds, built field by field from the validated settings,
-/// so that a key the bake does not read, or
-/// another order of the infrastructure types, does not change a byte. `[tolerance_m]`,
-/// `[green]`, `[heights]` and `[walls]` are copied whole: validation refuses an unknown key
-/// of them and fills every key left out.
-pub fn header_settings(s: &Value) -> Value {
-    let pick = |table: &str, keys: &[&str]| -> Value {
-        Value::Object(
-            keys.iter()
-                .map(|&k| (k.to_owned(), s[table][k].clone()))
-                .collect(),
-        )
+/// The settings a city file's header holds: those the bake reads, with their values. `[tiles]`,
+/// `[output]`, `[run]`, `[tool]` and `[extras]` are not among them.
+pub fn header_settings(s: &Bake) -> Value {
+    let mut out = json!({
+        "unit_m": s.format.unit_m,
+        "block_m": s.format.block_m,
+        "zstd_level": s.format.zstd_level,
+        "tolerance_m": s.tolerance_m,
+        "buildings": s.buildings,
+        "green": s.green,
+        "heights": s.heights,
+        "walls": s.walls,
+    });
+    let classes = |rail| {
+        s.segments
+            .classes(rail)
+            .map_or(json!("all"), |list| json!(list))
     };
-    let mut out = pick("format", &["unit_m", "block_m", "zstd_level"]);
-    out["buildings"] = pick(
-        "buildings",
-        &[
-            "min_area_m2",
-            "min_hole_area_m2",
-            "floor_height_m",
-            "fallback_height_m",
-            "class_height_m",
-        ],
-    );
-    for k in ["tolerance_m", "green", "heights", "walls"] {
-        out[k] = s[k].clone();
-    }
-    let segments = &s["segments"];
-    for k in ["road_classes", "rail_classes"] {
-        out["segments"][k] = if segments[k].is_null() {
-            json!("all")
-        } else {
-            segments[k].clone()
-        };
-    }
+    out["segments"] = json!({"road_classes": classes(false), "rail_classes": classes(true)});
     // named only when on, so that a bake without the graph keeps its bytes
-    if segments["graph"] == true {
+    if s.segments.graph() {
         out["segments"]["graph"] = json!(true);
     }
-    // named only when types are chosen; each type once, in the order of the type table,
-    // which is alphabetical
-    let types: BTreeSet<&str> = s["infrastructure"]["types"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    if !types.is_empty() {
+    // named only when types are chosen
+    if !s.infrastructure.types.is_empty() {
         out["infrastructure"] = json!({
-            "types": types,
-            "tolerance_m": s["infrastructure"]["tolerance_m"],
+            "types": s.infrastructure.types,
+            "tolerance_m": s.infrastructure.tolerance_m,
         });
     }
     out
@@ -59,37 +37,11 @@ pub fn header_settings(s: &Value) -> Value {
 /// The settings as a set's report gives them: the
 /// header's settings with `[tiles]`, `[output]` and `[extras]`; each of the last four
 /// optional fields of `[extras]` is named only when on.
-pub fn report_settings(header: &Value, s: &Value) -> Value {
-    const EXTRAS: [&str; 9] = [
-        "street_names",
-        "places",
-        "roof_shape",
-        "facade_material",
-        "num_floors",
-        "building_names",
-        "speed_limits",
-        "prohibited_transitions",
-        "operating_status",
-    ];
-    const NATIVE_ONLY: [&str; 4] = [
-        "building_names",
-        "speed_limits",
-        "prohibited_transitions",
-        "operating_status",
-    ];
-    let t = &s["tiles"];
+pub fn report_settings(header: &Value, s: &Bake) -> Value {
     let mut out = header.clone();
-    out["tiles"] =
-        json!({"mode":t["mode"],"size_m":t["size_m"],"margin_m":t["margin_m"],"chunk":t["chunk"]});
-    out["output"] = json!({"join":s["output"]["join"],"keep_tiles":s["output"]["keep_tiles"]});
-    out["extras"] = Value::Object(
-        EXTRAS
-            .iter()
-            .map(|&k| (k, s["extras"][k] == true))
-            .filter(|&(k, on)| on || !NATIVE_ONLY.contains(&k))
-            .map(|(k, on)| (k.to_owned(), json!(on)))
-            .collect(),
-    );
+    out["tiles"] = json!(s.tiles);
+    out["output"] = json!(s.output);
+    out["extras"] = s.extras.named();
     out
 }
 /// The area's outline as the set report records it: an area of tiles as its
@@ -368,7 +320,7 @@ struct CityBake<'a> {
     start: Instant,
     verified: f64,
     args: &'a Args,
-    config: &'a Value,
+    config: &'a Bake,
     /// The chunks taken at once.
     workers: usize,
     extras: extras::Extras,
@@ -409,8 +361,8 @@ impl CityBake<'_> {
     fn encode(&self, g: &Grid, t: Q, rows: &[Row], path: &Path) -> Result<(Q, usize, u64, Value)> {
         let release = self.release;
         let settings = &self.settings;
-        let graph = settings["segments"]["graph"] == true;
-        let level = settings["zstd_level"].as_i64().unwrap() as i32;
+        let graph = self.config.segments.graph();
+        let level = self.config.format.zstd_level;
         check(self.cancel)?;
         let ext = g.extent(t, t, 0.);
         let h = json!({
@@ -489,13 +441,12 @@ impl CityBake<'_> {
     ) -> Result<()> {
         let args = self.args;
         let s = self.config;
-        let graph = s["segments"]["graph"] == true;
-        let size = s["tiles"]["chunk"].as_u64().unwrap() as usize;
+        let graph = s.segments.graph();
         let sizes = &mut result.sizes;
         let path = out.join(g.folder());
         fs::create_dir_all(&path)?;
         let mut chains = lines::SeamRows::new();
-        let parts = chunks(ts, size);
+        let parts = chunks(ts, s.tiles.chunk);
         for batch in parts.chunks(self.workers) {
             let timer = Instant::now();
             let mut tiles = Tiles::new();
@@ -654,7 +605,7 @@ impl CityBake<'_> {
                 entry["unit_m"] = json!(unit);
                 entry
             }).collect::<Vec<_>>(),
-            "size_m":size,"unit_m":unit,"margin_m":s["tiles"]["margin_m"],"chunk":s["tiles"]["chunk"],
+            "size_m":size,"unit_m":unit,"margin_m":s.tiles.margin_m,"chunk":s.tiles.chunk,
             "tiles":count,"tiles_km2":tiles_km2,"chunks":accounting.chunks(),
             "fetched_box":self.fetch,"outline":outline_record(self.area),
             "km2":round(area_km2, 4),
@@ -673,7 +624,7 @@ impl CityBake<'_> {
         });
         report["steps_seconds"] = json!({"verify":self.verified,"transform":transform,"encode":encoded,"validate_output":validation});
         report["total_seconds"] = json!(self.start.elapsed().as_secs_f64());
-        accounting.finish(&mut report, selected, grid, area_km2);
+        accounting.finish(&mut report, selected, grid, s, area_km2);
         for k in ["tiles", "rows"] {
             report.as_object_mut().unwrap().remove(k);
         }
@@ -690,7 +641,7 @@ impl CityBake<'_> {
             info["city"] = json!({
                 "release":release,"settings":settings,
                 "layers":selected.iter().map(|&v|LAYERS[v as usize]).collect::<Vec<_>>(),
-                "tool":producer(),"margin_m":s["tiles"]["margin_m"],"chunk":s["tiles"]["chunk"],"output":s["output"],"datasets":ordered(&datasets_all)
+                "tool":producer(),"margin_m":s.tiles.margin_m,"chunk":s.tiles.chunk,"output":s.output,"datasets":ordered(&datasets_all)
             });
             json_file(&out.join("report.json"), &report)?;
             if dest.join("tiles").is_dir() {
@@ -740,11 +691,11 @@ impl CityBake<'_> {
     }
 }
 
-pub(super) fn extras_warning(s: &Value) -> Option<&'static str> {
-    (s["tiles"]["mode"] == "point"
-        && s["output"]["join"] == true
-        && s["output"]["keep_tiles"] != true
-        && worldmaps_reader::extras::FIELDS.iter().any(|k| s["extras"][*k] == true))
+pub(super) fn extras_warning(s: &Bake) -> Option<&'static str> {
+    (s.tiles.mode == Mode::Point
+        && s.output.join
+        && !s.output.keep_tiles
+        && s.extras.on().next().is_some())
         .then_some("The joined city file omits extras. This bake will discard the tiles and their optional fields. Set output.keep_tiles = true or output.join = false to keep them.")
 }
 
@@ -761,14 +712,14 @@ fn fetched(args: &Args, name: &str) -> Result<(PathBuf, Value)> {
 }
 
 /// Print the size warning of a bake, which reads no more than the area and the manifest.
-pub fn size_warning(args: &Args, s: &Value, name: &str) -> Result<()> {
+pub fn size_warning(args: &Args, s: &Bake, name: &str) -> Result<()> {
     let (_, manifest) = fetched(args, name)?;
     let workers = bake_workers(args.workers, s);
     estimate::warn(name, &area(args, name, &manifest)?, s, workers)
 }
 
 /// Bake an area on the caller's pool, which holds `bake_workers` threads.
-pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<Value> {
+pub fn bake(args: &Args, s: &Bake, name: &str, cancel: &AtomicBool) -> Result<Value> {
     if let Some(message) = extras_warning(s) {
         let _ = writeln!(std::io::stderr().lock(), "Warning for {name}: {message}");
     }
@@ -782,19 +733,18 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
     let dest = folder(&root, name, grid);
     let mut info = prior(&dest, grid)?;
     let selected = args.layers(s)?;
-    let join = s["output"]["join"] == true;
+    let join = s.output.join;
     ensure!(!join || grids.len() == 1, "a join needs a single strip");
-    let margin = num(&s["tiles"]["margin_m"])?;
     let fetch: [f64; 4] = serde_json::from_value(m["box"].clone())?;
     for (g, ts) in &grids {
         let [lo, hi] = bounds(ts.iter().copied());
-        let bb = raw::read_box(g, lo, hi, margin);
+        let bb = raw::read_box(g, lo, hi, s.tiles.margin_m);
         ensure!(
             (0..2).all(|k| bb[k] >= fetch[k] - 1e-9 && bb[k + 2] <= fetch[k + 2] + 1e-9),
             "fetch does not cover tiles and margin, fetch {name} again with --force"
         );
     }
-    let fields: Vec<_> = extras::of_place(s)
+    let fields: Vec<_> = extras::of_place(&s.extras)
         .into_iter()
         .map(|k| format!("extras.{k}"))
         .collect();
@@ -818,7 +768,7 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
         args,
         config: s,
         workers: bake_workers(args.workers, s),
-        extras: extras::Extras::load(&raw, s, &grids, cancel)?,
+        extras: extras::Extras::load(&raw, &s.extras, &grids, cancel)?,
         settings: header_settings(s),
         release,
         layers: &selected,
@@ -842,7 +792,7 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
         if !args.ids {
             obsolete.push(root.join(format!("{name}.ids.tsv")));
         }
-        if grid.strip.is_none() && s["output"]["keep_tiles"] != true {
+        if grid.strip.is_none() && !s.output.keep_tiles {
             fs::remove_dir_all(&out)?;
             for k in ["NOTICE.txt", "set.json", "report.json"] {
                 obsolete.push(dest.join(k));
@@ -905,7 +855,7 @@ pub(super) fn verify_components(
     t: Q,
     release: &str,
     settings: &Value,
-    config: &Value,
+    extras: &settings::Extras,
 ) -> Result<Option<worldmaps_reader::extras::Extras>> {
     let extra = verify_city_and_extras(
         || fs::File::open(path.with_extension("extras.parquet")).context("open extras"),
@@ -914,7 +864,7 @@ pub(super) fn verify_components(
         t,
         release,
         settings,
-        config,
+        extras,
         publish::Verify::Full,
     )?;
     join::read_sources(path, h, None).context("invalid sources")?;
@@ -929,10 +879,9 @@ pub(super) fn verify_city_and_extras(
     t: Q,
     release: &str,
     settings: &Value,
-    config: &Value,
+    extras: &settings::Extras,
     mode: publish::Verify,
 ) -> Result<Option<worldmaps_reader::extras::Extras>> {
-    use worldmaps_reader::extras;
     ensure!(
         h["format"] == "citymap" && h["tool"]["version"] == tool()["version"],
         "incompatible city format or tool"
@@ -949,13 +898,13 @@ pub(super) fn verify_city_and_extras(
             && h["extent_m"] == json!(g.extent(t, t, 0.)),
         "incompatible tile or grid"
     );
-    let fields = extras::FIELDS.iter().enumerate().fold(0, |mask, (i, k)| {
-        mask | (u32::from(config["extras"][k] == true) << i)
-    });
+    let fields = extras.fields().into_iter().enumerate();
+    let fields = fields.fold(0, |mask, (i, (_, on))| mask | (u32::from(on) << i));
     if fields == 0 {
         return Ok(None);
     }
-    let data = extras::verify_open_file(h, open_extras()?, mode == publish::Verify::Full)?;
+    let full = mode == publish::Verify::Full;
+    let data = worldmaps_reader::extras::verify_open_file(h, open_extras()?, full)?;
     ensure!(data.available == fields, "incompatible extras settings");
     Ok(Some(data))
 }
@@ -976,23 +925,29 @@ fn stage_rolls_back_when_set_metadata_cannot_be_installed() -> Result<()> {
 }
 
 #[test]
-fn extras_warning_only_for_discarded_companions() {
+fn extras_warning_only_for_discarded_companions() -> Result<()> {
+    let mut s = settings::shipped()?;
+    s.output.join = true;
+    assert!(extras_warning(&s).is_none());
+    let file: Value = toml::from_str(include_str!("../bake.toml"))?;
     for key in worldmaps_reader::extras::FIELDS {
-        let mut s =
-            json!({"tiles":{"mode":"point"},"output":{"join":true,"keep_tiles":false},"extras":{}});
-        assert!(extras_warning(&s).is_none());
-        s["extras"][key] = json!(true);
+        let mut one = file.clone();
+        one["output"]["join"] = json!(true);
+        one["extras"][key] = json!(true);
+        let mut s = settings::bake(one)?;
         assert!(
             extras_warning(&s)
                 .unwrap()
                 .contains("output.keep_tiles = true")
         );
-        s["output"]["keep_tiles"] = json!(true);
+        s.output.keep_tiles = true;
         assert!(extras_warning(&s).is_none());
-        s["output"] = json!({"join":false});
+        s.output.keep_tiles = false;
+        s.output.join = false;
         assert!(extras_warning(&s).is_none());
-        s["output"]["join"] = json!(true);
-        s["tiles"]["mode"] = json!("grid");
+        s.output.join = true;
+        s.tiles.mode = Mode::Grid;
         assert!(extras_warning(&s).is_none());
     }
+    Ok(())
 }

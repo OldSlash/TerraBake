@@ -114,7 +114,8 @@ and the [regional API](native.md#interactive-world-api).
   checked (free space at least the piece's download times `[run] raw_per_download`, plus
   `keep_free_gb`, else the run stops before fetching, naming both figures); the piece is
   fetched into `data/world/raw/<piece>/<release>/` unless a complete fetch of the release
-  is there (a stopped fetch leaves only a partial folder, which the next fetch removes);
+  is there (a stopped fetch leaves only a partial folder, whose finished types the next fetch
+  takes over, [fetch.md](fetch.md));
   then its missing tiles are baked step by step: the piece's tiles in the bake's chunks,
   `chunks_per_step` chunks a step, each step a grid bake
   of an area of the step's missing tiles, whose report goes to
@@ -133,7 +134,7 @@ and the [regional API](native.md#interactive-world-api).
   `--baked-dir` is the grid's folder, `data/world/baked/` by default (the grid there takes
   only tiles of the plan's edge).
 - **Stopped and started again.** A run stopped in a step loses that step; one stopped in a
-  fetch fetches the piece again. The seams step of every bake completes the anchors of the
+  fetch goes on from the types the fetch had finished. The seams step of every bake completes the anchors of the
   cut ends against the tiles already in the grid, in any order, so the finished grid is the
   same file by file as that of a run never stopped.
 - **Baking tiles again.** A plan of chosen tiles (`--tiles`), from another release

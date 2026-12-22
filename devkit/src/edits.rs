@@ -312,8 +312,7 @@ fn deck_tile(baked: &Path) -> Result<()> {
         .context("no marked tile on the row")?;
     let edge = 1000i64; // 100 m in units of 0.1 m
     let dx = (target.0 - east.0 - 1) * edge + edge / 2;
-    let s = json!({"tiles": {"size_m": 100.0}, "format": {"unit_m": 0.1}});
-    let g = citybake_native::dev::Grid::new([139.5, 0.0], Some(139), &s)?;
+    let g = citybake_native::dev::Grid::new([139.5, 0.0], Some(139), 100.0, 0.1)?;
     let t = [east.0 as i32, east.1 as i32];
     let ext = g.extent(t, t, 0.0);
     let h = json!({

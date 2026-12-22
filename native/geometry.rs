@@ -477,7 +477,7 @@ impl Areas {
         self,
         tiles: &mut Tiles,
         g: &Grid,
-        s: &Value,
+        tolerance: &settings::Tolerance,
         stats: &mut report::Chunk,
     ) -> Result<()> {
         // the polygon figures of one tile and layer, counted when the layer has a polygon
@@ -502,11 +502,11 @@ impl Areas {
             }
             let (_, counts, emitted) = here.as_mut().unwrap();
             pieces.sort_by(|a, b| a.3.cmp(&b.3).then_with(|| a.1.cmp(&b.1)));
-            let tol = num(&s["tolerance_m"][match layer {
-                3 => "water",
-                5 => "green",
-                _ => "land_use",
-            }])? / g.unit;
+            let tol = match layer {
+                3 => tolerance.water,
+                5 => tolerance.green,
+                _ => tolerance.land_use,
+            } / g.unit;
             let mut shapes = vec![];
             let mut ids = vec![];
             let mut points = vec![];

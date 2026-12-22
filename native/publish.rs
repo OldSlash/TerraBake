@@ -1,8 +1,9 @@
 //! Publish a verified selection as one immutable, self-contained directory.
 use super::*;
 use rayon::prelude::*;
+use settings::Bake;
 use std::io::{Seek, Write};
-use worldmaps_reader::{extras as fields, snapshot};
+use worldmaps_reader::snapshot;
 
 mod seams;
 
@@ -31,7 +32,7 @@ impl Verify {
         g: &Grid,
         ts: &[Q],
         release: &str,
-        config: &Value,
+        config: &Bake,
         cancel: &AtomicBool,
     ) -> Result<()> {
         let mut ordered = ts.to_vec();
@@ -51,7 +52,7 @@ impl Verify {
                 t,
                 release,
                 &settings,
-                config,
+                &config.extras,
                 self,
             )
             .with_context(|| p.display().to_string())?;
@@ -66,7 +67,7 @@ impl Verify {
 
 struct Selection {
     title: Option<String>,
-    config: Value,
+    config: Bake,
     grids: Vec<(Grid, Vec<Q>)>,
     release: Option<String>,
     source: PathBuf,
@@ -166,7 +167,7 @@ struct TileStage<'a> {
     out: &'a Path,
     grid: &'a Grid,
     settings: &'a Value,
-    config: &'a Value,
+    extras: &'a settings::Extras,
     mode: Verify,
     skip_credit_check: bool,
     collect_names: bool,
@@ -211,7 +212,7 @@ impl TileStage<'_> {
             t,
             web::string(&h["release"])?,
             self.settings,
-            self.config,
+            self.extras,
             self.mode,
         )?
         .map(|extra| extra.notices)
@@ -256,10 +257,7 @@ fn stage(
     let mut sources = notice::Counts::default();
     let mut count = 0usize;
     let settings = pipeline::header_settings(&config);
-    let optional: Vec<_> = fields::FIELDS
-        .into_iter()
-        .filter(|k| config["extras"][k] == true)
-        .collect();
+    let optional: Vec<_> = config.extras.on().collect();
     let common = pipeline::common(&grids[0].0);
     let set = pipeline::prior(&source, &grids[0].0)?;
     let mut trusted_grid = (skip_credit_check && set["mode"] == "grid").then(BTreeSet::new);
@@ -275,7 +273,7 @@ fn stage(
             out: &out,
             grid: &g,
             settings: &settings,
-            config: &config,
+            extras: &config.extras,
             mode,
             skip_credit_check,
             collect_names: trusted_grid.is_some(),
@@ -326,15 +324,7 @@ fn stage(
         }
     }
     fs::write(stage.join("NOTICE.txt"), credit)?;
-    let mut effective = settings;
-    for key in ["tiles", "output", "extras"] {
-        effective[key] = config[key].clone();
-    }
-    // As in the notice and the set's settings: each of the last four optional fields is
-    // named only when on, so a publication without one keeps its settings and their digest.
-    if let Some(extras) = effective["extras"].as_object_mut() {
-        extras.retain(|k, v| !fields::FIELDS[5..].contains(&k.as_str()) || *v != false);
-    }
+    let effective = pipeline::report_settings(&settings, &config);
     let digest = web::sha(canonical::header(&effective)?.as_bytes());
     let manifest = json!({
         "id":id, "version":1, "citymap":0, "required":["citymap-v0"],
@@ -350,10 +340,6 @@ pub(super) fn run(args: &Args, cancel: &AtomicBool) -> Result<Value> {
         bail!("publish ROOT DATASET (--area NAME | --plan NAME)")
     };
     snapshot::validate_id(id)?;
-    ensure!(
-        !args.force && args.layers.is_empty(),
-        "publish cannot overwrite or filter layers"
-    );
     let root = std::path::absolute(root)?;
     let dest = root.join(id);
     ensure!(!dest.try_exists()?, "dataset already exists: {id}");

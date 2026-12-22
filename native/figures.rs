@@ -372,10 +372,12 @@ pub fn measure(
     cancel: &AtomicBool,
 ) -> Result<()> {
     let [w, s, e, n]: acquire::Box4 = serde_json::from_value(result["box"].clone())?;
+    let shipped = settings::shipped()?;
     let grid = Grid::new(
         [(w + e) / 2., (s + n) / 2.],
         None,
-        &toml::from_str(include_str!("../bake.toml"))?,
+        shipped.tiles.size_m,
+        shipped.format.unit_m,
     )?;
     let rect = planar::polygon(vec![vec![[w, s], [e, s], [e, n], [w, n], [w, s]]]);
     let boundary = geometry::projected(&Shape::Polygon(rect.clone()), &grid, 0., 0., true)

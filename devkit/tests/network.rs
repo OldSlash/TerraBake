@@ -1,8 +1,8 @@
 //! Fetches against a local HTTP server: an S3-like bucket of a generated release with range
 //! reads, ETags, a failed range and a dropped connection; the footer cache; a fetch's damaged
 //! files; the catalog; the source files its boxes leave out, and the cases in which every
-//! footer is read; the types by need; the base map; two fetches of one release; stalls
-//! cancelled through the C ABI; the inspection.
+//! footer is read; the types by need; the base map; two fetches of one release; a broken or
+//! cancelled fetch continued; stalls cancelled through the C ABI; the inspection.
 use anyhow::Result;
 use citybake_devkit::{
     case::{Case, native, native_error, native_json},
@@ -10,8 +10,10 @@ use citybake_devkit::{
     release::{Place, RELEASE, TOKYO, rich_rows},
     server::{Reply, Request, Server},
 };
+use citybake_native::{Args, run};
 use serde_json::Value;
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -39,6 +41,17 @@ struct Bucket {
     /// never answer a collection of the catalogue, and whether one was asked for
     stall: AtomicBool,
     stalled: AtomicBool,
+    /// the type whose files are answered with 503, or not at all, and whether one was asked for
+    broken: Mutex<String>,
+    silent: AtomicBool,
+    stopped: AtomicBool,
+    /// the types whose files were listed or read
+    asked: Mutex<BTreeSet<String>>,
+}
+
+/// The type in a path or prefix of the release layout.
+fn type_of(path: &str) -> Option<&str> {
+    path.split("type=").nth(1)?.split('/').next()
 }
 
 /// An S3-like server of the files under `root`: a listing by prefix and range reads; beside
@@ -46,8 +59,20 @@ struct Bucket {
 fn bucket_server(root: PathBuf, b: Arc<Bucket>) -> Result<Server> {
     Server::start(move |r: &Request| {
         let tag = b.tag.lock().unwrap().clone();
+        let prefix = r.param("prefix").unwrap_or_default();
+        if let Some(ty) = type_of(&r.path).or(type_of(&prefix)) {
+            b.asked.lock().unwrap().insert(ty.to_owned());
+            if *b.broken.lock().unwrap() == ty {
+                b.stopped.store(true, Ordering::SeqCst);
+                if b.silent.load(Ordering::SeqCst) {
+                    return Reply::StallHeaders {
+                        limit: Duration::from_secs(10),
+                    };
+                }
+                return Reply::status(503, b"broken");
+            }
+        }
         if r.path == "/" {
-            let prefix = r.param("prefix").unwrap_or_default();
             let mut body = String::new();
             if let Ok(dir) = fs::read_dir(root.join(&prefix)) {
                 let mut files: Vec<PathBuf> =
@@ -432,6 +457,258 @@ fn raw_tables(c: &Case, area: &str, data: &str) -> Result<Vec<(String, String)>>
         .into_iter()
         .filter(|(k, _)| k.ends_with(".parquet"))
         .collect())
+}
+
+/// Fetches of the case `demo` that break in the bucket's `broken` type.
+struct Broken {
+    c: Case,
+    b: Arc<Bucket>,
+    server: Server,
+    settings: String,
+}
+
+/// The types the fetch takes before land, and land with those after it.
+const BEFORE: [&str; 3] = ["building", "segment", "water"];
+const AFTER: [&str; 4] = ["infrastructure", "land", "land_cover", "land_use"];
+
+impl Broken {
+    fn new() -> Result<Self> {
+        let c = demo()?;
+        let b = Arc::new(Bucket::default());
+        let server = bucket_server(c.root().to_path_buf(), b.clone())?;
+        let settings = c.path("quick.toml");
+        fs::write(
+            &settings,
+            "[retries]\npauses_s=[0]\nclient_attempts=1\ntype_retries=0\ncatalog_retries=0\n",
+        )?;
+        let settings = settings.to_string_lossy().into_owned();
+        Ok(Self {
+            c,
+            b,
+            server,
+            settings,
+        })
+    }
+    /// Fetch areas into `<data>/raw/` with `broken` answered with 503 ("" for none), stopped
+    /// by `stop`; the manifests, or the message as the program prints it.
+    fn fetch(
+        &self,
+        areas: &[&str],
+        data: &str,
+        broken: &str,
+        stop: &AtomicBool,
+        force: bool,
+    ) -> Result<Result<Vec<Value>, String>> {
+        *self.b.broken.lock().unwrap() = broken.to_owned();
+        self.b.asked.lock().unwrap().clear();
+        let mut args = vec!["citybake".to_owned(), "fetch".into()];
+        args.extend(areas.iter().map(|a| (*a).to_owned()));
+        for (flag, value) in [
+            ("--release", RELEASE.to_owned()),
+            ("--source", format!("{}/bucket", self.server.base)),
+            ("--catalog", format!("{}/catalog.json", self.server.base)),
+            ("--areas-dir", self.c.s("areas")),
+            ("--data-dir", self.c.s(data)),
+            ("--bake-settings", shipped()),
+            ("--settings", self.settings.clone()),
+        ] {
+            args.extend([flag.to_owned(), value]);
+        }
+        args.extend(force.then(|| "--force".to_owned()));
+        Ok(match run(&Args::read(args)?, stop) {
+            Ok(m) => Ok(serde_json::from_slice(&m)?),
+            Err(e) => Err(format!("{e:#}")),
+        })
+    }
+    /// A fetch of one area that must break in land; its message.
+    fn breaks(&self, area: &str, data: &str) -> Result<String> {
+        let stop = AtomicBool::new(false);
+        match self.fetch(&[area], data, "land", &stop, false)? {
+            Ok(_) => anyhow::bail!("the fetch did not break"),
+            Err(message) => Ok(message),
+        }
+    }
+    /// A fetch that must end whole; its manifests and the types it asked the bucket for.
+    fn whole(&self, areas: &[&str], data: &str, force: bool) -> Result<(Vec<Value>, Vec<String>)> {
+        let stop = AtomicBool::new(false);
+        let m = self.fetch(areas, data, "", &stop, force)?;
+        let asked = self.b.asked.lock().unwrap().iter().cloned().collect();
+        Ok((m.map_err(anyhow::Error::msg)?, asked))
+    }
+    /// The files under an area's raw folder.
+    fn files(&self, area: &str, data: &str) -> Result<Vec<String>> {
+        let folder = self.c.path(&format!("{data}/raw/{area}"));
+        Ok(hashes(&folder)?.into_keys().collect())
+    }
+}
+
+/// What a fetch leaves that broke in land: the types before it, their plans and records.
+fn left_after_three() -> Vec<String> {
+    let mut files = vec![format!(".{RELEASE}.partial/.fetch/fetch.json")];
+    for name in BEFORE {
+        for file in [
+            format!("{name}.parquet"),
+            format!("plans/{name}.txt"),
+            format!(".fetch/{name}.json"),
+        ] {
+            files.push(format!(".{RELEASE}.partial/{file}"));
+        }
+    }
+    files.sort();
+    files
+}
+
+/// A fetch that breaks in its fourth type names the type and the folder with the three before
+/// it, and the next one takes them over: it asks for the others only, and its files are those
+/// of an unbroken fetch. Another outline, a damaged file and `--force` fetch again what they
+/// must. Nothing stays of a fetch without a finished type, of another release's broken fetch
+/// or beside a whole one.
+#[test]
+fn broken_fetch_continued() -> Result<()> {
+    let t = Broken::new()?;
+    let (whole, asked) = t.whole(&["demo"], "whole", false)?;
+    assert_eq!(asked, BAKED);
+    assert_eq!(whole[0]["run"].get("taken_over"), None);
+    let tables = raw_tables(&t.c, "demo", "whole")?;
+    assert_eq!(tables.len(), 7);
+    let files = t.files("demo", "whole")?;
+
+    // broken, then again
+    let message = t.breaks("demo", "again")?;
+    let partial = t.c.path(&format!("again/raw/demo/.{RELEASE}.partial"));
+    println!("{message}");
+    assert!(message.contains("fetch land: "), "{message}");
+    let named = format!(".{RELEASE}.partial (building, segment, water; ");
+    assert!(message.contains(&named), "{message}");
+    assert_eq!(t.files("demo", "again")?, left_after_three());
+    let other = t.c.path("again/raw/demo/.2098-01-01.0.partial");
+    fs::create_dir_all(&other)?;
+    fs::write(other.join("water.parquet"), b"of another release")?;
+    let (m, asked) = t.whole(&["demo"], "again", false)?;
+    assert_eq!(asked, AFTER);
+    assert_eq!(m[0]["run"]["taken_over"], serde_json::json!(BEFORE));
+    assert_eq!(types(&m[0]), BAKED);
+    assert_eq!(raw_tables(&t.c, "demo", "again")?, tables);
+    assert_eq!(t.files("demo", "again")?, files);
+    // what a killed forced fetch left goes with the next one, which has nothing to do
+    fs::create_dir_all(partial.join("plans"))?;
+    fs::write(partial.join("building.parquet"), b"half")?;
+    let (m, asked) = t.whole(&["demo"], "again", false)?;
+    assert!(m.is_empty() && asked.is_empty());
+    assert_eq!(t.files("demo", "again")?, files);
+
+    // another outline
+    t.c.area("moved", &anchor_text(TOKYO, 2000.0)?)?;
+    t.breaks("moved", "moved")?;
+    assert_eq!(t.files("moved", "moved")?, left_after_three());
+    t.c.area("moved", &anchor_text(TOKYO, 3000.0)?)?;
+    let (m, asked) = t.whole(&["moved"], "moved", false)?;
+    assert_eq!(asked, BAKED);
+    assert_eq!(m[0]["run"].get("taken_over"), None);
+    t.whole(&["moved"], "moved-whole", false)?;
+    assert_eq!(
+        raw_tables(&t.c, "moved", "moved")?,
+        raw_tables(&t.c, "moved", "moved-whole")?
+    );
+
+    // a damaged file
+    t.breaks("demo", "damaged")?;
+    let segment = t.c.path(&format!(
+        "damaged/raw/demo/.{RELEASE}.partial/segment.parquet"
+    ));
+    let mut bytes = fs::read(&segment)?;
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 1;
+    fs::write(&segment, bytes)?;
+    let (m, asked) = t.whole(&["demo"], "damaged", false)?;
+    let mut again = AFTER.to_vec();
+    again.push("segment");
+    assert_eq!(asked, again);
+    assert_eq!(
+        m[0]["run"]["taken_over"],
+        serde_json::json!(["building", "water"])
+    );
+    assert_eq!(raw_tables(&t.c, "demo", "damaged")?, tables);
+    assert_eq!(t.files("demo", "damaged")?, files);
+
+    // forced
+    t.breaks("demo", "forced")?;
+    let (m, asked) = t.whole(&["demo"], "forced", true)?;
+    assert_eq!(asked, BAKED);
+    assert_eq!(m[0]["run"].get("taken_over"), None);
+    assert_eq!(raw_tables(&t.c, "demo", "forced")?, tables);
+    assert_eq!(t.files("demo", "forced")?, files);
+    // a forced fetch that breaks beside the whole one leaves the whole one alone
+    let stop = AtomicBool::new(false);
+    let message = t
+        .fetch(&["demo"], "forced", "land", &stop, true)?
+        .unwrap_err();
+    assert!(!message.contains(".partial"), "{message}");
+    assert_eq!(t.files("demo", "forced")?, files);
+
+    // no type finished
+    let message = t
+        .fetch(&["demo"], "nothing", "building", &stop, false)?
+        .unwrap_err();
+    assert!(message.contains("fetch building: "), "{message}");
+    assert!(!message.contains(".partial"), "{message}");
+    assert!(t.files("demo", "nothing")?.is_empty());
+    Ok(())
+}
+
+/// Two areas of which one is half finished: the types it has are read for the other alone. A
+/// cancelled fetch of both keeps the finished types of each.
+#[test]
+fn broken_fetch_of_two_areas_and_a_cancelled_one() -> Result<()> {
+    let t = Broken::new()?;
+    t.c.area("near", &anchor_text([139.76, 35.69], 1000.0)?)?;
+    t.whole(&["demo"], "whole", false)?;
+    t.whole(&["near"], "whole", false)?;
+    let same = |data: &str| -> Result<()> {
+        for area in ["demo", "near"] {
+            let tables = raw_tables(&t.c, area, "whole")?;
+            assert_eq!(tables.len(), 7);
+            assert_eq!(raw_tables(&t.c, area, data)?, tables, "{area} in {data}");
+            assert_eq!(t.files(area, data)?, t.files(area, "whole")?);
+        }
+        Ok(())
+    };
+    t.breaks("demo", "two")?;
+    let (m, asked) = t.whole(&["demo", "near"], "two", false)?;
+    assert_eq!(asked, BAKED);
+    assert_eq!(m[0]["run"]["taken_over"], serde_json::json!(BEFORE));
+    assert_eq!(m[1]["run"].get("taken_over"), None);
+    for (name, boxes) in [("water", 1), ("land", 2)] {
+        let plan =
+            t.c.path(&format!("two/raw/near/{RELEASE}/plans/{name}.txt"));
+        let plan = fs::read_to_string(plan)?;
+        let filter = plan.lines().find(|l| l.starts_with("filter: ")).unwrap();
+        assert_eq!(
+            filter.matches("], [").count() + 1,
+            boxes,
+            "{name}: {filter}"
+        );
+    }
+    same("two")?;
+
+    // cancelled while it waits for the listing of land
+    t.b.stopped.store(false, Ordering::SeqCst);
+    t.b.silent.store(true, Ordering::SeqCst);
+    let message = t
+        .fetch(&["demo", "near"], "stop", "land", &t.b.stopped, false)?
+        .unwrap_err();
+    println!("{message}");
+    assert!(message.contains("fetch land: "), "{message}");
+    assert!(message.ends_with("cancelled"), "{message}");
+    for area in ["demo", "near"] {
+        assert_eq!(t.files(area, "stop")?, left_after_three(), "{area}");
+    }
+    let (m, asked) = t.whole(&["demo", "near"], "stop", false)?;
+    assert_eq!(asked, AFTER);
+    for m in &m {
+        assert_eq!(m["run"]["taken_over"], serde_json::json!(BEFORE));
+    }
+    same("stop")
 }
 
 /// A release in four files a type: the first far away, the second with the rich rows, the
@@ -839,7 +1116,50 @@ fn stalls_cancelled() -> Result<()> {
         );
         server.release();
     }
-    cancelled_in_the_catalogue()
+    cancelled_in_the_catalogue()?;
+    broken_through_the_c_abi()
+}
+
+/// The message of a fetch that broke in land names the folder of its finished types through
+/// the C ABI too. Part of the test above for the same reason.
+fn broken_through_the_c_abi() -> Result<()> {
+    use citybake_native::dev::{cb_copy, cb_poll, cb_release, cb_size, cb_start};
+    let c = demo()?;
+    fs::remove_dir_all(c.path(&format!("bucket/{RELEASE}/theme=base/type=land")))?;
+    let args = [
+        "fetch",
+        "demo",
+        "--bake-settings",
+        &shipped(),
+        "--areas-dir",
+        &c.s("areas"),
+        "--data-dir",
+        &c.s("data"),
+        "--release",
+        RELEASE,
+        "--source",
+        &c.s("bucket"),
+    ]
+    .join("\0");
+    // SAFETY: the buffer lives for the call.
+    let job = unsafe { cb_start(args.as_ptr(), args.len()) };
+    assert!(job != 0);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while cb_poll(job) == 0 {
+        assert!(Instant::now() < deadline, "the job did not end");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(cb_poll(job), 2);
+    let mut text = vec![0; cb_size(job) as usize];
+    // SAFETY: the buffer holds the size asked for.
+    let n = unsafe { cb_copy(job, 0, text.as_mut_ptr(), text.len()) };
+    assert_eq!((n, cb_release(job)), (text.len(), 1));
+    let message = String::from_utf8(text)?;
+    println!("{message}");
+    let named = format!(".{RELEASE}.partial (building, segment, water; ");
+    assert!(message.contains(&named), "{message}");
+    assert!(message.contains("fetch land: "), "{message}");
+    Ok(())
 }
 
 /// A fetch cancelled while it waits for a collection of the catalogue ends cancelled: it does

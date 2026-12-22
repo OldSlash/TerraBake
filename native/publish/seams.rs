@@ -231,11 +231,7 @@ mod tests {
     }
 
     fn verify([west, east]: [Row; 2], distance: i32) -> Result<()> {
-        let g = Grid::new(
-            [0., 0.],
-            None,
-            &json!({"tiles":{"size_m":10.0},"format":{"unit_m":0.1}}),
-        )?;
+        let g = Grid::new([0., 0.], None, 10., 0.1)?;
         let mut strip = Strip::new(&g, &[[-1, -1], [0, -1]]);
         strip.add(
             [-1, -1],
@@ -260,11 +256,7 @@ mod tests {
 
     #[test]
     fn open_edges_still_require_anchor_metadata() -> Result<()> {
-        let g = Grid::new(
-            [0., 0.],
-            None,
-            &json!({"tiles":{"size_m":10.0},"format":{"unit_m":0.1}}),
-        )?;
+        let g = Grid::new([0., 0.], None, 10., 0.1)?;
         let mut strip = Strip::new(&g, &[[-1, -1]]);
         let [west, _] = bridge();
         strip.add(

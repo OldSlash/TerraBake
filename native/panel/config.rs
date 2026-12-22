@@ -162,39 +162,37 @@ fn apply(m: &mut Value, options: &mut Value, v: &Value) -> Result<()> {
     }
     Ok(())
 }
-pub fn resolve(data: &Path, body: &Value, terrain: bool) -> Result<(Value, Value)> {
-    let mut m = shipped()?;
-    let mut opts = json!({});
+/// What a request asks for: the settings files of its run, as they are written, the options of
+/// its steps, and the bake and terrain settings the files give.
+pub struct Resolved {
+    pub files: Value,
+    pub options: Value,
+    pub bake: settings::Bake,
+    pub terrain: settings::Terrain,
+}
+pub fn resolve(data: &Path, body: &Value, terrain: bool) -> Result<Resolved> {
+    let mut files = shipped()?;
+    let mut options = json!({});
     if let Some(name) = body["preset"].as_str().filter(|v| !v.is_empty()) {
-        apply(&mut m, &mut opts, &preset(data, name)?)?
+        apply(&mut files, &mut options, &preset(data, name)?)?
     }
-    apply(&mut m, &mut opts, body)?;
-    let mut s = m["bake"].clone();
-    validate_settings(&mut s)?;
-    elevation::validate(&m["terrain"])?;
-    let grid = &m["terrain"]["grid"];
-    let edge = num(&s["tiles"]["size_m"])?;
-    let cell = num(&grid["cell_m"])?;
-    let block = num(&grid["block_m"])?;
-    ensure!(
-        cell > 0. && block > 0.,
-        "invalid terrain.grid.cell_m or terrain.grid.block_m"
-    );
+    apply(&mut files, &mut options, body)?;
+    let s = settings::bake(files["bake"].clone())?;
+    let t = settings::terrain(files["terrain"].clone())?;
+    settings::fetch(files["fetch"].clone())?;
     if terrain {
+        let (edge, cell) = (s.tiles.size_m, t.grid.cell_m.get());
         ensure!(
             ((edge / cell).round() * cell - edge).abs() < 1e-8,
             "terrain.grid.cell_m must divide bake.tiles.size_m"
         );
     }
-    let r = &m["fetch"]["retries"];
-    if r["pauses_s"].as_array().is_some_and(Vec::is_empty) {
-        ensure!(
-            r["type_retries"] == 0 && r["catalog_retries"] == 0,
-            "empty fetch.retries.pauses_s"
-        )
-    }
-    web::fetch_settings(&m["fetch"])?;
-    Ok((m, opts))
+    Ok(Resolved {
+        files,
+        options,
+        bake: s,
+        terrain: t,
+    })
 }
 pub fn option_args(options: &Value, step: &str) -> Vec<String> {
     let mut a = vec![];
@@ -310,7 +308,7 @@ mod tests {
             Value::Array(a) => json!(a.iter().map(Value::as_f64).collect::<Vec<_>>()),
             v => v.as_f64().map_or(v.clone(), |n| json!(n)),
         };
-        let own = json!({"fetch": web::fetch_settings(&json!({}))?});
+        let own = json!({"fetch": settings::fetch(json!({}))?});
         let described = SCHEMA["files"]["fetch"].as_array().unwrap();
         for f in described {
             let path = string(&f["path"])?;
@@ -322,7 +320,7 @@ mod tests {
         assert_eq!(described.len(), keys);
         // within the field's own bounds, but below the first try's memory
         let body = json!({"changes": {"fetch.download.sort_memory_retry_mb": 200}});
-        let e = resolve(Path::new("data"), &body, false).unwrap_err();
+        let e = resolve(Path::new("data"), &body, false).err().unwrap();
         assert!(e.to_string().starts_with("download.sort_memory_retry_mb"));
         Ok(())
     }
@@ -331,10 +329,10 @@ mod tests {
     fn workers_described_as_the_bake_takes_them() -> Result<()> {
         let mut own = shipped()?["bake"].clone();
         own.as_object_mut().unwrap().remove("run");
-        validate_settings(&mut own)?;
+        let own = settings::bake(own)?.run.workers;
         let (f, _) = field("bake.run.workers")?;
-        assert_eq!(f["when_left_out"], own["run"]["workers"]);
-        assert_eq!(own["run"]["workers"], 4);
+        assert_eq!(f["when_left_out"], own);
+        assert_eq!(own, 4);
         assert_eq!(
             (&f["may_be_left_out"], &f["in_header"]),
             (&json!(true), &json!(false))
@@ -343,21 +341,21 @@ mod tests {
             let body = json!({"changes": {"bake.run.workers": workers}});
             resolve(Path::new("data"), &body, false)
         };
-        assert_eq!(ask(json!(64))?.0["bake"]["run"]["workers"], 64);
+        assert_eq!(ask(json!(64))?.bake.run.workers, 64);
         for bad in [json!(0), json!(65), json!(1.5), Value::Null] {
             assert!(ask(bad.clone()).is_err(), "{bad}");
         }
         let body = json!({"unset": ["bake.run.workers"]});
-        let (config, _) = resolve(Path::new("data"), &body, false)?;
-        assert!(config["bake"]["run"]["workers"].is_null());
+        let config = resolve(Path::new("data"), &body, false)?;
+        assert!(config.files["bake"]["run"]["workers"].is_null());
         Ok(())
     }
 
     #[test]
     fn workers_go_to_the_bake_only_when_given() -> Result<()> {
         let args = |options: Value| -> Result<Vec<String>> {
-            let (_, options) = resolve(Path::new("data"), &json!({"options": options}), false)?;
-            Ok(option_args(&options, "bake"))
+            let asked = resolve(Path::new("data"), &json!({"options": options}), false)?;
+            Ok(option_args(&asked.options, "bake"))
         };
         assert_eq!(args(json!({}))?, [""; 0]);
         assert_eq!(args(json!({"bake": {"workers": null}}))?, [""; 0]);
@@ -374,8 +372,12 @@ mod tests {
     #[test]
     fn run_request_sets_an_extras_key_both_bakers_bake() -> Result<()> {
         let body = json!({"changes": {"bake.extras.street_names": true}});
-        let (config, _) = resolve(Path::new("data"), &body, false)?;
-        assert_eq!(config["bake"]["extras"]["street_names"], true);
+        assert!(
+            resolve(Path::new("data"), &body, false)?
+                .bake
+                .extras
+                .street_names
+        );
         Ok(())
     }
 }

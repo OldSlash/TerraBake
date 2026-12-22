@@ -18,12 +18,7 @@ const ANCHORS: [(&str, [f64; 2]); 6] = [
 ];
 
 fn tm(anchor: [f64; 2]) -> Grid {
-    Grid::new(
-        anchor,
-        None,
-        &json!({"tiles": {"size_m": 1000.0}, "format": {"unit_m": 0.1}}),
-    )
-    .unwrap()
+    Grid::new(anchor, None, 1000.0, 0.1).unwrap()
 }
 
 /// Doubles in [lo, hi) from a fixed stream (SplitMix64), the same on every system.
@@ -190,8 +185,8 @@ const LISBON: f64 = 38.6;
 const BANGKOK: f64 = 13.548;
 
 fn zoom(cell: f64, data: f64, lat: f64, min: u32, max: u32) -> u32 {
-    let p = json!({"min_zoom": min, "max_zoom": max});
-    choose(&p, &json!({"s": {"resolution": data}}), cell, lat)
+    let sources = json!({"s": {"resolution": data}});
+    choose((min, Some(max), None), &sources, cell, lat)
         .unwrap()
         .0
 }
@@ -264,11 +259,8 @@ fn recommended_spacing() {
 /// strip: the counts the reference baker listed for it, tile for tile.
 #[test]
 fn outline_across_strips() {
-    let text = std::fs::read_to_string(citybake_devkit::repo().join("bake.toml")).unwrap();
-    let mut s: serde_json::Value = toml::from_str(&text).unwrap();
-    s["tiles"]["mode"] = json!("grid");
     let area = json!({"polygon": [[8.9, 40.0], [10.1, 40.0], [10.1, 49.0], [8.9, 49.0]]});
-    let counts: Vec<(i32, usize)> = citybake_native::dev::grids(&area, &s)
+    let counts: Vec<(i32, usize)> = citybake_native::dev::grids(&area, true, 1000.0, 0.1)
         .unwrap()
         .into_iter()
         .map(|(g, tiles)| (g.strip.unwrap(), tiles.len()))

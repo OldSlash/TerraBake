@@ -148,10 +148,9 @@ pub struct Place {
 
 impl Place {
     pub fn new(anchor: P) -> Self {
-        let s = json!({"tiles": {"size_m": 1000.0}, "format": {"unit_m": 0.1}});
         Self {
             anchor,
-            grid: Grid::new(anchor, None, &s).expect("a valid grid"),
+            grid: Grid::new(anchor, None, 1000.0, 0.1).expect("a valid grid"),
         }
     }
     /// The projection anchored at a box's south-west corner, with the extent [0, width] x

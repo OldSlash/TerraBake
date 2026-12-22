@@ -2,7 +2,6 @@
 //! `citybake` and never packaged.
 use anyhow::{Result, bail};
 use citybake_native::{Args, run};
-use clap::Parser;
 use std::{ffi::OsString, io::Write, path::PathBuf, process::ExitCode, sync::atomic::AtomicBool};
 
 const USAGE: &str = "usage: citybake-dev <command> [arguments]
@@ -160,7 +159,8 @@ fn fixtures(rest: &[OsString]) -> Result<ExitCode> {
 
 /// What `native/main.rs` does: parse the baker's arguments, run them, print the result.
 fn native(rest: Vec<OsString>) -> ExitCode {
-    let args = Args::parse_from(std::iter::once(OsString::from("citybake")).chain(rest));
+    let args = std::iter::once(OsString::from("citybake")).chain(rest);
+    let args = Args::read(args).unwrap_or_else(|e| e.exit());
     match run(&args, &AtomicBool::new(false)) {
         Ok(data) => {
             if let Err(e) = std::io::stdout().lock().write_all(&data) {

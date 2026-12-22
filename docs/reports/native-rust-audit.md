@@ -145,14 +145,14 @@ return an actionable error. Keep full SHA-256 verification before baking.
   A client can hold 32 results regardless of their sizes. Keep the managed
   wrapper's release in `finally`. Consider an optional byte budget alongside
   the handle count for game hosts. Account for the managed result copy too.
-* **Calculated terrain cost.** [Terrain join](../../native/terrain.rs#L967)
+* **Calculated terrain cost.** [Terrain join](../../native/terrain/join.rs)
   allocates a full rectangle. The target compiler measured 8 bytes for
   `(i32, i8)` and 1 for `bool`. At the 100-million-point limit, the sample
   and presence arrays alone occupy 900,000,000 bytes (858.3 MiB). This is a
   layout calculation, not a peak-memory measurement. Separate contiguous
   heights and source IDs with a presence bitmap would use about 488.8 MiB
   at that size. Test sparse outlines and holes before changing ownership.
-* **Profile before changing.** [Terrain sampling](../../native/terrain.rs#L80)
+* **Profile before changing.** [Terrain sampling](../../native/terrain/sample.rs)
   evicts the entire 32-entry cache on the next miss. Count decodes on a route
   that revisits adjacent tiles before introducing incremental eviction.
   [Writer finish](../../native/arrow_writer.rs#L56) copies a finished Arrow

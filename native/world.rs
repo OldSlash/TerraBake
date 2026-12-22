@@ -5,6 +5,7 @@ use acquire::{Box4, Group, TYPES};
 use pipeline::{json_file, read_json};
 use planar::Polygon;
 use rayon::prelude::*;
+use settings::Bake;
 use std::fmt::Write;
 use web::{Web, leaf, string};
 type Tile = [i32; 3];
@@ -73,13 +74,15 @@ fn world_settings(path: &Path) -> Result<Value> {
     );
     Ok(out)
 }
-pub(super) fn settings_of(text: &str, w: &Value) -> Result<Value> {
-    let mut s: Value = toml::from_str(text)?;
-    s["tiles"]["mode"] = json!("grid");
-    s["tiles"]["size_m"] = w["tile_m"].clone();
-    validate_settings(&mut s)?;
-    ensure!(s["output"]["join"] == false, "world bake may not join");
-    Grid::new([0., 0.], Some(0), &s)?;
+/// The bake settings `text` for tiles of the world's strips, with the tile edge of the world
+/// settings `w`.
+pub(super) fn settings_of(text: &str, w: &Value) -> Result<Bake> {
+    let mut s = settings::bake(toml::from_str(text)?)?;
+    ensure!(!s.output.join, "world bake may not join");
+    s.tiles.mode = settings::Mode::Grid;
+    s.tiles.size_m = num(&w["tile_m"])?;
+    s.check()?;
+    grid(0, &s)?;
     Ok(s)
 }
 fn points(path: &Path) -> Result<Vec<Vec<String>>> {
@@ -100,11 +103,12 @@ fn point(a: &[String]) -> Result<P> {
     );
     Ok(p)
 }
-fn grid(strip: i32, s: &Value) -> Result<Grid> {
+fn grid(strip: i32, s: &Bake) -> Result<Grid> {
     ensure!((-180..180).contains(&strip), "bad strip");
-    Grid::new([strip as f64 + 0.5, 0.], Some(strip), s)
+    let anchor = [strip as f64 + 0.5, 0.];
+    Grid::new(anchor, Some(strip), s.tiles.size_m, s.format.unit_m)
 }
-fn tile_file(path: &Path, s: &Value) -> Result<BTreeSet<Tile>> {
+fn tile_file(path: &Path, s: &Bake) -> Result<BTreeSet<Tile>> {
     let mut out = BTreeSet::new();
     for a in points(path)? {
         let t = if a.len() == 3 {
@@ -416,7 +420,7 @@ fn meeting(
     }
     Ok(())
 }
-fn select(args: &Args, root: &Path, w: &Value, s: &Value, web: &Web<'_>) -> Result<Selection> {
+fn select(args: &Args, root: &Path, w: &Value, s: &Bake, web: &Web<'_>) -> Result<Selection> {
     let size = num(&w["cell_deg"])?;
     let mut cells = BTreeSet::new();
     let mut tiles = BTreeSet::new();
@@ -600,7 +604,7 @@ struct Piece {
     bytes: u64,
 }
 struct Planner<'a> {
-    s: &'a Value,
+    s: &'a Bake,
     index: Index,
     limit: f64,
     small: i32,
@@ -623,11 +627,8 @@ impl Planner<'_> {
         for (k, points) in by {
             let g = grid(k, self.s)?;
             let [lo, hi] = bounds(points.into_iter());
-            boxes.push(acquire::border(
-                &g,
-                g.extent(lo, hi, num(&self.s["tiles"]["margin_m"])?),
-                100.,
-            ))
+            let extent = g.extent(lo, hi, self.s.tiles.margin_m);
+            boxes.push(acquire::border(&g, extent, 100.))
         }
         let bytes = self.index.footer
             + self
@@ -761,9 +762,9 @@ fn complete(
     [strip, i, j]: Tile,
     release: &str,
     settings: &Value,
-    config: &Value,
+    config: &Bake,
 ) -> bool {
-    let Ok(grid) = Grid::new([strip as f64 + 0.5, 0.], Some(strip), config) else {
+    let Ok(grid) = grid(strip, config) else {
         return false;
     };
     let path = baked
@@ -776,7 +777,8 @@ fn complete(
     let Ok((h, _)) = codec::inspect(data.into()) else {
         return false;
     };
-    pipeline::verify_components(&path, &h, &grid, [i, j], release, settings, config).is_ok()
+    let extras = &config.extras;
+    pipeline::verify_components(&path, &h, &grid, [i, j], release, settings, extras).is_ok()
 }
 fn execute(args: &Args, root: &Path, dir: &Path, cancel: &AtomicBool) -> Result<Value> {
     execute_with(args, root, dir, cancel, |_, _, _| Ok(()))
@@ -880,7 +882,7 @@ fn execute_with(
             acquire::fetch(&a, &s, &[key.to_owned()], cancel)?;
             let mut chunks = vec![];
             for (g, ts) in grids(&area, &s)? {
-                for chunk in pipeline::chunks(&ts, num(&s["tiles"]["chunk"])? as usize) {
+                for chunk in pipeline::chunks(&ts, s.tiles.chunk) {
                     chunks.push(
                         chunk
                             .into_iter()

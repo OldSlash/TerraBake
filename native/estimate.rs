@@ -38,14 +38,13 @@ pub struct Bake {
 }
 
 impl Bake {
-    /// The bake of an area with validated settings, by the chunks the bake takes.
-    pub fn of(area: &Value, s: &Value) -> Result<Self> {
-        let margin = num(&s["tiles"]["margin_m"])?;
-        let side = s["tiles"]["chunk"].as_u64().context("tiles.chunk")? as usize;
+    /// The bake of an area, by the chunks the bake takes.
+    pub fn of(area: &Value, s: &settings::Bake) -> Result<Self> {
         let mut out = Self::default();
         for (g, ts) in grids(area, s)? {
-            for chunk in pipeline::chunks(&ts, side) {
-                out.add(&g, bounds(chunk.iter().copied()), chunk.len(), margin);
+            for chunk in pipeline::chunks(&ts, s.tiles.chunk) {
+                let bounds = bounds(chunk.iter().copied());
+                out.add(&g, bounds, chunk.len(), s.tiles.margin_m);
             }
         }
         Ok(out)
@@ -142,10 +141,9 @@ fn grouped(v: f64, decimals: usize) -> String {
 }
 
 /// Print the size warning of an area to standard error, before its fetch or its bake.
-pub fn warn(name: &str, area: &Value, s: &Value, workers: usize) -> Result<()> {
+pub fn warn(name: &str, area: &Value, s: &settings::Bake, workers: usize) -> Result<()> {
     let km2 = num(&areas::preview(area, s)?["km2"])?;
-    let unit = num(&s["format"]["unit_m"])?;
-    let line = Bake::of(area, s)?.warning(name, km2, unit, workers);
+    let line = Bake::of(area, s)?.warning(name, km2, s.format.unit_m, workers);
     // a closed standard error does not stop the command
     let _ = writeln!(std::io::stderr().lock(), "{line}");
     Ok(())
@@ -156,13 +154,11 @@ mod tests {
     use super::*;
 
     /// An area of `size` metres a side round Tokyo's anchor and the shipped settings.
-    fn square(size: f64) -> Result<(Value, Value)> {
-        let mut s = toml::from_str(include_str!("../bake.toml"))?;
-        validate_settings(&mut s)?;
+    fn square(size: f64) -> Result<(Value, settings::Bake)> {
         let area = areas::normalize(
             &json!({"name":"Tokyo","anchor":[139.7528,35.6852],"size_m":[size,size]}),
         )?;
-        Ok((area, s))
+        Ok((area, settings::shipped()?))
     }
 
     fn near(a: f64, b: f64) {
@@ -171,8 +167,7 @@ mod tests {
 
     #[test]
     fn a_chunk_of_8_by_8_tiles() -> Result<()> {
-        let (_, s) = square(8000.)?;
-        let g = Grid::new([139.7528, 35.6852], None, &s)?;
+        let g = Grid::new([139.7528, 35.6852], None, 1000., 0.1)?;
         let mut bake = Bake::default();
         let chunk = bake.add(&g, [[0, 0], [7, 7]], 64, 3000.);
         near(chunk.bytes, 3.36e6 * 64. + 0.5e6 * 196.);

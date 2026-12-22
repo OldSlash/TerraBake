@@ -12,7 +12,6 @@ use citybake_devkit::{
     tools::{self, compare, seams},
 };
 use citybake_native::{Args, run};
-use clap::Parser;
 use serde_json::{Value, json};
 use std::{
     ffi::OsString,
@@ -429,7 +428,7 @@ fn two_terrain_sets_differing_in_one_height() -> Result<()> {
 /// Run the native baker in this process.
 fn native(args: &[String]) -> Result<Vec<u8>> {
     let argv = std::iter::once("citybake".to_owned()).chain(args.iter().cloned());
-    let parsed = Args::try_parse_from(argv).map_err(|e| anyhow!("{e}"))?;
+    let parsed = Args::read(argv).map_err(|e| anyhow!("{e}"))?;
     run(&parsed, &AtomicBool::new(false)).map_err(|e| anyhow!("{e:#}"))
 }
 
@@ -602,11 +601,7 @@ fn views_aim_at_a_box_centre_or_the_nearest_point() -> Result<()> {
     use citybake_devkit::tools::views::{from_wkb, grid_crossings, target_of};
     use citybake_native::dev::Grid;
     let p = Place::new(TOKYO);
-    let grid = Grid::new(
-        TOKYO,
-        None,
-        &json!({"tiles": {"size_m": 1000.0}, "format": {"unit_m": 0.1}}),
-    )?;
+    let grid = Grid::new(TOKYO, None, 1000.0, 0.1)?;
     let near = |a: [f64; 2], b: [f64; 2]| {
         let (x, y) = (grid.forward(a), grid.forward(b));
         ((x[0] - y[0]).powi(2) + (x[1] - y[1]).powi(2)).sqrt()

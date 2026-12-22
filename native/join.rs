@@ -414,7 +414,7 @@ fn validate_tile(header: &Value, g: &Grid, t: Q, set: &Value) -> Result<()> {
 
 pub fn city(
     args: &Args,
-    s: &Value,
+    s: &settings::Bake,
     name: &str,
     (g, ts): (&Grid, &[Q]),
     folder: &Path,
@@ -665,17 +665,15 @@ pub fn city(
     json_file(&out.join(format!("{name}.report.json")), &joined)?;
     Ok(())
 }
-pub fn run(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<Value> {
+pub fn run(args: &Args, s: &settings::Bake, name: &str, cancel: &AtomicBool) -> Result<Value> {
     let root = args.out();
     let stage =
         Stage::new(&root, &format!("{name}.join")).with_context(|| format!("join of {name}"))?;
-    let mut groups = if s["tiles"]["mode"] == "point" {
+    let mut groups = if s.tiles.mode == settings::Mode::Point {
         let dest = root.join(name);
         let meta = read_json(&dest.join("set.json"))?;
-        let mut config = s.clone();
-        config["tiles"]["size_m"] = meta["size_m"].clone();
-        config["format"]["unit_m"] = meta["unit_m"].clone();
-        let grid = Grid::new(pair(&meta["anchor"])?, None, &config)?;
+        let (size, unit) = (num(&meta["size_m"])?, num(&meta["unit_m"])?);
+        let grid = Grid::new(pair(&meta["anchor"])?, None, size, unit)?;
         let mut ts = BTreeSet::new();
         for e in fs::read_dir(dest.join("tiles"))? {
             let file = e?.file_name();

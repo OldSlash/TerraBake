@@ -12,6 +12,7 @@ use parquet::{
     },
 };
 use rayon::prelude::*;
+use settings::Bake;
 use std::{
     io::{Read, Seek, SeekFrom},
     sync::Arc,
@@ -44,18 +45,14 @@ pub const TYPES: [(&str, &str, &str); 10] = [
 pub const OPTIONAL: [&str; 3] = ["building_part", "connector", "place"];
 /// The types of a fetch: those the bake reads, `place` when the bake settings `s` turn on a
 /// field read from it, and those `[types] extra` of the fetch settings names.
-fn wanted(s: &Value, cfg: &Value) -> Vec<(&'static str, &'static str, &'static str)> {
-    let asked = |name: &str| {
-        cfg["types"]["extra"]
-            .as_array()
-            .is_some_and(|a| a.iter().any(|v| v == name))
-    };
+fn wanted(s: &Bake, cfg: &settings::Fetch) -> Vec<(&'static str, &'static str, &'static str)> {
+    let extra = &cfg.types.extra;
     TYPES
         .into_iter()
         .filter(|(_, name, _)| {
             !OPTIONAL.contains(name)
-                || *name == "place" && !extras::of_place(s).is_empty()
-                || asked(name)
+                || *name == "place" && !extras::of_place(&s.extras).is_empty()
+                || extra.iter().any(|v| v == name)
         })
         .collect()
 }
@@ -78,8 +75,8 @@ pub fn border(g: &Grid, [w, s, e, n]: Box4, step: f64) -> Box4 {
 pub fn contains(a: Box4, b: Box4) -> bool {
     (0..2).all(|i| a[i] <= b[i] + 1e-10 && a[i + 2] >= b[i + 2] - 1e-10)
 }
-pub fn region(area: &Value, s: &Value, margin: Option<f64>) -> Result<(Value, Box4)> {
-    let m = margin.unwrap_or(num(&s["tiles"]["margin_m"])?);
+pub fn region(area: &Value, s: &Bake, margin: Option<f64>) -> Result<(Value, Box4)> {
+    let m = margin.unwrap_or(s.tiles.margin_m);
     ensure!(m.is_finite() && m >= 0., "invalid margin");
     let mut parts = vec![];
     let mut boxes = vec![];
@@ -92,14 +89,14 @@ pub fn region(area: &Value, s: &Value, margin: Option<f64>) -> Result<(Value, Bo
     }
     let b = union(boxes);
     Ok((
-        json!({"mode":s["tiles"]["mode"],"size_m":s["tiles"]["size_m"],"unit_m":s["format"]["unit_m"],"margin_m":m,"outline_step_m":100.,"parts":parts,"box":b}),
+        json!({"mode":s.tiles.mode,"size_m":s.tiles.size_m,"unit_m":s.format.unit_m,"margin_m":m,"outline_step_m":100.,"parts":parts,"box":b}),
         b,
     ))
 }
 pub fn latest(web: &Web<'_>, catalog: &str) -> Result<String> {
     let v: Value = if catalog.starts_with("https://") || catalog.starts_with("http://") {
         serde_json::from_slice(
-            &web.download(catalog, "catalog", num(&web.cfg["timeouts"]["catalog_s"])?)?
+            &web.download(catalog, "catalog", web.cfg.timeouts.catalog_s.get())?
                 .bytes,
         )?
     } else {
@@ -150,7 +147,7 @@ fn list(web: &Web<'_>, source: &str, suffix: &str) -> Result<Vec<File>> {
         || source.starts_with("http://")
         || source.starts_with("https://")
     {
-        let (base, root) = address(source, &web.limits.region)?;
+        let (base, root) = address(source, &web.cfg.download.region)?;
         let prefix = format!("{}/{suffix}/", root.trim_end_matches('/'))
             .trim_start_matches('/')
             .to_string();
@@ -163,11 +160,8 @@ fn list(web: &Web<'_>, source: &str, suffix: &str) -> Result<Vec<File>> {
             if let Some(t) = &token {
                 url.query_pairs_mut().append_pair("continuation-token", t);
             }
-            let res = web.download(
-                url.as_str(),
-                "S3 list",
-                num(&web.cfg["timeouts"]["s3_request_s"])?,
-            )?;
+            let timeout = web.cfg.timeouts.s3_request_s.get();
+            let res = web.download(url.as_str(), "S3 list", timeout)?;
             let page: Page = quick_xml::de::from_reader(res.bytes.as_ref())?;
             for item in page.contents {
                 if item.key.starts_with(&prefix) && item.key.ends_with(".parquet") {
@@ -228,7 +222,7 @@ impl File {
                     } else {
                         "Parquet range"
                     },
-                    num(&web.cfg["timeouts"]["s3_request_s"])?,
+                    web.cfg.timeouts.s3_request_s.get(),
                     Some((start, end - 1)),
                     self.tag.as_deref(),
                 )?
@@ -410,7 +404,7 @@ fn file_boxes(
     let path = format!("{release}/{theme}/{name}/collection.json");
     let bytes = if catalog.starts_with("https://") || catalog.starts_with("http://") {
         let url = web::request_url(catalog)?.join(&path)?;
-        let timeout = num(&web.cfg["timeouts"]["catalog_s"])?;
+        let timeout = web.cfg.timeouts.catalog_s.get();
         web.download(url.as_str(), "catalog", timeout)?.bytes
     } else {
         let root = Path::new(catalog).parent().unwrap_or(Path::new(""));
@@ -507,7 +501,7 @@ pub fn scan(
     }
     let hit = |b: &Group| boxes.iter().any(|r| b.hit(r));
     let read = |chosen: &[usize], footers: &mut BTreeMap<usize, Footer>| -> Result<()> {
-        for chunk in chosen.chunks(web.limits.footers_at_a_time) {
+        for chunk in chosen.chunks(web.cfg.download.footers_at_a_time) {
             let part = chunk
                 .par_iter()
                 .map(|&i| {
@@ -599,12 +593,13 @@ pub fn scan(
         // SQL sort remain reproducible.
         if let Some(writer) = &mut writer {
             let mut pending = ranges.as_slice();
+            let d = &web.cfg.download;
             while !pending.is_empty() {
                 let mut count = 1;
                 let mut bytes = pending[0].2 - pending[0].1;
-                for &(_, lo, hi) in pending[1..].iter().take(web.limits.groups_at_a_time - 1) {
+                for &(_, lo, hi) in pending[1..].iter().take(d.groups_at_a_time - 1) {
                     bytes += hi - lo;
-                    if bytes > web.limits.batch_mib * 1024 * 1024 {
+                    if bytes > d.batch_mib * 1024 * 1024 {
                         break;
                     }
                     count += 1;
@@ -673,13 +668,151 @@ pub fn scan(
     );
     Ok(out)
 }
+/// The folder in an area's staged one that says what the fetch is for (`fetch.json`) and holds
+/// the manifest's entry of each finished type (`<type>.json`), for the next fetch to go on
+/// from when this one breaks. A whole fetch leaves it before it is published.
+const RECORDS: &str = ".fetch";
+
 struct Pending {
     dir: PathBuf,
     tmp: web::Staging,
+    /// the manifest; its `types` are the finished ones
     meta: Value,
     bbox: Box4,
+    /// what must be equal for a finished type to be taken over
+    purpose: Vec<u8>,
+    /// the types taken over from a broken fetch
+    taken_over: Vec<String>,
 }
-pub fn fetch(args: &Args, s: &Value, areas: &[String], cancel: &AtomicBool) -> Result<Value> {
+impl Pending {
+    fn finished(&self) -> impl Iterator<Item = (&String, &Value)> {
+        self.meta["types"].as_object().into_iter().flatten()
+    }
+    fn lacks(&self, name: &str) -> bool {
+        self.meta["types"][name].is_null()
+    }
+    /// Write a record under a temporary name, so that a killed fetch leaves no half of one.
+    fn record(&self, name: &str, data: &[u8]) -> Result<()> {
+        let folder = self.tmp.path().join(RECORDS);
+        let partial = folder.join(format!(".{name}"));
+        fs::write(&partial, data)?;
+        Ok(fs::rename(partial, folder.join(format!("{name}.json")))?)
+    }
+    /// Remove what is not of a finished type from the staged folder, and record the rest.
+    fn tidy(&self) -> Result<()> {
+        let root = self.tmp.path();
+        let folders = [root.join("plans"), root.join(RECORDS)];
+        for folder in &folders {
+            fs::create_dir_all(folder)?;
+        }
+        for folder in [root]
+            .into_iter()
+            .chain(folders.iter().map(PathBuf::as_path))
+        {
+            for entry in fs::read_dir(folder)? {
+                let p = entry?.path();
+                let stem = p.file_stem().unwrap_or_default();
+                let kept = folders.contains(&p)
+                    || p == folders[1].join("fetch.json")
+                    || self.finished().any(|(name, _)| stem == name.as_str());
+                if !kept {
+                    web::remove(&p)?;
+                }
+            }
+        }
+        self.record("fetch", &self.purpose)?;
+        for (name, entry) in self.finished() {
+            self.record(name, &serde_json::to_vec(entry)?)?;
+        }
+        Ok(())
+    }
+    /// Take over the types that a broken fetch with the same purpose finished and whose files
+    /// are as it wrote them; remove everything else it left.
+    fn resume(&mut self, types: &[(&str, &'static str, &str)]) -> Result<()> {
+        let root = self.tmp.path().to_owned();
+        let records = root.join(RECORDS);
+        if fs::read(records.join("fetch.json")).is_ok_and(|b| b == self.purpose) {
+            for &(_, name, _) in types {
+                let entry = pipeline::read_json(&records.join(format!("{name}.json")));
+                let digest = web::hash(&root.join(format!("{name}.parquet")));
+                if let (Ok(entry), Ok(digest)) = (entry, digest)
+                    && entry["sha256"] == digest
+                    && root.join("plans").join(format!("{name}.txt")).is_file()
+                {
+                    self.meta["types"][name] = entry;
+                    self.taken_over.push(name.to_owned());
+                }
+            }
+        }
+        self.tidy()
+    }
+}
+/// Leave the finished types of a broken fetch on the disk for the next one, and name their
+/// folders in its error.
+fn keep(jobs: Vec<Pending>, error: anyhow::Error) -> anyhow::Error {
+    let mut kept = vec![];
+    for mut p in jobs {
+        // the next fetch takes the whole fetch that --force was to replace
+        if p.finished().next().is_none() || p.dir.exists() || p.tidy().is_err() {
+            continue;
+        }
+        p.tmp.retain();
+        let names: Vec<_> = p.finished().map(|(name, _)| name.as_str()).collect();
+        let bytes: u64 = p
+            .finished()
+            .filter_map(|(_, t)| t["file_bytes"].as_u64())
+            .sum();
+        kept.push(format!(
+            "{} ({}; {:.1} MB)",
+            p.tmp.path().display(),
+            names.join(", "),
+            bytes as f64 / 1e6
+        ));
+    }
+    if kept.is_empty() {
+        return error;
+    }
+    let kept = kept.join(" and ");
+    error.context(format!(
+        "fetch again to go on from the finished types in {kept}"
+    ))
+}
+/// Remove what broken fetches left of the release folder `dir`, when it is whole, and of other
+/// releases beside it. A folder another process is writing stays.
+fn clear(dir: &Path) {
+    for entry in fs::read_dir(dir.with_file_name(""))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let name = entry.file_name();
+        let left = name
+            .to_str()
+            .and_then(|n| n.strip_prefix('.')?.strip_suffix(".partial"));
+        if let Some(left) = left.map(|n| dir.with_file_name(n))
+            && (left != *dir || dir.exists())
+        {
+            // the staged folder, emptied, goes with the value that holds its lock
+            drop(web::staging(&left));
+        }
+    }
+}
+pub fn fetch(args: &Args, s: &Bake, areas: &[String], cancel: &AtomicBool) -> Result<Value> {
+    let mut jobs = vec![];
+    match fetch_into(args, s, areas, cancel, &mut jobs) {
+        Ok(reports) => Ok(json!(reports)),
+        Err(e) => Err(keep(jobs, e)),
+    }
+}
+/// Fetch the areas, each held in `jobs` from the opening of its staged folder to its
+/// publication; their manifests.
+fn fetch_into(
+    args: &Args,
+    s: &Bake,
+    areas: &[String],
+    cancel: &AtomicBool,
+    jobs: &mut Vec<Pending>,
+) -> Result<Vec<Value>> {
     let web = Web::new(args, cancel)?;
     let types = wanted(s, &web.cfg);
     let mut pending = vec![];
@@ -695,9 +828,14 @@ pub fn fetch(args: &Args, s: &Value, areas: &[String], cancel: &AtomicBool) -> R
     let raw = args.data_dir.join("raw");
     let clock = Instant::now();
     let started = web::now();
-    let mut jobs = vec![];
+    // the statement of a type settles its rows and their order
+    let digests: BTreeMap<_, _> = types
+        .iter()
+        .map(|&(_, name, sql)| (name, web::sha(sql.as_bytes())))
+        .collect();
     for (name, a, r, bbox) in pending {
         let dir = raw.join(name).join(&release);
+        clear(&dir);
         if dir.exists() && !args.force {
             let old = pipeline::read_json(&dir.join("manifest.json"))?;
             ensure!(
@@ -719,8 +857,12 @@ pub fn fetch(args: &Args, s: &Value, areas: &[String], cancel: &AtomicBool) -> R
             })?;
             continue;
         }
-        let tmp = web::staging(&dir).with_context(|| format!("fetch of {name}"))?;
-        fs::create_dir(tmp.path().join("plans"))?;
+        let tmp = if args.force {
+            web::staging(&dir)
+        } else {
+            web::Staging::open(&dir)
+        };
+        let tmp = tmp.with_context(|| format!("fetch of {name}"))?;
         let mut outline = if a["tiles"].is_array() {
             json!({"tiles":a["tiles"],"box":a["box"]})
         } else {
@@ -730,37 +872,44 @@ pub fn fetch(args: &Args, s: &Value, areas: &[String], cancel: &AtomicBool) -> R
             outline["box"] = json!(bbox)
         }
         let meta = json!({"area":name,"name":a["name"].as_str().unwrap_or(name),"outline":outline,"box":bbox,"region":r,"release":release,"catalog":args.catalog,"source":args.source,"fetched_at":started,"tool":tool(),"spatial_extension":false,"access":if args.source.contains("://"){"anonymous S3, no credentials"}else{"local files"},"settings":web.cfg,"types":{}});
+        let purpose = json!({"release":release,"source":args.source,"box":bbox,"region":meta["region"],"types":digests,"tool":tool()});
         jobs.push(Pending {
             dir,
             tmp,
             meta,
             bbox,
+            purpose: serde_json::to_vec(&purpose)?,
+            taken_over: vec![],
         });
+        jobs.last_mut().unwrap().resume(&types)?;
     }
     if jobs.is_empty() {
-        return Ok(json!([]));
+        return Ok(vec![]);
     }
     // The shared scan and DuckDB's spill files live in the first area's staging folder,
     // under its lock, and leave it before it is published.
     let work = jobs[0].tmp.path().join(".work");
     let db = Db::new(&work.join("duckdb"), args.threads())?;
-    let sort = format!("SET memory_limit='{}MB'", web.limits.sort_memory_mb);
+    let limits = &web.cfg.download;
+    let sort = format!("SET memory_limit='{}MB'", limits.sort_memory_mb);
     db.exec(&sort)?;
     db.exec(include_str!("../resources/sql/place_key.sql"))?;
-    let boxes: Vec<_> = jobs.iter().map(|p| p.bbox).collect();
     let source = work.join("read.parquet");
     let mut total = 0;
     let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(
-            web.limits
-                .footers_at_a_time
-                .max(web.limits.groups_at_a_time),
-        )
+        .num_threads(limits.footers_at_a_time.max(limits.groups_at_a_time))
         .build()?;
     for kind @ (_, name, template) in types {
-        let t = Instant::now();
-        let scan = pool
-            .install(|| {
+        // The boxes choose the row groups read, not the rows of an area: its own statement
+        // takes those, in an order that no other area's rows change.
+        let lacking = jobs.iter().filter(|p| p.lacks(name));
+        let boxes: Vec<_> = lacking.map(|p| p.bbox).collect();
+        if boxes.is_empty() {
+            continue;
+        }
+        let mut take = || -> Result<u64> {
+            let t = Instant::now();
+            let scan = pool.install(|| {
                 let catalog = Some(args.catalog.as_str());
                 scan(
                     &web,
@@ -771,45 +920,48 @@ pub fn fetch(args: &Args, s: &Value, areas: &[String], cancel: &AtomicBool) -> R
                     catalog,
                     Some(&source),
                 )
-            })
-            .with_context(|| format!("fetch {name}"))?;
-        total += scan.bytes;
-        for p in &mut jobs {
-            check(cancel)?;
-            let path = p.tmp.path().join(format!("{name}.parquet"));
-            let mut sql = template.to_string();
-            for (key, value) in ["west", "south", "east", "north"].into_iter().zip(p.bbox) {
-                sql = sql.replace(&format!("${{{key}}}"), &value.to_string())
-            }
-            sql = sql.replace("${files}", &quote(&source));
-            let copy = format!(
-                "COPY ({sql}) TO {} (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE 16384)",
-                quote(&path)
-            );
-            if let Err(error) = db.exec(&copy) {
-                if !error.to_string().contains("Out of Memory") {
-                    return Err(error);
-                }
-                // Some large nested columns cannot spill every sort buffer.
+            })?;
+            for p in jobs.iter_mut().filter(|p| p.lacks(name)) {
                 check(cancel)?;
-                if path.exists() {
-                    fs::remove_file(&path)?;
+                let path = p.tmp.path().join(format!("{name}.parquet"));
+                let mut sql = template.to_string();
+                for (key, value) in ["west", "south", "east", "north"].into_iter().zip(p.bbox) {
+                    sql = sql.replace(&format!("${{{key}}}"), &value.to_string())
                 }
-                db.exec(&format!(
-                    "SET memory_limit='{}MB'",
-                    web.limits.sort_memory_retry_mb
-                ))?;
-                db.exec(&copy)?;
-                db.exec(&sort)?;
+                sql = sql.replace("${files}", &quote(&source));
+                let copy = format!(
+                    "COPY ({sql}) TO {} (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE 16384)",
+                    quote(&path)
+                );
+                if let Err(error) = db.exec(&copy) {
+                    if !error.to_string().contains("Out of Memory") {
+                        return Err(error);
+                    }
+                    // Some large nested columns cannot spill every sort buffer.
+                    check(cancel)?;
+                    if path.exists() {
+                        fs::remove_file(&path)?;
+                    }
+                    db.exec(&format!(
+                        "SET memory_limit='{}MB'",
+                        limits.sort_memory_retry_mb
+                    ))?;
+                    db.exec(&copy)?;
+                    db.exec(&sort)?;
+                }
+                let rows = ParquetMetaDataReader::new()
+                    .parse_and_finish(&fs::File::open(&path)?)?
+                    .file_metadata()
+                    .num_rows();
+                let plan = format!("plans/{name}.txt");
+                fs::write(p.tmp.path().join(&plan), &scan.plan)?;
+                let entry = json!({"file":format!("{name}.parquet"),"rows":rows,"sha256":web::hash(&path)?,"file_bytes":path.metadata()?.len(),"source_files":{"listed":scan.files,"read":scan.choice.read,"left_out":scan.choice.left_out,"all_read_because":scan.choice.all_because},"run_seconds":t.elapsed().as_secs_f64(),"run_bytes_read":scan.bytes,"run_arrow_bytes":0,"run_arrow_peak_bytes":0,"plan":plan});
+                p.record(name, &serde_json::to_vec(&entry)?)?;
+                p.meta["types"][name] = entry;
             }
-            let rows = ParquetMetaDataReader::new()
-                .parse_and_finish(&fs::File::open(&path)?)?
-                .file_metadata()
-                .num_rows();
-            let plan = format!("plans/{name}.txt");
-            fs::write(p.tmp.path().join(&plan), &scan.plan)?;
-            p.meta["types"][name] = json!({"file":format!("{name}.parquet"),"rows":rows,"sha256":web::hash(&path)?,"file_bytes":path.metadata()?.len(),"source_files":{"listed":scan.files,"read":scan.choice.read,"left_out":scan.choice.left_out,"all_read_because":scan.choice.all_because},"run_seconds":t.elapsed().as_secs_f64(),"run_bytes_read":scan.bytes,"run_arrow_bytes":0,"run_arrow_peak_bytes":0,"plan":plan});
-        }
+            Ok(scan.bytes)
+        };
+        total += take().with_context(|| format!("fetch {name}"))?;
     }
     let names = jobs
         .iter()
@@ -819,15 +971,19 @@ pub fn fetch(args: &Args, s: &Value, areas: &[String], cancel: &AtomicBool) -> R
     drop(db);
     fs::remove_dir_all(&work)?;
     let mut reports = vec![];
-    for mut p in jobs {
+    while let Some(p) = jobs.first_mut() {
         p.meta["duckdb"] = json!(version);
         p.meta["run"] = json!({"areas":names,"seconds":clock.elapsed().as_secs_f64(),"transfer":web.transfer(),"bytes_read":total,"arrow_peak_bytes":0,"retries":web.retries(),"note":"Compressed groups and footer bytes shared by areas. Native splicing bypasses the Arrow allocator."});
+        if !p.taken_over.is_empty() {
+            p.meta["run"]["taken_over"] = json!(p.taken_over);
+        }
         pipeline::json_file(&p.tmp.path().join("manifest.json"), &p.meta)?;
         check(cancel)?;
-        web::publish(p.tmp, &p.dir)?;
-        reports.push(p.meta);
+        fs::remove_dir_all(p.tmp.path().join(RECORDS))?;
+        p.tmp.publish(&p.dir)?;
+        reports.push(jobs.remove(0).meta);
     }
-    Ok(json!(reports))
+    Ok(reports)
 }
 
 #[cfg(test)]
@@ -839,9 +995,9 @@ mod tests {
         let args = Args::try_parse_from(["citybake", "fetch", "kamikochi"])?;
         let cancel = AtomicBool::new(false);
         let mut web = Web::new(&args, &cancel)?;
-        web.cfg["retries"]["client_attempts"] = json!(2);
-        web.cfg["retries"]["type_retries"] = json!(0);
-        web.cfg["timeouts"]["s3_request_s"] = json!(30);
+        web.cfg.retries.client_attempts = 2;
+        web.cfg.retries.type_retries = 0;
+        web.cfg.timeouts.s3_request_s = (&json!(30)).try_into()?;
         let release = latest(&web, &args.catalog)?;
         let files = list(
             &web,
@@ -862,8 +1018,8 @@ mod tests {
     #[test]
     fn bucket_address_in_the_region_of_the_settings() -> Result<()> {
         let args = Args::try_parse_from(["citybake", "fetch", "kamikochi"])?;
-        let shipped = web::fetch_settings(&json!({}))?;
-        assert_eq!(shipped["download"]["region"], "us-west-2");
+        let shipped = settings::fetch(json!({}))?;
+        assert_eq!(shipped.download.region, "us-west-2");
         let at = |region: &str| address(&args.source, region);
         let host = "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/";
         assert_eq!(at("us-west-2")?, (host.into(), "release".into()));
@@ -878,7 +1034,7 @@ mod tests {
     fn region_contains_midpoints() -> Result<()> {
         let a =
             areas::normalize(&json!({"name":"demo","anchor":[139.75,35.68],"size_m":[2000,2000]}))?;
-        let s = toml::from_str(include_str!("../bake.toml"))?;
+        let s = settings::shipped()?;
         let (r, b) = region(&a, &s, Some(0.))?;
         assert_eq!(r["parts"][0]["tiles"], json!({"i":[-1,0],"j":[-1,0]}));
         assert!(contains(b, serde_json::from_value(a["box"].clone())?));

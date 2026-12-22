@@ -10,9 +10,9 @@ other terms than the ODbL city file, and because a grid is large: a 10 × 10 km 
 Terrain is baked in the same tiles and system as the city: a terrain tile per city tile,
 and from the tiles alone a joined terrain file. The terrain bake runs after the city bake:
 it reads the anchors beyond the cut ends of the area's city files (`cut_anchors`;
-`native/terrain.rs`: the cut point moved by the anchor's x and y, and its grid cell (I,
+`anchors` of `native/terrain/join.rs`: the cut point moved by the anchor's x and y, and its grid cell (I,
 J), the point in units over the spacing in units rounded down, whose four grid points (I,
-J), (I + 1, J), (I, J + 1), (I + 1, J + 1) surround it, `cell_points`), from the city tiles
+J), (I + 1, J), (I, J + 1), (I + 1, J + 1) surround it), from the city tiles
 in the set or strip folder, or from the joined city file where the tiles are gone; without
 either it stops before any write, naming the area and `citybake bake`. Every anchor lies in
 a baked city tile, so the fetch of the area's tiles holds its points, or, in a strip,
@@ -57,11 +57,11 @@ another area's terrain tile does; the terrain fetch reads no city file.
 - **GSI**: 256 px PNG tiles of every level the settings list (DEM1A at zoom 17, DEM5A,
   DEM5B and DEM5C at 15, DEM10B at 14) over the region, addressed by layer, z, x and y in
   the settings' URL. A pixel is x = 2¹⁶R + 2⁸G + B: x · 0.01 m below 2²³, (x − 2²⁴) · 0.01 m
-  above it, and no data at 2²³, the colour (128, 0, 0) (`decode` of `native/terrain.rs`). A 404 is
+  above it, and no data at 2²³, the colour (128, 0, 0) (`native/terrain/decode.rs`). A 404 is
   recorded as absent: DEM1A is missing at Tokyo's palace and in all of Osaka, and DEM5A has
   holes.
 - **Mapterhorn**: 512 px Terrarium tiles in lossless WebP, h = 256R + G + B/256 − 32768 m
-  (`decode` of `native/terrain.rs`), asked at the zoom the provider's `zoom` sets by hand or,
+  (`native/terrain/decode.rs`), asked at the zoom the provider's `zoom` sets by hand or,
   when it gives none, the zoom the fetch chooses (below). For each 404 the fetch asks the
   tile of the next coarser zoom that holds it (x and y halved), and the tiles of that zoom
   under the stored tiles that share an edge or a corner with the absent one, down to
@@ -118,7 +118,8 @@ another area's terrain tile does; the terrain fetch reads no city file.
 
 ## Bake
 
-`citybake bake-terrain`; `native/terrain.rs` reads, samples, decodes and writes. The crates
+`citybake bake-terrain`; `native/terrain/bake.rs` runs it, the modules beside it decode, sample,
+name the sources and write the tiles. The crates
 `png` and `image-webp` decode the elevation tiles; their licences are on the allowed list of
 `licences.toml`.
 
@@ -145,7 +146,7 @@ another area's terrain tile does; the terrain fetch reads no city file.
 - **Chunks** (`chunks` of `native/pipeline.rs`): the tiles go in the city bake's chunks
   (`[tiles] chunk`, 8 × 8 by default), and in each chunk tile by tile, every grid point of
   a tile's square sampled on its own (`Fetch::sample`).
-- **Sampling** (`native/terrain.rs`): a point goes back to longitude and
+- **Sampling** (`native/terrain/sample.rs`): a point goes back to longitude and
   latitude by the inverse transverse Mercator of the system, then to global Web Mercator
   pixels at a level's zoom by gx = (λ + 180) / 360 · 2^z · size − ½ and
   gy = (½ − atanh(sin φ) / 2π) · 2^z · size − ½, the latitude clipped to ±85.0511°, so that
@@ -162,7 +163,7 @@ another area's terrain tile does; the terrain fetch reads no city file.
   every GSI level and Mapterhorn's finest zoom. At a coarser Mapterhorn zoom, which the fetch
   asks only under and beside an absent tile, such a tile holds no data and the next level
   answers the point. The native baker applies the same levels (`strict` levels of
-  `native/terrain.rs`).
+  `native/terrain/sample.rs`).
 - **Anchor points** (`Fetch::cell`): per chunk the four grid points of every
   anchor of its city tiles are sampled once, from their whole indices, as grid points are
   (the same function of the same point, so an anchor's points equal those of the terrain
@@ -227,7 +228,7 @@ another area's terrain tile does; the terrain fetch reads no city file.
   the page each wording follows come from `resources/terrain_sources.toml` (keys may
   end in `*` for a source split into parts, `table_entry`). A source missing from it never
   stops the bake and its points are kept: it is credited from the provider's own listing
-  (`source` of `native/terrain.rs`; Mapterhorn's coverage index: name, producer, licence, resolution; its
+  (`source` of `native/terrain/sources.rs`; Mapterhorn's coverage index: name, producer, licence, resolution; its
   kind taken as bare earth, its datum as not stated), after the table's sources, and the
   notice says the table has no entry for it. The table holds GSI's levels, the USGS's 3DEP
   sources, the Environment Agency's LIDAR terrain model of England (`ukengland`), Copernicus
@@ -235,7 +236,7 @@ another area's terrain tile does; the terrain fetch reads no city file.
   listing gives no wording; Mapterhorn's attribution list names 151 sources).
   The table's `read` is the date its pages were read; an entry read later gives its own
   `read`, which a notice prints beside the entry's page. The attribution is the sources'
-  credits in the table's order, each once (`credits` of `native/terrain.rs`). Nothing in a tile's header
+  credits in the table's order, each once (`credits` of `native/terrain/sources.rs`). Nothing in a tile's header
   depends on the area (`tile_header`).
 - **Outputs of a set**: `<i>_<j>.terrain.parquet` beside the city tiles
   (`data/baked/<area>/tiles/` in point mode, `data/baked/grid/<strip>/` in grid mode),
@@ -270,7 +271,7 @@ another area's terrain tile does; the terrain fetch reads no city file.
 
 ## Joined terrain file
 
-`citybake join`, or the bake with `[output] join`; `native/terrain.rs`.
+`citybake join`, or the bake with `[output] join`; `native/terrain/join.rs`.
 From the baked tiles alone, one grid over the smallest rectangle of whole tiles holding the
 area's tiles (the joined city file's `extent_m`) in the set's system, blocks of
 `[grid] block_m` of `terrain.toml` (a whole multiple of the tile edge, else refused) counted

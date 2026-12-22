@@ -1,5 +1,6 @@
 use super::*;
 use math::*;
+use settings::Mode;
 
 pub type P = [f64; 2];
 pub type Q = [i32; 2];
@@ -125,9 +126,8 @@ pub struct Grid {
     m0: f64,
 }
 impl Grid {
-    pub fn new(anchor: P, strip: Option<i32>, s: &Value) -> Result<Self> {
-        let size = num(&s["tiles"]["size_m"])?;
-        let unit = num(&s["format"]["unit_m"])?;
+    /// The grid of tiles of `size` metres with coordinates in units of `unit` metres.
+    pub fn new(anchor: P, strip: Option<i32>, size: f64, unit: f64) -> Result<Self> {
         let n = size * unit.recip();
         ensure!(
             size > 0. && unit > 0. && (1.0..=100000000.).contains(&n) && n.fract() == 0.,
@@ -342,12 +342,14 @@ fn tiles_met(rings: &[Vec<Q>], n: i32) -> Vec<Q> {
     }
     found.into_iter().map(|(j, i)| [i, j]).collect()
 }
-pub fn grids(area: &Value, s: &Value) -> Result<Vec<(Grid, Vec<Q>)>> {
-    let mode = s["tiles"]["mode"].as_str().context("tiles.mode")?;
-    ensure!(matches!(mode, "point" | "grid"), "invalid tile mode");
-    let strip = |k: i32| Grid::new([k as f64 + 0.5, 0.], Some(k), s);
+/// The grids an area meets with their tiles, by the mode, tile edge and unit of the settings.
+pub fn grids(area: &Value, s: &settings::Bake) -> Result<Vec<(Grid, Vec<Q>)>> {
+    grids_of(area, s.tiles.mode, s.tiles.size_m, s.format.unit_m)
+}
+pub fn grids_of(area: &Value, mode: Mode, size: f64, unit: f64) -> Result<Vec<(Grid, Vec<Q>)>> {
+    let strip = |k: i32| Grid::new([k as f64 + 0.5, 0.], Some(k), size, unit);
     if let Some(ts) = area["tiles"].as_array() {
-        ensure!(mode == "grid" && !ts.is_empty(), "expected grid tiles");
+        ensure!(mode == Mode::Grid && !ts.is_empty(), "expected grid tiles");
         let mut groups = BTreeMap::<i32, BTreeSet<Q>>::new();
         for t in ts {
             let [k, i, j] = serde_json::from_value::<[i32; 3]>(t.clone())?;
@@ -363,7 +365,7 @@ pub fn grids(area: &Value, s: &Value) -> Result<Vec<(Grid, Vec<Q>)>> {
         pair(&area["anchor"])?
     } else {
         ensure!(
-            mode == "grid" || area["polygon"].is_null(),
+            mode == Mode::Grid || area["polygon"].is_null(),
             "anchor required"
         );
         let b = &area["box"];
@@ -376,7 +378,7 @@ pub fn grids(area: &Value, s: &Value) -> Result<Vec<(Grid, Vec<Q>)>> {
             [0., 0.]
         }
     };
-    let local = Grid::new(anchor, None, s)?;
+    let local = Grid::new(anchor, None, size, unit)?;
     let ring = if let Some(a) = area["polygon"].as_array() {
         a.iter().map(pair).collect::<Result<Vec<_>>>()?
     } else if area["size_m"].is_array() {
@@ -409,7 +411,7 @@ pub fn grids(area: &Value, s: &Value) -> Result<Vec<(Grid, Vec<Q>)>> {
         "invalid outline"
     );
     let mut parts = vec![];
-    if mode == "point" {
+    if mode == Mode::Point {
         parts.push((local, vec![outline]));
     } else {
         for k in (west.floor() as i32).max(-180)..=(east.floor() as i32).min(179) {
