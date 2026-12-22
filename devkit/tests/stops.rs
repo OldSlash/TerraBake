@@ -182,7 +182,7 @@ fn coordinate_range() -> Result<()> {
     assert_eq!(
         e,
         format!(
-            "far: @/data/raw/far/{RELEASE}/building.parquet row 0: coordinates must lie within +-536870912 units to be cut"
+            "far: @/data/raw/far/{RELEASE}/building.parquet feature b-far: coordinates must lie within +-536870912 units to be cut"
         )
     );
     nothing_written(&c.path("baked"))

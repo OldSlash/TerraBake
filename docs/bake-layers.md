@@ -185,7 +185,8 @@ reader, so that every reader draws the same decks, ramps and tunnels.
   added in its own order, so that they give the same bits and files however the chunk's
   lines are grouped (one running sum over the chunk less each line's start would round
   otherwise). A vertex the rules insert takes the position of the vertex before it plus its
-  distance from it. The JSON copies of a segment are parsed row by row.
+  distance from it. The JSON copies of a segment are parsed row by row, each text once
+  (`Rules` of `native/network.rs`), for all rules that read it.
 - Measured on Tokyo (release `2026-11-18.0`): 302 ramps of roads other than footways and 40
   of rail left steeper than their grade, where a portal or deck lies a few metres from a
   junction; 949 nodes where a ramp did not fit.
