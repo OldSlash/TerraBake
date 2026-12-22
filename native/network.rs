@@ -1,6 +1,7 @@
 //! Solve heights on uncut segments. Graph node identity comes from connectors.
 use super::*;
 use geometry::{dense, distance};
+use settings::Heights;
 use std::cmp::Ordering as Cmp;
 use std::collections::BinaryHeap;
 
@@ -31,9 +32,6 @@ pub struct Segment {
     thickness: f64,
     humps: Vec<(usize, f64)>,
     facts: report::SegmentFacts,
-}
-fn setting(s: &Value, k: &str) -> f64 {
-    s["heights"][k].as_f64().unwrap_or_default()
 }
 fn cumulative(pts: &[P], metric: fn(P, P) -> f64) -> Vec<f64> {
     let mut out = vec![0.; pts.len()];
@@ -346,8 +344,7 @@ fn place_spans(
     (inserted, placed, empty)
 }
 
-fn road_edges(road: &Road, s: &Value, count: usize) -> Vec<Edge> {
-    let h = |k| setting(s, k);
+fn road_edges(road: &Road, h: &Heights, count: usize) -> Vec<Edge> {
     let mut edges = vec![Edge::default(); count];
     for r in road.spans.as_chunks::<4>().0 {
         for e in &mut edges[r[2] as usize..r[3] as usize] {
@@ -362,18 +359,18 @@ fn road_edges(road: &Road, s: &Value, count: usize) -> Vec<Edge> {
     for e in &mut edges {
         let l = e.level as f64;
         (e.cat, e.target) = if l < 0. && e.cat & 2 != 0 {
-            (TUNNEL, l * h("tunnel_depth_per_level_m"))
+            (TUNNEL, l * h.tunnel_depth_per_level_m)
         } else if e.cat & 1 != 0 || l > 0. {
             (
                 DECK,
                 if l > 0. {
-                    l * h("height_per_level_m")
+                    l * h.height_per_level_m
                 } else {
-                    h("low_bridge_m")
+                    h.low_bridge_m
                 },
             )
         } else if l < 0. {
-            (OPEN, l * h("open_depth_per_level_m"))
+            (OPEN, l * h.open_depth_per_level_m)
         } else {
             (GROUND, 0.)
         };
@@ -382,7 +379,13 @@ fn road_edges(road: &Road, s: &Value, count: usize) -> Vec<Edge> {
     edges
 }
 
-pub fn parse(mut row: Row, raw: &[P], g: &Grid, s: &Value, fields: &Attributes) -> Option<Segment> {
+pub fn parse(
+    mut row: Row,
+    raw: &[P],
+    g: &Grid,
+    s: &settings::Bake,
+    fields: &Attributes,
+) -> Option<Segment> {
     let sub = fields.subtype;
     let rail = sub == "rail";
     if !rail && sub != "road" {
@@ -391,9 +394,8 @@ pub fn parse(mut row: Row, raw: &[P], g: &Grid, s: &Value, fields: &Attributes) 
     row.kind = if rail { 2 } else { 1 };
     let group = if rail { "rail" } else { "roads" };
     let c = index(group, fields.class);
-    if let Some(classes) =
-        s["segments"][if rail { "rail_classes" } else { "road_classes" }].as_array()
-        && !classes.contains(&CLASSES[group][c as usize])
+    if let Some(classes) = s.segments.classes(rail)
+        && !classes.iter().any(|k| CLASSES[group][c as usize] == **k)
     {
         return None;
     }
@@ -453,29 +455,29 @@ pub fn parse(mut row: Row, raw: &[P], g: &Grid, s: &Value, fields: &Attributes) 
     }
 
     let (connectors, offsets) = connectors(&Rules::parse(fields.connectors), &d, total);
-    let edges = road_edges(&road, s, pts.len() - 1);
-    let h = |k| setting(s, k);
+    let h = &s.heights;
+    let edges = road_edges(&road, h, pts.len() - 1);
     let steps = !rail && c == 12;
     let class_light = !rail && matches!(c, 11..=13 | 15);
-    let thickness = h(if class_light {
-        "light_deck_thickness_m"
+    let thickness = if class_light {
+        h.light_deck_thickness_m
     } else {
-        "deck_thickness_m"
-    });
+        h.deck_thickness_m
+    };
     // The height rules count a line as light by its deck: thinner than `deck_thickness_m`.
-    let light = thickness < h("deck_thickness_m");
-    let grade = h(if rail {
-        "grade_rail"
+    let light = thickness < h.deck_thickness_m;
+    let grade = if rail {
+        h.grade_rail
     } else {
         match c {
-            1 if road.subclass == 1 => "grade_motorway_link",
-            1 => "grade_motorway",
-            2 | 3 => "grade_trunk_primary",
-            12 => "grade_steps",
-            _ if class_light => "grade_light",
-            _ => "grade_road",
+            1 if road.subclass == 1 => h.grade_motorway_link,
+            1 => h.grade_motorway,
+            2 | 3 => h.grade_trunk_primary,
+            12 => h.grade_steps,
+            _ if class_light => h.grade_light,
+            _ => h.grade_road,
         }
-    });
+    };
     row.road = Some(Box::new(road));
     Some(Segment {
         row,
@@ -491,13 +493,13 @@ pub fn parse(mut row: Row, raw: &[P], g: &Grid, s: &Value, fields: &Attributes) 
         ids: vec![],
         humps: vec![],
         facts,
-        clearance: h(if rail {
-            "clearance_rail_m"
+        clearance: if rail {
+            h.clearance_rail_m
         } else if class_light {
-            "clearance_light_m"
+            h.clearance_light_m
         } else {
-            "clearance_road_m"
-        }),
+            h.clearance_road_m
+        },
         thickness,
     })
 }
@@ -563,7 +565,7 @@ struct Node {
     z: f64,
     raise: f64,
 }
-fn pins(lines: &[Segment], nodes: &mut [Node], s: &Value) {
+fn pins(lines: &[Segment], nodes: &mut [Node], portal_depth_m: f64) {
     for (j, l) in lines.iter().enumerate() {
         for (i, e) in l.edges.iter().enumerate() {
             let [a, b] = [l.ids[i], l.ids[i + 1]];
@@ -628,7 +630,7 @@ fn pins(lines: &[Segment], nodes: &mut [Node], s: &Value) {
         n.z = if zero {
             0.
         } else if portal {
-            -setting(s, "portal_depth_m")
+            -portal_depth_m
         } else if d > 0 {
             n.raise.max(if n.heavy { deck } else { top })
         } else {
@@ -815,7 +817,7 @@ fn clashes(nodes: &[Node], lines: &[Segment], limit: f64) -> usize {
 pub fn bake(
     mut lines: Vec<Segment>,
     g: &Grid,
-    s: &Value,
+    s: &settings::Bake,
     tiles: &mut Tiles,
     stats: &mut report::Chunk,
 ) -> Result<()> {
@@ -828,7 +830,7 @@ pub fn bake(
     let mut found = vec![];
     if lines.is_empty() {
         stats.heights = Some(counts);
-        stats.joined = (s["segments"]["graph"] == true).then_some(0);
+        stats.joined = s.segments.graph().then_some(0);
         return Ok(());
     }
     let mut count = connect(&mut lines);
@@ -836,16 +838,9 @@ pub fn bake(
         count = connect(&mut lines);
     }
     let mut nodes: Vec<_> = (0..count).map(|_| Node::default()).collect();
-    pins(&lines, &mut nodes, s);
-    let reach = setting(s, "reach_m");
-    let limit = reach
-        * s["heights"]
-            .as_object()
-            .unwrap()
-            .iter()
-            .filter(|(k, _)| k.starts_with("grade_"))
-            .filter_map(|(_, v)| v.as_f64())
-            .fold(f64::INFINITY, f64::min);
+    pins(&lines, &mut nodes, s.heights.portal_depth_m);
+    let reach = s.heights.reach_m;
+    let limit = reach * s.heights.lowest_grade();
     let clash = clashes(&nodes, &lines, limit);
     for heavy in [true, false] {
         if heavy && !nodes.iter().any(|n| n.deck) {
@@ -871,7 +866,7 @@ pub fn bake(
             }
         }
     }
-    let graph = s["segments"]["graph"] == true;
+    let graph = s.segments.graph();
     let mut keys = HashMap::new();
     if graph {
         for l in &lines {
@@ -1012,7 +1007,7 @@ pub fn bake(
             road.nodes.dedup_by_key(|x| x.0);
         }
         remap(&mut l, &ids);
-        let tolerance = num(&s["tolerance_m"]["segments"])?;
+        let tolerance = s.tolerance_m.segments;
         let added = if graph {
             lines::vertices_added_for_nodes(&l.row, &pts, &heights, tolerance, reach)
         } else {
@@ -1308,8 +1303,8 @@ mod tests {
     /// vertex in its middle: the spans as kind:value@first-last vertex, the rule counts, the
     /// link subclass, one way, and per connector its vertex and distance.
     fn read(subtype: &str, column: &str, text: &str) -> Result<String> {
-        let s = toml::from_str(include_str!("../bake.toml"))?;
-        let g = Grid::new([137.64, 36.26], None, &s)?;
+        let s = settings::shipped()?;
+        let g = Grid::new([137.64, 36.26], None, 1000., 0.1)?;
         let of = |k| if k == column { text } else { "" };
         let fields = Attributes {
             subtype,

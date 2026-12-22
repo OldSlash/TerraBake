@@ -863,15 +863,13 @@ impl Area {
             bail!("area {key} is not fetched");
         };
         let anchor = [anchor[0].0, anchor[1].0];
-        let settings =
-            json!({"tiles": {"size_m": CORNER_TILE_M, "mode": "point"}, "format": {"unit_m": 0.1}});
         Ok(Area {
             key,
             box_json: Json::List(b.iter().map(|v| v.1.clone()).collect()),
             bbox: [b[0].0, b[1].0, b[2].0, b[3].0],
             anchor,
             size: [size[0].0, size[1].0],
-            grid: Grid::new(anchor, None, &settings)?,
+            grid: Grid::new(anchor, None, CORNER_TILE_M, 0.1)?,
             folder,
             tables: HashMap::new(),
         })
@@ -913,10 +911,8 @@ impl Area {
     /// share.
     fn inner_corners(&self) -> Result<BTreeSet<(i32, i32)>> {
         let area = json!({"anchor": self.anchor, "size_m": self.size});
-        let settings =
-            json!({"tiles": {"mode": "point", "size_m": CORNER_TILE_M}, "format": {"unit_m": 0.1}});
         let mut held = BTreeSet::new();
-        for (_, tiles) in grids(&area, &settings)? {
+        for (_, tiles) in grids(&area, false, CORNER_TILE_M, 0.1)? {
             held.extend(tiles.into_iter().map(|[i, j]| (i, j)));
         }
         Ok(held

@@ -356,8 +356,7 @@ fn areas() -> Result<()> {
     nothing_written(&c.path("data"))
 }
 
-/// The command line: an unknown command, options that need another command, workers out of
-/// range.
+/// The command line: an unknown command, flags another command reads, workers out of range.
 #[test]
 fn command_line() -> Result<()> {
     let c = Case::new()?;
@@ -366,23 +365,39 @@ fn command_line() -> Result<()> {
             s(&["bake", "x", "--workers", "0"]),
             "workers must be in 1..64",
         ),
-        (
-            s(&["dump", "x", "--verify", "full"]),
-            "--verify requires bake, publish or world run",
-        ),
-        (
-            s(&["bake", "x", "--area", "y"]),
-            "--area and --plan require publish",
-        ),
-        (
-            s(&["bake", "x", "--skip-credit-check"]),
-            "--skip-credit-check requires publish",
-        ),
         (s(&["bake", "../x"]), "invalid name ../x"),
     ] {
         assert_eq!(stop(&c, &args)?, message);
     }
-    assert!(stop(&c, &s(&["no-such-command"]))?.contains("invalid value 'no-such-command'"));
+    for (args, message) in [
+        (
+            s(&["no-such-command"]),
+            "error: invalid value 'no-such-command'",
+        ),
+        (
+            s(&["dump", "x", "--verify", "full"]),
+            "error: dump does not take --verify\n",
+        ),
+        (
+            s(&["bake", "x", "--area", "y"]),
+            "error: bake does not take --area\n",
+        ),
+        (
+            s(&["bake", "x", "--skip-credit-check"]),
+            "error: bake does not take --skip-credit-check\n",
+        ),
+        (
+            s(&["publish", "x", "y", "--area", "z", "--force"]),
+            "error: publish does not take --force\n",
+        ),
+        (
+            s(&["world", "run", "w", "--settings", "bake.toml"]),
+            "error: world run does not take --settings\n",
+        ),
+    ] {
+        let e = stop(&c, &args)?;
+        assert!(e.starts_with(message), "{e}");
+    }
     Ok(())
 }
 

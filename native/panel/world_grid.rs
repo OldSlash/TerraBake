@@ -27,18 +27,15 @@ pub fn size() -> Result<f64> {
     Ok(edge)
 }
 
-fn layout(s: &mut Value, edge: f64) -> Result<()> {
-    s["tiles"]["mode"] = json!("grid");
-    s["tiles"]["size_m"] = json!(edge);
-    s["output"]["join"] = json!(false);
-    let mut resolved = s.clone();
-    validate_settings(&mut resolved)?;
+/// Writes the tiles of the strips, with this edge, into a bake settings file and reads it.
+fn layout(file: &mut Value, edge: f64) -> Result<settings::Bake> {
+    file["tiles"]["mode"] = json!("grid");
+    file["tiles"]["size_m"] = json!(edge);
+    file["output"]["join"] = json!(false);
+    let s = settings::bake(file.clone())?;
     // Grid coordinates are stored as signed 32-bit integers.
-    ensure!(
-        num(&s["format"]["unit_m"])? >= 0.005,
-        "unit too small for world grid"
-    );
-    Ok(())
+    ensure!(s.format.unit_m >= 0.005, "unit too small for world grid");
+    Ok(s)
 }
 
 pub fn city(baked: &Path, [k, i, j]: Tile) -> PathBuf {
@@ -88,13 +85,13 @@ pub fn viewport(api: &Api, body: &Value) -> Result<Value> {
         "invalid viewport"
     );
     let edge = edge(body)?;
-    let mut cfg = read_toml(Path::new("bake.toml"))?;
+    let mut file = read_toml(Path::new("bake.toml"))?;
     if let Some(unit) = body.get("unit_m") {
-        cfg["format"]["unit_m"] = unit.clone();
+        file["format"]["unit_m"] = unit.clone();
     }
-    layout(&mut cfg, edge)?;
+    let cfg = layout(&mut file, edge)?;
     let baked = destination(api, body)?;
-    let grid = Grid::new([0.5, 0.], Some(0), &cfg)?;
+    let grid = Grid::new([0.5, 0.], Some(0), edge, cfg.format.unit_m)?;
     let meta = pipeline::prior(&baked.join("grid"), &grid)?;
     let mut result =
         json!({"size_m":edge,"limit":MAX_TILES,"zoom":false,"cells":[],"baked_dir":posix(&baked)});
@@ -142,13 +139,13 @@ pub fn prepare(api: &Api, body: &Value) -> Result<preview::Prepared> {
     )?;
     let edge = edge(body)?;
     ensure!(num(&body["size_m"])? == edge, "missing world tile size");
-    let (mut config, options) = config::resolve(&api.data, body, false)?;
-    let s = &mut config["bake"];
-    layout(s, edge)?;
+    let mut asked = config::resolve(&api.data, body, false)?;
+    asked.bake = layout(&mut asked.files["bake"], edge)?;
+    let s = &asked.bake;
     let baked = destination(api, body)?;
     if body.get("mask").is_some() {
         let selection = world::regions::Mask::read(body, s)?;
-        let base = Grid::new([0.5, 0.], Some(0), s)?;
+        let base = Grid::new([0.5, 0.], Some(0), edge, s.format.unit_m)?;
         pipeline::prior(&baked.join("grid"), &base)?;
         for k in selection.strips() {
             under(&api.data, &baked.join("grid").join(k.to_string()))?;
@@ -162,8 +159,7 @@ pub fn prepare(api: &Api, body: &Value) -> Result<preview::Prepared> {
             &web::sha(serde_json::to_string(body)?.as_bytes())[..16]
         );
         return Ok(preview::Prepared {
-            config,
-            options,
+            asked,
             baked,
             entries: vec![("selection".into(), key, json!({}))],
             steps: vec!["world".into()],
@@ -214,8 +210,7 @@ pub fn prepare(api: &Api, body: &Value) -> Result<preview::Prepared> {
         "selection spans over 110 km, bake smaller groups"
     );
     Ok(preview::Prepared {
-        config,
-        options,
+        asked,
         baked,
         entries: vec![("selection".into(), key, doc)],
         steps: vec!["fetch".into(), "bake".into()],

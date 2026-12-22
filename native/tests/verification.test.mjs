@@ -33,7 +33,17 @@ test('verification depth changes work, preserves bytes and always catches stored
   const settings = join(dir, 'extras.toml')
   writeFileSync(settings, readFileSync('bake.toml', 'utf8').replace('places = false', 'places = true'))
   await run('fetch', ...args, '--source', join(fixture, 'point'), '--release', '2099-01-01.0', '--bake-settings', settings)
-  await assert.rejects(run('inspect', ...args, '--verify', 'crc'), /--verify requires/)
+  // a flag another command reads: a usage error before anything is read or written
+  const before = readdirSync(dir, { recursive: true })
+  for (const [command, ...flag] of [['inspect', '--verify', 'crc'], ['join', '--port', '9']]) {
+    await assert.rejects(run(command, ...args, ...flag), e => {
+      assert.equal(e.code, 2)
+      assert.equal(e.stdout, '')
+      assert.match(e.stderr, new RegExp(`${command} does not take ${flag[0]}\\s+Usage: citybake`))
+      return true
+    })
+  }
+  assert.deepEqual(readdirSync(dir, { recursive: true }), before)
   args.push('--settings', settings)
   const root = join(dir, 'published')
   const publish = (id, ...flags) => run('publish', root, id, '--area', ...args, ...flags)

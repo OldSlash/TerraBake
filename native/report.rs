@@ -9,8 +9,8 @@ struct Estimate<'a> {
     km2: f64,
     tiles: u64,
     chunks: usize,
-    chunk: Option<u64>,
-    margin_m: Option<f64>,
+    chunk: usize,
+    margin_m: f64,
     unit_m: f64,
     size_m: f64,
     workers: usize,
@@ -519,11 +519,11 @@ impl Set {
         chunk: Chunk,
         tiles: &Tiles,
         g: &Grid,
-        s: &Value,
+        s: &settings::Bake,
         seconds: f64,
     ) -> Result<()> {
         let [lo, hi] = bounds(tiles.keys().copied());
-        let margin = num(&s["tiles"]["margin_m"])?;
+        let margin = s.tiles.margin_m;
         let expected = self.estimate.add(g, [lo, hi], tiles.len(), margin);
         let mut m = memory();
         m["process_peak_resident"] = json!(
@@ -643,7 +643,7 @@ impl Set {
         for (t, rows) in tiles {
             let [west, south] = t.map(|i| i64::from(i) * i64::from(g.n));
             let [east, north] = [west, south].map(|v| v + i64::from(g.n));
-            if s["segments"]["graph"] == true {
+            if s.segments.graph() {
                 // the tile's nodes and its node points on grid lines (`tile_graph_figures`)
                 let mut keys = HashSet::new();
                 let mut points = BTreeSet::new();
@@ -663,7 +663,7 @@ impl Set {
                 self.graph.points.extend(points);
             }
             for r in rows {
-                self.feature(r, g, s["segments"]["graph"] == true);
+                self.feature(r, g, s.segments.graph());
                 let found = match r.layer {
                     1 => &mut self.overhang,
                     11 => self.infrastructure_overhang.get_or_insert(0),
@@ -836,7 +836,14 @@ impl Set {
     }
 
     /// `area_km2`: the area's outline in km², as the size warning gives it.
-    pub fn finish(mut self, out: &mut Value, selected: &[i8], g: &Grid, area_km2: f64) {
+    pub fn finish(
+        mut self,
+        out: &mut Value,
+        selected: &[i8],
+        g: &Grid,
+        s: &settings::Bake,
+        area_km2: f64,
+    ) {
         let mut layers = json!({});
         let tiles = out["tiles"].as_u64().unwrap();
         let km2 = tiles as f64 * g.size * g.size / 1e6;
@@ -920,21 +927,16 @@ impl Set {
                     f["vertices_after_simplification"] =
                         distribution(std::mem::take(&mut self.after));
                 }
-                2 => std::mem::take(&mut self.roads).finish(
-                    f,
-                    out["settings"]["segments"]["graph"] == true,
-                    g.unit,
-                ),
+                2 => std::mem::take(&mut self.roads).finish(f, s.segments.graph(), g.unit),
                 3 | 5 | 8 => {
-                    let key = match l {
-                        3 => "water",
-                        5 => "green",
-                        _ => "land_use",
+                    let tolerance = match l {
+                        3 => s.tolerance_m.water,
+                        5 => s.tolerance_m.green,
+                        _ => s.tolerance_m.land_use,
                     };
-                    let tolerance = out["settings"]["tolerance_m"][key].as_f64().unwrap();
                     self.polygons[l as usize].finish(f, l, g.unit, km2, tolerance);
                     if l == 5 {
-                        f["forest_source"] = out["settings"]["green"]["forest_source"].clone();
+                        f["forest_source"] = json!(s.green.forest_source);
                         zeros(&mut f["written_by_kind"], &GREEN_KINDS[1..]);
                     }
                     if l == 8 {
@@ -1004,7 +1006,7 @@ impl Set {
                 _ => (),
             }
         }
-        if out["settings"]["segments"]["graph"] == true {
+        if s.segments.graph() {
             // the graph figures of the set: a node two tiles hold counted once
             let g = &self.graph;
             let distinct = g.points.len();
@@ -1016,15 +1018,14 @@ impl Set {
                 "nodes_on_grid_lines": distinct,
             });
         }
-        let layout = &out["settings"]["tiles"];
         let expected = &self.estimate;
         let estimate = Estimate {
             key: out["area"].as_str(),
             km2: area_km2,
             tiles,
             chunks: self.records.len(),
-            chunk: layout["chunk"].as_u64(),
-            margin_m: layout["margin_m"].as_f64(),
+            chunk: s.tiles.chunk,
+            margin_m: s.tiles.margin_m,
             unit_m: g.unit,
             size_m: g.size,
             workers: self.workers,

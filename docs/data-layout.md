@@ -53,7 +53,8 @@
   per grid the strip (grid mode), the range of tiles, their rectangle widened by the margin
   in metres and its box; release, catalogue, source, time of fetch, tool and DuckDB
   versions, the settings of `fetch.toml` with their defaults; for the run its areas, seconds,
-  bytes read, retries and the peak of Arrow's allocator during the remote reads; per type the
+  bytes read, retries, the peak of Arrow's allocator during the remote reads and, after a
+  broken fetch, `taken_over`, the names of the types it had finished; per type the
   rows, SHA-256, file size, `source_files` (the release's files `listed`, those whose footer
   was `read`, those `left_out` by the catalogue's boxes, and `all_read_because`, the reason
   when every footer was read without the boxes choosing, else null), and the run's time,
@@ -62,6 +63,11 @@
   numbers of `source_files` with the reason, the row groups fetched from each file, the total
   and the bytes read), and `inspection.json` once inspected (`types_not_fetched` names the
   optional types the fetch does not hold). `data/` is ignored by git.
+- A fetch that broke leaves `data/raw/<area>/.<release>.partial/` with the types it finished
+  (`<type>.parquet`, `plans/<type>.txt`) and `.fetch/` (`fetch.json`, what the fetch was for, and
+  `<type>.json`, the manifest's entry of the type) for the next fetch to go on from
+  ([fetch.md](fetch.md)). It is no fetch: no manifest is in it, and no command reads it but
+  `citybake fetch` and the fetch of a world run.
 - Tile sets. A point set of an area is the folder `data/baked/<area>/`:
   `tiles/<i>_<j>.city.parquet` per tile of the area (a city file with a `tile` object,
   `extent_m` its own square, one block), `tiles/<i>_<j>.sources.parquet` beside it, with

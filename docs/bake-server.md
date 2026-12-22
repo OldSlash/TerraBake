@@ -48,7 +48,8 @@
   which its step checks as it works (between chunks, batches and terrain rows, and while it
   waits on the network; the threads of `--workers` are threads of the same process), so the
   step ends at its next check, removes its partial folder and lock as any cancelled command
-  does ([native.md](native.md)), and the run ends as stopped. The stop answers the run's
+  does ([native.md](native.md); a fetch keeps its finished types for the next one), and the run
+  ends as stopped. The stop answers the run's
   state at once; the worker sets the final one, so the panel polls until the run ends. A step
   already moving its files into place finishes the move. When the server's own work is
   cancelled (the desktop client's window closed, the C ABI's `cb_cancel` of a `serve` job),
@@ -109,7 +110,7 @@ other read only. The data folder must lie in the repository root.
   sends while it polls.
 - **Ctrl+C** in the console ends the process at once, the running step with it; the lock of
   its partial folder ends with the process, so the next run of that step removes the folder
-  ([native.md](native.md)), and the run's record shows it as interrupted when the server
+  or, for a fetch, goes on from its finished types ([native.md](native.md)), and the run's record shows it as interrupted when the server
   starts again (see [Runs](#runs)).
 
 ## Base map

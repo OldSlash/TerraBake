@@ -816,6 +816,29 @@ fn panel_requests() -> Result<()> {
     bad["options"] = json!({"fetch": {"catalog": "missing.json"}});
     let failed = p.post("runs", bad)?["run"].as_str().unwrap().to_owned();
     assert_eq!(p.wait(&failed)?["state"], "failed");
+    // a fetch without a file of land names the folder of the types before it in the run's log
+    // and in its step, which counts none of them as written
+    p.call("areas/1/short", Some(area), "PUT", 200)?;
+    let release = citybake_devkit::release::RELEASE;
+    let rows = rich_rows(&Place::new(TOKYO));
+    citybake_devkit::release::write_release(&c.path("short"), release, &rows, None)?;
+    fs::remove_dir_all(c.path(&format!("short/{release}/theme=base/type=land")))?;
+    let mut bad = req.clone();
+    bad["steps"] = json!(["fetch"]);
+    bad["areas"][0]["key"] = json!("short");
+    bad["options"] = json!({"fetch": {"source": c.s("short"), "catalog": "catalog.json"}});
+    let failed = p.post("runs", bad)?["run"].as_str().unwrap().to_owned();
+    let failed_run = p.wait(&failed)?;
+    assert_eq!(failed_run["state"], "failed");
+    let step = &failed_run["steps"][0];
+    assert_eq!(step["outputs"], json!([]));
+    let named = format!(".{release}.partial (building, segment, water; ");
+    for text in [
+        &step["tail"],
+        &p.get(&format!("runs/{failed}/log?from=0"))?["text"],
+    ] {
+        assert!(text.to_string().contains(&named), "{text}");
+    }
     // the world grid and a run of two of its tiles
     let view = json!({"box": [139.60, 35.60, 139.88, 35.82]});
     let cells = p.post("world/grid", view.clone())?["cells"]

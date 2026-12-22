@@ -19,7 +19,7 @@ pub struct Mask {
 }
 
 impl Mask {
-    pub fn read(body: &Value, s: &Value) -> Result<Self> {
+    pub fn read(body: &Value, s: &Bake) -> Result<Self> {
         let bytes = STANDARD.decode(string(&body["mask"])?)?;
         ensure!(
             bytes.len() == WIDTH * HEIGHT / 8,
@@ -72,7 +72,7 @@ impl Mask {
         self.bands.keys().map(|(k, _)| *k).collect()
     }
 
-    fn tiles(&self, k: i32, y: usize, s: &Value, cancel: &AtomicBool) -> Result<BTreeSet<Tile>> {
+    fn tiles(&self, k: i32, y: usize, s: &Bake, cancel: &AtomicBool) -> Result<BTreeSet<Tile>> {
         let band = &self.bands[&(k, y)];
         let mut tiles: BTreeSet<_> = band.extra.iter().copied().collect();
         for (row, &bits) in band.rows.iter().enumerate() {
@@ -185,7 +185,7 @@ pub fn bake(
             edge,
             planner.parts.iter().map(|p| &p.tiles).collect::<Vec<_>>(),
             args.margin,
-            &s["tiles"]["margin_m"],
+            s.tiles.margin_m,
             args.out(),
             &named_by,
         ))?);

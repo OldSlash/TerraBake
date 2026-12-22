@@ -194,7 +194,7 @@ impl Queue {
                 }
                 fs::copy(&path, root.join(&path))?;
             } else {
-                fs::write(root.join(&path), toml::to_string(&p.config[file])?)?
+                fs::write(root.join(&path), toml::to_string(&p.asked.files[file])?)?
             }
             files[file] = json!(posix(&dir.join(path)));
         }
@@ -214,24 +214,7 @@ impl Queue {
         if regional {
             fs::copy("world.toml", root.join("world.toml"))?;
             files["world"] = json!(posix(&dir.join("world.toml")));
-            let mut argv = vec![
-                "world".to_owned(),
-                "--data-dir".into(),
-                posix(&api.data),
-                "--baked-dir".into(),
-                posix(&p.baked),
-                "--world".into(),
-                posix(&dir.join("world.toml")),
-                "--settings".into(),
-                posix(&dir.join("bake.toml")),
-                "--fetch-settings".into(),
-                posix(&dir.join("fetch.toml")),
-            ];
-            argv.extend(config::option_args(&p.options, "fetch"));
-            argv.extend(config::option_args(&p.options, "bake"));
-            if body["again"] == true {
-                argv.push("--again".into());
-            }
+            let argv = region_args(&p, &dir, &api.data, body["again"] == true);
             commands.push_str("World selection saved in run.json");
             steps.push(
                 json!({"step":"world","area":p.entries[0].1,"folder":"selection","command":commands,
@@ -266,40 +249,7 @@ impl Queue {
                 );
             }
             for (folder, key, tile) in refs {
-                let mut argv = vec![step.to_owned()];
-                if step != BASE {
-                    argv.extend([
-                        key.to_owned(),
-                        "--areas-dir".into(),
-                        posix(&dir.join("areas").join(&folder)),
-                    ])
-                }
-                argv.extend(["--data-dir".into(), posix(&api.data)]);
-                let mut file = |flag: &str, k: &str| {
-                    argv.extend([flag.to_owned(), posix(&dir.join(format!("{k}.toml")))])
-                };
-                file(
-                    "--settings",
-                    match step {
-                        "fetch" => "fetch",
-                        "fetch-terrain" | "bake-terrain" => "terrain",
-                        BASE => "basemap",
-                        _ => "bake",
-                    },
-                );
-                if matches!(step, "fetch" | "fetch-terrain" | "bake-terrain") {
-                    file("--bake-settings", "bake")
-                }
-                if matches!(step, "fetch-terrain" | BASE) {
-                    file("--fetch-settings", "fetch")
-                }
-                if step == "join" {
-                    file("--terrain-settings", "terrain")
-                }
-                if !step.starts_with("fetch") {
-                    argv.extend(["--baked-dir".into(), posix(&p.baked)])
-                }
-                argv.extend(config::option_args(&p.options, step));
+                let argv = step_args(&p, &dir, &api.data, step, key, &folder);
                 let command = format!(
                     "citybake {}",
                     argv.iter()
@@ -344,6 +294,74 @@ impl Queue {
         Ok(result)
     }
 }
+/// The arguments of the bake of a region of the world, whose settings files are in the run's
+/// folder `dir`.
+fn region_args(p: &preview::Prepared, dir: &Path, data: &Path, again: bool) -> Vec<String> {
+    let mut argv = vec![
+        "world".to_owned(),
+        "--data-dir".into(),
+        posix(data),
+        "--baked-dir".into(),
+        posix(&p.baked),
+        "--world".into(),
+        posix(&dir.join("world.toml")),
+        "--settings".into(),
+        posix(&dir.join("bake.toml")),
+        "--fetch-settings".into(),
+        posix(&dir.join("fetch.toml")),
+    ];
+    argv.extend(config::option_args(&p.asked.options, "fetch"));
+    argv.extend(config::option_args(&p.asked.options, "bake"));
+    if again {
+        argv.push("--again".into());
+    }
+    argv
+}
+/// The arguments of one step over the area `key`, whose file is in the folder `folder` of the
+/// run's `areas`.
+fn step_args(
+    p: &preview::Prepared,
+    dir: &Path,
+    data: &Path,
+    step: &str,
+    key: &str,
+    folder: &str,
+) -> Vec<String> {
+    let mut argv = vec![step.to_owned()];
+    if step != BASE {
+        argv.extend([
+            key.to_owned(),
+            "--areas-dir".into(),
+            posix(&dir.join("areas").join(folder)),
+        ])
+    }
+    argv.extend(["--data-dir".into(), posix(data)]);
+    let mut file =
+        |flag: &str, k: &str| argv.extend([flag.to_owned(), posix(&dir.join(format!("{k}.toml")))]);
+    file(
+        "--settings",
+        match step {
+            "fetch" => "fetch",
+            "fetch-terrain" | "bake-terrain" => "terrain",
+            BASE => "basemap",
+            _ => "bake",
+        },
+    );
+    if matches!(step, "fetch" | "fetch-terrain" | "bake-terrain") {
+        file("--bake-settings", "bake")
+    }
+    if matches!(step, "fetch-terrain" | BASE) {
+        file("--fetch-settings", "fetch")
+    }
+    if step == "join" {
+        file("--terrain-settings", "terrain")
+    }
+    if !step.starts_with("fetch") {
+        argv.extend(["--baked-dir".into(), posix(&p.baked)])
+    }
+    argv.extend(config::option_args(&p.asked.options, step));
+    argv
+}
 impl Task {
     fn work(&mut self) -> Result<()> {
         let mut log = fs::OpenOptions::new()
@@ -370,7 +388,7 @@ impl Task {
             save(&self.folder, &self.record)?;
             let clock = Instant::now();
             let start = SystemTime::now();
-            let res = Args::try_parse_from(std::iter::once("citybake".to_owned()).chain(argv))
+            let res = Args::read(std::iter::once("citybake".to_owned()).chain(argv))
                 .map_err(|e| anyhow::anyhow!(e.to_string()))
                 .and_then(|a| {
                     if a.command != "world" {
@@ -514,4 +532,46 @@ fn collect(data: &Path, dir: &Path, baked: &Path, r: &mut Value, start: SystemTi
     r["outputs"] = json!(outputs);
     r["reports"] = json!(reports);
     Ok(())
+}
+
+/// Every step, and the bake of a region, with every option the settings description lists set
+/// to another value than its default: no flag is refused, and each option is among them.
+#[test]
+fn no_step_is_refused_for_a_flag() -> Result<()> {
+    let described = config::SCHEMA["options"].as_object().unwrap();
+    let mut options = json!({BASE: {"force": true}});
+    for (step, fields) in described {
+        for f in fields.as_array().unwrap() {
+            let value = match string(&f["kind"])? {
+                "bool" => json!(true),
+                "whole" => json!(3),
+                "number" => json!(2500.),
+                "text" => json!("elsewhere"),
+                "names" => f["choices"].clone(),
+                kind => bail!("no value for the kind {kind}"),
+            };
+            options[step][string(&f["name"])?] = value;
+        }
+    }
+    let p = preview::Prepared {
+        asked: config::resolve(Path::new("data"), &json!({"options": options}), false)?,
+        baked: "data/baked".into(),
+        entries: vec![],
+        steps: vec![],
+    };
+    let (dir, data) = (Path::new("data/runs/r"), Path::new("data"));
+    let read = |argv: Vec<String>, steps: &[&str]| -> Result<()> {
+        for f in steps.iter().flat_map(|k| described[*k].as_array().unwrap()) {
+            let flag = string(&f["flag"])?;
+            ensure!(argv.iter().any(|a| a == flag), "{argv:?} lacks {flag}");
+        }
+        let given = std::iter::once("citybake".to_owned()).chain(argv.clone());
+        Args::read(given).with_context(|| format!("{argv:?}"))?;
+        Ok(())
+    };
+    for step in STEPS {
+        read(step_args(&p, dir, data, step, "demo", "areas"), &[step])?;
+    }
+    read(step_args(&p, dir, data, BASE, "", ""), &[])?;
+    read(region_args(&p, dir, data, true), &["fetch", "bake"])
 }

@@ -44,7 +44,7 @@ impl Counts {
         &self,
         notice: &str,
         set: &Value,
-        config: &Value,
+        config: &settings::Bake,
         title: Option<&str>,
         release: &str,
     ) -> Result<String> {
@@ -124,7 +124,7 @@ pub fn trusted_publication(
     notice: &str,
     release: &str,
     grid_names: Option<&BTreeSet<String>>,
-    config: &Value,
+    config: &settings::Bake,
 ) -> Result<String> {
     ensure!(
         !release.is_empty() && notice.contains(release),
@@ -167,9 +167,10 @@ fn sources(names: &BTreeSet<String>, counts: Option<&Counts>) -> String {
     text
 }
 
-pub fn tool_source(s: &Value) -> &str {
-    s["tool"]["source"]
-        .as_str()
+pub fn tool_source(s: &settings::Bake) -> &str {
+    s.tool
+        .source
+        .as_deref()
         .filter(|x| !x.is_empty())
         .unwrap_or("not stated")
 }
@@ -212,7 +213,7 @@ Overture Maps {label}
     )
 }
 
-pub fn grid(releases: &BTreeSet<String>, names: &BTreeSet<String>, s: &Value) -> String {
+pub fn grid(releases: &BTreeSet<String>, names: &BTreeSet<String>, s: &settings::Bake) -> String {
     format!(
         "{}How these files were made:
 - tool: citybake; its source: {}
@@ -253,7 +254,7 @@ pub struct City<'a> {
     pub grid: &'a Grid,
     pub report: &'a Value,
     pub settings: &'a Value,
-    pub config: &'a Value,
+    pub config: &'a settings::Bake,
     pub count: usize,
 }
 impl City<'_> {
@@ -323,18 +324,9 @@ file. A dataset may also be named in further source entries, for example for a h
                 "this file was",
             )
         } else {
-            options["output"] = config["output"].clone();
-            if config["extras"]
-                .as_object()
-                .is_some_and(|m| m.values().any(|v| v == true))
-            {
-                options["extras"] = config["extras"].clone();
-                // Keep the existing notice byte-for-byte when no new field is used.
-                for &key in &worldmaps_reader::extras::FIELDS[5..] {
-                    if options["extras"][key] == false {
-                        options["extras"].as_object_mut().unwrap().remove(key);
-                    }
-                }
+            options["output"] = json!(config.output);
+            if config.extras.on().next().is_some() {
+                options["extras"] = config.extras.named();
             }
             (
                 point_intro(&title, release, &line),
@@ -393,8 +385,8 @@ mod tests {
         assert!(counts.add_tile(&header, tile(), "r").is_err());
         header["attribution"] = json!(credit("r", &names));
         counts.add_tile(&header, tile(), "r")?;
-        let s: Value = toml::from_str(include_str!("../bake.toml"))?;
-        let g = Grid::new([1., 1.], None, &s)?;
+        let s = settings::shipped()?;
+        let g = Grid::new([1., 1.], None, 1000., 0.1)?;
         let set = json!({"mode":"point","city":{"release":"r","datasets":names}});
         let original = City {
             key: "demo",
@@ -468,7 +460,7 @@ mod tests {
         let all = BTreeSet::from(["OpenStreetMap".to_owned(), "TomTom".to_owned()]);
         let releases = BTreeSet::from(["old".to_owned(), "new".to_owned()]);
         let set = json!({"mode":"grid","city":{"releases":releases,"datasets":all}});
-        let config = json!({});
+        let config = settings::shipped()?;
         let original = grid(&releases, &all, &config);
         let scoped = counts.publication(&original, &set, &config, None, "new")?;
         let names = BTreeSet::from(["OpenStreetMap".to_owned()]);

@@ -1,6 +1,7 @@
 //! A run killed while it writes leaves nothing once it is run again, and a second run started
-//! meanwhile stops naming what is being written: a fetch and a world run from a slow local
-//! bucket, a forced fetch over an earlier one killed in the renames of its publication, a
+//! meanwhile stops naming what is being written: a fetch from a slow local bucket, killed at
+//! its start and with three types finished, which the next one takes over, a world run from
+//! it, a forced fetch over an earlier one killed in the renames of its publication, a
 //! terrain fetch from a slow tile server, a base map fetch from a slow server, and, from the
 //! fetch of Kamikochi in `data/raw/` when it is there, a bake, a publication, a terrain bake, a
 //! join and a bake over an earlier one killed while it moves its files into place. Each result
@@ -49,12 +50,13 @@ fn tree(folder: &Path) -> Result<BTreeMap<String, String>> {
     Ok(out)
 }
 
-/// A fetch manifest without what changes from run to run.
+/// A fetch manifest or a world plan without what changes from run to run.
 fn steady(path: &Path) -> Result<Value> {
     let mut m: Value = serde_json::from_str(&fs::read_to_string(path)?)?;
     let o = m.as_object_mut().context("manifest")?;
-    o.remove("fetched_at");
-    o.remove("run");
+    for key in ["fetched_at", "made_at", "run"] {
+        o.remove(key);
+    }
     if let Some(types) = m["types"].as_object_mut() {
         for t in types.values_mut() {
             if let Some(t) = t.as_object_mut() {
@@ -65,8 +67,8 @@ fn steady(path: &Path) -> Result<Value> {
     Ok(m)
 }
 
-/// The trees under two folders hold the same paths and bytes, reports left out and manifests
-/// compared without their times; the number of files.
+/// The trees under two folders hold the same paths and bytes, reports left out, manifests and
+/// plans compared without their times; the number of files.
 fn same(left: &Path, right: &Path) -> Result<usize> {
     let (a, b) = (tree(left)?, tree(right)?);
     ensure!(
@@ -79,8 +81,9 @@ fn same(left: &Path, right: &Path) -> Result<usize> {
         if k.ends_with("report.json") {
             continue;
         }
-        if k.ends_with("manifest.json") {
-            ensure!(steady(&left.join(k))? == steady(&right.join(k))?, "{k}");
+        if k.ends_with("manifest.json") || k.ends_with("plan.json") {
+            let (l, r) = (steady(&left.join(k))?, steady(&right.join(k))?);
+            ensure!(l == r, "{k}: {l} | {r}");
         } else {
             ensure!(v == &b[k], "{k}");
         }
@@ -138,6 +141,8 @@ enum Ready {
     Backup,
     /// it has moved the earlier destination aside to `.<name>.old`
     Old,
+    /// it has recorded its third type, water, as finished
+    Record,
 }
 
 /// Run `args` (with `@` for the folder) undisturbed in `quiet`, then in `loud` caught while it
@@ -168,9 +173,9 @@ fn check(
         .to_string_lossy()
         .trim_end_matches(".lock")
         .to_owned();
-    let backup = lock
-        .with_file_name(format!("{stem}.partial"))
-        .join(".backup");
+    let partial = lock.with_file_name(format!("{stem}.partial"));
+    let backup = partial.join(".backup");
+    let record = partial.join(".fetch/water.json");
     let old = lock.with_file_name(format!("{stem}.old"));
     let caught = || match ready {
         Ready::Lock => lock.exists(),
@@ -178,6 +183,7 @@ fn check(
             backup.is_dir() && fs::read_dir(&backup).is_ok_and(|mut d| d.next().is_some())
         }
         Ready::Old => old.exists(),
+        Ready::Record => record.exists(),
     };
     let pause = !matches!(ready, Ready::Lock);
     let mut first = spawn(&at(loud))?;
@@ -303,6 +309,25 @@ fn killed_runs_leave_nothing() -> Result<()> {
         Ready::Lock,
         &slow,
     )?;
+    // killed once three types are finished: the next one takes them over
+    check(
+        "fetch, three types finished",
+        &fetch,
+        &held,
+        "fetch of demo",
+        &c.path("t1"),
+        &c.path("t2"),
+        ".",
+        Ready::Record,
+        &slow,
+    )?;
+    let manifest = fs::read(c.path(&format!("t2/raw/demo/{RELEASE}/manifest.json")))?;
+    let manifest: Value = serde_json::from_slice(&manifest)?;
+    ensure!(
+        manifest["run"]["taken_over"] == serde_json::json!(["building", "segment", "water"]),
+        "{}",
+        manifest["run"]
+    );
     // the same fetch forced over the earlier one, killed once the earlier one is moved aside;
     // small files added to the earlier fetch lengthen its removal
     for d in ["f1", "f2"] {

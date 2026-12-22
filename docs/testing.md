@@ -119,9 +119,9 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
   functions of the baker's own arithmetic, and the zoom and spacing a terrain fetch chooses.
 - `devkit/tests/network.rs`: fetches against a local HTTP server (an S3-like bucket of a
   generated release, the catalogue and the files its boxes leave out, the types by need, the
-  base map, stalls cancelled through the C ABI).
+  base map, a broken or cancelled fetch continued, stalls cancelled through the C ABI).
 - `devkit/tests/process.rs`: a run killed while it writes leaves nothing once it is run
-  again, and a second run started meanwhile stops naming what is being written.
+  again (a fetch killed with types finished takes them over), and a second run started meanwhile stops naming what is being written.
 - `devkit/tests/runs.rs`: the C ABI's jobs, the reader's job API, a world run resumed and
   rechecked, publications and their refusals, the size warning said before a fetch's first
   request and a bake's first raw row, and the panel's requests.
@@ -134,6 +134,14 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
   a file more and a file less.
 - The unit tests of `native/` and the reader's tests (`reader/tests/`): the damaged files
   refused with their message, the golden files read, selective reads.
+- `native/settings/tests.rs`: the header, report and manifest settings of the shipped settings
+  files and of files with every key against `testdata/settings/recorded.json`, and each refused
+  key, type and value with its message.
+- `native/raw/tests.rs`: the layer, kind and labels of a raw row of every type, subtype, class
+  and geometry the class tables name, under the settings that choose between them, against
+  `testdata/classes/recorded.txt` (digests; a case that differs is named with its new line).
+- `native/tests.rs` and `native/panel/jobs.rs`: every command with every flag, and every step of
+  a panel run with every option, against the table of flags.
 - Tests that read fetched map data pass with a printed note naming the data they need when
   `data/raw/<area>/` is absent.
 - The viewer's modules are tested under Node without a browser (`viewer/*.test.mjs`: the

@@ -7,7 +7,6 @@ use crate::{
 };
 use anyhow::{Context, Result, anyhow, bail};
 use citybake_native::{Args, run};
-use clap::Parser;
 use serde_json::Value;
 use std::{
     ffi::OsString,
@@ -25,7 +24,7 @@ where
     let argv: Vec<OsString> = std::iter::once(OsString::from("citybake"))
         .chain(args.into_iter().map(Into::into))
         .collect();
-    let parsed = Args::try_parse_from(&argv).map_err(|e| anyhow!("{e}"))?;
+    let parsed = Args::read(&argv).map_err(|e| anyhow!("{e}"))?;
     run(&parsed, &AtomicBool::new(false)).map_err(|e| anyhow!("{e:#}"))
 }
 

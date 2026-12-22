@@ -128,7 +128,7 @@ A tile SHALL count as done when its release, grid, tile settings and tool match 
 
 #### Scenario: Stopped during a fetch
 - **WHEN** the run is stopped while a piece is fetched and started again
-- **THEN** the unfinished fetch is removed, the piece is fetched again and baked, and the
+- **THEN** the piece's fetch goes on from the types it had finished, the piece is baked, and the
   finished grid equals that of an uninterrupted run, file by file
 
 #### Scenario: Marked piece skipped

@@ -116,7 +116,8 @@
   (`RUST_BACKTRACE=1` adds the backtrace). A panic is a bug.
 - The command line's own errors (a missing area file, a refused box, a failed fetch) are
   reported the same way.
-- Exit codes: 0 success, 1 library or command error, 2 usage error (`clap`'s own).
+- Exit codes: 0 success, 1 library or command error, 2 usage error (`clap`'s own, and a flag
+  the command does not read).
 - A bake refuses, before reading any raw row and writing anything, with one line naming
   what and where: a fetch whose box does not hold the area's tiles widened by the margin
   (fetch again with `--force`); a point set's `set.json` that holds a terrain part for

@@ -173,7 +173,7 @@ impl Api {
         let result = (|| -> Result<()> {
             out["file"] = read_toml(&path)?;
             let a = areas::normalize(&out["file"])?;
-            let info = areas::preview(&a, &toml::from_str(include_str!("../bake.toml"))?)?;
+            let info = areas::preview(&a, &settings::shipped()?)?;
             for k in ["name", "anchor", "size_m", "box"] {
                 out[k] = info[k].clone()
             }

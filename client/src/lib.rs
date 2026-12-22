@@ -1,7 +1,6 @@
 //! Embedded desktop panel. A private Wry protocol routes requests directly into Rust.
 use anyhow::{Context, Result, bail, ensure};
 use citybake_native::DesktopPanel;
-use clap::Parser;
 use std::{
     env,
     path::Path,
@@ -161,7 +160,7 @@ fn start() -> Result<()> {
         None if env::args_os().len() == 1 => open(false),
         Some("--self-test") => open(true),
         Some("serve") => {
-            let args = citybake_native::Args::try_parse()?;
+            let args = citybake_native::Args::read(env::args_os())?;
             citybake_native::run(&args, &AtomicBool::new(false))?;
             Ok(())
         }

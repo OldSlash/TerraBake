@@ -110,7 +110,7 @@ pub fn hold(dest: &Path) -> Result<(PathBuf, fs::File)> {
         .with_context(|| format!("another process is writing {}", dest.display()))?;
     Ok((lock, file))
 }
-fn remove(path: &Path) -> std::io::Result<()> {
+pub fn remove(path: &Path) -> std::io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(m) if m.is_dir() => fs::remove_dir_all(path),
         Ok(_) => fs::remove_file(path),
@@ -120,9 +120,10 @@ fn remove(path: &Path) -> std::io::Result<()> {
 }
 /// A folder staged beside its destination under a name fixed by what it stages,
 /// `.<name>.partial`, while this process holds `.<name>.lock`. Holding the lock proves that no
-/// live process owns a folder of that name, so a leftover of a stopped run is removed first;
-/// a destination a stopped publication moved to `.<name>.old` is put back. The folder (unless
-/// published or kept) and the lock file are removed when the value is dropped.
+/// live process owns a folder of that name, so a leftover of a stopped run is removed first, or
+/// opened to go on from; a destination a stopped publication moved to `.<name>.old` is put
+/// back. The folder (unless published or kept) and the lock file are removed when the value is
+/// dropped.
 pub struct Staging {
     path: PathBuf,
     old: PathBuf,
@@ -132,12 +133,21 @@ pub struct Staging {
 }
 impl Staging {
     pub fn new(dest: &Path) -> Result<Self> {
+        Self::take(dest, false)
+    }
+    /// The staged folder with what a stopped run left in it.
+    pub fn open(dest: &Path) -> Result<Self> {
+        Self::take(dest, true)
+    }
+    fn take(dest: &Path, leftover: bool) -> Result<Self> {
         let (lock, file) = hold(dest)?;
         let name = dest.file_name().unwrap().to_string_lossy();
         let root = dest.parent().unwrap();
         let path = root.join(format!(".{name}.partial"));
         let old = root.join(format!(".{name}.old"));
-        remove(&path)?;
+        if !leftover || !fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
+            remove(&path)?;
+        }
         if fs::symlink_metadata(&old).is_ok() {
             if fs::symlink_metadata(dest).is_err() {
                 fs::rename(&old, dest)?
@@ -145,7 +155,7 @@ impl Staging {
                 remove(&old)?
             }
         }
-        fs::create_dir(&path)?;
+        fs::create_dir_all(&path)?;
         Ok(Self {
             path,
             old,
@@ -161,6 +171,25 @@ impl Staging {
     pub fn retain(&mut self) {
         self.keep = true
     }
+    /// Move the staged folder to its destination, replacing what is there.
+    pub fn publish(&mut self, dir: &Path) -> Result<()> {
+        if dir.exists() {
+            ensure!(dir.is_dir() && !dir.is_symlink(), "unexpected destination");
+            fs::rename(dir, &self.old)?
+        }
+        if let Err(e) = fs::rename(&self.path, dir) {
+            if self.old.exists() && fs::rename(&self.old, dir).is_err() {
+                self.retain();
+                bail!(
+                    "restore previous data from {} after {e}",
+                    self.old.display()
+                )
+            }
+            return Err(e.into());
+        }
+        remove(&self.old)?;
+        Ok(())
+    }
 }
 impl Drop for Staging {
     fn drop(&mut self) {
@@ -174,20 +203,7 @@ pub fn staging(dir: &Path) -> Result<Staging> {
     Staging::new(dir)
 }
 pub fn publish(mut tmp: Staging, dir: &Path) -> Result<()> {
-    let old = tmp.old.clone();
-    if dir.exists() {
-        ensure!(dir.is_dir() && !dir.is_symlink(), "unexpected destination");
-        fs::rename(dir, &old)?
-    }
-    if let Err(e) = fs::rename(tmp.path(), dir) {
-        if old.exists() && fs::rename(&old, dir).is_err() {
-            tmp.retain();
-            bail!("restore previous data from {} after {e}", old.display())
-        }
-        return Err(e.into());
-    }
-    remove(&old)?;
-    Ok(())
+    tmp.publish(dir)
 }
 /// Seconds to connect when `timeouts.s3_connect_s` is 0.
 pub const CONNECT_S: f64 = 30.;
@@ -207,92 +223,6 @@ pub struct Reply {
     pub modified: Value,
     pub status: u16,
 }
-/// `[download]` of `fetch.toml`.
-#[derive(serde::Deserialize)]
-pub struct Download {
-    pub footers_at_a_time: usize,
-    pub groups_at_a_time: usize,
-    pub batch_mib: u64,
-    pub sort_memory_mb: u64,
-    pub sort_memory_retry_mb: u64,
-    pub region: String,
-}
-/// The settings of the fetch: the built-in values with those of `custom` over them, each
-/// checked and refused by its name.
-pub fn fetch_settings(custom: &Value) -> Result<Value> {
-    let mut cfg: Value = toml::from_str(include_str!("../fetch.toml"))?;
-    for (section, obj) in custom.as_object().context("invalid fetch settings")? {
-        ensure!(cfg[section].is_object(), "unknown section {section}");
-        for (k, v) in obj.as_object().context("invalid fetch section")? {
-            ensure!(!cfg[section][k].is_null(), "unknown fetch setting {k}");
-            cfg[section][k] = v.clone()
-        }
-    }
-    let r = &cfg["retries"];
-    for k in ["client_attempts", "type_retries", "catalog_retries"] {
-        ensure!(
-            r[k].as_u64()
-                .is_some_and(|i| i >= u64::from(k == "client_attempts")),
-            "invalid retries.{k}"
-        )
-    }
-    let pauses = r["pauses_s"].as_array().context("missing pauses")?;
-    ensure!(
-        !pauses.is_empty() || r["type_retries"] == 0 && r["catalog_retries"] == 0,
-        "missing pauses"
-    );
-    for v in pauses
-        .iter()
-        .chain(cfg["timeouts"].as_object().unwrap().values())
-    {
-        ensure!(
-            Duration::try_from_secs_f64(num(v)?).is_ok(),
-            "invalid timeout"
-        )
-    }
-    let d = &cfg["download"];
-    for (k, least, most) in [
-        ("footers_at_a_time", 1, Some(64)),
-        ("groups_at_a_time", 1, Some(64)),
-        ("batch_mib", 1, Some(1024)),
-        ("sort_memory_mb", 128, None),
-        ("sort_memory_retry_mb", 128, None),
-    ] {
-        let v = &d[k];
-        ensure!(
-            v.as_u64()
-                .is_some_and(|n| n >= least && most.is_none_or(|m| n <= m)),
-            "download.{k} must be a whole number {}, not {v}",
-            most.map_or(format!("of {least} or more"), |m| format!(
-                "from {least} to {m}"
-            ))
-        )
-    }
-    ensure!(
-        d["sort_memory_retry_mb"].as_u64() >= d["sort_memory_mb"].as_u64(),
-        "download.sort_memory_retry_mb ({}) must not be below sort_memory_mb ({})",
-        d["sort_memory_retry_mb"],
-        d["sort_memory_mb"]
-    );
-    ensure!(
-        d["region"].as_str().is_some_and(|s| !s.is_empty()
-            && s.bytes()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')),
-        "download.region must be lower-case letters, digits and hyphens, not {}",
-        d["region"]
-    );
-    for v in cfg["types"]["extra"]
-        .as_array()
-        .context("types.extra must be a list of type names")?
-    {
-        ensure!(
-            v.as_str().is_some_and(|s| acquire::OPTIONAL.contains(&s)),
-            "types.extra: unknown type {v}, it takes {}",
-            acquire::OPTIONAL.join(", ")
-        )
-    }
-    Ok(cfg)
-}
 pub struct Web<'a> {
     pub cache: PathBuf,
     pub hits: AtomicU64,
@@ -300,8 +230,7 @@ pub struct Web<'a> {
     groups: AtomicU64,
     client: Client,
     runtime: tokio::runtime::Runtime,
-    pub cfg: Value,
-    pub limits: Download,
+    pub cfg: settings::Fetch,
     log: Mutex<Vec<Value>>,
     pub cancel: &'a AtomicBool,
 }
@@ -313,20 +242,17 @@ impl<'a> Web<'a> {
             &args.fetch_settings
         };
         let p = path.as_deref().unwrap_or(Path::new("fetch.toml"));
-        let cfg = fetch_settings(&if path.is_some() || p.exists() {
+        let cfg = settings::fetch(if path.is_some() || p.exists() {
             read_toml(p)?
         } else {
             json!({})
         })?;
         // 0 means the baker's own limits, never none: a client without them waits on a
         // stalled peer for ever.
-        let limit = |key: &str, own: f64| -> Result<Duration> {
-            let v = num(&cfg["timeouts"][key])?;
-            Ok(Duration::from_secs_f64(if v > 0. { v } else { own }))
-        };
+        let limit = |set: f64, own| Duration::from_secs_f64(if set > 0. { set } else { own });
         let client = client(
-            limit("s3_connect_s", CONNECT_S)?,
-            limit("s3_request_s", WAIT_S)?,
+            limit(cfg.timeouts.s3_connect_s.get(), CONNECT_S),
+            limit(cfg.timeouts.s3_request_s.get(), WAIT_S),
         )?;
         Ok(Self {
             cache: if args.command == "world" {
@@ -342,7 +268,6 @@ impl<'a> Web<'a> {
             runtime: tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?,
-            limits: serde_json::from_value(cfg["download"].clone())?,
             cfg,
             log: Mutex::new(vec![]),
             cancel,
@@ -420,17 +345,15 @@ impl<'a> Web<'a> {
         range: Option<(u64, u64)>,
         etag: Option<&str>,
     ) -> Result<Reply> {
-        let r = &self.cfg["retries"];
-        let count = r[if what == "catalog" {
-            "catalog_retries"
+        let r = &self.cfg.retries;
+        let count = if what == "catalog" {
+            r.catalog_retries
         } else {
-            "type_retries"
-        }]
-        .as_u64()
-        .unwrap();
-        let pauses = r["pauses_s"].as_array().unwrap();
+            r.type_retries
+        };
+        let pauses = &r.pauses_s;
         let attempts = if range.is_some() || what == "S3 list" {
-            r["client_attempts"].as_u64().unwrap()
+            r.client_attempts
         } else {
             1
         };
@@ -482,7 +405,7 @@ impl<'a> Web<'a> {
                     }
                     attempt += 1;
                     let pause = if attempt % attempts == 0 {
-                        num(&pauses[((attempt / attempts - 1) as usize).min(pauses.len() - 1)])?
+                        pauses[((attempt / attempts - 1) as usize).min(pauses.len() - 1)].get()
                     } else {
                         0.1
                     };
@@ -692,17 +615,17 @@ mod limits {
     fn web(cancel: &AtomicBool) -> Result<Web<'_>> {
         let args = Args::try_parse_from(["citybake", "fetch", "kamikochi"])?;
         let mut web = Web::new(&args, cancel)?;
-        web.cfg["retries"] =
-            json!({"client_attempts":2,"type_retries":1,"catalog_retries":0,"pauses_s":[0]});
+        web.cfg.retries = serde_json::from_value(
+            json!({"client_attempts":2,"type_retries":1,"catalog_retries":0,"pauses_s":[0]}),
+        )?;
         web.client = client(LIMIT, LIMIT)?;
         Ok(web)
     }
 
     #[test]
     fn shipped_settings_give_the_own_limits() -> Result<()> {
-        let cfg: Value = toml::from_str(include_str!("../fetch.toml"))?;
-        assert_eq!(cfg["timeouts"]["s3_connect_s"], 0);
-        assert_eq!(cfg["timeouts"]["s3_request_s"], 0);
+        let own = settings::fetch(json!({}))?.timeouts;
+        assert_eq!((own.s3_connect_s.get(), own.s3_request_s.get()), (0., 0.));
         assert_eq!((CONNECT_S, WAIT_S), (30., 120.));
         Ok(())
     }
@@ -715,14 +638,14 @@ mod limits {
             json!({"download":{}}),
             json!({"retries":{"type_retries":1}}),
         ] {
-            let cfg = fetch_settings(&custom)?;
-            assert_eq!(cfg["download"], own, "{custom}");
-            assert_eq!(cfg["types"], json!({"extra":[]}), "{custom}");
+            let cfg = settings::fetch(custom.clone())?;
+            assert_eq!(json!(cfg.download), own, "{custom}");
+            assert_eq!(json!(cfg.types), json!({"extra":[]}), "{custom}");
         }
         // one key set leaves the others at their defaults
-        let cfg = fetch_settings(&json!({"download":{"batch_mib":64}}))?;
-        assert_eq!(cfg["download"]["batch_mib"], 64);
-        assert_eq!(cfg["download"]["groups_at_a_time"], 8);
+        let cfg = settings::fetch(json!({"download":{"batch_mib":64}}))?;
+        assert_eq!(cfg.download.batch_mib, 64);
+        assert_eq!(cfg.download.groups_at_a_time, 8);
         Ok(())
     }
 
@@ -746,28 +669,28 @@ mod limits {
         ];
         for (key, values) in accepted {
             for v in values.as_array().unwrap() {
-                let cfg = fetch_settings(&json!({"download":{key:v}}))
+                let cfg = settings::fetch(json!({"download":{key:v}}))
                     .with_context(|| format!("{key} {v}"))?;
-                assert_eq!(&cfg["download"][key], v);
+                assert_eq!(&json!(cfg.download)[key], v);
             }
         }
         for (key, values) in refused {
             for v in values.as_array().unwrap() {
-                let e = fetch_settings(&json!({"download":{key:v}}))
+                let e = settings::fetch(json!({"download":{key:v}}))
                     .expect_err(&format!("{key} {v} accepted"));
                 let e = e.to_string();
                 assert!(e.starts_with(&format!("download.{key} ")), "{v}: {e}");
             }
         }
         // the second try's memory is judged against the first's, whichever of them is set
-        let e = fetch_settings(&json!({"download":{"sort_memory_mb":1000}})).unwrap_err();
+        let e = settings::fetch(json!({"download":{"sort_memory_mb":1000}})).unwrap_err();
         assert!(e.to_string().starts_with("download.sort_memory_retry_mb "));
         for v in [json!(["building"]), json!(["sea"]), json!([1])] {
-            let e = fetch_settings(&json!({"types":{"extra":v}})).unwrap_err();
+            let e = settings::fetch(json!({"types":{"extra":v}})).unwrap_err();
             assert!(e.to_string().starts_with("types.extra"), "{v}: {e}");
         }
-        assert!(fetch_settings(&json!({"types":{"extra":"place"}})).is_err());
-        assert!(fetch_settings(&json!({"download":{"threads":1}})).is_err());
+        assert!(settings::fetch(json!({"types":{"extra":"place"}})).is_err());
+        assert!(settings::fetch(json!({"download":{"threads":1}})).is_err());
         Ok(())
     }
 

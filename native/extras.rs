@@ -4,7 +4,7 @@ use arrow_array::*;
 use arrow_schema::{DataType, Field, Schema};
 use parquet::arrow::{ProjectionMask, arrow_reader::ParquetRecordBatchReaderBuilder as Reader};
 use std::sync::Arc;
-use worldmaps_reader::extras::{FIELDS, credits, identity};
+use worldmaps_reader::extras::{credits, identity};
 
 #[derive(Default)]
 pub struct Extras {
@@ -16,11 +16,15 @@ pub struct Extras {
 }
 
 /// The optional fields read from the type `place` that the bake settings turn on.
-pub fn of_place(s: &Value) -> Vec<&'static str> {
-    ["places", "operating_status"]
-        .into_iter()
-        .filter(|k| s["extras"][k] == true)
-        .collect()
+pub fn of_place(extras: &settings::Extras) -> Vec<&'static str> {
+    [
+        ("places", extras.places),
+        ("operating_status", extras.operating_status),
+    ]
+    .into_iter()
+    .filter(|f| f.1)
+    .map(|f| f.0)
+    .collect()
 }
 fn text(a: Option<&dyn Array>, i: usize) -> Option<&str> {
     let v = a?.as_any().downcast_ref::<StringArray>()?;
@@ -79,15 +83,12 @@ fn observation(a: &dyn Array, i: usize) -> Result<Value> {
 impl Extras {
     pub fn load(
         raw: &Path,
-        config: &Value,
+        extras: &settings::Extras,
         grids: &[(Grid, Vec<Q>)],
         cancel: &AtomicBool,
     ) -> Result<Self> {
         let mut ex = Self {
-            enabled: FIELDS
-                .into_iter()
-                .filter(|k| config["extras"][k] == true)
-                .collect(),
+            enabled: extras.on().collect(),
             ..Self::default()
         };
         for ty in ["segment", "building", "place"] {

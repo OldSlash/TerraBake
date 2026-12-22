@@ -21,12 +21,10 @@
   (`native/extras.rs`): `street_names`, `places`, `roof_shape`, `facade_material`,
   `num_floors`, `building_names`, `speed_limits`, `prohibited_transitions` and
   `operating_status`; a joined city file holds none of them
-  ([interim-release.md](interim-release.md)). Read and checked by the baker
-  (`validate_settings` of `native/lib.rs`): a key left out takes its default; an unknown key
-  in `[tolerance_m]`, `[heights]`, `[walls]`, `[green]`, `[infrastructure]`, `[tiles]`,
-  `[output]`, `[run]` or `[extras]` stops the command, naming it, while `[format]`, `[buildings]` and
-  `[segments]` pass over unknown keys; an `[extras]` value that is not true or false is
-  refused; a class or type name outside the format's tables is refused; `[tiles] margin_m`
+  ([interim-release.md](interim-release.md)). Read and checked by the baker (`bake` of
+  `native/settings.rs`): a key left out takes its default; an unknown section, an unknown key
+  or a value of the wrong type stops the command, naming the key; a class or type name
+  outside the format's tables is refused; `[tiles] margin_m`
   must be at least twice `[heights] reach_m`, since a vertex's height depends on the network
   within twice the reach. The header names `segments.graph` only when it is on and
   `[infrastructure]` only when a type is chosen, so a bake without them keeps its bytes;
@@ -39,8 +37,7 @@
   default false) and `keep_tiles` (keep the tile set beside the joined file, default
   false; it matters only with `join = true`, since without the join the tiles are the
   bake's only output); with `join`, `[format] block_m` must be a whole number of tile
-  edges. Both tables may be left out, and an unknown key in them stops the command, naming
-  `tiles.<key>` or `output.<key>`. `[run]`, which may be left out too: `workers` (how many
+  edges. Both tables may be left out. `[run]`, which may be left out too: `workers` (how many
   chunks a bake takes at once, 1 to 64, default 4; at most one per processor is taken from
   here, and `--workers` goes before it, [bake.md](bake.md)). It goes into no file: the report
   gives the workers a bake took, and another number never makes a tile count as baked with
@@ -69,7 +66,12 @@
 
   Every key may be left out, and without the file the defaults hold; a wrong value, named by
   its key, or an unknown key stops the fetch before any network access
-  (`fetch_settings` of `native/web.rs`, which also judges a request of the bake panel).
+  (`fetch` of `native/settings.rs`).
+- `native/settings.rs` holds the names, defaults, bounds and rules of `bake.toml`,
+  `terrain.toml` and `fetch.toml`, one structure and one function per file. The commands, the
+  copy a world plan keeps and the requests of the bake panel are read through them; the panel
+  changes a file by the names of its keys before it is read, and no other module reads a
+  setting by its name.
 - The description of the settings, for programs (`native/panel_schema.json`): every key of
   `bake.toml`, `fetch.toml` and `terrain.toml` with its place in the file, kind (number, whole number, true or false, one of a
   list, a list of names, a table of numbers by name, text, a list of numbers, the providers),
@@ -80,8 +82,7 @@
   names a key across the three
   files by a path with the file in front (`bake.tiles.margin_m`; a name of a table of
   numbers one step further, `bake.buildings.class_height_m.tower`), refuses a path no
-  description knows (the checks of `[format]`, `[buildings]` and `[segments]` pass over
-  unknown keys) and a value of the wrong kind, applies changes and keys left out to the
+  description knows and a value of the wrong kind, applies changes and keys left out to the
   parsed files, and gives every key with its value and whether the file gives it.
 - Presets (`native/panel/config.rs`): `data/presets/<name>.toml` holds only what differs
   from the shipped files: keys set under the tables `bake`, `fetch` and `terrain` (their
@@ -112,7 +113,8 @@
   `{file}`), `[requests]` (timeout) and `[scales.50m]` and `[scales.10m]`, each naming the
   file of the kinds land, lakes, rivers, borders and places. Every key is required, an
   unknown key or scale stops the command before any network access, naming it.
-- `world.toml` (`citybake world plan` and `run`, another file with `--world`): `[tiles]`
+- `world.toml` (`citybake world plan`, another file with `--world`; the plan keeps it for
+  `world run`): `[tiles]`
   (the grid's tile edge), `[cells]` (cell edge in degrees, coast margin), `[land]` (the
   outline's source, version, address template and three files, the property holding a
   country's code, the excluded countries, the timeout), `[pieces]` (the download limit and

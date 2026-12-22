@@ -30,7 +30,7 @@ Use a copy of `bake.toml` called `local.toml`. Publication takes the individual 
 
 Fetch the area first with `.\citybake.exe fetch tokyo` if its raw files are absent. Publish to a new ID each time. Transfer the entire ID directory including its manifest and NOTICE. Terrain is separate. Pin the new ID after copying it completely. Keep the previous directory until all readers have closed it.
 
-Publication copies each file into a temporary directory, then verifies the copy using the same open file. The new files inherit destination permissions. The publisher processes up to four tiles at a time by default and combines the results in map order before exposing the complete snapshot. Use `publish --workers 1` to limit peak memory on large tiles. The range is 1 through 64. Worker count does not change verification depth. Bake still defaults to one worker.
+Publication copies each file into a temporary directory, then verifies the copy using the same open file. The new files inherit destination permissions. The publisher processes up to four tiles at a time by default and combines the results in map order before exposing the complete snapshot. Use `publish --workers 1` to limit peak memory on large tiles. The range is 1 through 64. Worker count does not change verification depth. A bake takes the number of its workers from `--workers`, else from `[run] workers` of the bake settings, else 4, the last two at most the number of processors; `bake --workers 1` takes the least memory.
 
 ## Set the verification depth
 

@@ -1,8 +1,8 @@
 //! The runner of the bake cases: write a case's inputs into a folder of its own, serve its
 //! elevation tiles, run its steps with the native baker in this process with one worker, check
 //! `baked/` against the expected outputs, then run the steps again with four workers into
-//! `baked4/` and find the same files. Both give the workers as a flag, so that no report
-//! depends on the machine's processors.
+//! `baked4/` and find the same files. Both give the workers as a flag to the steps that take
+//! it, so that no report depends on the machine's processors.
 use crate::{
     case::{Case, native},
     cases::{Def, Replay, Step, fill},
@@ -23,7 +23,12 @@ fn execute(
         Step::Run(args) => {
             let mut filled: Vec<String> =
                 args.iter().map(|a| fill(&map(a), root, server)).collect();
-            filled.extend(["--workers".to_owned(), workers.to_owned()]);
+            // the steps of a case that have no workers refuse the flag
+            let serial = matches!(args[0].as_str(), "fetch-terrain" | "join")
+                || (args[0] == "world" && args[1] == "plan");
+            if !serial {
+                filled.extend(["--workers".to_owned(), workers.to_owned()]);
+            }
             native(&filled).with_context(|| args.join(" "))?;
         }
         Step::Edit(name, folder) => {

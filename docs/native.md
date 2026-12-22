@@ -480,10 +480,12 @@ and an inspection's DuckDB work folder `data/duckdb/.<area>.partial`. A world ru
 `data/world/.<plan>.run.partial`, under `data/world/run.lock` as well. The
 operating system drops a lock when its process ends, however it ends. Before
 staging, a leftover folder of the same name is removed, since holding the lock
-proves no live process owns it; a destination that a stopped replacement had
+proves no live process owns it; only a fetch opens it and takes over the types a
+broken fetch had finished ([fetch.md](fetch.md)). A destination that a stopped replacement had
 moved to `.<name>.old` is put back first. A second process that finds the lock
 held stops with `another process is writing <destination>`. The folder and the
-lock file are removed when the work ends. Files of the shared footer cache and
+lock file are removed when the work ends; a fetch that breaks leaves the folder
+with its finished types, if it has any. Files of the shared footer cache and
 the world folder's outline and footer downloads are written as
 `.<file>.partial` and renamed. Cancellation is cooperative, including
 while waiting for HTTP headers and bodies, during retry waits and between

@@ -41,13 +41,14 @@ client depends on the baker; nothing depends on `devkit`.
     envelope), `canonical` (the JSON form of headers, sets and reports), `math` (the
     project's own transcendental functions), `grid` (the tile grids of point and grid mode,
     their transverse Mercator, the cut of coordinates into tiles, the tiles of an outline),
+    `settings` (the values and checks of `bake.toml`, `terrain.toml` and `fetch.toml`),
     `areas` (area files and their outlines), `notice` (credit lines and notice files),
     `arrow_writer` (the Parquet writer, on the `parquet` crate's `ArrowWriter`), `planar` (shapes read from WKB and
     GeoJSON, their validity, repair, and the overlays: in integers on the unit grid, in
     floating point elsewhere);
   - fetch and inspection: `acquire` (the Overture catalogue, the choice of source files by
-    its boxes and the ten types a fetch can take, with the SQL of `resources/sql/`), `db` (the DuckDB adapter), `web` (HTTP retries,
-    `fetch.toml`, and the publication of a complete download folder), `analysis` (the
+    its boxes and the ten types a fetch can take, with the SQL of `resources/sql/`), `db` (the DuckDB adapter), `web` (HTTP retries
+    and the publication of a complete download folder), `analysis` (the
     inspection, the canonical dump and the size figures), `figures` (the inspection's
     measures);
   - bake: `raw` (the fetched rows a chunk reads, and each layer's rules of what it takes
@@ -60,7 +61,10 @@ client depends on the baker; nothing depends on `devkit`.
     workers), `report` (the figures of a set and its report);
   - after the bake: `join` (the tiles of a set or strip joined into one file),
     `elevation` (the elevation providers, the PMTiles index, the terrain fetch),
-    `terrain` (terrain tiles sampled from the elevation tiles, their join),
+    `terrain` (terrain tiles sampled from the elevation tiles: `decode` for the pixels of an
+    elevation tile, `sample` for the height of a point, `sources` for the open fetch and the
+    credits, `raster` for a file's grid of points, `bake`, `notice`, and `join` for the points
+    around anchors and the joined file),
     `world` and `world/regions` (world plans and their runs by pieces), `publish` (a
     published snapshot of a selection);
   - front ends: `panel` (the local server, the static files and the bake API: `config`
@@ -74,14 +78,20 @@ client depends on the baker; nothing depends on `devkit`.
   `cb_size`, `cb_copy`, `cb_release` and `cb_cancel` of the plugin; and, for the developer
   kit only, the module `dev` (the canonical JSON, the file envelope, the elevation choice,
   the grids, seams and math functions).
-- Commands of `citybake`: `--version`, `--help`, `--debug` and these subcommands:
+- Commands of `citybake`: `--version`, `--help`, `--debug` and these subcommands. Each lists
+  every flag it reads and refuses any other as a usage error, exit code 2, before it reads or
+  writes anything (`READS` and `Args::read` of `native/lib.rs`), in the plugin and in a run of
+  the bake panel too:
   - `--areas-dir DIR` (default `areas`) and `--data-dir DIR` (default `data`) of the
-    commands that read areas or data; `--baked-dir DIR` of `bake`, `join` and
-    `bake-terrain` (default `<data-dir>/baked`): the folder every baked file is read from
-    and written to; the raw data stays in `<data-dir>/raw`, shared by every output folder.
-    Every `data/baked/` below is that folder.
-  - `citybake bake <area>... | --all [--layers L,...] [--ids] [--settings bake.toml]
-    [--trace-memory] [--workers N] [--baked-dir DIR]`: the area's newest fetch, checked
+    commands that read areas or data; `--baked-dir DIR` of `bake`, `join`, `bake-terrain`,
+    `publish` and `world run` (default `<data-dir>/baked`, of a world plan
+    `<data-dir>/world/baked`): the folder every baked file is read from and written to; the
+    raw data stays in `<data-dir>/raw`, shared by every output folder. Every `data/baked/`
+    below is that folder.
+  - `citybake bake <area>... | --all [--release VERSION] [--layers L,...] [--ids]
+    [--settings bake.toml] [--verify full|fast|crc] [--trace-memory] [--workers N]
+    [--baked-dir DIR] [--areas-dir DIR] [--data-dir DIR]`: the area's newest fetch, or that
+    of `--release`, checked
     against its manifest (every file's SHA-256, every column the layers read, and a fetched
     box that holds the area's tiles widened by the margin), baked by tiles, chunk after
     chunk, into the area's tile set: in point mode `data/baked/<area>/`
@@ -96,15 +106,17 @@ client depends on the baker; nothing depends on `devkit`.
     of its `set.json`, keeping every other file and part (terrain tiles), and removes a
     folder that is left empty. In grid mode such a bake is refused before reading when the
     area's tiles lie in more than one strip, and it removes no tile, since grid tiles are
-    shared by every area of a strip and nothing lists which area a tile belongs to. With
+    shared by every area of a strip and nothing lists which area a tile belongs to. `--verify`
+    (default `full`) is the depth of the check of the written tiles
+    ([interim-release.md](interim-release.md)). With
     `--trace-memory` the report also gives the process's peak working set. Up to N chunks
     are baked at once ([bake.md](bake.md)), N being `--workers`, else `[run] workers` of the
     settings, else 4, the last two at most one per processor; no file but the report's run
     figures depends on N. The size warning goes to standard error first
     ([reports.md](reports.md)).
   - `citybake join <area>... | --all [--ids] [--settings bake.toml] [--terrain-settings
-    terrain.toml] [--trace-memory] [--baked-dir DIR] [--areas-dir DIR]`: the tiles of an
-    area already baked, from every city tile of its point set (`data/baked/<area>/`) or from
+    terrain.toml] [--trace-memory] [--baked-dir DIR] [--areas-dir DIR] [--data-dir DIR]`:
+    the tiles of an area already baked, from every city tile of its point set (`data/baked/<area>/`) or from
     the tiles of its outline in its grid strip (`data/baked/grid/<strip>/`, by `[tiles]
     mode` of the settings; the outline comes from the area file in `--areas-dir`, which a
     grid join needs, else from the outline its latest fetch recorded), joined into
@@ -130,19 +142,24 @@ client depends on the baker; nothing depends on `devkit`.
     bucket by default, or a local folder in the release layout), into
     `data/raw/<area>/<release>/`; the size warning of each area's bake goes to standard error
     before the first request;
-    `--force` fetches again over a complete fetch of the same release. From a remote source
+    `--force` fetches every type again, over a complete fetch of the same release too; without
+    it a fetch goes on from the types a broken one finished. From a remote source
     it reads the footers of the files near the areas only, by the boxes of the type's
     collection beside `--catalog` ([fetch.md](fetch.md)).
-  - `citybake inspect <area>... | --all`: runs the inspection over the newest complete
-    fetch of each area and writes `inspection.json` next to its manifest.
+  - `citybake inspect <area>... | --all [--workers N] [--areas-dir DIR] [--data-dir DIR]`:
+    runs the inspection over the newest complete fetch of each area, with DuckDB on
+    `--workers` threads (default 1), and writes `inspection.json` next to its manifest;
+    `--areas-dir` gives the areas of `--all`.
   - `citybake fetch-terrain <area>... | --all [--force] [--settings terrain.toml]
-    [--fetch-settings fetch.toml] [--bake-settings bake.toml]`: the elevation tiles over
+    [--fetch-settings fetch.toml] [--bake-settings bake.toml] [--areas-dir DIR]
+    [--data-dir DIR]`: the elevation tiles over
     each area's fetched region (its tiles by `[tiles]` of `bake.toml`), from the first
     provider of `terrain.toml` whose boxes hold it, into `data/raw/<area>/terrain/<date>/`
     ([terrain.md](terrain.md)).
   - `citybake bake-terrain <area>... | --all [--settings terrain.toml] [--bake-settings
-    bake.toml]`: the area's terrain tiles beside its city tiles, with the terrain notice
-    and report and the terrain part of `set.json`; with `[output] join` also the joined
+    bake.toml] [--workers N] [--baked-dir DIR] [--areas-dir DIR] [--data-dir DIR]`: the
+    area's terrain tiles beside its city tiles, their elevation tiles read on `--workers`
+    threads (default 1), with the terrain notice and report and the terrain part of `set.json`; with `[output] join` also the joined
     terrain file ([terrain.md](terrain.md)). `citybake join` joins an area's terrain tiles
     too when its `set.json` has a terrain part (`--terrain-settings terrain.toml` for the
     joined file's blocks).
@@ -150,11 +167,14 @@ client depends on the baker; nothing depends on `devkit`.
     fetch.toml] [--data-dir DIR]`: the coarse map of the world for the bake panel into
     `data/basemap/<source>-<version>/` ([bake-server.md](bake-server.md)).
   - `citybake world plan <name> [--box W,S,E,N]... [--country CODE]... [--cells FILE]
-    [--tiles FILE] [--skip-tiles FILE] [--release ID] [--force]` and `citybake world run
-    <name> [--pieces N] [--keep-raw] [--again] [--recheck] [--workers N] [--baked-dir DIR]`,
-    both with `[--world world.toml] [--settings bake.toml] [--data-dir DIR]`: the tiles of
-    the world chosen and grouped into pieces, and a plan run piece by piece
-    ([world.md](world.md)).
+    [--tiles FILE] [--skip-tiles FILE] [--release ID] [--source PATH_OR_URL] [--catalog URL]
+    [--world world.toml] [--settings bake.toml] [--fetch-settings fetch.toml] [--force]
+    [--data-dir DIR]`: the tiles of the world chosen and grouped into pieces.
+    `citybake world run <name> [--pieces N] [--keep-raw] [--again] [--recheck] [--workers N]
+    [--verify full|fast|crc] [--fetch-settings fetch.toml] [--margin M] [--force]
+    [--layers L,...] [--ids] [--trace-memory] [--baked-dir DIR] [--data-dir DIR]`: a plan
+    run piece by piece, the world and bake settings, the release and its source taken from
+    the plan ([world.md](world.md)).
   - `citybake publish <root> <id> (--area NAME | --plan NAME) [--baked-dir DIR] [--settings
     bake.toml] [--areas-dir DIR] [--data-dir DIR] [--verify full|fast|crc] [--workers N]
     [--skip-credit-check]`: a published snapshot of a selection
@@ -163,9 +183,9 @@ client depends on the baker; nothing depends on `devkit`.
     `<data-dir>/world/plans` (a plan refuses `--settings` and `--areas-dir`); `--verify`
     (default `full`) the depth of the check of each staged tile, `--workers` (default 4) the
     tiles checked at a time, and `--skip-credit-check` leaves out the detailed comparison of
-    sources and notices. It refuses `--force`, `--layers` and an `<id>` that exists.
-  - `citybake serve [--port P] [--bind ADDRESS]`: the repository and the bake API
-    ([bake-server.md](bake-server.md)).
+    sources and notices. It refuses an `<id>` that exists.
+  - `citybake serve [--port P] [--bind ADDRESS] [--areas-dir DIR]... [--data-dir DIR]`: the
+    repository and the bake API ([bake-server.md](bake-server.md)).
 
 ## `citybake-devkit`: the developer kit
 

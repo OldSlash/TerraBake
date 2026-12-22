@@ -1,0 +1,739 @@
+{
+  "bake": {
+    "every": {
+      "header": {
+        "block_m": 1500.0,
+        "buildings": {
+          "class_height_m": {
+            "chapel": 0.0,
+            "house": 5.5,
+            "zoo": 4.0
+          },
+          "fallback_height_m": 7.0,
+          "floor_height_m": 3.25,
+          "min_area_m2": 12.0,
+          "min_hole_area_m2": 0.0
+        },
+        "green": {
+          "forest_source": "both",
+          "land_cover_level": 7
+        },
+        "heights": {
+          "clearance_light_m": 3.0,
+          "clearance_rail_m": 7.0,
+          "clearance_road_m": 4.5,
+          "deck_thickness_m": 1.0,
+          "grade_light": 1.0,
+          "grade_motorway": 0.04,
+          "grade_motorway_link": 0.06,
+          "grade_rail": 0.03,
+          "grade_road": 0.09,
+          "grade_steps": 0.6,
+          "grade_trunk_primary": 0.05,
+          "height_per_level_m": 7.0,
+          "light_deck_thickness_m": 0.5,
+          "low_bridge_m": 0.0,
+          "open_depth_per_level_m": 5.5,
+          "portal_depth_m": 6.0,
+          "reach_m": 2000.0,
+          "tunnel_depth_per_level_m": 9.0
+        },
+        "infrastructure": {
+          "tolerance_m": 1.0,
+          "types": [
+            "aerialway",
+            "barrier",
+            "tower"
+          ]
+        },
+        "segments": {
+          "graph": true,
+          "rail_classes": [],
+          "road_classes": [
+            "steps",
+            "motorway",
+            "unknown"
+          ]
+        },
+        "tolerance_m": {
+          "buildings": 0.0,
+          "green": 3.0,
+          "land_use": 1.5,
+          "segments": 2.0,
+          "water": 0.25
+        },
+        "unit_m": 0.05,
+        "walls": {
+          "city_wall_m": 8.0,
+          "retaining_wall_m": 1.5,
+          "tolerance_m": 0.0,
+          "wall_m": 3.0
+        },
+        "zstd_level": 3
+      },
+      "report": {
+        "block_m": 1500.0,
+        "buildings": {
+          "class_height_m": {
+            "chapel": 0.0,
+            "house": 5.5,
+            "zoo": 4.0
+          },
+          "fallback_height_m": 7.0,
+          "floor_height_m": 3.25,
+          "min_area_m2": 12.0,
+          "min_hole_area_m2": 0.0
+        },
+        "extras": {
+          "building_names": true,
+          "facade_material": true,
+          "num_floors": true,
+          "operating_status": true,
+          "places": true,
+          "prohibited_transitions": true,
+          "roof_shape": true,
+          "speed_limits": true,
+          "street_names": true
+        },
+        "green": {
+          "forest_source": "both",
+          "land_cover_level": 7
+        },
+        "heights": {
+          "clearance_light_m": 3.0,
+          "clearance_rail_m": 7.0,
+          "clearance_road_m": 4.5,
+          "deck_thickness_m": 1.0,
+          "grade_light": 1.0,
+          "grade_motorway": 0.04,
+          "grade_motorway_link": 0.06,
+          "grade_rail": 0.03,
+          "grade_road": 0.09,
+          "grade_steps": 0.6,
+          "grade_trunk_primary": 0.05,
+          "height_per_level_m": 7.0,
+          "light_deck_thickness_m": 0.5,
+          "low_bridge_m": 0.0,
+          "open_depth_per_level_m": 5.5,
+          "portal_depth_m": 6.0,
+          "reach_m": 2000.0,
+          "tunnel_depth_per_level_m": 9.0
+        },
+        "infrastructure": {
+          "tolerance_m": 1.0,
+          "types": [
+            "aerialway",
+            "barrier",
+            "tower"
+          ]
+        },
+        "output": {
+          "join": true,
+          "keep_tiles": true
+        },
+        "segments": {
+          "graph": true,
+          "rail_classes": [],
+          "road_classes": [
+            "steps",
+            "motorway",
+            "unknown"
+          ]
+        },
+        "tiles": {
+          "chunk": 4,
+          "margin_m": 4000.0,
+          "mode": "grid",
+          "size_m": 500.0
+        },
+        "tolerance_m": {
+          "buildings": 0.0,
+          "green": 3.0,
+          "land_use": 1.5,
+          "segments": 2.0,
+          "water": 0.25
+        },
+        "unit_m": 0.05,
+        "walls": {
+          "city_wall_m": 8.0,
+          "retaining_wall_m": 1.5,
+          "tolerance_m": 0.0,
+          "wall_m": 3.0
+        },
+        "zstd_level": 3
+      },
+      "source": "https://example.org/citybake"
+    },
+    "least": {
+      "header": {
+        "block_m": 2000.0,
+        "buildings": {
+          "class_height_m": {},
+          "fallback_height_m": 6.0,
+          "floor_height_m": 3.0,
+          "min_area_m2": 10.0,
+          "min_hole_area_m2": 20.0
+        },
+        "green": {
+          "forest_source": "land_cover",
+          "land_cover_level": 8
+        },
+        "heights": {
+          "clearance_light_m": 2.5,
+          "clearance_rail_m": 6.0,
+          "clearance_road_m": 5.0,
+          "deck_thickness_m": 1.5,
+          "grade_light": 0.08,
+          "grade_motorway": 0.05,
+          "grade_motorway_link": 0.07,
+          "grade_rail": 0.035,
+          "grade_road": 0.08,
+          "grade_steps": 0.5,
+          "grade_trunk_primary": 0.06,
+          "height_per_level_m": 6.5,
+          "light_deck_thickness_m": 0.6,
+          "low_bridge_m": 3.0,
+          "open_depth_per_level_m": 6.5,
+          "portal_depth_m": 6.5,
+          "reach_m": 1400.0,
+          "tunnel_depth_per_level_m": 8.0
+        },
+        "segments": {
+          "rail_classes": "all",
+          "road_classes": "all"
+        },
+        "tolerance_m": {
+          "buildings": 1.0,
+          "green": 0.0,
+          "land_use": 2.0,
+          "segments": 2.0,
+          "water": 0.5
+        },
+        "unit_m": 0.1,
+        "walls": {
+          "city_wall_m": 6.0,
+          "retaining_wall_m": 1.0,
+          "tolerance_m": 0.5,
+          "wall_m": 2.0
+        },
+        "zstd_level": 19
+      },
+      "report": {
+        "block_m": 2000.0,
+        "buildings": {
+          "class_height_m": {},
+          "fallback_height_m": 6.0,
+          "floor_height_m": 3.0,
+          "min_area_m2": 10.0,
+          "min_hole_area_m2": 20.0
+        },
+        "extras": {
+          "facade_material": false,
+          "num_floors": false,
+          "places": false,
+          "roof_shape": false,
+          "street_names": false
+        },
+        "green": {
+          "forest_source": "land_cover",
+          "land_cover_level": 8
+        },
+        "heights": {
+          "clearance_light_m": 2.5,
+          "clearance_rail_m": 6.0,
+          "clearance_road_m": 5.0,
+          "deck_thickness_m": 1.5,
+          "grade_light": 0.08,
+          "grade_motorway": 0.05,
+          "grade_motorway_link": 0.07,
+          "grade_rail": 0.035,
+          "grade_road": 0.08,
+          "grade_steps": 0.5,
+          "grade_trunk_primary": 0.06,
+          "height_per_level_m": 6.5,
+          "light_deck_thickness_m": 0.6,
+          "low_bridge_m": 3.0,
+          "open_depth_per_level_m": 6.5,
+          "portal_depth_m": 6.5,
+          "reach_m": 1400.0,
+          "tunnel_depth_per_level_m": 8.0
+        },
+        "output": {
+          "join": false,
+          "keep_tiles": false
+        },
+        "segments": {
+          "rail_classes": "all",
+          "road_classes": "all"
+        },
+        "tiles": {
+          "chunk": 8,
+          "margin_m": 3000.0,
+          "mode": "point",
+          "size_m": 1000.0
+        },
+        "tolerance_m": {
+          "buildings": 1.0,
+          "green": 0.0,
+          "land_use": 2.0,
+          "segments": 2.0,
+          "water": 0.5
+        },
+        "unit_m": 0.1,
+        "walls": {
+          "city_wall_m": 6.0,
+          "retaining_wall_m": 1.0,
+          "tolerance_m": 0.5,
+          "wall_m": 2.0
+        },
+        "zstd_level": 19
+      },
+      "source": "not stated"
+    },
+    "shipped": {
+      "header": {
+        "block_m": 2000.0,
+        "buildings": {
+          "class_height_m": {
+            "apartments": 15.0,
+            "church": 15.0,
+            "commercial": 12.0,
+            "detached": 6.0,
+            "garage": 3.0,
+            "house": 6.0,
+            "industrial": 8.0,
+            "office": 20.0,
+            "residential": 9.0,
+            "retail": 12.0,
+            "roof": 3.0,
+            "school": 10.0,
+            "shed": 3.0,
+            "warehouse": 8.0
+          },
+          "fallback_height_m": 6.0,
+          "floor_height_m": 3.0,
+          "min_area_m2": 10.0,
+          "min_hole_area_m2": 20.0
+        },
+        "green": {
+          "forest_source": "land_cover",
+          "land_cover_level": 8
+        },
+        "heights": {
+          "clearance_light_m": 2.5,
+          "clearance_rail_m": 6.0,
+          "clearance_road_m": 5.0,
+          "deck_thickness_m": 1.5,
+          "grade_light": 0.08,
+          "grade_motorway": 0.05,
+          "grade_motorway_link": 0.07,
+          "grade_rail": 0.035,
+          "grade_road": 0.08,
+          "grade_steps": 0.5,
+          "grade_trunk_primary": 0.06,
+          "height_per_level_m": 6.5,
+          "light_deck_thickness_m": 0.6,
+          "low_bridge_m": 3.0,
+          "open_depth_per_level_m": 6.5,
+          "portal_depth_m": 6.5,
+          "reach_m": 1400.0,
+          "tunnel_depth_per_level_m": 8.0
+        },
+        "segments": {
+          "rail_classes": [
+            "unknown",
+            "standard_gauge",
+            "narrow_gauge",
+            "subway",
+            "light_rail",
+            "monorail",
+            "tram",
+            "funicular"
+          ],
+          "road_classes": [
+            "unknown",
+            "motorway",
+            "trunk",
+            "primary",
+            "secondary",
+            "tertiary",
+            "residential",
+            "living_street",
+            "unclassified",
+            "service",
+            "pedestrian",
+            "footway",
+            "steps",
+            "path",
+            "track",
+            "cycleway",
+            "bridleway"
+          ]
+        },
+        "tolerance_m": {
+          "buildings": 0.3,
+          "green": 2.0,
+          "land_use": 2.0,
+          "segments": 1.0,
+          "water": 1.0
+        },
+        "unit_m": 0.1,
+        "walls": {
+          "city_wall_m": 6.0,
+          "retaining_wall_m": 1.0,
+          "tolerance_m": 0.5,
+          "wall_m": 2.0
+        },
+        "zstd_level": 19
+      },
+      "report": {
+        "block_m": 2000.0,
+        "buildings": {
+          "class_height_m": {
+            "apartments": 15.0,
+            "church": 15.0,
+            "commercial": 12.0,
+            "detached": 6.0,
+            "garage": 3.0,
+            "house": 6.0,
+            "industrial": 8.0,
+            "office": 20.0,
+            "residential": 9.0,
+            "retail": 12.0,
+            "roof": 3.0,
+            "school": 10.0,
+            "shed": 3.0,
+            "warehouse": 8.0
+          },
+          "fallback_height_m": 6.0,
+          "floor_height_m": 3.0,
+          "min_area_m2": 10.0,
+          "min_hole_area_m2": 20.0
+        },
+        "extras": {
+          "facade_material": false,
+          "num_floors": false,
+          "places": false,
+          "roof_shape": false,
+          "street_names": false
+        },
+        "green": {
+          "forest_source": "land_cover",
+          "land_cover_level": 8
+        },
+        "heights": {
+          "clearance_light_m": 2.5,
+          "clearance_rail_m": 6.0,
+          "clearance_road_m": 5.0,
+          "deck_thickness_m": 1.5,
+          "grade_light": 0.08,
+          "grade_motorway": 0.05,
+          "grade_motorway_link": 0.07,
+          "grade_rail": 0.035,
+          "grade_road": 0.08,
+          "grade_steps": 0.5,
+          "grade_trunk_primary": 0.06,
+          "height_per_level_m": 6.5,
+          "light_deck_thickness_m": 0.6,
+          "low_bridge_m": 3.0,
+          "open_depth_per_level_m": 6.5,
+          "portal_depth_m": 6.5,
+          "reach_m": 1400.0,
+          "tunnel_depth_per_level_m": 8.0
+        },
+        "output": {
+          "join": false,
+          "keep_tiles": false
+        },
+        "segments": {
+          "rail_classes": [
+            "unknown",
+            "standard_gauge",
+            "narrow_gauge",
+            "subway",
+            "light_rail",
+            "monorail",
+            "tram",
+            "funicular"
+          ],
+          "road_classes": [
+            "unknown",
+            "motorway",
+            "trunk",
+            "primary",
+            "secondary",
+            "tertiary",
+            "residential",
+            "living_street",
+            "unclassified",
+            "service",
+            "pedestrian",
+            "footway",
+            "steps",
+            "path",
+            "track",
+            "cycleway",
+            "bridleway"
+          ]
+        },
+        "tiles": {
+          "chunk": 8,
+          "margin_m": 3000.0,
+          "mode": "point",
+          "size_m": 1000.0
+        },
+        "tolerance_m": {
+          "buildings": 0.3,
+          "green": 2.0,
+          "land_use": 2.0,
+          "segments": 1.0,
+          "water": 1.0
+        },
+        "unit_m": 0.1,
+        "walls": {
+          "city_wall_m": 6.0,
+          "retaining_wall_m": 1.0,
+          "tolerance_m": 0.5,
+          "wall_m": 2.0
+        },
+        "zstd_level": 19
+      },
+      "source": "not published yet"
+    }
+  },
+  "fetch": {
+    "every": {
+      "manifest": {
+        "download": {
+          "batch_mib": 1024,
+          "footers_at_a_time": 64,
+          "groups_at_a_time": 1,
+          "region": "eu-west-1",
+          "sort_memory_mb": 128,
+          "sort_memory_retry_mb": 128
+        },
+        "retries": {
+          "catalog_retries": 0,
+          "client_attempts": 1,
+          "pauses_s": [],
+          "type_retries": 0
+        },
+        "timeouts": {
+          "catalog_s": 0.5,
+          "s3_connect_s": 5,
+          "s3_request_s": 7.25
+        },
+        "types": {
+          "extra": [
+            "place",
+            "connector",
+            "building_part"
+          ]
+        }
+      }
+    },
+    "least": {
+      "manifest": {
+        "download": {
+          "batch_mib": 32,
+          "footers_at_a_time": 12,
+          "groups_at_a_time": 8,
+          "region": "us-west-2",
+          "sort_memory_mb": 384,
+          "sort_memory_retry_mb": 768
+        },
+        "retries": {
+          "catalog_retries": 3,
+          "client_attempts": 10,
+          "pauses_s": [
+            10,
+            30,
+            90
+          ],
+          "type_retries": 3
+        },
+        "timeouts": {
+          "catalog_s": 60,
+          "s3_connect_s": 0,
+          "s3_request_s": 0
+        },
+        "types": {
+          "extra": []
+        }
+      }
+    },
+    "shipped": {
+      "manifest": {
+        "download": {
+          "batch_mib": 32,
+          "footers_at_a_time": 12,
+          "groups_at_a_time": 8,
+          "region": "us-west-2",
+          "sort_memory_mb": 384,
+          "sort_memory_retry_mb": 768
+        },
+        "retries": {
+          "catalog_retries": 3,
+          "client_attempts": 10,
+          "pauses_s": [
+            10,
+            30,
+            90
+          ],
+          "type_retries": 3
+        },
+        "timeouts": {
+          "catalog_s": 60,
+          "s3_connect_s": 0,
+          "s3_request_s": 0
+        },
+        "types": {
+          "extra": []
+        }
+      }
+    }
+  },
+  "terrain": {
+    "every": {
+      "header": {
+        "block_m": 1000.0,
+        "cell_m": 10.0,
+        "height_unit_m": 1.0,
+        "zstd_level": 1
+      },
+      "manifest": {
+        "grid": {
+          "block_m": 1000,
+          "cell_m": 10,
+          "height_unit_m": 1,
+          "zstd_level": 1
+        },
+        "providers": [
+          {
+            "boxes": [
+              [
+                -180,
+                -85,
+                0,
+                85.5
+              ],
+              [
+                0,
+                -10,
+                20,
+                10
+              ]
+            ],
+            "coverage_index": "http://127.0.0.1/index",
+            "max_zoom": 15,
+            "min_zoom": 13,
+            "name": "mapterhorn",
+            "url": "http://127.0.0.1/{z}/{x}/{y}.webp",
+            "version": "http://127.0.0.1/version",
+            "zoom": 14
+          },
+          {
+            "boxes": [
+              [
+                122,
+                20,
+                154,
+                46
+              ]
+            ],
+            "levels": [
+              {
+                "layer": "dem_png",
+                "source": "gsi-dem10b",
+                "zoom": 14
+              }
+            ],
+            "name": "gsi",
+            "url": "http://127.0.0.1/{layer}/{z}/{x}/{y}.png"
+          }
+        ],
+        "requests": {
+          "at_a_time": 32,
+          "timeout_s": 0.5
+        }
+      }
+    },
+    "shipped": {
+      "header": {
+        "block_m": 2000.0,
+        "cell_m": 5.0,
+        "height_unit_m": 0.1,
+        "zstd_level": 19
+      },
+      "manifest": {
+        "grid": {
+          "block_m": 2000.0,
+          "cell_m": 5.0,
+          "height_unit_m": 0.1,
+          "zstd_level": 19
+        },
+        "providers": [
+          {
+            "boxes": [
+              [
+                122.0,
+                20.0,
+                154.0,
+                46.0
+              ]
+            ],
+            "levels": [
+              {
+                "layer": "dem1a_png",
+                "source": "gsi-dem1a",
+                "zoom": 17
+              },
+              {
+                "layer": "dem5a_png",
+                "source": "gsi-dem5a",
+                "zoom": 15
+              },
+              {
+                "layer": "dem5b_png",
+                "source": "gsi-dem5b",
+                "zoom": 15
+              },
+              {
+                "layer": "dem5c_png",
+                "source": "gsi-dem5c",
+                "zoom": 15
+              },
+              {
+                "layer": "dem_png",
+                "source": "gsi-dem10b",
+                "zoom": 14
+              }
+            ],
+            "name": "gsi",
+            "url": "https://cyberjapandata.gsi.go.jp/xyz/{layer}/{z}/{x}/{y}.png"
+          },
+          {
+            "boxes": [
+              [
+                -180.0,
+                -85.0511,
+                180.0,
+                85.0511
+              ]
+            ],
+            "coverage_index": "https://download.mapterhorn.com/coverage-index.pmtiles",
+            "max_zoom": 16,
+            "min_zoom": 12,
+            "name": "mapterhorn",
+            "url": "https://tiles.mapterhorn.com/{z}/{x}/{y}.webp",
+            "version": "https://download.mapterhorn.com/download_urls.json"
+          }
+        ],
+        "requests": {
+          "at_a_time": 4,
+          "timeout_s": 60
+        }
+      }
+    }
+  }
+}

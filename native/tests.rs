@@ -1,12 +1,19 @@
 use super::*;
 
-fn settings_fixture() -> Value {
-    toml::from_str(include_str!("../bake.toml")).unwrap()
+fn settings_fixture() -> settings::Bake {
+    settings::shipped().unwrap()
+}
+
+/// The shipped bake settings file with `[section] key` set to `value`.
+fn settings_file(section: &str, key: &str, value: Value) -> Result<Value> {
+    let mut file: Value = toml::from_str(include_str!("../bake.toml"))?;
+    file[section][key] = value;
+    Ok(file)
 }
 
 #[test]
 fn projection_sample() -> Result<()> {
-    let g = Grid::new([137.64, 36.26], None, &settings_fixture())?;
+    let g = Grid::new([137.64, 36.26], None, 1000., 0.1)?;
     assert_eq!(g.forward(g.anchor), [0., 0.]);
     assert_eq!(
         g.bbox([-1000., -1000., 0., 0.]),
@@ -23,7 +30,7 @@ fn projection_sample() -> Result<()> {
 #[test]
 fn strips_and_signed_grid() -> Result<()> {
     let mut s = settings_fixture();
-    s["tiles"]["mode"] = json!("grid");
+    s.tiles.mode = settings::Mode::Grid;
     let sets = grids(&json!({"tiles":[[-71,3,-2],[4,0,1],[4,0,1]]}), &s)?;
     assert_eq!(sets.len(), 2);
     assert_eq!(sets[0].0.anchor, [-70.5, 0.]);
@@ -39,9 +46,7 @@ fn strips_and_signed_grid() -> Result<()> {
 #[test]
 fn read_box_reaches_the_north_edge_of_a_wide_chunk() -> Result<()> {
     // 8 x 8 tiles of 4 km, 32 km wide and centred on the meridian of strip 8, at 47° N
-    let mut s = settings_fixture();
-    s["tiles"]["size_m"] = json!(4000.);
-    let g = Grid::new([8.5, 0.], Some(8), &s)?;
+    let g = Grid::new([8.5, 0.], Some(8), 4000., 0.1)?;
     let j0 = (g.forward([8.5, 47.])[1] / 4000.).floor() as i32 - 4;
     let (lo, hi) = ([-4, j0], [3, j0 + 7]);
     let corners = g.bbox(g.extent(lo, hi, 10.));
@@ -157,7 +162,7 @@ fn raw_file(path: &Path, ty: &str, groups: &[Vec<BoxedRow>], line: &[u8]) -> Res
 fn rows_are_taken_by_their_box() -> Result<()> {
     let tmp = pipeline::Stage::new(Path::new("target"), "rows-by-box")?;
     let s = settings_fixture();
-    let g = Grid::new([137.64, 36.26], None, &s)?;
+    let g = Grid::new([137.64, 36.26], None, 1000., 0.1)?;
     let mut line = vec![1, 2, 0, 0, 0, 2, 0, 0, 0];
     for x in [400., 600.] {
         line.extend(g.inverse([x, 500.]).into_iter().flat_map(f64::to_le_bytes));
@@ -274,7 +279,7 @@ fn segment() -> Row {
 
 #[test]
 fn cuts_keep_original_vertex_and_find_remote_anchor() -> Result<()> {
-    let g = Grid::new([0., 0.], None, &settings_fixture())?;
+    let g = Grid::new([0., 0.], None, 1000., 0.1)?;
     let mut tiles = Tiles::from([([-1, 0], vec![]), ([0, 0], vec![])]);
     lines::cut(&mut tiles, &g, segment(), &[0., 1., 2.]);
     assert_eq!(tiles[&[-1, 0]][0].cuts, [0, 2]);
@@ -290,7 +295,7 @@ fn cuts_keep_original_vertex_and_find_remote_anchor() -> Result<()> {
 }
 
 fn city_header() -> Value {
-    let g = Grid::new([0., 0.], None, &settings_fixture()).unwrap();
+    let g = Grid::new([0., 0.], None, 1000., 0.1).unwrap();
     json!({"system": g.system(), "extent_m": [0,0,1000,1000], "unit_m": g.unit,
         "block_m": 1000, "block_min": [0,0], "blocks_x": 1})
 }
@@ -384,16 +389,85 @@ fn cancellation_and_invalid_arguments() -> Result<()> {
     Ok(())
 }
 
+/// Every command with every flag: one the command does not read is refused as a usage error
+/// that names both, even where it repeats its default, and every other is taken.
+#[test]
+fn a_flag_a_command_does_not_read_is_refused() -> Result<()> {
+    let grammar = Args::command();
+    let commands = grammar
+        .get_arguments()
+        .find(|a| a.get_id() == "command")
+        .context("no command")?
+        .get_possible_values();
+    for c in commands {
+        assert!(
+            READS.iter().any(|r| r.0 == c.get_name()),
+            "{}",
+            c.get_name()
+        );
+    }
+    let flags: Vec<_> = grammar.get_arguments().map(argument_name).collect();
+    for (command, reads) in READS {
+        for name in reads {
+            assert!(flags.iter().any(|f| f == name), "{command}: no flag {name}");
+        }
+        let mut taken = 0;
+        for a in grammar.get_arguments().filter(|a| a.get_id() != "command") {
+            let name = argument_name(a);
+            let mut argv = vec!["citybake"];
+            argv.extend(command.split(' '));
+            let default = a.get_default_values().first().and_then(|v| v.to_str());
+            let choice = a
+                .get_possible_values()
+                .first()
+                .map(|v| v.get_name().to_owned());
+            let value = choice.as_deref().or(default).unwrap_or("7");
+            if name != "NAME" {
+                argv.push(&name);
+            }
+            if a.get_action().takes_values() {
+                argv.push(value);
+            }
+            match Args::read(&argv) {
+                Ok(_) => {
+                    assert!(
+                        reads.contains(&name.as_str()) || name == "--debug",
+                        "{argv:?}"
+                    );
+                    taken += 1;
+                }
+                Err(e) => {
+                    assert!(!reads.contains(&name.as_str()), "{argv:?}: {e}");
+                    // names and --all exclude each other for every command
+                    let message = if name == "--all" && command.contains(' ') {
+                        "error: the argument '[AREAS]...' cannot be used with '--all'\n".into()
+                    } else {
+                        format!("error: {command} does not take {name}\n")
+                    };
+                    assert!(e.to_string().starts_with(&message), "{argv:?}: {e}");
+                    assert!(e.to_string().contains("Usage: citybake"), "{e}");
+                    assert_eq!((e.exit_code(), e.use_stderr()), (2, true));
+                }
+            }
+        }
+        println!(
+            "{command}: {taken} of {}",
+            grammar.get_arguments().count() - 1
+        );
+        assert_eq!(taken, reads.len() + 1, "{command}");
+    }
+    Ok(())
+}
+
 /// The workers of a bake: the flag as given, then `[run] workers`, then the built-in 4, the
 /// last two at most one per processor; out of range they are refused.
 #[test]
 fn workers_from_the_flag_the_settings_and_the_built_in_value() -> Result<()> {
     let processors = std::thread::available_parallelism()?.get();
-    let settings = |run: Value| -> Result<Value> {
-        let mut s = settings_fixture();
-        s["run"] = run;
-        validate_settings(&mut s)?;
-        Ok(s)
+    let settings = |run: Value| -> Result<settings::Bake> {
+        let mut file: Value = toml::from_str(include_str!("../bake.toml"))?;
+        file["run"] = run;
+        settings::bake(file)
     };
     let two = settings(json!({"workers": 2}))?;
     assert_eq!(bake_workers(None, &two), 2.min(processors));
@@ -403,7 +477,7 @@ fn workers_from_the_flag_the_settings_and_the_built_in_value() -> Result<()> {
     assert_eq!(bake_workers(None, &most), 64.min(processors));
     for left_out in [Value::Null, json!({})] {
         let s = settings(left_out)?;
-        assert_eq!(s["run"]["workers"], 4);
+        assert_eq!(s.run.workers, 4);
         assert_eq!(bake_workers(None, &s), 4.min(processors));
         assert_eq!(bake_workers(Some(1), &s), 1);
     }
@@ -431,10 +505,10 @@ fn workers_from_the_flag_the_settings_and_the_built_in_value() -> Result<()> {
 
 #[test]
 fn settings_validate_defaults_and_reject_invalid_modes() -> Result<()> {
-    let mut minimal =
-        json!({"tolerance_m":{"buildings":0.3,"segments":1.0,"green":2.0,"water":1.0}});
-    validate_settings(&mut minimal)?;
-    assert_eq!(minimal["buildings"]["class_height_m"], json!({}));
+    let minimal = settings::bake(
+        json!({"tolerance_m":{"buildings":0.3,"segments":1.0,"green":2.0,"water":1.0}}),
+    )?;
+    assert!(minimal.buildings.class_height_m.is_empty());
     assert_eq!(
         pipeline::header_settings(&minimal)["segments"]["road_classes"],
         "all"
@@ -447,10 +521,33 @@ fn settings_validate_defaults_and_reject_invalid_modes() -> Result<()> {
         ("format", "unit_m", json!(-1.0)),
         ("heights", "reach_m", json!(2400.)),
         ("walls", "unused", json!(2.)),
+        // sections that passed over a key they do not know
+        ("format", "unit", json!(0.1)),
+        ("buildings", "level_height", json!(3.)),
+        ("segments", "roads", json!(["footway"])),
+        ("tool", "url", json!("https://example.org")),
+        // a section the program does not know
+        ("tile", "mode", json!("grid")),
     ] {
-        let mut invalid = settings_fixture();
-        invalid[section][k] = v;
-        assert!(validate_settings(&mut invalid).is_err(), "{section}.{k}");
+        let e = settings::bake(settings_file(section, k, v)?)
+            .err()
+            .with_context(|| format!("{section}.{k} accepted"))?;
+        println!("{section}.{k}: {e:#}");
+    }
+    Ok(())
+}
+
+/// The keys of `[extras]` are the names the files and the reader know, in their order.
+#[test]
+fn extras_settings_name_the_fields_of_the_file() -> Result<()> {
+    let extras = settings_fixture().extras;
+    assert_eq!(
+        extras.fields().map(|(name, _)| name),
+        worldmaps_reader::extras::FIELDS
+    );
+    for name in worldmaps_reader::extras::FIELDS {
+        let s = settings::bake(settings_file("extras", name, json!(true))?)?;
+        assert_eq!(s.extras.on().collect::<Vec<_>>(), [name]);
     }
     Ok(())
 }
@@ -458,7 +555,7 @@ fn settings_validate_defaults_and_reject_invalid_modes() -> Result<()> {
 #[test]
 fn set_report_tracks_features_across_chunks() -> Result<()> {
     let s = settings_fixture();
-    let g = Grid::new([137.64, 36.26], None, &s)?;
+    let g = Grid::new([137.64, 36.26], None, 1000., 0.1)?;
     let mut set = report::Set::default();
     set.workers = 2;
     for i in 0..3 {
@@ -474,8 +571,8 @@ fn set_report_tracks_features_across_chunks() -> Result<()> {
         }
         set.chunk(stats, &Tiles::from([([i, 0], rows)]), &g, &s, 0.)?;
     }
-    let mut r = json!({"rows":{"segments":2},"tiles":3,"settings":s});
-    set.finish(&mut r, &[2], &g, 3.);
+    let mut r = json!({"rows":{"segments":2},"tiles":3});
+    set.finish(&mut r, &[2], &g, &s, 3.);
     assert!(r["estimate"]["key"].is_null());
     assert_eq!(r["estimate"]["tiles"], 3);
     // three chunks of one tile, 49 km² with the margin, two at once

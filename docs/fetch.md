@@ -38,7 +38,7 @@ these files is in [bake.md](bake.md).
   four sides of `bbox`, the geometry as plain WKB (`ST_AsWKB`, in DuckDB's core; no spatial
   extension), a JSON text copy of each nested column the bake reads, the rows ordered by
   place and then id, written with `COPY` in row groups of 16 384 rows (`ROW_GROUP_SIZE` of
-  the `COPY` in `fetch` of `native/acquire.rs`), zstd. The work file is removed after the type. DuckDB sorts beyond memory in its spill
+  the `COPY` in `native/acquire.rs`), zstd. The work file is removed after the type. DuckDB sorts beyond memory in its spill
   folder.
 - **Files left out by the catalogue's boxes** (`file_boxes`). The footers of a whole release
   take much more than those of the files an area needs: 872.8 MB in 961 files for the ten
@@ -116,13 +116,33 @@ these files is in [bake.md](bake.md).
   from the files' own metadata; the stored plan (`plans/<type>.txt`) lists the files, the
   footers read and left out, per file the row groups fetched, and the total.
 - **No partial result.** Each area is written into `data/raw/<area>/.<release>.partial/`
-  and renamed to `<release>/` when every type and the manifest are written; on any error
-  every partial folder of the run and the work folder are removed. An existing release
+  and renamed to `<release>/` when every type and the manifest are written. An existing release
   folder is kept unless `--force` is given (see the cover rule above). The fetch holds `data/raw/<area>/.<release>.lock` while it writes;
-  a second fetch of the area stops naming the release folder, and a partial folder left by
-  a killed fetch is removed before the next one stages. Its shared scan and DuckDB's spill
+  a second fetch of the area stops naming the release folder. Its shared scan and DuckDB's spill
   files go into `.work/` inside the first area's partial folder and are removed before the
   folder is renamed.
+- **A broken fetch is continued.** A type written whole stays in the partial folder when the
+  fetch then fails, is cancelled or is killed. `.fetch/` in the partial folder records it:
+  `fetch.json`, written first, says what the fetch is for (release, source, box, region, the
+  SHA-256 of each wanted type's SQL file and the tool), and `<type>.json`, written after the
+  type's file and its plan, holds the type's entry of the manifest (rows, size, SHA-256). Each
+  record is written under a temporary name and renamed. After an error or a cancellation the
+  unfinished type and `.work/` are removed (`tidy` of `native/acquire.rs`), and the error names
+  the type that failed, the partial folder, its finished types and their size; with no type
+  finished the folder is removed. The next fetch of the area opens the partial folder under
+  the same lock (`resume`): when `fetch.json` is what it would write itself, it takes over every
+  type whose file has the recorded SHA-256 and removes the rest; otherwise it removes
+  everything. A type is then read for the areas of the run that still lack it, and the bucket is
+  asked for nothing of a type that every area has. That changes neither the rows of an area
+  nor their order, since its own SQL statement filters by its box and orders by place and id,
+  and an id occurs once in a type (counted on the raw files of the five test areas, ten types
+  each). The manifest names the types taken over (`run.taken_over`); its seconds and bytes are
+  those of the last run alone. The records leave the folder before it is renamed.
+- **What is not continued.** `--force` starts from nothing, and when it breaks over a complete
+  fetch, which stays, its partial folder is removed. A fetch removes the partial folders of
+  other releases in the area's folder, and its own release's when the release is already
+  complete, unless another process holds their lock (`clear`). A type is never continued in
+  its middle.
 - **Retries** (`native/web.rs`), in two layers. Each ranged request is tried up to
   `client_attempts` times (10), 0.1 s apart. When it still fails with a network error, it
   runs again after a pause (`pauses_s`: 10, 30, 90 s; the last pause repeats), up to

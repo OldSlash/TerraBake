@@ -16,7 +16,6 @@
 use super::py_path;
 use anyhow::{Context, Result, anyhow};
 use citybake_native::{Args, run};
-use clap::Parser;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -82,7 +81,7 @@ fn is_dumped(name: &str) -> bool {
 
 /// The canonical dump of a city or terrain file, as `citybake dump` prints it.
 fn dump(path: &Path) -> Result<String> {
-    let args = Args::try_parse_from([
+    let args = Args::read([
         OsString::from("citybake"),
         OsString::from("dump"),
         path.as_os_str().to_owned(),
