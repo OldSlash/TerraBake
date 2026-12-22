@@ -10,8 +10,9 @@ const BASIS: &str = "Osaka, 100 km², four chunks, 2026-12-22, release build on 
 /// the tiles widened by the margin, the network the segments read.
 const TILES_SECONDS: f64 = 0.0671;
 const NETWORK_SECONDS: f64 = 0.0121;
-const TILES_BYTES: f64 = 3.36e6;
-const NETWORK_BYTES: f64 = 0.5e6;
+/// The memory of a chunk by the same two areas, fitted on its peak, which its network sets.
+const TILES_BYTES: f64 = 0.34e6;
+const NETWORK_BYTES: f64 = 0.77e6;
 /// The memory of the process beside its chunks.
 const PROCESS_BYTES: f64 = 120e6;
 /// The part of the time that more workers do not shorten.
@@ -170,8 +171,8 @@ mod tests {
         let g = Grid::new([139.7528, 35.6852], None, 1000., 0.1)?;
         let mut bake = Bake::default();
         let chunk = bake.add(&g, [[0, 0], [7, 7]], 64, 3000.);
-        near(chunk.bytes, 3.36e6 * 64. + 0.5e6 * 196.);
-        assert_eq!(format!("{:.2}", chunk.bytes / 1e9), "0.31");
+        near(chunk.bytes, 0.34e6 * 64. + 0.77e6 * 196.);
+        assert_eq!(format!("{:.2}", chunk.bytes / 1e9), "0.17");
         near(chunk.seconds, 0.0671 * 64. + 0.0121 * 196.);
         Ok(())
     }
@@ -186,12 +187,12 @@ mod tests {
             bake.peak_bytes(4) - bake.peak_bytes(1),
             3. * bake.chunk_bytes,
         );
-        // the design's table: 12.6, 7.4 and 4.8 s; 264, 409 and 698 MB
+        // the design's table: 12.6, 7.4 and 4.8 s; 221, 323 and 526 MB
         let table = [1, 2, 4].map(|w| {
             let (t, m) = (bake.seconds(w), bake.peak_bytes(w));
             (format!("{t:.1}"), (m / 1e6).floor())
         });
-        let want = [("12.6", 264.), ("7.4", 409.), ("4.8", 698.)];
+        let want = [("12.6", 221.), ("7.4", 323.), ("4.8", 526.)];
         assert_eq!(table, want.map(|(t, m)| (t.to_owned(), m)));
         // more workers than chunks change nothing
         near(bake.seconds(8), bake.seconds(4));
@@ -209,7 +210,7 @@ mod tests {
         assert!(tokyo.starts_with("citybake: warning: area a: "));
         for part in [
             "100.0 km², 100 tiles in 4 chunks, 4 workers;",
-            "about 0.70 GB of memory at its peak and about 5 s, both estimates",
+            "about 0.53 GB of memory at its peak and about 5 s, both estimates",
             "Osaka, 100 km², four chunks, 2026-12-22",
             "0.03 cm per km at 5.0 km from the central meridian",
         ] {

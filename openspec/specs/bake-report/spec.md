@@ -233,7 +233,7 @@ and total time.
 #### Scenario: Estimate checked
 
 - **WHEN** the report of Tokyo's set, baked with 4 workers, is read
-- **THEN** it gives the estimate of about 0.14 GB per chunk, 0.70 GB at the peak and 5 s beside
+- **THEN** it gives the estimate of about 0.10 GB per chunk, 0.53 GB at the peak and 5 s beside
   the measured peak and time
 
 ### Requirement: Graph figures

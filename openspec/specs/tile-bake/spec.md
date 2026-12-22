@@ -209,7 +209,7 @@ distortion at the farthest edge, and SHALL then continue. No area SHALL be refus
 - **WHEN** `citybake bake tokyo` runs with the shipped settings on a machine with four
   processors or more
 - **THEN** standard error holds a warning with 100.0 km², 100 tiles in 4 chunks, 4 workers,
-  about 0.70 GB and about 5 s, both marked as estimates, and 0.03 cm per km at 5.0 km from
+  about 0.53 GB and about 5 s, both marked as estimates, and 0.03 cm per km at 5.0 km from
   the central meridian, and the bake goes on
 
 #### Scenario: Large area goes on
@@ -224,14 +224,14 @@ The estimates SHALL come from the measured bake of a test area, named in the lin
 100 km², four chunks, 2026-12-22, release build on the owner's machine). For one worker the time
 SHALL be 0.0671 s per km² of a chunk's tiles plus 0.0121 s per km² of those tiles widened by the
 margin; for W workers and C chunks, with W' the smaller of both, it SHALL be multiplied by
-0.18 + 0.82 / W'. A chunk's memory SHALL be 3.36 MB and 0.50 MB per km² of the same two areas,
+0.18 + 0.82 / W'. A chunk's memory SHALL be 0.34 MB and 0.77 MB per km² of the same two areas,
 and the peak 120 MB plus W' times the largest chunk.
 
 #### Scenario: Estimate of a chunk
 
 - **WHEN** the chunk is 8 × 8 tiles of 1 000 m and the margin 3 000 m
-- **THEN** the memory estimate of the chunk is 3.36 MB times 64 km² plus 0.50 MB times
-  196 km², about 0.31 GB
+- **THEN** the memory estimate of the chunk is 0.34 MB times 64 km² plus 0.77 MB times
+  196 km², about 0.17 GB
 
 #### Scenario: Estimate with workers
 

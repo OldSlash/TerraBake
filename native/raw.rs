@@ -1015,6 +1015,10 @@ pub fn run(
         stats: report::Chunk::default(),
         infra: None,
     };
+    // The segments first: their network, of the tiles and the margin, is the most a chunk
+    // holds, and it is gone before the rows of the other types come.
+    let mut files: Vec<_> = files.iter().collect();
+    files.sort_by_key(|(ty, _)| *ty != "segment");
     for (ty, path) in files {
         check(cancel)?;
         // The region read: the tiles,

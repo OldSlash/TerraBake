@@ -75,8 +75,10 @@ tiles cut and place features in [tiles.md](tiles.md).
   its region: its outline at points at most 100 m apart through the inverse projection,
   `border` of `native/acquire.rs`). Only the heights need the network beyond the tiles;
   reading buildings over the margin would read about three times the buildings for nothing
-  (196 against 64 km² for an 8 × 8 chunk, computed). Row groups whose `bbox` statistics miss
-  the box are skipped. The others are read one after the other (`run` of `native/raw.rs`):
+  (196 against 64 km² for an 8 × 8 chunk, computed). The segments are read first and their
+  network is baked before any other type is read: it is the most a chunk holds, and it is
+  released before the rows of the buildings and the other types come. Row groups whose `bbox`
+  statistics miss the box are skipped. The others are read one after the other (`run` of `native/raw.rs`):
   first a filter reads the four `bbox` columns alone and keeps the rows whose own box meets
   the chunk's, the edges included (`box_filter`); then the other columns are read for the rows
   kept, in batches of at most 4 096 rows. The `parquet` crate skips the rows left out before
