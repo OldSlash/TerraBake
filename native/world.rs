@@ -577,7 +577,7 @@ fn footers(root: &Path, web: &Web<'_>, release: &str, source: &str) -> Result<In
         let scan: acquire::Scan = if !source.contains("://") && file.is_file() {
             serde_json::from_reader(std::io::BufReader::new(fs::File::open(file)?))?
         } else {
-            let scan = acquire::scan(web, source, release, kind, &[], None)?;
+            let scan = acquire::scan(web, source, release, kind, &[], None, None)?;
             let partial = file.with_file_name(format!(
                 ".{}.partial",
                 file.file_name().unwrap().to_string_lossy()

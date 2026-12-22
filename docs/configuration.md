@@ -43,14 +43,29 @@
   `tiles.<key>` or `output.<key>`. The margin, the chunk size and the output choice go into
   a point set's `set.json` and the report, never into a tile (`header_settings` of
   `native/pipeline.rs` gives the header's form, `report_settings` the report's).
-  `citybake fetch` reads the same file (`--bake-settings`) for `[tiles]` and the unit; its
+  `citybake fetch` reads the same file (`--bake-settings`) for `[tiles]`, the unit and the
+  two fields that need the type `place` (`places`, `operating_status` of `[extras]`); its
   `--margin` replaces `margin_m` for one fetch.
-- `fetch.toml`: the retry settings of the fetch, read by `citybake fetch` (another file
+- `fetch.toml`: the settings of the fetch, read by `citybake fetch` (another file
   with `--settings`, which must then exist) and recorded in each manifest, never in a city
-  file: `[retries]` (`client_attempts`, `type_retries`, `catalog_retries`, `pauses_s`, the
-  last pause repeating when there are more retries than pauses) and `[timeouts]`
-  (`catalog_s`, `s3_connect_s`, `s3_request_s`; 0 means no limit of our own). Every key may be left out, and without the file the defaults hold; a wrong value
-  or an unknown key stops the fetch before any network access.
+  file: `[types]` (`extra`, the types fetched beside those the bake needs, any of
+  `building_part`, `connector` and `place`; none by default), `[download]`, `[retries]`
+  (`client_attempts`, `type_retries`, `catalog_retries`, `pauses_s`, the last pause repeating
+  when there are more retries than pauses) and `[timeouts]` (`catalog_s`, `s3_connect_s`,
+  `s3_request_s`; 0 means no limit of our own). `[download]` changes no row and no order:
+
+  | Key | Default | Bounds | What |
+  |---|---|---|---|
+  | `footers_at_a_time` | 12 | 1 to 64 | footers of source files requested at a time |
+  | `groups_at_a_time` | 8 | 1 to 64 | row groups requested at a time |
+  | `batch_mib` | 32 | 1 to 1024 | MiB of row groups held at a time, or one larger group |
+  | `sort_memory_mb` | 384 | 128 or more | MB of memory of the sort of a type's rows |
+  | `sort_memory_retry_mb` | 768 | not below `sort_memory_mb` | MB of its second try, when the first does not fit |
+  | `region` | `us-west-2` | lower-case letters, digits, hyphens | region of the bucket an `s3://` source names |
+
+  Every key may be left out, and without the file the defaults hold; a wrong value, named by
+  its key, or an unknown key stops the fetch before any network access
+  (`fetch_settings` of `native/web.rs`, which also judges a request of the bake panel).
 - The description of the settings, for programs (`native/panel_schema.json`): every key of
   `bake.toml`, `fetch.toml` and `terrain.toml` with its place in the file, kind (number, whole number, true or false, one of a
   list, a list of names, a table of numbers by name, text, a list of numbers, the providers),

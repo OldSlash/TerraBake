@@ -207,6 +207,92 @@ pub struct Reply {
     pub modified: Value,
     pub status: u16,
 }
+/// `[download]` of `fetch.toml`.
+#[derive(serde::Deserialize)]
+pub struct Download {
+    pub footers_at_a_time: usize,
+    pub groups_at_a_time: usize,
+    pub batch_mib: u64,
+    pub sort_memory_mb: u64,
+    pub sort_memory_retry_mb: u64,
+    pub region: String,
+}
+/// The settings of the fetch: the built-in values with those of `custom` over them, each
+/// checked and refused by its name.
+pub fn fetch_settings(custom: &Value) -> Result<Value> {
+    let mut cfg: Value = toml::from_str(include_str!("../fetch.toml"))?;
+    for (section, obj) in custom.as_object().context("invalid fetch settings")? {
+        ensure!(cfg[section].is_object(), "unknown section {section}");
+        for (k, v) in obj.as_object().context("invalid fetch section")? {
+            ensure!(!cfg[section][k].is_null(), "unknown fetch setting {k}");
+            cfg[section][k] = v.clone()
+        }
+    }
+    let r = &cfg["retries"];
+    for k in ["client_attempts", "type_retries", "catalog_retries"] {
+        ensure!(
+            r[k].as_u64()
+                .is_some_and(|i| i >= u64::from(k == "client_attempts")),
+            "invalid retries.{k}"
+        )
+    }
+    let pauses = r["pauses_s"].as_array().context("missing pauses")?;
+    ensure!(
+        !pauses.is_empty() || r["type_retries"] == 0 && r["catalog_retries"] == 0,
+        "missing pauses"
+    );
+    for v in pauses
+        .iter()
+        .chain(cfg["timeouts"].as_object().unwrap().values())
+    {
+        ensure!(
+            Duration::try_from_secs_f64(num(v)?).is_ok(),
+            "invalid timeout"
+        )
+    }
+    let d = &cfg["download"];
+    for (k, least, most) in [
+        ("footers_at_a_time", 1, Some(64)),
+        ("groups_at_a_time", 1, Some(64)),
+        ("batch_mib", 1, Some(1024)),
+        ("sort_memory_mb", 128, None),
+        ("sort_memory_retry_mb", 128, None),
+    ] {
+        let v = &d[k];
+        ensure!(
+            v.as_u64()
+                .is_some_and(|n| n >= least && most.is_none_or(|m| n <= m)),
+            "download.{k} must be a whole number {}, not {v}",
+            most.map_or(format!("of {least} or more"), |m| format!(
+                "from {least} to {m}"
+            ))
+        )
+    }
+    ensure!(
+        d["sort_memory_retry_mb"].as_u64() >= d["sort_memory_mb"].as_u64(),
+        "download.sort_memory_retry_mb ({}) must not be below sort_memory_mb ({})",
+        d["sort_memory_retry_mb"],
+        d["sort_memory_mb"]
+    );
+    ensure!(
+        d["region"].as_str().is_some_and(|s| !s.is_empty()
+            && s.bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')),
+        "download.region must be lower-case letters, digits and hyphens, not {}",
+        d["region"]
+    );
+    for v in cfg["types"]["extra"]
+        .as_array()
+        .context("types.extra must be a list of type names")?
+    {
+        ensure!(
+            v.as_str().is_some_and(|s| acquire::OPTIONAL.contains(&s)),
+            "types.extra: unknown type {v}, it takes {}",
+            acquire::OPTIONAL.join(", ")
+        )
+    }
+    Ok(cfg)
+}
 pub struct Web<'a> {
     pub cache: PathBuf,
     pub hits: AtomicU64,
@@ -215,6 +301,7 @@ pub struct Web<'a> {
     client: Client,
     runtime: tokio::runtime::Runtime,
     pub cfg: Value,
+    pub limits: Download,
     log: Mutex<Vec<Value>>,
     pub cancel: &'a AtomicBool,
 }
@@ -226,39 +313,11 @@ impl<'a> Web<'a> {
             &args.fetch_settings
         };
         let p = path.as_deref().unwrap_or(Path::new("fetch.toml"));
-        let mut cfg: Value = toml::from_str(include_str!("../fetch.toml"))?;
-        if path.is_some() || p.exists() {
-            let custom = read_toml(p)?;
-            for (section, obj) in custom.as_object().context("invalid fetch settings")? {
-                ensure!(cfg[section].is_object(), "unknown section {section}");
-                for (k, v) in obj.as_object().context("invalid fetch section")? {
-                    ensure!(!cfg[section][k].is_null(), "unknown fetch setting {k}");
-                    cfg[section][k] = v.clone()
-                }
-            }
-        }
-        let r = &cfg["retries"];
-        for k in ["client_attempts", "type_retries", "catalog_retries"] {
-            ensure!(
-                r[k].as_u64()
-                    .is_some_and(|i| i >= u64::from(k == "client_attempts")),
-                "invalid retries.{k}"
-            )
-        }
-        let pauses = r["pauses_s"].as_array().context("missing pauses")?;
-        ensure!(
-            !pauses.is_empty() || r["type_retries"] == 0 && r["catalog_retries"] == 0,
-            "missing pauses"
-        );
-        for v in pauses
-            .iter()
-            .chain(cfg["timeouts"].as_object().unwrap().values())
-        {
-            ensure!(
-                Duration::try_from_secs_f64(num(v)?).is_ok(),
-                "invalid timeout"
-            )
-        }
+        let cfg = fetch_settings(&if path.is_some() || p.exists() {
+            read_toml(p)?
+        } else {
+            json!({})
+        })?;
         // 0 means the baker's own limits, never none: a client without them waits on a
         // stalled peer for ever.
         let limit = |key: &str, own: f64| -> Result<Duration> {
@@ -283,6 +342,7 @@ impl<'a> Web<'a> {
             runtime: tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?,
+            limits: serde_json::from_value(cfg["download"].clone())?,
             cfg,
             log: Mutex::new(vec![]),
             cancel,
@@ -644,6 +704,70 @@ mod limits {
         assert_eq!(cfg["timeouts"]["s3_connect_s"], 0);
         assert_eq!(cfg["timeouts"]["s3_request_s"], 0);
         assert_eq!((CONNECT_S, WAIT_S), (30., 120.));
+        Ok(())
+    }
+
+    #[test]
+    fn download_section_left_out_gives_the_defaults() -> Result<()> {
+        let own = json!({"footers_at_a_time":12,"groups_at_a_time":8,"batch_mib":32,"sort_memory_mb":384,"sort_memory_retry_mb":768,"region":"us-west-2"});
+        for custom in [
+            json!({}),
+            json!({"download":{}}),
+            json!({"retries":{"type_retries":1}}),
+        ] {
+            let cfg = fetch_settings(&custom)?;
+            assert_eq!(cfg["download"], own, "{custom}");
+            assert_eq!(cfg["types"], json!({"extra":[]}), "{custom}");
+        }
+        // one key set leaves the others at their defaults
+        let cfg = fetch_settings(&json!({"download":{"batch_mib":64}}))?;
+        assert_eq!(cfg["download"]["batch_mib"], 64);
+        assert_eq!(cfg["download"]["groups_at_a_time"], 8);
+        Ok(())
+    }
+
+    #[test]
+    fn download_and_types_refused_by_name() -> Result<()> {
+        let accepted = [
+            ("footers_at_a_time", json!([1, 64])),
+            ("groups_at_a_time", json!([1, 64])),
+            ("batch_mib", json!([1, 1024])),
+            ("sort_memory_mb", json!([128, 768])),
+            ("sort_memory_retry_mb", json!([384, 100000])),
+            ("region", json!(["eu-north-1", "x"])),
+        ];
+        let refused = [
+            ("footers_at_a_time", json!([0, 65, -1, 1.5, "12", true])),
+            ("groups_at_a_time", json!([0, 65, -1, 1.5, "8"])),
+            ("batch_mib", json!([0, 1025, -1, 0.5, "32"])),
+            ("sort_memory_mb", json!([0, 127, -1, 200.5, "384"])),
+            ("sort_memory_retry_mb", json!([127, 383, -1, 800.5, "768"])),
+            ("region", json!(["", "US-WEST-2", "a.b", "a/b", "a b", 2])),
+        ];
+        for (key, values) in accepted {
+            for v in values.as_array().unwrap() {
+                let cfg = fetch_settings(&json!({"download":{key:v}}))
+                    .with_context(|| format!("{key} {v}"))?;
+                assert_eq!(&cfg["download"][key], v);
+            }
+        }
+        for (key, values) in refused {
+            for v in values.as_array().unwrap() {
+                let e = fetch_settings(&json!({"download":{key:v}}))
+                    .expect_err(&format!("{key} {v} accepted"));
+                let e = e.to_string();
+                assert!(e.starts_with(&format!("download.{key} ")), "{v}: {e}");
+            }
+        }
+        // the second try's memory is judged against the first's, whichever of them is set
+        let e = fetch_settings(&json!({"download":{"sort_memory_mb":1000}})).unwrap_err();
+        assert!(e.to_string().starts_with("download.sort_memory_retry_mb "));
+        for v in [json!(["building"]), json!(["sea"]), json!([1])] {
+            let e = fetch_settings(&json!({"types":{"extra":v}})).unwrap_err();
+            assert!(e.to_string().starts_with("types.extra"), "{v}: {e}");
+        }
+        assert!(fetch_settings(&json!({"types":{"extra":"place"}})).is_err());
+        assert!(fetch_settings(&json!({"download":{"threads":1}})).is_err());
         Ok(())
     }
 

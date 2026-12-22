@@ -1,7 +1,8 @@
 //! Fetches against a local HTTP server: an S3-like bucket of a generated release with range
 //! reads, ETags, a failed range and a dropped connection; the footer cache; a fetch's damaged
-//! files; the catalog; the base map; two fetches of one release; stalls cancelled through the
-//! C ABI.
+//! files; the catalog; the source files its boxes leave out, and the cases in which every
+//! footer is read; the types by need; the base map; two fetches of one release; stalls
+//! cancelled through the C ABI; the inspection.
 use anyhow::Result;
 use citybake_devkit::{
     case::{Case, native, native_error, native_json},
@@ -33,9 +34,15 @@ struct Bucket {
     /// the bytes of failed answers
     failed: AtomicUsize,
     ranges: AtomicUsize,
+    /// answer every collection of the catalogue with 503
+    busy: AtomicBool,
+    /// never answer a collection of the catalogue, and whether one was asked for
+    stall: AtomicBool,
+    stalled: AtomicBool,
 }
 
-/// An S3-like server of the files under `root`: a listing by prefix and range reads.
+/// An S3-like server of the files under `root`: a listing by prefix and range reads; beside
+/// them the release catalogue, whose collections lie in `<root>/<release>/`.
 fn bucket_server(root: PathBuf, b: Arc<Bucket>) -> Result<Server> {
     Server::start(move |r: &Request| {
         let tag = b.tag.lock().unwrap().clone();
@@ -74,6 +81,19 @@ fn bucket_server(root: PathBuf, b: Arc<Bucket>) -> Result<Server> {
             } else {
                 Reply::ok(format!("{{\"latest\": \"{RELEASE}\"}}").into_bytes())
             };
+        }
+        if r.path.ends_with("/collection.json") {
+            if b.stall.load(Ordering::SeqCst) {
+                b.stalled.store(true, Ordering::SeqCst);
+                return Reply::StallHeaders {
+                    limit: Duration::from_secs(10),
+                };
+            }
+            if b.busy.load(Ordering::SeqCst) {
+                return Reply::status(503, b"busy");
+            }
+            return fs::read(root.join(r.path.trim_start_matches('/')))
+                .map_or(Reply::status(404, b"not found"), Reply::ok);
         }
         if b.drop.swap(false, Ordering::SeqCst) {
             return Reply::Drop;
@@ -203,6 +223,8 @@ fn s3_ranges_footer_cache_and_retry() -> Result<()> {
             &data.to_string_lossy(),
             "--source",
             &source,
+            "--catalog",
+            &format!("{}/catalog", server.base),
             "--release",
             RELEASE,
             "--force",
@@ -299,7 +321,7 @@ fn catalog_drop_damage_and_force() -> Result<()> {
         "the dropped connection held the fetch"
     );
     assert_eq!(m[0]["run"]["retries"].as_array().map(Vec::len), Some(2));
-    assert_eq!(m[0]["types"].as_object().map(|t| t.len()), Some(10));
+    assert_eq!(m[0]["types"].as_object().map(|t| t.len()), Some(7));
     assert!(b.ranges.load(Ordering::SeqCst) >= 10);
     assert_eq!(
         native_json(&fetch)?,
@@ -367,8 +389,340 @@ fn catalog_drop_damage_and_force() -> Result<()> {
             .collect())
     };
     let (a, z) = (tables("again1")?, tables("again2")?);
-    assert_eq!(a.len(), 10);
+    assert_eq!(a.len(), 7);
     assert_eq!(a, z, "two fetches of one release write other Parquet bytes");
+    Ok(())
+}
+
+/// The seven types the bake reads.
+const BAKED: [&str; 7] = [
+    "building",
+    "infrastructure",
+    "land",
+    "land_cover",
+    "land_use",
+    "segment",
+    "water",
+];
+
+/// Fetch an area of the case into `<data>/raw/` with the shipped bake settings and `more`
+/// arguments; the manifest.
+fn fetch_into(c: &Case, area: &str, data: &str, source: &str, more: &[&str]) -> Result<Value> {
+    let (settings, areas, data) = (shipped(), c.s("areas"), c.s(data));
+    let mut args = vec!["fetch", area, "--release", RELEASE, "--source", source];
+    args.extend(["--areas-dir", &areas, "--data-dir", &data]);
+    if !more.contains(&"--bake-settings") {
+        args.extend(["--bake-settings", &settings]);
+    }
+    args.extend(more);
+    let m = native_json(args)?;
+    Ok(m[0].clone())
+}
+
+/// The types of a manifest in the order of their names.
+fn types(m: &Value) -> Vec<String> {
+    let mut names: Vec<String> = m["types"].as_object().unwrap().keys().cloned().collect();
+    names.sort();
+    names
+}
+
+/// The SHA-256 of an area's raw files: the same bytes are the same rows in the same order.
+fn raw_tables(c: &Case, area: &str, data: &str) -> Result<Vec<(String, String)>> {
+    Ok(hashes(&c.path(&format!("{data}/raw/{area}/{RELEASE}")))?
+        .into_iter()
+        .filter(|(k, _)| k.ends_with(".parquet"))
+        .collect())
+}
+
+/// A release in four files a type: the first far away, the second with the rich rows, the
+/// third far away, the fourth ending at 180.0002°. Fetches whose catalogue chooses the files,
+/// has no collection, has one that does not match the listed files or whose boxes do not hold
+/// them, against the fetch from the folder, which reads every footer.
+#[test]
+fn files_chosen_by_the_catalogue() -> Result<()> {
+    use citybake_devkit::release::{Rows, TYPES, collection, part_box, write_part};
+    let c = Case::new()?;
+    let rich = rich_rows(&Place::new(TOKYO));
+    let parts: [(Rows, [f64; 4]); 4] = [
+        (Rows::new(), [0.0, 0.0, 0.001, 0.001]),
+        (rich, [139.75, 35.68, 139.751, 35.681]),
+        (Rows::new(), [-71.0, 42.0, -70.9, 42.1]),
+        (Rows::new(), [179.96, 9.99, 180.0002, 10.01]),
+    ];
+    for (i, (rows, far)) in parts.iter().enumerate() {
+        let name = format!("part-{i:05}-a1.zstd.parquet");
+        write_part(&c.path("bucket"), RELEASE, &name, rows, *far, None)?;
+    }
+    c.area("demo", &anchor_text(TOKYO, 2000.0)?)?;
+    c.area("east", &anchor_text([179.97, 10.0], 1000.0)?)?;
+    let mut reference = std::collections::BTreeMap::new();
+    for area in ["demo", "east"] {
+        let m = fetch_into(&c, area, "every", &c.s("bucket"), &[])?;
+        assert!(m["box"][2].as_f64() > Some(if area == "east" { 180.0 } else { 139.7 }));
+        for name in BAKED {
+            assert!(m["types"][name]["rows"].as_u64() > Some(0), "{area} {name}");
+            let files = &m["types"][name]["source_files"];
+            assert_eq!(files["read"], 4);
+            assert_eq!(files["all_read_because"], "the source is a local folder");
+        }
+        reference.insert(area, raw_tables(&c, area, "every")?);
+    }
+    let b = Arc::new(Bucket::default());
+    let server = bucket_server(c.root().to_path_buf(), b.clone())?;
+    let source = format!("{}/bucket", server.base);
+    let catalog = format!("{}/catalog.json", server.base);
+    let once = c.path("once.toml");
+    fs::write(&once, "[retries]\npauses_s=[0]\ncatalog_retries=0\n")?;
+    let small = c.path("small.toml");
+    fs::write(
+        &small,
+        "[download]\nfooters_at_a_time=1\ngroups_at_a_time=1\nbatch_mib=1\nsort_memory_mb=128\n",
+    )?;
+    // what the catalogue does, the area, the files read, the files left out and a part of the
+    // reason why every footer was read
+    let cases = [
+        ("boxes", "demo", 2, 2, None),
+        ("limits", "demo", 2, 2, None),
+        ("ends at 180", "east", 2, 2, None),
+        (
+            "a box too few",
+            "demo",
+            4,
+            0,
+            Some("the boxes of 3 files, 4 are listed"),
+        ),
+        ("absent", "demo", 4, 0, Some("HTTP 404")),
+        ("busy", "demo", 4, 0, Some("503")),
+        ("not JSON", "demo", 4, 0, Some("another layout")),
+        ("six numbers", "demo", 4, 0, Some("another layout")),
+        (
+            "another number",
+            "demo",
+            4,
+            0,
+            Some("does not name part-00001"),
+        ),
+        ("a number twice", "demo", 4, 0, Some("names file 2 twice")),
+        (
+            "boxes of other files",
+            "demo",
+            4,
+            0,
+            Some("reaches outside its box"),
+        ),
+    ];
+    for (n, (case, area, read, left_out, reason)) in cases.into_iter().enumerate() {
+        for (name, theme) in TYPES {
+            let mut boxes: Vec<[f64; 4]> = parts
+                .iter()
+                .map(|(rows, far)| part_box(rows, name, *far))
+                .collect();
+            // the catalogue stops at 180° where the footer reaches 180.0002°
+            boxes[3][2] = 180.0;
+            if case == "boxes of other files" {
+                boxes.rotate_left(1);
+            }
+            let mut v = collection(RELEASE, name, &boxes);
+            let links = v["links"].as_array_mut().unwrap();
+            match case {
+                "another number" => links[2]["href"] = "https://catalogue.example/9/9.json".into(),
+                "a number twice" => links[2] = links[3].clone(),
+                "a box too few" => {
+                    v["extent"]["spatial"]["bbox"].as_array_mut().unwrap().pop();
+                }
+                "six numbers" => {
+                    v["extent"]["spatial"]["bbox"][1] = serde_json::json!([0, 0, 0, 1, 1, 1]);
+                }
+                _ => {}
+            }
+            let path = c.path(&format!("{RELEASE}/{theme}/{name}/collection.json"));
+            fs::create_dir_all(path.parent().unwrap())?;
+            match case {
+                "absent" => fs::remove_file(&path)?,
+                "not JSON" => fs::write(&path, "<html></html>")?,
+                _ => fs::write(&path, serde_json::to_vec(&v)?)?,
+            }
+        }
+        b.busy.store(case == "busy", Ordering::SeqCst);
+        b.footer.store(0, Ordering::SeqCst);
+        let before = server.requests().len();
+        let data = format!("data{n}");
+        let settings = if case == "limits" { &small } else { &once };
+        let settings = settings.to_string_lossy();
+        let more = ["--catalog", &catalog, "--settings", &settings];
+        let m = fetch_into(&c, area, &data, &source, &more)?;
+        assert_eq!(raw_tables(&c, area, &data)?, reference[area], "{case}");
+        for name in BAKED {
+            let t = &m["types"][name];
+            let files = &t["source_files"];
+            assert_eq!(
+                (&files["listed"], &files["read"], &files["left_out"]),
+                (&4.into(), &read.into(), &left_out.into()),
+                "{case}: {name}"
+            );
+            let plan = t["plan"].as_str().unwrap();
+            let plan = fs::read_to_string(c.path(&format!("{data}/raw/{area}/{RELEASE}/{plan}")))?;
+            assert!(
+                plan.contains(&format!(
+                    "\nfiles: 4\nfooters read: {read}, left out by the catalogue's boxes: \
+                     {left_out}\n"
+                )),
+                "{case}: {plan}"
+            );
+            match reason {
+                Some(text) => {
+                    let why = files["all_read_because"].as_str().unwrap_or("");
+                    assert!(why.contains(text), "{case}: {why}");
+                    assert!(plan.contains(why), "{case}: {plan}");
+                }
+                None => {
+                    assert!(files["all_read_because"].is_null(), "{case}: {files}");
+                    assert!(!plan.contains("every footer read"), "{case}: {plan}");
+                }
+            }
+        }
+        // no request for a file left out nor for a type that was not asked for
+        let asked: Vec<String> = server.requests()[before..]
+            .iter()
+            .map(|r| r.path.clone())
+            .collect();
+        for other in ["place", "connector", "building_part"] {
+            assert!(!asked.iter().any(|p| p.contains(&format!("type={other}/"))));
+        }
+        let far = if area == "east" {
+            "part-00001"
+        } else {
+            "part-00003"
+        };
+        for part in [far, "part-00002"] {
+            assert_eq!(
+                asked.iter().any(|p| p.contains(part)),
+                reason.is_some(),
+                "{case}: {part}"
+            );
+        }
+        let counted = m["run"]["transfer"]["footer_bytes"].as_u64();
+        assert_eq!(counted, Some(b.footer.load(Ordering::SeqCst) as u64));
+    }
+    Ok(())
+}
+
+/// The types of a fetch by need: the seven of the bake, each of the three others when
+/// `fetch.toml` names it, `place` when a field needs it; an unknown name stopped before any
+/// request; an existing fetch without a wanted type stopped and kept, one with more kept.
+#[test]
+fn types_by_need() -> Result<()> {
+    let c = demo()?;
+    let bucket = c.s("bucket");
+    let with = |more: &str| -> Vec<String> {
+        let mut v: Vec<String> = BAKED.iter().map(|s| (*s).to_owned()).collect();
+        v.extend((!more.is_empty()).then(|| more.to_owned()));
+        v.sort();
+        v
+    };
+    let stored = |data: &str| -> Result<Vec<String>> {
+        Ok(raw_tables(&c, "demo", data)?
+            .into_iter()
+            .map(|(k, _)| k.trim_end_matches(".parquet").to_owned())
+            .collect())
+    };
+    let m = fetch_into(&c, "demo", "plain", &bucket, &[])?;
+    assert_eq!(types(&m), with(""));
+    assert_eq!(stored("plain")?, with(""));
+    assert_eq!(m["settings"]["download"]["sort_memory_retry_mb"], 768);
+    for name in ["building_part", "connector", "place"] {
+        let file = c.path(&format!("{name}.toml"));
+        fs::write(&file, format!("[types]\nextra = [\"{name}\"]\n"))?;
+        let more = ["--settings", &file.to_string_lossy()];
+        let m = fetch_into(&c, "demo", name, &bucket, &more)?;
+        assert_eq!(types(&m), with(name));
+        assert_eq!(stored(name)?, with(name));
+    }
+    for field in ["places", "operating_status"] {
+        let bake = c.settings(field, &[("extras", field, true.into())])?;
+        let more = ["--bake-settings", &bake.to_string_lossy()];
+        let m = fetch_into(&c, "demo", field, &bucket, &more)?;
+        assert_eq!(types(&m), with("place"), "{field}");
+    }
+    // another name, before any request
+    let server = Server::start(|_: &Request| Reply::status(500, b""))?;
+    let file = c.path("unknown.toml");
+    fs::write(&file, "[types]\nextra = [\"connector\", \"sea\"]\n")?;
+    let e = fetch_into(
+        &c,
+        "demo",
+        "unknown",
+        &format!("{}/bucket", server.base),
+        &["--settings", &file.to_string_lossy()],
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(e.contains("types.extra") && e.contains("sea"), "{e}");
+    assert!(server.requests().is_empty());
+    // the plain fetch lacks what places need; the fetch with places has more than the bake
+    let manifest = c.path(&format!("plain/raw/demo/{RELEASE}/manifest.json"));
+    let kept = fs::read(&manifest)?;
+    let places = c.s("places.toml");
+    let e = fetch_into(&c, "demo", "plain", &bucket, &["--bake-settings", &places])
+        .unwrap_err()
+        .to_string();
+    for part in ["demo", "place", "--force"] {
+        assert!(e.contains(part), "{e}");
+    }
+    assert_eq!(fs::read(&manifest)?, kept);
+    assert_eq!(fetch_into(&c, "demo", "places", &bucket, &[])?, Value::Null);
+    let more = ["--bake-settings", &places, "--force"];
+    let m = fetch_into(&c, "demo", "plain", &bucket, &more)?;
+    assert_eq!(types(&m), with("place"));
+    Ok(())
+}
+
+/// A bake with a field of the places over a fetch without them stops, naming the area, the
+/// field and `--force`, and leaves the output as it was; with the fields off it bakes the
+/// files of a bake from a fetch that holds the places.
+#[test]
+fn places_need_their_type() -> Result<()> {
+    let c = demo()?;
+    let bucket = c.s("bucket");
+    let on = |field| ("extras", field, Value::Bool(true));
+    let places = c.settings("places", &[on("places")])?;
+    let status = c.settings("status", &[on("operating_status")])?;
+    let two = c.settings("two", &[on("places"), on("operating_status")])?;
+    fetch_into(&c, "demo", "without", &bucket, &[])?;
+    let more = ["--bake-settings", &places.to_string_lossy()];
+    fetch_into(&c, "demo", "with", &bucket, &more)?;
+    let bake = |data: &str, settings: &str| -> Vec<String> {
+        let (areas, data) = (c.s("areas"), c.s(data));
+        ["bake", "demo", "--areas-dir", &areas, "--data-dir", &data]
+            .into_iter()
+            .chain(["--settings", settings])
+            .map(str::to_owned)
+            .collect()
+    };
+    native(bake("without", &shipped()))?;
+    native(bake("with", &shipped()))?;
+    let files = |data: &str| -> Result<Vec<(String, String)>> {
+        Ok(hashes(&c.path(&format!("{data}/baked")))?
+            .into_iter()
+            .filter(|(k, _)| !k.ends_with("report.json"))
+            .collect())
+    };
+    let before = files("without")?;
+    assert!(before.iter().any(|(k, _)| k.ends_with(".city.parquet")));
+    assert_eq!(before, files("with")?);
+    for (settings, fields) in [
+        (&places, &["extras.places"][..]),
+        (&status, &["extras.operating_status"]),
+        (&two, &["extras.places", "extras.operating_status"]),
+    ] {
+        let settings = settings.to_string_lossy();
+        let e = native_error(bake("without", &settings))?;
+        for part in fields.iter().chain(&["demo", "--force"]) {
+            assert!(e.contains(part), "{part}: {e}");
+        }
+        assert_eq!(files("without")?, before);
+        native(bake("with", &settings))?;
+    }
     Ok(())
 }
 
@@ -416,7 +770,7 @@ fn basemap() -> Result<()> {
 }
 
 /// A fetch whose server stalls before its headers, or in a body, is cancelled through the C ABI
-/// and ends cancelled; a second writer is admitted meanwhile.
+/// and ends cancelled; a second writer is admitted meanwhile. So is one whose catalogue stalls.
 #[test]
 fn stalls_cancelled() -> Result<()> {
     use citybake_native::dev::{cb_cancel, cb_poll, cb_release, cb_start};
@@ -485,41 +839,131 @@ fn stalls_cancelled() -> Result<()> {
         );
         server.release();
     }
-    Ok(())
+    cancelled_in_the_catalogue()
 }
 
-/// The inspection of a fetch: its figures beside the manifest.
-#[test]
-fn inspect() -> Result<()> {
+/// A fetch cancelled while it waits for a collection of the catalogue ends cancelled: it does
+/// not go on to read every footer. Part of the test above, since the C ABI admits few jobs at
+/// a time.
+fn cancelled_in_the_catalogue() -> Result<()> {
+    use citybake_native::dev::{cb_cancel, cb_poll, cb_release, cb_start};
     let c = demo()?;
-    native([
+    let b = Arc::new(Bucket::default());
+    b.stall.store(true, Ordering::SeqCst);
+    let server = bucket_server(c.root().to_path_buf(), b.clone())?;
+    let args = [
         "fetch",
         "demo",
         "--bake-settings",
         &shipped(),
-        "--data-dir",
-        &c.s("data"),
         "--areas-dir",
         &c.s("areas"),
-        "--source",
-        &c.s("bucket"),
+        "--data-dir",
+        &c.s("data"),
         "--release",
         RELEASE,
-    ])?;
-    let out = native_json([
-        "inspect",
-        "demo",
-        "--data-dir",
-        &c.s("data"),
-        "--areas-dir",
-        &c.s("areas"),
-    ])?;
-    let path = c.path(&format!("data/raw/demo/{RELEASE}/inspection.json"));
-    let written: Value = serde_json::from_str(&fs::read_to_string(&path)?)?;
-    for k in ["geometry", "rows_per_type", "fetch", "queries"] {
-        assert!(!written[k].is_null(), "inspection without {k}");
+        "--source",
+        &format!("{}/bucket", server.base),
+        "--catalog",
+        &format!("{}/catalog.json", server.base),
+    ]
+    .join("\0");
+    // SAFETY: the buffer lives for the call.
+    let job = unsafe { cb_start(args.as_ptr(), args.len()) };
+    assert!(job != 0);
+    let until = |done: &dyn Fn() -> bool, what: &str| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !done() {
+            assert!(Instant::now() < deadline, "{what}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    until(
+        &|| b.stalled.load(Ordering::SeqCst),
+        "no collection asked for",
+    );
+    cb_cancel(job);
+    until(&|| cb_poll(job) != 0, "the job did not end");
+    assert_eq!(cb_poll(job), 3);
+    assert_eq!(cb_release(job), 1);
+    assert_eq!(b.footer.load(Ordering::SeqCst), 0, "footers read");
+    assert!(!c.path(&format!("data/raw/demo/{RELEASE}")).exists());
+    server.release();
+    Ok(())
+}
+
+/// The inspection of a fetch: its figures beside the manifest; the fetch of the default types
+/// names the three others and counts none of them, its other figures those of the fetch that
+/// holds them.
+#[test]
+fn inspect() -> Result<()> {
+    use citybake_devkit::release::{demo_rows, feature, osm};
+    let c = Case::new()?;
+    let p = Place::new(TOKYO);
+    let mut rows = demo_rows(&p);
+    let part = serde_json::json!({"building_id": "b-osm-1", "sources": osm("w2@1")});
+    rows.insert(
+        "building_part",
+        vec![feature("part", p.rect(100.0, 100.0, 110.0, 110.0), part)],
+    );
+    let node = serde_json::json!({"sources": osm("n1@1")});
+    rows.insert(
+        "connector",
+        vec![feature("v1", p.point(-300.0, 1500.0), node)],
+    );
+    c.release(&rows)?;
+    c.area("demo", &anchor_text(TOKYO, 2000.0)?)?;
+    let all = c.path("all.toml");
+    fs::write(
+        &all,
+        "[types]\nextra = [\"place\", \"connector\", \"building_part\"]\n",
+    )?;
+    let all = all.to_string_lossy();
+    let mut written = vec![];
+    for (data, more) in [("full", &["--settings", &all][..]), ("default", &[])] {
+        fetch_into(&c, "demo", data, &c.s("bucket"), more)?;
+        let (data_dir, areas) = (c.s(data), c.s("areas"));
+        let out = native_json([
+            "inspect",
+            "demo",
+            "--data-dir",
+            &data_dir,
+            "--areas-dir",
+            &areas,
+        ])?;
+        assert!(out.is_array());
+        let path = c.path(&format!("{data}/raw/demo/{RELEASE}/inspection.json"));
+        let v: Value = serde_json::from_str(&fs::read_to_string(&path)?)?;
+        for k in ["geometry", "rows_per_type", "fetch", "queries"] {
+            assert!(!v[k].is_null(), "inspection without {k}");
+        }
+        assert_eq!(v["rows_per_type"]["building"], 7);
+        written.push(v);
     }
-    assert_eq!(written["rows_per_type"]["building"], 7);
-    assert!(out.is_array());
+    let (mut full, default) = (written.remove(0), written.remove(0));
+    let others = ["building_part", "connector", "place"];
+    assert!(full["types_not_fetched"].is_null());
+    assert_eq!(default["types_not_fetched"], serde_json::json!(others));
+    // what the default fetch leaves out, and nothing else
+    let removed = |v: &mut Value, key: &str| {
+        assert!(v.as_object_mut().unwrap().remove(key).is_some(), "{key}");
+    };
+    for name in others {
+        removed(&mut full["rows_per_type"], name);
+    }
+    for name in ["building_part_counts", "place_category"] {
+        removed(&mut full["queries"], name);
+    }
+    for name in ["source_licence", "source_dataset"] {
+        let rows = full["queries"][name].as_array_mut().unwrap();
+        let count = rows.len();
+        rows.retain(|r| !others.contains(&r[0].as_str().unwrap()));
+        assert!(rows.len() < count, "{name}: no row of the three types");
+    }
+    assert_eq!(full["rows_per_type"], default["rows_per_type"]);
+    assert_eq!(full["queries"], default["queries"]);
+    assert_eq!(full["geometry"], default["geometry"]);
+    assert_eq!(full["infrastructure"], default["infrastructure"]);
+    assert!(!full["range_measure"].is_null() && default["range_measure"].is_null());
     Ok(())
 }

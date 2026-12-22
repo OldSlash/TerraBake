@@ -69,10 +69,15 @@ and the [regional API](native.md#interactive-world-api).
   `catalog.json` naming it, and every fetch of the run takes the plan's release, so a
   release that appears during a run of days is not taken.
 - **The footers.** The cold estimate includes every serialized footer of the ten types
-  and the selected row groups. Remote plans and fetches recheck object identity. They
+  and the selected row groups. It is an upper bound of what a run downloads: a fetch of the
+  run takes only the types its bake settings need ([fetch.md](fetch.md)) and finds the
+  footers the plan read in the cache. A run's fetch has no collections beside the plan's own
+  `catalog.json`, so it goes through every footer of its types, those in the cache without a
+  download. Remote plans and fetches recheck object identity. They
   can reuse verified metadata in `data/world/source-footers/` across pieces. The
   `transfer` report counts footer body bytes, group body bytes and cache hits.
-  Historical figures below predate metadata reuse. See the [transfer measurements](
+  The figures measured below were taken with all ten types fetched and without metadata
+  reuse. See the [transfer measurements](
   reports/game-map-data.md) for cache lifetime, suffix reads and retry accounting.
 - **Pieces.** The tiles are put in blocks of `[pieces] block_deg` (10°) by the longitude and
   latitude of their centre. A block whose download is over the limit is halved along its

@@ -30,10 +30,10 @@ test('verification depth changes work, preserves bytes and always catches stored
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
   const area = data => ['demo', '--areas-dir', join(fixture, 'areas'), '--data-dir', data]
   const args = area(dir)
-  await run('fetch', ...args, '--source', join(fixture, 'point'), '--release', '2099-01-01.0')
-  await assert.rejects(run('inspect', ...args, '--verify', 'crc'), /--verify requires/)
   const settings = join(dir, 'extras.toml')
   writeFileSync(settings, readFileSync('bake.toml', 'utf8').replace('places = false', 'places = true'))
+  await run('fetch', ...args, '--source', join(fixture, 'point'), '--release', '2099-01-01.0', '--bake-settings', settings)
+  await assert.rejects(run('inspect', ...args, '--verify', 'crc'), /--verify requires/)
   args.push('--settings', settings)
   const root = join(dir, 'published')
   const publish = (id, ...flags) => run('publish', root, id, '--area', ...args, ...flags)
@@ -93,7 +93,7 @@ test('verification depth changes work, preserves bytes and always catches stored
   const otherArgs = area(other)
   const source = resolve(dir, 'source')
   cpSync(join(fixture, 'point', '2099-01-01.0'), join(source, '2099-01-02.0'), { recursive: true })
-  await run('fetch', ...otherArgs, '--source', source, '--release', '2099-01-02.0')
+  await run('fetch', ...otherArgs, '--source', source, '--release', '2099-01-02.0', '--bake-settings', settings)
   await run('bake', ...otherArgs, '--settings', settings)
   const last = files(join(dir, 'baked')).filter(f => f.endsWith('.city.parquet')).at(-1)
   for (const kind of ['city', 'extras', 'sources']) {

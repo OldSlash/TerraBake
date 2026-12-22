@@ -193,6 +193,7 @@ pub fn resolve(data: &Path, body: &Value, terrain: bool) -> Result<(Value, Value
             "empty fetch.retries.pauses_s"
         )
     }
+    web::fetch_settings(&m["fetch"])?;
     Ok((m, opts))
 }
 pub fn option_args(options: &Value, step: &str) -> Vec<String> {
@@ -294,6 +295,29 @@ mod tests {
         let fixture: Value =
             serde_json::from_str(include_str!("../../testdata/viewer/settings.json"))?;
         assert_eq!(bake_texts(&describe()?), bake_texts(&fixture));
+        Ok(())
+    }
+
+    #[test]
+    fn fetch_settings_described_and_judged_as_the_fetch_does() -> Result<()> {
+        let numbers = |v: &Value| match v {
+            Value::Array(a) => json!(a.iter().map(Value::as_f64).collect::<Vec<_>>()),
+            v => v.as_f64().map_or(v.clone(), |n| json!(n)),
+        };
+        let own = json!({"fetch": web::fetch_settings(&json!({}))?});
+        let described = SCHEMA["files"]["fetch"].as_array().unwrap();
+        for f in described {
+            let path = string(&f["path"])?;
+            let v = lookup(&own, path);
+            assert_eq!(numbers(v), numbers(&f["when_left_out"]), "{path}");
+        }
+        let sections = own["fetch"].as_object().unwrap().values();
+        let keys: usize = sections.map(|s| s.as_object().unwrap().len()).sum();
+        assert_eq!(described.len(), keys);
+        // within the field's own bounds, but below the first try's memory
+        let body = json!({"changes": {"fetch.download.sort_memory_retry_mb": 200}});
+        let e = resolve(Path::new("data"), &body, false).unwrap_err();
+        assert!(e.to_string().starts_with("download.sort_memory_retry_mb"));
         Ok(())
     }
 

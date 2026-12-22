@@ -15,6 +15,13 @@ pub struct Extras {
     points: HashMap<(Option<i32>, Q), Vec<Value>>,
 }
 
+/// The optional fields read from the type `place` that the bake settings turn on.
+pub fn of_place(s: &Value) -> Vec<&'static str> {
+    ["places", "operating_status"]
+        .into_iter()
+        .filter(|k| s["extras"][k] == true)
+        .collect()
+}
 fn text(a: Option<&dyn Array>, i: usize) -> Option<&str> {
     let v = a?.as_any().downcast_ref::<StringArray>()?;
     (!v.is_null(i))

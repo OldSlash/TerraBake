@@ -1,5 +1,27 @@
-# Retry settings of `citybake fetch` (another file with `--settings`). Every key may be left
-# out; the values below are the defaults the command uses without this file.
+# Settings of `citybake fetch` (another file with `--settings`): the types it takes, its
+# download limits and its retries. Every key may be left out; the values below are the
+# defaults the command uses without this file.
+
+[types]
+# Types to fetch beside the seven the bake reads: any of "building_part", "connector" and
+# "place". `place` is also fetched when the bake settings turn `places` or
+# `operating_status` on; only `citybake inspect` reads the other two.
+extra = []
+
+[download]
+# No value here changes a row of a raw file or its order.
+# Footers of source files requested at a time; 1 to 64.
+footers_at_a_time = 12
+# Row groups requested at a time; 1 to 64.
+groups_at_a_time = 8
+# MiB of row groups held at a time, or one larger group; 1 to 1024.
+batch_mib = 32
+# MB of memory of the sort of a type's rows; 128 or more.
+sort_memory_mb = 384
+# MB of memory of its second try, when the first does not fit; not below sort_memory_mb.
+sort_memory_retry_mb = 768
+# Region of the bucket named by an s3:// source.
+region = "us-west-2"
 
 [retries]
 # Attempts per request to the bucket by the S3 client before the request counts as

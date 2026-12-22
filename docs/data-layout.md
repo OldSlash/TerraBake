@@ -34,7 +34,9 @@
   named views), so that their raw data of release `2026-11-18.0` stays valid (computed:
   their boxes measure 9 993 to 10 009 m through their centres, so the areas reach up to
   6.3 m past them).
-- Raw data: `data/raw/<area>/<release>/<type>.parquet`, one file per type, as fetched:
+- Raw data: `data/raw/<area>/<release>/<type>.parquet`, one file per type, as fetched
+  (`building`, `segment`, `water`, `land`, `land_cover`, `land_use` and `infrastructure`,
+  and `place`, `connector` or `building_part` when asked for, [fetch.md](fetch.md)):
   every column of the release file, plus `geometry_wkb` (the geometry as plain WKB) and a
   JSON text copy `<column>_json` of each nested column the bake reads (`sources` for every
   type; `road_flags`, `rail_flags`, `level_rules`, `subclass_rules`, `width_rules`,
@@ -50,13 +52,16 @@
   and box, or for an area of tiles its `tiles` and box; `region`, the tile mode, tile edge, unit and margin the region was made from,
   per grid the strip (grid mode), the range of tiles, their rectangle widened by the margin
   in metres and its box; release, catalogue, source, time of fetch, tool and DuckDB
-  versions, the retry settings; for the run its areas, seconds, bytes read,
-  retries and the peak of Arrow's allocator during the remote reads; per type the rows,
-  SHA-256, file size, and the run's time, bytes read, Arrow peak and Arrow size of the rows
-  read (what they would take read whole). A manifest without `outline` and `region` is
-  read with the area file's box as its `box`. Beside it: `plans/<type>.txt` (the row
-  groups fetched from each file, the total and the bytes read), and `inspection.json` once
-  inspected. `data/` is ignored by git.
+  versions, the settings of `fetch.toml` with their defaults; for the run its areas, seconds,
+  bytes read, retries and the peak of Arrow's allocator during the remote reads; per type the
+  rows, SHA-256, file size, `source_files` (the release's files `listed`, those whose footer
+  was `read`, those `left_out` by the catalogue's boxes, and `all_read_because`, the reason
+  when every footer was read without the boxes choosing, else null), and the run's time,
+  bytes read, Arrow peak and Arrow size of the rows read (what they would take read whole). A manifest without `outline` and `region` is
+  read with the area file's box as its `box`. Beside it: `plans/<type>.txt` (the
+  numbers of `source_files` with the reason, the row groups fetched from each file, the total
+  and the bytes read), and `inspection.json` once inspected (`types_not_fetched` names the
+  optional types the fetch does not hold). `data/` is ignored by git.
 - Tile sets. A point set of an area is the folder `data/baked/<area>/`:
   `tiles/<i>_<j>.city.parquet` per tile of the area (a city file with a `tile` object,
   `extent_m` its own square, one block), `tiles/<i>_<j>.sources.parquet` beside it, with

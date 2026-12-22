@@ -25,9 +25,11 @@ test('each observation can be baked, published and read independently from a par
   const dir = mkdtempSync('target/observations-')
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
   const args = ['demo', '--areas-dir', join(fixture, 'areas'), '--data-dir', dir]
-  await run('fetch', ...args, '--source', join(fixture, 'point'), '--release', '2099-01-01.0')
   const settings = join(dir, 'settings.toml')
   const config = readFileSync('bake.toml', 'utf8')
+  // `place` is fetched only for bake settings that read it
+  writeFileSync(settings, config.replace('operating_status = false', 'operating_status = true'))
+  await run('fetch', ...args, '--source', join(fixture, 'point'), '--release', '2099-01-01.0', '--bake-settings', settings)
   const fields = ['building_names', 'speed_limits', 'prohibited_transitions', 'operating_status']
   args.push('--settings', settings)
   for (const keys of [...fields.map(k => [k]), fields]) {

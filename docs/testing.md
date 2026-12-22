@@ -118,7 +118,8 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
 - `devkit/tests/numbers.rs`: the transverse Mercator about an anchor, the elementary
   functions of the baker's own arithmetic, and the zoom and spacing a terrain fetch chooses.
 - `devkit/tests/network.rs`: fetches against a local HTTP server (an S3-like bucket of a
-  generated release, the catalogue, the base map, stalls cancelled through the C ABI).
+  generated release, the catalogue and the files its boxes leave out, the types by need, the
+  base map, stalls cancelled through the C ABI).
 - `devkit/tests/process.rs`: a run killed while it writes leaves nothing once it is run
   again, and a second run started meanwhile stops naming what is being written.
 - `devkit/tests/runs.rs`: the C ABI's jobs, the reader's job API, a world run resumed and

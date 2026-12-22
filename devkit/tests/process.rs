@@ -273,6 +273,8 @@ fn killed_runs_leave_nothing() -> Result<()> {
     let server = slow_bucket(c.path("bucket"), slow.clone())?;
     let source = format!("{}/bucket", server.base);
     let areas = c.s("areas");
+    // a catalogue without collections, so that every footer is read
+    let catalog = c.s("catalog.json");
     let fetch = [
         "fetch",
         "demo",
@@ -284,6 +286,8 @@ fn killed_runs_leave_nothing() -> Result<()> {
         &areas,
         "--source",
         &source,
+        "--catalog",
+        &catalog,
         "--bake-settings",
         &shipped,
     ];

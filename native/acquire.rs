@@ -5,7 +5,7 @@ use db::{Db, quote};
 use parquet::{
     column::writer::ColumnCloseResult,
     file::{
-        metadata::{ParquetMetaDataReader, RowGroupMetaData},
+        metadata::{FileMetaData, ParquetMetaDataReader, RowGroupMetaData},
         properties::WriterProperties,
         statistics::Statistics,
         writer::SerializedFileWriter,
@@ -40,6 +40,25 @@ pub const TYPES: [(&str, &str, &str); 10] = [
     kind!("base", "land_use"),
     kind!("base", "infrastructure"),
 ];
+/// The types a fetch takes only on request; the seven others are those the bake reads.
+pub const OPTIONAL: [&str; 3] = ["building_part", "connector", "place"];
+/// The types of a fetch: those the bake reads, `place` when the bake settings `s` turn on a
+/// field read from it, and those `[types] extra` of the fetch settings names.
+fn wanted(s: &Value, cfg: &Value) -> Vec<(&'static str, &'static str, &'static str)> {
+    let asked = |name: &str| {
+        cfg["types"]["extra"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|v| v == name))
+    };
+    TYPES
+        .into_iter()
+        .filter(|(_, name, _)| {
+            !OPTIONAL.contains(name)
+                || *name == "place" && !extras::of_place(s).is_empty()
+                || asked(name)
+        })
+        .collect()
+}
 pub fn union(iter: impl IntoIterator<Item = Box4>) -> Box4 {
     iter.into_iter()
         .fold([180., 90., -180., -90.], |[a, b, c, d], [w, s, e, n]| {
@@ -109,26 +128,29 @@ struct File {
     remote: bool,
     tag: Option<String>,
 }
+/// The address of a remote release root's server and the root's folder on it.
+fn address(source: &str, region: &str) -> Result<(String, String)> {
+    if let Some(s) = source.strip_prefix("s3://") {
+        let (bucket, dir) = s.split_once('/').unwrap_or((s, ""));
+        web::leaf(bucket)?;
+        return Ok((
+            format!("https://{bucket}.s3.{region}.amazonaws.com/"),
+            dir.to_string(),
+        ));
+    }
+    let url = web::request_url(source)?;
+    Ok((
+        url.origin().ascii_serialization() + "/",
+        url.path().trim_matches('/').into(),
+    ))
+}
 fn list(web: &Web<'_>, source: &str, suffix: &str) -> Result<Vec<File>> {
     let mut files = vec![];
     if source.starts_with("s3://")
         || source.starts_with("http://")
         || source.starts_with("https://")
     {
-        let (base, root) = if let Some(s) = source.strip_prefix("s3://") {
-            let (bucket, dir) = s.split_once('/').unwrap_or((s, ""));
-            web::leaf(bucket)?;
-            (
-                format!("https://{bucket}.s3.us-west-2.amazonaws.com/"),
-                dir.to_string(),
-            )
-        } else {
-            let url = web::request_url(source)?;
-            (
-                url.origin().ascii_serialization() + "/",
-                url.path().trim_matches('/').into(),
-            )
-        };
+        let (base, root) = address(source, &web.limits.region)?;
         let prefix = format!("{}/{suffix}/", root.trim_end_matches('/'))
             .trim_start_matches('/')
             .to_string();
@@ -186,6 +208,15 @@ fn list(web: &Web<'_>, source: &str, suffix: &str) -> Result<Vec<File>> {
     Ok(files)
 }
 impl File {
+    fn name(&self) -> &str {
+        self.key.rsplit('/').next().unwrap_or_default()
+    }
+    /// The number in the file's name: 206 of `part-00206-...`.
+    fn number(&self) -> Option<u64> {
+        let rest = self.name().strip_prefix("part-")?;
+        let end = rest.find(|c: char| !c.is_ascii_digit());
+        rest[..end.unwrap_or(rest.len())].parse().ok()
+    }
     fn read(&self, web: &Web<'_>, start: u64, end: u64, footer: bool) -> Result<bytes::Bytes> {
         ensure!(start < end && end <= self.size, "bad byte offsets");
         if self.remote {
@@ -324,6 +355,15 @@ impl Group {
         Self { bbox: b, bytes }
     }
 }
+/// Which of a type's files had their footer read.
+#[derive(Default)]
+pub struct Choice {
+    pub read: usize,
+    /// left out because the catalogue's box of the file lies outside every region
+    pub left_out: usize,
+    /// why every footer was read when the catalogue's boxes did not choose
+    pub all_because: Option<String>,
+}
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Scan {
     pub footer: u64,
@@ -332,13 +372,117 @@ pub struct Scan {
     pub scanned: usize,
     pub plan: String,
     pub bytes: u64,
+    #[serde(skip)]
+    pub choice: Choice,
 }
+/// A type's collection in the release catalogue: the box of the whole type, then one per
+/// file, and in the same order the links of the files' items. A type of one file has one box.
+#[derive(serde::Deserialize)]
+struct Collection {
+    extent: Extent,
+    links: Vec<Link>,
+}
+#[derive(serde::Deserialize)]
+struct Extent {
+    spatial: Spatial,
+}
+#[derive(serde::Deserialize)]
+struct Spatial {
+    bbox: Vec<Box4>,
+}
+#[derive(serde::Deserialize)]
+struct Link {
+    rel: String,
+    href: String,
+}
+/// Degrees by which a file's box in the catalogue is widened on every side: five times the
+/// most a footer was seen to reach outside it.
+const WIDER: f64 = 0.001;
+/// The widened box of each listed file of a type, from the collection beside the release
+/// catalogue. An error says why the boxes cannot be used.
+fn file_boxes(
+    web: &Web<'_>,
+    catalog: &str,
+    release: &str,
+    (theme, name, _): (&str, &str, &str),
+    files: &[File],
+) -> Result<Vec<Box4>> {
+    let path = format!("{release}/{theme}/{name}/collection.json");
+    let bytes = if catalog.starts_with("https://") || catalog.starts_with("http://") {
+        let url = web::request_url(catalog)?.join(&path)?;
+        let timeout = num(&web.cfg["timeouts"]["catalog_s"])?;
+        web.download(url.as_str(), "catalog", timeout)?.bytes
+    } else {
+        let root = Path::new(catalog).parent().unwrap_or(Path::new(""));
+        fs::read(root.join(&path))
+            .with_context(|| format!("no {path} beside the catalogue"))?
+            .into()
+    };
+    let collection: Collection =
+        serde_json::from_slice(&bytes).context("the collection has another layout")?;
+    let boxes = match collection.extent.spatial.bbox.as_slice() {
+        [whole] if files.len() == 1 => std::slice::from_ref(whole),
+        [_, each @ ..] => each,
+        [] => bail!("the collection has no box"),
+    };
+    ensure!(
+        boxes.len() == files.len(),
+        "the collection gives the boxes of {} files, {} are listed",
+        boxes.len(),
+        files.len()
+    );
+    let mut items = HashMap::new();
+    let links = collection.links.iter().filter(|l| l.rel == "item");
+    for (i, link) in links.enumerate() {
+        let number: u64 = link
+            .href
+            .rsplit('/')
+            .next()
+            .and_then(|f| f.strip_suffix(".json")?.parse().ok())
+            .with_context(|| format!("no file number in the collection's link {}", link.href))?;
+        ensure!(
+            items.insert(number, i).is_none(),
+            "the collection names file {number} twice"
+        );
+    }
+    ensure!(
+        items.len() == files.len(),
+        "the collection names {} files, {} are listed",
+        items.len(),
+        files.len()
+    );
+    files
+        .iter()
+        .map(|f| {
+            // a number taken by one file is not there for a second
+            let i = f
+                .number()
+                .and_then(|n| items.remove(&n))
+                .with_context(|| format!("the collection does not name {}", f.name()))?;
+            let [w, s, e, n] = boxes[i];
+            ensure!(w <= e && s <= n, "the box of {} is not one", f.name());
+            Ok([w - WIDER, s - WIDER, e + WIDER, n + WIDER])
+        })
+        .collect()
+}
+/// What the choice of row groups and their splicing need of a file's footer.
+struct Footer {
+    bytes: u64,
+    groups: Vec<Group>,
+    hits: Vec<(usize, RowGroupMetaData)>,
+    file: FileMetaData,
+}
+/// Read the footers of a type's files and, with a `target`, splice the row groups that meet
+/// one of `boxes` into it in release order. With a `catalog`, the footers of a remote
+/// release's files outside every box are left out by the catalogue's boxes, when these match
+/// the listed files and hold every footer that is read.
 pub fn scan(
     web: &Web<'_>,
     source: &str,
     release: &str,
     kind: (&str, &str, &str),
     boxes: &[Box4],
+    catalog: Option<&str>,
     target: Option<&Path>,
 ) -> Result<Scan> {
     let (theme, name, _) = kind;
@@ -347,63 +491,120 @@ pub fn scan(
         files: files.len(),
         ..Default::default()
     };
-    let mut writer = None;
-    for chunk in files.chunks(12) {
-        let metas = chunk
-            .par_iter()
-            .map(|f| f.footer(web))
-            .collect::<Result<Vec<_>>>()?;
-        for (f, (meta, n)) in chunk.iter().zip(metas) {
-            out.footer += n;
-            let info = meta.file_metadata();
-            if let Some(t) = target
-                && writer.is_none()
-            {
-                let props = WriterProperties::builder()
-                    .set_key_value_metadata(info.key_value_metadata().cloned())
-                    .build();
-                writer = Some(SerializedFileWriter::new(
-                    fs::File::create(t)?,
-                    info.schema_descr().root_schema_ptr(),
-                    Arc::new(props),
-                )?);
+    let mut limits = None;
+    if let Some(catalog) = catalog {
+        if !files[0].remote {
+            out.choice.all_because = Some("the source is a local folder".into());
+        } else {
+            match file_boxes(web, catalog, release, kind, &files) {
+                Ok(b) => limits = Some(b),
+                Err(e) => {
+                    check(web.cancel)?;
+                    out.choice.all_because = Some(format!("{e:#}"));
+                }
             }
-            let mut chosen = vec![];
-            let mut ranges = vec![];
-            for (idx, row) in meta.row_groups().iter().enumerate() {
-                let group = Group::from(row);
-                let hit = boxes.iter().any(|b| group.hit(b));
-                out.groups.push(group);
-                if !hit {
-                    continue;
-                }
-                check(web.cancel)?;
-                chosen.push(idx);
-                out.scanned += 1;
-                out.bytes += out.groups.last().unwrap().bytes;
-                if writer.is_none() {
-                    continue;
-                }
-                let mut lo = u64::MAX;
-                let mut hi = 0;
-                for c in row.columns() {
-                    let (start, size) = c.byte_range();
-                    lo = lo.min(start);
-                    hi = hi.max(start.checked_add(size).context("invalid range")?);
-                }
-                ensure!(lo < hi, "empty group");
-                ranges.push((idx, lo, hi));
+        }
+    }
+    let hit = |b: &Group| boxes.iter().any(|r| b.hit(r));
+    let read = |chosen: &[usize], footers: &mut BTreeMap<usize, Footer>| -> Result<()> {
+        for chunk in chosen.chunks(web.limits.footers_at_a_time) {
+            let part = chunk
+                .par_iter()
+                .map(|&i| {
+                    let (meta, bytes) = files[i].footer(web)?;
+                    let groups: Vec<_> = meta.row_groups().iter().map(Group::from).collect();
+                    let hits = (0..groups.len())
+                        .filter(|&g| hit(&groups[g]))
+                        .map(|g| (g, meta.row_group(g).clone()))
+                        .collect();
+                    let file = meta.file_metadata().clone();
+                    Ok((
+                        i,
+                        Footer {
+                            bytes,
+                            groups,
+                            hits,
+                            file,
+                        },
+                    ))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            footers.extend(part);
+        }
+        Ok(())
+    };
+    // The first file gives the schema and the metadata of the work file, wherever it lies.
+    let (near, far): (Vec<usize>, Vec<usize>) = (0..files.len()).partition(|&i| {
+        i == 0
+            || limits.as_ref().is_none_or(|l: &Vec<Box4>| {
+                hit(&Group {
+                    bbox: l[i],
+                    bytes: 0,
+                })
+            })
+    });
+    let mut footers = BTreeMap::new();
+    read(&near, &mut footers)?;
+    // One footer outside its file's box makes every box of the type doubtful: all footers are
+    // read before a row group is chosen.
+    if let Some(l) = &limits
+        && let Some((&i, _)) = footers
+            .iter()
+            .find(|(i, f)| f.groups.iter().any(|g| !contains(l[**i], g.bbox)))
+    {
+        out.choice.all_because = Some(format!(
+            "{} reaches outside its box in the catalogue",
+            files[i].name()
+        ));
+        read(&far, &mut footers)?;
+    }
+    out.choice.read = footers.len();
+    out.choice.left_out = files.len() - footers.len();
+    let mut writer = match target {
+        Some(t) => {
+            let info = &footers[&0].file;
+            let props = WriterProperties::builder()
+                .set_key_value_metadata(info.key_value_metadata().cloned())
+                .build();
+            Some(SerializedFileWriter::new(
+                fs::File::create(t)?,
+                info.schema_descr().root_schema_ptr(),
+                Arc::new(props),
+            )?)
+        }
+        None => None,
+    };
+    for (i, footer) in footers {
+        let f = &files[i];
+        out.footer += footer.bytes;
+        let of = footer.groups.len();
+        let mut ranges = vec![];
+        for (idx, row) in &footer.hits {
+            check(web.cancel)?;
+            out.scanned += 1;
+            out.bytes += footer.groups[*idx].bytes;
+            let mut lo = u64::MAX;
+            let mut hi = 0;
+            for c in row.columns() {
+                let (start, size) = c.byte_range();
+                lo = lo.min(start);
+                hi = hi.max(start.checked_add(size).context("invalid range")?);
             }
-            // Schedule independent requests concurrently, retaining at most
-            // 32 MiB of compressed ranges or one oversized group. Append in
-            // release order so ties in the SQL sort remain reproducible.
+            ensure!(lo < hi, "empty group");
+            ranges.push((row, lo, hi));
+        }
+        out.groups.extend(footer.groups);
+        // Schedule independent requests concurrently, retaining at most one batch of
+        // compressed ranges or one oversized group. Append in release order so ties in the
+        // SQL sort remain reproducible.
+        if let Some(writer) = &mut writer {
             let mut pending = ranges.as_slice();
             while !pending.is_empty() {
                 let mut count = 1;
                 let mut bytes = pending[0].2 - pending[0].1;
-                for &(_, lo, hi) in pending.iter().skip(1).take(7) {
+                for &(_, lo, hi) in pending[1..].iter().take(web.limits.groups_at_a_time - 1) {
                     bytes += hi - lo;
-                    if bytes > 32 * 1024 * 1024 {
+                    if bytes > web.limits.batch_mib * 1024 * 1024 {
                         break;
                     }
                     count += 1;
@@ -414,10 +615,9 @@ pub fn scan(
                     .par_iter()
                     .map(|&(_, lo, hi)| f.read(web, lo, hi, false))
                     .collect::<Result<Vec<_>>>()?;
-                for (&(idx, lo, _), buf) in batch.iter().zip(buffers) {
+                for (&(row, lo, _), buf) in batch.iter().zip(buffers) {
                     check(web.cancel)?;
-                    let row = meta.row_group(idx);
-                    let mut rg = writer.as_mut().unwrap().next_row_group()?;
+                    let mut rg = writer.next_row_group()?;
                     for c in row.columns() {
                         let metadata = c
                             .clone()
@@ -442,21 +642,29 @@ pub fn scan(
                     rg.close()?;
                 }
             }
-            if !chosen.is_empty() {
-                out.plan.push_str(&format!(
-                    "{}: row groups {chosen:?} of {}\n",
-                    f.key,
-                    meta.num_row_groups()
-                ))
-            }
+        }
+        if !footer.hits.is_empty() {
+            let chosen: Vec<_> = footer.hits.iter().map(|h| h.0).collect();
+            out.plan
+                .push_str(&format!("{}: row groups {chosen:?} of {of}\n", f.key))
         }
     }
     if let Some(w) = writer {
         w.close()?;
     }
     out.bytes += out.footer;
+    let mut chosen = String::new();
+    if catalog.is_some() {
+        chosen = format!(
+            "footers read: {}, left out by the catalogue's boxes: {}\n",
+            out.choice.read, out.choice.left_out
+        );
+        if let Some(reason) = &out.choice.all_because {
+            chosen.push_str(&format!("every footer read because: {reason}\n"));
+        }
+    }
     out.plan = format!(
-        "type: {name}\nfiles: {}\nrow groups scanned: {} / {}\nbytes read (row groups fetched plus footers): {}\nfilter: {boxes:?}\n\n{}",
+        "type: {name}\nfiles: {}\n{chosen}row groups scanned: {} / {}\nbytes read (row groups fetched plus footers): {}\nfilter: {boxes:?}\n\n{}",
         out.files,
         out.scanned,
         out.groups.len(),
@@ -473,6 +681,7 @@ struct Pending {
 }
 pub fn fetch(args: &Args, s: &Value, areas: &[String], cancel: &AtomicBool) -> Result<Value> {
     let web = Web::new(args, cancel)?;
+    let types = wanted(s, &web.cfg);
     let mut pending = vec![];
     for name in areas {
         let a = areas::load(&args.areas_path().join(format!("{name}.toml")))?;
@@ -499,7 +708,7 @@ pub fn fetch(args: &Args, s: &Value, areas: &[String], cancel: &AtomicBool) -> R
                 old["area"] == *name && old["release"] == release,
                 "foreign raw cache for {name}"
             );
-            for (_, ty, _) in TYPES {
+            for &(_, ty, _) in &types {
                 ensure!(
                     old["types"][ty].is_object(),
                     "missing {ty} in manifest for {name}, fetch again with --force"
@@ -535,16 +744,34 @@ pub fn fetch(args: &Args, s: &Value, areas: &[String], cancel: &AtomicBool) -> R
     // under its lock, and leave it before it is published.
     let work = jobs[0].tmp.path().join(".work");
     let db = Db::new(&work.join("duckdb"), args.workers)?;
-    db.exec("SET memory_limit='384MB'")?;
+    let sort = format!("SET memory_limit='{}MB'", web.limits.sort_memory_mb);
+    db.exec(&sort)?;
     db.exec(include_str!("../resources/sql/place_key.sql"))?;
     let boxes: Vec<_> = jobs.iter().map(|p| p.bbox).collect();
     let source = work.join("read.parquet");
     let mut total = 0;
-    let pool = rayon::ThreadPoolBuilder::new().num_threads(12).build()?;
-    for kind @ (_, name, template) in TYPES {
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(
+            web.limits
+                .footers_at_a_time
+                .max(web.limits.groups_at_a_time),
+        )
+        .build()?;
+    for kind @ (_, name, template) in types {
         let t = Instant::now();
         let scan = pool
-            .install(|| scan(&web, &args.source, &release, kind, &boxes, Some(&source)))
+            .install(|| {
+                let catalog = Some(args.catalog.as_str());
+                scan(
+                    &web,
+                    &args.source,
+                    &release,
+                    kind,
+                    &boxes,
+                    catalog,
+                    Some(&source),
+                )
+            })
             .with_context(|| format!("fetch {name}"))?;
         total += scan.bytes;
         for p in &mut jobs {
@@ -568,9 +795,12 @@ pub fn fetch(args: &Args, s: &Value, areas: &[String], cancel: &AtomicBool) -> R
                 if path.exists() {
                     fs::remove_file(&path)?;
                 }
-                db.exec("SET memory_limit='768MB'")?;
+                db.exec(&format!(
+                    "SET memory_limit='{}MB'",
+                    web.limits.sort_memory_retry_mb
+                ))?;
                 db.exec(&copy)?;
-                db.exec("SET memory_limit='384MB'")?;
+                db.exec(&sort)?;
             }
             let rows = ParquetMetaDataReader::new()
                 .parse_and_finish(&fs::File::open(&path)?)?
@@ -578,7 +808,7 @@ pub fn fetch(args: &Args, s: &Value, areas: &[String], cancel: &AtomicBool) -> R
                 .num_rows();
             let plan = format!("plans/{name}.txt");
             fs::write(p.tmp.path().join(&plan), &scan.plan)?;
-            p.meta["types"][name] = json!({"file":format!("{name}.parquet"),"rows":rows,"sha256":web::hash(&path)?,"file_bytes":path.metadata()?.len(),"run_seconds":t.elapsed().as_secs_f64(),"run_bytes_read":scan.bytes,"run_arrow_bytes":0,"run_arrow_peak_bytes":0,"plan":plan});
+            p.meta["types"][name] = json!({"file":format!("{name}.parquet"),"rows":rows,"sha256":web::hash(&path)?,"file_bytes":path.metadata()?.len(),"source_files":{"listed":scan.files,"read":scan.choice.read,"left_out":scan.choice.left_out,"all_read_because":scan.choice.all_because},"run_seconds":t.elapsed().as_secs_f64(),"run_bytes_read":scan.bytes,"run_arrow_bytes":0,"run_arrow_peak_bytes":0,"plan":plan});
         }
     }
     let names = jobs
@@ -626,6 +856,21 @@ mod tests {
             "{release}: {} building files, first footer {n} bytes, first group {:?}",
             files.len(),
             group.bbox
+        );
+        Ok(())
+    }
+    #[test]
+    fn bucket_address_in_the_region_of_the_settings() -> Result<()> {
+        let args = Args::try_parse_from(["citybake", "fetch", "kamikochi"])?;
+        let shipped = web::fetch_settings(&json!({}))?;
+        assert_eq!(shipped["download"]["region"], "us-west-2");
+        let at = |region: &str| address(&args.source, region);
+        let host = "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/";
+        assert_eq!(at("us-west-2")?, (host.into(), "release".into()));
+        assert!(
+            at("eu-north-1")?
+                .0
+                .ends_with(".s3.eu-north-1.amazonaws.com/")
         );
         Ok(())
     }

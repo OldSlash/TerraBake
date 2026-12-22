@@ -286,13 +286,41 @@ pub fn summarize(data: Vec<u8>, dump: bool, cancel: &AtomicBool) -> Result<(Valu
     Ok((stats, text))
 }
 
+/// An inspection query without its `UNION ALL` lines over a type of `missing`, or none when
+/// another of its lines reads one.
+fn without(sql: &str, missing: &[&str]) -> Option<String> {
+    let reads = |line: &str| {
+        let words: Vec<_> = line
+            .split(|c: char| c != '_' && !c.is_ascii_alphanumeric())
+            .collect();
+        words
+            .windows(2)
+            .any(|w| matches!(w[0], "FROM" | "JOIN") && missing.contains(&w[1]))
+    };
+    let lines: Vec<_> = sql
+        .lines()
+        .filter(|l| !(l.trim_start().starts_with("UNION ALL") && reads(l)))
+        .collect();
+    (!lines.iter().any(|l| reads(l))).then(|| lines.join("\n"))
+}
+
 pub fn inspect(args: &Args, name: &str, cancel: &AtomicBool) -> Result<Value> {
     let (dir, m) = raw::latest(&args.data_dir.join("raw").join(name))?;
     let work = web::Staging::new(&args.data_dir.join("duckdb").join(name))
         .with_context(|| format!("inspection of {name}"))?;
     let db = db::Db::new(&work.path().join("duckdb"), args.workers)?;
     let mut result = json!({"area":name,"release":m["release"],"box":m["box"],"tool":tool(),"rows_per_type":{},"fetch":{"seconds":m["run"]["seconds"],"bytes_read":m["run"]["bytes_read"],"areas_in_run":m["run"]["areas"],"file_bytes":0,"per_type":{}},"queries":{}});
+    let missing: Vec<&str> = acquire::OPTIONAL
+        .into_iter()
+        .filter(|&k| m["types"][k].is_null())
+        .collect();
+    if !missing.is_empty() {
+        result["types_not_fetched"] = json!(missing);
+    }
     for (_, kind, _) in acquire::TYPES {
+        if missing.contains(&kind) {
+            continue;
+        }
         let path = dir.join(format!("{kind}.parquet"));
         db.exec(&format!(
             "CREATE VIEW {kind} AS SELECT * FROM read_parquet({}, hive_partitioning=false)",
@@ -314,8 +342,10 @@ pub fn inspect(args: &Args, name: &str, cancel: &AtomicBool) -> Result<Value> {
     {
         check(cancel)?;
         let (k, sql) = query.split_once('\n').context("bad query")?;
-        let sql = sql.trim().trim_end_matches(';');
-        let mut rows = db.arrays(sql)?;
+        let Some(sql) = without(sql.trim().trim_end_matches(';'), &missing) else {
+            continue;
+        };
+        let mut rows = db.arrays(&sql)?;
         for r in &mut rows {
             for v in r.as_array_mut().context("expected query columns")? {
                 if v.is_f64() {
@@ -325,7 +355,8 @@ pub fn inspect(args: &Args, name: &str, cancel: &AtomicBool) -> Result<Value> {
         }
         result["queries"][k.trim()] = Value::Array(rows);
     }
-    figures::measure(&db, &dir, &mut result, cancel)?;
+    let connectors = !missing.contains(&"connector");
+    figures::measure(&db, &dir, &mut result, connectors, cancel)?;
     check(cancel)?;
     pipeline::json_file(&dir.join("inspection.json"), &result)?;
     Ok(json!({"area":name,"path":dir.join("inspection.json")}))

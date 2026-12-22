@@ -21,7 +21,7 @@ internal class ManagedWorkflow
         File.WriteAllText("areas/managed.toml", "name = \"Demo\"\nanchor = [139.75, 35.68]\nsize_m = [2000, 2000]\n");
         File.WriteAllText("catalog.json", "{\"latest\":\"2099-01-01.0\"}");
         string fetch = await CityBake.FetchAsync(token, area, "--source", source, "--catalog", "catalog.json");
-        if (!fetch.Contains("building_part")) throw new Exception("Missing release");
+        if (!fetch.Contains("infrastructure")) throw new Exception("Missing release");
         await CityBake.BakeAsync(token, "bake", area, "--ids");
         await CityBake.CommandAsync("join", token, area, "--ids");
         const string city = "data/baked/managed.city.parquet";

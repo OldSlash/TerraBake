@@ -927,6 +927,115 @@
     ],
     "fetch": [
       {
+        "path": "fetch.types.extra",
+        "kind": "names",
+        "help": "types to fetch beside the seven the bake reads; place is also fetched when the bake's places or operating_status is on; left out: none",
+        "unit": "",
+        "minimum": null,
+        "minimum_open": false,
+        "maximum": null,
+        "choices": [
+          "building_part",
+          "connector",
+          "place"
+        ],
+        "when_left_out": [],
+        "may_be_left_out": true,
+        "in_header": false,
+        "given": false,
+        "value": []
+      },
+      {
+        "path": "fetch.download.footers_at_a_time",
+        "kind": "whole",
+        "help": "footers of source files requested at a time",
+        "unit": "",
+        "minimum": 1,
+        "minimum_open": false,
+        "maximum": 64,
+        "choices": [],
+        "when_left_out": 12,
+        "may_be_left_out": true,
+        "in_header": false,
+        "given": false,
+        "value": 12
+      },
+      {
+        "path": "fetch.download.groups_at_a_time",
+        "kind": "whole",
+        "help": "row groups requested at a time",
+        "unit": "",
+        "minimum": 1,
+        "minimum_open": false,
+        "maximum": 64,
+        "choices": [],
+        "when_left_out": 8,
+        "may_be_left_out": true,
+        "in_header": false,
+        "given": false,
+        "value": 8
+      },
+      {
+        "path": "fetch.download.batch_mib",
+        "kind": "whole",
+        "help": "row groups held at a time, or one larger group",
+        "unit": "MiB",
+        "minimum": 1,
+        "minimum_open": false,
+        "maximum": 1024,
+        "choices": [],
+        "when_left_out": 32,
+        "may_be_left_out": true,
+        "in_header": false,
+        "given": false,
+        "value": 32
+      },
+      {
+        "path": "fetch.download.sort_memory_mb",
+        "kind": "whole",
+        "help": "memory of the sort of a type's rows",
+        "unit": "MB",
+        "minimum": 128,
+        "minimum_open": false,
+        "maximum": null,
+        "choices": [],
+        "when_left_out": 384,
+        "may_be_left_out": true,
+        "in_header": false,
+        "given": false,
+        "value": 384
+      },
+      {
+        "path": "fetch.download.sort_memory_retry_mb",
+        "kind": "whole",
+        "help": "memory of the sort's second try, when the first does not fit",
+        "unit": "MB",
+        "minimum": 128,
+        "minimum_open": false,
+        "maximum": null,
+        "choices": [],
+        "when_left_out": 768,
+        "may_be_left_out": true,
+        "in_header": false,
+        "given": false,
+        "value": 768
+      },
+      {
+        "path": "fetch.download.region",
+        "kind": "text",
+        "help": "region of the bucket named by an s3:// source",
+        "unit": "",
+        "minimum": null,
+        "minimum_open": false,
+        "maximum": null,
+        "choices": [],
+        "when_left_out": "us-west-2",
+        "may_be_left_out": true,
+        "in_header": false,
+        "given": false,
+        "value": "us-west-2"
+      },
+      {
         "path": "fetch.retries.client_attempts",
         "kind": "whole",
         "help": "attempts per request to the bucket by the S3 client",
@@ -1178,6 +1287,13 @@
         "fetch.retries.catalog_retries"
       ],
       "text": "there must be at least one pause when there are retries"
+    },
+    {
+      "paths": [
+        "fetch.download.sort_memory_mb",
+        "fetch.download.sort_memory_retry_mb"
+      ],
+      "text": "the memory of the second try must not be below that of the first"
     },
     {
       "paths": [
