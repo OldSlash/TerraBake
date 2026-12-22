@@ -577,7 +577,7 @@ fn set_report_tracks_features_across_chunks() -> Result<()> {
     assert_eq!(r["estimate"]["tiles"], 3);
     // three chunks of one tile, 49 km² with the margin, two at once
     assert_eq!(r["estimate"]["workers"], 2);
-    let chunk = 3.36e6 + 49. * 0.5e6;
+    let chunk = 0.34e6 + 49. * 0.77e6;
     assert_eq!(r["estimate"]["chunk_bytes"], chunk);
     assert_eq!(r["estimate"]["peak_bytes"], 120e6 + 2. * chunk);
     let seconds = 3. * (0.0671 + 49. * 0.0121) * (0.18 + 0.82 / 2.);

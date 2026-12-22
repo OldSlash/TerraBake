@@ -1890,7 +1890,7 @@
             0
           ],
           "estimate": {
-            "memory_bytes": 103760000,
+            "memory_bytes": 82440000,
             "seconds": 2.3
           },
           "network": {
@@ -1972,14 +1972,14 @@
       ],
       "estimate": {
         "chunk": 2,
-        "chunk_bytes": 103760000.0,
+        "chunk_bytes": 82440000.0,
         "chunks": 1,
         "distortion_cm_per_km": 0.004927365580789444,
         "farthest_m": 2000.0,
         "key": "synthetic",
         "km2": 16.0,
         "margin_m": 3000.0,
-        "peak_bytes": 223760000.0,
+        "peak_bytes": 202440000.0,
         "seconds": 2.2836,
         "size_m": 2000.0,
         "source": "the size warning",
