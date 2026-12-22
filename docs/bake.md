@@ -25,6 +25,8 @@ tiles cut and place features in [tiles.md](tiles.md).
   (`native/grid.rs`). No feature is cut at the outline, and the layers give
   whole features without clipping them to the area: a tile's content depends on its square,
   the fetch and the settings alone.
+- **The size warning** goes to standard error first, from the area, the settings and the
+  fetch's manifest alone ([reports.md](reports.md)).
 - **Checks before reading**: the input checks of the manifest; the fetched box must hold
   the area's tiles widened by `[tiles] margin_m`, else the bake stops naming the area and
   saying to fetch it again with `--force`; a point set's `set.json` that holds a terrain
@@ -35,8 +37,7 @@ tiles cut and place features in [tiles.md](tiles.md).
   nothing: the tiles baked replace those of their squares. Grid tiles of every area share one
   folder per strip, and a tile baked from the same release, settings and tool version as the
   tile of that square already there is the same from every area but for its seams: a
-  difference is a fault to find, not to hide (see Output). Then the size warning
-  ([reports.md](reports.md)).
+  difference is a fault to find, not to hide (see Output).
 
 ## Chunks
 
@@ -47,16 +48,21 @@ tiles cut and place features in [tiles.md](tiles.md).
   of columns by a run of rows that holds none of them is no chunk. Computed: a 10 × 10 km
   area at 1 km tiles gives four chunks of 5 × 5 tiles, an area of 100 × 100 km 169 chunks.
   Fewer and squarer chunks read less network (computed: a 4 km area as one chunk reads
-  100 km² of network, as four chunks counted from the origin 256 km²). Chunks are taken one
-  after the other, strips from west to east, rows of chunks from south to north, each row
-  from west to east.
-- **Chunks in parallel** (`citybake bake --workers N`, default 1): the chunks are taken N at
-  a time in baking order, each read and transformed on a thread of its own; their results
-  are taken in baking order, and their tiles encoded in parallel and written, so the report,
-  `set.json` and notice are those of one bake. A failure in a chunk stops the bake, names
-  the chunk and leaves the set as it was. Each chunk in work holds its memory, so the memory
-  is about N chunk peaks, and N is chosen per run for that reason; no file but the report's
-  run figures depends on N.
+  100 km² of network, as four chunks counted from the origin 256 km²). The baking order of
+  the chunks: strips from west to east, rows of chunks from south to north, each row from
+  west to east.
+- **Chunks in parallel**: the chunks are taken N at a time in baking order, each read and
+  transformed on a thread of its own; their results are taken in baking order, and their
+  tiles encoded in parallel and written, so the report, `set.json` and notice are those of
+  one bake. A failure in a chunk stops the bake, names the chunk and leaves the set as it
+  was. No file but the report's run figures depends on N.
+- **The workers N** (`bake_workers` of `native/lib.rs`): `--workers`, 1 to 64, taken as
+  given; without the flag `[run] workers` of the bake settings, and 4 when the settings leave
+  it out, either of them at most the number of processors the system reports. The bakes of a
+  world run take theirs the same way, from the plan's settings ([world.md](world.md)). Each
+  chunk in work holds its memory, so the process holds N chunks over what it needs without
+  them; the size warning gives the peak and the time to expect, and `[run] workers = 1` or
+  `--workers 1` takes the least memory.
 - **Memory figures**: the report gives the process's memory as the operating system counts
   it, under `memory` for each chunk and for the set: `process_resident`,
   `process_peak_resident`, `process_peak_private` and `arrow_pool_peak`, always null

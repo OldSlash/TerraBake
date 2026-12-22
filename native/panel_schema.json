@@ -275,6 +275,21 @@
         "value": false
       },
       {
+        "path": "bake.run.workers",
+        "kind": "whole",
+        "help": "chunks baked at once, at most one per processor; more take less time and more memory",
+        "unit": "",
+        "minimum": 1,
+        "minimum_open": false,
+        "maximum": 64,
+        "choices": [],
+        "when_left_out": 4,
+        "may_be_left_out": true,
+        "in_header": false,
+        "given": false,
+        "value": 4
+      },
+      {
         "path": "bake.tolerance_m.buildings",
         "kind": "number",
         "help": "simplification tolerance of buildings",
@@ -1409,11 +1424,11 @@
         "name": "workers",
         "flag": "--workers",
         "kind": "whole",
-        "default": 1,
-        "help": "chunks baked concurrently by native workers",
+        "default": null,
+        "help": "chunks baked at once, taken as given; none: bake.run.workers",
         "choices": [],
         "minimum": 1,
-        "may_be_none": false
+        "may_be_none": true
       },
       {
         "name": "trace_memory",

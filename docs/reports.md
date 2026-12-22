@@ -127,36 +127,35 @@
   is moved into place, naming the tile and both SHA-256. A failure in any chunk leaves the set or strips
   as they were and removes the partial folder.
 - The report of a set (the **Report** above, written by the bake, [bake.md](bake.md))
-  gives the size warning's figures (km², tiles, chunks,
-  estimated memory per chunk and time, distortion, with their source) under `estimate`,
-  beside `measured`: the process's peak working set (`process_peak_resident`) and the total
-  time; and every chunk's estimate beside its own time and memory.
-- **The size warning** (`native/report.rs`, `native/panel/preview.rs`). Before a fetch's first request and before
-  a bake reads its first raw row, the command prints for each area one line to standard
-  error, `citybake: warning: area <name>: ...`, and goes on; no area is refused for its
-  size. The line gives the area's km² (width times height, or the polygon projected in
-  the anchor's system); its tiles and their edge; its chunks (on each axis the range of
-  tiles, per strip in grid mode, split into the fewest runs of at most `chunk` tiles,
-  longer runs first and differing by at most one; only runs that hold a tile count); the
-  estimated memory of the largest chunk and the estimated time of all chunks one after the
-  other, both said to be estimates and with their source; and the scale distortion
-  x² / (2R²), R = 6 371 km, in centimetres per kilometre at the tile corner farthest east
-  or west of the central meridian, with a note when it exceeds half the coordinate unit
-  per kilometre (5 cm at 0.1 m). The estimates are per km², from the bake of the densest
-  test area, Osaka (100 km², release `2026-11-18.0`, measured on this machine, an Intel
-  Core Ultra 9 275HX with 31.4 GB, by the bake these estimates were first calibrated on):
-  the whole bake took 26.9 s with peaks of 0.68 GB of the bake's own allocations and
-  0.13 GB in Arrow's allocator; its segment layer alone 12.3 s and 0.18 GB. Segments: 1.79 MB and 0.123 s per km² of a chunk's tiles widened by the
-  margin, the network it reads; every other layer: 6.29 MB and 0.146 s per km² of the
-  chunk's tiles. A chunk's estimate is the sum of the two (`Set::chunk` of
-  `native/report.rs`); the line
-  gives the largest chunk's memory and the sum of every chunk's time (`estimate`), and the
-  distortion at the largest east-west distance of a tile corner from its grid's central
-  meridian (`farthest_m`). The chunks are those the bake bakes: a run of columns by a run of rows that holds an area tile, in baking
-  order, strip by strip from west to east, in each the rows of chunks from south to north
-  and each row from west to east. `citybake fetch --margin` changes the margin of the
-  estimate as of the fetch. Computed with them at the shipped settings: Tokyo
-  100.0 km², 100 tiles in 4 chunks, about 0.37 GB per chunk and 74 s, 0.03 cm per km at
-  5.0 km; an area of 100 × 100 km, 10 000 tiles in 169 chunks, about 0.75 GB per chunk
-  and 89 minutes, 3.1 cm per km at 50.0 km. Where an area is less dense than central
-  Osaka they are upper bounds.
+  gives the size warning's figures under `estimate`: `km2`, `tiles`, `chunks`, `workers`
+  (the chunks taken at once), `chunk_bytes` (the memory of the largest chunk), `peak_bytes`
+  (the peak of the process), `seconds`, `farthest_m` and `distortion_cm_per_km`, with their
+  `source`; beside them `measured`: the process's peak working set (`process_peak_resident`)
+  and the total time; and every chunk's estimate, with one worker, beside its own time and
+  memory.
+- **The size warning** (`native/estimate.rs`). Before a fetch's first request and before a
+  bake reads its first raw row, the command prints for each area one line to standard error,
+  `citybake: warning: area <name>: ...`, and goes on; no area is refused for its size. The
+  panel's check shows the same line for the same settings and workers. `world run` bakes
+  piece by piece and prints none. The line gives:
+  - the area's km² (width times height, or the polygon projected in the anchor's system),
+    its tiles and its chunks, those the bake takes ([bake.md](bake.md));
+  - the workers: those of the bake, and before a fetch those of a bake with the same
+    settings and no flag, since `--workers` of a fetch is its own;
+  - the peak memory of the process and the time of the bake, both said to be estimates, with
+    the bake they come from;
+  - the scale distortion x² / (2R²), R = 6 371 km, in centimetres per kilometre at the tile
+    corner farthest east or west of its grid's central meridian, with a note when it exceeds
+    half the coordinate unit per kilometre (5 cm at 0.1 m).
+- **The estimate** (`Bake` of `native/estimate.rs`, for the line and the report). A chunk's
+  time with one worker is 0.0671 s per km² of its tiles plus 0.0121 s per km² of those tiles
+  widened by `[tiles] margin_m`, the network its segments read; its memory 3.36 MB and
+  0.50 MB per km² of the same two areas. With W workers and C chunks, W' the smaller of both,
+  the bake takes the time of all its chunks times 0.18 + 0.82 / W', and the process 120 MB
+  plus W' times the largest chunk. The figures are fitted on bakes of Osaka (100 km², four
+  chunks, release `2026-11-18.0`, on this machine, an Intel Core Ultra 9 275HX with 24
+  processors and 31.4 GB). Computed at the shipped settings: Tokyo, 100 tiles in 4 chunks,
+  about 0.70 GB and 5 s with 4 workers, 0.03 cm per km at 5.0 km; an area of 100 × 100 km,
+  10 000 tiles in 169 chunks, about 1.37 GB and 7 minutes with 4 workers, 3.1 cm per km at
+  50.0 km. An area less dense than central Osaka takes less: 100 × 100 km around Bangkok took
+  86 s with a peak of 1.05 GB (measured on the same machine, 4 workers).

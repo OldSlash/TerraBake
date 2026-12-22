@@ -211,8 +211,8 @@
             230
           ],
           "estimate": {
-            "memory_bytes": 74244000,
-            "seconds": 5.1
+            "memory_bytes": 20979000,
+            "seconds": 0.5
           },
           "network": {
             "segments": {
@@ -293,18 +293,20 @@
       ],
       "estimate": {
         "chunk": 8,
-        "chunk_bytes": 74244000.0,
+        "chunk_bytes": 20979000.0,
         "chunks": 1,
         "distortion_cm_per_km": 0.6573228868912637,
         "farthest_m": 23100.0,
         "key": "north",
         "km2": 0.15,
         "margin_m": 3000.0,
-        "seconds": 5.05875,
+        "peak_bytes": 140979000.0,
+        "seconds": 0.50556,
         "size_m": 100.0,
         "source": "the size warning",
         "tiles": 15,
-        "unit_m": 0.1
+        "unit_m": 0.1,
+        "workers": 1
       },
       "figures": {
         "buildings": {
@@ -1224,8 +1226,8 @@
             230
           ],
           "estimate": {
-            "memory_bytes": 72927600,
-            "seconds": 5.0
+            "memory_bytes": 20563200,
+            "seconds": 0.5
           },
           "network": {
             "segments": {
@@ -1306,18 +1308,20 @@
       ],
       "estimate": {
         "chunk": 8,
-        "chunk_bytes": 72927600.0,
+        "chunk_bytes": 20563200.0,
         "chunks": 1,
         "distortion_cm_per_km": 0.6573228868912637,
         "farthest_m": 23100.0,
         "key": "south",
         "km2": 0.12,
         "margin_m": 3000.0,
-        "seconds": 4.97688,
+        "peak_bytes": 140563200.0,
+        "seconds": 0.495924,
         "size_m": 100.0,
         "source": "the size warning",
         "tiles": 12,
-        "unit_m": 0.1
+        "unit_m": 0.1,
+        "workers": 1
       },
       "figures": {
         "buildings": {

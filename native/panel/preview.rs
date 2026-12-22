@@ -164,7 +164,9 @@ pub fn check_run(api: &Api, body: &Value) -> Result<Value> {
     validate_settings(&mut s)?;
     let mut out = vec![];
     let edge = num(&s["tiles"]["size_m"])?;
-    let margin = num(&s["tiles"]["margin_m"])?;
+    let unit = num(&s["format"]["unit_m"])?;
+    let flag = plan.options["bake"]["workers"].as_u64();
+    let workers = bake_workers(flag.map(|n| n as usize), &s);
     for (idx, (folder, key, a)) in plan.entries.iter().enumerate() {
         let mut entry = areas::preview(a, &s)?;
         entry["folder"] = json!(folder);
@@ -173,26 +175,10 @@ pub fn check_run(api: &Api, body: &Value) -> Result<Value> {
         let (region, bbox) = acquire::region(a, &s, None)?;
         let mut shapes = vec![];
         let mut parts = vec![];
-        let mut tiles = 0;
-        let mut chunks = 0;
-        let mut peak = 0f64;
-        let mut seconds = 0.;
-        let mut far = 0f64;
         let mut replaces = BTreeSet::new();
         let has = |k: &str| plan.steps.iter().any(|n| n == k);
         for (i, (g, mut ts)) in grids(a, &s)?.into_iter().enumerate() {
             ts.sort();
-            tiles += ts.len();
-            for chunk in pipeline::chunks(&ts, num(&s["tiles"]["chunk"])? as usize) {
-                chunks += 1;
-                let [lo, hi] = bounds(chunk.iter().copied());
-                let [w, s, e, n] = g.extent(lo, hi, margin);
-                let net = (e - w) * (n - s) / 1e6;
-                let area = chunk.len() as f64 * edge * edge / 1e6;
-                seconds += 0.146 * area + 0.123 * net;
-                peak = peak.max(6.29 * area + 1.79 * net);
-                far = far.max((w + margin).abs()).max((e - margin).abs())
-            }
             let squares = ts
                 .iter()
                 .map(|&t| {
@@ -234,18 +220,16 @@ pub fn check_run(api: &Api, body: &Value) -> Result<Value> {
             }
         }
         entry["replaces"] = json!(replaces);
-        entry["tiles"] = json!(tiles);
-        entry["chunks"] = json!(chunks);
+        let expected = estimate::Bake::of(a, &s)?;
+        entry["tiles"] = json!(expected.tiles);
+        entry["chunks"] = json!(expected.chunks);
         if has("bake")
             && let Some(message) = pipeline::extras_warning(&s)
         {
             entry["extras_warning"] = json!(message);
         }
-        entry["warning"] = json!(format!(
-            "{key}: {tiles} tiles of {edge} m in {chunks} chunks, margin {margin} m. Reference estimate {peak:.1} MB per chunk and {seconds:.1} s based on Osaka. Distortion {:.3} cm per km at {:.1} km from the central meridian.",
-            50000. * (far / 6371000.).powi(2),
-            far / 1000.
-        ));
+        let km2 = num(&entry["km2"])?;
+        entry["warning"] = json!(expected.warning(key, km2, unit, workers));
         entry["grids"] = Value::Array(shapes);
         entry["fetch_region"] = json!({"box":bbox,"parts":parts});
         let root = api.data.join("raw").join(key);

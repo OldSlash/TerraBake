@@ -184,6 +184,51 @@ fn cancellation_and_invalid_arguments() -> Result<()> {
     Ok(())
 }
 
+/// The workers of a bake: the flag as given, then `[run] workers`, then the built-in 4, the
+/// last two at most one per processor; out of range they are refused.
+#[test]
+fn workers_from_the_flag_the_settings_and_the_built_in_value() -> Result<()> {
+    let processors = std::thread::available_parallelism()?.get();
+    let settings = |run: Value| -> Result<Value> {
+        let mut s = settings_fixture();
+        s["run"] = run;
+        validate_settings(&mut s)?;
+        Ok(s)
+    };
+    let two = settings(json!({"workers": 2}))?;
+    assert_eq!(bake_workers(None, &two), 2.min(processors));
+    assert_eq!(bake_workers(Some(3), &two), 3);
+    assert_eq!(bake_workers(Some(64), &two), 64);
+    let most = settings(json!({"workers": 64}))?;
+    assert_eq!(bake_workers(None, &most), 64.min(processors));
+    for left_out in [Value::Null, json!({})] {
+        let s = settings(left_out)?;
+        assert_eq!(s["run"]["workers"], 4);
+        assert_eq!(bake_workers(None, &s), 4.min(processors));
+        assert_eq!(bake_workers(Some(1), &s), 1);
+    }
+    for bad in [
+        json!({"workers": 0}),
+        json!({"workers": 65}),
+        json!({"workers": 2.0}),
+        json!({"workers": "2"}),
+        json!({"threads": 2}),
+    ] {
+        let e = settings(bad.clone()).unwrap_err().to_string();
+        assert!(e.contains("run."), "{bad}: {e}");
+    }
+    for n in ["0", "65"] {
+        let args = Args::try_parse_from(["cb", "bake", "x", "--workers", n])?;
+        let e = run(&args, &AtomicBool::new(false)).unwrap_err();
+        assert_eq!(e.to_string(), "workers must be in 1..64");
+    }
+    // neither a tile's header nor a report's settings name them
+    let header = pipeline::header_settings(&two);
+    let report = pipeline::report_settings(&header, &two);
+    assert!(header["run"].is_null() && report["run"].is_null());
+    Ok(())
+}
+
 #[test]
 fn settings_validate_defaults_and_reject_invalid_modes() -> Result<()> {
     let mut minimal =
@@ -215,6 +260,7 @@ fn set_report_tracks_features_across_chunks() -> Result<()> {
     let s = settings_fixture();
     let g = Grid::new([137.64, 36.26], None, &s)?;
     let mut set = report::Set::default();
+    set.workers = 2;
     for i in 0..3 {
         let mut stats = report::Chunk::default();
         stats.input(2, "road", "outside the tiles", 0);
@@ -232,6 +278,13 @@ fn set_report_tracks_features_across_chunks() -> Result<()> {
     set.finish(&mut r, &[2], &g, 3.);
     assert!(r["estimate"]["key"].is_null());
     assert_eq!(r["estimate"]["tiles"], 3);
+    // three chunks of one tile, 49 km² with the margin, two at once
+    assert_eq!(r["estimate"]["workers"], 2);
+    let chunk = 3.36e6 + 49. * 0.5e6;
+    assert_eq!(r["estimate"]["chunk_bytes"], chunk);
+    assert_eq!(r["estimate"]["peak_bytes"], 120e6 + 2. * chunk);
+    let seconds = 3. * (0.0671 + 49. * 0.0121) * (0.18 + 0.82 / 2.);
+    assert!((r["estimate"]["seconds"].as_f64().unwrap() - seconds).abs() < 1e-9);
     let roads = &r["layers"]["segments"];
     assert_eq!(roads["read"], 2);
     assert_eq!(roads["written"], 1);

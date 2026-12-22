@@ -208,8 +208,8 @@ Keep the area definition available for the display name and grid selection.
   eleventh layer, enable the types in `[infrastructure]`. A comma-separated
   `--layers` restricts the bake. Identifiers and dataset lists are side files.
 - The city, terrain and join reports of two bakes of the same inputs and
-  settings are equal but for the run's own figures (times and memory), the fields
-  `citybake-dev compare` leaves out. The figures count whole features once, by the chunk that first
+  settings are equal but for the run's own figures (times, memory, and the workers with the
+  time and peak estimated for them), the fields `citybake-dev compare` leaves out. The figures count whole features once, by the chunk that first
   writes them (a building, a point or an infrastructure feature by every chunk
   that writes it), the labels of every raw row read, the height figures and,
   with `graph = true`, the road graph figures of each chunk's network, and the
@@ -454,8 +454,8 @@ Before cutting, a coordinate at or beyond 2^29 units from the system's origin
 stops the bake, and no tile is written. The class
 codes have one table, `native/classes.json`.
 
-One worker is the default. More workers can keep several chunks in memory.
-Completed chunks are encoded immediately. The seam pass retains elevated line
+A bake keeps as many chunks in memory as it has workers: `[run] workers` of `bake.toml`, 4
+as shipped, or `--workers` ([bake.md](bake.md)). Completed chunks are encoded immediately. The seam pass retains elevated line
 pieces and updates metadata without re-encoding the data pages. Elevation
 decoding retains up to 32 raster tiles per level and evicts the oldest first.
 City join assembles decoded rows in memory. Terrain join reads every tile's
@@ -531,8 +531,8 @@ synthetic Natural Earth outline. The tests:
   terrain files, the reader's fixtures and the viewer's `testdata/viewer/settings.json`;
   the test finds them equal to the committed ones, byte for byte. The dumps beside the
   golden files and `testdata/anchors/` are written by hand.
-- `bake_cases`: each case of `devkit/src/cases.rs` is baked (and joined) from its
-  generated input and its files compared with `testdata/expected/<case>.json`, the SHA-256
+- `bake_cases`: each case of `devkit/src/cases.rs` is baked (and joined) with one worker from
+  its generated input and its files compared with `testdata/expected/<case>.json`, the SHA-256
   of every file and the reports without the run's own figures; then baked again with four
   workers to the same files. A changed byte, a file more or less fails the test naming the
   case and the path. An intended change is recorded again with `CITYBAKE_RECORD=1` and

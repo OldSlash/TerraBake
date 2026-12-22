@@ -135,11 +135,12 @@ impl Case {
     }
 }
 
-/// Run a city command of `args` (command, area and options), then the same with four workers
-/// into `<baked>-4`; the two folders must hold the same files.
+/// Run a city command of `args` (command, area and options) with one worker, then the same with
+/// four into `<baked>-4`; the two folders must hold the same files.
 pub fn bake_both(case: &Case, command: &[&str], settings: &Path, baked: &str) -> Result<()> {
     let mut one: Vec<String> = command.iter().map(|s| (*s).to_owned()).collect();
     one.extend(case.args(settings, baked));
+    one.extend(["--workers".into(), "1".into()]);
     native(&one)?;
     let four_name = format!("{baked}-4");
     let mut four: Vec<String> = command.iter().map(|s| (*s).to_owned()).collect();

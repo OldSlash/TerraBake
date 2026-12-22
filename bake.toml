@@ -1,6 +1,7 @@
 # Bake settings. Starting values, revisited from pictures; they are settings, not part of the
 # format. The values used are written into every city file's header, except [tiles] and
-# [output], which go into a tile set's index and report only.
+# [output], which go into a tile set's index and report only, and [run], which goes into no
+# file.
 
 [format]
 unit_m = 0.1        # coordinate unit
@@ -10,7 +11,7 @@ zstd_level = 19     # at most 19, so that the browser's zstd reader can read eve
 # Tiles. Every bake works by tiles: each tile that touches the area is baked whole. Mode
 # "point" counts the tiles from the area's anchor; "grid" puts them on the world's strips of
 # 1 degree of longitude, where every area shares them. The tiles are baked in chunks of
-# `chunk` x `chunk` tiles, one after the other; the road and rail network of a chunk is read
+# `chunk` x `chunk` tiles, [run] workers at once; the road and rail network of a chunk is read
 # over its tiles widened by `margin_m` on every side, so that heights near a tile's edge
 # come from the network beyond it. The fetch takes the area's tiles plus the same margin
 # (`citybake fetch --margin` widens it for one fetch). The margin and the chunk size do not
@@ -26,6 +27,12 @@ chunk = 8           # tiles per chunk side
 [output]
 join = false
 keep_tiles = false
+
+# How a bake runs; it changes no file but the report's run figures. More chunks at once take
+# less time and more memory: the size warning a bake prints gives both. At most one worker
+# per processor is taken from here; `--workers` goes before this value and is taken as given.
+[run]
+workers = 4         # chunks baked at once, 1 to 64
 
 # Simplification tolerance per layer, in metres.
 [tolerance_m]

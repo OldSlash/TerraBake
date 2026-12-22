@@ -175,8 +175,8 @@
             258
           ],
           "estimate": {
-            "memory_bytes": 71611200,
-            "seconds": 4.9
+            "memory_bytes": 20147400,
+            "seconds": 0.5
           },
           "network": {
             "segments": {
@@ -251,18 +251,20 @@
       ],
       "estimate": {
         "chunk": 8,
-        "chunk_bytes": 71611200.0,
+        "chunk_bytes": 20147400.0,
         "chunks": 1,
         "distortion_cm_per_km": 0.8263315263123416,
         "farthest_m": 25900.0,
         "key": "far-tokyo",
         "km2": 0.018,
         "margin_m": 3000.0,
-        "seconds": 4.895009999999999,
+        "peak_bytes": 140147400.0,
+        "seconds": 0.486288,
         "size_m": 100.0,
         "source": "the size warning",
         "tiles": 9,
-        "unit_m": 0.1
+        "unit_m": 0.1,
+        "workers": 1
       },
       "figures": {
         "buildings": {
@@ -831,8 +833,8 @@
             227
           ],
           "estimate": {
-            "memory_bytes": 70294800,
-            "seconds": 4.8
+            "memory_bytes": 19731600,
+            "seconds": 0.5
           },
           "network": {
             "segments": {
@@ -907,18 +909,20 @@
       ],
       "estimate": {
         "chunk": 8,
-        "chunk_bytes": 70294800.0,
+        "chunk_bytes": 19731600.0,
         "chunks": 1,
         "distortion_cm_per_km": 0.640360430879396,
         "farthest_m": 22800.0,
         "key": "tiny-tokyo",
         "km2": 0.018,
         "margin_m": 3000.0,
-        "seconds": 4.81314,
+        "peak_bytes": 139731600.0,
+        "seconds": 0.47665199999999996,
         "size_m": 100.0,
         "source": "the size warning",
         "tiles": 6,
-        "unit_m": 0.1
+        "unit_m": 0.1,
+        "workers": 1
       },
       "figures": {
         "buildings": {

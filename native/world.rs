@@ -892,6 +892,9 @@ fn execute_with(
             let mut job = a.clone();
             job.command = "bake".into();
             job.areas_dir = vec![tmp.path().to_owned()];
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(bake_workers(args.workers, &s))
+                .build()?;
             let mut current = ts.len() - missing.len();
             for group in chunks.chunks(step) {
                 let selected = group
@@ -908,7 +911,7 @@ fn execute_with(
                     area_text(key, &selected),
                 )?;
                 update("bake", &selected, done + current)?;
-                pipeline::bake(&job, &s, key, cancel)?;
+                pool.install(|| pipeline::bake(&job, &s, key, cancel))?;
                 current += selected.len();
                 written += selected.len();
             }
@@ -949,7 +952,7 @@ pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Value> {
     let root = args.data_dir.join("world");
     let dir = root.join("plans").join(name);
     let _lock = lock_world(&root)?;
-    let n = if step == "plan" { 8 } else { args.workers };
+    let n = if step == "plan" { 8 } else { args.threads() };
     rayon::ThreadPoolBuilder::new()
         .num_threads(n)
         .build()?

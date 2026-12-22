@@ -125,7 +125,11 @@ and the [regional API](native.md#interactive-world-api).
   fetch's work folder; a second run of the same data folder stops, saying so. The lock goes
   with the process however it ends, so a run killed and started again is not held up. Trials
   beside a run go into another `--data-dir`.
-- **Options.** `--pieces N` stops after N pieces with work; `--workers N` is the bake's;
+- **Options.** `--pieces N` stops after N pieces with work; `--workers N` is the bake's, and
+  the threads of each piece's fetch. Without it the bakes take `[run] workers` of the plan's
+  copy of the bake settings, 4 when it is left out, at most one per processor, and the fetch
+  one thread; another number changes no byte of a tile and makes no tile count as baked with
+  other settings. The run prints no size warning ([reports.md](reports.md));
   `--baked-dir` is the grid's folder, `data/world/baked/` by default (the grid there takes
   only tiles of the plan's edge).
 - **Stopped and started again.** A run stopped in a step loses that step; one stopped in a

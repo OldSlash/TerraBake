@@ -378,7 +378,7 @@ impl Task {
                     }
                     let request = self.record["request"].clone();
                     let pool = rayon::ThreadPoolBuilder::new()
-                        .num_threads(a.workers)
+                        .num_threads(a.threads())
                         .build()?;
                     let done = pool.install(|| {
                         world::regions::bake(&a, &request, &self.cancel, |status| {

@@ -308,7 +308,7 @@ pub fn inspect(args: &Args, name: &str, cancel: &AtomicBool) -> Result<Value> {
     let (dir, m) = raw::latest(&args.data_dir.join("raw").join(name))?;
     let work = web::Staging::new(&args.data_dir.join("duckdb").join(name))
         .with_context(|| format!("inspection of {name}"))?;
-    let db = db::Db::new(&work.path().join("duckdb"), args.workers)?;
+    let db = db::Db::new(&work.path().join("duckdb"), args.threads())?;
     let mut result = json!({"area":name,"release":m["release"],"box":m["box"],"tool":tool(),"rows_per_type":{},"fetch":{"seconds":m["run"]["seconds"],"bytes_read":m["run"]["bytes_read"],"areas_in_run":m["run"]["areas"],"file_bytes":0,"per_type":{}},"queries":{}});
     let missing: Vec<&str> = acquire::OPTIONAL
         .into_iter()

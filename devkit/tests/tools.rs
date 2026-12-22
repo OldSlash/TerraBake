@@ -1,8 +1,9 @@
 //! The developer tools: the seams check on two generated tiles of strip 135 holding a bridge
 //! whose deck is cut at their border, and the comparison of two folders of generated or baked
-//! files.
+//! files, bakes with other workers among them.
 use anyhow::{Result, anyhow};
 use citybake_devkit::{
+    case::Case,
     citymap::{Layer, Pt, city_bytes, layer, terrain_bytes},
     files::{anchor_text, bake_file, write_area},
     golden,
@@ -430,6 +431,47 @@ fn native(args: &[String]) -> Result<Vec<u8>> {
     let argv = std::iter::once("citybake".to_owned()).chain(args.iter().cloned());
     let parsed = Args::try_parse_from(argv).map_err(|e| anyhow!("{e}"))?;
     run(&parsed, &AtomicBool::new(false)).map_err(|e| anyhow!("{e:#}"))
+}
+
+/// An area of four chunks baked with one worker and settings without `[run]`, with two from
+/// `[run] workers` and with three from the flag before the same settings: each report gives
+/// its workers, every other file is the same, so none names the setting, and the reports are
+/// equal but for the run's own figures.
+#[test]
+fn workers_from_the_settings_and_the_flag_change_no_file() -> Result<()> {
+    let c = Case::new()?;
+    c.release(&rich_rows(&Place::new(TOKYO)))?;
+    c.area("four", &anchor_text(TOKYO, 2000.0)?)?;
+    let chunk = ("tiles", "chunk", json!(1));
+    let two = c.settings("two", &[chunk, ("run", "workers", json!(2))])?;
+    let text = fs::read_to_string(&two)?;
+    let none = c.path("none.toml");
+    let start = text.find("[run]").unwrap();
+    let end = start + text[start..].find("\n\n").unwrap();
+    fs::write(&none, format!("{}{}", &text[..start], &text[end..]))?;
+    c.fetch(&["four"], &two)?;
+    let bake = |settings: &Path, baked: &str, flag: &[&str]| -> Result<Value> {
+        let mut args = vec!["bake".to_owned(), "four".to_owned()];
+        args.extend(c.args(settings, baked));
+        args.extend(flag.iter().map(|s| (*s).to_owned()));
+        native(&args)?;
+        let report = c.path(baked).join("four").join("report.json");
+        let report: Value = serde_json::from_slice(&fs::read(report)?)?;
+        Ok(report["estimate"].clone())
+    };
+    let processors = std::thread::available_parallelism()?.get();
+    let one = bake(&none, "one", &["--workers", "1"])?;
+    let set = bake(&two, "set", &[])?;
+    let flag = bake(&two, "flag", &["--workers", "3"])?;
+    assert_eq!((&one["workers"], &one["chunks"]), (&json!(1), &json!(4)));
+    assert_eq!(set["workers"], json!(2.min(processors)));
+    assert_eq!(flag["workers"], 3);
+    assert_ne!(one["peak_bytes"], flag["peak_bytes"]);
+    for other in ["set", "flag"] {
+        let found = compare::compare(&c.path("one"), &c.path(other))?;
+        assert_eq!(found, Vec::<String>::new(), "{other}");
+    }
+    Ok(())
 }
 
 /// Two bakes of one synthetic area into two set folders, compared recursively: equal but for

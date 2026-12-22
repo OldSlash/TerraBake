@@ -369,6 +369,8 @@ struct CityBake<'a> {
     verified: f64,
     args: &'a Args,
     config: &'a Value,
+    /// The chunks taken at once.
+    workers: usize,
     extras: extras::Extras,
     settings: Value,
     release: &'a str,
@@ -494,7 +496,7 @@ impl CityBake<'_> {
         fs::create_dir_all(&path)?;
         let mut chains = lines::SeamRows::new();
         let parts = chunks(ts, size);
-        for batch in parts.chunks(args.workers) {
+        for batch in parts.chunks(self.workers) {
             let timer = Instant::now();
             let mut tiles = Tiles::new();
             let processed = batch
@@ -746,21 +748,33 @@ pub(super) fn extras_warning(s: &Value) -> Option<&'static str> {
         .then_some("The joined city file omits extras. This bake will discard the tiles and their optional fields. Set output.keep_tiles = true or output.join = false to keep them.")
 }
 
+/// The fetch a bake reads: the release asked for, else the newest; its folder and manifest.
+fn fetched(args: &Args, name: &str) -> Result<(PathBuf, Value)> {
+    let source = args.data_dir.join("raw").join(name);
+    let Some(r) = &args.release else {
+        return raw::latest(&source);
+    };
+    let dir = source.join(web::leaf(r)?);
+    let manifest = read_json(&dir.join("manifest.json"))?;
+    ensure!(manifest["release"] == *r, "wrong release");
+    Ok((dir, manifest))
+}
+
+/// Print the size warning of a bake, which reads no more than the area and the manifest.
+pub fn size_warning(args: &Args, s: &Value, name: &str) -> Result<()> {
+    let (_, manifest) = fetched(args, name)?;
+    let workers = bake_workers(args.workers, s);
+    estimate::warn(name, &area(args, name, &manifest)?, s, workers)
+}
+
+/// Bake an area on the caller's pool, which holds `bake_workers` threads.
 pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<Value> {
     if let Some(message) = extras_warning(s) {
         let _ = writeln!(std::io::stderr().lock(), "Warning for {name}: {message}");
     }
     let start = Instant::now();
     let root = args.out();
-    let source = args.data_dir.join("raw").join(name);
-    let (raw, m) = if let Some(r) = &args.release {
-        let dir = source.join(web::leaf(r)?);
-        let manifest = read_json(&dir.join("manifest.json"))?;
-        ensure!(manifest["release"] == *r, "wrong release");
-        (dir, manifest)
-    } else {
-        raw::latest(&source)?
-    };
+    let (raw, m) = fetched(args, name)?;
     let release = m["release"].as_str().context("release")?;
     let area = area(args, name, &m)?;
     let grids = grids(&area, s)?;
@@ -803,6 +817,7 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
         verified,
         args,
         config: s,
+        workers: bake_workers(args.workers, s),
         extras: extras::Extras::load(&raw, s, &grids, cancel)?,
         settings: header_settings(s),
         release,
@@ -813,6 +828,7 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
     let mut result = BakeResult::default();
     result.sizes.columns = json!({});
     result.accounting.layers = selected.clone();
+    result.accounting.workers = bake.workers;
     for (g, ts) in &grids {
         bake.write_grid(g, ts, &out, &dest, &mut result)?;
     }

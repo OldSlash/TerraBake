@@ -123,11 +123,13 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
 - `devkit/tests/process.rs`: a run killed while it writes leaves nothing once it is run
   again, and a second run started meanwhile stops naming what is being written.
 - `devkit/tests/runs.rs`: the C ABI's jobs, the reader's job API, a world run resumed and
-  rechecked, publications and their refusals, and the panel's requests.
+  rechecked, publications and their refusals, the size warning said before a fetch's first
+  request and a bake's first raw row, and the panel's requests.
 - `devkit/tests/stops.rs`: stops and refusals, each with its whole message and no map file
   written.
 - `devkit/tests/tools.rs`: the seams check on two generated tiles holding a bridge cut at
-  their border, and the comparison of two baked folders.
+  their border, the comparison of two baked folders, and one area baked with the workers of
+  the settings and of the flag.
 - `devkit/tests/expected.rs`: the comparison with recorded outputs fails on a changed byte,
   a file more and a file less.
 - The unit tests of `native/` and the reader's tests (`reader/tests/`): the damaged files
