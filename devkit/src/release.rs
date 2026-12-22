@@ -589,21 +589,80 @@ pub fn write_release(
     rows: &Rows,
     group_rows: Option<usize>,
 ) -> Result<()> {
+    let far = [0.0, 0.0, 0.001, 0.001];
+    write_part(root, release, "part-0.parquet", rows, far, group_rows)
+}
+
+/// Write one file `name` of each of the ten types, with the type's rows and one feature
+/// `<type>-far` whose box is `far`.
+pub fn write_part(
+    root: &Path,
+    release: &str,
+    name: &str,
+    rows: &Rows,
+    [w, s, e, n]: [f64; 4],
+    group_rows: Option<usize>,
+) -> Result<()> {
     for (type_name, theme) in TYPES {
         let path = root
             .join(release)
             .join(format!("theme={theme}"))
             .join(format!("type={type_name}"))
-            .join("part-0.parquet");
+            .join(name);
         let mut all = rows.get(type_name).cloned().unwrap_or_default();
         all.push(feature(
             &format!("{type_name}-far"),
-            bbox_polygon(0.0, 0.0, 0.001, 0.001),
+            bbox_polygon(w, s, e, n),
             json!({}),
         ));
         write_type(&path, type_name, &all, group_rows)?;
     }
     Ok(())
+}
+
+/// The box of the features `write_part` writes for a type: its rows and the box `far`.
+pub fn part_box(rows: &Rows, type_name: &str, far: [f64; 4]) -> [f64; 4] {
+    let rows = rows.get(type_name).into_iter().flatten();
+    rows.map(|r| r.geometry.bounds()).fold(far, |a, b| {
+        [
+            a[0].min(b[0]),
+            a[1].min(b[1]),
+            a[2].max(b[2]),
+            a[3].max(b[3]),
+        ]
+    })
+}
+
+/// A type's `collection.json` of the release catalogue: the box of the whole type and then
+/// `boxes`, one per file, with an item link per file, named by its number from 0.
+pub fn collection(release: &str, type_name: &str, boxes: &[[f64; 4]]) -> Value {
+    let whole = boxes.iter().fold(boxes[0], |a, b| {
+        [
+            a[0].min(b[0]),
+            a[1].min(b[1]),
+            a[2].max(b[2]),
+            a[3].max(b[3]),
+        ]
+    });
+    let mut bbox = vec![whole];
+    // a type of one file has the box of the whole type alone
+    if boxes.len() > 1 {
+        bbox.extend(boxes);
+    }
+    let theme = TYPES.iter().find(|t| t.0 == type_name).map_or("", |t| t.1);
+    let at = format!("https://catalogue.example/{release}/{theme}/{type_name}");
+    let mut links = vec![json!({"rel": "root", "href": "https://catalogue.example/catalog.json"})];
+    links.extend(
+        (0..boxes.len())
+            .map(|i| json!({"rel": "item", "href": format!("{at}/{i:05}/{i:05}.json")})),
+    );
+    links.push(json!({"rel": "self", "href": format!("{at}/collection.json")}));
+    json!({
+        "type": "Collection",
+        "id": type_name,
+        "extent": {"spatial": {"bbox": bbox}},
+        "links": links,
+    })
 }
 
 // ------------------------------------------------------------------------- rows

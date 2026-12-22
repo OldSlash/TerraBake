@@ -363,7 +363,14 @@ impl Plane {
 fn km(g: &[Polygon]) -> Value {
     json!(round(g.iter().map(planar::area).sum::<f64>() / 1e6, 4))
 }
-pub fn measure(db: &Db, dir: &Path, result: &mut Value, cancel: &AtomicBool) -> Result<()> {
+/// The figures of a fetch, the range measure only when its connectors were fetched.
+pub fn measure(
+    db: &Db,
+    dir: &Path,
+    result: &mut Value,
+    with_connectors: bool,
+    cancel: &AtomicBool,
+) -> Result<()> {
     let [w, s, e, n]: acquire::Box4 = serde_json::from_value(result["box"].clone())?;
     let grid = Grid::new(
         [(w + e) / 2., (s + n) / 2.],
@@ -383,6 +390,8 @@ pub fn measure(db: &Db, dir: &Path, result: &mut Value, cancel: &AtomicBool) -> 
     check(cancel)?;
     result["infrastructure"] = plane.infra(db)?;
     check(cancel)?;
-    result["range_measure"] = connectors(db, &plane.grid)?;
+    if with_connectors {
+        result["range_measure"] = connectors(db, &plane.grid)?;
+    }
     Ok(())
 }

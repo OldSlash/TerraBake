@@ -45,8 +45,8 @@ client depends on the baker; nothing depends on `devkit`.
     `arrow_writer` (the Parquet writer, on the `parquet` crate's `ArrowWriter`), `planar` (shapes read from WKB and
     GeoJSON, their validity, repair, and the overlays: in integers on the unit grid, in
     floating point elsewhere);
-  - fetch and inspection: `acquire` (the Overture catalogue and the ten types, with the
-    SQL of `resources/sql/`), `db` (the DuckDB adapter), `web` (HTTP retries,
+  - fetch and inspection: `acquire` (the Overture catalogue, the choice of source files by
+    its boxes and the ten types a fetch can take, with the SQL of `resources/sql/`), `db` (the DuckDB adapter), `web` (HTTP retries,
     `fetch.toml`, and the publication of a complete download folder), `analysis` (the
     inspection, the canonical dump and the size figures), `figures` (the inspection's
     measures);
@@ -120,11 +120,14 @@ client depends on the baker; nothing depends on `devkit`.
     URL] [--force] [--settings fetch.toml] [--bake-settings bake.toml] [--margin M]
     [--workers N] [--areas-dir DIR] [--data-dir DIR]`: reads the current release id from
     Overture's STAC catalogue (`--catalog`, by default Overture's; `latest`) unless
-    `--release` names one, then fetches ten types (building, building_part, segment,
-    connector, water, place, land, land_cover, land_use, infrastructure) for the areas, with
-    DuckDB on `--workers` threads, from `--source` (Overture's S3 bucket by default, or a
-    local folder in the release layout), into `data/raw/<area>/<release>/`; `--force`
-    fetches again over a complete fetch of the same release.
+    `--release` names one, then fetches the seven types the bake reads (building, segment,
+    water, land, land_cover, land_use, infrastructure), `place` when `--bake-settings` turns
+    `places` or `operating_status` on, and those `[types] extra` of `--settings` names, for
+    the areas, with DuckDB on `--workers` threads, from `--source` (Overture's S3 bucket by
+    default, or a local folder in the release layout), into `data/raw/<area>/<release>/`;
+    `--force` fetches again over a complete fetch of the same release. From a remote source
+    it reads the footers of the files near the areas only, by the boxes of the type's
+    collection beside `--catalog` ([fetch.md](fetch.md)).
   - `citybake inspect <area>... | --all`: runs the inspection over the newest complete
     fetch of each area and writes `inspection.json` next to its manifest.
   - `citybake fetch-terrain <area>... | --all [--force] [--settings terrain.toml]
@@ -186,5 +189,7 @@ The window of `WorldMaps.exe` around the panel of the baker ([native.md](native.
   spec; older readers skip it.
 - **An output:** written by `pipeline` next to the city file.
 - **A fetched type:** an entry in `TYPES` of `acquire` and its
-  `resources/sql/fetch_<type>.sql`. A type added later means fetching every type of the
-  area again, from the release current then, so that all layers come from one release.
+  `resources/sql/fetch_<type>.sql`; for a type fetched only on request also its name in
+  `OPTIONAL` and in the choices of `fetch.types.extra` in `native/panel_schema.json`. A type
+  added later means fetching every type of the area again, from the release current then, so
+  that all layers come from one release.

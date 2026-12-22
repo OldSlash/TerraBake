@@ -780,6 +780,16 @@ pub fn bake(args: &Args, s: &Value, name: &str, cancel: &AtomicBool) -> Result<V
             "fetch does not cover tiles and margin, fetch {name} again with --force"
         );
     }
+    let fields: Vec<_> = extras::of_place(s)
+        .into_iter()
+        .map(|k| format!("extras.{k}"))
+        .collect();
+    ensure!(
+        fields.is_empty() || m["types"]["place"].is_object(),
+        "the type place, read for {}, is not in the fetch of {name}: fetch {name} again with \
+         --force and these bake settings",
+        fields.join(" and ")
+    );
     let files =
         raw::files(&raw, &m, &selected, cancel).with_context(|| format!("release {release}"))?;
     let verified = start.elapsed().as_secs_f64();

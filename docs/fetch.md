@@ -1,11 +1,18 @@
 # Fetch and inspection
 
-`citybake fetch` (`native/acquire.rs`) takes the ten Overture types the bake reads
-(`TYPES`: building, building part, segment, connector, water, place,
-land, land cover, land use, infrastructure) from one release, over each area's region, into
+`citybake fetch` (`native/acquire.rs`) takes the seven Overture types the bake reads
+(building, segment, water, land, land cover, land use, infrastructure) and, on request,
+three more (place, connector, building part) from one release, over each area's region, into
 `data/raw/<area>/<release>/` with a manifest. How a bake later reads a chunk's rows from
 these files is in [bake.md](bake.md).
 
+- **The types by need** (`wanted`). `place` is fetched when the bake settings given to the
+  fetch (`--bake-settings`, default `bake.toml`) turn `places` or `operating_status` of
+  `[extras]` on, since only these two fields read it. `[types] extra` of `fetch.toml` names
+  any of `building_part`, `connector` and `place` to fetch besides; only the inspection reads
+  the first two. Another name stops the fetch before any request. A bake with one of the two
+  fields on, over a fetch without `place`, stops before it reads a row and says to fetch
+  again with `--force`.
 - **The region** (`fetch_region`). The fetch takes the area's tiles by `[tiles]` of the bake
   settings (`--bake-settings`, default `bake.toml`; the unit from its `[format]`): in point
   mode the tiles of the anchor that meet the outline, in grid mode those of each strip it
@@ -19,25 +26,57 @@ these files is in [bake.md](bake.md).
   22 × 22 km with `--margin 6000`. Before the first request (the catalogue's included),
   the size warning is printed for every area.
 - **Two steps per type.** First the remote read (`scan` of `native/acquire.rs`), once per
-  type for all areas of the run: the type's files are listed, their footers read 12 at a
-  time in parallel (and kept in a footer cache shared by every fetch), and only the row
-  groups whose `bbox` statistics overlap one of the run's region boxes are fetched, each as
-  one byte range of its compressed columns. The ranges are read up to 8 or 32 MiB at a time
-  and appended unchanged, in release order, to a local work file of the type with the
-  source's schema and key-value metadata, so that no nested column is decoded and a type is
-  never held in memory whole. Then DuckDB runs the type's SQL file
+  type for all areas of the run: the type's files are listed, the release catalogue's boxes
+  leave out the files that lie outside every region (below), the footers of the others are
+  read, 12 at a time in parallel (and kept in a footer cache shared by every fetch), and only
+  the row groups whose `bbox` statistics overlap one of the run's region boxes are fetched,
+  each as one byte range of its compressed columns. The ranges are read up to 8 or 32 MiB at
+  a time and appended unchanged, in release order, to a local work file of the type with the
+  schema and key-value metadata of the type's first file, so that no nested column is decoded
+  and a type is never held in memory whole. Then DuckDB runs the type's SQL file
   (`resources/sql/fetch_<type>.sql`) over that work file once per area: the box filter on all
   four sides of `bbox`, the geometry as plain WKB (`ST_AsWKB`, in DuckDB's core; no spatial
   extension), a JSON text copy of each nested column the bake reads, the rows ordered by
   place and then id, written with `COPY` in row groups of 16 384 rows (`ROW_GROUP_SIZE` of
   the `COPY` in `fetch` of `native/acquire.rs`), zstd. The work file is removed after the type. DuckDB sorts beyond memory in its spill
   folder.
+- **Files left out by the catalogue's boxes** (`file_boxes`). The footers of a whole release
+  take much more than those of the files an area needs: 872.8 MB in 961 files for the ten
+  types of release 2026-12-16.0. The release catalogue holds one collection per type,
+  `<release>/<theme>/<type>/collection.json` beside the file `--catalog` names, on the web or
+  in a folder; the ten take about 210 KB. Its `extent.spatial.bbox` holds the box of the
+  whole type and then one box per file, in the order of its `item` links, which end in the
+  file's number (`00206/00206.json` for `part-00206-…`); a type of one file has the first box
+  only. The footer of a file whose box, widened by 0.001° on every side, meets no region is
+  not read. The widening is five times the largest difference found between a box and its
+  footer over that release's 961 files (footers of four land cover files reach ±180.0002°,
+  where the catalogue stops at ±180°; the other 957 are equal). The first listed file is
+  always read: it gives the work file its schema and metadata, also for a type without a row
+  in the region.
+- **Every footer read when the boxes cannot be trusted.** The boxes choose only when the
+  collection has one box per listed file and names every listed file's number once, and when
+  the row groups of every footer that is read lie inside their file's widened box; the check
+  comes before a row group is chosen, and one footer outside its box makes the fetch read
+  the type's other footers too. A missing collection, another layout or a network error after
+  the catalogue's retries has the same result, and none of them stops the fetch. The raw
+  files hold the same rows in the same order either way. The check cannot see a wrong box of
+  a file that was left out while the boxes of the files read are right. A local `--source`
+  folder uses no catalogue, since its footers cost no download. The type's plan and its
+  `source_files` in the manifest give the files listed, read and left out and, when every
+  footer was read without the boxes choosing, the reason.
 - **Bounded memory.** A type of a large area does not fit in memory: central Bangkok's
   raw files take 414 MB in Arrow memory for 100 km² (measured on this machine; buildings
   146 MB, places 140 MB), so the types of an area of 100 × 100 km could need up to about
   46 GB at that density (an estimate), against 31.4 GB on the machine. The read holds only
   the compressed ranges in flight, at most 32 MiB or one larger row group, whatever the
-  area.
+  area, and of the type's footers the boxes of all row groups and the entries of those that
+  meet a region.
+- **The limits** are in `[download]` of `fetch.toml`: `footers_at_a_time` (12),
+  `groups_at_a_time` (8), `batch_mib` (32), `sort_memory_mb` (384, the memory of DuckDB's
+  sort), `sort_memory_retry_mb` (768, that of a second try when the first does not fit) and
+  `region` (`us-west-2`). None of them changes a row or its order. More requests at a time do
+  not make a fetch faster on this machine and its line: ranges of a building file read with
+  4, 12 and 24 requests in flight gave 2.3, 2.1 to 2.9 and 2.0 to 2.3 MB/s.
 - **Order by place.** `resources/sql/place_key.sql` defines `place_key(bbox)` as DuckDB macros, run
   once per connection (`connect`): the Morton code of the box centre on a fixed grid of
   2²⁴ × 2²⁴ cells over the whole world (a cell is about 2.4 m of longitude at the equator
@@ -57,7 +96,9 @@ these files is in [bake.md](bake.md).
   current release is skipped when the `box` of its manifest holds the new region's box;
   otherwise the fetch stops before reading any data (after the catalogue, which names the
   release), naming the area and saying to run it with `--force`, since a raw folder is never
-  overwritten silently. A smaller margin than the fetched one is covered.
+  overwritten silently. A smaller margin than the fetched one is covered. An existing fetch
+  without a type this fetch wants stops it the same way, naming the type; one with more types
+  is kept.
 - **Why the remote read is the baker's own.** Over the network DuckDB fetches the deeply
   nested columns of segments in many small requests. Measured on Kamikōchi's six row groups
   of segments: 413 s with DuckDB, 138 s with its `prefetch_all_parquet_files` setting;
@@ -68,12 +109,12 @@ these files is in [bake.md](bake.md).
   from the local work file.
 - **One release per run**, the catalogue's `latest` (`native/acquire.rs`,
   from `https://stac.overturemaps.org/catalog.json`), recorded in every manifest.
-- **Anonymous access.** The bucket (region `us-west-2`) is read with plain HTTPS requests:
+- **Anonymous access.** The bucket is read with plain HTTPS requests:
   no credentials are looked up or sent. DuckDB's spill files go to `data/duckdb/tmp/` and its extension folder is
   `data/duckdb/extensions/`, so the tool writes nothing outside the project.
-- **Bytes read** are the compressed size of the row groups fetched plus the file footers,
-  from the files' own metadata; the stored plan (`plans/<type>.txt`) lists, per file, the
-  row groups fetched and the total.
+- **Bytes read** are the compressed size of the row groups fetched plus the footers read,
+  from the files' own metadata; the stored plan (`plans/<type>.txt`) lists the files, the
+  footers read and left out, per file the row groups fetched, and the total.
 - **No partial result.** Each area is written into `data/raw/<area>/.<release>.partial/`
   and renamed to `<release>/` when every type and the manifest are written; on any error
   every partial folder of the run and the work folder are removed. An existing release
@@ -105,7 +146,10 @@ these files is in [bake.md](bake.md).
 ## Inspection
 
 Counts are SQL over the fetched files (`resources/sql/inspect.sql`, one named query
-per topic). Vertex counts, holes, geometry types, water and green areas, and overlaps are
+per topic). A fetch without `building_part`, `connector` or `place` is inspected all the
+same: `types_not_fetched` of the inspection names them, and their row counts, the queries
+over building parts and place categories, their lines of the source counts and, without
+`connector`, the range-measure check are left out, never given as 0. Vertex counts, holes, geometry types, water and green areas, and overlaps are
 computed with the crates `geo` and `i_overlay` in the area's projection, the bake's own
 (the transverse Mercator of the box's centre, long edges densified), clipped to the box in
 degrees first; walls along moats are measured within a buffer of 5 m with round joins and

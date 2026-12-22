@@ -3,7 +3,9 @@
 -- land_use, infrastructure) over that area's Parquet files, then runs each query below. Each query starts
 -- with a line `-- name: <key>` and returns rows of (key, count) unless its comment says
 -- otherwise. Counts are over everything fetched, which includes features that cross the
--- box edge.
+-- box edge. A fetch may hold no building_part, connector or place: a line of a query that
+-- begins with UNION ALL and reads such a type is then left out, and so is a whole query
+-- with another line that reads it.
 
 -- name: building_total
 SELECT 'buildings', count(*) FROM building;
