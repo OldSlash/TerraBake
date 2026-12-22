@@ -116,11 +116,15 @@ client depends on the baker; nothing depends on `devkit`.
   - `citybake stats <file>`: the size figures of a city file (the report's `sizes`).
   - `citybake dump <file>`: the canonical dump. `citybake load <file>`: the file decoded
     whole, its bytes written out.
-  - `citybake fetch <area>... | --all [--force] [--source DIR] [--catalog URL] [--settings
-    fetch.toml] [--bake-settings bake.toml] [--margin M]`: reads the current release id
-    from Overture's STAC catalogue (`latest`), then fetches ten types (building,
-    building_part, segment, connector, water, place, land, land_cover, land_use,
-    infrastructure) for the areas, with DuckDB, into `data/raw/<area>/<release>/`.
+  - `citybake fetch <area>... | --all [--release VERSION] [--source PATH_OR_URL] [--catalog
+    URL] [--force] [--settings fetch.toml] [--bake-settings bake.toml] [--margin M]
+    [--workers N] [--areas-dir DIR] [--data-dir DIR]`: reads the current release id from
+    Overture's STAC catalogue (`--catalog`, by default Overture's; `latest`) unless
+    `--release` names one, then fetches ten types (building, building_part, segment,
+    connector, water, place, land, land_cover, land_use, infrastructure) for the areas, with
+    DuckDB on `--workers` threads, from `--source` (Overture's S3 bucket by default, or a
+    local folder in the release layout), into `data/raw/<area>/<release>/`; `--force`
+    fetches again over a complete fetch of the same release.
   - `citybake inspect <area>... | --all`: runs the inspection over the newest complete
     fetch of each area and writes `inspection.json` next to its manifest.
   - `citybake fetch-terrain <area>... | --all [--force] [--settings terrain.toml]
@@ -143,8 +147,15 @@ client depends on the baker; nothing depends on `devkit`.
     both with `[--world world.toml] [--settings bake.toml] [--data-dir DIR]`: the tiles of
     the world chosen and grouped into pieces, and a plan run piece by piece
     ([world.md](world.md)).
-  - `citybake publish <root> <id> (--area NAME | --plan NAME) [--baked-dir DIR]`: a
-    published snapshot of a selection ([game-map-data.md](game-map-data.md)).
+  - `citybake publish <root> <id> (--area NAME | --plan NAME) [--baked-dir DIR] [--settings
+    bake.toml] [--areas-dir DIR] [--data-dir DIR] [--verify full|fast|crc] [--workers N]
+    [--skip-credit-check]`: a published snapshot of a selection
+    ([game-map-data.md](game-map-data.md)): an area's tiles, baked with the `--settings` and
+    `--areas-dir` of its bake, or a world plan's, with the settings saved under
+    `<data-dir>/world/plans` (a plan refuses `--settings` and `--areas-dir`); `--verify`
+    (default `full`) the depth of the check of each staged tile, `--workers` (default 4) the
+    tiles checked at a time, and `--skip-credit-check` leaves out the detailed comparison of
+    sources and notices. It refuses `--force`, `--layers` and an `<id>` that exists.
   - `citybake serve [--port P] [--bind ADDRESS]`: the repository and the bake API
     ([bake-server.md](bake-server.md)).
 

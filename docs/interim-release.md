@@ -15,11 +15,13 @@ Windows x64.
 
 Each archive holds the licence (`LICENSE`), the data licence (`DATA-LICENSE.md`) and a
 `licenses/` folder for the code it contains; the desktop client keeps them in `runtime/`. `SHA256SUMS.txt` beside the archives gives the
-SHA-256 of each. Compare it with `Get-FileHash <archive>` before unpacking.
+SHA-256 of each. Compare it with `Get-FileHash <archive>` before unpacking. "The release
+archives" in [native.md](native.md#the-release-archives) gives the steps that make the three
+archives and the digest file from the repository.
 
 ## Produce a snapshot
 
-Use a copy of `bake.toml` called `local.toml`. Keep individual tiles for publication by setting `keep_tiles = true` in the existing `[output]` section. Joined files omit optional fields. Run these commands in the extracted baker folder with the source release available for the named area.
+Use a copy of `bake.toml` called `local.toml`. Publication takes the individual tiles. A bake keeps them unless `join = true` is set in the `[output]` section; with it, set `keep_tiles = true` there as well (the key matters only with `join = true`). Joined files omit optional fields. Run these commands in the extracted baker folder with the source release available for the named area.
 
 ```powershell
 .\citybake.exe bake tokyo --settings local.toml
@@ -47,7 +49,7 @@ On trusted local input only, `publish --skip-credit-check` skips detailed source
 ## Choose optional fields
 
 In the desktop panel open **Advanced settings** and expand **[extras]**.
-In the CLI set the matching keys in the existing `[extras]` section of
+In the CLI set the matching keys in the `[extras]` section of
 `local.toml`. Every field defaults to false and can be enabled independently.
 Retain individual tiles. The joined city file contains no companion fields.
 
@@ -58,18 +60,19 @@ Retain individual tiles. The joined city file contains no companion fields.
 | `prohibited_transitions` | Segment ID and turn rules with connector and segment sequences | `ProhibitedTransitionsJson` |
 | `operating_status` | Known status with place ID and sources, or null | `OperatingStatus` |
 
-The original switches for street names, Places, roof shape, facade material
-and floors keep their meanings. Each new group can be read alone. A null
+The other five keys, `street_names`, `places`, `roof_shape`,
+`facade_material` and `num_floors`, switch the street names, places, roof
+shapes, facade materials and floor counts. Each group can be read alone. A null
 slot indicates an unknown value. A disabled group is absent. Place status
 uses the same sorted ID order as Places, even when Places is disabled.
 No status implies no conclusion about opening hours. The report lists
 `known`, `total` and whether the source column was missing.
 
-Road data retains the original segment's reference frame. A clipped piece
-repeats its parent's rules, including any `between` interval. A referenced
-segment can be outside the extract. These observations require interpretation
-by the consumer before use for routing. Use matching reader and wrapper builds
-for new groups. Older readers may refuse an unfamiliar companion field.
+Road data keeps the reference frame of the whole Overture segment. A clipped
+piece repeats its parent's rules, including any `between` interval. A
+referenced segment can be outside the extract. These observations require
+interpretation by the consumer before use for routing. Use the reader and the
+wrapper of one package: a reader refuses a companion field it does not know.
 
 ## Verify a transfer
 

@@ -12,16 +12,17 @@
   base map's fetch is a run of its own: the single step `fetch-basemap` with no area, its
   record holding the shipped `basemap.toml` beside the three settings files and its
   output the base map's folder; any other step or an area beside it is refused.
-- **Checked as a whole first** (`Runner.prepare`): steps, areas (the area checks, in the
+- **Checked as a whole first** (`prepare` of `native/panel/preview.rs`): steps, areas (the area checks, in the
   tile mode of the run's settings; no area named twice), the merged settings (the
   libraries' checks, and with a terrain step the rule that the terrain spacing divides the
   tile edge), the options and the output folder. A refusal names its cause, and nothing is
   written.
 - **Every step is the command itself**: `citybake <step> <area>` with the run's settings
-  files, the area's folder, the output folder and the options, parsed and run as the
-  command line runs it, one step at a time, its messages appended to the run's log; a stop
-  cancels it as Ctrl+C cancels the command. The command line stays the only path that
-  bakes: a run and the recorded command give the same files.
+  files, the area's folder, the output folder and the options, parsed and run by the same
+  function as the command line (`run` of `native/lib.rs`), in the server's own process, one
+  step at a time, its messages appended to the run's log; a stop cancels it through the
+  cancellation flag that function checks. The command line stays the only path that bakes:
+  a run and the recorded command give the same files.
 - **The record**, `data/runs/<run>/` (`<UTC date YYYYMMDD>-<UTC time HHMMSS>-<n>`):
   `run.json` (the request, the state, and per step the command as a person types it, its
   arguments, state, start, end, seconds, exit code, the outputs it wrote, the reports it
@@ -30,10 +31,10 @@
   `log.txt` (each command after a `$ ` line, each end as `[exit <code> after <s> s]`) and
   `reports/<step>/` with copies of every report and fetch manifest the step wrote, taken
   when it ended (a later bake of the area replaces the originals). Outputs and reports are
-  the known files of the step's area written since the step started (`Runner._collect`): a
-  point-mode bake's output is its `<baked dir>/<key>/set.json`, a grid-mode bake's one entry
-  per strip it wrote tiles in, the strip's folder `<baked dir>/grid/<strip>`, and a join's
-  the joined files. The panel links a `set.json` with `?file=`, a strip with `?file=` the
+  the known files of the step's area written since the step started (`collect` of
+  `native/panel/jobs.rs`): a point-mode bake's output is its `<baked dir>/<key>/set.json`, a
+  grid-mode bake's one entry per strip folder `<baked dir>/grid/<strip>` (every strip folder
+  of the grid once the step wrote its report there), and a join's the joined files. The panel links a `set.json` with `?file=`, a strip with `?file=` the
   grid's `set.json` and `&strip=<strip>`, each with `&terrain=1` when it has terrain.
   `run.json` is written through a partial file and renamed, so a reader never sees half of
   it.
@@ -41,15 +42,18 @@
   its run as failed and the steps after it are skipped. When the server starts, a run its
   records show as waiting or running is marked interrupted (its running step interrupted,
   its waiting steps skipped) and does not start again.
-- **Stop** (`Runner.stop`): a waiting run is taken out of the queue; a running one has its
-  step's process tree ended (`kill_tree`: `taskkill /PID <pid> /T /F` on Windows; on other
-  systems the step's process group gets `SIGKILL`), so that the worker processes of
-  `--workers` end too. Workers write no file (the parent writes every tile), so a stop leaves
-  at most a step's partial folder, which the next run of that step removes; a stop while a
-  point set's tiles are moved into place leaves its `set.json` without the city part the
-  bake removed first, which a join and the viewer refuse, saying the set has no city tiles,
-  until the area is baked again. When the server exits it stops the running run and every
-  waiting one (`Runner.close`).
+- **Stop** (`Queue::stop` of `native/panel/jobs.rs`): a stop is cooperative cancellation in
+  the server's process; no process is started for a step, and none is ended. A waiting run
+  is marked stopped and its steps are skipped; a running one has its cancellation flag set,
+  which its step checks as it works (between chunks, batches and terrain rows, and while it
+  waits on the network; the threads of `--workers` are threads of the same process), so the
+  step ends at its next check, removes its partial folder and lock as any cancelled command
+  does ([native.md](native.md)), and the run ends as stopped. The stop answers the run's
+  state at once; the worker sets the final one, so the panel polls until the run ends. A step
+  already moving its files into place finishes the move. When the server's own work is
+  cancelled (the desktop client's window closed, the C ABI's `cb_cancel` of a `serve` job),
+  it sets the flag of the running run and of every waiting one (`Queue::stop_all`) and waits
+  for its worker.
 
 ## The bake server
 
@@ -103,7 +107,10 @@ other read only. The data folder must lie in the repository root.
   asks the catalogue.
 - **The console** logs every request but the `GET` requests of the API, which the page
   sends while it polls.
-- **Ctrl+C** stops the running run (see [Runs](#runs)) and ends the server.
+- **Ctrl+C** in the console ends the process at once, the running step with it; the lock of
+  its partial folder ends with the process, so the next run of that step removes the folder
+  ([native.md](native.md)), and the run's record shows it as interrupted when the server
+  starts again (see [Runs](#runs)).
 
 ## Base map
 
@@ -125,13 +132,13 @@ map.
   `citybake/<version>` and nothing else that identifies anyone, a timeout
   (`[requests] timeout_s`, 120 s), a reset connection, HTTP 429 or 5xx retried after the
   pauses of `[retries]` in `fetch.toml` (`type_retries` times), any other answer stopping
-  the fetch naming the file. Each file is checked (`check_geojson`) before the folder is
+  the fetch naming the file. Each file is checked (`geojson` of `native/web.rs`) before the folder is
   renamed to `<source>-<version>/`: a GeoJSON feature collection with at least one feature,
   every position a longitude from −180 to 180 and a latitude from −90 to 90, polygons for
   land and lakes, lines for rivers and borders, points with a `name` for places. On any
   error the partial folder is removed, so no folder of that version is left. A folder whose
-  manifest lists every file the settings name, with a SHA-256 its file still has
-  (`is_complete`), is kept and nothing is sent, unless `--force`.
+  manifest lists every file the settings name, with a SHA-256 its file still has, is kept
+  and nothing is sent, unless `--force`.
 - **Manifest** (`manifest.json`): source, version, address template, time of the fetch,
   tool, the settings and retry settings, per file its scale, kind, name, address, bytes,
   SHA-256, `ETag`, `Last-Modified` and features, and the run's requests, seconds and
@@ -139,6 +146,6 @@ map.
   them at 1:50 million.
 - **Through the server**: `GET /api/basemap` names the newest folder (by the manifest's time
   of the fetch) whose manifest is written and whose files have the bytes it lists
-  (`newest_basemap`), and per scale (coarse first) the file of each kind, or `null`; a run of
+  (`Api::basemap` of `native/panel.rs`), and per scale (coarse first) the file of each kind, or `null`; a run of
   the single step `fetch-basemap`, with no area, runs the command with the shipped
   `basemap.toml` copied into the run's record (see [Runs](#runs)).

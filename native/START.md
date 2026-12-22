@@ -6,6 +6,11 @@ its own window using the installed Microsoft WebView2 Runtime. It needs
 no terminal or Node. Keep it open during a bake. Closing cancels
 pending work and preserves published tiles.
 
+Windows 11 includes the WebView2 Runtime; elsewhere install the Evergreen
+WebView2 Runtime from Microsoft. Without it **WorldMaps.exe** shows "Cannot
+create the map window. Check that Microsoft WebView2 Runtime is installed."
+and closes.
+
 ## Bake an area
 
 Click a location, then **Bake area**. The default rectangle covers 10 × 10 km.

@@ -53,7 +53,7 @@
     and the codes at its ends: a part of the line lying wholly outside the set cannot be
     seen in the tiles, so only a single row from distance 0 to an own end is known to be the
     whole line. Heights follow the vertices, and a row whose heights are all 0 stores none
-    (`join_line_keys`, `join_layer`);
+    (`weld` of `native/join.rs`);
   - the road graph, when the segments carry it: as each tile is read, its node numbers
     become ids of the set (a node on a tile grid line by its x and y, any other by its tile
     and number there); a joined row carries the nodes of its pieces at the vertices
@@ -65,8 +65,8 @@
     vertex on a tile grid line protected, validated and wound, not simplified again; a
     group whose union gives an invalid ring or nothing is kept as its pieces and counted; a
     piece with no shared stretch is copied. The groups are found from the edges lying on a
-    border line of their own tile (`border_edges`: per edge its axis, line, kind, the stretch
-    along the line and the side its tile lies on): per border line and kind, the edges are
+    border line of their own tile (`polygons` of `native/join.rs`: per edge its layer, kind,
+    axis, line, the stretch along the line and the side its tile lies on): per border line and kind, the edges are
     swept in order along the line, and two pieces on opposite sides whose stretches overlap
     by more than a point join one group (a union-find, the smallest row its root). Each
     group is merged by an integer union on the unit grid (the pieces' rings, outer rings
@@ -119,43 +119,27 @@
   `keep_tiles` the bake then removes a point set's city files and the city part of its
   `set.json`; the grid's tiles are shared by every area, so in grid mode they stay.
 
-  The join goes through disk in three passes over the tiles in the set's order, one tile
-  at a time (`native/join.rs`), because the memory of a join holding the whole set
-  grows with the set (a 100 × 100 km set of Bangkok holds 10 000 tiles of 1 km); the
-  order keys reproduce the order of the join in memory, so every file keeps its bytes.
-  The terrain join goes a row of blocks at a time ([terrain.md](terrain.md)). Pass 1 (`plan_join`)
-  checks every tile against the set (the refusals of `citybake join` in
-  [packages.md](packages.md)) and decodes only its line and polygon layers (the lines'
-  piece columns alone, `read_city`'s `layers` and `columns`): per line layer every key with
-  the last tile holding a piece of it, and per polygon layer the groups of pieces sharing
-  border stretches (`border_edges`, `polygon_roots`) with each group's root (its smallest
-  row) and last tile (16 bytes per keyed piece, a 64-bit key and a tile number, plus the
-  border stretches).
-  Pass 2 reads the tiles again, whole: a building, infrastructure feature, tree, road
-  point or terrain point, an uncut line and a polygon alone in its group is final at once;
-  the pieces of a key or a group wait in memory, with their rows, sources and ids, until
-  the group's last tile is read, and are then joined by the rules above. Each final
-  feature gets its block and the keys of the format's order (`block_keys`), its first input
-  row and its position inside a merged group, and goes with its credit and id into a spill
-  file per layer in `data/baked/.<area>.join-partial/` (records per block, their offsets
-  held), removed on success and on failure. Pass 3 writes the file per layer and per block
-  in the file's order: the block's records read back,
-  sorted by the Morton code inside the block, the first input row and the position, which
-  is the stable order of the join in memory, and written as one row group; the id file
-  line by line beside it, and the header last; the road graph's nodes are numbered anew
-  block by block as they are written. The written file's row
-  group ranges and CRC-32s are then checked against the file on disk (`verify_file`) before
-  it is moved into place. Held at once: one tile, the pieces still waiting and one block.
+  The city join (`city` of `native/join.rs`) reads the tiles one after another, by row (j)
+  and then column (i), checks each against the set (`validate_tile`; the refusals of
+  `citybake join` in [packages.md](packages.md)) and holds every decoded row in memory: the
+  pieces of a line by layer and key, the rows of the water area, green area and land use
+  layers apart,
+  every other row as it is. Then the pieces of each key are joined (`weld`), the polygons
+  merged (`polygons`), every row given its block, and the rows sorted by layer, the
+  whole-map block after the others, the Morton code of the block, the Morton code of the
+  row's position inside its block and the row's place in the tiles read; the road graph's
+  nodes are numbered anew (`number_nodes` of `native/model.rs`), and the file is encoded in
+  memory and written, with its id file. Held at once: every row of the set and the encoded
+  file. The terrain join goes a row of blocks at a time ([terrain.md](terrain.md)).
 
-  Pass 2 also keeps, from every tile's `cut_anchors`, the three integers of each cut end off
-  the ground by the line's key, its cut point and its side, which a joined row keeps at its
-  ends. Pass 3 gives the joined file `cut_anchors` for the cut ends left at the set's border,
-  in the file's order, each with the integers of the tile piece whose cut end it is; a cut
-  the join closes has none, and a set whose tiles hold no `cut_anchors` gets no field (a
-  tile without the field reads as having no anchor beyond its cut ends). It keeps too the
-  own ends of the tiles' listed rows (`anchorless_rows`) by the same identity, and lists a
-  joined row that has a cut end and an end of its own when that end is one of them
-  (`joined_cut_anchors`, `joined_anchorless_rows`).
+  The join also keeps, from every tile's `cut_anchors`, the three integers of each cut end
+  off the ground, which a joined row keeps at its ends. The joined file gets `cut_anchors`
+  for the cut ends left at the set's border, in the file's order, each with the integers of
+  the tile piece whose cut end it is; a cut the join closes has none, and a set whose tiles
+  hold no `cut_anchors` gets no field (a tile without the field reads as having no anchor
+  beyond its cut ends). Its `cut_anchors` and `anchorless_rows` are those the seams step of
+  the bake gives the joined rows as one tile (`seams` of `native/lines.rs`), each cut end
+  taking its tile's anchor where the tile holds one.
 
   The notice (`<area>.NOTICE.txt`): the ODbL notice with its link, the credit line, each
   source with its licence, its counts as first source and as named source per layer (the
@@ -172,11 +156,10 @@
   the lines joined at every cut and those cut at the set's border, for polygon layers the
   pieces on shared borders, the groups merged, the polygons they gave, the groups kept
   unmerged and the pieces copied; `sizes` as `citybake stats` prints them for the joined
-  file; `sources`; the time of each step (read, join, blocks, encode), the total time and
-  under `memory` the peak of Arrow's allocator during the join, the process's peak
-  resident and private memory as the operating system counts them
-  (`process_peak_resident`, `process_peak_private`; a join inside a bake counts the bake)
-  and, with `--trace-memory` only, the process's peak working set
-  (`process_peak_working_set_bytes`), and the
-  most line and polygon pieces kept waiting at once (`most_pieces_waiting`); and, after a
-  bake with `[output] join`, the set's report as `tile_set_report`.
+  file; `sources`; the total time (`total_seconds`) and under `memory` the process's memory
+  at the end of the join as the operating system counts it, with the four fields of a
+  bake's ([reports.md](reports.md): `process_resident`, `process_peak_resident`,
+  `process_peak_private`, `arrow_pool_peak` always null; a join inside a bake counts the
+  bake). With `--trace-memory` the join prints the process's peak working set
+  (`process_peak_working_set_bytes`) in its output, beside the area and its tile count; the
+  report does not hold it.

@@ -29,8 +29,8 @@ these files is in [bake.md](bake.md).
   (`resources/sql/fetch_<type>.sql`) over that work file once per area: the box filter on all
   four sides of `bbox`, the geometry as plain WKB (`ST_AsWKB`, in DuckDB's core; no spatial
   extension), a JSON text copy of each nested column the bake reads, the rows ordered by
-  place and then id, written with `COPY` in row groups of 16 384 rows (`ROW_GROUP_ROWS`),
-  zstd. The work file is removed after the type. DuckDB sorts beyond memory in its spill
+  place and then id, written with `COPY` in row groups of 16 384 rows (`ROW_GROUP_SIZE` of
+  the `COPY` in `fetch` of `native/acquire.rs`), zstd. The work file is removed after the type. DuckDB sorts beyond memory in its spill
   folder.
 - **Bounded memory.** A type of a large area does not fit in memory: central Bangkok's
   raw files take 414 MB in Arrow memory for 100 km² (measured on this machine; buildings

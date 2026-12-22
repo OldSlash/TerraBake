@@ -1,11 +1,13 @@
 # Testing
 
-- The checks, run from the repository root once the native libraries are fetched, all of
-  which must exit 0 (the commands are in `AGENTS.md` and [native.md](native.md)):
+- The checks, run from the repository root once the native libraries are fetched and after
+  `. .\tools\native-env.ps1`, all of which must exit 0:
   `cargo fmt --check`, `cargo clippy --workspace --locked --release --all-targets -- -D
   warnings`, `cargo test --workspace --locked --release`, the reader's tests
   (`cargo test --locked --release --manifest-path reader/Cargo.toml`),
-  `node --test "viewer/**/*.test.mjs"` and the two Node tests of the native program.
+  `node --test "viewer/**/*.test.mjs"` and the two Node tests of the native program
+  (`node --test native/tests/verification.test.mjs native/tests/observations.test.mjs`,
+  [native.md](native.md) gives what they need).
 - Golden terrain files in `testdata/golden/`, each with its dump written by hand, generated
   by `devkit/src/golden.rs`: `handmade.terrain.parquet`, assembled from the spec by the
   byte-level writer of `devkit/src/handmade.rs` (3 × 3 points at 5 m in blocks of 2 × 2, one
@@ -145,3 +147,46 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
   own figures, the first differing line of the dumps of a file that differs), the named
   views and the world land mask.
 - Randomized tests use fixed seeds.
+
+## The managed programs
+
+Four C# programs in `native/tests/` run the packages' wrappers under .NET Framework 4, as a
+game host would; no check runs them. Each is compiled with the C# compiler of .NET Framework
+4 for x64, together with the wrapper of the package it tests, into a copy of that staged
+package, so that its DLLs lie beside the program: `ManagedSmoke.cs` and `ManagedWorkflow.cs`
+with `CityBake.cs` in a copy of the baker's package, `GameReaderSmoke.cs` and
+`DomainReload.cs` with `MapReader.cs` in a copy of the reader's. For example, with the
+baker's package copied to `pkg`:
+
+```powershell
+$csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+& $csc /nologo /platform:x64 /optimize /out:pkg\ManagedSmoke.exe native\tests\ManagedSmoke.cs pkg\CityBake.cs
+```
+
+Each prints its passed line last and exits 0, or ends with the exception that failed:
+
+- `ManagedSmoke.exe <area> <output folder>`, started in a folder with the area's file under
+  `areas/`, `bake.toml` and the area's fetch under `data/raw/` (the repository root with a
+  fetched test area): bakes the buildings with `--ids` into the output folder, publishes
+  `game-1` under its `releases/`, cancels a second publication and checks that it leaves
+  nothing, loads a tile, checks the refusal of a missing file, and cancels a second bake,
+  which leaves the tile as it was. It also compiles the C#
+  lines of "Unity and the C ABI" in [native.md](native.md).
+- `ManagedWorkflow.exe <release folder>`, started inside the copy of the baker's package (it
+  writes `areas/managed.toml`, `catalog.json`, `points.txt` and `data/` there), on a
+  synthetic release that `citybake-dev release rich <folder>` writes: fetches, bakes, joins,
+  dumps, gives the stats of and loads the area `managed`, plans and runs a world plan of one
+  tile, and cancels `serve`.
+- `GameReaderSmoke.exe <cases folder> [<companion> [<snapshot root>]]`, started in a folder
+  that holds `testdata/golden/` (it reads `tile_anchors.city.parquet` and
+  `full.city.parquet` from there): reads `anchors`, `mixed`, `graph`, `empty` and `damaged`
+  `.city.parquet` of the cases folder, with the header facts, verification, cancellation and
+  overlapping reads; with a companion, a path without its extension whose `.city.parquet` and
+  `.extras.parquet` are a tile of the demo area baked with every `[extras]` key, its optional
+  fields; with a snapshot root, the snapshot `trial1` published from that bake, pinned. No
+  tool of the repository writes the cases folder: the test `reader_jobs`
+  (`devkit/tests/runs.rs`) builds `mixed`, `graph`, `empty` and `damaged` in a temporary
+  folder that it deletes, and `anchors` is none of the golden files.
+- `DomainReload.exe <city file>`: unloads an application domain while three reads of the
+  file are pending in it, then reads from a new domain; the file must be large enough that
+  its reads still run when the domain is unloaded (a joined test area).
