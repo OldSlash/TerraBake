@@ -4,14 +4,14 @@
 
 **Tiles** (`native/grid.rs`, `native/lines.rs`). A tile grid (`Grid`) is one transverse
 Mercator system and a tile edge of n metres that must be a whole number N of coordinate units
-(n × 1/unit, scaled as `round_half_away` scales metres; 1 000 m at 0.1 m is 10 000 units,
+(n × 1/unit, scaled as `quant` scales metres; 1 000 m at 0.1 m is 10 000 units,
 1 000.05 m is refused; `edge_units`). Tile (i, j) covers x from i·N inclusive to (i+1)·N
 exclusive and y likewise, in units from the system's origin; i and j may be negative. Every
 border so lies on the integer grid of the coordinates. In point mode the system is the area's
 anchor system, and the anchor is the corner shared by four tiles. In grid mode strip k covers
-longitudes [k, k + 1) for k = −180 … 179, longitude 180 counting as −180 (`strip_of`), and its
-system is the anchor system at (k + 0.5°, 0°): central meridian k + 0.5°, origin on the
-equator (`strip_system`); a grid tile (k, i, j) is the same square in every run, and grid mode
+longitudes [k, k + 1) for k = −180 … 179, longitude 180 falling in strip 179 (`grids`), and
+its system is the anchor system at (k + 0.5°, 0°): central meridian k + 0.5°, origin on the
+equator; a grid tile (k, i, j) is the same square in every run, and grid mode
 needs no projection of its own. A strip's tiles are whole squares of its system and reach past
 its meridians; nothing is cut, joined or converted at a strip border, so a band up to one tile
 wide along each border is held by both strips, each in its own coordinates (about 1.1 % of a
@@ -22,9 +22,9 @@ on neither integer grid, and joining across strips would have to convert vertice
 A point belongs to tile (⌊x / N⌋, ⌊y / N⌋), by integer floor division: a tile's west and south
 edges are its own, its east and north edges its neighbours', and every corner belongs to one
 tile. The tiles of an area are the tiles whose square's interior meets the interior of the
-area's outline (DE-9IM `T********`, `tiles_of_units`), found on the outline densified as the
+area's outline (DE-9IM `T********`, `tiles_met`), found on the outline densified as the
 bake densifies, projected and rounded to units; in grid mode the outline is first cut in
-degrees at the strip's two meridians (`tiles_of_outline`, `grid_tiles` per strip from west to
+degrees at the strip's two meridians (`strip_part`, in `grids` per strip from west to
 east), and a strip whose part holds no tile is left out (a part that rounds to a point or a
 line on tile edges). A tile touching the outline only along an edge or at a corner is not among them: a
 10 × 10 km area centred on its anchor has 100 tiles at 1 km (i and j from −5 to 4), where
@@ -40,12 +40,12 @@ halves away from zero by integer division, and likewise with the axes swapped
 (`native/grid.rs`). The exact value does not depend on the
 edge's direction, so both tiles of a border get the same point. A vertex on
 the border is itself the cut point. Coordinates must lie within ±2^29 units, so every product
-fits in 64 bits (`check_coordinates`). The same function cuts lines and polygon rings.
+fits in 64 bits (`check_range`). The same function cuts lines and polygon rings.
 
 ## Lines
 
 Lines (segments, water lines, walls) come simplified, rounded and cleaned whole, and are cut
-after that (`cut_lines`), so that both pieces of a cut leave the border at the same point: cut
+after that (`cut` of `native/lines.rs`), so that both pieces of a cut leave the border at the same point: cut
 first, each side would simplify its piece alone and leave the border at another point. The
 simplification of a segment keeps the vertices of every edge crossing the lattice of `[heights]
 reach_m`, so that it does not depend on which chunk bakes the line ([bake-layers.md](
@@ -61,15 +61,16 @@ belong to. A cut feature becomes one row per piece, one part each, its kind and 
 with:
 
 - its key: the first 8 bytes of the SHA-256 of its Overture id in UTF-8, unsigned and
-  big-endian (`line_key`, through `hashlib`);
+  big-endian (`key` of `native/model.rs`);
 - its distance: the position of the piece's first point along the feature before
   simplification and rounding. Each line layer gives every stored vertex that position in
-  metres (`FlatGeometry.along`: the running sum of `ieeemath.norm` over the line as projected,
+  metres (`finish` of `native/lines.rs`: the running sum of `len` of `native/grid.rs` over
+  the line as projected,
   span boundaries included, parts in order with nothing between them; a vertex the height
   rules insert takes the position of the vertex before it plus its distance from it). A
   piece starting at a stored vertex takes its position; one starting at a point the cut
   added takes the position of the last stored vertex before it plus the length to the point
-  in whole units (√(dx² + dy²) from `ieeemath.norm` on exact integer squares) times the
+  in whole units (√(dx² + dy²), `len` on the whole-unit differences) times the
   unit; in decimetres with halves away from zero, at most 2^32 − 1 (the column is unsigned
   32-bit; a longer distance stops the bake). Without positions (tests building lines
   directly) the stored vertices are the line. Summed along the stored vertices instead, a
@@ -83,12 +84,12 @@ with:
 Spans of one kind and value that overlap or meet are merged first, on every line, cut or not
 (`merge_spans`), so that at most one span of each kind and value meets a vertex and pairing
 spans when joining is unique. Each span goes to every piece holding a stretch of it, trimmed to
-the piece (`piece_spans`); an added point never carries a span boundary, so a span across it
+the piece; an added point never carries a span boundary, so a span across it
 is split there. At a cut of code 2 every span beginning or ending exactly at that vertex is
 also written in both pieces as a span of that vertex alone, so that each tile knows whether,
-for example, a bridge begins at its border. An added point's height (`heights_at`) is the exact
-fraction z_P + (z_Q − z_P)(X − P_x) / (Q_x − P_x) of the decimetre heights of its edge's two
-ends, rounded with halves away from zero; where that gives 0 while an end of the edge is off
+for example, a bridge begins at its border. An added point's height (`added` of
+`native/lines.rs`) is z_P + (z_Q − z_P)(X − P_x) / (Q_x − P_x) of the decimetre heights of its
+edge's two ends, taken in floating point and rounded with halves away from zero; where that gives 0 while an end of the edge is off
 the ground it takes 1 or −1 (the sign of the exact height, or of the nearer end's when that is
 exactly 0, 1 when both are as near), so that a cut point on the ground is one where the line
 lies on the ground, and the joined line, which drops the point, loses no anchor; a vertex of
@@ -104,21 +105,22 @@ For a road or rail piece's cut end whose height is not 0, the anchor beyond it c
 line the tiles hold (`native/lines.rs`): each tile's segment rows with a cut end off the
 ground become pieces (key, distance, ends with their point, height, cut code and
 whether the edge there is in a tunnel, length, first and last own anchor by the format's rule,
-`rule_anchors`, its cut ends off the ground not ends); `resolve` joins pieces of one key and
+its cut ends off the ground not ends); `resolve` joins pieces of one key and
 strip at their cut points off the ground (the same point, height and code; of two, the
 nearest in distance at or after the piece's own), and from each cut end walks the joined
 line outward to the first anchor: a tunnel mouth at a cut point (the edge before it and the
 edge after it differ) or a piece's own first or last anchor. The distance is summed along
-the stored vertices in the walk's order (`ieeemath.norm` of whole differences times the
+the stored vertices in the walk's order (`len` of whole differences times the
 unit, in centimetres with halves away from zero), so any set of pieces holding the line
 gives the same integers; the anchor's point less the cut point's; −1, 0, 0 where the walk
 leaves the pieces before an anchor. A line with no anchor anywhere is anchored at its two
 ends there: each cut end takes the end in its direction, and the rows of it with an end of
 their own are listed (`anchorless_rows`). A walk only ever passes through pieces with a cut
 end off the ground: it stops at the first vertex at height 0, and a cut point off the ground
-is off the ground in both pieces. Each chunk writes its tiles with the anchors of the lines
-through its own tiles (`tile_fields`, `header_changes`); the bake completes the seams after its
-last chunk ([bake.md](bake.md)). A tile writes `cut_anchors` in the order of its rows and only
+is off the ground in both pieces. Each chunk writes its tiles without seam fields; after its
+last chunk the bake gives every tile the anchors of its lines (`seams` of `native/lines.rs`,
+from `reconcile` of `native/pipeline.rs`) and writes again only the footer of a tile whose
+header changes (`set_seams` of `native/codec.rs`) ([bake.md](bake.md)). A tile writes `cut_anchors` in the order of its rows and only
 when it has such a cut end; a tile whose cut ends all lie on the ground keeps its bytes.
 
 ## Road graph in tiles
@@ -145,18 +147,19 @@ border and back; the integer overlay of the `i_overlay` crate takes it apart on 
 (`native/planar.rs`): the clipped outer ring filled under the non-zero rule, less the clipped
 holes (turned alike, so that overlapping holes do not cancel), in one overlay. The pieces of
 one kind in the tile (water areas all together, green areas and land use per kind) are merged
-by an integer union (`merge_pieces`: every ring turned, outer rings counter-clockwise and holes
+by an integer union (`union` of `native/geometry.rs`: every ring turned, outer rings counter-clockwise and holes
 clockwise, filled under the non-zero rule). Clipping before merging keeps large sea polygons
 small. The overlay rounds a point where two pieces cross to the nearest unit, and one lying
 within half a unit of a border line can land on it and change the stretches of the border the
-merged polygon covers on that side only; a union that changes them (`border_runs` before and
+merged polygon covers on that side only; a union that changes them (`runs` before and
 after) is not used, and the pieces of that kind stay unmerged in that tile and are counted. A
 union leaves out the vertices that lie on a straight line between their neighbours. Each merged polygon stands for the smallest Overture id of the inputs merged into it and lists them all. Then the polygon steps
-run as in the bake with every vertex on the tile's border protected (`finish_tile_polygons`):
-simplify (Douglas–Peucker between protected vertices, `simplify_rings`; a ring without a
+run as in the bake with every vertex on the tile's border protected (`finish` of
+`native/geometry.rs`): simplify (Douglas–Peucker between protected vertices,
+`simplify_ring`; a ring without a
 protected vertex is one closed stretch from its first vertex; a stretch between two vertices on
 one border line that Douglas–Peucker reduced to its ends keeps its vertex farthest from that
-line, `_keep_off_border`, so that simplification never lays an outline along the border on one
+line (`rings_at`), so that simplification never lays an outline along the border on one
 side of a seam), clean, validate with the unsimplified fallback, wind. A tile holds no piece of
 zero area. An edge whose two ends lie on the same border line of its tile is that border; no
 column marks it, and a real outline lying exactly on a border line is taken for the border.

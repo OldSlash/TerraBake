@@ -1,13 +1,11 @@
 # The city file
 
-- City file: a Parquet file with our schema. Two forms were measured on the five areas, a
-  container of our own and Parquet (`docs/reports/M1-format.md`, measured on this machine
-  from release `2026-11-18.0`), against a rule fixed before the measurement: the container
-  only if it were at most half the size of the Parquet file on both Tokyo and Osaka, or the
-  Parquet file failed to open in DuckDB or took more than a second to read back. The
-  container was 20 to 40 % smaller in the dense areas, never half the size (smallest ratio
-  0.61 on Tokyo, 0.60 on Osaka); every Parquet file opened in DuckDB with the same rows and
-  coordinates, and the slowest read back in 0.060 s.
+- City file: a Parquet file with our schema, one per tile and one per joined area, that
+  holds the features of every layer as rows in integer coordinates ready to draw, and in
+  its own metadata the header that places them, credits their sources and gives the
+  checksum of every row group. Any Parquet reader opens it; the readers of this project
+  also check it against the format. Why it is Parquet and not a container of our own is
+  measured in [the format report](reports/M1-format.md).
 - The city file format (`openspec/specs/city-file-format/spec.md`): one Parquet file
   `<area>.city.parquet`, one row per feature of every layer, one row group per layer and
   block. Common columns `layer`, `block` (-1 for the whole-map block), `kind`, `x0`,
@@ -33,19 +31,21 @@
 - Writing (`native/codec.rs`): the file's columns are the nine common ones, then every
   column of its layers sorted by name, null in the rows of a layer without it (common types:
   `layer` int8, `block` int32, `kind` int16, `x0` and `y0` int32, `part_sizes`, `xs` and
-  `ys` lists of int32, `part_roles` a list of int8). `CityWriter.write` takes a layer's
-  features in file order; layers come in code order, and each run of one block becomes one
-  row group, a block coming once per layer. The bytes go to the stream through a counting
-  sink (`ByteSink`) that takes the CRC-32 of each row group's bytes as they pass, from its
-  first column chunk over the total stored size of its chunks. `close` checks the header as
-  the readers do (`tile`, `tile_grid`, `cut_anchors` and `anchorless_rows` against the rows
-  written), adds `format`, `format_version`, `layers`, `row_groups` and
-  `settings.zstd_level`, and stores the header as JSON with sorted keys. `city_bytes` checks
-  the recorded ranges and CRC-32s against the finished bytes, `verify_file` against a file
-  on disk. `rewrite_header` sets header fields of a written file and writes only the
-  key-value pairs of its footer and the footer's length again (read and written with the
-  `thrift` crate's compact protocol, every other byte kept), which gives the bytes of the file written whole with that header (the bake adds
-  `cut_anchors` and `anchorless_rows` this way once its seams are complete).
+  `ys` lists of int32, `part_roles` a list of int8). `city` takes every row of the file in
+  file order (layers in code order, blocks in the file's order); each run of one layer and
+  block becomes one row group, a block coming once per layer. The file is written into
+  memory by the `parquet` crate's writer (`Writer` of `native/arrow_writer.rs`), and as each
+  row group is flushed `Encoder::push` takes the CRC-32 of the bytes it added, from its
+  first column chunk over the total stored size of its chunks. `city` adds `layers` and
+  `settings.zstd_level` to the header, `Encoder::finish` adds `row_groups`, `format` and
+  `format_version` and stores the header as JSON with sorted keys (`header` of
+  `native/canonical.rs`). `verify_file` of `reader/src/select.rs` checks every stored
+  group's range and CRC-32 against a file on disk. `rewrite_header` sets header fields of a
+  written file and writes only the key-value pairs of its footer and the footer's length
+  again (the pairs found in the footer without decoding the rest of it, every other byte
+  kept), which gives the bytes of the file written whole with that header (the bake adds
+  `cut_anchors` and `anchorless_rows` this way once its seams are complete, through
+  `set_seams`).
 - Reading (`reader/src/select.rs`): the magic bytes and footer length; the footer
   checked and rebuilt (`reader/src/codec.rs`, see
   [reports.md](reports.md#errors-and-reports)); the physical type of every known column; the header against the

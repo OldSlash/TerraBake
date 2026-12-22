@@ -12,7 +12,7 @@ simplifying would move, and because rounding can break rings, so validation come
 1. **Decode** the WKB (`native/planar.rs`, the ISO and the extended forms; Z and M values
    are skipped).
 2. **Densify**: an edge whose ellipsoid length (`distance` of `native/geometry.rs`, on our
-   own math) exceeds 1 000 m (`DENSIFY_M`) is divided, in degrees, into the fewest equal pieces
+   own math) exceeds 1 000 m is divided, in degrees, into the fewest equal pieces
    no longer than 1 000 m, the new vertices interpolated linearly in longitude and latitude
    (`dense`; it passes over every
    geometry whose bounding box spans less than 1 000 / 111 700 degrees, summed over both
@@ -29,9 +29,10 @@ simplifying would move, and because rounding can break rings, so validation come
    per metre of the ellipsoid in the 10 km areas, and one system serves every area and tile
    of a grid; a plane at the centre of an area's box would stretch up to 71 mm per 100 m at
    the north edge of Boston's box (computed against `geographiclib`) and give every area a
-   grid of its own. `AreaProjection` holds the system and an extent in metres: in the bake
-   the rectangle of the chunk's tiles; `for_area` builds
-   the rectangle of `size_m` centred on an anchor. The inverse iterates the latitude a fixed
+   grid of its own. The tile grid (`Grid` of `native/grid.rs`) holds the system and the tile
+   edge; the rectangle of a run of tiles in metres comes from `Grid::extent`, and an area
+   given by `size_m` becomes the ring of that rectangle around its anchor (`grids`). The
+   inverse iterates the latitude a fixed
    eight times. Every sine, cosine, arctangent, inverse hyperbolic function, logarithm and
    exponent on the way comes from `native/math.rs` (see below), so the vertices are the
    same on every system.
@@ -63,17 +64,17 @@ simplifying would move, and because rounding can break rings, so validation come
      simplified form;
    - water areas, green areas and land use: not here. They are rounded at full detail, and
      each tile simplifies its clipped pieces with its border kept ([tiles.md](tiles.md)).
-7. **Round** to the coordinate unit, halves away from zero (`round_half_away`): the metres
+7. **Round** to the coordinate unit, halves away from zero (`quant` of `native/grid.rs`): the metres
    are multiplied by 1/unit (an exact integer for 0.1, 0.2 and 0.25 m) and rounded
    explicitly, halves never to the even neighbour.
-8. **Clean** (`clean_with_index`), in passes until nothing changes: first repeated vertices
+8. **Clean** (`clean` of `native/geometry.rs`), in passes until nothing changes: first repeated vertices
    go (on a line also a vertex equal to the next one, so that no edge of no length stays
    beside a protected end); when there are none, vertices on a straight line go, tested
    exactly on the integer cross product: on a ring whether the ring runs on or turns back (a
    spike), only on rings of more than three vertices; on a line only where it runs straight
    on, never an end. A pass never removes two neighbours and never a protected vertex. The
    closing vertex of a ring is not kept.
-9. **Validate** each ring (`rings_valid`): at least three distinct vertices, a non-zero area
+9. **Validate** each ring (in `rings_at` of `native/geometry.rs`): at least three distinct vertices, a non-zero area
    (exact, in integers) and simple (`planar::valid_ring` on the rounded ring: no edge meets
    another but its neighbours at their shared vertex). A
    polygon is valid when every ring is, it has an outer ring and its simplified form lost no
@@ -81,11 +82,11 @@ simplifying would move, and because rounding can break rings, so validation come
    out). A feature whose simplified form fails is taken unsimplified, rounded and cleaned; if
    that fails too it is dropped and counted under "invalid geometry". A segment takes the
    form that keeps more of its parts, and one with no part left is dropped as "no length
-   after rounding". The polygons of the area layers, unsimplified (`whole_polygons`), drop a
+   after rounding". The polygons of the area layers, unsimplified (`Areas::add`), drop a
    ring of fewer than three vertices or no area, an outer ring taking its holes with it, and
    a feature with no outer ring left; their rings may still touch or cross themselves, since
    each tile's clip makes every piece valid on the unit grid.
-10. **Wind** (`set_winding`): outer rings counter-clockwise, holes clockwise, in the x-east,
+10. **Wind** (in `rings_at`): outer rings counter-clockwise, holes clockwise, in the x-east,
     y-north frame, a ring that runs wrong reversed with its first vertex kept in place; each
     ring also carries its role (0 outer, 1 hole). A MultiPolygon stays one feature with
     several outer rings. Buildings and infrastructure areas are wound here, the area layers
@@ -96,33 +97,37 @@ simplifying would move, and because rounding can break rings, so validation come
     ⌊y / B⌋ of the centre of its bounding box (half the sum of its extremes, rounded down),
     clamped to the grid where rounding put the centre just past the extent's edge. A feature
     wider or taller than a block, and every feature of a layer the format keeps whole
-    (terrain points), goes into the block of the whole map, index −1 (`assign_blocks`).
-    `BlockGrid.over` starts the grid at the block of the extent's south-west corner
+    (terrain points), goes into the block of the whole map, index −1 (`city` of
+    `native/join.rs`). The grid starts at the block of the extent's south-west corner
     (`block_min`) and counts the blocks the extent touches; a block's index is
     (r − r₀) · `blocks_x` + (c − c₀). Blocks follow the Morton curve of (c − c₀, r − r₀), the
     whole-map block last; inside a block features follow the Morton curve of their centre's
     offset from the block's corner (from the grid's corner in the whole-map block), ties
-    broken by the Overture id (`sort_order`). The Morton code (`morton`) interleaves the bits
+    broken by the row's place in the tiles read; in a tile the rows follow the Morton curve
+    from the tile's corner, ties broken by the Overture id and then the distance (`sort` of
+    `native/model.rs`). The Morton code (`morton`) interleaves the bits
     of two non-negative 32-bit integers, x in the even bits. A 10 km area around its anchor
     spans six columns of 2 km blocks, the outer ones half wide.
 
-The output is `FlatGeometry`: per feature an offset into its parts, per part an offset
-into its vertices, integer x and y in units from the system's origin, the role of each part,
-the input row of each feature, the drops by reason, the number of features kept
-unsimplified, and for lines the position of every vertex along its line before
-simplification and rounding (`along`).
+The output is one row per feature (`Row` of `reader/src/lib.rs`): its parts, each with its
+role and its integer x and y in units from the system's origin; the drops by reason and the
+features kept unsimplified go to the chunk's figures, and for lines the position of every
+kept vertex along its line before simplification and rounding comes from `finish` of
+`native/lines.rs`.
 
 **Our own math** (`native/math.rs`). Every transcendental step on the way to a file uses
 it, so that the same bytes come out on every system. IEEE 754 fixes the result of addition,
 subtraction, multiplication, division and square root; the library functions `sin`, `tan`,
 `asinh`, `powf` or `hypot` come from the C library and may differ in the last bit between
-systems. The module gives `sin`, `cos`,
-`tan`, `atan`, `atan2`, `asin`, `exp`, `log`, `sinh`, `cosh`, `tanh`, `asinh`, `atanh` and
-`norm` (√(x² + y²)) from those five operations, `floor`, `abs`, `where`, `frexp` and
-`ldexp` only, with fixed argument reduction (sine and cosine by multiples of π/2 split in
-three parts, the arctangent reduced to |x| ≤ tan(π/12), the exponent by multiples of ln 2
-split in two, the logarithm through `frexp` and the series of atanh((m − 1)/(m + 1))),
-polynomials by Horner's rule with decimal literals, and no reordered reductions. The tests
-(`devkit/tests/numbers.rs`) check the functions and the projection on recorded values.
-`geographiclib-rs` stays as the reference of the report's check of span boundaries and of
-the inspection's range check; it measures, and reaches no file.
+systems. The module gives `sincos`, `atan`, `asin`, `sinhcosh`, `tanh`, `asinh` and
+`atanh`, with `exp`, `log` and `log1p` inside it, from those five operations, `floor`,
+`abs`, `copysign` and the bits of a double only, with fixed argument reduction (sine and
+cosine by multiples of π/2 split in three parts, the arctangent by four fixed points of
+[0, 1] with the ratio turned over above 1, the exponent by multiples of ln 2 split in two
+and its power of two built from the bits, the logarithm with its exponent and mantissa
+taken from the bits and the series of atanh((m − 1)/(m + 1))), polynomials by Horner's
+rule with decimal literals, and no reordered reductions; √(x² + y²) is `len` of
+`native/grid.rs`, on the square root alone. The tests (`devkit/tests/numbers.rs`) check the
+functions and the projection on recorded values. `geographiclib-rs` is the reference of
+those tests and of the inspection's connector figures (`native/figures.rs`); it measures,
+and reaches no map file.

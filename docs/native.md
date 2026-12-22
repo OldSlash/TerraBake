@@ -4,7 +4,7 @@ The Windows x64 crate produces `citybake.exe`, `citybake_native.dll` and the
 `citybake_native` Rust library. All three run the same Rust workflows for downloads,
 inspection, world plans, city and terrain baking, joins, reading and serving
 the local panel. The browser
-uses the existing JavaScript viewer with its independent reader.
+uses the JavaScript viewer of `viewer/` with its own reader.
 
 For the Windows desktop archive, extract the entire folder and follow
 [START.md](../native/START.md). Double-click `WorldMaps.exe`. The Rust launcher
@@ -52,7 +52,7 @@ To produce the separate desktop ZIP after the release build, stay in the same se
 either PowerShell named above. The client's crates must be in Cargo's local cache, since its
 lock file is separate from the workspace's: fetch them once for the Windows target with the
 `cargo fetch` line below, which changes no locked version and needs network access. Acquire
-the base map once, or pass an existing full Natural Earth directory to the packaging script
+the base map once, or pass another complete Natural Earth folder to the packaging script
 with `-Basemap`.
 
 ```powershell
@@ -70,6 +70,59 @@ holds no Microsoft runtime file. It keeps the required DLLs, settings, viewer, a
 and notices and omits the plugin, CLI and developer files. It checks
 the map hashes and bundles both scales as gzip streams with the source
 manifest under `runtime/licenses`. The viewer decompresses them locally.
+
+### The release archives
+
+A release is three ZIP archives and their digests in `releases/`:
+`citybake-Windows-x64.zip` (the baker), `worldmaps-reader-Windows-x64.zip` (the reader
+alone) and `WorldMaps-Windows-x64.zip` (the desktop client), with `SHA256SUMS.txt`. The
+desktop script refuses a folder or archive that exists, and `tools/package-native.ps1` copies
+into its folder whatever that folder holds, so start from a `releases/` without these names,
+after the client's `cargo fetch` and the base map above. Build the desktop client before the
+workspace, since its build writes
+`target/release/citybake_native.dll` again, then stage each package in a fresh
+`powershell.exe`:
+
+```powershell
+. ./tools/native-env.ps1
+cargo build --manifest-path client/Cargo.toml --target-dir target --locked --release
+rustc --edition=2024 -O -C target-feature=+crt-static client/launcher.rs -o target/release/WorldMaps.exe
+cargo build --workspace --locked --release
+cargo build --locked --release --manifest-path reader/Cargo.toml
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\package-native.ps1 -Output releases/citybake-Windows-x64
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\package-native.ps1 -Reader -Output releases/worldmaps-reader-Windows-x64
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\package-desktop.ps1
+```
+
+The desktop script packs its own archive. Pack the other two folders the way it does, with
+forward slashes in the entry names: Windows PowerShell 5.1 runs on .NET Framework, whose
+`ZipFile` writes backslashes unless its `UseBackslash` switch is off, and the switch is read
+once per process, so each folder is packed in a fresh process:
+
+```powershell
+foreach ($name in "citybake-Windows-x64", "worldmaps-reader-Windows-x64") {
+    powershell.exe -NoProfile -Command {
+        param($folder)
+        [AppContext]::SetSwitch("Switch.System.IO.Compression.ZipFile.UseBackslash", $false)
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::CreateFromDirectory($folder, "$folder.zip",
+            [IO.Compression.CompressionLevel]::Optimal, $true)
+    } -args (Resolve-Path "releases/$name").Path
+}
+```
+
+Then write the digests, one line `<sha256>  <archive>` per archive, in lower case, with
+`\n` line ends:
+
+```powershell
+$sums = foreach ($zip in "citybake-Windows-x64.zip", "worldmaps-reader-Windows-x64.zip", "WorldMaps-Windows-x64.zip") {
+    "{0}  {1}" -f (Get-FileHash -Algorithm SHA256 -LiteralPath "releases/$zip").Hash.ToLowerInvariant(), $zip
+}
+[IO.File]::WriteAllText("$PWD/releases/SHA256SUMS.txt", ($sums -join "`n") + "`n")
+```
+
+Each archive unpacks into a folder of its own name; [the offline preview
+guide](interim-release.md) says what each holds and which file to read first.
 
 The downloader fetches DuckDB 2.0.1 from DuckDB's release and verifies its SHA-256
 digests; the extracted library is in `.tools/duckdb`. The geometry runs on the crates
@@ -99,7 +152,7 @@ before shipping a game.
 
 ## Bake and read
 
-In the repository, choose a fresh output folder to keep existing sets separate.
+In the repository, choose a fresh output folder to keep the sets of `data/baked/` apart.
 In the unpacked distribution use `$exe = ".\citybake.exe"` instead. A first
 fetch can transfer gigabytes. A local directory in the release layout also
 works with `--source DIR --release VERSION`.
@@ -151,13 +204,12 @@ Keep the area definition available for the display name and grid selection.
   controls automatic join and tile retention. Grid tiles are shared between
   areas. A join must stay inside one coordinate system. See [data layout](data-layout.md).
 - Enable `graph = true` under `[segments]` and request `--ids` for clients
-  needing graph nodes and original feature identifiers. To include the optional
+  needing graph nodes and the Overture identifiers of the features. To include the optional
   eleventh layer, enable the types in `[infrastructure]`. A comma-separated
   `--layers` restricts the bake. Identifiers and dataset lists are side files.
 - The city, terrain and join reports of two bakes of the same inputs and
-  settings are equal but for the run's own figures (times, memory peaks and the
-  geodesic check of span boundaries), the fields `citybake-dev compare` leaves
-  out. The figures count whole features once, by the chunk that first
+  settings are equal but for the run's own figures (times and memory), the fields
+  `citybake-dev compare` leaves out. The figures count whole features once, by the chunk that first
   writes them (a building, a point or an infrastructure feature by every chunk
   that writes it), the labels of every raw row read, the height figures and,
   with `graph = true`, the road graph figures of each chunk's network, and the
@@ -177,7 +229,7 @@ Keep the area definition available for the display name and grid selection.
   lacks a terrain tile of its outline has its city joined alone, whatever the
   grid's `set.json` says. With `[output] join`, a `format.block_m` that is not
   a whole number of tile edges stops the settings when they are read.
-  Rebuild damaged tiles from the original fetch before retrying a join.
+  Bake damaged tiles again from their fetch before retrying a join.
 
 ## Downloads, planning and the panel
 
@@ -262,8 +314,8 @@ Use `FetchTerrainAsync(token, area, ...)` to acquire elevation and
 `WorldAsync(token, "plan", name, ...)` or `WorldAsync(token, "run", name, ...)`
 for world jobs. `CommandAsync(command, token, ...)` returns text for any
 command that emits JSON or a dump. `RunAsync(token, command, ...)` returns
-the raw bytes. The original `BakeAsync` also expects the command in its
-argument list. Keep input paths and settings under application control.
+the raw bytes. `BakeAsync` takes the command as the first of its arguments,
+as `RunAsync` does, and returns the report as text. Keep input paths and settings under application control.
 
 The wrapper polls on a Task, copies the result off the Unity thread, propagates
 native failures as exceptions and releases terminal jobs. Pass the returned
@@ -536,7 +588,7 @@ current `block`, `phase`, `active` tiles, `finished` and total `bands`, tile
 count `done` and a `published` example per completed strip. Stop via the
 usual run endpoint. Repeating the request skips the pieces its bands marked
 done and checks the release and output settings of the others' files against
-the existing files, skipping matching work. Set `again: true` to force a
+the files already in the output folder, skipping matching work. Set `again: true` to force a
 rebake. Selecting a new release can invalidate prior tiles.
 
 Default output is `data/baked/grid` for the configured edge and

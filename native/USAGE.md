@@ -1,8 +1,9 @@
-# WorldMaps for Windows x64
+# citybake for Windows x64
 
-Extract the complete directory into a writable location. Keep all DLLs
-beside the executable. The viewer is local and the package includes no map
-data. A first download can transfer gigabytes.
+Extract the complete directory into a writable location. Keep both DLLs,
+`citybake_native.dll` and `duckdb.dll`, beside `citybake.exe`; the program
+loads no other library but Windows'. The viewer is local and the package
+includes no map data. A first download can transfer gigabytes.
 
 ## Use the panel
 
@@ -27,6 +28,30 @@ See `areas` and the TOML files for settings. Run `fetch-basemap` for
 the global overview. Use `--help` for the CLI options. Inspect
 `data/baked/kamikochi/set.json` and retain the data notices when
 distributing maps.
+
+## Verification depth
+
+`bake`, new bakes under `world run` and `publish` check the city files they
+write or copy, each to the depth its own `--verify` gives:
+
+- `full` (the default): every stored group's checksum, every row decoded,
+  the seams between tiles and the optional fields checked.
+- `fast`: every checksum, the rows of segments, water lines and walls, and
+  the seams; no optional fields.
+- `crc`: the stored checksums only.
+
+Use `full` for maps you hand on. The lighter modes can miss an invalid value
+whose checksum matches.
+
+## Optional fields
+
+Each key under `[extras]` in `bake.toml` writes one field into an
+`.extras.parquet` file beside each city tile; all are `false` by default:
+`street_names`, `places`, `roof_shape`, `facade_material`, `num_floors`,
+`building_names`, `speed_limits`, `prohibited_transitions` and
+`operating_status`. A joined city file holds none of them: with
+`join = true` under `[output]`, set `keep_tiles = true` there too to keep the
+tiles that carry them.
 
 ## Plan a region
 
@@ -60,9 +85,9 @@ place while clients still use them.
 
 ## Integrate the plugin
 
-Copy all eight DLLs into `Assets/Plugins/x86_64` and include `CityBake.cs` in
-the game. Keep the included versions of Arrow and Parquet together. The
-writer calls their native APIs directly. Deploy settings and areas into a writable application directory.
+Copy both DLLs, `citybake_native.dll` and `duckdb.dll`, into
+`Assets/Plugins/x86_64` and include `CityBake.cs` in the game. Deploy settings
+and areas into a writable application directory.
 Pass absolute paths for files and data. Use `WorldMaps.CityBake.FetchAsync`,
 `BakeAsync`, `LoadAsync`, `WorldAsync` and `PublishAsync` with a cancellation token.
 `CommandAsync` accepts a command name followed by the token and arguments.

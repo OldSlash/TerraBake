@@ -4,15 +4,16 @@
   (address and date read are in it), keyed by the dataset names found in `sources`, because
   the data's own licence fields do not give the credit wording and no credit line is typed
   by hand. The baker compiles it in (`CREDITS` of `native/model.rs`: credit, licence,
-  address). Each tile's credit line (`native/notice.rs`) is Overture's
+  address). Each tile's credit line (`credit` of `native/model.rs`) is Overture's
   credit with its release, "(release <id>)", then the credit of each dataset its own
   features' sources name, joined by "; ": the table's datasets in the table's order, then
-  those it lacks sorted by name (`credited`). The set's notice and the joined file's credit
+  those it lacks sorted by name (`ordered`). The set's notice and the joined file's credit
   come from the side files. A dataset missing from the table does not stop the bake and
   none of its features is dropped, since the credit is what the licence or the provider
   gives and a missing table entry is no reason to bake nothing: it is credited by its name
   as the data gives it, "(through Overture Maps)", with the licence as Overture's page
-  gives it (`credit_of`), and the notice says the table has no entry for it. Terrain
+  gives it (`dataset_credit` of `native/model.rs`), and the notice says the table has no
+  entry for it. Terrain
   sources have their own table ([terrain.md](terrain.md)).
 - **Report** (`report.json` of a point set, `data/baked/grid/<area>.report.json` of a grid
   run): per layer the raw features read, written and dropped by reason, `outside the tiles`
@@ -24,9 +25,7 @@
   medians and percentiles over the whole set: buildings (height sources, data sources, class
   defaults used, groups, holes closed, vertices before and after simplification); segments
   (by kind and class, spans by kind, boundaries on a vertex and inserted, spans dropped,
-  rules not used, where subclasses came from, the placement check (the distance of every
-  fifth placed segment's boundaries from their exact geodesic position against the bound of
-  one unit plus 0.1 m), vertices per segment, heights: segments with heights and one-way by
+  rules not used, where subclasses came from, vertices per segment, heights: segments with heights and one-way by
   class, grades by class, every ramp steeper than allowed listed once); polygon layers (rows
   read by type, subtype and class, inputs repaired, the area of the inputs, and in the tiles:
   pieces into the merge, polygons, holes, kinds left unmerged, polygons kept unsimplified or
@@ -47,26 +46,22 @@
   layer, the largest infrastructure overhang `infrastructure_overhang_m`); per chunk its columns and
   rows of tiles, tiles, per raw type the row groups and rows read, the rows written per
   layer, its segment network (segments and the height rules' counts), the warning's
-  estimate, its time and memory (its Arrow peak, the process's resident memory after the
-  chunk, `resident_after`, and its peak so far, `peak_resident_so_far`, and the raw rows
-  and whole features kept waiting for a later chunk, `waiting_rows` and
-  `waiting_features`); the warning's
-  figures beside the measured peak and total time; step times; memory (the largest chunk's
-  Arrow peak and the process's peak resident and private memory, `process_peak_resident`
-  and `process_peak_private`); with `--trace-memory` also the process's peak working set
-  (`process_peak_working_set_bytes`); settings (every table), release, tool
-  version, layers baked; sources. The process's memory comes from the operating system:
-  on Windows the working set and
-  its peak and the peak of private bytes (`GetProcessMemoryInfo`), on Linux the resident
-  set (`/proc/self/statm`) and its peak (`getrusage`), with no private peak; null elsewhere.
-  The system keeps one peak per process and never lowers it, so a chunk gives the peak so
-  far beside the resident memory after it, its own objects released. Measured on this
-  machine on Tokyo's set from release `2026-11-18.0`: peak working set 1.30 GB, peak
-  private bytes 2.20 GB, resident memory after the four chunks 0.35, 0.41, 0.47 and
-  0.52 GB.
+  estimate, its time and its `memory`; the warning's
+  figures beside the measured peak and total time; step times; `memory`; settings (every
+  table), release, tool version, layers baked; sources. Each `memory` (`memory` of
+  `native/report.rs`) holds the process's memory as the operating system counts it when it
+  is written: `process_resident` (the working set), `process_peak_resident` (its peak),
+  `process_peak_private` (the peak of private bytes) and `arrow_pool_peak` (always null);
+  a chunk's is taken after the chunk, its `process_peak_resident` never below the chunk
+  before it, and the set's at the end of the bake, its `process_peak_resident` also under
+  `measured`. With `--trace-memory` the set's `memory` also holds the peak working set,
+  `process_peak_working_set_bytes`. The figures come from `K32GetProcessMemoryInfo` on
+  Windows (`memory` of `native/pipeline.rs`) and are null on other systems. The system
+  keeps one peak per process and never lowers it, so a chunk gives the peak so far beside
+  the working set after it, its own objects released.
   Sums of floating-point numbers that reach the report (water areas, wall lengths) are taken
-  exactly and rounded once, as Python's `math.fsum` takes them (`fsum` of
-  `native/report.rs`), so they do not depend on the order of the terms.
+  exactly and rounded once (`fsum` of `native/report.rs`), so they do not depend on the
+  order of the terms.
 - **Notice of a point set** (`NOTICE.txt`): the ODbL notice with its link; that each tile
   carries its own credit in its header, and that the tiles go with this notice and the set's
   `set.json`; the credit line over every tile; each dataset with its licence, the tile
@@ -95,8 +90,7 @@
   on `native/math.rs`; unions, differences and repairs on the unit grid run in integers
   (`i_overlay`), and the floating-point overlays scale by powers of two;
   `citybake-dev compare` compares two folders of bakes
-  recursively, every file by SHA-256 and the reports without their times, memory peaks and
-  `placement_error_m`.
+  recursively, every file by SHA-256 and the reports without their times and memory.
 
 ## Errors and reports
 
@@ -135,7 +129,8 @@
 - The report of a set (the **Report** above, written by the bake, [bake.md](bake.md))
   gives the size warning's figures (km², tiles, chunks,
   estimated memory per chunk and time, distortion, with their source) under `estimate`,
-  beside `measured`: the process's peak resident memory and the total time; and every chunk's estimate beside its own time and memory.
+  beside `measured`: the process's peak working set (`process_peak_resident`) and the total
+  time; and every chunk's estimate beside its own time and memory.
 - **The size warning** (`native/report.rs`, `native/panel/preview.rs`). Before a fetch's first request and before
   a bake reads its first raw row, the command prints for each area one line to standard
   error, `citybake: warning: area <name>: ...`, and goes on; no area is refused for its
@@ -153,10 +148,11 @@
   the whole bake took 26.9 s with peaks of 0.68 GB of the bake's own allocations and
   0.13 GB in Arrow's allocator; its segment layer alone 12.3 s and 0.18 GB. Segments: 1.79 MB and 0.123 s per km² of a chunk's tiles widened by the
   margin, the network it reads; every other layer: 6.29 MB and 0.146 s per km² of the
-  chunk's tiles. A chunk's estimate is the sum of the two (`Chunk.estimate`); the line
+  chunk's tiles. A chunk's estimate is the sum of the two (`Set::chunk` of
+  `native/report.rs`); the line
   gives the largest chunk's memory and the sum of every chunk's time (`estimate`), and the
   distortion at the largest east-west distance of a tile corner from its grid's central
-  meridian (`farthest_corner_m`). The chunks are those the bake bakes: a run of columns by a run of rows that holds an area tile, in baking
+  meridian (`farthest_m`). The chunks are those the bake bakes: a run of columns by a run of rows that holds an area tile, in baking
   order, strip by strip from west to east, in each the rows of chunks from south to north
   and each row from west to east. `citybake fetch --margin` changes the margin of the
   estimate as of the fetch. Computed with them at the shipped settings: Tokyo

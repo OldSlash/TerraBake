@@ -104,8 +104,9 @@
 
 - Baked files: `data/baked/` (ignored by git).
 - The world: `data/world/` (ignored by git): `natural-earth-<version>/` (the outline that
-  chooses cells, with a manifest), `footers/<release>/<type>.npz` (the row groups'
-  statistics and bytes and the footer bytes of a release), `plans/<name>/` (`plan.json`,
+  chooses cells, with a manifest), `footers/<release>/<type>-<hash>.json` (the scan of a
+  type's footers in a release, `hash` the first 16 hexadecimal digits of the SHA-256 of
+  the source's address; `footers` of `native/world.rs`), `plans/<name>/` (`plan.json`,
   `summary.txt`, `catalog.json`, `bake.toml`, `areas/<piece>.toml`, and a marker
   `done/<piece>` per finished piece), `raw/<piece>/<release>/` (a piece's fetch, removed
   when the piece is done), `run.lock` (held by a running run) and, by default, the grid in

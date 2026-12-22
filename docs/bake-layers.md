@@ -12,8 +12,8 @@ the tiles cut, clip and place them ([tiles.md](tiles.md)).
   `floor_height_m` (3 m), else the class default of `[buildings.class_height_m]`, else
   `fallback_height_m` (6 m), with the source stored (1 measured, 2 floors, 3 class default,
   4 fallback). Lower height when above zero, the parts flag, and the group code as the
-  layer's `kind`: from the subtype first, then the class, by the tables `GROUP_BY_SUBTYPE`
-  and `GROUP_BY_CLASS` of the module (1 residential, 2 commercial, 3 industrial, 4 civic,
+  layer's `kind`: from the subtype first, then the class, by the `subtype` and `building`
+  tables of `native/classes.json` (`classify` of `native/raw.rs`; 1 residential, 2 commercial, 3 industrial, 4 civic,
   5 religious, 6 transport, 7 agricultural, 8 outbuilding, 9 other, 0 unknown). Columns:
   `height_dm`, `min_height_dm` (decimetres, halves away from zero, at most 65 535),
   `height_source`, `has_parts`. A building is finished whole (simplified, rounded, cleaned,
@@ -39,43 +39,37 @@ Reading the raw `segment` type.
   between protected vertices, because cutting at every boundary would multiply features and
   break the drawn ribbons, and vertex indices keep their meaning through simplification and
   cutting where fractions of the length would not. Bridge, tunnel, indoor and covered come
-  from `road_flags` for roads and from `rail_flags` for rail (`rules_of`); a rule without a
+  from `road_flags` for roads and from `rail_flags` for rail (`span_rules`); a rule without a
   range covers the whole segment; rules overlap freely; a missing level adds nothing. A rule
   whose JSON is not a list of objects, whose range is not 0 ≤ start ≤ end ≤ 1, or whose level
   is not a whole number is counted as malformed; a range of no length is counted apart. Spans
-  are kept whole with the segment; the cut trims them to each piece. Most segments have no
-  rules; they pass as whole arrays, the rest one by one.
-- **Span placement** (`place_boundaries`): a range boundary is placed at its fraction of the
-  segment's length on the WGS84 ellipsoid (`cumulative_geodesic`: each edge measured with the
-  ellipsoid's meridian and prime-vertical radii of curvature at its middle latitude,
-  `edge_lengths`, which equals the geodesic length to within 1e-7 of its length on these edges and
-  runs on whole arrays; one `geographiclib` inverse problem per edge took 11 s of Tokyo's
-  bake on this machine), on the projected line: it takes an existing vertex within one
+  are kept whole with the segment; the cut trims them to each piece.
+- **Span placement** (`place_spans`): a range boundary is placed at its fraction of the
+  segment's length on the WGS84 ellipsoid (`cumulative`, with each edge measured by
+  `distance` of `native/geometry.rs` with the ellipsoid's meridian and prime-vertical radii
+  of curvature at its middle latitude, which equals the geodesic length to within 1e-7 of
+  its length on these edges), on the projected line: it takes an existing vertex within one
   coordinate unit, otherwise a vertex is inserted, and a boundary within one unit of the one
   inserted just before it on the same edge takes that vertex. Fractions 0 and 1 are the
   line's ends and never placed. A rule whose two boundaries fall on one vertex is dropped
-  as of no length (`spans_of`). One segment in five of those with placed boundaries
-  (`CHECK_EVERY`) has every boundary checked against its exact geodesic position from
-  `geographiclib` (`exact_position`); the report gives their distances from it
-  (`placement_error_m`: count, largest, 99th percentile) against the bound of one unit plus
-  0.1 m (`placement_bound`).
-- **Finishing** (`_finish`): every span end is protected, and so are the part ends, the
-  checked boundaries, every vertex where the grade changes by more than 1e-4
-  (`_slope_changes`, so that heights stay linear between kept vertices), both vertices of
+  as of no length. The report counts the boundaries placed on a vertex and those inserted.
+- **Finishing** (`finish` of `native/lines.rs`, its protected vertices from `marks`): every
+  span end is protected, and so are the part ends, every vertex where the grade changes by
+  more than 1e-4 (so that heights stay linear between kept vertices), both vertices of
   every edge that crosses a line of the lattice of `[heights] reach_m` (1 400 m) in the
-  system's metres (`_lattice_crossings`) and, with the road graph, every node vertex. The
+  system's metres and, with the road graph, every node vertex. The
   lattice keeps each stretch the simplifier works on within one cell: grade changes depend
   on heights, which a chunk gets right only within `margin_m − reach_m` (at least
   `reach_m`) of its tiles, and a stretch reaching farther would be simplified after heights
   that differ from chunk to chunk, so that two chunks beside a border would leave the line
   at different points. The lattice does not depend on the tile edge, so the
   joined lines stay the same at every tile edge. Simplification works on the stretches between protected vertices
-  (`_simplify_keep`: Douglas–Peucker on all stretches at once, each vertex keeping its
-  index), then rounding and cleaning, which keeps protected vertices. A
+  (`simplify` of `native/geometry.rs`: Douglas–Peucker between the protected vertices, each
+  vertex keeping its index), then rounding and cleaning, which keeps protected vertices. A
   segment takes its unsimplified form when that keeps more of its parts; one with no part
   left is dropped as "no length after rounding". Heights are stored per vertex in
   decimetres, halves away from zero, in the `zs` list column, empty when every height of the
-  segment rounds to 0 (`_heights_column`), so that a game uses the same heights as the
+  segment rounds to 0, so that a game uses the same heights as the
   viewer: on an emulation, +51 KB for Tokyo, against +62 KB for a height on every vertex
   (estimate). The report lists every stretch outside tunnels steeper than its class allows
   by more than 2 % (room for the rounding of coordinates), with its Overture id and grade.
@@ -86,12 +80,12 @@ Reading the raw `segment` type.
   nothing below happens and the files keep their bytes): every connector a kept segment names
   is a node, on the vertex the height rules joined it to; connectors one line holds on one
   vertex are one node, through any number of lines, keyed by the smallest of their 64-bit keys
-  (`line_key` of the connector id; two ids with one key stop the bake; `node_keys`). Those
+  (`key` of `native/model.rs`, of the connector id). Those
   vertices are protected through simplification like span ends; where two nodes end on one
   kept vertex of a row, the smaller key holds it. The layer gives each segment its node
   vertices and keys; the tiles cut and number them. Before the cut, every node of the chunk's
-  network on a tile grid line (x or y a whole multiple of the tile edge) is checked
-  (`check_nodes`): two nodes at one x and y there stop the bake, naming both connectors, so
+  network on a tile grid line (x or y a whole multiple of the tile edge) is checked: two
+  nodes at one x and y there stop the bake, so
   that across tiles such a node is known by its x and y. A node's height is that of each
   row's vertex and may differ between the rows meeting there (the height rules put a footway
   on the ground beside a ramp), and a connector the data puts on slightly different points of
@@ -114,39 +108,38 @@ network a chunk read (its tiles widened by the margin), before any cut, in metre
 anchor. The bake computes them and stores them per vertex rather than leaving them to each
 reader, so that every reader draws the same decks, ramps and tunnels.
 
-- **Targets** per edge (`_states`): a bridge or a level above 0 at `height_per_level_m`
+- **Targets** per edge (`road_edges`): a bridge or a level above 0 at `height_per_level_m`
   (6.5 m) per level (a bridge without a level at `low_bridge_m`, 3.0 m); a tunnel, indoor or
   covered edge below level 0, `tunnel_depth_per_level_m` (8.0 m) down per level; an open edge
   below level 0 `open_depth_per_level_m` (6.5 m) down per level; else 0. Of overlapping
   levels the one farthest from 0 counts. A tunnel without a level below 0 is a passage at
   grade (through a building or a gate) and takes its level's target: drawn as tunnels,
   entrances and gates got trenches.
-- **Nodes** (`_graph`): vertices are joined into nodes through the JSON copy of
-  `connectors` (`connectors_of`), not by matching coordinates, which see neither a side road
+- **Nodes** (`connect`): vertices are joined into nodes through the JSON copy of
+  `connectors` (`connectors`), not by matching coordinates, which see neither a side road
   joining in the middle of a segment nor ends moved by clipping. Each connector goes to the
   vertex nearest its stated position along the line (its fraction of the line's projected
   length; at 0 or below the first vertex, at 1 or above the last), and the vertices of one
-  connector are one node (`_components`, labels spread along the pairs until nothing
-  changes). The result hands on, per line, each connector with that vertex in the written
+  connector are one node (a union-find over the vertices, `root`). The result hands on, per line, each connector with that vertex in the written
   coordinates (ramp ends inserted) and the distance along the line from its stated position,
   for the road graph.
-- **Crossings** (`_crossings`): where two segments cross without a shared connector (found
-  with an STR tree over all edges; not where the lower edge is in a tunnel or the two edges
+- **Crossings** (`crossings`): where two segments cross without a shared connector (found
+  through an index of the deck edges by cells of 50 m; not where the lower edge is in a tunnel or the two edges
   share a node), the higher-level deck's underside (height minus `deck_thickness_m`, 1.5 m;
   footways, paths, cycleways and steps are thin decks, `light_deck_thickness_m`, 0.6 m,
   since walls to the ground drew saw teeth under stairs) must clear the lower line there by
   `clearance_road_m` 5.0 m (roads), `clearance_rail_m` 6.0 m (rail) or `clearance_light_m`
   2.5 m (footways), lowest level first. Where it does not, the crossing point becomes a
-  vertex of the upper line (`_place_humps`, an existing vertex within 5 cm taking it) and
+  vertex of the upper line (an existing vertex within 5 cm taking it) and
   holds the height the crossing needs, a hump from which the deck comes back to its target
-  at its grade along the run of deck edges of one target and level (`_hump_raise`; a footway
+  at its grade along the run of deck edges of one target and level (a footway
   deck takes the hump along its own line), and the lower line's height there counts its own
   humps that reach it. Only the hump is raised: raising the whole deck stretch would let a
   crossing 4 km away move a deck's height at a chunk border (by 0.5 to 2 m on Bangkok's
   100 km set). Crossings of two decks at equal levels are counted, not raised. After the
   heights are set, each crossing is checked again and counted as "clearances short" where it
   misses its clearance by more than 5 cm.
-- **Pins** (`_pins`): a deck that runs on through a node keeps its height there (a road or
+- **Pins** (`pins`): a deck that runs on through a node keeps its height there (a road or
   rail deck its own, over a footway deck). Portals (a tunnel meeting anything else but a
   footway deck) at −`portal_depth_m` (−6.5 m); junctions of three or more ground edges,
   nodes between open and ground edges, the end of a road or rail deck or of a tunnel where
@@ -157,34 +150,34 @@ reader, so that every reader draws the same decks, ramps and tunnels.
   their target, so footways on the ground do not ramp. Steps never hold a deck height: they
   climb at their grade, as the way down from a deck. These rules took the spikes and dips of
   over 1 m inside decks and footway ramps in Tokyo from 400 to 208.
-- **Bounds** (`_bounds`, `_solve`): then two passes, each taking every node's target within
+- **Bounds** (in `bake` of `native/network.rs`): then two passes, each taking every node's target within
   the largest lower and smallest upper bound over its paths to pins: first the decks, over
   road and rail edges only, a line joining a deck that runs on reaching it along the deck
   only (so that a ramp joining a viaduct cannot pull it down); then everything else with the
   decks pinned. A path allows the sum of grade times length, at most `reach_m` (1 400 m)
-  times the lowest grade: 49 m (`HeightSettings.allowance_m`). Two Dijkstra searches over a
-  heap give the bounds (`_bound`: a lower bound is a source's height less the path's
-  allowance, an upper bound a source's height plus it; paths pass no pin); they visit only
-  the nodes a height other than 0 can reach (`_active`: from every node with a target or pin
-  other than 0, a budget of its height plus 1 m, at most the allowance, spent along the
-  edges; a pin at 0 is reached but not passed), so a height depends only on the network
-  within twice the reach. Decks give way to a portal, a higher deck or a junction within
+  times the lowest grade: 49 m. Two Dijkstra searches over a heap give the bounds (`bound`:
+  a lower bound is a source's height less the path's allowance, an upper bound a source's
+  height plus it; paths pass no pin, and a path ends where its allowance would pass the
+  limit), so a height depends only on the network within twice the reach. The nodes where a
+  ramp did not fit (below) are counted (`clashes`) over the nodes a height other than 0
+  reaches: from every node with a target or pin other than 0, a budget of its height plus
+  1 m, at most the allowance, spent along the edges; a pin at 0 is reached but not passed. Decks give way to a portal, a higher deck or a junction within
   their grade's reach, and ramps lie on the approaches as far as they reach: with flat decks
   and ramps on the approaches only, 1 410 road ramps in Tokyo were steeper than their grade
   (bridges are mapped with their own descent, street corners lie 10 to 50 m past them); the
   two passes left 384. Where the bounds cross, the height is interpolated between the two
   pins by the allowances of their paths, and the ramp is steeper than allowed (counted as
   "nodes where a ramp did not fit").
-- **Grades** (`grade_of`, highest per class): `grade_motorway` 5 %, `grade_motorway_link`
+- **Grades** (highest per class): `grade_motorway` 5 %, `grade_motorway_link`
   7 %, `grade_trunk_primary` 6 % (trunk and primary), `grade_road` 8 % (other roads),
   `grade_rail` 3.5 %, `grade_light` 8 % (footways, paths, cycleways), `grade_steps` 50 %.
-- **Ramp ends** (`_knees`, `_profile`): where a ramp meets its target inside an edge (not in
-  a tunnel), the point becomes a vertex, unless it lies within 5 cm (`KNEE_TOLERANCE_M`) of a
+- **Ramp ends** (in `bake` of `native/network.rs`): where a ramp meets its target inside an
+  edge (not in a tunnel), the point becomes a vertex, unless it lies within 5 cm of a
   vertex or the two ramps of the edge meet; the heights along the edge are the ramps from
   its two ends at the grade, meeting the edge's target between them. The cut interpolates
   heights at the points it adds; simplification keeps every vertex where the grade changes,
   so heights stay linear between kept vertices.
-- **Footways on the ground** (`_flat_walkways`), last: every vertex of a footway, path or
+- **Footways on the ground**, last: every vertex of a footway, path or
   cycleway on the ground lies at 0 unless it meets a deck it does not run under: footways
   beside a road ramp stay on the ground, and only a footway's edge at a footbridge's end
   slopes.
@@ -281,8 +274,8 @@ reader, so that every reader draws the same decks, ramps and tunnels.
   vertex each; other rows are skipped and not counted, other geometries dropped as "not a
   point"; each point goes to the tile that owns it. They are a layer of their own because
   Overture's crosswalk segments carry no tags; the points keep `source_tags`, and a game can
-  use the positions without the viewer's rules. A crossing's marking (`marking`,
-  `marking_of`) comes from OpenStreetMap's tags in `source_tags`, the first present of
+  use the positions without the viewer's rules. A crossing's marking (the column `marking`,
+  `marking` of `native/raw.rs`) comes from OpenStreetMap's tags in `source_tags`, the first present of
   `crossing:markings` (yes marked, no none, zebra, ladder, lines and their `:` variants,
   dashes, dots, surface, any other value "other"), `crossing` (unmarked and no none, zebra,
   marked, uncontrolled and traffic_signals marked, others unknown) and `crossing_ref` (zebra,
@@ -310,13 +303,13 @@ reader, so that every reader draws the same decks, ramps and tunnels.
   part of one vertex of role point, a line parts of role line, an area rings of role outer and
   hole; a multi-geometry is one feature with several parts; a MultiPoint is dropped and
   counted). What other layers take stays theirs and is counted as left to them, per rule, not
-  as a drop (`left_to`): barriers of class wall, retaining wall and city wall (walls),
+  as a drop (the choice in `classify` of `native/raw.rs`): barriers of class wall, retaining wall and city wall (walls),
   transportation features of class crossing, stop and give way (road points), transit areas of
   class parking (land use) and bridge features given as lines other than class bridge support
   (the segment layer's decks: they are copies of the roads and rail on the decks, so the type
   `bridge` adds the outlines and supports). Lines and areas are simplified with
   `[infrastructure] tolerance_m` (0.5 m), rounded, cleaned and validated like other lines and
-  polygons, areas repaired with `make_valid` first. The kind is the class code of the format's
+  polygons, areas repaired first (`repair` of `native/planar.rs`). The kind is the class code of the format's
   table, the type's "other" code for a class the table lacks (counted by type and class in the
   figures); `height_dm` is the data's height in decimetres, 0 when it states none. Each feature
   goes whole to the tile owning the centre of its box and is joined as buildings are. The

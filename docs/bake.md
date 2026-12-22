@@ -57,39 +57,30 @@ tiles cut and place features in [tiles.md](tiles.md).
   the chunk and leaves the set as it was. Each chunk in work holds its memory, so the memory
   is about N chunk peaks, and N is chosen per run for that reason; no file but the report's
   run figures depends on N.
-- **Memory figures**: the reports always give the process's memory as the operating system
-  counts it ([reports.md](reports.md)); with `--trace-memory` the report also gives the
-  process's peak working set. It is a flag rather than a setting because `bake.toml` goes
-  into the notice and `set.json`.
+- **Memory figures**: the report gives the process's memory as the operating system counts
+  it, under `memory` for each chunk and for the set: `process_resident`,
+  `process_peak_resident`, `process_peak_private` and `arrow_pool_peak`, always null
+  ([reports.md](reports.md)); with `--trace-memory` the set's `memory` also gives the
+  process's peak working set, `process_peak_working_set_bytes`. It is a flag rather than a
+  setting because `bake.toml` goes into the notice and `set.json`.
 - **What a chunk reads** (`native/raw.rs`): segments whose `bbox`
   overlaps the chunk's tiles widened by the margin, every other type whose `bbox` overlaps
-  the chunk's tiles (each rectangle widened by 10 m, `READ_PAD_M`, and taken in degrees as
-  the fetch takes its region: its outline at points at most 100 m apart through the inverse
-  projection, `region_box`). Only the heights need the network beyond the tiles; reading
-  buildings over the margin would read about three times the buildings for nothing (196
-  against 64 km² for an 8 × 8 chunk, computed). Row groups whose `bbox` statistics miss the
-  box are skipped; the others are read one at a time and each row's own box is tested as
-  its group is read, so that one whole group (at most 16 384 rows) is held besides the rows
-  kept; then the rows are sorted by Overture id, so that the order of the raw file never
-  matters. The bake gives every row read the last chunk in baking order whose read box (the
-  tiles' box, or for segments the box widened by the margin, all computed before the first
-  chunk) the row's box overlaps, by the same four comparisons (`last_readers`).
-- **Bookkeeping between chunks**: raw features are accounted by their 64-bit key over the
-  chunks, so that a feature read by several chunks counts once and medians and percentiles
-  cover the whole set. What a chunk gives for the report waits only as long as a later chunk
-  reads the same rows. A raw row's outcome (key, code, labels, tallies) waits until its last
-  reading chunk is baked, merged with the same key's entries of the chunks between by the
-  rule of the report (the smallest code; the earlier entry on a tie), and is then added to
-  the layer's totals (counts per outcome, per label, per tally) and released. A whole
-  feature's figures come from the first chunk that writes it; its key waits in the same way,
-  so that a later chunk writing it too does not count its figures again. The per-feature
-  values behind medians and percentiles and the listed steep ramps are appended to files in
-  the partial folder (`figures/`, one file per leaf of a layer's figure tree: doubles, or one
-  JSON line per entry) as each chunk gives them, and
-  read back one leaf at a time when the report is finished, every value as given and in the
-  order given. After each chunk the report gives the raw rows and whole features still
-  waiting (`waiting_rows`, `waiting_features`, in the chunk's `memory`); both are 0 after the
-  last chunk.
+  the chunk's tiles (each rectangle widened by 10 m and taken in degrees as the fetch takes
+  its region: its outline at points at most 100 m apart through the inverse projection,
+  `border` of `native/acquire.rs`). Only the heights need the network beyond the tiles;
+  reading buildings over the margin would read about three times the buildings for nothing
+  (196 against 64 km² for an 8 × 8 chunk, computed). Row groups whose `bbox` statistics miss
+  the box are skipped; the others are read in batches of 4 096 rows and each row's own box
+  is tested as it is read (`run` of `native/raw.rs`).
+- **Bookkeeping between chunks** (`Set` of `native/report.rs`): raw features are accounted
+  by their 64-bit key over the chunks, so that a feature read by several chunks counts once
+  and medians and percentiles cover the whole set. The set holds, until the report is
+  finished, every raw row's outcome by its key (written when any chunk wrote it or a piece
+  of it, else the reason a chunk dropped it, else outside the tiles) and the labels and
+  tallies of the first chunk that read it. A whole feature's figures come from the first
+  chunk that writes it, so that a later chunk writing it too does not count its figures
+  again. The per-feature values behind medians and percentiles and the listed steep ramps
+  are held with the set too, every value in the order the chunks give it.
 - **Heights per chunk**: the segment layer sets the heights of every segment the chunk read,
   on that whole network, before any cut; a segment in two chunks is set in both, and gets
   the same heights in both, since a height depends only on the network within twice
@@ -102,8 +93,9 @@ tiles cut and place features in [tiles.md](tiles.md).
 
 ## Steps
 
-- **Order of steps** (the read, then the steps of `native/pipeline.rs`), each timed over the
-  whole set: read, decode, densify long edges, project, place span boundaries (segments),
+- **Order of steps** (the read, then the steps of `native/pipeline.rs`; the report times
+  four of them over the whole set, under `steps_seconds`: `verify` of the inputs,
+  `transform`, `encode` and `validate_output`): read, decode, densify long edges, project, place span boundaries (segments),
   set heights (segments), filter by metric rules (a building's area in projected metres on the whole
   footprint), repair (polygons), then finished whole: simplify, round, clean, validate, wind
   (lines simplified, rounded and cleaned whole; polygons repaired and rounded at full
@@ -112,7 +104,7 @@ tiles cut and place features in [tiles.md](tiles.md).
   kept, buildings and points to the tile owning their box centre or point, each tile's
   features sorted by the Morton code of their box centre from the tile's corner, then id,
   then distance); the seams of the chunk; encode; and after the last chunk the seams of the
-  set (`seams_after`).
+  set (`reconcile` of `native/pipeline.rs`).
 - **Blocks**: a tile file holds one block (index 0, `block_min` [i, j], `blocks_x` 1); the
   block edge `[format] block_m` is the joined file's. Measured on files re-encoded with
   their coordinates and blocks moved to the box's centre (a one-file layout, kept as the
@@ -146,8 +138,9 @@ tiles cut and place features in [tiles.md](tiles.md).
   anchors only where the lines still meet. A failure removes the partial folder and leaves
   the set or strips as they were.
 - **Seams**: each chunk returns the pieces of its tiles with a cut end off the ground
-  (`SeamRows` of `native/lines.rs`, a few numbers each, kept until the last chunk) and writes its tiles with the anchors of the lines through its own tiles.
-  After the last chunk (the report's step `seams_after`) all
+  (`SeamRows` of `native/lines.rs`, a few numbers each, kept until the last chunk) and writes
+  its tiles without seam fields.
+  After the last chunk (`reconcile` of `native/pipeline.rs`) all
   pieces are resolved together; in grid mode the strip's tiles of other bakes that those
   lines enter are read too (their segment layer only), one after another while a line
   leaves the pieces read off the ground into a tile the strip holds, and
@@ -175,10 +168,12 @@ tiles cut and place features in [tiles.md](tiles.md).
 - **Tile header** (`native/pipeline.rs`): the unit, the tile edge as `block_m`, the
   grid's `system`, `extent_m` the tile's own square, `box` the box in degrees of its corners,
   `block_min`, `blocks_x`, `tile`, the release, `ODbL-1.0`, the credit line built from the
-  tile's own features, the tool, and as `settings` every setting but `[tiles]` and
-  `[output]` (`BakeSettings.header_dict`): the margin, the chunk size, the output choice and
-  the layers baked are in the point set's `set.json` and the report only, so that they cannot change a
-  tile's bytes. No `area`: a grid tile is the same whichever area it was baked for.
+  tile's own features, the tool, and as `settings` the settings that shape a tile, built key
+  by key (`header_settings` of `native/pipeline.rs`: `[format]`, `[buildings]`,
+  `[tolerance_m]`, `[green]`, `[heights]`, `[walls]`, the classes and graph of `[segments]`,
+  the chosen types of `[infrastructure]`), with no `[tiles]`, `[output]` or `[extras]`: the
+  margin, the chunk size, the output choice and the layers baked are in the point set's
+  `set.json` and the report only, so that they cannot change a tile's bytes. No `area`: a grid tile is the same whichever area it was baked for.
 
 ## Large grids
 

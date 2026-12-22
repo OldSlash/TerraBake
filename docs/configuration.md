@@ -6,8 +6,8 @@
   direct dependencies and every crate's exact version.
 - `licences.toml`: the allowed licences and the library files the package holds beside the
   crates.
-- `bake.toml`: the bake settings, written into every city file's header except `[tiles]`
-  and `[output]`: `[heights]` (the rules of the segment heights and `reach_m`), `[format]`
+- `bake.toml`: the bake settings, written into every city file's header except `[tiles]`,
+  `[output]`, `[extras]` and `[tool]`: `[heights]` (the rules of the segment heights and `reach_m`), `[format]`
   (unit 0.1 m, block edge 2 km, zstd level 1 to 19, 19 by default), `[tolerance_m]` per
   layer (`buildings`, `segments`, `water` and `green` required, `land_use` may be left out,
   2 m), `[buildings]` (minimum area and hole area, floor height, fallback height,
@@ -15,14 +15,20 @@
   class when a key is left out; `graph`, the road graph, off when left out), `[green]`
   (forest source and land cover level), `[walls]` (tolerance and the height of each kind),
   `[infrastructure]` (`types`, the infrastructure types to bake, none by default, and
-  `tolerance_m`, 0.5 m; the shipped file holds it commented out), `[tiles]`, `[output]`
-  and `[tool].source`. Read and checked by the baker (`native/panel/config.rs`): a key left
-  out takes its default; an unknown key in `[tolerance_m]`, `[heights]`, `[walls]`,
-  `[green]`, `[infrastructure]`, `[tiles]` or `[output]` stops the command, naming it, while
-  `[format]`, `[buildings]` and `[segments]` pass over unknown keys; a class or type name
-  outside the format's tables is refused; `[tiles] margin_m` must be at least twice
-  `[heights] reach_m` (`check_reach`), since a vertex's height depends on the network within
-  twice the reach. The header names `segments.graph` only when it is on and
+  `tolerance_m`, 0.5 m; the shipped file holds it commented out), `[tiles]`, `[output]`,
+  `[extras]` and `[tool].source`. `[extras]` holds nine switches, each `false` by default,
+  of the optional fields a bake writes into an `.extras.parquet` file beside each city tile
+  (`native/extras.rs`): `street_names`, `places`, `roof_shape`, `facade_material`,
+  `num_floors`, `building_names`, `speed_limits`, `prohibited_transitions` and
+  `operating_status`; a joined city file holds none of them
+  ([interim-release.md](interim-release.md)). Read and checked by the baker
+  (`validate_settings` of `native/lib.rs`): a key left out takes its default; an unknown key
+  in `[tolerance_m]`, `[heights]`, `[walls]`, `[green]`, `[infrastructure]`, `[tiles]`,
+  `[output]` or `[extras]` stops the command, naming it, while `[format]`, `[buildings]` and
+  `[segments]` pass over unknown keys; an `[extras]` value that is not true or false is
+  refused; a class or type name outside the format's tables is refused; `[tiles] margin_m`
+  must be at least twice `[heights] reach_m`, since a vertex's height depends on the network
+  within twice the reach. The header names `segments.graph` only when it is on and
   `[infrastructure]` only when a type is chosen, so a bake without them keeps its bytes;
   classes left out are written as `"all"`. `[tiles]`: `mode`
   (`point`, tiles counted from the area's anchor, or `grid`, tiles of the world's strips
@@ -31,13 +37,14 @@
   area's tiles for the fetch; 0 or more, default 3000) and `chunk` (tiles per chunk side,
   a whole number above 0, default 8). `[output]`: `join` (also write the joined file,
   default false) and `keep_tiles` (keep the tile set beside the joined file, default
-  false); with `join`, `[format] block_m` must be a whole number of tile edges. Both tables
-  may be left out, and an unknown key in them stops the command, naming `tiles.<key>` or
-  `output.<key>`. The margin, the chunk size and the output choice go into a point set's
-  `set.json` and the report, never into a tile (`BakeSettings.header_dict()` is the header's form,
-  `as_dict()` the full one). Starting values, revisited from pictures. The library checks
-  them. `citybake fetch` reads the same file (`--bake-settings`) for `[tiles]` and the unit;
-  its `--margin` replaces `margin_m` for one fetch.
+  false; it matters only with `join = true`, since without the join the tiles are the
+  bake's only output); with `join`, `[format] block_m` must be a whole number of tile
+  edges. Both tables may be left out, and an unknown key in them stops the command, naming
+  `tiles.<key>` or `output.<key>`. The margin, the chunk size and the output choice go into
+  a point set's `set.json` and the report, never into a tile (`header_settings` of
+  `native/pipeline.rs` gives the header's form, `report_settings` the report's).
+  `citybake fetch` reads the same file (`--bake-settings`) for `[tiles]` and the unit; its
+  `--margin` replaces `margin_m` for one fetch.
 - `fetch.toml`: the retry settings of the fetch, read by `citybake fetch` (another file
   with `--settings`, which must then exist) and recorded in each manifest, never in a city
   file: `[retries]` (`client_attempts`, `type_retries`, `catalog_retries`, `pauses_s`, the
