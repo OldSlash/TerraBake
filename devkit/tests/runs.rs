@@ -115,6 +115,7 @@ fn abi_jobs() -> Result<()> {
     c.fetch(&["big"], &settings)?;
     let mut bake = vec!["bake".to_owned(), "big".to_owned()];
     bake.extend(c.args(&settings, "baked"));
+    bake.extend(["--workers".to_owned(), "1".to_owned()]);
     let bake = bake.join("\0");
     let job = start(&bake);
     assert!(job != 0);
@@ -271,6 +272,14 @@ fn world_resume() -> Result<()> {
     };
     run(&[])?;
     let grid = c.path("data/world/baked/grid");
+    // without the flag its bakes take the workers of the plan's settings
+    let workers = 4.min(std::thread::available_parallelism()?.get());
+    let reports = edits::files_ending(&grid, ".report.json")?;
+    assert!(!reports.is_empty());
+    for report in reports {
+        let report: Value = serde_json::from_slice(&fs::read(report)?)?;
+        assert_eq!(report["estimate"]["workers"], json!(workers));
+    }
     let first = edits::files_ending(&grid, ".city.parquet")?.remove(0);
     fs::remove_file(&first)?;
     let got = run(&[])?;
@@ -283,7 +292,14 @@ fn world_resume() -> Result<()> {
         ),
         (Some(0), Some(2), Some(6))
     );
-    let got = run(&["--recheck"])?;
+    // in a process of its own, whose standard error holds no size warning of its bakes
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_citybake-dev"))
+        .args(["native", "world", "run", "w", "--recheck", "--data-dir"])
+        .arg(c.path("data"))
+        .output()?;
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success() && !said.contains("warning"), "{said}");
+    let got: Value = serde_json::from_slice(&out.stdout)?;
     assert!(first.exists());
     assert_eq!(
         (got["baked"].as_u64(), got["pieces_skipped"].as_u64()),
@@ -577,6 +593,111 @@ fn panel(c: &Case) -> Result<Panel> {
     Ok(Panel { base, child, root })
 }
 
+/// Run a command of the native baker in the panel's folder and give what it says on standard
+/// error, line by line; `said` holds the text as it arrives.
+fn said_by(p: &Panel, args: &[&str], said: &std::sync::Mutex<String>) -> Result<Vec<String>> {
+    use std::io::BufRead;
+    said.lock().unwrap().clear();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_citybake-dev"))
+        .arg("native")
+        .args(args)
+        .current_dir(&p.root)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()?;
+    let mut lines = vec![];
+    for line in std::io::BufReader::new(child.stderr.take().unwrap()).lines() {
+        let line = line?;
+        said.lock().unwrap().push_str(&line);
+        lines.push(line);
+    }
+    child.wait()?;
+    Ok(lines)
+}
+
+/// The size warning stands on standard error before a fetch's first request (the server
+/// answers none until it has read the line) and before a bake reads a raw file (it stops at
+/// a damaged one, with the line said), and is the line the panel's check gives for the same
+/// settings and workers.
+#[test]
+fn size_warning_first_and_as_the_panel_gives_it() -> Result<()> {
+    use citybake_devkit::server::{Reply, Server};
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+    let c = Case::new()?;
+    c.release(&rich_rows(&Place::new(TOKYO)))?;
+    let p = panel(&c)?;
+    let area = json!({"name": "Test area", "anchor": TOKYO, "size_m": [10000, 10000]});
+    p.call("areas/1/test", Some(area), "PUT", 200)?;
+    let checked = |workers: Option<u64>| -> Result<String> {
+        let options = json!({"bake": {"workers": workers}});
+        let areas = json!([{"key": "test", "folder": "data/areas-extra"}]);
+        let answer = p.post("check", json!({"areas": areas, "options": options}))?;
+        let line = answer["areas"][0]["warning"].as_str();
+        Ok(line.context("no warning")?.to_owned())
+    };
+    let shown = checked(None)?;
+    for part in [
+        "citybake: warning: area test: 100.0 km²",
+        "100 tiles in 4 chunks",
+    ] {
+        assert!(shown.contains(part), "{shown}");
+    }
+
+    let said = Arc::new(Mutex::new(String::new()));
+    let (asked, late) = (
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (heard, count, silent) = (said.clone(), asked.clone(), late.clone());
+    let server = Server::start(move |_| {
+        count.fetch_add(1, Ordering::SeqCst);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !heard.lock().unwrap().contains("citybake: warning:") {
+            if Instant::now() > deadline {
+                silent.store(true, Ordering::SeqCst);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Reply::status(404, b"no catalogue")
+    })?;
+    let catalog = format!("{}/catalog", server.base);
+    let (areas, bucket) = (["--areas-dir", "data/areas-extra"], c.s("bucket"));
+    let fetch = [["fetch", "test"], areas].concat();
+    let lines = said_by(&p, &[&fetch[..], &["--catalog", &catalog]].concat(), &said)?;
+    assert!(asked.load(Ordering::SeqCst) > 0, "no request: {lines:?}");
+    assert!(!late.load(Ordering::SeqCst), "a request before the warning");
+    assert_eq!(lines[0], shown);
+    assert!(lines.len() == 2 && lines[1].contains("404"), "{lines:?}");
+
+    let release = citybake_devkit::release::RELEASE;
+    let from = ["--source", &bucket, "--release", release];
+    let lines = said_by(&p, &[&fetch[..], &from[..]].concat(), &said)?;
+    assert_eq!(lines, [shown.as_str()]);
+    let raw = p.root.join(format!("data/raw/test/{release}"));
+    for file in fs::read_dir(&raw)? {
+        let file = file?.path();
+        if file.extension().is_some_and(|e| e == "parquet") {
+            fs::write(file, b"damaged")?;
+        }
+    }
+    let bake = [["bake", "test"], areas].concat();
+    let lines = said_by(&p, &bake, &said)?;
+    assert_eq!(lines[0], shown);
+    assert!(
+        lines.len() == 2 && lines[1].contains("SHA-256"),
+        "{lines:?}"
+    );
+    let three = checked(Some(3))?;
+    assert!(three.contains(" 4 chunks, 3 workers;"), "{three}");
+    let lines = said_by(&p, &[&bake[..], &["--workers", "3"]].concat(), &said)?;
+    assert_eq!(lines[0], three);
+    Ok(())
+}
+
 /// The panel's requests: pages, the interrupted run, information, settings, the base map,
 /// areas and presets with their checks of origin and values, a run of fetch, bake and join
 /// from a local release, a failed run, the world grid and a run of two of its tiles with its
@@ -634,6 +755,10 @@ fn panel_requests() -> Result<()> {
     );
     assert_eq!(p.get("presets")?["presets"][0]["name"], "mine");
     assert_eq!(p.get("presets/mine")?["options"], preset["options"]);
+    // an option given as none is saved as left out
+    let none = json!({"options": {"bake": {"ids": true, "workers": null}}});
+    let saved = p.call("presets/none", Some(none), "PUT", 200)?;
+    assert_eq!(saved["options"], json!({"bake": {"ids": true}}));
     let options = json!({"fetch": {"source": c.s("release"), "catalog": "catalog.json"}});
     let req = json!({
         "steps": ["fetch", "bake", "join"],
@@ -661,6 +786,19 @@ fn panel_requests() -> Result<()> {
             .iter()
             .all(|s| !s["outputs"].is_null() && !s["reports"].is_null())
     );
+    // the bake steps get `--workers` only from a run that gives the option
+    let workers = |run: &Value| -> Vec<Option<Value>> {
+        let bakes = run["steps"].as_array().unwrap().iter();
+        bakes
+            .filter(|s| s["step"] == "bake")
+            .map(|s| {
+                let argv = s["argv"].as_array().unwrap();
+                let at = argv.iter().position(|a| a == "--workers")?;
+                Some(argv[at + 1].clone())
+            })
+            .collect()
+    };
+    assert_eq!(workers(&done), [Some(json!("2"))]);
     assert_eq!(
         p.post("check", req.clone())?["areas"][0]["fetch"]["covers"],
         true
@@ -739,6 +877,7 @@ fn panel_requests() -> Result<()> {
         let run = p.post("runs", r)?["run"].as_str().unwrap().to_owned();
         let done = p.wait(&run)?;
         assert_eq!(done["state"], "done", "{done}");
+        assert_eq!(workers(&done), [None, None]);
         let tiles: Vec<Value> = done["steps"].as_array().unwrap()[1..]
             .iter()
             .map(|s| s["tile"].clone())

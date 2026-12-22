@@ -56,15 +56,16 @@ client depends on the baker; nothing depends on `devkit`.
     road graph), `lines` (lines cut at tile borders, line pieces, ground anchors and seams),
     `extras` (the optional fields joined to the written rows), `pipeline` (the bake of an
     area by chunks: the partial folder, the tiles' headers, `set.json`, the strip folders),
-    `report` (the figures of a set and its report);
+    `estimate` (the size warning: the memory and the time of a bake by its chunks and
+    workers), `report` (the figures of a set and its report);
   - after the bake: `join` (the tiles of a set or strip joined into one file),
     `elevation` (the elevation providers, the PMTiles index, the terrain fetch),
     `terrain` (terrain tiles sampled from the elevation tiles, their join),
     `world` and `world/regions` (world plans and their runs by pieces), `publish` (a
     published snapshot of a selection);
   - front ends: `panel` (the local server, the static files and the bake API: `config`
-    for the settings description and presets, `jobs` for the runs, `preview` for the size
-    estimate, `world_grid` for the world selection), `ffi` (the C interface of the plugin,
+    for the settings description and presets, `jobs` for the runs, `preview` for the check
+    of a run, `world_grid` for the world selection), `ffi` (the C interface of the plugin,
     [citybake.h](../native/citybake.h)).
 - Public functions: `Args` (the command line, parsed with `clap`) and
   `run(args, cancel) -> Result<Vec<u8>>` (one command run in the calling process, its
@@ -96,9 +97,11 @@ client depends on the baker; nothing depends on `devkit`.
     folder that is left empty. In grid mode such a bake is refused before reading when the
     area's tiles lie in more than one strip, and it removes no tile, since grid tiles are
     shared by every area of a strip and nothing lists which area a tile belongs to. With
-    `--trace-memory` the report also gives the process's peak working set. With
-    `--workers N` (default 1) up to N chunks are baked at once ([bake.md](bake.md)); no file
-    but the report's run figures depends on N.
+    `--trace-memory` the report also gives the process's peak working set. Up to N chunks
+    are baked at once ([bake.md](bake.md)), N being `--workers`, else `[run] workers` of the
+    settings, else 4, the last two at most one per processor; no file but the report's run
+    figures depends on N. The size warning goes to standard error first
+    ([reports.md](reports.md)).
   - `citybake join <area>... | --all [--ids] [--settings bake.toml] [--terrain-settings
     terrain.toml] [--trace-memory] [--baked-dir DIR] [--areas-dir DIR]`: the tiles of an
     area already baked, from every city tile of its point set (`data/baked/<area>/`) or from
@@ -123,8 +126,10 @@ client depends on the baker; nothing depends on `devkit`.
     `--release` names one, then fetches the seven types the bake reads (building, segment,
     water, land, land_cover, land_use, infrastructure), `place` when `--bake-settings` turns
     `places` or `operating_status` on, and those `[types] extra` of `--settings` names, for
-    the areas, with DuckDB on `--workers` threads, from `--source` (Overture's S3 bucket by
-    default, or a local folder in the release layout), into `data/raw/<area>/<release>/`;
+    the areas, with DuckDB on `--workers` threads (default 1), from `--source` (Overture's S3
+    bucket by default, or a local folder in the release layout), into
+    `data/raw/<area>/<release>/`; the size warning of each area's bake goes to standard error
+    before the first request;
     `--force` fetches again over a complete fetch of the same release. From a remote source
     it reads the footers of the files near the areas only, by the boxes of the type's
     collection beside `--catalog` ([fetch.md](fetch.md)).

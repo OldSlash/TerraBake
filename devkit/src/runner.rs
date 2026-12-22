@@ -1,7 +1,8 @@
 //! The runner of the bake cases: write a case's inputs into a folder of its own, serve its
-//! elevation tiles, run its steps with the native baker in this process, check `baked/`
-//! against the expected outputs, then run the steps again with four workers into `baked4/`
-//! and find the same files.
+//! elevation tiles, run its steps with the native baker in this process with one worker, check
+//! `baked/` against the expected outputs, then run the steps again with four workers into
+//! `baked4/` and find the same files. Both give the workers as a flag, so that no report
+//! depends on the machine's processors.
 use crate::{
     case::{Case, native},
     cases::{Def, Replay, Step, fill},
@@ -11,10 +12,18 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use std::{fs, path::Path};
 
-fn execute(step: &Step, root: &Path, server: &str, map: &dyn Fn(&str) -> String) -> Result<()> {
+fn execute(
+    step: &Step,
+    workers: &str,
+    root: &Path,
+    server: &str,
+    map: &dyn Fn(&str) -> String,
+) -> Result<()> {
     match step {
         Step::Run(args) => {
-            let filled: Vec<String> = args.iter().map(|a| fill(&map(a), root, server)).collect();
+            let mut filled: Vec<String> =
+                args.iter().map(|a| fill(&map(a), root, server)).collect();
+            filled.extend(["--workers".to_owned(), workers.to_owned()]);
             native(&filled).with_context(|| args.join(" "))?;
         }
         Step::Edit(name, folder) => {
@@ -43,7 +52,7 @@ pub fn run(def: &Def) -> Result<Case> {
         }
     }
     for step in &def.steps {
-        execute(step, &root, &base, &|a| a.to_owned())?;
+        execute(step, "1", &root, &base, &|a| a.to_owned())?;
     }
     expected::check(&def.name, &root.join("baked"), &root)?;
     // again with four workers
@@ -65,14 +74,7 @@ pub fn run(def: &Def) -> Result<Case> {
                 a
             }
         };
-        match step {
-            Step::Run(args) => {
-                let mut four = args.clone();
-                four.extend(["--workers".to_owned(), "4".to_owned()]);
-                execute(&Step::Run(four), &root, &base, &map)?;
-            }
-            Step::Edit(..) => execute(step, &root, &base, &map)?,
-        }
+        execute(step, "4", &root, &base, &map)?;
     }
     if let Some(p) = expected::same_files(&root.join("baked"), &root.join("baked4"))? {
         bail!("case {}: four workers wrote another {p} than one", def.name);

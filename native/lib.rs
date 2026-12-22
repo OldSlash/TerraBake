@@ -55,6 +55,7 @@ mod acquire;
 mod analysis;
 mod db;
 mod elevation;
+mod estimate;
 mod ffi;
 mod figures;
 mod join;
@@ -140,14 +141,10 @@ pub struct Args {
     ids: bool,
     #[arg(long, value_delimiter = ',')]
     layers: Vec<String>,
-    /// Worker limit (1..64). Defaults to 4 for publish and 1 otherwise.
-    #[arg(
-        long,
-        default_value_t = 1,
-        default_value_if("command", "publish", "4"),
-        hide_default_value = true
-    )]
-    workers: usize,
+    /// Worker limit (1..64). Defaults to `[run] workers` of the bake settings for the bakes of
+    /// bake and world run, to 4 for publish and to 1 otherwise.
+    #[arg(long)]
+    workers: Option<usize>,
     #[arg(long)]
     trace_memory: bool,
     #[arg(long)]
@@ -204,6 +201,11 @@ impl Args {
             .clone()
             .unwrap_or_else(|| self.data_dir.join("baked"))
     }
+    /// The threads of a command but for its city bakes, which take `bake_workers`.
+    fn threads(&self) -> usize {
+        let default = if self.command == "publish" { 4 } else { 1 };
+        self.workers.unwrap_or(default)
+    }
     fn layers(&self, s: &Value) -> Result<Vec<i8>> {
         let infra = s["infrastructure"]["types"]
             .as_array()
@@ -226,6 +228,18 @@ impl Args {
         out.sort_unstable();
         Ok(out)
     }
+}
+/// Whether a number of workers is in the range the commands and the settings take.
+fn workers_in_range(n: u64) -> bool {
+    (1..=64).contains(&n)
+}
+/// How many chunks a bake takes at once: the flag as given, else `[run] workers` of the
+/// validated settings, at most one per processor the system reports.
+fn bake_workers(flag: Option<usize>, s: &Value) -> usize {
+    flag.unwrap_or_else(|| {
+        let set = s["run"]["workers"].as_u64().unwrap_or(1) as usize;
+        std::thread::available_parallelism().map_or(set, |n| set.min(n.get()))
+    })
 }
 fn read_toml(path: &Path) -> Result<Value> {
     toml::from_str(&fs::read_to_string(path).with_context(|| path.display().to_string())?)
@@ -305,6 +319,7 @@ fn validate_settings(s: &mut Value) -> Result<()> {
         "buildings",
         "segments",
         "infrastructure",
+        "run",
     ] {
         if s[key].is_null() {
             s[key] = defaults[key].clone();
@@ -323,6 +338,7 @@ fn validate_settings(s: &mut Value) -> Result<()> {
                 | "tolerance_m"
                 | "green"
                 | "infrastructure"
+                | "run"
         ) {
             for name in section.keys() {
                 ensure!(values.contains_key(name), "unknown {key}.{name}");
@@ -429,6 +445,10 @@ fn validate_settings(s: &mut Value) -> Result<()> {
         "invalid chunk"
     );
     ensure!(
+        s["run"]["workers"].as_u64().is_some_and(workers_in_range),
+        "run.workers must be in 1..64"
+    );
+    ensure!(
         (1..=19).contains(&s["format"]["zstd_level"].as_i64().unwrap_or(0)),
         "invalid zstd_level"
     );
@@ -457,7 +477,10 @@ pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
             || (args.command == "world" && args.areas.first().is_some_and(|s| s == "run")),
         "--verify requires bake, publish or world run"
     );
-    ensure!((1..=64).contains(&args.workers), "workers must be in 1..64");
+    ensure!(
+        args.workers.is_none_or(|n| workers_in_range(n as u64)),
+        "workers must be in 1..64"
+    );
     if args.command == "publish" {
         check(cancel)?;
         return publish::run(args, cancel).and_then(output);
@@ -515,10 +538,21 @@ pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
     }
     let s = settings(args)?;
     if args.command == "fetch" {
+        // the flag is the fetch's own: the warning tells of a bake with these settings
+        let workers = bake_workers(None, &s);
+        for name in &areas {
+            let area = areas::load(&args.areas_path().join(format!("{name}.toml")))?;
+            estimate::warn(name, &area, &s, workers)?;
+        }
         return acquire::fetch(args, &s, &areas, cancel).and_then(output);
     }
+    let workers = if args.command == "bake" {
+        bake_workers(args.workers, &s)
+    } else {
+        args.threads()
+    };
     let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(args.workers)
+        .num_threads(workers)
         .build()?;
     let mut reports = vec![];
     for name in areas {
@@ -526,7 +560,8 @@ pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
         let result = pool
             .install(|| match args.command.as_str() {
                 "fetch-terrain" => elevation::fetch(args, &s, &name, cancel),
-                "bake" => pipeline::bake(args, &s, &name, cancel),
+                "bake" => pipeline::size_warning(args, &s, &name)
+                    .and_then(|()| pipeline::bake(args, &s, &name, cancel)),
                 "bake-terrain" => terrain::bake(args, &s, &name, cancel),
                 "join" => join::run(args, &s, &name, cancel),
                 _ => bail!("unknown command"),

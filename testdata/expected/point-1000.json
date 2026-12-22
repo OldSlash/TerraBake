@@ -1926,8 +1926,8 @@
             -1
           ],
           "estimate": {
-            "memory_bytes": 139720000,
-            "seconds": 8.5
+            "memory_bytes": 45440000,
+            "seconds": 1.0
           },
           "network": {
             "segments": {
@@ -2011,8 +2011,8 @@
             1
           ],
           "estimate": {
-            "memory_bytes": 139720000,
-            "seconds": 8.5
+            "memory_bytes": 45440000,
+            "seconds": 1.0
           },
           "network": {
             "segments": {
@@ -2096,8 +2096,8 @@
             -1
           ],
           "estimate": {
-            "memory_bytes": 139720000,
-            "seconds": 8.5
+            "memory_bytes": 45440000,
+            "seconds": 1.0
           },
           "network": {
             "segments": {
@@ -2181,8 +2181,8 @@
             1
           ],
           "estimate": {
-            "memory_bytes": 139720000,
-            "seconds": 8.5
+            "memory_bytes": 45440000,
+            "seconds": 1.0
           },
           "network": {
             "segments": {
@@ -2263,18 +2263,20 @@
       ],
       "estimate": {
         "chunk": 2,
-        "chunk_bytes": 139720000.0,
+        "chunk_bytes": 45440000.0,
         "chunks": 4,
         "distortion_cm_per_km": 0.004927365580789444,
         "farthest_m": 2000.0,
         "key": "synthetic",
         "km2": 16.0,
         "margin_m": 3000.0,
-        "seconds": 33.824,
+        "peak_bytes": 165440000.0,
+        "seconds": 4.1712,
         "size_m": 1000.0,
         "source": "the size warning",
         "tiles": 16,
-        "unit_m": 0.1
+        "unit_m": 0.1,
+        "workers": 1
       },
       "figures": {
         "buildings": {

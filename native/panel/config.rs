@@ -146,7 +146,7 @@ fn apply(m: &mut Value, options: &mut Value, v: &Value) -> Result<()> {
                         .find(|f| f["name"] == *k)
                         .with_context(|| format!("unknown option {step}.{k}"))?;
                     ensure!(check_field(f, val, false), "invalid option {step}.{k}");
-                    if k == "workers" {
+                    if k == "workers" && !val.is_null() {
                         ensure!(num(val)? <= 64., "workers must be at most 64")
                     }
                     if k == "layers" && !val.is_null() {
@@ -264,6 +264,12 @@ pub fn put_preset(data: &Path, key: &str, body: &Value) -> Result<Value> {
             v[k] = body[k].clone()
         }
     }
+    // none is the default of every option that takes it, and TOML has no value for it
+    if let Some(steps) = v["options"].as_object_mut() {
+        for options in steps.values_mut().filter_map(Value::as_object_mut) {
+            options.retain(|_, x| !x.is_null());
+        }
+    }
     if let Some(a) = body["changes"].as_object() {
         for (k, x) in a {
             set(&mut v, k, Some(x))?
@@ -318,6 +324,50 @@ mod tests {
         let body = json!({"changes": {"fetch.download.sort_memory_retry_mb": 200}});
         let e = resolve(Path::new("data"), &body, false).unwrap_err();
         assert!(e.to_string().starts_with("download.sort_memory_retry_mb"));
+        Ok(())
+    }
+
+    #[test]
+    fn workers_described_as_the_bake_takes_them() -> Result<()> {
+        let mut own = shipped()?["bake"].clone();
+        own.as_object_mut().unwrap().remove("run");
+        validate_settings(&mut own)?;
+        let (f, _) = field("bake.run.workers")?;
+        assert_eq!(f["when_left_out"], own["run"]["workers"]);
+        assert_eq!(own["run"]["workers"], 4);
+        assert_eq!(
+            (&f["may_be_left_out"], &f["in_header"]),
+            (&json!(true), &json!(false))
+        );
+        let ask = |workers: Value| {
+            let body = json!({"changes": {"bake.run.workers": workers}});
+            resolve(Path::new("data"), &body, false)
+        };
+        assert_eq!(ask(json!(64))?.0["bake"]["run"]["workers"], 64);
+        for bad in [json!(0), json!(65), json!(1.5), Value::Null] {
+            assert!(ask(bad.clone()).is_err(), "{bad}");
+        }
+        let body = json!({"unset": ["bake.run.workers"]});
+        let (config, _) = resolve(Path::new("data"), &body, false)?;
+        assert!(config["bake"]["run"]["workers"].is_null());
+        Ok(())
+    }
+
+    #[test]
+    fn workers_go_to_the_bake_only_when_given() -> Result<()> {
+        let args = |options: Value| -> Result<Vec<String>> {
+            let (_, options) = resolve(Path::new("data"), &json!({"options": options}), false)?;
+            Ok(option_args(&options, "bake"))
+        };
+        assert_eq!(args(json!({}))?, [""; 0]);
+        assert_eq!(args(json!({"bake": {"workers": null}}))?, [""; 0]);
+        for n in [1, 8, 64] {
+            let flag = ["--workers".to_owned(), n.to_string()];
+            assert_eq!(args(json!({"bake": {"workers": n}}))?, flag);
+        }
+        for bad in [json!(0), json!(65), json!(1.5)] {
+            assert!(args(json!({"bake": {"workers": bad}})).is_err(), "{bad}");
+        }
         Ok(())
     }
 

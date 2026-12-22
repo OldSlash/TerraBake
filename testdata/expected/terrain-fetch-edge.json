@@ -231,8 +231,8 @@
             -11
           ],
           "estimate": {
-            "memory_bytes": 76472800,
-            "seconds": 5.2
+            "memory_bytes": 21617600,
+            "seconds": 0.5
           },
           "network": {
             "segments": {
@@ -310,8 +310,8 @@
             -4
           ],
           "estimate": {
-            "memory_bytes": 75237200,
-            "seconds": 5.1
+            "memory_bytes": 21240400,
+            "seconds": 0.5
           },
           "network": {
             "segments": {
@@ -389,8 +389,8 @@
             3
           ],
           "estimate": {
-            "memory_bytes": 75237200,
-            "seconds": 5.1
+            "memory_bytes": 21240400,
+            "seconds": 0.5
           },
           "network": {
             "segments": {
@@ -468,8 +468,8 @@
             10
           ],
           "estimate": {
-            "memory_bytes": 75237200,
-            "seconds": 5.1
+            "memory_bytes": 21240400,
+            "seconds": 0.5
           },
           "network": {
             "segments": {
@@ -547,8 +547,8 @@
             17
           ],
           "estimate": {
-            "memory_bytes": 75237200,
-            "seconds": 5.1
+            "memory_bytes": 21240400,
+            "seconds": 0.5
           },
           "network": {
             "segments": {
@@ -623,18 +623,20 @@
       ],
       "estimate": {
         "chunk": 8,
-        "chunk_bytes": 76472800.0,
+        "chunk_bytes": 21617600.0,
         "chunks": 5,
         "distortion_cm_per_km": 0.003991166120439449,
         "farthest_m": 1800.0,
         "key": "wide-edge",
         "km2": 0.432,
         "margin_m": 3000.0,
-        "seconds": 25.72848,
+        "peak_bytes": 141617600.0,
+        "seconds": 2.568984,
         "size_m": 100.0,
         "source": "the size warning",
         "tiles": 72,
-        "unit_m": 0.1
+        "unit_m": 0.1,
+        "workers": 1
       },
       "figures": {
         "buildings": {

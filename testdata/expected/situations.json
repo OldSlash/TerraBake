@@ -580,8 +580,8 @@
             1
           ],
           "estimate": {
-            "memory_bytes": 279640000,
-            "seconds": 14.6
+            "memory_bytes": 103760000,
+            "seconds": 2.3
           },
           "network": {
             "segments": {
@@ -665,18 +665,20 @@
       ],
       "estimate": {
         "chunk": 8,
-        "chunk_bytes": 279640000.0,
+        "chunk_bytes": 103760000.0,
         "chunks": 1,
         "distortion_cm_per_km": 0.004927365580789444,
         "farthest_m": 2000.0,
         "key": "s-heights",
         "km2": 16.0,
         "margin_m": 3000.0,
-        "seconds": 14.636000000000001,
+        "peak_bytes": 223760000.0,
+        "seconds": 2.2836,
         "size_m": 1000.0,
         "source": "the size warning",
         "tiles": 16,
-        "unit_m": 0.1
+        "unit_m": 0.1,
+        "workers": 1
       },
       "figures": {
         "buildings": {
@@ -2820,8 +2822,8 @@
             1
           ],
           "estimate": {
-            "memory_bytes": 279640000,
-            "seconds": 14.6
+            "memory_bytes": 103760000,
+            "seconds": 2.3
           },
           "network": {
             "segments": {
@@ -2904,18 +2906,20 @@
       ],
       "estimate": {
         "chunk": 8,
-        "chunk_bytes": 279640000.0,
+        "chunk_bytes": 103760000.0,
         "chunks": 1,
         "distortion_cm_per_km": 0.004927365580789444,
         "farthest_m": 2000.0,
         "key": "s-layers",
         "km2": 16.0,
         "margin_m": 3000.0,
-        "seconds": 14.636000000000001,
+        "peak_bytes": 223760000.0,
+        "seconds": 2.2836,
         "size_m": 1000.0,
         "source": "the size warning",
         "tiles": 16,
-        "unit_m": 0.1
+        "unit_m": 0.1,
+        "workers": 1
       },
       "figures": {
         "buildings": {
@@ -4998,8 +5002,8 @@
             -1
           ],
           "estimate": {
-            "memory_bytes": 247320000,
-            "seconds": 13.6
+            "memory_bytes": 88320000,
+            "seconds": 2.0
           },
           "network": {
             "segments": {
@@ -5086,8 +5090,8 @@
             5
           ],
           "estimate": {
-            "memory_bytes": 247320000,
-            "seconds": 13.6
+            "memory_bytes": 88320000,
+            "seconds": 2.0
           },
           "network": {
             "segments": {
@@ -5171,18 +5175,20 @@
       ],
       "estimate": {
         "chunk": 8,
-        "chunk_bytes": 247320000.0,
+        "chunk_bytes": 88320000.0,
         "chunks": 2,
         "distortion_cm_per_km": 0.044346290227104984,
         "farthest_m": 6000.0,
         "key": "s-long",
         "km2": 24.0,
         "margin_m": 3000.0,
-        "seconds": 27.119999999999997,
+        "peak_bytes": 208320000.0,
+        "seconds": 3.9336,
         "size_m": 1000.0,
         "source": "the size warning",
         "tiles": 24,
-        "unit_m": 0.1
+        "unit_m": 0.1,
+        "workers": 1
       },
       "figures": {
         "buildings": {
@@ -6648,8 +6654,8 @@
             1
           ],
           "estimate": {
-            "memory_bytes": 279640000,
-            "seconds": 14.6
+            "memory_bytes": 103760000,
+            "seconds": 2.3
           },
           "network": {
             "segments": {
@@ -6731,18 +6737,20 @@
       ],
       "estimate": {
         "chunk": 8,
-        "chunk_bytes": 279640000.0,
+        "chunk_bytes": 103760000.0,
         "chunks": 1,
         "distortion_cm_per_km": 0.004927365580789444,
         "farthest_m": 2000.0,
         "key": "s-points",
         "km2": 16.0,
         "margin_m": 3000.0,
-        "seconds": 14.636000000000001,
+        "peak_bytes": 223760000.0,
+        "seconds": 2.2836,
         "size_m": 1000.0,
         "source": "the size warning",
         "tiles": 16,
-        "unit_m": 0.1
+        "unit_m": 0.1,
+        "workers": 1
       },
       "figures": {
         "buildings": {
@@ -8748,8 +8756,8 @@
             1
           ],
           "estimate": {
-            "memory_bytes": 279640000,
-            "seconds": 14.6
+            "memory_bytes": 103760000,
+            "seconds": 2.3
           },
           "network": {
             "segments": {
@@ -8832,18 +8840,20 @@
       ],
       "estimate": {
         "chunk": 8,
-        "chunk_bytes": 279640000.0,
+        "chunk_bytes": 103760000.0,
         "chunks": 1,
         "distortion_cm_per_km": 0.004927365580789444,
         "farthest_m": 2000.0,
         "key": "s-tiles",
         "km2": 16.0,
         "margin_m": 3000.0,
-        "seconds": 14.636000000000001,
+        "peak_bytes": 223760000.0,
+        "seconds": 2.2836,
         "size_m": 1000.0,
         "source": "the size warning",
         "tiles": 16,
-        "unit_m": 0.1
+        "unit_m": 0.1,
+        "workers": 1
       },
       "figures": {
         "buildings": {

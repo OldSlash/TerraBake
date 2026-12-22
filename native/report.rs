@@ -13,7 +13,9 @@ struct Estimate<'a> {
     margin_m: Option<f64>,
     unit_m: f64,
     size_m: f64,
+    workers: usize,
     chunk_bytes: f64,
+    peak_bytes: f64,
     seconds: f64,
     farthest_m: f64,
     distortion_cm_per_km: f64,
@@ -501,9 +503,9 @@ pub struct Set {
     /// the infrastructure types of the features the chunks' readers made
     infrastructure_types: BTreeSet<Box<str>>,
     records: Vec<Value>,
-    seconds: f64,
-    peak: f64,
-    far: f64,
+    estimate: estimate::Bake,
+    /// How many chunks the bake takes at once.
+    pub workers: usize,
     /// The largest distance in units by which a building, and an infrastructure feature
     /// when the bake has that layer, reaches past its tile.
     overhang: i64,
@@ -522,17 +524,7 @@ impl Set {
     ) -> Result<()> {
         let [lo, hi] = bounds(tiles.keys().copied());
         let margin = num(&s["tiles"]["margin_m"])?;
-        let [w, south, e, n] = g.extent(lo, hi, margin);
-        // the size warning: every layer but segments per km² of the chunk's
-        // tiles, segments per km² of the tiles widened by the margin
-        let net = (e - w) * (n - south) / 1e6;
-        let area = tiles.len() as f64 * (g.size / 1000.) * (g.size / 1000.);
-        self.seconds += 0.146 * area + 0.123 * net;
-        self.peak = self.peak.max(6.29 * 1e6 * area + 1.79 * 1e6 * net);
-        self.far = self
-            .far
-            .max((f64::from(lo[0]) * g.size).abs())
-            .max((f64::from(hi[0] + 1) * g.size).abs());
+        let expected = self.estimate.add(g, [lo, hi], tiles.len(), margin);
         let mut m = memory();
         m["process_peak_resident"] = json!(
             m["process_peak_resident"].as_u64().max(
@@ -542,8 +534,8 @@ impl Set {
             )
         );
         let estimate = json!({
-            "memory_bytes": (6.29 * 1e6 * area + 1.79 * 1e6 * net).round_ties_even() as u64,
-            "seconds": round(0.146 * area + 0.123 * net, 1),
+            "memory_bytes": expected.bytes.round_ties_even() as u64,
+            "seconds": round(expected.seconds, 1),
         });
         // the features of the chunk written into its tiles: a polygon by the pieces its
         // reader emitted, any other by its rows in the tiles
@@ -1025,7 +1017,7 @@ impl Set {
             });
         }
         let layout = &out["settings"]["tiles"];
-        const EARTH_RADIUS_M: f64 = 6_371_000.;
+        let expected = &self.estimate;
         let estimate = Estimate {
             key: out["area"].as_str(),
             km2: area_km2,
@@ -1035,11 +1027,12 @@ impl Set {
             margin_m: layout["margin_m"].as_f64(),
             unit_m: g.unit,
             size_m: g.size,
-            chunk_bytes: self.peak,
-            seconds: self.seconds,
-            farthest_m: self.far,
-            distortion_cm_per_km: self.far * self.far / (2. * EARTH_RADIUS_M * EARTH_RADIUS_M)
-                * 1e5,
+            workers: self.workers,
+            chunk_bytes: expected.chunk_bytes,
+            peak_bytes: expected.peak_bytes(self.workers),
+            seconds: expected.seconds(self.workers),
+            farthest_m: expected.farthest_m,
+            distortion_cm_per_km: expected.distortion_cm_per_km(),
             source: "the size warning",
         };
         out["estimate"] = json!(estimate);

@@ -8,7 +8,8 @@
 //! file in either folder: the SHA-256 of both. A report (`report.json` of a set,
 //! `*.report.json` beside a file) is compared as JSON without `steps_seconds`,
 //! `total_seconds`, `memory` and `placement_error_m` at any depth (the run's times, memory
-//! peaks and the geodesic check of span boundaries, which uses the system's math library).
+//! peaks and the geodesic check of span boundaries, which uses the system's math library) and
+//! without the estimate's `workers`, `peak_bytes` and `seconds`, which follow the workers.
 //! For the first city or terrain file that differs, the first line of the two canonical dumps
 //! (the native baker's `dump`) that differs is printed. Exits 0 when everything is equal, 1
 //! otherwise.
@@ -27,11 +28,14 @@ use std::{
 };
 
 /// The keys of a report that hold the run's own figures.
-pub const LEFT_OUT: [&str; 4] = [
+pub const LEFT_OUT: [&str; 7] = [
     "steps_seconds",
     "total_seconds",
     "memory",
     "placement_error_m",
+    "workers",
+    "peak_bytes",
+    "seconds",
 ];
 
 /// A report's JSON without the keys of LEFT_OUT, at any depth.

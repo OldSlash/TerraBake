@@ -743,7 +743,7 @@ pub fn fetch(args: &Args, s: &Value, areas: &[String], cancel: &AtomicBool) -> R
     // The shared scan and DuckDB's spill files live in the first area's staging folder,
     // under its lock, and leave it before it is published.
     let work = jobs[0].tmp.path().join(".work");
-    let db = Db::new(&work.join("duckdb"), args.workers)?;
+    let db = Db::new(&work.join("duckdb"), args.threads())?;
     let sort = format!("SET memory_limit='{}MB'", web.limits.sort_memory_mb);
     db.exec(&sort)?;
     db.exec(include_str!("../resources/sql/place_key.sql"))?;

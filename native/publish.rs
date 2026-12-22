@@ -389,7 +389,7 @@ pub(super) fn run(args: &Args, cancel: &AtomicBool) -> Result<Value> {
     let stage_dir = tmp.path().join(id);
     fs::create_dir(&stage_dir)?;
     let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(args.workers)
+        .num_threads(args.threads())
         .build()?;
     let manifest = pool.install(|| {
         stage(
@@ -417,12 +417,19 @@ mod tests {
     fn publish_defaults_and_overrides() -> Result<()> {
         let args = Args::try_parse_from(["cb", "publish", "root", "id", "--area", "demo"])?;
         assert_eq!(args.verify.unwrap_or_default(), Verify::Full);
-        assert_eq!(args.workers, 4);
+        assert_eq!(args.threads(), 4);
         assert!(!args.skip_credit_check);
         let serial = Args::try_parse_from(["cb", "publish", "--workers", "1"])?;
-        assert_eq!(serial.workers, 1);
+        assert_eq!(serial.threads(), 1);
         assert_eq!(serial.verify.unwrap_or_default(), Verify::Full);
-        assert_eq!(Args::try_parse_from(["cb", "bake", "demo"])?.workers, 1);
+        for command in ["fetch", "fetch-terrain", "bake-terrain", "join", "inspect"] {
+            let threads = |flags: &[&str]| -> Result<usize> {
+                let argv = ["cb", command, "demo"].into_iter().chain(flags.to_vec());
+                Ok(Args::try_parse_from(argv)?.threads())
+            };
+            assert_eq!(threads(&[])?, 1, "{command}");
+            assert_eq!(threads(&["--workers", "3"])?, 3, "{command}");
+        }
         Ok(())
     }
 

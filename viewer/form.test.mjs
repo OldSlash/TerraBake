@@ -23,8 +23,21 @@ test('an untouched form asks for no change at all', () => {
   // setting a field to the value it has is no change either
   form.set('bake.tiles.margin_m', 3000)
   form.set('bake.tiles.mode', 'point')
-  form.setOption('bake', 'workers', 1)
+  form.setOption('bake', 'workers', null)
   assert.deepEqual(form.request(), { preset: null, changes: {}, unset: [], options: {} })
+})
+
+test('the workers of a bake: 4 from the settings, the option empty until it is given', () => {
+  const form = model()
+  assert.equal(form.view('bake.run.workers').value, 4)
+  assert.deepEqual(form.optionView('bake', 'workers'), { value: null, source: 'shipped', mark: null })
+  form.set('bake.run.workers', 2)
+  form.setOption('bake', 'workers', 1)
+  assert.deepEqual(form.request(), { preset: null, changes: { 'bake.run.workers': 2 }, unset: [], options: { bake: { workers: 1 } } })
+  form.resetOption('bake', 'workers')
+  form.leaveOut('bake.run.workers')
+  assert.equal(form.view('bake.run.workers').value, 4)
+  assert.deepEqual(form.request(), { preset: null, changes: {}, unset: ['bake.run.workers'], options: {} })
 })
 
 test('every key of the three files and every option of the five commands is a field', () => {

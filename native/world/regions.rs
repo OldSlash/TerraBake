@@ -104,6 +104,14 @@ impl Mask {
     }
 }
 
+/// The bake settings without `[run]`, which changes no tile: a band's folder is named by them,
+/// so that a run with another number of workers finds the pieces already baked.
+fn without_run(text: &str) -> Result<String> {
+    let mut s: Value = toml::from_str(text)?;
+    s.as_object_mut().context("invalid settings")?.remove("run");
+    Ok(toml::to_string(&s)?)
+}
+
 /// The callback receives small state changes, never the whole territory.
 pub fn bake(
     args: &Args,
@@ -127,6 +135,7 @@ pub fn bake(
             .context("missing bake configuration")?,
     )?;
     let s = settings_of(&text, &w)?;
+    let named_by = without_run(&text)?;
     let mask = Mask::read(request, &s)?;
     let total = mask.bands.len();
     progress(json!({"phase":"catalog","bands":total,"done":0,"finished":0}))?;
@@ -178,7 +187,7 @@ pub fn bake(
             args.margin,
             &s["tiles"]["margin_m"],
             args.out(),
-            &text,
+            &named_by,
         ))?);
         let name = format!("region-{}", &digest[..20]);
         // The band's plan and its markers stay in `regions/<name>`, named after what the band
@@ -227,6 +236,27 @@ pub fn bake(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workers_do_not_rename_a_band() -> Result<()> {
+        // as the panel writes the settings of a run
+        let written = |workers: Option<u64>| -> Result<String> {
+            let mut s: Value = toml::from_str(include_str!("../../bake.toml"))?;
+            match workers {
+                Some(n) => s["run"]["workers"] = json!(n),
+                None => drop(s.as_object_mut().unwrap().remove("run")),
+            }
+            Ok(toml::to_string(&s)?)
+        };
+        let none = written(None)?;
+        assert_eq!(without_run(&none)?, none);
+        for n in [1, 4] {
+            assert_eq!(without_run(&written(Some(n))?)?, none);
+        }
+        assert_ne!(without_run(&none.replace("chunk = 8", "chunk = 4"))?, none);
+        Ok(())
+    }
+
     #[test]
     fn fill_erase_override_and_poles() -> Result<()> {
         let w = world_settings(Path::new("world.toml"))?;

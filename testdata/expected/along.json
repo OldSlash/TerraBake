@@ -61,8 +61,8 @@
             1
           ],
           "estimate": {
-            "memory_bytes": 279640000,
-            "seconds": 14.6
+            "memory_bytes": 103760000,
+            "seconds": 2.3
           },
           "network": {
             "segments": {
@@ -144,18 +144,20 @@
       ],
       "estimate": {
         "chunk": 8,
-        "chunk_bytes": 279640000.0,
+        "chunk_bytes": 103760000.0,
         "chunks": 1,
         "distortion_cm_per_km": 0.004927365580789444,
         "farthest_m": 2000.0,
         "key": "along",
         "km2": 16.0,
         "margin_m": 3000.0,
-        "seconds": 14.636000000000001,
+        "peak_bytes": 223760000.0,
+        "seconds": 2.2836,
         "size_m": 1000.0,
         "source": "the size warning",
         "tiles": 16,
-        "unit_m": 0.1
+        "unit_m": 0.1,
+        "workers": 1
       },
       "figures": {
         "buildings": {

@@ -7,7 +7,7 @@
 - `licences.toml`: the allowed licences and the library files the package holds beside the
   crates.
 - `bake.toml`: the bake settings, written into every city file's header except `[tiles]`,
-  `[output]`, `[extras]` and `[tool]`: `[heights]` (the rules of the segment heights and `reach_m`), `[format]`
+  `[output]`, `[run]`, `[extras]` and `[tool]`: `[heights]` (the rules of the segment heights and `reach_m`), `[format]`
   (unit 0.1 m, block edge 2 km, zstd level 1 to 19, 19 by default), `[tolerance_m]` per
   layer (`buildings`, `segments`, `water` and `green` required, `land_use` may be left out,
   2 m), `[buildings]` (minimum area and hole area, floor height, fallback height,
@@ -16,7 +16,7 @@
   (forest source and land cover level), `[walls]` (tolerance and the height of each kind),
   `[infrastructure]` (`types`, the infrastructure types to bake, none by default, and
   `tolerance_m`, 0.5 m; the shipped file holds it commented out), `[tiles]`, `[output]`,
-  `[extras]` and `[tool].source`. `[extras]` holds nine switches, each `false` by default,
+  `[run]`, `[extras]` and `[tool].source`. `[extras]` holds nine switches, each `false` by default,
   of the optional fields a bake writes into an `.extras.parquet` file beside each city tile
   (`native/extras.rs`): `street_names`, `places`, `roof_shape`, `facade_material`,
   `num_floors`, `building_names`, `speed_limits`, `prohibited_transitions` and
@@ -24,7 +24,7 @@
   ([interim-release.md](interim-release.md)). Read and checked by the baker
   (`validate_settings` of `native/lib.rs`): a key left out takes its default; an unknown key
   in `[tolerance_m]`, `[heights]`, `[walls]`, `[green]`, `[infrastructure]`, `[tiles]`,
-  `[output]` or `[extras]` stops the command, naming it, while `[format]`, `[buildings]` and
+  `[output]`, `[run]` or `[extras]` stops the command, naming it, while `[format]`, `[buildings]` and
   `[segments]` pass over unknown keys; an `[extras]` value that is not true or false is
   refused; a class or type name outside the format's tables is refused; `[tiles] margin_m`
   must be at least twice `[heights] reach_m`, since a vertex's height depends on the network
@@ -40,12 +40,16 @@
   false; it matters only with `join = true`, since without the join the tiles are the
   bake's only output); with `join`, `[format] block_m` must be a whole number of tile
   edges. Both tables may be left out, and an unknown key in them stops the command, naming
-  `tiles.<key>` or `output.<key>`. The margin, the chunk size and the output choice go into
+  `tiles.<key>` or `output.<key>`. `[run]`, which may be left out too: `workers` (how many
+  chunks a bake takes at once, 1 to 64, default 4; at most one per processor is taken from
+  here, and `--workers` goes before it, [bake.md](bake.md)). It goes into no file: the report
+  gives the workers a bake took, and another number never makes a tile count as baked with
+  other settings. The margin, the chunk size and the output choice go into
   a point set's `set.json` and the report, never into a tile (`header_settings` of
   `native/pipeline.rs` gives the header's form, `report_settings` the report's).
-  `citybake fetch` reads the same file (`--bake-settings`) for `[tiles]`, the unit and the
-  two fields that need the type `place` (`places`, `operating_status` of `[extras]`); its
-  `--margin` replaces `margin_m` for one fetch.
+  `citybake fetch` reads the same file (`--bake-settings`) for `[tiles]`, the unit, the
+  workers its size warning names and the two fields that need the type `place` (`places`,
+  `operating_status` of `[extras]`); its `--margin` replaces `margin_m` for one fetch.
 - `fetch.toml`: the settings of the fetch, read by `citybake fetch` (another file
   with `--settings`, which must then exist) and recorded in each manifest, never in a city
   file: `[types]` (`extra`, the types fetched beside those the bake needs, any of
@@ -84,7 +88,7 @@
   paths below the file, a name of a table of numbers a key of that table), `unset`, a list
   of paths of keys left out ("every class" is `bake.segments.road_classes` left out, never
   a list of every class, since the header writes the two differently), and command options
-  under `options.<command>`. A run's settings are the shipped files, then the preset's
+  under `options.<command>`, one given as none left out. A run's settings are the shipped files, then the preset's
   changes, then the run's own, each later one replacing what it names; a key nothing names
   stays as the shipped file has it, given or left out. A preset is checked when it is saved
   and again when a run uses it. Names are lower-case letters, digits and hyphens. Presets
