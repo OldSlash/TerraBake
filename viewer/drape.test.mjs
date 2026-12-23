@@ -365,17 +365,23 @@ test('surface height: the file\'s heights at its points, a plane\'s height anywh
   }
 })
 
-test('road over a hump: points at most 5 m apart, the centre line within 0.1 m of the surface', () => {
-  const hump = (x) => 3 * Math.max(0, 1 - ((x - 50) / 20) ** 2) // 3 m high, 40 m long
+test('road over a hump: points only where the ground bends, the line within 0.1 m of it', () => {
+  const hump = (x) => 3 * Math.max(0, 1 - ((x - 150) / 20) ** 2) // 3 m high, 40 m long
   const ground = new Ground(terrain(hump), 20)
-  const line = levelLine([0, 100], [100, 100], ground, 5)
-  assert.ok(line.xs.length > 2)
+  const line = levelLine([0, 200], [100, 100], ground, 5)
+  assert.ok(line.xs.length > 4 && line.xs.length < 200 / LEVEL.spacing)
+  // the level way to the hump gets none
+  assert.ok(line.xs[1] >= 100, `first at ${line.xs[1]}`)
   for (let i = 0; i < line.xs.length - 1; i++) {
-    assert.ok(line.xs[i + 1] - line.xs[i] <= LEVEL.spacing + 1e-9)
-    for (const t of [0.25, 0.5, 0.75]) {
-      const x = line.xs[i] + t * (line.xs[i + 1] - line.xs[i])
-      const h = line.hs[i] + t * (line.hs[i + 1] - line.hs[i])
-      assert.ok(Math.abs(h - ground.surfaceAt(x, 100)) <= LEVEL.bend, `at x = ${x}`)
+    for (let x = line.xs[i]; x < line.xs[i + 1]; x += LEVEL.spacing) {
+      const u = (x - line.xs[i]) / (line.xs[i + 1] - line.xs[i])
+      for (const height of ['surfaceAt', 'heightAt']) {
+        const at = k => ground[height](line.xs[k], 100)
+        assert.ok(Math.abs(at(i) + u * (at(i + 1) - at(i)) - ground[height](x, 100)) <= LEVEL.bend + 1e-9, `${height} at x = ${x}`)
+      }
+      // and the pull covers what the ground rises over the road between two points
+      const h = line.hs[i] + u * (line.hs[i + 1] - line.hs[i])
+      assert.ok(Math.min(line.pulls[i], line.pulls[i + 1]) >= ground.heightAt(x, 100) - h + LEVEL.margin - 1e-9)
     }
   }
   assert.deepEqual(line.vertexAt, [0, line.xs.length - 1])

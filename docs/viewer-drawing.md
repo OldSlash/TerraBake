@@ -204,12 +204,14 @@ to 3.7 % across the road and the 20 m mesh 34 to 54 %; the file's surface is 3 t
 off the 1 m data at the centre line, the mesh about 1 m; and a 5 m mesh drew 37.6 million
 triangles at 1 frame per second (measured on this machine).
 
-- Points: `levelLine` adds points every 5 m on an edge where the surface or the mesh
-  leaves the edge's straight line by more than 0.1 m (decided per edge, so ribbons and
-  markings share the points; `LEVEL.spacing`, `LEVEL.bend`).
+- Points: `levelLine` looks at the surface and the mesh every 5 m along an edge
+  (`LEVEL.spacing`) and adds as few points as keep both within 0.1 m (`LEVEL.bend`) of the
+  straight line between two neighbouring ones (decided per edge, so ribbons and markings
+  share the points). In Tokyo that is 1.25 million triangles; a point every 5 m wherever an
+  edge bends at all was 2.6 million.
 - Pull: each vertex carries a pull, the most the mesh rises above the road across its
-  section (left edge, centre, right edge) and the neighbouring ones, plus 0.3 m
-  (`LEVEL.margin`). The vertex shader (`pulledMaterial` in `main.js`) moves it toward the
+  section (left edge, centre, right edge) and along the way to the neighbouring points,
+  plus 0.3 m (`LEVEL.margin`). The vertex shader (`pulledMaterial` in `scene.js`) moves it toward the
   camera along its line of sight by the pull over the sine of that line's angle above the
   horizon (at least 0.25), never more than half its distance from the camera: the pixel
   stays, the depth test against the ground changes, so the slope a road lies on does not

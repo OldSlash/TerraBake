@@ -4,14 +4,14 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { parseParams, parseCamera, findView, cameraPose, ParamError, checkTerrainStep, checkTileStep, terrainMismatch, treeGrid, panelSearch } from './params.js'
+import { parseParams, parseCamera, findView, cameraPose, ParamError, checkTerrainStep, checkTileStep, terrainStepOf, terrainMismatch, treeGrid, panelSearch } from './params.js'
 import { forwardOf } from './projection.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const views = JSON.parse(readFileSync(join(here, 'views.json'), 'utf8'))
 
 test('defaults when nothing is given', () => {
-  assert.deepEqual(parseParams(''), { file: null, dir: null, view: null, cam: null, layers: null, colour: 'default', hide: [], tunnels: false, indoor: false, still: false, shadows: false, relief: false, water: false, trees: true, terrain: null, terrainStep: 20, treeStep: 20, markings: false, style: null, flow: 0, snow: null, set: false, strip: null, window: 10000, tiles: false, bake: false, area: null, anchor: null, run: null })
+  assert.deepEqual(parseParams(''), { file: null, dir: null, view: null, cam: null, layers: null, colour: 'default', hide: [], tunnels: false, indoor: false, still: false, shadows: false, relief: false, water: false, trees: true, terrain: null, terrainStep: null, light: null, treeStep: 20, markings: false, style: null, flow: 0, snow: null, set: false, strip: null, window: 10000, tiles: false, bake: false, area: null, anchor: null, run: null })
 })
 
 test('the look is one of the known ones', () => {
@@ -278,4 +278,14 @@ test('Step that does not divide the tile', () => {
   assert.throws(() => checkTileStep(30, 1000), e => e instanceof ParamError && /terrainstep/.test(e.message) && /tile edge 1000/.test(e.message))
   checkTileStep(20, 1000)
   checkTileStep(25, 1000)
+})
+
+test('the step of the ground: asked for, or by itself, coarser where the map is drawn light', () => {
+  assert.equal(terrainStepOf(parseParams(''), 5), 20)
+  assert.equal(terrainStepOf(parseParams('?light=1'), 5), 40)
+  assert.equal(terrainStepOf(parseParams('?light=1&terrainstep=10'), 5), 10)
+  assert.equal(terrainStepOf(parseParams('?light=1'), 5, 1000), 40)
+  assert.equal(terrainStepOf(parseParams('?light=1'), 5, 500), 20) // 40 m do not divide the tile
+  assert.throws(() => terrainStepOf(parseParams('?terrainstep=12'), 5), ParamError)
+  assert.equal(parseParams('?light=0').light, false)
 })

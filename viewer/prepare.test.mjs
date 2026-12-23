@@ -2,8 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { Pool } from './pool.js'
-import { handOver, lookNeeds, packLayer, planSteps, unpackLayer } from './prepare.js'
+import { handOver, pass, receive, lookNeeds, packLayer, planSteps, unpackLayer } from './prepare.js'
 import { openCity, readCity } from './reader.js'
+import { smallSeen } from './small.js'
 import { openTerrain } from './terrain.js'
 import { fileOrigin } from './tiles.js'
 
@@ -54,6 +55,33 @@ test('the squares of a forest are named, so that its trees are found', async () 
   const { 'natural/site': site } = await results(golden('green'), 1, { style: 'natural' })
   assert.ok(site.forest.some(Boolean) && site.squares.size)
   for (const square of site.squares) assert.match(square, /^-?\d+,-?\d+$/)
+})
+
+test('drawn light, the small houses are apart and none is lost', async () => {
+  const buffer = golden('full')
+  const ground = golden('full', 'terrain')
+  const count = async light => {
+    const held = new Pool({ here: true }).open({ ...taskOf(buffer, 2, ground), nodes: 100, light }, { 'city:0': buffer, 'terrain:0': ground })
+    const names = lookNeeds(held.plan, { style: null }).filter(name => name.startsWith('plain/buildings'))
+    await held.want(names)
+    return names.map(name => held.get(name).triangles)
+  }
+  const [all] = await count(false)
+  const [large, small] = await count(true)
+  assert.ok(all > 0)
+  assert.equal(large + small, all)
+  assert.ok(!smallSeen(17000, 1600) && smallSeen(2000, 1600))
+})
+
+test('what many threads read goes as a Blob and comes back the same', async () => {
+  const [layer] = (await readCity(golden('segments'))).layers.filter(l => l.name === 'segments')
+  const packed = packLayer(layer)
+  const { sent, blocks } = pass({ 'layer:segments': packed, 'natural/noise': Uint8Array.of(1, 2) }, [])
+  assert.ok(sent['layer:segments'].blob instanceof Blob)
+  assert.equal(blocks.length, 1)
+  const back = await receive(structuredClone(sent))
+  assert.deepEqual(unpackLayer(back['layer:segments']), layer)
+  assert.deepEqual(back['natural/noise'], Uint8Array.of(1, 2))
 })
 
 test('every result a look or a step reads has a step that gives it', () => {

@@ -559,13 +559,14 @@ const ringsOf = (layer, f, unit) => {
  */
 export function siteRaster (extent, unit, { water, buildings, green, surfaces, ribbons = [], roads = [], waterLines = [], trees = [], origin = [0, 0] }, cell = 4) {
   const wet = siteWater(extent, unit, { water, waterLines }, cell)
-  const houses = siteHouses(extent, unit, { buildings }, cell)
+  const { built, tones, foot, storeys } = siteBuilt(extent, unit, { buildings, origin }, cell)
+  const houses = siteHouses(extent, built, cell)
   return joinSite(extent, {
     ...wet,
     ...houses,
-    lot: siteLots(extent, unit, { buildings, origin }, cell),
-    walls: siteWalls(extent, unit, buildings, cell),
-    crowd: siteCrowd(extent, unit, buildings, cell),
+    lot: siteLots(extent, tones, cell),
+    walls: siteWalls(extent, foot, cell),
+    crowd: siteCrowd(storeys),
     way: siteWays(extent, unit, roads, cell),
     ...siteWoods(extent, unit, { green, surfaces, ribbons, waterLines, ...wet, ...houses }, cell)
   }, trees, cell)
@@ -586,37 +587,55 @@ export function siteWater (extent, unit, { water, waterLines = [] }, cell = 4) {
   return { wet, shore: raster.blur(wet, 12), open: raster.blur(wet, 48) }
 }
 
-/** How near a building is and how built up a place. */
-export function siteHouses (extent, unit, { buildings }, cell = 4) {
+/**
+ * The buildings on the raster, looked up once for all that is worked out of them: { built (255
+ * where one stands), tones (of its lot, 1 to 255), foot (how dark its foot is), storeys (its
+ * height, coarser: { cell, x0, y0, w, h, data }) }.
+ */
+export function siteBuilt (extent, unit, { buildings, origin = [0, 0] }, cell = 4) {
   const raster = new Raster(extent, cell)
-  const built = cover(raster, buildings, unit, raster.plane())
+  const count = buildings?.featureCount ?? 0
+  const which = new Uint32Array(raster.w * raster.h) // the building of every cell, from 1
+  for (let f = 0; f < count; f++) raster.fill(which, ringsOf(buildings, f, unit), f + 1)
+  const dm = buildings?.columns?.height_dm
+  const of = value => {
+    const values = new Uint8Array(count + 1)
+    for (let f = 0; f < count; f++) values[f + 1] = value(f)
+    const plane = raster.plane()
+    for (let k = 0; k < plane.length; k++) plane[k] = values[which[k]]
+    return plane
+  }
+  const none = () => 0
+  const [coarse, data] = raster.shrunk(of(dm ? f => Math.min(255, dm[f] / 5) : none), 4)
+  return {
+    built: of(() => 255),
+    tones: of(f => {
+      const v = buildings.vertexOffsets[buildings.partOffsets[f]]
+      return 1 + mix32(placeHash(buildings.x[v] + origin[0], buildings.y[v] + origin[1]) ^ 0x3c6ef372) % 255
+    }),
+    foot: of(dm ? f => Math.min(255, 0.32 * dm[f]) : none),
+    storeys: { ...coarse, data }
+  }
+}
+
+/** How near a building is and how built up a place, of siteBuilt's `built`. */
+export function siteHouses (extent, built, cell = 4) {
+  const raster = new Raster(extent, cell)
   return { near: raster.blur(built, 6), town: raster.blur(built, 90) }
 }
 
-/** The tone of the lot a place belongs to: a building fills its cells with it, 1 to 255. */
-export function siteLots (extent, unit, { buildings, origin = [0, 0] }, cell = 4) {
-  const raster = new Raster(extent, cell)
-  const tones = cover(raster, buildings, unit, raster.plane(), null, f => {
-    const v = buildings.vertexOffsets[buildings.partOffsets[f]]
-    return 1 + mix32(placeHash(buildings.x[v] + origin[0], buildings.y[v] + origin[1]) ^ 0x3c6ef372) % 255
-  })
-  return raster.spread(tones, 40)
-}
+/** The tone of the lot a place belongs to, of siteBuilt's `tones`. */
+export const siteLots = (extent, tones, cell = 4) => new Raster(extent, cell).spread(tones, 40)
 
-/** The shade at the foot of the buildings: the ground at the foot of a tall one sees less of
- * the sky than beside a low one, and farther out. */
-export function siteWalls (extent, unit, buildings, cell = 4) {
-  const raster = new Raster(extent, cell)
-  const heights = buildings?.columns?.height_dm
-  return raster.blur(cover(raster, heights && buildings, unit, raster.plane(), null, f => Math.min(255, 0.32 * heights[f])), 16)
-}
+/** The shade at the foot of the buildings, of siteBuilt's `foot`: the ground at the foot of a
+ * tall one sees less of the sky than beside a low one, and farther out. */
+export const siteWalls = (extent, foot, cell = 4) => new Raster(extent, cell).blur(foot, 16)
 
-/** How high the city stands around a place, its streets counted in: { w, h, data }. */
-export function siteCrowd (extent, unit, buildings, cell = 4) {
-  const raster = new Raster(extent, cell)
-  const dm = buildings?.columns?.height_dm
-  const [coarse, means] = raster.shrunk(cover(raster, dm && buildings, unit, raster.plane(), null, f => Math.min(255, dm[f] / 5)), 4)
-  return { w: coarse.w, h: coarse.h, data: coarse.blur(means, 16, 3) }
+/** How high the city stands around a place, its streets counted in, of siteBuilt's `storeys`:
+ * { w, h, data }. */
+export function siteCrowd ({ data, ...grid }) {
+  const coarse = Object.assign(Object.create(Raster.prototype), grid)
+  return { w: coarse.w, h: coarse.h, data: coarse.blur(data, 16, 3) }
 }
 
 /** How far a place lies from the paved roads. */

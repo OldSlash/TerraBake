@@ -13,14 +13,14 @@ export function shadowRange (distance, previous = 0) {
 }
 
 export class CityLighting {
-  constructor (scene, renderer) {
+  constructor (scene, renderer, shadowSize = 4096) {
     this.renderer = renderer
     this.fog = scene.fog = new THREE.Fog(0xdbebf1)
     scene.background = new THREE.Color(0xe6eff2)
     const sun = this.sun = new THREE.DirectionalLight(0xfff5df, 1.98)
     sun.position.copy(direction).multiplyScalar(4700)
     scene.add(new THREE.HemisphereLight(0xd5eaff, 0x8299b5, 1.46), sun, sun.target)
-    const size = Math.min(4096, renderer.capabilities.maxTextureSize)
+    const size = Math.min(shadowSize, renderer.capabilities.maxTextureSize)
     sun.shadow.mapSize.set(size, size)
     sun.shadow.bias = -0.00009
     sun.shadow.normalBias = 0.26

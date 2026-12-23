@@ -786,8 +786,8 @@ const CLEAR = 0xe6e4dc
 /** The sun and the backdrop of the look, in the place of CityLighting; its haze is in the
  * materials (`haze`). */
 export class ModelLighting extends CityLighting {
-  constructor (scene, renderer) {
-    super(scene, renderer)
+  constructor (scene, renderer, shadowSize) {
+    super(scene, renderer, shadowSize)
     scene.background = null
     renderer.setClearColor(CLEAR)
     const geometry = new THREE.BufferGeometry()

@@ -7,17 +7,33 @@ import { DEFAULT_TREE_STEP_M, layerDrawn } from './params.js'
 import { hiddenIds, visibleIndex, CONCRETE } from './segments.js'
 import { landscapeMaterial, ReliefGrid } from './landscape.js'
 import { resetInstances, usePrepared, usePreparedInstances } from './visibility.js'
-import { treeTemplate } from './prepare.js'
+import { siteCell, treeTemplate } from './prepare.js'
+import { Ground } from './drape.js'
 
 const bytesOf = data => ['positions', 'colours', 'index', 'facades', 'rises', 'pulls'].reduce((n, name) => n + (data[name]?.byteLength ?? 0), 0)
 
+// Once a buffer or the pixels of a texture are on the graphics card, the page lets go of its
+// own copy of them (a lost graphics context loads the page again, main.js).
+function once (attribute) {
+  attribute.onUpload(() => { attribute.array = null })
+  return attribute
+}
+function onceTexture (texture) {
+  texture.onUpdate = () => {
+    texture.onUpdate = null
+    texture.image.data = null
+  }
+}
+
 function geometryOf (data) {
   const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.BufferAttribute(data.positions, 3))
-  geometry.setAttribute('color', new THREE.BufferAttribute(data.colours, data.facades || data.rises ? 4 : 3, true))
-  if (data.facades) geometry.setAttribute('facade', new THREE.BufferAttribute(data.facades, 2))
-  if (data.rises) geometry.setAttribute('rise', new THREE.BufferAttribute(data.rises, 4))
-  if (data.pulls) geometry.setAttribute('pull', new THREE.BufferAttribute(data.pulls, 1))
+  const position = new THREE.BufferAttribute(data.positions, 3)
+  // the places of what has classes are read again when a class is switched
+  geometry.setAttribute('position', data.ranges || data.cls ? position : once(position))
+  geometry.setAttribute('color', once(new THREE.BufferAttribute(data.colours, data.facades || data.rises ? 4 : 3, true)))
+  if (data.facades) geometry.setAttribute('facade', once(new THREE.BufferAttribute(data.facades, 2)))
+  if (data.rises) geometry.setAttribute('rise', once(new THREE.BufferAttribute(data.rises, 4)))
+  if (data.pulls) geometry.setAttribute('pull', once(new THREE.BufferAttribute(data.pulls, 1)))
   geometry.setIndex(new THREE.BufferAttribute(data.index, 1))
   if (data.prepared) usePrepared(geometry, data.prepared)
   return geometry
@@ -230,11 +246,11 @@ export function shadowCasters (group) {
  * Every mesh of a map in one group, in metres from the scene origin.
  *
  * held: the preparation (pool.js) that holds what `lookNeeds` names for this look;
- * at: { unit, origin, extent, surface, borders }, `surface` the Ground or null;
+ * at: { unit, origin, extent, surface, borders, light }, `surface` the Ground or null;
  * look: { code, natural } the look's modules and, for the natural one, its NaturalLook;
  * shared: when only a tile of the map is built, the whole map, whose fields are used.
  */
-export function buildMap (held, { unit, origin, extent, surface, borders = [] }, params, look, shared = null) {
+export function buildMap (held, { unit, origin, extent, surface, borders = [], light = false }, params, look, shared = null) {
   const { code, natural = null } = look
   const style = params.style || 'plain'
   const has = name => held.has(name)
@@ -277,6 +293,7 @@ export function buildMap (held, { unit, origin, extent, surface, borders = [] },
       fields: { terrain: get('model/terrain'), rock: get('model/rock'), deep: get('model/deep'), kerb: get('model/kerb'), cover: covers?.cover, tint: covers?.tint, shore: shore?.shore, open: shore?.open }
     })
     model.setSnow(params.snow)
+    model.textures.forEach(onceTexture)
   }
   result.model = model
   // the model look has a relief of its own
@@ -285,12 +302,14 @@ export function buildMap (held, { unit, origin, extent, surface, borders = [] },
   let site = shared?.site || null
   if (natural && !site) {
     const { data, lots, crowd, inside } = get('natural/site')
-    const raster = new code.Raster(extent, 4)
+    const raster = new code.Raster(extent, siteCell(light))
     site = natural.site(extent, offset, { raster, data, lots, crowd }, relief, Boolean(ground?.high))
     if (site.high) {
+      natural.line = ground.ownSnow
       natural.snowLine(surface.h, params.snow)
-      if (natural.climb.value) natural.softWoods(site, { raster, inside })
+      if (natural.climb.value) natural.softWoods(site, { raster, inside: inside.slice() })
     }
+    site.maps.forEach(onceTexture)
     group.userData.site = site
   }
   result.site = site
@@ -314,7 +333,10 @@ export function buildMap (held, { unit, origin, extent, surface, borders = [] },
 
   if (drawn('buildings')) {
     const own = params.colour === 'default'
-    layer(get(`${own ? style : 'plain'}/buildings`), () => (natural ? (own ? natural.building(site) : natural.solid(site)) : solidMaterial(model, Boolean(model) && own)), ORDER.buildings)
+    for (const part of ['', '/small']) {
+      const mesh = layer(get(`${own ? style : 'plain'}/buildings${part}`), () => (natural ? (own ? natural.building(site) : natural.solid(site)) : solidMaterial(model, Boolean(model) && own)), ORDER.buildings)
+      if (mesh && part) result.small = mesh
+    }
   }
   const flat = params.style ? 'bare' : 'plain'
   if (drawn('segments') && get(`${style}/segments`)) {
@@ -323,16 +345,22 @@ export function buildMap (held, { unit, origin, extent, surface, borders = [] },
     result.geometryBytes += built.bytes
     built.setTunnels(params.tunnels)
     result.segments = built
-    if (params.markings) {
-      // ground markings after the ribbons without depth (with terrain on the level roads,
-      // pulled as they are); deck markings with the depth buffer, pushed toward the camera
-      // by polygon offset so they win over the deck they lie on
-      const { counts, flat: lines, decks } = get(`${flat}/markings`)
-      const deckMaterial = new THREE.MeshBasicMaterial({ vertexColors: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide })
-      layer(lines, () => (surface ? pulledMaterial() : flatMaterial()), ORDER.markings)
-      layer(decks, deckMaterial, ORDER.raised + 1)
-      result.markings = counts
+    let markings = null
+    /** Road markings, made when they are first asked for (prepared by then). */
+    result.setMarkings = on => {
+      if (on && !markings) {
+        // ground markings after the ribbons without depth (with terrain on the level roads,
+        // pulled as they are); deck markings with the depth buffer, pushed toward the camera
+        // by polygon offset so they win over the deck they lie on
+        const { counts, flat: lines, decks } = get(`${flat}/markings`)
+        const deckMaterial = new THREE.MeshBasicMaterial({ vertexColors: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide })
+        markings = { counts, meshes: [layer(lines, () => (surface ? pulledMaterial() : flatMaterial()), ORDER.markings), layer(decks, deckMaterial, ORDER.raised + 1)].filter(Boolean) }
+        if (model) code.hazeAll(group)
+      }
+      for (const mesh of markings?.meshes || []) mesh.visible = on
+      result.markings = on ? markings.counts : null
     }
+    if (params.markings) result.setMarkings(true)
   }
   const waters = []
   const waterMaterial = line => {
@@ -376,7 +404,7 @@ export function buildMap (held, { unit, origin, extent, surface, borders = [] },
     }
     if (!params.style && has('plain/trees')) plainTrees(result, get('plain/trees'), add)
   }
-  if (natural && !shared) naturalTrees(result, held, { code, extent, offset, surface, params, site })
+  if (natural && !shared) naturalTrees(result, held, { code, extent, offset, surface, params, site, light })
   if (model && !shared && has('model/crowns')) modelTrees(result, get('model/crowns'), add)
   if (drawn('walls')) {
     // cliffs: a band on the ground, drawn like a flat layer
@@ -479,12 +507,12 @@ function modelTrees (result, crowns, add) {
 }
 
 // The trees of the natural look: the mapped ones, and forest trees around the camera.
-function naturalTrees (result, held, { code, extent, offset, surface, params, site }) {
+function naturalTrees (result, held, { code, extent, offset, surface, params, site, light }) {
   const { forest: free, inside, squares, mapped } = held.get('natural/site')
   const forest = layerDrawn(params.layers, 'green_areas') ? free : null
   if (!mapped && !forest) return
   result.hasTrees = Boolean(mapped?.length || (forest && squares.size))
-  const cells = new code.Raster(extent, 4)
+  const cells = new code.Raster(extent, siteCell(light))
   const stands = (x, y) => {
     const v = cells.at(forest, x, y)
     if (!v) return 0
@@ -536,4 +564,51 @@ export function disposeGroup (group) {
     else if (object.geometry) object.geometry.dispose()
     if (object.material) for (const m of [].concat(object.material)) m.dispose()
   })
+}
+
+/**
+ * A map of nearly nothing with every material a look may need, so that the graphics driver can
+ * build their shaders while the real map is still being worked out. `found`: the ground's
+ * `surface` result of prepare.js, or null. Gives { map, done () }: `done` is called when the
+ * real map has been drawn; until then the shaders are held.
+ */
+export function rehearse (found, params, look, flow) {
+  const extent = [0, 0, 40, 40]
+  const flatPiece = more => ({ triangles: 1, positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 0, -1), colours: new Uint8Array(9), index: Uint32Array.of(0, 1, 2), ...more })
+  const field = bytes => ({ pixels: new Uint8Array(bytes), w: 1, h: 1, at: [0, 0, 0, 0] })
+  const top = found ? found.h.reduce((a, b) => Math.max(a, b), 0) : 0
+  const surface = found && Ground.of({ ...found, nx: 3, ny: 3, x0: 0, y0: 0, step: 20, h: new Float32Array(9).fill(top), tiles: null, grid: { ...found.grid, pointsX: 3, pointsY: 3, heights: null } })
+  const pull = surface ? { pulls: new Float32Array(3) } : {}
+  const classes = [{ id: 0, group: 'road', name: 'path', rank: 0 }]
+  const ribbons = { classes, counts: { tunnels: 0 }, piers: [{ cls: 0, x: 0, y: 0, bottom: 0, along: 1, height: 1, across: 1, angle: 0 }], flat: flatPiece({ ...pull, cls: new Uint8Array(1) }), bodies: flatPiece({ cls: new Uint8Array(1) }), openings: flatPiece({ cls: new Uint8Array(1) }), ghosts: { triangles: 0 } }
+  const cells = look.natural ? new look.code.Raster(extent, siteCell(false)) : null
+  const plane = n => new Uint8Array(n * cells.w * cells.h)
+  const special = {
+    surface: () => found,
+    relief: () => null,
+    'natural/site': () => ({ data: plane(4), lots: plane(2), crowd: { w: 1, h: 1, data: new Uint8Array(1) }, forest: plane(1), inside: found?.climb ? plane(1) : null, squares: new Set(), mapped: [] }),
+    'model/terrain': () => new Uint8Array(36),
+    'model/rock': () => new Uint8Array(9),
+    'model/deep': () => field(2),
+    'model/kerb': () => field(1),
+    'model/covers': () => ({ cover: field(4), tint: field(4) }),
+    'model/shore': () => ({ shore: field(1), open: field(1) }),
+    'model/crowns': () => ({ trees: new Float32Array(4), cells: [] }),
+    'model/tracks': () => ribbons,
+    'plain/trees': () => ({ count: 1, matrices: Float32Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1), prepared: null })
+  }
+  const held = {
+    has: name => !name.endsWith('/small'),
+    get (name) {
+      if (special[name]) return special[name]()
+      if (/\/segments$/.test(name)) return ribbons
+      if (/^natural\/buildings/.test(name)) return flatPiece({ colours: new Uint8Array(12), facades: new Uint16Array(6) })
+      if (/^model\/buildings/.test(name)) return flatPiece({ colours: new Uint8Array(12), rises: new Uint8Array(12) })
+      if (/^flow:/.test(name)) return { w: 1, h: 1, cell: 8, x0: 0, y0: 0, data: new Uint8Array(4) }
+      if (/\/structures$/.test(name)) return { counts: {}, lines: flatPiece(), towers: flatPiece() }
+      return flatPiece()
+    }
+  }
+  const map = buildMap(held, { unit: 1, origin: [0, 0], extent, surface }, { ...params, markings: false, tiles: false }, { ...look, flow })
+  return { map, done () { map.forest?.dispose(); disposeGroup(map.group) } }
 }

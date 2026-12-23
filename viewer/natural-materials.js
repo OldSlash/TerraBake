@@ -1162,13 +1162,13 @@ export function cascades (target, eye) {
 
 /** The light of the natural look, in place of CityLighting: two shadow maps, the haze. */
 export class NaturalLighting {
-  constructor (scene, renderer, look) {
+  constructor (scene, renderer, look, shadowSize = 4096) {
     this.renderer = renderer
     this.look = look
     scene.background = new THREE.Color(0xdee9ee)
     this.sky = look.sky()
     scene.add(this.sky)
-    const size = Math.min(4096, renderer.capabilities.maxTextureSize)
+    const size = Math.min(shadowSize, renderer.capabilities.maxTextureSize)
     look.texel.value.z = 1 / size
     this.suns = [0, 1].map(() => {
       const sun = new THREE.DirectionalLight(0xffffff, 1)

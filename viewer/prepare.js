@@ -27,6 +27,7 @@ import { layerDrawn, treeGrid } from './params.js'
 import { reliefPixels } from './landscape.js'
 import { LOWEST_M, autoSnowLine } from './snow-line.js'
 import { prepareInstances, prepareMesh } from './visibility.js'
+import { SMALL_M } from './small.js'
 
 // Above this height a terrain is drawn as high ground by the natural look (as the plain
 // look's own bound).
@@ -45,19 +46,63 @@ const lookCode = {
 
 const isInt32 = v => typeof v === 'number' && v === (v | 0) && !Object.is(v, -0)
 
+// Whole numbers in as few bytes as they take, whatever array they came in.
+function packInts (list) {
+  let low = Infinity
+  let high = -Infinity
+  for (let k = 0; k < list.length; k++) {
+    const v = list[k]
+    if (v < low) low = v
+    if (v > high) high = v
+  }
+  if (high - low < 65536) {
+    const small = new Uint16Array(list.length)
+    for (let k = 0; k < list.length; k++) small[k] = list[k] - low
+    return { low, ints: small }
+  }
+  return { low: 0, ints: Int32Array.from(list) }
+}
+function unpackInts ({ low, ints }, List) {
+  const out = new List(ints.length)
+  for (let k = 0; k < ints.length; k++) out[k] = ints[k] + low
+  return out
+}
+// the terrain's own grid of whole numbers, unpacked once in every thread
+const packHeights = heights => (heights instanceof Int32Array ? packInts(heights) : heights)
+const wholes = new WeakMap()
+function wholeHeights (heights) {
+  if (!heights.ints) return heights
+  if (!wholes.has(heights)) wholes.set(heights, unpackInts(heights, Int32Array))
+  return wholes.get(heights)
+}
+
+// a typed array of 64 bits that holds whole numbers; any other is sent as it is
+function packNumbers (list) {
+  for (let k = 0; k < list.length; k++) if (!isInt32(list[k])) return list
+  return packInts(list)
+}
+
 function packColumn (list) {
-  if (list.every(isInt32)) return { ints: Int32Array.from(list) }
+  if (list.every(isInt32)) return packInts(list)
   if (list.every(v => typeof v === 'boolean')) return { flags: Uint8Array.from(list) }
-  if (list.every(v => Array.isArray(v) && v.every(isInt32))) {
-    return { ends: Uint32Array.from((n => list.map(v => (n += v.length)))(0)), values: Int32Array.from(list.flat()) }
+  if (list.every(v => Array.isArray(v) && v.every(n => typeof n === 'number'))) {
+    const values = list.flat()
+    return { ends: Uint32Array.from((n => list.map(v => (n += v.length)))(0)), values: (values.every(isInt32) ? Int32Array : Float64Array).from(values) }
+  }
+  // null here and there among numbers of one kind
+  const big = list.some(v => typeof v === 'bigint')
+  if (list.every(v => v === null || (big ? typeof v === 'bigint' && BigInt.asUintN(64, v) === v : isInt32(v)))) {
+    const given = Uint8Array.from(list, v => Number(v !== null))
+    return { given, some: big ? BigUint64Array.from(list, v => v ?? 0n) : Int32Array.from(list, v => v ?? 0) }
   }
   return { list }
 }
 
-function unpackColumn ({ ints, flags, ends, values, list }) {
-  if (ints) return Array.from(ints)
+function unpackColumn ({ low, ints, flags, ends, values, given, some, list }) {
+  if (ints) return unpackInts({ low, ints }, Array)
   if (flags) return Array.from(flags, Boolean)
   if (ends) return Array.from(ends, (end, k) => Array.from(values.subarray(k ? ends[k - 1] : 0, end)))
+  if (given) return Array.from(given, (yes, k) => (yes ? some[k] : null))
   return list
 }
 
@@ -74,25 +119,60 @@ function unpackFew ({ length, none, at, values }) {
 }
 
 const FEW = [['anchorStart', null], ['anchorEnd', null], ['anchorless', false]]
+const WIDE = ['partOffsets', 'vertexOffsets', 'x', 'y']
 
-/** A layer as typed arrays, quick to send; `unpackLayer` gives the same layer back. */
+/** A layer as small typed arrays, quick to send; `unpackLayer` gives the same layer back. */
 export function packLayer (layer) {
   const out = { ...layer, packed: true, columns: {} }
   for (const [name, list] of Object.entries(layer.columns)) out.columns[name] = packColumn(list)
   for (const [key, none] of FEW) if (layer[key]) out[key] = packFew(layer[key], none)
+  for (const key of WIDE) if (layer[key] instanceof Float64Array) out[key] = packNumbers(layer[key])
+  if (layer.joined) {
+    let end = 0
+    out.joined = { keys: Uint32Array.from(layer.joined.keys()), ends: Uint32Array.from(layer.joined.values(), bits => (end += bits.length)), bits: Uint8Array.from([...layer.joined.values()].flatMap(bits => [...bits])) }
+  }
   return out
 }
 
+const unpacked = new WeakMap() // a packed layer -> the layer, unpacked once and only as far as it is read
+
 export function unpackLayer (layer) {
   if (!layer?.packed) return layer
+  if (unpacked.has(layer)) return unpacked.get(layer)
   const { packed, ...out } = layer
+  const lazy = (object, key, make) => Object.defineProperty(object, key, {
+    configurable: true,
+    enumerable: true,
+    get () {
+      const value = make()
+      Object.defineProperty(object, key, { value, writable: true, configurable: true, enumerable: true })
+      return value
+    }
+  })
   out.columns = {}
-  for (const [name, column] of Object.entries(layer.columns)) out.columns[name] = unpackColumn(column)
+  for (const [name, column] of Object.entries(layer.columns)) lazy(out.columns, name, () => unpackColumn(column))
   for (const [key] of FEW) if (layer[key]) out[key] = unpackFew(layer[key])
+  for (const key of WIDE) if (layer[key]?.ints) lazy(out, key, () => unpackInts(layer[key], Float64Array))
+  if (layer.joined) {
+    const { keys, ends, bits } = layer.joined
+    out.joined = new Map(Array.from(keys, (f, k) => [f, bits.slice(k ? ends[k - 1] : 0, ends[k])]))
+  }
+  unpacked.set(layer, out)
   return out
 }
 
 // ------------------------------------------------------------------ small helpers
+
+/** The cell of the natural look's fields, in metres. */
+export const siteCell = light => (light ? 8 : 4)
+
+function isSmall (layer, f, unit) {
+  let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity]
+  for (let v = layer.vertexOffsets[layer.partOffsets[f]]; v < layer.vertexOffsets[layer.partOffsets[f + 1]]; v++) {
+    x0 = Math.min(x0, layer.x[v]); x1 = Math.max(x1, layer.x[v]); y0 = Math.min(y0, layer.y[v]); y1 = Math.max(y1, layer.y[v])
+  }
+  return Math.max(x1 - x0, y1 - y0) * unit <= SMALL_M && (layer.columns.height_dm?.[f] ?? 0) <= 10 * SMALL_M
+}
 
 const every = layer => Array.from({ length: layer.featureCount }, (_, f) => f)
 const slice = (list, k, n) => list.slice(Math.floor(list.length * k / n), Math.floor(list.length * (k + 1) / n))
@@ -134,10 +214,10 @@ export function treeTemplate () {
 }
 
 // With terrain, ground ribbons and ground markings are drawn level (drape.js `levelLine`).
-const levelOption = (surface, faceColour = FACE_COLOUR) => ({
+const levelOption = (surface, light, faceColour = FACE_COLOUR) => ({
   line: (xs, ys, half) => levelLine(xs, ys, surface, half),
   groundAt: (x, y) => surface.heightAt(x, y),
-  face: LEVEL.face,
+  face: light ? LEVEL.lightFace : LEVEL.face,
   faceColour
 })
 
@@ -197,12 +277,14 @@ function share ({ positions, index }, ground, k, n) {
  *   files: per city file { label, groups: [{ layer, length }], terrain: null | { label, blocks } }
  *   unit, origin, extent, header ({ unit_m, settings }), sizeM (a set's tile edge or 0),
  *   terrainStep, nodes (about how many points the drawn ground has),
+ *   light (drawn with less memory and fewer triangles),
  *   ownSnow (the snow line of the terrain loaded first, or null), workers,
  *   params: { layers, indoor, hide, colour, treeSteps: { plain, model } }
  * and per file the results `city:<k>` and `terrain:<k>` are given: the files' bytes.
  */
 export function planSteps (task) {
-  const { unit, origin, extent, header, params } = task
+  const { unit, origin, extent, header, params, light = false } = task
+  const cell = siteCell(light)
   const steps = new Map()
   const giver = new Map()
   const add = (name, after, run, { cost = 10, once = false, gives = null } = {}) => {
@@ -211,7 +293,7 @@ export function planSteps (task) {
     return name
   }
   const terrain = Boolean(task.files[0].terrain)
-  const wide = Math.max(1, Math.min(task.workers || 1, 8)) // into how many parts a long step is cut
+  const wide = Math.max(1, Math.min(task.workers || 1, 5)) // into how many parts a long step is cut
 
   // --- the city files
 
@@ -269,7 +351,7 @@ export function planSteps (task) {
       })
       const [merged] = mergeLayers(cities, origin)
       return merged ? packLayer(merged) : null
-    }, { cost: name === 'buildings' ? 160 : checked ? 200 : 15 })
+    }, { cost: name === 'buildings' ? 200 : checked ? 330 : 15 })
   }
   const has = name => giver.has(`layer:${name}`)
   const needs = (...names) => names.filter(has).map(name => `layer:${name}`)
@@ -304,7 +386,7 @@ export function planSteps (task) {
       const { heights, ...grid } = ground.grid
       const high = ground.h.some(h => h > HIGH_M)
       const line = high ? task.ownSnow ?? autoSnowLine(ground.h) : null
-      return { surface: { ...ground, grid, high, ownSnow: line, climb: high ? line - LOWEST_M : 0 }, heights }
+      return { surface: { ...ground, grid, high, ownSnow: line, climb: high ? line - LOWEST_M : 0 }, heights: packHeights(heights) }
     }, { cost: 60, gives: ['surface', 'heights'] })
   }
   // the ground as the drape takes it; `exact` with the terrain file's own grid, which only
@@ -313,7 +395,7 @@ export function planSteps (task) {
   const surfaceOf = (get, { exact = false, plain = false } = {}) => {
     if (!terrain) return null
     const held = get('surface')
-    return Ground.of({ ...held, plain, grid: { ...held.grid, heights: exact ? get('heights') : null } })
+    return Ground.of({ ...held, plain, ...(light && { bend: LEVEL.lightBend }), grid: { ...held.grid, heights: exact ? wholeHeights(get('heights')) : null } })
   }
   const highOf = get => terrain && get('surface').high
   if (terrain) add('relief', ['surface'], get => reliefPixels(surfaceOf(get)), { cost: 15 })
@@ -335,7 +417,7 @@ export function planSteps (task) {
     add('fitted', ['layer:segments'], async get => {
       const layer = unpackLayer(get('layer:segments'))
       return layer && packLayer((await lookCode.roads()).fitRoads(layer, unit))
-    }, { cost: 240 })
+    }, { cost: 300 })
   }
   const heights = header.settings?.heights || {}
   const segmentOptions = async (style, get, layer, surface) => {
@@ -348,7 +430,7 @@ export function planSteps (task) {
       ...(surface && {
         base: f => segmentBases(layer, f, unit, surface),
         groundAt: (x, y) => surface.heightAt(x, y),
-        level: levelOption(surface, style === 'natural' ? look.NATURAL_FACE : undefined)
+        level: levelOption(surface, light, style === 'natural' ? look.NATURAL_FACE : undefined)
       }),
       ...(style === 'model' && { width: s => look.modelRoadWidth(s, mountain), side: s => (s.group === 'rail' ? s.colour : CONCRETE) }),
       ...(style === 'natural' && look.ribbonLook(highOf(get)))
@@ -374,7 +456,7 @@ export function planSteps (task) {
       // the same numbers in one array, which is quick to send
       part.pieces = Float64Array.from(pieces.flat())
       return part
-    }, { cost: 1900 / n, once: true }))
+    }, { cost: 3200 / n, once: true }))
     add(`${style}/segments`, [...parts, ground.surface], get => {
       const all = parts.map(get)
       if (!all[0]) return null
@@ -403,7 +485,7 @@ export function planSteps (task) {
         const layer = unpackLayer(get(source))
         if (!layer) return null
         const surface = surfaceOf(get, { exact: true })
-        const data = markingGeometry(layer, has('road_points') ? unpackLayer(get('layer:road_points')) : null, unit, surface ? f => segmentBases(layer, f, unit, surface) : null, surface ? levelOption(surface) : null)
+        const data = markingGeometry(layer, has('road_points') ? unpackLayer(get('layer:road_points')) : null, unit, surface ? f => segmentBases(layer, f, unit, surface) : null, surface ? levelOption(surface, light) : null)
         return { counts: data.counts, flat: dressed(data.ground), decks: dressed(data.decks) }
       }, { cost: 200 })
     }
@@ -487,15 +569,20 @@ export function planSteps (task) {
   }
   // buildings, in the order of the squares of the map; `task.shore` is the water of a whole
   // map when this one is a tile of it
-  const ordered = layer => featuresBySquare(layer, unit, origin).flatMap(([, features]) => features)
-  const batch = (name, after, cost, make) => {
+  // drawn light, the small ones are apart, so that they can be left out from afar
+  const ordered = (layer, small) => {
+    const all = featuresBySquare(layer, unit, origin).flatMap(([, features]) => features)
+    return light ? all.filter(f => isSmall(layer, f, unit) === small) : all
+  }
+  const batch = (name, after, cost, make, small = false) => {
     if (!has('buildings')) return
+    if (light && !small) batch(`${name}/small`, after, cost / 2, make, true)
     const n = wide
     const parts = Array.from({ length: n }, (_, k) => add(`${name}:${k}`, ['layer:buildings', ground.surface, ...after], async get => {
       const layer = unpackLayer(get('layer:buildings'))
       if (!layer) return { triangles: 0 }
       const surface = surfaceOf(get)
-      return make(get, layer, slice(ordered(layer), k, n), surface ? buildingBases(layer, unit, surface) : null)
+      return make(get, layer, slice(ordered(layer, small), k, n), surface ? buildingBases(layer, unit, surface) : null)
     }, { cost: cost / n, once: true }))
     add(name, parts, get => dressed(joinParts(parts.map(get))), { cost: 80 })
   }
@@ -540,15 +627,19 @@ export function planSteps (task) {
   const drawnLayer = (get, name) => (has(name) && layerDrawn(params.layers, name) ? unpackLayer(get(`layer:${name}`)) : null)
   add('natural/water', needs('water_areas', 'water_lines'), async get => {
     const { siteWater } = await lookCode.natural()
-    return siteWater(extent, unit, { water: drawnLayer(get, 'water_areas'), waterLines: waterLinePieces(drawnLayer(get, 'water_lines'), unit) })
+    return siteWater(extent, unit, { water: drawnLayer(get, 'water_areas'), waterLines: waterLinePieces(drawnLayer(get, 'water_lines'), unit) }, cell)
   }, { cost: 250 })
-  add('natural/houses', needs('buildings'), async get => (await lookCode.natural()).siteHouses(extent, unit, { buildings: drawnLayer(get, 'buildings') }), { cost: 350 })
-  add('natural/plots', needs('buildings'), async get => (await lookCode.natural()).siteLots(extent, unit, { buildings: drawnLayer(get, 'buildings'), origin }), { cost: 350 })
-  add('natural/feet', needs('buildings'), async get => (await lookCode.natural()).siteWalls(extent, unit, drawnLayer(get, 'buildings')), { cost: 350 })
-  add('natural/crowd', needs('buildings'), async get => (await lookCode.natural()).siteCrowd(extent, unit, drawnLayer(get, 'buildings')), { cost: 300 })
+  add('natural/built', needs('buildings'), async get => {
+    const { built, tones, foot, storeys } = (await lookCode.natural()).siteBuilt(extent, unit, { buildings: drawnLayer(get, 'buildings'), origin }, cell)
+    return { 'natural/built': built, 'natural/tones': tones, 'natural/foot': foot, 'natural/storeys': storeys }
+  }, { cost: 300, once: true, gives: ['natural/built', 'natural/tones', 'natural/foot', 'natural/storeys'] })
+  add('natural/houses', ['natural/built'], async get => (await lookCode.natural()).siteHouses(extent, get('natural/built'), cell), { cost: 150 })
+  add('natural/plots', ['natural/tones'], async get => (await lookCode.natural()).siteLots(extent, get('natural/tones'), cell), { cost: 250 })
+  add('natural/feet', ['natural/foot'], async get => (await lookCode.natural()).siteWalls(extent, get('natural/foot'), cell), { cost: 80 })
+  add('natural/crowd', ['natural/storeys'], async get => (await lookCode.natural()).siteCrowd(get('natural/storeys')), { cost: 30 })
   add('natural/ways', [has('segments') && 'fitted'], async get => {
     const { siteWays, PAVED } = await lookCode.natural()
-    return siteWays(extent, unit, layerDrawn(params.layers, 'segments') ? ribbons(get, 'fitted', ['rail', ...Object.values(ROAD_CLASSES).filter(name => !PAVED.has(name))]) : [])
+    return siteWays(extent, unit, layerDrawn(params.layers, 'segments') ? ribbons(get, 'fitted', ['rail', ...Object.values(ROAD_CLASSES).filter(name => !PAVED.has(name))]) : [], cell)
   }, { cost: 300 })
   add('natural/woods', ['natural/water', 'natural/houses', has('segments') && 'fitted', ...needs('green_areas', 'land_use', 'water_lines'), ground.surface], async get => {
     const { siteWoods, Raster, CELL_M } = await lookCode.natural()
@@ -560,8 +651,8 @@ export function planSteps (task) {
       waterLines: waterLinePieces(drawnLayer(get, 'water_lines'), unit),
       ...get('natural/water'),
       ...get('natural/houses')
-    })
-    const cells = new Raster(extent, 4)
+    }, cell)
+    const cells = new Raster(extent, cell)
     // the squares that hold forest at all, so that the others are never walked
     const squares = new Set()
     for (let k = 0; k < free.length; k++) {
@@ -574,7 +665,7 @@ export function planSteps (task) {
     const { joinSite } = await lookCode.natural()
     const trees = drawnLayer(get, 'trees')
     const mapped = trees ? every(trees).map(f => [trees.x[f] * unit, trees.y[f] * unit]) : []
-    const { data, lots, crowd } = joinSite(extent, { ...get('natural/water'), ...get('natural/houses'), lot: get('natural/plots'), walls: get('natural/feet'), crowd: get('natural/crowd'), way: get('natural/ways'), ...get('natural/woods') }, mapped)
+    const { data, lots, crowd } = joinSite(extent, { ...get('natural/water'), ...get('natural/houses'), lot: get('natural/plots'), walls: get('natural/feet'), crowd: get('natural/crowd'), way: get('natural/ways'), ...get('natural/woods') }, mapped, cell)
     const { free, squares, inside } = get('natural/woods')
     return { data, lots, crowd, forest: free, squares, inside, mapped: trees && mapped }
   }, { cost: 80 })
@@ -658,7 +749,7 @@ export function lookNeeds (plan, { style = null, flow = 0, markings = false, tre
   const painted = colour === 'default' ? own : 'plain'
   const list = [
     'surface', 'relief', `${flatOf}/ground`,
-    ...drawn('buildings', `${painted}/buildings`),
+    ...drawn('buildings', `${painted}/buildings`, `${painted}/buildings/small`),
     ...drawn('segments', `${own}/segments`, style === 'model' && 'model/tracks', markings && `${flatOf}/markings`),
     ...drawn('water_areas', `${flatOf}/water_areas`),
     ...drawn('water_lines', `${flatOf}/water_lines`),
@@ -710,6 +801,64 @@ export class StepRunner {
     }, this.context)
     return step.gives ? value : { [name]: value }
   }
+}
+
+/**
+ * What many steps read is not copied to every thread by the page, which would keep them all
+ * waiting: the thread that made it puts its numbers into a Blob, the page passes on only the
+ * handle, and each thread that needs it reads them for itself.
+ */
+const SHARED = /^(layer:(buildings|segments)|fitted|heights)$/
+const ARRAYS = { Uint8Array, Int8Array, Uint16Array, Int16Array, Uint32Array, Int32Array, Float32Array, Float64Array, BigInt64Array, BigUint64Array }
+
+/** Results as they leave a worker: { sent, blocks }. */
+export function pass (results, held) {
+  const shared = {}
+  const own = {}
+  for (const [name, value] of Object.entries(results)) (value && SHARED.test(name) ? shared : own)[name] = value
+  const out = handOver(own, held)
+  for (const [name, value] of Object.entries(shared)) {
+    const parts = []
+    let at = 0
+    const walk = v => {
+      if (!v || typeof v !== 'object') return v
+      if (ArrayBuffer.isView(v)) {
+        const gap = (8 - at % 8) % 8
+        if (gap) parts.push(new Uint8Array(gap))
+        const place = { array: v.constructor.name, at: at += gap, length: v.length }
+        parts.push(v)
+        at += v.byteLength
+        return place
+      }
+      if (Array.isArray(v)) return v.some(x => x && typeof x === 'object') ? v.map(walk) : v
+      if (v instanceof Map || v instanceof Set) return v
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]))
+    }
+    const shape = walk(value)
+    out.sent[name] = { shape, blob: new Blob(parts) }
+  }
+  return out
+}
+
+/** What a worker was given, with what came as a Blob read. */
+export async function receive (given) {
+  const out = {}
+  await Promise.all(Object.entries(given).map(async ([name, value]) => {
+    if (!(value?.blob instanceof Blob)) {
+      out[name] = value
+      return
+    }
+    const buffer = await value.blob.arrayBuffer()
+    const walk = v => {
+      if (!v || typeof v !== 'object') return v
+      if (typeof v.array === 'string') return new ARRAYS[v.array](buffer, v.at, v.length)
+      if (Array.isArray(v)) return v.some(x => x && typeof x === 'object') ? v.map(walk) : v
+      if (v instanceof Map || v instanceof Set) return v
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]))
+    }
+    out[name] = walk(value.shape)
+  }))
+  return out
 }
 
 // the memory blocks a value holds

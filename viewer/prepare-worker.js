@@ -1,7 +1,7 @@
 // Runs the steps of prepare.js away from the page. A message starts a map (`task`), hands
 // over what a step reads (`given`) and names the step to run, lets results go (`drop`) or
 // forgets a map (`end`).
-import { StepRunner, handOver } from './prepare.js'
+import { StepRunner, pass, receive } from './prepare.js'
 
 const maps = new Map()
 
@@ -15,9 +15,9 @@ self.onmessage = async ({ data: { map, task, given, step, drop, end } }) => {
     const runner = maps.get(map)
     if (drop) runner.drop(drop)
     if (!step) return
-    runner.give(given)
+    runner.give(await receive(given))
     const start = performance.now()
-    const { sent, blocks } = handOver(await runner.run(step), runner.reads(step))
+    const { sent, blocks } = pass(await runner.run(step), runner.reads(step))
     self.postMessage({ map, step, results: sent, ms: performance.now() - start }, blocks)
   } catch (error) {
     self.postMessage({ map, step, error: error?.message || String(error) })

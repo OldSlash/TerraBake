@@ -3,14 +3,17 @@
 // prepare.js.
 import { openCity } from './reader.js'
 import { openTerrain, terrainTileMismatch } from './terrain.js'
-import { checkTerrainStep, checkTileStep, terrainMismatch } from './params.js'
+import { terrainMismatch, terrainStepOf } from './params.js'
 import { discoverTiles } from './folders.js'
 import { SetError, borderLines, chooseTiles, fileOrigin, gridTiles, loadedWhole, readSet, sceneOrigin, setArea, setCredit, terrainCredit, tileError, tileFolder, tileProblem, tileRange } from './tiles.js'
 
 export async function fetchBuffer (link, what = '') {
   let response
   try {
-    response = await fetch(link)
+    // asked for already by index.html, once
+    const early = globalThis.early?.[link]
+    if (early) delete globalThis.early[link]
+    response = await (early || fetch(link))
   } catch {
     throw new Error(`cannot load ${what}${link}: the server refused the read or could not be reached`)
   }
@@ -52,6 +55,7 @@ class FileSource {
     const file = { label: null, city: this.city, terrain: params.terrain ? await this.#terrain(params) : null }
     return {
       files: [file],
+      terrainStep: file.terrain && terrainStepOf(params, file.terrain.header.cell_m),
       header,
       origin,
       extent: header.extent_m,
@@ -64,7 +68,7 @@ class FileSource {
 
   // the terrain file named by ?terrain=, checked against the city file it is to lie under:
   // its system and extent; the anchors are compared when the roads are read (prepare.js)
-  async #terrain ({ terrain: link, terrainStep }) {
+  async #terrain ({ terrain: link }) {
     if (this.held?.link !== link) {
       const buffer = await (this.early?.link === link ? this.early.buffer : fetchBuffer(link, 'the terrain file '))
       this.held = { link, terrain: opened(null, buffer, openTerrain) }
@@ -73,7 +77,6 @@ class FileSource {
     const { terrain } = this.held
     const field = terrainMismatch(this.header, terrain.header)
     if (field) throw new Error(`the terrain file ${link} does not belong to this city file: ${field} differs`)
-    checkTerrainStep(terrainStep, terrain.header.cell_m)
     return { ...terrain, label: null, anchorProblem: `the terrain file ${link} does not answer its city file's anchors (%s); ${ANCHORS}` }
   }
 }
@@ -110,10 +113,9 @@ class SetSource {
 
   // the terrain tile beside each (`<i>_<j>.terrain.parquet` in the same folder), checked
   // against its city tile (`system` and the five `tile` fields)
-  async #terrain (chosen, cities, step) {
+  async #terrain (chosen, cities) {
     const { set } = this
     if (!set.hasTerrain) throw new SetError(`terrain: the set ${set.link} has no terrain tiles; bake them with \`citybake bake-terrain\``)
-    checkTileStep(step, set.sizeM)
     return Promise.all(chosen.map(async (entry, n) => {
       const key = `${entry.i},${entry.j}`
       if (!this.terrains.has(key)) {
@@ -123,9 +125,7 @@ class SetSource {
         if (field) throw new SetError(`the terrain tile ${link} does not belong to its city tile: ${field} differs`)
         this.terrains.set(key, { ...terrain, label: link, anchorProblem: `the terrain tile ${link} does not answer the anchors of its city tile (%s); ${ANCHORS}` })
       }
-      const terrain = this.terrains.get(key)
-      checkTerrainStep(step, terrain.header.cell_m)
-      return terrain
+      return this.terrains.get(key)
     }))
   }
 
@@ -142,12 +142,14 @@ class SetSource {
     const chosen = chooseTiles(set.tiles, set.sizeM, params.window, target || [(i0 + i1 + 1) / 2 * set.sizeM, (j0 + j1 + 1) / 2 * set.sizeM])
     if (!chosen.length) return null
     const cities = await this.tiles(chosen)
-    const terrains = params.terrain ? await this.#terrain(chosen, cities, params.terrainStep) : null
+    const terrains = params.terrain ? await this.#terrain(chosen, cities) : null
+    const steps = terrains?.map(t => terrainStepOf(params, t.header.cell_m, set.sizeM))
     // only the tiles drawn are held
     const drawn = new Set(chosen.map(t => `${t.i},${t.j}`))
     for (const held of [this.cities, this.terrains]) for (const key of [...held.keys()]) if (!drawn.has(key)) held.delete(key)
     const origin = sceneOrigin(chosen, set.edge)
     return {
+      terrainStep: steps && steps[0],
       files: cities.map((file, n) => ({ ...file, terrain: terrains && terrains[n] })),
       header: cities[0].city.header,
       origin,

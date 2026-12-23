@@ -37,8 +37,10 @@ export async function loadDefaultFolder () {
 // ------------------------------------------------------------------ the page
 
 /** The maps of a folder (`params.dir`, or the default one), from its server's listing: a card
- * per area, and the ways to other folders below them. `state` is told what is listed. */
-export async function showMaps (params, state) {
+ * per area, and the ways to other folders below them. `state` is told what is listed; `act`,
+ * where the page opens a map itself: `rest(href)` when the pointer rests on a card, and
+ * `open(href)` when a link to a map is pressed. */
+export async function showMaps (params, state, act = {}) {
   const root = document.documentElement
   $('counters').hidden = true
   const page = $('maps')
@@ -65,7 +67,7 @@ export async function showMaps (params, state) {
     const place = (text, href) => places.append(el('li', {}, el('a', { href, text })))
     if (up) place('↑ up', listAddress(up))
     for (const name of list.folders) place(`${name}/`, listAddress(entryLink(folder, `${name}/`)))
-    const shown = cards.map(card => showCard(card, folder))
+    const shown = cards.map(card => showCard(card, folder, act))
     entries.append(...shown.map(c => c.node))
     looks.hidden = !cards.length
     folders.open = !cards.length
@@ -147,9 +149,11 @@ function lookChoice () {
   }))
 }
 
+const REST_MS = 120 // the pointer rests on a card
+
 const linkOf = (folder, map) => (map.kind === 'set' ? setFileLink(folder, map) : entryLink(folder, map.file))
 
-function showCard (card, folder) {
+function showCard (card, folder, act) {
   const file = linkOf(folder, card)
   const picture = el('div', { class: 'picture' })
   const title = el('a', { class: 'open', text: titleOf(card) })
@@ -165,7 +169,20 @@ function showCard (card, folder) {
     if (tiles) tiles.href = mapAddress(linkOf(folder, card.tiles), card.tiles.terrain, null, look)
   }
   link()
-  for (const a of [title, flat, tiles].filter(Boolean)) a.addEventListener('click', () => carry(picture, a === tiles ? linkOf(folder, card.tiles) : file, card.strip))
+  // the map begins to load when the pointer rests on its card, before it is pressed
+  let resting = null
+  node.addEventListener('pointerenter', event => {
+    if (event.pointerType === 'mouse') resting = setTimeout(() => act.rest?.(title.href), REST_MS)
+  })
+  node.addEventListener('pointerleave', () => clearTimeout(resting))
+  for (const a of [title, flat, tiles].filter(Boolean)) {
+    a.addEventListener('click', event => {
+      carry(picture, a === tiles ? linkOf(folder, card.tiles) : file, card.strip)
+      if (!act.open || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+      event.preventDefault()
+      act.open(a.href)
+    })
+  }
   return { card, file, node, picture, place, facts, title, link }
 }
 
@@ -271,7 +288,7 @@ async function showPictures (shown, folder, params, state) {
     missing.sort((a, b) => shown.indexOf(a.item) - shown.indexOf(b.item))
     for (const { item, key, known, failed } of missing) {
       while (performance.now() - used < 700) await new Promise(resolve => setTimeout(resolve, 200))
-      if (stopped) return
+      if (stopped || $('maps').hidden) return
       item.picture.classList.add('drawing')
       try {
         const blob = await drawPicture(item, known.facts, views)
@@ -279,6 +296,7 @@ async function showPictures (shown, folder, params, state) {
         setPicture(item.picture, blob)
         told.drawn++
       } catch (error) {
+        if ($('maps').hidden) return // a map was opened meanwhile
         console.warn(`no preview of ${item.file}: ${error.message}`)
         told.failed++
         await keep(key, { stamp: known.stamp, failed: failed + 1 }).catch(() => {})
@@ -327,6 +345,7 @@ async function drawPicture (item, facts, views) {
       const inner = frame.contentWindow?.viewerState
       if (inner?.state === 'failed') throw new Error(inner.error)
       if (inner?.state === 'ready') break
+      if ($('maps').hidden) throw new Error('the page of maps was left')
       if (performance.now() > until) throw new Error('not drawn in time')
     }
     const canvas = frame.contentDocument.querySelector('canvas')
