@@ -202,3 +202,18 @@ test('a folder holding some terrain tile is told so', () => {
   assert.ok(readListing(listingPage('/x/grid/139/', ['0_0.city.parquet', '0_0.terrain.parquet'])).hasTerrainTiles)
   assert.ok(!readListing(listingPage('/x/grid/139/', ['0_0.city.parquet'])).hasTerrainTiles)
 })
+
+test('one card per area, its tile set with it', async () => {
+  const { areaCards, listEntries, titleOf } = await import('./folders.js')
+  const listing = readListing(listingPage('/x/', ['tokyo.city.parquet', 'tokyo.terrain.parquet', 'tokyo/', 'old-town/', '139/', 'boston.city.parquet']))
+  const { maps } = listEntries(listing, new Map([['tokyo', { terrain: true }], ['old-town', { terrain: false }], ['139', { strip: true, terrain: true }]]))
+  const cards = areaCards(maps)
+  assert.deepEqual(cards.map(c => [titleOf(c), c.kind, c.terrain, c.tiles?.file ?? null]), [
+    ['Strip 139', 'set', true, null], ['Boston', 'file', false, null], ['Old town', 'set', false, null], ['Tokyo', 'file', true, 'tokyo/set.json']
+  ])
+})
+
+test('the address of a map in a look', () => {
+  assert.equal(mapAddress('/b/tokyo.city.parquet', true, null, 'natural'), '?file=/b/tokyo.city.parquet&terrain=1&style=natural')
+  assert.equal(mapAddress('/b/set.json', false, '139', null), '?file=/b/set.json&strip=139')
+})

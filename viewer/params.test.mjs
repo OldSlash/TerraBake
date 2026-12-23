@@ -11,7 +11,29 @@ const here = dirname(fileURLToPath(import.meta.url))
 const views = JSON.parse(readFileSync(join(here, 'views.json'), 'utf8'))
 
 test('defaults when nothing is given', () => {
-  assert.deepEqual(parseParams(''), { file: null, dir: null, view: null, cam: null, layers: null, colour: 'default', hide: [], tunnels: false, indoor: false, still: false, shadows: false, relief: false, water: false, trees: true, terrain: null, terrainStep: 20, treeStep: 20, markings: false, set: false, strip: null, window: 10000, tiles: false, bake: false, area: null, anchor: null, run: null })
+  assert.deepEqual(parseParams(''), { file: null, dir: null, view: null, cam: null, layers: null, colour: 'default', hide: [], tunnels: false, indoor: false, still: false, shadows: false, relief: false, water: false, trees: true, terrain: null, terrainStep: 20, treeStep: 20, markings: false, style: null, flow: 0, snow: null, set: false, strip: null, window: 10000, tiles: false, bake: false, area: null, anchor: null, run: null })
+})
+
+test('the look is one of the known ones', () => {
+  assert.equal(parseParams('?style=natural').style, 'natural')
+  assert.equal(parseParams('?style=model').style, 'model')
+  // a look is made with shadows, relief and water detail
+  const on = parseParams('?style=natural&shadows=0')
+  assert.deepEqual([on.shadows, on.relief, on.water, on.trees], [false, true, true, true])
+  assert.deepEqual([parseParams('?style=model').treeStep, parseParams('?style=natural').treeStep], [8, 20])
+  assert.equal(parseParams('?style=').style, null)
+  assert.throws(() => parseParams('?style=neon'), /style must be one of/)
+})
+
+test('moving water and the snow line belong to a style; the plain look ignores them', () => {
+  const both = parseParams('?style=natural&flow=2&snow=1500')
+  assert.deepEqual([both.flow, both.snow], [2, 1500])
+  assert.equal(parseParams('?style=natural&snow=0').snow, 0)
+  const plain = parseParams('?flow=2&snow=1500')
+  assert.deepEqual([plain.flow, plain.snow], [0, null])
+  assert.deepEqual([parseParams('?style=natural&flow=0').flow, parseParams('?style=natural&snow=').snow], [0, null])
+  assert.throws(() => parseParams('?style=natural&flow=3'), /flow must be one of/)
+  for (const bad of ['-5', 'low', '99999']) assert.throws(() => parseParams('?style=natural&snow=' + bad), /snow must be a height/)
 })
 
 test('Addresses of the panel parse and are written back unchanged', () => {

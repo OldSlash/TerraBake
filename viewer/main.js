@@ -8,6 +8,11 @@
 // Under `citybake serve` the folder list offers the bake panel (?bake=1, panel.js) and a
 // map the button "New area here"; neither is drawn with ?still=1 or under another server.
 //
+// The map is worked out in background threads (prepare.js, pool.js) and put together here
+// (scene.js). Every look has a scene of its own, all drawn by one renderer with one camera:
+// once a map is there the other looks are made ready behind it, and a change of look only
+// changes the scene that is drawn.
+//
 // Drawing order (renderOrder, the table in order.js): the openings of trenches into the
 // stencil buffer; the ground, writing depth (pushed back by polygon offset) except where a
 // trench opens it, so that nothing below it shows through; then the flat layers, none
@@ -16,29 +21,24 @@
 // the flat layers are cut to lie on it, and whatever stands is lifted onto it (drape.js).
 import * as THREE from 'three'
 import { MapControls } from './vendor/three/controls/MapControls.js'
-import { readCity } from './reader.js'
-import { buildingGeometry, featuresBySquare, SOURCE_COLOURS } from './mesh.js'
-import { segmentGeometry, ribbonPieces, visibleIndex, hiddenIds, DECK_THICKNESS_M, LIGHT_DECK_THICKNESS_M } from './segments.js'
-import { greenGeometry, placeTrees, ribbonClearance, polygonClearance, TREE_HEIGHT_M, TREE_COLOUR, TRUNK_COLOUR } from './green.js'
-import { waterAreaGeometry, waterLineGeometry, WATER_LINE_WIDTH } from './water.js'
-import { cliffGeometry, wallGeometry } from './walls.js'
-import { infrastructureGeometry } from './infrastructure.js'
-import { landUseGeometry, surfaceClearance } from './landuse.js'
-import { ORDER } from './order.js'
-import { CityLighting, palette } from './lighting.js'
+import { SOURCE_COLOURS } from './mesh.js'
+import { HEIGHT_SOURCES } from './reader.js'
+import { CityLighting } from './lighting.js'
 import { ViewMotion } from './motion.js'
-import { landscapeMaterial, landscapeSky, ReliefGrid } from './landscape.js'
-import { combineParts, resetInstances, selectView } from './visibility.js'
-import { WATER_LINE_KINDS } from './reader.js'
-import { parseParams, findView, cameraPose, layerDrawn, checkTerrainStep, checkTileStep, terrainMismatch, treeGrid } from './params.js'
+import { landscapeSky } from './landscape.js'
+import { selectView } from './visibility.js'
+import { Controls, offers } from './controls.js'
+import { STYLES, layerDrawn, parseParams, findView, cameraPose, toolDefault } from './params.js'
 import { forwardOf, inverseOf } from './projection.js'
 import { bakeServerInfo, showPanel } from './panel.js'
-import { readTerrain, terrainTileMismatch, terrainAnchorProblem } from './terrain.js'
-import { Ground, cutToGround, liftToGround, buildingBases, segmentBases, levelLine, mergeTerrainTiles, terrainBorderProblem, LEVEL, FACE_COLOUR } from './drape.js'
-import { markingGeometry } from './markings.js'
-import { HEIGHT_SOURCES } from './reader.js'
-import { backFolder, defaultFolder, discoverTiles, entryLink, listAddress, listEntries, mapAddress, parentLink, readListing, setFileLink, stripFolders, sizeText } from './folders.js'
-import { readSet, tileFolder, chooseTiles, loadedWhole, windowMoved, sceneOrigin, fileOrigin, tileProblem, tileError, mergeLayers, setCredit, borderLines, gridTiles, tileRange, setArea, sceneCamera, terrainCredit, SetError } from './tiles.js'
+import { mapBackdrop, rememberLook, showBack, showMaps } from './maps.js'
+import { rememberedLook, topBar } from './shell.js'
+import { SetError, sceneCamera, windowMoved } from './tiles.js'
+import { openSource } from './source.js'
+import { Ground } from './drape.js'
+import { Pool } from './pool.js'
+import { lookNeeds } from './prepare.js'
+import { buildMap, disposeGroup } from './scene.js'
 
 const root = document.documentElement
 const state = { state: 'loading', error: null, counters: {}, renderer: null, sha256: null, file: null }
@@ -46,6 +46,24 @@ window.viewerState = state
 root.dataset.state = 'loading'
 
 const $ = id => document.getElementById(id)
+
+// The code of the looks. The plain one needs none of it.
+const LOOK_FILES = {
+  natural: ['./natural.js', './natural-materials.js', './natural-trees.js'],
+  model: ['./model.js', './model-fields.js', './model-paint.js']
+}
+const lookCode = new Map()
+function codeOf (style) {
+  if (!style) return {}
+  if (!lookCode.has(style)) lookCode.set(style, Promise.all(LOOK_FILES[style].map(file => import(file))).then(all => Object.assign({}, ...all)))
+  return lookCode.get(style)
+}
+
+// A map whose meshes hold more than this is not made ready in the other looks beforehand:
+// each takes about as much memory again.
+const READY_BYTES = 400 * 2 ** 20
+// How much of a hidden look is sent to the graphics card at a time.
+const WARM_BYTES = 24 * 2 ** 20
 
 function fail (error) {
   const message = error && error.message ? error.message : String(error)
@@ -68,7 +86,11 @@ async function loadViews () {
 }
 
 function makeRenderer () {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, stencil: true })
+  // without an alpha of its own: the soft edges of the trees would let the page shine through
+  const canvas = document.createElement('canvas')
+  const options = { alpha: false, antialias: true, depth: true, preserveDrawingBuffer: true, stencil: true }
+  const context = canvas.getContext('webgl2', options)
+  const renderer = new THREE.WebGLRenderer({ ...options, canvas, ...(context && { context }) })
   renderer.setPixelRatio(1)
   renderer.setSize(window.innerWidth, window.innerHeight)
   document.body.appendChild(renderer.domElement)
@@ -76,297 +98,6 @@ function makeRenderer () {
   const info = gl.getExtension('WEBGL_debug_renderer_info')
   state.renderer = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)
   return renderer
-}
-
-// Batch only the loaded terrain ranges. Shared border nodes are bit-identical.
-function ground (extent, surface = null) {
-  let geometry
-  if (surface) {
-    const ranges = surface.tileRanges()
-    geometry = geometryOf(ranges ? combineParts(ranges.map(range => surface.mesh(undefined, range))) : surface.mesh())
-  } else {
-    const [west, south, east, north] = extent
-    geometry = new THREE.PlaneGeometry(east - west, north - south)
-    geometry.rotateX(-Math.PI / 2)
-    geometry.translate((west + east) / 2, 0, -(south + north) / 2)
-  }
-  // depth is written except where a trench's opening marked the stencil buffer
-  const material = new THREE.MeshBasicMaterial({
-    side: surface ? THREE.DoubleSide : THREE.FrontSide,
-    // with terrain the colour, shaded by slope, comes per vertex from the ground mesh
-    color: surface ? 0xffffff : palette.ground,
-    vertexColors: Boolean(surface),
-    depthWrite: true,
-    polygonOffset: true,
-    polygonOffsetFactor: 4,
-    polygonOffsetUnits: 4,
-    stencilWrite: true,
-    stencilRef: 1,
-    stencilFunc: THREE.NotEqualStencilFunc,
-    stencilWriteMask: 0,
-    stencilFail: THREE.KeepStencilOp,
-    stencilZFail: THREE.KeepStencilOp,
-    stencilZPass: THREE.KeepStencilOp
-  })
-  const mesh = new THREE.Mesh(geometry, material)
-  mesh.renderOrder = ORDER.ground
-  return mesh
-}
-
-// A flat layer on the ground: drawn in its order, without writing depth.
-function flatMaterial (color = 0xffffff) {
-  return new THREE.MeshBasicMaterial({ color, vertexColors: true, depthWrite: false, side: THREE.DoubleSide })
-}
-
-// The least sine of a line of sight's angle above the horizon that a pull is divided by.
-const PULL_MIN_RISE = 0.25
-
-// A level road on terrain (drape.js `levelLine`): drawn as a flat layer, every vertex moved
-// toward the camera along its line of sight by its `pull` attribute (metres) divided by the
-// sine of that line's angle above the horizon. A point moved along its own line of sight
-// stays on the same pixel; only the depth test against the ground changes, so the slope a
-// road lies on does not hide it while hills farther along the line of sight still do.
-function pulledMaterial () {
-  const material = flatMaterial()
-  material.onBeforeCompile = shader => {
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float pull;')
-      .replace('#include <project_vertex>', `#include <project_vertex>
-  {
-    vec3 toCamera = normalize(-mvPosition.xyz);
-    vec3 upward = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
-    float rise = max(dot(toCamera, upward), ${PULL_MIN_RISE.toFixed(2)});
-    mvPosition.xyz += toCamera * min(pull / rise, 0.5 * length(mvPosition.xyz));
-    gl_Position = projectionMatrix * mvPosition;
-  }`)
-  }
-  material.customProgramCacheKey = () => 'pulled'
-  return material
-}
-
-function waterLinePieces (layer, unit) {
-  const out = []
-  for (let f = 0; f < layer.featureCount; f++) {
-    const half = (WATER_LINE_WIDTH[WATER_LINE_KINDS[layer.kind[f]]] || WATER_LINE_WIDTH.unknown) / 2 / unit
-    for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
-      for (let v = layer.vertexOffsets[p]; v < layer.vertexOffsets[p + 1] - 1; v++) out.push([layer.x[v], layer.y[v], layer.x[v + 1], layer.y[v + 1], half])
-    }
-  }
-  return out
-}
-
-// One template tree, a cone on a short trunk, 8 m tall at size 1, drawn as instances.
-function treeMesh (trees, unit, surface = null) {
-  const cone = new THREE.ConeGeometry(2.2, 6, 7)
-  cone.translate(0, 5, 0)
-  const trunk = new THREE.CylinderGeometry(0.35, 0.35, 2, 5)
-  trunk.translate(0, 1, 0)
-  const positions = new Float32Array([...cone.attributes.position.array, ...trunk.attributes.position.array])
-  const normals = new Float32Array([...cone.attributes.normal.array, ...trunk.attributes.normal.array])
-  const colours = new Float32Array(positions.length)
-  const coneVertices = cone.attributes.position.count
-  for (let v = 0; v < positions.length / 3; v++) {
-    const c = v < coneVertices ? TREE_COLOUR : TRUNK_COLOUR
-    colours.set([c[0] / 255, c[1] / 255, c[2] / 255], 3 * v)
-  }
-  const geometry = new THREE.BufferGeometry()
-  geometry.setIndex([...cone.index.array, ...trunk.index.array.map(i => i + coneVertices)])
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-  geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
-  geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3))
-  geometry.scale(TREE_HEIGHT_M / 8, TREE_HEIGHT_M / 8, TREE_HEIGHT_M / 8)
-  const mesh = new THREE.InstancedMesh(geometry, new THREE.MeshLambertMaterial({ vertexColors: true }), trees.length)
-  const matrix = new THREE.Matrix4()
-  trees.forEach((t, n) => {
-    matrix.makeScale(t.size, t.size, t.size)
-    matrix.setPosition(t.x * unit, surface ? surface.heightAt(t.x * unit, t.y * unit) : 0, -t.y * unit)
-    mesh.setMatrixAt(n, matrix)
-  })
-  mesh.instanceMatrix.needsUpdate = true
-  mesh.renderOrder = ORDER.buildings
-  mesh.frustumCulled = false
-  return mesh
-}
-
-function geometryOf (data) {
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.BufferAttribute(data.positions, 3))
-  geometry.setAttribute('color', new THREE.BufferAttribute(data.colours, 3, true))
-  if (data.pulls) geometry.setAttribute('pull', new THREE.BufferAttribute(data.pulls, 1))
-  geometry.setIndex(new THREE.BufferAttribute(data.index, 1))
-  return geometry
-}
-
-// With terrain, ground ribbons and ground markings are drawn level (drape.js `levelLine`).
-function levelOption (surface) {
-  return {
-    line: (xs, ys, half) => levelLine(xs, ys, surface, half),
-    groundAt: (x, y) => surface.heightAt(x, y),
-    face: LEVEL.face,
-    faceColour: FACE_COLOUR
-  }
-}
-
-// Roads and rail in a fixed number of meshes: the ground ribbons (sorted by level and
-// class rank), the bodies (decks, ramps, trenches, portals), the piers, the openings of the
-// trenches, and the ghost tunnels. A class is switched off by rebuilding the indices.
-function segmentMeshes (layer, unit, header, params, surface, addTunnelMesh) {
-  const heights = (header.settings && header.settings.heights) || {}
-  const data = segmentGeometry(layer, Array.from({ length: layer.featureCount }, (_, f) => f), unit, {
-    showIndoor: params.indoor,
-    thickness: heights.deck_thickness_m ?? DECK_THICKNESS_M,
-    lightThickness: heights.light_deck_thickness_m ?? LIGHT_DECK_THICKNESS_M,
-    base: surface ? f => segmentBases(layer, f, unit, surface) : undefined,
-    groundAt: surface ? (x, y) => surface.heightAt(x, y) : undefined,
-    level: surface ? levelOption(surface) : undefined
-  })
-  if (surface && data.openings.triangles) data.openings = cutToGround(data.openings, surface)
-  const flat = new THREE.MeshBasicMaterial({ vertexColors: true, depthWrite: false, side: THREE.DoubleSide })
-  const solid = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide })
-  const mask = new THREE.MeshBasicMaterial({
-    colorWrite: false,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    stencilWrite: true,
-    stencilRef: 1,
-    stencilFunc: THREE.AlwaysStencilFunc,
-    stencilZPass: THREE.ReplaceStencilOp
-  })
-  const meshes = {}
-  let bytes = 0
-  for (const [name, packed, material, order] of [
-    surface ? ['ground', data.level, pulledMaterial(), ORDER.ribbons] : ['ground', data.ground, flat, ORDER.ribbons],
-    ['bodies', data.bodies, solid, ORDER.raised],
-    ['openings', data.openings, mask, ORDER.openings]
-  ]) {
-    if (!packed.triangles) continue
-    const mesh = new THREE.Mesh(geometryOf(packed), material)
-    mesh.renderOrder = order
-    mesh.userData.packed = packed
-    meshes[name] = mesh
-    bytes += packed.positions.byteLength + packed.colours.byteLength + packed.index.byteLength + (packed.pulls ? packed.pulls.byteLength : 0)
-  }
-  const box = new THREE.BoxGeometry(1, 1, 1)
-  box.translate(0, 0.5, 0)
-  const colours = new Float32Array(box.attributes.position.count * 3).fill(0.69)
-  box.setAttribute('color', new THREE.BufferAttribute(colours, 3))
-  const piers = new THREE.InstancedMesh(box, solid, Math.max(data.piers.length, 1))
-  piers.renderOrder = ORDER.raised
-  piers.frustumCulled = false
-  bytes += data.piers.length * 16 * 4
-  const classes = data.classes
-    .map(c => ({ ...c, visible: true }))
-    .sort((a, b) => (a.group === b.group ? b.rank - a.rank : a.group.localeCompare(b.group)) || a.name.localeCompare(b.name))
-  function select (mesh, hidden) {
-    const index = visibleIndex(mesh.userData.packed, hidden)
-    if (index === mesh.userData.selected) return
-    mesh.userData.selected = index
-    mesh.geometry.setIndex(new THREE.BufferAttribute(index, 1))
-  }
-  let hidden
-  const setTunnels = enabled => {
-    if (enabled && !meshes.ghosts && data.counts.tunnels) {
-      const packed = surface ? cutToGround(data.ghosts, surface) : data.ghosts
-      const material = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide })
-      const mesh = new THREE.Mesh(geometryOf(packed), material)
-      mesh.renderOrder = ORDER.ghosts
-      mesh.userData.packed = packed
-      select(mesh, hidden)
-      meshes.ghosts = mesh
-      addTunnelMesh(mesh, packed.positions.byteLength + packed.colours.byteLength + packed.index.byteLength)
-    }
-    if (meshes.ghosts) meshes.ghosts.visible = enabled
-  }
-  const switchOff = names => {
-    hidden = hiddenIds(data.classes, names)
-    for (const mesh of Object.values(meshes)) select(mesh, hidden)
-    const matrix = new THREE.Matrix4()
-    const rotation = new THREE.Quaternion()
-    const up = new THREE.Vector3(0, 1, 0)
-    let n = 0
-    for (const pier of data.piers) {
-      if (hidden.has(pier.cls)) continue
-      // the box's x along the deck, z across it; the deck runs at `angle` east of x, north up
-      rotation.setFromAxisAngle(up, pier.angle)
-      matrix.compose(new THREE.Vector3(pier.x, pier.bottom || 0, -pier.y), rotation, new THREE.Vector3(pier.along, pier.height, pier.across))
-      piers.setMatrixAt(n++, matrix)
-    }
-    piers.count = n
-    resetInstances(piers)
-    piers.instanceMatrix.needsUpdate = true
-    for (const c of classes) c.visible = !hidden.has(c.id)
-  }
-  switchOff(new Set(params.hide))
-  return { meshes: [...Object.values(meshes), piers], setTunnels, classes, bytes, counts: data.counts, switchOff }
-}
-
-function showClassSwitches (segments, params) {
-  const panel = $('classes')
-  panel.innerHTML = '<summary>Roads and rail</summary>'
-  const hidden = new Set(params.hide)
-  for (const item of segments.classes) {
-    const label = document.createElement('label')
-    const box = document.createElement('input')
-    box.type = 'checkbox'
-    box.checked = item.visible
-    box.addEventListener('change', () => {
-      if (box.checked) hidden.delete(item.name)
-      else hidden.add(item.name)
-      params.hide = [...hidden]
-      segments.switchOff(hidden)
-    })
-    label.append(box, document.createTextNode(` ${item.group} ${item.name}`))
-    panel.append(label)
-  }
-  const tunnels = document.createElement('label')
-  const tunnelBox = document.createElement('input')
-  tunnelBox.type = 'checkbox'
-  tunnelBox.checked = params.tunnels
-  tunnelBox.addEventListener('change', () => {
-    params.tunnels = tunnelBox.checked
-    segments.setTunnels(params.tunnels)
-  })
-  tunnels.append(tunnelBox, document.createTextNode(' tunnels (as ghosts)'))
-  panel.append(tunnels)
-  // terrain switches by loading the page again with or without ?terrain=1
-  const terrain = document.createElement('label')
-  const terrainBox = document.createElement('input')
-  terrainBox.type = 'checkbox'
-  terrainBox.checked = Boolean(params.terrain)
-  terrainBox.addEventListener('change', () => {
-    const address = new URL(window.location.href)
-    if (terrainBox.checked) address.searchParams.set('terrain', '1')
-    else address.searchParams.delete('terrain')
-    window.location.assign(address.toString())
-  })
-  terrain.append(terrainBox, document.createTextNode(' terrain (reloads)'))
-  panel.append(terrain)
-  // road markings switch the same way, with or without ?markings=1
-  const markings = document.createElement('label')
-  const markingsBox = document.createElement('input')
-  markingsBox.type = 'checkbox'
-  markingsBox.checked = params.markings
-  markingsBox.addEventListener('change', () => {
-    const address = new URL(window.location.href)
-    if (markingsBox.checked) address.searchParams.set('markings', '1')
-    else address.searchParams.delete('markings')
-    window.location.assign(address.toString())
-  })
-  markings.append(markingsBox, document.createTextNode(' road markings (reloads)'))
-  panel.append(markings)
-  const indoor = document.createElement('label')
-  indoor.append(document.createTextNode(`indoor and covered: ${params.indoor ? 'shown' : 'hidden'} (?indoor=1)`))
-  panel.append(indoor)
-  panel.hidden = false
-}
-
-function buildingBatch (layer, unit, mode, surface = null, origin = [0, 0]) {
-  const bases = surface ? buildingBases(layer, unit, surface) : null
-  const parts = []
-  for (const [, features] of featuresBySquare(layer, unit, origin)) {
-    parts.push(buildingGeometry(layer, features, unit, mode, bases))
-  }
-  return combineParts(parts)
 }
 
 function showLegend () {
@@ -425,191 +156,13 @@ function keyboardFlight (camera, controls, invalidate) {
   }
 }
 
-// The terrain file named by ?terrain=, checked against the city file it is to lie under:
-// its system and extent, and the cells of the anchors beyond the city file's cuts.
-async function loadTerrain (params, city) {
-  const header = city.header
-  const response = await fetch(params.terrain)
-  if (!response.ok) throw new Error(`cannot load the terrain file ${params.terrain}: HTTP ${response.status}`)
-  const terrain = await readTerrain(await response.arrayBuffer())
-  const field = terrainMismatch(header, terrain.header)
-  if (field) throw new Error(`the terrain file ${params.terrain} does not belong to this city file: ${field} differs`)
-  const anchors = terrainAnchorProblem(city, terrain.header)
-  if (anchors) throw new Error(`the terrain file ${params.terrain} does not answer its city file's anchors (${anchors}); bake the terrain again with \`citybake bake-terrain\``)
-  checkTerrainStep(params.terrainStep, terrain.header.cell_m)
-  return terrain
-}
-
-// The terrain tiles of a set under its loaded city tiles: the terrain tile beside each
-// (`<i>_<j>.terrain.parquet` in the same folder), fetched and checked against its city tile
-// (`system` and the five `tile` fields); then the shared borders of every two loaded
-// neighbours compared. `held` reuses tiles loaded already.
-async function loadTerrainTiles (set, chosen, cities, step, held = new Map()) {
-  if (!set.hasTerrain) throw new SetError(`terrain: the set ${set.link} has no terrain tiles; bake them with \`citybake bake-terrain\``)
-  checkTileStep(step, set.sizeM)
-  const tiles = await Promise.all(chosen.map(async (entry, n) => {
-    const key = `${entry.i},${entry.j}`
-    if (held.has(key)) return held.get(key)
-    const file = set.folder + entry.terrainFile
-    const buffer = await fetchBuffer(file)
-    let terrain
-    try {
-      terrain = await readTerrain(buffer)
-    } catch (error) {
-      throw new Error(`${file}: ${error.message}`)
-    }
-    const field = terrainTileMismatch(terrain.header, cities[n].header)
-    if (field) throw new SetError(`the terrain tile ${file} does not belong to its city tile: ${field} differs`)
-    const anchors = terrainAnchorProblem(cities[n], terrain.header)
-    if (anchors) throw new SetError(`the terrain tile ${file} does not answer the anchors of its city tile (${anchors}); bake the terrain again with \`citybake bake-terrain\``)
-    checkTerrainStep(step, terrain.header.cell_m)
-    return { i: entry.i, j: entry.j, terrain }
-  }))
-  const problem = terrainBorderProblem(tiles)
-  if (problem) throw new SetError(problem)
-  return tiles
-}
-
-// The terrain state of a set: its set.json, the terrain tiles loaded and the source keys
-// they list; the terrain credit from their attributions, each once, in the order of the tiles.
-function setTerrainState (set, tiles) {
-  const sources = [...new Set(tiles.flatMap(t => t.terrain.header.sources.map(s => s.key)))]
-  const credit = terrainCredit(tiles.map(t => t.terrain.header.attribution))
-  return { file: set.link, tiles: tiles.length, sources, credit }
-}
-
-// The default folder from settings.json beside this module; without the file, the
-// built-in one.
-async function loadDefaultFolder () {
-  const response = await fetch(new URL('./settings.json', import.meta.url))
-  if (response.status === 404) return defaultFolder(null)
-  if (!response.ok) throw new Error(`cannot load viewer/settings.json: HTTP ${response.status}`)
-  return defaultFolder(await response.text())
-}
-
-// The list of a folder read from its server's listing: the folder's link in a field, an
-// up link, its folders, and its maps with their sizes (one HEAD request each, filled in
-// as they arrive) and a terrain link where a terrain file lies beside them.
-async function showList (params) {
-  const input = $('dir')
-  $('counters').hidden = true
-  $('maps').hidden = false
-  $('dir-form').addEventListener('submit', e => {
-    e.preventDefault()
-    const link = input.value.trim()
-    window.location.assign(link ? listAddress(link) : window.location.pathname)
-  })
-  const folder = params.dir || await loadDefaultFolder()
-  input.value = folder
-  let response
-  try {
-    response = await fetch(folder)
-  } catch {
-    // a refusal by another server and an unreachable one look the same to the page
-    throw new Error(`cannot read the folder ${folder}: the server refused the read or could not be reached`)
-  }
-  if (!response.ok) throw new Error(`cannot read the folder ${folder}: HTTP ${response.status}`)
-  const listing = readListing(await response.text())
-  const entries = $('entries')
-  const row = (...nodes) => {
-    const item = document.createElement('li')
-    item.append(...nodes)
-    entries.append(item)
-    return item
-  }
-  const link = (text, href, className = '') => {
-    const a = document.createElement('a')
-    a.textContent = text
-    a.href = href
-    if (className) a.className = className
-    return a
-  }
-  // a subfolder holding a readable set.json of a point set with a city part is a set; in a
-  // folder holding the grid's set.json, every strip folder is a set (opened with &strip=)
-  const readSetFile = async link => {
-    const answer = await fetch(link)
-    if (!answer.ok) return null
-    return answer.json()
-  }
-  const sets = new Map()
-  await Promise.all(listing.folders.map(async name => {
-    const sub = entryLink(folder, `${name}/`)
-    try {
-      const json = await readSetFile(sub + 'set.json')
-      if (!json || json.mode !== 'point') return
-      const set = readSet(json, sub + 'set.json')
-      sets.set(name, { terrain: set.hasTerrain })
-    } catch {
-      // a set.json that cannot be read: the subfolder is listed as a folder
-    }
-  }))
-  if (listing.hasSet) {
-    try {
-      const json = await readSetFile(entryLink(folder, 'set.json'))
-      if (json && json.mode === 'grid' && json.city && typeof json.city === 'object') {
-        await Promise.all(stripFolders(listing).map(async name => {
-          let terrain = false
-          if (json.terrain && typeof json.terrain === 'object') {
-            try {
-              const answer = await fetch(entryLink(folder, `${name}/`))
-              terrain = answer.ok && readListing(await answer.text()).hasTerrainTiles
-            } catch {
-              // a strip folder that cannot be listed is a set without a terrain link
-            }
-          }
-          sets.set(name, { strip: true, terrain })
-        }))
-      }
-    } catch {
-      // a grid set.json that cannot be read: its folders are listed as folders
-    }
-  }
-  const entriesOf = listEntries(listing, sets)
-  const up = parentLink(folder, window.location.href)
-  if (up) row(link('↑ up', listAddress(up)))
-  for (const name of entriesOf.folders) row(link(`${name}/`, listAddress(entryLink(folder, `${name}/`))))
-  const sizes = []
-  for (const map of entriesOf.maps) {
-    if (map.kind === 'set') {
-      const file = setFileLink(folder, map)
-      const size = document.createElement('span')
-      size.className = 'size'
-      size.textContent = 'tile set'
-      const item = row(link(map.name, mapAddress(file, false, map.strip), 'set'), size)
-      if (map.terrain) item.append(link('with terrain', mapAddress(file, true, map.strip), 'terrain'))
-      continue
-    }
-    const file = entryLink(folder, map.file)
-    const size = document.createElement('span')
-    size.className = 'size'
-    const item = row(link(map.name, mapAddress(file)), size)
-    if (map.terrain) item.append(link('with terrain', mapAddress(file, true), 'terrain'))
-    sizes.push([file, size])
-  }
-  $('empty').hidden = entriesOf.folders.length + entriesOf.maps.length > 0
-  state.list = { folder, folders: entriesOf.folders, maps: entriesOf.maps.map(m => m.name), sets: entriesOf.maps.filter(m => m.kind === 'set').map(m => m.name) }
-  state.state = 'list'
-  root.dataset.state = 'list'
-  for (const [file, cell] of sizes) {
-    fetch(file, { method: 'HEAD' }).then(answer => {
-      const length = answer.headers.get('content-length')
-      if (answer.ok && length !== null && Number.isFinite(Number(length))) cell.textContent = sizeText(Number(length))
-    }).catch(() => {})
-  }
-  // the bake panel's button, only under the bake server and never in a screenshot
-  if (!params.still) {
-    const info = await bakeServerInfo()
-    if (info) {
-      $('bake-row').hidden = false
-      state.bakeServer = true
-    }
-  }
-}
-
 // The bake panel (?bake=1), drawn only under `citybake serve` and never with ?still=1.
 async function bakePanel (params) {
   $('counters').hidden = true
   if (params.still) throw new Error('the bake panel is not drawn with still=1')
+  // the bar stands in the first frame, and leads back also where the server does not answer
+  $('panel').replaceChildren(topBar('bake'))
+  $('panel').hidden = false
   const info = await bakeServerInfo()
   if (!info) throw new Error('Baking from the page needs the bake server: run `citybake serve` at the repository root and open the address it prints. This server only serves files.')
   state.bakeServer = true
@@ -637,13 +190,8 @@ async function showNewArea (params, targetOf, system) {
   })
 }
 
-// The file named by ?file=, or, without it, the folder list and a file dropped onto it.
-async function loadFile (params) {
-  if (params.file) {
-    const response = await fetch(params.file)
-    if (!response.ok) throw new Error(`cannot load ${params.file}: HTTP ${response.status}`)
-    return { name: params.file, buffer: await response.arrayBuffer() }
-  }
+// A file dropped onto the page of maps, which stands there until then.
+function droppedFile (params) {
   return new Promise(resolve => {
     let taken = false
     window.addEventListener('dragover', e => e.preventDefault())
@@ -665,343 +213,99 @@ async function loadFile (params) {
         resolve({ name: file.name, buffer: await file.arrayBuffer() })
       }
     })
-    showList(params).catch(fail)
+    showMaps(params, state).catch(fail)
   })
 }
 
-// Back to the list by the button in the top-left corner or the Escape key: the folder the
-// file's link points into, or the default folder (the page without parameters) for a
-// dropped file. No view option is carried. The button is not drawn with ?still=1.
-function showBack (params, motion) {
-  const target = params.file ? listAddress(backFolder(params.file, params.strip)) : window.location.pathname
-  const leave = () => window.location.assign(target)
-  window.addEventListener('keydown', e => {
-    if (e.key !== 'Escape' || e.defaultPrevented) return
-    if (motion.mode) motion.stop()
-    else leave()
-  })
-  if (params.still) return
-  const button = $('back')
-  button.hidden = false
-  button.addEventListener('click', leave)
-  $('counters').style.left = `${Math.ceil(button.getBoundingClientRect().right) + 6}px`
-}
+/** One look on the page: its scene, its light and, once built, the map in it. */
+class Look {
+  constructor (style, code, renderer, pixels) {
+    Object.assign(this, { style, code, renderer, map: null, params: null, ready: false })
+    this.scene = new THREE.Scene()
+    this.natural = style === 'natural' ? new code.NaturalLook(renderer, pixels) : null
+    this.lighting = this.natural
+      ? new code.NaturalLighting(this.scene, renderer, this.natural)
+      : style === 'model' ? new code.ModelLighting(this.scene, renderer) : new CityLighting(this.scene, renderer)
+    this.setSky = style ? () => {} : landscapeSky(this.scene)
+  }
 
-async function fetchBuffer (link) {
-  let response
-  try {
-    response = await fetch(link)
-  } catch {
-    throw new Error(`cannot load ${link}: the server refused the read or could not be reached`)
+  /** The map of a preparation drawn in this look, in the place of the one before. */
+  build (held, at, params, flow) {
+    const { code, natural } = this
+    if (natural && held.has('natural/material')) Object.assign(natural.ready, { material: held.get('natural/material') })
+    const map = buildMap(held, at, params, { code, natural, flow })
+    this.clear()
+    this.map = map
+    this.held = held
+    this.params = { ...params, flow: flow?.variant ?? 0 }
+    this.setSky(Boolean(at.surface) && params.relief)
+    this.scene.add(map.group)
+    this.lighting.attach(map, params.shadows)
   }
-  if (!response.ok) throw new Error(`cannot load ${link}: HTTP ${response.status}`)
-  return response.arrayBuffer()
-}
 
-// The chosen tiles of a set, each fetched, read and checked by its own header against its
-// file name, its folder and the set (`tile`, `unit_m`, and `system`: a point set's from its
-// set.json, a strip's that of its first tile read). Tiles held already are reused.
-async function loadTiles (set, chosen, held = new Map()) {
-  return Promise.all(chosen.map(async entry => {
-    const key = `${entry.i},${entry.j}`
-    if (held.has(key)) return held.get(key)
-    const tile = set.folder + entry.file
-    const buffer = await fetchBuffer(tile)
-    let city
-    try {
-      city = await readCity(buffer)
-    } catch (error) {
-      throw new Error(`${tile}: ${error.message}`)
-    }
-    const field = tileProblem(city.header, entry, set)
-    if (field) throw tileError(tile, set.link, field)
-    return city
-  }))
-}
+  clear () {
+    const { map } = this
+    this.ready = false
+    if (!map) return
+    this.lighting.detach()
+    this.scene.remove(map.group)
+    map.forest?.dispose()
+    disposeGroup(map.group)
+    this.map = null
+  }
 
-// A set opened by the link of its set.json: the set.json read and checked, the tiles of its
-// folder named by the index or listing, the first of them read for the system of a strip (a
-// point set's system is its set.json's).
-async function openSet (link, buffer, strip) {
-  let json
-  try {
-    json = JSON.parse(new TextDecoder().decode(buffer))
-  } catch (error) {
-    throw new SetError(`${link} is not valid JSON: ${error.message}`)
-  }
-  const set = { ...readSet(json, link, strip), link }
-  set.folder = tileFolder(link, set)
-  set.tiles = await discoverTiles(set.folder, fetch)
-  set.held = new Map()
-  if (!set.system) {
-    const [first] = await loadTiles(set, [set.tiles[0]])
-    set.system = first.header.system
-    set.held.set(`${set.tiles[0].i},${set.tiles[0].j}`, first)
-  }
-  return set
-}
-
-// The tile border lines in the scene: one LineSegments mesh over the flat layers, without
-// writing depth, so that whatever stands hides it; on terrain each line follows the ground.
-function borderMesh (lines, unit, surface = null) {
-  const positions = []
-  const step = 20
-  for (const [x0, y0, x1, y1] of lines) {
-    const ax = x0 * unit
-    const ay = y0 * unit
-    const bx = x1 * unit
-    const by = y1 * unit
-    const n = surface ? Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / step)) : 1
-    for (let k = 0; k < n; k++) {
-      const px = ax + (bx - ax) * k / n
-      const py = ay + (by - ay) * k / n
-      const qx = ax + (bx - ax) * (k + 1) / n
-      const qy = ay + (by - ay) * (k + 1) / n
-      positions.push(px, surface ? surface.heightAt(px, py) + 0.3 : 0.05, -py, qx, surface ? surface.heightAt(qx, qy) + 0.3 : 0.05, -qy)
+  /** The map changed to what `next` asks for; `flow` the moving water of it, or null. */
+  settle (next, flow) {
+    const { map, lighting, natural, params: was } = this
+    this.params = { ...next, flow: flow?.variant ?? 0 }
+    if (next.relief !== was.relief) {
+      this.setSky(Boolean(map.group.userData.relief) && next.relief)
+      if (!this.style) map.group.userData.relief?.enable(next.relief)
     }
+    if (this.params.flow !== was.flow) map.setFlow(flow)
+    for (const key of ['relief', 'water']) {
+      if (next[key] !== was[key]) map.group.traverse(mesh => { if (mesh.material?.userData.effect === key) mesh.material.setDetail(next[key]) })
+    }
+    if (next.snow !== was.snow) {
+      if (natural) natural.snow.value = next.snow ?? natural.line
+      map.model?.setSnow(next.snow)
+    }
+    const hide = next.hide.join() !== was.hide.join()
+    if (map.segments && hide) map.segments.switchOff(new Set(next.hide))
+    if (map.segments && next.tunnels !== was.tunnels) map.segments.setTunnels(next.tunnels)
+    const trees = map.setTrees && next.trees !== was.trees
+    if (trees) {
+      lighting.detach()
+      map.setTrees(next.trees)
+    }
+    if (trees || next.shadows !== was.shadows) lighting.attach(map, next.shadows)
+    else if (hide || next.tunnels !== was.tunnels) lighting.invalidate()
   }
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3))
-  const mesh = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: 0xd0247a, depthWrite: false }))
-  mesh.renderOrder = ORDER.markings + 1
-  mesh.frustumCulled = false
-  return mesh
-}
-
-// Every mesh of the merged layers in one group, coordinates less the scene origin (units).
-function buildMap (layers, header, unit, origin, surface, params, extent, borders) {
-  const group = new THREE.Group()
-  const add = mesh => group.add(mesh)
-  const floor = ground(extent, surface)
-  const offset = origin.map(x => x * unit)
-  const grid = surface ? new ReliefGrid(surface) : null
-  grid?.enable(params.relief)
-  group.userData.relief = grid
-  if (surface) floor.traverse(mesh => {
-    if (mesh.isMesh) landscapeMaterial(mesh.material, 'ground', offset, params.relief, grid, mesh.geometry)
-  })
-  add(floor)
-  const wanted = params.layers
-  const result = { group, geometryBytes: 0, segments: null, markings: null, trees: null, walls: null, infrastructure: null }
-  const layerOf = name => layers.find(l => l.name === name)
-  // a flat layer's buffer, cut to the ground when there is terrain
-  const onGround = data => (surface && data.triangles ? cutToGround(data, surface) : data)
-  const buildings = layerOf('buildings')
-  if (buildings && (!wanted || wanted.includes('buildings'))) {
-    const data = buildingBatch(buildings, unit, params.colour, surface, origin)
-    if (data.triangles) {
-      const material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide })
-      const mesh = new THREE.Mesh(geometryOf(data), material)
-      mesh.renderOrder = ORDER.buildings
-      add(mesh)
-      result.geometryBytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
-    }
-  }
-  const segments = layerOf('segments')
-  if (segments && (!wanted || wanted.includes('segments'))) {
-    const built = segmentMeshes(segments, unit, header, params, surface, (mesh, bytes) => {
-      add(mesh)
-      result.geometryBytes += bytes
-    })
-    for (const mesh of built.meshes) add(mesh)
-    result.geometryBytes += built.bytes
-    built.setTunnels(params.tunnels)
-    result.segments = built
-    if (params.markings) {
-      // ground markings after the ribbons without depth (with terrain on the level roads,
-      // pulled as they are); deck markings with the depth buffer, pushed toward the camera
-      // by polygon offset so they win over the deck they lie on
-      const points = layerOf('road_points') || null
-      const data = markingGeometry(segments, points, unit, surface ? f => segmentBases(segments, f, unit, surface) : null, surface ? levelOption(surface) : null)
-      const deckMaterial = new THREE.MeshBasicMaterial({ vertexColors: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide })
-      const groundMarkings = surface ? [data.ground, pulledMaterial(), ORDER.markings] : [data.ground, flatMaterial(), ORDER.markings]
-      for (const [packed, material, order] of [groundMarkings, [data.decks, deckMaterial, ORDER.raised + 1]]) {
-        if (!packed.triangles) continue
-        const mesh = new THREE.Mesh(geometryOf(packed), material)
-        mesh.renderOrder = order
-        add(mesh)
-        result.geometryBytes += packed.positions.byteLength + packed.colours.byteLength + packed.index.byteLength + (packed.pulls ? packed.pulls.byteLength : 0)
-      }
-      result.markings = data.counts
-    }
-  }
-  for (const [name, build, order] of [['water_areas', waterAreaGeometry, ORDER.water], ['water_lines', waterLineGeometry, ORDER.water + 0.5]]) {
-    const layer = layerOf(name)
-    if (!layer || (wanted && !wanted.includes(name) && !wanted.includes('water'))) continue
-    const data = onGround(build(layer, Array.from({ length: layer.featureCount }, (_, f) => f), unit))
-    if (!data.triangles) continue
-    const material = landscapeMaterial(flatMaterial(palette.water), 'water', offset, params.water)
-    const mesh = new THREE.Mesh(geometryOf(data), material)
-    mesh.renderOrder = order
-    add(mesh)
-    result.geometryBytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
-  }
-  const landUse = layerOf('land_use')
-  if (landUse && layerDrawn(wanted, 'land_use')) {
-    const all = Array.from({ length: landUse.featureCount }, (_, f) => f)
-    for (const [surfaceKinds, order] of [[false, ORDER.landUseBase], [true, ORDER.landUseSurface]]) {
-      const data = onGround(landUseGeometry(landUse, all, unit, surfaceKinds))
-      if (!data.triangles) continue
-      const material = flatMaterial(surfaceKinds ? undefined : palette.land)
-      const mesh = new THREE.Mesh(geometryOf(data), material)
-      if (surface && !surfaceKinds) landscapeMaterial(material, 'land', offset, params.relief, grid, mesh.geometry)
-      mesh.renderOrder = order
-      add(mesh)
-      result.geometryBytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
-    }
-  }
-  const green = layerOf('green_areas')
-  if (green && (!wanted || wanted.includes('green_areas') || wanted.includes('green'))) {
-    const all = Array.from({ length: green.featureCount }, (_, f) => f)
-    for (const [forest, order] of [[false, ORDER.green], [true, ORDER.forest]]) {
-      const data = onGround(greenGeometry(green, all, unit, forest))
-      if (!data.triangles) continue
-      const material = flatMaterial(palette.green)
-      const mesh = new THREE.Mesh(geometryOf(data), material)
-      if (surface) landscapeMaterial(material, forest ? 'forest' : 'meadow', offset, params.relief, grid, mesh.geometry)
-      mesh.renderOrder = order
-      add(mesh)
-      result.geometryBytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
-    }
-    let instances = null
-    result.setTrees = enabled => {
-      if (instances) {
-        instances.removeFromParent()
-        disposeGroup(instances)
-        result.geometryBytes -= result.trees * 16 * 4
-        instances = null
-      }
-      result.trees = 0
-      if (enabled) {
-        // the grid is the viewer's (?treestep=), counted from the system's origin whatever the
-        // scene origin; a `tree_spacing` in an older file's header is not used
-        const spacing = treeGrid(params.treeStep, header)
-        const tests = []
-        const drawn = name => !wanted || wanted.includes(name) || (name.startsWith('water') && wanted.includes('water'))
-        const every = layer => Array.from({ length: layer.featureCount }, (_, f) => f)
-        if (segments && drawn('segments')) tests.push(ribbonClearance(ribbonPieces(segments, every(segments), unit, new Set(params.hide), params.indoor)))
-        for (const name of ['water_areas', 'buildings']) {
-          const layer = layerOf(name)
-          if (layer && drawn(name)) tests.push(polygonClearance(layer, every(layer)))
-        }
-        // no tree on a pitch, playground, plaza or parking lot, drawn or not
-        if (landUse) tests.push(surfaceClearance(landUse))
-        const waterLines = layerOf('water_lines')
-        if (waterLines && drawn('water_lines')) tests.push(ribbonClearance(waterLinePieces(waterLines, unit)))
-        const trees = placeTrees(green, all, spacing, (x, y) => tests.some(t => t(x, y)), origin)
-        if (trees.length) {
-          instances = treeMesh(trees, unit, surface)
-          add(instances)
-          result.geometryBytes += trees.length * 16 * 4
-        }
-        result.trees = trees.length
-      }
-      result.solids = shadowCasters(group)
-      result.treeMesh = instances
-    }
-  }
-  const walls = layerOf('walls')
-  if (walls && layerDrawn(wanted, 'walls')) {
-    const every = Array.from({ length: walls.featureCount }, (_, f) => f)
-    // cliffs: a band on the ground, drawn like a flat layer
-    const cliffs = onGround(cliffGeometry(walls, every, unit))
-    if (cliffs.triangles) {
-      const mesh = new THREE.Mesh(geometryOf(cliffs), flatMaterial())
-      mesh.renderOrder = ORDER.cliffs
-      add(mesh)
-      result.geometryBytes += cliffs.positions.byteLength + cliffs.colours.byteLength + cliffs.index.byteLength
-    }
-    const built = wallGeometry(walls, every, unit)
-    const data = surface && built.triangles ? liftToGround(built, surface) : built
-    if (data.triangles) {
-      const material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide })
-      const mesh = new THREE.Mesh(geometryOf(data), material)
-      mesh.renderOrder = ORDER.buildings
-      add(mesh)
-      result.geometryBytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
-    }
-    result.walls = data.walls
-  }
-  const infrastructure = layerOf('infrastructure')
-  if (infrastructure && layerDrawn(wanted, 'infrastructure')) {
-    // only the large structures are drawn (infrastructure.js); the rest is read and counted
-    const built = infrastructureGeometry(infrastructure, unit)
-    const flat = onGround(built.flat)
-    if (flat.triangles) {
-      const mesh = new THREE.Mesh(geometryOf(flat), flatMaterial())
-      mesh.renderOrder = ORDER.infrastructure
-      add(mesh)
-      result.geometryBytes += flat.positions.byteLength + flat.colours.byteLength + flat.index.byteLength
-    }
-    for (const part of [built.lines, built.towers]) {
-      const data = surface && part.triangles ? liftToGround(part, surface) : part
-      if (!data.triangles) continue
-      const material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide })
-      const mesh = new THREE.Mesh(geometryOf(data), material)
-      mesh.renderOrder = ORDER.buildings
-      add(mesh)
-      result.geometryBytes += data.positions.byteLength + data.colours.byteLength + data.index.byteLength
-    }
-    result.infrastructure = built.counts
-  }
-  if (params.tiles && borders && borders.length) add(borderMesh(borders, unit, surface))
-  result.ground = floor
-  if (result.setTrees) result.setTrees(params.trees)
-  else result.solids = shadowCasters(group)
-  return result
-}
-
-function shadowCasters (group) {
-  return group.children.filter(mesh => mesh.material?.isMeshLambertMaterial && mesh.renderOrder === ORDER.raised)
-}
-
-function disposeGroup (group) {
-  group.userData.relief?.enable(false)
-  group.traverse(object => {
-    if (object.isInstancedMesh) object.dispose()
-    if (object.isBatchedMesh) object.dispose()
-    else if (object.geometry) object.geometry.dispose()
-    if (object.material) for (const m of [].concat(object.material)) m.dispose()
-  })
 }
 
 async function main () {
-  const params = parseParams(window.location.search)
+  let params = parseParams(window.location.search)
   if (params.bake) return bakePanel(params)
-  const views = await loadViews()
-  // a set: its set.json by its link, its tiles from the listing of their folder; a file: its
-  // bytes by its link or dropped
-  let set = null
-  let source
-  if (params.set) {
-    const buffer = await fetchBuffer(params.file)
-    set = await openSet(params.file, buffer, params.strip)
-    source = { name: params.file, buffer }
-  } else {
-    source = await loadFile(params)
+  const backdrop = params.file ? mapBackdrop(params) : null
+  // beside the map's own files
+  codeOf(params.style)?.catch?.(() => {}) // told where it is waited for
+  let pool = params.file ? new Pool() : null
+  const viewsRead = loadViews()
+  viewsRead.catch(() => {})
+  const dropped = params.file ? null : await droppedFile(params)
+  if (dropped && !params.style && rememberedLook()) {
+    const url = new URL(window.location.href)
+    url.searchParams.set('style', rememberedLook())
+    history.replaceState(history.state, '', url)
+    params = parseParams(url.search)
   }
+  const loading = backdrop || mapBackdrop(params, dropped.name)
+  pool ??= new Pool()
+  const source = await openSource(params, dropped)
   state.file = source.name
-  state.sha256 = await sha256(source.buffer)
-
-  // what the set's set.json and tiles or the file's header say of the system, the unit and the area
-  let header = null
-  let cities = null
-  let chosen = null
-  let whole = true
-  let areaKey
-  let unit
-  let system
-  if (set) {
-    unit = set.unitM
-    system = set.system
-    areaKey = setArea(set, params.file, params.view)
-  } else {
-    cities = [await readCity(source.buffer)]
-    header = cities[0].header
-    unit = header.unit_m
-    system = header.system
-    areaKey = header.area && header.area.key
-  }
+  const hashed = sha256(source.bytes).then(hash => { state.sha256 = hash })
+  const views = await viewsRead
+  const { unit, system, areaKey, set } = source
   // the reader refused a file without `system` and `extent_m`; vertices are used as they
   // are, only a camera given in degrees goes through the projection
   const forward = forwardOf(system)
@@ -1013,91 +317,146 @@ async function main () {
   if (!cam && areaKey && views[areaKey] && views[areaKey].views.overview) cam = views[areaKey].views.overview.cam
   const targetOf = c => (c.x !== undefined ? [c.x, c.y] : forward(c.lon, c.lat))
 
-  let origin
-  let extentOf = null
-  if (set) {
-    whole = loadedWhole(set.tiles, set.sizeM, params.window)
-    const [i0, i1, j0, j1] = tileRange(set.tiles)
-    const centre = [(i0 + i1 + 1) / 2 * set.sizeM, (j0 + j1 + 1) / 2 * set.sizeM]
-    chosen = chooseTiles(set.tiles, set.sizeM, params.window, cam ? targetOf(cam) : centre)
-    if (!chosen.length) throw new SetError(`no tile of the set ${params.file} lies within the window around the camera's target`)
-    cities = await loadTiles(set, chosen, set.held)
-    header = cities[0].header
-    origin = sceneOrigin(chosen, set.edge)
-    extentOf = tiles => {
-      const [a0, a1, b0, b1] = tileRange(tiles)
-      return [a0 * set.sizeM, b0 * set.sizeM, (a1 + 1) * set.sizeM, (b1 + 1) * set.sizeM]
-    }
-  } else {
-    origin = fileOrigin(header)
+  // the address of a look: what it says of the tools holds in every look
+  const styled = style => {
+    const search = new URLSearchParams(window.location.search)
+    if (style) search.set('style', style)
+    else search.delete('style')
+    return { ...parseParams(search), hide: params.hide, tunnels: params.tunnels }
   }
-  const originM = o => [o[0] * unit, o[1] * unit]
-  const sceneExtent = (extent, o) => [extent[0] - o[0] * unit, extent[1] - o[1] * unit, extent[2] - o[0] * unit, extent[3] - o[1] * unit]
-  const bordersOf = (tiles, o) => {
-    if (set) return borderLines(tiles, set.edge, o)
-    if (header.tile_grid) return borderLines(gridTiles(header), Math.round(header.tile_grid.size_m / unit), o)
-    if (header.tile) return borderLines([{ i: header.tile.i, j: header.tile.j }], Math.round(header.tile.size_m / unit), o)
-    return []
-  }
-  const creditOf = list => (set ? setCredit(list.map(c => c.header.attribution)) : header.attribution)
 
-  let surface = null
-  let terrainTiles = null
-  if (params.terrain && set) {
-    terrainTiles = await loadTerrainTiles(set, chosen, cities, params.terrainStep)
-    surface = new Ground(mergeTerrainTiles(terrainTiles, set.sizeM), params.terrainStep, originM(origin))
-    state.terrain = setTerrainState(set, terrainTiles)
-  } else if (params.terrain) {
-    const terrain = await loadTerrain(params, cities[0])
-    surface = new Ground(terrain, params.terrainStep, originM(origin))
-    state.terrain = { file: params.terrain, sources: terrain.header.sources.map(s => s.key) }
+  // The part of the source drawn: its files under preparation, and where it lies.
+  const open = (part, { ownSnow = null, given = {} } = {}) => {
+    const origin = part.origin
+    const [west, south, east, north] = part.extent
+    const [ox, oy] = [origin[0] * unit, origin[1] * unit]
+    const extent = [west - ox, south - oy, east - ox, north - oy]
+    const { unit_m, settings } = part.header
+    const task = {
+      files: part.files.map(({ label, i, j, city, terrain }) => ({
+        label,
+        i,
+        j,
+        groups: city.groups.map(g => ({ layer: g.layer, length: g.length })),
+        terrain: terrain && { label: terrain.label, blocks: terrain.blocks.length, anchorProblem: terrain.anchorProblem }
+      })),
+      unit,
+      origin,
+      extent,
+      header: { unit_m, settings },
+      sizeM: set ? set.sizeM : 0,
+      terrainStep: params.terrainStep,
+      nodes: (east - west) * (north - south) / params.terrainStep ** 2,
+      ownSnow,
+      workers: pool.count,
+      params: {
+        layers: params.layers,
+        indoor: params.indoor,
+        hide: params.hide,
+        colour: params.colour,
+        treeSteps: { plain: styled(null).treeStep, model: styled('model').treeStep }
+      }
+    }
+    part.files.forEach((file, k) => {
+      given[`city:${k}`] = file.city.buffer
+      if (file.terrain) given[`terrain:${k}`] = file.terrain.buffer
+    })
+    const held = pool.open(task, given)
+    return { ...part, held, at: { unit, origin, extent, borders: part.borders, surface: null }, offset: [ox, oy], terrainStep: params.terrainStep }
+  }
+
+  // what a look needs of the part, worked out; whether slopes are painted on the ground, so
+  // that the outlines over it are not needed, is known once there is a ground
+  const prepared = async (part, wanted, code, urgent, tell = null) => {
+    const { held } = part
+    const needs = mountain => lookNeeds(held.plan, { ...wanted, mountain })
+    if (part.terrain && !part.at.surface) {
+      const first = held.want(needs(true), urgent)
+      first.catch(() => {}) // told by the next
+      await held.want(['surface'], urgent)
+    }
+    if (part.terrain) part.at.surface ??= Ground.of(held.get('surface'))
+    await held.want(needs(Boolean(wanted.style === 'model' && code.isMountain(part.at.surface))), urgent, tell)
   }
 
   const renderer = makeRenderer()
-  const scene = new THREE.Scene()
-  const lighting = new CityLighting(scene, renderer)
-  const setSky = landscapeSky(scene)
-  setSky(Boolean(surface) && params.relief)
+  const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 1, 100000)
+  const looks = new Map()
+  const flows = new Map()
+  let shown = null // the look that is drawn
+  let clock = null
 
-  let extent = sceneExtent(set ? extentOf(chosen) : header.extent_m, origin)
-  let map = buildMap(mergeLayers(cities, origin), header, unit, origin, surface, params, extent, bordersOf(chosen || [], origin))
-  scene.add(map.group)
-  lighting.attach(map, params.shadows)
+  const flowOf = async (held, variant) => {
+    if (!variant) return null
+    if (!flows.has(variant)) flows.set(variant, new (await import('./water-flow.js')).WaterFlow(variant, held.get('flow/pattern')))
+    return flows.get(variant)
+  }
+
+  // A look with the map of `part` in it, as `next` asks; drawn before, it is only changed.
+  // Null when the page wants something else by the time it is there (`valid`).
+  const makeLook = async (part, next, urgent, { valid = () => true, tell = null } = {}) => {
+    const { held, at } = part
+    const code = await codeOf(next.style)
+    await prepared(part, next, code, urgent, tell)
+    const flow = await flowOf(held, next.flow)
+    if (!valid()) return null
+    let look = looks.get(next.style)
+    if (!look) {
+      look = new Look(next.style, code, renderer, next.style === 'natural' ? { noise: held.get('natural/noise'), canopy: held.get('natural/canopy'), leaves: held.get('natural/leaves') } : null)
+      looks.set(next.style, look)
+    }
+    if (!look.map || look.held !== held || look.params.markings !== next.markings) look.build(held, at, next, flow)
+    else look.settle(next, flow)
+    if (shown && shown !== look) shown.lighting.resume()
+    return look
+  }
+
+  let part = await source.choose(cam && targetOf(cam), params)
+  if (!part) throw new SetError(`no tile of the set ${params.file} lies within the window around the camera's target`)
+  let now = open(part)
+  // every layer is read, so that damage anywhere in the file is told
+  const whole = now.held.want([...now.held.plan.steps.keys()].filter(name => name.startsWith('layer:')), 0.5)
+  whole.catch(() => {})
+  shown = await makeLook(now, params, 2, { tell: share => loading.progress(share, 'Building the map…') })
+  // the looks that are not shown, in the order they are made ready: a wholly other one first
+  const others = [...Object.keys(STYLES), null]
+  if (!params.still && shown.map.geometryBytes <= READY_BYTES) {
+    // the threads go on with them while the page puts this one together
+    const { style } = shown
+    for (const other of others) if (other !== style) Promise.resolve(codeOf(other)).then(code => prepared(now, styled(other), code, 0)).catch(() => {})
+  }
+  await whole
+  // every shader is given to the driver before the first is waited for: it builds them side by side
+  renderer.compile(shown.scene, camera)
+
   const record = () => {
+    const { map } = shown
+    const { origin, extent } = now
     state.origin = origin
     // the ground plane's rectangle in metres from the system's origin
-    state.extent = [extent[0] + origin[0] * unit, extent[1] + origin[1] * unit, extent[2] + origin[0] * unit, extent[3] + origin[1] * unit]
-    state.tiles = set ? { loaded: chosen.map(t => [t.i, t.j]), whole, window: params.window, origin } : null
-    state.credit = creditOf(cities)
-    if (map.segments) state.segments = map.segments.counts
-    if (map.markings) state.markings = map.markings
-    if (map.trees !== null) state.trees = map.trees
-    if (map.walls !== null) state.walls = map.walls
-    if (map.infrastructure !== null) state.infrastructure = map.infrastructure
+    state.extent = extent
+    state.tiles = set ? { loaded: now.chosen.map(t => [t.i, t.j]), whole: source.whole, window: params.window, origin } : null
+    state.credit = now.credit
+    if (now.terrain) state.terrain = now.terrain
+    else delete state.terrain
+    for (const [key, value] of [['segments', map.segments?.counts], ['markings', map.markings], ['trees', map.trees], ['walls', map.walls], ['infrastructure', map.infrastructure]]) {
+      if (value !== null && value !== undefined) state[key] = value
+      else delete state[key]
+    }
+    state.style = shown.style
+    state.times = now.held.times
   }
   record()
-  function syncControls () {
-    if (params.still) return
-    $('classes').hidden = !map.segments
-    if (map.segments) showClassSwitches(map.segments, params)
-    $('assemble').hidden = Boolean(surface) || !(chosen?.length > 1)
-    $('shadows').disabled = !map.solids.length
-    $('relief').parentElement.hidden = !surface
-    $('water').parentElement.hidden = !map.group.children.some(m => m.material?.userData.effect === 'water')
-    $('trees').parentElement.hidden = !map.setTrees
-  }
-  syncControls()
   if (params.colour === 'height-source') showLegend()
 
-  const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 1, 100000)
-  const [ox, oy] = originM(origin)
-  const groundAt = surface ? (x, y) => surface.heightAt(x, y) : null
+  const [ox, oy] = now.offset
+  const groundAt = () => (now.at.surface ? (x, y) => now.at.surface.heightAt(x, y) : null)
   let pose
   if (cam) {
-    pose = cameraPose(sceneCamera(cam, forward, [ox, oy]), forward, groundAt)
+    pose = cameraPose(sceneCamera(cam, forward, [ox, oy]), forward, groundAt())
   } else {
-    const [west, south, east, north] = extent
-    pose = cameraPose({ x: (west + east) / 2, y: (south + north) / 2, distance: 1.4 * Math.hypot(east - west, north - south), heading: 315, tilt: 45 }, forward, groundAt)
+    const [west, south, east, north] = now.at.extent
+    pose = cameraPose({ x: (west + east) / 2, y: (south + north) / 2, distance: 1.4 * Math.hypot(east - west, north - south), heading: 315, tilt: 45 }, forward, groundAt())
   }
   camera.position.set(...pose.position)
   const controls = new MapControls(camera, renderer.domElement)
@@ -1105,157 +464,371 @@ async function main () {
   controls.target.set(...pose.target)
   controls.maxPolarAngle = Math.PI / 2 - 0.02
   controls.update()
-
-  // a set wider than the window: the tiles around the target loaded again when it has moved
-  // more than a quarter of the window, the old picture kept until the new one is built
-  let chosenAt = set && !whole ? [controls.target.x + ox, -controls.target.z + oy] : null
-  let loading = false
-  const moveWindow = async target => {
-    loading = true
-    try {
-      const next = chooseTiles(set.tiles, set.sizeM, params.window, target)
-      if (!next.length) return
-      const held = new Map([...set.held, ...chosen.map((t, k) => [`${t.i},${t.j}`, cities[k]])])
-      const nextCities = await loadTiles(set, next, held)
-      const nextOrigin = sceneOrigin(next, set.edge)
-      const nextExtent = sceneExtent(extentOf(next), nextOrigin)
-      let nextSurface = surface
-      let nextTerrain = terrainTiles
-      if (terrainTiles) {
-        const heldTerrain = new Map(terrainTiles.map(t => [`${t.i},${t.j}`, t]))
-        nextTerrain = await loadTerrainTiles(set, next, nextCities, params.terrainStep, heldTerrain)
-        nextSurface = new Ground(mergeTerrainTiles(nextTerrain, set.sizeM), params.terrainStep, originM(nextOrigin))
-      }
-      const nextMap = buildMap(mergeLayers(nextCities, nextOrigin), nextCities[0].header, unit, nextOrigin, nextSurface, params, nextExtent, bordersOf(next, nextOrigin))
-      // the camera moves by the change of origin, so that the picture stays where it was
-      const dx = (origin[0] - nextOrigin[0]) * unit
-      const dy = (origin[1] - nextOrigin[1]) * unit
-      camera.position.x += dx
-      camera.position.z -= dy
-      controls.target.x += dx
-      controls.target.z -= dy
-      controls.update()
-      lighting.attach(nextMap, params.shadows)
-      scene.remove(map.group)
-      disposeGroup(map.group)
-      scene.add(nextMap.group)
-      chosen = next
-      cities = nextCities
-      if (nextTerrain) {
-        terrainTiles = nextTerrain
-        surface = nextSurface
-        state.terrain = setTerrainState(set, terrainTiles)
-      }
-      origin = nextOrigin
-      extent = nextExtent
-      map = nextMap
-      chosenAt = target
-      record()
-      syncControls()
-      invalidate()
-    } catch (error) {
-      fail(error)
-    } finally {
-      loading = false
-    }
-  }
+  // the camera's target in metres from the system's origin
+  const targetNow = () => [controls.target.x + now.offset[0], -controls.target.z + now.offset[1]]
 
   // Only active navigation and explicitly requested motion need more frames.
+  let gone = false
   let pending = false
+  let moved = performance.now()
   function invalidate () {
-    if (pending) return
+    if (pending || gone) return
     pending = true
     requestAnimationFrame(frame)
   }
   const fly = keyboardFlight(camera, controls, invalidate)
-  controls.addEventListener('change', invalidate)
-  const motion = new ViewMotion(scene, camera, controls, invalidate, disposeGroup, renderer.extensions.has('WEBGL_multi_draw'))
+  controls.addEventListener('change', () => {
+    moved = performance.now()
+    invalidate()
+  })
+  const motion = new ViewMotion(shown.scene, camera, controls, invalidate, disposeGroup, renderer.extensions.has('WEBGL_multi_draw'))
   showBack(params, motion)
-  if (!params.still) {
-    $('view-tools').hidden = false
-    for (const key of ['shadows', 'relief', 'water', 'trees']) {
-      $(key).checked = params[key]
-      $(key).addEventListener('change', event => {
-        motion.stop()
-        const enabled = params[key] = event.target.checked
-        if (key === 'relief') {
-          setSky(enabled)
-          map.group.userData.relief.enable(enabled)
-        }
-        if (key === 'trees') {
-          lighting.detach()
-          map.setTrees(enabled)
-          state.trees = map.trees
-          $('shadows').disabled = !map.solids.length
-        }
-        if (key === 'shadows' || key === 'trees') lighting.attach(map, params.shadows)
-        else map.group.traverse(mesh => {
-          if (mesh.material?.userData.effect === key) mesh.material.setDetail(enabled)
-        })
-        const url = new URL(location.href)
-        if (enabled === (key === 'trees')) url.searchParams.delete(key)
-        else url.searchParams.set(key, enabled ? '1' : '0')
-        history.replaceState(history.state, '', url)
-        invalidate()
-      })
+
+  // the moving water keeps its time from look to look; only the shown one's runs
+  const runClock = async () => {
+    const flow = flows.get(shown.params.flow) || null
+    if (clock?.flow === flow) return
+    clock?.stop()
+    if (clock && flow) flow.setTime(clock.flow.time)
+    clock = null
+    if (flow) {
+      const { runWater } = await import('./water-flow.js')
+      if (flows.get(shown.params.flow) === flow && !clock) clock = { flow, ...runWater(flow, invalidate, { still: params.still }) }
     }
-    $('flyover').addEventListener('click', () => motion.fly(extent))
-    $('assemble').addEventListener('click', () => {
-      if (loading || surface || !chosen) return
-      motion.assemble(map.group, chosen, extent, set.sizeM, i => {
-        const tile = cities[i]
-        const area = sceneExtent(extentOf([chosen[i]]), origin)
-        return buildMap(mergeLayers([tile], origin), tile.header, unit, origin, null, params, area, []).group
-      })
+  }
+  await runClock()
+
+  // Another part of the source, or the same with or without its terrain, in the shown look:
+  // the picture before stays until the new one is built.
+  let busy = false
+  const redraw = async (target, next) => {
+    busy = true
+    const turn = ++turns
+    const waiting = setTimeout(() => $('controls').setAttribute('aria-busy', 'true'), 150)
+    try {
+      const chosen = await source.choose(target, next)
+      if (!chosen || turn !== turns) return
+      const before = now
+      params = next
+      const after = open(chosen, { ownSnow: before.held.has('surface') ? before.held.get('surface').ownSnow : null })
+      const style = next.style
+      const old = looks.get(style)
+      // the camera moves by the change of origin, so that the picture stays where it was, and
+      // with the ground under its target
+      const heightOf = (p, x, y) => (p.at.surface ? p.at.surface.heightAt(x, y) : 0)
+      const look = await makeLook(after, next, 2, { valid: () => turn === turns })
+      if (!look) {
+        after.held.close()
+        return
+      }
+      const [dx, dy] = [before.offset[0] - after.offset[0], before.offset[1] - after.offset[1]]
+      const { x, z } = controls.target
+      const rise = Boolean(before.terrain) === Boolean(after.terrain) ? 0 : heightOf(after, x + dx, dy - z) - heightOf(before, x, -z)
+      for (const point of [camera.position, controls.target]) point.set(point.x + dx, point.y + rise, point.z - dy)
+      controls.update()
+      now = after
+      windowAt = set && !source.whole ? targetNow() : null
+      for (const other of looks.values()) if (other !== look) other.clear()
+      before.held.close()
+      if (old !== shown || look !== shown) shown = look
+      present()
+    } catch (error) {
+      if (turn === turns) fail(error)
+    } finally {
+      clearTimeout(waiting)
+      if (turn === turns) {
+        busy = false
+        $('controls').removeAttribute('aria-busy')
+      }
+    }
+  }
+
+  // The look on the page and all that the page says of it.
+  const present = () => {
+    motion.scene = shown.scene
+    shown.lighting.resume()
+    record()
+    syncControls()
+    runClock().catch(fail)
+    invalidate()
+    makeReady()
+  }
+
+  // The page as another address or setting asks: at once where the look is ready.
+  let turns = 0
+  const change = async (own, search = {}) => {
+    motion.stop()
+    const url = new URL(window.location.href)
+    for (const [key, value] of Object.entries(search)) value === null ? url.searchParams.delete(key) : url.searchParams.set(key, value)
+    history.replaceState(history.state, '', url)
+    const next = { ...parseParams(url.search), hide: params.hide, tunnels: params.tunnels, ...own }
+    // beside what is drawn, not beside what was asked for last and may still be under way
+    if (Boolean(next.terrain) !== Boolean(now.terrain)) return redraw(targetNow(), next)
+    const turn = ++turns
+    busy = false
+    params = next
+    const waiting = setTimeout(() => $('controls').setAttribute('aria-busy', 'true'), 150)
+    try {
+      const look = await makeLook(now, next, 2, { valid: () => turn === turns })
+      if (!look) return
+      shown = look
+      present()
+    } catch (error) {
+      if (turn === turns) fail(error)
+    } finally {
+      clearTimeout(waiting)
+      if (turn === turns) $('controls').removeAttribute('aria-busy')
+    }
+  }
+
+  // The looks that are not shown, made while nothing else is asked for: worked out, built,
+  // their shaders compiled and, a little at a time, sent to the graphics card.
+  let making = false
+  const quiet = () => new Promise(resolve => {
+    const wait = () => {
+      if (!motion.mode && !busy && !document.hidden && performance.now() - moved > 400) requestIdleCallback(resolve, { timeout: 500 })
+      else setTimeout(wait, 200)
+    }
+    wait()
+  })
+  const makeReady = async () => {
+    if (making || params.still) return
+    making = true
+    try {
+      for (;;) {
+        const part = now
+        if (shown.map.geometryBytes > READY_BYTES) return
+        const style = others.find(s => !looks.get(s)?.map || !looks.get(s).ready && looks.get(s) !== shown)
+        if (style === undefined) return
+        const valid = () => part === now && shown.style !== style
+        const wanted = styled(style)
+        try {
+          await prepared(part, wanted, await codeOf(style), 0)
+        } catch (error) {
+          if (part !== now) continue // closed for another map
+          throw error
+        }
+        await quiet()
+        if (gone) return
+        if (!valid()) continue
+        const look = await makeLook(part, wanted, 0, { valid })
+        if (look) await warm(look, valid)
+      }
+    } catch (error) {
+      // told when the look is asked for
+      if (gone) return
+      if (now.held.error) console.warn(error)
+      else throw error
+    } finally {
+      making = false
+      // the threads and their memory are let go until something is asked for again
+      pool.rest()
+    }
+  }
+
+  // Draws a hidden look into one pixel of the canvas, a few meshes more each time, and the
+  // shown one over it.
+  const warm = async (look, valid) => {
+    look.lighting.resume()
+    const compiled = renderer.compileAsync(look.scene, camera)
+    shown.lighting.resume()
+    await compiled
+    const meshes = []
+    look.scene.traverse(mesh => { if (mesh.isMesh && mesh.visible) meshes.push(mesh) })
+    const bytes = mesh => Object.values(mesh.geometry.attributes).reduce((n, a) => n + a.array.byteLength, mesh.geometry.index?.array.byteLength ?? 0)
+    for (let k = 0; k < meshes.length;) {
+      await quiet()
+      if (gone || !valid() || look.map === null) return
+      let size = 0
+      const some = new Set()
+      while (k < meshes.length && (!size || size + bytes(meshes[k]) <= WARM_BYTES)) {
+        size += bytes(meshes[k])
+        some.add(meshes[k++])
+      }
+      const seen = meshes.filter(mesh => mesh.visible)
+      for (const mesh of seen) mesh.visible = some.has(mesh)
+      renderer.setScissor(0, 0, 1, 1)
+      renderer.setScissorTest(true)
+      draw(look)
+      renderer.setScissorTest(false)
+      for (const mesh of seen) mesh.visible = true
+      shown.lighting.resume()
+      draw(shown)
+    }
+    look.ready = true
+    state.ready = [...looks.values()].filter(l => l.ready).map(l => l.style || 'plain')
+  }
+
+  // The snow follows the hand: the line is moved in the picture at once, and the address told
+  // when the hand lets go (a browser refuses to be told at every step).
+  const moveSnow = (value, done) => {
+    motion.stop()
+    params = { ...params, snow: value }
+    shown.settle(params, flows.get(shown.params.flow) || null)
+    invalidate()
+    if (!done) return
+    const url = new URL(window.location.href)
+    if (value === null) url.searchParams.delete('snow')
+    else url.searchParams.set('snow', value)
+    history.replaceState(history.state, '', url)
+  }
+
+  // the bar over the map, made of what this map has
+  const controls3d = params.still
+    ? null
+    : new Controls($('controls'), {
+      look (style) {
+        rememberLook(style)
+        change({}, { style })
+      },
+      tool (key, on) {
+        const own = key === 'terrain' || key === 'markings' ? false : toolDefault(params.style, key)
+        change({}, { [key]: on === own ? null : on ? '1' : '0' })
+      },
+      flow: variant => change({}, { flow: variant }),
+      snow: moveSnow,
+      hide: hide => change({ hide }),
+      tunnels: tunnels => change({ tunnels }),
+      fly: () => motion.fly(now.at.extent),
+      assemble: () => assemble()
     })
+  let terrainThere = Boolean(params.terrain)
+  function syncControls () {
+    if (!controls3d) return
+    const { map, style } = shown
+    const { held, at } = now
+    const heights = at.surface?.h ?? null
+    const waterLines = layerDrawn(params.layers, 'water_lines') && held.has('layer:water_lines') ? held.get('layer:water_lines') : null
+    controls3d.update({
+      look: style,
+      offer: offers({
+        style,
+        heights,
+        terrain: terrainThere,
+        trees: Boolean(map.hasTrees),
+        solids: map.solids.length > 0,
+        water: map.group.children.some(m => m.material?.userData.effect === 'water'),
+        lines: waterLines?.kind,
+        classes: map.segments?.classes,
+        tunnels: map.segments?.counts.tunnels,
+        tiles: now.chosen?.length
+      }),
+      on: { terrain: Boolean(now.terrain), relief: params.relief, trees: params.trees, shadows: params.shadows, water: params.water, markings: params.markings },
+      flow: params.flow,
+      snow: heights && { value: params.snow, line: held.get('surface').ownSnow, heights },
+      hide: params.hide,
+      tunnels: params.tunnels
+    })
+  }
+  syncControls()
+  if (controls3d && !terrainThere) {
+    source.hasTerrain(params).then(there => {
+      terrainThere = there
+      syncControls()
+    }).catch(() => {}) // not offered
+  }
+
+  // The tiles of the set come together: each a small map of its own, worked out first.
+  const assemble = () => {
+    if (busy || now.at.surface || !now.chosen) return
+    const { map, code, natural, params: drawn } = shown
+    // the trees of a look stand on the whole map
+    const wanted = { ...drawn, trees: drawn.trees && !drawn.style, part: true }
+    let parts = []
+    const close = () => {
+      for (const tile of parts) tile.held.close()
+      parts = []
+    }
+    let wait = null
+    if (!motion.mode) {
+      const { chosen, files, header, origin } = now
+      const given = drawn.style === 'model' ? { 'model/shore': { ...now.held.get('model/shore'), extent: now.at.extent } } : {}
+      parts = chosen.map((tile, k) => open({ files: [files[k]], header, origin, extent: source.extentOf([tile]), borders: [], chosen: null, terrain: null }, { given: { ...given } }))
+      wait = Promise.all(parts.map(tile => tile.held.want(lookNeeds(tile.held.plan, wanted), 2)))
+      wait.catch(error => { if (motion.assembling) fail(error) })
+    }
+    motion.assemble(map.group, now.chosen, now.at.extent, set.sizeM, k => {
+      const { held, at } = parts[k]
+      const { group } = buildMap(held, at, wanted, { code, natural }, map.site || map.model ? map : null)
+      held.close()
+      return group
+    }, wait)
+    wait?.finally(() => { if (!motion.assembling) close() }).catch(() => {})
+  }
+
+  if (!params.still) {
     controls.addEventListener('start', () => motion.stop())
     window.addEventListener('keydown', event => {
       if (['w', 'a', 's', 'd', 'q', 'e'].includes(event.key.toLowerCase())) motion.stop()
     })
   }
-  $('classes').addEventListener('change', () => {
-    motion.stop()
-    lighting.invalidate()
-    invalidate()
-  })
   renderer.domElement.addEventListener('webglcontextrestored', () => {
-    lighting.attach(map, params.shadows)
+    for (const look of looks.values()) if (look.map) look.lighting.attach(look.map, look.params.shadows)
+    shown.lighting.resume()
     invalidate()
   })
   document.addEventListener('visibilitychange', () => { if (!document.hidden) invalidate() })
+  // A page that is left may be kept by the browser to come back to. This one is not worth its
+  // memory there: it lets all go, and is loaded again if it is come back to.
+  window.addEventListener('pagehide', () => {
+    gone = true
+    turns++
+    clock?.stop()
+    pool.close()
+    for (const look of looks.values()) look.clear()
+    looks.clear()
+    renderer.dispose()
+    renderer.forceContextLoss()
+  })
+  window.addEventListener('pageshow', event => { if (event.persisted) window.location.reload() })
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight
+    camera.updateProjectionMatrix()
+    renderer.setSize(window.innerWidth, window.innerHeight)
+    invalidate()
+  })
+
+  function draw ({ map, lighting, scene }) {
+    const distance = camera.position.distanceTo(controls.target)
+    lighting.update(controls.target, distance, map.group.visible, camera)
+    camera.near = Math.max(1, distance / 1000)
+    camera.far = Math.max(50000, distance * 20)
+    camera.updateProjectionMatrix()
+    const shadowVolume = lighting.refreshFrustum()
+    const seen = selectView(map, camera, shadowVolume, distance)
+    if (seen) map.forest?.select(camera, seen, shadowVolume, distance)
+    if (seen) map.field?.select(camera, seen, shadowVolume)
+    renderer.render(scene, camera)
+  }
+
+  // a set wider than the window: the tiles around the target loaded again when it has moved
+  // more than a quarter of the window
+  let windowAt = set && !source.whole ? targetNow() : null
   let frames = 0
   let fpsStart = performance.now()
   let lastDraw = fpsStart
   const counters = $('counters')
   function frame (time) {
     pending = false
+    if (gone) return
     fly()
-    motion.step(time, surface)
-    if (chosenAt && !loading && !motion.assembling) {
-      const [cx, cy] = originM(origin)
-      const target = [controls.target.x + cx, -controls.target.z + cy]
-      if (windowMoved(chosenAt, target, params.window)) moveWindow(target)
-    }
-    const distance = camera.position.distanceTo(controls.target)
-    lighting.update(controls.target, distance, map.group.visible)
-    camera.near = Math.max(1, distance / 1000)
-    camera.far = Math.max(50000, distance * 20)
-    camera.updateProjectionMatrix()
-    selectView(map, camera, lighting.refreshFrustum())
-    renderer.render(scene, camera)
-    const now = performance.now()
+    motion.step(time, now.at.surface)
+    if (windowAt && !busy && !motion.assembling && windowMoved(windowAt, targetNow(), params.window)) redraw(targetNow(), params)
+    draw(shown)
+    const { map, lighting } = shown
+    const drawnAt = performance.now()
     let fps = state.counters.fps
-    if (now - lastDraw > 500) {
-      fpsStart = now
+    if (drawnAt - lastDraw > 500) {
+      fpsStart = drawnAt
       frames = 0
       fps = null
     }
-    lastDraw = now
+    lastDraw = drawnAt
     frames++
-    if (now - fpsStart > 500) {
-      fps = Math.round(frames * 1000 / (now - fpsStart))
+    if (drawnAt - fpsStart > 500) {
+      fps = Math.round(frames * 1000 / (drawnAt - fpsStart))
       frames = 0
-      fpsStart = now
+      fpsStart = drawnAt
     }
     state.counters = {
       fps,
@@ -1275,23 +848,17 @@ async function main () {
     ].join('  ·  ')
     if (counters.textContent !== text) counters.textContent = text
   }
-  window.addEventListener('resize', () => {
-    camera.aspect = window.innerWidth / window.innerHeight
-    camera.updateProjectionMatrix()
-    renderer.setSize(window.innerWidth, window.innerHeight)
-    invalidate()
-  })
+  shown.lighting.resume()
+  await hashed
   invalidate()
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
       state.state = 'ready'
       root.dataset.state = 'ready'
-      // the camera's target in metres from the system's origin, at the time of the click
-      const targetOf = () => {
-        const [cx, cy] = originM(origin)
-        return [controls.target.x + cx, -controls.target.z + cy]
-      }
-      showNewArea(params, targetOf, system).catch(fail)
+      loading.done()
+      showNewArea(params, targetNow, system).catch(fail)
+      if (params.still) pool.rest()
+      else makeReady().catch(fail)
     })
   })
 }

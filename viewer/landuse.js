@@ -53,10 +53,11 @@ export function groupFeatures (layer, features, surface) {
     .sort((a, b) => layer.kind[a] - layer.kind[b] || a - b)
 }
 
-/** Flat triangles of one group: { positions, colours, index, triangles }. */
-export function landUseGeometry (layer, features, unit, surface) {
+/** Flat triangles of one group: { positions, colours, index, triangles }; `colourOf` gives a
+ * feature's colour by the name of its kind. */
+export function landUseGeometry (layer, features, unit, surface, colourOf = name => LAND_USE_COLOURS[name]) {
   const chosen = groupFeatures(layer, features, surface)
-  return waterAreaGeometry(layer, chosen, unit, f => LAND_USE_COLOURS[kindName(layer, f)])
+  return waterAreaGeometry(layer, chosen, unit, f => colourOf(kindName(layer, f), f))
 }
 
 /** A test for tree positions (in units): true inside a feature of a surface kind. */

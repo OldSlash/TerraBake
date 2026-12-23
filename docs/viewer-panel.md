@@ -11,7 +11,7 @@ area folder, then queues the selected steps. A new point starts with a
 unchanged areas reuse their key. Edits get a fresh key unless saved manually.
 Confirm replacement when the check finds existing output. Expand the rows
 below the main action to enter coordinates, change dimensions, choose steps
-or use the full settings form. **View maps** opens the Three.js file list.
+or use the full settings form. **Maps** at the top opens the list of maps.
 
 ## World grid
 

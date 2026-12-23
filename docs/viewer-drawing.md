@@ -53,7 +53,7 @@ tables are starting values, judged from pictures.
   toggles reuse that mesh until a new window replaces the map.
   Indoor and covered stretches are left out unless `?indoor=1`, which draws them as a
   strip at their height, never below the ground. Classes (and the groups road and rail)
-  can be hidden with `?hide=` or the switches of the "Roads and rail" panel; a switch
+  can be hidden with `?hide=` or the switches under **Roads** in the bar; a switch
   rebuilds the index buffers from a class id per triangle (`visibleIndex`), so the number
   of draws stays the same.
 
@@ -166,8 +166,8 @@ calculation. The two variants have separate program cache keys.
   terrain format spec, sharing `reader.js`'s footer checks, Parquet and zstd libraries;
   `tools/dump.mjs` prints either kind of file by its header key.
 - `drape.js`: the map on the terrain, used only with `?terrain=1` (the terrain file
-  beside the city file), `?terrain=<path>` or the terrain switch (which loads the page
-  again). The terrain file's `system` and `extent_m` must equal the city file's
+  beside the city file), `?terrain=<path>` or the **Terrain** switch, which draws the map
+  again in place. The terrain file's `system` and `extent_m` must equal the city file's
   (`terrainMismatch`), else the page fails naming the field.
 
 ### The ground mesh and the flat layers
@@ -294,7 +294,7 @@ triangles at 1 frame per second (measured on this machine).
 ## Road markings
 
 `markings.js` (`markingGeometry`): road markings, drawn only with `?markings=1` or the
-markings switch (which loads the page again), by a rule over the file and not stored: the
+markings switch, by a rule over the file and not stored: the
 lines follow the stored segments and their drawn width, as the piers do, a game draws its
 own, and with markings off unless asked every accepted picture stays valid. The values
 are in `MARKING_STYLE`.

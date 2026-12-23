@@ -10,7 +10,8 @@ export function batchTiles (parts) {
       if (!mesh.visible || !mesh.geometry.index?.count || mesh.count === 0) continue
       const template = mesh.isInstancedMesh ? mesh.geometry.type : 'surface'
       const { type, color, userData } = mesh.material
-      const key = [mesh.renderOrder, template, type, color.getHex(), userData.effect, userData.detail].join('/')
+      // the buildings of the model look carry an attribute more than the other solids
+      const key = [mesh.renderOrder, template, type, color?.getHex(), userData.effect, userData.detail, 'rise' in mesh.geometry.attributes].join('/')
       if (!layers.has(key)) layers.set(key, [])
       layers.get(key).push({ mesh, position: part.position })
     }

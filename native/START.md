@@ -16,7 +16,7 @@ and closes.
 Click a location, then **Bake area**. The default rectangle covers 10 × 10 km.
 Use **Zoom to selection** to check the outline. Coordinates, steps, output
 and settings are optional. Defaults download city and elevation data, bake
-the tiles and join them. Open a result **with terrain** or use **View maps**.
+the tiles and join them. Open a result, or choose it under **Maps** at the top.
 
 ## Paint the world grid
 

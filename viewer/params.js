@@ -22,6 +22,14 @@
 //   ?still=1                               screenshots: no changing counters on screen and
 //                                          no switches; no credit, licence or hash is drawn
 //                                          in any mode (the hash is in viewerState.sha256)
+//   ?style=natural                         another look of the same map, with shadows, relief
+//                                          and water detail on unless given as 0: natural is
+//                                          daylight, painted windows and dense forest, model
+//                                          (?style=model) an architectural model
+//   ?snow=2600                             with a style: the height of the snow line in metres
+//                                          (default: by itself, from the terrain)
+//   ?flow=1                                with a style: moving water, 1 a current, 2 drawn
+//                                          streaks (default: still water)
 //   ?shadows=1                             enable shadows, including in still captures
 //   ?relief=1                              colour terrain by slope and altitude
 //   ?water=1                               add ripple highlights to water
@@ -44,12 +52,23 @@
 
 import { folderLink } from './folders.js'
 import { isSetLink, DEFAULT_WINDOW_M } from './tiles.js'
+import { MOST_M } from './snow-line.js'
 
 export class ParamError extends Error {}
 
+export const FLOWS = [1, 2]
 export const COLOURS = ['default', 'height-source']
 export const DEFAULT_TERRAIN_STEP_M = 20
 export const DEFAULT_TREE_STEP_M = 20
+// The looks a map can be drawn in besides the plain one, each with the step of its trees
+// (natural: the default stands for the look's own spacing)
+export const STYLES = { natural: { treeStep: DEFAULT_TREE_STEP_M }, model: { treeStep: 8 } }
+
+/** Whether a view tool (shadows, relief, water, trees) is on when the address does not say:
+ * trees always, the others only in a look, which is made with them. */
+export function toolDefault (style, tool) {
+  return tool === 'trees' || Boolean(style)
+}
 
 /** The grid of the template trees in the file's units: the step in metres divided by the
  * header's `unit_m`, which must give a whole number. A `tree_spacing` the header may still
@@ -149,6 +168,9 @@ export function panelSearch ({ area = null, anchor = null, run = null } = {}) {
 export function parseParams (search) {
   const params = new URLSearchParams(search)
   const dir = params.get('dir')
+  const style = params.get('style') || null
+  if (style && !Object.hasOwn(STYLES, style)) throw new ParamError(`style must be one of ${Object.keys(STYLES).join(', ')} (got "${style}")`)
+  const tool = name => (params.has(name) && params.get(name) !== '' ? params.get(name) === '1' : toolDefault(style, name))
   const result = {
     file: params.get('file') || null,
     dir: dir !== null && dir.trim() !== '' ? folderLink(dir) : null,
@@ -160,13 +182,16 @@ export function parseParams (search) {
     tunnels: params.get('tunnels') === '1',
     indoor: params.get('indoor') === '1',
     still: params.get('still') === '1',
-    shadows: params.get('shadows') === '1',
-    relief: params.get('relief') === '1',
-    water: params.get('water') === '1',
+    style,
+    flow: 0,
+    snow: null,
+    shadows: tool('shadows'),
+    relief: tool('relief'),
+    water: tool('water'),
     trees: params.get('trees') !== '0',
     terrain: null,
     terrainStep: DEFAULT_TERRAIN_STEP_M,
-    treeStep: DEFAULT_TREE_STEP_M,
+    treeStep: style ? STYLES[style].treeStep : DEFAULT_TREE_STEP_M,
     markings: params.get('markings') === '1',
     set: false,
     strip: null,
@@ -219,6 +244,17 @@ export function parseParams (search) {
     const value = Number(step)
     if (!Number.isFinite(value) || value <= 0) throw new ParamError(`terrainstep must be a number of metres above 0 (got "${step}")`)
     result.terrainStep = value
+  }
+  const flow = params.get('flow')
+  if (style && flow && flow !== '0') {
+    if (!FLOWS.includes(Number(flow))) throw new ParamError(`flow must be one of ${FLOWS.join(', ')} (got "${flow}")`)
+    result.flow = Number(flow)
+  }
+  const snow = params.get('snow')
+  if (style && snow) {
+    const value = Number(snow)
+    if (!Number.isFinite(value) || value < 0 || value > MOST_M) throw new ParamError(`snow must be a height in metres from 0 to ${MOST_M} (got "${snow}")`)
+    result.snow = value
   }
   const treeStep = params.get('treestep')
   if (treeStep !== null) {

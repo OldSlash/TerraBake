@@ -2,49 +2,29 @@
 <html lang="en" data-state="loading">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>WorldMaps</title>
 <link rel="icon" href="./mark.svg">
 <style>
+  /* one page fades into the next; the browser drops it unless the first style sheet asks for it */
+  @media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto } }
   html, body { margin: 0; height: 100%; overflow: hidden; background: #c9d6e3; font: 13px/1.35 system-ui, sans-serif; }
   canvas { display: block; }
   #counters { position: fixed; top: 8px; left: 8px; padding: 4px 8px; background: rgba(255,255,255,.85); color: #222; border-radius: 4px; }
   #legend { position: fixed; top: 40px; left: 8px; padding: 6px 8px; background: rgba(255,255,255,.9); color: #222; border-radius: 4px; }
   #legend .swatch { display: inline-block; width: 12px; height: 12px; vertical-align: -2px; }
-  #error { position: fixed; top: 30%; left: 10%; right: 10%; padding: 16px; background: #fff0f0; color: #900; border: 2px solid #c00; font-size: 15px; white-space: pre-wrap; }
-  #back { position: fixed; top: 8px; left: 8px; padding: 4px 8px; border: 1px solid #888; border-radius: 4px; background: rgba(255,255,255,.92); color: #222; font: inherit; cursor: pointer; }
-  #maps { position: fixed; top: 8px; left: 8px; right: 8px; max-width: 760px; max-height: calc(100% - 16px); box-sizing: border-box; overflow: auto; padding: 10px 14px; background: rgba(255,255,255,.95); color: #222; border-radius: 4px; }
-  #dir-form { display: flex; gap: 6px; align-items: center; margin: 0 0 8px; }
-  #dir { flex: 1; min-width: 0; padding: 3px 5px; font: 13px ui-monospace, monospace; }
-  #entries { list-style: none; margin: 0; padding: 0; }
-  #entries li { padding: 4px 0; border-top: 1px solid #e4e4e4; }
-  #entries a { color: #0645ad; text-decoration: none; }
-  #entries a:hover { text-decoration: underline; }
-  #entries .size { margin-left: 10px; color: #666; font-variant-numeric: tabular-nums; }
-  #entries .terrain { margin-left: 10px; font-size: 12px; }
-  #maps .note { margin: 8px 0 0; color: #555; }
-  #classes { position: fixed; top: 8px; right: 8px; max-height: 70vh; overflow: auto; padding: 4px 8px; background: rgba(255,255,255,.9); color: #222; border-radius: 4px; }
-  #classes label { display: block; white-space: nowrap; }
-  #view-tools:not([hidden]) { position: fixed; right: 12px; bottom: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 5px; background: #ffffffef; border: 1px solid #bfcfcd; border-radius: 10px; box-shadow: 0 2px 10px #153c421f; color: #18343d; max-width: calc(100% - 166px); }
-  #view-tools label, #view-tools button { display: flex; align-items: center; gap: 5px; font: 600 13px system-ui, sans-serif; padding: 7px 10px; cursor: pointer; border: 0; border-radius: 6px; color: inherit; background: transparent; }
-  #view-tools input { accent-color: #006b60; margin: 0; }
-  #view-tools button { background: #e3f2ee; color: #075c53; }
-  #view-tools button:hover, #view-tools button[aria-pressed=true] { background: #086b60; color: white; }
-  #view-tools [hidden] { display: none; }
-  #view-tools button:disabled { cursor: default; opacity: .55; }
+  #error { position: fixed; top: 30%; left: 10%; right: 10%; padding: 14px 18px; background: #fff4f2; color: #8c1d18; border: 1px solid #e3aaa5; border-radius: 10px; box-shadow: 0 8px 30px #14303d2b; font: 15px/1.45 "Segoe UI", system-ui, sans-serif; white-space: pre-wrap; z-index: 5; }
+  #maps:not([hidden]) ~ #error { top: auto; bottom: 26px; left: 26px; right: 26px; }
+  #back { position: fixed; top: 8px; left: 8px; padding: 6px 12px; border: 0; border-radius: 8px; background: rgba(255,255,255,.94); color: #18343d; font: 600 13px "Segoe UI", system-ui, sans-serif; cursor: pointer; z-index: 4; box-shadow: 0 1px 6px #153c4226; }
+  #back:hover { background: #086b60; color: white; }
   @media (max-width: 700px) {
-    #back:not([hidden]) + #counters { max-width: calc(100% - 232px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    #classes[open] { z-index: 1; }
-    #view-tools:not([hidden]) { right: 8px; bottom: 8px; max-width: calc(100% - 138px); justify-content: flex-end; }
-    #view-tools label, #view-tools button { padding: 8px 6px; }
+    #back:not([hidden]) + #counters { max-width: calc(100% - 240px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   }
-  #new-area { position: fixed; left: 8px; bottom: 8px; padding: 4px 8px; border: 1px solid #888; border-radius: 4px; background: rgba(255,255,255,.92); color: #222; font: inherit; cursor: pointer; }
-  #bake-row { margin: 0 0 8px; }
+  #new-area { position: fixed; right: 8px; top: 8px; padding: 6px 12px; border: 0; border-radius: 8px; background: rgba(255,255,255,.94); color: #18343d; font: 600 13px "Segoe UI", system-ui, sans-serif; cursor: pointer; box-shadow: 0 1px 6px #153c4226; }
+  #new-area:hover { background: #086b60; color: white; }
   #panel { position: fixed; inset: 0; display: flex; background: #eef0ee; color: #222; }
   #panel[hidden] { display: none; }
   #panel-side { width: 520px; max-width: 48%; flex: none; overflow: auto; box-sizing: border-box; padding: 6px 12px 24px; background: #fff; border-right: 1px solid #bbb; }
-  #panel-head { display: flex; align-items: baseline; gap: 12px; }
-  #panel-head h1 { margin: 4px 0; font-size: 18px; }
   #panel h2 { margin: 14px 0 6px; font-size: 15px; border-bottom: 1px solid #ddd; }
   #panel h3 { margin: 10px 0 4px; font-size: 13px; color: #444; }
   #panel .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 3px 0; }
@@ -98,6 +78,8 @@
   #basemap-hint:empty { display: none; }
 </style>
 <link rel="stylesheet" href="./panel.css">
+<link rel="stylesheet" href="./maps.css">
+<link rel="stylesheet" href="./controls.css">
 <script type="importmap">
 { "imports": { "three": "./vendor/three/three.module.js" } }
 </script>
@@ -106,25 +88,11 @@
 <button id="back" type="button" title="Back to the list of maps (Esc)" hidden>← Maps</button>
 <div id="counters">loading…</div>
 <div id="legend" hidden></div>
-<details id="classes" hidden></details>
-<div id="view-tools" role="group" aria-label="3D view" hidden>
-  <label><input type="checkbox" id="relief">Relief</label>
-  <label><input type="checkbox" id="water">Water detail</label>
-  <label><input type="checkbox" id="trees">Trees</label>
-  <label><input type="checkbox" id="shadows">Shadows</label>
-  <button id="flyover" type="button">Fly over</button>
-  <button id="assemble" type="button" hidden>Assemble tiles</button>
-</div>
+<div id="controls" role="toolbar" aria-label="Map" hidden></div>
 <button id="new-area" type="button" title="Open the bake panel with the camera's target as the point" hidden>New area here</button>
 <div id="panel" hidden></div>
-<div id="maps" hidden>
-  <p id="bake-row" hidden><a id="bake-open" href="?bake=1">Bake an area…</a> <span class="note">(the bake panel of <code>citybake serve</code>)</span></p>
-  <form id="dir-form"><label for="dir">Folder</label><input id="dir" type="text" spellcheck="false" autocomplete="off" placeholder="a link to a folder of city files"><button type="submit">Open</button></form>
-  <ul id="entries"></ul>
-  <p id="empty" class="note" hidden>No city files in this folder. Bake one with <code>citybake bake &lt;area&gt;</code>.</p>
-  <p class="note">Or drop a city file onto the page.</p>
-</div>
+<div id="maps" hidden></div>
 <div id="error" hidden></div>
-<script type="module" src="./main.js"></script>
+<script type="module" blocking="render" src="./main.js"></script>
 </body>
 </html>

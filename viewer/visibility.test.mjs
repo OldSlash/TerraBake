@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from './vendor/three/three.module.js'
-import { combineParts, resetInstances, selectMesh, selectView } from './visibility.js'
+import { combineParts, prepareInstances, prepareMesh, resetInstances, selectMesh, selectView, usePrepared, usePreparedInstances } from './visibility.js'
 import { CityLighting } from './lighting.js'
 import { batchTiles } from './assembly.js'
 
@@ -243,4 +243,104 @@ test('moving tiles share draws, preserve independent translations and skip hidde
     trees.getMatrixAt(0, matrix)
     assert.equal(matrix.elements[12], -5)
   }
+})
+
+test('a held view: a small move changes nothing, a larger one is due in turns, no visible part is ever missing', () => {
+  const strip = (x0, order) => {
+    const positions = []
+    const n = 16384
+    for (let k = 0; k < n; k++) { const x = x0 + (k % 1024) * 8 - 4096; const z = Math.floor(k / 1024) * 40; positions.push(x, 0, -z, x + 4, 0, -z, x, 0, -z - 4) }
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+    geometry.setIndex(new THREE.BufferAttribute(Uint32Array.from({ length: 3 * n }, (_, k) => k), 1))
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial())
+    mesh.renderOrder = order
+    return mesh
+  }
+  const map = { group: new THREE.Group().add(strip(0, 1), strip(2, 2)) }
+  const camera = new THREE.PerspectiveCamera(40, 1.5, 1, 20000)
+  const look = (x, turn) => {
+    camera.position.set(x, 300, 600)
+    camera.lookAt(x + 670 * Math.sin(turn), 0, 600 - 670 * Math.cos(turn))
+    return selectView(map, camera, null, 670)
+  }
+  const versions = () => map.group.children.map(m => m.geometry.index.version)
+  const point = new THREE.Vector3()
+  const complete = () => {
+    const tight = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
+    for (const { geometry } of map.group.children) {
+      const drawn = new Set(geometry.index.array.subarray(0, geometry.drawRange.count))
+      const { position } = geometry.attributes
+      for (let k = 0; k < position.count; k += 3) if (tight.containsPoint(point.fromBufferAttribute(position, k))) assert.ok(drawn.has(k), `vertex ${k} is seen and not drawn`)
+    }
+  }
+  look(0, 0)
+  const first = versions()
+  look(10, 0.005)
+  assert.deepEqual(versions(), first)
+  let changed = 0
+  for (let k = 0; k <= 40; k++) {
+    const before = versions()
+    look(10 * k, 0.012 * k)
+    complete()
+    changed = Math.max(changed, versions().filter((v, i) => v !== before[i]).length)
+  }
+  assert.equal(changed, 1, 'the meshes take turns')
+  look(-3000, 1)
+  complete()
+})
+
+// `n` triangles from one side of a field two kilometres wide to the other
+function field (n) {
+  const positions = new Float32Array(9 * n)
+  for (let k = 0; k < n; k++) positions.set([0, 0, 0, 9, 1, 0, 0, 2, 9].map((v, c) => v + [Math.floor(2000 * k / n), k % 5, k * 11 % 1700][c % 3]), 9 * k)
+  return { positions, index: Uint32Array.from({ length: 3 * n }, (_, i) => i) }
+}
+const meshOf = data => {
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.BufferAttribute(data.positions, 3))
+  g.setIndex(attr(data.index))
+  return new THREE.Mesh(g, new THREE.MeshBasicMaterial())
+}
+const drawn = mesh => mesh.geometry.index.array.slice(0, mesh.geometry.drawRange.count)
+const tall = (low, high) => new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().makeOrthographic(low, high, 100, -100, -5000, 5000))
+
+test('a prepared mesh has the volumes three.js gives and is selected like any other', () => {
+  for (const n of [10, 5000, 20000]) {
+    const data = field(n)
+    const ready = structuredClone(prepareMesh(data))
+    assert.equal(ready.batch === null, n < 4096)
+    const [plain, one, two] = [0, 1, 2].map(() => meshOf(data))
+    plain.geometry.computeBoundingBox()
+    plain.geometry.computeBoundingSphere()
+    for (const mesh of [one, two]) {
+      usePrepared(mesh.geometry, ready)
+      assert.deepEqual(mesh.geometry.boundingBox, plain.geometry.boundingBox)
+      assert.deepEqual(mesh.geometry.boundingSphere, plain.geometry.boundingSphere)
+    }
+    if (n < 4096) continue
+    // two meshes of one source are selected each on its own
+    for (const mesh of [plain, one]) selectMesh(mesh, tall(300, 700))
+    selectMesh(two, tall(0, 100))
+    const kept = drawn(one)
+    assert.ok(kept.length > 0 && kept.length < 3 * n)
+    assert.deepEqual(kept, drawn(plain))
+    assert.notDeepEqual(drawn(two), kept)
+    assert.deepEqual(data.index, field(n).index)
+  }
+})
+
+test('prepared instances are selected like any other, and a reset lets go of them', () => {
+  const [plain, ready] = [grove(), grove()]
+  const { min, max } = new THREE.Box3().setFromBufferAttribute(ready.geometry.attributes.position)
+  const box6 = [...min.toArray(), ...max.toArray()]
+  assert.equal(prepareInstances(ready.instanceMatrix.array.slice(0, 16 * 9), box6), null)
+  usePreparedInstances(ready, prepareInstances(ready.instanceMatrix.array.slice(), box6))
+  for (const mesh of [plain, ready]) selectMesh(mesh, box(799, 801))
+  assert.equal(ready.count, 64)
+  assert.deepEqual(ready.instanceMatrix.array, plain.instanceMatrix.array)
+  resetInstances(ready)
+  ready.count = 3
+  selectMesh(ready, box(-1, 1))
+  assert.equal(ready.count, 3)
 })

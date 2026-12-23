@@ -674,12 +674,27 @@ export async function readCity (buffer) {
   try {
     return await read(buffer)
   } catch (error) {
-    if (error instanceof CityFileError) throw error
-    throw new CityFileError(`damaged file (${error && error.message ? error.message : error})`)
+    throw asCityFileError(error)
   }
 }
 
-async function read (buffer) {
+// Damage under any name as a CityFileError.
+export function asCityFileError (error) {
+  return error instanceof CityFileError ? error : new CityFileError(`damaged file (${error && error.message ? error.message : error})`)
+}
+
+/** A city file opened: its footer, header and row group list read and checked, no row yet.
+ * Its row groups can then be read apart (`readCityGroups`), and the layers they give put
+ * together again (`joinLayers`, `finishCity`). */
+export function openCity (buffer) {
+  try {
+    return open(buffer)
+  } catch (error) {
+    throw asCityFileError(error)
+  }
+}
+
+function open (buffer) {
   if (!(buffer instanceof ArrayBuffer)) throw new CityFileError('expected an ArrayBuffer')
   const bytes = new Uint8Array(buffer)
   const size = bytes.length
@@ -694,6 +709,19 @@ async function read (buffer) {
   const header = readHeader(metadata)
   const groups = readGroups(header, metadata, bytes, footerStart)
   checkSchema(metadata)
+  return { buffer, metadata, header, groups }
+}
+
+async function read (buffer) {
+  const city = open(buffer)
+  const layers = await readCityGroups(city)
+  finishCity(city.header, layers)
+  return { header: city.header, layers, rowGroups: city.groups }
+}
+
+/** The layers of some of an opened file's row groups (all without `groups`), in order of
+ * their code, each with the rows those groups hold. */
+export async function readCityGroups ({ buffer, metadata, groups: all }, groups = all) {
   const names = new Set(metadata.schema.map(element => element.name))
   const byLayer = new Map()
   for (const info of groups) {
@@ -701,13 +729,41 @@ async function read (buffer) {
     if (!byLayer.has(info.layer)) byLayer.set(info.layer, { known, pieces: newPieces() })
     await readGroup(buffer, metadata, info, known, byLayer.get(info.layer).pieces)
   }
-  const layers = [...byLayer.keys()].sort((a, b) => a - b).map(code => assemble(code, byLayer.get(code).pieces))
+  return [...byLayer.keys()].sort((a, b) => a - b).map(code => assemble(code, byLayer.get(code).pieces))
+}
+
+/** One layer from the parts of it that were read apart, in the order of the file. */
+export function joinLayers (parts) {
+  if (parts.length === 1) return parts[0]
+  const sum = key => parts.reduce((n, p) => n + p[key].length, 0)
+  const out = { code: parts[0].code, name: parts[0].name, featureCount: parts.reduce((n, p) => n + p.featureCount, 0) }
+  for (const [key, Type] of [['block', Int32Array], ['kind', Int32Array], ['x', Float64Array], ['y', Float64Array], ['roles', Uint8Array]]) {
+    out[key] = new Type(sum(key))
+    let at = 0
+    for (const part of parts) { out[key].set(part[key], at); at += part[key].length }
+  }
+  for (const key of ['partOffsets', 'vertexOffsets']) {
+    out[key] = new Float64Array(sum(key) - parts.length + 1)
+    let at = 0
+    for (const part of parts) {
+      const before = out[key][at]
+      for (let k = 1; k < part[key].length; k++) out[key][at + k] = before + part[key][k]
+      at += part[key].length - 1
+    }
+  }
+  out.columns = {}
+  for (const name of new Set(parts.flatMap(p => Object.keys(p.columns)))) out.columns[name] = [].concat(...parts.map(p => p.columns[name] || new Array(p.featureCount)))
+  return out
+}
+
+/** The checks that need a whole file's layers, and the segment layer given the anchors its
+ * header holds (`attachCutAnchors`). A file without the segment layer is checked too. */
+export function finishCity (header, layers) {
   for (const layer of layers) checkNumbering(layer)
   const segments = layers.find(layer => layer.code === 2)
   const problem = cutAnchorsCountError(header, segments ? offGroundCutEnds(segments).length : 0) || anchorlessRowsCountError(header, segments)
   if (problem) throw new CityFileError(problem)
   if (segments) attachCutAnchors(segments, header)
-  return { header, layers, rowGroups: groups }
 }
 
 // ----------------------------------------------------------------------- canonical dump

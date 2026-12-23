@@ -1,0 +1,104 @@
+// Tests of viewer/road-room.js: node --test "viewer/**/*.test.mjs"
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { JOINED, fitRoads, withPoints } from './road-room.js'
+import { KERB_M, PARAPET_M, SUNK_M, edgeStates, segmentGeometry, segmentStyle, halfWidth } from './segments.js'
+
+const UNIT = 0.1
+const BRIDGE = 1
+const WIDTH = 4
+const TRUNK = 2 // codes of the class table in reader.js
+const FOOTWAY = 11
+
+// lines along x at `y` metres: { y, code, kind, width, high, bridge, oneway, length }
+function layerOf (lines) {
+  const layer = { featureCount: lines.length, kind: [], block: [], roles: [], partOffsets: [0], vertexOffsets: [0], x: [], y: [], columns: { class: [], subclass: [], spans: [], zs: [], oneway: [] } }
+  for (const { y, code = TRUNK, kind = 1, width = 0, high = 65, bridge = true, oneway = true, length = 200 } of lines) {
+    layer.kind.push(kind)
+    layer.block.push(0)
+    layer.roles.push(0)
+    layer.x.push(0, length * 10)
+    layer.y.push(y * 10, y * 10)
+    layer.vertexOffsets.push(layer.x.length)
+    layer.partOffsets.push(layer.vertexOffsets.length - 1)
+    layer.columns.class.push(code)
+    layer.columns.subclass.push(0)
+    layer.columns.spans.push([...(bridge ? [BRIDGE, 1, 0, 1] : []), ...(width ? [WIDTH, width * 10, 0, 1] : [])])
+    layer.columns.zs.push([high, high])
+    layer.columns.oneway.push(oneway)
+  }
+  return layer
+}
+
+// the edges of the band of feature f, half way along: [low y, high y] in metres
+function bandOf (layer, f) {
+  const edges = edgeStates(layer, f)
+  const v = layer.vertexOffsets[layer.partOffsets[f]] + (edges.length >> 1)
+  const style = segmentStyle(layer.kind[f], layer.columns.class[f])
+  const half = halfWidth(style, edges[edges.length >> 1], layer.columns.oneway[f])
+  return [layer.y[v] * UNIT - half, layer.y[v] * UNIT + half]
+}
+const jointOf = (layer, f) => { const bits = layer.joined.get(f); return bits ? bits[bits.length >> 1] : 0 }
+
+test('a carriageway that states the width of its whole bridge ends at the rails and the walk beside it', () => {
+  const given = layerOf([{ y: -5.6, width: 30.5 }, { y: 0.3, kind: 2, code: 3, oneway: false }, { y: -12.1, code: FOOTWAY, oneway: false }])
+  const before = JSON.stringify(given)
+  const fit = fitRoads(given, UNIT)
+  assert.equal(JSON.stringify(given), before)
+  const [low, high] = bandOf(fit, 0)
+  assert.ok(low > -12.1 && low < -11, `south edge at ${low}`)
+  assert.ok(high > -2.1 && high < -0.7, `north edge at ${high}`)
+  assert.equal(jointOf(fit, 0), (JOINED.left + JOINED.right) * (1 + JOINED.up))
+  assert.equal(jointOf(fit, 2) & JOINED.left, JOINED.left)
+})
+
+test('two carriageways with water between them stay two decks', () => {
+  const fit = fitRoads(layerOf([{ y: -10, width: 30.5 }, { y: 10, width: 30.5 }]), UNIT)
+  assert.ok(bandOf(fit, 0)[1] < bandOf(fit, 1)[0])
+  assert.deepEqual([jointOf(fit, 0), jointOf(fit, 1)], [0, 0])
+})
+
+test('a deck high above another road keeps its width', () => {
+  const fit = fitRoads(layerOf([{ y: 0, width: 20, high: 200 }, { y: 6, high: 0, bridge: false }]), UNIT)
+  assert.deepEqual(bandOf(fit, 0), [-10, 10])
+})
+
+test('on the ground a road gives way to its neighbour, a road alone keeps the width it states', () => {
+  const ground = { bridge: false, high: 0, width: 30 }
+  const fit = fitRoads(layerOf([{ y: -6, ...ground }, { y: 6, ...ground }, { y: 500, ...ground }]), UNIT)
+  assert.ok(bandOf(fit, 0)[1] < 6 && bandOf(fit, 1)[0] > -6)
+  assert.deepEqual(bandOf(fit, 2), [485, 515])
+  assert.equal(fit.counts.narrowed, 2)
+  assert.equal(fit.joined.size, 0)
+})
+
+test('points come only on long edges of decks off the ground, with their heights and spans', () => {
+  const layer = layerOf([{ y: 0, width: 8, length: 120 }, { y: 50, bridge: false, high: 0 }, { y: 90, high: 0 }])
+  layer.columns.zs[0] = [0, 80]
+  const out = withPoints(layer, UNIT)
+  assert.deepEqual([...out.x.slice(0, 5)], [0, 300, 600, 900, 1200])
+  assert.deepEqual(out.columns.zs[0], [0, 20, 40, 60, 80])
+  assert.deepEqual(out.columns.spans[0], [BRIDGE, 1, 0, 4, WIDTH, 80, 0, 4])
+  assert.deepEqual(out.vertexOffsets, [0, 5, 7, 9])
+})
+
+test('where decks join stands a kerb or nothing, on the open side a parapet; the carriageway lies lower', () => {
+  const layer = layerOf([{ y: 0 }])
+  const tops = joined => {
+    const { bodies } = segmentGeometry(joined === undefined ? layer : { ...layer, joined: new Map([[0, Uint8Array.of(joined)]]) }, [0], UNIT)
+    const { positions } = bodies
+    let left = -Infinity; let right = -Infinity
+    for (let i = 0; i < positions.length; i += 3) {
+      if (positions[i + 2] < -1) left = Math.max(left, positions[i + 1]) // y is up, z is south
+      if (positions[i + 2] > 1) right = Math.max(right, positions[i + 1])
+    }
+    return [left, right]
+  }
+  const open = tops()
+  assert.ok(Math.abs(open[0] - open[1]) < 1e-4)
+  const kerb = tops(JOINED.left)
+  assert.ok(Math.abs(open[0] - kerb[0] - (PARAPET_M - KERB_M + SUNK_M)) < 0.02, `${open} ${kerb}`)
+  const under = tops(JOINED.left * (1 + JOINED.up))
+  assert.ok(under[0] < kerb[0])
+  assert.ok(Math.abs(under[1] - kerb[1]) < 1e-4)
+})
