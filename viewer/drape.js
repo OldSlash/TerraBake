@@ -10,6 +10,7 @@
 // `first_point` (i0, j0), at i0 * cell_m, j0 * cell_m, and the ground mesh starts there too,
 // so its points lie at whole multiples of the step from that corner.
 
+import { Grow, Kept } from './grow.js'
 import { edgeStates, miters } from './segments.js'
 import { anchorPoints } from './terrain.js'
 
@@ -81,14 +82,20 @@ export class Ground {
 
   /** The height of the ground mesh's surface at a point. */
   heightAt (x, y) {
-    if (this.nx < 2 || this.ny < 2) return this.h[0] || 0
-    const [i, j, fx, fy] = this.square(x, y)
-    const h00 = this.node(i, j)
-    const h10 = this.node(i + 1, j)
-    const h11 = this.node(i + 1, j + 1)
-    const h01 = this.node(i, j + 1)
-    if (fx >= fy) return h00 + fx * (h10 - h00) + fy * (h11 - h10)
-    return h00 + fx * (h11 - h01) + fy * (h01 - h00)
+    const { h, nx, ny } = this
+    if (nx < 2 || ny < 2) return h[0] || 0
+    // as `square` gives it, without a list for every point
+    const gx = (x - this.x0) / this.step
+    const gy = (y - this.y0) / this.step
+    const i = Math.max(0, Math.min(nx - 2, Math.floor(gx)))
+    const j = Math.max(0, Math.min(ny - 2, Math.floor(gy)))
+    const fx = gx - i
+    const fy = gy - j
+    const n = j * nx + i
+    const h00 = h[n]
+    const h11 = h[n + nx + 1]
+    if (fx >= fy) return h00 + fx * (h[n + 1] - h00) + fy * (h11 - h[n + 1])
+    return h00 + fx * (h11 - h[n + nx]) + fy * (h[n + nx] - h00)
   }
 
   /** The height of the terrain file's surface at a point: bilinear in its grid, clamped
@@ -103,9 +110,11 @@ export class Ground {
     const j1 = Math.min(j0 + 1, pointsY - 1)
     const fx = gx - i0
     const fy = gy - j0
-    const at = (i, j) => heights[j * pointsX + i] * this.unit
-    const south = at(i0, j0) * (1 - fx) + at(i1, j0) * fx
-    const north = at(i0, j1) * (1 - fx) + at(i1, j1) * fx
+    const { unit } = this
+    const a = j0 * pointsX
+    const b = j1 * pointsX
+    const south = heights[a + i0] * unit * (1 - fx) + heights[a + i1] * unit * fx
+    const north = heights[b + i0] * unit * (1 - fx) + heights[b + i1] * unit * fx
     return south * (1 - fy) + north * fy
   }
 
@@ -151,8 +160,11 @@ export class Ground {
 
   /** The shade of every node of the mesh (`shadeAt` at the node), computed once. */
   nodeShades () {
+    // every step of a thread makes a Ground of its own over the same heights
+    if (!this.plain) this.shades ??= SHADES.get(this.h)
     if (!this.shades) {
       this.shades = new Float64Array(this.nx * this.ny)
+      if (!this.plain) SHADES.set(this.h, this.shades)
       for (let j = 0; j < this.ny; j++) {
         for (let i = 0; i < this.nx; i++) this.shades[j * this.nx + i] = this.shadeAt(this.x0 + i * this.step, this.y0 + j * this.step)
       }
@@ -166,22 +178,27 @@ export class Ground {
    * however its own triangles were laid. */
   meshShadeAt (x, y) {
     const s = this.nodeShades()
-    if (this.nx < 2 || this.ny < 2) return s[0] || 1
-    const [i, j, fx, fy] = this.square(x, y)
-    const at = (a, b) => s[b * this.nx + a]
-    const s00 = at(i, j)
-    const s10 = at(i + 1, j)
-    const s11 = at(i + 1, j + 1)
-    const s01 = at(i, j + 1)
-    if (fx >= fy) return s00 + fx * (s10 - s00) + fy * (s11 - s10)
-    return s00 + fx * (s11 - s01) + fy * (s01 - s00)
+    const { nx, ny } = this
+    if (nx < 2 || ny < 2) return s[0] || 1
+    const gx = (x - this.x0) / this.step
+    const gy = (y - this.y0) / this.step
+    const i = Math.max(0, Math.min(nx - 2, Math.floor(gx)))
+    const j = Math.max(0, Math.min(ny - 2, Math.floor(gy)))
+    const fx = gx - i
+    const fy = gy - j
+    const n = j * nx + i
+    const s00 = s[n]
+    const s11 = s[n + nx + 1]
+    if (fx >= fy) return s00 + fx * (s[n + 1] - s00) + fy * (s11 - s[n + 1])
+    return s00 + fx * (s11 - s[n + nx]) + fy * (s[n + nx] - s00)
   }
 
   /** The ground mesh: { positions, colours, index, triangles }, coloured `colour`
    * (r, g, b, 0 to 255) times the shade; with `range` ({ i0, i1, j0, j1 }, node indices,
    * both ends included) only those nodes, each where the whole mesh has it, so that two
-   * meshes of neighbouring ranges share their border nodes bit for bit. */
-  mesh (colour = GROUND_COLOUR, range = null) {
+   * meshes of neighbouring ranges share their border nodes bit for bit; with `kinds` `colour`
+   * is a kind (paints.js), and the shade stands beside it. */
+  mesh (colour = GROUND_COLOUR, range = null, kinds = false) {
     const { i0, i1, j0, j1 } = range || { i0: 0, i1: this.nx - 1, j0: 0, j1: this.ny - 1 }
     const nx = i1 - i0 + 1
     const ny = j1 - j0 + 1
@@ -196,7 +213,10 @@ export class Ground {
         positions[k + 1] = this.node(i0 + i, j0 + j)
         positions[k + 2] = -y
         const shade = this.shadeAt(x, y)
-        for (let c = 0; c < 3; c++) colours[k + c] = Math.min(255, Math.round(colour[c] * shade))
+        if (kinds) {
+          colours[k] = colour[0]
+          colours[k + 1] = shadeByte(shade)
+        } else for (let c = 0; c < 3; c++) colours[k + c] = Math.min(255, Math.round(colour[c] * shade))
       }
     }
     const index = new Uint32Array((nx - 1) * (ny - 1) * 6)
@@ -207,8 +227,12 @@ export class Ground {
         const b = a + 1
         const c = a + nx + 1
         const d = a + nx
-        index.set([a, b, c, a, c, d], n)
-        n += 6
+        index[n++] = a
+        index[n++] = b
+        index[n++] = c
+        index[n++] = a
+        index[n++] = c
+        index[n++] = d
       }
     }
     return { positions, colours, index, triangles: n / 3 }
@@ -345,8 +369,11 @@ const SUN = (() => {
   return v.map(c => c / length)
 })()
 const SHADE_GAIN = 1.2
-const SHADE_MIN = 0.45
-const SHADE_MAX = 1.2
+/** The least and the most a slope is shaded by. */
+export const SHADE_MIN = 0.45
+export const SHADE_MAX = 1.2
+const SHADES = new WeakMap() // heights of a ground -> the shades of its nodes
+const shadeByte = shade => Math.round((shade - SHADE_MIN) / (SHADE_MAX - SHADE_MIN) * 255)
 export const GROUND_COLOUR = [0xe9, 0xe6, 0xdf]
 
 // Roads and rail on the ground with terrain: drawn level across at the terrain file's
@@ -358,6 +385,8 @@ export const LEVEL = {
   face: 0.2, // m, the least gap between a road's edge and the drawn ground that gets a face
   lightBend: 0.3, // m, and
   lightFace: 0.8, // m, the same two for a map drawn light, whose ground is coarser
+  farBend: 1, // m, and
+  farFace: 2, // m, for the level that is drawn from afar
   faceShade: 0.8 // cut and fill faces: the ground's colour darkened by this factor
 }
 export const FACE_COLOUR = GROUND_COLOUR.map(c => Math.round(c * LEVEL.faceShade))
@@ -365,37 +394,53 @@ export const FACE_COLOUR = GROUND_COLOUR.map(c => Math.round(c * LEVEL.faceShade
 // The places every `spacing` metres at most along an edge, and which of them become points
 // of the line: as few as keep both the surface and the drawn ground within `bend` of the
 // straight line between two neighbouring ones. Decided from the edge alone, so every
-// stretch along the same edge gets the same points.
+// stretch along the same edge gets the same points. One edge after another is laid out in
+// the same lists: x and y, the surface's and the drawn ground's height, and what is kept.
+const EDGE = { x: null, y: null, s: null, g: null, kept: null, stack: null, room: 0 }
 function edgePoints (x0, y0, x1, y1, ground) {
   const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / LEVEL.spacing - 1e-9))
-  const xs = new Float64Array(n + 1)
-  const ys = new Float64Array(n + 1)
+  if (EDGE.room <= n) {
+    const room = EDGE.room = Math.max(64, 2 * n)
+    for (const key of ['x', 'y', 's', 'g']) EDGE[key] = new Float64Array(room)
+    EDGE.kept = new Uint8Array(room)
+    EDGE.stack = new Int32Array(2 * room)
+  }
+  const { x: xs, y: ys, s, g, kept, stack } = EDGE
   for (let k = 0; k <= n; k++) {
-    xs[k] = k === n ? x1 : x0 + k / n * (x1 - x0)
-    ys[k] = k === n ? y1 : y0 + k / n * (y1 - y0)
+    const x = xs[k] = k === n ? x1 : x0 + k / n * (x1 - x0)
+    const y = ys[k] = k === n ? y1 : y0 + k / n * (y1 - y0)
+    s[k] = ground.surfaceAt(x, y)
+    g[k] = ground.heightAt(x, y)
+    kept[k] = 0
   }
-  const kept = [n]
+  kept[n] = 1
+  const bend = ground.bend ?? LEVEL.bend
+  let top = 0
   if (n > 1) {
-    const s = xs.map((x, k) => ground.surfaceAt(x, ys[k]))
-    const g = xs.map((x, k) => ground.heightAt(x, ys[k]))
-    const stack = [[0, n]]
-    while (stack.length) {
-      const [a, b] = stack.pop()
-      let worst = ground.bend ?? LEVEL.bend
-      let at = 0
-      for (let k = a + 1; k < b; k++) {
-        const u = (k - a) / (b - a)
-        const off = Math.max(Math.abs(s[k] - s[a] - u * (s[b] - s[a])), Math.abs(g[k] - g[a] - u * (g[b] - g[a])))
-        if (off > worst) { worst = off; at = k }
-      }
-      if (at) {
-        kept.push(at)
-        stack.push([a, at], [at, b])
-      }
-    }
-    kept.sort((a, b) => a - b)
+    stack[top++] = 0
+    stack[top++] = n
   }
-  return { xs, ys, kept }
+  while (top) {
+    const b = stack[--top]
+    const a = stack[--top]
+    let worst = bend
+    let at = 0
+    const ds = s[b] - s[a]
+    const dg = g[b] - g[a]
+    for (let k = a + 1; k < b; k++) {
+      const u = (k - a) / (b - a)
+      const off = Math.max(Math.abs(s[k] - s[a] - u * ds), Math.abs(g[k] - g[a] - u * dg))
+      if (off > worst) { worst = off; at = k }
+    }
+    if (at) {
+      kept[at] = 1
+      stack[top++] = a
+      stack[top++] = at
+      stack[top++] = at
+      stack[top++] = b
+    }
+  }
+  return n
 }
 
 /**
@@ -409,61 +454,92 @@ function edgePoints (x0, y0, x1, y1, ground) {
 export function levelLine (xs, ys, ground, half) {
   const px = [xs[0]]
   const py = [ys[0]]
+  const hs = [ground.surfaceAt(xs[0], ys[0])]
+  const gs = [ground.heightAt(xs[0], ys[0])] // the drawn ground's height at every point
   const vertexAt = [0]
-  const between = [] // per piece between two points: the places in it that got none
+  // the places that became no points, x, y, their fraction of the piece between two points
+  // and the drawn ground's height there; per piece, where its own end
+  PLACES.length = 0
+  const ends = []
   for (let i = 0; i < xs.length - 1; i++) {
-    const { xs: ex, ys: ey, kept } = edgePoints(xs[i], ys[i], xs[i + 1], ys[i + 1], ground)
+    const n = edgePoints(xs[i], ys[i], xs[i + 1], ys[i + 1], ground)
     let from = 0
-    for (const k of kept) {
-      px.push(ex[k])
-      py.push(ey[k])
-      const places = []
-      for (let m = from + 1; m < k; m++) places.push([ex[m], ey[m], (m - from) / (k - from)])
-      between.push(places)
+    for (let k = 1; k <= n; k++) {
+      if (!EDGE.kept[k]) continue
+      px.push(EDGE.x[k])
+      py.push(EDGE.y[k])
+      hs.push(EDGE.s[k])
+      gs.push(EDGE.g[k])
+      for (let m = from + 1; m < k; m++) {
+        PLACES.push2(EDGE.x[m], EDGE.y[m])
+        PLACES.push2((m - from) / (k - from), EDGE.g[m])
+      }
+      ends.push(PLACES.length)
       from = k
     }
     vertexAt.push(px.length - 1)
   }
-  const hs = px.map((x, i) => ground.surfaceAt(x, py[i]))
   const m = miters(px, py)
-  const over = (x, y, h, ox, oy) => Math.max(0, ground.heightAt(x + ox, y + oy) - h, ground.heightAt(x, y) - h, ground.heightAt(x - ox, y - oy) - h)
-  const rise = px.map((x, i) => over(x, py[i], hs[i], m[i].x * m[i].scale * half, m[i].y * m[i].scale * half))
+  // how far the drawn ground, `g` high at the point itself, rises above a height `h`
+  const over = (x, y, g, h, ox, oy) => Math.max(0, ground.heightAt(x + ox, y + oy) - h, g - h, ground.heightAt(x - ox, y - oy) - h)
+  const count = px.length
+  const rise = new Array(count)
+  for (let i = 0; i < count; i++) rise[i] = over(px[i], py[i], gs[i], hs[i], m[i].x * m[i].scale * half, m[i].y * m[i].scale * half)
   // of a piece: the most at its ends and between them
-  const along = between.map((places, i) => {
-    const length = Math.hypot(px[i + 1] - px[i], py[i + 1] - py[i]) || 1
-    const ox = (py[i + 1] - py[i]) / length * half
-    const oy = (px[i] - px[i + 1]) / length * half
-    let most = Math.max(rise[i], rise[i + 1])
-    for (const [x, y, t] of places) most = Math.max(most, over(x, y, hs[i] + t * (hs[i + 1] - hs[i]), ox, oy))
-    return most
-  })
-  const pulls = rise.map((r, i) => Math.max(r, i > 0 ? along[i - 1] : 0, i < along.length ? along[i] : 0) + LEVEL.margin)
+  const places = PLACES.list
+  const pulls = new Array(count)
+  let before = 0
+  for (let i = 0, k = 0; i < count; i++) {
+    let along = 0
+    if (i < count - 1) {
+      const length = Math.hypot(px[i + 1] - px[i], py[i + 1] - py[i]) || 1
+      const ox = (py[i + 1] - py[i]) / length * half
+      const oy = (px[i] - px[i + 1]) / length * half
+      along = Math.max(rise[i], rise[i + 1])
+      for (; k < ends[i]; k += 4) along = Math.max(along, over(places[k], places[k + 1], places[k + 3], hs[i] + places[k + 2] * (hs[i + 1] - hs[i]), ox, oy))
+    }
+    pulls[i] = Math.max(rise[i], before, along) + LEVEL.margin
+    before = along
+  }
   return { xs: px, ys: py, hs, pulls, vertexAt }
 }
+const PLACES = new Grow(Float64Array, 1024)
 
-// Clip a polygon [[x, y], ...] to the half plane a·x + b·y + c >= 0.
-function clip (polygon, a, b, c) {
-  const out = []
-  for (let k = 0; k < polygon.length; k++) {
-    const p = polygon[k]
-    const q = polygon[(k + 1) % polygon.length]
-    const dp = a * p[0] + b * p[1] + c
-    const dq = a * q[0] + b * q[1] + c
-    if (dp >= 0) out.push(p)
+// Clip a polygon, `n` points x, y one after the other in `from`, to the half plane
+// a·x + b·y + c >= 0, into `to`; returns how many points it has left.
+function clip (from, n, to, a, b, c) {
+  if (!n) return 0
+  let out = 0
+  let px = from[0]
+  let py = from[1]
+  let dp = a * px + b * py + c
+  for (let k = 0; k < n; k++) {
+    const next = k + 1 < n ? 2 * k + 2 : 0
+    const qx = from[next]
+    const qy = from[next + 1]
+    const dq = a * qx + b * qy + c
+    if (dp >= 0) {
+      to[out++] = px
+      to[out++] = py
+    }
     if ((dp >= 0) !== (dq >= 0)) {
       const t = dp / (dp - dq)
-      out.push([p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])])
+      to[out++] = px + t * (qx - px)
+      to[out++] = py + t * (qy - py)
     }
+    px = qx
+    py = qy
+    dp = dq
   }
-  return out
+  return out / 2
 }
 
-function area2 (polygon) {
+// Twice the area of a polygon as `clip` takes it, with its sign.
+function area2 (polygon, n) {
   let s = 0
-  for (let k = 0; k < polygon.length; k++) {
-    const p = polygon[k]
-    const q = polygon[(k + 1) % polygon.length]
-    s += p[0] * q[1] - q[0] * p[1]
+  for (let k = 0; k < n; k++) {
+    const next = k + 1 < n ? 2 * k + 2 : 0
+    s += polygon[2 * k] * polygon[next + 1] - polygon[next] * polygon[2 * k + 1]
   }
   return s
 }
@@ -472,73 +548,132 @@ function area2 (polygon) {
  * A flat layer's triangles cut along the ground's squares and diagonals, every vertex on
  * the ground's surface. packed: { positions (x, up, -y), colours, index, cls? }. Returns
  * the same shape; each output triangle keeps its input triangle's colour (of its first
- * vertex) and class, and the triangles stay in their input order. Without `shaded` the
- * colours are left as they are, for a material that lights the ground itself. `from` and
+ * vertex) and class, and the triangles stay in their input order, but that a ground triangle
+ * covered by several of one colour in turn is one. Without `shaded` the
+ * colours are left as they are, for a material that lights the ground itself; 'kinds': they are
+ * kinds (paints.js), beside which the shade is put. `from` and
  * `to`: only those of its triangles, to be joined with the others (segments.js `joinPacked`).
  */
 export function cutToGround (packed, ground, shaded = true, from = 0, to = packed.index.length / 3) {
-  const positions = []
-  const colours = []
-  const index = []
-  const cls = []
+  const positions = new Grow(Float32Array, 1024)
+  const colours = new Grow(Uint8Array, 1024)
+  const index = new Grow(Uint32Array, 1024)
+  const cls = new Grow(Uint16Array)
   const s = ground.step
-  const x0 = ground.x0
-  const y0 = ground.y0
-  const lastI = ground.nx - 2
+  const { x0, y0, nx } = ground
+  const lastI = nx - 2
   const lastJ = ground.ny - 2
-  for (let t = from; t < to; t++) {
-    const ia = packed.index[3 * t]
-    const corners = [0, 1, 2].map(k => {
+  const whole = s * s // twice the area of a ground triangle
+  let klass = 0
+  let [red, green, blue] = [0, 0, 0]
+  const vertex = (x, y) => {
+    positions.push3(x, ground.heightAt(x, y), -y)
+    // flat layers are drawn unlit: the slope's shade is baked into their colour, the
+    // drawn ground's own at the point, so that it does not depend on how the layer's
+    // triangles were laid (a polygon in pieces is shaded as the whole polygon)
+    const shade = shaded ? ground.meshShadeAt(x, y) : 1
+    if (shaded === 'kinds') {
+      colours.push3(red, shadeByte(shade), blue)
+      return positions.length / 3 - 1
+    }
+    colours.push3(Math.min(255, Math.round(red * shade)), Math.min(255, Math.round(green * shade)), Math.min(255, Math.round(blue * shade)))
+    return positions.length / 3 - 1
+  }
+  // The triangles of one colour and class one after another: a ground triangle that they cover
+  // together is drawn whole, however the layer's own triangles divide it. They are cut twice,
+  // first to know how much of every ground triangle they cover and then to be written: the
+  // pieces of a whole forest take more memory than cutting them again takes time.
+  const covered = new Kept() // ground triangle -> how much of it is covered; DRAWN: drawn whole
+  const DRAWN = -1
+  const nodes = new Kept(-1) // node of the ground -> its vertex
+  const node = (i, j) => {
+    const n = nodes.at(j * nx + i)
+    if (nodes.values[n] < 0) nodes.values[n] = vertex(x0 + i * s, y0 + j * s)
+    return nodes.values[n]
+  }
+  // the pieces of a triangle one after another: the piece itself and a spare
+  let piece = new Float64Array(64)
+  let spare = new Float64Array(64)
+  const corners = new Float64Array(6)
+  const half = new Float64Array(64)
+  const cut = (n, a, b, c) => {
+    n = clip(piece, n, spare, a, b, c)
+    const kept = spare
+    spare = piece
+    piece = kept
+    return n
+  }
+  const cutTriangle = (t, write) => {
+    for (let k = 0; k < 3; k++) {
       const v = packed.index[3 * t + k]
-      return [packed.positions[3 * v], -packed.positions[3 * v + 2]]
-    })
-    const colour = [packed.colours[3 * ia], packed.colours[3 * ia + 1], packed.colours[3 * ia + 2]]
-    const klass = packed.cls ? packed.cls[t] : 0
-    const xs = corners.map(p => p[0])
-    const ys = corners.map(p => p[1])
-    const i0 = Math.max(0, Math.min(lastI, Math.floor((Math.min(...xs) - x0) / s)))
-    const i1 = Math.max(0, Math.min(lastI, Math.floor((Math.max(...xs) - x0) / s)))
-    const j0 = Math.max(0, Math.min(lastJ, Math.floor((Math.min(...ys) - y0) / s)))
-    const j1 = Math.max(0, Math.min(lastJ, Math.floor((Math.max(...ys) - y0) / s)))
+      corners[2 * k] = packed.positions[3 * v]
+      corners[2 * k + 1] = -packed.positions[3 * v + 2]
+    }
+    const i0 = Math.max(0, Math.min(lastI, Math.floor((Math.min(corners[0], corners[2], corners[4]) - x0) / s)))
+    const i1 = Math.max(0, Math.min(lastI, Math.floor((Math.max(corners[0], corners[2], corners[4]) - x0) / s)))
+    const j0 = Math.max(0, Math.min(lastJ, Math.floor((Math.min(corners[1], corners[3], corners[5]) - y0) / s)))
+    const j1 = Math.max(0, Math.min(lastJ, Math.floor((Math.max(corners[1], corners[3], corners[5]) - y0) / s)))
     for (let j = j0; j <= j1; j++) {
       for (let i = i0; i <= i1; i++) {
-        let piece = corners
+        let n = 3
+        for (let k = 0; k < 6; k++) piece[k] = corners[k]
         // the square's sides; at the mesh's edges the side is left open, so nothing is lost
         const west = x0 + i * s
         const south = y0 + j * s
-        if (i > 0) piece = clip(piece, 1, 0, -west)
-        if (i < lastI) piece = clip(piece, -1, 0, west + s)
-        if (j > 0 && piece.length) piece = clip(piece, 0, 1, -south)
-        if (j < lastJ && piece.length) piece = clip(piece, 0, -1, south + s)
-        if (piece.length < 3) continue
+        if (i > 0) n = cut(n, 1, 0, -west)
+        if (i < lastI) n = cut(n, -1, 0, west + s)
+        if (j > 0) n = cut(n, 0, 1, -south)
+        if (j < lastJ) n = cut(n, 0, -1, south + s)
+        if (n < 3) continue
         // the diagonal x - west = y - south splits the square into its two ground triangles
-        for (const sign of [1, -1]) {
-          const half = clip(piece, sign, -sign, sign * (south - west))
-          if (half.length < 3 || Math.abs(area2(half)) < 1e-9) continue
-          const base = positions.length / 3
-          for (const [x, y] of half) {
-            positions.push(x, ground.heightAt(x, y), -y)
-            // flat layers are drawn unlit: the slope's shade is baked into their colour, the
-            // drawn ground's own at the point, so that it does not depend on how the layer's
-            // triangles were laid (a polygon in pieces is shaded as the whole polygon)
-            const shade = shaded ? ground.meshShadeAt(x, y) : 1
-            colours.push(Math.min(255, Math.round(colour[0] * shade)), Math.min(255, Math.round(colour[1] * shade)), Math.min(255, Math.round(colour[2] * shade)))
-          }
-          for (let k = 1; k < half.length - 1; k++) {
-            index.push(base, base + k, base + k + 1)
-            cls.push(klass)
-          }
+        for (let sign = 1; sign >= -1; sign -= 2) {
+          const m = clip(piece, n, half, sign, -sign, sign * (south - west))
+          const area = m < 3 ? 0 : Math.abs(area2(half, m))
+          if (area < 1e-9) continue
+          const place = covered.at(2 * (j * nx + i) + (sign < 0 ? 1 : 0))
+          if (write) writePiece(i, j, sign, m, place)
+          else covered.values[place] += area
         }
       }
     }
   }
-  return {
-    positions: new Float32Array(positions),
-    colours: new Uint8Array(colours),
-    index: new Uint32Array(index),
-    cls: new Uint16Array(cls),
-    triangles: index.length / 3
+  const writePiece = (i, j, sign, m, place) => {
+    const much = covered.values[place]
+    if (much === DRAWN) return
+    if (Math.abs(much - whole) <= 1e-7 * whole) {
+      covered.values[place] = DRAWN
+      const a = node(i, j)
+      const b = sign < 0 ? node(i + 1, j + 1) : node(i + 1, j)
+      index.push3(a, b, sign < 0 ? node(i, j + 1) : node(i + 1, j + 1))
+      cls.push(klass)
+      return
+    }
+    const base = positions.length / 3
+    for (let k = 0; k < m; k++) vertex(half[2 * k], half[2 * k + 1])
+    for (let k = 1; k < m - 1; k++) {
+      index.push3(base, base + k, base + k + 1)
+      cls.push(klass)
+    }
   }
+  const kindOf = t => (packed.cls ? packed.cls[t] : 0)
+  for (let t = from; t < to;) {
+    const first = 3 * packed.index[3 * t]
+    red = packed.colours[first]
+    green = packed.colours[first + 1]
+    blue = packed.colours[first + 2]
+    klass = kindOf(t)
+    let end = t
+    for (; end < to && kindOf(end) === klass; end++) {
+      const own = 3 * packed.index[3 * end]
+      if (packed.colours[own] !== red || packed.colours[own + 1] !== green || packed.colours[own + 2] !== blue) break
+      cutTriangle(end, false)
+    }
+    for (; t < end; t++) cutTriangle(t, true)
+    covered.clear()
+    nodes.clear()
+  }
+  const triangles = index.length / 3
+  return { positions: positions.take(), colours: colours.take(), index: index.take(), cls: cls.take(), triangles }
 }
 
 /** Every vertex lifted by the ground's height under it (walls standing on the ground). */
@@ -551,9 +686,9 @@ export function liftToGround (packed, ground) {
 }
 
 /** Per feature of a building layer, the lowest ground height under its vertices (m). */
-export function buildingBases (layer, unit, ground) {
+export function buildingBases (layer, unit, ground, features = Array.from({ length: layer.featureCount }, (_, f) => f)) {
   const out = new Float64Array(layer.featureCount)
-  for (let f = 0; f < layer.featureCount; f++) {
+  for (const f of features) {
     let low = Infinity
     for (let v = layer.vertexOffsets[layer.partOffsets[f]]; v < layer.vertexOffsets[layer.partOffsets[f + 1]]; v++) {
       low = Math.min(low, ground.heightAt(layer.x[v] * unit, layer.y[v] * unit))

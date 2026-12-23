@@ -200,29 +200,69 @@ export function tidy (field, w, h, level, least, gap, off) {
   return field
 }
 
-/**
- * How open the water is around every place, from 0 on land over a half at a straight shore to
- * 255 in the middle of a wide water: the share of water within some 200 m, over cells of about
- * 16 m. `wet`: 1 per cell of `raster` that is water. Returns { pixels, w, h, cell, x0, y0 }.
- */
-export function openWater (wet, raster) {
-  const n = Math.max(1, Math.round(16 / raster.cell))
-  const w = Math.ceil(raster.w / n)
-  const h = Math.ceil(raster.h / n)
-  const share = new Float32Array(w * h)
-  const inside = new Float32Array(w * h)
-  for (let j = 0, k = 0; j < raster.h; j++) {
-    for (let c = Math.floor(j / n) * w, i = 0; i < raster.w; c++) {
-      const end = Math.min(raster.w, i + n)
-      let sum = 0
-      inside[c] += end - i
-      for (; i < end; i++, k++) sum += wet[k]
-      share[c] += sum
-    }
+/** The parts of a map, in squares of some 80 m, where something is that others may lie beside: what
+ * lies beside none of it need not be looked at. Boxes in metres. */
+export class Squares {
+  constructor ([west, south, east, north], size = 80) {
+    Object.assign(this, { west, south, size, w: Math.max(1, Math.ceil((east - west) / size)), h: Math.max(1, Math.ceil((north - south) / size)) })
+    this.there = new Uint8Array(this.w * this.h)
   }
-  blur(share, w, h, 5, 2)
-  blur(inside, w, h, 5, 2)
-  return { pixels: Uint8Array.from(share, (v, k) => Math.round(255 * v / inside[k])), w, h, cell: raster.cell * n, x0: raster.x0, y0: raster.y0 }
+
+  /** The box of some vertices of a layer, or `false` for none of them: [x1, y1, x2, y2]. */
+  static box (layer, from, to, unit) {
+    let [x1, y1, x2, y2] = [Infinity, Infinity, -Infinity, -Infinity]
+    for (let v = from; v < to; v++) {
+      const [x, y] = [layer.x[v], layer.y[v]]
+      if (x < x1) x1 = x
+      if (x > x2) x2 = x
+      if (y < y1) y1 = y
+      if (y > y2) y2 = y
+    }
+    return [x1 * unit, y1 * unit, x2 * unit, y2 * unit]
+  }
+
+  /** Something lies in this box. */
+  add ([x1, y1, x2, y2]) { this.#over(x1, y1, x2, y2, true) }
+
+  /** Whether something may lie within `more` metres of this box. */
+  beside ([x1, y1, x2, y2], more = 0) { return this.#over(x1 - more, y1 - more, x2 + more, y2 + more, false) }
+
+  /** The same for feature f of a layer: asked of every house and road of a city, so without a box. */
+  besideFeature (layer, f, unit, more = 0) {
+    const { x, y, vertexOffsets, partOffsets } = layer
+    const to = vertexOffsets[partOffsets[f + 1]]
+    let v = vertexOffsets[partOffsets[f]]
+    let [x1, y1] = [x[v], y[v]]
+    let [x2, y2] = [x1, y1]
+    for (v++; v < to; v++) {
+      const [a, b] = [x[v], y[v]]
+      if (a < x1) x1 = a
+      else if (a > x2) x2 = a
+      if (b < y1) y1 = b
+      else if (b > y2) y2 = b
+    }
+    return this.#over(x1 * unit - more, y1 * unit - more, x2 * unit + more, y2 * unit + more, false)
+  }
+
+  /** Whether something may lie within `more` metres of a piece of a line. */
+  besideLine (x1, y1, x2, y2, more) {
+    return this.#over(Math.min(x1, x2) - more, Math.min(y1, y2) - more, Math.max(x1, x2) + more, Math.max(y1, y2) + more, false)
+  }
+
+  #over (x1, y1, x2, y2, mark) {
+    const { west, south, size, w, h, there } = this
+    const i0 = Math.max(0, Math.min(w - 1, Math.floor((x1 - west) / size)))
+    const i1 = Math.max(0, Math.min(w - 1, Math.floor((x2 - west) / size)))
+    const j0 = Math.max(0, Math.min(h - 1, Math.floor((y1 - south) / size)))
+    const j1 = Math.max(0, Math.min(h - 1, Math.floor((y2 - south) / size)))
+    for (let j = j0; j <= j1; j++) {
+      for (let k = j * w + i0, end = j * w + i1; k <= end; k++) {
+        if (mark) there[k] = 1
+        else if (there[k]) return true
+      }
+    }
+    return false
+  }
 }
 
 /**
@@ -252,14 +292,18 @@ export const SHORE_WATER = 51
 export const SHORE_STEPS = 4
 
 /**
- * How far every cell lies from the nearest shore of the given water polygons, as bytes
- * (0: SHORE_LAND metres or more on land, the most: SHORE_WATER metres or more out), exact at the
- * centres of the cells. Water polygons that touch share no shore, and the edges along the
- * map's own cut are none either.
+ * How far every cell lies from the nearest shore of the given water polygons: { wet, far }, 1 for a
+ * cell that is water and the metres in fifths, 255 for more than `reach`, exact at the centres of the
+ * cells; `shoreAt` reads them. Water polygons that touch share no shore, and the edges along the
+ * map's own cut are none either. Of a band of a raster only its rows are worked out, and with
+ * `matters` (Squares) only what lies in them.
  */
-export function shoreField (layer, unit, raster, extent) {
+export function shoreField (layer, unit, raster, extent, reach = SHORE_WATER, matters = null) {
   const wet = new Uint8Array(raster.length)
-  for (let f = 0; f < layer.featureCount; f++) raster.scan(layer, f, unit, (a, b) => wet.fill(1, a, b))
+  // of a band of the grid also the rows from which a shore reaches into it
+  const around = Math.ceil((reach + 2 * raster.cell) / raster.cell)
+  const wide = raster.band(raster.low - around, raster.high + around)
+  for (let f = 0; f < layer.featureCount; f++) if (!matters || matters.besideFeature(layer, f, unit, reach + 2 * raster.cell)) wide.scan(layer, f, unit, (a, b) => wet.fill(1, a, b))
   const far = new Uint8Array(raster.length).fill(255)
   const touch = (cell, d) => {
     const v = Math.min(255, Math.round(d * 5))
@@ -292,15 +336,17 @@ export function shoreField (layer, unit, raster, extent) {
         const mx = x1 + (x2 - x1) * t
         const my = y1 + (y2 - y1) * t
         if (mx - west < 1 || my - south < 1 || east - mx < 1 || north - my < 1) continue
+        // too far from the band to reach into it
+        const row = (my - raster.y0) / raster.cell
+        if (row < raster.low - around || row > raster.high + 1 + around) continue
+        if (matters && !matters.besideLine(mx, my, mx, my, reach + 12)) continue
         if (isWet(mx + nx, my + ny) && isWet(mx - nx, my - ny)) continue
-        raster.near(x1 + (x2 - x1) * k / pieces, y1 + (y2 - y1) * k / pieces, x1 + (x2 - x1) * (k + 1) / pieces, y1 + (y2 - y1) * (k + 1) / pieces, SHORE_WATER, touch, skip)
+        raster.near(x1 + (x2 - x1) * k / pieces, y1 + (y2 - y1) * k / pieces, x1 + (x2 - x1) * (k + 1) / pieces, y1 + (y2 - y1) * (k + 1) / pieces, reach, touch, skip)
       }
     }
   }
-  for (let k = 0; k < far.length; k++) {
-    const d = far[k] / 5
-    const signed = wet[k] ? d : -d
-    far[k] = Math.max(0, Math.min(255, Math.round((signed + SHORE_LAND) * SHORE_STEPS)))
-  }
-  return { field: far, wet }
+  return { wet, far }
 }
+
+/** How far cell k lies from the shore, as bytes: 0 for SHORE_LAND metres or more on land. */
+export const shoreAt = ({ wet, far }, k) => Math.max(0, Math.min(255, Math.round(((wet[k] ? far[k] : -far[k]) / 5 + SHORE_LAND) * SHORE_STEPS)))

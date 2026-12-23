@@ -2,9 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { Pool } from './pool.js'
-import { handOver, pass, receive, lookNeeds, packLayer, planSteps, unpackLayer } from './prepare.js'
+import { STRIDE } from './visibility.js'
+import { FAR, handOver, pass, receive, lookNeeds, packLayer, planSteps, unpackLayer } from './prepare.js'
 import { openCity, readCity } from './reader.js'
-import { smallSeen } from './small.js'
 import { openTerrain } from './terrain.js'
 import { fileOrigin } from './tiles.js'
 
@@ -46,9 +46,19 @@ for (const style of [null, 'natural', 'model']) {
       const ground = name === 'full' ? golden(name, 'terrain') : null
       const [one, many] = [await results(golden(name), 1, look, ground), await results(golden(name), 4, look, ground)]
       assert.ok(Object.values(one).some(value => value?.triangles > 0))
-      assert.deepEqual(many, one)
+      // the walls and roofs of buildings stand in the order of the parts, which changes no picture
+      assert.deepEqual(unordered(many), unordered(one))
     }
   })
+}
+function unordered (results) {
+  return Object.fromEntries(Object.entries(results).map(([name, value]) => {
+    if (!value?.tops) return [name, value]
+    const triangles = Array.from({ length: value.index.length / 3 }, (_, k) => value.index.slice(3 * k, 3 * k + 3).join())
+    const { sides, tops, ...rest } = value
+    const count = x => { let n = 0; for (let i = 0; i < x.batch.runs.length; i += STRIDE) n += x.batch.runs[i + 7] - x.batch.runs[i + 6]; return n }
+    return [name, { ...rest, ...(sides && { walls: value.walls.slice().sort(), sides: [sides.box, count(sides)] }), index: triangles.sort(), tops: [tops.box, count(tops)] }]
+  }))
 }
 
 test('the squares of a forest are named, so that its trees are found', async () => {
@@ -57,20 +67,31 @@ test('the squares of a forest are named, so that its trees are found', async () 
   for (const square of site.squares) assert.match(square, /^-?\d+,-?\d+$/)
 })
 
-test('drawn light, the small houses are apart and none is lost', async () => {
+test('the small houses are apart and none is lost, and every wall is there once', async () => {
   const buffer = golden('full')
   const ground = golden('full', 'terrain')
-  const count = async light => {
-    const held = new Pool({ here: true }).open({ ...taskOf(buffer, 2, ground), nodes: 100, light }, { 'city:0': buffer, 'terrain:0': ground })
-    const names = lookNeeds(held.plan, { style: null }).filter(name => name.startsWith('plain/buildings'))
-    await held.want(names)
-    return names.map(name => held.get(name).triangles)
-  }
-  const [all] = await count(false)
-  const [large, small] = await count(true)
-  assert.ok(all > 0)
-  assert.equal(large + small, all)
-  assert.ok(!smallSeen(17000, 1600) && smallSeen(2000, 1600))
+  const held = new Pool({ here: true }).open({ ...taskOf(buffer, 2, ground), nodes: 100 }, { 'city:0': buffer, 'terrain:0': ground })
+  const names = lookNeeds(held.plan, { style: null }).filter(name => name.startsWith('city/buildings'))
+  await held.want(names)
+  assert.equal(names.length, 2)
+  const city = await readCity(buffer)
+  const layer = city.layers.find(l => l.name === 'buildings')
+  const { buildingGeometry } = await import('./mesh.js')
+  const all = buildingGeometry(layer, Array.from({ length: layer.featureCount }, (_, f) => f), city.header.unit_m)
+  assert.equal(names.reduce((n, name) => n + held.get(name).triangles, 0), all.triangles)
+})
+
+test('the simpler level holds less and says how far it lies from the full one', async () => {
+  const buffer = golden('full')
+  const ground = golden('full', 'terrain')
+  const held = new Pool({ here: true }).open({ ...taskOf(buffer, 2, ground), terrainStep: 2, nodes: 100, far: true }, { 'city:0': buffer, 'terrain:0': ground })
+  const names = lookNeeds(held.plan, { style: 'natural', levels: ['', FAR] })
+  assert.ok(names.includes('city/ground' + FAR) && names.includes('city/segments' + FAR))
+  await held.want(names)
+  assert.ok(held.get('surface' + FAR).measure.errors.every(v => v >= 1))
+  assert.ok(held.get('city/ground' + FAR).triangles < held.get('city/ground').triangles)
+  // without it nothing is named after it
+  assert.ok(!lookNeeds(held.plan, { style: 'natural' }).some(name => name.endsWith(FAR)))
 })
 
 test('what many threads read goes as a Blob and comes back the same', async () => {
@@ -130,4 +151,21 @@ test('a step that fails is told to all who wait, and to who asks later', async (
   const names = [...held.plan.steps.keys()].filter(name => name.startsWith('layer:'))
   await assert.rejects(held.want(names))
   await assert.rejects(held.want(['natural/noise']))
+})
+
+test('every step names all that it reads, at both levels and in every look', async () => {
+  const buffer = golden('full')
+  const ground = golden('full', 'terrain')
+  const held = new Pool({ here: true }).open({ ...taskOf(buffer, 2, ground), terrainStep: 2, nodes: 100, far: true }, { 'city:0': buffer, 'terrain:0': ground })
+  // each step alone, in a runner that holds only what it names
+  const { StepRunner } = await import('./prepare.js')
+  const task = { ...taskOf(buffer, 2, ground), terrainStep: 2, nodes: 100, far: true }
+  for (const [name, step] of held.plan.steps) {
+    if (step.once) continue
+    await held.want(step.after.filter(read => !held.plan.steps.get(held.plan.giver.get(read))?.once))
+    if (!step.after.every(read => held.has(read))) continue
+    const runner = new StepRunner(task)
+    runner.give(Object.fromEntries(step.after.map(read => [read, structuredClone(held.get(read))])))
+    await runner.run(name)
+  }
 })

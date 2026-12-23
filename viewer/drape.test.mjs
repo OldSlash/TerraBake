@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { Ground, cutToGround, liftToGround, buildingBases, segmentBases, levelLine, mergeTerrainTiles, terrainBorderProblem, groundAnchors, LEVEL, FACE_COLOUR } from './drape.js'
 import { segmentGeometry, edgeStates } from './segments.js'
 import { buildingGeometry } from './mesh.js'
+import { corners } from './blocks-corners.mjs'
 
 // lines with their ground anchors, which the bake's tests read too
 const LINES = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'testdata', 'anchors', 'lines.json'), 'utf8')).lines
@@ -152,7 +153,7 @@ test('building on a slope stands at the lowest ground under it', () => {
   const layer = layerOf([[[110, 50], [130, 50], [130, 70], [110, 70]]], { height_dm: [100] })
   const bases = buildingBases(layer, 0.1, ground)
   assert.ok(Math.abs(bases[0] - 5) < 1e-4) // ground at x = 110 is 5 m, at x = 130 15 m
-  const mesh = buildingGeometry(layer, [0], 0.1, 'default', bases)
+  const mesh = corners(buildingGeometry(layer, [0], 0.1, bases))
   const ups = []
   for (let v = 1; v < mesh.positions.length; v += 3) ups.push(mesh.positions[v])
   assert.ok(Math.abs(Math.min(...ups) - 5) < 1e-4)

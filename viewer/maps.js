@@ -454,3 +454,35 @@ export function showBack (params, motion) {
     else leave()
   })
 }
+
+/**
+ * What stands over the map while another look of it is made: the map before out of focus, and the
+ * name of the look with a line that fills. { show(name), progress(share from 0 to 1), hide() }; shown
+ * again before it is gone, it goes on with the new name.
+ */
+export function lookVeil () {
+  let node = null
+  let parts = null
+  return {
+    show (name) {
+      if (!node?.isConnected || node.classList.contains('gone')) {
+        node?.remove()
+        parts = { title: el('strong'), line: el('i') }
+        node = el('div', { id: 'veil', role: 'status' }, el('div', { class: 'backdrop-text' }, parts.title, el('div', { class: 'backdrop-line' }, parts.line)))
+        document.body.append(node)
+      }
+      parts.title.textContent = name
+      this.progress(0)
+    },
+    progress (share) {
+      if (node) parts.line.style.transform = `scaleX(${Math.min(1, Math.max(0.04, share))})`
+    },
+    hide () {
+      if (!node || node.classList.contains('gone')) return
+      const old = node
+      this.progress(1)
+      old.classList.add('gone')
+      setTimeout(() => old.remove(), 300)
+    }
+  }
+}

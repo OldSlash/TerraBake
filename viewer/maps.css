@@ -1,6 +1,6 @@
 /* The bar over the maps and the bake panel, the page of maps, and what stands there while a
    map loads. The colours are the bake panel's. */
-.top-bar, #maps, #backdrop {
+.top-bar, #maps, #backdrop, #veil {
   --ink: #172d3c; --sub: #526776; --line: #dbe4e8; --accent: #076f63;
   color: var(--ink); font: 14px/1.48 "Segoe UI", system-ui, sans-serif; box-sizing: border-box;
 }
@@ -91,6 +91,13 @@
 .backdrop-text span { color: var(--sub); font-size: 13px }
 .backdrop-line { height: 3px; margin: 9px 0 7px; overflow: hidden; border-radius: 2px; background: #dce7ea }
 .backdrop-line i { display: block; height: 100%; background: var(--accent); transform: scaleX(.02); transform-origin: left; transition: transform .3s }
+/* over the map while another look of it is made, below the bar */
+#veil { position: fixed; inset: 0; z-index: 2; pointer-events: none; -webkit-backdrop-filter: blur(9px) saturate(.92) brightness(1.03); backdrop-filter: blur(9px) saturate(.92) brightness(1.03); transition: opacity .25s; animation: veil .1s ease-out }
+#veil.gone { opacity: 0 }
+#veil .backdrop-text { top: 50%; bottom: auto; translate: -50% -50%; width: min(240px, calc(100% - 48px)); text-align: center }
+#veil .backdrop-line { height: 5px; margin: 11px 0 3px; border-radius: 3px }
+#veil .backdrop-line i { border-radius: 3px; transition-duration: .15s }
+@keyframes veil { from { opacity: 0 } to { opacity: 1 } }
 
 @keyframes breathe { from { opacity: 1 } to { opacity: .35 } }
 @keyframes appear { from { opacity: 0 } }
@@ -103,5 +110,5 @@
   #entries { gap: 24px }
 }
 @media (prefers-reduced-motion: reduce) {
-  #maps *, #maps *::before, #backdrop, #backdrop * { animation: none !important; transition: none !important }
+  #maps *, #maps *::before, #backdrop, #backdrop *, #veil, #veil * { animation: none !important; transition: none !important }
 }

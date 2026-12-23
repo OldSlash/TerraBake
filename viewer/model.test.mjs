@@ -3,20 +3,21 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from './vendor/three/three.module.js'
-import { Raster, blur, openWater, shoreField, softCover, tidy, SHORE_LAND, SHORE_STEPS, SHORE_WATER } from './raster.js'
-import { linear, paintTable, repaint, buildingPaint, isShaft, PARK, LAND, ROADS } from './model-paint.js'
+import { Raster, Squares, blur, shoreAt, shoreField, softCover, tidy, SHORE_LAND, SHORE_STEPS, SHORE_WATER } from './raster.js'
+import { linear, modelHouses, paintTable, repaint, PARK, LAND, ROADS } from './model-paint.js'
 import { CELL_M, CONIFER, LEADER, TreeField, crownCells, forestCrowns, forestShare, mappedCrowns, swell } from './model-trees.js'
 import { SUN, ModelLighting, haze, hazeAll, modelRange, rockPixels, terrainPixels } from './model.js'
-import { crownPart, isMountain, joinCrowns, modelBuildingPart, modelLand, modelRoadWidth, plinthData, shoreFields } from './model-fields.js'
-import { BAY_STEPS, CUTS, EDGE_STEPS, ROOF, cutOf, modelBuildings, ringBays } from './model-buildings.js'
+import { crownPart, isMountain, joinCrowns, kerbEdges, modelLand, modelRoadWidth, plinthData, shoreEdges, waterFor } from './model-fields.js'
+import { CUTS, modelRoofs } from './model-buildings.js'
 import { parseParams, toolDefault, ParamError } from './params.js'
 import { buildingGeometry } from './mesh.js'
-import { combineParts } from './visibility.js'
+import { corners } from './blocks-corners.mjs'
+import { EDGE_STEPS, PointReader, blockMeshes, cityOf, joinBlocks, joinRoofs } from './blocks.js'
 import { batchTiles } from './assembly.js'
 import { PARK_COLOUR } from './green.js'
 import { LAND_USE_COLOURS } from './landuse.js'
 import { ROAD_CLASSES } from './reader.js'
-import { segmentStyle, bridgeTint } from './segments.js'
+import { segmentStyle, bridgeTint, halfWidth } from './segments.js'
 
 // a polygon layer: features of parts of [x, y] points
 function polygons (features, columns = {}) {
@@ -87,8 +88,9 @@ test('the shore field: metres out on the water, none between touching waters or 
   const extent = [0, 0, 200, 200]
   const r = new Raster(extent, 2.5)
   // two water areas that touch at x = 100 and reach the north, south and east cuts
-  const { field, wet } = shoreField(polygons([[square(500, 0, 1000, 2000)], [square(1000, 0, 2000, 2000)]]), 0.1, r, extent)
-  const metres = (x, y) => field[r.at(x, y)] / SHORE_STEPS - SHORE_LAND
+  const shore = shoreField(polygons([[square(500, 0, 1000, 2000)], [square(1000, 0, 2000, 2000)]]), 0.1, r, extent)
+  const { wet } = shore
+  const metres = (x, y) => shoreAt(shore, r.at(x, y)) / SHORE_STEPS - SHORE_LAND
   assert.equal(wet[r.at(60, 100)], 1)
   assert.equal(wet[r.at(40, 100)], 0)
   assert.ok(Math.abs(metres(71.25, 101) - 21.25) < 0.3)
@@ -122,47 +124,35 @@ test('repainting takes known colours from the table and leaves the others', () =
   assert.deepEqual([...data.colours], [...linear(PARK), 1, 2, 3, ...linear(PARK)])
 })
 
-test('a building keeps its colours; large and high ones never take a clay roof', () => {
-  assert.deepEqual(buildingPaint(1234, -567, 9, 0, 12), buildingPaint(1234, -567, 9, 0, 12))
-  const clay = c => c[0] > 1.7 * c[2]
-  let small = 0
-  for (let k = 0; k < 2000; k++) {
-    if (clay(buildingPaint(k * 137, k * 91, 8, 0, 12).roof)) small++
-    assert.ok(!clay(buildingPaint(k * 137, k * 91, 8, 0, 60).roof))
-    assert.ok(!clay(buildingPaint(k * 137, k * 91, 90, 0, 12).roof))
+test('the shader is told of every house of the look: whole tables, a width for every cut', () => {
+  const { house, bays, key } = modelHouses()
+  assert.equal(key, 'model')
+  assert.deepEqual(bays, CUTS.map(cut => cut.bay))
+  assert.ok(!/undefined|NaN/.test(house))
+  assert.ok(/uvec4 houseLook\(ivec2 at, uint height, uint flags\)/.test(house))
+  // a table holds as many colours as it says, each of three bytes
+  let tables = 0
+  for (const [, count, list] of house.matchAll(/const vec3 \w+\[(\d+)\] = vec3\[\]\((.*)\);/g)) {
+    const colours = [...list.matchAll(/vec3\(([\d.]+),([\d.]+),([\d.]+)\)/g)]
+    assert.equal(colours.length, Number(count))
+    assert.ok(colours.every(([, ...c]) => c.every(v => Number(v) >= 0 && Number(v) <= 255)))
+    tables++
   }
-  assert.ok(small > 200 && small < 700, `${small} clay roofs of 2000`)
+  assert.equal(tables, 4)
+  // the boards of a use lie one after another in theirs
+  const uses = [...house.match(/uvec2 uses\[16\] = uvec2\[\]\((.*)\);/)[1].matchAll(/uvec2\((\d+)u, (\d+)u\)/g)].map(m => [Number(m[1]), Number(m[2])])
+  assert.equal(uses.length, 16)
+  uses.reduce((next, [from, count]) => { assert.equal(from, next); return from + count }, 0)
+  assert.equal(uses[1][1], 0, 'housing has none')
+  assert.ok([2, 3, 4, 5, 6, 7].every(kind => uses[kind][1] > 0))
 })
 
-test('a long low roof over a platform keeps to the tone of the ground', () => {
-  const light = c => c[0] + c[1] + c[2]
-  const shed = buildingPaint(5, 6, 6, 0, 200, 1500)
-  assert.deepEqual(shed, buildingPaint(700, 90, 6, 2, 200, 1500))
-  assert.ok(light(shed.roof) < light(buildingPaint(5, 6, 6, 0, 200, 20000).roof))
-  assert.notDeepEqual(buildingPaint(5, 6, 40, 0, 200, 1500), shed)
-})
-
-test('about half of the buildings of a known use take a board of their own, housing none', () => {
-  const other = kind => {
-    let n = 0
-    for (let k = 0; k < 1000; k++) if (String(buildingPaint(k * 137, k * 91, 40, kind, 50).wall) !== String(buildingPaint(k * 137, k * 91, 40, 0, 50).wall)) n++
-    return n / 1000
-  }
-  assert.equal(other(1), 0)
-  for (const kind of [2, 3, 4, 5, 6, 7]) assert.ok(other(kind) > 0.4 && other(kind) < 0.6, `kind ${kind}`)
-})
-
-test('open water: none on land, about a half at a straight shore, all in the middle, the map edge no shore', () => {
-  const r = new Raster([0, 0, 3200, 3200], 4)
-  const wet = new Uint8Array(r.length)
-  for (let k = 0; k < wet.length; k++) if (k % r.w >= r.w / 2) wet[k] = 1
-  const o = openWater(wet, r)
-  assert.equal(o.cell, 16)
-  const at = x => o.pixels[Math.floor(1600 / o.cell) * o.w + Math.floor(x / o.cell)]
-  assert.equal(at(800), 0)
-  assert.ok(Math.abs(at(1600) - 128) < 16)
-  assert.equal(at(2400), 255)
-  assert.equal(at(3190), 255)
+test('squares tell what lies beside something, and what beside nothing', () => {
+  const s = new Squares([0, 0, 1000, 1000])
+  s.add([100, 100, 120, 110])
+  assert.ok(s.beside([90, 90, 95, 95]) && s.beside([220, 100, 230, 110], 70))
+  assert.ok(!s.beside([400, 400, 900, 900]) && !s.beside([220, 100, 230, 110], 5))
+  assert.deepEqual(Squares.box({ x: [0, 50, 20], y: [10, 0, 90] }, 0, 3, 0.1), [0, 0, 5, 9])
 })
 
 test('a soft cover: whole inside, a half on a straight edge, corners cut, the map edge no outline', () => {
@@ -324,14 +314,6 @@ test('the bounds of bare rock move up with the climb of the land', () => {
   assert.ok(middle(0) > 128 && middle(1270) < 128)
 })
 
-test('a tower of a bridge is a shaft, a slim house on land is not', () => {
-  assert.equal(isShaft(31.3, 40, true), true)
-  assert.equal(isShaft(31.3, 40, false), false)
-  assert.equal(isShaft(90, 100, false), true)
-  assert.equal(isShaft(8, 40, true), false)
-  assert.equal(isShaft(90, 900, true), false)
-})
-
 test('a cliff too small to be a shape of its own stays green', () => {
   const cliff = n => rockPixels(flatSurface(120, 120, 20, (i, j) => 1950 + (Math.abs(j - 60) < n ? Math.max(0, Math.min(n, i - 60)) * 30 : 0)))
   assert.ok(cliff(3).every(v => v <= 128))
@@ -359,80 +341,65 @@ test('?style=model turns the view tools on, each still off by its own parameter'
 })
 
 const block = (rings, columns = {}) => Object.assign(polygons([rings], columns), { roles: rings.map((_, k) => (k ? 1 : 0)) })
-const painted = (kind = 0, area = 100) => () => ({ wall: [1, 2, 3], roof: [4, 5, 6], kind, area, seed: 7, narrow: false })
+const triangle = ({ positions }, index, k) => [0, 1, 2].map(n => { const v = index[3 * k + n]; return [positions[3 * v], -positions[3 * v + 2]] })
+const areaOf = ([a, b, c]) => Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])) / 2
 
-test('a building of the look: its walls carry heights and bays, its roof the way to its edges', () => {
-  // 10 m by 20 m, 12 m high, 3 m above the ground
-  const layer = block([square(0, 0, 100, 200)], { height_dm: [120], min_height_dm: [30] })
-  const plain = buildingGeometry(layer, [0], 0.1, 'default', [50])
-  const data = modelBuildings(layer, [0], 0.1, [50], painted(0, 200))
-  assert.equal(data.triangles, plain.triangles)
-  assert.equal(data.colours.length, data.positions.length / 3 * 4)
-  assert.equal(data.rises.length, data.positions.length / 3 * 4)
-  const row = v => [...data.rises.subarray(4 * v, 4 * v + 4)]
-  assert.deepEqual(row(0).slice(0, 2), [30, 90])
-  assert.deepEqual(row(1).slice(0, 2), [120, 0])
-  // the walls close on a second pair of vertices, whole bays counted all along
-  const bays = Array.from({ length: 5 }, (_, i) => row(2 * i)[2] / BAY_STEPS)
-  assert.ok(bays.every(Number.isInteger))
-  assert.equal(bays[4], 2 * bays[1] + 2 * (bays[2] - bays[1]))
-  assert.deepEqual([...data.positions.subarray(0, 6)], [...data.positions.subarray(24, 30)])
-  // the roof: four corners, each on two edges and 10 m and 20 m off the others
-  assert.deepEqual(Array.from({ length: 4 }, (_, k) => row(10 + k).map(d => d / EDGE_STEPS)), [[0, 10, 20, 0], [0, 0, 20, 10], [20, 0, 0, 10], [20, 10, 0, 0]])
-  assert.equal(data.colours[4 * 10 + 3] & 31, ROOF.low)
-  assert.ok(data.colours[3] < 16)
-  const two = combineParts([data, data])
-  assert.deepEqual([...two.rises], [...data.rises, ...data.rises])
-  assert.deepEqual([...two.colours], [...data.colours, ...data.colours])
-  assert.equal(two.index[data.index.length], data.positions.length / 3)
-})
-
-test('a roof of many corners: no point lies past an edge it is measured from, holes included', () => {
-  const layer = block([[[0, 0], [300, 0], [300, 100], [100, 100], [100, 300], [0, 300]], [[30, 30], [30, 60], [60, 60], [60, 30]]], { height_dm: [80] })
-  const plain = buildingGeometry(layer, [0], 0.1)
-  const data = modelBuildings(layer, [0], 0.1, null, painted(0, 200))
-  assert.equal(data.triangles, plain.triangles)
-  const area = d => { let a = 0; for (let k = 0; k < d.index.length; k += 3) { const [p, q, r] = [0, 1, 2].map(n => 3 * d.index[k + n]); const x = d.positions; a += Math.abs((x[q] - x[p]) * (x[r + 2] - x[p + 2]) - (x[r] - x[p]) * (x[q + 2] - x[p + 2])) / 2 } return a }
-  assert.ok(Math.abs(area(data) - 491) < 0.01)
-  const large = modelBuildings(layer, [0], 0.1, null, painted(0, 500))
-  assert.equal(large.colours.at(-1) & 31, ROOF.seams)
-})
-
-test('bays are whole at every corner; a round tower is one wall', () => {
-  const p = (x, y) => ({ x, y })
-  const { from, at } = ringBays([p(5, 0), p(10, 0), p(10, 7), p(0, 7), p(0, 0)], 3)
-  assert.equal(from, 1)
-  assert.deepEqual(at.map((v, i) => (i === 4 ? 0.5 : v - Math.round(v))).filter(v => v !== 0).length, 1)
-  assert.equal(at.at(-1), 2 + 3 + 2 + 3)
-  const round = Array.from({ length: 24 }, (_, k) => p(10 * Math.cos(k * Math.PI / 12), 10 * Math.sin(k * Math.PI / 12)))
-  const whole = ringBays(round, 3)
-  assert.equal(whole.at.at(-1), 21)
-  assert.ok(Math.abs(whole.at[12] - 10.5) < 1e-9)
-  assert.ok(ringBays(round, 0).at.every(v => v === 0))
-})
-
-test('the cut of a wall follows use and size', () => {
-  const name = (...a) => CUTS[cutOf(...a)].name
-  assert.equal(name(0, 2.5, 400, 0), 'blank')
-  assert.equal(name(8, 4, 40, 0), 'blank')
-  assert.equal(name(3, 12, 2000, 1), 'hall')
-  assert.equal(name(4, 15, 900, 1), 'civic')
-  assert.equal(name(0, 7, 90, 3), 'house')
-  assert.ok(['piers', 'bands', 'grid', 'frame'].includes(name(6, 140, 900, 2)))
-  assert.ok(CUTS.length < 16)
-})
-
-test('moving tiles keep the buildings of a look apart from the other solids', () => {
-  const box = rise => {
-    const geometry = new THREE.BoxGeometry()
-    if (rise) geometry.setAttribute('rise', new THREE.BufferAttribute(new Uint16Array(96), 4))
-    return new THREE.Mesh(geometry, new THREE.MeshLambertMaterial())
+test('a roof of many corners: its corners are points of the shapes, each as far from the edges as it says', () => {
+  const small = [[[0, 0], [300, 0], [300, 100], [100, 100], [100, 300], [0, 300]], [[30, 30], [30, 60], [60, 60], [60, 30]]]
+  const large = [small[0].map(p => p.map(v => 3 * v)), small[1].map(p => p.map(v => 3 * v))]
+  for (const [rings, area] of [[small, 491], [large, 9 * 491]]) {
+    const layer = block(rings, { height_dm: [80] })
+    const city = buildingGeometry(layer, [0], 0.1, [50])
+    const roofs = modelRoofs(layer, [0], 0.1, [50])
+    const data = corners(city, roofs)
+    assert.equal(data.triangles, city.triangles)
+    assert.equal(roofs.count, city.points.length)
+    const index = data.index.subarray(6 * city.walls.length)
+    const all = Array.from({ length: index.length / 3 }, (_, k) => triangle(data, index, k))
+    assert.ok(Math.abs(all.reduce((sum, t) => sum + areaOf(t), 0) - area) < 0.01)
+    // every corner lies at the height of the roof
+    for (const v of index) assert.ok(Math.abs(data.positions[3 * v + 1] - 58) < 1e-4)
+    // the ways from the lines of the outline's edges, inwards
+    const edges = rings.flatMap(ring => ring.map((p, i) => [p, ring[(i + 1) % ring.length]].map(q => q.map(v => v / 10))))
+    const away = ([[ax, ay], [bx, by]], [x, y]) => ((bx - ax) * (y - ay) - (by - ay) * (x - ax)) / Math.hypot(bx - ax, by - ay)
+    all.forEach((places, k) => {
+      for (let q = 0; q < (area > 320 && rings === large ? 3 : 4); q++) {
+        const steps = [0, 1, 2].map(n => data.rises[4 * index[3 * k + n] + q])
+        if (steps[0] === 65535) { assert.deepEqual(steps, [65535, 65535, 65535]); continue }
+        assert.ok(edges.some(edge => places.every((place, n) => Math.abs(Math.max(0, away(edge, place)) - steps[n] / EDGE_STEPS) <= 0.51 / EDGE_STEPS + 1e-3)), `triangle ${k}, edge ${q}`)
+      }
+    })
+    // on a large one the fourth counts the metres across its panels, from nothing on
+    if (rings === large) assert.deepEqual([Math.min(...index.map(v => data.rises[4 * v + 3])), Math.max(...index.map(v => data.rises[4 * v + 3]))], [0, 90 * EDGE_STEPS])
   }
-  const parts = [0, 1].map(() => new THREE.Group().add(box(true), box(false)))
+})
+
+test('the roofs of the look name the same points as the shapes, however the houses are cut into parts', () => {
+  const rings = [square(0, 0, 100, 100), [[0, 0], [100, 0], [140, 60], [100, 120], [0, 120]], [[0, 0], [6000, 0], [6000, 200], [0, 200]], [[50, -5], [100, 0], [100, 100], [0, 0]], [[0, 0], [60, 0], [0, 60]]]
+  const layer = Object.assign(polygons(Array.from({ length: 40 }, (_, k) => [rings[k % 5].map(([x, y]) => [x + 7000 * (k % 8), y + 300 * k])]), { height_dm: Array.from({ length: 40 }, (_, k) => 30 + k) }), { roles: Array(40).fill(0) })
+  const all = Array.from({ length: 40 }, (_, f) => f)
+  const parts = cuts => cuts.slice(1).map((to, k) => all.slice(cuts[k], to))
+  const city = joinBlocks(parts([0, 13, 14, 40]).map(list => buildingGeometry(layer, list, 0.1)), 0.1)
+  const reader = new PointReader(city)
+  const places = list => Array.from({ length: list.length / 3 }, (_, k) => [0, 1, 2].map(n => { reader.at(list[3 * k + n]); return [reader.x, reader.y, reader.top].join() }).sort().join(' ')).sort()
+  for (const cuts of [[0, 40], [0, 1, 7, 22, 40]]) {
+    const roofs = joinRoofs(parts(cuts).map(list => modelRoofs(layer, list, 0.1, null)))
+    // the triangles of the roofs that have not four corners, and none of the others
+    assert.deepEqual(places(roofs.index.map(v => roofs.corners[v])), places(city.index))
+  }
+  assert.equal(city.squares.length, 6 * 16)
+})
+
+test('moving tiles move their buildings themselves and put the other solids together', () => {
+  const layer = block([square(0, 0, 100, 200)], { height_dm: [120] })
+  const parts = [0, 1].map(() => new THREE.Group().add(
+    ...blockMeshes(cityOf(joinBlocks([buildingGeometry(layer, [0], 0.1)], 0.1)), { painted: { looks: null, bays: null, dispose () {} }, form: 'model' }, () => new THREE.MeshLambertMaterial()),
+    new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial())))
   const { group, update } = batchTiles(parts)
+  parts[1].position.set(5, 6, 7)
   update()
-  assert.equal(group.children.length, 2)
-  assert.deepEqual(group.children.map(b => 'rise' in b.geometry.attributes).sort(), [false, true])
+  assert.equal(group.children.length, 5)
+  assert.deepEqual(group.children.map(b => [Boolean(b.isBatchedMesh), ...b.position.toArray()]), [[false, 0, 0, 0], [false, 0, 0, 0], [false, 5, 6, 7], [false, 5, 6, 7], [true, 0, 0, 0]])
 })
 
 test('a band of a grid visits its own rows alone', () => {
@@ -451,7 +418,7 @@ const site = { unit: 0.1, extent: [0, 0, 600, 600], origin: [0, 0] }
 
 test('the crowns in bands are the crowns of the whole, mapped trees in the order of their layer', () => {
   const mapped = polygons([[[[5000, 5500]]], [[[5000, 100]]], [[[1100, 1100]]], [[[5000, 3000]]]])
-  const input = { ...site, green: wood, mapped, buildings: house, cover: [[0, 3000, 4000, 3000, 20]], spacing: 80, shore: shoreFields({ ...site }) }
+  const input = { ...site, green: wood, mapped, buildings: house, cover: [[0, 3000, 4000, 3000, 20]], spacing: 80 }
   const whole = joinCrowns([crownPart(input)])
   const parts = Array.from({ length: 5 }, (_, k) => structuredClone(crownPart(input, k, 5)))
   assert.deepEqual(joinCrowns(parts), whole)
@@ -464,22 +431,67 @@ test('the crowns in bands are the crowns of the whole, mapped trees in the order
   }
 })
 
-test('the shore fields: none without water, else with their place on the map', () => {
-  assert.deepEqual(shoreFields({ ...site }), { wet: null, bank: null, damp: null, shore: null, open: null })
-  const s = shoreFields({ ...site, areas: polygons([[square(1000, 1000, 3000, 3000)]]), mountain: true })
-  assert.deepEqual(s.shore.at.slice(0, 2), [1 / 600, -1 / 600])
-  assert.equal(s.wet.length, s.shore.w * s.shore.h)
-  assert.ok(s.bank.reduce((a, b) => a + b) > s.wet.reduce((a, b) => a + b))
-  assert.equal(s.damp.w, 60)
-  assert.doesNotThrow(() => structuredClone(s))
+test('what a tree asks of the water: nothing without water, else cell by cell', () => {
+  const r = new Raster(site.extent, 2.5)
+  const none = waterFor(r, { ...site })
+  assert.deepEqual([none.wet(0), none.bank(0), none.damp], [false, false, null])
+  const areas = polygons([[square(1000, 1000, 3000, 3000)]])
+  const [city, mountain] = [false, true].map(mountain => waterFor(r, { ...site, areas, mountain }))
+  const count = is => Array.from({ length: r.length }, (_, k) => is(k)).filter(Boolean).length
+  assert.equal(count(city.wet), 80 * 80)
+  assert.ok(count(mountain.bank) > count(city.bank) && count(city.bank) > count(city.wet))
+  // a crown keeps five metres off a shore, a conifer eight
+  const at = x => r.at(x, 200)
+  assert.deepEqual([92, 96].map(x => city.bank(at(x))), [false, true])
+  assert.deepEqual([90, 94].map(x => mountain.bank(at(x))), [false, true])
+  assert.deepEqual([city.damp, mountain.damp.w], [null, 60])
+  // asked only of some squares of the map it says the same there
+  const places = new Squares(site.extent)
+  places.add([80, 180, 110, 220])
+  const some = waterFor(r, { ...site, areas, places })
+  for (let x = 82; x < 120; x += 2.5) for (const y of [165, 200, 235]) assert.deepEqual([some.wet(r.at(x, y)), some.bank(r.at(x, y))], [city.wet(r.at(x, y)), city.bank(r.at(x, y))])
+  // a river mapped as a line has a bank too, but is no water for a single tree
+  const lines = { featureCount: 1, kind: [0], partOffsets: [0, 1], vertexOffsets: [0, 2], x: [0, 6000], y: [4000, 4000] }
+  const river = waterFor(r, { ...site, lines })
+  assert.deepEqual([river.bank(r.at(300, 401)), river.wet(r.at(300, 401)), river.bank(r.at(300, 430))], [true, false, false])
 })
 
-test('a slim tower in the water is a shaft; without water it is a house like any other', () => {
-  const tower = { ...block([square(1000, 1000, 1060, 1060)], { height_dm: [300] }), kind: [0] }
-  const { wet } = shoreFields({ ...site, areas: polygons([[square(500, 500, 3000, 3000)]]) })
-  const [dry, inWater] = [null, wet].map(w => modelBuildingPart({ layer: tower, features: [0], bases: null, wet: w, ...site }))
-  assert.deepEqual([...inWater.colours.subarray(0, 3)], linear('#bfb8a9'))
-  assert.notDeepEqual([...dry.colours.subarray(0, 3)], linear('#bfb8a9'))
+test('no crown stands in the water or on its bank', () => {
+  const areas = polygons([[square(1000, 0, 2000, 6000)]])
+  const crowns = joinCrowns([crownPart({ ...site, green: wood, areas, spacing: 80 })]).trees
+  let left = 0
+  for (let k = 0; k < crowns.length; k += 4) {
+    assert.ok(crowns[k] < 95 + 2.5 || crowns[k] > 205 - 2.5, `${crowns[k]}`)
+    if (crowns[k] < 100) left++
+  }
+  assert.ok(left > 100)
+})
+
+test('the kerbs: the ways with a pavement that lie on the ground, with half their widths', () => {
+  const layer = {
+    featureCount: 5,
+    kind: [1, 1, 2, 1, 1],
+    partOffsets: [0, 1, 2, 3, 4, 5],
+    vertexOffsets: [0, 3, 5, 7, 9, 11],
+    x: [0, 100, 200, 0, 100, 0, 100, 0, 100, 0, 100],
+    y: [0, 0, 50, 900, 900, 800, 800, 700, 700, 600, 600],
+    // a residential street, a footway, a railway, a bridge and a road up on a ramp
+    columns: { class: [6, 11, 1, 3, 3], oneway: [false, false, false, false, false], spans: [[], [], [], [1, 1, 0, 1], []], zs: [[0, 0, 0], [0, 0], [0, 0], [0, 0], [0, 40]] }
+  }
+  const edges = kerbEdges({ segments: layer, unit: 0.1 })
+  assert.deepEqual([edges.length, ...edges.subarray(0, 4), ...edges.subarray(5, 9)], [10, 0, 0, 10, 0, 10, 0, 20, 5])
+  const half = halfWidth(segmentStyle(1, 6), { width: 0 }, false)
+  assert.ok(Math.abs(edges[4] - half) < 1e-6 && Math.abs(edges[9] - half) < 1e-6)
+})
+
+test('the card is given the shore in pieces, the water in triangles and the rivers with their widths', () => {
+  assert.equal(shoreEdges({ unit: 0.1 }), null)
+  const { triangles, edges, rivers } = shoreEdges({ unit: 0.1, areas: block([square(1000, 1000, 1500, 1100)]), lines: { featureCount: 1, kind: [0], partOffsets: [0, 1], vertexOffsets: [0, 2], x: [0, 100], y: [0, 0] } })
+  assert.equal(triangles.length, 12)
+  for (let k = 0; k < edges.length; k += 4) assert.ok(Math.hypot(edges[k + 2] - edges[k], edges[k + 3] - edges[k + 1]) <= 20)
+  assert.equal(edges.length / 4, 2 * (3 + 1))
+  assert.deepEqual([...rivers.subarray(0, 4)], [0, 0, 10, 0])
+  assert.ok(rivers[4] >= 2)
 })
 
 test('a mountain begins at 400 m; roads are at least 3 m wide on it', () => {

@@ -121,11 +121,11 @@ tables are starting values, judged from pictures.
 height (`min_height_dm`, at most its height) to its height (`height_dm`, 10 m when the
 column is missing): two triangles per ring edge for the walls (holes get inner walls) and
 a flat roof triangulated with its holes left open. No normals are stored: the material
-shades each face flat. Colours are per vertex: walls and roofs a grey that brightens with
+shades each face flat. In the plain look walls and roofs are of a grey that brightens with
 height up to 150 m, or with `?colour=height-source` one colour per height source (roofs
 lighter), with a legend. The buildings are triangulated in groups by the 2 000 m
 square of the system's origin that holds their box centre (`featuresBySquare`, see
-[viewer.md](viewer.md#reader-and-tile-sets)). They share one indexed draw.
+[viewer.md](viewer.md#reader-and-tile-sets)). Roofs of four corners are drawn apart from the others.
 
 ## Visible geometry
 
@@ -159,6 +159,56 @@ styled mesh. Up to 160 m, even the largest colour variation (210.6 m) stays
 below the first elevation ramp at 380 m. This shader variant keeps slope,
 rock, vegetation, noise and lighting. Other meshes retain the full altitude
 calculation. The two variants have separate program cache keys.
+
+### From afar
+
+- `detail.js`: a simpler shape stands in where what it leaves out covers at most a pixel (one
+  and a half on a screen with more than one pixel to a unit), by the distance of the camera and
+  the height of the picture in pixels.
+- On terrain, the ground, the flat layers and the road ribbons have a second level (`~far` in
+  `prepare.js`): squares twice as wide, road points within 1 m, no road faces under 2 m. Every
+  block of 32 by 32 squares is drawn in one of the two (`Levels`) by its own error, what 99 % of
+  its full ground lies within, at least 1 m. Both levels part along the same lines: triangles by
+  their middle, road pieces by the middle of their edge. Narrow walls hang from the borders of
+  the blocks (`withSkirts`), so that no gap shows between two levels. The second level is made
+  after the first picture, and not for a map drawn light, whose memory it is not worth.
+- Houses up to 10 m in size are meshes of their own, left out by the same rule.
+- Walls are selected by the cell and the way they face; those facing away from the camera are
+  left out of the picture, those facing away from the sun out of the shadow maps.
+- A ground triangle covered by one colour is drawn whole, however the polygon was divided.
+- Shadow maps move by whole texels, and from afar cover the whole map and stand still, so that
+  shadows do not flicker while the camera moves; the natural look draws one of its two a frame.
+
+### One city, three looks
+
+The city lies on the graphics card once, for all the looks, as long as the map is open (`city/…` of
+`viewer/prepare.js`, `at.kept` of `viewer/scene.js`). A look is its shaders, a small table of colours
+and what the card draws for it when it is asked for; nothing of a look that is not shown is held but
+its shaders, built by a map of nearly nothing (`rehearse`).
+
+- **Colours.** The ground, water, green, land use, walls, roads and bridges carry a kind in place of
+  a colour, and the vertex shader takes its colour from the look's table (`viewer/paints.js`). The
+  second byte is the shade of the slope, which the plain look alone draws, the third the turn of a
+  pattern on land use.
+- **Widths.** The looks draw a road by different widths. A vertex stands where the natural look has
+  it and carries the way to where the two others have it (`viewer/roads.js`). The natural and the
+  model look share their bridges in the same way; those of the plain look are of another shape, as
+  wide as the file states them, and are built when it is asked for.
+- **Houses.** Beside the shapes lies what is known of every house and of every corner
+  (`FACTS` and `DETAILS` of `viewer/blocks.js`). When a look is asked for, a shader paints a table
+  of the colours of all houses from it (`paintHouses`; `naturalHouses`, `modelHouses`,
+  `plainHouses`); windows, bays and the edges of roofs of four corners are worked out in the shaders.
+  Other roofs of the model look are cut up by the threads (`viewer/model-buildings.js`).
+- **The map from above.** What a look's shaders read of the surroundings of a place (how far a kerb
+  or a shore is, how high the houses around are, whose lot it is) the card draws from the outlines
+  of the map itself (`viewer/card-pictures.js`), and it is let go of with the look.
+- **Trees.** The threads look for the places of the trees, and only at what lies beside a forest or
+  a single tree (`Squares` of `viewer/raster.js`).
+
+A look is begun when the pointer comes to its button. Between two changes the threads are let go of
+with their memory and empty ones wait in their place, but on a telephone. Until the new look is drawn
+the map before stays, out of focus, under the name of the look and a line that fills (`lookVeil` of
+`viewer/maps.js`).
 
 ## Terrain
 

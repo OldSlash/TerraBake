@@ -57,7 +57,7 @@ const ICONS = {
 const picture = (sky, hill, land, water, walls, roofs) => `<svg viewBox="0 0 56 32" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
 <path fill="${sky}" d="M0 0h56v32H0z"/><path fill="${hill}" d="M0 17 11 7l7 6 9-9 13 13 6-4 10 6v13H0z"/><path fill="${land}" d="M0 20q26-6 56 0v12H0z"/><path fill="${water}" d="M56 23q-19 0-26 9h26z"/>
 <path fill="${walls[0]}" d="M10 13h6v12h-6zM18 17h7v9h-7zM28 11h5v12h-5z"/><path fill="${walls[1]}" d="M16 13l3 2v2h-1v8h-2zM25 17l3 2v7h-3zM33 11l3 2v10h-3z"/><path fill="${roofs}" d="m10 13 3-1.6 6 1.6v2l-3-2zM28 11l3-1.6 5 1.6v2l-3-2z"/></svg>`
-const LOOKS = [
+export const LOOKS = [
   ['natural', 'Natural', picture('#bcd6ea', '#6f8166', '#46682f', '#2d6f92', ['#cbbfae', '#8f8a84'], '#8a5a48')],
   ['model', 'Model', picture('#ece7da', '#c9c19f', '#9ec07a', '#57b3ba', ['#fbf4e6', '#d9c7a6'], '#fffaf0')],
   ['', 'Plain', picture('#e6eff2', '#cfe3da', '#9dd8b6', '#52adc0', ['#e9eaea', '#b4babd'], '#f6f7f7')]
@@ -86,7 +86,7 @@ export class Controls {
     this.root = root
     this.act = act
     this.open = null
-    this.looks = LOOKS.map(([value, name, html]) => el('button', { type: 'button', class: 'look', 'data-look': value, onclick: () => act.look(value || null) }, el('span', { class: 'look-picture', html }), name))
+    this.looks = LOOKS.map(([value, name, html]) => el('button', { type: 'button', class: 'look', 'data-look': value, onpointerenter: () => act.near?.(value || null), onclick: () => act.look(value || null) }, el('span', { class: 'look-picture', html }), name))
     const tool = (id, name, title, onclick, attrs = {}) => el('button', { type: 'button', id, class: 'tool', title, onclick, ...attrs }, el('span', { class: 'icon', html: ICONS[id] }), el('span', { class: 'name' }, name))
     const toggle = (id, name, title) => tool(id, name, title, () => act.tool(id, this.state.on[id] !== true))
     const sheet = (id, name, title) => tool(id, name, title, () => this.show(this.open === id ? null : id), { 'aria-expanded': 'false', 'aria-controls': 'sheet' })

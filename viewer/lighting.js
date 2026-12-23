@@ -12,6 +12,51 @@ export function shadowRange (distance, previous = 0) {
   return 2250 * 2 ** Math.ceil(Math.log2(desired / 2250))
 }
 
+const across = new THREE.Vector3()
+const along = new THREE.Vector3()
+const middle = new THREE.Vector3()
+
+/** Moves the middle of a shadow map to whole texels of it, as the light sees them, so that its
+ * edges do not crawl when the map is drawn anew from beside: `way` is the way to the sun, `texel`
+ * the size of one in metres. */
+export function toTexels (centre, way, texel) {
+  across.set(0, 1, 0).cross(way).normalize()
+  along.crossVectors(way, across)
+  const a = centre.dot(across)
+  const b = centre.dot(along)
+  return centre.addScaledVector(across, Math.round(a / texel) * texel - a).addScaledVector(along, Math.round(b / texel) * texel - b)
+}
+
+/** The target of a sun's shadow map, as three.js would make it for PCFShadowMap, but for its
+ * colours, which nobody reads: one byte a texel in place of four. */
+export function shadowTarget ({ mapSize: { x, y } }) {
+  const target = new THREE.WebGLRenderTarget(x, y, { format: THREE.RedFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })
+  target.depthTexture = new THREE.DepthTexture(x, y, THREE.UnsignedIntType)
+  Object.assign(target.depthTexture, { format: THREE.DepthFormat, compareFunction: THREE.LessEqualCompare, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })
+  return target
+}
+
+/** What a sun's shadow map takes in: its frustum, with `sun`, the way to the sun. */
+export function volumeOf (sun) {
+  const frustum = sun.shadow.getFrustum()
+  frustum.sun = (frustum.sun ?? new THREE.Vector3()).subVectors(sun.position, sun.target.position)
+  return frustum
+}
+
+/** The circle a shadow map must cover for a whole map: { x, z, range }. */
+export function wholeOf (map) {
+  const mesh = map.grounds?.[0]
+  if (!mesh) return null
+  if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox()
+  const { min, max } = mesh.geometry.boundingBox
+  return { x: (min.x + max.x) / 2, z: (min.z + max.z) / 2, range: Math.hypot(max.x - min.x, max.z - min.z) / 2 }
+}
+
+/** From afar a shadow map covers the whole map and stands still: it is not drawn anew while the
+ * camera moves, and keeps its sharpness while the camera comes nearer, down to where a smaller
+ * one is clearly sharper. */
+export const atMost = (want, whole) => (whole && whole.range > 0 && want.range >= 0.6 * whole.range ? whole : want)
+
 export class CityLighting {
   constructor (scene, renderer, shadowSize = 4096) {
     this.renderer = renderer
@@ -34,6 +79,7 @@ export class CityLighting {
   // reusing the actual flat or draped ground, including its trench stencil.
   attach (map, enabled) {
     this.detach()
+    this.whole = wholeOf(map)
     if (!enabled || !map.solids.length) return
     this.solids = map.solids
     for (const mesh of this.solids) mesh.castShadow = mesh.receiveShadow = true
@@ -42,15 +88,16 @@ export class CityLighting {
       polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
       stencilWrite: true, stencilWriteMask: 0, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc
     })
-    map.ground.traverse(surface => {
-      if (!surface.isMesh) return
+    for (const surface of map.grounds) {
       const receiver = new THREE.Mesh(surface.geometry, material)
       receiver.receiveShadow = true
       receiver.renderOrder = 500
+      receiver.userData.of = surface
       this.receivers.push(receiver)
       map.group.add(receiver)
-    })
+    }
     this.sun.castShadow = true
+    this.sun.shadow.map ??= shadowTarget(this.sun.shadow)
     Object.assign(this.renderer.shadowMap, { enabled: true, type: THREE.PCFShadowMap, autoUpdate: false })
     this.invalidate()
   }
@@ -87,7 +134,7 @@ export class CityLighting {
     sun.target.updateMatrixWorld()
     sun.updateMatrixWorld()
     sun.shadow.updateMatrices(sun)
-    return sun.shadow.getFrustum()
+    return volumeOf(sun)
   }
 
   update (target, distance, visible = true) {
@@ -95,11 +142,12 @@ export class CityLighting {
     this.fog.far = distance * 2.58 + 400
     const { sun } = this
     if (!visible || !sun.castShadow) return
-    const range = shadowRange(distance, this.range)
+    const { range, x, z } = atMost({ range: shadowRange(distance, this.range), x: target.x, z: target.z }, this.whole)
+    target = middle.set(x, target.y, z)
     if (this.range === range && sun.target.position.distanceTo(target) < range / 4) return
     this.range = range
-    sun.target.position.copy(target)
-    sun.position.copy(target).addScaledVector(direction, range * 2)
+    toTexels(sun.target.position.copy(target), direction, 2 * range / sun.shadow.mapSize.x)
+    sun.position.copy(sun.target.position).addScaledVector(direction, range * 2)
     const camera = sun.shadow.camera
     Object.assign(camera, { left: -range, right: range, top: range, bottom: -range, near: 1, far: range * 4 })
     camera.updateProjectionMatrix()

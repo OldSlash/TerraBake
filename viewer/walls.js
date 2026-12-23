@@ -5,7 +5,7 @@
 // 2 m wide lying on the ground along its line, drawn with the flat layers. Pure functions over the reader's arrays, so
 // they are tested under Node.
 
-import { CONCRETE, lineRibbon, miters, newBuffer, pack } from './segments.js'
+import { CONCRETE, lineRibbon, miters, newBuffer, pack, vertex } from './segments.js'
 import { WALL_KINDS } from './reader.js'
 
 export const STONE = [168, 160, 144]
@@ -22,14 +22,9 @@ export function wallStyle (layer, f) {
   return { width, colour: kind === 'city_wall' ? STONE : CONCRETE }
 }
 
-function push (buffer, x, y, z, colour) {
-  buffer.positions.push(x, y, z)
-  buffer.colours.push(colour[0], colour[1], colour[2])
-  return buffer.next++
-}
-
 function quad (buffer, a, b, c, d) {
-  buffer.index.push(a, b, c, b, d, c)
+  buffer.index.push3(a, b, c)
+  buffer.index.push3(b, d, c)
 }
 
 /** One part of a wall (x, y in metres, y north) as a body from 0 to `height`; an end face
@@ -48,25 +43,25 @@ function body (buffer, xs, ys, half, height, colour, ends = [true, true]) {
   // three.js axes: x east, y up, z south
   const top = buffer.next
   for (let i = 0; i < n; i++) {
-    push(buffer, left[i][0], height, -left[i][1], colour)
-    push(buffer, right[i][0], height, -right[i][1], colour)
+    vertex(buffer, left[i][0], height, -left[i][1], colour)
+    vertex(buffer, right[i][0], height, -right[i][1], colour)
   }
   for (let i = 0; i < n - 1; i++) quad(buffer, top + 2 * i, top + 2 * i + 1, top + 2 * i + 2, top + 2 * i + 3)
   for (const side of [left, right]) {
     const base = buffer.next
     for (let i = 0; i < n; i++) {
-      push(buffer, side[i][0], 0, -side[i][1], colour)
-      push(buffer, side[i][0], height, -side[i][1], colour)
+      vertex(buffer, side[i][0], 0, -side[i][1], colour)
+      vertex(buffer, side[i][0], height, -side[i][1], colour)
     }
     for (let i = 0; i < n - 1; i++) quad(buffer, base + 2 * i, base + 2 * i + 1, base + 2 * i + 2, base + 2 * i + 3)
   }
   if (closed) return
   for (const i of [0, n - 1]) {
     if (!ends[i === 0 ? 0 : 1]) continue
-    const a = push(buffer, left[i][0], 0, -left[i][1], colour)
-    const b = push(buffer, left[i][0], height, -left[i][1], colour)
-    const c = push(buffer, right[i][0], 0, -right[i][1], colour)
-    const d = push(buffer, right[i][0], height, -right[i][1], colour)
+    const a = vertex(buffer, left[i][0], 0, -left[i][1], colour)
+    const b = vertex(buffer, left[i][0], height, -left[i][1], colour)
+    const c = vertex(buffer, right[i][0], 0, -right[i][1], colour)
+    const d = vertex(buffer, right[i][0], height, -right[i][1], colour)
     quad(buffer, a, b, c, d)
   }
 }

@@ -1,80 +1,32 @@
 // Tests of the natural look's pure parts: node --test "viewer/**/*.test.mjs"
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
-import { fileURLToPath } from 'node:url'
-import { dirname, join } from 'node:path'
-import { readCity } from './reader.js'
-import { buildingGeometry } from './mesh.js'
 import { segmentGeometry } from './segments.js'
-import { MARKS, NATURAL_LAND, Raster, TYPES, WAY, YOUNG, alongLongestEdge, buildingLook, landLook, naturalBuildings, naturalEdge, patch, ribbonLook, siteRaster } from './natural.js'
+import { Squares } from './raster.js'
+import { MARKS, NATURAL_LAND, Raster, TYPES, YOUNG, landTurn, naturalEdge, naturalHouses, patch, ribbonLook, siteWoods } from './natural.js'
 import { NaturalLighting, NaturalLook, cascades, hazeOf, noisePixels } from './natural-materials.js'
 import { CELL_M, broadleaf, conifer, squareTrees } from './natural-trees.js'
 import { CITY, MOUNTAIN, SIZE, boughPixels, materialLayer, materialLayers, materialPixels, screePixels, sprayPixels } from './natural-textures.js'
 
-const golden = join(dirname(fileURLToPath(import.meta.url)), '..', 'testdata', 'golden')
-
-async function buildings (name) {
-  const data = await readFile(join(golden, `${name}.city.parquet`))
-  const city = await readCity(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength))
-  return { layer: city.layers.find(l => l.name === 'buildings'), unit: city.header.unit_m }
-}
-
-// The area of an indexed geometry's triangles, and the bounds of its vertices.
-function measure ({ positions, index }) {
-  let area = 0
-  const low = [Infinity, Infinity, Infinity]
-  const high = [-Infinity, -Infinity, -Infinity]
-  for (let i = 0; i < index.length; i += 3) {
-    const [a, b, c] = [0, 1, 2].map(k => positions.subarray(3 * index[i + k], 3 * index[i + k] + 3))
-    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
-    const v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]]
-    area += Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2
-    for (const p of [a, b, c]) for (let k = 0; k < 3; k++) { low[k] = Math.min(low[k], p[k]); high[k] = Math.max(high[k], p[k]) }
+test('the shader is told of every house of the look: whole tables, in the city and in the mountains', () => {
+  const [city, high] = [false, true].map(high => naturalHouses(high, 0.1))
+  assert.notEqual(city.key, high.key)
+  assert.notEqual(city.key, naturalHouses(false, 1).key, 'the quarters are counted in units')
+  for (const { house, bays } of [city, high]) {
+    assert.equal(bays, null)
+    assert.ok(!/undefined|NaN/.test(house))
+    assert.ok(/uvec4 houseLook\(ivec2 at, uint height, uint flags\)/.test(house))
+    // the table holds as many colours as it says, each of three bytes
+    const [, count, list] = house.match(/const vec3 colours\[(\d+)\] = vec3\[\]\((.*)\);/)
+    const colours = [...list.matchAll(/vec3\(([\d.]+),([\d.]+),([\d.]+)\)/g)]
+    assert.equal(colours.length, Number(count))
+    assert.ok(colours.every(([, ...c]) => c.every(v => Number(v) >= 0 && Number(v) <= 255)))
+    // every list that is chosen from lies in it
+    const lists = [...house.matchAll(/ivec2\((\d+), (\d+)\)/g)].map(m => [Number(m[1]), Number(m[2])]).filter(([, n]) => n > 1)
+    assert.ok(lists.length >= 3)
+    for (const [from, n] of lists) assert.ok(from + n <= Number(count), `${from} ${n}`)
   }
-  return { area, low, high }
-}
-
-test('buildings of the look have the outline and the height of the plain ones', async () => {
-  const { layer, unit } = await buildings('full')
-  const all = Array.from({ length: layer.featureCount }, (_, f) => f)
-  const plain = buildingGeometry(layer, all, unit)
-  const look = naturalBuildings(layer, all, unit)
-  assert.equal(look.triangles, plain.triangles)
-  const a = measure({ positions: Float32Array.from(plain.positions), index: plain.index })
-  const b = measure(look)
-  assert.ok(Math.abs(a.area - b.area) < 1e-2 * Math.max(1, a.area / 1000), `${a.area} ${b.area}`)
-  assert.deepEqual(b.low, a.low)
-  assert.deepEqual(b.high, a.high)
-  assert.equal(look.colours.length / 4, look.positions.length / 3)
-  assert.equal(look.facades.length / 2, look.positions.length / 3)
-})
-
-test("a wall's vertices say where they are along it and above the foot", async () => {
-  const { layer, unit } = await buildings('full')
-  const { positions, colours, facades } = naturalBuildings(layer, [0], unit)
-  let walls = 0
-  for (let v = 0; v < positions.length / 3 && !(colours[4 * v + 3] & 8); v += 4, walls++) {
-    const at = k => [...facades.subarray(2 * (v + k), 2 * (v + k) + 2)]
-    const length = Math.hypot(positions[3 * v + 6] - positions[3 * v], positions[3 * v + 8] - positions[3 * v + 2])
-    const dm = Math.round(10 * length)
-    // length and height doubled, the odd one at the far end and at the top
-    assert.deepEqual([at(0), at(1), at(2), at(3)], [[2 * dm, 200], [2 * dm, 201], [2 * dm + 1, 200], [2 * dm + 1, 201]])
-  }
-  assert.equal(walls, 8)
-})
-
-test('the look of a building is the same every time and follows its height', () => {
-  assert.deepEqual(buildingLook(12345, 20, 400, 0.4), buildingLook(12345, 20, 400, 0.4))
-  const share = (height, area, type) => {
-    let n = 0
-    for (let i = 0; i < 2000; i++) if (buildingLook(Math.imul(i, 2654435761) >>> 0, height, area, 0.5).type === type) n++
-    return n / 2000
-  }
-  assert.equal(share(8, 90, TYPES.house), 1)
-  assert.ok(share(120, 1500, TYPES.glass) > 0.45)
-  assert.ok(share(9, 6000, TYPES.hall) > 0.65)
-  assert.equal(share(20, 400, TYPES.glass), 0)
+  for (const [name, type] of Object.entries(TYPES)) assert.ok(new RegExp(`\\b${type}\\b`).test(city.house), name)
 })
 
 test('the region value stays in range and has no steps', () => {
@@ -83,11 +35,6 @@ test('the region value stays in range and has no steps', () => {
     assert.ok(v >= 0 && v <= 1)
     assert.ok(Math.abs(patch(x + 1, 0.3 * x, 900) - v) < 0.01)
   }
-})
-
-test('the rectangle along the longest edge', () => {
-  const box = alongLongestEdge([{ x: 1, y: 1 }, { x: 11, y: 1 }, { x: 11, y: 5 }, { x: 1, y: 5 }])
-  assert.deepEqual([box.w, box.d, box.s0, box.t0], [10, 4, 1, 1])
 })
 
 test('the raster fills by cell centres, leaves holes, draws lines and blurs without loss', () => {
@@ -106,63 +53,78 @@ test('the raster fills by cell centres, leaves holes, draws lines and blurs with
   assert.ok(new Raster([0, 0, 40000, 10000], 4).w <= 2560)
 })
 
-test('a road leaves its distance in the cells around it, the nearest road the smallest', () => {
-  const raster = new Raster([0, 0, 80, 80], 4)
-  const way = raster.plane().fill(255)
-  raster.approach(way, 0, 42, 80, 42, 3, 12)
-  raster.approach(way, 0, 74, 80, 74, 3, 12)
-  const metres = y => raster.at(way, 40, y) / WAY.scale - WAY.inside
-  assert.ok(Math.abs(metres(42) + 3) < 0.1) // on the middle line, half the width inside
-  assert.ok(Math.abs(metres(50) - 5) < 0.1)
-  assert.ok(Math.abs(metres(66) - 5) < 0.1)
-  assert.equal(raster.at(way, 40, 6), 255)
+test('a blur in some squares is there what it is in the whole', () => {
+  // squares of a whole number of cells, and of a broken one
+  for (const [extent, cell] of [[[0, 0, 400, 330], 4], [[-13, 7, 700, 640], 7]]) {
+    const raster = new Raster(extent, cell)
+    const plane = raster.plane()
+    for (let k = 0; k < plane.length; k += 7) plane[k] = k * 7919 % 256
+    raster.fill(plane, [[150, 100, 260, 100, 260, 210, 150, 210]])
+    const where = new Squares(extent)
+    where.add([20, 20, 30, 30])
+    where.add([170, 150, 390, 160])
+    where.add([330, 250, 335, 255])
+    for (const metres of [6, 12, 30]) {
+      const [whole, some] = [raster.blur(plane, metres), raster.blur(plane, metres, 2, where)]
+      let seen = 0
+      for (let j = 0; j < raster.h; j++) {
+        for (let i = 0; i < raster.w; i++) {
+          const [x, y] = [raster.x0 + (i + 0.5) * raster.cell, raster.y0 + (j + 0.5) * raster.cell]
+          if (!where.beside([x, y, x, y])) continue
+          seen++
+          assert.equal(some[j * raster.w + i], whole[j * raster.w + i], `${metres} m at ${x}, ${y}`)
+        }
+      }
+      assert.ok(seen > 500)
+    }
+  }
 })
 
-test('lots spread to the nearest building, and not beyond their reach', () => {
-  const raster = new Raster([0, 0, 200, 40], 4)
-  const plane = raster.plane()
-  plane[5 * raster.w + 5] = 50
-  plane[5 * raster.w + 20] = 200
-  const lots = raster.spread(plane, 40)
-  const at = i => lots[5 * raster.w + i]
-  assert.deepEqual([at(5), at(0), at(11), at(14), at(20), at(30), at(31)], [50, 50, 50, 200, 200, 200, 0])
+const layerOf = (rings, more = {}) => ({
+  featureCount: rings.length,
+  partOffsets: rings.map((_, i) => i).concat(rings.length),
+  vertexOffsets: rings.map((_, i) => 4 * i).concat(4 * rings.length),
+  x: rings.flatMap(r => r.filter((_, i) => i % 2 === 0)),
+  y: rings.flatMap(r => r.filter((_, i) => i % 2 === 1)),
+  ...more
 })
+const square = (x0, y0, x1, y1) => [x0, y0, x1, y0, x1, y1, x0, y1]
 
-test('a slim shaft without floors is of plain stone, one with floors is not', () => {
-  assert.equal(buildingLook(7, 31, 30, 0.5).type, TYPES.stone)
-  assert.notEqual(buildingLook(7, 31, 30, 0.5, true).type, TYPES.stone)
-  assert.notEqual(buildingLook(7, 31, 400, 0.5).type, TYPES.stone)
-})
-
-test('forest trees stand inside forest and off water', () => {
-  const square = (x0, y0, x1, y1) => [x0, y0, x1, y0, x1, y1, x0, y1]
-  const layerOf = (rings, more = {}) => ({
-    featureCount: rings.length,
-    partOffsets: rings.map((_, i) => i).concat(rings.length),
-    vertexOffsets: rings.map((_, i) => 4 * i).concat(4 * rings.length),
-    x: rings.flatMap(r => r.filter((_, i) => i % 2 === 0)),
-    y: rings.flatMap(r => r.filter((_, i) => i % 2 === 1)),
-    ...more
-  })
-  const { raster, data, forest } = siteRaster([0, 0, 400, 400], 1, {
+test('forest trees stand inside forest, off water, roads, houses and pitches', () => {
+  const extent = [0, 0, 400, 400]
+  const raster = new Raster(extent, 4)
+  const roads = { ...layerOf([square(200, 0, 200, 400), square(395, 0, 399, 1)]), pieces: [[200, 0, 200, 400, 4], [397, 0, 397, 1, 4]] }
+  let asked = 0
+  const { wood, forest } = siteWoods(extent, 1, {
     water: layerOf([square(0, 0, 100, 400)]),
     green: layerOf([square(40, 0, 300, 400), square(300, 0, 400, 400)], { kind: [3, 1] }),
-    ribbons: [[200, 0, 200, 400, 4]]
+    surfaces: { layer: layerOf([square(240, 300, 280, 340), square(240, 20, 280, 60)]), keep: f => f === 0 },
+    buildings: layerOf([square(240, 180, 270, 210), square(380, 180, 390, 210)]),
+    // only the ways that matter are asked for
+    ribbons: matters => roads.pieces.filter((_, f) => { asked++; return matters(roads, f) })
   })
-  assert.equal(raster.at(forest, 60, 200), 0) // water
-  assert.equal(raster.at(forest, 102, 200), 0) // its bank
-  assert.equal(raster.at(forest, 150, 200), 255)
-  assert.equal(raster.at(forest, 201, 200), 0) // the road
-  assert.equal(raster.at(forest, 215, 200), 255) // a wide one: trees as tall as anywhere beside it
-  assert.equal(raster.at(forest, 350, 200), 0) // another kind of green
-  const shore = x => data[4 * (Math.floor(200 / raster.cell) * raster.w + Math.floor(x / raster.cell))]
-  assert.ok(shore(20) > 250 && shore(100) > 60 && shore(100) < 200 && shore(200) === 0)
+  const at = (x, y = 100) => raster.at(forest, x, y)
+  assert.equal(asked, 2)
+  assert.equal(raster.at(wood, 60, 100), 255)
+  assert.equal(at(60), 0) // water
+  assert.equal(at(102), 0) // its bank
+  assert.equal(at(150), 255)
+  assert.equal(at(201), 0) // the road
+  assert.equal(at(215), 255) // a wide one: trees as tall as anywhere beside it
+  assert.equal(at(350), 0) // another kind of green
+  assert.deepEqual([at(255, 195), at(273, 195), at(290, 195)], [0, 0, 255]) // a house and the ground beside it
+  assert.deepEqual([at(260, 320), at(260, 40)], [0, 255]) // a pitch, and a use that is none
+  assert.ok(siteWoods(extent, 1, {}).forest.every(v => v === 0), 'no forest, no trees')
 })
 
-test('beside a trail only small trees stand, and none on it', () => {
-  const wood = { featureCount: 1, partOffsets: [0, 1], vertexOffsets: [0, 4], x: [0, 400, 400, 0], y: [0, 0, 400, 400], kind: [3] }
-  const { raster, forest } = siteRaster([0, 0, 400, 400], 1, { green: wood, ribbons: [[200, 0, 200, 400, 1]] })
+test('beside a trail and a stream only small trees stand, and none on them', () => {
+  const extent = [0, 0, 400, 400]
+  const raster = new Raster(extent, 4)
+  const wood = layerOf([square(0, 0, 400, 400)], { kind: [3] })
+  const { forest } = siteWoods(extent, 1, { green: wood, ribbons: () => [[200, 0, 200, 400, 1]] })
   assert.deepEqual([201, 208, 222].map(x => raster.at(forest, x, 200)), [0, YOUNG, 255])
+  const stream = siteWoods(extent, 1, { green: wood, waterLines: [[200, 0, 200, 400, 1]] }).forest
+  assert.deepEqual([201, 208, 222].map(x => raster.at(stream, x, 200)), [0, YOUNG, 255])
   const heights = grown => squareTrees(0, 0, { stands: () => grown, heightAt: () => 0 }).flatMap(({ places }) => [...places].filter((_, i) => i % 4 === 3))
   const tall = heights(1)
   heights(0.5).forEach((h, i) => assert.ok(Math.abs(h - tall[i] / 2) < 1e-4))
@@ -276,59 +238,13 @@ test('tree models are one unit high, upright and closed over their index', () =>
   }
 })
 
-test('the ground beside a tall building is darker than beside a low one', () => {
-  const block = height => ({ featureCount: 1, partOffsets: [0, 1], vertexOffsets: [0, 4], x: [100, 140, 140, 100], y: [100, 100, 140, 140], columns: { height_dm: [height] } })
-  const beside = height => {
-    const { raster, data } = siteRaster([0, 0, 240, 240], 1, { buildings: block(height) })
-    return data[4 * (Math.floor(120 / raster.cell) * raster.w + Math.floor(150 / raster.cell)) + 1]
-  }
-  assert.ok(beside(800) > beside(60) + 20)
-})
-
-test('the city around a place is as high as the mean of its houses and streets', () => {
-  const layer = { featureCount: 1, partOffsets: [0, 1], vertexOffsets: [0, 4], x: [200, 600, 600, 200], y: [200, 200, 600, 600], columns: { height_dm: [300] } }
-  const { raster, crowd } = siteRaster([0, 0, 800, 800], 1, { buildings: layer })
-  const at = (x, y) => crowd.data[Math.floor(y * crowd.h / raster.h / raster.cell) * crowd.w + Math.floor(x * crowd.w / raster.w / raster.cell)]
-  assert.equal(at(400, 400), 60)
-  assert.equal(at(40, 40), 0)
-  assert.ok(at(200, 400) > 15 && at(200, 400) < 45)
-})
-
-test('a raster shrinks to the means of its squares, the last ones cut short', () => {
-  const raster = new Raster([0, 0, 24, 8], 4)
-  const plane = Uint8Array.from([10, 20, 30, 40, 50, 60, 10, 20, 30, 40, 50, 60])
-  const [small, means] = raster.shrunk(plane, 4)
-  assert.deepEqual([small.w, small.h, small.cell, ...means], [2, 1, 16, 25, 55])
-})
-
 test('a land use area carries the way its longest edge lies, and keeps its mark', () => {
   const area = ring => ({ partOffsets: [0, 1], vertexOffsets: [0, ring.length], x: ring.map(p => p[0]), y: ring.map(p => p[1]) })
-  const turn = c => (c[0] & 3) + 4 * (c[1] & 3)
-  const level = landLook(area([[0, 0], [90, 0], [90, 20], [0, 20]]), 1)('parking', 0)
-  assert.deepEqual([turn(level), level[2] & 3], [0, MARKS.bays])
+  const turn = c => c[2]
+  const level = landTurn(area([[0, 0], [90, 0], [90, 20], [0, 20]]), 1)('parking', 0)
+  assert.deepEqual([turn(level), NATURAL_LAND.parking[2] & 3], [0, MARKS.bays])
   // 45 degrees are half of the quarter turn, either way round
-  for (const s of [1, -1]) assert.equal(turn(landLook(area([[0, 0], [90, s * 90], [70, s * 110], [-20, s * 20]]), 1)('plaza', 0)), 8)
-})
-
-test("a roof's vertices hold its height beside their place", async () => {
-  const { layer, unit } = await buildings('full')
-  const { colours, facades } = naturalBuildings(layer, [0], unit)
-  const roof = []
-  for (let v = 0; v < colours.length / 4; v++) if (colours[4 * v + 3] & 8) roof.push([facades[2 * v], facades[2 * v + 1]])
-  assert.ok(roof.length)
-  for (const [a, b] of roof) assert.equal((a >> 12) + 16 * (b >> 12), 10)
-  assert.deepEqual([Math.min(...roof.map(r => r[0] & 4095)), Math.max(...roof.map(r => r[0] & 4095))], [0, 4095])
-})
-
-test('houses in the mountains are darker, and none is of glass', () => {
-  const light = c => c[0] + c[1] + c[2]
-  for (let k = 0; k < 40; k++) {
-    const hash = (k * 2654435761) >>> 0
-    const [city, lodge] = [false, true].map(high => buildingLook(hash, 14, 900, 0.5, true, high))
-    assert.equal(lodge.type, TYPES.concrete)
-    assert.ok(light(lodge.wall) < 450 && light(lodge.roof) < 260)
-    if (city.type === TYPES.concrete) assert.ok(light(lodge.wall) < light(city.wall))
-  }
+  for (const s of [1, -1]) assert.equal(turn(landTurn(area([[0, 0], [90, s * 90], [70, s * 110], [-20, s * 20]]), 1)('plaza', 0)), 8)
 })
 
 test('the noise texture is the same every time', () => {

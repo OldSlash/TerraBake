@@ -5,6 +5,7 @@
 //
 // Coordinates: x east and y north in metres; buffers use three.js's (x, up, -y).
 
+import { Grow } from './grow.js'
 import { segmentStyle, edgeStates, vertexHeights, halfWidth, miters } from './segments.js'
 
 // Starting values, revisited from the pictures.
@@ -67,19 +68,15 @@ export function lineOffsets (name, width, oneway) {
 // A buffer; with `pulls`, every vertex also carries its pull toward the camera (metres),
 // for markings on level roads (change 21).
 function newBuffer (pulls = false) {
-  const buffer = { positions: [], colours: [], index: [], next: 0 }
-  if (pulls) buffer.pulls = []
+  const buffer = { positions: new Grow(Float32Array), colours: new Grow(Uint8Array), index: new Grow(Uint32Array), next: 0 }
+  if (pulls) buffer.pulls = new Grow(Float32Array)
   return buffer
 }
 
 function pack (buffer) {
-  const out = {
-    positions: new Float32Array(buffer.positions),
-    colours: new Uint8Array(buffer.colours),
-    index: new Uint32Array(buffer.index),
-    triangles: buffer.index.length / 3
-  }
-  if (buffer.pulls) out.pulls = new Float32Array(buffer.pulls)
+  const triangles = buffer.index.length / 3
+  const out = { positions: buffer.positions.take(), colours: buffer.colours.take(), index: buffer.index.take(), triangles }
+  if (buffer.pulls) out.pulls = buffer.pulls.take()
   return out
 }
 
@@ -87,12 +84,13 @@ function pack (buffer) {
 function quad (buffer, corners, colour, pull = 0) {
   const base = buffer.next
   for (const [x, y, z] of corners) {
-    buffer.positions.push(x, z, -y)
-    buffer.colours.push(colour[0], colour[1], colour[2])
+    buffer.positions.push3(x, z, -y)
+    buffer.colours.push3(colour[0], colour[1], colour[2])
     if (buffer.pulls) buffer.pulls.push(pull)
     buffer.next++
   }
-  buffer.index.push(base, base + 1, base + 2, base, base + 2, base + 3)
+  buffer.index.push3(base, base + 1, base + 2)
+  buffer.index.push3(base, base + 2, base + 3)
 }
 
 // A line of a width along points [{ x, y, z, pull? }].
@@ -103,15 +101,17 @@ function band (buffer, points, width, colour) {
   for (let i = 0; i < points.length; i++) {
     const ox = m[i].x * m[i].scale * width / 2
     const oy = m[i].y * m[i].scale * width / 2
-    buffer.positions.push(points[i].x + ox, points[i].z, -(points[i].y + oy))
-    buffer.positions.push(points[i].x - ox, points[i].z, -(points[i].y - oy))
-    buffer.colours.push(...colour, ...colour)
-    if (buffer.pulls) buffer.pulls.push(points[i].pull || 0, points[i].pull || 0)
+    buffer.positions.push3(points[i].x + ox, points[i].z, -(points[i].y + oy))
+    buffer.positions.push3(points[i].x - ox, points[i].z, -(points[i].y - oy))
+    buffer.colours.push3(colour[0], colour[1], colour[2])
+    buffer.colours.push3(colour[0], colour[1], colour[2])
+    if (buffer.pulls) buffer.pulls.push2(points[i].pull || 0, points[i].pull || 0)
     buffer.next += 2
   }
   for (let i = 0; i < points.length - 1; i++) {
     const a = base + 2 * i
-    buffer.index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2)
+    buffer.index.push3(a, a + 1, a + 2)
+    buffer.index.push3(a + 1, a + 3, a + 2)
   }
 }
 
@@ -213,7 +213,7 @@ export function markedStretches (layer, unit, base = null, level = null) {
     const oneway = Boolean(layer.columns.oneway && layer.columns.oneway[f])
     const edges = edgeStates(layer, f)
     const heights = vertexHeights(layer, f)
-    const bases = base ? base(f) : null
+    let bases = null // worked out for the first stretch that is not level on the ground
     const v0 = layer.vertexOffsets[layer.partOffsets[f]]
     const along = lineLengths(layer, f, unit)
     for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
@@ -225,6 +225,7 @@ export function markedStretches (layer, unit, base = null, level = null) {
         if (s.tunnel || s.enclosed) { current = null; continue }
         const ground = Math.abs(heights[e]) < 1e-6 && Math.abs(heights[e + 1]) < 1e-6
         const half = halfWidth(style, s, oneway)
+        if (base && !(level && ground)) bases ??= base(f)
         const point = v => ({ x: layer.x[v0 + v] * unit, y: layer.y[v0 + v] * unit, z: heights[v] + (bases ? bases[v] : 0) })
         if (!current || current.half !== half || current.ground !== ground) {
           current = { name: style.name, oneway, half, ground, colour: darker(style.colour), points: [point(e)], start: along[e] }

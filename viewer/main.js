@@ -27,19 +27,20 @@ import { CityLighting } from './lighting.js'
 import { ViewMotion } from './motion.js'
 import { landscapeSky } from './landscape.js'
 import { selectView } from './visibility.js'
-import { Controls, offers } from './controls.js'
+import { Controls, LOOKS, offers } from './controls.js'
 import { STYLES, layerDrawn, parseParams, findView, cameraPose, toolDefault } from './params.js'
 import { forwardOf, inverseOf } from './projection.js'
 import { bakeServerInfo, showPanel } from './panel.js'
-import { mapBackdrop, rememberLook, showBack, showMaps } from './maps.js'
+import { lookVeil, mapBackdrop, rememberLook, showBack, showMaps } from './maps.js'
 import { rememberedLook, topBar } from './shell.js'
 import { SetError, sceneCamera, windowMoved } from './tiles.js'
 import { openSource } from './source.js'
 import { Ground } from './drape.js'
 import { Pool, workerCount } from './pool.js'
-import { lookNeeds } from './prepare.js'
-import { buildMap, disposeGroup, rehearse } from './scene.js'
-import { smallSeen } from './small.js'
+import { FAR, lookNeeds } from './prepare.js'
+import { buildMap, disposeGroup, disposeKept, rehearse } from './scene.js'
+import { focalOf } from './detail.js'
+import { FrameRate, Glide, wheelStep } from './smooth.js'
 
 const root = document.documentElement
 const state = { state: 'loading', error: null, counters: {}, renderer: null, sha256: null, file: null }
@@ -62,7 +63,6 @@ function codeOf (style) {
 
 // A map whose meshes hold more than this is not made ready in the other looks beforehand:
 // each takes about as much memory again.
-const READY_BYTES = 400 * 2 ** 20
 // How much of a hidden look is sent to the graphics card at a time.
 const WARM_BYTES = 24 * 2 ** 20
 
@@ -101,6 +101,9 @@ async function loadViews () {
 // A telephone or a tablet: a finger and no pointer that hovers. Its browser closes a page that
 // takes too much memory, so maps are drawn light there.
 const byTouch = () => window.matchMedia('(hover: none) and (pointer: coarse)').matches
+// Every thread takes memory of its own while a map is worked out: three where the device says it
+// has plenty, two where it has less or does not say.
+const lightThreads = () => (navigator.deviceMemory > 4 ? 3 : 2)
 // The most pixels of a picture drawn light, on a screen that has more than one to a unit.
 const LIGHT_PIXELS = 1.8e6
 // How long a map begun for a card the pointer rested on is kept while nobody opens it.
@@ -109,7 +112,7 @@ const AHEAD_MS = 15000
 function makeRenderer ({ still }, light) {
   // without an alpha of its own: the soft edges of the trees would let the page shine through
   const canvas = document.createElement('canvas')
-  const options = { alpha: false, antialias: true, depth: true, preserveDrawingBuffer: !light || still, stencil: true }
+  const options = { alpha: false, antialias: true, depth: true, powerPreference: 'high-performance', preserveDrawingBuffer: !light || still, stencil: true }
   const context = canvas.getContext('webgl2', options)
   const renderer = new THREE.WebGLRenderer({ ...options, canvas, ...(context && { context }) })
   const resize = () => {
@@ -123,6 +126,8 @@ function makeRenderer ({ still }, light) {
   const gl = renderer.getContext()
   const info = gl.getExtension('WEBGL_debug_renderer_info')
   state.renderer = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)
+  // which graphics card draws the map, for whoever wonders at its speed
+  $('counters').title = state.renderer
   return renderer
 }
 
@@ -297,6 +302,8 @@ function openPart (source, part, { params, search, light, pool, ownSnow = null, 
     terrainStep: part.terrainStep,
     nodes: part.terrainStep ? (east - west) * (north - south) / part.terrainStep ** 2 : 0,
     light,
+    // a second, simpler level where squares twice as wide fit the ground and the tiles
+    far: !light && Boolean(part.terrainStep) && [east - west, north - south, ...(set ? [set.sizeM] : [])].every(m => Math.abs(m / (2 * part.terrainStep) % 1) < 1e-9),
     ownSnow,
     workers: pool.count,
     params: {
@@ -312,7 +319,7 @@ function openPart (source, part, { params, search, light, pool, ownSnow = null, 
     if (file.terrain) given[`terrain:${k}`] = file.terrain.buffer
   })
   const held = pool.open(task, given)
-  return { ...part, held, at: { unit, origin, extent, borders: part.borders, surface: null, light }, offset: [ox, oy] }
+  return { ...part, held, far: task.far, at: { unit, origin, extent, borders: part.borders, surface: null, light, kept: new Map() }, offset: [ox, oy] }
 }
 
 /** What a look needs of a part, worked out, but for the names `skip` leaves out. Whether slopes
@@ -372,7 +379,8 @@ class Look {
   build (held, at, params, flow) {
     const { code, natural } = this
     if (natural && held.has('natural/material')) Object.assign(natural.ready, { material: held.get('natural/material') })
-    const map = buildMap(held, at, params, { code, natural, flow })
+    const map = buildMap(held, at, params, { code, natural, flow, renderer: this.renderer })
+    map.addFar()
     this.clear()
     this.map = map
     this.held = held
@@ -393,6 +401,13 @@ class Look {
     this.map = null
   }
 
+  /** The simpler level of the map, once it is prepared. */
+  addFar () {
+    if (!this.map.addFar()) return
+    this.lighting.detach()
+    this.lighting.attach(this.map, this.params.shadows)
+  }
+
   /** The map changed to what `next` asks for; `flow` the moving water of it, or null. */
   settle (next, flow) {
     const { map, lighting, natural, params: was } = this
@@ -401,6 +416,7 @@ class Look {
       this.setSky(Boolean(map.group.userData.relief) && next.relief)
       if (!this.style) map.group.userData.relief?.enable(next.relief)
     }
+    Object.assign(map.detail, { relief: next.relief, water: next.water })
     if (this.params.flow !== was.flow) map.setFlow(flow)
     if (next.markings !== was.markings) map.setMarkings?.(next.markings)
     for (const key of ['relief', 'water']) {
@@ -430,7 +446,7 @@ async function main () {
   const read = search => ({ ...parseParams(search), light })
   params = read(window.location.search)
   let loading = params.file ? mapBackdrop(params) : null
-  const threads = light ? { count: Math.min(4, workerCount()) } : {}
+  const threads = light ? { count: Math.min(lightThreads(), workerCount()) } : {}
   let pool = params.file ? new Pool(threads) : null
   const viewsRead = loadViews()
   viewsRead.catch(() => {})
@@ -487,9 +503,15 @@ async function main () {
 
   // of a look that is there already only what may still be added to it
   const prepared = (part, wanted, urgent, tell = null) => {
+    if (!wanted.levels && part.at.kept.has('city/ground' + FAR)) wanted = { ...wanted, levels: ['', FAR] }
     const old = looks.get(wanted.style)
     const there = old?.map && old.held === part.held
-    return workOut(part, wanted, urgent, { tell, skip: name => there && !/^flow|markings$/.test(name) })
+    return workOut(part, wanted, urgent, {
+      tell,
+      skip: name => (there && !/^flow|(markings|tunnels)$/.test(name) && !name.endsWith(FAR)) ||
+        // what another look draws alike is on the graphics card, and so are the pictures of a look
+        part.at.kept.has(name) || (looks.has('natural') && /^natural\/(noise|canopy|leaves|material)$/.test(name))
+    })
   }
 
   const renderer = makeRenderer(params, light)
@@ -497,7 +519,6 @@ async function main () {
   const looks = new Map()
   const flows = new Map()
   let shown = null // the look that is drawn
-  let trial = null // the rehearsal of the first one, until it is built
   let gone = false
   let clock = null
 
@@ -514,45 +535,63 @@ async function main () {
     return looks.get(style)
   }
 
-  // The shaders of a look are built while its first map is still being worked out, with a map
-  // of nearly nothing.
-  const tryOut = async (part, next) => {
+  // The shaders of a look are built with a map of nearly nothing: of the first look while its map
+  // is still being worked out, of the others once it is shown. The little map is kept, and with it
+  // the shaders, so that no change of the look waits for them.
+  const trials = new Map() // style -> { leave () }
+  const tryOut = async (part, next, urgent) => {
+    if (trials.has(next.style)) return
     const { held } = part
     const code = await codeOf(next.style)
     const early = [part.terrain && 'surface', ...(next.style === 'natural' ? ['natural/noise', 'natural/canopy', 'natural/leaves', 'natural/material'] : []), ...(next.flow ? ['flow/pattern'] : [])].filter(Boolean)
-    await held.want(early, 2)
+    await held.want(early, urgent)
     const flow = await flowOf(held, next.flow)
-    if (looks.get(next.style)?.map) return null
+    if (gone || trials.has(next.style) || looks.get(next.style)?.map) return
     const look = lookOf(next.style, code, held)
     if (look.natural) look.natural.ready.material = held.get('natural/material')
-    const trial = rehearse(part.terrain ? held.get('surface') : null, next, { code, natural: look.natural }, flow)
-    look.scene.add(trial.map.group)
-    look.lighting.attach(trial.map, next.shadows)
-    const built = renderer.compileAsync(look.scene, camera).then(() => {
-      if (look.map || gone) return
-      // and those of the shadows, which are built only when they are drawn
-      camera.position.set(20, 30, 20)
-      look.lighting.update(new THREE.Vector3(20, 0, -20), 50, true, camera)
-      renderer.setScissor(0, 0, 1, 1)
-      renderer.setScissorTest(true)
-      renderer.render(look.scene, camera)
-      renderer.setScissorTest(false)
+    const { map } = rehearse(part.terrain ? held.get('surface') : null, next, { code, natural: look.natural, renderer }, flow)
+    look.scene.add(map.group)
+    look.lighting.attach(map, next.shadows)
+    let left = false
+    trials.set(next.style, {
+      leave () {
+        if (left) return
+        left = true
+        look.lighting.detach()
+        look.scene.remove(map.group)
+      }
     })
-    built.catch(() => {})
-    return { done: trial.done, leave () { look.lighting.detach(); look.scene.remove(trial.map.group) } }
+    if (shown) shown.lighting.resume()
+    await renderer.compileAsync(look.scene, camera)
+    if (left || gone) return
+    // and those of the shadows, which are built only when they are drawn; by a camera of its own
+    const eye = camera.clone()
+    eye.position.set(20, 30, 20)
+    eye.lookAt(20, 0, -20)
+    look.lighting.resume()
+    look.lighting.update(new THREE.Vector3(20, 0, -20), 50, true, eye)
+    renderer.setScissor(0, 0, 1, 1)
+    renderer.setScissorTest(true)
+    renderer.render(look.scene, eye)
+    renderer.setScissorTest(false)
+    trials.get(next.style).leave()
+    if (shown) {
+      shown.lighting.resume()
+      invalidate()
+    }
   }
 
   const makeLook = async (part, next, urgent, { valid = () => true, tell = null } = {}) => {
     const { held, at } = part
     const code = await codeOf(next.style)
     await prepared(part, next, urgent, tell)
+    // the threads are let go of before the map is put together: both at once is too much
+    if (!shown) await whole
+    if (light) pool.rest()
     const flow = await flowOf(held, next.flow)
     if (!valid()) return null
     const look = lookOf(next.style, code, held)
-    if (trial && next.style === params.style) {
-      trial.leave()
-      trial = null
-    }
+    trials.get(next.style)?.leave()
     if (!look.map || look.held !== held) look.build(held, at, next, flow)
     else look.settle(next, flow)
     if (shown && shown !== look) shown.lighting.resume()
@@ -563,19 +602,13 @@ async function main () {
   // every layer is read, so that damage anywhere in the file is told
   const whole = now.held.want([...now.held.plan.steps.keys()].filter(name => name.startsWith('layer:')), 0.5)
   whole.catch(() => {})
-  let rehearsed = null
-  tryOut(now, params).then(made => {
-    if (shown) made?.done()
-    else trial = rehearsed = made
-  }).catch(() => {}) // the map is built without it
+  tryOut(now, params, 2).catch(() => {}) // the map is built without it
   shown = await makeLook(now, params, 2, { tell: share => loading.progress(share, 'Building the map…') })
   // What stands on the graphics card is let go of here; the layers stay, for another look, and
   // what a set's tiles are assembled from.
-  const release = part => part.held.release(name => /^(layer:|city:|terrain:|surface$|flow)/.test(name) || (!light && /^(heights|fitted)$/.test(name)) || (part.chosen?.length > 1 && name === 'model/shore'))
-  // the looks that are not shown, in the order they are made ready: a wholly other one first
+  const release = part => part.held.release(name => /^(layer:|city:|city\/order|terrain:|surface|flow)/.test(name) || (!light && /^(heights|fitted)$/.test(name)))
   const others = [...Object.keys(STYLES), null]
-  if (light) release(now)
-  await whole
+  release(now)
   // every shader is given to the driver before the first is waited for: it builds them side by side
   renderer.compile(shown.scene, camera)
 
@@ -626,6 +659,23 @@ async function main () {
     const { position: p, target: t } = { position: camera.position, target: controls.target }
     sessionStorage.setItem(PLACE, JSON.stringify({ address: window.location.href, place: [p.x + x, p.y, p.z - y, t.x + x, t.y, t.z - y] }))
   }
+  // The wheel moves the camera in steps; they are made one motion, a frame at a time, in the
+  // place of the controls' own answer to it.
+  const glide = new Glide()
+  renderer.domElement.addEventListener('wheel', event => {
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    motion.stop()
+    glide.add(wheelStep(event), camera.position.distanceTo(controls.target))
+    invalidate()
+  }, { capture: true, passive: false })
+  const slide = ms => {
+    if (!glide.moving) return
+    camera.position.sub(controls.target).multiplyScalar(glide.step(ms)).add(controls.target)
+    controls.update()
+    moved = performance.now()
+    invalidate()
+  }
   // the camera's target in metres from the system's origin
   const targetNow = () => [controls.target.x + now.offset[0], -controls.target.z + now.offset[1]]
 
@@ -653,8 +703,8 @@ async function main () {
     if (clock && flow) flow.setTime(clock.flow.time)
     clock = null
     if (flow) {
-      const { runWater } = await import('./water-flow.js')
-      if (flows.get(shown.params.flow) === flow && !clock) clock = { flow, ...runWater(flow, invalidate, { still: params.still }) }
+      const { FRAME_MS, runWater } = await import('./water-flow.js')
+      if (flows.get(shown.params.flow) === flow && !clock) clock = { flow, ...runWater(flow, invalidate, { still: params.still, ...(light && { every: 2 * FRAME_MS }) }) }
     }
   }
   await runClock()
@@ -696,6 +746,7 @@ async function main () {
       windowAt = set && !source.whole ? targetNow() : null
       for (const other of looks.values()) if (other !== look) other.clear()
       before.held.close()
+      disposeKept(before.at.kept)
       if (old !== shown || look !== shown) shown = look
       present()
     } catch (error) {
@@ -712,11 +763,9 @@ async function main () {
   // The look on the page and all that the page says of it.
   const present = () => {
     motion.scene = shown.scene
-    if (light) {
-      // one look at a time
-      for (const look of looks.values()) if (look !== shown) look.clear()
-      release(now)
-    }
+    // one look at a time: the one before goes as soon as this one is there
+    for (const look of looks.values()) if (look !== shown) look.clear()
+    release(now)
     shown.lighting.resume()
     record()
     syncControls()
@@ -727,6 +776,7 @@ async function main () {
 
   // The page as another address or setting asks: at once where the look is ready.
   let turns = 0
+  const veil = lookVeil()
   const change = async (own, search = {}) => {
     motion.stop()
     const url = new URL(window.location.href)
@@ -734,14 +784,20 @@ async function main () {
     history.replaceState(history.state, '', url)
     const next = { ...read(url.search), hide: params.hide, tunnels: params.tunnels, ...own }
     // beside what is drawn, not beside what was asked for last and may still be under way
-    if (Boolean(next.terrain) !== Boolean(now.terrain)) return redraw(targetNow(), next)
+    if (Boolean(next.terrain) !== Boolean(now.terrain)) {
+      veil.hide()
+      return redraw(targetNow(), next)
+    }
     const turn = ++turns
     busy = false
     giveUp()
     params = next
-    const waiting = setTimeout(() => $('controls').setAttribute('aria-busy', 'true'), 150)
+    // another look takes a moment: the map goes out of focus until it is there
+    const other = next.style !== shown.style
+    if (other) veil.show(LOOKS.find(([value]) => value === (next.style || ''))[1])
+    const waiting = other ? null : setTimeout(() => $('controls').setAttribute('aria-busy', 'true'), 150)
     try {
-      const look = await makeLook(now, next, 2, { valid: () => turn === turns })
+      const look = await makeLook(now, next, 2, { valid: () => turn === turns, tell: other ? share => veil.progress(share) : null })
       if (!look) return
       shown = look
       present()
@@ -749,13 +805,20 @@ async function main () {
       if (turn === turns) fail(error)
     } finally {
       clearTimeout(waiting)
-      if (turn === turns) $('controls').removeAttribute('aria-busy')
+      if (turn === turns) {
+        $('controls').removeAttribute('aria-busy')
+        // once the new look has been drawn
+        requestAnimationFrame(() => requestAnimationFrame(() => { if (turn === turns) veil.hide() }))
+      }
     }
   }
 
-  // The looks that are not shown, made while nothing else is asked for: worked out, built,
-  // their shaders compiled and, a little at a time, sent to the graphics card.
+  // What is made while nothing else is asked for: the simpler level of the shown look, and the
+  // shaders of the others. Nothing else of a look that is not shown is held.
   let making = false
+  // the threads and their memory are let go until something is asked for again; empty ones take their
+  // place, since a thread is slow to wake, but on a telephone, which has no memory to spare
+  const restThreads = () => { if (pool.rest() && !light && !params.still) pool.start() }
   const quiet = () => new Promise(resolve => {
     const wait = () => {
       if (!motion.mode && !busy && !document.hidden && performance.now() - moved > 400) requestIdleCallback(resolve, { timeout: 500 })
@@ -764,50 +827,55 @@ async function main () {
     wait()
   })
   const makeReady = async () => {
-    if (light) pool.rest()
-    if (making || params.still || light) return
+    if (making || params.still) return
     making = true
+    const part = now
+    const look = shown
+    const turn = turns
+    const valid = () => part === now && shown === look && turn === turns && !gone
     try {
-      for (;;) {
-        const part = now
-        if (shown.map.geometryBytes > READY_BYTES) return
-        const style = others.find(s => !looks.get(s)?.map || !looks.get(s).ready && looks.get(s) !== shown)
-        if (style === undefined) return release(now)
-        const valid = () => part === now && shown.style !== style
-        const wanted = styled(style)
-        try {
-          await prepared(part, wanted, 0)
-        } catch (error) {
-          if (part !== now) continue // closed for another map
-          throw error
-        }
+      if (part.far && !look.map.hasFar) {
+        await prepared(part, { ...look.params, levels: ['', FAR] }, 0)
         await quiet()
-        if (gone) return
-        if (!valid()) continue
-        const look = await makeLook(part, wanted, 0, { valid })
-        if (look) await warm(look, valid)
+        if (valid()) {
+          look.addFar()
+          release(now)
+          await warm(look, valid)
+        }
       }
+      for (const style of others) {
+        if (trials.has(style)) continue
+        await quiet()
+        if (!valid()) break
+        await tryOut(part, styled(style), 0)
+      }
+      state.ready = [...trials.keys()].map(style => style || 'plain')
     } catch (error) {
-      // told when the look is asked for
-      if (gone) return
+      if (gone || part !== now) return // closed for another map
       if (now.held.error) console.warn(error)
       else throw error
     } finally {
       making = false
-      // the threads and their memory are let go until something is asked for again
-      pool.rest()
+      restThreads()
+      if (!gone && !valid()) makeReady()
     }
   }
 
   // Draws a hidden look into one pixel of the canvas, a few meshes more each time, and the
   // shown one over it.
+  const unseen = act => {
+    renderer.setScissor(0, 0, 1, 1)
+    renderer.setScissorTest(true)
+    act()
+    renderer.setScissorTest(false)
+  }
   const warm = async (look, valid) => {
     look.lighting.resume()
     const compiled = renderer.compileAsync(look.scene, camera)
     shown.lighting.resume()
     await compiled
     const meshes = []
-    look.scene.traverse(mesh => { if (mesh.isMesh && mesh.visible) meshes.push(mesh) })
+    look.scene.traverse(mesh => { if (mesh.isMesh && (mesh.visible || mesh.userData.far)) meshes.push(mesh) })
     const bytes = mesh => Object.values(mesh.geometry.attributes).reduce((n, a) => n + (a.array?.byteLength ?? 0), mesh.geometry.index?.array.byteLength ?? 0)
     for (let k = 0; k < meshes.length;) {
       await quiet()
@@ -818,18 +886,16 @@ async function main () {
         size += bytes(meshes[k])
         some.add(meshes[k++])
       }
-      const seen = meshes.filter(mesh => mesh.visible)
-      for (const mesh of seen) mesh.visible = some.has(mesh)
-      renderer.setScissor(0, 0, 1, 1)
-      renderer.setScissorTest(true)
-      draw(look)
-      renderer.setScissorTest(false)
-      for (const mesh of seen) mesh.visible = true
+      const was = meshes.map(mesh => mesh.visible)
+      for (const mesh of meshes) mesh.visible = some.has(mesh)
+      unseen(() => draw(look, false))
+      meshes.forEach((mesh, k) => { mesh.visible = was[k] })
+      // the shadow maps were drawn of these few meshes
+      look.lighting.invalidate()
       shown.lighting.resume()
       draw(shown)
     }
     look.ready = true
-    state.ready = [...looks.values()].filter(l => l.ready).map(l => l.style || 'plain')
   }
 
   // The snow follows the hand: the line is moved in the picture at once, and the address told
@@ -846,10 +912,31 @@ async function main () {
     history.replaceState(history.state, '', url)
   }
 
+  // A look is begun when the pointer comes to its button, before it is asked for. Not asked for, it
+  // is let go of again.
+  let begun = 0
+  const beginLook = async style => {
+    pool.start()
+    if (busy || style === shown.style) return
+    const [part, turn] = [now, turns]
+    const mine = ++begun
+    await prepared(part, styled(style), 1).catch(() => {}) // told if it is asked for
+    const leave = () => {
+      if (gone || part !== now || turn !== turns || mine !== begun) return
+      if (making) setTimeout(leave, 1000)
+      else {
+        release(part)
+        restThreads()
+      }
+    }
+    setTimeout(leave, 5000)
+  }
+
   // the bar over the map, made of what this map has
   const controls3d = params.still
     ? null
     : new Controls($('controls'), {
+      near: beginLook,
       look (style) {
         rememberLook(style)
         change({}, { style })
@@ -915,14 +1002,13 @@ async function main () {
     let wait = null
     if (!motion.mode) {
       const { chosen, files, header, origin } = now
-      const given = drawn.style === 'model' ? { 'model/shore': { ...now.held.get('model/shore'), extent: now.at.extent } } : {}
-      parts = chosen.map((tile, k) => open({ files: [files[k]], header, origin, extent: source.extentOf([tile]), borders: [], chosen: null, terrain: null }, { given: { ...given } }))
+      parts = chosen.map((tile, k) => open({ files: [files[k]], header, origin, extent: source.extentOf([tile]), borders: [], chosen: null, terrain: null }))
       wait = Promise.all(parts.map(tile => tile.held.want(lookNeeds(tile.held.plan, wanted), 2)))
       wait.catch(error => { if (motion.assembling) fail(error) })
     }
     motion.assemble(map.group, now.chosen, now.at.extent, set.sizeM, k => {
       const { held, at } = parts[k]
-      const { group } = buildMap(held, at, wanted, { code, natural }, map.site || map.model ? map : null)
+      const { group } = buildMap(held, { ...at, kept: null }, wanted, { code, natural, renderer }, map.site || map.model ? map : null)
       held.close()
       return group
     }, wait)
@@ -960,49 +1046,50 @@ async function main () {
     invalidate()
   })
 
-  function draw ({ map, lighting, scene }) {
+  // `level`: whether the level of detail follows the camera
+  function draw ({ map, lighting, scene }, level = true) {
     const distance = camera.position.distanceTo(controls.target)
     lighting.update(controls.target, distance, map.group.visible, camera)
     camera.near = Math.max(1, distance / 1000)
     camera.far = Math.max(50000, distance * 20)
     camera.updateProjectionMatrix()
-    if (map.small) map.small.visible = smallSeen(distance, renderer.domElement.height)
+    if (level) {
+      // on a screen with more than one pixel to a unit an error of one and a half is as hard to see
+      map.setLevel(camera.position, focalOf(renderer.domElement.height, camera.fov) / (renderer.getPixelRatio() > 1.4 ? 1.5 : 1))
+      for (const receiver of lighting.receivers) receiver.visible = receiver.userData.of.visible
+    }
     const shadowVolume = lighting.refreshFrustum()
     const seen = selectView(map, camera, shadowVolume, distance)
     if (seen) map.forest?.select(camera, seen, shadowVolume, distance)
     if (seen) map.field?.select(camera, seen, shadowVolume)
     renderer.render(scene, camera)
+    if (lighting.due) invalidate()
   }
 
   // a set wider than the window: the tiles around the target loaded again when it has moved
   // more than a quarter of the window
   let windowAt = set && !source.whole ? targetNow() : null
-  let frames = 0
-  let fpsStart = performance.now()
-  let lastDraw = fpsStart
+  const rate = new FrameRate()
+  let lastDraw = 0
+  let goesOn = false // the last frame asked for another
+  let toldAt = 0
+  let resting = null
   const counters = $('counters')
+  counters.title = `Frames a second while the map moves; at rest none is drawn and the last number stands.\n${state.renderer}`
   function frame (time) {
     pending = false
     if (gone) return
+    const since = goesOn ? performance.now() - lastDraw : 1000 / 60
     fly()
+    slide(since)
     motion.step(time, now.at.surface)
     if (windowAt && !busy && !motion.assembling && windowMoved(windowAt, targetNow(), params.window)) redraw(targetNow(), params)
     draw(shown)
     const { map, lighting } = shown
     const drawnAt = performance.now()
-    let fps = state.counters.fps
-    if (drawnAt - lastDraw > 500) {
-      fpsStart = drawnAt
-      frames = 0
-      fps = null
-    }
+    const fps = rate.frame(drawnAt, goesOn)
     lastDraw = drawnAt
-    frames++
-    if (drawnAt - fpsStart > 500) {
-      fps = Math.round(frames * 1000 / (drawnAt - fpsStart))
-      frames = 0
-      fpsStart = drawnAt
-    }
+    goesOn = pending
     state.counters = {
       fps,
       drawCalls: renderer.info.render.calls,
@@ -1013,11 +1100,25 @@ async function main () {
     state.shadows = { enabled: lighting.sun.castShadow, updates: lighting.updates, size: lighting.sun.shadow.map?.width ?? 0 }
     state.motion = motion.mode
     state.treeInstances = map.treeMesh?.count ?? 0
+    clearTimeout(resting)
+    counters.classList.remove('resting')
+    // a number that can be read; the last one of a motion stands
+    if (params.still || drawnAt - toldAt > 200) tell()
+    if (!params.still) {
+      resting = setTimeout(() => {
+        tell()
+        counters.classList.add('resting')
+      }, 300)
+    }
+  }
+  function tell () {
+    toldAt = performance.now()
+    const { fps, drawCalls, triangles, geometryBytes } = state.counters
     const text = [
-      `fps ${params.still ? '–' : (fps ?? '…')}`,
-      `draw calls ${state.counters.drawCalls}`,
-      `triangles ${state.counters.triangles.toLocaleString('en-US')}`,
-      `geometry ${(map.geometryBytes / 2 ** 20).toFixed(1)} MiB`
+      ...(params.still || fps === null ? [] : [`${fps} fps`]),
+      `draw calls ${drawCalls}`,
+      `triangles ${triangles.toLocaleString('en-US')}`,
+      `geometry ${(geometryBytes / 2 ** 20).toFixed(1)} MiB`
     ].join('  ·  ')
     if (counters.textContent !== text) counters.textContent = text
   }
@@ -1026,7 +1127,6 @@ async function main () {
   invalidate()
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
-      rehearsed?.done()
       state.state = 'ready'
       root.dataset.state = 'ready'
       loading.done()

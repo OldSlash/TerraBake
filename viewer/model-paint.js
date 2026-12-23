@@ -4,7 +4,9 @@
 // whatever tiles are loaded. Colours are written as they show (sRGB) and stored linear, as
 // three.js reads vertex colours. Pure functions, tested under Node.
 
-import { mix32, PARK_COLOUR, FOREST_COLOUR } from './green.js'
+import { PARK_COLOUR, FOREST_COLOUR } from './green.js'
+import { FACTS, ROOF } from './blocks.js'
+import { CUT, CUTS } from './model-buildings.js'
 import { LAND_USE_COLOURS } from './landuse.js'
 import { ROAD_CLASSES, RAIL_CLASSES } from './reader.js'
 import { segmentStyle, bridgeTint, CONCRETE, PARAPET, TRENCH, PORTAL } from './segments.js'
@@ -100,7 +102,7 @@ export function repaint (data, table) {
 const WALLS = ['#ddd1be', '#d9caaf', '#e0d8ca', '#d2bf9f', '#d9c5a9', '#c8b492', '#c9c6bd', '#c6ab8b', '#d9d5cc', '#cfb79a', '#bdb6a6'].map(linear)
 const ROOFS = ['#fbf6ec', '#f8efe0', '#fdfaf4', '#f3e8d5', '#f7ecd9', '#eedfc7', '#e4e2da', '#decdb2', '#f4f2ec', '#e9d6bb', '#d6d1c4'].map(linear)
 const SHED = { wall: linear('#a4a9a5'), roof: linear('#bfc2ba') }
-export const SHAFT = { wall: linear('#bfb8a9'), roof: linear('#d8d2c4') }
+const SHAFT = { wall: linear('#bfb8a9'), roof: linear('#d8d2c4') }
 const CLAY = ['#cda78e', '#c39c84', '#d2b299', '#c4a691', '#d6bda3'].map(linear)
 // Muted boards for the buildings whose use the data states, by the building layer's kind.
 const BOARDS = {
@@ -113,29 +115,60 @@ const BOARDS = {
 }
 for (const [kind, boards] of Object.entries(BOARDS)) BOARDS[kind] = boards.map(([wall, roof]) => ({ wall: linear(wall), roof: linear(roof) }))
 
-/** Whether a building is a mere shaft without storeys: narrow and high, and standing in the
- * water (`wet`), as the towers of a bridge do, or higher than anyone builds a house so narrow. */
-export const isShaft = (height, area, wet) => area < 160 && (wet ? height > 12 : height > 70)
-
 /**
- * The colours of a building of `height` metres whose first corner stands at (x, y) in units
- * from the system's origin, of the building layer's `kind`, which reaches `size` metres from
- * there and covers `area` square metres: { wall, roof }. Long low roofs over platforms and
- * walks keep to the ground's tone. Half of the buildings of a known use other than housing take
- * a board of their own; small low houses take clay roofs now and then, the rest stays light.
+ * How the houses of the look are painted (blocks.js `paintHouses`). Long low roofs over platforms and
+ * walks keep to the ground's tone. Half of the buildings of a known use other than housing take a
+ * board of their own; small low houses take clay roofs now and then, the rest stays light. A mere
+ * shaft without storeys, narrow and high and standing in the water, as the towers of a bridge do,
+ * or higher than anyone builds a house so narrow, has a colour of its own and no openings. The byte
+ * of the walls is their cut (model-buildings.js), that of a roof what it carries and in the upper
+ * three bits its height (1.6 m times the square).
  */
-export function buildingPaint (x, y, height, kind = 0, size = 0, area = Infinity) {
-  if (height < 14 && size > 60 && area < size * size * 0.06) return SHED
-  const h = mix32((Math.imul(x, 73856093) ^ Math.imul(y, 19349663)) >>> 0)
-  const n = h % WALLS.length
-  const tone = 0.95 + 0.05 * ((h >>> 24) & 15) / 15
-  const toned = paint => paint.map(c => Math.round(c * tone))
-  const boards = BOARDS[kind]
-  if (boards && height < 45 && (h >>> 5) & 1) {
-    const { wall, roof } = boards[(h >>> 6) % boards.length]
-    return { wall: toned(wall), roof: toned(roof) }
+export function modelHouses () {
+  const vec = c => `vec3(${c.map(v => v.toFixed(1)).join()})`
+  const list = colours => `vec3[](${colours.map(vec).join()})`
+  const kinds = Array.from({ length: 16 }, (_, k) => BOARDS[k] ?? [])
+  const boards = kinds.flat()
+  return { key: 'model', bays: CUTS.map(cut => cut.bay), house: `
+const vec3 walls[${WALLS.length}] = ${list(WALLS)};
+const vec3 roofs[${ROOFS.length}] = ${list(ROOFS)};
+const vec3 clays[${CLAY.length}] = ${list(CLAY)};
+const vec3 boards[${2 * boards.length}] = ${list(boards.flatMap(b => [b.wall, b.roof]))};
+const uvec2 uses[16] = uvec2[](${kinds.map((b, k) => `uvec2(${kinds.slice(0, k).flat().length}u, ${b.length}u)`).join()});
+uint cutOf(uint kind, uint height, uint area, uint seed) {
+  if (height < 26u || area == 0u || kind == 8u || kind == 5u) return ${CUT.blank}u;
+  if (height > 450u) return uint[](${[CUT.piers, CUT.bands, CUT.grid, CUT.frame].join('u, ')}u)[seed & 3u];
+  if (kind == 3u || kind == 6u || kind == 7u) return ${CUT.hall}u;
+  if (kind == 4u) return ${CUT.civic}u;
+  if (kind == 2u || height > 260u || area > 4u) return height < 90u && area == 6u ? ${CUT.hall}u : uint[](${[CUT.ribbon, CUT.frame, CUT.flats, CUT.civic].join('u, ')}u)[seed & 3u];
+  if (height < 110u && area < 3u) return ${CUT.house}u;
+  return uint[](${[CUT.flats, CUT.flats, CUT.house, CUT.frame].join('u, ')}u)[seed & 3u];
+}
+uvec4 houseLook(ivec2 at, uint height, uint flags) {
+  uint hash = placeHash(at);
+  uint seed = mix32(uint(at.x) * 40503u ^ uint(at.y) * 73856093u);
+  uint kind = flags >> ${FACTS.kind} & 15u;
+  uint area = flags >> ${FACTS.model} & 7u;
+  bool shaft = area < 2u && height > (isSo(flags, ${FACTS.wet}) ? 120u : 700u);
+  bool narrow = shaft || isSo(flags, ${FACTS.long});
+  float tone = .95 + .05 * float(hash >> 24 & 15u) / 15.;
+  uint n = hash % ${WALLS.length}u;
+  if (height > 600u) n %= 3u;
+  uvec2 use = uses[kind];
+  vec3 wall = walls[n] * tone;
+  vec3 roof = roofs[n];
+  float clay = isSo(flags, ${FACTS.wide}) ? 0. : height < 120u ? .24 : height < 250u ? .1 : height < 450u ? .03 : 0.;
+  if (float(hash >> 8 & 1023u) / 1024. < clay) roof = clays[(hash >> 20) % ${CLAY.length}u];
+  roof *= tone;
+  if (use.y > 0u && height < 450u && (hash >> 5 & 1u) == 1u) {
+    uint board = 2u * (use.x + (hash >> 6) % use.y);
+    wall = boards[board] * tone;
+    roof = boards[board + 1u] * tone;
   }
-  const clay = size > 34 ? 0 : height < 12 ? 0.24 : height < 25 ? 0.1 : height < 45 ? 0.03 : 0
-  const roof = ((h >>> 8) & 1023) / 1024 < clay ? CLAY[(h >>> 20) % CLAY.length] : ROOFS[height > 60 ? n % 3 : n]
-  return { wall: toned(WALLS[height > 60 ? n % 3 : n]), roof: toned(roof) }
+  if (height < 140u && isSo(flags, ${FACTS.wider}) && isSo(flags, ${FACTS.long})) { wall = ${vec(SHED.wall)}; roof = ${vec(SHED.roof)}; }
+  if (shaft) { wall = ${vec(SHAFT.wall)}; roof = ${vec(SHAFT.roof)}; }
+  uint code = narrow || height < 26u ? ${ROOF.plain}u : area < 4u ? ${ROOF.low}u : (seed >> 4 & 3u) != 0u && height > 90u ? ${ROOF.plant}u : ${ROOF.panels}u;
+  uint high = min(7u, uint(ceil(sqrt(float(height) / 16.) - 1e-4))) << 5;
+  return uvec4(blockBytes(wall, narrow ? ${CUT.blank}u : cutOf(kind, height, area, seed)), blockBytes(roof, high | code), seed & 0xffffu, 0u);
+}` }
 }

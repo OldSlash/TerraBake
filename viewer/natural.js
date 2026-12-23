@@ -3,9 +3,12 @@
 // water and the trees are drawn from. Colours are sRGB bytes; the shaders of
 // natural-materials.js decode them. Nothing here depends on a browser or on chance: a
 // building's tone comes from a hash of its place, counted from the system's origin.
-import { ShapeUtils, Vector2 } from './vendor/three/three.module.js'
+import { ShapeUtils } from './vendor/three/three.module.js'
 import { mix32 } from './green.js'
-import { polygonsOf } from './mesh.js'
+import { landKind, paintsOf } from './paints.js'
+import { FACTS } from './blocks.js'
+import { alongLongestEdge } from './mesh.js'
+import { Squares } from './raster.js'
 
 // ------------------------------------------------------------------ colours
 
@@ -101,20 +104,32 @@ export const NATURAL_LAND = {
 const TURN = Math.PI / 32
 
 /**
- * The colour of a land use feature, for landUseGeometry: that of its kind, with the way its
- * longest edge runs in the scene, a quarter turn in 16 steps, in the two low bits of the red
- * and the green, so that slabs and parking bays lie along it.
+ * What stands in place of the colour of a land use feature, for landUseGeometry: its kind, and
+ * the way its longest edge runs in the scene, a quarter turn in 16 steps, so that slabs and
+ * parking bays lie along it. The shader puts the turn in the two low bits of the red and the green.
  */
-export function landLook (layer, unit) {
+export function landTurn (layer, unit) {
   return (name, f) => {
-    const [r, g, b] = NATURAL_LAND[name]
+    const [kind] = landKind(name)
     const part = layer.partOffsets[f]
     const ring = []
     for (let v = layer.vertexOffsets[part]; v < layer.vertexOffsets[part + 1]; v++) ring.push({ x: layer.x[v] * unit, y: layer.y[v] * unit })
     const { ux, uy } = alongLongestEdge(ring)
     const turn = ((Math.round(Math.atan2(-uy, ux) / TURN) % 16) + 16) % 16
-    return [(r & 252) | (turn & 3), (g & 252) | (turn >> 2), b]
+    return [kind, 0, turn]
   }
+}
+
+/** The look's table of colours (paints.js); `high`: a map of mountains. Water, green and the
+ * ground are drawn without it. */
+export function naturalPaints (high) {
+  const { colour, body } = ribbonLook(high)
+  return paintsOf(({ name, colour: plain, land, style, part }) => {
+    if (part?.group) return body(plain, part)
+    if (style) return colour(style)
+    if (land) return NATURAL_LAND[land].map((c, k) => (k < 2 ? c & 252 : c))
+    return name === 'face' ? NATURAL_FACE : plain
+  })
 }
 
 const RENDER = [[220, 212, 197], [226, 221, 210], [204, 188, 163], [213, 201, 181], [190, 180, 167], [210, 192, 164], [194, 200, 204], [200, 176, 156]]
@@ -152,171 +167,60 @@ export function patch (x, y, size) {
 }
 
 /**
- * The look of a building from its hash, height and footprint (metres) and `region`, a value
- * in [0, 1] that changes slowly over the city so that neighbours tend to share a material:
- * { type, wall, roof }. With `floors` the height was counted in floors, so there are some: a
- * shaft far taller than wide without them is a pier, a chimney or a mast of plain stone.
- * `high`: in the mountains houses are of dark wood and muted render under dark roofs.
+ * How the houses of the natural look are painted (blocks.js `paintHouses`), by the hash of a house,
+ * its height and footprint and by a value that changes slowly over the city, so that neighbours
+ * tend to share a material. The byte of a colour is type + 8 for a roof + 16 · a hash of 0 to 15.
+ * Where a height was not counted in floors, a shaft far taller than wide is a pier, a chimney or a
+ * mast of plain stone. `high`: in the mountains houses are of dark wood and muted render under
+ * dark roofs.
  */
-export function buildingLook (hash, height, area, region, floors = false, high = false) {
-  const r1 = unitOf(mix32(hash ^ 0x9e3779b9))
-  const r2 = unitOf(mix32(hash ^ 0x7f4a7c15))
-  const r3 = unitOf(mix32(hash ^ 0x94d049bb))
-  let type
-  if (!floors && area < 90 && height > 4 * Math.sqrt(area)) type = TYPES.stone
-  else if (height >= 60) type = r1 < 0.55 ? TYPES.glass : r1 < 0.8 ? TYPES.ribbon : TYPES.concrete
-  else if (height >= 30) type = r1 < 0.24 ? TYPES.glass : r1 < 0.5 ? TYPES.ribbon : r1 < 0.62 + 0.25 * region ? TYPES.brick : TYPES.concrete
-  else if (area > 2200 && height < 16) type = r1 < 0.75 ? TYPES.hall : TYPES.concrete
-  else if (area < 260 && height < 11) type = TYPES.house
-  else type = r1 < 0.04 + 0.36 * region * region ? TYPES.brick : r1 < 0.86 ? TYPES.concrete : TYPES.ribbon
-  if (high && type !== TYPES.stone) type = area < 260 ? TYPES.house : TYPES.concrete
-  const wallOf = {
-    [TYPES.house]: r1 < 0.03 + 0.3 * region * region ? BRICK : RENDER,
-    [TYPES.concrete]: r2 < 0.4 ? RENDER : CONCRETE,
-    [TYPES.brick]: BRICK,
-    [TYPES.glass]: GLASS,
-    [TYPES.hall]: r2 < 0.5 ? METAL : CONCRETE,
-    [TYPES.ribbon]: CONCRETE,
-    [TYPES.stone]: STONE
-  }[type]
-  const roofOf = { [TYPES.house]: HOUSE_ROOFS, [TYPES.hall]: METAL_ROOFS, [TYPES.stone]: STONE }[type] || FLAT_ROOFS
-  const pick = (list, r) => list[Math.min(list.length - 1, Math.floor(r * list.length))]
+export function naturalHouses (high, unit) {
+  const lists = [RENDER, CONCRETE, BRICK, GLASS, METAL, STONE, FLAT_ROOFS, HOUSE_ROOFS, METAL_ROOFS, LODGE, LODGE_ROOFS]
+  const [render, concrete, brick, glass, metal, stone, flat, tiles, sheet, lodge, lodgeRoofs] = lists.map((list, k) => `ivec2(${lists.slice(0, k).reduce((n, l) => n + l.length, 0)}, ${list.length})`)
+  const colours = lists.flat()
+  const step = Math.round(900 / unit)
+  return { key: `natural ${high ? 'high ' : ''}${step}`, bays: null, house: `
+const vec3 colours[${colours.length}] = vec3[](${colours.map(c => `vec3(${c.map(v => v.toFixed(1)).join()})`).join()});
+vec3 pick(ivec2 list, uint h) { return colours[list.x + min(list.y - 1, int(unitOf(mix32(h)) * float(list.y)))]; }
+int down(int a, int b) { return a >= 0 ? a / b : -((b - 1 - a) / b); }
+// a smooth value over the plane, one step per 900 m
+float region(ivec2 at) {
+  ivec2 cell = ivec2(down(at.x, ${step}), down(at.y, ${step}));
+  vec2 f = vec2(at - cell * ${step}) / float(${step});
+  f = f * f * (3. - 2. * f);
+  cell += ivec2(7919, -104729);
+  return mix(mix(unitOf(placeHash(cell)), unitOf(placeHash(cell + ivec2(1, 0))), f.x), mix(unitOf(placeHash(cell + ivec2(0, 1))), unitOf(placeHash(cell + 1)), f.x), f.y);
+}
+uvec4 houseLook(ivec2 at, uint height, uint flags) {
+  uint hash = placeHash(at);
+  float quarter = region(at);
+  float a = unitOf(mix32(hash ^ 0x9e3779b9u));
+  float b = unitOf(mix32(hash ^ 0x7f4a7c15u));
+  uint area = flags >> ${FACTS.natural} & 3u;
+  bool floors = (flags >> ${FACTS.source} & 7u) == 2u;
+  int type;
+  if (!floors && area == 0u && isSo(flags, ${FACTS.slim})) type = ${TYPES.stone};
+  else if (height >= 600u) type = a < .55 ? ${TYPES.glass} : a < .8 ? ${TYPES.ribbon} : ${TYPES.concrete};
+  else if (height >= 300u) type = a < .24 ? ${TYPES.glass} : a < .5 ? ${TYPES.ribbon} : a < .62 + .25 * quarter ? ${TYPES.brick} : ${TYPES.concrete};
+  else if (area == 3u && height < 160u) type = a < .75 ? ${TYPES.hall} : ${TYPES.concrete};
+  else if (area < 2u && height < 110u) type = ${TYPES.house};
+  else type = a < .04 + .36 * quarter * quarter ? ${TYPES.brick} : a < .86 ? ${TYPES.concrete} : ${TYPES.ribbon};
+${high ? `  if (type != ${TYPES.stone}) type = area < 2u ? ${TYPES.house} : ${TYPES.concrete};
+  ivec2 walls = type == ${TYPES.stone} ? ${stone} : ${lodge};
+  ivec2 roofs = type == ${TYPES.stone} ? ${stone} : ${lodgeRoofs};` : `  ivec2 walls = type == ${TYPES.house} ? (a < .03 + .3 * quarter * quarter ? ${brick} : ${render})
+    : type == ${TYPES.concrete} ? (b < .4 ? ${render} : ${concrete})
+    : type == ${TYPES.brick} ? ${brick}
+    : type == ${TYPES.glass} ? ${glass}
+    : type == ${TYPES.hall} ? (b < .5 ? ${metal} : ${concrete})
+    : type == ${TYPES.ribbon} ? ${concrete} : ${stone};
+  ivec2 roofs = type == ${TYPES.house} ? ${tiles} : type == ${TYPES.hall} ? ${sheet} : type == ${TYPES.stone} ? ${stone} : ${flat};`}
   // a street's houses are of an age: the district sets how light and how warm they are
-  const tone = 0.90 + 0.12 * unitOf(mix32(hash ^ 0x2545f491)) + 0.12 * (region - 0.5)
-  const warm = 0.07 * (0.5 - Math.abs(2 * region - 1))
-  const toned = c => c.map((v, k) => Math.min(255, Math.round(v * tone * (1 + warm * (1 - k)))))
-  return { type, wall: toned(pick(high && type !== TYPES.stone ? LODGE : wallOf, r3)), roof: toned(pick(high && type !== TYPES.stone ? LODGE_ROOFS : roofOf, unitOf(mix32(hash ^ 0x1b873593)))) }
-}
-
-// ------------------------------------------------------------------ buildings
-
-/**
- * The buildings of the natural look: { positions, colours (four bytes: the colour, and
- * type + 8 for a roof + 16 · a hash of 0 to 15), facades, index, triangles }. Every wall has
- * four vertices of its own, so that its windows are laid out along it: `facades` holds the
- * wall's length and height in decimetres, each doubled, plus one at the wall's far end and at
- * its top. A roof's vertices hold the place in the rectangle around the building along its
- * longest edge, 0 to 4095, first along the rectangle's longer side, and in the four high bits
- * of each the building's height in metres, up to 255: the low half first.
- */
-export function naturalBuildings (layer, features, unit, bases = null, origin = [0, 0], high = false) {
-  let corners = 0
-  let rings = 0
-  for (const f of features) {
-    corners += layer.vertexOffsets[layer.partOffsets[f + 1]] - layer.vertexOffsets[layer.partOffsets[f]]
-    rings += layer.partOffsets[f + 1] - layer.partOffsets[f]
-  }
-  const positions = new Float32Array(corners * 5 * 3)
-  const colours = new Uint8Array(corners * 5 * 4)
-  const facades = new Uint16Array(corners * 5 * 2)
-  const index = new Uint32Array((corners * 3 + 2 * rings) * 3)
-  let next = 0
-  let cursor = 0
-  const dm2 = v => 2 * Math.max(0, Math.min(32767, Math.round(v * 10)))
-  const vertex = (x, y, z, c, code, a, b) => {
-    const i = 3 * next
-    const k = 4 * next
-    positions[i] = x; positions[i + 1] = y; positions[i + 2] = z
-    colours[k] = c[0]; colours[k + 1] = c[1]; colours[k + 2] = c[2]; colours[k + 3] = code
-    facades[2 * next] = a; facades[2 * next + 1] = b
-    return next++
-  }
-  for (const f of features) {
-    const lift = bases ? bases[f] : 0
-    const heightDm = layer.columns.height_dm ? layer.columns.height_dm[f] : 100
-    const top = heightDm / 10 + lift
-    const bottom = (layer.columns.min_height_dm ? Math.min(layer.columns.min_height_dm[f] / 10, top - lift) : 0) + lift
-    const start = layer.vertexOffsets[layer.partOffsets[f]]
-    const hash = placeHash(layer.x[start] + origin[0], layer.y[start] + origin[1])
-    const polygons = polygonsOf(layer, f)
-    let area = 0
-    for (const { outer } of polygons) area += Math.abs(ringArea(layer, outer)) * unit * unit
-    const region = patch((layer.x[start] + origin[0]) * unit, (layer.y[start] + origin[1]) * unit, 900)
-    // a part standing on another (its foot above the ground) is as tall as its top
-    const look = buildingLook(hash, heightDm / 10, area, region, layer.columns.height_source?.[f] === 2, high)
-    const wallCode = look.type + 16 * (hash >>> 28)
-    for (const polygon of polygons) {
-      const shape = []
-      for (const part of [polygon.outer, ...polygon.holes]) {
-        const first = layer.vertexOffsets[part]
-        const n = layer.vertexOffsets[part + 1] - first
-        const ring = []
-        for (let i = 0; i < n; i++) {
-          const v = first + i
-          const w = first + (i + 1) % n
-          const x0 = layer.x[v] * unit; const y0 = layer.y[v] * unit
-          const x1 = layer.x[w] * unit; const y1 = layer.y[w] * unit
-          const length = Math.hypot(x1 - x0, y1 - y0)
-          const l = dm2(length)
-          const h = dm2(top - bottom)
-          const a = vertex(x0, bottom, -y0, look.wall, wallCode, l, h)
-          vertex(x0, top, -y0, look.wall, wallCode, l, h + 1)
-          vertex(x1, bottom, -y1, look.wall, wallCode, l + 1, h)
-          vertex(x1, top, -y1, look.wall, wallCode, l + 1, h + 1)
-          index[cursor++] = a; index[cursor++] = a + 2; index[cursor++] = a + 3
-          index[cursor++] = a; index[cursor++] = a + 3; index[cursor++] = a + 1
-          ring.push(new Vector2(x0, y0))
-        }
-        shape.push(ring)
-      }
-      const box = alongLongestEdge(shape[0])
-      const [contour, ...holes] = shape
-      const roofBase = next
-      const part = (v, of) => Math.max(0, Math.min(4095, Math.round(4095 * v / (of || 1))))
-      const metres = Math.max(0, Math.min(255, Math.round(heightDm / 10)))
-      const faces = ShapeUtils.triangulateShape(contour, holes)
-      for (const ring of shape) {
-        for (const p of ring) {
-          const s = part(p.x * box.ux + p.y * box.uy - box.s0, box.w)
-          const t = part(-p.x * box.uy + p.y * box.ux - box.t0, box.d)
-          vertex(p.x, top, -p.y, look.roof, wallCode + 8, (box.w >= box.d ? s : t) + 4096 * (metres & 15), (box.w >= box.d ? t : s) + 4096 * (metres >> 4))
-        }
-      }
-      for (const [a, b, c] of faces) {
-        index[cursor++] = roofBase + a; index[cursor++] = roofBase + b; index[cursor++] = roofBase + c
-      }
-    }
-  }
-  return {
-    positions: positions.subarray(0, 3 * next),
-    colours: colours.subarray(0, 4 * next),
-    facades: facades.subarray(0, 2 * next),
-    index: index.slice(0, cursor),
-    triangles: cursor / 3
-  }
-}
-
-function ringArea (layer, part) {
-  const a = layer.vertexOffsets[part]
-  const b = layer.vertexOffsets[part + 1]
-  let s = 0
-  for (let v = a; v < b; v++) {
-    const w = v + 1 < b ? v + 1 : a
-    s += (layer.x[v] - layer.x[a]) * (layer.y[w] - layer.y[a]) - (layer.x[w] - layer.x[a]) * (layer.y[v] - layer.y[a])
-  }
-  return s / 2
-}
-
-// The rectangle around a ring along its longest edge: the edge's direction, the least
-// values along and across it, the sides.
-export function alongLongestEdge (ring) {
-  let best = -1
-  let ux = 1
-  let uy = 0
-  for (let i = 0; i < ring.length; i++) {
-    const p = ring[i]
-    const q = ring[(i + 1) % ring.length]
-    const d = Math.hypot(q.x - p.x, q.y - p.y)
-    if (d > best) { best = d; ux = (q.x - p.x) / (d || 1); uy = (q.y - p.y) / (d || 1) }
-  }
-  let s0 = Infinity; let s1 = -Infinity; let t0 = Infinity; let t1 = -Infinity
-  for (const p of ring) {
-    const s = p.x * ux + p.y * uy
-    const t = -p.x * uy + p.y * ux
-    s0 = Math.min(s0, s); s1 = Math.max(s1, s)
-    t0 = Math.min(t0, t); t1 = Math.max(t1, t)
-  }
-  return { ux, uy, s0, t0, w: s1 - s0, d: t1 - t0 }
+  float tone = .90 + .12 * unitOf(mix32(hash ^ 0x2545f491u)) + .12 * (quarter - .5);
+  float warm = .07 * (.5 - abs(2. * quarter - 1.));
+  vec3 toned = tone * (1. + warm * vec3(1., 0., -1.));
+  uint code = uint(type) + 16u * (hash >> 28);
+  return uvec4(blockBytes(pick(walls, hash ^ 0x94d049bbu) * toned, code), blockBytes(pick(roofs, hash ^ 0x1b873593u) * toned, code + 8u), 0u, 0u);
+}` }
 }
 
 // ------------------------------------------------------------------ the site raster
@@ -394,63 +298,6 @@ export class Raster {
     }
   }
 
-  /** Lower the cells within `reach` metres of a road's edge to their distance from it, as
-   * WAY codes it; `half` is the road's half width. */
-  approach (plane, ax, ay, bx, by, half, reach) {
-    const { cell, x0, y0, w, h } = this
-    const far = half + reach
-    const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - far - x0) / cell))
-    const i1 = Math.min(w - 1, Math.floor((Math.max(ax, bx) + far - x0) / cell))
-    const j0 = Math.max(0, Math.floor((Math.min(ay, by) - far - y0) / cell))
-    const j1 = Math.min(h - 1, Math.floor((Math.max(ay, by) + far - y0) / cell))
-    const dx = bx - ax
-    const dy = by - ay
-    const l2 = dx * dx + dy * dy
-    for (let j = j0; j <= j1; j++) {
-      const y = y0 + (j + 0.5) * cell
-      for (let i = i0; i <= i1; i++) {
-        const x = x0 + (i + 0.5) * cell
-        const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2)) : 0
-        const v = (Math.hypot(ax + t * dx - x, ay + t * dy - y) - half + WAY.inside) * WAY.scale
-        const k = j * w + i
-        if (v < plane[k]) plane[k] = Math.max(0, v)
-      }
-    }
-  }
-
-  /** A plane whose empty cells (0) take the value of the nearest cell that has one, up to
-   * `reach` metres away: two sweeps that hand on the offset to that cell. */
-  spread (plane, reach) {
-    const { w, h } = this
-    const out = plane.slice()
-    const ox = new Int8Array(out.length)
-    const oy = new Int8Array(out.length)
-    const most = (Math.min(120, reach / this.cell)) ** 2
-    const sweep = (from, to, step, around) => {
-      for (let j = from[1]; j !== to[1]; j += step) {
-        for (let i = from[0]; i !== to[0]; i += step) {
-          const k = j * w + i
-          if (plane[k]) continue
-          let best = out[k] ? ox[k] * ox[k] + oy[k] * oy[k] : most + 1e-6
-          for (const [a, b] of around) {
-            const u = i + a
-            const v = j + b
-            if (u < 0 || v < 0 || u >= w || v >= h) continue
-            const n = v * w + u
-            if (!out[n]) continue
-            const x = ox[n] + a
-            const y = oy[n] + b
-            const d = x * x + y * y
-            if (d < best) { best = d; out[k] = out[n]; ox[k] = x; oy[k] = y }
-          }
-        }
-      }
-    }
-    sweep([0, 0], [w, h], 1, [[-1, 0], [-1, -1], [0, -1], [1, -1]])
-    sweep([w - 1, h - 1], [-1, -1], -1, [[1, 0], [1, 1], [0, 1], [-1, 1]])
-    return out
-  }
-
   /** The value of the cell holding a point; 0 outside. */
   at (plane, x, y) {
     const i = Math.floor((x - this.x0) / this.cell)
@@ -458,9 +305,11 @@ export class Raster {
     return i >= 0 && j >= 0 && i < this.w && j < this.h ? plane[j * this.w + i] : 0
   }
 
-  /** A plane blurred by `passes` box means of `metres` to each side; the edge repeats. */
-  blur (plane, metres, passes = 2) {
+  /** A plane blurred by `passes` box means of `metres` to each side; the edge repeats. With `where`
+   * (Squares) it is only right in them. */
+  blur (plane, metres, passes = 2, where = null) {
     const r = Math.max(1, Math.round(metres / this.cell))
+    if (where) return blurIn(plane, this, r, passes, where)
     let a = plane
     for (let k = 0; k < passes; k++) {
       const b = new Uint8Array(a.length)
@@ -472,21 +321,42 @@ export class Raster {
     return a
   }
 
-  /** The means of a plane over squares of `by` cells, as a coarser raster with its plane. */
-  shrunk (plane, by) {
-    const small = Object.assign(Object.create(Raster.prototype), { cell: this.cell * by, x0: this.x0, y0: this.y0, w: Math.ceil(this.w / by), h: Math.ceil(this.h / by) })
-    const sums = new Uint32Array(small.w * small.h)
-    const counts = new Uint8Array(sums.length)
-    for (let j = 0; j < this.h; j++) {
-      const row = Math.floor(j / by) * small.w
-      for (let i = 0; i < this.w; i++) {
-        const k = row + Math.floor(i / by)
-        sums[k] += plane[j * this.w + i]
-        counts[k]++
+}
+
+// The blur in the squares of `where` alone, in runs of them along each row of squares, with as many
+// cells around as the passes reach.
+function blurIn (plane, { w, h, cell }, r, passes, where) {
+  const out = new Uint8Array(plane.length)
+  const side = where.size / cell
+  const more = r * passes
+  for (let q = 0; q < where.h; q++) {
+    for (let p = 0; p < where.w; p++) {
+      if (!where.there[q * where.w + p]) continue
+      let end = p
+      while (end + 1 < where.w && where.there[q * where.w + end + 1]) end++
+      const [i0, i1] = [Math.max(0, Math.floor(p * side)), Math.min(w, Math.ceil((end + 1) * side))]
+      const [j0, j1] = [Math.max(0, Math.floor(q * side)), Math.min(h, Math.ceil((q + 1) * side))]
+      const [x0, x1, y0, y1] = [Math.max(0, i0 - more), Math.min(w, i1 + more), Math.max(0, j0 - more), Math.min(h, j1 + more)]
+      const [wide, high] = [x1 - x0, y1 - y0]
+      let a = new Uint8Array(wide * high)
+      let any = false
+      for (let j = 0; j < high; j++) {
+        const row = plane.subarray((y0 + j) * w + x0, (y0 + j) * w + x1)
+        a.set(row, j * wide)
+        any ||= row.some(v => v > 0)
       }
+      if (any) {
+        let b = new Uint8Array(a.length)
+        for (let k = 0; k < passes; k++) {
+          smoothRows(a, b, wide, high, r)
+          smoothColumns(b, a, wide, high, r)
+        }
+        for (let j = j0; j < j1; j++) out.set(a.subarray((j - y0) * wide + i0 - x0, (j - y0) * wide + i1 - x0), j * w + i0)
+      }
+      p = end
     }
-    return [small, Uint8Array.from(sums, (v, k) => Math.round(v / counts[k]))]
   }
+  return out
 }
 
 // The mean of 2 r + 1 cells along every row; the edge repeats.
@@ -542,147 +412,43 @@ const ringsOf = (layer, f, unit) => {
   return rings
 }
 
-/**
- * Where things lie, from the drawn layers: { raster, data, lots, crowd, wood, forest }. `crowd` is a
- * coarser raster { w, h, data } of the mean height of the buildings around, streets counted in,
- * a byte per half metre. `data` is one texel
- * per cell of four bytes, each blurred: water (its shore where it falls off), buildings and
- * single trees close by (the ground beside them is darker), how built-up the place is, and
- * water again over a wider way (how open it is). `lots` is two bytes per cell: the distance
- * from the edge of a road with a pavement (WAY), which stays sharp between cells as a
- * distance does, and the tone of the lot, a hash of the nearest building within 40 m, that of
- * bare earth where there is none. `wood` is 255 inside forest, `forest` where a forest tree may stand: inside
- * forest, off roads, water and its banks, buildings and surfaces; and YOUNG beside a narrow
- * way or a stream, where only small ones do, so that crowns leave it in sight. `ribbons`,
- * `roads` (those of them with a pavement) and `waterLines` are pieces [x1, y1, x2, y2, half]
- * in units, `trees` points in metres.
- */
-export function siteRaster (extent, unit, { water, buildings, green, surfaces, ribbons = [], roads = [], waterLines = [], trees = [], origin = [0, 0] }, cell = 4) {
-  const wet = siteWater(extent, unit, { water, waterLines }, cell)
-  const { built, tones, foot, storeys } = siteBuilt(extent, unit, { buildings, origin }, cell)
-  const houses = siteHouses(extent, built, cell)
-  return joinSite(extent, {
-    ...wet,
-    ...houses,
-    lot: siteLots(extent, tones, cell),
-    walls: siteWalls(extent, foot, cell),
-    crowd: siteCrowd(storeys),
-    way: siteWays(extent, unit, roads, cell),
-    ...siteWoods(extent, unit, { green, surfaces, ribbons, waterLines, ...wet, ...houses }, cell)
-  }, trees, cell)
-}
-
-// The raster in its parts, each worked out by itself, for a worker of its own.
 const cover = (raster, layer, unit, plane, keep = null, value = 255) => {
   if (!layer) return plane
-  for (let f = 0; f < layer.featureCount; f++) if (!keep || keep(f)) raster.fill(plane, ringsOf(layer, f, unit), typeof value === 'function' ? value(f) : value)
+  for (let f = 0; f < layer.featureCount; f++) if (!keep || keep(f)) raster.fill(plane, ringsOf(layer, f, unit), value)
   return plane
 }
 
-/** Where water lies, and how far around it its shore reaches, close by and wide. */
-export function siteWater (extent, unit, { water, waterLines = [] }, cell = 4) {
-  const raster = new Raster(extent, cell)
-  const wet = cover(raster, water, unit, raster.plane())
-  for (const [x1, y1, x2, y2, half] of waterLines) raster.stroke(wet, x1 * unit, y1 * unit, x2 * unit, y2 * unit, Math.max(half * unit, 0.7 * raster.cell), 255)
-  return { wet, shore: raster.blur(wet, 12), open: raster.blur(wet, 48) }
-}
-
 /**
- * The buildings on the raster, looked up once for all that is worked out of them: { built (255
- * where one stands), tones (of its lot, 1 to 255), foot (how dark its foot is), storeys (its
- * height, coarser: { cell, x0, y0, w, h, data }) }.
+ * Where the trees of the forests stand, from the drawn layers: { wood, forest }, a byte per cell of
+ * the raster. `wood` is 255 inside forest, `forest` where a tree may stand: inside forest, off roads,
+ * water and its banks, buildings and surfaces; and YOUNG beside a narrow way or a stream, where only
+ * small ones do, so that crowns leave it in sight. Only what lies beside a forest is looked at.
+ * `ribbons` (given what tells which features matter) and `waterLines` are pieces [x1, y1, x2, y2,
+ * half] in units; `surfaces`: { layer, keep }.
  */
-export function siteBuilt (extent, unit, { buildings, origin = [0, 0] }, cell = 4) {
+export function siteWoods (extent, unit, { green, surfaces, water, buildings, ribbons = () => [], waterLines = [] }, cell = 4) {
   const raster = new Raster(extent, cell)
-  const count = buildings?.featureCount ?? 0
-  const which = new Uint32Array(raster.w * raster.h) // the building of every cell, from 1
-  for (let f = 0; f < count; f++) raster.fill(which, ringsOf(buildings, f, unit), f + 1)
-  const dm = buildings?.columns?.height_dm
-  const of = value => {
-    const values = new Uint8Array(count + 1)
-    for (let f = 0; f < count; f++) values[f + 1] = value(f)
-    const plane = raster.plane()
-    for (let k = 0; k < plane.length; k++) plane[k] = values[which[k]]
-    return plane
-  }
-  const none = () => 0
-  const [coarse, data] = raster.shrunk(of(dm ? f => Math.min(255, dm[f] / 5) : none), 4)
-  return {
-    built: of(() => 255),
-    tones: of(f => {
-      const v = buildings.vertexOffsets[buildings.partOffsets[f]]
-      return 1 + mix32(placeHash(buildings.x[v] + origin[0], buildings.y[v] + origin[1]) ^ 0x3c6ef372) % 255
-    }),
-    foot: of(dm ? f => Math.min(255, 0.32 * dm[f]) : none),
-    storeys: { ...coarse, data }
-  }
-}
-
-/** How near a building is and how built up a place, of siteBuilt's `built`. */
-export function siteHouses (extent, built, cell = 4) {
-  const raster = new Raster(extent, cell)
-  return { near: raster.blur(built, 6), town: raster.blur(built, 90) }
-}
-
-/** The tone of the lot a place belongs to, of siteBuilt's `tones`. */
-export const siteLots = (extent, tones, cell = 4) => new Raster(extent, cell).spread(tones, 40)
-
-/** The shade at the foot of the buildings, of siteBuilt's `foot`: the ground at the foot of a
- * tall one sees less of the sky than beside a low one, and farther out. */
-export const siteWalls = (extent, foot, cell = 4) => new Raster(extent, cell).blur(foot, 16)
-
-/** How high the city stands around a place, its streets counted in, of siteBuilt's `storeys`:
- * { w, h, data }. */
-export function siteCrowd ({ data, ...grid }) {
-  const coarse = Object.assign(Object.create(Raster.prototype), grid)
-  return { w: coarse.w, h: coarse.h, data: coarse.blur(data, 16, 3) }
-}
-
-/** How far a place lies from the paved roads. */
-export function siteWays (extent, unit, roads, cell = 4) {
-  const raster = new Raster(extent, cell)
-  const way = raster.plane().fill(255)
-  for (const [x1, y1, x2, y2, half] of roads) raster.approach(way, x1 * unit, y1 * unit, x2 * unit, y2 * unit, half * unit, 255 / WAY.scale - WAY.inside)
-  return way
-}
-
-/** The forests, and where trees stand in them: clear of water, houses, roads and pitches. */
-export function siteWoods (extent, unit, { green, surfaces, ribbons = [], waterLines = [], wet, shore, near }, cell = 4) {
-  const raster = new Raster(extent, cell)
-  const wood = cover(raster, green, unit, raster.plane(), f => green.kind[f] === 3)
+  const isForest = f => green.kind[f] === 3
+  const wood = cover(raster, green, unit, raster.plane(), isForest)
+  const forests = new Squares(extent)
+  const boxOf = (layer, f) => Squares.box(layer, layer.vertexOffsets[layer.partOffsets[f]], layer.vertexOffsets[layer.partOffsets[f + 1]], unit)
+  for (let f = 0; green && f < green.featureCount; f++) if (isForest(f)) forests.add(boxOf(green, f))
+  const beside = metres => (layer, f) => forests.besideFeature(layer, f, unit, metres)
   const free = cover(raster, surfaces?.layer, unit, wood.slice(), surfaces?.keep, 0)
   const narrow = half => half * unit <= 1.6
-  const lines = [...ribbons, ...waterLines]
+  const lines = [...ribbons(beside(60)), ...waterLines].filter(([x1, y1, x2, y2, half]) => forests.besideLine(x1 * unit, y1 * unit, x2 * unit, y2 * unit, half * unit + 20))
   for (const [x1, y1, x2, y2, half] of lines) {
     if (narrow(half)) raster.stroke(free, x1 * unit, y1 * unit, x2 * unit, y2 * unit, half * unit + 9, YOUNG, 255)
   }
   for (const [x1, y1, x2, y2, half] of lines) raster.stroke(free, x1 * unit, y1 * unit, x2 * unit, y2 * unit, half * unit + (narrow(half) ? 3.6 : 3))
   // a bank stays open beside a lake or a river, beside a stream (never this wet) it may not
-  for (let k = 0; k < free.length; k++) if (wet[k] || shore[k] > 88 || near[k] > 40) free[k] = 0
-  return { wood, free }
-}
-
-/** The parts put together as `siteRaster` returns them; `trees`: the single ones. */
-export function joinSite (extent, { shore, open, near, town, lot, walls, crowd, way, wood, free }, trees = [], cell = 4) {
-  const raster = new Raster(extent, cell)
-  // the foot of a single tree
-  const foot = near.slice()
-  for (const [x, y] of trees) {
-    const i = Math.floor((x - raster.x0) / raster.cell)
-    const j = Math.floor((y - raster.y0) / raster.cell)
-    if (i >= 0 && j >= 0 && i < raster.w && j < raster.h) foot[j * raster.w + i] = Math.min(255, foot[j * raster.w + i] + 110)
-  }
-  const data = new Uint8Array(4 * shore.length)
-  const lots = new Uint8Array(2 * way.length)
-  for (let k = 0; k < shore.length; k++) {
-    data[4 * k] = shore[k]
-    data[4 * k + 1] = Math.min(255, 0.72 * foot[k] + walls[k])
-    data[4 * k + 2] = town[k]
-    data[4 * k + 3] = open[k]
-    lots[2 * k] = way[k]
-    lots[2 * k + 1] = lot[k] || 150
-  }
-  return { raster, data, lots, crowd, wood, forest: free }
+  const near = beside(8 * raster.cell + 60)
+  const wet = cover(raster, water, unit, raster.plane(), f => near(water, f))
+  for (const [x1, y1, x2, y2, half] of waterLines) raster.stroke(wet, x1 * unit, y1 * unit, x2 * unit, y2 * unit, Math.max(half * unit, 0.7 * raster.cell), 255)
+  const shore = raster.blur(wet, 12, 2, forests)
+  const houses = raster.blur(cover(raster, buildings, unit, raster.plane(), f => near(buildings, f)), 6, 2, forests)
+  for (let k = 0; k < free.length; k++) if (free[k] && (wet[k] || shore[k] > 88 || houses[k] > 40)) free[k] = 0
+  return { wood, forest: free }
 }
 
 /**

@@ -34,7 +34,9 @@ export const JOINED = { left: 1, right: 2, up: 4 }
  * The layer with every road as wide as it has room: { ...layer, x, y, columns.spans,
  * joined } with the lines of bridge carriageways moved to the middle of their room, width
  * spans in place of those of the changed edges, and `joined`, a map from a feature to the
- * bits of its edges. `counts` says what changed. The given layer stays as it is.
+ * bits of its edges. `counts` says what changed, and `unfitted` what it was, for the ribbons of
+ * the plain look (roads.js): of the features with other widths their `spans`, and of the moved
+ * vertices their places, `at`. The given layer stays as it is.
  */
 export function fitRoads (given, unit) {
   const layer = withPoints(given, unit)
@@ -97,6 +99,7 @@ export function fitRoads (given, unit) {
     return out
   }
   const counts = { narrowed: 0, decks: 0, edges: 0 }
+  const unfitted = { spans: new Map(), at: new Map() }
   const joined = new Map()
   const x = Float64Array.from(layer.x)
   const y = Float64Array.from(layer.y)
@@ -192,6 +195,8 @@ export function fitRoads (given, unit) {
       }
     }
     if (!changed) continue
+    unfitted.spans.set(f, spans[f])
+    for (let v = layer.vertexOffsets[layer.partOffsets[f]]; v < layer.vertexOffsets[layer.partOffsets[f + 1]]; v++) if (x[v] !== layer.x[v] || y[v] !== layer.y[v]) unfitted.at.set(v, [layer.x[v], layer.y[v]])
     spans[f] = withWidths(spans[f], widths)
     if (bits.some(Boolean)) joined.set(f, bits)
     counts.edges += widths.reduce((n, w) => n + (w > 0 ? 1 : 0), 0)
@@ -217,7 +222,7 @@ export function fitRoads (given, unit) {
     }
     if (bits.some(Boolean)) joined.set(f, bits)
   }
-  return { ...layer, x, y, columns: { ...layer.columns, spans }, joined, counts }
+  return { ...layer, x, y, columns: { ...layer.columns, spans }, joined, counts, unfitted }
 }
 
 /**

@@ -1,0 +1,145 @@
+// The colours of what every look draws alike: the ground, what lies on it, walls and roads are
+// one geometry for all the looks, whose vertices name a kind in place of a colour. What colour
+// a kind has is a small table of the look, read in the vertex shader, so that a change of the
+// look changes the table and no buffer. A vertex carries three bytes where a colour would be:
+// its kind; the shade of the slope it lies on, or for a ribbon the looks that draw it
+// (roads.js); and the turn of the pattern on it (natural.js `landTurn`).
+
+import * as THREE from './vendor/three/three.module.js'
+import { GROUND_COLOUR, FACE_COLOUR, SHADE_MAX, SHADE_MIN } from './drape.js'
+import { PARK_COLOUR, FOREST_COLOUR } from './green.js'
+import { AREA_COLOURS, LINE_COLOURS, TOWER_COLOUR } from './infrastructure.js'
+import { LAND_USE_COLOURS } from './landuse.js'
+import { LOOKS, ASIDE_M } from './roads.js'
+import { RAIL_CLASSES, ROAD_CLASSES } from './reader.js'
+import { CONCRETE, PARAPET, PORTAL, TRENCH, bridgeTint, segmentStyle } from './segments.js'
+import { CLIFF_COLOUR, STONE } from './walls.js'
+import { WATER_COLOUR } from './water.js'
+
+// What the sides of a deck or a trench are made of, by who runs on it.
+const BEARERS = { road: { group: 'road', light: false }, light: { group: 'road', light: true }, rail: { group: 'rail', light: false } }
+const PARTS = { concrete: CONCRETE, side: CONCRETE, parapet: PARAPET, trench: TRENCH }
+
+/** Every kind: { name, colour, style, part }, its colour that of the plain look; `style` of a road
+ * or rail (segments.js), also up on a deck; `part` of the body under one: { group, light }. */
+export const KINDS = [
+  { name: 'ground', colour: GROUND_COLOUR },
+  { name: 'face', colour: FACE_COLOUR },
+  { name: 'water', colour: WATER_COLOUR },
+  { name: 'park', colour: PARK_COLOUR },
+  { name: 'forest', colour: FOREST_COLOUR },
+  { name: 'cliff', colour: CLIFF_COLOUR },
+  { name: 'stone', colour: STONE },
+  { name: 'concrete', colour: CONCRETE },
+  { name: 'tower', colour: TOWER_COLOUR },
+  ...Object.entries(LINE_COLOURS).map(([name, colour]) => ({ name: 'line/' + name, colour })),
+  ...Object.entries(AREA_COLOURS).map(([name, colour]) => ({ name: 'area/' + name, colour })),
+  ...Object.entries(LAND_USE_COLOURS).map(([name, colour]) => ({ name: 'land/' + name, land: name, colour })),
+  ...[[1, ROAD_CLASSES], [2, RAIL_CLASSES]].flatMap(([kind, classes]) => Object.keys(classes).map(code => {
+    const style = segmentStyle(kind, Number(code))
+    return { name: `${style.group}/${style.name}`, colour: style.colour, style }
+  })),
+  ...[[1, ROAD_CLASSES], [2, RAIL_CLASSES]].flatMap(([kind, classes]) => Object.keys(classes).map(code => {
+    const style = segmentStyle(kind, Number(code))
+    return { name: `deck/${style.group}/${style.name}`, colour: bridgeTint(style.colour), style }
+  })),
+  ...Object.entries(PARTS).flatMap(([name, colour]) => Object.entries(BEARERS).map(([on, part]) => ({ name: `${name}/${on}`, colour, part }))),
+  { name: 'portal', colour: PORTAL, part: {} }
+]
+const numbers = new Map(KINDS.map(({ name }, k) => [name, k]))
+/** The number of a kind by its name. */
+export const kindOf = name => numbers.get(name)
+/** The options of segments.js by which decks and trenches are built of kinds, for the `looks` (bits of
+ * roads.js) that draw them. */
+export const bodyKinds = looks => ({
+  colour: style => [roadKind(style), looks, 0],
+  deck: style => [deckKind(style), looks, 0],
+  body: (colour, style) => [partKind(colour === CONCRETE ? 'concrete' : colour === PARAPET ? 'parapet' : 'trench', style), looks, 0],
+  side: style => [partKind('side', style), looks, 0],
+  portal: [kindOf('portal'), looks, 0]
+})
+/** What stands in place of a colour. */
+export const landKind = name => [kindOf('land/' + name), 0, 0]
+export const roadKind = style => kindOf(`${style.group}/${style.name}`)
+export const deckKind = style => kindOf(`deck/${style.group}/${style.name}`)
+export const partKind = (name, style) => kindOf(`${name}/${style.group === 'rail' ? 'rail' : style.light ? 'light' : 'road'}`)
+export const FACE_KIND = kindOf('face')
+export const GROUND_KIND = [kindOf('ground'), 0, 0]
+
+const keyOf = ([r, g, b]) => (r << 16) | (g << 8) | b
+// by colour, of the layers whose kinds have one each
+const byColour = new Map(KINDS.filter(({ land, style, part }) => !land && !style && !part).map(({ name, colour }) => [keyOf(colour), kindOf(name)]))
+
+/** Packed geometry of water, green, walls or structures with kinds in place of its colours, in
+ * place. */
+export function toKinds (data) {
+  const c = data.colours
+  if (!c) return data
+  for (let k = 0; k < c.length; k += 3) {
+    const kind = byColour.get(keyOf([c[k], c[k + 1], c[k + 2]]))
+    if (kind === undefined) throw new Error(`no kind has the colour ${c[k]},${c[k + 1]},${c[k + 2]}`)
+    c[k] = kind
+    c[k + 1] = 0
+    c[k + 2] = 0
+  }
+  return data
+}
+
+/** The material that draws such a body into a shadow map, where the look has it. */
+export function asideDepth (look) {
+  const material = new THREE.MeshDepthMaterial()
+  const aside = { model: 'aside.xy', plain: 'aside.zw' }[look]
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = 'attribute vec4 aside;\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>\n  transformed.xz += ${aside} * ${ASIDE_M.toFixed(8)};`)
+  }
+  material.customProgramCacheKey = () => 'aside ' + look
+  return material
+}
+
+/** A look's table: its colour of every kind (`colourOf` takes one of KINDS) as the shader reads it. */
+export const paintsOf = colourOf => Float32Array.from(KINDS.flatMap(kind => [...colourOf(kind)]), v => v / 255)
+export const plainPaints = () => paintsOf(({ colour }) => colour)
+
+/**
+ * A material that reads kinds in place of colours. `look`: 'plain', 'natural' or 'model';
+ * `paints`: its table; `paint`, what the geometry says of itself: 'lying' (with the shade of the
+ * slope, which the plain look draws), 'standing' or 'ribbon' (a road, as wide as the look has it).
+ */
+export function painted (material, look, paints, paint) {
+  const before = material.onBeforeCompile
+  const key = material.customProgramCacheKey
+  const ribbon = paint === 'ribbon'
+  const shaded = look === 'plain' && paint === 'lying'
+  const bit = 1 << LOOKS.indexOf(look)
+  const aside = { model: 'aside.xy', plain: 'aside.zw' }[look]
+  const head = `
+#ifdef USE_COLOR
+uniform vec3 paints[${KINDS.length}];
+vec3 paintOf () {
+  vec3 code = floor(color * 255. + .5);
+  vec3 colour = paints[int(code.x)];
+  ${shaded ? `colour = min(colour * (code.y * ${((SHADE_MAX - SHADE_MIN) / 255).toFixed(8)} + ${SHADE_MIN.toFixed(4)}), vec3(1.));` : ''}
+  ${look === 'natural' ? 'colour.rg += vec2(mod(code.z, 4.), floor(code.z / 4.)) / 255.;' : ''}
+  return colour;
+}
+${ribbon ? `${aside ? 'attribute vec4 aside;' : ''}
+// a triangle that this look does not draw shrinks to a point
+vec3 placeOf () {
+  if (mod(floor(floor(color.g * 255. + .5) / ${bit}.), 2.) < 1.) return vec3(0.);
+  return position${aside ? ` + vec3(${aside}, 0.).xzy * ${ASIDE_M.toFixed(8)}` : ''};
+}
+` : ''}
+#endif
+`
+  material.onBeforeCompile = (shader, renderer) => {
+    before.call(material, shader, renderer)
+    shader.uniforms.paints = { value: paints }
+    // the names are those of attributes, and of fields of structures in three.js's own text
+    let text = shader.vertexShader.replace('#include <color_vertex>', '#include <color_vertex>\n#ifdef USE_COLOR\n  vColor.rgb = paintOf();\n#endif').replace(/(?<![\w.])color(?=\.[rgb]+\b)/g, 'paintOf()')
+    if (ribbon) text = text.replace('#include <begin_vertex>', 'vec3 transformed = placeOf();').replace(/(?<![\w.])position(?!\w)/g, 'placeOf()')
+    shader.vertexShader = head + text
+  }
+  material.customProgramCacheKey = () => `${look[0]}${ribbon ? 'r' : shaded ? 's' : 'k'}|${key.call(material)}`
+  material.userData.paint = paint
+  return material
+}
