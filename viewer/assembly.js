@@ -5,19 +5,24 @@ import * as THREE from './vendor/three/three.module.js'
 // share a material layout, but tree and pier templates use separate batches.
 export function batchTiles (parts) {
   const layers = new Map()
+  const group = new THREE.Group()
+  const moves = []
   for (const part of parts) {
+    // the corners of buildings are not in buffers that could be put together: they move themselves
+    for (const mesh of part.children.filter(mesh => mesh.userData.blocks && mesh.visible)) {
+      group.add(mesh)
+      mesh.frustumCulled = false
+      moves.push(() => mesh.position.copy(part.position))
+    }
     for (const mesh of part.children) {
       if (!mesh.visible || !mesh.geometry.index?.count || mesh.count === 0) continue
       const template = mesh.isInstancedMesh ? mesh.geometry.type : 'surface'
       const { type, color, userData } = mesh.material
-      // the buildings of the model look carry an attribute more than the other solids
-      const key = [mesh.renderOrder, template, type, color?.getHex(), userData.effect, userData.detail, 'rise' in mesh.geometry.attributes].join('/')
+      const key = [mesh.renderOrder, template, type, color?.getHex(), userData.effect, userData.detail, userData.paint].join('/')
       if (!layers.has(key)) layers.set(key, [])
       layers.get(key).push({ mesh, position: part.position })
     }
   }
-  const group = new THREE.Group()
-  const moves = []
   for (const entries of layers.values()) {
     const first = entries[0].mesh
     const batch = first.isInstancedMesh ? instances(entries, moves) : surfaces(entries, moves)

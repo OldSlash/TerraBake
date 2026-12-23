@@ -1,9 +1,10 @@
 // Building meshes from a layer of the city file: walls from the lower height to the height
-// for every ring edge, and flat roofs with their holes, as one indexed geometry per block.
+// for every ring edge, and flat roofs with their holes, in the form of blocks.js.
 // No normals: the material shades each face flat from screen-space derivatives. Pure
 // functions over the reader's arrays, so they are tested under Node.
 
 import { ShapeUtils, Vector2 } from './vendor/three/three.module.js'
+import { DETAILS, FACTS, STRAIGHT, Shapes, ringStart } from './blocks.js'
 
 export const SOURCE_COLOURS = {
   0: [150, 150, 150], // unknown
@@ -13,21 +14,22 @@ export const SOURCE_COLOURS = {
   4: [215, 60, 60] // fallback
 }
 
-function defaultColour (heightM, roof) {
-  const t = Math.min(heightM / 150, 1)
-  const low = roof ? [205, 198, 186] : [176, 168, 155]
-  const high = roof ? [246, 243, 236] : [228, 224, 215]
-  return low.map((v, i) => Math.round(v + (high[i] - v) * t))
-}
-
-function colourOf (layer, feature, mode, roof) {
-  const height = layer.columns.height_dm ? layer.columns.height_dm[feature] / 10 : 0
+/** How the houses of the plain look are painted (blocks.js `paintHouses`): the higher the lighter, or by
+ * where their height comes from. */
+export function plainHouses (mode = 'default') {
+  const vec = c => `vec3(${c.map(v => v.toFixed(1)).join()})`
   if (mode === 'height-source') {
-    const source = layer.columns.height_source ? layer.columns.height_source[feature] : 0
-    const base = SOURCE_COLOURS[source] || SOURCE_COLOURS[0]
-    return roof ? base.map(v => Math.min(255, v + 25)) : base
+    const colours = Array.from({ length: 8 }, (_, k) => SOURCE_COLOURS[k] || SOURCE_COLOURS[0])
+    return { key: 'plain by source', bays: null, house: `uvec4 houseLook(ivec2 at, uint height, uint flags) {
+  const vec3 colours[8] = vec3[](${colours.map(vec).join()});
+  vec3 colour = colours[flags >> ${FACTS.source} & 7u];
+  return uvec4(blockBytes(colour, 0u), blockBytes(colour + 25., 0u), 0u, 0u);
+}` }
   }
-  return defaultColour(height, roof)
+  return { key: 'plain', bays: null, house: `uvec4 houseLook(ivec2 at, uint height, uint flags) {
+  float t = min(float(height) / 1500., 1.);
+  return uvec4(blockBytes(mix(vec3(176., 168., 155.), vec3(228., 224., 215.), t), 0u), blockBytes(mix(vec3(205., 198., 186.), vec3(246., 243., 236.), t), 0u), 0u, 0u);
+}` }
 }
 
 // Polygons of a feature: each outer ring with the holes that follow it, as part indices.
@@ -40,69 +42,144 @@ export function polygonsOf (layer, feature) {
   return polygons
 }
 
-/**
- * Geometry arrays for the given features of a building layer. `unit` is metres per file
- * unit; `bases`, with terrain, the height each feature stands at. Returns { positions: Float32Array, colours: Uint8Array, index: Uint32Array,
- * triangles }.
- */
-export function buildingGeometry (layer, features, unit, mode = 'default', bases = null) {
-  const positions = []
-  const colours = []
-  const index = []
-  let next = 0
-  const vertex = (x, y, z, c) => {
-    positions.push(x, y, z)
-    colours.push(c[0], c[1], c[2])
-    return next++
+/** The heights of a building over its base in decimetres: [foot, top]; 10 m without a height. */
+export function heightsOf (layer, feature) {
+  const top = layer.columns.height_dm ? layer.columns.height_dm[feature] : 100
+  return [layer.columns.min_height_dm ? Math.min(layer.columns.min_height_dm[feature], top) : 0, top]
+}
+
+/** The outlines of a polygon as points in metres, and the number of each in blocks (`ring`: of
+ * the ring that begins at `first` with n points). */
+export function outlines (layer, { outer, holes }, unit, ring) {
+  const shape = []
+  const numbers = []
+  for (const part of [outer, ...holes]) {
+    const first = layer.vertexOffsets[part]
+    const n = layer.vertexOffsets[part + 1] - first
+    const points = []
+    for (let v = first; v < first + n; v++) points.push(new Vector2(layer.x[v] * unit, layer.y[v] * unit))
+    shape.push(points)
+    for (const at of ring(first, n, points)) numbers.push(at)
   }
+  return { shape, numbers }
+}
+
+// The square metres (doubled, in square units) that the ring of a part encloses, by its sign.
+function doubleArea (layer, part) {
+  const { x, y, vertexOffsets } = layer
+  const [from, to] = [vertexOffsets[part], vertexOffsets[part + 1]]
+  let sum = 0
+  for (let v = from; v < to; v++) {
+    const n = v + 1 < to ? v + 1 : from
+    // from the first corner, so that nothing is lost far from the origin
+    sum += (x[v] - x[from]) * (y[n] - y[from]) - (x[n] - x[from]) * (y[v] - y[from])
+  }
+  return sum
+}
+
+/** What is known of a building for all looks (blocks.js FACTS). `isWet(x, y)`: whether a place in
+ * metres lies in the water, asked for towers alone. */
+export function factsOf (layer, f, unit, origin = [0, 0], isWet = null) {
+  const [foot, top] = heightsOf(layer, f)
+  const { x, y, vertexOffsets, partOffsets } = layer
+  const [from, to] = [vertexOffsets[partOffsets[f]], vertexOffsets[partOffsets[f] + 1]]
+  let all = 0
+  for (const { outer } of polygonsOf(layer, f)) all += Math.abs(doubleArea(layer, outer)) / 2 * unit * unit
+  const area = Math.abs(doubleArea(layer, partOffsets[f])) / 2 * unit ** 2
+  let reach = 0
+  for (let v = from + 1; v < to; v++) reach = Math.max(reach, Math.hypot(x[v] - x[from], y[v] - y[from]))
+  const size = reach * unit
+  const height = top / 10
+  const over = (value, bounds) => bounds.reduce((n, over) => n + (over ? 1 : 0), 0)
+  let wet = false
+  if (isWet && height > 12 && area < 160) {
+    let [mx, my] = [0, 0]
+    for (let v = from; v < to; v++) { mx += x[v]; my += y[v] }
+    wet = isWet(mx / (to - from) * unit, my / (to - from) * unit)
+  }
+  const flags = ((layer.kind?.[f] ?? 0) & 15) << FACTS.kind |
+    ((layer.columns.height_source?.[f] ?? 0) & 7) << FACTS.source |
+    Number(height > 4 * Math.sqrt(all)) << FACTS.slim |
+    over(all, [all >= 90, all >= 260, all > 2200]) << FACTS.natural |
+    over(area, [area >= 14, area >= 160, area >= 260, area > 320, area > 900, area > 1500]) << FACTS.model |
+    Number(area < size * size * 0.06) << FACTS.long |
+    Number(size > 34) << FACTS.wide |
+    Number(size > 60) << FACTS.wider |
+    Number(wet) << FACTS.wet
+  return [x[from] + origin[0], y[from] + origin[1], (top | foot << 16) >>> 0, flags]
+}
+
+/** The way the longest edge of a ring runs and the rectangle around the ring along it. */
+export function alongLongestEdge (ring) {
+  let best = -1
+  let ux = 1
+  let uy = 0
+  for (let i = 0; i < ring.length; i++) {
+    const p = ring[i]
+    const q = ring[(i + 1) % ring.length]
+    const d = Math.hypot(q.x - p.x, q.y - p.y)
+    if (d > best) { best = d; ux = (q.x - p.x) / (d || 1); uy = (q.y - p.y) / (d || 1) }
+  }
+  let s0 = Infinity; let s1 = -Infinity; let t0 = Infinity; let t1 = -Infinity
+  for (const p of ring) {
+    const s = p.x * ux + p.y * uy
+    const t = -p.x * uy + p.y * ux
+    s0 = Math.min(s0, s); s1 = Math.max(s1, s)
+    t0 = Math.min(t0, t); t1 = Math.max(t1, t)
+  }
+  return { ux, uy, s0, t0, w: s1 - s0, d: t1 - t0 }
+}
+
+/** Whether a polygon is a roof of four corners that bulges nowhere inwards. */
+export function isSquare (shape) {
+  if (shape.length !== 1 || shape[0].length !== 4) return false
+  const [ring] = shape
+  return ring.every((p, i) => {
+    const [a, b] = [ring[(i + 3) % 4], ring[(i + 1) % 4]]
+    return (p.x - a.x) * (b.y - a.y) - (p.y - a.y) * (b.x - a.x) > 0 && Math.hypot(p.x - a.x, p.y - a.y) > 0
+  })
+}
+
+// What is known of the points of a ring begun at `from` (blocks.js DETAILS).
+function detailsOf (ring, from, box, square) {
+  const n = ring.length
+  const part = (v, of) => Math.max(0, Math.min(4095, Math.round(4095 * v / (of || 1))))
+  return k => {
+    const i = (from + k) % n
+    const [p, a, b] = [ring[i], ring[(i + n - 1) % n], ring[(i + 1) % n]]
+    const s = part(p.x * box.ux + p.y * box.uy - box.s0, box.w)
+    const t = part(-p.x * box.uy + p.y * box.ux - box.t0, box.d)
+    const [x0, y0, x1, y1] = [p.x - a.x, p.y - a.y, b.x - p.x, b.y - p.y]
+    const bend = k === 0 || k === n || !(x0 * x1 + y0 * y1 > STRAIGHT * Math.hypot(x0, y0) * Math.hypot(x1, y1))
+    return ((box.w >= box.d ? s : t) | (box.w >= box.d ? t : s) << 12 | Number(bend) << DETAILS.bend | (square ? 1 << DETAILS.square | from << DETAILS.from | k << DETAILS.nth : 0)) >>> 0
+  }
+}
+
+/** The shapes of the given features as a part for blocks.js `joinBlocks`; `bases`: per feature the
+ * ground it stands on in metres, or null; `origin` in units and `isWet` as `factsOf` takes them. */
+export function buildingGeometry (layer, features, unit, bases = null, { origin = [0, 0], isWet = null } = {}) {
+  const shapes = new Shapes(layer, features)
+  const [index, squares] = [[], []]
   for (const f of features) {
     // with terrain, a building stands at its base: the lowest ground under its vertices
-    const lift = bases ? bases[f] : 0
-    const top = (layer.columns.height_dm ? layer.columns.height_dm[f] / 10 : 10) + lift
-    const bottom = (layer.columns.min_height_dm ? Math.min(layer.columns.min_height_dm[f] / 10, top - lift) : 0) + lift
-    const wall = colourOf(layer, f, mode, false)
-    const roof = colourOf(layer, f, mode, true)
+    shapes.building(layer, f, bases ? bases[f] : 0, ...heightsOf(layer, f), factsOf(layer, f, unit, origin, isWet))
     for (const polygon of polygonsOf(layer, f)) {
-      const rings = [polygon.outer, ...polygon.holes]
-      const shape = []
-      for (const part of rings) {
-        const first = layer.vertexOffsets[part]
-        const last = layer.vertexOffsets[part + 1]
-        const n = last - first
-        const ring = []
-        // walls: a bottom and a top vertex per ring vertex, two triangles per edge
-        const base = next
-        for (let v = first; v < last; v++) {
-          const x = layer.x[v] * unit
-          const z = -layer.y[v] * unit
-          vertex(x, bottom, z, wall)
-          vertex(x, top, z, wall)
-          ring.push(new Vector2(layer.x[v] * unit, layer.y[v] * unit))
+      let box = null
+      let square = false
+      const { shape, numbers } = outlines(layer, polygon, unit, (first, n, ring) => {
+        const from = ringStart(ring)
+        if (!box) {
+          box = alongLongestEdge(ring)
+          square = shapes.single && !polygon.holes.length && isSquare([ring])
         }
-        for (let i = 0; i < n; i++) {
-          const j = (i + 1) % n
-          const b0 = base + 2 * i
-          const t0 = b0 + 1
-          const b1 = base + 2 * j
-          const t1 = b1 + 1
-          index.push(b0, b1, t1, b0, t1, t0)
-        }
-        shape.push(ring)
-      }
+        return shapes.ring(layer.x, layer.y, first, n, from, detailsOf(ring, from, box, square))
+      })
       // roof: the outer ring with its holes, triangulated
-      const [contour, ...holes] = shape
-      const faces = ShapeUtils.triangulateShape(contour, holes)
-      const roofBase = next
-      for (const ring of shape) for (const p of ring) vertex(p.x, top, -p.y, roof)
-      for (const [a, b, c] of faces) index.push(roofBase + a, roofBase + b, roofBase + c)
+      if (square) for (const k of [0, 1, 2, 0, 2, 3]) squares.push(numbers[k])
+      else for (const face of ShapeUtils.triangulateShape(shape[0], shape.slice(1))) for (const k of face) index.push(numbers[k])
     }
   }
-  return {
-    positions: new Float32Array(positions),
-    colours: new Uint8Array(colours),
-    index: new Uint32Array(index),
-    triangles: index.length / 3
-  }
+  return shapes.data(Uint32Array.from(index), Uint32Array.from(squares))
 }
 
 export const SQUARE_M = 2000

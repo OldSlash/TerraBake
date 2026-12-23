@@ -13,7 +13,7 @@ function fixture () {
   ground.add(new THREE.Mesh(), new THREE.Mesh())
   const solid = new THREE.Mesh()
   group.add(ground, solid)
-  return { light, renderer, map: { ground, group, solids: [solid] }, solid }
+  return { light, renderer, map: { grounds: ground.children, group, solids: [solid] }, solid }
 }
 
 test('shadows are opt-in and unavailable without casters', () => {
@@ -34,7 +34,7 @@ test('shadow receivers reuse terrain and detach without freeing shared geometry'
   light.attach(map, true)
   assert.equal(solid.castShadow, true)
   assert.equal(light.receivers.length, 2)
-  assert.equal(light.receivers[1].geometry, map.ground.children[1].geometry)
+  assert.equal(light.receivers[1].geometry, map.grounds[1].geometry)
   assert.equal(light.sun.shadow.mapSize.x, 2048)
   const target = light.sun.shadow.map = new THREE.WebGLRenderTarget()
   let disposed = 0

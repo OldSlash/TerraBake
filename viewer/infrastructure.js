@@ -6,7 +6,7 @@
 // viewer is an example, the file is the product. Pure functions over the reader's arrays, so
 // they are tested under Node.
 
-import { lineRibbon, newBuffer, pack } from './segments.js'
+import { lineRibbon, newBuffer, pack, vertex } from './segments.js'
 import { waterAreaGeometry } from './water.js'
 import { INFRASTRUCTURE_CLASSES } from './reader.js'
 
@@ -59,12 +59,6 @@ const towerHeight = (layer, f) => {
   return TOWER_HEIGHT_M[cls] ?? TOWER_HEIGHT_M[type]
 }
 
-function push (buffer, x, y, z, colour) {
-  buffer.positions.push(x, y, z)
-  buffer.colours.push(colour[0], colour[1], colour[2])
-  return buffer.next++
-}
-
 /** A square column standing on the ground at (x, y) metres, `width` wide and `height` high:
  * four sides and a top. */
 function column (buffer, x, y, width, height, colour) {
@@ -72,17 +66,19 @@ function column (buffer, x, y, width, height, colour) {
   const corners = [[x - h, y - h], [x + h, y - h], [x + h, y + h], [x - h, y + h]]
   const base = buffer.next
   for (const [cx, cy] of corners) {
-    push(buffer, cx, 0, -cy, colour)
-    push(buffer, cx, height, -cy, colour)
+    vertex(buffer, cx, 0, -cy, colour)
+    vertex(buffer, cx, height, -cy, colour)
   }
   for (let i = 0; i < 4; i++) {
     const a = base + 2 * i
     const b = base + 2 * ((i + 1) % 4)
-    buffer.index.push(a, a + 1, b, a + 1, b + 1, b)
+    buffer.index.push3(a, a + 1, b)
+    buffer.index.push3(a + 1, b + 1, b)
   }
   const top = buffer.next
-  for (const [cx, cy] of corners) push(buffer, cx, height, -cy, colour)
-  buffer.index.push(top, top + 1, top + 2, top, top + 2, top + 3)
+  for (const [cx, cy] of corners) vertex(buffer, cx, height, -cy, colour)
+  buffer.index.push3(top, top + 1, top + 2)
+  buffer.index.push3(top, top + 2, top + 3)
 }
 
 /**

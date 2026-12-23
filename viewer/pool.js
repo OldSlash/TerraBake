@@ -149,7 +149,7 @@ export class Pool {
   }
 
   #send (seat, map, step) {
-    const message = { map: map.id, step: step.name, given: {} }
+    const message = { map: map.id, step: step.name, given: {}, spent: [] }
     if (!seat.knows.has(map.id)) {
       seat.knows.set(map.id, new Set())
       message.task = map.task
@@ -162,10 +162,17 @@ export class Pool {
       if (map.lastRead(name, step)) {
         const { sent, blocks: own } = handOver(message.given[name])
         message.given[name] = sent
+        message.spent.push(name)
         blocks.push(...own)
       } else knows.add(name)
     }
     message.drop = [...knows].filter(name => !map.results.has(name))
+    if (!this.here) {
+      // what no step waited for will read is not held in every thread; it is given again if need be
+      const read = new Set(step.after)
+      for (const other of map.wanted.values()) if (other.name !== step.name) for (const name of other.after) read.add(name)
+      for (const name of knows) if (map.results.has(name) && !read.has(name)) message.drop.push(name)
+    }
     for (const name of message.drop) knows.delete(name)
     seat.busy = step.name
     map.running.add(step.name)

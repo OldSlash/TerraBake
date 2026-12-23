@@ -44,7 +44,7 @@ test('a shadow refresh keeps offscreen trees without pinning them on later frame
   assert.equal(mesh.count, 64)
   const light = new CityLighting(new THREE.Scene(), { shadowMap: {}, capabilities: { maxTextureSize: 2048 } })
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000))
-  light.attach({ group: new THREE.Group(), solids: [mesh], ground }, true)
+  light.attach({ group: new THREE.Group(), solids: [mesh], grounds: [ground] }, true)
   light.update(new THREE.Vector3(3000, 0, 0), 1000)
   assert.ok(light.refreshFrustum().containsPoint(new THREE.Vector3(3000, 0, 0)))
   light.renderer.shadowMap.needsUpdate = false
@@ -343,4 +343,82 @@ test('prepared instances are selected like any other, and a reset lets go of the
   ready.count = 3
   selectMesh(ready, box(-1, 1))
   assert.equal(ready.count, 3)
+})
+
+test('what a selection writes is let go of once it is sent, and the next one sends only what changed', () => {
+  // squares over a long map, selected by its cells
+  const [positions, index] = [[], []]
+  for (let n = 0; n < 24000; n++) {
+    const [x, z] = [n % 200 * 20, Math.floor(n / 200) * 20]
+    positions.push(x, 0, z, x + 9, 0, z, x + 9, 0, z + 9)
+    index.push(3 * n, 3 * n + 1, 3 * n + 2)
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(positions), 3))
+  const chosen = new THREE.BufferAttribute(Uint32Array.from(index), 1)
+  geometry.setIndex(chosen)
+  const mesh = new THREE.Mesh(geometry)
+  let card = null // the buffer as three.js keeps it
+  let version = -1
+  const send = () => {
+    if (chosen.version === version) return
+    if (!card) card = chosen.array.slice() // all of it, and the ranges stay
+    else {
+      assert.equal(chosen.array.length, card.length)
+      for (const { start, count } of chosen.updateRanges) card.set(chosen.array.subarray(start, start + count), start)
+      chosen.clearUpdateRanges()
+    }
+    version = chosen.version
+    chosen.onUploadCallback()
+    assert.deepEqual([chosen.array.length, chosen.updateRanges.length], [0, 0])
+  }
+  const span = (low, high) => ({ planes: [new THREE.Plane(new THREE.Vector3(1, 0, 0), -low), new THREE.Plane(new THREE.Vector3(-1, 0, 0), high)] })
+  for (const [low, high] of [[0, 900], [0, 1500], [700, 2500], [700, 1000], [0, 4000], [3000, 4000], [0, 4000]]) {
+    selectMesh(mesh, span(low, high))
+    send()
+    const drawn = [...card.subarray(0, geometry.drawRange.count)]
+    const wanted = index.filter((v, k) => { const x = positions[9 * Math.floor(k / 3)]; return x >= low && x + 9 <= high })
+    const have = new Set(drawn)
+    assert.equal(have.size, drawn.length)
+    assert.ok(wanted.every(v => have.has(v)), `${low} to ${high}`)
+    assert.ok(drawn.length < index.length || high - low > 3000)
+  }
+})
+
+test('of two levels of a ground every place is drawn once, whatever blocks are in which', async () => {
+  const { Ground } = await import('./drape.js')
+  const { measureBlocks, withSkirts } = await import('./prepare.js')
+  const { Levels, blockGrid } = await import('./detail.js')
+  const { prepareMesh, usePrepared, selectMesh } = await import('./visibility.js')
+  const side = 257
+  const heights = Int32Array.from({ length: side * side }, (_, k) => Math.round(80 * Math.sin(k % side / 9) + 60 * Math.cos(Math.floor(k / side) / 7)))
+  const terrain = { header: { cell_m: 5, height_unit_m: 0.1, first_point: [0, 0], anchor_cells: [], anchor_heights: [], anchor_sources: [] }, heights, sources: new Uint8Array(side * side), pointsX: side, pointsY: side }
+  const full = new Ground(terrain, 5)
+  const far = new Ground(terrain, 10)
+  full.blocks = far.blocks = blockGrid(full)
+  const levels = new Levels(full.blocks)
+  levels.measure(measureBlocks(full, far, full.blocks))
+  const meshes = [[full, null], [far, far]].map(([ground, simpler], level) => {
+    const mesh = withSkirts(ground.mesh(), ground, full, simpler)
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3))
+    geometry.setIndex(new THREE.BufferAttribute(mesh.index, 1))
+    usePrepared(geometry, prepareMesh({ positions: mesh.positions, index: mesh.index, grid: full.blocks, cells: mesh.cells }))
+    Object.assign(geometry.userData, { levels, level })
+    return new THREE.Mesh(geometry)
+  })
+  assert.ok(meshes[0].geometry.index.count > full.mesh().index.length) // there are skirts
+  for (const pattern of [() => 0, () => 1, b => b % 2, b => Number(b % 5 < 2)]) {
+    levels.far.forEach((_, b) => { levels.far[b] = pattern(b) })
+    let area = 0
+    for (const { geometry } of meshes.map(mesh => { selectMesh(mesh, { planes: [] }); return mesh })) {
+      const p = geometry.attributes.position.array
+      const index = geometry.index.array.length ? geometry.index.array : []
+      for (let i = 0; i < geometry.drawRange.count; i += 3) {
+        const [a, b, c] = [0, 1, 2].map(k => 3 * index[i + k])
+        area += Math.abs((p[b] - p[a]) * (p[c + 2] - p[a + 2]) - (p[c] - p[a]) * (p[b + 2] - p[a + 2])) / 2
+      }
+    }
+    assert.ok(Math.abs(area - 1280 * 1280) < 1, String(area))
+  }
 })

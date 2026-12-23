@@ -9,12 +9,13 @@
 // lit by the same function in its own material. The fields it reads are worked out once from
 // the map (model-fields.js), in a worker or here, and kept as small textures.
 import * as THREE from './vendor/three/three.module.js'
-import { CityLighting } from './lighting.js'
+import { CityLighting, atMost, shadowTarget, wholeOf } from './lighting.js'
 import { ORDER } from './order.js'
 import { SHORE_LAND, SHORE_STEPS } from './raster.js'
 import { KERB_IN, ROCK_STEPS, SUN, modelRoadWidth, paintModel, placeOnGround, plinthData, rockPixels, terrainPixels } from './model-fields.js'
 import { TRACK, linear } from './model-paint.js'
-import { BAY_STEPS, CUTS, EDGE_STEPS, ROOF } from './model-buildings.js'
+import { BAY_STEPS, EDGE_STEPS, ROOF } from './blocks.js'
+import { CUTS } from './model-buildings.js'
 import { CONIFER, LEADER, TreeField } from './model-trees.js'
 import { LOWEST_M } from './snow-line.js'
 import { FLOW_GLSL } from './water-flow.js'
@@ -155,11 +156,10 @@ uniform sampler2D deepField;
 uniform vec4 deepAt;
 `
 
-function field (pixels, w, h, format, mipmaps = false) {
+function field (pixels, w, h, format) {
   const map = new THREE.DataTexture(pixels, w, h, format)
   map.magFilter = THREE.LinearFilter
-  map.minFilter = mipmaps ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter
-  map.generateMipmaps = mipmaps
+  map.minFilter = THREE.LinearFilter
   map.needsUpdate = true
   return map
 }
@@ -217,8 +217,7 @@ vec4 modelCovers(vec3 place) {
 
 // What a building's wall is cut by (model-buildings.js): worked out once per vertex, the
 // same at every vertex of a building.
-const CUT_VERTEX = `attribute vec4 rise;
-varying vec4 vRise;
+const CUT_VERTEX = `varying vec4 vRise;
 varying vec4 vCut;
 varying vec4 vStorey;
 void cutWall() {
@@ -330,9 +329,9 @@ float cutRoof(float tall) {
 `
 
 export class ModelLook {
-  /** `fields`: what model-fields.js works out for the map, each null or missing where the map
-   * has none: { terrain, rock } (bytes per node of the ground), { deep, kerb, cover, tint,
-   * shore, open }. `mountain`, `ownSnow`, `climb`: what `modelLand` gives. */
+  /** `fields`: what is known of the map, each null or missing where it has none: { terrain, rock }
+   * (bytes per node of the ground) and { cover, tint } (model-fields.js), { deep, kerb, shore, open },
+   * pictures the card drew (card-pictures.js), let go of with the look. `mountain`, `ownSnow`, `climb`: what `modelLand` gives. */
   constructor ({ unit, origin, surface = null, extent, ownSnow = null, climb = 0, mountain = false, fields }) {
     this.unit = unit
     this.origin = origin
@@ -356,14 +355,21 @@ export class ModelLook {
         this.uniforms.landFrom = { value: new THREE.Vector2(origin[0] * unit, -origin[1] * unit) }
       }
     } else this.#keep('terrain', field(Uint8Array.of(128, 128, 255, 128), 1, 1, THREE.RGBAFormat), new THREE.Vector4())
-    const keep = (name, f, format, mipmaps) => f && this.#keep(name, field(f.pixels, f.w, f.h, format, mipmaps), new THREE.Vector4(...f.at))
-    keep('deep', deep, THREE.RGFormat)
+    this.targets = []
+    const draw = (name, picture) => {
+      if (!picture) return
+      this.targets.push(picture.target)
+      Object.assign(this.uniforms, { [name + 'Field']: { value: picture.texture }, [name + 'At']: { value: new THREE.Vector4(...picture.at) } })
+    }
+    const keep = (name, f, format) => f && this.#keep(name, field(f.pixels, f.w, f.h, format), new THREE.Vector4(...f.at))
+    draw('deep', deep)
     if (mountain) {
       keep('cover', cover, THREE.RGBAFormat)
       keep('tint', tint, THREE.RGBAFormat)
-    } else keep('kerb', kerb, THREE.RedFormat)
-    keep('shore', shore, THREE.RedFormat, true)
-    keep('open', open, THREE.RedFormat)
+    }
+    draw('kerb', kerb)
+    draw('shore', shore)
+    draw('open', open)
   }
 
   #keep (name, texture, at) {
@@ -778,6 +784,7 @@ void main() {
 
   dispose () {
     for (const texture of this.textures) texture.dispose()
+    for (const target of this.targets) target.dispose()
   }
 }
 
@@ -814,12 +821,14 @@ void main() {
 
   attach (map, enabled) {
     this.detach()
+    this.whole = wholeOf(map)
     if (!enabled || !map.solids.length) return
     this.solids = map.solids
     for (const mesh of this.solids) mesh.castShadow = mesh.receiveShadow = true
     this.lit = map.overlays
     for (const mesh of this.lit) mesh.receiveShadow = true
     this.sun.castShadow = true
+    this.sun.shadow.map ??= shadowTarget(this.sun.shadow)
     Object.assign(this.renderer.shadowMap, { enabled: true, type: THREE.PCFShadowMap, autoUpdate: false })
     this.invalidate()
   }
@@ -845,9 +854,10 @@ void main() {
     this.fog.far = distance * 3.2 + 900
     const { sun } = this
     if (!visible || !sun.castShadow) return
-    const range = modelRange(distance, this.range)
     this.centre.copy(target)
     if (camera) this.centre.addScaledVector(camera.getWorldDirection(this.ahead).setY(0).normalize(), distance * 0.35)
+    const { range, x, z } = atMost({ range: modelRange(distance, this.range), x: this.centre.x, z: this.centre.z }, this.whole)
+    this.centre.set(x, target.y, z)
     if (this.range === range && sun.target.position.distanceTo(this.centre) < range * 0.16) return
     this.range = range
     // whole texels across the light, so that a still edge does not crawl

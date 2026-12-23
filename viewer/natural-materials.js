@@ -6,6 +6,7 @@
 // the ground has no edge against the sky. No clock and no chance: every pattern is a
 // texture made from integer hashes.
 import * as THREE from './vendor/three/three.module.js'
+import { atMost, shadowTarget, toTexels, volumeOf, wholeOf } from './lighting.js'
 import { WAY } from './natural.js'
 import { FLOW_GLSL } from './water-flow.js'
 import { LOWEST_M, autoSnowLine } from './snow-line.js'
@@ -90,16 +91,21 @@ float sunAt(vec3 at, vec3 n) {
   vec2 m = abs(c.xy - .5);
   float o = uTexel.z * .75;
   float s = 1.;
-  if (max(m.x, m.y) < .495) {
+  // the near map fades into the far one, so that its edge does not show when it moves
+  float near = 1. - smoothstep(.36, .495, max(m.x, m.y));
+  if (near > 0.) {
     s = .25 * (texture(directionalShadowMap[1], c + vec3(-o, -o, 0.)) + texture(directionalShadowMap[1], c + vec3(o, -o, 0.))
       + texture(directionalShadowMap[1], c + vec3(-o, o, 0.)) + texture(directionalShadowMap[1], c + vec3(o, o, 0.)));
-  } else {
+  }
+  if (near < 1.) {
     c = (directionalShadowMatrix[0] * vec4(at + n * uTexel.x * 1.4 + SUN * .6, 1.)).xyz;
     m = abs(c.xy - .5);
+    float far = 1.;
     if (max(m.x, m.y) <= .5) {
-      s = .5 * (texture(directionalShadowMap[0], c + vec3(-o, o, 0.)) + texture(directionalShadowMap[0], c + vec3(o, -o, 0.)));
-      s = mix(s, 1., smoothstep(.44, .5, max(m.x, m.y)));
+      far = .5 * (texture(directionalShadowMap[0], c + vec3(-o, o, 0.)) + texture(directionalShadowMap[0], c + vec3(o, -o, 0.)));
+      far = mix(far, 1., smoothstep(.44, .5, max(m.x, m.y)));
     }
+    s = mix(far, s, near);
   }
   return s;
 }
@@ -134,7 +140,7 @@ varying float vSide; // across the ribbon, -1 to 1: the parity of a vertex's num
 varying float vMark; // natural.js MARKS, from the low bits of the colour
 #endif
 #ifdef LAND
-varying vec2 vAlong; // the way a land use area lies (natural.js landLook)
+varying vec2 vAlong; // the way a land use area lies (natural.js landTurn)
 #endif
 #ifdef PULLED
 attribute float pull;
@@ -147,7 +153,7 @@ void main() {
   #endif
   vWorld = at.xyz;
   #ifdef USE_COLOR
-  vTint = pow(color, vec3(2.2));
+  vTint = pow(color.rgb, vec3(2.2));
   #endif
   #ifdef MARKED
   vSide = float(gl_VertexID & 1) * 2. - 1.;
@@ -676,8 +682,6 @@ void main() {
 
 const buildingVertex = `
 #include <common>
-#include <batching_pars_vertex>
-attribute vec2 facade;
 uniform vec2 uOrigin;
 varying vec3 vWorld;
 varying vec3 vTint;
@@ -685,7 +689,6 @@ varying vec4 vFacade; // walls: bays, floors, height over the foot, the wall's h
 varying vec4 vKind;   // type (a quarter more with balconies), roof, hash, count of floors
 varying vec2 vDuty;   // the glazed share of a bay and of a floor
 void main() {
-  #include <batching_vertex>
   vWorld = position;
   vTint = pow(color.rgb, vec3(2.2));
   float code = floor(color.a * 255. + .5);
@@ -721,11 +724,7 @@ void main() {
   vec2 high = floor(facade / 4096.);
   vFacade = roof > .5 ? vec4((facade - high * 4096.) / 4095., high.x + 16. * high.y, 0.) : vec4(far.x * bays, (rise - .25) / size.y, rise, whole.y);
   vKind = vec4(type, roof, jitter, floors);
-  vec4 at = vec4(position, 1.);
-  #ifdef USE_BATCHING
-  at = batchingMatrix * at;
-  #endif
-  at = modelViewMatrix * at;
+  vec4 at = modelViewMatrix * vec4(position, 1.);
   gl_Position = projectionMatrix * at;
   // where a building is a few pixels wide its colour gives way to that of its quarter: one
   // calm tone for roofs and a lighter one for walls, towers less so
@@ -1001,12 +1000,8 @@ export class NaturalLook {
   /** What belongs to one loaded map: its extent, origin, site raster and relief. */
   site (extent, offset, site, grid, high) {
     const { raster, data, lots, crowd } = site
-    const maps = [new THREE.DataTexture(data, raster.w, raster.h), new THREE.DataTexture(lots, raster.w, raster.h, THREE.RGFormat), new THREE.DataTexture(crowd.data, crowd.w, crowd.h, THREE.RedFormat)]
-    for (const map of maps) {
-      map.magFilter = map.minFilter = THREE.LinearFilter
-      map.unpackAlignment = 1
-      map.needsUpdate = true
-    }
+    // pictures the card drew (card-pictures.js `sitePictures`)
+    const maps = [data, lots, crowd]
     const w = raster.w * raster.cell
     const h = raster.h * raster.cell
     const [west, south, east, north] = extent
@@ -1026,9 +1021,9 @@ export class NaturalLook {
         uClimb: this.climb,
         uNoise: { value: this.noise },
         uCanopy: { value: this.canopy },
-        uSite: { value: maps[0] },
-        uLots: { value: maps[1] },
-        uCrowd: { value: maps[2] },
+        uSite: { value: data.texture },
+        uLots: { value: lots.texture },
+        uCrowd: { value: crowd.texture },
         uSiteUv: { value: new THREE.Vector4(1 / w, -1 / h, -raster.x0 / w, -raster.y0 / h) },
         uOrigin: { value: new THREE.Vector2(wrap(offset[0]), wrap(-offset[1])) },
         uExtent: { value: new THREE.Vector4(west, -north, east, -south) },
@@ -1141,7 +1136,7 @@ export function hazeOf (distance, pitchSine, halfView = Math.PI / 8) {
   return [(0.55 + 0.37 * whole) * reach, (0.36 + 0.14 * whole) / reach, low, low + 0.74]
 }
 
-const step2 = v => 2 ** (Math.ceil(2 * Math.log2(v)) / 2)
+const step2 = v => 2 ** (Math.ceil(4 * Math.log2(v)) / 4)
 
 /**
  * The shadow maps for a camera at `eye` looking at `target`: the near one covers the
@@ -1186,20 +1181,24 @@ export class NaturalLighting {
 
   attach (map, enabled) {
     this.detach()
+    this.whole = wholeOf(map)
     const material = this.look.shade(map.site)
-    map.ground.traverse(surface => {
-      if (!surface.isMesh) return
+    for (const surface of map.grounds) {
       const receiver = new THREE.Mesh(surface.geometry, material)
       receiver.receiveShadow = true
       receiver.renderOrder = 500
       receiver.userData.unselected = true
+      receiver.userData.of = surface
       this.receivers.push(receiver)
       map.group.add(receiver)
-    })
+    }
     if (!enabled || !map.solids.length) return
     this.solids = map.solids
     for (const mesh of this.solids) mesh.castShadow = mesh.receiveShadow = true
-    for (const sun of this.suns) sun.castShadow = true
+    for (const sun of this.suns) {
+      sun.castShadow = true
+      sun.shadow.map ??= shadowTarget(sun.shadow)
+    }
     Object.assign(this.renderer.shadowMap, { enabled: true, type: THREE.PCFShadowMap, autoUpdate: false })
     this.invalidate()
   }
@@ -1241,7 +1240,7 @@ export class NaturalLighting {
     sun.target.updateMatrixWorld()
     sun.updateMatrixWorld()
     sun.shadow.updateMatrices(sun)
-    return sun.shadow.getFrustum()
+    return volumeOf(sun)
   }
 
   update (target, distance, visible = true, camera = null) {
@@ -1250,16 +1249,24 @@ export class NaturalLighting {
     this.look.haze.value.set(...hazeOf(distance, (target.y - eye.y) / Math.max(distance, 1e-6), half))
     this.sky.visible = visible
     if (!visible || !this.sun.castShadow) return
-    cascades(target, eye).forEach((want, k) => {
+    // one map a frame: each takes what lies in its own volume; the other waits for the next frame
+    const waits = this.held[0] !== null && this.held[1] !== null
+    let drawn = 0
+    this.due = false
+    cascades(target, eye).map(want => atMost(want, this.whole)).forEach((want, k) => {
       const held = this.held[k]
       if (held && held.range === want.range && Math.abs(held.y - target.y) < want.range / 4 &&
           Math.hypot(held.x - want.x, held.z - want.z) < want.range / 5) return
+      if (drawn++ && waits) {
+        this.due = true
+        return
+      }
       this.held[k] = { ...want, y: target.y }
       const { range } = want
       const sun = this.suns[k]
       // far enough toward the sun that a tower beside the map still casts into it
       const away = Math.max(2 * range, 1500)
-      sun.target.position.set(want.x, target.y, want.z)
+      toTexels(sun.target.position.set(want.x, target.y, want.z), SUN, 2 * range / this.size)
       sun.position.copy(sun.target.position).addScaledVector(SUN, away)
       Object.assign(sun.shadow.camera, { left: -range, right: range, top: range, bottom: -range, near: 1, far: 2 * away })
       sun.shadow.camera.updateProjectionMatrix()

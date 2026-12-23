@@ -227,10 +227,10 @@ function started (options, still) {
   return { page, flow, seen, clock }
 }
 
-test('it draws thirty times a second and the water keeps the time', () => {
+test('it draws sixty times a second and the water keeps the time', () => {
   const { page, flow, seen } = started()
   page.pass(1000 + FRAME_MS / 2)
-  assert.equal(seen.frames, 30)
+  assert.equal(seen.frames, 60)
   assert.ok(Math.abs(flow.time - 1) < 0.001)
 })
 

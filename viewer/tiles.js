@@ -415,56 +415,6 @@ export function compareFeatures (p, q) {
   return 0
 }
 
-// Features (with their per-part cut codes) back into one layer of the reader's form.
-function layerOf (code, name, features, columnNames) {
-  const parts = features.reduce((n, f) => n + f.parts.length, 0)
-  const vertices = features.reduce((n, f) => n + f.parts.reduce((m, p) => m + p[0].length, 0), 0)
-  const layer = {
-    code,
-    name,
-    featureCount: features.length,
-    block: new Int32Array(features.length),
-    kind: new Int32Array(features.length),
-    partOffsets: new Float64Array(features.length + 1),
-    vertexOffsets: new Float64Array(parts + 1),
-    x: new Float64Array(vertices),
-    y: new Float64Array(vertices),
-    roles: new Uint8Array(parts),
-    cutStart: new Uint8Array(parts),
-    cutEnd: new Uint8Array(parts),
-    // per part the stored anchor beyond its first and last vertex, [distance dm, dx, dy]
-    anchorStart: new Array(parts).fill(null),
-    anchorEnd: new Array(parts).fill(null),
-    // per feature: its line has no ground anchor, so its own ends are anchors
-    anchorless: features.map(f => Boolean(f.anchorless)),
-    columns: {}
-  }
-  for (const c of columnNames) layer.columns[c] = new Array(features.length)
-  let p = 0
-  let v = 0
-  features.forEach((f, n) => {
-    layer.block[n] = f.block
-    layer.kind[n] = f.kind
-    layer.partOffsets[n] = p
-    for (const c of columnNames) layer.columns[c][n] = f.columns[c] === undefined ? null : f.columns[c]
-    f.parts.forEach(([xs, ys], k) => {
-      layer.vertexOffsets[p] = v
-      layer.roles[p] = f.roles[k]
-      layer.cutStart[p] = f.cutStarts ? f.cutStarts[k] : 0
-      layer.cutEnd[p] = f.cutEnds ? f.cutEnds[k] : 0
-      layer.anchorStart[p] = f.anchorStarts ? f.anchorStarts[k] : null
-      layer.anchorEnd[p] = f.anchorEnds ? f.anchorEnds[k] : null
-      layer.x.set(xs, v)
-      layer.y.set(ys, v)
-      v += xs.length
-      p++
-    })
-  })
-  layer.partOffsets[features.length] = p
-  layer.vertexOffsets[parts] = v
-  return layer
-}
-
 /**
  * The layers of the given cities (each { header, layers }, in the order of the tiles) merged
  * into one layer per name, in order of their code, coordinates less `origin` (units): the
@@ -489,29 +439,119 @@ export function mergeLayers (cities, origin = [0, 0]) {
       out.push(sortedLayer(name, entry, origin))
       continue
     }
-    let features = []
-    for (const layer of entry.layers) {
-      for (let f = 0; f < layer.featureCount; f++) {
-        const feature = featureOf(layer, f, origin)
-        feature.at = features.length
-        features.push(feature)
-      }
-    }
-    if (LINE_LAYERS.has(name)) features = joinLayer(features, entry.unit)
-    features = sorted(features)
-    for (const f of features) { f.block = 0; delete f.flat }
-    const own = [...entry.columns].filter(c => !PIECE_NAMES.includes(c))
-    const names = entry.columns.has('line_key') ? [...own, ...PIECE_NAMES] : own
-    out.push(layerOf(entry.code, name, features, names.sort()))
+    out.push(lineLayer(name, entry, origin))
   }
   return out
 }
 
 // The features in one order of their content: most are told apart by their first vertex.
-function sorted (features) {
-  const xs = Float64Array.from(features, f => f.parts[0]?.[0][0] ?? NaN)
-  const ys = Float64Array.from(features, f => f.parts[0]?.[1][0] ?? NaN)
-  return order(xs, ys, (a, b) => compareFeatures(features[a], features[b])).map(k => features[k])
+// A layer whose lines may be cut: the pieces of a cut line joined, all rows sorted. Only the cut
+// lines become objects; the other rows are copied from where they lie, since a city has a
+// hundred thousand of them.
+function lineLayer (name, { code, unit, layers, columns }, origin) {
+  const pieces = []
+  const from = []
+  const row = []
+  let at = 0
+  layers.forEach((layer, k) => {
+    const keys = LINE_LAYERS.has(name) ? layer.columns.line_key : null
+    for (let f = 0; f < layer.featureCount; f++, at++) {
+      if (keys && keys[f] !== null && keys[f] !== undefined) {
+        const piece = featureOf(layer, f, origin)
+        piece.at = at
+        pieces.push(piece)
+      } else {
+        from.push(k)
+        row.push(f)
+      }
+    }
+  })
+  const lines = joinLayer(pieces, unit)
+  const whole = from.length // the rows from here on are the joined lines
+  const count = whole + lines.length
+  const taken = new Map()
+  const feature = k => {
+    if (k >= whole) return lines[k - whole]
+    if (!taken.has(k)) taken.set(k, featureOf(layers[from[k]], row[k], origin))
+    return taken.get(k)
+  }
+  const xs = new Float64Array(count).fill(NaN)
+  const ys = new Float64Array(count).fill(NaN)
+  let parts = 0
+  let vertices = 0
+  for (let k = 0; k < whole; k++) {
+    const layer = layers[from[k]]
+    const [p, q] = [layer.partOffsets[row[k]], layer.partOffsets[row[k] + 1]]
+    parts += q - p
+    vertices += layer.vertexOffsets[q] - layer.vertexOffsets[p]
+    if (q > p && layer.vertexOffsets[p + 1] > layer.vertexOffsets[p]) {
+      xs[k] = layer.x[layer.vertexOffsets[p]] - origin[0]
+      ys[k] = layer.y[layer.vertexOffsets[p]] - origin[1]
+    }
+  }
+  lines.forEach((f, k) => {
+    parts += f.parts.length
+    for (const [px] of f.parts) vertices += px.length
+    xs[whole + k] = f.parts[0]?.[0][0] ?? NaN
+    ys[whole + k] = f.parts[0]?.[1][0] ?? NaN
+  })
+  const rows = order(xs, ys, (a, b) => compareFeatures(feature(a), feature(b)))
+  const names = [...[...columns].filter(c => !PIECE_NAMES.includes(c)), ...PIECE_NAMES].sort()
+  const out = {
+    code,
+    name,
+    featureCount: count,
+    block: new Int32Array(count),
+    kind: new Int32Array(count),
+    partOffsets: new Float64Array(count + 1),
+    vertexOffsets: new Float64Array(parts + 1),
+    x: new Float64Array(vertices),
+    y: new Float64Array(vertices),
+    roles: new Uint8Array(parts),
+    cutStart: new Uint8Array(parts),
+    cutEnd: new Uint8Array(parts),
+    // per part the stored anchor beyond its first and last vertex, [distance dm, dx, dy]
+    anchorStart: new Array(parts).fill(null),
+    anchorEnd: new Array(parts).fill(null),
+    // per feature: its line has no ground anchor, so its own ends are anchors
+    anchorless: rows.map(k => Boolean(k < whole ? layers[from[k]].anchorless?.[row[k]] : lines[k - whole].anchorless)),
+    columns: Object.fromEntries(names.map(c => [c, rows.map(k => (k < whole ? layers[from[k]].columns[c]?.[row[k]] : lines[k - whole].columns[c]) ?? null)]))
+  }
+  let p = 0
+  let v = 0
+  rows.forEach((k, f) => {
+    out.partOffsets[f] = p
+    if (k < whole) {
+      const layer = layers[from[k]]
+      out.kind[f] = layer.kind[row[k]]
+      for (let q = layer.partOffsets[row[k]]; q < layer.partOffsets[row[k] + 1]; q++, p++) {
+        out.vertexOffsets[p] = v
+        out.roles[p] = layer.roles[q]
+        for (let w = layer.vertexOffsets[q]; w < layer.vertexOffsets[q + 1]; w++, v++) {
+          out.x[v] = layer.x[w] - origin[0]
+          out.y[v] = layer.y[w] - origin[1]
+        }
+      }
+      return
+    }
+    const line = lines[k - whole]
+    out.kind[f] = line.kind
+    line.parts.forEach(([px, py], i) => {
+      out.vertexOffsets[p] = v
+      out.roles[p] = line.roles[i]
+      out.cutStart[p] = line.cutStarts[i]
+      out.cutEnd[p] = line.cutEnds[i]
+      out.anchorStart[p] = line.anchorStarts[i]
+      out.anchorEnd[p] = line.anchorEnds[i]
+      out.x.set(px, v)
+      out.y.set(py, v)
+      v += px.length
+      p++
+    })
+  })
+  out.partOffsets[count] = p
+  out.vertexOffsets[parts] = v
+  return out
 }
 
 function order (xs, ys, compare) {

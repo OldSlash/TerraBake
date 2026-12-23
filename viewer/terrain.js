@@ -378,11 +378,16 @@ export async function readTerrainBlocks ({ buffer, metadata, header, blocks, foo
     if (!Array.isArray(stored) || !Array.isArray(points) || stored.length !== nx * ny || points.length !== nx * ny) {
       throw new CityFileError(`${Array.isArray(stored) ? stored.length : 0} heights for a block of ${nx} x ${ny} points`, where)
     }
-    const values = stored.map(num)
-    const owners = points.map(num)
-    if (values.some(v => !isInt(v)) || owners.some(s => !isInt(s) || s < 0 || s > nSources)) throw new CityFileError("a point's source is outside the header's list", where)
-    const heights = decodeBlock(values, nx, ny)
-    const sources = Uint8Array.from(owners)
+    // in place: a block's points are not held several times over
+    for (let k = 0; k < stored.length; k++) {
+      const value = num(stored[k])
+      const owner = num(points[k])
+      if (!isInt(value) || !isInt(owner) || owner < 0 || owner > nSources) throw new CityFileError("a point's source is outside the header's list", where)
+      stored[k] = value
+      points[k] = owner
+    }
+    const heights = decodeBlock(stored, nx, ny)
+    const sources = Uint8Array.from(points)
     for (let k = 0; k < heights.length; k++) {
       if (Math.abs(heights[k]) >= MAX_HEIGHT) throw new CityFileError('a height is beyond ±2^30 units', where)
       if (sources[k] === 0 && heights[k] !== 0) throw new CityFileError('a point without a source has a height', where)

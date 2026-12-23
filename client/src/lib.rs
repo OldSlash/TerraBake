@@ -22,6 +22,11 @@ use wry::{
 const ORIGIN: &str = "https://worldmaps.localhost";
 const HOME: &str = "worldmaps://localhost/viewer/index.html?bake=1";
 
+/// The arguments wry gives the browser when none are set (0.58), and the faster of two graphics
+/// cards: the browser would take the one that saves power, on which a large map is slow.
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+     --autoplay-policy=no-user-gesture-required --force_high_performance_gpu";
+
 fn dispatch(panel: &DesktopPanel, request: Request<Vec<u8>>, reply: RequestAsyncResponder) {
     let method = request.method().as_str();
     let path = request
@@ -83,6 +88,7 @@ fn open(probe: bool) -> Result<()> {
     let mut builder = WebViewBuilder::new_with_web_context(&mut context)
         .with_focused(!probe)
         .with_https_scheme(true)
+        .with_additional_browser_args(BROWSER_ARGS)
         .with_asynchronous_custom_protocol("worldmaps".into(), move |_, req, reply| {
             let _ = send.send(Some((req, reply)));
         })

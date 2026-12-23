@@ -16,7 +16,7 @@
 //       flow.grain   0 to 1, an even moving noise, to break the edges of a reflection
 //       flow.moving  0 still water to 1 a current; flow.fade 1 near to 0 where motion ends
 //   runWater(flow, invalidate, { still })               while the look is shown; it asks for a
-//       frame by `invalidate`, at most 30 times a second, and sets window.setWaterTime; stop()
+//       frame by `invalidate`, at most 60 times a second, and sets window.setWaterTime; stop()
 //       when the look is left
 import * as THREE from './vendor/three/three.module.js'
 
@@ -37,7 +37,7 @@ const SECTORS = 16
 export const PACES = [1.1, 3, 6, 11]
 const FAR_SPEED = 3
 const SHORE = { outside: 8, scale: 8 } // a byte holds (metres inside the shore + 8) * 8
-export const FRAME_MS = 1000 / 30
+export const FRAME_MS = 1000 / 60
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v))
 const ramp = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t) }
@@ -759,13 +759,13 @@ export class WaterFlow {
 }
 
 /**
- * The clock: while the page is seen it moves the water and asks for a frame, at most 30 times
- * a second. It stands still with `still`, on a hidden page, and where the system asks for
+ * The clock: while the page is seen it moves the water and asks for a frame, at most every
+ * `every` milliseconds. It stands still with `still`, on a hidden page, and where the system asks for
  * reduced motion. `setWaterTime(seconds)` on the page stops it for good at that time, without
  * drawing. `stop()` ends the clock and lets go of the page; the water keeps its time, and
  * another call sets it going again. `page` is given by tests.
  */
-export function runWater (flow, invalidate, { still = false, page = globalThis } = {}) {
+export function runWater (flow, invalidate, { still = false, page = globalThis, every = FRAME_MS } = {}) {
   const reduced = page.matchMedia?.('(prefers-reduced-motion: reduce)')
   let timer = null
   let last = 0
@@ -775,14 +775,14 @@ export function runWater (flow, invalidate, { still = false, page = globalThis }
     // a sleep or a slow frame moves the water on by a tenth of a second at most
     flow.setTime(flow.time + Math.min(100, now - last) / 1000)
     last = now
-    timer = page.setTimeout(step, FRAME_MS)
+    timer = page.setTimeout(step, every)
     invalidate()
   }
   const update = () => {
     const run = !frozen && !page.document.hidden && !reduced?.matches
     if (run && timer === null) {
       last = page.performance.now()
-      timer = page.setTimeout(step, FRAME_MS)
+      timer = page.setTimeout(step, every)
     } else if (!run && timer !== null) {
       page.clearTimeout(timer)
       timer = null

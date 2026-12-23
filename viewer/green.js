@@ -10,7 +10,6 @@
 // (the `trees` layer) are not drawn. Pure functions over the reader's arrays, so they are
 // tested under Node.
 
-import { polygonsOf } from './mesh.js'
 import { waterAreaGeometry } from './water.js'
 
 export const PARK_COLOUR = [188, 218, 160]
@@ -41,43 +40,33 @@ export function greenGeometry (layer, features, unit, forest) {
   return waterAreaGeometry(layer, chosen, unit, forest ? FOREST_COLOUR : PARK_COLOUR)
 }
 
-// The rings of one feature as arrays of integer points, with their edges bucketed by the
-// grid row of the tree spacing, so that a candidate meets only the edges of its row.
-function ringIndex (layer, f, spacing, oy = 0) {
-  const edges = []
-  for (const polygon of polygonsOf(layer, f)) {
-    for (const part of [polygon.outer, ...polygon.holes]) {
-      const a = layer.vertexOffsets[part]
-      const b = layer.vertexOffsets[part + 1]
-      for (let v = a; v < b; v++) {
-        const w = v + 1 < b ? v + 1 : a
-        edges.push([layer.x[v], layer.y[v], layer.x[w], layer.y[w]])
-      }
-    }
-  }
+// The edges of one feature's rings by the grid row of the tree spacing, so that a candidate
+// meets only those of its row: per row the two vertices of one edge after another.
+function ringIndex (layer, f, spacing, oy) {
+  const { y } = layer
   const rows = new Map()
-  for (const e of edges) {
-    const lo = Math.floor((Math.min(e[1], e[3]) + oy) / spacing)
-    const hi = Math.floor((Math.max(e[1], e[3]) + oy) / spacing)
-    for (let r = lo; r <= hi; r++) {
-      if (!rows.has(r)) rows.set(r, [])
-      rows.get(r).push(e)
+  for (let part = layer.partOffsets[f]; part < layer.partOffsets[f + 1]; part++) {
+    const a = layer.vertexOffsets[part]
+    const b = layer.vertexOffsets[part + 1]
+    for (let v = a; v < b; v++) {
+      const w = v + 1 < b ? v + 1 : a
+      const lo = Math.floor((Math.min(y[v], y[w]) + oy) / spacing)
+      const hi = Math.floor((Math.max(y[v], y[w]) + oy) / spacing)
+      for (let r = lo; r <= hi; r++) {
+        if (!rows.has(r)) rows.set(r, [])
+        rows.get(r).push(v, w)
+      }
     }
   }
   return rows
 }
 
-// Even-odd rule with integers: a crossing where the edge spans the point's y and the
-// point lies left of the edge. Products stay below 2^53 for maps of a few tens of km.
-function inside (px, py, edges) {
-  let odd = false
-  for (const [x1, y1, x2, y2] of edges) {
-    if ((y1 > py) !== (y2 > py)) {
-      const left = (px - x1) * (y2 - y1) - (py - y1) * (x2 - x1)
-      if ((y2 > y1) ? left < 0 : left > 0) odd = !odd
-    }
-  }
-  return odd
+// Even-odd rule with integers: a crossing where the edge from vertex v to w spans the point's
+// y and the point lies left of the edge. Products stay below 2^53 for maps of a few tens of km.
+function crosses ({ x, y }, v, w, px, py) {
+  if ((y[v] > py) === (y[w] > py)) return false
+  const left = (px - x[v]) * (y[w] - y[v]) - (py - y[v]) * (x[w] - x[v])
+  return y[w] > y[v] ? left < 0 : left > 0
 }
 
 /**
@@ -108,7 +97,9 @@ export function placeTrees (layer, features, spacing, clear = () => false, origi
         const cell = treeCandidate(i, j, spacing)
         const c = { x: cell.x - ox, y: cell.y - oy, size: cell.size, i, j }
         if (c.x < x0 || c.x > x1 || c.y < y0 || c.y > y1) continue
-        if (inside(c.x, c.y, edges) && !clear(c.x, c.y)) trees.push(c)
+        let odd = false
+        for (let e = 0; e < edges.length; e += 2) if (crosses(layer, edges[e], edges[e + 1], c.x, c.y)) odd = !odd
+        if (odd && !clear(c.x, c.y)) trees.push(c)
       }
     }
   }
@@ -124,21 +115,15 @@ export { ribbonClearance } from './segments.js'
  * when the point (in units) lies inside one of the given features by the even-odd rule.
  */
 export function polygonClearance (layer, features, cell = 2000) {
+  const { x: xs, y: ys } = layer
   const grid = new Map()
   for (const f of features) {
     let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity
-    const edges = []
-    for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
-      const a = layer.vertexOffsets[p]
-      const b = layer.vertexOffsets[p + 1]
-      for (let v = a; v < b; v++) {
-        const w = v + 1 < b ? v + 1 : a
-        edges.push([layer.x[v], layer.y[v], layer.x[w], layer.y[w]])
-        x0 = Math.min(x0, layer.x[v]); x1 = Math.max(x1, layer.x[v])
-        y0 = Math.min(y0, layer.y[v]); y1 = Math.max(y1, layer.y[v])
-      }
+    for (let v = layer.vertexOffsets[layer.partOffsets[f]]; v < layer.vertexOffsets[layer.partOffsets[f + 1]]; v++) {
+      x0 = Math.min(x0, xs[v]); x1 = Math.max(x1, xs[v])
+      y0 = Math.min(y0, ys[v]); y1 = Math.max(y1, ys[v])
     }
-    const item = { x0, y0, x1, y1, edges }
+    const item = { x0, y0, x1, y1, f }
     for (let gx = Math.floor(x0 / cell); gx <= Math.floor(x1 / cell); gx++) {
       for (let gy = Math.floor(y0 / cell); gy <= Math.floor(y1 / cell); gy++) {
         const k = gx * 1000003 + gy
@@ -147,12 +132,21 @@ export function polygonClearance (layer, features, cell = 2000) {
       }
     }
   }
+  const inside = (f, x, y) => {
+    let odd = false
+    for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
+      const a = layer.vertexOffsets[p]
+      const b = layer.vertexOffsets[p + 1]
+      for (let v = a; v < b; v++) if (crosses(layer, v, v + 1 < b ? v + 1 : a, x, y)) odd = !odd
+    }
+    return odd
+  }
   return (x, y) => {
     const list = grid.get(Math.floor(x / cell) * 1000003 + Math.floor(y / cell))
     if (!list) return false
     for (const it of list) {
       if (x < it.x0 || x > it.x1 || y < it.y0 || y > it.y1) continue
-      if (inside(x, y, it.edges)) return true
+      if (inside(it.f, x, y)) return true
     }
     return false
   }

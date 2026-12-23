@@ -18,6 +18,8 @@
 // Indoor and covered stretches are left out unless asked for. Every triangle carries the
 // number of its class, so that classes can be switched off by rebuilding the index.
 
+import { Grow } from './grow.js'
+import { sharedRibbon } from './roads.js'
 import { ROAD_CLASSES, RAIL_CLASSES, SPAN_FIELDS } from './reader.js'
 
 export const MITER_LIMIT = 2.5
@@ -101,20 +103,27 @@ function spansOf (layer, f) {
  */
 export function edgeStates (layer, f) {
   const n = layer.vertexOffsets[layer.partOffsets[f + 1]] - layer.vertexOffsets[layer.partOffsets[f]]
-  const edges = Array.from({ length: Math.max(n - 1, 0) }, () => ({ tunnel: false, bridge: false, enclosed: false, order: 0, width: 0 }))
-  for (const span of spansOf(layer, f)) {
-    for (let e = span.first; e < span.last && e < edges.length; e++) {
-      if (span.kind === TUNNEL) edges[e].tunnel = true
-      else if (span.kind === BRIDGE) edges[e].bridge = true
-      else if (span.kind === INDOOR || span.kind === COVERED) edges[e].enclosed = true
-      else if (span.kind === ORDER) { if (Math.abs(span.value) > Math.abs(edges[e].order)) edges[e].order = span.value }
-      else if (span.kind === WIDTH) edges[e].width = span.value / 10
+  // most edges have no span: they share one state, and an edge gets its own with its first
+  const edges = new Array(Math.max(n - 1, 0)).fill(NO_SPAN)
+  const own = e => (edges[e] === NO_SPAN ? (edges[e] = { tunnel: false, bridge: false, enclosed: false, order: 0, width: 0 }) : edges[e])
+  const list = layer.columns.spans ? layer.columns.spans[f] : []
+  for (let i = 0; i + SPAN_FIELDS <= list.length; i += SPAN_FIELDS) {
+    const kind = list[i]
+    const value = list[i + 1]
+    for (let e = list[i + 2]; e < list[i + 3] && e < edges.length; e++) {
+      const edge = own(e)
+      if (kind === TUNNEL) edge.tunnel = true
+      else if (kind === BRIDGE) edge.bridge = true
+      else if (kind === INDOOR || kind === COVERED) edge.enclosed = true
+      else if (kind === ORDER) { if (Math.abs(value) > Math.abs(edge.order)) edge.order = value }
+      else if (kind === WIDTH) edge.width = value / 10
     }
   }
   const joined = layer.joined?.get(f)
-  if (joined) for (let e = 0; e < edges.length; e++) edges[e].joined = joined[e]
+  if (joined) for (let e = 0; e < edges.length; e++) own(e).joined = joined[e]
   return edges
 }
+const NO_SPAN = { tunnel: false, bridge: false, enclosed: false, order: 0, width: 0 }
 
 /**
  * Whether a part's end stands where a tunnel may continue: a line's own end (code 0, or a
@@ -133,7 +142,10 @@ export function vertexHeights (layer, f) {
   const n = layer.vertexOffsets[layer.partOffsets[f + 1]] - layer.vertexOffsets[layer.partOffsets[f]]
   const zs = layer.columns.zs ? layer.columns.zs[f] : null
   if (!zs || zs.length !== n) return new Array(n).fill(0)
-  return zs.map(v => Number(v) / 10)
+  // into a list of its own kind of number, whatever kind the file's come in
+  const out = new Array(n)
+  for (let v = 0; v < n; v++) out[v] = Number(zs[v]) / 10
+  return out
 }
 
 /** Half the width of a stretch in metres: its width span, else its class's width, halved
@@ -143,43 +155,60 @@ export function halfWidth (style, state, oneway) {
   return (oneway ? style.width / 2 : style.width) / 2
 }
 
-// Unit miter direction and scale at each vertex of one part (x, y in metres, y north).
-/** The miter of every vertex of a line: unit direction to the left edge and its scale. */
+/** The miter of every vertex of one part (x, y in metres, y north): unit direction to the left
+ * edge and its scale. */
 export function miters (xs, ys) {
   const n = xs.length
-  const dir = []
+  const last = Math.max(n - 2, 0) // the last edge
+  if (DIRECTION.x.length <= last) {
+    DIRECTION.x = new Float64Array(2 * n)
+    DIRECTION.y = new Float64Array(2 * n)
+  }
+  const { x: ex, y: ey } = DIRECTION
+  let first = -1 // the first edge with a length
   for (let i = 0; i < n - 1; i++) {
     const dx = xs[i + 1] - xs[i]
     const dy = ys[i + 1] - ys[i]
     const len = Math.hypot(dx, dy)
-    dir.push(len > 0 ? [dx / len, dy / len] : null)
+    // an edge of no length takes the direction of its neighbour
+    if (len > 0) {
+      ex[i] = dx / len
+      ey[i] = dy / len
+      if (first < 0) first = i
+    } else if (first >= 0) {
+      ex[i] = ex[i - 1]
+      ey[i] = ey[i - 1]
+    }
   }
-  // an edge of no length takes the direction of its neighbour
-  for (let i = 0; i < dir.length; i++) if (!dir[i]) dir[i] = dir[i - 1] || dir.find(d => d) || [1, 0]
-  const out = []
+  for (let i = 0; i <= (first < 0 ? last : first - 1); i++) {
+    ex[i] = first < 0 ? 1 : ex[first]
+    ey[i] = first < 0 ? 0 : ey[first]
+  }
+  const out = new Array(n)
   for (let i = 0; i < n; i++) {
-    const a = dir[Math.max(i - 1, 0)]
-    const b = dir[Math.min(i, n - 2)]
-    let mx = -(a[1] + b[1])
-    let my = a[0] + b[0]
+    const a = Math.max(i - 1, 0)
+    const b = Math.min(i, last)
+    let mx = -(ey[a] + ey[b])
+    let my = ex[a] + ex[b]
     let len = Math.hypot(mx, my)
-    if (len < 1e-9) { mx = -a[1]; my = a[0]; len = 1 }
+    if (len < 1e-9) { mx = -ey[a]; my = ex[a]; len = 1 }
     mx /= len
     my /= len
     // the miter's length over the half width: 1 / cos of half the turn, limited
-    const cos = mx * -a[1] + my * a[0]
-    out.push({ x: mx, y: my, scale: Math.min(1 / Math.max(cos, 1e-6), MITER_LIMIT) })
+    const cos = mx * -ey[a] + my * ex[a]
+    out[i] = { x: mx, y: my, scale: Math.min(1 / Math.max(cos, 1e-6), MITER_LIMIT) }
   }
   return out
 }
+const DIRECTION = { x: new Float64Array(64), y: new Float64Array(64) } // of the edges of the line at hand
 
 export function newBuffer () {
-  return { positions: [], colours: [], index: [], cls: [], next: 0 }
+  return { positions: new Grow(Float32Array), colours: new Grow(Uint8Array), index: new Grow(Uint32Array), cls: new Grow(Uint16Array), next: 0 }
 }
 
-function vertex (buffer, x, y, z, colour) {
-  buffer.positions.push(x, y, z)
-  buffer.colours.push(colour[0], colour[1], colour[2])
+export function vertex (buffer, x, y, z, colour) {
+  buffer.positions.push3(x, y, z)
+  buffer.colours.push3(colour[0], colour[1], colour[2])
   return buffer.next++
 }
 
@@ -198,8 +227,9 @@ function strip (buffer, points, colour, cls, heightOf = p => p.y) {
   }
   for (let i = 0; i < points.length - 1; i++) {
     const l0 = base + 2 * i
-    buffer.index.push(l0, l0 + 1, l0 + 2, l0 + 1, l0 + 3, l0 + 2)
-    buffer.cls.push(cls, cls)
+    buffer.index.push3(l0, l0 + 1, l0 + 2)
+    buffer.index.push3(l0 + 1, l0 + 3, l0 + 2)
+    buffer.cls.push2(cls, cls)
   }
 }
 
@@ -214,20 +244,22 @@ function wall (buffer, points, side, low, high, colour, cls) {
   }
   for (let i = 0; i < points.length - 1; i++) {
     const a = base + 2 * i
-    buffer.index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2)
-    buffer.cls.push(cls, cls)
+    buffer.index.push3(a, a + 1, a + 2)
+    buffer.index.push3(a + 1, a + 3, a + 2)
+    buffer.cls.push2(cls, cls)
   }
 }
 
 /** A dark face across the ribbon at a point, from its height up to the ground. */
-function portal (buffer, p, cls) {
+function portal (buffer, p, cls, colour = PORTAL) {
   const lift = lifted(buffer, p)
-  const a = vertex(buffer, p.x + p.ox, p.y + lift, p.z + p.oz, PORTAL)
-  const b = vertex(buffer, p.x - p.ox, p.y + lift, p.z - p.oz, PORTAL)
-  const c = vertex(buffer, p.x - p.ox, lift, p.z - p.oz, PORTAL)
-  const d = vertex(buffer, p.x + p.ox, lift, p.z + p.oz, PORTAL)
-  buffer.index.push(a, b, c, a, c, d)
-  buffer.cls.push(cls, cls)
+  const a = vertex(buffer, p.x + p.ox, p.y + lift, p.z + p.oz, colour)
+  const b = vertex(buffer, p.x - p.ox, p.y + lift, p.z - p.oz, colour)
+  const c = vertex(buffer, p.x - p.ox, lift, p.z - p.oz, colour)
+  const d = vertex(buffer, p.x + p.ox, lift, p.z + p.oz, colour)
+  buffer.index.push3(a, b, c)
+  buffer.index.push3(a, c, d)
+  buffer.cls.push2(cls, cls)
 }
 
 /**
@@ -239,41 +271,53 @@ function portal (buffer, p, cls) {
  */
 function levelRibbon (buffer, line, half, colour, cls, level) {
   const n = line.xs.length
-  const m = miters(line.xs, line.ys)
-  const edge = (i, side) => [line.xs[i] + side * m[i].x * m[i].scale * half, line.ys[i] + side * m[i].y * m[i].scale * half]
+  const { xs, ys, hs, pulls } = line
+  const m = miters(xs, ys)
   const base = buffer.next
+  // the cell of the edge a piece lies on, so that both levels of detail part at the same points
+  const cells = level.cellAt ? new Uint32Array(n) : null
+  if (cells) {
+    const { vertexAt } = line
+    for (let e = 0; e + 1 < vertexAt.length; e++) cells.fill(level.cellAt((xs[vertexAt[e]] + xs[vertexAt[e + 1]]) / 2, (ys[vertexAt[e]] + ys[vertexAt[e + 1]]) / 2), vertexAt[e], vertexAt[e + 1])
+  }
   for (let i = 0; i < n; i++) {
-    for (const side of [1, -1]) {
-      const [x, y] = edge(i, side)
-      vertex(buffer, x, line.hs[i], -y, colour)
-      buffer.pulls.push(line.pulls[i])
-    }
+    const ox = m[i].x * m[i].scale * half
+    const oy = m[i].y * m[i].scale * half
+    vertex(buffer, xs[i] + ox, hs[i], -(ys[i] + oy), colour)
+    vertex(buffer, xs[i] - ox, hs[i], -(ys[i] - oy), colour)
+    buffer.pulls.push2(pulls[i], pulls[i])
   }
   for (let i = 0; i < n - 1; i++) {
     const l0 = base + 2 * i
-    buffer.index.push(l0, l0 + 1, l0 + 2, l0 + 1, l0 + 3, l0 + 2)
-    buffer.cls.push(cls, cls)
+    buffer.index.push3(l0, l0 + 1, l0 + 2)
+    buffer.index.push3(l0 + 1, l0 + 3, l0 + 2)
+    buffer.cls.push2(cls, cls)
+    if (cells) buffer.cells.push2(cells[i], cells[i])
   }
   let faces = 0
   for (const side of [1, -1]) {
-    const corners = []
+    let [ax, ay, ground] = [0, 0, 0] // the corner before
     for (let i = 0; i < n; i++) {
-      const [x, y] = edge(i, side)
-      corners.push({ x, y, ground: level.groundAt(x, y) })
-    }
-    for (let i = 0; i < n - 1; i++) {
-      const a = corners[i]
-      const b = corners[i + 1]
-      if (Math.max(Math.abs(line.hs[i] - a.ground), Math.abs(line.hs[i + 1] - b.ground)) <= level.face) continue
-      const q = buffer.next
-      vertex(buffer, a.x, line.hs[i], -a.y, level.faceColour)
-      vertex(buffer, a.x, a.ground, -a.y, level.faceColour)
-      vertex(buffer, b.x, b.ground, -b.y, level.faceColour)
-      vertex(buffer, b.x, line.hs[i + 1], -b.y, level.faceColour)
-      buffer.pulls.push(line.pulls[i], line.pulls[i], line.pulls[i + 1], line.pulls[i + 1])
-      buffer.index.push(q, q + 1, q + 2, q, q + 2, q + 3)
-      buffer.cls.push(cls, cls)
-      faces++
+      const bx = xs[i] + side * m[i].x * m[i].scale * half
+      const by = ys[i] + side * m[i].y * m[i].scale * half
+      const to = level.groundAt(bx, by)
+      if (i > 0 && !(Math.max(Math.abs(hs[i - 1] - ground), Math.abs(hs[i] - to)) <= level.face)) {
+        const q = buffer.next
+        vertex(buffer, ax, hs[i - 1], -ay, level.faceColour)
+        vertex(buffer, ax, ground, -ay, level.faceColour)
+        vertex(buffer, bx, to, -by, level.faceColour)
+        vertex(buffer, bx, hs[i], -by, level.faceColour)
+        buffer.pulls.push2(pulls[i - 1], pulls[i - 1])
+        buffer.pulls.push2(pulls[i], pulls[i])
+        buffer.index.push3(q, q + 1, q + 2)
+        buffer.index.push3(q, q + 2, q + 3)
+        buffer.cls.push2(cls, cls)
+        if (cells) buffer.cells.push2(cells[i - 1], cells[i - 1])
+        faces++
+      }
+      ax = bx
+      ay = by
+      ground = to
     }
   }
   return faces
@@ -289,7 +333,8 @@ function modeOf (h0, h1) {
 /**
  * The geometry of the given features. Options: `showIndoor` (draw indoor and covered
  * stretches), `thickness` and `lightThickness` (deck thickness in metres, from the file's
- * height settings), `colour` (a segment's style -> its colour, in place of the table's; the
+ * height settings), `portal` (the colour of a tunnel's mouth), `deck` (style -> the colour of the way
+ * over a bridge), `colour` (a segment's style -> its colour, in place of the table's; the
  * bridge tint is then left out), `half` (style, half width -> the half width drawn), `body`
  * (a colour of concrete, style -> the colour drawn), `width` (style -> a width in metres in
  * place of the class's), `side` (style -> the colour of a deck's sides), `bare` (raised and
@@ -343,15 +388,12 @@ export function ghostStrips (tunnels) {
   return pack(buffer)
 }
 
-/**
- * What `segmentGeometry` returns, from the parts of consecutive features (`segmentPart`, all
- * with the `classes` of the whole layer), without the ghosts: the same buffers as from one
- * part. The ribbons on the ground are put in one drawing order again, by the runs of equal
- * order each part lists.
- */
-export function joinSegmentParts (parts, unit, groundAt = null) {
+/** The ribbons `name` of parts in one drawing order, by the runs of equal order
+ * each part lists. */
+export function joinRibbons (parts, name, pulled = name === 'level') {
+  if (parts.length === 1) return parts[0][name]
   const runs = parts.flatMap(part => part.runs.map(run => ({ ...run, part }))).sort((a, b) => a.key - b.key)
-  const ribbons = name => parts.length === 1 ? parts[0][name] : joinPacked(runs.map(({ part, vertices: [v0, v1], triangles: [t0, t1] }) => {
+  return joinPacked(runs.map(({ part, vertices: [v0, v1], triangles: [t0, t1] }) => {
     const p = part[name]
     return {
       positions: p.positions.subarray(3 * v0, 3 * v1),
@@ -359,9 +401,21 @@ export function joinSegmentParts (parts, unit, groundAt = null) {
       index: p.index.subarray(3 * t0, 3 * t1),
       cls: p.cls.subarray(t0, t1),
       ...(p.pulls && { pulls: p.pulls.subarray(v0, v1) }),
+      ...(p.asides && { asides: p.asides.subarray(4 * v0, 4 * v1) }),
+      ...(p.cells && { cells: p.cells.subarray(t0, t1) }),
       first: v0
     }
-  }), name === 'level')
+  }), pulled)
+}
+
+/**
+ * What `segmentGeometry` returns, from the parts of consecutive features (`segmentPart`, all
+ * with the `classes` of the whole layer), without the ghosts: the same buffers as from one
+ * part. The ribbons on the ground are put in one drawing order again, by the runs of equal
+ * order each part lists.
+ */
+export function joinSegmentParts (parts, unit, groundAt = null) {
+  const ribbons = name => joinRibbons(parts, name)
   const counts = { ...parts[0].counts }
   for (const part of parts.slice(1)) for (const [key, n] of Object.entries(part.counts)) counts[key] = (counts[key] || 0) + n
   const level = parts.some(p => p.leveled)
@@ -388,13 +442,19 @@ export function joinPacked (parts, pulled = parts.some(p => p.pulls)) {
   const sum = key => parts.reduce((n, p) => n + p[key].length, 0)
   const out = { positions: new Float32Array(sum('positions')), colours: new Uint8Array(sum('colours')), index: new Uint32Array(sum('index')), cls: new Uint16Array(sum('cls')), triangles: sum('index') / 3 }
   if (pulled) out.pulls = new Float32Array(sum('pulls'))
+  const aside = parts.length > 0 && parts.every(p => p.asides)
+  if (aside) out.asides = new Int16Array(sum('asides'))
+  const cells = parts.length > 0 && parts.every(p => p.cells)
+  if (cells) out.cells = new Uint32Array(sum('cells'))
   let v = 0
   let t = 0
   for (const part of parts) {
     out.positions.set(part.positions, 3 * v)
     out.colours.set(part.colours, 3 * v)
     out.cls.set(part.cls, t)
+    if (cells) out.cells.set(part.cells, t)
     if (pulled) out.pulls.set(part.pulls, v)
+    if (aside) out.asides.set(part.asides, 4 * v)
     const shift = v - (part.first || 0)
     for (let k = 0; k < part.index.length; k++) out.index[3 * t + k] = part.index[k] + shift
     v += part.positions.length / 3
@@ -404,8 +464,11 @@ export function joinPacked (parts, pulled = parts.some(p => p.pulls)) {
 }
 
 /** The geometry of some features of a layer, to be joined with the parts before and after
- * them (`joinSegmentParts`). `options.classes`: the classes of the whole layer. */
+ * them (`joinSegmentParts`). `options.classes`: the classes of the whole layer; `options.only`:
+ * 'standing', all but the ribbons on the ground, or 'lying', these alone and for all the looks
+ * (roads.js), with `widths` (`widthsOf`), `kind` (style -> a kind of paints.js) and `faceKind`. */
 export function segmentPart (layer, features, unit, options = {}) {
+  const lying = options.only === 'lying'
   const showIndoor = Boolean(options.showIndoor)
   const thickness = options.thickness ?? DECK_THICKNESS_M
   const lightThickness = options.lightThickness ?? LIGHT_DECK_THICKNESS_M
@@ -430,23 +493,34 @@ export function segmentPart (layer, features, unit, options = {}) {
     const spacing = style.group === 'rail' ? PIER_SPACING_M.rail : style.light ? PIER_SPACING_M.light : PIER_SPACING_M.road
     const edges = edgeStates(layer, f)
     const heights = vertexHeights(layer, f)
-    const bases = options.base ? options.base(f) : null
+    let bases = null // worked out for the first stretch that stands
     const v0 = layer.vertexOffsets[layer.partOffsets[f]]
     for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
       const a = layer.vertexOffsets[p] - v0
       const b = layer.vertexOffsets[p + 1] - v0 // one past the part's last vertex
-      const xs = []
-      const ys = []
-      const h = []
+      const xs = new Array(b - a)
+      const ys = new Array(b - a)
       for (let v = a; v < b; v++) {
-        xs.push(layer.x[v0 + v] * unit)
-        ys.push(layer.y[v0 + v] * unit)
-        h.push(heights[v])
+        xs[v - a] = layer.x[v0 + v] * unit
+        ys[v - a] = layer.y[v0 + v] * unit
       }
-      const m = miters(xs, ys)
+      // level roads do without: they get their own with their points
+      let m = null
+      const own = () => (m ??= miters(xs, ys))
+      // the points of vertices `from` to `to`, both included
+      const pointsOf = (from, to, half, sunk) => {
+        own()
+        if (options.base) bases ??= options.base(f)
+        const points = []
+        for (let v = from; v <= to; v++) {
+          const i = v - a
+          points.push({ x: xs[i], z: -ys[i], y: heights[v] - sunk, ox: m[i].x * half * m[i].scale, oz: -m[i].y * half * m[i].scale, b: bases ? bases[v] : 0 })
+        }
+        return points
+      }
       const hidden = e => edges[e].tunnel || (edges[e].enclosed && !showIndoor)
-      const mode = e => modeOf(h[e - a], h[e - a + 1])
-      const same = (e, s, md) => edges[e].tunnel === s.tunnel && edges[e].enclosed === s.enclosed && edges[e].width === s.width && edges[e].bridge === s.bridge && edges[e].joined === s.joined && mode(e) === md
+      const mode = e => modeOf(heights[e], heights[e + 1])
+      const same = (e, s, md) => (edges[e] === s || (edges[e].tunnel === s.tunnel && edges[e].enclosed === s.enclosed && edges[e].width === s.width && edges[e].bridge === s.bridge && edges[e].joined === s.joined)) && mode(e) === md
       let e = a
       while (e < b - 1) {
         const s = edges[e]
@@ -457,19 +531,17 @@ export function segmentPart (layer, features, unit, options = {}) {
         const half = options.half ? options.half(style, halfWidth(style, s, oneway)) : halfWidth(style, s, oneway)
         if (s.tunnel) {
           // Keep the part's original miters at the joins with adjacent stretches.
-          tunnels.push({ xs, ys, m, start: e - a, end: last + 1 - a, half, colour, cls })
+          if (!lying) tunnels.push({ xs, ys, m: own(), start: e - a, end: last + 1 - a, half, colour, cls })
           counts.tunnels++
           e = last + 1
           continue
         }
-        const points = []
         const sunk = s.joined && s.bridge && !style.light && style.group !== 'rail' ? SUNK_M : 0
-        for (let v = e; v <= last + 1; v++) {
-          const i = v - a
-          points.push({ x: xs[i], z: -ys[i], y: h[i] - sunk, ox: m[i].x * half * m[i].scale, oz: -m[i].y * half * m[i].scale, b: bases ? bases[v] : 0 })
+        if (lying && (md !== 'ground' || s.enclosed)) {
+          e = last + 1
+          continue
         }
-        const sx = xs.slice(e - a, last + 2 - a)
-        const sy = ys.slice(e - a, last + 2 - a)
+        const points = hidden(e) || (md === 'ground' && !s.enclosed) ? null : pointsOf(e, last + 1, half, sunk)
         if (hidden(e)) {
           counts.enclosed++
         } else if (s.enclosed) {
@@ -477,13 +549,16 @@ export function segmentPart (layer, features, unit, options = {}) {
           strip(bodies, points, colour, cls, q => Math.max(q.y, 0))
         } else if (md === 'ground') {
           counts.stretches++
-          groundStretches.push({ key: s.order * 1000 + style.rank, points, colour, cls, half, xs: sx, ys: sy })
+          // the points are laid out when the stretch is drawn, not kept for the whole layer
+          const [from, to] = [e, last + 1]
+          const looks = lying && options.widths({ f, style, oneway, edges, heights, first: a, v0, from, to, end: b })
+          groundStretches.push({ looks, kind: lying && options.kind(style), key: s.order * 1000 + style.rank, points: options.level || options.only ? null : () => pointsOf(from, to, half, sunk), colour, cls, half, xs, ys, start: e - a, end: last + 1 - a })
         } else if (options.bare) {
           strip(bodies, points, colour, cls)
         } else if (md === 'raised') {
           counts.stretches++
           counts.raised++
-          strip(bodies, points, s.bridge && !options.colour ? bridgeTint(colour) : colour, cls)
+          strip(bodies, points, s.bridge ? options.deck ? options.deck(style) : options.colour ? colour : bridgeTint(colour) : colour, cls)
           // a deck has an underside; a road or rail ramp stands on sides down to the
           // ground; footways and steps are always thin decks, open below
           const slab = s.bridge || style.light
@@ -497,7 +572,7 @@ export function segmentPart (layer, features, unit, options = {}) {
               if (!(s.joined & 4 * bit)) wall(bodies, points, to, q => q.y, q => q.y + (s.joined & bit ? KERB_M : PARAPET_M), parapet, cls)
             }
           }
-          if (s.bridge) candidates.push({ points, xs: sx, ys: sy, deckThickness, half, cls, spacing, rail: style.group === 'rail' })
+          if (s.bridge) candidates.push({ points, xs: xs.slice(e - a, last + 2 - a), ys: ys.slice(e - a, last + 2 - a), deckThickness, half, cls, spacing, rail: style.group === 'rail' })
         } else {
           counts.stretches++
           counts.sunken++
@@ -511,8 +586,8 @@ export function segmentPart (layer, features, unit, options = {}) {
           // a tunnel begins or ends exactly there
           const before = e > a ? edges[e - 1].tunnel : partEnd(layer, f, p, a, 'start')
           const after = last + 1 < b - 1 ? edges[last + 1].tunnel : partEnd(layer, f, p, b - 1, 'end')
-          if (before && points[0].y < -0.05) { portal(bodies, points[0], cls); counts.portals++ }
-          if (after && points[points.length - 1].y < -0.05) { portal(bodies, points[points.length - 1], cls); counts.portals++ }
+          if (before && points[0].y < -0.05) { portal(bodies, points[0], cls, options.portal); counts.portals++ }
+          if (after && points[points.length - 1].y < -0.05) { portal(bodies, points[points.length - 1], cls, options.portal); counts.portals++ }
         }
         e = last + 1
       }
@@ -523,25 +598,54 @@ export function segmentPart (layer, features, unit, options = {}) {
   groundStretches.sort((p, q) => p.key - q.key)
   const ground = newBuffer()
   const level = newBuffer()
-  level.pulls = []
+  level.pulls = new Grow(Float32Array)
+  if (options.level?.cellAt) level.cells = new Grow(Uint32Array)
+  if (lying) ground.asides = new Grow(Int16Array)
+  if (lying) level.asides = new Grow(Int16Array)
   const runs = []
-  for (const g of groundStretches) {
+  for (const g of options.only === 'standing' ? [] : groundStretches) {
     const buffer = options.level ? level : ground
     let run = runs.at(-1)
     if (run?.key !== g.key) runs.push(run = { key: g.key, vertices: [buffer.next, 0], triangles: [buffer.cls.length, 0] })
-    if (options.level) counts.faces = (counts.faces || 0) + levelRibbon(level, options.level.line(g.xs, g.ys, g.half), g.half, g.colour, g.cls, options.level)
-    else strip(ground, g.points, g.colour, g.cls, () => 0)
+    if (options.level || lying) {
+      const whole = g.start === 0 && g.end === g.xs.length - 1
+      const [xs, ys] = whole ? [g.xs, g.ys] : [g.xs.slice(g.start, g.end + 1), g.ys.slice(g.start, g.end + 1)]
+      if (lying) {
+        const line = options.level ? options.level.line(xs, ys, Math.max(...g.looks.map(look => look.half))) : { xs, ys, vertexAt: xs.map((_, i) => i) }
+        counts.faces = (counts.faces || 0) + sharedRibbon(buffer, line, g.looks, g.kind, options.faceKind, g.cls, options.level)
+        run.vertices[1] = buffer.next
+        run.triangles[1] = buffer.cls.length
+        continue
+      }
+      const line = options.level.line(xs, ys, g.half)
+      counts.faces = (counts.faces || 0) + levelRibbon(level, line, g.half, g.colour, g.cls, options.level)
+    } else strip(ground, g.points(), g.colour, g.cls, () => 0)
     run.vertices[1] = buffer.next
     run.triangles[1] = buffer.cls.length
   }
-  return { classes, leveled: Boolean(options.level), runs, ground: pack(ground), level: pack(level), bodies: pack(bodies), openings: pack(openings), tunnels, candidates, pieces: stretchPieces(groundStretches, unit), counts }
+  let pieces = null
+  return {
+    classes,
+    leveled: Boolean(options.level),
+    runs,
+    ground: pack(ground),
+    level: pack(level),
+    bodies: pack(bodies),
+    openings: pack(openings),
+    tunnels,
+    candidates,
+    // a list for every edge: made only for who asks
+    get pieces () { return (pieces ??= stretchPieces(groundStretches, unit)) },
+    counts
+  }
 }
 
 // The edges of the stretches on the ground, as `ribbonClearance` takes them.
 function stretchPieces (stretches, unit) {
   const pieces = []
   for (const g of stretches) {
-    for (let i = 0; i < g.xs.length - 1; i++) pieces.push([g.xs[i] / unit, g.ys[i] / unit, g.xs[i + 1] / unit, g.ys[i + 1] / unit, g.half / unit])
+    const { start = 0, end = g.xs.length - 1 } = g
+    for (let i = start; i < end; i++) pieces.push([g.xs[i] / unit, g.ys[i] / unit, g.xs[i + 1] / unit, g.ys[i + 1] / unit, g.half / unit])
   }
   return pieces
 }
@@ -631,17 +735,18 @@ export function lineRibbon (buffer, xs, ys, half, height, colour) {
   strip(buffer, points, colour, 0)
 }
 
+/** What a buffer holds, in exactly sized arrays; the buffer is empty after. */
 export function pack (buffer) {
-  const out = {
-    positions: new Float32Array(buffer.positions),
-    colours: new Uint8Array(buffer.colours),
-    index: new Uint32Array(buffer.index),
-    cls: new Uint16Array(buffer.cls),
-    triangles: buffer.index.length / 3
-  }
-  if (buffer.pulls) out.pulls = new Float32Array(buffer.pulls)
+  const triangles = buffer.index.length / 3
+  const out = { positions: buffer.positions.take(), colours: buffer.colours.take(), index: buffer.index.take(), cls: buffer.cls.take(), triangles }
+  if (buffer.pulls) out.pulls = buffer.pulls.take()
+  if (buffer.asides) out.asides = buffer.asides.take()
+  if (buffer.cells) out.cells = buffer.cells.take()
   return out
 }
+
+/** The cells (detail.js) of the triangles that `visibleIndex` gives. */
+export const visibleCells = ({ cls, cells }, hidden) => (hidden.size && cells ? cells.filter((_, t) => !hidden.has(cls[t])) : cells)
 
 /** The index of the triangles whose class is not switched off, in their order. */
 export function visibleIndex (packed, hidden) {
@@ -673,11 +778,12 @@ export function hiddenIds (classes, names) {
 /**
  * The centre lines of the drawn ribbons, edge by edge, as [x1, y1, x2, y2, halfWidth] in
  * file units: tunnel edges, hidden indoor and covered edges and hidden classes left out.
- * Used to keep trees off roads.
+ * Used to keep trees off roads. `matters` (layer, feature): whether one is wanted at all.
  */
-export function ribbonPieces (layer, features, unit, hidden = new Set(), showIndoor = false) {
+export function ribbonPieces (layer, features, unit, hidden = new Set(), showIndoor = false, matters = null) {
   const out = []
   for (const f of features) {
+    if (matters && !matters(layer, f)) continue
     const style = segmentStyle(layer.kind[f], layer.columns.class ? layer.columns.class[f] : 0)
     if (hidden.has(style.name) || hidden.has(style.group)) continue
     const oneway = Boolean(layer.columns.oneway && layer.columns.oneway[f])
