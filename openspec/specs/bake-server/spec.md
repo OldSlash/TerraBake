@@ -10,14 +10,14 @@ starts it, follows it and stops it.
 
 ### Requirement: Serve command
 
-`citybake serve [--port N] [--bind ADDRESS] [--areas-dir DIR]... [--data-dir DIR]` SHALL
+`terrabake serve [--port N] [--bind ADDRESS] [--areas-dir DIR]... [--data-dir DIR]` SHALL
 start the server at the repository root, port 8000 and address 127.0.0.1 by default, and
 print the address of the viewer. `--areas-dir` may be given more than once; the area
 folders are `areas/` and `data/areas-extra/` by default.
 
 #### Scenario: Default start
 
-- **WHEN** `citybake serve` is run at the repository root
+- **WHEN** `terrabake serve` is run at the repository root
 - **THEN** it prints `http://127.0.0.1:8000/viewer/index.html` and answers there
 
 ### Requirement: Loopback address only
@@ -27,7 +27,7 @@ start, naming it, with exit code 2.
 
 #### Scenario: Address of the network card
 
-- **WHEN** `citybake serve --bind 0.0.0.0` is run
+- **WHEN** `terrabake serve --bind 0.0.0.0` is run
 - **THEN** it exits with code 2 and a message that the server listens on a loopback
   address only
 
@@ -46,7 +46,7 @@ the same under it and under any static file server.
 
 #### Scenario: Screenshots unchanged
 
-- **WHEN** every named view is shot with the page served by `citybake serve` and compared
+- **WHEN** every named view is shot with the page served by `terrabake serve` and compared
   with the accepted pictures of the last change that drew them
 - **THEN** no pixel differs
 

@@ -1,7 +1,7 @@
 # The viewer
 
 A separate part in `viewer/` that imports nothing from the crates, has no build step and no
-package installation, and runs from any static web server (`citybake serve` at the
+package installation, and runs from any static web server (`terrabake serve` at the
 repository root, or any server without `/api/`): it is static files with vendored libraries and an import map
 (`index.html` maps `three` to `vendor/three/three.module.js`), no bundler, so nothing is
 installed or built. Libraries are copied into `viewer/vendor/` with their licence and a
@@ -24,13 +24,13 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
     grid (whose one `set.json` serves every strip); a dropped `set.json` is refused, since
     the tiles are fetched from beside it. `set.json` holds the mode, the tile edge and unit,
     the point set's `system` and whether it has a city and a terrain part (`readSet`): one
-    without a city part fails naming `citybake bake`, and `?terrain=1` on one without a
-    terrain part fails naming `citybake bake-terrain`. The tiles
+    without a city part fails naming `terrabake bake`, and `?terrain=1` on one without a
+    terrain part fails naming `terrabake bake-terrain`. The tiles
     are the `<i>_<j>.city.parquet` files of the tile folder, `tiles/` beside a point set's
     `set.json` and the strip's folder beside the grid's, as the folder's listing names
     them (`discoverTiles`), sorted by j then i; no other file of the folder is read to find
     them. A missing selected file is an error. A folder without any tiles
-    fails naming `citybake bake`. Each tile loaded is checked by its own header (`tileProblem`): its
+    fails naming `terrabake bake`. Each tile loaded is checked by its own header (`tileProblem`): its
     `tile` object (mode, edge, i and j from its file name, the strip from its folder), its
     `unit_m` and its `system`, which is the point set's from `set.json` and, for a strip,
     that of the first tile read, so all loaded tiles share one; any difference fails the
@@ -194,7 +194,7 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
 
 - `folders.js`: the folder list, pure functions tested under Node. A folder is read from
   the listing its server answers with (an HTML page with one link per entry, as
-  `citybake serve` and static file servers write it; `readListing`): the `href` of every `<a>`, decoded, counts when
+  `terrabake serve` and static file servers write it; `readListing`): the `href` of every `<a>`, decoded, counts when
   it names something directly inside the folder (no other `/`, no `?`, `#` or `:`, not
   starting with a dot); a trailing `/` makes a folder, `.city.parquet` a map, and
   `<name>.terrain.parquet` marks the map `<name>` as having terrain (a tile set whose
@@ -207,7 +207,7 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
   `.` or `..`, and there is none at a server's root.
 - `settings.json`: the viewer's settings, one JSON object. `default_dir` is the folder
   listed when neither `?file=` nor `?dir=` is given, `../data/baked/` as shipped (beside
-  `viewer/`, where `citybake bake` writes, under any host, port or path); a missing file
+  `viewer/`, where `terrabake bake` writes, under any host, port or path); a missing file
   or key means the same, a value that is not a non-empty string fails the page naming the
   file.
 
@@ -217,7 +217,7 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
   list sets it to `list` (and `window.viewerState.list` to the folder, its folders and
   its maps). `window.viewerState` also holds the counters, the WebGL renderer, the camera
   and the file's SHA-256.
-- `views.json`: the named views of every area, written by `citybake-dev views` from the
+- `views.json`: the named views of every area, written by `terrabake-dev views` from the
   fetched data. Each area has an `overview` (aimed at the area's anchor from 1.25 times
   its diagonal, heading 315°, that is from the south-east, at a 45° tilt) and one view per
   landmark of its checklist. A landmark is found by its exact primary or English name
@@ -232,7 +232,7 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
 
 `node viewer/tools/shoot.mjs` takes the pictures by which a change that alters what is
 drawn is judged. It finds an installed Edge or Chrome (`--browser`, the environment
-variable `CITYMAP_BROWSER`, or the usual install paths), starts it without a window on a
+variable `TERRABAKE_BROWSER`, or the usual install paths), starts it without a window on a
 temporary profile, and talks to it over the DevTools protocol with Node's own WebSocket
 and fetch (`tools/cdp.mjs`); nothing is installed, so there is no browser-automation
 package to install or licence-check. For each view it sets a viewport of 1600 × 1000 at
@@ -258,7 +258,7 @@ file's polygons, and the draw calls are compared from `shots.json`. `--tiles` ad
 `&tiles=1`.
 
 The views include one corner view per landmark that crosses a tile border
-(`citybake-dev views`: the landmark's crossings with the 1 km grid lines within 1.5 km of
+(`terrabake-dev views`: the landmark's crossings with the 1 km grid lines within 1.5 km of
 a reference point, the one with most others within 250 m, aimed at the nearest tile corner
 four of the area's tiles share, from 600 m at a tilt of 55°, heading 30°): Tokyo
 `seam-expressway`, Boston `seam-river` and `seam-harbour`, Bangkok and Osaka `seam-river`,

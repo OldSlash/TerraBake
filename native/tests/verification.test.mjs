@@ -7,13 +7,13 @@ import { join, resolve } from 'node:path'
 import test, { after, before } from 'node:test'
 import { promisify } from 'node:util'
 
-const exe = resolve(process.env.CITYBAKE_EXE ?? 'target/release/citybake.exe')
-const dev = resolve(process.env.CITYBAKE_DEV ?? 'target/release/citybake-dev.exe')
-// The fixture, built by `citybake-dev fixture-demo` into a temporary folder of its own:
+const exe = resolve(process.env.TERRABAKE_EXE ?? 'target/release/terrabake.exe')
+const dev = resolve(process.env.TERRABAKE_DEV ?? 'target/release/terrabake-dev.exe')
+// The fixture, built by `terrabake-dev fixture-demo` into a temporary folder of its own:
 // the area `areas/demo.toml` and the synthetic release `point/2099-01-01.0`.
 let fixture
 before(() => {
-  fixture = mkdtempSync(join(tmpdir(), 'citybake-verify-'))
+  fixture = mkdtempSync(join(tmpdir(), 'terrabake-verify-'))
   execFileSync(dev, ['fixture-demo', fixture], { windowsHide: true })
 })
 after(() => rmSync(fixture, { recursive: true, force: true, maxRetries: 5 }))
@@ -39,7 +39,7 @@ test('verification depth changes work, preserves bytes and always catches stored
     await assert.rejects(run(command, ...args, ...flag), e => {
       assert.equal(e.code, 2)
       assert.equal(e.stdout, '')
-      assert.match(e.stderr, new RegExp(`${command} does not take ${flag[0]}\\s+Usage: citybake`))
+      assert.match(e.stderr, new RegExp(`${command} does not take ${flag[0]}\\s+Usage: terrabake`))
       return true
     })
   }

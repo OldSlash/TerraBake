@@ -1,5 +1,5 @@
 //! City and terrain files written from their parts, for fixtures: the layers as columns, the
-//! header as given. The writer settings are the baker's (`citybake_native::dev::Encoder`); no
+//! header as given. The writer settings are the baker's (`terrabake_native::dev::Encoder`); no
 //! value is checked, so that damaged fixtures can be written too.
 use anyhow::{Context, Result, bail};
 use arrow_array::{
@@ -9,9 +9,9 @@ use arrow_array::{
     new_null_array,
 };
 use arrow_schema::{DataType as D, Field, Schema};
-use citybake_native::dev::{Encoder, terrain_schema};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
+use terrabake_native::dev::{Encoder, terrain_schema};
 
 pub type Pt = (i64, i64);
 

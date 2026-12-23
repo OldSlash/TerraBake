@@ -276,8 +276,8 @@ Every line of the dump ends with a newline.
 
 #### Scenario: Nested header field
 
-- **WHEN** the header's `tool` is `{"name": "citybake", "version": "0.1.0"}`
-- **THEN** the dump holds the lines `header tool.name "citybake"` and
+- **WHEN** the header's `tool` is `{"name": "terrabake", "version": "0.1.0"}`
+- **THEN** the dump holds the lines `header tool.name "terrabake"` and
   `header tool.version "0.1.0"`
 
 ### Requirement: Dump feature lines

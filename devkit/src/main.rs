@@ -1,13 +1,13 @@
-//! `citybake-dev`: the developer program of the native baker. It is built beside
-//! `citybake` and never packaged.
+//! `terrabake-dev`: the developer program of the native baker. It is built beside
+//! `terrabake` and never packaged.
 use anyhow::{Result, bail};
-use citybake_native::{Args, run};
 use std::{ffi::OsString, io::Write, path::PathBuf, process::ExitCode, sync::atomic::AtomicBool};
+use terrabake_native::{Args, run};
 
-const USAGE: &str = "usage: citybake-dev <command> [arguments]
+const USAGE: &str = "usage: terrabake-dev <command> [arguments]
 
 commands:
-  native <arguments>          run the native baker in this process, as citybake does
+  native <arguments>          run the native baker in this process, as terrabake does
   fixtures <folder>           write the committed fixtures of testdata/ into <folder>
   release rich|demo <folder>  write a synthetic Overture release into <folder>
   elevation-tiles <folder>    write the synthetic elevation tiles of the terrain cases
@@ -40,7 +40,7 @@ fn main() -> ExitCode {
         Some("fixture-demo") => fixture_demo(&rest),
         Some("edit") => edit(&rest),
         Some(tool @ ("seams" | "compare" | "views" | "mask")) => {
-            citybake_devkit::tools::run(tool, &rest)
+            terrabake_devkit::tools::run(tool, &rest)
         }
         _ => {
             eprint!("{USAGE}");
@@ -50,7 +50,7 @@ fn main() -> ExitCode {
     match done {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("citybake-dev: {e:#}");
+            eprintln!("terrabake-dev: {e:#}");
             ExitCode::from(1)
         }
     }
@@ -66,7 +66,7 @@ fn one_folder(rest: &[OsString], what: &str) -> Result<PathBuf> {
 /// Write a synthetic release (`rich`: the rows of the tile bake cases; `demo`: those with
 /// every optional field) into `<folder>/2099-01-01.0/`.
 fn release(rest: &[OsString]) -> Result<ExitCode> {
-    use citybake_devkit::release::{Place, RELEASE, TOKYO, demo_rows, rich_rows, write_release};
+    use terrabake_devkit::release::{Place, RELEASE, TOKYO, demo_rows, rich_rows, write_release};
     let [name, folder] = rest else {
         bail!("release expects a name (rich or demo) and a folder")
     };
@@ -83,7 +83,7 @@ fn release(rest: &[OsString]) -> Result<ExitCode> {
 /// Write the synthetic elevation tiles the terrain cases serve for the tiny areas of Tokyo
 /// and Boston, each at its served path under the folder.
 fn elevation_tiles(rest: &[OsString]) -> Result<ExitCode> {
-    use citybake_devkit::elevation::{JAPAN, Routes, serve_boston, serve_japan};
+    use terrabake_devkit::elevation::{JAPAN, Routes, serve_boston, serve_japan};
     let folder = one_folder(rest, "elevation-tiles")?;
     let mut routes = Routes::new();
     serve_japan(&mut routes, JAPAN.bbox, Some(139.751), None)?;
@@ -101,7 +101,7 @@ fn elevation_tiles(rest: &[OsString]) -> Result<ExitCode> {
 /// Natural Earth's files, under `<world folder>/natural-earth-5.1.2/`.
 fn outline(rest: &[OsString]) -> Result<ExitCode> {
     let folder = one_folder(rest, "outline")?;
-    citybake_devkit::world::write_outline(&folder, "ADM0_A3")?;
+    terrabake_devkit::world::write_outline(&folder, "ADM0_A3")?;
     Ok(ExitCode::SUCCESS)
 }
 
@@ -110,7 +110,7 @@ fn outline(rest: &[OsString]) -> Result<ExitCode> {
 /// of the rich rows with named roads, building fields and two places, so that every optional
 /// field has values.
 fn fixture_demo(rest: &[OsString]) -> Result<ExitCode> {
-    use citybake_devkit::release::{Place, RELEASE, TOKYO, demo_rows, write_release};
+    use terrabake_devkit::release::{Place, RELEASE, TOKYO, demo_rows, write_release};
     let folder = one_folder(rest, "fixture-demo")?;
     write_release(
         &folder.join("point"),
@@ -118,12 +118,12 @@ fn fixture_demo(rest: &[OsString]) -> Result<ExitCode> {
         &demo_rows(&Place::new(TOKYO)),
         None,
     )?;
-    citybake_devkit::files::write_area(
+    terrabake_devkit::files::write_area(
         &folder.join("areas"),
         "demo",
         &format!(
             "anchor = {}\nsize_m=[2000,2000]\n",
-            citybake_devkit::files::py_json(&serde_json::json!(TOKYO))?
+            terrabake_devkit::files::py_json(&serde_json::json!(TOKYO))?
         ),
     )?;
     Ok(ExitCode::SUCCESS)
@@ -135,7 +135,7 @@ fn case(rest: &[OsString]) -> Result<ExitCode> {
     let [name, folder] = rest else {
         bail!("case expects a case name and a folder")
     };
-    let def = citybake_devkit::cases::named(&name.to_string_lossy())?;
+    let def = terrabake_devkit::cases::named(&name.to_string_lossy())?;
     def.write(&PathBuf::from(folder))?;
     Ok(ExitCode::SUCCESS)
 }
@@ -145,21 +145,21 @@ fn edit(rest: &[OsString]) -> Result<ExitCode> {
     let [name, folder] = rest else {
         bail!("edit expects an edit name and a folder")
     };
-    citybake_devkit::edits::apply(&name.to_string_lossy(), &PathBuf::from(folder))?;
+    terrabake_devkit::edits::apply(&name.to_string_lossy(), &PathBuf::from(folder))?;
     Ok(ExitCode::SUCCESS)
 }
 
 /// Write the committed fixtures of `testdata/` into a folder.
 fn fixtures(rest: &[OsString]) -> Result<ExitCode> {
     let folder = one_folder(rest, "fixtures")?;
-    let n = citybake_devkit::golden::write_fixtures(&citybake_devkit::repo(), &folder)?;
+    let n = terrabake_devkit::golden::write_fixtures(&terrabake_devkit::repo(), &folder)?;
     println!("{n} files written under {}", folder.display());
     Ok(ExitCode::SUCCESS)
 }
 
 /// What `native/main.rs` does: parse the baker's arguments, run them, print the result.
 fn native(rest: Vec<OsString>) -> ExitCode {
-    let args = std::iter::once(OsString::from("citybake")).chain(rest);
+    let args = std::iter::once(OsString::from("terrabake")).chain(rest);
     let args = Args::read(args).unwrap_or_else(|e| e.exit());
     match run(&args, &AtomicBool::new(false)) {
         Ok(data) => {
@@ -171,9 +171,9 @@ fn native(rest: Vec<OsString>) -> ExitCode {
         }
         Err(e) => {
             if args.debug {
-                eprintln!("citybake: {e:?}");
+                eprintln!("terrabake: {e:?}");
             } else {
-                eprintln!("citybake: {e:#}");
+                eprintln!("terrabake: {e:#}");
             }
             ExitCode::from(1)
         }

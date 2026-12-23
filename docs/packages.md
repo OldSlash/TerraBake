@@ -3,13 +3,13 @@
 The crates of the repository, what each may depend on, the modules in each, their public
 functions, and where a new command, layer, field, output or fetched type goes.
 
-The root crate `citybake-native` builds the program `citybake` and the plugin
-`citybake_native.dll`; `devkit/` is the developer kit of the same workspace; `reader/`
-(`worldmaps-reader`) and `client/` (`worldmaps-client`) are crates of their own, with their
+The root crate `terrabake-native` builds the program `terrabake` and the plugin
+`terrabake_native.dll`; `devkit/` is the developer kit of the same workspace; `reader/`
+(`terrabake-reader`) and `client/` (`terrabake-client`) are crates of their own, with their
 own lock files and build folders. The baker depends on the reader, never the reverse; the
 client depends on the baker; nothing depends on `devkit`.
 
-## `worldmaps-reader`: the city file format, read
+## `terrabake-reader`: the city file format, read
 
 - Responsibility: the layouts of the city and terrain files, their checks, and the reads of
   a whole file, of chosen layers, of the companion files and of a published snapshot.
@@ -20,19 +20,19 @@ client depends on the baker; nothing depends on `devkit`.
   `select` (the read of a file or of bytes: the framing read once, only verified row groups
   handed to Parquet), `extras` (the companion files of optional fields), `snapshot` (a
   published directory pinned by its manifest), `jobs` (the bounded asynchronous jobs of the
-  C interface), `abi` (the C interface of `worldmaps_reader.dll`,
-  [worldmaps_reader.h](../reader/worldmaps_reader.h)).
+  C interface), `abi` (the C interface of `terrabake_reader.dll`,
+  [terrabake_reader.h](../reader/terrabake_reader.h)).
 - Public functions: `read_file(path, mask, cancel)`, `read_memory(bytes, mask, cancel)`,
   `verify_file`, `verify_open_file`, `verify_city(bytes)` (a `Selection` of the layers in
   `mask`, `ALL` for every layer); `extras::file`, `extras::memory`, `extras::verify_file`;
   `snapshot::pin(root, id)`, `snapshot::validate_id`; `layer_name(code)` and `LAYERS`.
 
-## `citybake-native`: the bake and the program `citybake`
+## `terrabake-native`: the bake and the program `terrabake`
 
 - Responsibility: fetch, inspection, the bake of tiles, the join, the terrain, the world
   plans, publication, the dump and size figures, the local server with its panel; the
   program's command line and the plugin's C interface.
-- Depends on: `worldmaps-reader`; the crates `geo` and `i_overlay` (the geometry),
+- Depends on: `terrabake-reader`; the crates `geo` and `i_overlay` (the geometry),
   DuckDB (the fetch, through its C interface), the `parquet` crate (the writer), the Rust
   crates of `Cargo.toml`. The browser build has no DuckDB and none of the crates of the
   network, the server and the file locks, which `Cargo.toml` lists for the other targets alone;
@@ -75,7 +75,7 @@ client depends on the baker; nothing depends on `devkit`.
   - front ends: `panel` (the local server, the static files and the bake API: `config`
     for the settings description and presets, `jobs` for the runs, `preview` for the check
     of a run, `world_grid` for the world selection), `ffi` (the C interface of the plugin,
-    [citybake.h](../native/citybake.h));
+    [terrabake.h](../native/terrabake.h));
   - the browser build ([browser-bake.md](browser-bake.md)): `browser` (the page's functions, the
     commands offered, a file read through one handle, the caller's thread in the place of a
     pool), `web/page` (a request through the page, in the place of `web/request`) and `ordered`
@@ -84,11 +84,11 @@ client depends on the baker; nothing depends on `devkit`.
 - Public functions: `Args` (the command line, parsed with `clap`) and
   `run(args, cancel) -> Result<Vec<u8>>` (one command run in the calling process, its
   standard output returned); `read_city(bytes)` (the header and the rows of a city file);
-  `DesktopPanel` (the panel inside the desktop client); the exports `cb_start`, `cb_poll`,
-  `cb_size`, `cb_copy`, `cb_release` and `cb_cancel` of the plugin; and, for the developer
+  `DesktopPanel` (the panel inside the desktop client); the exports `tb_start`, `tb_poll`,
+  `tb_size`, `tb_copy`, `tb_release` and `tb_cancel` of the plugin; and, for the developer
   kit only, the module `dev` (the canonical JSON, the file envelope, the elevation choice,
   the grids, seams and math functions).
-- Commands of `citybake`: `--version`, `--help`, `--debug` and these subcommands. Each lists
+- Commands of `terrabake`: `--version`, `--help`, `--debug` and these subcommands. Each lists
   every flag it reads and refuses any other as a usage error, exit code 2, before it reads or
   writes anything (`READS` and `Args::read` of `native/lib.rs`), in the plugin and in a run of
   the bake panel too:
@@ -98,7 +98,7 @@ client depends on the baker; nothing depends on `devkit`.
     `<data-dir>/world/baked`): the folder every baked file is read from and written to; the
     raw data stays in `<data-dir>/raw`, shared by every output folder. Every `data/baked/`
     below is that folder.
-  - `citybake bake <area>... | --all [--release VERSION] [--layers L,...] [--ids]
+  - `terrabake bake <area>... | --all [--release VERSION] [--layers L,...] [--ids]
     [--settings bake.toml] [--verify full|fast|crc] [--trace-memory] [--workers N]
     [--baked-dir DIR] [--areas-dir DIR] [--data-dir DIR]`: the area's newest fetch, or that
     of `--release`, checked
@@ -110,7 +110,7 @@ client depends on the baker; nothing depends on `devkit`.
     strip folders `data/baked/grid/<strip>/` with the run's report
     `data/baked/grid/<area>.report.json`, and the grid's one `set.json` and `NOTICE.txt`
     ([data-layout.md](data-layout.md)). No file lists the tiles. With `[output] join = true`
-    the bake then joins the set it baked into the area's joined file, as `citybake join`
+    the bake then joins the set it baked into the area's joined file, as `terrabake join`
     does, and the joined report holds the set's report; without `keep_tiles` it then removes
     a point set's city files (tiles, side files, id files, notice, report) and the city part
     of its `set.json`, keeping every other file and part (terrain tiles), and removes a
@@ -124,7 +124,7 @@ client depends on the baker; nothing depends on `devkit`.
     settings, else 4, the last two at most one per processor; no file but the report's run
     figures depends on N. The size warning goes to standard error first
     ([reports.md](reports.md)).
-  - `citybake join <area>... | --all [--ids] [--settings bake.toml] [--terrain-settings
+  - `terrabake join <area>... | --all [--ids] [--settings bake.toml] [--terrain-settings
     terrain.toml] [--trace-memory] [--baked-dir DIR] [--areas-dir DIR] [--data-dir DIR]`:
     the tiles of an area already baked, from every city tile of its point set (`data/baked/<area>/`) or from
     the tiles of its outline in its grid strip (`data/baked/grid/<strip>/`, by `[tiles]
@@ -138,10 +138,10 @@ client depends on the baker; nothing depends on `devkit`.
     missing or damaged; a tile header naming another tile, system, release or tile header
     settings than the set (a grid area's: than its first tile); a block edge that is not a
     whole number of tile edges; with `--ids`, a tile without its id file.
-  - `citybake stats <file>`: the size figures of a city file (the report's `sizes`).
-  - `citybake dump <file>`: the canonical dump. `citybake load <file>`: the file decoded
+  - `terrabake stats <file>`: the size figures of a city file (the report's `sizes`).
+  - `terrabake dump <file>`: the canonical dump. `terrabake load <file>`: the file decoded
     whole, its bytes written out.
-  - `citybake fetch <area>... | --all [--release VERSION] [--source PATH_OR_URL] [--catalog
+  - `terrabake fetch <area>... | --all [--release VERSION] [--source PATH_OR_URL] [--catalog
     URL] [--force] [--size-only] [--settings fetch.toml] [--bake-settings bake.toml] [--margin M]
     [--workers N] [--areas-dir DIR] [--data-dir DIR]`: reads the current release id from
     Overture's STAC catalogue (`--catalog`, by default Overture's; `latest`) unless
@@ -157,36 +157,36 @@ client depends on the baker; nothing depends on `devkit`.
     prints the bytes and row groups of each type instead. From a remote source
     it reads the footers of the files near the areas only, by the boxes of the type's
     collection beside `--catalog` ([fetch.md](fetch.md)).
-  - `citybake inspect <area>... | --all [--workers N] [--areas-dir DIR] [--data-dir DIR]`:
+  - `terrabake inspect <area>... | --all [--workers N] [--areas-dir DIR] [--data-dir DIR]`:
     runs the inspection over the newest complete fetch of each area, with DuckDB on
     `--workers` threads (default 1), and writes `inspection.json` next to its manifest;
     `--areas-dir` gives the areas of `--all`.
-  - `citybake fetch-terrain <area>... | --all [--force] [--settings terrain.toml]
+  - `terrabake fetch-terrain <area>... | --all [--force] [--settings terrain.toml]
     [--fetch-settings fetch.toml] [--bake-settings bake.toml] [--areas-dir DIR]
     [--data-dir DIR]`: the elevation tiles over
     each area's fetched region (its tiles by `[tiles]` of `bake.toml`), from the first
     provider of `terrain.toml` whose boxes hold it, into `data/raw/<area>/terrain/<date>/`
     ([terrain.md](terrain.md)).
-  - `citybake bake-terrain <area>... | --all [--settings terrain.toml] [--bake-settings
+  - `terrabake bake-terrain <area>... | --all [--settings terrain.toml] [--bake-settings
     bake.toml] [--workers N] [--baked-dir DIR] [--areas-dir DIR] [--data-dir DIR]`: the
     area's terrain tiles beside its city tiles, their elevation tiles read on `--workers`
     threads (default 1), with the terrain notice and report and the terrain part of `set.json`; with `[output] join` also the joined
-    terrain file ([terrain.md](terrain.md)). `citybake join` joins an area's terrain tiles
+    terrain file ([terrain.md](terrain.md)). `terrabake join` joins an area's terrain tiles
     too when its `set.json` has a terrain part (`--terrain-settings terrain.toml` for the
     joined file's blocks).
-  - `citybake fetch-basemap [--force] [--settings basemap.toml] [--fetch-settings
+  - `terrabake fetch-basemap [--force] [--settings basemap.toml] [--fetch-settings
     fetch.toml] [--data-dir DIR]`: the coarse map of the world for the bake panel into
     `data/basemap/<source>-<version>/` ([bake-server.md](bake-server.md)).
-  - `citybake world plan <name> [--box W,S,E,N]... [--country CODE]... [--cells FILE]
+  - `terrabake world plan <name> [--box W,S,E,N]... [--country CODE]... [--cells FILE]
     [--tiles FILE] [--skip-tiles FILE] [--release ID] [--source PATH_OR_URL] [--catalog URL]
     [--world world.toml] [--settings bake.toml] [--fetch-settings fetch.toml] [--force]
     [--data-dir DIR]`: the tiles of the world chosen and grouped into pieces.
-    `citybake world run <name> [--pieces N] [--keep-raw] [--again] [--recheck] [--workers N]
+    `terrabake world run <name> [--pieces N] [--keep-raw] [--again] [--recheck] [--workers N]
     [--verify full|fast|crc] [--fetch-settings fetch.toml] [--margin M] [--force]
     [--layers L,...] [--ids] [--trace-memory] [--baked-dir DIR] [--data-dir DIR]`: a plan
     run piece by piece, the world and bake settings, the release and its source taken from
     the plan ([world.md](world.md)).
-  - `citybake publish <root> <id> (--area NAME | --plan NAME) [--baked-dir DIR] [--settings
+  - `terrabake publish <root> <id> (--area NAME | --plan NAME) [--baked-dir DIR] [--settings
     bake.toml] [--areas-dir DIR] [--data-dir DIR] [--verify full|fast|crc] [--workers N]
     [--skip-credit-check]`: a published snapshot of a selection
     ([game-map-data.md](game-map-data.md)): an area's tiles, baked with the `--settings` and
@@ -195,14 +195,14 @@ client depends on the baker; nothing depends on `devkit`.
     (default `full`) the depth of the check of each staged tile, `--workers` (default 4) the
     tiles checked at a time, and `--skip-credit-check` leaves out the detailed comparison of
     sources and notices. It refuses an `<id>` that exists.
-  - `citybake serve [--port P] [--bind ADDRESS] [--areas-dir DIR]... [--data-dir DIR]`: the
+  - `terrabake serve [--port P] [--bind ADDRESS] [--areas-dir DIR]... [--data-dir DIR]`: the
     repository and the bake API ([bake-server.md](bake-server.md)).
 
-## `citybake-devkit`: the developer kit
+## `terrabake-devkit`: the developer kit
 
 - Responsibility: the synthetic inputs of the tests (Overture releases, elevation tiles,
   world outlines, the committed fixtures of `testdata/`), the bake cases and their recorded
-  outputs, the integration tests, and the developer program `citybake-dev`; never packaged.
+  outputs, the integration tests, and the developer program `terrabake-dev`; never packaged.
 - Modules: `release` (synthetic Overture releases), `elevation` (synthetic elevation tiles
   and their server), `world` (the synthetic Natural Earth outline), `golden`, `handmade`,
   `citymap` and `files` (the committed fixtures), `cases`, `case`, `edits`, `runner`,
@@ -210,9 +210,9 @@ client depends on the baker; nothing depends on `devkit`.
   (a local HTTP server for the fetch tests), `ordered`, and `tools` (`seams`, `compare`,
   `views`, `mask`, [native.md](native.md)).
 
-## `worldmaps-client`: the desktop client
+## `terrabake-client`: the desktop client
 
-The window of `WorldMaps.exe` around the panel of the baker ([native.md](native.md)).
+The window of `TerraBake.exe` around the panel of the baker ([native.md](native.md)).
 
 ## Extension points
 

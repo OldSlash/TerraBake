@@ -24,7 +24,7 @@
   set's border or a real edge lying exactly on a grid line, which is accepted as for
   tiles. The canonical dump prints `tile_grid` like every other header field.
 
-  A joined file is written by the join (`citybake join`, or the bake with `[output] join`)
+  A joined file is written by the join (`terrabake join`, or the bake with `[output] join`)
   as `data/baked/<area>.city.parquet`, beside `<area>.NOTICE.txt`, `<area>.report.json`
   and, with `--ids`, `<area>.ids.tsv`, each through a temporary file and a rename. Its
   header holds, besides `tile_grid`: `area` (key and name, as the viewer's named views find
@@ -121,7 +121,7 @@
 
   The city join (`city` of `native/join.rs`) reads the tiles one after another, by row (j)
   and then column (i), checks each against the set (`validate_tile`; the refusals of
-  `citybake join` in [packages.md](packages.md)) and holds every decoded row in memory: the
+  `terrabake join` in [packages.md](packages.md)) and holds every decoded row in memory: the
   pieces of a line by layer and key, the rows of the water area, green area and land use
   layers apart,
   every other row as it is. Then the pieces of each key are joined (`weld`), the polygons
@@ -155,7 +155,7 @@
   the pieces joined away (the features in the tiles minus these equal the rows written),
   the lines joined at every cut and those cut at the set's border, for polygon layers the
   pieces on shared borders, the groups merged, the polygons they gave, the groups kept
-  unmerged and the pieces copied; `sizes` as `citybake stats` prints them for the joined
+  unmerged and the pieces copied; `sizes` as `terrabake stats` prints them for the joined
   file; `sources`; the total time (`total_seconds`) and under `memory` the process's memory
   at the end of the join as the operating system counts it, with the four fields of a
   bake's ([reports.md](reports.md): `process_resident`, `process_peak_resident`,

@@ -2,16 +2,6 @@
 //! whose deck is cut at their border, and the comparison of two folders of generated or baked
 //! files, bakes with other workers among them.
 use anyhow::{Result, anyhow};
-use citybake_devkit::{
-    case::Case,
-    citymap::{Layer, Pt, city_bytes, layer, terrain_bytes},
-    files::{anchor_text, bake_file, write_area},
-    golden,
-    release::{Place, RELEASE, TOKYO, rich_rows, write_release},
-    repo,
-    tools::{self, compare, seams},
-};
-use citybake_native::{Args, run};
 use serde_json::{Value, json};
 use std::{
     ffi::OsString,
@@ -20,6 +10,16 @@ use std::{
     process::ExitCode,
     sync::atomic::AtomicBool,
 };
+use terrabake_devkit::{
+    case::Case,
+    citymap::{Layer, Pt, city_bytes, layer, terrain_bytes},
+    files::{anchor_text, bake_file, write_area},
+    golden,
+    release::{Place, RELEASE, TOKYO, rich_rows, write_release},
+    repo,
+    tools::{self, compare, seams},
+};
+use terrabake_native::{Args, run};
 
 const STRIP: i32 = 135;
 const KEY: u64 = 11068046444225730969;
@@ -61,7 +61,7 @@ fn tile_bytes(i: i64, segments: Layer, anchors: Option<[i64; 3]>) -> Result<Vec<
         "release": "2099-01-01.0",
         "license": "ODbL-1.0",
         "attribution": "\u{a9} Example contributors",
-        "tool": {"name": "citybake", "version": "0.1.0"},
+        "tool": {"name": "terrabake", "version": "0.1.0"},
         "settings": {"zstd_level": 3},
     });
     if let Some(a) = anchors {
@@ -391,7 +391,7 @@ fn two_terrain_sets_differing_in_one_height() -> Result<()> {
         "block_m": 10.0,
         "attribution": "Example credit for fine",
         "provider": {"name": "example", "version": "1", "fetched": "2099-01-01"},
-        "tool": {"name": "citybake", "version": "0.1.0"},
+        "tool": {"name": "terrabake", "version": "0.1.0"},
         "settings": {"zstd_level": 3},
         "sources": [source("fine", 1.0, "bare-earth")],
     });
@@ -427,7 +427,7 @@ fn two_terrain_sets_differing_in_one_height() -> Result<()> {
 
 /// Run the native baker in this process.
 fn native(args: &[String]) -> Result<Vec<u8>> {
-    let argv = std::iter::once("citybake".to_owned()).chain(args.iter().cloned());
+    let argv = std::iter::once("terrabake".to_owned()).chain(args.iter().cloned());
     let parsed = Args::read(argv).map_err(|e| anyhow!("{e}"))?;
     run(&parsed, &AtomicBool::new(false)).map_err(|e| anyhow!("{e:#}"))
 }
@@ -547,7 +547,7 @@ fn two_set_folders_differing_in_one_byte_of_one_tile() -> Result<()> {
 /// no edge meets are found by their centre.
 #[test]
 fn mask_cells_meet_an_outline_with_a_hole() {
-    use citybake_devkit::tools::mask::meeting_cells;
+    use terrabake_devkit::tools::mask::meeting_cells;
     let ring = |w: f64, s: f64, e: f64, n: f64| vec![[w, s], [e, s], [e, n], [w, n], [w, s]];
     let shape = vec![ring(-1.0, -1.0, 2.0, 2.0), ring(0.0, 0.0, 1.5, 1.5)];
     let mut cells = vec![];
@@ -578,7 +578,7 @@ fn mask_cells_meet_an_outline_with_a_hole() {
 #[test]
 fn mask_refuses_other_outlines_and_writes_nothing() -> Result<()> {
     let tmp = tempfile::tempdir()?;
-    let folder = citybake_devkit::world::write_outline(tmp.path(), "ADM0_A3")?;
+    let folder = terrabake_devkit::world::write_outline(tmp.path(), "ADM0_A3")?;
     let out = tmp.path().join("world-land.bin");
     let args = vec![
         folder.into_os_string(),
@@ -598,8 +598,8 @@ fn mask_refuses_other_outlines_and_writes_nothing() -> Result<()> {
 /// nearest to the reference, with the distance in the area's metres.
 #[test]
 fn views_aim_at_a_box_centre_or_the_nearest_point() -> Result<()> {
-    use citybake_devkit::tools::views::{from_wkb, grid_crossings, target_of};
-    use citybake_native::dev::Grid;
+    use terrabake_devkit::tools::views::{from_wkb, grid_crossings, target_of};
+    use terrabake_native::dev::Grid;
     let p = Place::new(TOKYO);
     let grid = Grid::new(TOKYO, None, 1000.0, 0.1)?;
     let near = |a: [f64; 2], b: [f64; 2]| {
@@ -647,7 +647,7 @@ fn views_aim_at_a_box_centre_or_the_nearest_point() -> Result<()> {
 
 #[test]
 fn json_and_python_forms() {
-    use citybake_devkit::tools::{Json, py_float, py_repr, py_round};
+    use terrabake_devkit::tools::{Json, py_float, py_repr, py_round};
     assert_eq!(py_float(0.1), "0.1");
     assert_eq!(py_float(2000.0), "2000.0");
     assert_eq!(py_float(-1000.0), "-1000.0");

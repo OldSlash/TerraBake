@@ -1,4 +1,4 @@
-# Settings of `citybake fetch-basemap` (another file with `--settings`): the coarse map of the
+# Settings of `terrabake fetch-basemap` (another file with `--settings`): the coarse map of the
 # world on which the bake panel of the viewer shows where an area lies. It is fetched once into
 # data/basemap/<source>-<version>/ with a manifest, and is never baked or committed. Natural
 # Earth (https://www.naturalearthdata.com) is in the public domain. Network retries follow

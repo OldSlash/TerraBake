@@ -1,15 +1,15 @@
 //! Stops and refusals: each with its whole message (the case's folder written `@`, paths with
 //! forward slashes) and no map file written.
 use anyhow::Result;
-use citybake_devkit::{
+use serde_json::{Value, json};
+use std::{fs, path::Path};
+use terrabake_devkit::{
     case::{Case, native_error},
     cases, edits,
     files::{anchor_text, hashes},
     release::{Place, RELEASE, Rows, TOKYO, feature, osm, rich_rows},
     runner,
 };
-use serde_json::{Value, json};
-use std::{fs, path::Path};
 
 /// The message of a run that must fail, the case's folder written `@`.
 fn stop(case: &Case, args: &[String]) -> Result<String> {
@@ -201,8 +201,8 @@ fn point_without_tile() -> Result<()> {
         "tiny",
         &format!(
             "anchor = {}\npolygon = {}\n",
-            citybake_devkit::files::py_json(&json!(TOKYO))?,
-            citybake_devkit::files::py_json(&ring)?
+            terrabake_devkit::files::py_json(&json!(TOKYO))?,
+            terrabake_devkit::files::py_json(&ring)?
         ),
     )?;
     let e = stop(&c, &bake_args(&c, "tiny", &settings))?;
@@ -281,8 +281,8 @@ fn settings() -> Result<()> {
         } else {
             &[]
         };
-        let text = citybake_devkit::files::settings_text(
-            &citybake_devkit::repo().join("bake.toml"),
+        let text = terrabake_devkit::files::settings_text(
+            &terrabake_devkit::repo().join("bake.toml"),
             &changes,
             insert,
             tail,
@@ -472,7 +472,7 @@ fn joins() -> Result<()> {
     swapped.swap(i, i + 1);
     refuse(&ids, joined(&swapped), "id index")?;
     let tile = PathBuf::from(ids.to_string_lossy().replace(".ids.tsv", ".city.parquet"));
-    let other = citybake_native::dev::rewrite_header(fs::read(&tile)?, "citymap", |h| {
+    let other = terrabake_native::dev::rewrite_header(fs::read(&tile)?, "citymap", |h| {
         h["tool"] = json!({"version": "unknown"});
         Ok(())
     })?
@@ -488,13 +488,13 @@ use std::path::PathBuf;
 fn steps(
     name: &str,
     n: usize,
-) -> Result<(Case, Option<citybake_devkit::server::Server>, cases::Def)> {
-    use citybake_devkit::cases::{Step, fill};
+) -> Result<(Case, Option<terrabake_devkit::server::Server>, cases::Def)> {
+    use terrabake_devkit::cases::{Step, fill};
     let def = cases::named(name)?;
     let c = Case::new()?;
     def.write(c.root())?;
     let server = match &def.tiles {
-        Some(t) => Some(citybake_devkit::server::Server::routes(t.clone())?),
+        Some(t) => Some(terrabake_devkit::server::Server::routes(t.clone())?),
         None => None,
     };
     let base = server.as_ref().map(|s| s.base.clone()).unwrap_or_default();
@@ -509,7 +509,7 @@ fn steps(
         match step {
             Step::Run(a) => {
                 let args: Vec<String> = a.iter().map(|x| fill(x, c.root(), &base)).collect();
-                citybake_devkit::case::native(&args)?;
+                terrabake_devkit::case::native(&args)?;
             }
             Step::Edit(e, folder) => edits::apply(e, Path::new(&fill(folder, c.root(), &base)))?,
         }
@@ -548,7 +548,7 @@ fn terrain() -> Result<()> {
     let e = stop(&c, &filled(&c, &def, 4))?;
     assert_eq!(
         e,
-        "area tiny-tokyo: no city tiles and no joined city file in @/baked; the terrain bake takes the anchors of the city files: run `citybake bake tiny-tokyo` first"
+        "area tiny-tokyo: no city tiles and no joined city file in @/baked; the terrain bake takes the anchors of the city files: run `terrabake bake tiny-tokyo` first"
     );
     nothing_written(&c.path("baked"))?;
     let (c, _server, def) = steps("terrain-png", 2)?;

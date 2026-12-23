@@ -1,6 +1,6 @@
 # The world plan and run
 
-`citybake world plan` and `citybake world run` (`native/world.rs`) bake grid tiles of
+`terrabake world plan` and `terrabake world run` (`native/world.rs`) bake grid tiles of
 large parts of the world, up to all of its land, into one grid folder. The raw data of a
 whole release does not fit on the disk beside the output, and a run of days must survive a
 stop, so the tiles are grouped into pieces that are fetched, baked and cleared one at a
@@ -24,7 +24,7 @@ time, and each piece is baked in steps placed in the grid as they are done.
 The native panel ships `viewer/world-land.bin`, generated from the three
 Natural Earth 5.1.2 layers listed below. To rebuild it from a directory
 containing the unmodified GeoJSON files, run
-`citybake-dev mask PATH` from the repository root.
+`terrabake-dev mask PATH` from the repository root.
 The generator verifies input digests, intersects land and island cells with
 the configured coast margin and removes cells meeting excluded countries
 unless they also meet an included country. The bitmap is fixed at build time.
@@ -33,7 +33,7 @@ and the [regional API](native.md#interactive-world-api).
 
 ## The plan
 
-`citybake world plan <name>` writes `data/world/plans/<name>/` and fetches no map data.
+`terrabake world plan <name>` writes `data/world/plans/<name>/` and fetches no map data.
 
 - **Cells.** By default every cell of the world whose box, widened by `[cells]
   coast_margin_deg` (0.05°, because the outline is coarse at the coast), meets the land or
@@ -94,7 +94,7 @@ and the [regional API](native.md#interactive-world-api).
 
 ## The run
 
-`citybake world run <name>` goes through the plan's pieces in their order.
+`terrabake world run <name>` goes through the plan's pieces in their order.
 
 - **Done tiles.** Resume verifies the tile's release, grid, settings, tool version,
   row groups, source rows and any requested [extra fields](game-map-data.md).
@@ -109,7 +109,7 @@ and the [regional API](native.md#interactive-world-api).
   marker of a piece holding a tile that is not done and works on that piece as on one
   without a marker; a marker whose piece passes stays as it was. Changed bake settings
   in the plan's `bake.toml` reach marked pieces only through `--recheck` or `--again`:
-  `citybake world run <name> --recheck`.
+  `terrabake world run <name> --recheck`.
 - **A piece.** Its done tiles are read; with tiles left, the disk of `data/world/raw/` is
   checked (free space at least the piece's download times `[run] raw_per_download`, plus
   `keep_free_gb`, else the run stops before fetching, naming both figures); the piece is
@@ -150,7 +150,7 @@ and the [regional API](native.md#interactive-world-api).
 
 ## The seams check
 
-`citybake-dev seams <grid folder>` checks every border two tiles of a strip share: a cut
+`terrabake-dev seams <grid folder>` checks every border two tiles of a strip share: a cut
 end of a line in one tile meets a cut end of the same line at the same point in the
 neighbour, and the anchors stored in both headers (`cut_anchors`, `anchorless_rows`) equal
 those the lines of the strip's tiles give joined (`native/lines.rs`). It
@@ -187,7 +187,7 @@ On this machine (24 logical processors, 31 GB of memory), release 2026-11-18.0.
 
 ## Japan
 
-`citybake world plan japan --country JPN` and `citybake world run japan --workers 6`, 4 km
+`terrabake world plan japan --country JPN` and `terrabake world run japan --workers 6`, 4 km
 tiles, chunk 4, 12 chunks a step, release 2026-11-18.0, on this machine.
 
 - **Plan**: 1 082 cells, 45 436 tiles, 726 976 km² of tiles, 9 pieces of 210 to 23 208

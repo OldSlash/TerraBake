@@ -1,4 +1,4 @@
-//! `citybake-dev compare <folder A> <folder B>`: compare two folders of baked files, as
+//! `terrabake-dev compare <folder A> <folder B>`: compare two folders of baked files, as
 //! written on two systems or by two runs from the same fetch, area file and settings: every
 //! file must be byte-identical, except the reports, which must be equal once the run's own
 //! figures are left out.
@@ -15,7 +15,6 @@
 //! otherwise.
 use super::py_path;
 use anyhow::{Context, Result, anyhow};
-use citybake_native::{Args, run};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -25,6 +24,7 @@ use std::{
     process::ExitCode,
     sync::atomic::AtomicBool,
 };
+use terrabake_native::{Args, run};
 
 /// The keys of a report that hold the run's own figures.
 pub const LEFT_OUT: [&str; 7] = [
@@ -79,10 +79,10 @@ fn is_dumped(name: &str) -> bool {
     name.ends_with(".city.parquet") || name.ends_with(".terrain.parquet")
 }
 
-/// The canonical dump of a city or terrain file, as `citybake dump` prints it.
+/// The canonical dump of a city or terrain file, as `terrabake dump` prints it.
 fn dump(path: &Path) -> Result<String> {
     let args = Args::read([
-        OsString::from("citybake"),
+        OsString::from("terrabake"),
         OsString::from("dump"),
         path.as_os_str().to_owned(),
     ])
@@ -191,7 +191,7 @@ pub fn compare(folder_a: &Path, folder_b: &Path) -> Result<Vec<String>> {
 
 pub fn main(args: &[OsString]) -> Result<ExitCode> {
     let [a, b] = args else {
-        eprintln!("usage: citybake-dev compare <folder A> <folder B>");
+        eprintln!("usage: terrabake-dev compare <folder A> <folder B>");
         return Ok(ExitCode::from(2));
     };
     let problems = compare(&PathBuf::from(a), &PathBuf::from(b))?;

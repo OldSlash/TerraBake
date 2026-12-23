@@ -7,13 +7,13 @@ import test, { after, before } from 'node:test'
 import { promisify } from 'node:util'
 import { readCity, readExtras } from '../../viewer/reader.js'
 
-const exe = resolve(process.env.CITYBAKE_EXE ?? 'target/release/citybake.exe')
-const dev = resolve(process.env.CITYBAKE_DEV ?? 'target/release/citybake-dev.exe')
-// The fixture, built by `citybake-dev fixture-demo` into a temporary folder of its own:
+const exe = resolve(process.env.TERRABAKE_EXE ?? 'target/release/terrabake.exe')
+const dev = resolve(process.env.TERRABAKE_DEV ?? 'target/release/terrabake-dev.exe')
+// The fixture, built by `terrabake-dev fixture-demo` into a temporary folder of its own:
 // the area `areas/demo.toml` and the synthetic release `point/2099-01-01.0`.
 let fixture
 before(() => {
-  fixture = mkdtempSync(join(tmpdir(), 'citybake-observations-'))
+  fixture = mkdtempSync(join(tmpdir(), 'terrabake-observations-'))
   execFileSync(dev, ['fixture-demo', fixture], { windowsHide: true })
 })
 after(() => rmSync(fixture, { recursive: true, force: true, maxRetries: 5 }))

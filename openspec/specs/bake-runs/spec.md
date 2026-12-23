@@ -23,7 +23,7 @@ preset or none; changes on top of it; command options; and an output folder unde
 
 ### Requirement: Steps are the commands themselves
 
-Each step of each area SHALL run the `citybake` command the run records, with the run's
+Each step of each area SHALL run the `terrabake` command the run records, with the run's
 settings files, the area's folder, the output folder and the options, so that typing the
 recorded command gives the same result.
 
@@ -32,7 +32,7 @@ recorded command gives the same result.
 - **WHEN** Tokyo is run through the server with the steps `bake` and `join`, the shipped
   settings and the output folder `data/baked-api/`, and the same commands are typed by hand
   into `data/baked/`
-- **THEN** `citybake-dev compare` finds every file of the set and the joined file equal by
+- **THEN** `terrabake-dev compare` finds every file of the set and the joined file equal by
   SHA-256 (reports without their run figures)
 
 #### Scenario: Grid mode with a preset
@@ -64,7 +64,7 @@ output.
 - **WHEN** a run's `bake` step stops because the newest fetch does not hold the area's
   tiles widened by the margin
 - **THEN** the run is failed at that step, its `join` step does not run, and the record
-  holds the command's message naming `citybake fetch <area> --force`
+  holds the command's message naming `terrabake fetch <area> --force`
 
 ### Requirement: Record of a run
 

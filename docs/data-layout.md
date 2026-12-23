@@ -67,7 +67,7 @@
   (`<type>.parquet`, `plans/<type>.txt`) and `.fetch/` (`fetch.json`, what the fetch was for, and
   `<type>.json`, the manifest's entry of the type) for the next fetch to go on from
   ([fetch.md](fetch.md)). It is no fetch: no manifest is in it, and no command reads it but
-  `citybake fetch` and the fetch of a world run.
+  `terrabake fetch` and the fetch of a world run.
 - Tile sets. A point set of an area is the folder `data/baked/<area>/`:
   `tiles/<i>_<j>.city.parquet` per tile of the area (a city file with a `tile` object,
   `extent_m` its own square, one block), `tiles/<i>_<j>.sources.parquet` beside it, with

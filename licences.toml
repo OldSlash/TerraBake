@@ -25,7 +25,7 @@ allowed = [
 # is listed with its licence and the reason it is accepted.
 
 [[bundled]]
-package = "citybake-native"
+package = "terrabake-native"
 component = "DuckDB 2.0.1 (duckdb.dll, from DuckDB's release archive duckdb-shared-libs-windows-amd64)"
 licence = "MIT"
 reason = "An allowed licence; the package holds it as licenses/DUCKDB-LICENSE.txt."
@@ -37,7 +37,7 @@ reason = "An allowed licence; the package holds it as licenses/DUCKDB-LICENSE.tx
 # by SHA-256, and staged in licenses/duckdb/<folder>/ of the baker's and the desktop packages.
 
 [[bundled]]
-package = "citybake-native"
+package = "terrabake-native"
 component = """code compiled into duckdb.dll under MIT: Brotli, fast_float, {fmt}, FSST,
 cpp-httplib, HyperLogLog (Art.sy), jaro_winkler, miniz, PCG (offered under Apache-2.0 or MIT,
 taken under MIT), skiplist, utf8proc, vergesort, yyjson, ALP, ALP-RD, merge sort tree
@@ -51,7 +51,7 @@ header of merge_sort_tree.hpp, and for the robin-hood hash in the licence at
 robin-hood-hashing 3.11.5 that DuckDB's checksum.cpp and hash.cpp cite."""
 
 [[bundled]]
-package = "citybake-native"
+package = "terrabake-native"
 component = """code compiled into duckdb.dll under BSD-2-Clause: LZ4, moodycamel ConcurrentQueue
 (offered under the Simplified BSD licence or BSL-1.0, taken under BSD)"""
 licence = "BSD-2-Clause"
@@ -60,7 +60,7 @@ texts = "licenses/duckdb/: lz4, concurrentqueue"
 reason = "An allowed licence; read in each component's LICENSE in DuckDB's source."
 
 [[bundled]]
-package = "citybake-native"
+package = "terrabake-native"
 component = """code compiled into duckdb.dll under BSD-3-Clause: RE2, Snappy, Zstandard (its
 sources offered under BSD or GPLv2, taken under BSD), the Redis code of HyperLogLog
 (hyperloglog.cpp, sds.cpp)"""
@@ -72,7 +72,7 @@ reason = """An allowed licence; read in each component's LICENSE in DuckDB's sou
 Redis code in the headers of hyperloglog.cpp and sds.cpp."""
 
 [[bundled]]
-package = "citybake-native"
+package = "terrabake-native"
 component = """code compiled into duckdb.dll under Apache-2.0: Mbed TLS 3.6.7 (offered under
 Apache-2.0 or GPL-2.0-or-later, taken under Apache-2.0), FastPFor, the Apache Parquet format
 types, Apache Thrift, t-digest, the nanoarrow and ADBC code of Apache Arrow"""
@@ -85,7 +85,7 @@ reason = """An allowed licence; read in each component's LICENSE in DuckDB's sou
 nanoarrow and ADBC in the header of adbc.h."""
 
 [[bundled]]
-package = "citybake-native"
+package = "terrabake-native"
 component = "code compiled into duckdb.dll under Zlib: pdqsort"
 licence = "Zlib"
 duties = "None for a binary; the notice stays in any copy of the source."
@@ -93,7 +93,7 @@ texts = "licenses/duckdb/pdqsort"
 reason = "An allowed licence; read in third_party/pdqsort/LICENSE of DuckDB's source."
 
 [[bundled]]
-package = "citybake-native"
+package = "terrabake-native"
 component = "code compiled into duckdb.dll under BSL-1.0: ska_sort"
 licence = "BSL-1.0"
 duties = "None for machine-executable object code; the licence goes with copies of the source."
@@ -102,7 +102,7 @@ reason = """Permissive; obliges no opening of code. Read in third_party/ska_sort
 DuckDB's source, which names the Boost Software License 1.0."""
 
 [[bundled]]
-package = "citybake-native"
+package = "terrabake-native"
 component = """Unicode data compiled into duckdb.dll: the collation and time zone data of the
 icu extension (CLDR 48, UCD 17.0.0, the Unicode time zone dataset of IANA release 2026f), and
 the Unicode data of utf8proc"""
@@ -114,7 +114,7 @@ library: its README and the headers of its generated files name the Unicode data
 the licence is read at the tag release-48 of unicode-org/cldr, the CLDR release they name."""
 
 [[bundled]]
-package = "citybake-native"
+package = "terrabake-native"
 component = "code compiled into duckdb.dll in the public domain: MD5 (Colin Plumb), IANA time zone data"
 licence = "public domain"
 duties = "None."
@@ -127,7 +127,7 @@ reason = "No licence applies; read in the header of src/common/crypto/md5.cpp of
 [[bundled]]
 package = "browser build"
 component = """Zstandard 1.6.0 (the C sources in the crate zstd-sys 2.2.0+zstd.1.6.0, offered under
-BSD or GPLv2, taken under BSD), compiled into citybake.wasm"""
+BSD or GPLv2, taken under BSD), compiled into terrabake.wasm"""
 licence = "BSD-3-Clause"
 duties = """A binary copy reproduces the copyright notice, the conditions and the disclaimer; the
 holders' names are not used to promote the product."""

@@ -3,7 +3,7 @@
 
 import { STYLES } from './params.js'
 
-const LOOK = 'worldmaps.look'
+const LOOK = 'terrabake.look'
 export const FIRST_LOOK = 'natural'
 
 /** The look maps are opened in: the one last chosen, `natural` before any was; null: plain. */
@@ -33,7 +33,7 @@ export function topBar (active, bake = true) {
   Object.assign(mark, { src: './mark.svg', alt: '', width: 30, height: 30 })
   const name = document.createElement('span')
   name.className = 'brand'
-  name.append(mark, 'WorldMaps')
+  name.append(mark, 'TerraBake')
   const nav = document.createElement('nav')
   nav.setAttribute('aria-label', 'Pages')
   const tab = (id, text, href) => {

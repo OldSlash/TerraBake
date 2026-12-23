@@ -1,6 +1,6 @@
 # The bake
 
-`citybake bake` reads (`native/raw.rs`), `native/pipeline.rs` transforms one chunk of tiles
+`terrabake bake` reads (`native/raw.rs`), `native/pipeline.rs` transforms one chunk of tiles
 and encodes each tile (`native/codec.rs`). Every bake works by tiles; one file
 of an area exists only as the join of its tiles ([join.md](join.md)). So every area has one
 bake path whose memory per chunk does not grow with the area; a bake of one file beside the
@@ -191,13 +191,13 @@ tiles cut and place features in [tiles.md](tiles.md).
 
 ## Large grids
 
-A grid of many pieces is baked by `citybake world run`, in steps that are each one grid bake
+A grid of many pieces is baked by `terrabake world run`, in steps that are each one grid bake
 of a list of tiles over the piece's one fetch; a tile is baked again by a plan of `--tiles`,
 from the same or a newer release ([world.md](world.md)). The seams of a whole grid folder
 are checked with
 
 ```
-citybake-dev seams <grid folder> [--json <path>]
+terrabake-dev seams <grid folder> [--json <path>]
 ```
 
 which reads only the line layers of each tile, strip by strip, row after row, and exits 1

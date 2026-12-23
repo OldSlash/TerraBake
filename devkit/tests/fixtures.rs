@@ -1,7 +1,7 @@
 //! The committed fixtures of `testdata/` are the generator's output, byte for byte.
 use anyhow::Result;
-use citybake_devkit::{golden, repo};
 use std::fs;
+use terrabake_devkit::{golden, repo};
 
 #[test]
 fn committed_fixtures_are_the_generators_output() -> Result<()> {

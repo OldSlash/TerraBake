@@ -26,7 +26,7 @@ It SHALL run unchanged in a browser and under Node.
 
 ### Requirement: Both readers print the canonical dump
 
-The native side SHALL print the canonical dump with `citybake dump <file>`, and the
+The native side SHALL print the canonical dump with `terrabake dump <file>`, and the
 JavaScript side with `node viewer/tools/dump.mjs <file>`.
 
 #### Scenario: Dump to standard output
@@ -98,7 +98,7 @@ unchanged in a browser and under Node.
 
 ### Requirement: Both readers dump terrain files
 
-`citybake dump <file>` and `node viewer/tools/dump.mjs <file>` SHALL recognise a terrain
+`terrabake dump <file>` and `node viewer/tools/dump.mjs <file>` SHALL recognise a terrain
 file by its header key and print its canonical dump; on a damaged terrain file each SHALL
 print one error line naming the block where it can and exit with code 1.
 

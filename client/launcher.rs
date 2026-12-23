@@ -21,19 +21,19 @@ fn launch() -> Result<(), String> {
         .ok_or("Missing application folder")?
         .join("runtime");
     env::set_current_dir(&runtime)
-        .map_err(|e| format!("Extract the entire WorldMaps folder. {e}"))?;
-    let dll = runtime.join("worldmaps_client.dll");
+        .map_err(|e| format!("Extract the entire TerraBake folder. {e}"))?;
+    let dll = runtime.join("terrabake_client.dll");
     let file: Vec<u16> = dll.as_os_str().encode_wide().chain([0]).collect();
     // SAFETY: use the absolute packaged path and search only its directory and System32.
     let module = unsafe { LoadLibraryExW(file.as_ptr(), 0, 0x100 | 0x800) };
     if module == 0 {
         return Err(format!(
-            "Cannot load the WorldMaps runtime. Extract all files. {}",
+            "Cannot load the TerraBake runtime. Extract all files. {}",
             std::io::Error::last_os_error()
         ));
     }
     // SAFETY: the module stays loaded and exports the matching system ABI.
-    let entry = unsafe { GetProcAddress(module, c"worldmaps_main".as_ptr().cast()) };
+    let entry = unsafe { GetProcAddress(module, c"terrabake_main".as_ptr().cast()) };
     if entry.is_null() {
         return Err("Wrong client library".into());
     }
@@ -53,7 +53,7 @@ fn main() {
     if let Err(error) = launch() {
         if env::args_os().len() == 1 {
             let body: Vec<_> = error.encode_utf16().chain([0]).collect();
-            let title: Vec<_> = "WorldMaps".encode_utf16().chain([0]).collect();
+            let title: Vec<_> = "TerraBake".encode_utf16().chain([0]).collect();
             // SAFETY: both buffers are terminated and live until the dialog closes.
             unsafe {
                 MessageBoxW(0, body.as_ptr(), title.as_ptr(), 0x10);

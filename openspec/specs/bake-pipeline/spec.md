@@ -9,14 +9,14 @@ through the steps, what it writes, and that the same input always gives the same
 
 ### Requirement: Bake an area from its fetch
 
-`citybake bake <area>` SHALL read the latest complete fetch of the area, as named by its
+`terrabake bake <area>` SHALL read the latest complete fetch of the area, as named by its
 manifest, and SHALL write the area's tile set (`tile-bake`) and, with `[output] join`, its
 joined file (`tile-join`) into `data/baked/`, each with its report and notice. With
 `--layers` only the named layers are baked.
 
 #### Scenario: Bake after fetch
 
-- **WHEN** an area has a complete fetch and `citybake bake <area>` is run
+- **WHEN** an area has a complete fetch and `terrabake bake <area>` is run
 - **THEN** its tiles, `set.json`, `report.json` and `NOTICE.txt` exist in
   `data/baked/<area>/` and name the release of the manifest
 

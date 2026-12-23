@@ -1,26 +1,26 @@
-# citybake-cli Specification
+# terrabake-cli Specification
 
 ## Purpose
 
-Defines the `citybake` command line: how it is started, how it reports its version and
+Defines the `terrabake` command line: how it is started, how it reports its version and
 usage, and how errors reach the user. Each later change adds its subcommand here.
 
 ## Requirements
 
 ### Requirement: Version and help
 
-The command `citybake` SHALL print its version with `--version` and its usage with
+The command `terrabake` SHALL print its version with `--version` and its usage with
 `--help`, and SHALL exit with code 0 in both cases.
 
 #### Scenario: Version
 
-- **WHEN** `citybake --version` is run
+- **WHEN** `terrabake --version` is run
 - **THEN** it prints the tool name and the version from the project metadata and exits
   with code 0
 
 #### Scenario: Help lists subcommands
 
-- **WHEN** `citybake --help` is run
+- **WHEN** `terrabake --help` is run
 - **THEN** it prints the usage and the list of subcommands available in this build
 
 ### Requirement: Usage errors
@@ -31,12 +31,12 @@ written.
 
 #### Scenario: Unknown subcommand
 
-- **WHEN** `citybake nosuchcommand` is run
+- **WHEN** `terrabake nosuchcommand` is run
 - **THEN** a usage message is printed to standard error and the exit code is 2
 
 #### Scenario: Flag of another command
 
-- **WHEN** `citybake join tokyo --port 9` is run
+- **WHEN** `terrabake join tokyo --port 9` is run
 - **THEN** the message names `--port` and `join`, the exit code is 2 and no file is written
 
 #### Scenario: Flags of a panel run
@@ -47,7 +47,7 @@ written.
 ### Requirement: Errors become one message
 
 An error raised by one of the project's libraries SHALL be printed as one line naming
-what failed, after the prefix `citybake: `, and the command SHALL exit with code 1. With
+what failed, after the prefix `terrabake: `, and the command SHALL exit with code 1. With
 `--debug` the error's whole chain SHALL be printed as well, and its backtrace when
 `RUST_BACKTRACE=1` is set.
 
@@ -71,8 +71,8 @@ every command SHALL write what it wrote before this change, where it wrote it.
 
 #### Scenario: Tokyo into another folder
 
-- **WHEN** `citybake bake tokyo --baked-dir data/baked-api` and then
-  `citybake join tokyo --baked-dir data/baked-api` are run
+- **WHEN** `terrabake bake tokyo --baked-dir data/baked-api` and then
+  `terrabake join tokyo --baked-dir data/baked-api` are run
 - **THEN** `data/baked-api/tokyo/` and `data/baked-api/tokyo.city.parquet` exist, equal to
   the set and the joined file in `data/baked/` by SHA-256, and nothing in `data/baked/`
   changed

@@ -4,7 +4,7 @@ use arrow_array::{builder::*, *};
 use arrow_schema::{DataType as D, Field, Schema};
 use arrow_writer::Writer;
 use std::sync::Arc;
-pub use worldmaps_reader::codec::{
+pub use terrabake_reader::codec::{
     array, decode, element, inspect, rows, schema, terrain_schema, values,
 };
 fn batch(s: Arc<Schema>, rows: &[Row]) -> Result<RecordBatch> {

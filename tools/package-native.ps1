@@ -1,6 +1,6 @@
 # Stage the Windows x64 plugin with its DuckDB library, or the module of the browser build
 # (called by tools/build-browser.ps1).
-param([string]$Output = "dist/citybake", [switch]$Desktop, [switch]$Reader, [switch]$Browser, [string]$Tools = ".tools")
+param([string]$Output = "dist/terrabake", [switch]$Desktop, [switch]$Reader, [switch]$Browser, [string]$Tools = ".tools")
 $ErrorActionPreference = "Stop"
 if (@($Reader, $Desktop, $Browser | Where-Object { $_ }).Count -gt 1) {throw "Choose one package"}
 $target = if ($Browser) { "wasm32-wasip1" } else { "x86_64-pc-windows-msvc" }
@@ -8,12 +8,12 @@ if ($Reader -and !$PSBoundParameters.ContainsKey("Output")) {$Output="dist/reade
 New-Item -Force -ItemType Directory $Output | Out-Null
 if ($Reader) {
     # The reader builds into its own folder: in target/ its crates clash with the baker's.
-    $files=@("reader/target/release/worldmaps_reader.dll","reader/worldmaps_reader.h","reader/README.md","LICENSE","DATA-LICENSE.md")
+    $files=@("reader/target/release/terrabake_reader.dll","reader/terrabake_reader.h","reader/README.md","LICENSE","DATA-LICENSE.md")
     if (Test-Path native/unity/MapReader.cs) {$files+="native/unity/MapReader.cs"}
     Copy-Item -LiteralPath $files -Destination $Output
     New-Item -Force -ItemType Directory "$Output/licenses" | Out-Null
 } elseif ($Browser) {
-    $files=@("$Tools/browser/target/$target/release/citybake.wasm","LICENSE","DATA-LICENSE.md","THIRD-PARTY-NOTICES.md")
+    $files=@("$Tools/browser/target/$target/release/terrabake.wasm","LICENSE","DATA-LICENSE.md","THIRD-PARTY-NOTICES.md")
     Copy-Item -LiteralPath $files -Destination $Output
     # The C sources of zstd and the C library of the target, which no crate's folder holds.
     New-Item -Force -ItemType Directory "$Output/licenses/zstd" | Out-Null
@@ -21,10 +21,10 @@ if ($Reader) {
     Copy-Item -Path "$Tools/browser/licenses/*" -Recurse -Force -Destination "$Output/licenses"
 } else {
 $product = if ($Desktop) {
-    @("target/release/worldmaps_client.dll")
+    @("target/release/terrabake_client.dll")
 } else {
-    @("target/release/citybake_native.dll", "target/release/citybake.exe",
-        "native/citybake.h", "native/unity/CityBake.cs", "native/USAGE.md")
+    @("target/release/terrabake_native.dll", "target/release/terrabake.exe",
+        "native/terrabake.h", "native/unity/Baker.cs", "native/USAGE.md")
 }
 foreach ($file in @($product) + @("bake.toml", "terrain.toml",
     "fetch.toml", "basemap.toml", "world.toml", ".tools/duckdb/duckdb.dll",
@@ -62,7 +62,7 @@ foreach ($crate in ($runtime | Sort-Object -Unique)) {
     if ($crate -notmatch '^([^ ]+) v([^ ]+)') { throw "Cannot parse crate $crate" }
     $name = $Matches[1]
     $version = $Matches[2]
-    if ($name -in 'citybake-native', 'worldmaps-client', 'worldmaps-reader') { continue }
+    if ($name -in 'terrabake-native', 'terrabake-client', 'terrabake-reader') { continue }
     $record = $packages | Where-Object { $_.name -eq $name -and $_.version -eq $version }
     if (!$record -or !$record.license) { throw "Missing licence for $crate" }
     foreach ($part in ($record.license -split ' AND ')) {

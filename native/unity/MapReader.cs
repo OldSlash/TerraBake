@@ -6,7 +6,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace WorldMaps
+namespace TerraBake
 {
     [Flags]
     public enum MapLayers : uint
@@ -207,41 +207,41 @@ namespace WorldMaps
 
     public static class MapReader
     {
-        const string Dll = "worldmaps_reader";
+        const string Dll = "terrabake_reader";
         const CallingConvention C = CallingConvention.Cdecl;
-        [DllImport(Dll, CallingConvention = C)] static extern uint wm_abi_version();
-        [DllImport(Dll, CallingConvention = C)] static extern int wm_verify_city(byte[] data, UIntPtr length);
+        [DllImport(Dll, CallingConvention = C)] static extern uint tbr_abi_version();
+        [DllImport(Dll, CallingConvention = C)] static extern int tbr_verify_city(byte[] data, UIntPtr length);
 
         public static bool VerifyCity(byte[] bytes)
         {
-            return bytes != null && bytes.Length > 0 && wm_verify_city(bytes, (UIntPtr)bytes.Length) == 1;
+            return bytes != null && bytes.Length > 0 && tbr_verify_city(bytes, (UIntPtr)bytes.Length) == 1;
         }
         [UnmanagedFunctionPointer(C)]
         delegate void Completion(IntPtr context, int state);
         static readonly Completion Notify = OnCompleted;
 
         [DllImport(Dll, CallingConvention = C)]
-        static extern ulong wm_start_notify(byte[] data, UIntPtr size, int path, uint layers,
+        static extern ulong tbr_start_notify(byte[] data, UIntPtr size, int path, uint layers,
             byte[] extra, UIntPtr extraSize, uint fields, Completion notify, IntPtr context);
-        [DllImport(Dll, CallingConvention = C)] static extern int wm_cancel(ulong id);
-        [DllImport(Dll, CallingConvention = C)] static extern ulong wm_size(ulong id);
-        [DllImport(Dll, CallingConvention = C)] static extern UIntPtr wm_copy(ulong id, ulong offset, [Out] byte[] bytes, UIntPtr length);
-        [DllImport(Dll, CallingConvention = C)] static extern int wm_release(ulong id);
+        [DllImport(Dll, CallingConvention = C)] static extern int tbr_cancel(ulong id);
+        [DllImport(Dll, CallingConvention = C)] static extern ulong tbr_size(ulong id);
+        [DllImport(Dll, CallingConvention = C)] static extern UIntPtr tbr_copy(ulong id, ulong offset, [Out] byte[] bytes, UIntPtr length);
+        [DllImport(Dll, CallingConvention = C)] static extern int tbr_release(ulong id);
 
         internal sealed class SnapshotHandle : SafeHandle
         {
             public SnapshotHandle() : base(IntPtr.Zero, true) {}
             public override bool IsInvalid { get { return handle == IntPtr.Zero; } }
-            protected override bool ReleaseHandle() { return wm_snapshot_release(handle) == 1; }
+            protected override bool ReleaseHandle() { return tbr_snapshot_release(handle) == 1; }
         }
 
         [DllImport(Dll, CallingConvention = C)]
-        static extern SnapshotHandle wm_snapshot_open(byte[] folder, UIntPtr length, byte[] manifest,
+        static extern SnapshotHandle tbr_snapshot_open(byte[] folder, UIntPtr length, byte[] manifest,
             UIntPtr size, uint flags, out uint fields);
         [DllImport(Dll, CallingConvention = C)]
-        static extern int wm_snapshot_release(IntPtr snapshot);
+        static extern int tbr_snapshot_release(IntPtr snapshot);
         [DllImport(Dll, CallingConvention = C)]
-        static extern ulong wm_snapshot_read(SnapshotHandle snapshot,
+        static extern ulong tbr_snapshot_read(SnapshotHandle snapshot,
             int grid, int strip, int i, int j, uint layers, uint fields, Completion notify, IntPtr context);
 
         public static MapSnapshot Pin(string root, string dataset)
@@ -262,12 +262,12 @@ namespace WorldMaps
             SnapshotHandle handle;
             try
             {
-                handle = wm_snapshot_open(folder, (UIntPtr)folder.Length, manifest,
+                handle = tbr_snapshot_open(folder, (UIntPtr)folder.Length, manifest,
                     (UIntPtr)manifest.Length, verifyTiles ? 0u : 1u, out fields);
             }
             catch (EntryPointNotFoundException e)
             {
-                throw new NotSupportedException("Install worldmaps_reader.dll from the same package as MapReader.cs.", e);
+                throw new NotSupportedException("Install terrabake_reader.dll from the same package as MapReader.cs.", e);
             }
             if (handle.IsInvalid)
             {
@@ -305,7 +305,7 @@ namespace WorldMaps
         static void OnCompleted(IntPtr context, int state)
         {
             // Runs on the Rust worker. The owner keeps this handle alive until
-            // wm_release joins that worker. Never call Unity or release here.
+            // tbr_release joins that worker. Never call Unity or release here.
             var signal = (TaskCompletionSource<int>)GCHandle.FromIntPtr(context).Target;
             signal.TrySetResult(state);
         }
@@ -313,7 +313,7 @@ namespace WorldMaps
         internal static Task<MapTile> ReadSnapshot(SnapshotHandle handle, int? strip, int i, int j,
             MapLayers layers, MapFields fields, CancellationToken token)
         {
-            return Submit(token, (layers & MapLayers.Header) != 0, context => wm_snapshot_read(handle,
+            return Submit(token, (layers & MapLayers.Header) != 0, context => tbr_snapshot_read(handle,
                 strip.HasValue ? 1 : 0, strip.GetValueOrDefault(), i, j,
                 (uint)layers, (uint)fields, Notify, context));
         }
@@ -322,7 +322,7 @@ namespace WorldMaps
         {
             return Submit(token, (layers & MapLayers.Header) != 0, context => {
                 if (data == null || data.Length == 0) throw new ArgumentException("Empty tile input");
-                return wm_start_notify(data, (UIntPtr)data.Length, path, (uint)layers, extra,
+                return tbr_start_notify(data, (UIntPtr)data.Length, path, (uint)layers, extra,
                     (UIntPtr)(extra == null ? 0 : extra.Length), fields, Notify, context);
             });
         }
@@ -340,7 +340,7 @@ namespace WorldMaps
             public void Release()
             {
                 if (Interlocked.Exchange(ref released, 1) != 0) return;
-                if (Job != 0) wm_release(Job);
+                if (Job != 0) tbr_release(Job);
                 if (Context.IsAllocated) Context.Free();
             }
         }
@@ -367,7 +367,7 @@ namespace WorldMaps
                 Reads.CopyTo(all);
                 Reads.Clear();
             }
-            foreach (var read in all) wm_cancel(read.Job);
+            foreach (var read in all) tbr_cancel(read.Job);
             foreach (var read in all)
             {
                 read.Signal.Task.Wait();
@@ -378,13 +378,13 @@ namespace WorldMaps
         static async Task<MapTile> Submit(CancellationToken token, bool header, Func<IntPtr, ulong> start)
         {
             token.ThrowIfCancellationRequested();
-            if (wm_abi_version() != 1) throw new NotSupportedException("Reader ABI");
+            if (tbr_abi_version() != 1) throw new NotSupportedException("Reader ABI");
             var read = new Pending();
             long submitted = 0;
             using (token.Register(() =>
             {
                 long id = Interlocked.Read(ref submitted);
-                if (id != 0) wm_cancel(unchecked((ulong)id));
+                if (id != 0) tbr_cancel(unchecked((ulong)id));
             }))
             {
                 try
@@ -399,14 +399,14 @@ namespace WorldMaps
                         }
                         catch (EntryPointNotFoundException e)
                         {
-                            throw new NotSupportedException("Install worldmaps_reader.dll from the same package as MapReader.cs.", e);
+                            throw new NotSupportedException("Install terrabake_reader.dll from the same package as MapReader.cs.", e);
                         }
                         if (read.Job == 0) throw new InvalidOperationException("Reader busy or invalid input");
                         Reads.Add(read);
                     }
                     ulong job = read.Job;
                     Interlocked.Exchange(ref submitted, unchecked((long)job));
-                    if (token.IsCancellationRequested) wm_cancel(job);
+                    if (token.IsCancellationRequested) tbr_cancel(job);
                     // Even an already completed read must decode off the Unity thread.
                     // Cancellation never skips waiting for the terminal notification.
                     return await read.Signal.Task.ContinueWith(t => Decode(job, t.Result, header, token),
@@ -424,9 +424,9 @@ namespace WorldMaps
         {
             token.ThrowIfCancellationRequested();
             if (state == 3) throw new OperationCanceledException(token);
-            int n = checked((int)wm_size(job));
+            int n = checked((int)tbr_size(job));
             byte[] bytes = new byte[n];
-            if (wm_copy(job, 0, bytes, (UIntPtr)n).ToUInt64() != (ulong)n)
+            if (tbr_copy(job, 0, bytes, (UIntPtr)n).ToUInt64() != (ulong)n)
                 throw new InvalidDataException("Incomplete tile result");
             if (state != 1) throw new InvalidDataException(Encoding.UTF8.GetString(bytes));
             using (var reader = new BinaryReader(new MemoryStream(bytes, false)))

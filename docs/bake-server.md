@@ -17,7 +17,7 @@
   libraries' checks, and with a terrain step the rule that the terrain spacing divides the
   tile edge), the options and the output folder. A refusal names its cause, and nothing is
   written.
-- **Every step is the command itself**: `citybake <step> <area>` with the run's settings
+- **Every step is the command itself**: `terrabake <step> <area>` with the run's settings
   files, the area's folder, the output folder and the options, parsed and run by the same
   function as the command line (`run` of `native/lib.rs`), in the server's own process, one
   step at a time, its messages appended to the run's log; a stop cancels it through the
@@ -52,13 +52,13 @@
   ends as stopped. The stop answers the run's
   state at once; the worker sets the final one, so the panel polls until the run ends. A step
   already moving its files into place finishes the move. When the server's own work is
-  cancelled (the desktop client's window closed, the C ABI's `cb_cancel` of a `serve` job),
+  cancelled (the desktop client's window closed, the C ABI's `tb_cancel` of a `serve` job),
   it sets the flag of the running run and of every waiting one (`Queue::stop_all`) and waits
   for its worker.
 
 ## The bake server
 
-`citybake serve [--port N] [--bind ADDRESS] [--areas-dir DIR]... [--data-dir DIR]`
+`terrabake serve [--port N] [--bind ADDRESS] [--areas-dir DIR]... [--data-dir DIR]`
 (`native/panel.rs`) serves the repository root on `127.0.0.1:8000` by default and prints
 the viewer's address. The area folders are `areas/` and `data/areas-extra/` unless
 `--areas-dir` is given (once per folder); a folder under the data folder is writable, any
@@ -127,10 +127,10 @@ map.
   (`name`, `scalerank`, `pop_max` per place), each at 1:50 million (`50m`) and 1:10 million
   (`10m`). GeoJSON is read with `serde_json` and the page's `JSON.parse`, so no reader is
   added; Natural Earth's zipped shapefiles would need one.
-- **`citybake fetch-basemap [--force] [--settings basemap.toml] [--fetch-settings fetch.toml]
+- **`terrabake fetch-basemap [--force] [--settings basemap.toml] [--fetch-settings fetch.toml]
   [--data-dir DIR]`**: every file into
   `data/basemap/.<source>-<version>.partial/`, one request at a time with User-Agent
-  `citybake/<version>` and nothing else that identifies anyone, a timeout
+  `terrabake/<version>` and nothing else that identifies anyone, a timeout
   (`[requests] timeout_s`, 120 s), a reset connection, HTTP 429 or 5xx retried after the
   pauses of `[retries]` in `fetch.toml` (`type_retries` times), any other answer stopping
   the fetch naming the file. Each file is checked (`geojson` of `native/web.rs`) before the folder is

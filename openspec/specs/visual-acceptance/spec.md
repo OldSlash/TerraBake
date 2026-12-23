@@ -486,7 +486,7 @@ SHALL say what changed.
 ### Requirement: Views on tile corners
 
 Each test area SHALL have named views aimed at a corner of its 1 000 m tiles where a
-landmark crosses a tile border, written by `citybake-dev views` from the fetched data:
+landmark crosses a tile border, written by `terrabake-dev views` from the fetched data:
 Tokyo `seam-expressway` (the Inner Circular Route), Boston `seam-river` (the Charles
 River) and `seam-harbour` (Fort Point Channel), Bangkok `seam-river` (the Chao Phraya),
 Osaka `seam-river` (the Dojima River) and Kamikōchi `seam-switchback` (a switchback

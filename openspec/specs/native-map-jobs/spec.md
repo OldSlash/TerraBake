@@ -84,7 +84,7 @@ The reader DLL SHALL support optional callback submission in the C interface and
 - **THEN** the notification carries the corresponding terminal state and release waits for the callback to finish
 
 #### Scenario: Existing native caller
-- **WHEN** a native application submits a job through wm_start
+- **WHEN** a native application submits a job through tbr_start
 - **THEN** it can poll, copy the result and release the job as before
 
 ### Requirement: Unity task completion

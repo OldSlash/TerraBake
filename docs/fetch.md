@@ -1,6 +1,6 @@
 # Fetch and inspection
 
-`citybake fetch` (`native/acquire.rs`) takes the seven Overture types the bake reads
+`terrabake fetch` (`native/acquire.rs`) takes the seven Overture types the bake reads
 (building, segment, water, land, land cover, land use, infrastructure) and, on request,
 three more (place, connector, building part) from one release, over each area's region, into
 `data/raw/<area>/<release>/` with a manifest. How a bake later reads a chunk's rows from
@@ -122,7 +122,7 @@ these files is in [bake.md](bake.md).
   a second fetch of the area stops naming the release folder. Its shared scan and DuckDB's spill
   files go into `.work/` inside the first area's partial folder and are removed before the
   folder is renamed.
-- **The size before the download** (`sizes`). `citybake fetch <area>... --size-only`, with the
+- **The size before the download** (`sizes`). `terrabake fetch <area>... --size-only`, with the
   other flags of the fetch, prints as JSON the release and, per type and in all, the bytes and
   the row groups that a fetch with `--force` would ask for:
   `{"areas":[…],"release":"…","total":{"bytes":…,"row_groups":…},"types":{"building":{"bytes":…,"row_groups":…},…}}`.

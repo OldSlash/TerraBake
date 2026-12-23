@@ -2,7 +2,13 @@
 //! reader's job API, a world run resumed and rechecked, publications and their refusals, and
 //! the panel's requests against a server of its own.
 use anyhow::{Context, Result};
-use citybake_devkit::{
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+use terrabake_devkit::{
     case::{Case, native, native_error, native_json},
     cases, edits,
     files::{anchor_text, hashes},
@@ -10,17 +16,11 @@ use citybake_devkit::{
     release::{Place, TOKYO, rich_rows},
     runner,
 };
-use serde_json::{Value, json};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    time::{Duration, Instant},
-};
 
 fn wait(job: u64, deadline: Instant) -> i32 {
-    use citybake_native::dev::cb_poll;
+    use terrabake_native::dev::tb_poll;
     loop {
-        let s = cb_poll(job);
+        let s = tb_poll(job);
         if s != 0 {
             return s;
         }
@@ -31,7 +31,7 @@ fn wait(job: u64, deadline: Instant) -> i32 {
 
 fn start(request: &str) -> u64 {
     // SAFETY: the buffer lives for the call.
-    unsafe { citybake_native::dev::cb_start(request.as_ptr(), request.len()) }
+    unsafe { terrabake_native::dev::tb_start(request.as_ptr(), request.len()) }
 }
 
 /// Loads of every golden file, four times each, four jobs at a time, copied in pieces of
@@ -39,8 +39,8 @@ fn start(request: &str) -> u64 {
 /// the writer's place while `stats` runs beside it, a second bake refused, the bake cancelled.
 #[test]
 fn abi_jobs() -> Result<()> {
-    use citybake_native::dev::{cb_cancel, cb_copy, cb_poll, cb_release, cb_size};
-    let golden = citybake_devkit::repo().join("testdata/golden");
+    use terrabake_native::dev::{tb_cancel, tb_copy, tb_poll, tb_release, tb_size};
+    let golden = terrabake_devkit::repo().join("testdata/golden");
     let mut expected = vec![];
     for e in fs::read_dir(&golden)? {
         let p = e?.path();
@@ -69,25 +69,25 @@ fn abi_jobs() -> Result<()> {
             running.push((job, k));
         }
         running.retain(|&(job, k)| {
-            let state = cb_poll(job);
+            let state = tb_poll(job);
             if state == 0 {
                 return true;
             }
             let want = &expected[k].1;
-            let n = cb_size(job) as usize;
+            let n = tb_size(job) as usize;
             assert!(state == 1 && n == want.len());
             let mut out = vec![0u8; n];
             for pos in (0..n).step_by(4096) {
                 let count = (n - pos).min(4096);
                 // SAFETY: out is writable from pos for count bytes.
-                let got = unsafe { cb_copy(job, pos as u64, out[pos..].as_mut_ptr(), count) };
+                let got = unsafe { tb_copy(job, pos as u64, out[pos..].as_mut_ptr(), count) };
                 assert_eq!(got, count);
             }
             assert_eq!(&out, want);
             // SAFETY: as above.
-            assert_eq!(unsafe { cb_copy(job, n as u64, out.as_mut_ptr(), n) }, 0);
-            assert_eq!(cb_release(job), 1);
-            assert_eq!((cb_cancel(job), cb_poll(job)), (-1, -1));
+            assert_eq!(unsafe { tb_copy(job, n as u64, out.as_mut_ptr(), n) }, 0);
+            assert_eq!(tb_release(job), 1);
+            assert_eq!((tb_cancel(job), tb_poll(job)), (-1, -1));
             completed.insert(job);
             false
         });
@@ -100,12 +100,12 @@ fn abi_jobs() -> Result<()> {
         let job = start("load\0");
         assert!(job != 0);
         assert_eq!(wait(job, deadline), 2);
-        assert!(cb_size(job) > 0);
+        assert!(tb_size(job) > 0);
         handles.push(job);
     }
     assert_eq!(start("load\0"), 0);
     for job in handles {
-        assert_eq!(cb_release(job), 1);
+        assert_eq!(tb_release(job), 1);
     }
     // one writer at a time; a command that writes nothing runs beside it
     let c = Case::new()?;
@@ -126,22 +126,22 @@ fn abi_jobs() -> Result<()> {
     let reader = start(&stats);
     assert!(reader != 0, "stats refused while a bake runs");
     assert_eq!(wait(reader, Instant::now() + Duration::from_secs(30)), 1);
-    assert!(cb_size(reader) > 0);
-    assert_eq!(cb_release(reader), 1);
-    assert_eq!(cb_poll(job), 0, "the bake ended before the stats");
+    assert!(tb_size(reader) > 0);
+    assert_eq!(tb_release(reader), 1);
+    assert_eq!(tb_poll(job), 0, "the bake ended before the stats");
     assert_eq!(start(&bake), 0, "a second bake started");
-    cb_cancel(job);
+    tb_cancel(job);
     assert_eq!(
         wait(job, Instant::now() + Duration::from_secs(120)),
         3,
         "the bake not cancelled"
     );
-    assert_eq!(cb_release(job), 1);
+    assert_eq!(tb_release(job), 1);
     Ok(())
 }
 
 unsafe extern "C" {
-    fn wm_start(
+    fn tbr_start(
         data: *const u8,
         len: usize,
         path: i32,
@@ -150,12 +150,12 @@ unsafe extern "C" {
         extra_len: usize,
         fields: u32,
     ) -> u64;
-    fn wm_poll(id: u64) -> i32;
-    fn wm_cancel(id: u64) -> i32;
-    fn wm_release(id: u64) -> i32;
-    fn wm_size(id: u64) -> u64;
-    fn wm_copy(id: u64, offset: u64, dst: *mut u8, capacity: usize) -> usize;
-    fn wm_abi_version() -> u32;
+    fn tbr_poll(id: u64) -> i32;
+    fn tbr_cancel(id: u64) -> i32;
+    fn tbr_release(id: u64) -> i32;
+    fn tbr_size(id: u64) -> u64;
+    fn tbr_copy(id: u64, offset: u64, dst: *mut u8, capacity: usize) -> usize;
+    fn tbr_abi_version() -> u32;
 }
 
 /// The reader's job API: reads of a tile with every layer, of one with the road graph, of an
@@ -164,9 +164,9 @@ unsafe extern "C" {
 #[test]
 fn reader_jobs() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let golden = citybake_devkit::repo().join("testdata/golden");
+    let golden = terrabake_devkit::repo().join("testdata/golden");
     let mixed = fs::read(golden.join("tile_point.city.parquet"))?;
-    let (h, _) = citybake_native::read_city(mixed.clone())?;
+    let (h, _) = terrabake_native::read_city(mixed.clone())?;
     let mut damaged = mixed.clone();
     damaged[h["row_groups"][0]["start"].as_u64().unwrap() as usize] ^= 1;
     let cases = [
@@ -180,9 +180,9 @@ fn reader_jobs() -> Result<()> {
     }
     // SAFETY: plain calls of the reader's exported functions with valid spans.
     unsafe {
-        assert_eq!(wm_abi_version(), 1);
+        assert_eq!(tbr_abi_version(), 1);
         assert_eq!(
-            wm_start(std::ptr::null(), 0, 0, 1, std::ptr::null(), 0, 0),
+            tbr_start(std::ptr::null(), 0, 0, 1, std::ptr::null(), 0, 0),
             0
         );
         for attempt in 0..72 {
@@ -194,7 +194,7 @@ fn reader_jobs() -> Result<()> {
             } else {
                 fs::read(&path)?
             };
-            let job = wm_start(
+            let job = tbr_start(
                 src.as_ptr(),
                 src.len(),
                 i32::from(disk),
@@ -207,11 +207,11 @@ fn reader_jobs() -> Result<()> {
             src.iter_mut().for_each(|b| *b = 0);
             let stopped = attempt % 6 == 5;
             if stopped {
-                wm_cancel(job);
+                tbr_cancel(job);
             }
             let deadline = Instant::now() + Duration::from_secs(30);
             let state = loop {
-                let s = wm_poll(job);
+                let s = tbr_poll(job);
                 if s != 0 {
                     break s;
                 }
@@ -223,16 +223,16 @@ fn reader_jobs() -> Result<()> {
             } else {
                 assert_eq!(state, if name == "damaged" { 2 } else { 1 }, "{name}");
             }
-            let n = wm_size(job) as usize;
+            let n = tbr_size(job) as usize;
             let mut buf = vec![0u8; n];
-            assert_eq!(wm_copy(job, n as u64 + 10, buf.as_mut_ptr(), n), 0);
-            assert_eq!(wm_copy(job, 0, buf.as_mut_ptr(), n), n);
+            assert_eq!(tbr_copy(job, n as u64 + 10, buf.as_mut_ptr(), n), 0);
+            assert_eq!(tbr_copy(job, 0, buf.as_mut_ptr(), n), n);
             if state == 1 {
                 assert!(f64::from_le_bytes(buf[..8].try_into()?) > 0.0);
             }
-            assert_eq!(wm_release(job), 1);
-            assert_eq!(wm_poll(job), -1);
-            assert_eq!(wm_release(job), -1);
+            assert_eq!(tbr_release(job), 1);
+            assert_eq!(tbr_poll(job), -1);
+            assert_eq!(tbr_release(job), -1);
         }
     }
     Ok(())
@@ -259,7 +259,7 @@ fn world_resume() -> Result<()> {
         "--source",
         &c.s("bucket"),
         "--release",
-        citybake_devkit::release::RELEASE,
+        terrabake_devkit::release::RELEASE,
         "--data-dir",
         &c.s("data"),
     ])?;
@@ -293,7 +293,7 @@ fn world_resume() -> Result<()> {
         (Some(0), Some(2), Some(6))
     );
     // in a process of its own, whose standard error holds no size warning of its bakes
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_citybake-dev"))
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_terrabake-dev"))
         .args(["native", "world", "run", "w", "--recheck", "--data-dir"])
         .arg(c.path("data"))
         .output()?;
@@ -391,7 +391,7 @@ fn publication() -> Result<()> {
     let (path, start) = edits::files_ending(&strip, ".city.parquet")?
         .into_iter()
         .find_map(|p| {
-            let (h, _) = citybake_native::read_city(fs::read(&p).ok()?).ok()?;
+            let (h, _) = terrabake_native::read_city(fs::read(&p).ok()?).ok()?;
             let g = h["row_groups"]
                 .as_array()?
                 .iter()
@@ -543,7 +543,7 @@ impl Panel {
 /// release.
 fn panel(c: &Case) -> Result<Panel> {
     let root = c.path("panel");
-    let repo = citybake_devkit::repo();
+    let repo = terrabake_devkit::repo();
     for f in [
         "bake.toml",
         "terrain.toml",
@@ -577,7 +577,7 @@ fn panel(c: &Case) -> Result<Panel> {
         interrupted.join("run.json"),
         r#"{"state":"running","steps":[{"state":"running"}]}"#,
     )?;
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_citybake-dev"))
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_terrabake-dev"))
         .args(["native", "serve", "--port", "0"])
         .current_dir(&root)
         .stdout(std::process::Stdio::piped())
@@ -598,7 +598,7 @@ fn panel(c: &Case) -> Result<Panel> {
 fn said_by(p: &Panel, args: &[&str], said: &std::sync::Mutex<String>) -> Result<Vec<String>> {
     use std::io::BufRead;
     said.lock().unwrap().clear();
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_citybake-dev"))
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_terrabake-dev"))
         .arg("native")
         .args(args)
         .current_dir(&p.root)
@@ -621,11 +621,11 @@ fn said_by(p: &Panel, args: &[&str], said: &std::sync::Mutex<String>) -> Result<
 /// settings and workers.
 #[test]
 fn size_warning_first_and_as_the_panel_gives_it() -> Result<()> {
-    use citybake_devkit::server::{Reply, Server};
     use std::sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     };
+    use terrabake_devkit::server::{Reply, Server};
     let c = Case::new()?;
     c.release(&rich_rows(&Place::new(TOKYO)))?;
     let p = panel(&c)?;
@@ -640,7 +640,7 @@ fn size_warning_first_and_as_the_panel_gives_it() -> Result<()> {
     };
     let shown = checked(None)?;
     for part in [
-        "citybake: warning: area test: 100.0 km²",
+        "terrabake: warning: area test: 100.0 km²",
         "100 tiles in 4 chunks",
     ] {
         assert!(shown.contains(part), "{shown}");
@@ -655,7 +655,7 @@ fn size_warning_first_and_as_the_panel_gives_it() -> Result<()> {
     let server = Server::start(move |_| {
         count.fetch_add(1, Ordering::SeqCst);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while !heard.lock().unwrap().contains("citybake: warning:") {
+        while !heard.lock().unwrap().contains("terrabake: warning:") {
             if Instant::now() > deadline {
                 silent.store(true, Ordering::SeqCst);
                 break;
@@ -673,7 +673,7 @@ fn size_warning_first_and_as_the_panel_gives_it() -> Result<()> {
     assert_eq!(lines[0], shown);
     assert!(lines.len() == 2 && lines[1].contains("404"), "{lines:?}");
 
-    let release = citybake_devkit::release::RELEASE;
+    let release = terrabake_devkit::release::RELEASE;
     let from = ["--source", &bucket, "--release", release];
     let lines = said_by(&p, &[&fetch[..], &from[..]].concat(), &said)?;
     assert_eq!(lines, [shown.as_str()]);
@@ -705,9 +705,9 @@ fn size_warning_first_and_as_the_panel_gives_it() -> Result<()> {
 #[test]
 fn panel_requests() -> Result<()> {
     let c = Case::new()?;
-    citybake_devkit::release::write_release(
+    terrabake_devkit::release::write_release(
         &c.path("release"),
-        citybake_devkit::release::RELEASE,
+        terrabake_devkit::release::RELEASE,
         &rich_rows(&Place::new(TOKYO)),
         None,
     )?;
@@ -819,9 +819,9 @@ fn panel_requests() -> Result<()> {
     // a fetch without a file of land names the folder of the types before it in the run's log
     // and in its step, which counts none of them as written
     p.call("areas/1/short", Some(area), "PUT", 200)?;
-    let release = citybake_devkit::release::RELEASE;
+    let release = terrabake_devkit::release::RELEASE;
     let rows = rich_rows(&Place::new(TOKYO));
-    citybake_devkit::release::write_release(&c.path("short"), release, &rows, None)?;
+    terrabake_devkit::release::write_release(&c.path("short"), release, &rows, None)?;
     fs::remove_dir_all(c.path(&format!("short/{release}/theme=base/type=land")))?;
     let mut bad = req.clone();
     bad["steps"] = json!(["fetch"]);
@@ -921,9 +921,9 @@ fn panel_requests() -> Result<()> {
     // a queued run and a running run stopped while a catalogue read hangs
     let seen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let s2 = seen.clone();
-    let hang = citybake_devkit::server::Server::start(move |_| {
+    let hang = terrabake_devkit::server::Server::start(move |_| {
         s2.store(true, std::sync::atomic::Ordering::SeqCst);
-        citybake_devkit::server::Reply::StallHeaders {
+        terrabake_devkit::server::Reply::StallHeaders {
             limit: Duration::from_secs(15),
         }
     })?;

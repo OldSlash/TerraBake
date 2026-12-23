@@ -1,29 +1,29 @@
 {
   "files": {
-    "tiny-boston.NOTICE.txt": "2a4edff8d5fdee816b336cf3f3403b2e04589ee0e10e3ffeaca52d07424c0630",
-    "tiny-boston.city.parquet": "92b1b047e3d12424af902b5ecd21754016bf10a6017f2d2b3ab71d7120099a56",
+    "tiny-boston.NOTICE.txt": "11e74b8116b7bd887a8a638a4a1d84c65b0cb6a1d440ea22a74adb70c71b7702",
+    "tiny-boston.city.parquet": "8aed8fa9712d05d637a95331310441b33aeff4c43b0b4eb8b9b796d56761abb7",
     "tiny-boston.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
-    "tiny-boston.terrain.NOTICE.txt": "b53dd508b1e0a4be587a0bba347e88e079830d7e10ec7cf0d6e16ea5ff2a0f71",
-    "tiny-boston.terrain.parquet": "86fcc45dacb8cd9ec5f1ac2476c29a90f68b770e041e97431190fbfbaef10902",
-    "tiny-boston/NOTICE.txt": "a27d19cf1b8b7c0101b75f422b23dffa972fe763f132c2e4bed418a73aaffc13",
-    "tiny-boston/set.json": "3cbc1ceba8dc02bf772c8c484ebf6f6a0f09f141367e2028c20e1778a693a432",
-    "tiny-boston/terrain.NOTICE.txt": "7c338b563551f169cfa304f57b6a0f24c3109561fe3960d198a718d1d7a13ef1",
-    "tiny-boston/tiles/-1_-1.city.parquet": "ccbf1d7b73a49a8e23ca8c43bd7053a54664964360400da3bda90d018ed7731f",
+    "tiny-boston.terrain.NOTICE.txt": "d29be16c070edeb73f98363e7a55be687f72c73261c207b66d1655f7779c4fdc",
+    "tiny-boston.terrain.parquet": "d044641aaf4d100cc8aa3fcefff6a6498c7f1e2a263c2c183357b1c7fbf595fb",
+    "tiny-boston/NOTICE.txt": "4ea4615ad8e9549e8034cf1833a2c12d303ff1635ac1b86575f1686135824596",
+    "tiny-boston/set.json": "9fcfd7431bc907324807ead38f4b708a3d264c81845fd9c59012d7164640cbd0",
+    "tiny-boston/terrain.NOTICE.txt": "479a9f679e00ee67a4d5658dea898968319089511d075aef31bd73d219d8160c",
+    "tiny-boston/tiles/-1_-1.city.parquet": "e682fe7082e69a6fa4c73699da068f3363e22f7dbf7d3d5298f3f16b27e5b2ab",
     "tiny-boston/tiles/-1_-1.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
     "tiny-boston/tiles/-1_-1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "tiny-boston/tiles/-1_-1.terrain.parquet": "91ac5059d93f189c38bec0a44ac24593b81a3c5100912cedfdf38adf72d755cb",
-    "tiny-boston/tiles/-1_0.city.parquet": "d72927b4347155cfbc7735019bda7adfdd24ad8bf762cef01dae967bc4af9c13",
+    "tiny-boston/tiles/-1_-1.terrain.parquet": "d88eb9066885988d2d374b6d40effac5918f531ed0dd10c887c9cc9d4c081302",
+    "tiny-boston/tiles/-1_0.city.parquet": "3e6016005367e1979eb5eb20daa4c7e48c6cb98557dd512ee380f2ec03f9555e",
     "tiny-boston/tiles/-1_0.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
     "tiny-boston/tiles/-1_0.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "tiny-boston/tiles/-1_0.terrain.parquet": "798322d2f7d6517a8cefa8a82b21440a910f315923279756b9be87d0748880a9",
-    "tiny-boston/tiles/0_-1.city.parquet": "d8f415f892dc2066f51dfe0b070725ddb9b79b1812692f75c815618c088b1440",
+    "tiny-boston/tiles/-1_0.terrain.parquet": "124ee58c408c413f50730e17351ea695ac3f85d66beb25fb60a8efd596a78df6",
+    "tiny-boston/tiles/0_-1.city.parquet": "26c54ff680dcb881c3aed5ea85e8183e95769060496edd4859364a937968b123",
     "tiny-boston/tiles/0_-1.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
     "tiny-boston/tiles/0_-1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "tiny-boston/tiles/0_-1.terrain.parquet": "e5f8debd5d1a3f1ca2315ed003b767b6dc832cd93aed1dd22b8363644d6c0c83",
-    "tiny-boston/tiles/0_0.city.parquet": "04e76b8a6812d7814ad34c529e06ea559b6bed72f5cf8cde2a44a3eb9ec2e9e1",
+    "tiny-boston/tiles/0_-1.terrain.parquet": "038dd2cfc481cb464af20f605934824b45f68f86d094eea278e2ff6b4eaf5392",
+    "tiny-boston/tiles/0_0.city.parquet": "48b5ec37473c7868372a068541b876aea378c2c79b4353b0ae65c85c0d001a9f",
     "tiny-boston/tiles/0_0.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
     "tiny-boston/tiles/0_0.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "tiny-boston/tiles/0_0.terrain.parquet": "57672b5acdccd92c79c53dd0d523474a0c43f36b11eca8c1b1891b8ee368167b"
+    "tiny-boston/tiles/0_0.terrain.parquet": "4c3bddeb104a545f1d66bcb2d05b236d11644fed21ffd4ad8eb1ada915cf902f"
   },
   "reports": {
     "tiny-boston.report.json": {
@@ -157,15 +157,15 @@
       "sizes": {
         "bytes_per_building": null,
         "bytes_per_building_vertex": null,
-        "bytes_per_km2": 89075.0,
+        "bytes_per_km2": 89100.0,
         "bytes_per_line_vertex": null,
-        "file_bytes": 3563,
-        "header_bytes": 3563,
+        "file_bytes": 3564,
+        "header_bytes": 3564,
         "layers": {}
       },
       "sources": {},
       "tool": {
-        "name": "citybake-native",
+        "name": "terrabake-native",
         "version": "0.1.0"
       }
     },
@@ -178,9 +178,9 @@
         100.0
       ],
       "file": {
-        "bytes": 4615,
+        "bytes": 4616,
         "name": "tiny-boston.terrain.parquet",
-        "sha256": "86fcc45dacb8cd9ec5f1ac2476c29a90f68b770e041e97431190fbfbaef10902"
+        "sha256": "d044641aaf4d100cc8aa3fcefff6a6498c7f1e2a263c2c183357b1c7fbf595fb"
       },
       "finer_than_data": [],
       "from": {
@@ -842,23 +842,23 @@
       "sizes": {
         "bytes_per_building": null,
         "bytes_per_building_vertex": null,
-        "bytes_per_km2": 351625.0,
+        "bytes_per_km2": 351725.0,
         "bytes_per_line_vertex": null,
-        "file_bytes": 14065,
-        "header_bytes": 14065,
+        "file_bytes": 14069,
+        "header_bytes": 14069,
         "layers": {},
         "side_files_bytes": 2688,
         "tiles": {
           "count": 4,
-          "largest_bytes": 3524,
-          "median_bytes": 3516.5,
-          "smallest_bytes": 3508,
+          "largest_bytes": 3525,
+          "median_bytes": 3517.5,
+          "smallest_bytes": 3509,
           "without_features": 4
         }
       },
       "sources": {},
       "tool": {
-        "name": "citybake-native",
+        "name": "terrabake-native",
         "version": "0.1.0"
       }
     },
@@ -867,10 +867,10 @@
       "area": "tiny-boston",
       "borders_compared": 4,
       "bytes": {
-        "largest": 3017,
-        "median": 3008.0,
-        "smallest": 2998,
-        "total": 12031
+        "largest": 3018,
+        "median": 3009.0,
+        "smallest": 2999,
+        "total": 12035
       },
       "chunks": 1,
       "elevation_tiles": {
@@ -972,7 +972,7 @@
       "tiles": 4,
       "tiles_brought_up_to_date": 0,
       "tool": {
-        "name": "citybake-native",
+        "name": "terrabake-native",
         "version": "0.1.0"
       }
     }

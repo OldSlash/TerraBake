@@ -19,11 +19,11 @@ const KNOWN_BROWSERS = [
   '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'
 ]
 
-/** The browser to start: the argument, then CITYMAP_BROWSER, then known install paths. */
+/** The browser to start: the argument, then TERRABAKE_BROWSER, then known install paths. */
 export function findBrowser (given) {
-  const candidates = [given, process.env.CITYMAP_BROWSER, ...KNOWN_BROWSERS].filter(Boolean)
+  const candidates = [given, process.env.TERRABAKE_BROWSER, ...KNOWN_BROWSERS].filter(Boolean)
   for (const path of candidates) if (existsSync(path)) return path
-  throw new Error('no Chromium-based browser found; pass --browser or set CITYMAP_BROWSER')
+  throw new Error('no Chromium-based browser found; pass --browser or set TERRABAKE_BROWSER')
 }
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))

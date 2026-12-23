@@ -1,7 +1,7 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
-pub use worldmaps_reader::{LAYERS, Part, Road, Row};
+pub use terrabake_reader::{LAYERS, Part, Road, Row};
 pub const TYPES: [(&str, &[i8]); 7] = [
     ("building", &[1]),
     ("segment", &[2]),

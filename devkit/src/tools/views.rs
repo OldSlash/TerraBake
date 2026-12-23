@@ -1,4 +1,4 @@
-//! `citybake-dev views [--out <path>]`: write `viewer/views.json`, the named views of every
+//! `terrabake-dev views [--out <path>]`: write `viewer/views.json`, the named views of every
 //! test area, each centred on a landmark found by its name in the fetched data.
 //!
 //! For each view, candidates of (type, name) are tried in order; a name matches the feature's
@@ -22,7 +22,6 @@ use arrow_array::{
     Array, BinaryArray, BinaryViewArray, LargeBinaryArray, LargeStringArray, MapArray, StringArray,
     StringViewArray, StructArray,
 };
-use citybake_native::dev::{Grid, dense, grids};
 use parquet::arrow::{ProjectionMask, arrow_reader::ParquetRecordBatchReaderBuilder};
 use serde_json::json;
 use std::{
@@ -31,6 +30,7 @@ use std::{
     path::{Path, PathBuf},
     process::ExitCode,
 };
+use terrabake_native::dev::{Grid, dense, grids};
 
 /// A named view: its reference point (lon, lat), its candidates (type, name) and its camera
 /// (distance m, heading deg, tilt deg).
@@ -1316,7 +1316,7 @@ pub fn build(root: &Path) -> Result<(Json, usize)> {
 pub fn main(args: &[OsString]) -> Result<ExitCode> {
     let (out, rest) = option(args, "out")?;
     if !rest.is_empty() {
-        eprintln!("usage: citybake-dev views [--out <path>]");
+        eprintln!("usage: terrabake-dev views [--out <path>]");
         return Ok(ExitCode::from(2));
     }
     let root = repo();

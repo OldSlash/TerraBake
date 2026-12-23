@@ -55,9 +55,9 @@ const KAMIKOCHI_RUN = {
   name: '20261128-101500-1',
   state: 'done',
   steps: [
-    { step: 'bake', area: 'kamikochi', state: 'done', command: 'citybake bake kamikochi --settings data/runs/20261128-101500-1/bake.toml', outputs: ['data/baked/kamikochi/set.json'] },
-    { step: 'bake-terrain', area: 'kamikochi', state: 'done', command: 'citybake bake-terrain kamikochi --settings data/runs/20261128-101500-1/terrain.toml --bake-settings data/runs/20261128-101500-1/bake.toml', outputs: ['data/baked/kamikochi/set.json'] },
-    { step: 'join', area: 'kamikochi', state: 'done', command: 'citybake join kamikochi --settings data/runs/20261128-101500-1/bake.toml --terrain-settings data/runs/20261128-101500-1/terrain.toml', outputs: ['data/baked/kamikochi.city.parquet', 'data/baked/kamikochi.terrain.parquet'] }
+    { step: 'bake', area: 'kamikochi', state: 'done', command: 'terrabake bake kamikochi --settings data/runs/20261128-101500-1/bake.toml', outputs: ['data/baked/kamikochi/set.json'] },
+    { step: 'bake-terrain', area: 'kamikochi', state: 'done', command: 'terrabake bake-terrain kamikochi --settings data/runs/20261128-101500-1/terrain.toml --bake-settings data/runs/20261128-101500-1/bake.toml', outputs: ['data/baked/kamikochi/set.json'] },
+    { step: 'join', area: 'kamikochi', state: 'done', command: 'terrabake join kamikochi --settings data/runs/20261128-101500-1/bake.toml --terrain-settings data/runs/20261128-101500-1/terrain.toml', outputs: ['data/baked/kamikochi.city.parquet', 'data/baked/kamikochi.terrain.parquet'] }
   ]
 }
 
@@ -85,7 +85,7 @@ test('a strip of the grid: a link to the grid\'s set.json with the strip, terrai
 
 test('Commands of a run and where a stopped run ended', () => {
   assert.equal(runCommands(KAMIKOCHI_RUN).split('\n').length, 4)
-  assert.ok(runCommands(KAMIKOCHI_RUN).startsWith('citybake bake kamikochi --settings'))
+  assert.ok(runCommands(KAMIKOCHI_RUN).startsWith('terrabake bake kamikochi --settings'))
   assert.equal(endedIn(KAMIKOCHI_RUN), null)
   const stopped = { steps: [{ step: 'fetch', area: 'tokyo', state: 'done' }, { step: 'bake', area: 'tokyo', state: 'stopped' }, { step: 'join', area: 'tokyo', state: 'skipped' }] }
   assert.deepEqual(endedIn(stopped), { step: 'bake', area: 'tokyo', state: 'stopped' })

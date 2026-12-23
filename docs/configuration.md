@@ -44,10 +44,10 @@
   other settings. The margin, the chunk size and the output choice go into
   a point set's `set.json` and the report, never into a tile (`header_settings` of
   `native/pipeline.rs` gives the header's form, `report_settings` the report's).
-  `citybake fetch` reads the same file (`--bake-settings`) for `[tiles]`, the unit, the
+  `terrabake fetch` reads the same file (`--bake-settings`) for `[tiles]`, the unit, the
   workers its size warning names and the two fields that need the type `place` (`places`,
   `operating_status` of `[extras]`); its `--margin` replaces `margin_m` for one fetch.
-- `fetch.toml`: the settings of the fetch, read by `citybake fetch` (another file
+- `fetch.toml`: the settings of the fetch, read by `terrabake fetch` (another file
   with `--settings`, which must then exist) and recorded in each manifest, never in a city
   file: `[types]` (`extra`, the types fetched beside those the bake needs, any of
   `building_part`, `connector` and `place`; none by default), `[download]`, `[retries]`
@@ -113,7 +113,7 @@
   `{file}`), `[requests]` (timeout) and `[scales.50m]` and `[scales.10m]`, each naming the
   file of the kinds land, lakes, rivers, borders and places. Every key is required, an
   unknown key or scale stops the command before any network access, naming it.
-- `world.toml` (`citybake world plan`, another file with `--world`; the plan keeps it for
+- `world.toml` (`terrabake world plan`, another file with `--world`; the plan keeps it for
   `world run`): `[tiles]`
   (the grid's tile edge), `[cells]` (cell edge in degrees, coast margin), `[land]` (the
   outline's source, version, address template and three files, the property holding a
@@ -129,4 +129,4 @@
 - Install: `tools/get-native-deps.ps1` fetches DuckDB and the licence texts of the code
   compiled into it into `.tools/`, from DuckDB's release and source, checked by SHA-256; `. tools/native-env.ps1` sets the build's environment; then
   `cargo build --workspace --locked --release` ([native.md](native.md)).
-- The command `citybake` is the program `target/release/citybake.exe` of the build.
+- The command `terrabake` is the program `target/release/terrabake.exe` of the build.

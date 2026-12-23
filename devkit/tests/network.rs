@@ -4,13 +4,6 @@
 //! footer is read; the types by need; the base map; two fetches of one release; a broken or
 //! cancelled fetch continued; stalls cancelled through the C ABI; the inspection.
 use anyhow::Result;
-use citybake_devkit::{
-    case::{Case, native, native_error, native_json},
-    files::{anchor_text, hashes},
-    release::{Place, RELEASE, TOKYO, rich_rows},
-    server::{Reply, Request, Server},
-};
-use citybake_native::{Args, run};
 use serde_json::Value;
 use std::{
     collections::BTreeSet,
@@ -22,6 +15,13 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use terrabake_devkit::{
+    case::{Case, native, native_error, native_json},
+    files::{anchor_text, hashes},
+    release::{Place, RELEASE, TOKYO, rich_rows},
+    server::{Reply, Request, Server},
+};
+use terrabake_native::{Args, run};
 
 /// How a bucket server answers and what it counted.
 #[derive(Default)]
@@ -154,7 +154,7 @@ fn bucket_server(root: PathBuf, b: Arc<Bucket>) -> Result<Server> {
 
 /// The shipped bake settings.
 fn shipped() -> String {
-    citybake_devkit::repo()
+    terrabake_devkit::repo()
         .join("bake.toml")
         .to_string_lossy()
         .into_owned()
@@ -164,7 +164,7 @@ fn shipped() -> String {
 /// anchor).
 fn demo() -> Result<Case> {
     let c = Case::new()?;
-    citybake_devkit::release::write_release(
+    terrabake_devkit::release::write_release(
         &c.path("bucket"),
         RELEASE,
         &rich_rows(&Place::new(TOKYO)),
@@ -197,8 +197,8 @@ fn s3_ranges_footer_cache_and_retry() -> Result<()> {
     // a world plan over the area reads the footers first and caches them
     let points = c.path("points.txt");
     fs::write(&points, "139.75 35.68\n")?;
-    let world = citybake_devkit::world::world_file(
-        &citybake_devkit::repo(),
+    let world = terrabake_devkit::world::world_file(
+        &terrabake_devkit::repo(),
         &c.path("world.toml"),
         &[("run", "keep_free_gb", serde_json::json!(0.0))],
     )?;
@@ -226,7 +226,7 @@ fn s3_ranges_footer_cache_and_retry() -> Result<()> {
         match stage {
             "replace" => *b.tag.lock().unwrap() = "\"modified\"".into(),
             "damage" => {
-                for f in citybake_devkit::edits::files_ending(&data, ".footer")? {
+                for f in terrabake_devkit::edits::files_ending(&data, ".footer")? {
                     fs::write(f, b"damaged")?;
                 }
             }
@@ -265,7 +265,7 @@ fn s3_ranges_footer_cache_and_retry() -> Result<()> {
             "--baked-dir",
             &baked.to_string_lossy(),
             "--settings",
-            &citybake_devkit::repo().join("bake.toml").to_string_lossy(),
+            &terrabake_devkit::repo().join("bake.toml").to_string_lossy(),
         ])?;
         let tiles = city_hashes(&baked)?;
         assert!(!tiles.is_empty());
@@ -311,7 +311,7 @@ fn s3_ranges_footer_cache_and_retry() -> Result<()> {
 fn size_before_the_fetch() -> Result<()> {
     let c = Case::new()?;
     let rows = rich_rows(&Place::new(TOKYO));
-    citybake_devkit::release::write_release(&c.path("bucket"), RELEASE, &rows, Some(2))?;
+    terrabake_devkit::release::write_release(&c.path("bucket"), RELEASE, &rows, Some(2))?;
     c.area("demo", &anchor_text(TOKYO, 2000.0)?)?;
     c.area("north", &anchor_text([TOKYO[0], TOKYO[1] + 0.02], 1000.0)?)?;
     let b = Arc::new(Bucket::default());
@@ -375,7 +375,7 @@ fn size_before_the_fetch() -> Result<()> {
     assert!(total.1 > 7);
     assert_eq!(m[0]["run"]["transfer"]["group_bytes"], total.0);
 
-    let e = Args::read(["citybake", "bake", "demo", "--size-only"]).unwrap_err();
+    let e = Args::read(["terrabake", "bake", "demo", "--size-only"]).unwrap_err();
     assert_eq!(e.exit_code(), 2);
     assert!(e.to_string().contains("bake does not take --size-only"));
     Ok(())
@@ -578,7 +578,7 @@ impl Broken {
     ) -> Result<Result<Vec<Value>, String>> {
         *self.b.broken.lock().unwrap() = broken.to_owned();
         self.b.asked.lock().unwrap().clear();
-        let mut args = vec!["citybake".to_owned(), "fetch".into()];
+        let mut args = vec!["terrabake".to_owned(), "fetch".into()];
         args.extend(areas.iter().map(|a| (*a).to_owned()));
         for (flag, value) in [
             ("--release", RELEASE.to_owned()),
@@ -794,7 +794,7 @@ fn broken_fetch_of_two_areas_and_a_cancelled_one() -> Result<()> {
 /// them, against the fetch from the folder, which reads every footer.
 #[test]
 fn files_chosen_by_the_catalogue() -> Result<()> {
-    use citybake_devkit::release::{Rows, TYPES, collection, part_box, write_part};
+    use terrabake_devkit::release::{Rows, TYPES, collection, part_box, write_part};
     let c = Case::new()?;
     let rich = rich_rows(&Place::new(TOKYO));
     let parts: [(Rows, [f64; 4]); 4] = [
@@ -1098,7 +1098,7 @@ fn basemap() -> Result<()> {
                 .into_bytes(),
         )
     })?;
-    let text = fs::read_to_string(citybake_devkit::repo().join("basemap.toml"))?.replace(
+    let text = fs::read_to_string(terrabake_devkit::repo().join("basemap.toml"))?.replace(
         "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v",
         &format!("{}/v", server.base),
     );
@@ -1127,7 +1127,7 @@ fn basemap() -> Result<()> {
 /// and ends cancelled; a second writer is admitted meanwhile. So is one whose catalogue stalls.
 #[test]
 fn stalls_cancelled() -> Result<()> {
-    use citybake_native::dev::{cb_cancel, cb_poll, cb_release, cb_start};
+    use terrabake_native::dev::{tb_cancel, tb_poll, tb_release, tb_start};
     let c = demo()?;
     for body in [false, true] {
         let seen = Arc::new(AtomicBool::new(false));
@@ -1162,7 +1162,7 @@ fn stalls_cancelled() -> Result<()> {
         ]
         .join("\0");
         // SAFETY: the buffer lives for the call.
-        let job = unsafe { cb_start(args.as_ptr(), args.len()) };
+        let job = unsafe { tb_start(args.as_ptr(), args.len()) };
         assert!(job != 0);
         let deadline = Instant::now() + Duration::from_secs(5);
         while !seen.load(Ordering::SeqCst) {
@@ -1170,20 +1170,20 @@ fn stalls_cancelled() -> Result<()> {
             std::thread::sleep(Duration::from_millis(2));
         }
         let before = Instant::now();
-        cb_cancel(job);
+        tb_cancel(job);
         let wait = |job: u64, expected: i32| {
             let deadline = Instant::now() + Duration::from_secs(2);
-            while cb_poll(job) == 0 {
+            while tb_poll(job) == 0 {
                 assert!(Instant::now() < deadline, "the job did not end");
                 std::thread::sleep(Duration::from_millis(2));
             }
-            assert_eq!(cb_poll(job), expected);
-            assert_eq!(cb_release(job), 1);
+            assert_eq!(tb_poll(job), expected);
+            assert_eq!(tb_release(job), 1);
         };
         wait(job, 3);
         let other = ["bake", "no-such-area", "--data-dir", &c.s("stall")].join("\0");
         // SAFETY: as above.
-        let second = unsafe { cb_start(other.as_ptr(), other.len()) };
+        let second = unsafe { tb_start(other.as_ptr(), other.len()) };
         assert!(second != 0, "a second writer refused");
         wait(second, 2);
         println!(
@@ -1200,7 +1200,7 @@ fn stalls_cancelled() -> Result<()> {
 /// The message of a fetch that broke in land names the folder of its finished types through
 /// the C ABI too. Part of the test above for the same reason.
 fn broken_through_the_c_abi() -> Result<()> {
-    use citybake_native::dev::{cb_copy, cb_poll, cb_release, cb_size, cb_start};
+    use terrabake_native::dev::{tb_copy, tb_poll, tb_release, tb_size, tb_start};
     let c = demo()?;
     fs::remove_dir_all(c.path(&format!("bucket/{RELEASE}/theme=base/type=land")))?;
     let args = [
@@ -1219,18 +1219,18 @@ fn broken_through_the_c_abi() -> Result<()> {
     ]
     .join("\0");
     // SAFETY: the buffer lives for the call.
-    let job = unsafe { cb_start(args.as_ptr(), args.len()) };
+    let job = unsafe { tb_start(args.as_ptr(), args.len()) };
     assert!(job != 0);
     let deadline = Instant::now() + Duration::from_secs(10);
-    while cb_poll(job) == 0 {
+    while tb_poll(job) == 0 {
         assert!(Instant::now() < deadline, "the job did not end");
         std::thread::sleep(Duration::from_millis(2));
     }
-    assert_eq!(cb_poll(job), 2);
-    let mut text = vec![0; cb_size(job) as usize];
+    assert_eq!(tb_poll(job), 2);
+    let mut text = vec![0; tb_size(job) as usize];
     // SAFETY: the buffer holds the size asked for.
-    let n = unsafe { cb_copy(job, 0, text.as_mut_ptr(), text.len()) };
-    assert_eq!((n, cb_release(job)), (text.len(), 1));
+    let n = unsafe { tb_copy(job, 0, text.as_mut_ptr(), text.len()) };
+    assert_eq!((n, tb_release(job)), (text.len(), 1));
     let message = String::from_utf8(text)?;
     println!("{message}");
     let named = format!(".{RELEASE}.partial (building, segment, water; ");
@@ -1243,7 +1243,7 @@ fn broken_through_the_c_abi() -> Result<()> {
 /// not go on to read every footer. Part of the test above, since the C ABI admits few jobs at
 /// a time.
 fn cancelled_in_the_catalogue() -> Result<()> {
-    use citybake_native::dev::{cb_cancel, cb_poll, cb_release, cb_start};
+    use terrabake_native::dev::{tb_cancel, tb_poll, tb_release, tb_start};
     let c = demo()?;
     let b = Arc::new(Bucket::default());
     b.stall.store(true, Ordering::SeqCst);
@@ -1266,7 +1266,7 @@ fn cancelled_in_the_catalogue() -> Result<()> {
     ]
     .join("\0");
     // SAFETY: the buffer lives for the call.
-    let job = unsafe { cb_start(args.as_ptr(), args.len()) };
+    let job = unsafe { tb_start(args.as_ptr(), args.len()) };
     assert!(job != 0);
     let until = |done: &dyn Fn() -> bool, what: &str| {
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -1279,10 +1279,10 @@ fn cancelled_in_the_catalogue() -> Result<()> {
         &|| b.stalled.load(Ordering::SeqCst),
         "no collection asked for",
     );
-    cb_cancel(job);
-    until(&|| cb_poll(job) != 0, "the job did not end");
-    assert_eq!(cb_poll(job), 3);
-    assert_eq!(cb_release(job), 1);
+    tb_cancel(job);
+    until(&|| tb_poll(job) != 0, "the job did not end");
+    assert_eq!(tb_poll(job), 3);
+    assert_eq!(tb_release(job), 1);
     assert_eq!(b.footer.load(Ordering::SeqCst), 0, "footers read");
     assert!(!c.path(&format!("data/raw/demo/{RELEASE}")).exists());
     server.release();
@@ -1294,7 +1294,7 @@ fn cancelled_in_the_catalogue() -> Result<()> {
 /// holds them.
 #[test]
 fn inspect() -> Result<()> {
-    use citybake_devkit::release::{demo_rows, feature, osm};
+    use terrabake_devkit::release::{demo_rows, feature, osm};
     let c = Case::new()?;
     let p = Place::new(TOKYO);
     let mut rows = demo_rows(&p);

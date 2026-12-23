@@ -1,4 +1,4 @@
-//! `citybake-dev mask <Natural Earth folder> [--out <path>]`: the offline land mask of the
+//! `terrabake-dev mask <Natural Earth folder> [--out <path>]`: the offline land mask of the
 //! world panel, `viewer/world-land.bin`, from the world's Natural Earth 5.1.2 outlines.
 //!
 //! One bit per cell of `[cells] size_deg` (0.25°) of `world.toml`, 1 440 columns by 720 rows
@@ -381,7 +381,7 @@ pub fn generate(folder: &Path, world: &Path) -> Result<(Vec<u8>, usize)> {
 pub fn main(args: &[OsString]) -> Result<ExitCode> {
     let (out, rest) = option(args, "out")?;
     let [folder] = &rest[..] else {
-        eprintln!("usage: citybake-dev mask <Natural Earth folder> [--out <path>]");
+        eprintln!("usage: terrabake-dev mask <Natural Earth folder> [--out <path>]");
         return Ok(ExitCode::from(2));
     };
     let root = repo();

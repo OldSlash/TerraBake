@@ -4,7 +4,7 @@ use arrow_array::*;
 use arrow_schema::{DataType, Field, Schema};
 use parquet::arrow::{ProjectionMask, arrow_reader::ParquetRecordBatchReaderBuilder as Reader};
 use std::sync::Arc;
-use worldmaps_reader::extras::{credits, identity};
+use terrabake_reader::extras::{credits, identity};
 
 #[derive(Default)]
 pub struct Extras {
@@ -339,7 +339,7 @@ impl Extras {
             let total = data.len();
             let known = data.iter().filter(|v| !v.is_null()).count();
             if key == "operating_status" && !self.enabled.contains(&"places") {
-                status_notices = Some(worldmaps_reader::extras::status_credits(
+                status_notices = Some(terrabake_reader::extras::status_credits(
                     &data,
                     h["release"].as_str().context("release")?,
                 )?);

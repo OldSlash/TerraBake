@@ -216,7 +216,7 @@ Overture Maps {label}
 pub fn grid(releases: &BTreeSet<String>, names: &BTreeSet<String>, s: &settings::Bake) -> String {
     format!(
         "{}How these files were made:
-- tool: citybake; its source: {}
+- tool: terrabake; its source: {}
 - each tile's header names the release, the settings and the tool version it was
   baked with
 {}",
@@ -351,7 +351,7 @@ Area {key} ({name}); box of the fetched data (west, south, east, north, degrees)
 {desc}
 
 How {how} made:
-- tool: citybake {}; its source: {}
+- tool: terrabake {}; its source: {}
 - settings: {}
 {}",
             sources(names, Some(counts)),

@@ -1,15 +1,15 @@
 {
   "files": {
-    "grid/8/37_5207.city.parquet": "a2a0ac0d644290bbe171bfacba72801cca17863a1c5c2f0a1aa2d696e67b290c",
+    "grid/8/37_5207.city.parquet": "8df7c719d72d9bc16a49d919e0fa664ed6638af35909dae3d57c73dea3f08255",
     "grid/8/37_5207.ids.tsv": "8796a8c9043046a0e26a5ed296f040a2087b0855cd3784a00075fe85fffd1139",
     "grid/8/37_5207.sources.parquet": "9c7bb36eccb856b5404595d562e0ec039d293ec25c3b55f76cd864ac45a108cb",
-    "grid/8/38_5207.city.parquet": "149463061cc6040c9d3e6ba8995d4a60f6f47f7a6bea3dcad5dcc301d93f5e3a",
+    "grid/8/38_5207.city.parquet": "0dbaa59fc1386dafb89c2ab07d9f4d9928f88f755c23ce23f6c91ff12fbce06b",
     "grid/8/38_5207.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
     "grid/8/38_5207.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "grid/9/-39_5207.city.parquet": "fdad6f004dbd900aee10062301a22d815bfcb7be022a7d2357e19cb928b7361b",
+    "grid/9/-39_5207.city.parquet": "660c726f825801bc195e008a3fa258867d531004f92407d03667433bb217a305",
     "grid/9/-39_5207.ids.tsv": "8796a8c9043046a0e26a5ed296f040a2087b0855cd3784a00075fe85fffd1139",
     "grid/9/-39_5207.sources.parquet": "9c7bb36eccb856b5404595d562e0ec039d293ec25c3b55f76cd864ac45a108cb",
-    "grid/NOTICE.txt": "86e511e7e11f2a653f688eeaa9ed633d61337843532f07f0174ace6f5f82ec04",
+    "grid/NOTICE.txt": "185e59ed756e72277ea5e65a9224b7fa9d94fa242f988526adf27c9277e3e3af",
     "grid/set.json": "c7ea688992796b10f8c2bd07694ef2af7e972036d39cd6398019c953766a6dd4"
   },
   "reports": {
@@ -762,10 +762,10 @@
       "sizes": {
         "bytes_per_building": 467.0,
         "bytes_per_building_vertex": 116.75,
-        "bytes_per_km2": 4916.0,
+        "bytes_per_km2": 4917.0,
         "bytes_per_line_vertex": null,
-        "file_bytes": 14748,
-        "header_bytes": 13814,
+        "file_bytes": 14751,
+        "header_bytes": 13817,
         "layers": {
           "buildings": {
             "columns": {
@@ -831,9 +831,9 @@
         "side_files_bytes": 3324,
         "tiles": {
           "count": 3,
-          "largest_bytes": 5597,
-          "median_bytes": 5593.0,
-          "smallest_bytes": 3558,
+          "largest_bytes": 5598,
+          "median_bytes": 5594.0,
+          "smallest_bytes": 3559,
           "without_features": 1
         }
       },
@@ -851,7 +851,7 @@
         }
       },
       "tool": {
-        "name": "citybake-native",
+        "name": "terrabake-native",
         "version": "0.1.0"
       }
     }

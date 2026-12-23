@@ -46,8 +46,8 @@ tiles. Use **Point** for the five-step city and terrain workflow.
 ## Panel behaviour
 
 - The bake panel (`?bake=1`), a page mode of its own like the folder list, drawn only when
-  `GET /api/info` of the page's own server answers as `citybake serve` does; under another
-  server `?bake=1` shows a message naming `citybake serve`, and with `?still=1` nothing of
+  `GET /api/info` of the page's own server answers as `terrabake serve` does; under another
+  server `?bake=1` shows a message naming `terrabake serve`, and with `?still=1` nothing of
   it is drawn. Under the bake server the folder list shows "Bake an area…" and a shown map
   the button "New area here" in its bottom-left corner (clear of the back button, the
   counters and the switches), which opens the panel with the camera's target as the point:
@@ -93,7 +93,7 @@ tiles. Use **Point** for the five-step city and terrain workflow.
     test of the native panel keeps equal to it (`native/panel/config.rs`).
   - `basemap.js`: the base map (see [bake-server.md](bake-server.md#base-map)) on a 2D
     canvas in Web Mercator, drawn from Natural Earth's GeoJSON that the command line
-    fetched once (`citybake fetch-basemap`): no map service sees the places looked at,
+    fetched once (`terrabake fetch-basemap`): no map service sees the places looked at,
     GeoJSON needs no reader, and the 3D scene stays as it is. Every feature is projected
     once when loaded (`prepareKind`), each polygon or line part with its box; the files of
     1:50 million while the view is 2 000 km across or wider, those of 1:10 million below it,

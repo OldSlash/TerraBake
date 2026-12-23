@@ -145,7 +145,7 @@ tool's name and version.
 #### Scenario: Request headers
 
 - **WHEN** a tile request is sent
-- **THEN** its User-Agent is `citybake/<version>` and it carries no cookie or
+- **THEN** its User-Agent is `terrabake/<version>` and it carries no cookie or
   authorization header
 
 ### Requirement: Fetched region from the area's tiles
@@ -170,20 +170,20 @@ region SHALL be the union of these boxes.
 
 ### Requirement: Existing fetch that does not cover the tiles
 
-`citybake fetch-terrain` SHALL not skip an area whose terrain fetch of the same day does
+`terrabake fetch-terrain` SHALL not skip an area whose terrain fetch of the same day does
 not cover the area's fetched region, or, for Mapterhorn, asked for a coarser zoom than the
 current settings give; it SHALL fetch the area again as with `--force`.
 
 #### Scenario: Area grown after a fetch
 
 - **WHEN** an area was fetched today for tiles of 1 000 m, its area grows so that it needs
-  a row of tiles more, and `citybake fetch-terrain` runs again without `--force`
+  a row of tiles more, and `terrabake fetch-terrain` runs again without `--force`
 - **THEN** the area is fetched again and its manifest names the new tiles
 
 #### Scenario: Spacing made finer after a fetch
 
 - **WHEN** Boston was fetched today with the shipped settings and `cell_m` 5 m (zoom 15),
-  `cell_m` is set to 1 m, and `citybake fetch-terrain boston` runs again without `--force`
+  `cell_m` is set to 1 m, and `terrabake fetch-terrain boston` runs again without `--force`
 - **THEN** Boston is fetched again and its manifest names zoom 16
 
 ### Requirement: Mapterhorn's zoom in the settings

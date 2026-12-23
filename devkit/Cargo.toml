@@ -1,5 +1,5 @@
 [package]
-name = "citybake-devkit"
+name = "terrabake-devkit"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
@@ -7,16 +7,16 @@ publish = false
 description = "Generator of synthetic inputs, integration tests and developer tools of the native baker"
 
 [lib]
-name = "citybake_devkit"
+name = "terrabake_devkit"
 path = "src/lib.rs"
 
 [[bin]]
-name = "citybake-dev"
+name = "terrabake-dev"
 path = "src/main.rs"
 
 [dependencies]
-citybake-native = { path = ".." }
-worldmaps-reader = { path = "../reader" }
+terrabake-native = { path = ".." }
+terrabake-reader = { path = "../reader" }
 anyhow = "1"
 arrow-array = { version = "60.2.0", features = ["ffi"] }
 arrow-buffer = "60.2.0"

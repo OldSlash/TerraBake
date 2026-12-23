@@ -1,6 +1,5 @@
 //! Embedded desktop panel. A private Wry protocol routes requests directly into Rust.
 use anyhow::{Context, Result, bail, ensure};
-use citybake_native::DesktopPanel;
 use std::{
     env,
     path::Path,
@@ -14,13 +13,14 @@ use tao::{
     platform::run_return::EventLoopExtRunReturn,
     window::WindowBuilder,
 };
+use terrabake_native::DesktopPanel;
 use wry::{
     RequestAsyncResponder, WebContext, WebViewBuilder, WebViewBuilderExtWindows,
     http::{Request, Response},
 };
 
-const ORIGIN: &str = "https://worldmaps.localhost";
-const HOME: &str = "worldmaps://localhost/viewer/index.html?bake=1";
+const ORIGIN: &str = "https://terrabake.localhost";
+const HOME: &str = "terrabake://localhost/viewer/index.html?bake=1";
 
 /// The arguments wry gives the browser when none are set (0.58), and the faster of two graphics
 /// cards: the browser would take the one that saves power, on which a large map is slow.
@@ -69,7 +69,7 @@ fn open(probe: bool) -> Result<()> {
     )?;
     let mut events = EventLoopBuilder::<String>::with_user_event().build();
     let window = WindowBuilder::new()
-        .with_title("WorldMaps")
+        .with_title("TerraBake")
         .with_visible(!probe)
         .with_inner_size(LogicalSize::new(1320.0, 860.0))
         .with_min_inner_size(LogicalSize::new(800.0, 540.0))
@@ -89,12 +89,12 @@ fn open(probe: bool) -> Result<()> {
         .with_focused(!probe)
         .with_https_scheme(true)
         .with_additional_browser_args(BROWSER_ARGS)
-        .with_asynchronous_custom_protocol("worldmaps".into(), move |_, req, reply| {
+        .with_asynchronous_custom_protocol("terrabake".into(), move |_, req, reply| {
             let _ = send.send(Some((req, reply)));
         })
         .with_navigation_handler(|url| {
-            url.starts_with("https://worldmaps.localhost/viewer/")
-                || url.starts_with("worldmaps://localhost/viewer/")
+            url.starts_with("https://terrabake.localhost/viewer/")
+                || url.starts_with("terrabake://localhost/viewer/")
         })
         .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
         .with_ipc_handler(move |req| {
@@ -134,7 +134,7 @@ fn open(probe: bool) -> Result<()> {
             }
             _ if (!ready || probe) && Instant::now() > until => {
                 result = Err(anyhow::anyhow!(
-                    "WorldMaps could not load the map in time. Check the runtime files and write access."
+                    "TerraBake could not load the map in time. Check the runtime files and write access."
                 ));
                 *flow = ControlFlow::Exit;
             }
@@ -166,20 +166,20 @@ fn start() -> Result<()> {
         None if env::args_os().len() == 1 => open(false),
         Some("--self-test") => open(true),
         Some("serve") => {
-            let args = citybake_native::Args::read(env::args_os())?;
-            citybake_native::run(&args, &AtomicBool::new(false))?;
+            let args = terrabake_native::Args::read(env::args_os())?;
+            terrabake_native::run(&args, &AtomicBool::new(false))?;
             Ok(())
         }
-        _ => bail!("Usage: WorldMaps.exe [--self-test | serve --port PORT]"),
+        _ => bail!("Usage: TerraBake.exe [--self-test | serve --port PORT]"),
     }
 }
 
 /// # Safety
 /// The launcher supplies a writable, zero-initialized UTF-16 buffer of length capacity.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn worldmaps_main(message: *mut u16, capacity: usize) -> i32 {
+pub unsafe extern "system" fn terrabake_main(message: *mut u16, capacity: usize) -> i32 {
     let result = std::panic::catch_unwind(start)
-        .unwrap_or_else(|_| Err(anyhow::anyhow!("WorldMaps failed to initialize")));
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("TerraBake failed to initialize")));
     if let Err(e) = result {
         // SAFETY: the launcher keeps this buffer alive for the entire call.
         let dest = unsafe { std::slice::from_raw_parts_mut(message, capacity) };

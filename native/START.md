@@ -1,13 +1,13 @@
-# WorldMaps for Windows x64
+# TerraBake for Windows x64
 
-Extract the entire ZIP to a writable folder. Double-click **WorldMaps.exe**
+Extract the entire ZIP to a writable folder. Double-click **TerraBake.exe**
 once. Keep **runtime** beside it. The Rust application opens the map in
 its own window using the installed Microsoft WebView2 Runtime. It needs
 no terminal or Node. Keep it open during a bake. Closing cancels
 pending work and preserves published tiles.
 
 Windows 11 includes the WebView2 Runtime; elsewhere install the Evergreen
-WebView2 Runtime from Microsoft. Without it **WorldMaps.exe** shows "Cannot
+WebView2 Runtime from Microsoft. Without it **TerraBake.exe** shows "Cannot
 create the map window. Check that Microsoft WebView2 Runtime is installed."
 and closes.
 
@@ -46,5 +46,5 @@ profile in `runtime/data/webview`. Back up your data before changing versions.
 
 Keep the DLLs and licences together. See DATA-LICENSE.md, THIRD-PARTY-NOTICES.md,
 licenses/natural-earth.json inside runtime and the notices beside baked maps.
-For optional automation, `WorldMaps.exe serve --port 0` starts only a loopback
+For optional automation, `TerraBake.exe serve --port 0` starts only a loopback
 service and writes its address to redirected standard output.

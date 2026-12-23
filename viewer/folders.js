@@ -79,7 +79,7 @@ const LINK = /<a\s[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/gi
 
 /**
  * The folders and maps of a folder listing (an HTML page with one link per entry, as
- * `citybake serve` and static file servers write it): only names directly inside the folder count, not
+ * `terrabake serve` and static file servers write it): only names directly inside the folder count, not
  * names that start with a dot; a name ending in `/` is a folder, one ending in
  * `.city.parquet` a map, marked as having terrain when `<name>.terrain.parquet` is listed
  * too. Each sorted by name, each name once. `hasSet` tells that a `set.json` is listed;

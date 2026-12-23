@@ -96,7 +96,7 @@ pub mod dev {
         Encoder, city as city_file, file_header, rewrite_header, terrain_schema,
     };
     pub use crate::elevation::{choose, pixel, recommendation};
-    pub use crate::ffi::{cb_cancel, cb_copy, cb_poll, cb_release, cb_size, cb_start};
+    pub use crate::ffi::{tb_cancel, tb_copy, tb_poll, tb_release, tb_size, tb_start};
     pub use crate::geometry::dense;
     pub use crate::grid::Grid;
     pub use crate::lines::{SeamRows, Seams, cut_ends, seams};
@@ -123,7 +123,7 @@ pub mod dev {
 
 #[derive(Parser, Debug, Clone)]
 #[command(
-    name = "citybake",
+    name = "terrabake",
     version,
     about = "Fetch, plan, bake, inspect and serve city and terrain maps",
     after_help = after_help()
@@ -521,10 +521,10 @@ fn settings(args: &Args) -> Result<settings::Bake> {
 }
 // The on-disk format uses the shared product name. Diagnostics identify the backend.
 fn producer() -> Value {
-    json!({"name":"citybake","version":env!("CARGO_PKG_VERSION")})
+    json!({"name":"terrabake","version":env!("CARGO_PKG_VERSION")})
 }
 fn tool() -> Value {
-    json!({"name":"citybake-native","version":env!("CARGO_PKG_VERSION")})
+    json!({"name":"terrabake-native","version":env!("CARGO_PKG_VERSION")})
 }
 pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
     ensure!(

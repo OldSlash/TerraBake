@@ -4,7 +4,6 @@
 //! `cargo metadata` their licences, as `tools/package-native.ps1` reads them when it stages a
 //! package.
 use anyhow::{Context, Result, bail, ensure};
-use citybake_devkit::repo;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -12,6 +11,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
 };
+use terrabake_devkit::repo;
 
 const WINDOWS: &str = "x86_64-pc-windows-msvc";
 const BROWSER: &str = "wasm32-wasip1";
@@ -164,7 +164,7 @@ fn browser_manifest(folder: &Path) -> Result<PathBuf> {
         .context("package")?
         .remove("default-run");
     manifest.insert("workspace".into(), toml::Table::new().into());
-    manifest["dependencies"]["worldmaps-reader"]["path"] =
+    manifest["dependencies"]["terrabake-reader"]["path"] =
         repo().join("reader").to_string_lossy().into_owned().into();
     fs::create_dir_all(folder.join("src"))?;
     fs::write(folder.join("src/lib.rs"), "")?;

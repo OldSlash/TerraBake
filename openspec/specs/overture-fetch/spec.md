@@ -17,7 +17,7 @@ metres, as size. Point mode SHALL need an anchor. No area SHALL be refused for i
 
 #### Scenario: Unknown area
 
-- **WHEN** `citybake fetch nowhere` is run and `areas/nowhere.toml` does not exist
+- **WHEN** `terrabake fetch nowhere` is run and `areas/nowhere.toml` does not exist
 - **THEN** the command exits with code 1 and names the missing file
 
 #### Scenario: Inverted box
@@ -68,7 +68,7 @@ release. The release id SHALL be recorded in the manifest.
 
 #### Scenario: Several areas in one run
 
-- **WHEN** `citybake fetch --all` is run
+- **WHEN** `terrabake fetch --all` is run
 - **THEN** every manifest written by the run names the same release id
 
 ### Requirement: Types and columns kept
@@ -493,7 +493,7 @@ in the manifest. The raw files SHALL be those of an unbroken fetch.
 
 ### Requirement: Size of a download before it starts
 
-`citybake fetch --size-only` SHALL print, for the areas and settings given, the release and the
+`terrabake fetch --size-only` SHALL print, for the areas and settings given, the release and the
 bytes and row groups a fetch with `--force` would request, per type and in total, as JSON. It SHALL
 request no row group and SHALL write no raw folder. The footers it reads SHALL be kept for the
 fetch that follows.

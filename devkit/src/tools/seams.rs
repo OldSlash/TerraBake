@@ -1,4 +1,4 @@
-//! `citybake-dev seams <grid folder> [--json <path>]`: the seams of a grid folder of tiles,
+//! `terrabake-dev seams <grid folder> [--json <path>]`: the seams of a grid folder of tiles,
 //! every border between two tiles of the same strip that the grid holds.
 //!
 //! The grid folder is `grid/` of a baked folder: its `set.json` gives the tile edge and the
@@ -30,7 +30,6 @@
 use super::{Json, option, py_float, py_path};
 use anyhow::{Context, Result, bail, ensure};
 use bytes::Bytes;
-use citybake_native::dev::{SeamRows, cut_ends, seams};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -38,7 +37,8 @@ use std::{
     path::{Path, PathBuf},
     process::ExitCode,
 };
-use worldmaps_reader::{Row, codec};
+use terrabake_native::dev::{SeamRows, cut_ends, seams};
+use terrabake_reader::{Row, codec};
 
 /// The line layers: code and name.
 const LINE_LAYERS: [(i8, &str); 3] = [(2, "segments"), (4, "water_lines"), (7, "walls")];
@@ -898,7 +898,7 @@ pub fn check_grid(grid: &Path, log: &mut dyn FnMut(String)) -> Result<Outcome> {
 pub fn main(args: &[OsString]) -> Result<ExitCode> {
     let (json, rest) = option(args, "json")?;
     let [grid] = &rest[..] else {
-        eprintln!("usage: citybake-dev seams <grid folder> [--json <path>]");
+        eprintln!("usage: terrabake-dev seams <grid folder> [--json <path>]");
         return Ok(ExitCode::from(2));
     };
     let grid = PathBuf::from(grid);

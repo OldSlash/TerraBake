@@ -46,7 +46,7 @@ fn base_header() -> Value {
         "release": "2099-01-01.0",
         "license": "ODbL-1.0",
         "attribution": "\u{a9} Example contributors",
-        "tool": {"name": "citybake", "version": "0.1.0"},
+        "tool": {"name": "terrabake", "version": "0.1.0"},
         "settings": {"zstd_level": 19},
     })
 }
@@ -172,6 +172,14 @@ fn buildings_city() -> (Value, Vec<Layer>) {
         .column("height_source", &[1, 2, 3, 4, 0])
         .flags("has_parts", &[true, false, false, false, false]);
     (base_header(), vec![b])
+}
+
+/// The buildings file as a baker of another name wrote it, the one this project's had before.
+fn former_tool_bytes() -> Result<Vec<u8>> {
+    with_header(buildings_city(), |h| {
+        // In two parts, since `devkit/tests/names.rs` refuses the former name in the code.
+        h["tool"]["name"] = json!(concat!("city", "bake"));
+    })
 }
 
 fn segments_city() -> (Value, Vec<Layer>) {
@@ -1131,7 +1139,7 @@ fn terrain_base() -> Value {
         "block_m": 10.0,
         "attribution": "Example credit for fine",
         "provider": {"name": "example", "version": "1", "fetched": "2099-01-01"},
-        "tool": {"name": "citybake", "version": "0.1.0"},
+        "tool": {"name": "terrabake", "version": "0.1.0"},
         "settings": {"zstd_level": 19},
     })
 }
@@ -1215,7 +1223,7 @@ fn terrain_tile_header(i: i64, j: i64, bbox: [f64; 4], changes: Value) -> Value 
         "block_m": 10.0,
         "attribution": "Example credit for fine",
         "provider": {"name": "example", "version": "1", "fetched": "2099-01-01"},
-        "tool": {"name": "citybake", "version": "0.1.0"},
+        "tool": {"name": "terrabake", "version": "0.1.0"},
         "settings": {"cell_m": 5.0, "height_unit_m": 0.1, "zstd_level": 19},
         "sources": [source("fine", 5.0, "bare-earth", None)],
     });
@@ -1445,7 +1453,7 @@ pub fn settings_description(root: &Path) -> Result<Vec<u8>> {
             }
         }
     }
-    let steps = citybake_native::dev::STEPS
+    let steps = terrabake_native::dev::STEPS
         .iter()
         .map(|s| Ordered::Text((*s).to_owned()))
         .collect();
@@ -1463,6 +1471,7 @@ pub fn fixtures(root: &Path) -> Result<Vec<(String, Vec<u8>)>> {
     golden("handmade.city.parquet", handmade_bytes()?);
     golden("full.city.parquet", bytes(full_city())?);
     golden("buildings.city.parquet", bytes(buildings_city())?);
+    golden("former_tool.city.parquet", former_tool_bytes()?);
     golden("segments.city.parquet", bytes(segments_city())?);
     golden("water.city.parquet", bytes(water_city())?);
     golden("green.city.parquet", bytes(green_city())?);

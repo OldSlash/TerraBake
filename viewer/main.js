@@ -5,7 +5,7 @@
 // from its tiles, named by an index or folder listing and each checked by its
 // own header, merged into one layer per name (tiles.js), every vertex less one scene origin; a set wider than
 // ?window= is loaded around the camera's target and loaded again when the target moves.
-// Under `citybake serve` the folder list offers the bake panel (?bake=1, panel.js) and a
+// Under `terrabake serve` the folder list offers the bake panel (?bake=1, panel.js) and a
 // map the button "New area here"; neither is drawn with ?still=1 or under another server.
 //
 // The map is worked out in background threads (prepare.js, pool.js) and put together here
@@ -67,7 +67,7 @@ function codeOf (style) {
 const WARM_BYTES = 24 * 2 ** 20
 
 // The camera's place kept over a loading of the page that was not asked for.
-const PLACE = 'worldmaps.place'
+const PLACE = 'terrabake.place'
 function takePlace () {
   try {
     const { address, place } = JSON.parse(sessionStorage.getItem(PLACE)) || {}
@@ -187,7 +187,7 @@ function keyboardFlight (camera, controls, invalidate) {
   }
 }
 
-// The bake panel (?bake=1), drawn only under `citybake serve` and never with ?still=1.
+// The bake panel (?bake=1), drawn only under `terrabake serve` and never with ?still=1.
 async function bakePanel (params) {
   $('counters').hidden = true
   if (params.still) throw new Error('the bake panel is not drawn with still=1')
@@ -195,7 +195,7 @@ async function bakePanel (params) {
   $('panel').replaceChildren(topBar('bake'))
   $('panel').hidden = false
   const info = await bakeServerInfo()
-  if (!info) throw new Error('Baking from the page needs the bake server: run `citybake serve` at the repository root and open the address it prints. This server only serves files.')
+  if (!info) throw new Error('Baking from the page needs the bake server: run `terrabake serve` at the repository root and open the address it prints. This server only serves files.')
   state.bakeServer = true
   await showPanel($('panel'), info, params, state)
   state.state = 'panel'

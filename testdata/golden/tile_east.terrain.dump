@@ -49,6 +49,6 @@ header tile.i 1
 header tile.j 0
 header tile.mode "point"
 header tile.size_m 10
-header tool.name "citybake"
+header tool.name "terrabake"
 header tool.version "0.1.0"
 block 0 points 3 3 min 0 max 45 sum 280 crc32 132604790 sources 0:1 1:8

@@ -322,7 +322,7 @@ pub fn assemble(
     }
     let mut full = header.clone();
     full["row_groups"] = Value::Array(listing);
-    let text = citybake_native::dev::canonical_header(&full)?;
+    let text = terrabake_native::dev::canonical_header(&full)?;
     let mut meta = vec![];
     {
         let mut o = Out::new(&mut meta);

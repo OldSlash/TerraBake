@@ -388,7 +388,7 @@ impl Heights {
 }
 impl Extras {
     /// Every optional field with whether it is on, in the order of
-    /// `worldmaps_reader::extras::FIELDS`.
+    /// `terrabake_reader::extras::FIELDS`.
     pub fn fields(&self) -> [(&'static str, bool); 9] {
         [
             ("street_names", self.street_names),

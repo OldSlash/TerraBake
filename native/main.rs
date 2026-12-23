@@ -1,5 +1,5 @@
-use citybake_native::{Args, run};
 use std::{io::Write, sync::atomic::AtomicBool};
+use terrabake_native::{Args, run};
 fn main() {
     let args = Args::read(std::env::args_os()).unwrap_or_else(|e| e.exit());
     match run(&args, &AtomicBool::new(false)) {
@@ -11,9 +11,9 @@ fn main() {
         }
         Err(e) => {
             if args.debug {
-                eprintln!("citybake: {e:?}");
+                eprintln!("terrabake: {e:?}");
             } else {
-                eprintln!("citybake: {e:#}");
+                eprintln!("terrabake: {e:#}");
             }
             std::process::exit(1)
         }

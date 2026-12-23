@@ -9,7 +9,7 @@
     } else if (state?.panel?.ready && document.querySelector('#start')) {
       clearInterval(timer)
       window.ipc.postMessage('ready')
-      window.dispatchEvent(new Event('worldmaps-ready'))
+      window.dispatchEvent(new Event('terrabake-ready'))
     }
   }, 80)
 })()

@@ -6,22 +6,22 @@ use crate::{
     release::{RELEASE, Rows, write_release},
 };
 use anyhow::{Context, Result, anyhow, bail};
-use citybake_native::{Args, run};
 use serde_json::Value;
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
 };
+use terrabake_native::{Args, run};
 
-/// Run the native baker in this process: `args` as `citybake` takes them, without the
+/// Run the native baker in this process: `args` as `terrabake` takes them, without the
 /// program's name. Its result, or its error as the program prints it.
 pub fn native<I, S>(args: I) -> Result<Vec<u8>>
 where
     I: IntoIterator<Item = S>,
     S: Into<OsString>,
 {
-    let argv: Vec<OsString> = std::iter::once(OsString::from("citybake"))
+    let argv: Vec<OsString> = std::iter::once(OsString::from("terrabake"))
         .chain(args.into_iter().map(Into::into))
         .collect();
     let parsed = Args::read(&argv).map_err(|e| anyhow!("{e}"))?;
@@ -58,7 +58,7 @@ impl Case {
     pub fn new() -> Result<Self> {
         Ok(Self {
             dir: tempfile::Builder::new()
-                .prefix("citybake-case-")
+                .prefix("terrabake-case-")
                 .tempdir()?,
         })
     }

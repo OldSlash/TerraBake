@@ -29,7 +29,7 @@ const opened = (link, buffer, open) => {
   }
 }
 
-const ANCHORS = 'bake the terrain again with `citybake bake-terrain`'
+const ANCHORS = 'bake the terrain again with `terrabake bake-terrain`'
 
 /** One city file, with the terrain file under it when the address asks for one. */
 class FileSource {
@@ -115,7 +115,7 @@ class SetSource {
   // against its city tile (`system` and the five `tile` fields)
   async #terrain (chosen, cities) {
     const { set } = this
-    if (!set.hasTerrain) throw new SetError(`terrain: the set ${set.link} has no terrain tiles; bake them with \`citybake bake-terrain\``)
+    if (!set.hasTerrain) throw new SetError(`terrain: the set ${set.link} has no terrain tiles; bake them with \`terrabake bake-terrain\``)
     return Promise.all(chosen.map(async (entry, n) => {
       const key = `${entry.i},${entry.j}`
       if (!this.terrains.has(key)) {

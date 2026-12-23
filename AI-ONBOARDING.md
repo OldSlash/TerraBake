@@ -6,7 +6,7 @@ the agent, or tell the agent to read this file and follow it.
 
 ---
 
-You are setting up the AI tooling for 3DMap. Work in the repository root.
+You are setting up the AI tooling for TerraBake. Work in the repository root.
 
 ## 1. AGENTS.md
 

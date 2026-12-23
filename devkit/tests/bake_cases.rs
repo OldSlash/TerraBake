@@ -1,9 +1,10 @@
-//! The bake cases of `citybake_devkit::cases`: each baked (and joined) from its generated input,
+//! The bake cases of `terrabake_devkit::cases`: each baked (and joined) from its generated input,
 //! its files checked against `testdata/expected/<case>.json`, then baked again with four workers
-//! to the same files. `CITYBAKE_RECORD=1` records the expected outputs again;
-//! `CITYBAKE_CASE=<name>` runs one case.
+//! to the same files. `TERRABAKE_RECORD=1` records the expected outputs again;
+//! `TERRABAKE_CASE=<name>` runs one case.
 use anyhow::{Context, Result, ensure};
-use citybake_devkit::{
+use std::{collections::BTreeMap, fs, path::Path, sync::Mutex};
+use terrabake_devkit::{
     case::Case,
     cases::{self, Def},
     edits::{baked_ids, files_ending, segment_heights},
@@ -11,7 +12,6 @@ use citybake_devkit::{
     files::hashes,
     runner,
 };
-use std::{collections::BTreeMap, fs, path::Path, sync::Mutex};
 
 /// The checks of a case beyond its files.
 fn checks(name: &str, case: &Case) -> Result<()> {
@@ -19,7 +19,7 @@ fn checks(name: &str, case: &Case) -> Result<()> {
     match name {
         n if n.starts_with("point-") => {
             let joined = baked.join("tiles/synthetic.city.parquet");
-            let (h, _) = citybake_native::read_city(fs::read(&joined)?)?;
+            let (h, _) = terrabake_native::read_city(fs::read(&joined)?)?;
             ensure!(h["layers"]["segments"] == 2, "joined file without segments");
             let a = fs::read(baked.join("tiles/synthetic.city.parquet"))?;
             let b = fs::read(baked.join("joined/synthetic.city.parquet"))?;
@@ -38,7 +38,7 @@ fn checks(name: &str, case: &Case) -> Result<()> {
         }
         "infra" => {
             let tile = files_ending(&baked, ".city.parquet")?;
-            let (h, _) = citybake_native::read_city(fs::read(&tile[0])?)?;
+            let (h, _) = terrabake_native::read_city(fs::read(&tile[0])?)?;
             ensure!(
                 h["settings"]["infrastructure"]["types"] == serde_json::json!(["power", "tower"])
             );
@@ -85,7 +85,7 @@ fn checks(name: &str, case: &Case) -> Result<()> {
 /// area, and each polygon, a shell with its holes, valid.
 fn polygons_valid(baked: &Path) -> Result<()> {
     for file in files_ending(baked, ".city.parquet")? {
-        let (_, rows) = citybake_native::read_city(fs::read(&file)?)?;
+        let (_, rows) = terrabake_native::read_city(fs::read(&file)?)?;
         for (n, r) in rows.iter().enumerate() {
             if !matches!(r.layer, 1 | 3 | 5 | 8 | 11) {
                 continue;
@@ -112,7 +112,7 @@ fn polygons_valid(baked: &Path) -> Result<()> {
             }
             for polygon in &polygons {
                 ensure!(
-                    citybake_native::dev::valid_polygon(polygon),
+                    terrabake_native::dev::valid_polygon(polygon),
                     "{}: row {n} of layer {}: an invalid polygon",
                     file.display(),
                     r.layer
@@ -132,7 +132,7 @@ fn tiles_of(folder: &Path) -> Result<BTreeMap<String, String>> {
 
 #[test]
 fn bake_cases() -> Result<()> {
-    let only = std::env::var("CITYBAKE_CASE").ok();
+    let only = std::env::var("TERRABAKE_CASE").ok();
     let defs: Vec<Def> = cases::all()?
         .into_iter()
         .filter(|d| {

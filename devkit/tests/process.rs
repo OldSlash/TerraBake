@@ -5,15 +5,8 @@
 //! terrain fetch from a slow tile server, a base map fetch from a slow server, and, from the
 //! fetch of Kamikochi in `data/raw/` when it is there, a bake, a publication, a terrain bake, a
 //! join and a bake over an earlier one killed while it moves its files into place. Each result
-//! equals that of an undisturbed run. The runs are processes of `citybake-dev native`.
+//! equals that of an undisturbed run. The runs are processes of `terrabake-dev native`.
 use anyhow::{Context, Result, ensure};
-use citybake_devkit::{
-    case::Case,
-    elevation::{self, JAPAN, Routes},
-    files::{anchor_text, bake_file},
-    release::{Place, RELEASE, TOKYO, rich_rows, write_release},
-    server::{Reply, Request, Server},
-};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -27,8 +20,15 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use terrabake_devkit::{
+    case::Case,
+    elevation::{self, JAPAN, Routes},
+    files::{anchor_text, bake_file},
+    release::{Place, RELEASE, TOKYO, rich_rows, write_release},
+    server::{Reply, Request, Server},
+};
 
-const DEV: &str = env!("CARGO_BIN_EXE_citybake-dev");
+const DEV: &str = env!("CARGO_BIN_EXE_terrabake-dev");
 const DELAY: Duration = Duration::from_millis(250);
 
 /// Every file under a folder with its SHA-256, folders as `/`.
@@ -266,7 +266,7 @@ fn slow_bucket(root: PathBuf, slow: Arc<AtomicBool>) -> Result<Server> {
 fn killed_runs_leave_nothing() -> Result<()> {
     let c = Case::new()?;
     let slow = Arc::new(AtomicBool::new(false));
-    let repo = citybake_devkit::repo();
+    let repo = terrabake_devkit::repo();
     write_release(
         &c.path("bucket/bucket"),
         RELEASE,
@@ -350,7 +350,7 @@ fn killed_runs_leave_nothing() -> Result<()> {
         &slow,
     )?;
     // a world run from the same bucket, killed in its first piece's fetch
-    let world = citybake_devkit::world::world_file(
+    let world = terrabake_devkit::world::world_file(
         &repo,
         &c.path("world.toml"),
         &[

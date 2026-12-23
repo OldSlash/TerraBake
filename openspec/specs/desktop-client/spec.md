@@ -49,7 +49,7 @@ hold no GEOS library file.
 
 ### Requirement: Hidden check of the packaged client
 
-The packaged program SHALL pass its hidden check (`WorldMaps.exe --self-test`) from an
+The packaged program SHALL pass its hidden check (`TerraBake.exe --self-test`) from an
 unpacked copy of the archive, started from another working directory with no developer
 tool on the path, and SHALL leave no process behind.
 
@@ -58,7 +58,7 @@ tool on the path, and SHALL leave no process behind.
 - **WHEN** the archive is unpacked into an empty folder and its program is started with
   `--self-test` from another folder, with a path that holds only Windows' own folders
 - **THEN** it exits 0, its report gives the overview, the grid, the point preview and the
-  world modes as passed, and no `WorldMaps.exe` process remains
+  world modes as passed, and no `TerraBake.exe` process remains
 
 #### Scenario: A 3D scene in the check
 

@@ -6,23 +6,23 @@ members = ["devkit"]
 exclude = ["reader", "client"]
 
 [package]
-name = "citybake-native"
+name = "terrabake-native"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-default-run = "citybake"
+default-run = "terrabake"
 
 [lib]
-name = "citybake_native"
+name = "terrabake_native"
 path = "native/lib.rs"
 crate-type = ["cdylib", "rlib"]
 
 [[bin]]
-name = "citybake"
+name = "terrabake"
 path = "native/main.rs"
 
 [dependencies]
-worldmaps-reader = { path = "reader" }
+terrabake-reader = { path = "reader" }
 anyhow = "1"
 base64 = "0.22"
 chrono = "0.4"

@@ -4,19 +4,19 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace WorldMaps
+namespace TerraBake
 {
-    public static class CityBake
+    public static class Baker
     {
-        private const string Library = "citybake_native";
+        private const string Library = "terrabake_native";
         private const CallingConvention Abi = CallingConvention.Cdecl;
-        [DllImport(Library, CallingConvention = Abi)] private static extern uint cb_abi_version();
-        [DllImport(Library, CallingConvention = Abi)] private static extern ulong cb_start(byte[] args, UIntPtr length);
-        [DllImport(Library, CallingConvention = Abi)] private static extern int cb_poll(ulong job);
-        [DllImport(Library, CallingConvention = Abi)] private static extern int cb_cancel(ulong job);
-        [DllImport(Library, CallingConvention = Abi)] private static extern ulong cb_size(ulong job);
-        [DllImport(Library, CallingConvention = Abi)] private static extern UIntPtr cb_copy(ulong job, ulong offset, [Out] byte[] bytes, UIntPtr length);
-        [DllImport(Library, CallingConvention = Abi)] private static extern int cb_release(ulong job);
+        [DllImport(Library, CallingConvention = Abi)] private static extern uint tb_abi_version();
+        [DllImport(Library, CallingConvention = Abi)] private static extern ulong tb_start(byte[] args, UIntPtr length);
+        [DllImport(Library, CallingConvention = Abi)] private static extern int tb_poll(ulong job);
+        [DllImport(Library, CallingConvention = Abi)] private static extern int tb_cancel(ulong job);
+        [DllImport(Library, CallingConvention = Abi)] private static extern ulong tb_size(ulong job);
+        [DllImport(Library, CallingConvention = Abi)] private static extern UIntPtr tb_copy(ulong job, ulong offset, [Out] byte[] bytes, UIntPtr length);
+        [DllImport(Library, CallingConvention = Abi)] private static extern int tb_release(ulong job);
 
         public static Task<byte[]> LoadAsync(string path, CancellationToken token = default(CancellationToken))
         {
@@ -60,34 +60,34 @@ namespace WorldMaps
         public static async Task<byte[]> RunAsync(CancellationToken token, params string[] arguments)
         {
             token.ThrowIfCancellationRequested();
-            if (cb_abi_version() != 1) throw new NotSupportedException("CityBake ABI mismatch");
+            if (tb_abi_version() != 1) throw new NotSupportedException("TerraBake ABI mismatch");
             foreach (string arg in arguments)
                 if (string.IsNullOrEmpty(arg) || arg.Contains("\0")) throw new ArgumentException("Invalid argument");
             byte[] request = Encoding.UTF8.GetBytes(string.Join("\0", arguments));
-            ulong job = cb_start(request, (UIntPtr)request.Length);
-            if (job == 0) throw new InvalidOperationException("CityBake busy or request too large");
+            ulong job = tb_start(request, (UIntPtr)request.Length);
+            if (job == 0) throw new InvalidOperationException("TerraBake busy or request too large");
             try
             {
                 // Complete on a pool thread, including the potentially large map copy.
-                using (token.Register(() => cb_cancel(job)))
+                using (token.Register(() => tb_cancel(job)))
                 {
                     int state;
                     do
                     {
                         await Task.Delay(15).ConfigureAwait(false);
-                        state = cb_poll(job);
+                        state = tb_poll(job);
                     } while (state == 0);
                     if (state == 3) throw new OperationCanceledException(token);
-                    if (state < 0) throw new InvalidOperationException("Unknown CityBake handle");
-                    int n = checked((int)cb_size(job));
+                    if (state < 0) throw new InvalidOperationException("Unknown TerraBake handle");
+                    int n = checked((int)tb_size(job));
                     byte[] result = new byte[n];
-                    if (cb_copy(job, 0, result, (UIntPtr)n).ToUInt64() != (ulong)n)
-                        throw new InvalidOperationException("Incomplete CityBake result");
+                    if (tb_copy(job, 0, result, (UIntPtr)n).ToUInt64() != (ulong)n)
+                        throw new InvalidOperationException("Incomplete TerraBake result");
                     if (state != 1) throw new InvalidOperationException(Encoding.UTF8.GetString(result));
                     return result;
                 }
             }
-            finally { cb_release(job); }
+            finally { tb_release(job); }
         }
     }
 }

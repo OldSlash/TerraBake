@@ -71,7 +71,7 @@ export async function showMaps (params, state, act = {}) {
     entries.append(...shown.map(c => c.node))
     looks.hidden = !cards.length
     folders.open = !cards.length
-    if (!cards.length) entries.append(el('p', { id: 'empty' }, 'No maps in this folder yet. Bake one with ', el('code', { text: 'citybake bake <area>' }), ', or open another folder.'))
+    if (!cards.length) entries.append(el('p', { id: 'empty' }, 'No maps in this folder yet. Bake one with ', el('code', { text: 'terrabake bake <area>' }), ', or open another folder.'))
     looks.addEventListener('change', () => shown.forEach(c => c.link()))
     state.list = { folder, folders: list.folders, maps: list.maps.map(m => m.name), sets: list.maps.filter(m => m.kind === 'set').map(m => m.name) }
     state.state = 'list'
@@ -197,7 +197,7 @@ const absolute = (link, strip) => new URL(link, window.location.href).href + (st
 
 function store (mode, act) {
   return new Promise((resolve, reject) => {
-    const open = indexedDB.open('worldmaps', 1)
+    const open = indexedDB.open('terrabake', 1)
     open.onupgradeneeded = () => open.result.createObjectStore('pictures')
     open.onerror = () => reject(open.error)
     open.onsuccess = () => {
@@ -360,7 +360,7 @@ async function drawPicture (item, facts, views) {
 
 // ------------------------------------------------------------------ from a card to its map
 
-const OPENING = 'worldmaps.opening'
+const OPENING = 'terrabake.opening'
 
 // The picture of the card goes with the visitor: the next page has it before its first frame,
 // and the browser moves the one into the other.

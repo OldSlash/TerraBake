@@ -1,5 +1,5 @@
 [package]
-name = "worldmaps-client"
+name = "terrabake-client"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
@@ -10,7 +10,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 anyhow = "1"
-citybake-native = { path = ".." }
+terrabake-native = { path = ".." }
 clap = "4"
 tao = { version = "0.38", default-features = false, features = ["rwh_06"] }
 wry = { version = "0.58", default-features = false }

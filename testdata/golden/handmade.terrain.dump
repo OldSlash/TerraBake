@@ -58,7 +58,7 @@ header system.latitude_of_origin 50
 header system.longitude_of_origin 10
 header system.projection "transverse-mercator"
 header system.scale_factor 1
-header tool.name "citybake"
+header tool.name "terrabake"
 header tool.version "0.1.0"
 block 0 points 2 2 min -3 max 12 sum 30 crc32 886720710 sources 1:4
 block 1 points 1 2 min 0 max 15 sum 15 crc32 3154300357 sources 0:1 1:1

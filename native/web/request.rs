@@ -9,7 +9,7 @@ pub struct Client {
 pub fn client(connect: Duration, wait: Duration) -> Result<Client> {
     Ok(Client {
         http: reqwest::Client::builder()
-            .user_agent(concat!("citybake-native/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("terrabake-native/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(connect)
             .read_timeout(wait)
             .build()?,

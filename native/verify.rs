@@ -17,14 +17,14 @@ impl Verify {
         self,
         file: fs::File,
         cancel: &AtomicBool,
-    ) -> Result<worldmaps_reader::Selection> {
+    ) -> Result<terrabake_reader::Selection> {
         let mask = match self {
-            Self::Full => worldmaps_reader::ALL,
+            Self::Full => terrabake_reader::ALL,
             // Segments, water lines and walls carry cut identities.
             Self::Fast => (1 << 1) | (1 << 3) | (1 << 6),
             Self::Crc => 0,
         };
-        worldmaps_reader::verify_open_file(file, mask, cancel)
+        terrabake_reader::verify_open_file(file, mask, cancel)
     }
 
     pub(super) fn baked(

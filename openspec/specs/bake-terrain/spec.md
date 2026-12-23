@@ -9,7 +9,7 @@ credit of every height, a notice and a report.
 
 ### Requirement: Terrain bake from the newest terrain fetch
 
-`citybake bake-terrain <area>... | --all` SHALL read the newest folder under
+`terrabake bake-terrain <area>... | --all` SHALL read the newest folder under
 `data/raw/<area>/terrain/`, check every stored tile against the manifest's SHA-256, and
 write the area's terrain as "Terrain output of a set" and "Joined terrain file from the
 tiles" say. It SHALL read the anchors of the area's city files and SHALL not change a city
@@ -162,8 +162,8 @@ point.
 
 - **WHEN** an area's size is widened after its terrain was fetched, so that its east edge
   lies past the tiles the fetch asked for
-- **THEN** `citybake bake-terrain` exits with code 1, names the area and says to run
-  `citybake fetch-terrain` with `--force`, and writes nothing
+- **THEN** `terrabake bake-terrain` exits with code 1, names the area and says to run
+  `terrabake fetch-terrain` with `--force`, and writes nothing
 
 #### Scenario: Edge of the finest zoom
 
@@ -283,7 +283,7 @@ settings or tool version differ from this bake's, naming the field.
 
 ### Requirement: Joined terrain file from the tiles
 
-With `[output] join = true`, or with `citybake join` on a set that holds terrain tiles,
+With `[output] join = true`, or with `terrabake join` on a set that holds terrain tiles,
 the terrain SHALL be joined into `data/baked/<area>.terrain.parquet` with
 `<area>.terrain.NOTICE.txt` and `<area>.terrain.report.json`, from the baked tiles alone:
 each point once, from the tiles that hold it, and sources, credits and counts recomputed
@@ -309,7 +309,7 @@ refuse tiles of two strips with an error naming both, writing nothing.
 
 #### Scenario: Tiles of two strips
 
-- **WHEN** `citybake join` is asked to join terrain tiles of strips 139 and 140 into one
+- **WHEN** `terrabake join` is asked to join terrain tiles of strips 139 and 140 into one
   file
 - **THEN** the command exits with code 1, names both strips, and writes nothing
 
@@ -456,14 +456,14 @@ baked (source −1) when the join alone finds none.
 
 ### Requirement: Terrain bake needs the city files
 
-The terrain bake SHALL stop before writing, naming the area and `citybake bake`, when the
+The terrain bake SHALL stop before writing, naming the area and `terrabake bake`, when the
 area has neither its city tiles nor its joined city file in the output folder.
 
 #### Scenario: Terrain baked before the city
 
-- **WHEN** `citybake bake-terrain tokyo` runs on an output folder without Tokyo's city set or
+- **WHEN** `terrabake bake-terrain tokyo` runs on an output folder without Tokyo's city set or
   joined city file
-- **THEN** the command exits with code 1, names Tokyo and `citybake bake`, and writes nothing
+- **THEN** the command exits with code 1, names Tokyo and `terrabake bake`, and writes nothing
 
 ### Requirement: Spacing finer than the data warned
 
@@ -493,7 +493,7 @@ SHALL never stop the bake and SHALL not change a file the bake writes.
 
 When a source's tiles are coarser than `cell_m` and a Mapterhorn fetch made now with the
 current settings would ask for a finer zoom than the tiles hold, the warning and the report
-entry SHALL say so and name `citybake fetch-terrain <area> --force`; when the current
+entry SHALL say so and name `terrabake fetch-terrain <area> --force`; when the current
 settings set the zoom by hand and the rule would give a finer one, they SHALL say that the
 zoom is set by hand and name the rule's zoom.
 
@@ -502,7 +502,7 @@ zoom is set by hand and name the rule's zoom.
 - **WHEN** Boston, fetched with `cell_m` 5 m (zoom 15, pixel 1.77 m), is baked with
   `cell_m` 1 m and no `zoom`
 - **THEN** the warning names `us1lb` with the pixel 1.77 m and says that
-  `citybake fetch-terrain boston --force` would fetch zoom 16, and the terrain files are
+  `terrabake fetch-terrain boston --force` would fetch zoom 16, and the terrain files are
   written
 
 #### Scenario: Zoom set by hand

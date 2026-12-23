@@ -1,29 +1,29 @@
 {
   "files": {
-    "tiny-tokyo.NOTICE.txt": "a41cfac566a0812ed1d9403859f3b6c6baa96767744f395c597aeb74eb98bc03",
-    "tiny-tokyo.city.parquet": "c61c5a1dd14dca93644315aedffcca0ad48056dd207096e7a6046c927224b470",
+    "tiny-tokyo.NOTICE.txt": "0ebac9ae79eea0f0140c2d93c270d8f2d11aadf769d38116e9074624a3b15042",
+    "tiny-tokyo.city.parquet": "89f43784993b703efa5093ce008de925573bc49639bbe1de3417b9c17f79a71a",
     "tiny-tokyo.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
-    "tiny-tokyo.terrain.NOTICE.txt": "dd27eccc5eb6a20fcd73a0f12518121a10d76aafc7ccc0582f44c09d4e85c8d8",
-    "tiny-tokyo.terrain.parquet": "0eaa3afe8f0b70ab1c1bf533e73eb0b2109620d70b5fa6c9d1aca36adb21fd8d",
-    "tiny-tokyo/NOTICE.txt": "8ca216c22c651ab30e9e8601f3237bfeeb8261f16b0a7c1b17ef19abb34f868a",
-    "tiny-tokyo/set.json": "80ea242b854ebe661956d56df11d6688e6c1d7772db7551f3a3b529791290947",
-    "tiny-tokyo/terrain.NOTICE.txt": "c725a49d25d6247787218f8955d129374458970e68ff488ed23e0b2a340b11da",
-    "tiny-tokyo/tiles/-1_-1.city.parquet": "062ccefd09927a4bcf5e0ca3a64961df764afc76320e826129e1cb0419e433e5",
+    "tiny-tokyo.terrain.NOTICE.txt": "9ea138c8bfc0b1a3b43c92168950c3389423996f3cb376aa149fac62697845ef",
+    "tiny-tokyo.terrain.parquet": "fa9fc0caa723d76086d9fdfa7e3d47b3f603b80326ba47f7a8c1767faf65f4a7",
+    "tiny-tokyo/NOTICE.txt": "78699002066ebe06d7ec6ebf4a078632339c1c7f54c0e1f19634a1afea7c180b",
+    "tiny-tokyo/set.json": "58274a0dff8e0a8b2fabc864600572705df1c27acb7df5069091fb35f8f2fc40",
+    "tiny-tokyo/terrain.NOTICE.txt": "2ddc26f12b72ac79940eaaf3433ff9ba37f8db622e934416a2335ddd5c140abe",
+    "tiny-tokyo/tiles/-1_-1.city.parquet": "921aaf7e341300878a88945414b5f06eaf16c58dbc6fe912a98feac8d3c3d016",
     "tiny-tokyo/tiles/-1_-1.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
     "tiny-tokyo/tiles/-1_-1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "tiny-tokyo/tiles/-1_-1.terrain.parquet": "4944a5ac300bcd4826136c75e021589eaf7ab60786de30f8c0a77bb060ac4f80",
-    "tiny-tokyo/tiles/-1_0.city.parquet": "ea334425ce34f2a473c54d4f9b2dcda8293e23ccb7624b69bd11af496c390fc0",
+    "tiny-tokyo/tiles/-1_-1.terrain.parquet": "a16ab30b394f30e89119804797da36ed492a28d59e89051ea84e6bdbc23a129d",
+    "tiny-tokyo/tiles/-1_0.city.parquet": "443bcc45ae4fc12baacf8a7711f43b8ac95cda6ed58eb9044ba233bf4de7edbc",
     "tiny-tokyo/tiles/-1_0.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
     "tiny-tokyo/tiles/-1_0.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "tiny-tokyo/tiles/-1_0.terrain.parquet": "056eb3e54015134987283b92635895d41bc599b6fd168563a017c19772da4f51",
-    "tiny-tokyo/tiles/0_-1.city.parquet": "f98c186a6a05ffd497ee614ed2bd91036f2735149a06171928506e979cd8a1de",
+    "tiny-tokyo/tiles/-1_0.terrain.parquet": "52da9622ae2f637e608465bb817addefdc0545381caf0817a0aa997dc7156e94",
+    "tiny-tokyo/tiles/0_-1.city.parquet": "65309889a2cdadb0c4ad7f873fb3d0cc526f2bbcf0c79f7761f5aadc62650fde",
     "tiny-tokyo/tiles/0_-1.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
     "tiny-tokyo/tiles/0_-1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "tiny-tokyo/tiles/0_-1.terrain.parquet": "a55ec7ece5b5d8fed21bb02a885738ccc94bd0da576da033af6cdc50819da6e9",
-    "tiny-tokyo/tiles/0_0.city.parquet": "83fda3e4ba5a1b2a0c8fae47a28b14f0231cdd2856a7608a69cdabefde5ba352",
+    "tiny-tokyo/tiles/0_-1.terrain.parquet": "df2ab4f326ba5e6632121b5a229f9c5bf8797c846c438b0a66188cb3ad5f20dd",
+    "tiny-tokyo/tiles/0_0.city.parquet": "0d2efce16ff754218510d2bc5d7a7afb424aa91b54a3165e3b3da6bed41598ed",
     "tiny-tokyo/tiles/0_0.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
     "tiny-tokyo/tiles/0_0.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "tiny-tokyo/tiles/0_0.terrain.parquet": "2fc636d34d680e418fc2af510705f927e079673176f87ffb46bf1963dc9f416c"
+    "tiny-tokyo/tiles/0_0.terrain.parquet": "1b070304f27b0a46cf1fb7eeba6de67aaf92253148ec8d48726bbda166def162"
   },
   "reports": {
     "tiny-tokyo.report.json": {
@@ -157,15 +157,15 @@
       "sizes": {
         "bytes_per_building": null,
         "bytes_per_building_vertex": null,
-        "bytes_per_km2": 89050.0,
+        "bytes_per_km2": 89075.0,
         "bytes_per_line_vertex": null,
-        "file_bytes": 3562,
-        "header_bytes": 3562,
+        "file_bytes": 3563,
+        "header_bytes": 3563,
         "layers": {}
       },
       "sources": {},
       "tool": {
-        "name": "citybake-native",
+        "name": "terrabake-native",
         "version": "0.1.0"
       }
     },
@@ -178,9 +178,9 @@
         100.0
       ],
       "file": {
-        "bytes": 5233,
+        "bytes": 5234,
         "name": "tiny-tokyo.terrain.parquet",
-        "sha256": "0eaa3afe8f0b70ab1c1bf533e73eb0b2109620d70b5fa6c9d1aca36adb21fd8d"
+        "sha256": "fa9fc0caa723d76086d9fdfa7e3d47b3f603b80326ba47f7a8c1767faf65f4a7"
       },
       "finer_than_data": [],
       "from": {
@@ -842,23 +842,23 @@
       "sizes": {
         "bytes_per_building": null,
         "bytes_per_building_vertex": null,
-        "bytes_per_km2": 351550.0,
+        "bytes_per_km2": 351650.0,
         "bytes_per_line_vertex": null,
-        "file_bytes": 14062,
-        "header_bytes": 14062,
+        "file_bytes": 14066,
+        "header_bytes": 14066,
         "layers": {},
         "side_files_bytes": 2688,
         "tiles": {
           "count": 4,
-          "largest_bytes": 3523,
-          "median_bytes": 3515.5,
-          "smallest_bytes": 3508,
+          "largest_bytes": 3524,
+          "median_bytes": 3516.5,
+          "smallest_bytes": 3509,
           "without_features": 4
         }
       },
       "sources": {},
       "tool": {
-        "name": "citybake-native",
+        "name": "terrabake-native",
         "version": "0.1.0"
       }
     },
@@ -867,10 +867,10 @@
       "area": "tiny-tokyo",
       "borders_compared": 4,
       "bytes": {
-        "largest": 3611,
-        "median": 3268.5,
-        "smallest": 2926,
-        "total": 13074
+        "largest": 3612,
+        "median": 3269.5,
+        "smallest": 2927,
+        "total": 13078
       },
       "chunks": 1,
       "elevation_tiles": {
@@ -975,7 +975,7 @@
       "tiles": 4,
       "tiles_brought_up_to_date": 0,
       "tool": {
-        "name": "citybake-native",
+        "name": "terrabake-native",
         "version": "0.1.0"
       }
     }

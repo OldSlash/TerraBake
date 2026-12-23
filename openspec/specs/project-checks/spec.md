@@ -159,10 +159,10 @@ the reports' run figures aside; every other difference SHALL be listed with its 
 #### Scenario: Equal to the accepted bake
 
 - **WHEN** the staged baker bakes Tokyo's point set with terrain into a fresh folder
-- **THEN** `citybake-dev compare` against the accepted set finds no file that differs but by
+- **THEN** `terrabake-dev compare` against the accepted set finds no file that differs but by
   the reports' times and memory figures
 
 #### Scenario: Seams of the strips
 
 - **WHEN** the staged baker has baked the grid strips
-- **THEN** `citybake-dev seams` finds no failing border
+- **THEN** `terrabake-dev seams` finds no failing border

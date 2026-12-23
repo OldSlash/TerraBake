@@ -1,13 +1,13 @@
-# citybake for Windows x64
+# terrabake for Windows x64
 
 Extract the complete directory into a writable location. Keep both DLLs,
-`citybake_native.dll` and `duckdb.dll`, beside `citybake.exe`; the program
+`terrabake_native.dll` and `duckdb.dll`, beside `terrabake.exe`; the program
 loads no other library but Windows'. The viewer is local and the package
 includes no map data. A first download can transfer gigabytes.
 
 ## Use the panel
 
-From PowerShell in the extracted folder run `.\citybake.exe serve`.
+From PowerShell in the extracted folder run `.\terrabake.exe serve`.
 Visit [the local map](http://127.0.0.1:8000/viewer/index.html). Select an
 area, review the estimate and start the desired steps. Use Ctrl+C to close
 the server when all jobs have finished.
@@ -15,13 +15,13 @@ the server when all jobs have finished.
 ## Run a city and elevation job
 
 ```powershell
-.\citybake.exe fetch kamikochi
-.\citybake.exe inspect kamikochi
-.\citybake.exe bake kamikochi --ids
-.\citybake.exe fetch-terrain kamikochi
-.\citybake.exe bake-terrain kamikochi
-.\citybake.exe join kamikochi
-.\citybake.exe stats data/baked/kamikochi.city.parquet
+.\terrabake.exe fetch kamikochi
+.\terrabake.exe inspect kamikochi
+.\terrabake.exe bake kamikochi --ids
+.\terrabake.exe fetch-terrain kamikochi
+.\terrabake.exe bake-terrain kamikochi
+.\terrabake.exe join kamikochi
+.\terrabake.exe stats data/baked/kamikochi.city.parquet
 ```
 
 See `areas` and the TOML files for settings. Run `fetch-basemap` for
@@ -56,9 +56,9 @@ tiles that carry them.
 ## Plan a region
 
 ```powershell
-.\citybake.exe world plan valley --box "137.63,36.25,137.65,36.27"
-.\citybake.exe world run valley --pieces 1
-.\citybake.exe world run valley
+.\terrabake.exe world plan valley --box "137.63,36.25,137.65,36.27"
+.\terrabake.exe world run valley --pieces 1
+.\terrabake.exe world run valley
 ```
 
 Review `data/world/plans/valley/plan.json` before running. Omitting the
@@ -71,8 +71,8 @@ Run one of these commands after baking the complete selection. Keep the
 individual city tiles and their source and optional field files.
 
 ```powershell
-.\citybake.exe publish releases alps-01 --area kamikochi
-.\citybake.exe publish releases valley-01 --plan valley
+.\terrabake.exe publish releases alps-01 --area kamikochi
+.\terrabake.exe publish releases valley-01 --plan valley
 ```
 
 For an area, use the same `--settings` and `--areas-dir` as the bake.
@@ -85,13 +85,13 @@ place while clients still use them.
 
 ## Integrate the plugin
 
-Copy both DLLs, `citybake_native.dll` and `duckdb.dll`, into
-`Assets/Plugins/x86_64` and include `CityBake.cs` in the game. Deploy settings
+Copy both DLLs, `terrabake_native.dll` and `duckdb.dll`, into
+`Assets/Plugins/x86_64` and include `Baker.cs` in the game. Deploy settings
 and areas into a writable application directory.
-Pass absolute paths for files and data. Use `WorldMaps.CityBake.FetchAsync`,
+Pass absolute paths for files and data. Use `TerraBake.Baker.FetchAsync`,
 `BakeAsync`, `LoadAsync`, `WorldAsync` and `PublishAsync` with a cancellation token.
 `CommandAsync` accepts a command name followed by the token and arguments.
 `RunAsync` accepts the token and complete argument list and returns bytes.
 Load one tile at a time to limit managed memory. The C ABI is documented in
-`citybake.h`. Cancel and await outstanding jobs before unloading the DLL.
+`terrabake.h`. Cancel and await outstanding jobs before unloading the DLL.
 The plugin targets Windows x64. Validate it in your Unity player build.

@@ -146,7 +146,7 @@ SHALL replace these city files only; terrain files in the folder SHALL stay.
 
 #### Scenario: Tokyo baked
 
-- **WHEN** `citybake bake tokyo` is run with the shipped settings
+- **WHEN** `terrabake bake tokyo` is run with the shipped settings
 - **THEN** `data/baked/tokyo/tiles/` holds 100 city files and 100 side files, named from
   `-5_-5` to `4_4`, and `data/baked/tokyo/` holds `set.json`, the notice and the report
 
@@ -200,13 +200,13 @@ behind; no bake SHALL remove a file of another part.
 ### Requirement: Size warning
 
 Before any network access of a fetch and before a bake reads any raw row, the command SHALL
-print to standard error, for each area, one line `citybake: warning:` with the area's km²,
+print to standard error, for each area, one line `terrabake: warning:` with the area's km²,
 the tiles and chunks, the workers, the estimated peak memory and time of the bake, and the
 distortion at the farthest edge, and SHALL then continue. No area SHALL be refused for its size.
 
 #### Scenario: Warning for Tokyo
 
-- **WHEN** `citybake bake tokyo` runs with the shipped settings on a machine with four
+- **WHEN** `terrabake bake tokyo` runs with the shipped settings on a machine with four
   processors or more
 - **THEN** standard error holds a warning with 100.0 km², 100 tiles in 4 chunks, 4 workers,
   about 0.53 GB and about 5 s, both marked as estimates, and 0.03 cm per km at 5.0 km from
@@ -325,7 +325,7 @@ SHALL give after each chunk the raw rows and whole features kept waiting.
 
 ### Requirement: Chunks in parallel processes
 
-`citybake bake` SHALL bake up to N chunks at once and SHALL take their results in baking order,
+`terrabake bake` SHALL bake up to N chunks at once and SHALL take their results in baking order,
 N being the value of `--workers`, else `[run] workers` of the bake settings, else 4; without the
 flag N SHALL NOT exceed the number of processors the system reports. The number of workers SHALL
 NOT change any byte of any file the bake writes but the report's run figures.

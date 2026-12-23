@@ -1000,7 +1000,7 @@ mod tests {
     #[test]
     #[ignore = "reads the public Overture catalogue and a remote Parquet footer"]
     fn public_release() -> Result<()> {
-        let args = Args::try_parse_from(["citybake", "fetch", "kamikochi"])?;
+        let args = Args::try_parse_from(["terrabake", "fetch", "kamikochi"])?;
         let cancel = AtomicBool::new(false);
         let mut web = Web::new(&args, &cancel)?;
         web.cfg.retries.client_attempts = 2;
@@ -1025,7 +1025,7 @@ mod tests {
     }
     #[test]
     fn bucket_address_in_the_region_of_the_settings() -> Result<()> {
-        let args = Args::try_parse_from(["citybake", "fetch", "kamikochi"])?;
+        let args = Args::try_parse_from(["terrabake", "fetch", "kamikochi"])?;
         let shipped = settings::fetch(json!({}))?;
         assert_eq!(shipped.download.region, "us-west-2");
         let at = |region: &str| address(&args.source, region);

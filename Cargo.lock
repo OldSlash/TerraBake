@@ -296,73 +296,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e4de3bc4ea267985becf712dc6d9eed8b04c953b3fcfb339ebc87acd9804901"
 
 [[package]]
-name = "citybake-devkit"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "arrow-array",
- "arrow-buffer",
- "arrow-schema",
- "bytes",
- "citybake-native",
- "clap",
- "crc32fast",
- "flate2",
- "geo",
- "geographiclib-rs",
- "i_overlay",
- "image-webp",
- "parquet",
- "png",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "thrift",
- "tiny_http",
- "toml",
- "worldmaps-reader",
- "zstd 0.13.6",
-]
-
-[[package]]
-name = "citybake-native"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "arrow-array",
- "arrow-schema",
- "arrow-select",
- "base64 0.22.1",
- "bytes",
- "chrono",
- "clap",
- "crc32fast",
- "flate2",
- "fs2",
- "geo",
- "geographiclib-rs",
- "i_overlay",
- "image-webp",
- "parquet",
- "png",
- "quick-xml",
- "rayon",
- "reqwest",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "thrift",
- "tiny_http",
- "tokio",
- "toml",
- "url",
- "worldmaps-reader",
- "zmij",
-]
-
-[[package]]
 name = "clap"
 version = "4.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1647,6 +1580,86 @@ dependencies = [
 ]
 
 [[package]]
+name = "terrabake-devkit"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "arrow-array",
+ "arrow-buffer",
+ "arrow-schema",
+ "bytes",
+ "clap",
+ "crc32fast",
+ "flate2",
+ "geo",
+ "geographiclib-rs",
+ "i_overlay",
+ "image-webp",
+ "parquet",
+ "png",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "terrabake-native",
+ "terrabake-reader",
+ "thrift",
+ "tiny_http",
+ "toml",
+ "zstd 0.13.6",
+]
+
+[[package]]
+name = "terrabake-native"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "arrow-array",
+ "arrow-schema",
+ "arrow-select",
+ "base64 0.22.1",
+ "bytes",
+ "chrono",
+ "clap",
+ "crc32fast",
+ "flate2",
+ "fs2",
+ "geo",
+ "geographiclib-rs",
+ "i_overlay",
+ "image-webp",
+ "parquet",
+ "png",
+ "quick-xml",
+ "rayon",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "terrabake-reader",
+ "thrift",
+ "tiny_http",
+ "tokio",
+ "toml",
+ "url",
+ "zmij",
+]
+
+[[package]]
+name = "terrabake-reader"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "arrow-array",
+ "arrow-schema",
+ "bytes",
+ "crc32fast",
+ "parquet",
+ "serde_json",
+]
+
+[[package]]
 name = "thiserror"
 version = "2.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2098,19 +2111,6 @@ name = "winnow"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
-
-[[package]]
-name = "worldmaps-reader"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "arrow-array",
- "arrow-schema",
- "bytes",
- "crc32fast",
- "parquet",
- "serde_json",
-]
 
 [[package]]
 name = "zerocopy"
