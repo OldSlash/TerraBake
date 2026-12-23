@@ -332,6 +332,7 @@ dependencies = [
  "anyhow",
  "arrow-array",
  "arrow-schema",
+ "arrow-select",
  "base64 0.22.1",
  "bytes",
  "chrono",

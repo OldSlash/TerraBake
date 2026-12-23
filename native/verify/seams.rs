@@ -37,7 +37,7 @@ impl Chain {
 
 type Meeting = (i8, u64, Q, u8);
 
-pub(super) struct Strip {
+pub(crate) struct Strip {
     present: BTreeSet<Q>,
     edge: i32,
     unit: f64,
@@ -47,7 +47,7 @@ pub(super) struct Strip {
 }
 
 impl Strip {
-    pub(super) fn new(grid: &Grid, tiles: &[Q]) -> Self {
+    pub(crate) fn new(grid: &Grid, tiles: &[Q]) -> Self {
         Self {
             present: tiles.iter().copied().collect(),
             edge: grid.n,
@@ -80,7 +80,7 @@ impl Strip {
         Ok((open, last))
     }
 
-    pub(super) fn add(&mut self, tile: Q, h: &Value, rows: Vec<Row>) -> Result<()> {
+    pub(crate) fn add(&mut self, tile: Q, h: &Value, rows: Vec<Row>) -> Result<()> {
         if let Some(prev) = self.row.replace(tile[1])
             && prev != tile[1]
         {
@@ -202,7 +202,7 @@ impl Strip {
         Ok(())
     }
 
-    pub(super) fn finish(mut self) -> Result<()> {
+    pub(crate) fn finish(mut self) -> Result<()> {
         self.flush(i32::MAX)
     }
 }

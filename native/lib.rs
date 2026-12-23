@@ -1,4 +1,7 @@
 //! Native city and terrain baking for the CLI and Unity.
+// The browser build leaves commands out (`browser::offered`), and with them the use of code they
+// share with the others.
+#![cfg_attr(target_arch = "wasm32", allow(dead_code, unused_imports))]
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -53,27 +56,40 @@ mod report;
 
 mod acquire;
 mod analysis;
+#[cfg(target_arch = "wasm32")]
+mod browser;
+#[cfg(not(target_arch = "wasm32"))]
 mod db;
 mod elevation;
 mod estimate;
+#[cfg(not(target_arch = "wasm32"))]
 mod ffi;
+#[cfg(not(target_arch = "wasm32"))]
 mod figures;
 mod join;
+#[cfg(any(target_arch = "wasm32", test))]
+mod ordered;
+#[cfg(not(target_arch = "wasm32"))]
 mod panel;
 mod pipeline;
+#[cfg(not(target_arch = "wasm32"))]
 mod publish;
 mod settings;
 mod terrain;
+mod verify;
 mod web;
+#[cfg(not(target_arch = "wasm32"))]
 mod world;
 use clap::{CommandFactory, FromArgMatches, Parser, error::ErrorKind, parser::ValueSource};
 
+#[cfg(not(target_arch = "wasm32"))]
 pub use panel::DesktopPanel;
 
 /// What the repository's developer kit (`devkit/`) uses of the baker's insides to write test
 /// fixtures and check baked files: the file encoder, the canonical JSON and the projection.
 /// Not a stable interface.
 #[doc(hidden)]
+#[cfg(not(target_arch = "wasm32"))]
 pub mod dev {
     pub use crate::canonical::{float, header as canonical_header, set as canonical_set};
     pub use crate::codec::{
@@ -134,7 +150,7 @@ pub struct Args {
     skip_credit_check: bool,
     /// City verification depth for bake, world run or publish. Defaults to full.
     #[arg(long, value_enum)]
-    verify: Option<publish::Verify>,
+    verify: Option<verify::Verify>,
     #[arg(long)]
     settings: Option<PathBuf>,
     #[arg(long)]
@@ -153,6 +169,9 @@ pub struct Args {
     trace_memory: bool,
     #[arg(long)]
     force: bool,
+    /// Print the bytes and row groups a fetch with --force would download, and fetch nothing.
+    #[arg(long)]
+    size_only: bool,
     /// Include debug diagnostics. Set RUST_BACKTRACE=1 for backtraces.
     #[arg(long, global = true)]
     pub debug: bool,
@@ -211,6 +230,7 @@ const READS: [(&str, &[&str]); 15] = [
             "--catalog",
             "--margin",
             "--force",
+            "--size-only",
             "--workers",
         ],
     ),
@@ -464,13 +484,24 @@ fn workers_in_range(n: usize) -> bool {
     (1..=64).contains(&n)
 }
 /// How many chunks a bake takes at once: the flag as given, else `[run] workers` of the
-/// settings, at most one per processor the system reports.
+/// settings, at most one per processor the system reports. The browser build has one thread:
+/// more chunks would take more memory and no less time.
 fn bake_workers(flag: Option<usize>, s: &settings::Bake) -> usize {
     flag.unwrap_or_else(|| {
+        if cfg!(target_arch = "wasm32") {
+            return 1;
+        }
         let set = s.run.workers;
         std::thread::available_parallelism().map_or(set, |n| set.min(n.get()))
     })
 }
+/// `n` threads for one step's work.
+#[cfg(not(target_arch = "wasm32"))]
+fn pool(n: usize) -> Result<rayon::ThreadPool> {
+    Ok(rayon::ThreadPoolBuilder::new().num_threads(n).build()?)
+}
+#[cfg(target_arch = "wasm32")]
+use browser::pool;
 fn read_toml(path: &Path) -> Result<Value> {
     toml::from_str(&fs::read_to_string(path).with_context(|| path.display().to_string())?)
         .with_context(|| path.display().to_string())
@@ -500,25 +531,13 @@ pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
         args.workers.is_none_or(workers_in_range),
         "workers must be in 1..64"
     );
-    if args.command == "publish" {
-        check(cancel)?;
-        return publish::run(args, cancel).and_then(output);
-    }
-    if args.command == "load" {
-        ensure!(args.areas.len() == 1, "load expects one file");
-        check(cancel)?;
-        let data = fs::read(&args.areas[0])?;
-        let data = bytes::Bytes::from(data);
-        let (h, reader) = codec::inspect(data.clone())?;
-        // A city file is decoded whole, so that a load refuses what a full read refuses.
-        if h["format"] == "citymap" {
-            codec::rows(&h, reader, |_, _, _| check(cancel))?;
-        }
-        check(cancel)?;
-        return Ok(data.into());
-    }
     check(cancel)?;
+    #[cfg(target_arch = "wasm32")]
+    browser::offered(&args.command)?;
+    #[cfg(not(target_arch = "wasm32"))]
     match args.command.as_str() {
+        "publish" => return publish::run(args, cancel).and_then(output),
+        "load" => return load(args, cancel),
         "serve" => return panel::serve(args, cancel),
         "stats" | "dump" => return analysis::file(args, cancel),
         "fetch-basemap" => return web::basemap(args, cancel).and_then(output),
@@ -539,6 +558,7 @@ pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
     for name in &areas {
         safe_key(name)?;
     }
+    #[cfg(not(target_arch = "wasm32"))]
     if args.command == "inspect" {
         return output(Value::Array(
             areas
@@ -555,16 +575,19 @@ pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
             let area = areas::load(&args.areas_path().join(format!("{name}.toml")))?;
             estimate::warn(name, &area, &s, workers)?;
         }
-        return acquire::fetch(args, &s, &areas, cancel).and_then(output);
+        let step = if args.size_only {
+            acquire::sizes
+        } else {
+            acquire::fetch
+        };
+        return step(args, &s, &areas, cancel).and_then(output);
     }
     let workers = if args.command == "bake" {
         bake_workers(args.workers, &s)
     } else {
         args.threads()
     };
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(workers)
-        .build()?;
+    let pool = pool(workers)?;
     let mut reports = vec![];
     for name in areas {
         check(cancel)?;
@@ -593,6 +616,18 @@ pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
     Ok(serde_json::to_vec(&reports)?)
 }
 
+fn load(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
+    ensure!(args.areas.len() == 1, "load expects one file");
+    let data = fs::read(&args.areas[0])?;
+    let data = bytes::Bytes::from(data);
+    let (h, reader) = codec::inspect(data.clone())?;
+    // A city file is decoded whole, so that a load refuses what a full read refuses.
+    if h["format"] == "citymap" {
+        codec::rows(&h, reader, |_, _, _| check(cancel))?;
+    }
+    check(cancel)?;
+    Ok(data.into())
+}
 fn output(v: Value) -> Result<Vec<u8>> {
     Ok(serde_json::to_vec(&v)?)
 }

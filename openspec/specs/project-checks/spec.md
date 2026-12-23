@@ -51,9 +51,9 @@ only when the owner asks for it.
 ### Requirement: Dependency licences stay within the allowed list
 
 A check SHALL read the licence of every crate the Windows builds of the workspace, the
-reader and the desktop client use at run time, and fail, naming the crate and its licence,
-when no choice the licence offers is one of MIT, MIT-CMU, Apache-2.0, BSD-2-Clause,
-BSD-3-Clause, 0BSD, ISC, Zlib, CC0-1.0 or PSF-2.0.
+reader and the desktop client and the browser build of the baker use at run time, and fail,
+naming the crate and its licence, when no choice the licence offers is one of MIT, MIT-CMU,
+Apache-2.0, BSD-2-Clause, BSD-3-Clause, 0BSD, ISC, Zlib, CC0-1.0 or PSF-2.0.
 
 #### Scenario: A copyleft package is caught
 
@@ -69,6 +69,11 @@ BSD-3-Clause, 0BSD, ISC, Zlib, CC0-1.0 or PSF-2.0.
 
 - **WHEN** the licence check reads the `png` crate's licence, MIT OR Apache-2.0
 - **THEN** the check passes for it
+
+#### Scenario: A crate only the browser build uses
+
+- **WHEN** a crate that only the browser build uses carries a licence outside the list
+- **THEN** the check fails and names the crate, without the tools of the browser build installed
 
 ### Requirement: Viewer tests are part of the checks
 

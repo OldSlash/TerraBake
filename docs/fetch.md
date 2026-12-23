@@ -34,11 +34,12 @@ these files is in [bake.md](bake.md).
   a time and appended unchanged, in release order, to a local work file of the type with the
   schema and key-value metadata of the type's first file, so that no nested column is decoded
   and a type is never held in memory whole. Then DuckDB runs the type's SQL file
-  (`resources/sql/fetch_<type>.sql`) over that work file once per area: the box filter on all
+  (`resources/sql/fetch_<type>.sql`; `Statements` of `native/db.rs`) over that work file once per area: the box filter on all
   four sides of `bbox`, the geometry as plain WKB (`ST_AsWKB`, in DuckDB's core; no spatial
   extension), a JSON text copy of each nested column the bake reads, the rows ordered by
   place and then id, written with `COPY` in row groups of 16 384 rows (`ROW_GROUP_SIZE` of
-  the `COPY` in `native/acquire.rs`), zstd. The work file is removed after the type. DuckDB sorts beyond memory in its spill
+  the `COPY` in `native/db.rs`), zstd. The browser build does this second step in Rust
+  ([browser-bake.md](browser-bake.md)). The work file is removed after the type. DuckDB sorts beyond memory in its spill
   folder.
 - **Files left out by the catalogue's boxes** (`file_boxes`). The footers of a whole release
   take much more than those of the files an area needs: 872.8 MB in 961 files for the ten
@@ -121,6 +122,18 @@ these files is in [bake.md](bake.md).
   a second fetch of the area stops naming the release folder. Its shared scan and DuckDB's spill
   files go into `.work/` inside the first area's partial folder and are removed before the
   folder is renamed.
+- **The size before the download** (`sizes`). `citybake fetch <area>... --size-only`, with the
+  other flags of the fetch, prints as JSON the release and, per type and in all, the bytes and
+  the row groups that a fetch with `--force` would ask for:
+  `{"areas":[…],"release":"…","total":{"bytes":…,"row_groups":…},"types":{"building":{"bytes":…,"row_groups":…},…}}`.
+  It runs the first step above (`scan`) as far as the choice of the row groups, for all areas
+  at once as the fetch does, and stops there: no row group is asked for and nothing is written
+  under `data/raw/`. The size is not free: the footers of the files near the areas are read,
+  about 16 MB for a small area (19 footers, 16.2 MB, measured for 8 × 8 km around Lake Bled).
+  They stay in the footer cache, so that the fetch after it reads none of them again. The
+  bytes are those of the ranges, from the first column of a row group to its last; the repeated
+  part of a request that fails comes on top. The elevation tiles of `fetch-terrain` are not
+  counted.
 - **A broken fetch is continued.** A type written whole stays in the partial folder when the
   fetch then fails, is cancelled or is killed. `.fetch/` in the partial folder records it:
   `fetch.json`, written first, says what the fetch is for (release, source, box, region, the

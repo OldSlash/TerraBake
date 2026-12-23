@@ -140,6 +140,11 @@ author, and the Apache-2.0 text, one of the two licences they offer, for `i_over
 `tools/get-native-deps.ps1` from DuckDB's source at tag `v2.0.1`, each checked by SHA-256,
 and staged into `licenses/duckdb/`, one folder per component; `licences.toml` names them.
 
+The same crate also builds for a browser, as one WebAssembly module, with
+`tools/get-browser-deps.ps1` and `tools/build-browser.ps1` ([browser-bake.md](browser-bake.md)).
+Nothing of it is needed for the builds above, and what serves only the module is chosen by its
+target and not compiled into them.
+
 The environment script puts Cargo, MSVC (with `dumpbin`) and the native libraries on the
 session path. It changes no global environment variables. The staging script uses Cargo's
 local cache.
@@ -545,6 +550,8 @@ synthetic Natural Earth outline. The tests:
 - `geometry`: what the baker relies on of `i_overlay` and `geo`, probed on small shapes:
   the fill rules, coordinates near 2^29 units, collinear and touching edges, `Relate`,
   `Covers`, `Buffer` and `Simplify`.
+- the unit tests of `native/ordered`: the order of the fetched rows that the browser build
+  makes in Rust against DuckDB's, on synthetic files of the ten types.
 - `stops`, `network`, `process`, `runs`, `numbers`, `conformance`, `tools`, `expected`:
   refusals with their whole messages, fetches against a local HTTP server, runs killed while
   they write, the C ABI and the reader's jobs, world resume, publication, the panel, the

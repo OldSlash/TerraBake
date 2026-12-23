@@ -91,6 +91,11 @@ DuckDB; the geometry runs on the Rust crates `geo` and `i_overlay`, and the Parq
 written with the Rust crate `parquet`. The Rust code links the C runtime statically.
 The Rust build embeds the project SQL and attribution data from
 `resources/`.
+The same crate builds as one WebAssembly module with which a page fetches, bakes and joins an
+area on its visitor's computer, to the same baked files. There the page answers the network
+calls and holds the files, the fetch orders its rows in Rust instead of DuckDB, and the
+server, the inspection, the world plans and the publication are left out. What serves only
+that build is not compiled into the program or the plugin. [browser-bake.md](browser-bake.md).
 The crate `devkit/`, in one workspace with the baker, generates the inputs of the
 native tests, holds the bake cases with their recorded outputs and builds the
 developer program `citybake-dev`, which the package does not hold.
@@ -98,7 +103,7 @@ developer program `citybake-dev`, which the package does not hold.
 | Part | Is | Depends on |
 |---|---|---|
 | `reader/` | the city and terrain file formats, read: layouts, checks, selective reads, snapshots | the Parquet and Arrow crates |
-| `native/` | the bake and the program `citybake`: fetch, projection, geometry, heights, tiles, layers, figures, join, terrain, world, publication, the bake server | `reader/`, `geo` and `i_overlay`, the Parquet and Arrow crates, DuckDB |
+| `native/` | the bake and the program `citybake`: fetch, projection, geometry, heights, tiles, layers, figures, join, terrain, world, publication, the bake server; the browser build | `reader/`, `geo` and `i_overlay`, the Parquet and Arrow crates, DuckDB (not in the browser build) |
 | `devkit/` | synthetic inputs, bake cases, tests, `citybake-dev` | `native/`, `reader/` |
 | `viewer/` | a static page that imports nothing from the crates, has no build step, and has its own reader of both file kinds | libraries copied into `viewer/vendor/` |
 
@@ -110,6 +115,7 @@ The modules of each crate and their public functions are in [packages.md](packag
 |---|---|
 | Crates, modules, library functions, extension points | [packages.md](packages.md) |
 | Native workflow, C ABI and Unity | [native.md](native.md) |
+| The bake as a module for a page | [browser-bake.md](browser-bake.md) |
 | Areas, raw data, tile sets, strips, `set.json` and side files on disk | [data-layout.md](data-layout.md) |
 | The city file: layers, columns, tile files, line pieces, ground anchors | [city-file.md](city-file.md) |
 | The terrain file and terrain tile files | [terrain-file.md](terrain-file.md) |

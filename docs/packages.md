@@ -34,7 +34,9 @@ client depends on the baker; nothing depends on `devkit`.
   program's command line and the plugin's C interface.
 - Depends on: `worldmaps-reader`; the crates `geo` and `i_overlay` (the geometry),
   DuckDB (the fetch, through its C interface), the `parquet` crate (the writer), the Rust
-  crates of `Cargo.toml`.
+  crates of `Cargo.toml`. The browser build has no DuckDB and none of the crates of the
+  network, the server and the file locks, which `Cargo.toml` lists for the other targets alone;
+  it takes `arrow-select`, which the tests take too.
 - Modules, by step:
   - shared: `model` (rows, parts and roads, the credit table `CREDITS` read from
     `resources/attribution.toml`, the class table), `codec` (the writer's side of the file
@@ -47,8 +49,10 @@ client depends on the baker; nothing depends on `devkit`.
     GeoJSON, their validity, repair, and the overlays: in integers on the unit grid, in
     floating point elsewhere);
   - fetch and inspection: `acquire` (the Overture catalogue, the choice of source files by
-    its boxes and the ten types a fetch can take, with the SQL of `resources/sql/`), `db` (the DuckDB adapter), `web` (HTTP retries
-    and the publication of a complete download folder), `analysis` (the
+    its boxes and the ten types a fetch can take, with the SQL of `resources/sql/`), `db` (the DuckDB adapter, and
+    `Statements`, which runs a type's SQL over the work file), `web` (HTTP retries
+    and the publication of a complete download folder, with the request itself in
+    `web/request` and the base map in `web/basemap`), `analysis` (the
     inspection, the canonical dump and the size figures), `figures` (the inspection's
     measures);
   - bake: `raw` (the fetched rows a chunk reads, and each layer's rules of what it takes
@@ -58,7 +62,8 @@ client depends on the baker; nothing depends on `devkit`.
     `extras` (the optional fields joined to the written rows), `pipeline` (the bake of an
     area by chunks: the partial folder, the tiles' headers, `set.json`, the strip folders),
     `estimate` (the size warning: the memory and the time of a bake by its chunks and
-    workers), `report` (the figures of a set and its report);
+    workers), `verify` (the check of the written tiles at a chosen depth, for a bake and a
+    publication), `report` (the figures of a set and its report);
   - after the bake: `join` (the tiles of a set or strip joined into one file),
     `elevation` (the elevation providers, the PMTiles index, the terrain fetch),
     `terrain` (terrain tiles sampled from the elevation tiles: `decode` for the pixels of an
@@ -70,7 +75,12 @@ client depends on the baker; nothing depends on `devkit`.
   - front ends: `panel` (the local server, the static files and the bake API: `config`
     for the settings description and presets, `jobs` for the runs, `preview` for the check
     of a run, `world_grid` for the world selection), `ffi` (the C interface of the plugin,
-    [citybake.h](../native/citybake.h)).
+    [citybake.h](../native/citybake.h));
+  - the browser build ([browser-bake.md](browser-bake.md)): `browser` (the page's functions, the
+    commands offered, a file read through one handle, the caller's thread in the place of a
+    pool), `web/page` (a request through the page, in the place of `web/request`) and `ordered`
+    (`Statements` without DuckDB, also compiled for the tests, which compare both). It has no
+    `db`, `figures`, `panel`, `world`, `publish`, `ffi`, base map or inspection.
 - Public functions: `Args` (the command line, parsed with `clap`) and
   `run(args, cancel) -> Result<Vec<u8>>` (one command run in the calling process, its
   standard output returned); `read_city(bytes)` (the header and the rows of a city file);
@@ -132,7 +142,7 @@ client depends on the baker; nothing depends on `devkit`.
   - `citybake dump <file>`: the canonical dump. `citybake load <file>`: the file decoded
     whole, its bytes written out.
   - `citybake fetch <area>... | --all [--release VERSION] [--source PATH_OR_URL] [--catalog
-    URL] [--force] [--settings fetch.toml] [--bake-settings bake.toml] [--margin M]
+    URL] [--force] [--size-only] [--settings fetch.toml] [--bake-settings bake.toml] [--margin M]
     [--workers N] [--areas-dir DIR] [--data-dir DIR]`: reads the current release id from
     Overture's STAC catalogue (`--catalog`, by default Overture's; `latest`) unless
     `--release` names one, then fetches the seven types the bake reads (building, segment,
@@ -143,7 +153,8 @@ client depends on the baker; nothing depends on `devkit`.
     `data/raw/<area>/<release>/`; the size warning of each area's bake goes to standard error
     before the first request;
     `--force` fetches every type again, over a complete fetch of the same release too; without
-    it a fetch goes on from the types a broken one finished. From a remote source
+    it a fetch goes on from the types a broken one finished; `--size-only` fetches nothing and
+    prints the bytes and row groups of each type instead. From a remote source
     it reads the footers of the files near the areas only, by the boxes of the type's
     collection beside `--catalog` ([fetch.md](fetch.md)).
   - `citybake inspect <area>... | --all [--workers N] [--areas-dir DIR] [--data-dir DIR]`:
@@ -213,6 +224,9 @@ The window of `WorldMaps.exe` around the panel of the baker ([native.md](native.
 - **A field of a layer:** a column in the writer's codec, declared in both readers and the
   spec; older readers skip it.
 - **An output:** written by `pipeline` next to the city file.
+- **A raw column the bake reads:** its name in `columns` of `raw` or `extras`; the browser
+  build's fetch takes its columns from there, and the tests of `ordered` need it in their
+  synthetic files.
 - **A fetched type:** an entry in `TYPES` of `acquire` and its
   `resources/sql/fetch_<type>.sql`; for a type fetched only on request also its name in
   `OPTIONAL` and in the choices of `fetch.types.extra` in `native/panel_schema.json`. A type

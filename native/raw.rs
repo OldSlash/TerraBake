@@ -19,6 +19,17 @@ use settings::{Bake, Forest};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
+/// A Parquet file as the crate's reader takes it: the reader asks for further handles of the
+/// file, one for every part it reads.
+#[cfg(not(target_arch = "wasm32"))]
+pub type Handle = fs::File;
+#[cfg(target_arch = "wasm32")]
+pub use browser::Handle;
+/// Open a raw file, or a side file of a tile, for the crate's reader.
+pub fn open(path: &Path) -> std::io::Result<Handle> {
+    Handle::open(path)
+}
+
 pub fn latest(root: &Path) -> Result<(PathBuf, Value)> {
     let mut best = None;
     for entry in fs::read_dir(root).with_context(|| format!("fetch {} first", root.display()))? {
@@ -188,7 +199,7 @@ fn markings_value(b: &RecordBatch, i: usize) -> String {
 }
 /// Whether the bake reads a raw column `name` of Arrow type `t`; a column of another type
 /// would read as empty.
-fn readable(name: &str, t: &arrow_schema::DataType) -> bool {
+pub fn readable(name: &str, t: &arrow_schema::DataType) -> bool {
     use arrow_schema::DataType as D;
     let fields_are = |f: &arrow_schema::Fields, want: &[(&str, D)]| {
         want.iter()
@@ -996,6 +1007,43 @@ fn box_filter(schema: &SchemaDescriptor, [w, south, e, north]: acquire::Box4) ->
     let predicate = ArrowPredicateFn::new(ProjectionMask::leaves(schema, sides), meets);
     RowFilter::new(vec![Box::new(predicate)])
 }
+/// The columns the bake of `layers` reads of a raw file of the type `ty`.
+pub fn columns(ty: &str, layers: &[i8]) -> Vec<&'static str> {
+    let mut names = vec!["geometry_wkb", "id", "subtype", "sources", "bbox"];
+    if ty != "land_cover" {
+        names.push("class");
+    }
+    match ty {
+        "building" => names.extend([
+            "height",
+            "num_floors",
+            "min_height",
+            "has_parts",
+            "is_underground",
+        ]),
+        "segment" => names.extend([
+            "subclass",
+            "road_flags_json",
+            "rail_flags_json",
+            "connectors_json",
+            "access_restrictions_json",
+            "level_rules_json",
+            "width_rules_json",
+        ]),
+        "infrastructure" => {
+            if layers.contains(&7) || layers.contains(&11) {
+                names.push("height");
+            }
+            if layers.contains(&9) {
+                names.push("source_tags");
+            }
+        }
+        "land" if layers.contains(&10) => names.push("elevation"),
+        "land_cover" => names.push("cartography"),
+        _ => (),
+    }
+    names
+}
 pub fn run(
     files: &[(&str, PathBuf)],
     tiles: &mut Tiles,
@@ -1031,41 +1079,9 @@ pub fn run(
         let [w0, s0, e0, n0] = g.extent(lo, hi, margin);
         let [w, south, e, north] =
             acquire::border(g, [w0 - 10., s0 - 10., e0 + 10., n0 + 10.], 100.);
-        let file = fs::File::open(path)?;
+        let file = open(path)?;
         let reader = ArrowReaderMetadata::load(&file, ArrowReaderOptions::default())?;
-        let mut names = vec!["geometry_wkb", "id", "subtype", "sources", "bbox"];
-        if *ty != "land_cover" {
-            names.push("class");
-        }
-        match *ty {
-            "building" => names.extend([
-                "height",
-                "num_floors",
-                "min_height",
-                "has_parts",
-                "is_underground",
-            ]),
-            "segment" => names.extend([
-                "subclass",
-                "road_flags_json",
-                "rail_flags_json",
-                "connectors_json",
-                "access_restrictions_json",
-                "level_rules_json",
-                "width_rules_json",
-            ]),
-            "infrastructure" => {
-                if layers.contains(&7) || layers.contains(&11) {
-                    names.push("height");
-                }
-                if layers.contains(&9) {
-                    names.push("source_tags");
-                }
-            }
-            "land" if layers.contains(&10) => names.push("elevation"),
-            "land_cover" => names.push("cartography"),
-            _ => (),
-        }
+        let names = columns(ty, layers);
         for k in &names {
             let field = reader
                 .schema()

@@ -2,10 +2,10 @@
 # the crates.
 #
 # The rule: nothing that could oblige the owner to open code. Every crate the Windows builds
-# use at run time must carry one of the allowed licences: devkit/tests/licences.rs reads
-# those of the baker and the reader from their lock files with `cargo metadata` and
-# `cargo tree`, and tools/package-native.ps1 applies the same list to the package it stages,
-# the desktop client's included. Copyleft licences, MPL-2.0 included, are not allowed. The
+# and the browser build use at run time must carry one of the allowed licences:
+# devkit/tests/licences.rs reads those of the baker, the reader and the browser build from the
+# lock files with `cargo metadata` and `cargo tree`, and tools/package-native.ps1 applies the
+# same list to the package it stages, the desktop client's and the browser's included. Copyleft licences, MPL-2.0 included, are not allowed. The
 # libraries in viewer/vendor/ are held to the same list.
 
 allowed = [
@@ -21,8 +21,8 @@ allowed = [
     "PSF-2.0",
 ]
 
-# Library files the native package holds beside the crates, whose licence no crate's
-# metadata shows. Each is listed with its licence and the reason it is accepted.
+# Library files a package holds beside the crates, whose licence no crate's metadata shows. Each
+# is listed with its licence and the reason it is accepted.
 
 [[bundled]]
 package = "citybake-native"
@@ -120,3 +120,43 @@ licence = "public domain"
 duties = "None."
 texts = "none"
 reason = "No licence applies; read in the header of src/common/crypto/md5.cpp of DuckDB's source."
+
+# The module of the browser build (dist/browser/, docs/browser-bake.md): what is compiled into it
+# beside the crates. Its texts are staged by tools/build-browser.ps1.
+
+[[bundled]]
+package = "browser build"
+component = """Zstandard 1.6.0 (the C sources in the crate zstd-sys 2.2.0+zstd.1.6.0, offered under
+BSD or GPLv2, taken under BSD), compiled into citybake.wasm"""
+licence = "BSD-3-Clause"
+duties = """A binary copy reproduces the copyright notice, the conditions and the disclaimer; the
+holders' names are not used to promote the product."""
+texts = "licenses/zstd/LICENSE"
+reason = "An allowed licence; read in zstd/LICENSE of the crate."
+
+[[bundled]]
+package = "browser build"
+component = """wasi-libc, the C library that comes with Rust's target wasm32-wasip1 (of the WASI SDK
+33, revision 161b3195fc2558d2b1ba3eb9ffae3b2b47407623; offered under Apache-2.0 with the LLVM
+exception, Apache-2.0 or MIT, taken under MIT), with the code of musl in it"""
+licence = "MIT"
+duties = "Keep each copyright and permission notice with every copy."
+texts = "licenses/wasi-libc/: LICENSE, LICENSE-MIT, musl-COPYRIGHT"
+reason = """An allowed licence; read in LICENSE and libc-top-half/musl/COPYRIGHT at the revision
+that the build of Rust 1.99.1 names."""
+
+[[bundled]]
+package = "browser build"
+component = "code of cloudlibc in wasi-libc"
+licence = "BSD-2-Clause"
+duties = "A binary copy reproduces the copyright notice, the conditions and the disclaimer."
+texts = "licenses/wasi-libc/cloudlibc-LICENSE"
+reason = "An allowed licence; read in libc-bottom-half/cloudlibc/LICENSE at that revision."
+
+[[bundled]]
+package = "browser build"
+component = "dlmalloc in wasi-libc"
+licence = "CC0-1.0"
+duties = "None."
+texts = "licenses/wasi-libc/LICENSE names it"
+reason = "An allowed licence; read in the header of dlmalloc/src/malloc.c at that revision."
