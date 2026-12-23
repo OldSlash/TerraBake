@@ -9,37 +9,37 @@ use std::{
 };
 
 #[unsafe(no_mangle)]
-pub extern "C" fn wm_poll(id: u64) -> i32 {
+pub extern "C" fn tbr_poll(id: u64) -> i32 {
     jobs::poll(id)
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn wm_cancel(id: u64) -> i32 {
+pub extern "C" fn tbr_cancel(id: u64) -> i32 {
     jobs::cancel(id)
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn wm_release(id: u64) -> i32 {
+pub extern "C" fn tbr_release(id: u64) -> i32 {
     jobs::release(id)
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn wm_size(id: u64) -> u64 {
+pub extern "C" fn tbr_size(id: u64) -> u64 {
     jobs::size(id)
 }
 /// # Safety
 /// The caller must provide a writable buffer of capacity bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wm_copy(id: u64, offset: u64, dst: *mut u8, capacity: usize) -> usize {
+pub unsafe extern "C" fn tbr_copy(id: u64, offset: u64, dst: *mut u8, capacity: usize) -> usize {
     // SAFETY: The caller supplies the writable span.
     unsafe { jobs::copy(id, offset, dst, capacity) }
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn wm_abi_version() -> u32 {
+pub extern "C" fn tbr_abi_version() -> u32 {
     1
 }
 
 /// # Safety
 /// Input must be readable until return. No caller memory is retained.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wm_verify_city(data: *const u8, len: usize) -> i32 {
+pub unsafe extern "C" fn tbr_verify_city(data: *const u8, len: usize) -> i32 {
     if data.is_null() || len == 0 || len > i32::MAX as usize {
         return 0;
     }
@@ -54,7 +54,7 @@ pub unsafe extern "C" fn wm_verify_city(data: *const u8, len: usize) -> i32 {
 /// # Safety
 /// Valid input and optional companion spans are borrowed only for this call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wm_start(
+pub unsafe extern "C" fn tbr_start(
     data: *const u8,
     len: usize,
     path: i32,
@@ -68,10 +68,10 @@ pub unsafe extern "C" fn wm_start(
 }
 
 /// # Safety
-/// Same spans as wm_start. The callback and its context must remain valid
+/// Same spans as tbr_start. The callback and its context must remain valid
 /// through release. The callback must return normally on the worker thread.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wm_start_notify(
+pub unsafe extern "C" fn tbr_start_notify(
     data: *const u8,
     len: usize,
     path: i32,
@@ -107,7 +107,7 @@ fn snapshots() -> std::sync::MutexGuard<'static, Snapshots> {
 /// # Safety
 /// Both input spans must be readable and available writable until return.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wm_snapshot_open(
+pub unsafe extern "C" fn tbr_snapshot_open(
     folder: *const u8,
     len: usize,
     manifest: *const u8,
@@ -147,7 +147,7 @@ pub unsafe extern "C" fn wm_snapshot_open(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn wm_snapshot_release(id: u64) -> i32 {
+pub extern "C" fn tbr_snapshot_release(id: u64) -> i32 {
     if snapshots().remove(&id).is_some() {
         1
     } else {
@@ -156,7 +156,7 @@ pub extern "C" fn wm_snapshot_release(id: u64) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn wm_snapshot_read(
+pub extern "C" fn tbr_snapshot_read(
     id: u64,
     grid: i32,
     strip: i32,
@@ -208,9 +208,9 @@ fn snapshot_result(
 
 /// # Safety
 /// The caller owns both readable spans until return. The optional notification
-/// and its context must stay valid through release, as for wm_start_notify.
+/// and its context must stay valid through release, as for tbr_start_notify.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wm_start_snapshot(
+pub unsafe extern "C" fn tbr_start_snapshot(
     folder: *const u8,
     len: usize,
     manifest: *const u8,
@@ -485,20 +485,20 @@ mod tests {
 
     /// The result of a read of `data` from memory with `mask`.
     fn result(data: &[u8], mask: u32) -> Vec<u8> {
-        // SAFETY: The input lives until wm_start returns and there is no companion.
-        let id = unsafe { wm_start(data.as_ptr(), data.len(), 0, mask, std::ptr::null(), 0, 0) };
+        // SAFETY: The input lives until tbr_start returns and there is no companion.
+        let id = unsafe { tbr_start(data.as_ptr(), data.len(), 0, mask, std::ptr::null(), 0, 0) };
         assert_ne!(id, 0);
-        while wm_poll(id) == 0 {
+        while tbr_poll(id) == 0 {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        assert_eq!(wm_poll(id), 1);
-        let mut out = vec![0; wm_size(id) as usize];
+        assert_eq!(tbr_poll(id), 1);
+        let mut out = vec![0; tbr_size(id) as usize];
         // SAFETY: out is writable for its whole length.
         assert_eq!(
-            unsafe { wm_copy(id, 0, out.as_mut_ptr(), out.len()) },
+            unsafe { tbr_copy(id, 0, out.as_mut_ptr(), out.len()) },
             out.len()
         );
-        assert_eq!(wm_release(id), 1);
+        assert_eq!(tbr_release(id), 1);
         out
     }
 
@@ -557,7 +557,7 @@ mod tests {
         let data = include_bytes!("../../testdata/golden/tile_point.city.parquet");
         // SAFETY: as in result.
         let id = unsafe {
-            wm_start(
+            tbr_start(
                 data.as_ptr(),
                 data.len(),
                 0,
@@ -567,12 +567,12 @@ mod tests {
                 0,
             )
         };
-        while wm_poll(id) == 0 {
+        while tbr_poll(id) == 0 {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        assert_eq!(wm_poll(id), 2);
-        assert_eq!(wm_release(id), 1);
-        assert_eq!(wm_abi_version(), 1);
+        assert_eq!(tbr_poll(id), 2);
+        assert_eq!(tbr_release(id), 1);
+        assert_eq!(tbr_abi_version(), 1);
     }
 
     #[test]
@@ -581,7 +581,7 @@ mod tests {
         for (len, callback) in [(0, Some(unexpected as jobs::Notify)), (1, None)] {
             // SAFETY: Both lengths fit the live input and there is no companion.
             let id = unsafe {
-                wm_start_notify(
+                tbr_start_notify(
                     data.as_ptr(),
                     len,
                     0,

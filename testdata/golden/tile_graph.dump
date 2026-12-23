@@ -35,7 +35,7 @@ header tile.i 0
 header tile.j 0
 header tile.mode "point"
 header tile.size_m 1000
-header tool.name "citybake"
+header tool.name "terrabake"
 header tool.version "0.1.0"
 header unit_m f64:3fb999999999999a
 layer segments 2 3

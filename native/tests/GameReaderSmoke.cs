@@ -4,30 +4,30 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
-using WorldMaps;
+using TerraBake;
 
 class GameReaderSmoke
 {
-    const string Dll = "worldmaps_reader";
-    [DllImport(Dll)] static extern uint wm_abi_version();
-    [DllImport(Dll)] static extern ulong wm_start(byte[] data, UIntPtr size, int path, uint layers,
+    const string Dll = "terrabake_reader";
+    [DllImport(Dll)] static extern uint tbr_abi_version();
+    [DllImport(Dll)] static extern ulong tbr_start(byte[] data, UIntPtr size, int path, uint layers,
         byte[] extra, UIntPtr extraSize, uint fields);
-    [DllImport(Dll)] static extern int wm_poll(ulong id);
-    [DllImport(Dll)] static extern ulong wm_size(ulong id);
-    [DllImport(Dll)] static extern UIntPtr wm_copy(ulong id, ulong offset, [Out] byte[] bytes, UIntPtr length);
-    [DllImport(Dll)] static extern int wm_release(ulong id);
+    [DllImport(Dll)] static extern int tbr_poll(ulong id);
+    [DllImport(Dll)] static extern ulong tbr_size(ulong id);
+    [DllImport(Dll)] static extern UIntPtr tbr_copy(ulong id, ulong offset, [Out] byte[] bytes, UIntPtr length);
+    [DllImport(Dll)] static extern int tbr_release(ulong id);
 
     // The result bytes of a read from memory, as the C interface gives them.
     static byte[] Raw(byte[] data, uint layers)
     {
-        ulong job = wm_start(data, (UIntPtr)data.Length, 0, layers, null, UIntPtr.Zero, 0);
+        ulong job = tbr_start(data, (UIntPtr)data.Length, 0, layers, null, UIntPtr.Zero, 0);
         if (job == 0) throw new Exception("Raw start");
         int state;
-        while ((state = wm_poll(job)) == 0) Thread.Sleep(1);
-        var bytes = new byte[checked((int)wm_size(job))];
-        if (wm_copy(job, 0, bytes, (UIntPtr)bytes.Length).ToUInt64() != (ulong)bytes.Length || state != 1)
+        while ((state = tbr_poll(job)) == 0) Thread.Sleep(1);
+        var bytes = new byte[checked((int)tbr_size(job))];
+        if (tbr_copy(job, 0, bytes, (UIntPtr)bytes.Length).ToUInt64() != (ulong)bytes.Length || state != 1)
             throw new Exception("Raw read");
-        wm_release(job);
+        tbr_release(job);
         return bytes;
     }
 
@@ -110,7 +110,7 @@ class GameReaderSmoke
         if (!golden.SequenceEqual(new[] { 0, 0, 300, -30, 0, 0, 1, 547, 30, 40, 1, 1, 300, 0, 30,
                                           2, 1, -1, 0, 0, 4, 1, 400, 40, 0 }))
             throw new Exception("Documented anchors of the golden tile: " + string.Join(", ", golden));
-        if (wm_abi_version() != 1) throw new Exception("ABI version");
+        if (tbr_abi_version() != 1) throw new Exception("ABI version");
         string path = Path.Combine(root, "anchors.city.parquet");
         var tile = await MapReader.ReadAsync(path, MapLayers.Segments | MapLayers.Header);
         if (!tile.CutAnchors.SequenceEqual(new[] { 42000, 3000, 2939 }) ||

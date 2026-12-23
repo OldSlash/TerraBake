@@ -10,14 +10,14 @@ and polygons within the simplification tolerance, with credits recomputed.
 
 ### Requirement: Join command
 
-`citybake join <area>... | --all` SHALL join the tiles of an area already baked, from its
+`terrabake join <area>... | --all` SHALL join the tiles of an area already baked, from its
 point set or from its tiles in its grid strip, into `data/baked/<area>.city.parquet` with
 `<area>.NOTICE.txt`, `<area>.report.json` and, with `--ids`, `<area>.ids.tsv`. It SHALL
 not change or remove any tile.
 
 #### Scenario: Join after a bake
 
-- **WHEN** Tokyo's point set exists and `citybake join tokyo` is run
+- **WHEN** Tokyo's point set exists and `terrabake join tokyo` is run
 - **THEN** the joined file, its notice and its report exist in `data/baked/` and the set is
   unchanged
 
@@ -28,7 +28,7 @@ not change or remove any tile.
 
 ### Requirement: Join as part of the bake
 
-With `[output] join = true`, `citybake bake` SHALL join the set it baked in the same way,
+With `[output] join = true`, `terrabake bake` SHALL join the set it baked in the same way,
 and SHALL afterwards remove the set's city files and the city part of `set.json` unless
 `keep_tiles` is true, keeping every other file; the joined file's report then also holds
 the set's report.
@@ -56,12 +56,12 @@ missing or damaged, and for a set baked by another tool version.
 #### Scenario: Area across a strip border
 
 - **WHEN** an area baked in grid mode has tiles in strips 139 and 140
-- **THEN** `citybake join` exits with code 1 naming both strips and writes nothing
+- **THEN** `terrabake join` exits with code 1 naming both strips and writes nothing
 
 #### Scenario: Tile changed since baking
 
 - **WHEN** a tile of a set was changed after the bake
-- **THEN** `citybake join` exits with code 1 naming the tile and writes nothing
+- **THEN** `terrabake join` exits with code 1 naming the tile and writes nothing
 
 ### Requirement: Buildings and points copied
 

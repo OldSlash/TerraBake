@@ -1,6 +1,6 @@
 # The bake in a browser
 
-The baker as one WebAssembly module, `citybake.wasm`: a page can fetch, bake and join an area on
+The baker as one WebAssembly module, `terrabake.wasm`: a page can fetch, bake and join an area on
 its visitor's own computer, with the files the native program writes. It is the crate of
 `native/` compiled for the target `wasm32-wasip1`; what the platform changes is chosen by
 `cfg(target_arch = "wasm32")` and is not compiled into the native program. The repository gives
@@ -62,7 +62,7 @@ belongs in a worker, where a page may make a request that waits (`XMLHttpRequest
 false) and use files that answer at once (`createSyncAccessHandle` of the origin's private file
 system). The module takes the functions below and no other; a test compares them with this list.
 
-### Import module `citybake`
+### Import module `terrabake`
 
 Texts are UTF-8, given by their address in the module's memory and their length in bytes.
 
@@ -85,7 +85,7 @@ streams, and 3, the folder `.`, in which every path of a command lies.
 
 | Function | What the baker needs of it |
 |---|---|
-| `args_sizes_get` | the number of the arguments and their length: `citybake`, the command, its flags |
+| `args_sizes_get` | the number of the arguments and their length: `terrabake`, the command, its flags |
 | `args_get` | the arguments |
 | `environ_sizes_get` | the environment, which may be empty |
 | `environ_get` | the same |
@@ -133,9 +133,9 @@ baked nothing reads them again but another bake.
 ## Starting and stopping
 
 ```js
-const module = await WebAssembly.compileStreaming(fetch('citybake.wasm'))
-const args = ['citybake', 'bake', 'home']       // what args_get gives
-const { exports } = await WebAssembly.instantiate(module, { wasi_snapshot_preview1, citybake })
+const module = await WebAssembly.compileStreaming(fetch('terrabake.wasm'))
+const args = ['terrabake', 'bake', 'home']       // what args_get gives
+const { exports } = await WebAssembly.instantiate(module, { wasi_snapshot_preview1, terrabake })
 memory = exports.memory                         // what the functions above read and write
 try { exports._start() } catch (e) { /* the exit code proc_exit threw */ }
 ```
@@ -160,7 +160,7 @@ five test areas, Tokyo; 199 MB for the fetch of Tokyo with `sort_memory_mb = 128
 
 ## What a download costs
 
-`citybake fetch <area> --size-only` gives the bytes of the row groups before they are asked for
+`terrabake fetch <area> --size-only` gives the bytes of the row groups before they are asked for
 ([fetch.md](fetch.md)); reading the footers for it takes about 16 MB for a small area, once. For
 8 × 8 km around Lake Bled it said 186 MB, and for Tokyo's 10 × 10 km 365 MB (release
 2026-12-16.0). The page counts the bytes of its own answers for the progress of a download. The

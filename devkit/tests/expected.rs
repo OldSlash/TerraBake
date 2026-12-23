@@ -1,8 +1,8 @@
 //! The comparison with recorded outputs: a changed byte, a file more and a file less each fail
 //! naming the path, and recording writes the list again.
 use anyhow::Result;
-use citybake_devkit::{cases, expected, runner};
 use std::fs;
+use terrabake_devkit::{cases, expected, runner};
 
 #[test]
 fn a_changed_byte_a_file_more_and_less_fail_and_recording_writes_again() -> Result<()> {

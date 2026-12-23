@@ -18,8 +18,8 @@ num_floors = false
 Enable fields before the bake. Use an existing Overture fetch containing the corresponding raw types. In the extracted Windows baker package, use an area previously fetched under `data/raw`.
 
 ```powershell
-.\citybake.exe bake kamikochi --settings game.toml --baked-dir target/game
-.\citybake.exe publish target/releases alps-01 --area kamikochi --settings game.toml --baked-dir target/game
+.\terrabake.exe bake kamikochi --settings game.toml --baked-dir target/game
+.\terrabake.exe publish target/releases alps-01 --area kamikochi --settings game.toml --baked-dir target/game
 ```
 
 A city tile with at least one selected field gets a sibling `i_j.extras.parquet`. Keep the per-tile output when joining. A joined city has its own feature ordering and carries no extras. Leave `output.join` off or enable `output.keep_tiles`. Changing the requested fields of a world plan requires a bake with those settings. Completion checks inspect actual files even when a done marker exists. Base-only runs ignore stale extras and publication excludes them.
@@ -46,7 +46,7 @@ Rust reads use `extras::file(header, path, mask)` of the reader crate. JavaScrip
 
 ## Read tiles in a game
 
-The [reader package](../reader/README.md) reads a city tile from a path or from bytes on a worker thread. It refuses a file that breaks the format, with the format's message and the row group where the fault lies: a damaged header (coordinate system, extent, block grid, a tile's `tile`, a joined file's `tile_grid`, the shapes of `cut_anchors` and `anchorless_rows`), row groups out of order, part roles a layer does not allow, a first vertex away from the feature's origin, incomplete line piece or road graph columns, node numbers, spans and heights, and anchor fields that do not match the segment layer. A selective read checks the header and the layers it returns. Rows of a layer code the reader does not know are skipped, and a layer without the columns it does not need is read. Before distribution check every file whole, for example with `citybake load`, which decodes a city file entirely.
+The [reader package](../reader/README.md) reads a city tile from a path or from bytes on a worker thread. It refuses a file that breaks the format, with the format's message and the row group where the fault lies: a damaged header (coordinate system, extent, block grid, a tile's `tile`, a joined file's `tile_grid`, the shapes of `cut_anchors` and `anchorless_rows`), row groups out of order, part roles a layer does not allow, a first vertex away from the feature's origin, incomplete line piece or road graph columns, node numbers, spans and heights, and anchor fields that do not match the segment layer. A selective read checks the header and the layers it returns. Rows of a layer code the reader does not know are skipped, and a layer without the columns it does not need is read. Before distribution check every file whole, for example with `terrabake load`, which decodes a city file entirely.
 
 A deck or a raised road cut at a tile border keeps its height at the cut. To slope it across the border without loading the neighbouring tile, read the tile with `MapLayers.Header`. `CutAnchors` then holds three integers per cut end off the ground, in the order of the segment rows, a row's start before its end: the distance in centimetres along the line to its nearest ground anchor at or beyond the cut, and that anchor's x and y less the cut point's, in units. A distance of −1 means the line leaves the baked tiles off the ground or runs into a tunnel to its end. `AnchorlessRows` lists the segment rows whose line touches the ground only at its own ends, such as a tunnel all the way; take those ends as the row's anchors. `Header` is the file's header as JSON, with the `license` and `attribution` from which its credit is built. Without the flag the three are null and the reader's result is unchanged.
 
@@ -78,10 +78,10 @@ Reads need no care at a domain reload: when the scripting domain that holds `Map
 From the extracted native package, select an area as above or a completed plan. Use a new identifier for each publication. For example, given a plan named `coast` in `data/world`, run the following command.
 
 ```powershell
-.\citybake.exe publish target/releases coast-01 --plan coast --data-dir data
+.\terrabake.exe publish target/releases coast-01 --plan coast --data-dir data
 ```
 
-The Rust executable and `CityBake.PublishAsync` in the native baker run the entire publication locally. Use `--baked-dir` to override the plan's baked folder. Staging copies only the selected city files, required source tables, requested companions and credits into a temporary sibling on the destination filesystem. Budget free space for another copy of the selection. Staged files undergo full validation, including internal same-strip borders. An exterior border remains open. A failure, Ctrl+C or an occupied identifier leaves earlier releases intact. The completed directory becomes visible by rename. The working `set.json` is unchanged.
+The Rust executable and `Baker.PublishAsync` in the native baker run the entire publication locally. Use `--baked-dir` to override the plan's baked folder. Staging copies only the selected city files, required source tables, requested companions and credits into a temporary sibling on the destination filesystem. Budget free space for another copy of the selection. Staged files undergo full validation, including internal same-strip borders. An exterior border remains open. A failure, Ctrl+C or an occupied identifier leaves earlier releases intact. The completed directory becomes visible by rename. The working `set.json` is unchanged.
 
 The snapshot contains `manifest.json`, `NOTICE.txt` and either `tiles/` or a folder per strip. The manifest records dataset ID, release, common grid and units, required city format, optional fields, credits, settings and their SHA-256. Pin the ID with `MapReader.Pin` or Rust `snapshot::pin`. Unsupported requirements fail during opening. Leave published directories read-only for clients. Publish a second ID, then select it for new sessions. Existing sessions stay on the first ID. For rollback, point the game at the previous ID. There is no in-place patching or mutable latest pointer.
 

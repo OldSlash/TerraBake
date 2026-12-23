@@ -1,25 +1,25 @@
 # Native map workflow on Windows
 
-The Windows x64 crate produces `citybake.exe`, `citybake_native.dll` and the
-`citybake_native` Rust library. All three run the same Rust workflows for downloads,
+The Windows x64 crate produces `terrabake.exe`, `terrabake_native.dll` and the
+`terrabake_native` Rust library. All three run the same Rust workflows for downloads,
 inspection, world plans, city and terrain baking, joins, reading and serving
 the local panel. The browser
 uses the JavaScript viewer of `viewer/` with its own reader.
 
 For the Windows desktop archive, extract the entire folder and follow
-[START.md](../native/START.md). Double-click `WorldMaps.exe`. The Rust launcher
+[START.md](../native/START.md). Double-click `TerraBake.exe`. The Rust launcher
 resolves the private runtime relative to the executable. Tao creates a native
 window. Wry uses the installed WebView2 Runtime and a profile under
-`runtime/data/webview`. Requests on the virtual `https://worldmaps.localhost`
+`runtime/data/webview`. Requests on the virtual `https://terrabake.localhost`
 origin go directly to the Rust panel in process. Normal launch opens no TCP
 listener or external browser. Closing the window cancels work and releases
 the queue. A missing runtime, busy library or startup timeout is reported to
-the caller. Run `WorldMaps.exe --self-test` with redirected output for the
-hidden UI check. Only `WorldMaps.exe serve --port 0` or another explicit
+the caller. Run `TerraBake.exe --self-test` with redirected output for the
+hidden UI check. Only `TerraBake.exe serve --port 0` or another explicit
 serve command starts the loopback service and prints a local URL.
 
 For the CLI and plugin distribution, unzip the entire folder to a writable location.
-Open PowerShell there and run `.\citybake.exe serve`. Visit
+Open PowerShell there and run `.\terrabake.exe serve`. Visit
 [the viewer](http://127.0.0.1:8000/viewer/index.html) and open the panel.
 Keep the DLLs next to the executable. No Node, Rust installation or
 package manager is needed on that machine.
@@ -42,10 +42,10 @@ cargo clippy --workspace --locked --release --all-targets -- -D warnings
 ```
 
 The workspace holds the baker and `devkit/`, the developer kit: the generator of every
-synthetic input of the tests, the bake cases and the developer program `citybake-dev`, which
+synthetic input of the tests, the bake cases and the developer program `terrabake-dev`, which
 the package does not hold. The reader (`reader/`) and the desktop client (`client/`) keep
 their own lock files. The reader builds into its own folder; the client builds into `target/`
-and writes `target/release/citybake_native.dll` again, so build the workspace again after it
+and writes `target/release/terrabake_native.dll` again, so build the workspace again after it
 before staging the baker's package.
 
 To produce the separate desktop ZIP after the release build, stay in the same session, on
@@ -57,40 +57,42 @@ with `-Basemap`.
 
 ```powershell
 cargo fetch --manifest-path client/Cargo.toml --locked --target x86_64-pc-windows-msvc
-./target/release/citybake.exe fetch-basemap
+./target/release/terrabake.exe fetch-basemap
 cargo build --manifest-path client/Cargo.toml --target-dir target --locked --release
-rustc --edition=2024 -O -C target-feature=+crt-static client/launcher.rs -o target/release/WorldMaps.exe
+rustc --edition=2024 -O -C target-feature=+crt-static client/launcher.rs -o target/release/launcher.exe
 ./tools/package-desktop.ps1
 ```
 
 The script creates a runnable folder next to
-`releases/WorldMaps-Windows-x64.zip`. Use `-Archive` to choose a new output
-filename. The client and the launcher carry the C runtime, so the package
-holds no Microsoft runtime file. It keeps the required DLLs, settings, viewer, attribution
-and notices and omits the plugin, CLI and developer files. It checks
-the map hashes and bundles both scales as gzip streams with the source
+`releases/desktop/TerraBake-Windows-x64.zip`, with the launcher in it as `TerraBake.exe`. Use
+`-Archive` to choose a new output filename. Two names that differ in case alone are one name
+on Windows, so the launcher is not built as `TerraBake.exe` beside the baker's
+`terrabake.exe`, and its archive lies in a folder of its own. The client and the launcher
+carry the C runtime, so the package holds no Microsoft runtime file. It keeps the required
+DLLs, settings, viewer, attribution and notices and omits the plugin, CLI and developer
+files. It checks the map hashes and bundles both scales as gzip streams with the source
 manifest under `runtime/licenses`. The viewer decompresses them locally.
 
 ### The release archives
 
 A release is three ZIP archives and their digests in `releases/`:
-`citybake-Windows-x64.zip` (the baker), `worldmaps-reader-Windows-x64.zip` (the reader
-alone) and `WorldMaps-Windows-x64.zip` (the desktop client), with `SHA256SUMS.txt`. The
+`terrabake-Windows-x64.zip` (the baker), `terrabake-reader-Windows-x64.zip` (the reader
+alone) and `desktop/TerraBake-Windows-x64.zip` (the desktop client), with `SHA256SUMS.txt`. The
 desktop script refuses a folder or archive that exists, and `tools/package-native.ps1` copies
 into its folder whatever that folder holds, so start from a `releases/` without these names,
 after the client's `cargo fetch` and the base map above. Build the desktop client before the
 workspace, since its build writes
-`target/release/citybake_native.dll` again, then stage each package in a fresh
+`target/release/terrabake_native.dll` again, then stage each package in a fresh
 `powershell.exe`:
 
 ```powershell
 . ./tools/native-env.ps1
 cargo build --manifest-path client/Cargo.toml --target-dir target --locked --release
-rustc --edition=2024 -O -C target-feature=+crt-static client/launcher.rs -o target/release/WorldMaps.exe
+rustc --edition=2024 -O -C target-feature=+crt-static client/launcher.rs -o target/release/launcher.exe
 cargo build --workspace --locked --release
 cargo build --locked --release --manifest-path reader/Cargo.toml
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\package-native.ps1 -Output releases/citybake-Windows-x64
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\package-native.ps1 -Reader -Output releases/worldmaps-reader-Windows-x64
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\package-native.ps1 -Output releases/terrabake-Windows-x64
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\package-native.ps1 -Reader -Output releases/terrabake-reader-Windows-x64
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\package-desktop.ps1
 ```
 
@@ -100,7 +102,7 @@ forward slashes in the entry names: Windows PowerShell 5.1 runs on .NET Framewor
 once per process, so each folder is packed in a fresh process:
 
 ```powershell
-foreach ($name in "citybake-Windows-x64", "worldmaps-reader-Windows-x64") {
+foreach ($name in "terrabake-Windows-x64", "terrabake-reader-Windows-x64") {
     powershell.exe -NoProfile -Command {
         param($folder)
         [AppContext]::SetSwitch("Switch.System.IO.Compression.ZipFile.UseBackslash", $false)
@@ -115,7 +117,7 @@ Then write the digests, one line `<sha256>  <archive>` per archive, in lower cas
 `\n` line ends:
 
 ```powershell
-$sums = foreach ($zip in "citybake-Windows-x64.zip", "worldmaps-reader-Windows-x64.zip", "WorldMaps-Windows-x64.zip") {
+$sums = foreach ($zip in "terrabake-Windows-x64.zip", "terrabake-reader-Windows-x64.zip", "desktop/TerraBake-Windows-x64.zip") {
     "{0}  {1}" -f (Get-FileHash -Algorithm SHA256 -LiteralPath "releases/$zip").Hash.ToLowerInvariant(), $zip
 }
 [IO.File]::WriteAllText("$PWD/releases/SHA256SUMS.txt", ($sums -join "`n") + "`n")
@@ -148,7 +150,7 @@ target and not compiled into them.
 The environment script puts Cargo, MSVC (with `dumpbin`) and the native libraries on the
 session path. It changes no global environment variables. The staging script uses Cargo's
 local cache.
-Keep both DLLs together: `citybake_native.dll` and `duckdb.dll` in `dist/citybake`. The
+Keep both DLLs together: `terrabake_native.dll` and `duckdb.dll` in `dist/terrabake`. The
 program and the DLL load no other library but Windows'; no separately installed runtime is
 needed. The package includes the C header,
 managed wrapper, licences, notice files, area definitions, static viewer and default
@@ -158,12 +160,12 @@ before shipping a game.
 ## Bake and read
 
 In the repository, choose a fresh output folder to keep the sets of `data/baked/` apart.
-In the unpacked distribution use `$exe = ".\citybake.exe"` instead. A first
+In the unpacked distribution use `$exe = ".\terrabake.exe"` instead. A first
 fetch can transfer gigabytes. A local directory in the release layout also
 works with `--source DIR --release VERSION`.
 
 ```powershell
-$exe = ".\dist\citybake\citybake.exe"
+$exe = ".\dist\terrabake\terrabake.exe"
 & $exe fetch kamikochi
 & $exe inspect kamikochi
 & $exe bake kamikochi --baked-dir data/native --ids --workers 2
@@ -188,7 +190,7 @@ region: every GSI level and Mapterhorn's finest zoom; a coarser Mapterhorn zoom
 counts such a tile as no data. Beside an absent Mapterhorn tile the fetch also
 stores the coarser tiles under the stored tiles that touch it. The terrain bake
 goes through the tiles in the bake's chunks and stops, with its whole message and
-no area name before it, naming `citybake` where it tells the user what to run, for
+no area name before it, naming `terrabake` where it tells the user what to run, for
 an area without city
 tiles or a joined city file, a strip whose terrain tiles have another provider,
 fetch date, spacing, height unit, settings or tool, and a tile the fetch did not
@@ -214,7 +216,7 @@ Keep the area definition available for the display name and grid selection.
   `--layers` restricts the bake. Identifiers and dataset lists are side files.
 - The city, terrain and join reports of two bakes of the same inputs and
   settings are equal but for the run's own figures (times, memory, and the workers with the
-  time and peak estimated for them), the fields `citybake-dev compare` leaves out. The figures count whole features once, by the chunk that first
+  time and peak estimated for them), the fields `terrabake-dev compare` leaves out. The figures count whole features once, by the chunk that first
   writes them (a building, a point or an infrastructure feature by every chunk
   that writes it), the labels of every raw row read, the height figures and,
   with `graph = true`, the road graph figures of each chunk's network, and the
@@ -283,7 +285,7 @@ It requires a loopback address and validates browser origins and file paths.
 ## Unity and the C ABI
 
 Copy the staged DLLs together into the Unity project's `Assets/Plugins/x86_64`
-and the wrapper [CityBake.cs](../native/unity/CityBake.cs) into an assembly
+and the wrapper [Baker.cs](../native/unity/Baker.cs) into an assembly
 that supports Tasks. Target Windows x64. Use absolute file paths, including
 settings. A scene can await the following inside an async method with
 `root` pointing to a writable folder holding the settings, areas and fetches.
@@ -292,24 +294,24 @@ settings. A scene can await the following inside an async method with
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
-using WorldMaps;
+using TerraBake;
 
 public static class MapJobs
 {
     public static async Task<byte[]> BakeAndRead(string root, CancellationToken stop)
     {
         var output = Path.Combine(root, "native");
-        await CityBake.FetchAsync(stop, "kamikochi",
+        await Baker.FetchAsync(stop, "kamikochi",
             "--areas-dir", Path.Combine(root, "areas"),
             "--bake-settings", Path.Combine(root, "bake.toml"),
             "--settings", Path.Combine(root, "fetch.toml"),
             "--data-dir", Path.Combine(root, "data"));
-        await CityBake.BakeAsync(stop, "bake", "kamikochi",
+        await Baker.BakeAsync(stop, "bake", "kamikochi",
             "--areas-dir", Path.Combine(root, "areas"),
             "--settings", Path.Combine(root, "bake.toml"),
             "--data-dir", Path.Combine(root, "data"),
             "--baked-dir", output, "--ids");
-        return await CityBake.LoadAsync(
+        return await Baker.LoadAsync(
             Path.Combine(output, "kamikochi", "tiles", "0_0.city.parquet"), stop);
     }
 }
@@ -328,10 +330,10 @@ bytes to a Parquet map reader. Avoid synchronously waiting in a frame. Cancel
 outstanding requests and await them before unloading the plugin or reloading
 the scripting domain.
 
-The public contract is [citybake.h](../native/citybake.h). Check that
-`cb_abi_version()` returns 1. Submit the command and arguments as UTF-8 strings
+The public contract is [terrabake.h](../native/terrabake.h). Check that
+`tb_abi_version()` returns 1. Submit the command and arguments as UTF-8 strings
 separated by zero bytes, without the executable name or shell quoting. Input
-is copied during `cb_start`. A zero handle indicates unavailable capacity,
+is copied during `tb_start`. A zero handle indicates unavailable capacity,
 an invalid input buffer or a request over 1 MiB. A DLL instance admits four
 concurrent jobs, one writer at a time, and up to 32 unreleased handles. A writer
 is a command that writes map files or fetches: `bake`, `bake-terrain`, `join`,
@@ -342,12 +344,12 @@ a second writer is refused with a zero handle while the first runs.
 
 | Operation | Caller responsibility |
 |---|---|
-| `cb_poll` | 0 means running, 1 ready, 2 failed, 3 cancelled and −1 unknown handle. |
-| `cb_cancel` | Request cancellation. Continue polling until the job reaches a terminal state. |
-| `cb_size`, `cb_copy` | Read report JSON, binary map data or UTF-8 error bytes. Copy in chunks by byte offset if desired. Check the returned length. |
-| `cb_release` | Release a terminal handle exactly once. A running job retains its result slot. |
+| `tb_poll` | 0 means running, 1 ready, 2 failed, 3 cancelled and −1 unknown handle. |
+| `tb_cancel` | Request cancellation. Continue polling until the job reaches a terminal state. |
+| `tb_size`, `tb_copy` | Read report JSON, binary map data or UTF-8 error bytes. Copy in chunks by byte offset if desired. Check the returned length. |
+| `tb_release` | Release a terminal handle exactly once. A running job retains its result slot. |
 
-Rust callers can use `citybake_native::read_city(bytes)` to obtain a header
+Rust callers can use `terrabake_native::read_city(bytes)` to obtain a header
 and decoded rows. Points are absolute integers in header units. Sidecar IDs
 and sources are separate. The same function decodes tiles during a city join.
 
@@ -394,10 +396,10 @@ hands back the file's bytes so far, over which the encoder records each group's
 range and CRC-32; it writes ZSTD at the set level, PLAIN values without a
 dictionary, statistics per column chunk, no page index and no page checksums.
 Source tables use dictionary encoding, ZSTD at the crate's default level and row
-groups of 1 048 576 rows. The baker writes `citybake` into
-distributable files; run reports identify the tool as `citybake-native`.
+groups of 1 048 576 rows. The baker writes `terrabake` into
+distributable files; run reports identify the tool as `terrabake-native`.
 
-`citybake-dev compare <folder A> <folder B>` compares two baked folders: every
+`terrabake-dev compare <folder A> <folder B>` compares two baked folders: every
 file by SHA-256 and the reports as JSON, the run's own figures left out. See the
 [byte comparison and timings](reports/native-byte-parity.md).
 
@@ -509,16 +511,16 @@ depth, damages stored files and checks that a failed publication leaves no
 `native/tests/observations.test.mjs` bakes and publishes each optional field
 alone and all four together, and compares what the browser reader and the
 reader crate's `extras_dump` example read. Both build their fixture themselves
-with `citybake-dev fixture-demo <folder>` (a synthetic release and a demo area,
+with `terrabake-dev fixture-demo <folder>` (a synthetic release and a demo area,
 in a temporary folder of their own). Run them from the repository root, with
-the program in `CITYBAKE_EXE` (default `target/release/citybake.exe`), the
-developer program in `CITYBAKE_DEV` (default `target/release/citybake-dev.exe`;
+the program in `TERRABAKE_EXE` (default `target/release/terrabake.exe`), the
+developer program in `TERRABAKE_DEV` (default `target/release/terrabake-dev.exe`;
 both need the environment script for their libraries, or the package's DLLs
 beside them) and, for the second, the reader crate's examples built
 (`cargo build --release --examples --manifest-path reader/Cargo.toml`):
 
 ```powershell
-$env:CITYBAKE_EXE = "dist/citybake/citybake.exe"
+$env:TERRABAKE_EXE = "dist/terrabake/terrabake.exe"
 node --test native/tests/verification.test.mjs native/tests/observations.test.mjs
 ```
 
@@ -534,7 +536,7 @@ crate, from the repository root. Their inputs are generated by
 (GSI PNG, Terrarium lossless WebP, a PMTiles coverage index), area and settings files and a
 synthetic Natural Earth outline. The tests:
 
-- `fixtures`: `citybake-dev fixtures <folder>` writes the golden and damaged city and
+- `fixtures`: `terrabake-dev fixtures <folder>` writes the golden and damaged city and
   terrain files, the reader's fixtures and the viewer's `testdata/viewer/settings.json`;
   the test finds them equal to the committed ones, byte for byte. The dumps beside the
   golden files and `testdata/anchors/` are written by hand.
@@ -542,8 +544,8 @@ synthetic Natural Earth outline. The tests:
   its generated input and its files compared with `testdata/expected/<case>.json`, the SHA-256
   of every file and the reports without the run's own figures; then baked again with four
   workers to the same files. A changed byte, a file more or less fails the test naming the
-  case and the path. An intended change is recorded again with `CITYBAKE_RECORD=1` and
-  shows as a diff of `testdata/expected/`; `CITYBAKE_CASE=<name>[,<name>]` runs some cases.
+  case and the path. An intended change is recorded again with `TERRABAKE_RECORD=1` and
+  shows as a diff of `testdata/expected/`; `TERRABAKE_CASE=<name>[,<name>]` runs some cases.
   A terrain fetch of a case is dated 2099-01-02 so that its outputs do not change with the
   day. Every case also checks every polygon its city files hold: each ring of three points
   or more with an area, each polygon (a shell with its holes) valid.
@@ -552,6 +554,7 @@ synthetic Natural Earth outline. The tests:
   `Covers`, `Buffer` and `Simplify`.
 - the unit tests of `native/ordered`: the order of the fetched rows that the browser build
   makes in Rust against DuckDB's, on synthetic files of the ten types.
+- `names`: no former name of the project in a tracked file.
 - `stops`, `network`, `process`, `runs`, `numbers`, `conformance`, `tools`, `expected`:
   refusals with their whole messages, fetches against a local HTTP server, runs killed while
   they write, the C ABI and the reader's jobs, world resume, publication, the panel, the
@@ -559,7 +562,7 @@ synthetic Natural Earth outline. The tests:
   path), the developer tools. A test that needs fetched data (`data/raw/kamikochi`) prints
   what it lacks and passes without it.
 
-`citybake-dev` writes the inputs (`fixtures`, `fixture-demo`, `release`,
+`terrabake-dev` writes the inputs (`fixtures`, `fixture-demo`, `release`,
 `elevation-tiles`, `outline`, `case <name> <folder>` for a case's inputs and steps), runs
 the baker in its own process (`native <arguments>`), and holds the developer tools:
 `seams <grid folder> [--json <path>]`, `compare <folder A> <folder B>`, `views` and

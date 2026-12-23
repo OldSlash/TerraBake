@@ -73,7 +73,7 @@ city_wall_m = 8
 types = ["tower", "barrier", "tower", "aerialway"]
 tolerance_m = 1
 [tool]
-source = "https://example.org/citybake"
+source = "https://example.org/terrabake"
 [extras]
 street_names = true
 places = true

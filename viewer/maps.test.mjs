@@ -13,7 +13,7 @@ test('maps open in the natural look until another is chosen', () => {
   assert.equal(rememberedLook(box), 'model')
   rememberLook(null, box)
   assert.equal(rememberedLook(box), null)
-  assert.equal(rememberedLook(storage({ 'worldmaps.look': 'gone' })), 'natural')
+  assert.equal(rememberedLook(storage({ 'terrabake.look': 'gone' })), 'natural')
 })
 
 test('a refused storage is no error', () => {

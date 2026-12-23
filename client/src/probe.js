@@ -1,5 +1,5 @@
 // Executed only by --self-test. Use the actual DOM and renderer in a hidden window.
-window.addEventListener('worldmaps-ready', async () => {
+window.addEventListener('terrabake-ready', async () => {
   try {
     const require = (ok, message) => { if (!ok) throw Error(message) }
     const waitFor = async (ready, message) => {
@@ -86,7 +86,7 @@ window.addEventListener('worldmaps-ready', async () => {
     require(panel.world.selected.length === 0, 'Single tile removal')
     let triangles = null
     // Integration tests supply this local baked file only on a separate test copy.
-    const fixture = '/data/baked/__worldmaps_check.city.parquet'
+    const fixture = '/data/baked/__terrabake_check.city.parquet'
     if ((await fetch(fixture, { method: 'HEAD' })).ok) {
       const viewer = document.createElement('iframe')
       viewer.src = '/viewer/index.html?still=1&file=' + fixture

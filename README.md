@@ -1,11 +1,13 @@
-# 3DMap
+# TerraBake
 
 ## What this is
 
-3DMap (a working name) bakes the open map data of an area into small binary files and
-draws them as a navigable 3D map. The data is [Overture Maps](https://overturemaps.org/).
+Real-world map data baked into compact 3D files for games.
+
+TerraBake bakes the open map data of an area into small binary files and draws them as a
+navigable 3D map. The data is [Overture Maps](https://overturemaps.org/).
 The format and the bake are libraries meant to go into a game later; the command
-`citybake` is a thin layer over them, and the browser viewer only shows the result.
+`terrabake` is a thin layer over them, and the browser viewer only shows the result.
 
 ## Licences
 
@@ -39,12 +41,12 @@ Data: ODbL 1.0
   beside each city tile.
 - **Viewer.** `viewer/` is a static page with no build step. It reads a city file or a
   tile set with its own reader, draws it with three.js, drapes it on the terrain when
-  asked, and has a panel that starts bakes on a local `citybake serve`.
+  asked, and has a panel that starts bakes on a local `terrabake serve`.
 
 ```text
-native/            the bake and the command `citybake`: fetch, bake, join, serve, ...
+native/            the bake and the command `terrabake`: fetch, bake, join, serve, ...
 reader/            the city file reader, a crate of its own
-devkit/            the synthetic inputs, the tests and the developer program citybake-dev
+devkit/            the synthetic inputs, the tests and the developer program terrabake-dev
 resources/         the fetch's SQL and the tables of credits and terrain providers
 viewer/            the browser viewer; viewer/tools/shoot.mjs takes its screenshots
 openspec/specs/    the specs of what the project does
@@ -60,10 +62,10 @@ offline snapshots, see [prepared game maps](docs/game-map-data.md).
 
 ## Portable Windows client
 
-The desktop archive `WorldMaps-Windows-x64.zip` is not in the repository: after the release
-build, `tools/package-desktop.ps1` stages it into `releases/`, as "Build and package" in
+The desktop archive `TerraBake-Windows-x64.zip` is not in the repository: after the release
+build, `tools/package-desktop.ps1` stages it into `releases/desktop/`, as "Build and package" in
 [docs/native.md](docs/native.md) gives the steps. Extract it to a writable folder and open
-`WorldMaps.exe`. Click a point and press **Bake area**, or use **World grid**
+`TerraBake.exe`. Click a point and press **Bake area**, or use **World grid**
 to brush regions, cut holes and select a tile size. **Maps** at the top opens the
 Three.js viewer. The Rust client uses the system WebView2 runtime and
 includes its own Natural Earth overview.
@@ -103,13 +105,13 @@ node --test native/tests/verification.test.mjs native/tests/observations.test.mj
 ## Use
 
 Fetch an area's raw data, bake it into tiles, join the tiles into one file, and open it in
-the viewer (`.\target\release\citybake.exe --help` lists every command):
+the viewer (`.\target\release\terrabake.exe --help` lists every command):
 
 ```powershell
-.\target\release\citybake.exe fetch tokyo
-.\target\release\citybake.exe bake tokyo
-.\target\release\citybake.exe join tokyo
-.\target\release\citybake.exe serve --port 8000
+.\target\release\terrabake.exe fetch tokyo
+.\target\release\terrabake.exe bake tokyo
+.\target\release\terrabake.exe join tokyo
+.\target\release\terrabake.exe serve --port 8000
 ```
 
 Then open `http://localhost:8000/viewer/index.html`: the page lists the folder of baked

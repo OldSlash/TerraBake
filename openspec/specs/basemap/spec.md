@@ -18,19 +18,19 @@ checked before any network access.
 #### Scenario: Unknown scale
 
 - **WHEN** `basemap.toml` lists the scale `5m`
-- **THEN** `citybake fetch-basemap` stops before any request, naming the key
+- **THEN** `terrabake fetch-basemap` stops before any request, naming the key
 
 ### Requirement: Base map fetch
 
-`citybake fetch-basemap [--force] [--settings basemap.toml] [--fetch-settings fetch.toml]`
+`terrabake fetch-basemap [--force] [--settings basemap.toml] [--fetch-settings fetch.toml]`
 SHALL fetch every file `basemap.toml` names into `data/basemap/<source>-<version>/`, with
-User-Agent `citybake/<version>` and nothing else that identifies anyone, retried as
+User-Agent `terrabake/<version>` and nothing else that identifies anyone, retried as
 `fetch.toml` says, and SHALL write it into a partial folder renamed when every file and the
 manifest are written.
 
 #### Scenario: First fetch
 
-- **WHEN** `citybake fetch-basemap` runs with the shipped settings and no base map exists
+- **WHEN** `terrabake fetch-basemap` runs with the shipped settings and no base map exists
 - **THEN** `data/basemap/natural-earth-5.1.2/` holds the ten files and `manifest.json`
 
 #### Scenario: Network error on the last file
@@ -46,7 +46,7 @@ settings name with a SHA-256 its file still has, unless `--force` is given.
 
 #### Scenario: Second run
 
-- **WHEN** `citybake fetch-basemap` runs again
+- **WHEN** `terrabake fetch-basemap` runs again
 - **THEN** it prints that the base map is complete and sends no request
 
 ### Requirement: Base map manifest
@@ -75,7 +75,7 @@ its kind holds (polygons for land and lakes, lines for rivers and borders, point
 
 ### Requirement: Base map through the server
 
-`citybake serve` SHALL tell the page where the newest complete base map lies and which file
+`terrabake serve` SHALL tell the page where the newest complete base map lies and which file
 holds each kind at each scale, or that there is none, and SHALL run the fetch of the base
 map as a run of the single step `fetch-basemap` with no area, recorded as other runs.
 

@@ -64,7 +64,7 @@ header tile.j -4
 header tile.mode "grid"
 header tile.size_m 500
 header tile.strip 139
-header tool.name "citybake"
+header tool.name "terrabake"
 header tool.version "0.1.0"
 header unit_m f64:3fd0000000000000
 layer segments 2 3

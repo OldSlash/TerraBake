@@ -14,13 +14,13 @@ it reads the anchors beyond the cut ends of the area's city files (`cut_anchors`
 J), the point in units over the spacing in units rounded down, whose four grid points (I,
 J), (I + 1, J), (I, J + 1), (I + 1, J + 1) surround it), from the city tiles
 in the set or strip folder, or from the joined city file where the tiles are gone; without
-either it stops before any write, naming the area and `citybake bake`. Every anchor lies in
+either it stops before any write, naming the area and `terrabake bake`. Every anchor lies in
 a baked city tile, so the fetch of the area's tiles holds its points, or, in a strip,
 another area's terrain tile does; the terrain fetch reads no city file.
 
 ## Fetch
 
-`citybake fetch-terrain` (`native/elevation.rs`), settings in `terrain.toml`, retries by
+`terrabake fetch-terrain` (`native/elevation.rs`), settings in `terrain.toml`, retries by
 `[retries]` of `fetch.toml`.
 
 - **Tiles**: the terrain fetch and bake find the area's tiles themselves, by the city
@@ -104,7 +104,7 @@ another area's terrain tile does; the terrain fetch reads no city file.
   object of the sources that cover it; the manifest keeps, per zoom-12 tile, the source
   keys, and per source its name, producer, licence, resolution and website.
 - **Requests**: the standard library's HTTP client, `[requests] at_a_time` at a time (4),
-  each with a timeout of `timeout_s` (60 s), User-Agent `citybake/<version>` and nothing
+  each with a timeout of `timeout_s` (60 s), User-Agent `terrabake/<version>` and nothing
   else that identifies anyone; a timeout, a reset connection, HTTP 429 or 5xx is retried
   after the pauses of `[retries]` in `fetch.toml` (`type_retries` times); any other HTTP
   error stops the area.
@@ -118,7 +118,7 @@ another area's terrain tile does; the terrain fetch reads no city file.
 
 ## Bake
 
-`citybake bake-terrain`; `native/terrain/bake.rs` runs it, the modules beside it decode, sample,
+`terrabake bake-terrain`; `native/terrain/bake.rs` runs it, the modules beside it decode, sample,
 name the sources and write the tiles. The crates
 `png` and `image-webp` decode the elevation tiles; their licences are on the allowed list of
 `licences.toml`.
@@ -133,11 +133,11 @@ name the sources and write the tiles. The crates
   its resolution (the table of elevation sources, or Mapterhorn's coverage) and the pixel of
   the coarsest stored tile its points were sampled from (at the latitude of the fetched
   region nearest the equator). A source whose resolution or pixel is coarser than
-  `grid.cell_m` gets one line on standard error, `citybake: warning:`, with its points, and
+  `grid.cell_m` gets one line on standard error, `terrabake: warning:`, with its points, and
   an entry in the report's `finer_than_data` (an empty list when there is none; the joined
   file's report holds the entries with its own counts). The entry says whether a fetch made
   now would ask for a finer zoom than the stored tiles hold and would give finer tiles than
-  the source's own resolution (the line then names `citybake fetch-terrain <area> --force`),
+  the source's own resolution (the line then names `terrabake fetch-terrain <area> --force`),
   and whether the settings set the zoom by hand (the line then names the rule's zoom); for
   Mapterhorn it also gives the zoom held, the zoom now and the rule's, and the rule that
   gives a point its source (the finest its zoom-12 tile lists, so where a fine source covers
@@ -159,7 +159,7 @@ name the sources and write the tiles. The crates
   grow with the area. A tile the fetch neither stored nor
   recorded as absent stops the bake before any write (`NotCovered`), naming the level, the
   first such tile in (x, y) order among those the chunk's open points read, and
-  `citybake fetch-terrain <area> --force`, at a level the fetch asks over its whole region:
+  `terrabake fetch-terrain <area> --force`, at a level the fetch asks over its whole region:
   every GSI level and Mapterhorn's finest zoom. At a coarser Mapterhorn zoom, which the fetch
   asks only under and beside an absent tile, such a tile holds no data and the next level
   answers the point. The native baker applies the same levels (`strict` levels of
@@ -271,7 +271,7 @@ name the sources and write the tiles. The crates
 
 ## Joined terrain file
 
-`citybake join`, or the bake with `[output] join`; `native/terrain/join.rs`.
+`terrabake join`, or the bake with `[output] join`; `native/terrain/join.rs`.
 From the baked tiles alone, one grid over the smallest rectangle of whole tiles holding the
 area's tiles (the joined city file's `extent_m`) in the set's system, blocks of
 `[grid] block_m` of `terrain.toml` (a whole multiple of the tile edge, else refused) counted
@@ -282,7 +282,7 @@ which must agree; a point no tile holds gets height 0 and source 0 and is counte
   that order, each anchor's four points from a terrain tile holding an anchor in the same
   cell, else (the bake's join after `keep_tiles = false` removed the city tiles, so the
   terrain tiles hold none) sampled from the fetch as grid points are, or as not baked
-  (source −1) where the fetch does not cover them either; `citybake join` of a set has its
+  (source −1) where the fetch does not cover them either; `terrabake join` of a set has its
   city tiles, and writes a joined anchor no terrain tile holds as not baked, never stopping.
   A cell's points from baked terrain come before those not baked, and of two tiles' baked
   points for one cell the first tile's are kept, in either baker. A cell a tile holds as not

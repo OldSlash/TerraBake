@@ -2,13 +2,13 @@
 //! hand-made set would hold them, a fetch's date fixed so that its outputs do not change with
 //! the day, a world plan changed.
 use anyhow::{Context, Result, bail, ensure};
-use citybake_native::{Row, dev::city_file, read_city};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
 };
+use terrabake_native::{Row, dev::city_file, read_city};
 
 /// The date every terrain fetch of a case is given.
 pub const FETCH_DATE: &str = "2099-01-02";
@@ -71,7 +71,7 @@ pub fn rows_of(folder: &Path, layer: &str, id: &str) -> Result<BTreeMap<PathBuf,
 
 /// The code of a layer name.
 fn code(layer: &str) -> i8 {
-    worldmaps_reader::LAYERS
+    terrabake_reader::LAYERS
         .iter()
         .position(|n| *n == layer)
         .map_or(-1, |i| i as i8)
@@ -185,7 +185,7 @@ fn part_without_area(folder: &Path) -> Result<()> {
 /// fields of the golden terrain tile `tile_west`.
 fn terrain_part(folder: &Path) -> Result<()> {
     let golden = crate::repo().join("testdata/golden/tile_west.terrain.parquet");
-    let h = citybake_native::dev::file_header(&fs::read(golden)?, "cityterrain")?;
+    let h = terrabake_native::dev::file_header(&fs::read(golden)?, "cityterrain")?;
     let part: serde_json::Map<String, Value> =
         ["cell_m", "height_unit_m", "settings", "provider", "tool"]
             .iter()
@@ -195,7 +195,7 @@ fn terrain_part(folder: &Path) -> Result<()> {
     ensure!(sets.len() == 1, "expected one set.json");
     let mut meta: Value = serde_json::from_str(&fs::read_to_string(&sets[0])?)?;
     meta["terrain"] = Value::Object(part);
-    fs::write(&sets[0], citybake_native::dev::canonical_set(&meta)?)?;
+    fs::write(&sets[0], terrabake_native::dev::canonical_set(&meta)?)?;
     Ok(())
 }
 
@@ -312,14 +312,14 @@ fn deck_tile(baked: &Path) -> Result<()> {
         .context("no marked tile on the row")?;
     let edge = 1000i64; // 100 m in units of 0.1 m
     let dx = (target.0 - east.0 - 1) * edge + edge / 2;
-    let g = citybake_native::dev::Grid::new([139.5, 0.0], Some(139), 100.0, 0.1)?;
+    let g = terrabake_native::dev::Grid::new([139.5, 0.0], Some(139), 100.0, 0.1)?;
     let t = [east.0 as i32, east.1 as i32];
     let ext = g.extent(t, t, 0.0);
     let h = json!({
         "unit_m": g.unit, "block_m": g.size, "system": g.system(), "extent_m": ext,
         "box": g.bbox(ext), "block_min": t, "blocks_x": 1, "tile": g.tile(t),
         "release": crate::release::RELEASE, "license": "ODbL-1.0", "attribution": "test",
-        "tool": {"name": "citybake", "version": "test"}, "settings": {},
+        "tool": {"name": "terrabake", "version": "test"}, "settings": {},
         "cut_anchors": [10 * dx.abs(), dx, 0],
     });
     let (x0, y0) = (east.0 * edge, east.1 * edge);

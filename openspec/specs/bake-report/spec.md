@@ -76,17 +76,17 @@ memory figures the tool cannot read, those figures SHALL be null.
 
 ### Requirement: Sizes of an existing file
 
-`citybake stats <file>` SHALL print the size figures of an existing city file, a tile
+`terrabake stats <file>` SHALL print the size figures of an existing city file, a tile
 included, without its report.
 
 #### Scenario: Stats agree with the report
 
-- **WHEN** `citybake stats` is run on a freshly baked joined file
+- **WHEN** `terrabake stats` is run on a freshly baked joined file
 - **THEN** its figures equal the size section of that join's report
 
 #### Scenario: Stats of a tile
 
-- **WHEN** `citybake stats` is run on a tile of a set
+- **WHEN** `terrabake stats` is run on a tile of a set
 - **THEN** its file bytes equal the size of that tile's file
 
 ### Requirement: Segment figures

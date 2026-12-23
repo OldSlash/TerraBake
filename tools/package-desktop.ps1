@@ -1,7 +1,7 @@
 # Build a clean desktop distribution. Never copy an existing data directory.
 param(
     [string]$Basemap = "data/basemap/natural-earth-5.1.2",
-    [string]$Archive = "releases/WorldMaps-Windows-x64.zip"
+    [string]$Archive = "releases/desktop/TerraBake-Windows-x64.zip"
 )
 $ErrorActionPreference = "Stop"
 if (Test-Path -LiteralPath $Archive) { throw "Choose a new archive path. Already exists: $Archive" }
@@ -19,7 +19,9 @@ $staging = $Archive.Substring(0, $Archive.Length - 4)
 if (Test-Path -LiteralPath $staging) { throw "Choose a new staging path. Already exists: $staging" }
 $app = Join-Path $staging "runtime"
 & "$PSScriptRoot/package-native.ps1" -Output $app -Desktop
-Copy-Item -LiteralPath "target/release/WorldMaps.exe" -Destination "$staging/WorldMaps.exe"
+# The launcher is built under another name: on Windows TerraBake.exe in target/release would be
+# the baker's terrabake.exe. The archives of the two lie in two folders for the same reason.
+Copy-Item -LiteralPath "target/release/launcher.exe" -Destination "$staging/TerraBake.exe"
 Copy-Item -LiteralPath "native/START.md" -Destination $staging
 # Keep both map scales immediately usable offline. Preserve the source manifest and
 # write a separate one for the smaller on-disk representation in the application.

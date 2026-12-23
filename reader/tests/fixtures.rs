@@ -3,7 +3,7 @@
 use anyhow::Result;
 use bytes::Bytes;
 use std::{fs, path::PathBuf, sync::atomic::AtomicBool};
-use worldmaps_reader::{ALL, codec, read_memory};
+use terrabake_reader::{ALL, codec, read_memory};
 
 static RUN: AtomicBool = AtomicBool::new(false);
 
@@ -287,10 +287,28 @@ fn signed_lines_and_empty_groups_are_read() {
     }
 }
 
+/// A file that names another tool is read as the project's own: the header and the rows of the
+/// same file under the project's name, the tool's name apart.
+#[test]
+fn file_of_another_tool_is_read() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../testdata/golden");
+    let [own, former] = ["buildings", "former_tool"].map(|name| {
+        let data: Bytes = fs::read(dir.join(format!("{name}.city.parquet")))
+            .unwrap()
+            .into();
+        let (mut h, _) = codec::inspect(data.clone()).unwrap();
+        let tool = h["tool"]["name"].take();
+        (tool, h, read_memory(data, ALL, &RUN).unwrap().rows)
+    });
+    assert_eq!(own.0, "terrabake");
+    assert_ne!(own.0, former.0);
+    assert_eq!((own.1, own.2), (former.1, former.2));
+}
+
 #[test]
 fn every_golden_city_file_is_read() {
     let golden = files("golden");
-    assert_eq!(golden.len(), 18);
+    assert_eq!(golden.len(), 19);
     let mut wrong = vec![];
     for (how, read) in READS {
         let refused: Vec<_> = golden

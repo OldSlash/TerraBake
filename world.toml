@@ -1,4 +1,4 @@
-# Settings of `citybake world plan` and `citybake world run` (another file with `--world`):
+# Settings of `terrabake world plan` and `terrabake world run` (another file with `--world`):
 # which tiles of the world are baked, how they are grouped into pieces that are fetched,
 # baked and cleared one at a time, and how a run guards the disk. Every key is required; a
 # wrong value or an unknown key stops the command before any network access.

@@ -46,11 +46,11 @@ fn geometries(features: &[(&str, Value, Value)]) -> Result<String> {
             text.push_str(", ");
         }
         text.push_str("{\"type\": \"Feature\", \"properties\": ");
-        text.push_str(&citybake_native::dev::canonical_header(props)?);
+        text.push_str(&terrabake_native::dev::canonical_header(props)?);
         text.push_str(&format!(
             ", \"geometry\": {{\"type\": \"{kind}\", \"coordinates\": "
         ));
-        text.push_str(&citybake_native::dev::canonical_header(coordinates)?);
+        text.push_str(&terrabake_native::dev::canonical_header(coordinates)?);
         text.push_str("}}");
     }
     text.push_str("]}");

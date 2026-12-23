@@ -53,7 +53,7 @@
   }
   // Use the host readiness signal instead of running its smoke gestures concurrently.
   const dispatch = window.dispatchEvent.bind(window)
-  window.dispatchEvent = event => dispatch(event.type === 'worldmaps-ready' ? new Event('profile-ready') : event)
+  window.dispatchEvent = event => dispatch(event.type === 'terrabake-ready' ? new Event('profile-ready') : event)
   window.addEventListener('profile-ready', async () => {
     try {
       const panel = window.viewerState.panel
@@ -149,7 +149,7 @@
       check(panel.world.selected.length === results.selected, 'undo changed selected tiles')
       check(results.pixelChanges < painted.length / 1000, 'incremental grid disagrees with full redraw')
       const iframe = document.createElement('iframe')
-      iframe.src = '/viewer/index.html?file=/data/baked/__worldmaps_check.city.parquet'
+      iframe.src = '/viewer/index.html?file=/data/baked/__terrabake_check.city.parquet'
       document.body.append(iframe)
       const scene = iframe.contentWindow
       await wait(() => scene.viewerState?.state === 'ready', '3D map not ready')

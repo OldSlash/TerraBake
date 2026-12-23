@@ -403,42 +403,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e4de3bc4ea267985becf712dc6d9eed8b04c953b3fcfb339ebc87acd9804901"
 
 [[package]]
-name = "citybake-native"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "arrow-array",
- "arrow-schema",
- "base64 0.22.1",
- "bytes",
- "chrono",
- "clap",
- "crc32fast",
- "flate2",
- "fs2",
- "geo",
- "geographiclib-rs",
- "i_overlay",
- "image-webp",
- "parquet",
- "png",
- "quick-xml",
- "rayon",
- "reqwest",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "thrift",
- "tiny_http",
- "tokio",
- "toml 0.9.12+spec-1.1.0",
- "url",
- "worldmaps-reader",
- "zmij",
-]
-
-[[package]]
 name = "clap"
 version = "4.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2948,6 +2912,68 @@ dependencies = [
 ]
 
 [[package]]
+name = "terrabake-client"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "idna_adapter",
+ "tao",
+ "terrabake-native",
+ "wry",
+]
+
+[[package]]
+name = "terrabake-native"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "arrow-array",
+ "arrow-schema",
+ "arrow-select",
+ "base64 0.22.1",
+ "bytes",
+ "chrono",
+ "clap",
+ "crc32fast",
+ "flate2",
+ "fs2",
+ "geo",
+ "geographiclib-rs",
+ "i_overlay",
+ "image-webp",
+ "parquet",
+ "png",
+ "quick-xml",
+ "rayon",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "terrabake-reader",
+ "thrift",
+ "tiny_http",
+ "tokio",
+ "toml 0.9.12+spec-1.1.0",
+ "url",
+ "zmij",
+]
+
+[[package]]
+name = "terrabake-reader"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "arrow-array",
+ "arrow-schema",
+ "bytes",
+ "crc32fast",
+ "parquet",
+ "serde_json",
+]
+
+[[package]]
 name = "thiserror"
 version = "1.0.69"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3690,31 +3716,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
-]
-
-[[package]]
-name = "worldmaps-client"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "citybake-native",
- "clap",
- "idna_adapter",
- "tao",
- "wry",
-]
-
-[[package]]
-name = "worldmaps-reader"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "arrow-array",
- "arrow-schema",
- "bytes",
- "crc32fast",
- "parquet",
- "serde_json",
 ]
 
 [[package]]

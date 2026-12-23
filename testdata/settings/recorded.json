@@ -162,7 +162,7 @@
         },
         "zstd_level": 3
       },
-      "source": "https://example.org/citybake"
+      "source": "https://example.org/terrabake"
     },
     "least": {
       "header": {

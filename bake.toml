@@ -14,7 +14,7 @@ zstd_level = 19     # at most 19, so that the browser's zstd reader can read eve
 # `chunk` x `chunk` tiles, [run] workers at once; the road and rail network of a chunk is read
 # over its tiles widened by `margin_m` on every side, so that heights near a tile's edge
 # come from the network beyond it. The fetch takes the area's tiles plus the same margin
-# (`citybake fetch --margin` widens it for one fetch). The margin and the chunk size do not
+# (`terrabake fetch --margin` widens it for one fetch). The margin and the chunk size do not
 # change a tile.
 [tiles]
 mode = "point"      # "point" or "grid"

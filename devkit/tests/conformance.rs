@@ -4,7 +4,6 @@
 //! library in `viewer/vendor/` has its licence and a record of its source under an allowed
 //! licence.
 use anyhow::{Context, Result, ensure};
-use citybake_devkit::{case::native, cases, repo, runner};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -12,6 +11,7 @@ use std::{
     path::Path,
     process::{Command, Output},
 };
+use terrabake_devkit::{case::native, cases, repo, runner};
 
 fn node(args: &[&str]) -> Result<Output> {
     Command::new("node")

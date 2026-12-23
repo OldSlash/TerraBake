@@ -351,27 +351,27 @@ fn abi_lifecycle_and_partial_copy() -> Result<()> {
     number_nodes(&mut rows);
     let data = codec::city(&rows, city_header(), true, 1)?;
     fs::write(&p, &data)?;
-    assert_eq!(ffi::cb_abi_version(), 1);
+    assert_eq!(ffi::tb_abi_version(), 1);
     let input = format!("load\0{}", p.display());
-    // SAFETY: the request buffer remains valid until cb_start returns.
-    let id = unsafe { ffi::cb_start(input.as_ptr(), input.len()) };
+    // SAFETY: the request buffer remains valid until tb_start returns.
+    let id = unsafe { ffi::tb_start(input.as_ptr(), input.len()) };
     assert_ne!(id, 0);
     let start = std::time::Instant::now();
-    while ffi::cb_poll(id) == 0 {
+    while ffi::tb_poll(id) == 0 {
         assert!(start.elapsed().as_secs() < 15);
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    assert_eq!(ffi::cb_poll(id), 1);
-    assert_eq!(ffi::cb_size(id), data.len() as u64);
+    assert_eq!(ffi::tb_poll(id), 1);
+    assert_eq!(ffi::tb_size(id), data.len() as u64);
     let mut dst = [0; 7];
     // SAFETY: dst is writable for its entire length.
-    let n = unsafe { ffi::cb_copy(id, (data.len() - 4) as u64, dst.as_mut_ptr(), dst.len()) };
+    let n = unsafe { ffi::tb_copy(id, (data.len() - 4) as u64, dst.as_mut_ptr(), dst.len()) };
     assert_eq!(n, 4);
     assert_eq!(&dst[..4], b"PAR1");
-    assert_eq!(ffi::cb_release(id), 1);
-    assert_eq!(ffi::cb_poll(id), -1);
-    assert_eq!(ffi::cb_cancel(id), -1);
-    assert_eq!(ffi::cb_release(id), -1);
+    assert_eq!(ffi::tb_release(id), 1);
+    assert_eq!(ffi::tb_poll(id), -1);
+    assert_eq!(ffi::tb_cancel(id), -1);
+    assert_eq!(ffi::tb_release(id), -1);
     Ok(())
 }
 
@@ -414,7 +414,7 @@ fn a_flag_a_command_does_not_read_is_refused() -> Result<()> {
         let mut taken = 0;
         for a in grammar.get_arguments().filter(|a| a.get_id() != "command") {
             let name = argument_name(a);
-            let mut argv = vec!["citybake"];
+            let mut argv = vec!["terrabake"];
             argv.extend(command.split(' '));
             let default = a.get_default_values().first().and_then(|v| v.to_str());
             let choice = a
@@ -445,7 +445,7 @@ fn a_flag_a_command_does_not_read_is_refused() -> Result<()> {
                         format!("error: {command} does not take {name}\n")
                     };
                     assert!(e.to_string().starts_with(&message), "{argv:?}: {e}");
-                    assert!(e.to_string().contains("Usage: citybake"), "{e}");
+                    assert!(e.to_string().contains("Usage: terrabake"), "{e}");
                     assert_eq!((e.exit_code(), e.use_stderr()), (2, true));
                 }
             }
@@ -543,9 +543,9 @@ fn extras_settings_name_the_fields_of_the_file() -> Result<()> {
     let extras = settings_fixture().extras;
     assert_eq!(
         extras.fields().map(|(name, _)| name),
-        worldmaps_reader::extras::FIELDS
+        terrabake_reader::extras::FIELDS
     );
-    for name in worldmaps_reader::extras::FIELDS {
+    for name in terrabake_reader::extras::FIELDS {
         let s = settings::bake(settings_file("extras", name, json!(true))?)?;
         assert_eq!(s.extras.on().collect::<Vec<_>>(), [name]);
     }
@@ -613,7 +613,7 @@ fn all_native_commands_and_invalid_area_inputs() -> Result<()> {
         "load",
         "serve",
     ] {
-        let args = Args::try_parse_from(["citybake", key])?;
+        let args = Args::try_parse_from(["terrabake", key])?;
         assert!(run(&args, &AtomicBool::new(true)).is_err());
     }
     assert!(Args::try_parse_from(["cb", "fetch", "city", "--all"]).is_err());
@@ -770,7 +770,7 @@ fn golden_city_dumps() -> Result<()> {
         );
         dumped += 1;
     }
-    assert_eq!(dumped, 18);
+    assert_eq!(dumped, 19);
     Ok(())
 }
 

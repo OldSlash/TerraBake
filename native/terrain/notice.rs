@@ -197,7 +197,7 @@ Credit line:
         writeln!(
             text,
             "\nHow these files were made:
-- tool: citybake {}; its source: {}
+- tool: terrabake {}; its source: {}
 - settings: {}
 - credits worded after the pages above, read on {}{}",
             env!("CARGO_PKG_VERSION"),

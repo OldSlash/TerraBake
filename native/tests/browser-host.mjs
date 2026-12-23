@@ -75,7 +75,7 @@ class Exit extends Error {
   constructor (code) { super(`exit ${code}`); this.code = code }
 }
 
-/** The functions the module takes: WASI over `files`, and the page's own under `citybake`. */
+/** The functions the module takes: WASI over `files`, and the page's own under `terrabake`. */
 function functions (files, args, page, result) {
   let memory
   const view = () => new DataView(memory.buffer)
@@ -276,7 +276,7 @@ function functions (files, args, page, result) {
       return 0
     }
   }
-  const citybake = {
+  const terrabake = {
     http_get (url, urlLength, range, rangeLength) {
       const asked = { url: text(url, urlLength), range: text(range, rangeLength) }
       result.requests.push(asked)
@@ -294,7 +294,7 @@ function functions (files, args, page, result) {
     },
     progress (done, total) { result.progress.push([done, total]) }
   }
-  return { imports: { wasi_snapshot_preview1: wasi, citybake }, bind (m) { memory = m } }
+  return { imports: { wasi_snapshot_preview1: wasi, terrabake }, bind (m) { memory = m } }
 }
 
 /**
@@ -306,7 +306,7 @@ function functions (files, args, page, result) {
 export async function run (module, files, args, page = {}) {
   const result = { code: 0, in: '', out: '', err: '', requests: [], progress: [], memory: 0 }
   const given = { answer: () => null, clock: { ms: Date.now() }, ...page }
-  const { imports, bind } = functions(files, ['citybake', ...args], given, result)
+  const { imports, bind } = functions(files, ['terrabake', ...args], given, result)
   const instance = await WebAssembly.instantiate(module, imports)
   bind(instance.exports.memory)
   try {

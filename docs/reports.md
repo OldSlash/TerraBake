@@ -89,7 +89,7 @@
   baking order; every transcendental step runs
   on `native/math.rs`; unions, differences and repairs on the unit grid run in integers
   (`i_overlay`), and the floating-point overlays scale by powers of two;
-  `citybake-dev compare` compares two folders of bakes
+  `terrabake-dev compare` compares two folders of bakes
   recursively, every file by SHA-256 and the reports without their times and memory.
 
 ## Errors and reports
@@ -111,7 +111,7 @@
   known type and repetition, and as many column chunks per row group as leaves, each with
   its metadata; it then checks each row group's range and CRC-32 and reads one column at a
   time.
-- The program prints an error as one line, `citybake: <message>` with its causes, to
+- The program prints an error as one line, `terrabake: <message>` with its causes, to
   standard error with exit code 1; `--debug` prints the error chain instead
   (`RUST_BACKTRACE=1` adds the backtrace). A panic is a bug.
 - The command line's own errors (a missing area file, a refused box, a failed fetch) are
@@ -136,7 +136,7 @@
   memory.
 - **The size warning** (`native/estimate.rs`). Before a fetch's first request and before a
   bake reads its first raw row, the command prints for each area one line to standard error,
-  `citybake: warning: area <name>: ...`, and goes on; no area is refused for its size. The
+  `terrabake: warning: area <name>: ...`, and goes on; no area is refused for its size. The
   panel's check shows the same line for the same settings and workers. `world run` bakes
   piece by piece and prints none. The line gives:
   - the area's km² (width times height, or the polygon projected in the anchor's system),

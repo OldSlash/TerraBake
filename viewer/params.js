@@ -46,7 +46,7 @@
 //                                          forest, a whole number of the file's units,
 //                                          counted from the file's coordinate origin; the
 //                                          grid is the viewer's, never read from the file
-//   ?bake=1                                the bake panel (only under `citybake serve`)
+//   ?bake=1                                the bake panel (only under `terrabake serve`)
 //   &area=data/areas-extra/tokyo-wide      an area chosen: its folder and key
 //   &anchor=139.753,35.685                 a point not yet saved, longitude first as in an
 //                                          area file

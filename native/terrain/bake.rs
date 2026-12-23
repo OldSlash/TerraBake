@@ -14,7 +14,7 @@ impl std::error::Error for Stop {}
 /// The error a bake gives for a grid point past its fetch, naming the command to run.
 fn reach(e: &NotCovered, folder: &Path) -> anyhow::Error {
     Stop(format!(
-        "the tiles reach past the terrain fetch in {} ({e}); run `citybake fetch-terrain <area> --force`",
+        "the tiles reach past the terrain fetch in {} ({e}); run `terrabake fetch-terrain <area> --force`",
         folder.display()
     ))
     .into()
@@ -118,7 +118,7 @@ fn city_files(root: &Path, name: &str, grids: &[(Grid, Vec<Q>)]) -> Result<()> {
         }
     }
     Err(Stop(format!(
-        "area {name}: no city tiles and no joined city file in {}; the terrain bake takes the anchors of the city files: run `citybake bake {name}` first",
+        "area {name}: no city tiles and no joined city file in {}; the terrain bake takes the anchors of the city files: run `terrabake bake {name}` first",
         root.display()
     ))
     .into())
@@ -317,7 +317,7 @@ impl Finer {
                     ""
                 };
                 line += &format!(
-                    "; `citybake fetch-terrain {area} --force` would fetch zoom {}{hand}",
+                    "; `terrabake fetch-terrain {area} --force` would fetch zoom {}{hand}",
                     e["zoom_now"]
                 );
             } else if e["zoom_by_hand"] == true
@@ -688,7 +688,7 @@ pub fn bake(args: &Args, s: &settings::Bake, name: &str, cancel: &AtomicBool) ->
         }
         // the warning, once per grid, after its tiles
         for line in finer.lines(name, &finer_entries) {
-            eprintln!("citybake: warning: {line}");
+            eprintln!("terrabake: warning: {line}");
         }
     }
     let mut report = make_report(

@@ -71,7 +71,7 @@ impl Ordered {
             Ordered::Null => out.extend(b"null"),
             Ordered::Bool(b) => out.extend(if *b { &b"true"[..] } else { b"false" }),
             Ordered::Int(i) => write!(out, "{i}")?,
-            Ordered::Float(f) => out.extend(citybake_native::dev::float(*f).as_bytes()),
+            Ordered::Float(f) => out.extend(terrabake_native::dev::float(*f).as_bytes()),
             Ordered::Text(s) => {
                 let mut ser = serde_json::Serializer::new(&mut *out);
                 serde::Serialize::serialize(s, &mut ser)?;

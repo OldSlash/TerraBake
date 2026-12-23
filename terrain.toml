@@ -1,5 +1,5 @@
-# Settings of `citybake fetch-terrain`, `citybake bake-terrain` and the terrain part of
-# `citybake join` (another file with `--settings`, for join `--terrain-settings`). The grid
+# Settings of `terrabake fetch-terrain`, `terrabake bake-terrain` and the terrain part of
+# `terrabake join` (another file with `--settings`, for join `--terrain-settings`). The grid
 # settings go into every terrain file's header; the providers and requests into each terrain
 # fetch's manifest. The tiles come from `[tiles]` of bake.toml, as for the city. Network
 # retries follow `[retries]` of fetch.toml. Every key is required; a wrong value or an

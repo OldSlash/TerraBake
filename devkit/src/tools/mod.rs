@@ -1,4 +1,4 @@
-//! The developer tools of `citybake-dev`: the seams check of a grid (`seams`), the comparison
+//! The developer tools of `terrabake-dev`: the seams check of a grid (`seams`), the comparison
 //! of two baked folders (`compare`), the named views of the viewer (`views`) and the world land
 //! mask (`mask`). What they share: JSON written as the project's tools write it, Python's
 //! forms of a float, a string and a path in messages, and the orientation test of the

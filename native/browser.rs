@@ -11,7 +11,7 @@ use std::{
     },
 };
 
-#[link(wasm_import_module = "citybake")]
+#[link(wasm_import_module = "terrabake")]
 unsafe extern "C" {
     fn http_get(url: *const u8, url_len: usize, range: *const u8, range_len: usize) -> i32;
     fn http_body_len() -> i32;

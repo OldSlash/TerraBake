@@ -309,13 +309,13 @@ triangles at 1 frame per second (measured on this machine).
 - Anchor cells: with a terrain file the page compares the cells of the city file's
   anchors (its cut point moved by the anchor's x and y) with the terrain file's
   `anchor_cells` (`terrainAnchorProblem`), and on a different number or cell fails naming
-  the file and `citybake bake-terrain`.
+  the file and `terrabake bake-terrain`.
 
 ### Terrain of a tile set
 
 - A tile set with `?terrain=1` takes the terrain tile beside each loaded city tile
   (`<i>_<j>.terrain.parquet` in the same folder; a set whose `set.json` has no terrain part
-  fails naming `citybake bake-terrain`, a tile that cannot be fetched fails naming it):
+  fails naming `terrabake bake-terrain`, a tile that cannot be fetched fails naming it):
   each checked against its city tile (`system` and the `tile` fields mode, strip, size_m, i
   and j; `terrainTileMismatch`), and every border two loaded tiles share compared, heights
   and source keys (`terrainBorderProblem`), failing on a difference with both tiles named.

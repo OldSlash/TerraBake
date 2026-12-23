@@ -1,17 +1,18 @@
-# WorldMaps offline preview
+# TerraBake offline preview
 
-WorldMaps bakes Overture extracts into local datasets. The Windows x64 desktop app includes a Three.js example viewer. The baker package provides command-line and library access. The separate reader loads city layers without the desktop app or a rendering engine. This preview works with local files. It has no PMTiles streaming service.
+TerraBake bakes Overture extracts into local datasets. The Windows x64 desktop app includes a Three.js example viewer. The baker package provides command-line and library access. The separate reader loads city layers without the desktop app or a rendering engine. This preview works with local files. It has no PMTiles streaming service.
 
 ## The archives
 
 The preview is three ZIP archives. Each unpacks into a folder of its own name. They run on
-Windows x64.
+Windows x64. The desktop client's archive and the baker's have names that differ in case
+alone, which Windows takes for one: keep and unpack them in two folders.
 
 | Archive | Holds | Read first |
 | --- | --- | --- |
-| `WorldMaps-Windows-x64.zip` | The desktop client: `WorldMaps.exe`, and in `runtime/` the client library, DuckDB, the viewer and the offline overview map. It also needs the Microsoft WebView2 Runtime. | `START.md` |
-| `citybake-Windows-x64.zip` | The baker: `citybake.exe`, the library `citybake_native.dll` with `citybake.h` and the C# wrapper `CityBake.cs`, DuckDB, the settings files, the test areas and the viewer | `USAGE.md` |
-| `worldmaps-reader-Windows-x64.zip` | The reader alone: `worldmaps_reader.dll`, `worldmaps_reader.h` and the C# wrapper `MapReader.cs`. It holds no baker and no DuckDB. | `README.md` |
+| `TerraBake-Windows-x64.zip` | The desktop client: `TerraBake.exe`, and in `runtime/` the client library, DuckDB, the viewer and the offline overview map. It also needs the Microsoft WebView2 Runtime. | `START.md` |
+| `terrabake-Windows-x64.zip` | The baker: `terrabake.exe`, the library `terrabake_native.dll` with `terrabake.h` and the C# wrapper `Baker.cs`, DuckDB, the settings files, the test areas and the viewer | `USAGE.md` |
+| `terrabake-reader-Windows-x64.zip` | The reader alone: `terrabake_reader.dll`, `terrabake_reader.h` and the C# wrapper `MapReader.cs`. It holds no baker and no DuckDB. | `README.md` |
 
 Each archive holds the licence (`LICENSE`), the data licence (`DATA-LICENSE.md`) and a
 `licenses/` folder for the code it contains; the desktop client keeps them in `runtime/`. `SHA256SUMS.txt` beside the archives gives the
@@ -24,11 +25,11 @@ archives and the digest file from the repository.
 Use a copy of `bake.toml` called `local.toml`. Publication takes the individual tiles. A bake keeps them unless `join = true` is set in the `[output]` section; with it, set `keep_tiles = true` there as well (the key matters only with `join = true`). Joined files omit optional fields. Run these commands in the extracted baker folder with the source release available for the named area.
 
 ```powershell
-.\citybake.exe bake tokyo --settings local.toml
-.\citybake.exe publish snapshots tokyo-01 --area tokyo --settings local.toml
+.\terrabake.exe bake tokyo --settings local.toml
+.\terrabake.exe publish snapshots tokyo-01 --area tokyo --settings local.toml
 ```
 
-Fetch the area first with `.\citybake.exe fetch tokyo` if its raw files are absent. Publish to a new ID each time. Transfer the entire ID directory including its manifest and NOTICE. Terrain is separate. Pin the new ID after copying it completely. Keep the previous directory until all readers have closed it.
+Fetch the area first with `.\terrabake.exe fetch tokyo` if its raw files are absent. Publish to a new ID each time. Transfer the entire ID directory including its manifest and NOTICE. Terrain is separate. Pin the new ID after copying it completely. Keep the previous directory until all readers have closed it.
 
 Publication copies each file into a temporary directory, then verifies the copy using the same open file. The new files inherit destination permissions. The publisher processes up to four tiles at a time by default and combines the results in map order before exposing the complete snapshot. Use `publish --workers 1` to limit peak memory on large tiles. The range is 1 through 64. Worker count does not change verification depth. A bake takes the number of its workers from `--workers`, else from `[run] workers` of the bake settings, else 4, the last two at most the number of processors; `bake --workers 1` takes the least memory.
 
@@ -76,6 +77,6 @@ wrapper of one package: a reader refuses a companion field it does not know.
 
 ## Verify a transfer
 
-After unpacking the outer archive, pass one complete `*.city.parquet` byte buffer to `MapReader.VerifyCity(bytes)`, C `wm_verify_city(data, length)` or Rust `worldmaps_reader::verify_city(bytes)`. Leave internal Parquet compression intact. A successful check covers the city directory and stored group CRCs. It does not authenticate the source, verify the other files or compare a tile to the manifest. Use a trusted archive hash for distribution. The manifest settings hash covers settings only.
+After unpacking the outer archive, pass one complete `*.city.parquet` byte buffer to `MapReader.VerifyCity(bytes)`, C `tbr_verify_city(data, length)` or Rust `terrabake_reader::verify_city(bytes)`. Leave internal Parquet compression intact. A successful check covers the city directory and stored group CRCs. It does not authenticate the source, verify the other files or compare a tile to the manifest. Use a trusted archive hash for distribution. The manifest settings hash covers settings only.
 
 For immediate use, request the needed layers directly. A normal selective read already checks their CRCs. A separate full-file scan is useful when accepting every stored group into a cache. It costs an additional pass for layers you read again. The C wrapper copies the incoming buffer during the call.

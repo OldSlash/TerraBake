@@ -10,7 +10,7 @@ fn main() -> Result<()> {
         let mut bytes = 0;
         let mut rows = 0;
         for f in &files {
-            let r = worldmaps_reader::read_file(f, mask, &cancel)?;
+            let r = terrabake_reader::read_file(f, mask, &cancel)?;
             bytes += r.ranges.iter().map(|r| r.1).sum::<usize>();
             rows += r.rows.len();
         }

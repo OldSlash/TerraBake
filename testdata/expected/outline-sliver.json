@@ -1,18 +1,18 @@
 {
   "files": {
-    "grid/8/37_5206.city.parquet": "5eb748ca4f6687310e6ef5b33d130b3324a2acfbb95e4a3f737f019c619a91f7",
+    "grid/8/37_5206.city.parquet": "5b0beda9b08d6aea0c3ee553186acf0efd50269174e1b7ade4a1e84d1bce0a4f",
     "grid/8/37_5206.ids.tsv": "9e3e607872e86e93db75ee323ece75e0031504854586051c5e3b58ca27ffdac4",
     "grid/8/37_5206.sources.parquet": "9c7bb36eccb856b5404595d562e0ec039d293ec25c3b55f76cd864ac45a108cb",
-    "grid/8/37_5207.city.parquet": "cef14f9fc9693c504c31056a0cf418ec081573e1e44cb7ec3e7165aeaa5b508c",
+    "grid/8/37_5207.city.parquet": "720b8a4fb5d0fb0f09e2f27b7601dd865d71283f0faaa39a686f9c64225cba25",
     "grid/8/37_5207.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
     "grid/8/37_5207.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "grid/8/38_5206.city.parquet": "4c484c47a18a797d19c7d468172822a587313d9445975d4fcde61e10f1bd273a",
+    "grid/8/38_5206.city.parquet": "e96d4d5cfc8473f9368fa15080cff4ab9f1e8751dd238a5c542efc7ee593115c",
     "grid/8/38_5206.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
     "grid/8/38_5206.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "grid/8/38_5207.city.parquet": "149463061cc6040c9d3e6ba8995d4a60f6f47f7a6bea3dcad5dcc301d93f5e3a",
+    "grid/8/38_5207.city.parquet": "0dbaa59fc1386dafb89c2ab07d9f4d9928f88f755c23ce23f6c91ff12fbce06b",
     "grid/8/38_5207.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
     "grid/8/38_5207.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "grid/NOTICE.txt": "86e511e7e11f2a653f688eeaa9ed633d61337843532f07f0174ace6f5f82ec04",
+    "grid/NOTICE.txt": "185e59ed756e72277ea5e65a9224b7fa9d94fa242f988526adf27c9277e3e3af",
     "grid/set.json": "c7ea688992796b10f8c2bd07694ef2af7e972036d39cd6398019c953766a6dd4"
   },
   "reports": {
@@ -669,10 +669,10 @@
       "sizes": {
         "bytes_per_building": 467.0,
         "bytes_per_building_vertex": 116.75,
-        "bytes_per_km2": 4066.2,
+        "bytes_per_km2": 4067.2,
         "bytes_per_line_vertex": null,
-        "file_bytes": 16265,
-        "header_bytes": 15798,
+        "file_bytes": 16269,
+        "header_bytes": 15802,
         "layers": {
           "buildings": {
             "columns": {
@@ -738,9 +738,9 @@
         "side_files_bytes": 3342,
         "tiles": {
           "count": 4,
-          "largest_bytes": 5590,
-          "median_bytes": 3558.5,
-          "smallest_bytes": 3558,
+          "largest_bytes": 5591,
+          "median_bytes": 3559.5,
+          "smallest_bytes": 3559,
           "without_features": 3
         }
       },
@@ -758,7 +758,7 @@
         }
       },
       "tool": {
-        "name": "citybake-native",
+        "name": "terrabake-native",
         "version": "0.1.0"
       }
     }

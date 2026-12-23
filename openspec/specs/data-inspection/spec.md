@@ -9,13 +9,13 @@ the documented facts about Overture data, so that bake rules rest on measurement
 
 ### Requirement: Inspection writes counts per area
 
-`citybake inspect <area>` SHALL run the inspection queries over the latest fetched
+`terrabake inspect <area>` SHALL run the inspection queries over the latest fetched
 release of the area and write `inspection.json` next to its manifest. It SHALL refuse an
 area that has no complete fetch.
 
 #### Scenario: Inspect after fetch
 
-- **WHEN** an area has been fetched and `citybake inspect <area>` is run
+- **WHEN** an area has been fetched and `terrabake inspect <area>` is run
 - **THEN** `inspection.json` is written in the release folder and names the release
 
 #### Scenario: Inspect without fetch
@@ -157,7 +157,7 @@ Every other figure SHALL be the one the same fetch gives with those types presen
 
 #### Scenario: Default fetch inspected
 
-- **WHEN** `citybake inspect` runs on a fetch of the seven default types
+- **WHEN** `terrabake inspect` runs on a fetch of the seven default types
 - **THEN** it exits with code 0, lists `building_part`, `connector` and `place` as not fetched,
   and leaves the building part and place counts out
 

@@ -40,7 +40,7 @@ export function readSet (json, link = 'set.json', strip = null) {
   if (!json || typeof json !== 'object') throw new SetError(`${link} is not the set.json of a tile set`)
   const mode = json.mode
   if (mode !== 'point' && mode !== 'grid') throw new SetError(`${link}: mode must be point or grid`)
-  if (!json.city || typeof json.city !== 'object') throw new SetError(`the set ${link} has no city tiles; bake them with \`citybake bake\``)
+  if (!json.city || typeof json.city !== 'object') throw new SetError(`the set ${link} has no city tiles; bake them with \`terrabake bake\``)
   if (!finite(json.size_m) || json.size_m <= 0) throw new SetError(`${link}: size_m must be a number of metres above 0`)
   if (!finite(json.unit_m) || json.unit_m <= 0) throw new SetError(`${link}: unit_m must be a number of metres above 0`)
   if (mode === 'point' && (!json.system || typeof json.system !== 'object')) throw new SetError(`${link}: no system`)
@@ -88,7 +88,7 @@ export function tilesOfListing (listing, folder = 'the tile folder') {
     const place = tileOfName(map.name)
     if (place) tiles.push({ ...place, file: map.file, terrainFile: `${map.name}.terrain.parquet` })
   }
-  if (!tiles.length) throw new SetError(`the folder ${folder} holds no city tiles; bake them with \`citybake bake\``)
+  if (!tiles.length) throw new SetError(`the folder ${folder} holds no city tiles; bake them with \`terrabake bake\``)
   return tiles.sort((a, b) => a.j - b.j || a.i - b.i)
 }
 

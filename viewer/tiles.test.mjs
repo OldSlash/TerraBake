@@ -45,10 +45,10 @@ function tilesOf (cells, set = readSet(setJson())) {
 
 // ------------------------------------------------------------------------ set.json
 
-test('a set.json without a city part is refused, naming citybake bake', () => {
+test('a set.json without a city part is refused, naming terrabake bake', () => {
   const { city, ...bare } = setJson()
   assert.ok(city)
-  assert.throws(() => readSet(bare), e => e instanceof SetError && /no city tiles/.test(e.message) && /citybake bake/.test(e.message))
+  assert.throws(() => readSet(bare), e => e instanceof SetError && /no city tiles/.test(e.message) && /terrabake bake/.test(e.message))
 })
 
 test('the fields of a point set\'s set.json, with the edge in units and the terrain part noted', () => {
@@ -98,9 +98,9 @@ test('the tile names come from the listing of the folder, by j, then i', () => {
   ])
 })
 
-test('a folder without city tiles is an error naming citybake bake', () => {
+test('a folder without city tiles is an error naming terrabake bake', () => {
   assert.throws(() => tilesOfListing(listingOf(['0_0.terrain.parquet', 'NOTICE.txt']), '../data/baked/tokyo/tiles/'),
-    e => e instanceof SetError && /holds no city tiles/.test(e.message) && /citybake bake/.test(e.message) && /tokyo\/tiles/.test(e.message))
+    e => e instanceof SetError && /holds no city tiles/.test(e.message) && /terrabake bake/.test(e.message) && /tokyo\/tiles/.test(e.message))
 })
 
 // ------------------------------------------------------------------- choosing tiles

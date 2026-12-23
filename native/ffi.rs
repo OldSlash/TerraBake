@@ -3,14 +3,14 @@ use std::panic::catch_unwind;
 #[path = "../reader/src/jobs.rs"]
 mod jobs;
 #[unsafe(no_mangle)]
-pub extern "C" fn cb_abi_version() -> u32 {
+pub extern "C" fn tb_abi_version() -> u32 {
     1
 }
 
 fn execute(input: Vec<u8>, cancel: &AtomicBool) -> Result<Vec<u8>> {
     check(cancel)?;
     let args = std::str::from_utf8(&input)?.split_terminator('\0');
-    let parsed = Args::read(std::iter::once("citybake").chain(args))
+    let parsed = Args::read(std::iter::once("terrabake").chain(args))
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
     run(&parsed, cancel)
 }
@@ -26,7 +26,7 @@ fn writes(input: &[u8]) -> bool {
 /// # Safety
 /// Input must point to len readable bytes for the duration of this call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cb_start(input: *const u8, len: usize) -> u64 {
+pub unsafe extern "C" fn tb_start(input: *const u8, len: usize) -> u64 {
     if input.is_null() || len == 0 || len > 1024 * 1024 {
         return 0;
     }
@@ -39,25 +39,25 @@ pub unsafe extern "C" fn cb_start(input: *const u8, len: usize) -> u64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cb_poll(id: u64) -> i32 {
+pub extern "C" fn tb_poll(id: u64) -> i32 {
     jobs::poll(id)
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn cb_cancel(id: u64) -> i32 {
+pub extern "C" fn tb_cancel(id: u64) -> i32 {
     jobs::cancel(id)
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn cb_release(id: u64) -> i32 {
+pub extern "C" fn tb_release(id: u64) -> i32 {
     jobs::release(id)
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn cb_size(id: u64) -> u64 {
+pub extern "C" fn tb_size(id: u64) -> u64 {
     jobs::size(id)
 }
 /// # Safety
 /// The caller must provide a writable buffer of capacity bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cb_copy(id: u64, offset: u64, dst: *mut u8, capacity: usize) -> usize {
+pub unsafe extern "C" fn tb_copy(id: u64, offset: u64, dst: *mut u8, capacity: usize) -> usize {
     // SAFETY: The caller supplies the writable span.
     unsafe { jobs::copy(id, offset, dst, capacity) }
 }

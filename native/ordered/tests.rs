@@ -358,7 +358,7 @@ fn every_column_a_bake_reads() -> Result<()> {
         read.insert(ty, raw::columns(ty, &layers));
     }
     for ty in ["segment", "building", "place"] {
-        let of_fields = extras::columns(ty, &worldmaps_reader::extras::FIELDS);
+        let of_fields = extras::columns(ty, &terrabake_reader::extras::FIELDS);
         assert!(of_fields.len() >= 4, "{ty}: {of_fields:?}");
         read.entry(ty).or_insert(vec!["id"]).extend(of_fields);
     }

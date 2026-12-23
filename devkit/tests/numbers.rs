@@ -1,11 +1,11 @@
 //! The numbers the bake rests on: the transverse Mercator about an anchor, the elementary
 //! functions of the baker's own arithmetic, and the zoom and spacing a terrain fetch chooses.
-use citybake_native::dev::{
+use geographiclib_rs::{DirectGeodesic, Geodesic, InverseGeodesic};
+use serde_json::json;
+use terrabake_native::dev::{
     Grid, asin, asinh, atan, atanh, choose, nearest_equator, pixel, recommendation, sincos,
     sinhcosh, tanh,
 };
-use geographiclib_rs::{DirectGeodesic, Geodesic, InverseGeodesic};
-use serde_json::json;
 
 /// The anchors of the test areas and of Kobe: the centres of their boxes.
 const ANCHORS: [(&str, [f64; 2]); 6] = [
@@ -260,7 +260,7 @@ fn recommended_spacing() {
 #[test]
 fn outline_across_strips() {
     let area = json!({"polygon": [[8.9, 40.0], [10.1, 40.0], [10.1, 49.0], [8.9, 49.0]]});
-    let counts: Vec<(i32, usize)> = citybake_native::dev::grids(&area, true, 1000.0, 0.1)
+    let counts: Vec<(i32, usize)> = terrabake_native::dev::grids(&area, true, 1000.0, 0.1)
         .unwrap()
         .into_iter()
         .map(|(g, tiles)| (g.strip.unwrap(), tiles.len()))

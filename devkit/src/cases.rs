@@ -1,6 +1,6 @@
 //! The bake cases: each a synthetic input (a release, areas, settings, elevation tiles) and the
 //! steps that bake it, checked by the tests against `testdata/expected/<case>.json`. The
-//! inputs can be written into a folder (`citybake-dev case <name> <folder>`) so that another
+//! inputs can be written into a folder (`terrabake-dev case <name> <folder>`) so that another
 //! baker can be run on them.
 //!
 //! In a step, `@` is the case's folder and `@server` the base URL of the local server of the
@@ -1215,7 +1215,7 @@ fn terrain_join() -> Result<Def> {
 /// baked, then the city of the south one baked from the release with a bridge across the two.
 fn terrain_city() -> Result<Def> {
     let p = Place::new(TOKYO);
-    let grid = citybake_native::dev::Grid::new([139.5, 0.0], Some(139), 100.0, 0.1)?;
+    let grid = terrabake_native::dev::Grid::new([139.5, 0.0], Some(139), 100.0, 0.1)?;
     let tiles_of = |ys: &mut dyn Iterator<Item = i64>| {
         let mut found = std::collections::BTreeSet::new();
         for y in ys {
@@ -1327,7 +1327,7 @@ fn terrain_anchors(first: &str) -> Result<Def> {
 pub const WORLD_ANCHOR: P = [135.3, 35.0];
 
 pub fn six_tiles() -> Result<Vec<[i64; 3]>> {
-    let g = citybake_native::dev::Grid::new([135.5, 0.0], Some(135), 1000.0, 0.1)?;
+    let g = terrabake_native::dev::Grid::new([135.5, 0.0], Some(135), 1000.0, 0.1)?;
     let [x, y] = g.forward(WORLD_ANCHOR);
     let (i0, j0) = ((x / 1000.0).floor() as i64, (y / 1000.0).floor() as i64);
     let lat = g.inverse([(i0 as f64 + 0.5) * 1000.0, (j0 as f64 + 0.5) * 1000.0])[1];

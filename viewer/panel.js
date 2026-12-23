@@ -1,5 +1,5 @@
 // The bake panel: the page's part of `?bake=1`, shown only when the page is served by
-// `citybake serve`. An area is chosen or made (a point by latitude and longitude, pasted,
+// `terrabake serve`. An area is chosen or made (a point by latitude and longitude, pasted,
 // clicked on the base map, or from an open map; a rectangle, a box or a polygon), every
 // setting set in a form built from the server's description, a run checked, started,
 // followed, stopped and its outputs opened. Plain DOM; the logic lives in the pure modules
@@ -21,14 +21,14 @@ const POLL_MS = 1000
 const GRID_POLL_MS = 100
 const FINISHED = new Set(['done', 'failed', 'stopped', 'interrupted'])
 
-/** `GET /api/info` of the page's own server when it answers as `citybake serve` does, else
+/** `GET /api/info` of the page's own server when it answers as `terrabake serve` does, else
  * null (any other server, or none). */
 export async function bakeServerInfo () {
   try {
     const answer = await fetch('/api/info', { cache: 'no-store' })
     if (!answer.ok) return null
     const info = await answer.json()
-    return info && info.server === 'citybake serve' ? info : null
+    return info && info.server === 'terrabake serve' ? info : null
   } catch {
     return null
   }
@@ -804,7 +804,7 @@ export async function showPanel (container, info, params, state) {
       if (!list.length) return null
       const key = `options.${command}`
       const open = openGroups.has(key)
-      const details = el('details', { class: 'group', open, 'data-group': key }, el('summary', {}, `citybake ${command}`), ...(open ? list.map(o => optionRow(command, o)) : []))
+      const details = el('details', { class: 'group', open, 'data-group': key }, el('summary', {}, `terrabake ${command}`), ...(open ? list.map(o => optionRow(command, o)) : []))
       details.addEventListener('toggle', () => {
         if (details.open === openGroups.has(key)) return
         if (details.open) openGroups.add(key)

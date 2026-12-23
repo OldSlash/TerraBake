@@ -23,7 +23,7 @@
 // other numbers of triangles and bytes than its joined file's polygons by construction;
 // shots.json records the counters of every shot, so the draw calls are compared as numbers.
 //
-// Serve the repository first: citybake serve --port 8000 (from the repository root).
+// Serve the repository first: terrabake serve --port 8000 (from the repository root).
 // Writes data/screens/<run>/<area>-<view>[-<colour>].png and shots.json; exits 1 when a
 // view fails to load or fails a check.
 

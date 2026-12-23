@@ -1,5 +1,5 @@
 use std::{path::Path, sync::atomic::AtomicBool};
-use worldmaps_reader::{extras, read_file};
+use terrabake_reader::{extras, read_file};
 fn main() -> anyhow::Result<()> {
     let args: Vec<_> = std::env::args().collect();
     let tile = read_file(Path::new(&args[1]), 0, &AtomicBool::new(false))?;

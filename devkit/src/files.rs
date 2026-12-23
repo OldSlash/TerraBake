@@ -8,7 +8,7 @@ use std::{
 
 /// A value as Python's `json.dumps` writes it, which TOML reads as the same value.
 pub fn py_json(v: &Value) -> Result<String> {
-    citybake_native::dev::canonical_header(v)
+    terrabake_native::dev::canonical_header(v)
 }
 
 /// The settings file `source` with the given (table, key, value) replaced, written to `path`:

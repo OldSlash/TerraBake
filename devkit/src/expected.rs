@@ -1,7 +1,7 @@
 //! Expected outputs of the bake cases: per relative path the SHA-256 of every file a case
 //! writes, and its reports as JSON without the run's own figures (`steps_seconds`,
 //! `total_seconds`, `memory`, `placement_error_m` at any depth). Kept in
-//! `testdata/expected/<case>.json`; `CITYBAKE_RECORD=1` writes them again.
+//! `testdata/expected/<case>.json`; `TERRABAKE_RECORD=1` writes them again.
 use crate::files::hashes;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -179,7 +179,7 @@ pub fn folder() -> PathBuf {
 
 /// Whether the tests record the expected outputs instead of checking them.
 pub fn recording() -> bool {
-    std::env::var("CITYBAKE_RECORD").is_ok_and(|v| v == "1")
+    std::env::var("TERRABAKE_RECORD").is_ok_and(|v| v == "1")
 }
 
 /// Check what `folder` holds against the expected outputs of `case` in `expected`, or record
@@ -198,7 +198,7 @@ pub fn check_in(expected: &Path, case: &str, folder: &Path, root: &Path) -> Resu
         .with_context(|| path.display().to_string())?,
     )?;
     if let Some(d) = got.difference(&want) {
-        bail!("case {case}: {d} (record again with CITYBAKE_RECORD=1 if the change is intended)");
+        bail!("case {case}: {d} (record again with TERRABAKE_RECORD=1 if the change is intended)");
     }
     Ok(())
 }

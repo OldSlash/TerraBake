@@ -14,9 +14,9 @@ import { compressors } from '../../viewer/reader.js'
 import { parquetMetadata, parquetReadObjects } from '../../viewer/vendor/hyparquet/src/index.js'
 import { Files, run } from './browser-host.mjs'
 
-const exe = resolve(process.env.CITYBAKE_EXE ?? 'target/release/citybake.exe')
-const dev = resolve(process.env.CITYBAKE_DEV ?? 'target/release/citybake-dev.exe')
-const built = resolve(process.env.CITYBAKE_WASM ?? 'dist/browser/citybake.wasm')
+const exe = resolve(process.env.TERRABAKE_EXE ?? 'target/release/terrabake.exe')
+const dev = resolve(process.env.TERRABAKE_DEV ?? 'target/release/terrabake-dev.exe')
+const built = resolve(process.env.TERRABAKE_WASM ?? 'dist/browser/terrabake.wasm')
 const RELEASE = '2099-01-01.0'
 const SETTINGS = ['bake.toml', 'terrain.toml', 'fetch.toml']
 const exec = promisify(execFile)
@@ -74,7 +74,7 @@ function answer ({ url, range }) {
 let fixture, module, server, base
 before(async () => {
   if (!existsSync(built)) return
-  fixture = mkdtempSync(join(tmpdir(), 'citybake-browser-'))
+  fixture = mkdtempSync(join(tmpdir(), 'terrabake-browser-'))
   execFileSync(dev, ['fixture-demo', fixture], { windowsHide: true })
   module = await WebAssembly.compile(readFileSync(built))
   server = createServer((request, response) => {
@@ -273,7 +273,7 @@ browser('the commands left out say so', async () => {
     ['publish', 'a', 'b', '--area', 'demo'], ['fetch-basemap']]) {
     const found = await run(module, prepared(settings()), args)
     assert.equal(found.code, 1, args[0])
-    assert.equal(found.err, `citybake: ${args[0]} is not in the browser build\n`)
+    assert.equal(found.err, `terrabake: ${args[0]} is not in the browser build\n`)
   }
   const refused = await run(module, prepared(settings()), ['bake', '--size-only'])
   assert.equal(refused.code, 2)
@@ -294,7 +294,7 @@ browser('the functions the module takes are those the document lists', () => {
   const section = readFileSync('docs/browser-bake.md', 'utf8').match(/^## What the page gives$([\s\S]*?)^## /m)[1]
   const listed = [...section.matchAll(/^\| `(\w+)[(`]/gm)].map(m => m[1])
   const taken = WebAssembly.Module.imports(module)
-  assert.deepEqual([...new Set(taken.map(i => i.module))].sort(), ['citybake', 'wasi_snapshot_preview1'])
+  assert.deepEqual([...new Set(taken.map(i => i.module))].sort(), ['terrabake', 'wasi_snapshot_preview1'])
   assert.deepEqual(taken.map(i => i.name).filter(name => !listed.includes(name)), [], 'not in the document')
   assert.deepEqual(listed.filter(name => !taken.some(i => i.name === name)), [], 'in the document alone')
 })

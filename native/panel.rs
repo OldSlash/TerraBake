@@ -99,7 +99,7 @@ impl Api {
         json!(self.folders.iter().enumerate().map(|(i,p)|json!({"index":i,"path":posix(p),"writable":under(&self.data,p).is_ok()})).collect::<Vec<_>>())
     }
     fn info(&self) -> Value {
-        json!({"tool":"citybake","version":env!("CARGO_PKG_VERSION"),"server":"citybake serve","data_dir":posix(&self.data),"baked_dir":posix(&self.data.join("baked")),"area_folders":self.folders(),"settings_files":{"bake":"bake.toml","fetch":"fetch.toml","terrain":"terrain.toml","basemap":"basemap.toml"},"steps":STEPS,"basemap_step":BASE,"world_size_m":world_grid::size().ok(),"world_edges":world_grid::EDGES})
+        json!({"tool":"terrabake","version":env!("CARGO_PKG_VERSION"),"server":"terrabake serve","data_dir":posix(&self.data),"baked_dir":posix(&self.data.join("baked")),"area_folders":self.folders(),"settings_files":{"bake":"bake.toml","fetch":"fetch.toml","terrain":"terrain.toml","basemap":"basemap.toml"},"steps":STEPS,"basemap_step":BASE,"world_size_m":world_grid::size().ok(),"world_edges":world_grid::EDGES})
     }
     fn basemap(&self) -> Result<Value> {
         let mut out = json!({"basemap":null,"settings":null});
@@ -438,7 +438,7 @@ pub fn serve(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
         jobs,
     };
     let result = (|| -> Result<()> {
-        println!("citybake serve: http://{addr}/viewer/index.html");
+        println!("terrabake serve: http://{addr}/viewer/index.html");
         std::io::stdout().flush()?;
         while !cancel.load(Ordering::Relaxed) {
             if let Some(mut req) = server.recv_timeout(Duration::from_millis(100))? {

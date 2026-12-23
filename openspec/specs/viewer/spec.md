@@ -424,7 +424,7 @@ loaded city tile (`<i>_<j>.terrain.parquet`) from the same folder.
 
 - **WHEN** a tile set whose `set.json` has no terrain part is opened with `?terrain=1`
 - **THEN** the page shows an error saying that the set has no terrain tiles and naming
-  `citybake bake-terrain`, and marks itself failed
+  `terrabake bake-terrain`, and marks itself failed
 
 #### Scenario: Terrain tile missing
 
@@ -755,7 +755,7 @@ shown.
 
 #### Scenario: Default folder
 
-- **WHEN** `citybake serve` serves the repository root, `data/baked/` holds
+- **WHEN** `terrabake serve` serves the repository root, `data/baked/` holds
   `tokyo.city.parquet` and `osaka.city.parquet`, `viewer/settings.json` is as shipped,
   and `viewer/index.html` is opened with no parameters
 - **THEN** the page shows the list of `../data/baked/` with the maps `osaka` and `tokyo`,
@@ -911,7 +911,7 @@ failed.
 
 When the server answers the folder link with an error, the viewer SHALL show an error
 naming the link and the HTTP status and mark itself failed. When the listing holds no
-subfolder and no city file, the viewer SHALL say so, name the command `citybake bake`,
+subfolder and no city file, the viewer SHALL say so, name the command `terrabake bake`,
 and mark itself `list`.
 
 #### Scenario: Missing folder
@@ -923,7 +923,7 @@ and mark itself `list`.
 #### Scenario: Folder without maps
 
 - **WHEN** the listed folder holds no subfolder and no city file
-- **THEN** the page says that the folder holds no city files, names `citybake bake`, and
+- **THEN** the page says that the folder holds no city files, names `terrabake bake`, and
   is marked `list`
 
 ### Requirement: Back from a map to the list
@@ -1642,14 +1642,14 @@ without one SHALL open flat.
 
 ### Requirement: Buttons that open the bake panel
 
-Under `citybake serve`, the folder list SHALL show a button that opens the bake panel, and a
+Under `terrabake serve`, the folder list SHALL show a button that opens the bake panel, and a
 shown map SHALL show a button "New area here" that opens it with the camera's target as the
 point. Neither SHALL be drawn with `?still=1` or under another server, and neither SHALL
 cover the back button, the counters or the switches.
 
 #### Scenario: Map under the bake server
 
-- **WHEN** Tokyo is shown under `citybake serve` without `?still=1`
+- **WHEN** Tokyo is shown under `terrabake serve` without `?still=1`
 - **THEN** the back button, the counters, the switches and the "New area here" button are
   all fully visible, none covering another
 
@@ -1662,14 +1662,14 @@ cover the back button, the counters or the switches.
 
 With terrain, the viewer SHALL compare the anchors of every loaded city file, its cut point
 moved by the anchor's x and y, with the anchor cells its terrain file holds, and on a
-different number or cell show an error naming the file and `citybake bake-terrain` and mark
+different number or cell show an error naming the file and `terrabake bake-terrain` and mark
 itself failed without draping.
 
 #### Scenario: Terrain tile older than its city tile
 
 - **WHEN** a city tile's seams were completed after its terrain was baked, and it now holds
   one anchor more than its terrain tile
-- **THEN** the page shows an error naming that tile and `citybake bake-terrain`, and marks
+- **THEN** the page shows an error naming that tile and `terrabake bake-terrain`, and marks
   itself failed
 
 ### Requirement: Anchor beyond a cut end

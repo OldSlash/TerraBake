@@ -251,7 +251,7 @@ impl Queue {
             for (folder, key, tile) in refs {
                 let argv = step_args(&p, &dir, &api.data, step, key, &folder);
                 let command = format!(
-                    "citybake {}",
+                    "terrabake {}",
                     argv.iter()
                         .map(|s| if s.contains(' ') {
                             format!("\"{s}\"")
@@ -273,7 +273,7 @@ impl Queue {
             request["areas"] = json!([{"key":p.entries[0].1,"folder":"selection"}]);
             request["steps"] = json!(p.steps);
         }
-        let r = json!({"name":name,"state":"waiting","asked":web::now(),"started":null,"ended":null,"tool":format!("citybake-native {}",env!("CARGO_PKG_VERSION")),"request":request,"settings_files":files,"baked_dir":posix(&p.baked),"steps":steps});
+        let r = json!({"name":name,"state":"waiting","asked":web::now(),"started":null,"ended":null,"tool":format!("terrabake-native {}",env!("CARGO_PKG_VERSION")),"request":request,"settings_files":files,"baked_dir":posix(&p.baked),"steps":steps});
         save(root, &r)?;
         web::publish(stage, &dir)?;
         let cancel = Arc::new(AtomicBool::new(false));
@@ -388,7 +388,7 @@ impl Task {
             save(&self.folder, &self.record)?;
             let clock = Instant::now();
             let start = SystemTime::now();
-            let res = Args::read(std::iter::once("citybake".to_owned()).chain(argv))
+            let res = Args::read(std::iter::once("terrabake".to_owned()).chain(argv))
                 .map_err(|e| anyhow::anyhow!(e.to_string()))
                 .and_then(|a| {
                     if a.command != "world" {
@@ -562,7 +562,7 @@ fn no_step_is_refused_for_a_flag() -> Result<()> {
             let flag = string(&f["flag"])?;
             ensure!(argv.iter().any(|a| a == flag), "{argv:?} lacks {flag}");
         }
-        let given = std::iter::once("citybake".to_owned()).chain(argv.clone());
+        let given = std::iter::once("terrabake".to_owned()).chain(argv.clone());
         Args::read(given).with_context(|| format!("{argv:?}"))?;
         Ok(())
     };

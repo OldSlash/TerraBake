@@ -56,7 +56,7 @@ pub fn start(
     });
     let task = job.clone();
     let Ok(worker) = std::thread::Builder::new()
-        .name(format!("citybake-{id}"))
+        .name(format!("terrabake-{id}"))
         .spawn(move || {
             let result = catch_unwind(AssertUnwindSafe(|| execute(&task.cancelled)));
             let data = match result {

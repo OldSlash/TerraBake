@@ -1,30 +1,30 @@
 {
   "files": {
-    "grid/139/226_39500.city.parquet": "db0401ffbd4ad54af26a3c23f7303e2aadacfc2bc34d74ffbcbaac00d76c4a86",
+    "grid/139/226_39500.city.parquet": "12dfcfe2ec7451109560ff96104dac11a80c5f01e94163408487eae2da208049",
     "grid/139/226_39500.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "grid/139/226_39500.terrain.parquet": "835a9a2b9d01f050f28aef69ae9bb3f954c4df227937a0a0be416b06b0a2eb02",
-    "grid/139/226_39501.city.parquet": "2327505d1add45cffb772a3e9561af7302961e851e54d5e07a021543a75f97e1",
+    "grid/139/226_39500.terrain.parquet": "44214589082be874dcb19e03627047a52d2afaeafb258513598c7b6ad19e41a5",
+    "grid/139/226_39501.city.parquet": "0f86da5de6eef4995ade38d688d2f8b3c71642d171c9c062ca972fee4b363b7a",
     "grid/139/226_39501.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "grid/139/226_39501.terrain.parquet": "e5d7bb0e38d9d713aef6e74d6eec4164d3a9478ddc7720c9658a796495b6e254",
-    "grid/139/226_39502.city.parquet": "4ba2623e47844e5ead9794852ef0787a87be31c536c7398360c285ac94aa14b9",
+    "grid/139/226_39501.terrain.parquet": "05454141abe56dcf688b08e00c703b42df8e757b89b5d0ed81191bbdd7ea4a48",
+    "grid/139/226_39502.city.parquet": "046716403ba341bfa5bfe3febf3c6bcc6e1923ec98a88bd026336a54d43b4c4e",
     "grid/139/226_39502.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "grid/139/226_39502.terrain.parquet": "65d34bf65d6e00c00561c7a982d1f5ac9d8bcfcbbae44a611b590d2dd8dfdc9b",
-    "grid/139/227_39500.city.parquet": "afdb37d0c7a49f9fd676d2803d10ff4d3de9767215e9972e0d20c69cd1ff67d3",
+    "grid/139/226_39502.terrain.parquet": "d25ae2400447c53bd4d7d8c03149c39c42d0933fd760b92bdb3e0df0d047c1d2",
+    "grid/139/227_39500.city.parquet": "d5259d751a15f02b2a5f68dc9ff587032bef21e805e6d27c1b6c75eeaac84b8c",
     "grid/139/227_39500.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "grid/139/227_39500.terrain.parquet": "543c166b4cc3ff41c05aeca46d8dcb91b11f7f04677edb0019113f030b9b64d6",
-    "grid/139/227_39501.city.parquet": "5835899e8821e0c5d2e056fbd1cf948afacb4af034db22d23a5ebe541e8418d9",
+    "grid/139/227_39500.terrain.parquet": "93f0ee46f7190f055b02d839dc7a54d26e566df067bae4748e062dc6eeaf1eec",
+    "grid/139/227_39501.city.parquet": "ab63822b0485b42a840c234a47fef3235cf02fb14ac91806c4e744c19e4184cb",
     "grid/139/227_39501.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "grid/139/227_39501.terrain.parquet": "a6e28d89616ff4acbc73f8b4e3506936ef8672b1d8db3d682017c17b1a95d474",
-    "grid/139/227_39502.city.parquet": "514bd3f5b44e428667a6f134575c655b25876760fe6ffe0315f8e40dd75ce62f",
+    "grid/139/227_39501.terrain.parquet": "df2b6ad6afa82a009f1c06c033236d420b114b7dcdb0302a6ea774d3128089ba",
+    "grid/139/227_39502.city.parquet": "8779dd18d53486d8e0cfaad7006f9f20fb89fb287e25f0af338f521acd7b0daa",
     "grid/139/227_39502.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "grid/139/227_39502.terrain.parquet": "92abfc94ce255f87a4a6cba94288d2f533df7168d89f81fee97f98eeb5c35aa9",
-    "grid/NOTICE.txt": "74c6c181eb31e2c3010cd75b60b56e113ecf6a0494fc06229f47d2b6355b8987",
-    "grid/set.json": "2e7634b72996dde2beadc1cc47aaac54ad6ddb06519e7cf1e5615ece2c2439cd",
-    "grid/terrain.NOTICE.txt": "433a4f9e165c3062f57192caa99472edce14fabae637d9ebd48a12cdb3f32085",
-    "tiny-tokyo.NOTICE.txt": "e4cd2b379596002c0c337a7f57e16849c2ad680849603b0ef63d1d72eb05853a",
-    "tiny-tokyo.city.parquet": "f3bb75aa84c42b4369977780c798495faf67f0c6f2e4aee298eb788be51818de",
-    "tiny-tokyo.terrain.NOTICE.txt": "e3568607c286ce38f1c134b7e7801344a1c1b60ff2b9ec1b70883ffc8723554f",
-    "tiny-tokyo.terrain.parquet": "724a44be152a3b2287eb2eff8c81a7b4db36d6de4e263564e98fff8cae277f25"
+    "grid/139/227_39502.terrain.parquet": "c2f7936d8bdaec90d1c84a509b43f298d6ed5d827c907d9fb905ae1fcdae30f4",
+    "grid/NOTICE.txt": "1bfc4b5ac45b47b5dd2a5b66f90393d4caa7e7d4212ff94159d26511c17130ff",
+    "grid/set.json": "4a5f7e17e61306fed2d425a10366110746d577c62ae5c582401c69041e56990d",
+    "grid/terrain.NOTICE.txt": "243ed4f59ac459a48b795fb54ffc6211cbfa49aefb4934e4ae503f8eaa881d4b",
+    "tiny-tokyo.NOTICE.txt": "a1173c654ae750bb95beeb61d3cf9bd07ec11de7c6b08cd8b3cec2e6a78254d2",
+    "tiny-tokyo.city.parquet": "6fd7873799d1c4fe792aabf1f5910d8ad6ef14ce2d3d4335b0cb9b6889a78e03",
+    "tiny-tokyo.terrain.NOTICE.txt": "2ba934870968b3805d82ce80cf96a11821b6695f7007a7940e4034412dfe2c74",
+    "tiny-tokyo.terrain.parquet": "127d7a2d741141f6cedf097c730cb21dcb7adab6cb78946d96dbbe03092bba94"
   },
   "reports": {
     "grid/139/terrain.report.json": {
@@ -32,10 +32,10 @@
       "area": "tiny-tokyo",
       "borders_compared": 7,
       "bytes": {
-        "largest": 2995,
-        "median": 2975.0,
-        "smallest": 2974,
-        "total": 17870
+        "largest": 2996,
+        "median": 2976.0,
+        "smallest": 2975,
+        "total": 17876
       },
       "chunks": 1,
       "elevation_tiles": {
@@ -139,7 +139,7 @@
       "tiles": 6,
       "tiles_brought_up_to_date": 0,
       "tool": {
-        "name": "citybake-native",
+        "name": "terrabake-native",
         "version": "0.1.0"
       }
     },
@@ -781,23 +781,23 @@
       "sizes": {
         "bytes_per_building": null,
         "bytes_per_building_vertex": null,
-        "bytes_per_km2": 356600.0,
+        "bytes_per_km2": 356700.0,
         "bytes_per_line_vertex": null,
-        "file_bytes": 21396,
-        "header_bytes": 21396,
+        "file_bytes": 21402,
+        "header_bytes": 21402,
         "layers": {},
         "side_files_bytes": 4032,
         "tiles": {
           "count": 6,
-          "largest_bytes": 3567,
-          "median_bytes": 3566.0,
-          "smallest_bytes": 3565,
+          "largest_bytes": 3568,
+          "median_bytes": 3567.0,
+          "smallest_bytes": 3566,
           "without_features": 6
         }
       },
       "sources": {},
       "tool": {
-        "name": "citybake-native",
+        "name": "terrabake-native",
         "version": "0.1.0"
       }
     },
@@ -933,15 +933,15 @@
       "sizes": {
         "bytes_per_building": null,
         "bytes_per_building_vertex": null,
-        "bytes_per_km2": 59650.0,
+        "bytes_per_km2": 59666.7,
         "bytes_per_line_vertex": null,
-        "file_bytes": 3579,
-        "header_bytes": 3579,
+        "file_bytes": 3580,
+        "header_bytes": 3580,
         "layers": {}
       },
       "sources": {},
       "tool": {
-        "name": "citybake-native",
+        "name": "terrabake-native",
         "version": "0.1.0"
       }
     },
@@ -954,9 +954,9 @@
         3950300.0
       ],
       "file": {
-        "bytes": 3070,
+        "bytes": 3071,
         "name": "tiny-tokyo.terrain.parquet",
-        "sha256": "724a44be152a3b2287eb2eff8c81a7b4db36d6de4e263564e98fff8cae277f25"
+        "sha256": "127d7a2d741141f6cedf097c730cb21dcb7adab6cb78946d96dbbe03092bba94"
       },
       "finer_than_data": [],
       "from": {

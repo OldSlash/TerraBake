@@ -208,7 +208,7 @@ pub fn pin(root: &Path, id: &str) -> Result<Snapshot> {
 /// # Safety
 /// Both spans must point to readable bytes until this function returns.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wm_snapshot(data: *const u8, len: usize, id: *const u8, n: usize) -> i32 {
+pub unsafe extern "C" fn tbr_snapshot(data: *const u8, len: usize, id: *const u8, n: usize) -> i32 {
     if data.is_null() || id.is_null() || len > 1024 * 1024 || n > 96 {
         return -1;
     }
@@ -239,12 +239,12 @@ mod tests {
 
     #[test]
     fn handle_owns_manifest_and_rejects_stale_ids() {
-        use crate::abi::{wm_snapshot_open, wm_snapshot_read, wm_snapshot_release};
+        use crate::abi::{tbr_snapshot_open, tbr_snapshot_read, tbr_snapshot_release};
         let mut data = manifest().to_string().into_bytes();
         let open = |flags, fields: &mut u32| {
             // SAFETY: Both strings and output live for the whole call.
             unsafe {
-                wm_snapshot_open(b"one".as_ptr(), 3, data.as_ptr(), data.len(), flags, fields)
+                tbr_snapshot_open(b"one".as_ptr(), 3, data.as_ptr(), data.len(), flags, fields)
             }
         };
         let mut fields = 0;
@@ -253,9 +253,9 @@ mod tests {
         assert_ne!(handle, 0);
         assert_eq!(fields, 2);
         data.fill(0);
-        assert_eq!(wm_snapshot_release(handle), 1);
-        assert_eq!(wm_snapshot_release(handle), -1);
-        assert_eq!(wm_snapshot_read(handle, 1, 0, 0, 0, 0, 0, None, 0), 0);
+        assert_eq!(tbr_snapshot_release(handle), 1);
+        assert_eq!(tbr_snapshot_release(handle), -1);
+        assert_eq!(tbr_snapshot_read(handle, 1, 0, 0, 0, 0, 0, None, 0), 0);
     }
 
     #[test]
@@ -319,25 +319,25 @@ mod tests {
 
     /// The result of a job: its state and bytes, released.
     fn job(id: u64) -> (i32, Vec<u8>) {
-        use crate::abi::{wm_copy, wm_poll, wm_release, wm_size};
+        use crate::abi::{tbr_copy, tbr_poll, tbr_release, tbr_size};
         assert_ne!(id, 0);
         let start = std::time::Instant::now();
-        while wm_poll(id) == 0 {
+        while tbr_poll(id) == 0 {
             assert!(start.elapsed().as_secs() < 30);
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        let mut bytes = vec![0; usize::try_from(wm_size(id)).unwrap()];
+        let mut bytes = vec![0; usize::try_from(tbr_size(id)).unwrap()];
         // SAFETY: The buffer is writable for its whole length.
-        let n = unsafe { wm_copy(id, 0, bytes.as_mut_ptr(), bytes.len()) };
+        let n = unsafe { tbr_copy(id, 0, bytes.as_mut_ptr(), bytes.len()) };
         assert_eq!(n, bytes.len());
-        let state = wm_poll(id);
-        assert_eq!(wm_release(id), 1);
+        let state = tbr_poll(id);
+        assert_eq!(tbr_release(id), 1);
         (state, bytes)
     }
 
     #[test]
     fn header_facts_through_a_pinned_snapshot() -> Result<()> {
-        use crate::abi::{wm_snapshot_open, wm_snapshot_read, wm_snapshot_release, wm_start};
+        use crate::abi::{tbr_snapshot_open, tbr_snapshot_read, tbr_snapshot_release, tbr_start};
         let cancel = AtomicBool::new(false);
         let (root, data) = pinned_tile("facts", json!(10.0))?;
         let folder = root.join("tile");
@@ -361,7 +361,7 @@ mod tests {
         let mut fields = 0;
         // SAFETY: Both spans and the output live for the whole call.
         let handle = unsafe {
-            wm_snapshot_open(
+            tbr_snapshot_open(
                 folder.as_ptr(),
                 folder.len(),
                 manifest.as_ptr(),
@@ -372,14 +372,14 @@ mod tests {
         };
         assert_ne!(handle, 0);
         let mask = crate::ALL | crate::HEADER_FACTS;
-        let pinned = job(wm_snapshot_read(handle, 0, 0, 0, 0, mask, 0, None, 0));
+        let pinned = job(tbr_snapshot_read(handle, 0, 0, 0, 0, mask, 0, None, 0));
         let path = path.to_string_lossy().into_owned();
         // SAFETY: The path is readable for the whole call; no companion.
         let file =
-            job(unsafe { wm_start(path.as_ptr(), path.len(), 1, mask, std::ptr::null(), 0, 0) });
+            job(unsafe { tbr_start(path.as_ptr(), path.len(), 1, mask, std::ptr::null(), 0, 0) });
         assert_eq!(pinned.0, 1, "{}", String::from_utf8_lossy(&pinned.1));
         assert_eq!(pinned, file);
-        assert_eq!(wm_snapshot_release(handle), 1);
+        assert_eq!(tbr_snapshot_release(handle), 1);
         std::fs::remove_dir_all(root)?;
         Ok(())
     }

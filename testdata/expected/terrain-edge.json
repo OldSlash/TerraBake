@@ -1,20 +1,20 @@
 {
   "files": {
-    "edge/NOTICE.txt": "6fae99cb2c7d3403cc255bdc835cb39c3e8138274970a63f19887010fa885473",
-    "edge/set.json": "a325064dcc7c2b5ec269ada173e814913ac0accda488e2b217281407b8484752",
-    "edge/terrain.NOTICE.txt": "92e0b55d885d6070d954821496b215450601840728391e1e6932f3a32d084b06",
-    "edge/tiles/-1_-1.city.parquet": "9b842d748b08ce8a0501783bf48d84d6b3edd6c13bac00092d166edfdcd03c09",
+    "edge/NOTICE.txt": "7bf74ad89d4f4f1b699e013468bfbeddfb97f34d82723fa8a36e0f09d5c456f3",
+    "edge/set.json": "6f9fb7f5bbd6296b021c9ae187604ea08912bece1e3f7815ec3e0306286505fc",
+    "edge/terrain.NOTICE.txt": "506990868cf1c3b433f66d3fe0bdf1ff8046c10837e2738183b66eb4852fa9ba",
+    "edge/tiles/-1_-1.city.parquet": "39fbbbf1b40700fc753dd5819295c529397fb4ced824722216d62e300a3a89f4",
     "edge/tiles/-1_-1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "edge/tiles/-1_-1.terrain.parquet": "79501cbf743b36cc7cdcad7ff1b0d696af56c79190bcad762a50a41a8b03281c",
-    "edge/tiles/-1_0.city.parquet": "88981ce8c120bd4b2fbf0dc2c9822af854e581c4beb8f47c7e564f49e6105a15",
+    "edge/tiles/-1_-1.terrain.parquet": "0af7581ed95495203e8ad97f16be84f74ad761bfd40ee25b9921615b1c59ba4e",
+    "edge/tiles/-1_0.city.parquet": "bd021b213f87d24b734759b867260d8688357479d2a71224a57d433dd235e2a6",
     "edge/tiles/-1_0.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "edge/tiles/-1_0.terrain.parquet": "c16f97f2ed57ea7f382c37a577e139b24877febec15d65ada7148bdf56de24ab",
-    "edge/tiles/0_-1.city.parquet": "fcdede030f636596e3da4d53b6b06a7a77e22e74310b9de012d66c75dd264dcf",
+    "edge/tiles/-1_0.terrain.parquet": "0df54187baaf3df4dd754324561a08e786fb1e28e2dc08f9ac13489b17bebda4",
+    "edge/tiles/0_-1.city.parquet": "78966311a93f5dcb30ffceaf3c11965f226086203f42590bb23be178dc95b856",
     "edge/tiles/0_-1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "edge/tiles/0_-1.terrain.parquet": "4e934063ab2f808e2e57837a7f880dd9b4e512c2b723770ea5a7a4fed021c2d3",
-    "edge/tiles/0_0.city.parquet": "3f5cb7a366dcfce514939bf2e5518610e546377839c18075d3f44ea2dfd5f6c0",
+    "edge/tiles/0_-1.terrain.parquet": "3403722dc243d788523ff311406cdf21847c2d76d68b4a1b0c5261084c7b5e93",
+    "edge/tiles/0_0.city.parquet": "ced0ab96659bb7d7c675ad59bf37aad10e0cbdd65ea49297a5cf41570827c77d",
     "edge/tiles/0_0.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "edge/tiles/0_0.terrain.parquet": "6adc1f332b0371f1bc1f6522d80637323efed9e3fa0ad2f7c295b7d613128aa2"
+    "edge/tiles/0_0.terrain.parquet": "be62102642e19a51d9042e8cedaf1f75c99a4080c8f158d0df034afb5f656553"
   },
   "reports": {
     "edge/report.json": {
@@ -658,23 +658,23 @@
       "sizes": {
         "bytes_per_building": null,
         "bytes_per_building_vertex": null,
-        "bytes_per_km2": 354000.0,
+        "bytes_per_km2": 354100.0,
         "bytes_per_line_vertex": null,
-        "file_bytes": 14160,
-        "header_bytes": 14160,
+        "file_bytes": 14164,
+        "header_bytes": 14164,
         "layers": {},
         "side_files_bytes": 2688,
         "tiles": {
           "count": 4,
-          "largest_bytes": 3547,
-          "median_bytes": 3540.0,
-          "smallest_bytes": 3533,
+          "largest_bytes": 3548,
+          "median_bytes": 3541.0,
+          "smallest_bytes": 3534,
           "without_features": 4
         }
       },
       "sources": {},
       "tool": {
-        "name": "citybake-native",
+        "name": "terrabake-native",
         "version": "0.1.0"
       }
     },
@@ -683,10 +683,10 @@
       "area": "edge",
       "borders_compared": 4,
       "bytes": {
-        "largest": 3085,
-        "median": 3073.5,
-        "smallest": 3062,
-        "total": 12294
+        "largest": 3086,
+        "median": 3074.5,
+        "smallest": 3063,
+        "total": 12298
       },
       "chunks": 1,
       "elevation_tiles": {
@@ -803,7 +803,7 @@
       "tiles": 4,
       "tiles_brought_up_to_date": 0,
       "tool": {
-        "name": "citybake-native",
+        "name": "terrabake-native",
         "version": "0.1.0"
       }
     }

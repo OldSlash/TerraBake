@@ -3,8 +3,8 @@ use super::*;
 use rayon::prelude::*;
 use settings::Bake;
 use std::io::{Seek, Write};
+use terrabake_reader::snapshot;
 use verify::{Verify, seams};
-use worldmaps_reader::snapshot;
 
 struct Selection {
     title: Option<String>,

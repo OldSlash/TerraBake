@@ -114,7 +114,7 @@ impl Bake {
             String::new()
         };
         format!(
-            "citybake: warning: area {name}: {} km², {} in {}, {}; the bake takes about {:.2} GB \
+            "terrabake: warning: area {name}: {} km², {} in {}, {}; the bake takes about {:.2} GB \
              of memory at its peak and about {time}, both estimates from the bake of {BASIS}; \
              distortion {distortion:.digits$} cm per km at {:.1} km from the central meridian{note}",
             grouped(km2, 1),
@@ -207,7 +207,7 @@ mod tests {
             Ok(Bake::of(&area, &s)?.warning("a", km2, 0.1, workers))
         };
         let tokyo = line(10000., 100., 4)?;
-        assert!(tokyo.starts_with("citybake: warning: area a: "));
+        assert!(tokyo.starts_with("terrabake: warning: area a: "));
         for part in [
             "100.0 km², 100 tiles in 4 chunks, 4 workers;",
             "about 0.53 GB of memory at its peak and about 5 s, both estimates",

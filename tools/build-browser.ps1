@@ -66,11 +66,11 @@ include = '$source/lib'
 debug = false
 strip = true
 "@)
-cargo build --locked --release --target $target --bin citybake --config $config --target-dir "$dir/target"
+cargo build --locked --release --target $target --bin terrabake --config $config --target-dir "$dir/target"
 if ($LASTEXITCODE) { throw 'The module does not build' }
 
 & "$PSScriptRoot/package-native.ps1" -Browser -Output $Output -Tools $Tools
-$module = "$Output/citybake.wasm"
+$module = "$Output/terrabake.wasm"
 $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $module).Path)
 $packed = New-Object IO.MemoryStream
 $gzip = New-Object IO.Compression.GZipStream($packed, [IO.Compression.CompressionLevel]::Optimal)

@@ -32,7 +32,7 @@ fn columns(ty: &str) -> Vec<&'static str> {
     if TYPES.iter().any(|t| t.0 == ty) {
         names.extend(raw::columns(ty, &layers));
     }
-    names.extend(extras::columns(ty, &worldmaps_reader::extras::FIELDS));
+    names.extend(extras::columns(ty, &terrabake_reader::extras::FIELDS));
     names.sort_unstable();
     names.dedup();
     names

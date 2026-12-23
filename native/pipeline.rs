@@ -313,7 +313,7 @@ fn neighbours(rows: &mut lines::SeamRows, g: &Grid, dir: &Path, cancel: &AtomicB
     }
     Ok(())
 }
-struct CityBake<'a> {
+struct AreaBake<'a> {
     name: &'a str,
     area: &'a Value,
     fetch: [f64; 4],
@@ -340,7 +340,7 @@ struct OutputSizes {
     columns: Value,
 }
 
-impl CityBake<'_> {
+impl AreaBake<'_> {
     fn transform(&self, g: &Grid, ts: &[Q]) -> Result<(Tiles, report::Chunk, f64)> {
         let clock = Instant::now();
         let mut tiles = ts.iter().map(|&t| (t, vec![])).collect::<Tiles>();
@@ -544,7 +544,7 @@ struct BakeResult {
     terrain: Vec<Value>,
 }
 
-impl CityBake<'_> {
+impl AreaBake<'_> {
     fn write_metadata(
         &self,
         result: BakeResult,
@@ -761,7 +761,7 @@ pub fn bake(args: &Args, s: &Bake, name: &str, cancel: &AtomicBool) -> Result<Va
     let verified = start.elapsed().as_secs_f64();
     let stage = Stage::new(&root, name).with_context(|| format!("bake of {name}"))?;
     let out = folder(&stage.0, name, grid);
-    let bake = CityBake {
+    let bake = AreaBake {
         name,
         area: &area,
         fetch,
@@ -865,7 +865,7 @@ pub(super) fn verify_components(
     release: &str,
     settings: &Value,
     extras: &settings::Extras,
-) -> Result<Option<worldmaps_reader::extras::Extras>> {
+) -> Result<Option<terrabake_reader::extras::Extras>> {
     let extra = verify_city_and_extras(
         || fs::File::open(path.with_extension("extras.parquet")).context("open extras"),
         h,
@@ -890,7 +890,7 @@ pub(super) fn verify_city_and_extras(
     settings: &Value,
     extras: &settings::Extras,
     mode: verify::Verify,
-) -> Result<Option<worldmaps_reader::extras::Extras>> {
+) -> Result<Option<terrabake_reader::extras::Extras>> {
     ensure!(
         h["format"] == "citymap" && h["tool"]["version"] == tool()["version"],
         "incompatible city format or tool"
@@ -913,7 +913,7 @@ pub(super) fn verify_city_and_extras(
         return Ok(None);
     }
     let full = mode == verify::Verify::Full;
-    let data = worldmaps_reader::extras::verify_open_file(h, open_extras()?, full)?;
+    let data = terrabake_reader::extras::verify_open_file(h, open_extras()?, full)?;
     ensure!(data.available == fields, "incompatible extras settings");
     Ok(Some(data))
 }
@@ -939,7 +939,7 @@ fn extras_warning_only_for_discarded_companions() -> Result<()> {
     s.output.join = true;
     assert!(extras_warning(&s).is_none());
     let file: Value = toml::from_str(include_str!("../bake.toml"))?;
-    for key in worldmaps_reader::extras::FIELDS {
+    for key in terrabake_reader::extras::FIELDS {
         let mut one = file.clone();
         one["output"]["join"] = json!(true);
         one["extras"][key] = json!(true);

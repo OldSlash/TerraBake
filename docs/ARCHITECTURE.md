@@ -1,13 +1,13 @@
 # Architecture
 
-How 3DMap is built, in one page. The detail is in the topic documents listed under
+How TerraBake is built, in one page. The detail is in the topic documents listed under
 "Where to read on"; a change that alters what a topic document describes updates that
 document in the same change. The documents describe the current state only; what was done
 when is in git and in the OpenSpec archive.
 
 ## Purpose and boundaries
 
-3DMap bakes open map data of one area into a small set of binary files, reads them back,
+TerraBake bakes open map data of one area into a small set of binary files, reads them back,
 and shows them as a 3D map. The data is Overture Maps. The goal is a file that is baked
 from real data and reads back correctly; the browser viewer exists only to look at the
 result. The format and the bake are meant to go into a game later.
@@ -51,17 +51,17 @@ Elevation tiles ──fetch-terrain──▶ raw tiles ──bake-terrain──�
    (GSI, Mapterhorn)               data/raw/<area>/terrain/    beside the city tiles
 ```
 
-1. **Fetch** (`citybake fetch`). One Overture release is read for the region of an area
+1. **Fetch** (`terrabake fetch`). One Overture release is read for the region of an area
    (its tiles widened by a margin) and written as raw Parquet files with a manifest.
    [fetch.md](fetch.md).
-2. **Bake** (`citybake bake`). The raw files and the settings go through the geometric
+2. **Bake** (`terrabake bake`). The raw files and the settings go through the geometric
    steps and the layer rules, and every tile of the area is written as a city file of its
    own with a side file of sources, and a set's `set.json`, notice and report. [bake.md](bake.md),
    [bake-layers.md](bake-layers.md), [geometry.md](geometry.md), [tiles.md](tiles.md).
-3. **Terrain** (`citybake fetch-terrain`, `citybake bake-terrain`). Elevation tiles of one
+3. **Terrain** (`terrabake fetch-terrain`, `terrabake bake-terrain`). Elevation tiles of one
    provider are sampled into a grid of heights, written as a terrain tile beside each
    city tile. [terrain.md](terrain.md).
-4. **Join** (`citybake join`, or the bake with `[output] join`). The tiles of a set are
+4. **Join** (`terrabake join`, or the bake with `[output] join`). The tiles of a set are
    joined back into one city file (and one terrain file) of the area. [join.md](join.md).
 5. **View.** A static page reads a joined file or a tile set with its own reader and draws
    it with three.js. [viewer.md](viewer.md).
@@ -70,7 +70,7 @@ Every bake works by tiles: a tile's content depends on its square, the fetch and
 settings alone, so grid tiles are the same from every area and one file of an area exists
 only as the join of its tiles.
 
-Large maps (`citybake world plan`, `citybake world run`) choose grid tiles of land, group
+Large maps (`terrabake world plan`, `terrabake world run`) choose grid tiles of land, group
 them into pieces of a bounded download, and fetch, bake and clear one piece at a time,
 each piece in steps placed in the grid as they are done. [world.md](world.md).
 
@@ -98,13 +98,13 @@ server, the inspection, the world plans and the publication are left out. What s
 that build is not compiled into the program or the plugin. [browser-bake.md](browser-bake.md).
 The crate `devkit/`, in one workspace with the baker, generates the inputs of the
 native tests, holds the bake cases with their recorded outputs and builds the
-developer program `citybake-dev`, which the package does not hold.
+developer program `terrabake-dev`, which the package does not hold.
 
 | Part | Is | Depends on |
 |---|---|---|
 | `reader/` | the city and terrain file formats, read: layouts, checks, selective reads, snapshots | the Parquet and Arrow crates |
-| `native/` | the bake and the program `citybake`: fetch, projection, geometry, heights, tiles, layers, figures, join, terrain, world, publication, the bake server; the browser build | `reader/`, `geo` and `i_overlay`, the Parquet and Arrow crates, DuckDB (not in the browser build) |
-| `devkit/` | synthetic inputs, bake cases, tests, `citybake-dev` | `native/`, `reader/` |
+| `native/` | the bake and the program `terrabake`: fetch, projection, geometry, heights, tiles, layers, figures, join, terrain, world, publication, the bake server; the browser build | `reader/`, `geo` and `i_overlay`, the Parquet and Arrow crates, DuckDB (not in the browser build) |
+| `devkit/` | synthetic inputs, bake cases, tests, `terrabake-dev` | `native/`, `reader/` |
 | `viewer/` | a static page that imports nothing from the crates, has no build step, and has its own reader of both file kinds | libraries copied into `viewer/vendor/` |
 
 The modules of each crate and their public functions are in [packages.md](packages.md).

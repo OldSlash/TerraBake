@@ -1,7 +1,7 @@
 use anyhow::Result;
 use bytes::Bytes;
 use std::{path::PathBuf, sync::atomic::AtomicBool};
-use worldmaps_reader::{ALL, codec, read_file, read_memory};
+use terrabake_reader::{ALL, codec, read_file, read_memory};
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../testdata/golden")

@@ -10,7 +10,7 @@ at once and a stopped run goes on where it stopped.
 
 ### Requirement: Plan of the land
 
-`citybake world plan <name>` SHALL, by default, take every cell of `world.toml`'s size that
+`terrabake world plan <name>` SHALL, by default, take every cell of `world.toml`'s size that
 holds land of the outline it names, widened by its coast margin, outside the excluded
 countries, and the tiles that meet those cells. It SHALL write each piece as an area file of
 `tiles` into the plan `<name>`, with the release, and SHALL fetch no map data.
@@ -101,7 +101,7 @@ output, marked as an estimate.
 
 ### Requirement: Pieces baked in steps
 
-`citybake world run <name>` SHALL for each unfinished piece of the plan fetch the plan's
+`terrabake world run <name>` SHALL for each unfinished piece of the plan fetch the plan's
 release once, bake the piece's missing tiles in steps of `world.toml`'s number of chunks,
 each step placed in the grid as one grid bake of a list of tiles, and remove the piece's raw
 data when every tile of the piece is done. `--pieces N` SHALL stop after N pieces,

@@ -4,26 +4,26 @@
 
 The viewer's panel through which an area is chosen or made, every setting set, a run
 checked, started, followed, stopped and its outputs opened, using the API of
-`citybake serve`.
+`terrabake serve`.
 
 ## Requirements
 
 ### Requirement: Panel only with the bake server
 
 The viewer SHALL offer the panel only when `GET /api/info` of its own server answers as
-`citybake serve` does. Under any other server the page SHALL work as before and offer no
-panel, and `?bake=1` SHALL show a message that baking needs `citybake serve`.
+`terrabake serve` does. Under any other server the page SHALL work as before and offer no
+panel, and `?bake=1` SHALL show a message that baking needs `terrabake serve`.
 
 #### Scenario: Served by the standard server
 
 - **WHEN** the repository is served by a static file server without `/api/` and the viewer
   is opened
 - **THEN** the folder list shows no bake button, and `?bake=1` shows the message naming
-  `citybake serve`
+  `terrabake serve`
 
 #### Scenario: Served by the bake server
 
-- **WHEN** the repository is served by `citybake serve` and the viewer is opened
+- **WHEN** the repository is served by `terrabake serve` and the viewer is opened
 - **THEN** the folder list shows the bake button
 
 ### Requirement: Nothing of the panel in screenshots
@@ -33,7 +33,7 @@ and every other element SHALL keep its place.
 
 #### Scenario: Views shot under the bake server
 
-- **WHEN** every named view is shot with the page served by `citybake serve`
+- **WHEN** every named view is shot with the page served by `terrabake serve`
 - **THEN** each image equals the newest accepted image of the same view as `--compare`
   counts it
 

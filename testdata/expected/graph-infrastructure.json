@@ -1,56 +1,56 @@
 {
   "files": {
-    "synthetic.NOTICE.txt": "307ef89f61de6f0e775aa2ea054ca55f37397f56bcb94eea5f072e5382d30b06",
-    "synthetic.city.parquet": "23ace9247c8859dc8769ffbbfda2727b75ecc838ba440945b7995f6fa4f04260",
+    "synthetic.NOTICE.txt": "81736ef16c9178b01720b84f18ffb848606f6053db7a4eec79db4f27f5a5e823",
+    "synthetic.city.parquet": "02a24e82558c810bcb65802cc363ef995a10e6127d182a24a12232f3e24aca51",
     "synthetic.ids.tsv": "6012e40c390330222683d22f26fbc98ef276dd956dbfb726b67fb746ca43b8a4",
-    "synthetic/NOTICE.txt": "d80fc160e159356813966a49bbf857d1b231f2533a9ad2952d3fa28c1f2894b3",
-    "synthetic/set.json": "28e2815cf8aaf4702bdcc0e650d7c72f74887c68e84da048b5149055dd49404c",
-    "synthetic/tiles/-1_-1.city.parquet": "51b1b1be74c2b8400e047c488868bd21929164e6b06c005496b88ea387ae9a9d",
+    "synthetic/NOTICE.txt": "618f3ee5108198d48e1c8a946641ff0c59502ccc3521742ac9179d94c9e820f1",
+    "synthetic/set.json": "54e537295b46c823493b6d3e28d73e96ef15d77a1575c0846e790741d81963a1",
+    "synthetic/tiles/-1_-1.city.parquet": "b635a0626150653ee8a0e7eee531bfedc62a5424af3d756796dd8f9507d8de4a",
     "synthetic/tiles/-1_-1.ids.tsv": "68b140c13f62655486b2762bcbc8e6b35eba4081da4bd9f4c4bccc8462787c8d",
     "synthetic/tiles/-1_-1.sources.parquet": "bcdd97f19e4f217925a5774f76f6d08f21f75b585a8d857a15f2b3e4d136d642",
-    "synthetic/tiles/-1_-2.city.parquet": "241f3f27cc04493f0946b2d9b81615bb182c8a6fc7b45c142129d1f234dc6df9",
+    "synthetic/tiles/-1_-2.city.parquet": "c9db4fbc5ebd86dba61e51027100032ccfa782abb5807bd1adcf64494b7703e1",
     "synthetic/tiles/-1_-2.ids.tsv": "e51bae8a1f6f337caa9dfba6f1cafc121ceed4fa1b14150ecb698406ebc8dbc2",
     "synthetic/tiles/-1_-2.sources.parquet": "dc7102bd2585977817f169bc624b3edddfb1960e8bfdc67c91d86b37ad915337",
-    "synthetic/tiles/-1_0.city.parquet": "b5b8bb842a5a70abfa91b19ad12a2b543271317221c50b9f441a6d9fef9e27c9",
+    "synthetic/tiles/-1_0.city.parquet": "1f35c6ba64184b445e5051cd588c6b66fc70a03f6269233e44235ebb80b739e8",
     "synthetic/tiles/-1_0.ids.tsv": "f150981978dccab449af2cf128c3d7b6b046a8bafecc8a86af931cf82c84839e",
     "synthetic/tiles/-1_0.sources.parquet": "bc8e54dace0da24880553032ce62eb3f957e799314ea33b0d0079de036813d52",
-    "synthetic/tiles/-1_1.city.parquet": "b92fb4cdbcc460445e1b69a66d49ad521b97604c0a2ecd723444fe10a289219d",
+    "synthetic/tiles/-1_1.city.parquet": "0c63179c34a2eaba2ad41397152ee9ed668c1d012a7faad163073d67d6410517",
     "synthetic/tiles/-1_1.ids.tsv": "9477c914e20e82d841a6b741963cb40df07e669766e176c0b19f1237bca3b019",
     "synthetic/tiles/-1_1.sources.parquet": "eae597c4a6bafa9948aac48c0a9f8785dbe259e39087a1967f2b41f4876a6715",
-    "synthetic/tiles/-2_-1.city.parquet": "7b26b9e8d95168cdcf825f283df296237b6a6ac3f3927f6d8e9d0a0475b2e4a6",
+    "synthetic/tiles/-2_-1.city.parquet": "3df1ac90055f675ca4eef788ebb6cbe905a6ac5bb8b5a7a8b83550c1dfd40d17",
     "synthetic/tiles/-2_-1.ids.tsv": "acc86e48ec3f2e2818458c9e1c07daddc1cfb4cc95952d751c08a5e0e8c50185",
     "synthetic/tiles/-2_-1.sources.parquet": "9bb39a45735fe45309aba5420e618803d0462452ecaf4173fef22838cf1d2f70",
-    "synthetic/tiles/-2_-2.city.parquet": "a4ddc83ec4b7242c0abc132a62ee7a497a2cffbd73ceb032daad93383d7d3b52",
+    "synthetic/tiles/-2_-2.city.parquet": "60b6aae4860a564d7e54d2a87912d6671ce048ef1d38a152a26f97967c0c60db",
     "synthetic/tiles/-2_-2.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
     "synthetic/tiles/-2_-2.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "synthetic/tiles/-2_0.city.parquet": "1dc68f2a3123a063bf86b8442672d36709f4c3db1720ccca9eed37305150f92d",
+    "synthetic/tiles/-2_0.city.parquet": "62a0f0c7ecf225ad050d7b4752bffedfe2a7fa5619f1b5b8ed9f5e4229907d94",
     "synthetic/tiles/-2_0.ids.tsv": "e65db3f48cc2e823112728e12ef5c6cb627e81c6d0195ed72321f5a3978c97e4",
     "synthetic/tiles/-2_0.sources.parquet": "20fd85e0cdea0757ba43cbf7fc035e251a8c6e5ada81e83a46f0937d1406f256",
-    "synthetic/tiles/-2_1.city.parquet": "5d89287d90feaf1706098e7b9498882140e3e421bf945befc71453e2fb832cd5",
+    "synthetic/tiles/-2_1.city.parquet": "3a2825561020e97d1315ce4f31f83575081969cc0c9ee3d3f9bb69357bbe4966",
     "synthetic/tiles/-2_1.ids.tsv": "dc219d7fac49a4a6cc4d6beeee1d35e87332cd99416714c60f31f23e0a0cf035",
     "synthetic/tiles/-2_1.sources.parquet": "b2b5b7da773e1d4209347e7bc630943da16423fce4145dbecf5ced5f40c0a9ed",
-    "synthetic/tiles/0_-1.city.parquet": "e44b6ca2f67182cf83432778ea11bb3a37b8e18a8bfb267c3c694330e36b2674",
+    "synthetic/tiles/0_-1.city.parquet": "b3c33b746e86d7dd97a3d21b07906a97e2c067daf098237baa865e4cb11ba4dd",
     "synthetic/tiles/0_-1.ids.tsv": "68b140c13f62655486b2762bcbc8e6b35eba4081da4bd9f4c4bccc8462787c8d",
     "synthetic/tiles/0_-1.sources.parquet": "bcdd97f19e4f217925a5774f76f6d08f21f75b585a8d857a15f2b3e4d136d642",
-    "synthetic/tiles/0_-2.city.parquet": "d6a6e8624c4e2377ee1cb55f1f6ef725bdec4ba32f59e848e41c48b8111abeaf",
+    "synthetic/tiles/0_-2.city.parquet": "bb7c91677bc076afd2bcaee725ea090891fc0f0c34cecb6b546e0dd3cd266d2e",
     "synthetic/tiles/0_-2.ids.tsv": "374319f36fffb570351bbdec8f4551b233e6f8055b15466c1a2be9c81998ca1c",
     "synthetic/tiles/0_-2.sources.parquet": "58e601fc502333636bc45afdcf3ec2572a52f0f210bb26c406cbae0e4ca77327",
-    "synthetic/tiles/0_0.city.parquet": "6573d810f4f6595e206d52f83557a42be8a0d80b7b3fc48410cbda7227f31b5a",
+    "synthetic/tiles/0_0.city.parquet": "9fd3cf6485be7c0e55c76089d938244ea94f75784d0ba6b6f352b4ff1f74d27a",
     "synthetic/tiles/0_0.ids.tsv": "b263eda159f0866e2e2c9b86ff48b3246e593daa579216c34f5cbdab441d53f3",
     "synthetic/tiles/0_0.sources.parquet": "5bb5bc7b9b84fab3f35f420023cc96f45ae710e6d5b296e9e67792df221af2d2",
-    "synthetic/tiles/0_1.city.parquet": "eda4cd4f6e31a4a76a01485a0334fb393a34eb6a442ab428183bb54c690ab039",
+    "synthetic/tiles/0_1.city.parquet": "3061aabcfb854bbd5003dc5cb9637f6e905a2b90ec344bb723d8f2a7d04cece7",
     "synthetic/tiles/0_1.ids.tsv": "6b25b6e56b03c26a2ffec8ee225fd281bd6cfa6c5fb46872d77dfbb8ed51ea8a",
     "synthetic/tiles/0_1.sources.parquet": "eae597c4a6bafa9948aac48c0a9f8785dbe259e39087a1967f2b41f4876a6715",
-    "synthetic/tiles/1_-1.city.parquet": "30589fbdd33bcf9cf39e3d26bb2315308c56e04cb69e146aac020f8a4f23115e",
+    "synthetic/tiles/1_-1.city.parquet": "ad220887389e9847652341c823071bd3c709d53ba32309c81fb177cfbfd9071c",
     "synthetic/tiles/1_-1.ids.tsv": "6f6085dc067542f852b3cdaf48c6fff6ccd9cc129dbbc21bf946cc1bc8e75213",
     "synthetic/tiles/1_-1.sources.parquet": "15cafe3e9ac558b127b162ecb5482c7adfb5becde130b847db0d42782d577d31",
-    "synthetic/tiles/1_-2.city.parquet": "4aa3d1e8d6237f39d518817f215e5c5015d92d983dcaa42529763e8895c7fed2",
+    "synthetic/tiles/1_-2.city.parquet": "31bb7b478c344553503e19cff3c9ac5b52c48f91e897d526471f70eea44fb29a",
     "synthetic/tiles/1_-2.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
     "synthetic/tiles/1_-2.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "synthetic/tiles/1_0.city.parquet": "8fbd28a6d9738e1da60ad2389b6700bb60f5810eec5affd31ee606669dcc8f16",
+    "synthetic/tiles/1_0.city.parquet": "712c2704852e178e823dfcb2533243c3bc8fd23a8b2cc9e7c723e3eaec9ed107",
     "synthetic/tiles/1_0.ids.tsv": "e65db3f48cc2e823112728e12ef5c6cb627e81c6d0195ed72321f5a3978c97e4",
     "synthetic/tiles/1_0.sources.parquet": "20fd85e0cdea0757ba43cbf7fc035e251a8c6e5ada81e83a46f0937d1406f256",
-    "synthetic/tiles/1_1.city.parquet": "3f9f5ad27ca69070e53d04b048daec6b614dfa3d65604f9dfa367389cab63593",
+    "synthetic/tiles/1_1.city.parquet": "0557a4eceb21522f9f6bd5dddcff2cf2424c060135e6cd307c9f7c9d5ca85a77",
     "synthetic/tiles/1_1.ids.tsv": "91fffef50b331e6c58ba1beacce4d1903b0e3dd7915f996bd7dbc0b584f6c508",
     "synthetic/tiles/1_1.sources.parquet": "20fd85e0cdea0757ba43cbf7fc035e251a8c6e5ada81e83a46f0937d1406f256"
   },
@@ -265,10 +265,10 @@
       "sizes": {
         "bytes_per_building": 593.0,
         "bytes_per_building_vertex": 148.25,
-        "bytes_per_km2": 2743.4,
+        "bytes_per_km2": 2743.5,
         "bytes_per_line_vertex": 191.292,
-        "file_bytes": 43895,
-        "header_bytes": 31314,
+        "file_bytes": 43896,
+        "header_bytes": 31315,
         "layers": {
           "buildings": {
             "columns": {
@@ -1175,7 +1175,7 @@
         }
       },
       "tool": {
-        "name": "citybake-native",
+        "name": "terrabake-native",
         "version": "0.1.0"
       }
     },
@@ -2101,10 +2101,10 @@
       "sizes": {
         "bytes_per_building": 580.667,
         "bytes_per_building_vertex": 145.167,
-        "bytes_per_km2": 7867.2,
+        "bytes_per_km2": 7868.2,
         "bytes_per_line_vertex": 207.105,
-        "file_bytes": 125876,
-        "header_bytes": 110058,
+        "file_bytes": 125892,
+        "header_bytes": 110074,
         "layers": {
           "buildings": {
             "columns": {
@@ -2810,9 +2810,9 @@
         "side_files_bytes": 20136,
         "tiles": {
           "count": 16,
-          "largest_bytes": 16462,
-          "median_bytes": 7532.5,
-          "smallest_bytes": 3824,
+          "largest_bytes": 16463,
+          "median_bytes": 7533.5,
+          "smallest_bytes": 3825,
           "without_features": 2
         }
       },
@@ -2855,7 +2855,7 @@
         }
       },
       "tool": {
-        "name": "citybake-native",
+        "name": "terrabake-native",
         "version": "0.1.0"
       }
     }

@@ -1,7 +1,7 @@
 // Unloads an application domain while three reads of the C# adapter are pending in it, then
 // checks that the reader holds no job of that domain and that a read from a new domain
 // succeeds. Usage: DomainReload.exe CITY_FILE, with a file large enough that its reads still
-// run when the domain is unloaded, and worldmaps_reader.dll beside the program.
+// run when the domain is unloaded, and terrabake_reader.dll beside the program.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -9,7 +9,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using WorldMaps;
+using TerraBake;
 
 public sealed class Reads : MarshalByRefObject
 {
@@ -35,12 +35,12 @@ public sealed class Reads : MarshalByRefObject
 
 static class DomainReload
 {
-    const string Dll = "worldmaps_reader";
+    const string Dll = "terrabake_reader";
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    static extern ulong wm_start(byte[] data, UIntPtr size, int path, uint layers, IntPtr extra,
+    static extern ulong tbr_start(byte[] data, UIntPtr size, int path, uint layers, IntPtr extra,
         UIntPtr extraSize, uint fields);
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] static extern int wm_poll(ulong id);
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] static extern int wm_release(ulong id);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] static extern int tbr_poll(ulong id);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] static extern int tbr_release(ulong id);
 
     static Reads Open(AppDomain domain)
     {
@@ -62,16 +62,16 @@ static class DomainReload
         {
             while (held.Count < 40)
             {
-                ulong job = wm_start(path, (UIntPtr)path.Length, 1, 0, IntPtr.Zero, UIntPtr.Zero, 0);
+                ulong job = tbr_start(path, (UIntPtr)path.Length, 1, 0, IntPtr.Zero, UIntPtr.Zero, 0);
                 if (job == 0) break;
                 held.Add(job);
-                while (wm_poll(job) == 0) Thread.Sleep(1);
+                while (tbr_poll(job) == 0) Thread.Sleep(1);
             }
             return held.Count;
         }
         finally
         {
-            foreach (ulong job in held) wm_release(job);
+            foreach (ulong job in held) tbr_release(job);
         }
     }
 

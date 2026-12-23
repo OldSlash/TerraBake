@@ -1,11 +1,11 @@
-# Settings of `citybake fetch` (another file with `--settings`): the types it takes, its
+# Settings of `terrabake fetch` (another file with `--settings`): the types it takes, its
 # download limits and its retries. Every key may be left out; the values below are the
 # defaults the command uses without this file.
 
 [types]
 # Types to fetch beside the seven the bake reads: any of "building_part", "connector" and
 # "place". `place` is also fetched when the bake settings turn `places` or
-# `operating_status` on; only `citybake inspect` reads the other two.
+# `operating_status` on; only `terrabake inspect` reads the other two.
 extra = []
 
 [download]

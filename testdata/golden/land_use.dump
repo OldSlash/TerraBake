@@ -36,7 +36,7 @@ header system.latitude_of_origin 50
 header system.longitude_of_origin 10
 header system.projection "transverse-mercator"
 header system.scale_factor 1
-header tool.name "citybake"
+header tool.name "terrabake"
 header tool.version "0.1.0"
 header unit_m f64:3fb999999999999a
 layer green_areas 5 3

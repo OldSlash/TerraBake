@@ -151,7 +151,7 @@ pub fn summarize(data: Vec<u8>, dump: bool, cancel: &AtomicBool) -> Result<(Valu
         let mut indices = HashMap::<i8, usize>::new();
         codec::rows(&h, reader, |b, i, r| {
             check(cancel)?;
-            let l = worldmaps_reader::layer_name(r.layer.into());
+            let l = terrabake_reader::layer_name(r.layer.into());
             let idx = indices.entry(r.layer).or_default();
             let layer = &mut layers[&l];
             if dump {
