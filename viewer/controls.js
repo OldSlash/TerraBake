@@ -62,6 +62,8 @@ const LOOKS = [
   ['model', 'Model', picture('#ece7da', '#c9c19f', '#9ec07a', '#57b3ba', ['#fbf4e6', '#d9c7a6'], '#fffaf0')],
   ['', 'Plain', picture('#e6eff2', '#cfe3da', '#9dd8b6', '#52adc0', ['#e9eaea', '#b4babd'], '#f6f7f7')]
 ]
+// what is done with the map, not a switch of what is drawn: buttons of their own beside the bar
+const ACTIONS = ['assemble', 'flyover']
 const FLOWS = [['', 'Still', 'The water stands still'], ['1', 'Current', 'The water moves downstream'], ['2', 'Streaks', 'The current is drawn as moving streaks']]
 
 function el (tag, attrs = {}, ...children) {
@@ -96,13 +98,14 @@ export class Controls {
       water: tool('water', 'Water', 'Water', () => (this.state.offer.flow ? this.show(this.open === 'water' ? null : 'water') : act.tool('water', !this.state.on.water)), { 'aria-controls': 'sheet' }),
       snow: sheet('snow', 'Snow', 'How far down the snow lies'),
       roads: sheet('roads', 'Roads', 'Which roads and railways are drawn'),
-      flyover: tool('flyover', 'Fly', 'A slow flight over the map', () => act.fly(), { 'aria-pressed': 'false' }),
+      flyover: tool('flyover', 'Fly over', 'A slow flight over the map', () => act.fly(), { 'aria-pressed': 'false' }),
       assemble: tool('assemble', 'Assemble', 'The tiles of the map come together', () => act.assemble(), { 'aria-pressed': 'false' })
     }
     this.sheet = el('div', { id: 'sheet', role: 'region', hidden: true })
     this.sheets = { water: this.#water(), snow: this.#snow(), roads: el('div', { class: 'roads' }) }
-    this.bar = el('div', { class: 'bar' }, el('div', { class: 'looks', role: 'group', 'aria-label': 'Look' }, ...this.looks), el('div', { class: 'tools', role: 'group', 'aria-label': 'What is drawn' }, ...Object.values(this.tools)))
-    root.replaceChildren(this.sheet, this.bar)
+    this.bar = el('div', { class: 'bar' }, el('div', { class: 'looks', role: 'group', 'aria-label': 'Look' }, ...this.looks), el('div', { class: 'tools', role: 'group', 'aria-label': 'What is drawn' }, ...Object.values(this.tools).filter(b => !ACTIONS.includes(b.id))))
+    this.actions = el('div', { class: 'actions', role: 'group', 'aria-label': 'Motion' }, ...ACTIONS.map(id => this.tools[id]))
+    root.replaceChildren(this.sheet, el('div', { class: 'foot' }, this.bar, this.actions))
     // Escape closes what is open before it leads back to the maps
     window.addEventListener('keydown', event => {
       if (event.key !== 'Escape' || !this.open) return

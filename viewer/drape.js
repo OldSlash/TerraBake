@@ -352,33 +352,50 @@ export const GROUND_COLOUR = [0xe9, 0xe6, 0xdf]
 // Roads and rail on the ground with terrain: drawn level across at the terrain file's
 // surface height under their centre line (starting values).
 export const LEVEL = {
-  spacing: 5, // m, at most between the points added on an edge where the ground bends
+  spacing: 5, // m, at most between the places along an edge where the ground is looked at
   bend: 0.1, // m, how far the surface or the drawn ground may leave an edge's straight line
   margin: 0.3, // m, added to the drawn ground's rise over a road for its pull
   face: 0.2, // m, the least gap between a road's edge and the drawn ground that gets a face
+  lightBend: 0.3, // m, and
+  lightFace: 0.8, // m, the same two for a map drawn light, whose ground is coarser
   faceShade: 0.8 // cut and fill faces: the ground's colour darkened by this factor
 }
 export const FACE_COLOUR = GROUND_COLOUR.map(c => Math.round(c * LEVEL.faceShade))
 
-// The pieces an edge is cut into: as many as `spacing` needs when the surface or the drawn
-// ground at any of those points leaves the straight line between the edge's ends by more
-// than `bend`, else one. Decided from the edge alone, so every stretch along the same
-// edge gets the same points.
-function edgePieces (x0, y0, x1, y1, ground) {
+// The places every `spacing` metres at most along an edge, and which of them become points
+// of the line: as few as keep both the surface and the drawn ground within `bend` of the
+// straight line between two neighbouring ones. Decided from the edge alone, so every
+// stretch along the same edge gets the same points.
+function edgePoints (x0, y0, x1, y1, ground) {
   const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / LEVEL.spacing - 1e-9))
-  if (n === 1) return 1
-  const s0 = ground.surfaceAt(x0, y0)
-  const s1 = ground.surfaceAt(x1, y1)
-  const g0 = ground.heightAt(x0, y0)
-  const g1 = ground.heightAt(x1, y1)
-  for (let k = 1; k < n; k++) {
-    const t = k / n
-    const x = x0 + t * (x1 - x0)
-    const y = y0 + t * (y1 - y0)
-    if (Math.abs(ground.surfaceAt(x, y) - (s0 + t * (s1 - s0))) > LEVEL.bend) return n
-    if (Math.abs(ground.heightAt(x, y) - (g0 + t * (g1 - g0))) > LEVEL.bend) return n
+  const xs = new Float64Array(n + 1)
+  const ys = new Float64Array(n + 1)
+  for (let k = 0; k <= n; k++) {
+    xs[k] = k === n ? x1 : x0 + k / n * (x1 - x0)
+    ys[k] = k === n ? y1 : y0 + k / n * (y1 - y0)
   }
-  return 1
+  const kept = [n]
+  if (n > 1) {
+    const s = xs.map((x, k) => ground.surfaceAt(x, ys[k]))
+    const g = xs.map((x, k) => ground.heightAt(x, ys[k]))
+    const stack = [[0, n]]
+    while (stack.length) {
+      const [a, b] = stack.pop()
+      let worst = ground.bend ?? LEVEL.bend
+      let at = 0
+      for (let k = a + 1; k < b; k++) {
+        const u = (k - a) / (b - a)
+        const off = Math.max(Math.abs(s[k] - s[a] - u * (s[b] - s[a])), Math.abs(g[k] - g[a] - u * (g[b] - g[a])))
+        if (off > worst) { worst = off; at = k }
+      }
+      if (at) {
+        kept.push(at)
+        stack.push([a, at], [at, b])
+      }
+    }
+    kept.sort((a, b) => a - b)
+  }
+  return { xs, ys, kept }
 }
 
 /**
@@ -386,30 +403,41 @@ function edgePieces (x0, y0, x1, y1, ground) {
  * The line's points (x, y in metres) with points added on the edges where the ground
  * bends; hs, the terrain file's surface height at every point; pulls, how far in metres
  * the point is moved toward the camera: the most the drawn ground rises above the level
- * road across its section (left edge, centre, right edge at `half` metres) and the
- * neighbouring sections, plus the margin; vertexAt, the index of every input point.
+ * road across its section (left edge, centre, right edge at `half` metres) there and as far
+ * as the neighbouring points, plus the margin; vertexAt, the index of every input point.
  */
 export function levelLine (xs, ys, ground, half) {
   const px = [xs[0]]
   const py = [ys[0]]
   const vertexAt = [0]
+  const between = [] // per piece between two points: the places in it that got none
   for (let i = 0; i < xs.length - 1; i++) {
-    const n = edgePieces(xs[i], ys[i], xs[i + 1], ys[i + 1], ground)
-    for (let k = 1; k <= n; k++) {
-      px.push(k === n ? xs[i + 1] : xs[i] + k / n * (xs[i + 1] - xs[i]))
-      py.push(k === n ? ys[i + 1] : ys[i] + k / n * (ys[i + 1] - ys[i]))
+    const { xs: ex, ys: ey, kept } = edgePoints(xs[i], ys[i], xs[i + 1], ys[i + 1], ground)
+    let from = 0
+    for (const k of kept) {
+      px.push(ex[k])
+      py.push(ey[k])
+      const places = []
+      for (let m = from + 1; m < k; m++) places.push([ex[m], ey[m], (m - from) / (k - from)])
+      between.push(places)
+      from = k
     }
     vertexAt.push(px.length - 1)
   }
   const hs = px.map((x, i) => ground.surfaceAt(x, py[i]))
   const m = miters(px, py)
-  const rise = px.map((x, i) => {
-    const ox = m[i].x * m[i].scale * half
-    const oy = m[i].y * m[i].scale * half
-    const y = py[i]
-    return Math.max(0, ground.heightAt(x + ox, y + oy) - hs[i], ground.heightAt(x, y) - hs[i], ground.heightAt(x - ox, y - oy) - hs[i])
+  const over = (x, y, h, ox, oy) => Math.max(0, ground.heightAt(x + ox, y + oy) - h, ground.heightAt(x, y) - h, ground.heightAt(x - ox, y - oy) - h)
+  const rise = px.map((x, i) => over(x, py[i], hs[i], m[i].x * m[i].scale * half, m[i].y * m[i].scale * half))
+  // of a piece: the most at its ends and between them
+  const along = between.map((places, i) => {
+    const length = Math.hypot(px[i + 1] - px[i], py[i + 1] - py[i]) || 1
+    const ox = (py[i + 1] - py[i]) / length * half
+    const oy = (px[i] - px[i + 1]) / length * half
+    let most = Math.max(rise[i], rise[i + 1])
+    for (const [x, y, t] of places) most = Math.max(most, over(x, y, hs[i] + t * (hs[i + 1] - hs[i]), ox, oy))
+    return most
   })
-  const pulls = rise.map((r, i) => Math.max(r, i > 0 ? rise[i - 1] : 0, i + 1 < rise.length ? rise[i + 1] : 0) + LEVEL.margin)
+  const pulls = rise.map((r, i) => Math.max(r, i > 0 ? along[i - 1] : 0, i < along.length ? along[i] : 0) + LEVEL.margin)
   return { xs: px, ys: py, hs, pulls, vertexAt }
 }
 

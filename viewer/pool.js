@@ -9,6 +9,7 @@ const bytesOf = value => {
   const walk = v => {
     if (!v || typeof v !== 'object') return
     if (ArrayBuffer.isView(v) || v instanceof ArrayBuffer) n += v.byteLength
+    else if (v instanceof Blob) n += v.size
     else if (Array.isArray(v)) { if (typeof v[0] === 'object') v.forEach(walk) } else if (!(v instanceof Map || v instanceof Set)) Object.values(v).forEach(walk)
   }
   walk(value)
@@ -46,7 +47,7 @@ class HereWorker {
 
 /** As many workers as this machine can lend the map: some cores stay for the page, the
  * browser and whatever else runs. */
-export const workerCount = (cores = globalThis.navigator?.hardwareConcurrency || 4) => Math.max(2, Math.min(10, cores - 2))
+export const workerCount = (cores = globalThis.navigator?.hardwareConcurrency || 4) => Math.max(2, Math.min(8, cores - 2))
 
 export class Pool {
   constructor ({ count = workerCount(), here = typeof Worker === 'undefined' } = {}) {
@@ -289,6 +290,16 @@ export class Preparation {
     this.wanted.clear()
     this.running.clear()
     for (const { reject } of this.waits.splice(0)) reject(error)
+  }
+
+  /** Lets go of all results but those `keep` names; what is wanted again is worked out again. */
+  release (keep) {
+    for (const name of [...this.results.keys()]) {
+      if (keep(name)) continue
+      this.results.delete(name)
+      this.sizes.delete(name)
+      this.kept.delete(name)
+    }
   }
 
   close () {

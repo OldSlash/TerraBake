@@ -39,6 +39,8 @@
 //                                          tile set on its terrain tiles
 //   ?terrain=/data/baked/x.terrain.parquet the map draped on that terrain file
 //   ?terrainstep=20                        metres between the ground mesh's points
+//   ?light=1                               drawn with less memory and fewer triangles, as a
+//                                          telephone or a tablet does by itself (?light=0: not)
 //   ?markings=1                            road markings drawn
 //   ?treestep=20                           metres between the template trees' grid lines in
 //                                          forest, a whole number of the file's units,
@@ -59,6 +61,7 @@ export class ParamError extends Error {}
 export const FLOWS = [1, 2]
 export const COLOURS = ['default', 'height-source']
 export const DEFAULT_TERRAIN_STEP_M = 20
+export const LIGHT_TERRAIN_STEP_M = 40
 export const DEFAULT_TREE_STEP_M = 20
 // The looks a map can be drawn in besides the plain one, each with the step of its trees
 // (natural: the default stands for the look's own spacing)
@@ -92,6 +95,15 @@ function canonical (value) {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
   if (value && typeof value === 'object') return `{${Object.keys(value).sort().map(k => `${JSON.stringify(k)}:${canonical(value[k])}`).join(',')}}`
   return JSON.stringify(value)
+}
+
+/** The ground mesh's step for a terrain file: the one asked for, checked, or by itself, a
+ * coarser one where the map is drawn `light` and the file's spacing and the tiles allow it. */
+export function terrainStepOf ({ terrainStep, light }, cell, tileM = 0) {
+  const fits = step => [[step, cell], ...(tileM ? [[tileM, step]] : [])].every(([a, b]) => Math.abs(Math.round(a / b) * b - a) < 1e-9 * a && a >= b)
+  const step = terrainStep ?? (light && fits(LIGHT_TERRAIN_STEP_M) ? LIGHT_TERRAIN_STEP_M : DEFAULT_TERRAIN_STEP_M)
+  if (tileM) checkTileStep(step, tileM)
+  return checkTerrainStep(step, cell)
 }
 
 /** The ground mesh's step on a tile set's terrain: it must also divide the tile edge, so
@@ -190,7 +202,8 @@ export function parseParams (search) {
     water: tool('water'),
     trees: params.get('trees') !== '0',
     terrain: null,
-    terrainStep: DEFAULT_TERRAIN_STEP_M,
+    terrainStep: null, // null: by itself (terrainStepOf)
+    light: params.has('light') ? params.get('light') === '1' : null, // null: by the device
     treeStep: style ? STYLES[style].treeStep : DEFAULT_TREE_STEP_M,
     markings: params.get('markings') === '1',
     set: false,
