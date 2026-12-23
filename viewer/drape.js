@@ -60,6 +60,11 @@ export class Ground {
     }
   }
 
+  /** The ground from what another one holds (`{ ...ground }`), as it comes out of a worker. */
+  static of (held) {
+    return Object.assign(Object.create(Ground.prototype), held)
+  }
+
   node (i, j) {
     return this.h[j * this.nx + i]
   }
@@ -134,6 +139,8 @@ export class Ground {
    * over one step of the mesh on each side.
    */
   shadeAt (x, y) {
+    // a look that lights the ground itself takes the colours without a shade
+    if (this.plain) return 1
     const d = this.step
     const dzdx = (this.heightAt(x + d, y) - this.heightAt(x - d, y)) / (2 * d)
     const dzdy = (this.heightAt(x, y + d) - this.heightAt(x, y - d)) / (2 * d)
@@ -437,9 +444,11 @@ function area2 (polygon) {
  * A flat layer's triangles cut along the ground's squares and diagonals, every vertex on
  * the ground's surface. packed: { positions (x, up, -y), colours, index, cls? }. Returns
  * the same shape; each output triangle keeps its input triangle's colour (of its first
- * vertex) and class, and the triangles stay in their input order.
+ * vertex) and class, and the triangles stay in their input order. Without `shaded` the
+ * colours are left as they are, for a material that lights the ground itself. `from` and
+ * `to`: only those of its triangles, to be joined with the others (segments.js `joinPacked`).
  */
-export function cutToGround (packed, ground) {
+export function cutToGround (packed, ground, shaded = true, from = 0, to = packed.index.length / 3) {
   const positions = []
   const colours = []
   const index = []
@@ -449,8 +458,7 @@ export function cutToGround (packed, ground) {
   const y0 = ground.y0
   const lastI = ground.nx - 2
   const lastJ = ground.ny - 2
-  const triangles = packed.index.length / 3
-  for (let t = 0; t < triangles; t++) {
+  for (let t = from; t < to; t++) {
     const ia = packed.index[3 * t]
     const corners = [0, 1, 2].map(k => {
       const v = packed.index[3 * t + k]
@@ -485,7 +493,7 @@ export function cutToGround (packed, ground) {
             // flat layers are drawn unlit: the slope's shade is baked into their colour, the
             // drawn ground's own at the point, so that it does not depend on how the layer's
             // triangles were laid (a polygon in pieces is shaded as the whole polygon)
-            const shade = ground.meshShadeAt(x, y)
+            const shade = shaded ? ground.meshShadeAt(x, y) : 1
             colours.push(Math.min(255, Math.round(colour[0] * shade)), Math.min(255, Math.round(colour[1] * shade)), Math.min(255, Math.round(colour[2] * shade)))
           }
           for (let k = 1; k < half.length - 1; k++) {

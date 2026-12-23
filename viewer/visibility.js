@@ -11,29 +11,26 @@ export function combineParts (parts) {
     count += part.index.length
   }
   const positions = new Float32Array(coords)
-  const colours = new Uint8Array(coords)
+  // the buildings of a look carry a fourth colour byte and four numbers more a vertex
+  const rises = parts[0]?.rises ? new Uint16Array(coords / 3 * 4) : null
+  const colours = new Uint8Array(rises ? rises.length : coords)
   const index = new Uint32Array(count)
   let offset = 0
   let cursor = 0
   for (const part of parts) {
     positions.set(part.positions, offset)
-    colours.set(part.colours, offset)
+    colours.set(part.colours, rises ? offset / 3 * 4 : offset)
+    if (rises) rises.set(part.rises, offset / 3 * 4)
     const base = offset / 3
     for (const vertex of part.index) index[cursor++] = base + vertex
     offset += part.positions.length
   }
-  return { positions, colours, index, triangles: count / 3 }
+  return { positions, colours, index, triangles: count / 3, ...(rises && { rises }) }
 }
 
 // Many thousands of bounding boxes may be tested per frame. Keep bounds
 // and component ranges contiguous, including the previous selection bit.
 const STRIDE = 9
-function writeRun (runs, i, box, start, end) {
-  box.min.toArray(runs, i)
-  box.max.toArray(runs, i + 3)
-  runs[i + 6] = start
-  runs[i + 7] = end
-}
 
 // Test the corner farthest along each inward-facing plane normal.
 function intersects (planes, runs, i) {
@@ -47,76 +44,155 @@ function intersects (planes, runs, i) {
   return true
 }
 
+// How the triangles of a mesh are selected, by the length of its index: 'cells' of the map, 'runs'
+// of the index, or null for a mesh too small to be selected in parts.
+const partsOf = count => (count < 3 * 4096 ? null : count >= 3 * 16384 ? 'cells' : 'runs')
+const FEWEST_INSTANCES = 64
+
+function meshRuns (positions, index, packed) {
+  const parts = partsOf(index.length)
+  if (!parts) return null
+  return parts === 'cells' ? spatialRuns(positions, index) : triangleRuns(positions, index, packed ? 3 * 64 : 3 * 256)
+}
+
 // Keep triangles in their original order. Ground layers depend on it for
 // overlaps, including the class ordering of level roads. Use the bounds of
 // actual vertices, never just the cell of the centre of a polygon.
-function triangleRuns (geometry, span) {
-  const index = geometry.index.array
-  const position = geometry.attributes.position
-  const point = new THREE.Vector3()
+function triangleRuns (positions, index, span) {
   const runs = new Float64Array(STRIDE * Math.ceil(index.length / span))
-  const box = new THREE.Box3()
-  for (let start = 0; start < index.length; start += span) {
+  for (let start = 0, k = 0; start < index.length; start += span, k += STRIDE) {
     const end = Math.min(start + span, index.length)
-    box.makeEmpty()
+    let x0 = Infinity; let y0 = Infinity; let z0 = Infinity
+    let x1 = -Infinity; let y1 = -Infinity; let z1 = -Infinity
     for (let i = start; i < end; i++) {
-      box.expandByPoint(point.fromBufferAttribute(position, index[i]))
+      const a = 3 * index[i]
+      const x = positions[a]; const y = positions[a + 1]; const z = positions[a + 2]
+      x0 = Math.min(x0, x); y0 = Math.min(y0, y); z0 = Math.min(z0, z)
+      x1 = Math.max(x1, x); y1 = Math.max(y1, y); z1 = Math.max(z1, z)
     }
-    writeRun(runs, STRIDE * (start / span), box, start, end)
+    runs[k] = x0; runs[k + 1] = y0; runs[k + 2] = z0
+    runs[k + 3] = x1; runs[k + 4] = y1; runs[k + 5] = z1
+    runs[k + 6] = start; runs[k + 7] = end
   }
-  return { source: index, runs }
+  return { runs }
+}
+
+function keepBox (boxes, cell, x0, y0, z0, x1, y1, z1) {
+  const k = 6 * cell
+  boxes[k] = x0; boxes[k + 1] = y0; boxes[k + 2] = z0
+  boxes[k + 3] = x1; boxes[k + 4] = y1; boxes[k + 5] = z1
 }
 
 // Keep spans in source order, but test a cell only once even if it occurs
 // thousands of times. Extend each cell's bounds by the actual vertices.
-function spatialRuns (geometry) {
-  const index = geometry.index.array
-  const pos = geometry.attributes.position.array
-  const point = new THREE.Vector3()
-  const cells = new Map()
-  const starts = []
+function spatialRuns (positions, index) {
   const size = 320
-  let cell
+  const cells = new Map() // column -> row -> cell, in the order the cells are first met
+  const boxes = [] // six numbers a cell
+  const counts = [] // spans of a cell
+  const starts = []
+  const owners = [] // the cell of each span
+  let cell = -1
   let cx = 0
   let cz = 0
+  let x0 = 0; let y0 = 0; let z0 = 0; let x1 = 0; let y1 = 0; let z1 = 0
   for (let i = 0; i < index.length; i += 3) {
-    const a = index[i] * 3
-    const x = pos[a]
-    const z = pos[a + 2]
+    const a = 3 * index[i]
+    const b = 3 * index[i + 1]
+    const c = 3 * index[i + 2]
+    const ax = positions[a]
+    const az = positions[a + 2]
     // Allow a narrow overlap so roads beside a boundary stay contiguous.
-    if (!cell || Math.abs(x - cx) > size * 0.625 || Math.abs(z - cz) > size * 0.625) {
-      const col = Math.floor(x / size)
-      const row = Math.floor(z / size)
+    if (cell < 0 || Math.abs(ax - cx) > size * 0.625 || Math.abs(az - cz) > size * 0.625) {
+      if (cell >= 0) keepBox(boxes, cell, x0, y0, z0, x1, y1, z1)
+      const col = Math.floor(ax / size)
+      const row = Math.floor(az / size)
       cx = (col + 0.5) * size
       cz = (row + 0.5) * size
-      const key = col + ',' + row
-      cell = cells.get(key)
-      if (!cell) {
-        cell = { box: new THREE.Box3(), spans: [] }
-        cells.set(key, cell)
+      if (!cells.has(col)) cells.set(col, new Map())
+      const column = cells.get(col)
+      if (!column.has(row)) {
+        column.set(row, counts.length)
+        boxes.push(Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity)
+        counts.push(0)
       }
-      cell.spans.push(starts.length)
+      cell = column.get(row)
+      const k = 6 * cell
+      x0 = boxes[k]; y0 = boxes[k + 1]; z0 = boxes[k + 2]
+      x1 = boxes[k + 3]; y1 = boxes[k + 4]; z1 = boxes[k + 5]
+      counts[cell]++
+      owners.push(cell)
       starts.push(i)
     }
-    const box = cell.box
-    box.expandByPoint(point.fromArray(pos, a))
-    box.expandByPoint(point.fromArray(pos, index[i + 1] * 3))
-    box.expandByPoint(point.fromArray(pos, index[i + 2] * 3))
+    const ay = positions[a + 1]
+    const bx = positions[b]; const by = positions[b + 1]; const bz = positions[b + 2]
+    const px = positions[c]; const py = positions[c + 1]; const pz = positions[c + 2]
+    x0 = Math.min(x0, ax, bx, px); y0 = Math.min(y0, ay, by, py); z0 = Math.min(z0, az, bz, pz)
+    x1 = Math.max(x1, ax, bx, px); y1 = Math.max(y1, ay, by, py); z1 = Math.max(z1, az, bz, pz)
   }
-  const spans = new Uint32Array(starts.length)
-  const mask = new Uint32Array(Math.ceil(starts.length / 32))
+  if (cell >= 0) keepBox(boxes, cell, x0, y0, z0, x1, y1, z1)
+  const runs = new Float64Array(STRIDE * counts.length)
+  const next = new Uint32Array(counts.length)
+  for (let c = 0, end = 0; c < counts.length; c++) {
+    for (let n = 0; n < 6; n++) runs[STRIDE * c + n] = boxes[6 * c + n]
+    next[c] = end
+    runs[STRIDE * c + 6] = end
+    runs[STRIDE * c + 7] = end += counts[c]
+  }
+  const spans = new Uint32Array(owners.length)
+  for (let k = 0; k < owners.length; k++) spans[next[owners[k]]++] = k
   starts.push(index.length)
-  const runs = new Float64Array(STRIDE * cells.size)
-  let end = 0
-  let cursor = 0
-  for (const cell of cells.values()) {
-    spans.set(cell.spans, end)
-    writeRun(runs, cursor, cell.box, end, end + cell.spans.length)
-    cursor += STRIDE
-    end += cell.spans.length
+  return { runs, spans, starts: Uint32Array.from(starts) }
+}
+
+/**
+ * What a mesh needs before it is first drawn, as plain data: { sphere: [x, y, z, radius], box:
+ * [low x, y, z, high x, y, z], batch } from the positions, three numbers a vertex, and the index
+ * of its geometry, which may be missing. `batch` holds the runs of triangles it is selected by,
+ * null for a small mesh; `packed`: a mesh of the roads, selected in shorter runs.
+ */
+export function prepareMesh ({ positions, index = null, packed = false }) {
+  let x0 = Infinity; let y0 = Infinity; let z0 = Infinity
+  let x1 = -Infinity; let y1 = -Infinity; let z1 = -Infinity
+  for (let k = 0; k < positions.length; k += 3) {
+    const x = positions[k]; const y = positions[k + 1]; const z = positions[k + 2]
+    x0 = Math.min(x0, x); y0 = Math.min(y0, y); z0 = Math.min(z0, z)
+    x1 = Math.max(x1, x); y1 = Math.max(y1, y); z1 = Math.max(z1, z)
   }
-  const offsets = new Uint32Array(mask.length)
-  return { source: index, runs, spans, starts: Uint32Array.from(starts), mask, offsets }
+  const empty = x1 < x0 || y1 < y0 || z1 < z0
+  const cx = empty ? 0 : (x0 + x1) * 0.5
+  const cy = empty ? 0 : (y0 + y1) * 0.5
+  const cz = empty ? 0 : (z0 + z1) * 0.5
+  let most = 0
+  for (let k = 0; k < positions.length; k += 3) {
+    const dx = cx - positions[k]
+    const dy = cy - positions[k + 1]
+    const dz = cz - positions[k + 2]
+    most = Math.max(most, dx * dx + dy * dy + dz * dz)
+  }
+  return { sphere: [cx, cy, cz, Math.sqrt(most)], box: [x0, y0, z0, x1, y1, z1], batch: index && meshRuns(positions, index, packed) }
+}
+
+// Index array -> position array -> the runs made for the two beforehand.
+const prepared = new WeakMap()
+
+/** Gives a geometry what prepareMesh made of its positions and index. The runs are found by the
+ * two arrays, so any other geometry of the same arrays finds them too. */
+export function usePrepared (geometry, { sphere, box, batch }) {
+  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(sphere[0], sphere[1], sphere[2]), sphere[3])
+  geometry.boundingBox = new THREE.Box3(new THREE.Vector3(box[0], box[1], box[2]), new THREE.Vector3(box[3], box[4], box[5]))
+  if (!batch) return
+  const index = geometry.index.array
+  if (!prepared.has(index)) prepared.set(index, new WeakMap())
+  prepared.get(index).set(geometry.attributes.position.array, batch)
+}
+
+// A batch of its own for one buffer: what a selection changes in it is not shared.
+function batchFrom ({ source, runs, spans, starts }, index = null) {
+  const batch = { source: source ?? index, runs: runs.slice(), length: 0 }
+  if (!spans) return batch
+  const words = Math.ceil(spans.length / 32)
+  return Object.assign(batch, { spans, starts, mask: new Uint32Array(words), offsets: new Uint32Array(words) })
 }
 
 // Each bit corresponds to one source span. A changed cell flips its own
@@ -173,41 +249,70 @@ function selectIndices (batch, attribute, view, shadow) {
   return upload(batch, attribute, unchanged, length)
 }
 
-// Opaque instances can be grouped spatially. Transform the entire template
-// box so a tree crown or a rotated pier crossing the edge is still included.
-function instanceRuns (mesh) {
+/**
+ * The runs an instanced mesh is selected by, as plain data: { source, runs } from its matrices,
+ * sixteen numbers each, and the box of its geometry as prepareMesh gives it; null for a few.
+ * Opaque instances can be grouped spatially. Transform the entire template
+ * box so a tree crown or a rotated pier crossing the edge is still included.
+ */
+export function prepareInstances (matrices, box, count = matrices.length / 16) {
+  return count < FEWEST_INSTANCES ? null : instanceRuns(matrices, box, count)
+}
+
+function instanceRuns (matrices, box, count) {
+  const size = 128
   const cells = new Map()
-  const matrix = new THREE.Matrix4()
-  const bounds = new THREE.Box3()
-  mesh.geometry.computeBoundingBox()
-  for (let i = 0; i < mesh.count; i++) {
-    mesh.getMatrixAt(i, matrix)
-    const x = Math.floor(matrix.elements[12] / 128)
-    const z = Math.floor(matrix.elements[14] / 128)
-    const key = x + ',' + z
-    let cell = cells.get(key)
-    if (!cell) {
-      cell = { box: new THREE.Box3(), members: [] }
-      cells.set(key, cell)
+  const boxes = []
+  const members = []
+  const [low, high] = [box.slice(0, 3), box.slice(3)]
+  const empty = low.some((v, k) => high[k] < v)
+  for (let i = 0; i < count; i++) {
+    const m = 16 * i
+    const col = Math.floor(matrices[m + 12] / size)
+    const row = Math.floor(matrices[m + 14] / size)
+    if (!cells.has(col)) cells.set(col, new Map())
+    const column = cells.get(col)
+    if (!column.has(row)) {
+      column.set(row, members.length)
+      boxes.push(Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity)
+      members.push([])
     }
-    cell.box.union(bounds.copy(mesh.geometry.boundingBox).applyMatrix4(matrix))
-    cell.members.push(i)
+    const cell = column.get(row)
+    members[cell].push(i)
+    if (empty) continue
+    const k = 6 * cell
+    for (let corner = 0; corner < 8; corner++) {
+      const x = corner & 4 ? high[0] : low[0]
+      const y = corner & 2 ? high[1] : low[1]
+      const z = corner & 1 ? high[2] : low[2]
+      const w = 1 / (matrices[m + 3] * x + matrices[m + 7] * y + matrices[m + 11] * z + matrices[m + 15])
+      for (let n = 0; n < 3; n++) {
+        const v = (matrices[m + n] * x + matrices[m + 4 + n] * y + matrices[m + 8 + n] * z + matrices[m + 12 + n]) * w
+        boxes[k + n] = Math.min(boxes[k + n], v)
+        boxes[k + 3 + n] = Math.max(boxes[k + 3 + n], v)
+      }
+    }
   }
-  const source = new Float32Array(mesh.count * 16)
-  const runs = new Float64Array(STRIDE * cells.size)
-  let cursor = 0
+  const source = new Float32Array(count * 16)
+  const runs = new Float64Array(STRIDE * members.length)
   let end = 0
-  for (const { box, members } of cells.values()) {
-    const start = end
-    for (const i of members) {
-      mesh.getMatrixAt(i, matrix)
-      matrix.toArray(source, end)
+  members.forEach((list, c) => {
+    for (let n = 0; n < 6; n++) runs[STRIDE * c + n] = boxes[6 * c + n]
+    runs[STRIDE * c + 6] = end
+    for (const i of list) {
+      for (let n = 0; n < 16; n++) source[end + n] = matrices[16 * i + n]
       end += 16
     }
-    writeRun(runs, cursor, box, start, end)
-    cursor += STRIDE
-  }
+    runs[STRIDE * c + 7] = end
+  })
   return { source, runs }
+}
+
+/** Gives an instanced mesh the runs that prepareInstances made of its matrices. */
+export function usePreparedInstances (mesh, runs) {
+  if (!runs) return
+  mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
+  batches.set(mesh.instanceMatrix, batchFrom(runs))
 }
 
 // Every range below is measured in array components. Keep an immutable CPU
@@ -249,11 +354,13 @@ function upload (batch, attribute, unchanged, length) {
 }
 
 const batches = new WeakMap()
+const small = new WeakSet() // the buffers of meshes too small to be selected in parts
 
 // The pier matrix attribute is reused after a change to the enabled classes.
 // Triangle indices are replaced outright, so their new key handles this.
 export function resetInstances (mesh) {
   batches.delete(mesh.instanceMatrix)
+  small.delete(mesh.instanceMatrix)
   mesh.instanceMatrix.clearUpdateRanges()
 }
 
@@ -264,14 +371,20 @@ export function selectMesh (mesh, view, shadow = null) {
   if (!attribute) return
   let batch = batches.get(attribute)
   if (!batch) {
-    if (instances ? mesh.count < 64 : attribute.count < 3 * 4096) {
+    let runs
+    if (instances) {
+      geometry.computeBoundingBox()
+      const { min, max } = geometry.boundingBox
+      runs = prepareInstances(attribute.array, [...min.toArray(), ...max.toArray()], mesh.count)
+    } else {
+      const positions = geometry.attributes.position.array
+      runs = prepared.get(attribute.array)?.get(positions) ?? meshRuns(positions, attribute.array, Boolean(mesh.userData.packed))
+    }
+    if (!runs) {
       if (!instances) geometry.setDrawRange(0, Infinity)
       return
     }
-    if (instances) batch = instanceRuns(mesh)
-    else if (attribute.count >= 3 * 16384) batch = spatialRuns(geometry)
-    else batch = triangleRuns(geometry, mesh.userData.packed ? 3 * 64 : 3 * 256)
-    batch.length = 0
+    batch = batchFrom(runs, instances ? null : attribute.array)
     if (!instances) attribute.array = new batch.source.constructor(batch.source.length)
     attribute.setUsage(THREE.StreamDrawUsage)
     batches.set(attribute, batch)
@@ -285,15 +398,111 @@ export function selectMesh (mesh, view, shadow = null) {
 const frustum = new THREE.Frustum()
 const projection = new THREE.Matrix4()
 
+// A selection that changes in every frame of a moving camera is copied and sent to the graphics
+// card in every frame. So each mesh is selected for a wider view than the camera's and kept
+// until the camera leaves that view; what lies beside the picture is clipped, so the picture is
+// the same. The meshes take turns to be selected anew, ahead of time, so that no frame has to
+// do them all.
+const WIDER = 1.15 // the held view's width and height at a distance, times the camera's
+const ROOM = 0.06 // how far the eye may move, of its distance to the target
+const EARLY = 0.3 // the part of that used up from which a mesh may be selected anew
+
+const clip = new THREE.Vector3()
+
+/** What the camera sees, as five points: its far corners and the eye. */
+export function viewPoints (camera) {
+  projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert()
+  return [...[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => new THREE.Vector3(x, y, 1).applyMatrix4(projection)), camera.position.clone()]
+}
+
+/** A view around the camera's, `distance` metres from its target, with room for it to move. */
+export class HeldView {
+  constructor (camera, distance) {
+    this.eye = camera.position.clone()
+    this.ahead = camera.getWorldDirection(new THREE.Vector3())
+    this.room = ROOM * distance
+    // the camera's own corner, so that any aspect and field of view will do
+    clip.set(1, 1, 0.5).applyMatrix4(projection.copy(camera.projectionMatrix).invert())
+    const x = Math.abs(clip.x / clip.z)
+    const y = Math.abs(clip.y / clip.z)
+    const { near, far } = camera
+    this.turn = Math.min(...[x, y].map(v => Math.atan(WIDER * v) - Math.atan(v)))
+    this.frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4()
+      .makePerspective(-WIDER * x * near, WIDER * x * near, WIDER * y * near, -WIDER * y * near, near, 2 * far)
+      .multiply(camera.matrixWorldInverse))
+    for (const plane of this.frustum.planes) plane.constant += this.room
+  }
+
+  /** Whether all that the camera sees lies in this view, and the view is not too wide for it. */
+  holds (camera, distance, points) {
+    if (this.eye.distanceTo(camera.position) > Math.min(this.room, ROOM * distance)) return false
+    return points.every(p => this.frustum.containsPoint(p))
+  }
+
+  /** How much of the room is used up, from 0. */
+  wear (camera) {
+    const turned = this.ahead.angleTo(camera.getWorldDirection(clip))
+    return Math.max(this.eye.distanceTo(camera.position) / this.room, turned / this.turn)
+  }
+}
+
+// The meshes of a map in the held views they were selected for (batch.view), the most worn
+// one selected anew where none has to be; before it what holds more than is seen since a shadow
+// map was drawn, the largest first. Instances, trees for the most part, are selected in every
+// frame for just what is seen: they are quick to send, and each one more is a whole tree drawn.
+function selectHeld (map, camera, shadow, distance) {
+  const points = viewPoints(camera)
+  const known = new Map() // held view -> how worn it is, Infinity where it no longer holds
+  const wearOf = view => {
+    if (!view) return Infinity
+    if (!known.has(view)) known.set(view, view.holds(camera, distance, points) ? view.wear(camera) : Infinity)
+    return known.get(view)
+  }
+  let fresh = null
+  const select = (mesh, cast) => {
+    fresh ??= new HeldView(camera, distance)
+    selectMesh(mesh, fresh.frustum, cast)
+    const batch = batches.get(attributeOf(mesh))
+    // what only a shadow map needed is let go at the mesh's next turn
+    if (batch) Object.assign(batch, { view: fresh, spare: Boolean(cast) })
+    else small.add(attributeOf(mesh))
+  }
+  let next = null
+  let most = 0
+  for (const mesh of map.group.children) {
+    if (!selectable(mesh) || small.has(attributeOf(mesh))) continue
+    if (mesh.isInstancedMesh) {
+      selectMesh(mesh, frustum, shadow)
+      continue
+    }
+    const batch = batches.get(attributeOf(mesh))
+    const cast = mesh.castShadow ? shadow : null
+    const wear = cast || !batch ? Infinity : wearOf(batch.view)
+    if (wear === Infinity) select(mesh, cast)
+    else {
+      const due = batch.spare ? 1 + batch.length : wear > EARLY ? wear : 0
+      if (due > most) {
+        most = due
+        next = mesh
+      }
+    }
+  }
+  if (next && !fresh) select(next, null)
+}
+
+const attributeOf = mesh => (mesh.isInstancedMesh ? mesh.instanceMatrix : mesh.geometry.index)
+// A shadow receiver shares the selected ground index and draw range.
+const selectable = mesh => mesh.visible && mesh.isMesh && !mesh.material.isShadowMaterial && !mesh.userData.unselected && attributeOf(mesh)
+
 // Only the merged map has identity transforms. The temporary assembly moves
 // whole tile groups and renders them using the renderer's normal object tests.
-export function selectView (map, camera, shadow) {
+// Returns the camera's frustum. With `distance`, from the camera to its target, the selection is
+// held for a wider view (selectHeld).
+export function selectView (map, camera, shadow, distance = null) {
   if (!map.group.visible) return
   camera.updateMatrixWorld()
   frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
-  for (const mesh of map.group.children) {
-    // A shadow receiver shares the selected ground index and draw range.
-    if (!mesh.visible || !mesh.isMesh || mesh.material.isShadowMaterial) continue
-    selectMesh(mesh, frustum, shadow)
-  }
+  if (distance !== null) selectHeld(map, camera, shadow, distance)
+  else for (const mesh of map.group.children) if (selectable(mesh)) selectMesh(mesh, frustum, shadow)
+  return frustum
 }

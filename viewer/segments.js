@@ -22,6 +22,8 @@ import { ROAD_CLASSES, RAIL_CLASSES, SPAN_FIELDS } from './reader.js'
 
 export const MITER_LIMIT = 2.5
 export const PARAPET_M = 1.0
+export const KERB_M = 0.2 // where a deck goes on beyond the edge (road-room.js)
+export const SUNK_M = 0.12 // a carriageway on such a deck lies this far below its walks and rails
 export const PIER_MIN_M = 3 // the lowest underside that gets piers
 export const PIER_SPACING_M = { road: 30, rail: 12, light: 15 }
 export const DECK_THICKNESS_M = 1.5 // when the file's header does not say
@@ -93,7 +95,9 @@ function spansOf (layer, f) {
 /**
  * Per edge of a feature (edge e runs from vertex e to e + 1, counted over the feature's
  * vertices): tunnel, bridge, enclosed (indoor or covered), order (signed, the one farthest
- * from 0) and width in metres (0 when the class width applies).
+ * from 0) and width in metres (0 when the class width applies); in a layer of road-room.js
+ * also `joined`, the bits of the sides where the deck goes on: 1 and 2 left and right, 4 and
+ * 8 the same where what lies there is raised itself.
  */
 export function edgeStates (layer, f) {
   const n = layer.vertexOffsets[layer.partOffsets[f + 1]] - layer.vertexOffsets[layer.partOffsets[f]]
@@ -107,6 +111,8 @@ export function edgeStates (layer, f) {
       else if (span.kind === WIDTH) edges[e].width = span.value / 10
     }
   }
+  const joined = layer.joined?.get(f)
+  if (joined) for (let e = 0; e < edges.length; e++) edges[e].joined = joined[e]
   return edges
 }
 
@@ -283,8 +289,12 @@ function modeOf (h0, h1) {
 /**
  * The geometry of the given features. Options: `showIndoor` (draw indoor and covered
  * stretches), `thickness` and `lightThickness` (deck thickness in metres, from the file's
- * height settings), and with terrain `base` (f -> the base in metres of every vertex of
- * feature f, added to the bodies' heights), `groundAt` (x, y -> metres, where piers
+ * height settings), `colour` (a segment's style -> its colour, in place of the table's; the
+ * bridge tint is then left out), `half` (style, half width -> the half width drawn), `body`
+ * (a colour of concrete, style -> the colour drawn), `width` (style -> a width in metres in
+ * place of the class's), `side` (style -> the colour of a deck's sides), `bare` (raised and
+ * sunken stretches as a surface alone, without sides, piers and openings), and with terrain
+ * `base` (f -> the base in metres of every vertex of feature f, added to the bodies' heights), `groundAt` (x, y -> metres, where piers
  * stand) and `level` ({ line, groundAt, face, faceColour }: the ground ribbons are then
  * drawn level across along `line(xs, ys, half)` (drape.js `levelLine`) into `level`, with
  * cut and fill faces, instead of flat into `ground`). Returns { classes, ground, level,
@@ -294,11 +304,113 @@ function modeOf (h0, h1) {
  * Reading ghosts for the first time builds the optional tunnel strips.
  */
 export function segmentGeometry (layer, features, unit, options = {}) {
+  const part = segmentPart(layer, features, unit, options)
+  const { tunnels } = part
+  let ghosts
+  return {
+    ...joinSegmentParts([part], unit, options.groundAt),
+    get ghosts () {
+      ghosts ??= ghostStrips(tunnels)
+      tunnels.length = 0
+      return ghosts
+    }
+  }
+}
+
+/** The classes of the given features, numbered in the order they first appear. */
+export function segmentClasses (layer, features) {
+  const classes = []
+  const known = new Set()
+  for (const f of features) {
+    const style = segmentStyle(layer.kind[f], layer.columns.class ? layer.columns.class[f] : 0)
+    if (known.has(style.name)) continue
+    known.add(style.name)
+    classes.push({ id: classes.length, name: style.name, group: style.group, rank: style.rank })
+  }
+  return classes
+}
+
+/** The tunnels of a part, or of several, as strips on the plane. */
+export function ghostStrips (tunnels) {
+  const buffer = newBuffer()
+  for (const { xs, ys, m, start, end, half, colour, cls } of tunnels) {
+    const points = []
+    for (let i = start; i <= end; i++) {
+      points.push({ x: xs[i], z: -ys[i], y: 0, ox: m[i].x * half * m[i].scale, oz: -m[i].y * half * m[i].scale })
+    }
+    strip(buffer, points, colour, cls)
+  }
+  return pack(buffer)
+}
+
+/**
+ * What `segmentGeometry` returns, from the parts of consecutive features (`segmentPart`, all
+ * with the `classes` of the whole layer), without the ghosts: the same buffers as from one
+ * part. The ribbons on the ground are put in one drawing order again, by the runs of equal
+ * order each part lists.
+ */
+export function joinSegmentParts (parts, unit, groundAt = null) {
+  const runs = parts.flatMap(part => part.runs.map(run => ({ ...run, part }))).sort((a, b) => a.key - b.key)
+  const ribbons = name => parts.length === 1 ? parts[0][name] : joinPacked(runs.map(({ part, vertices: [v0, v1], triangles: [t0, t1] }) => {
+    const p = part[name]
+    return {
+      positions: p.positions.subarray(3 * v0, 3 * v1),
+      colours: p.colours.subarray(3 * v0, 3 * v1),
+      index: p.index.subarray(3 * t0, 3 * t1),
+      cls: p.cls.subarray(t0, t1),
+      ...(p.pulls && { pulls: p.pulls.subarray(v0, v1) }),
+      first: v0
+    }
+  }), name === 'level')
+  const counts = { ...parts[0].counts }
+  for (const part of parts.slice(1)) for (const [key, n] of Object.entries(part.counts)) counts[key] = (counts[key] || 0) + n
+  const level = parts.some(p => p.leveled)
+  const piers = standPiers(parts.flatMap(p => p.candidates), () => parts.flatMap(p => p.pieces), unit, groundAt)
+  counts.piers = piers.length
+  return {
+    classes: parts[0].classes,
+    ground: level ? joinPacked([]) : ribbons('ground'),
+    level: level ? ribbons('level') : joinPacked([], true),
+    bodies: joinPacked(parts.map(p => p.bodies)),
+    openings: joinPacked(parts.map(p => p.openings)),
+    piers,
+    counts
+  }
+}
+
+/** Packed buffers one after the other; `first`: the number of a part's first vertex in its
+ * own index (0). `pulled`: with a pull per vertex. */
+export function joinPacked (parts, pulled = parts.some(p => p.pulls)) {
+  if (parts.length === 1 && !parts[0].first) {
+    const { first, ...part } = parts[0]
+    return { ...part, triangles: part.index.length / 3 }
+  }
+  const sum = key => parts.reduce((n, p) => n + p[key].length, 0)
+  const out = { positions: new Float32Array(sum('positions')), colours: new Uint8Array(sum('colours')), index: new Uint32Array(sum('index')), cls: new Uint16Array(sum('cls')), triangles: sum('index') / 3 }
+  if (pulled) out.pulls = new Float32Array(sum('pulls'))
+  let v = 0
+  let t = 0
+  for (const part of parts) {
+    out.positions.set(part.positions, 3 * v)
+    out.colours.set(part.colours, 3 * v)
+    out.cls.set(part.cls, t)
+    if (pulled) out.pulls.set(part.pulls, v)
+    const shift = v - (part.first || 0)
+    for (let k = 0; k < part.index.length; k++) out.index[3 * t + k] = part.index[k] + shift
+    v += part.positions.length / 3
+    t += part.index.length / 3
+  }
+  return out
+}
+
+/** The geometry of some features of a layer, to be joined with the parts before and after
+ * them (`joinSegmentParts`). `options.classes`: the classes of the whole layer. */
+export function segmentPart (layer, features, unit, options = {}) {
   const showIndoor = Boolean(options.showIndoor)
   const thickness = options.thickness ?? DECK_THICKNESS_M
   const lightThickness = options.lightThickness ?? LIGHT_DECK_THICKNESS_M
-  const classes = []
-  const classId = new Map()
+  const classes = options.classes ?? segmentClasses(layer, features)
+  const classId = new Map(classes.map(c => [c.name, c.id]))
   const counts = { stretches: 0, raised: 0, sunken: 0, tunnels: 0, enclosed: 0, portals: 0, piers: 0 }
   const groundStretches = []
   const bodies = newBuffer()
@@ -308,11 +420,11 @@ export function segmentGeometry (layer, features, unit, options = {}) {
   const candidates = []
   for (const f of features) {
     const style = segmentStyle(layer.kind[f], layer.columns.class ? layer.columns.class[f] : 0)
-    if (!classId.has(style.name)) {
-      classId.set(style.name, classes.length)
-      classes.push({ id: classes.length, name: style.name, group: style.group, rank: style.rank })
-    }
     const cls = classId.get(style.name)
+    const colour = options.colour ? options.colour(style) : style.colour
+    const [concrete, parapet, trench] = [CONCRETE, PARAPET, TRENCH].map(c => (options.body ? options.body(c, style) : c))
+    const side = options.side ? options.side(style) : concrete
+    if (options.width) style.width = options.width(style)
     const oneway = Boolean(layer.columns.oneway && layer.columns.oneway[f])
     const deckThickness = style.light ? lightThickness : thickness
     const spacing = style.group === 'rail' ? PIER_SPACING_M.rail : style.light ? PIER_SPACING_M.light : PIER_SPACING_M.road
@@ -334,7 +446,7 @@ export function segmentGeometry (layer, features, unit, options = {}) {
       const m = miters(xs, ys)
       const hidden = e => edges[e].tunnel || (edges[e].enclosed && !showIndoor)
       const mode = e => modeOf(h[e - a], h[e - a + 1])
-      const same = (e, s, md) => edges[e].tunnel === s.tunnel && edges[e].enclosed === s.enclosed && edges[e].width === s.width && edges[e].bridge === s.bridge && mode(e) === md
+      const same = (e, s, md) => edges[e].tunnel === s.tunnel && edges[e].enclosed === s.enclosed && edges[e].width === s.width && edges[e].bridge === s.bridge && edges[e].joined === s.joined && mode(e) === md
       let e = a
       while (e < b - 1) {
         const s = edges[e]
@@ -342,18 +454,19 @@ export function segmentGeometry (layer, features, unit, options = {}) {
         let last = e
         while (last + 1 < b - 1 && same(last + 1, s, md)) last++
         // edges e..last, vertices e..last+1
-        const half = halfWidth(style, s, oneway)
+        const half = options.half ? options.half(style, halfWidth(style, s, oneway)) : halfWidth(style, s, oneway)
         if (s.tunnel) {
           // Keep the part's original miters at the joins with adjacent stretches.
-          tunnels.push({ xs, ys, m, start: e - a, end: last + 1 - a, half, colour: style.colour, cls })
+          tunnels.push({ xs, ys, m, start: e - a, end: last + 1 - a, half, colour, cls })
           counts.tunnels++
           e = last + 1
           continue
         }
         const points = []
+        const sunk = s.joined && s.bridge && !style.light && style.group !== 'rail' ? SUNK_M : 0
         for (let v = e; v <= last + 1; v++) {
           const i = v - a
-          points.push({ x: xs[i], z: -ys[i], y: h[i], ox: m[i].x * half * m[i].scale, oz: -m[i].y * half * m[i].scale, b: bases ? bases[v] : 0 })
+          points.push({ x: xs[i], z: -ys[i], y: h[i] - sunk, ox: m[i].x * half * m[i].scale, oz: -m[i].y * half * m[i].scale, b: bases ? bases[v] : 0 })
         }
         const sx = xs.slice(e - a, last + 2 - a)
         const sy = ys.slice(e - a, last + 2 - a)
@@ -361,33 +474,36 @@ export function segmentGeometry (layer, features, unit, options = {}) {
           counts.enclosed++
         } else if (s.enclosed) {
           counts.stretches++
-          strip(bodies, points, style.colour, cls, q => Math.max(q.y, 0))
+          strip(bodies, points, colour, cls, q => Math.max(q.y, 0))
         } else if (md === 'ground') {
           counts.stretches++
-          groundStretches.push({ key: s.order * 1000 + style.rank, points, colour: style.colour, cls, half, xs: sx, ys: sy })
+          groundStretches.push({ key: s.order * 1000 + style.rank, points, colour, cls, half, xs: sx, ys: sy })
+        } else if (options.bare) {
+          strip(bodies, points, colour, cls)
         } else if (md === 'raised') {
           counts.stretches++
           counts.raised++
-          strip(bodies, points, s.bridge ? bridgeTint(style.colour) : style.colour, cls)
+          strip(bodies, points, s.bridge && !options.colour ? bridgeTint(colour) : colour, cls)
           // a deck has an underside; a road or rail ramp stands on sides down to the
           // ground; footways and steps are always thin decks, open below
           const slab = s.bridge || style.light
           const bottom = slab ? q => Math.max(q.y - deckThickness, 0) : () => 0
-          wall(bodies, points, 1, bottom, q => q.y, CONCRETE, cls)
-          wall(bodies, points, -1, bottom, q => q.y, CONCRETE, cls)
-          if (slab) strip(bodies, points, CONCRETE, cls, bottom)
+          wall(bodies, points, 1, bottom, q => q.y, side, cls)
+          wall(bodies, points, -1, bottom, q => q.y, side, cls)
+          if (slab) strip(bodies, points, concrete, cls, bottom)
           // tracks of a viaduct are separate lines side by side: no parapet between them
           if (s.bridge && style.group !== 'rail') {
-            wall(bodies, points, 1, q => q.y, q => q.y + PARAPET_M, PARAPET, cls)
-            wall(bodies, points, -1, q => q.y, q => q.y + PARAPET_M, PARAPET, cls)
+            for (const [to, bit] of [[1, 1], [-1, 2]]) {
+              if (!(s.joined & 4 * bit)) wall(bodies, points, to, q => q.y, q => q.y + (s.joined & bit ? KERB_M : PARAPET_M), parapet, cls)
+            }
           }
           if (s.bridge) candidates.push({ points, xs: sx, ys: sy, deckThickness, half, cls, spacing, rail: style.group === 'rail' })
         } else {
           counts.stretches++
           counts.sunken++
-          strip(bodies, points, style.colour, cls)
-          wall(bodies, points, 1, q => Math.min(q.y, 0), () => 0, TRENCH, cls)
-          wall(bodies, points, -1, q => Math.min(q.y, 0), () => 0, TRENCH, cls)
+          strip(bodies, points, colour, cls)
+          wall(bodies, points, 1, q => Math.min(q.y, 0), () => 0, trench, cls)
+          wall(bodies, points, -1, q => Math.min(q.y, 0), () => 0, trench, cls)
           strip(openings, points, [0, 0, 0], cls, () => 0)
           // a portal where the trench meets a tunnel inside the part, or ends below the
           // ground at the part's end (where another line goes on as a tunnel); at a cut end
@@ -408,31 +524,26 @@ export function segmentGeometry (layer, features, unit, options = {}) {
   const ground = newBuffer()
   const level = newBuffer()
   level.pulls = []
+  const runs = []
   for (const g of groundStretches) {
+    const buffer = options.level ? level : ground
+    let run = runs.at(-1)
+    if (run?.key !== g.key) runs.push(run = { key: g.key, vertices: [buffer.next, 0], triangles: [buffer.cls.length, 0] })
     if (options.level) counts.faces = (counts.faces || 0) + levelRibbon(level, options.level.line(g.xs, g.ys, g.half), g.half, g.colour, g.cls, options.level)
     else strip(ground, g.points, g.colour, g.cls, () => 0)
+    run.vertices[1] = buffer.next
+    run.triangles[1] = buffer.cls.length
   }
-  const piers = placePiers(candidates, groundStretches, unit, options.groundAt || null)
-  counts.piers = piers.length
-  let ghosts
-  return {
-    classes, ground: pack(ground), level: pack(level), bodies: pack(bodies), openings: pack(openings), piers, counts,
-    get ghosts () {
-      if (!ghosts) {
-        const buffer = newBuffer()
-        for (const { xs, ys, m, start, end, half, colour, cls } of tunnels) {
-          const points = []
-          for (let i = start; i <= end; i++) {
-            points.push({ x: xs[i], z: -ys[i], y: 0, ox: m[i].x * half * m[i].scale, oz: -m[i].y * half * m[i].scale })
-          }
-          strip(buffer, points, colour, cls)
-        }
-        ghosts = pack(buffer)
-        tunnels.length = 0
-      }
-      return ghosts
-    }
+  return { classes, leveled: Boolean(options.level), runs, ground: pack(ground), level: pack(level), bodies: pack(bodies), openings: pack(openings), tunnels, candidates, pieces: stretchPieces(groundStretches, unit), counts }
+}
+
+// The edges of the stretches on the ground, as `ribbonClearance` takes them.
+function stretchPieces (stretches, unit) {
+  const pieces = []
+  for (const g of stretches) {
+    for (let i = 0; i < g.xs.length - 1; i++) pieces.push([g.xs[i] / unit, g.ys[i] / unit, g.xs[i + 1] / unit, g.ys[i + 1] / unit, g.half / unit])
   }
+  return pieces
 }
 
 /**
@@ -442,11 +553,12 @@ export function segmentGeometry (layer, features, unit, options = {}) {
  * (`groundAt`), the deck stands on its points' bases and the pier on the ground under it.
  */
 export function placePiers (candidates, groundStretches, unit, groundAt = null) {
-  const pieces = []
-  for (const g of groundStretches) {
-    for (let i = 0; i < g.xs.length - 1; i++) pieces.push([g.xs[i] / unit, g.ys[i] / unit, g.xs[i + 1] / unit, g.ys[i + 1] / unit, g.half / unit])
-  }
-  const onRibbon = ribbonClearance(pieces)
+  return standPiers(candidates, () => stretchPieces(groundStretches, unit), unit, groundAt)
+}
+
+function standPiers (candidates, pieces, unit, groundAt) {
+  let clearance = null
+  const onRibbon = (x, y) => (clearance ??= ribbonClearance(pieces()))(x, y)
   const out = []
   for (const c of candidates) {
     let walked = 0

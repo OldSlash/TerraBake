@@ -1,0 +1,107 @@
+/* The bar over the maps and the bake panel, the page of maps, and what stands there while a
+   map loads. The colours are the bake panel's. */
+.top-bar, #maps, #backdrop {
+  --ink: #172d3c; --sub: #526776; --line: #dbe4e8; --accent: #076f63;
+  color: var(--ink); font: 14px/1.48 "Segoe UI", system-ui, sans-serif; box-sizing: border-box;
+}
+.top-bar {
+  position: absolute; inset: 0 0 auto; z-index: 2; height: 56px; padding: 0 22px;
+  display: flex; align-items: center; gap: 26px; background: #fff; border-bottom: 1px solid var(--line);
+  view-transition-name: top-bar;
+}
+.top-bar .brand { display: flex; align-items: center; gap: 11px; font-size: 19px; font-weight: 600; letter-spacing: -.5px }
+.top-bar nav { display: flex; gap: 4px; padding: 4px; background: #eaf0f2; border-radius: 10px }
+.top-bar nav a, #panel .top-bar nav a {
+  position: relative; padding: 5px 20px; border-radius: 7px; color: var(--sub); font-weight: 600; text-decoration: none;
+}
+.top-bar nav a:hover, #panel .top-bar nav a:hover { color: var(--ink); background: #ffffff80; text-decoration: none }
+.top-bar nav a[aria-current], #panel .top-bar nav a[aria-current] { color: var(--accent); background: #fff; box-shadow: 0 1px 5px #20394920; view-transition-name: top-bar-tab }
+
+#maps { position: fixed; inset: 0; background: #eef3f5; accent-color: var(--accent) }
+#maps[hidden] { display: none }
+#maps * { box-sizing: border-box }
+#maps main { position: absolute; inset: 56px 0 0; overflow: auto; padding: 26px max(26px, calc(50% - 760px)) 40px; scrollbar-gutter: stable }
+#maps main a { color: inherit }
+#maps :focus-visible { outline: 3px solid #3674cc; outline-offset: 2px; border-radius: 4px }
+.maps-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px; min-height: 36px; margin-bottom: 20px }
+.maps-head h1 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -.7px }
+#looks { display: flex; align-items: center; gap: 2px; margin: 0; padding: 0; border: 0; color: var(--sub); font-size: 13px }
+#looks[hidden] { display: none }
+#looks legend { float: left; padding: 0 8px 0 0 }
+#looks label { cursor: pointer }
+#looks input { position: absolute; opacity: 0 }
+#looks span { display: block; padding: 4px 11px; border-radius: 7px }
+#looks span:hover { color: var(--ink) }
+#looks :checked + span { color: var(--accent); font-weight: 600; background: #dcebe9 }
+#looks :focus-visible + span { outline: 3px solid #3674cc }
+
+#entries { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 30px 24px }
+#maps .card { position: relative; min-width: 0; display: flex; flex-direction: column }
+#maps .picture {
+  position: relative; aspect-ratio: 8 / 5; margin-bottom: 11px; overflow: hidden; border-radius: 12px;
+  background: #dbe6e8; box-shadow: 0 1px 2px #1c3b4a1f, 0 6px 18px #1c3b4a14; transition: box-shadow .25s;
+}
+/* before there is a picture: the sheets of the mark, pale */
+#maps .picture::before {
+  content: ''; position: absolute; inset: 0;
+  background: center / 92px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='3 3 30 30' fill='none' stroke='%23a9c3c6' stroke-width='.9' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M6 13 18 6l12 7-12 6zM6 18.5l12 6 12-6M6 24l12 6 12-6'/%3E%3C/svg%3E");
+}
+#maps .picture.drawing::before { animation: breathe 1.8s ease-in-out infinite alternate }
+#maps .picture img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: transform .5s cubic-bezier(.2, .7, .3, 1); animation: appear .5s }
+#maps .card:hover .picture { box-shadow: 0 1px 2px #1c3b4a26, 0 12px 28px #1c3b4a30 }
+#maps .card:hover .picture img { transform: scale(1.025) }
+#maps .card h2 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -.25px }
+#maps .open { text-decoration: none }
+#maps .open::after { content: ''; position: absolute; inset: 0; border-radius: 12px }
+#maps .open:focus-visible { outline: 0 }
+#maps .open:focus-visible::after { outline: 3px solid #3674cc; outline-offset: 4px }
+#maps .card:hover .open { color: var(--accent) }
+#maps .place { margin: 0; color: var(--sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#maps .place:not(:empty)::first-letter { text-transform: uppercase }
+#maps .line { display: flex; justify-content: space-between; gap: 12px; margin-top: 2px; color: var(--sub); font-size: 13px; font-variant-numeric: tabular-nums }
+#maps .ways { position: relative; z-index: 1; display: flex; gap: 12px }
+#maps .ways a { text-decoration-color: #52677666; text-underline-offset: 3px }
+#maps .ways a:hover { color: var(--accent); text-decoration-color: currentcolor }
+#maps #bake-open { align-self: start; aspect-ratio: 8 / 5; align-items: center; justify-content: center; border: 1.5px dashed #a9c1c6; border-radius: 12px; color: var(--sub); text-decoration: none }
+#maps #bake-open strong { color: var(--ink); font-size: 15px; font-weight: 600 }
+#maps #bake-open .plus { font-size: 30px; line-height: 1.1; color: var(--accent) }
+#maps #bake-open:hover { border-color: var(--accent); background: #ffffff80 }
+#empty { grid-column: 1 / -1; margin: 0; color: var(--sub); font-size: 15px }
+#folders { margin-top: 38px; padding-top: 14px; border-top: 1px solid #d5e0e4; color: var(--sub); font-size: 13px }
+#folders summary { width: max-content; cursor: pointer }
+#folders summary:hover { color: var(--ink) }
+#dir-form { display: flex; gap: 8px; max-width: 560px; margin: 12px 0 }
+#dir-form input, #dir-form button { padding: 7px 10px; border: 1px solid #c8d6dd; border-radius: 7px; background: #fff; color: var(--ink); font: inherit }
+#dir-form input { flex: 1; min-width: 0 }
+#dir-form button { font-weight: 600; cursor: pointer }
+#dir-form button:hover { background: #ebf6f4; color: #07574f }
+#places { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; padding: 0; list-style: none }
+#places a { text-underline-offset: 3px }
+#folders p { margin: 12px 0 0 }
+/* where the viewer draws a map for its picture: laid out, but never seen */
+.studio { position: fixed; left: 0; top: 0; border: 0; visibility: hidden; pointer-events: none; z-index: -1 }
+
+#backdrop { position: fixed; inset: 0; z-index: 3; overflow: hidden; background: #dfe9ec; transition: opacity .45s }
+#backdrop.gone { opacity: 0; pointer-events: none }
+[data-state=failed] #backdrop { display: none }
+.backdrop-picture { position: absolute; inset: 0; background: center / cover no-repeat; view-transition-name: map-picture }
+.pictured .backdrop-picture { inset: -24px; filter: blur(9px) saturate(.92) brightness(1.03) }
+.backdrop-text { position: absolute; left: 50%; bottom: 13%; translate: -50%; width: min(340px, calc(100% - 48px)); padding: 15px 20px 14px; border-radius: 12px; background: #fffffff0; box-shadow: 0 8px 30px #14303d2b }
+.backdrop-text strong { display: block; font-size: 17px; font-weight: 600; letter-spacing: -.25px }
+.backdrop-text span { color: var(--sub); font-size: 13px }
+.backdrop-line { height: 3px; margin: 9px 0 7px; overflow: hidden; border-radius: 2px; background: #dce7ea }
+.backdrop-line i { display: block; height: 100%; background: var(--accent); transform: scaleX(.02); transform-origin: left; transition: transform .3s }
+
+@keyframes breathe { from { opacity: 1 } to { opacity: .35 } }
+@keyframes appear { from { opacity: 0 } }
+::view-transition-group(*) { animation-duration: .28s }
+::view-transition-group(map-picture) { animation-duration: .42s; animation-timing-function: cubic-bezier(.2, .7, .2, 1) }
+@media (max-width: 720px) {
+  .top-bar { padding: 0 14px; gap: 14px }
+  .top-bar .brand { font-size: 0; gap: 0 }
+  #maps main { padding: 18px 16px 32px }
+  #entries { gap: 24px }
+}
+@media (prefers-reduced-motion: reduce) {
+  #maps *, #maps *::before, #backdrop, #backdrop * { animation: none !important; transition: none !important }
+}

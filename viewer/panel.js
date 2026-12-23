@@ -13,6 +13,7 @@ import { quickArea, newArea, areaFromEntry, areaFile, polygonFromGeoJSON, runOut
 import { panelSearch } from './params.js'
 import * as bm from './basemap.js'
 import { MapLayer, screenRect } from './map-layer.js'
+import { rememberedLook, topBar } from './shell.js'
 
 const CHECK_DELAY_MS = 300
 const POLL_MS = 1000
@@ -145,7 +146,7 @@ export async function showPanel (container, info, params, state) {
   const mapStatus = el('div', { id: 'basemap-status' })
   const mapHint = el('div', { id: 'basemap-hint' })
   mapBox.append(canvas, mapStatus, mapHint)
-  container.replaceChildren(side, mapBox)
+  container.replaceChildren(topBar('bake'), side, mapBox)
   container.hidden = false
 
   const areaSection = el('section', { id: 'panel-area' })
@@ -241,13 +242,7 @@ export async function showPanel (container, info, params, state) {
   const history = fold('Run history', runsSection)
   const options = el('div', { id: 'options' }, areaSection, checks, settingsFold, history)
   const intro = el('section', { id: 'intro' }, tabs, title, description, worldBox, summary, primary, alert)
-  side.append(
-    el('header', { id: 'panel-head' },
-      el('img', { src: './mark.svg', alt: '', width: 34, height: 34 }),
-      el('h1', { text: 'WorldMaps' }),
-      el('a', { href: window.location.pathname, text: 'View maps ↗' })),
-    intro, result, options
-  )
+  side.append(intro, result, options)
   const zoom = factor => {
     if (!view) return
     view = factor ? bm.zoomAt(view, view.width / 2, view.height / 2, factor) : bm.worldView(view.width, view.height)
@@ -1007,12 +1002,16 @@ export async function showPanel (container, info, params, state) {
           : el('button', { type: 'button', id: 'stop', onclick: () => { P.stopAsked = true; renderRun() }, text: 'Stop' }))
       : null
     const outputs = FINISHED.has(run.state) ? runOutputs(run, path => P.terrainKnown.has(path)) : []
+    // a map opens on its terrain when it has one, in the look last chosen
+    const look = rememberedLook()
+    const inLook = link => link + (look ? `&style=${look}` : '')
     function outputLink (output) {
-      if (output.kind !== 'strip') return el('a', { href: output.link, title: output.path, text: output.kind === 'set' ? 'View tile set' : 'View joined map' })
+      const link = inLook(output.terrainLink || output.link)
+      if (output.kind !== 'strip') return el('a', { href: link, title: output.path, text: output.kind === 'set' ? 'View tile set' : 'View joined map' })
       const strip = Number(output.path.split('/').at(-1))
       const tile = run.progress?.published?.[strip] || run.steps.find(s => s.tile?.[0] === strip && s.state === 'done')?.tile
       const camera = tile ? `&cam=${centre(tile, run.request.size_m).join(',')},${run.request.size_m * 1.5},0,25` : ''
-      return el('a', { href: output.link + camera, title: output.path, text: `View strip ${strip} in 3D` })
+      return el('a', { href: link + camera, title: output.path, text: `View strip ${strip} in 3D` })
     }
     const log = el('pre', { id: 'run-log', text: P.log })
     setTimeout(() => { log.scrollTop = log.scrollHeight }, 0)
@@ -1023,7 +1022,7 @@ export async function showPanel (container, info, params, state) {
       run.request.mask ? regionStatus(run.progress) : run.request.world ? el('div', { class: 'progress' }, `${run.steps.filter(s => s.tile && s.state === 'done').length} of ${run.request.world.length} tiles baked`,
         el('progress', { max: run.request.world.length, value: run.steps.filter(s => s.tile && s.state === 'done').length })) : null,
       outputs.length ? el('div', { id: 'run-outputs' }, el('strong', { text: 'Outputs' }), el('ul', {}, ...outputs.map(o => el('li', {},
-        outputLink(o), o.terrainLink ? [' · ', el('a', { href: o.terrainLink, class: 'terrain', text: 'with terrain' })] : null)))) : null,
+        outputLink(o), o.terrainLink ? [' · ', el('a', { href: inLook(o.link), class: 'terrain', text: 'flat' })] : null)))) : null,
       el('div', { class: 'note', text: `asked ${timeText(run.asked)}${run.started ? `, started ${timeText(run.started)}` : ''}${run.ended ? `, ended ${timeText(run.ended)}` : ''}${run.request && run.request.preset ? `, preset ${run.request.preset}` : ''}` }),
       el('div', { class: 'steps-wrap' }, el('table', { class: 'steps' }, el('tr', {}, ...['step', 'area', 'state', 'time', 'exit'].map(h => el('th', { text: h }))), ...stepRows)),
       el('details', { id: 'run-commands' }, el('summary', {}, 'Commands ', el('button', { type: 'button', class: 'small', onclick: e => { e.preventDefault(); navigator.clipboard?.writeText(runCommands(run)) }, text: 'copy' })),

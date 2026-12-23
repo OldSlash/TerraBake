@@ -3,6 +3,7 @@
   --ink: #172d3c; --sub: #526776; --line: #dbe4e8; --accent: #076f63;
   color: var(--ink); font: 14px/1.48 "Segoe UI", system-ui, sans-serif;
   background: #bedce8; accent-color: var(--accent);
+  box-sizing: border-box; padding-top: 56px; /* the bar over both pages (maps.css) */
 }
 #panel [hidden] { display: none }
 #panel * { box-sizing: border-box }
@@ -10,10 +11,7 @@
   width: clamp(365px, 31vw, 445px); max-width: 50%; padding: 0 0 32px;
   border: none; box-shadow: 3px 0 15px #18394e18; z-index: 1; overflow-wrap: anywhere;
 }
-#panel-head { align-items: center; gap: 11px; padding: 17px 22px; border-bottom: 1px solid var(--line) }
-#panel-head h1 { margin: 0; font-size: 20px; letter-spacing: -.6px }
 #panel a { color: #08675e; text-underline-offset: 3px }
-#panel-head a { margin-left: auto; font-size: 13px; font-weight: 600; text-decoration: none }
 #panel a:hover { text-decoration: underline }
 #panel #intro { padding: 20px 22px 22px }
 #panel h2 { font-size: 21px; letter-spacing: -.5px; margin: 20px 0 3px; border: none }
@@ -104,7 +102,6 @@
 @media (max-width: 720px) {
   #panel { flex-direction: column-reverse }
   #panel-side { width: 100%; max-width: none; height: 53%; border-top: 1px solid var(--line) }
-  #panel-head { padding: 9px 16px }
   #panel #intro { padding: 12px 16px 16px }
   #panel h2 { margin-top: 8px; font-size: 18px }
   #panel #selection { margin: 8px 0; padding: 8px 10px }

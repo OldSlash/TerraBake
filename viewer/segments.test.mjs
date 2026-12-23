@@ -167,6 +167,20 @@ test('tracks side by side: a rail deck has no parapet', () => {
   assert.ok(!tops.some(h => h > 7 + 1e-6), 'nothing stands above the decks')
 })
 
+test('the options of a look: a width, the colour of the sides, a surface without a body', () => {
+  const layer = layerOf([[2, 1, [0, 100, 200, 300].map(x => [x, 0]), [1, 0, 0, 3], [70, 70, 70, 70]]])
+  const count = packed => vertices(packed).filter(v => v.c.join() === '9,8,7').length
+  const plain = segmentGeometry(layer, all(layer), 0.1)
+  const dressed = segmentGeometry(layer, all(layer), 0.1, { width: () => 10, side: () => [9, 8, 7] })
+  assert.equal(count(plain.bodies), 0)
+  assert.ok(count(dressed.bodies) > 0)
+  assert.equal(dressed.bodies.triangles, plain.bodies.triangles)
+  assert.ok(near(Math.max(...vertices(dressed.bodies).map(v => Math.abs(v.p[2]))), 5))
+  const { bodies } = segmentGeometry(layer, all(layer), 0.1, { bare: true })
+  assert.equal(bodies.triangles, 6)
+  assert.ok(vertices(bodies).every(v => near(v.p[1], 7)))
+})
+
 test('stairs of a footbridge: a sloping thin deck, open below', () => {
   // steps along x from 6.5 m at 0 m down to 0 at 13 m, no bridge span
   const layer = layerOf([[1, 12, [[0, 0], [65, 0], [130, 0]], [], [65, 33, 0]]])

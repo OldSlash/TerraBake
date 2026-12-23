@@ -1,0 +1,105 @@
+/* The controls over a map (controls.js): one bar at the foot, its settings open above it. */
+#controls {
+  --ink: #18313c; --sub: #5a7079; --accent: #076f63; --on: #d8ece8; --glass: #fffffff0;
+  position: fixed; inset: auto 0 0; z-index: 3; pointer-events: none;
+  padding: 0 calc(12px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  color: var(--ink); font: 13px/1.3 "Segoe UI", system-ui, sans-serif;
+  -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+}
+#controls[hidden], #controls [hidden] { display: none }
+#controls * { box-sizing: border-box }
+#controls button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; touch-action: manipulation }
+#controls :focus-visible { outline: 3px solid #3674cc; outline-offset: 1px }
+#controls .bar, #sheet {
+  pointer-events: auto; background: var(--glass); -webkit-backdrop-filter: blur(14px) saturate(1.3); backdrop-filter: blur(14px) saturate(1.3);
+  border-radius: 18px; box-shadow: 0 0 0 1px #17323d1a, 0 10px 30px #0f2a3533;
+}
+#controls .bar { position: relative; display: flex; align-items: stretch; gap: 6px; padding: 6px; max-width: 100% }
+#controls .looks, #controls .tools { display: flex; gap: 2px }
+#controls .looks { gap: 4px; padding-right: 8px; border-right: 1px solid #17323d1f }
+
+.look { width: 74px; padding: 3px 3px 4px; border-radius: 13px; font-weight: 600; font-size: 12px; color: var(--sub); transition: color .15s }
+.look-picture { display: block; height: 34px; margin-bottom: 3px; border-radius: 9px; overflow: hidden; box-shadow: inset 0 0 0 1px #17323d1f; transition: box-shadow .15s }
+.look-picture svg { display: block; width: 100%; height: 100% }
+#controls .look[aria-pressed=true] { color: var(--accent) }
+.look[aria-pressed=true] .look-picture { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--accent) }
+
+.tool { flex: none; min-width: 60px; padding: 6px 6px 4px; border-radius: 13px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-weight: 600; font-size: 12px; white-space: nowrap; transition: background .15s, color .15s }
+#controls .tool { color: var(--sub) }
+.tool .icon { display: block; width: 26px; height: 26px }
+.tool svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round }
+.tool svg .full { fill: currentColor; fill-opacity: .28 }
+#controls .tool[aria-pressed=true] { color: var(--accent); background: var(--on) }
+.tool[aria-pressed=true] svg .full { fill-opacity: .6 }
+/* a tool that opens settings: a mark that turns when they are open */
+.tool[aria-expanded] .name::after { content: ''; display: inline-block; width: 5px; height: 5px; margin: 0 1px 2px 5px; border: solid currentColor; border-width: 1.6px 0 0 1.6px; transform: rotate(45deg) translate(1px, 1px); transition: transform .2s }
+.tool[aria-expanded=true] .name::after { transform: rotate(225deg) translate(1px, 1px) }
+#controls .tool[aria-expanded=true] { box-shadow: inset 0 0 0 2px var(--accent); color: var(--accent) }
+@media (hover: hover) {
+  #controls .look:hover, #controls .tool:hover { color: var(--ink) }
+  #controls .tool:not([aria-pressed=true]):hover { background: #17323d0f }
+}
+
+#controls[aria-busy] .bar::after { content: ''; position: absolute; left: 18px; right: 18px; top: 0; height: 3px; border-radius: 2px; background: linear-gradient(90deg, transparent, var(--accent), transparent) 0 0 / 40% 100% no-repeat; animation: controls-busy 1s linear infinite }
+@keyframes controls-busy { from { background-position: -60% 0 } to { background-position: 160% 0 } }
+
+#sheet { width: min(440px, 100%); max-height: min(420px, 48vh); overflow: auto; overscroll-behavior: contain; padding: 14px 16px; animation: sheet .16s ease-out }
+#sheet { scrollbar-width: thin; scrollbar-color: #17323d40 transparent }
+#sheet[data-of=roads] { width: min(640px, 100%); max-height: min(520px, 56vh) }
+@keyframes sheet { from { opacity: 0; transform: translateY(8px) } }
+#sheet strong { font-size: 14px; font-weight: 600 }
+.sheet-row { display: flex; align-items: center; gap: 10px; min-height: 36px }
+.sheet-row output { flex: 1; font-size: 20px; font-weight: 600; letter-spacing: -.3px; font-variant-numeric: tabular-nums }
+.sheet-row .all { margin-left: auto }
+#controls .all { padding: 8px 10px; margin-right: -10px; color: var(--accent); font-weight: 600; border-radius: 9px }
+
+#controls .pill { min-height: 38px; padding: 0 15px; border-radius: 19px; font-weight: 600; color: var(--sub); box-shadow: inset 0 0 0 1px #17323d2e }
+#controls .pill[aria-pressed=true] { color: var(--accent); background: var(--on); box-shadow: none }
+.pills { display: flex; flex-wrap: wrap; gap: 7px; padding: 4px 0 6px }
+.roads section + section, .roads section + .switch { margin-top: 8px; padding-top: 8px; border-top: 1px solid #17323d1a }
+
+.segments { display: flex; gap: 4px; padding: 4px; border-radius: 13px; background: #17323d12 }
+#controls .segments button { flex: 1; min-height: 40px; border-radius: 10px; font-weight: 600; color: var(--sub) }
+#controls .segments button[aria-pressed=true] { background: #fff; color: var(--accent); box-shadow: 0 1px 5px #20394926 }
+
+.switch { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 46px; font-weight: 600; cursor: pointer }
+.segments + .switch { margin-top: 8px }
+.switch input { position: absolute; opacity: 0; pointer-events: none }
+.switch i { flex: none; width: 46px; height: 28px; border-radius: 14px; background: #a9b8be; position: relative; transition: background .15s }
+.switch i::after { content: ''; position: absolute; left: 3px; top: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px #0f2a3559; transition: transform .15s }
+.switch :checked + i { background: var(--accent) }
+.switch :checked + i::after { transform: translateX(18px) }
+.switch :focus-visible + i { outline: 3px solid #3674cc; outline-offset: 2px }
+
+/* the hand has the whole height to take the line of snow by */
+#snow-line { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 44px; margin: 0; background: none; cursor: grab; touch-action: none }
+#snow-line:active { cursor: grabbing }
+#snow-line::-webkit-slider-runnable-track { height: 12px; border-radius: 6px; box-shadow: inset 0 0 0 1px #17323d26; background: linear-gradient(90deg, #6f9a63 0 calc(14px + (100% - 28px) * var(--at)), #f4f9fd 0) }
+#snow-line::-moz-range-track { height: 12px; border-radius: 6px; box-shadow: inset 0 0 0 1px #17323d26; background: linear-gradient(90deg, #6f9a63 0 calc(14px + (100% - 28px) * var(--at)), #f4f9fd 0) }
+#snow-line::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; margin-top: -8px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px var(--accent), 0 2px 7px #0f2a3566 }
+#snow-line::-moz-range-thumb { width: 28px; height: 28px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px var(--accent), 0 2px 7px #0f2a3566 }
+.ends { display: flex; justify-content: space-between; color: var(--sub); font-size: 12px }
+
+/* a bar too long for one row takes two: the looks, and what is drawn, under the thumb */
+@media (max-width: 860px) {
+  #controls { padding-left: calc(8px + env(safe-area-inset-left)); padding-right: calc(8px + env(safe-area-inset-right)); padding-bottom: calc(8px + env(safe-area-inset-bottom)) }
+  #controls .bar { flex-direction: column; width: min(560px, 100%) }
+  #controls .looks { padding: 0 0 6px; border-right: 0; border-bottom: 1px solid #17323d1f }
+  .look { flex: 1; width: auto; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; font-size: 13px }
+  .look-picture { width: 40px; height: 28px; margin: 0 }
+  .tool { position: relative; flex: 1 1 0; min-width: 0; min-height: 54px; padding: 5px 0 3px; font-size: 11px; letter-spacing: -.1px }
+  .tool[aria-expanded] .name::after { position: absolute; right: 6px; top: 9px; margin: 0 }
+  #sheet { width: min(560px, 100%) }
+}
+@media (max-width: 400px) { #controls .tools { gap: 0 } .tool { font-size: 10.2px; letter-spacing: -.3px } .tool .icon { width: 24px; height: 24px } }
+/* a telephone on its side has no height to give away */
+@media (max-width: 860px) and (max-height: 480px) {
+  #controls .bar { flex-direction: row; width: 100% }
+  #controls .looks { padding: 0 6px 0 0; border-bottom: 0; border-right: 1px solid #17323d1f }
+  #controls .tools { flex: 1; min-width: 0 }
+  .look-picture { display: none }
+  .look { flex: none; padding: 0 9px }
+  #sheet { width: min(440px, 100%); max-height: 62vh }
+}
+@media (prefers-reduced-motion: reduce) { #sheet, #controls .bar::after { animation: none } }

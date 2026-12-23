@@ -73,6 +73,12 @@ export class CityLighting {
     this.range = 0
   }
 
+  /** Takes the renderer back when this scene is shown again after another used it. */
+  resume () {
+    const enabled = this.sun.castShadow
+    Object.assign(this.renderer.shadowMap, { enabled, needsUpdate: false, ...(enabled && { type: THREE.PCFShadowMap, autoUpdate: false }) })
+  }
+
   // Only a refresh needs the union of the eye and shadow camera volumes.
   // Three.js consumes the same index and instance buffers in both passes.
   refreshFrustum () {

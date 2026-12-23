@@ -474,30 +474,114 @@ function layerOf (code, name, features, columnNames) {
  */
 export function mergeLayers (cities, origin = [0, 0]) {
   const byName = new Map()
-  let at = 0
   for (const city of cities) {
     const unit = city.header.unit_m
     for (const layer of city.layers) {
-      if (!byName.has(layer.name)) byName.set(layer.name, { code: layer.code, unit, features: [], columns: new Set() })
+      if (!byName.has(layer.name)) byName.set(layer.name, { code: layer.code, unit, layers: [], columns: new Set() })
       const entry = byName.get(layer.name)
       for (const c of Object.keys(layer.columns)) if (!GRAPH_NAMES.includes(c)) entry.columns.add(c)
-      for (let f = 0; f < layer.featureCount; f++) {
-        const feature = featureOf(layer, f, origin)
-        feature.at = at++
-        entry.features.push(feature)
-      }
+      entry.layers.push(layer)
     }
   }
   const out = []
   for (const [name, entry] of [...byName.entries()].sort((a, b) => a[1].code - b[1].code)) {
-    let features = entry.features
-    if (LINE_LAYERS.has(name) && entry.columns.has('line_key')) features = joinLayer(features, entry.unit)
-    features.sort(compareFeatures)
+    if (!entry.columns.has('line_key')) {
+      out.push(sortedLayer(name, entry, origin))
+      continue
+    }
+    let features = []
+    for (const layer of entry.layers) {
+      for (let f = 0; f < layer.featureCount; f++) {
+        const feature = featureOf(layer, f, origin)
+        feature.at = features.length
+        features.push(feature)
+      }
+    }
+    if (LINE_LAYERS.has(name)) features = joinLayer(features, entry.unit)
+    features = sorted(features)
     for (const f of features) { f.block = 0; delete f.flat }
     const own = [...entry.columns].filter(c => !PIECE_NAMES.includes(c))
     const names = entry.columns.has('line_key') ? [...own, ...PIECE_NAMES] : own
     out.push(layerOf(entry.code, name, features, names.sort()))
   }
+  return out
+}
+
+// The features in one order of their content: most are told apart by their first vertex.
+function sorted (features) {
+  const xs = Float64Array.from(features, f => f.parts[0]?.[0][0] ?? NaN)
+  const ys = Float64Array.from(features, f => f.parts[0]?.[1][0] ?? NaN)
+  return order(xs, ys, (a, b) => compareFeatures(features[a], features[b])).map(k => features[k])
+}
+
+function order (xs, ys, compare) {
+  return Array.from(xs, (_, k) => k).sort((a, b) => (xs[a] - xs[b]) || (ys[a] - ys[b]) || compare(a, b))
+}
+
+// A layer without cut lines, whose features stay as they are: sorted and copied from array to
+// array, a feature taken apart only where two begin at the same vertex.
+function sortedLayer (name, { code, layers, columns }, origin) {
+  const count = layers.reduce((n, l) => n + l.featureCount, 0)
+  const from = new Uint32Array(count)
+  const row = new Uint32Array(count)
+  const xs = new Float64Array(count)
+  const ys = new Float64Array(count)
+  let parts = 0
+  let vertices = 0
+  let n = 0
+  layers.forEach((layer, k) => {
+    parts += layer.partOffsets[layer.featureCount]
+    vertices += layer.vertexOffsets[layer.partOffsets[layer.featureCount]]
+    for (let f = 0; f < layer.featureCount; f++, n++) {
+      const v = layer.vertexOffsets[layer.partOffsets[f]]
+      from[n] = k
+      row[n] = f
+      xs[n] = layer.x[v]
+      ys[n] = layer.y[v]
+    }
+  })
+  const taken = new Map()
+  const feature = k => {
+    if (!taken.has(k)) taken.set(k, featureOf(layers[from[k]], row[k], origin))
+    return taken.get(k)
+  }
+  const rows = order(xs, ys, (a, b) => compareFeatures(feature(a), feature(b)))
+  const own = [...columns].filter(c => !PIECE_NAMES.includes(c)).sort()
+  const out = {
+    code,
+    name,
+    featureCount: count,
+    block: new Int32Array(count),
+    kind: new Int32Array(count),
+    partOffsets: new Float64Array(count + 1),
+    vertexOffsets: new Float64Array(parts + 1),
+    x: new Float64Array(vertices),
+    y: new Float64Array(vertices),
+    roles: new Uint8Array(parts),
+    cutStart: new Uint8Array(parts),
+    cutEnd: new Uint8Array(parts),
+    anchorStart: new Array(parts).fill(null),
+    anchorEnd: new Array(parts).fill(null),
+    anchorless: rows.map(k => Boolean(layers[from[k]].anchorless?.[row[k]])),
+    columns: Object.fromEntries(own.map(c => [c, rows.map(k => layers[from[k]].columns[c]?.[row[k]] ?? null)]))
+  }
+  let p = 0
+  let v = 0
+  rows.forEach((k, f) => {
+    const layer = layers[from[k]]
+    out.kind[f] = layer.kind[row[k]]
+    out.partOffsets[f] = p
+    for (let q = layer.partOffsets[row[k]]; q < layer.partOffsets[row[k] + 1]; q++, p++) {
+      out.vertexOffsets[p] = v
+      out.roles[p] = layer.roles[q]
+      for (let w = layer.vertexOffsets[q]; w < layer.vertexOffsets[q + 1]; w++, v++) {
+        out.x[v] = layer.x[w] - origin[0]
+        out.y[v] = layer.y[w] - origin[1]
+      }
+    }
+  })
+  out.partOffsets[count] = p
+  out.vertexOffsets[parts] = v
   return out
 }
 
@@ -518,11 +602,12 @@ function joinLayer (features, unit) {
     if (!byKey.has(k)) byKey.set(k, [])
     byKey.get(k).push(f)
   }
-  for (const [k, pieces] of [...byKey.entries()].sort((a, b) => (BigInt(a[0]) < BigInt(b[0]) ? -1 : 1))) {
+  const keyed = [...byKey].map(([k, pieces]) => [BigInt(k), pieces]).sort((a, b) => (a[0] < b[0] ? -1 : 1))
+  for (const [k, pieces] of keyed) {
     for (const row of joinPieces(pieces, unit)) {
       const first = row.first
       const columns = { ...first.columns, spans: first.columns.spans ? row.spans : first.columns.spans, zs: first.columns.zs ? row.zs : first.columns.zs }
-      columns.line_key = row.whole ? null : BigInt(k)
+      columns.line_key = row.whole ? null : k
       columns.piece_start_dm = row.whole ? null : first.columns.piece_start_dm
       columns.cut_start = row.cutStart
       columns.cut_end = row.cutEnd

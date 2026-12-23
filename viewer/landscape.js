@@ -18,12 +18,43 @@ float field(vec2 uv) {
 }
 `
 
-// One normal per ground node, shared by every material over the same window.
-// A two-sided height difference also works at interior tile boundaries. Cap
-// the texture at 2048 per side and store broad ridge/valley curvature in A.
+/**
+ * One normal per ground node: { pixels, w, h, uv }, `uv` the scale and offset from the scene to
+ * the texture. A two-sided height difference also works at interior tile boundaries. Cap
+ * the texture at 2048 per side and store broad ridge/valley curvature in A.
+ */
+export function reliefPixels ({ nx, ny, step, h, x0, y0 }) {
+  const stride = Math.ceil(Math.max(nx, ny) / 2048)
+  const w = Math.ceil(nx / stride)
+  const height = Math.ceil(ny / stride)
+  const pixels = new Uint8Array(w * height * 4)
+  const radius = Math.max(stride, Math.round(120 / step))
+  const at = (x, y) => h[Math.min(ny - 1, Math.max(0, y)) * nx + Math.min(nx - 1, Math.max(0, x))]
+  let k = 0
+  for (let j = 0; j < ny; j += stride) {
+    for (let i = 0; i < nx; i += stride) {
+      const dx = at(i - stride, j) - at(i + stride, j)
+      const dz = at(i, j + stride) - at(i, j - stride)
+      const up = 2 * step * stride
+      const scale = 127 / Math.sqrt(dx * dx + dz * dz + up * up)
+      const sum = at(i - radius, j) + at(i + radius, j) + at(i, j - radius) + at(i, j + radius)
+      const ridge = (4 * at(i, j) - sum) / (radius * step)
+      pixels[k++] = Math.round(128 + dx * scale)
+      pixels[k++] = Math.round(128 + up * scale)
+      pixels[k++] = Math.round(128 + dz * scale)
+      pixels[k++] = Math.max(0, Math.min(255, 128 + 110 * ridge))
+    }
+  }
+  const d = step * stride
+  return { pixels, w, h: height, uv: [1 / (d * w), -1 / (d * height), (.5 - x0 / d) / w, (.5 - y0 / d) / height] }
+}
+
+// The relief as a texture, shared by every material over the same window.
 export class ReliefGrid {
-  constructor (surface) {
+  /** `ready`: what reliefPixels(surface) gives, made when first needed where it is missing. */
+  constructor (surface, ready = null) {
     this.surface = surface
+    this.ready = ready
     this.texture = { value: null }
     this.uv = { value: new THREE.Vector4() }
   }
@@ -35,31 +66,9 @@ export class ReliefGrid {
       this.texture.value = null
       return
     }
-    const { nx, ny, step, h, x0, y0 } = this.surface
-    const stride = Math.ceil(Math.max(nx, ny) / 2048)
-    const w = Math.ceil(nx / stride)
-    const height = Math.ceil(ny / stride)
-    const pixels = new Uint8Array(w * height * 4)
-    const radius = Math.max(stride, Math.round(120 / step))
-    const at = (x, y) => h[Math.min(ny - 1, Math.max(0, y)) * nx + Math.min(nx - 1, Math.max(0, x))]
-    let k = 0
-    for (let j = 0; j < ny; j += stride) {
-      for (let i = 0; i < nx; i += stride) {
-        const dx = at(i - stride, j) - at(i + stride, j)
-        const dz = at(i, j + stride) - at(i, j - stride)
-        const up = 2 * step * stride
-        const scale = 127 / Math.sqrt(dx * dx + dz * dz + up * up)
-        const sum = at(i - radius, j) + at(i + radius, j) + at(i, j - radius) + at(i, j + radius)
-        const ridge = (4 * at(i, j) - sum) / (radius * step)
-        pixels[k++] = Math.round(128 + dx * scale)
-        pixels[k++] = Math.round(128 + up * scale)
-        pixels[k++] = Math.round(128 + dz * scale)
-        pixels[k++] = THREE.MathUtils.clamp(128 + 110 * ridge, 0, 255)
-      }
-    }
-    const d = step * stride
-    this.uv.value.set(1 / (d * w), -1 / (d * height), (.5 - x0 / d) / w, (.5 - y0 / d) / height)
-    const map = this.texture.value = new THREE.DataTexture(pixels, w, height)
+    const { pixels, w, h, uv } = this.ready ?? reliefPixels(this.surface)
+    this.uv.value.set(...uv)
+    const map = this.texture.value = new THREE.DataTexture(pixels, w, h)
     map.minFilter = map.magFilter = THREE.LinearFilter
     map.needsUpdate = true
   }

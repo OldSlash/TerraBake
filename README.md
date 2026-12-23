@@ -64,7 +64,7 @@ The desktop archive `WorldMaps-Windows-x64.zip` is not in the repository: after 
 build, `tools/package-desktop.ps1` stages it into `releases/`, as "Build and package" in
 [docs/native.md](docs/native.md) gives the steps. Extract it to a writable folder and open
 `WorldMaps.exe`. Click a point and press **Bake area**, or use **World grid**
-to brush regions, cut holes and select a tile size. **View maps** opens the
+to brush regions, cut holes and select a tile size. **Maps** at the top opens the
 Three.js viewer. The Rust client uses the system WebView2 runtime and
 includes its own Natural Earth overview.
 New bakes can download gigabytes of source data. See the

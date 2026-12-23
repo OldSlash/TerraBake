@@ -206,9 +206,30 @@ export function listAddress (folder) {
 }
 
 /** The viewer page's address that opens a city file or a set's set.json (a strip of the
- * grid with `strip`), with its terrain on request. */
-export function mapAddress (file, terrain = false, strip = null) {
-  return `?file=${queryValue(file)}${strip !== null && strip !== undefined ? `&strip=${encodeURIComponent(strip)}` : ''}${terrain ? '&terrain=1' : ''}`
+ * grid with `strip`), with its terrain and in a look (`style`) on request. */
+export function mapAddress (file, terrain = false, strip = null, style = null) {
+  return `?file=${queryValue(file)}${strip !== null && strip !== undefined ? `&strip=${encodeURIComponent(strip)}` : ''}${terrain ? '&terrain=1' : ''}${style ? `&style=${style}` : ''}`
+}
+
+/** The maps of a list (`listEntries`) as cards, one per area: a tile set beside its joined
+ * file goes with the file's card, as its `tiles` (null without one). */
+export function areaCards (maps) {
+  const files = new Map(maps.filter(m => m.kind === 'file').map(m => [m.name, { ...m, tiles: null }]))
+  const cards = []
+  for (const map of maps) {
+    if (map.kind === 'file') cards.push(files.get(map.name))
+    else if (!map.strip && files.has(map.name)) files.get(map.name).tiles = map
+    else cards.push({ ...map, tiles: null })
+  }
+  return cards
+}
+
+/** A map's title from its file or folder name: `old-town` is Old town. A strip of the grid
+ * is named by its number. */
+export function titleOf ({ name, strip = null }) {
+  if (strip !== null) return `Strip ${name}`
+  const words = name.replace(/[-_]+/g, ' ').trim()
+  return words ? words[0].toUpperCase() + words.slice(1) : name
 }
 
 /** A file's size in MiB with one decimal. */

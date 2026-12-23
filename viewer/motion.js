@@ -21,6 +21,8 @@ export class ViewMotion {
     this.parts = []
   }
 
+  get name () { return this.button.querySelector('.name') || this.button }
+
   get assembling () { return this.mode === 'assemble' }
 
   start (mode, extent) {
@@ -34,8 +36,8 @@ export class ViewMotion {
     this.initial = new THREE.Spherical().setFromVector3(this.camera.position.clone().sub(this.controls.target))
     this.startTime = null
     this.button = document.getElementById(mode)
-    this.title = this.button.textContent
-    this.button.textContent = 'Stop'
+    this.title = this.name.textContent
+    this.name.textContent = 'Stop'
     this.button.setAttribute('aria-pressed', 'true')
     this.other = document.getElementById(this.assembling ? 'flyover' : 'assemble')
     this.other.disabled = true
@@ -61,7 +63,7 @@ export class ViewMotion {
       this.makePart = this.merged = this.tiles = null
     }
     this.mode = null
-    this.button.textContent = this.title
+    this.name.textContent = this.title
     this.button.setAttribute('aria-pressed', 'false')
     this.other.disabled = false
     this.invalidate()
@@ -76,8 +78,15 @@ export class ViewMotion {
       .multiplyScalar(Math.min(this.span * 0.065, r * 0.18))
   }
 
-  assemble (merged, tiles, extent, size, makePart) {
+  // `wait`: a promise of what `makePart` needs; the parts are made once it is kept
+  assemble (merged, tiles, extent, size, makePart, wait = null) {
     if (!this.start('assemble', extent)) return
+    this.waiting = Boolean(wait)
+    wait?.then(() => {
+      if (this.makePart !== makePart) return
+      this.waiting = false
+      this.invalidate()
+    }, () => { if (this.makePart === makePart) this.stop() })
     this.background = this.scene.background
     this.merged = merged
     this.tiles = tiles
@@ -91,7 +100,7 @@ export class ViewMotion {
     this.maxJ = tiles.reduce((z, tile) => Math.max(z, tile.j), -Infinity)
     this.width = (e - w) / size
     this.height = (n - s) / size
-    this.button.textContent = 'Cancel preparation'
+    this.name.textContent = 'Cancel'
   }
 
   // Materialise the current selection only on request. Keep the original map
@@ -107,7 +116,7 @@ export class ViewMotion {
       }
     } while (this.parts.length < this.tiles.length && performance.now() < until)
     if (this.parts.length < this.tiles.length) return false
-    this.button.textContent = 'Stop'
+    this.name.textContent = 'Stop'
     this.merged.visible = false
     this.scene.background = new THREE.Color(0x102b35)
     if (this.multiDraw) {
@@ -145,6 +154,7 @@ export class ViewMotion {
 
   step (time, surface = null) {
     if (!this.mode) return
+    if (this.assembling && this.waiting) return
     if (this.assembling && this.startTime === null && !this.prepare()) {
       this.invalidate()
       return

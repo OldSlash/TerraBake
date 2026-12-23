@@ -5,7 +5,7 @@
 import { parquetMetadata, parquetRead } from './vendor/hyparquet/src/index.js'
 import {
   CityFileError, crc32, compressors, num, isInt, chunkRange, checkRawFooter, checkFooter,
-  schemaLeaves, leaves, byCodePoint, dumpValue, placeError, MAX_HEADER_BYTES, MAX_ROW_GROUPS, MAX_GROUP_BYTES
+  schemaLeaves, leaves, byCodePoint, dumpValue, placeError, asCityFileError, MAX_HEADER_BYTES, MAX_ROW_GROUPS, MAX_GROUP_BYTES
 } from './reader.js'
 
 export const TERRAIN_FORMAT = 'cityterrain'
@@ -292,14 +292,25 @@ async function readColumn (buffer, metadata, index, name, where) {
  */
 export async function readTerrain (buffer) {
   try {
-    return await read(buffer)
+    const file = open(buffer)
+    return joinTerrain(file, [await readTerrainBlocks(file)])
   } catch (error) {
-    if (error instanceof CityFileError) throw error
-    throw new CityFileError(`damaged file (${error && error.message ? error.message : error})`)
+    throw asCityFileError(error)
   }
 }
 
-async function read (buffer) {
+/** A terrain file opened: its footer, header and row group list read and checked, no block
+ * yet. Its blocks can then be read apart (`readTerrainBlocks`) and put together
+ * (`joinTerrain`). */
+export function openTerrain (buffer) {
+  try {
+    return open(buffer)
+  } catch (error) {
+    throw asCityFileError(error)
+  }
+}
+
+function open (buffer) {
   if (!(buffer instanceof ArrayBuffer)) throw new CityFileError('expected an ArrayBuffer')
   const bytes = new Uint8Array(buffer)
   const size = bytes.length
@@ -333,11 +344,18 @@ async function read (buffer) {
   if (groups.length > MAX_ROW_GROUPS || groups.length !== blocks.length) throw new CityFileError(`${groups.length} row groups for a grid of ${blocks.length} blocks`)
   const listed = header.row_groups
   if (!Array.isArray(listed) || listed.length !== groups.length) throw new CityFileError("the header's row group list does not match the file's row groups")
+  return { buffer, metadata, header, blocks, footerStart, pointsX, pointsY }
+}
+
+/** The blocks `from` to before `to` of an opened terrain file: per block its place in the grid,
+ * its heights and its sources. */
+export async function readTerrainBlocks ({ buffer, metadata, header, blocks, footerStart }, from = 0, to = blocks.length) {
+  const bytes = new Uint8Array(buffer)
+  const groups = metadata.row_groups
+  const listed = header.row_groups
   const nSources = header.sources.length
-  const heights = new Int32Array(pointsX * pointsY)
-  const sources = new Uint8Array(pointsX * pointsY)
-  const rowGroups = []
-  for (let index = 0; index < blocks.length; index++) {
+  const out = []
+  for (let index = from; index < to; index++) {
     const { number, x0, y0, nx, ny } = blocks[index]
     const entry = listed[index]
     const where = `row group ${index} (block ${number})`
@@ -363,25 +381,36 @@ async function read (buffer) {
     const values = stored.map(num)
     const owners = points.map(num)
     if (values.some(v => !isInt(v)) || owners.some(s => !isInt(s) || s < 0 || s > nSources)) throw new CityFileError("a point's source is outside the header's list", where)
-    const block = decodeBlock(values, nx, ny)
-    for (let j = 0; j < ny; j++) {
-      for (let i = 0; i < nx; i++) {
-        const value = block[j * nx + i]
-        const source = owners[j * nx + i]
-        if (Math.abs(value) >= MAX_HEIGHT) throw new CityFileError('a height is beyond ±2^30 units', where)
-        if (source === 0 && value !== 0) throw new CityFileError('a point without a source has a height', where)
-        heights[(y0 + j) * pointsX + x0 + i] = value
-        sources[(y0 + j) * pointsX + x0 + i] = source
-      }
+    const heights = decodeBlock(values, nx, ny)
+    const sources = Uint8Array.from(owners)
+    for (let k = 0; k < heights.length; k++) {
+      if (Math.abs(heights[k]) >= MAX_HEIGHT) throw new CityFileError('a height is beyond ±2^30 units', where)
+      if (sources[k] === 0 && heights[k] !== 0) throw new CityFileError('a point without a source has a height', where)
     }
-    rowGroups.push({ block: number, rows: 1, start, length, crc32: entry.crc32 })
+    out.push({ x0, y0, nx, ny, heights: Int32Array.from(heights), sources, rowGroup: { block: number, rows: 1, start, length, crc32: entry.crc32 } })
+  }
+  return out
+}
+
+/** What `readTerrain` returns, from all blocks of an opened file (lists of them, in order). */
+export function joinTerrain ({ header, pointsX, pointsY }, parts) {
+  const blocks = parts.flat()
+  const nSources = header.sources.length
+  const heights = new Int32Array(pointsX * pointsY)
+  const sources = new Uint8Array(pointsX * pointsY)
+  for (const block of blocks) {
+    for (let j = 0; j < block.ny; j++) {
+      const at = (block.y0 + j) * pointsX + block.x0
+      heights.set(block.heights.subarray(j * block.nx, (j + 1) * block.nx), at)
+      sources.set(block.sources.subarray(j * block.nx, (j + 1) * block.nx), at)
+    }
   }
   const counts = new Array(nSources + 1).fill(0)
   for (const s of sources) counts[s]++
   header.sources.forEach((source, index) => {
     if (source.points !== counts[index + 1]) throw new CityFileError(`source ${index + 1}: the header's point count is not the grid's`)
   })
-  return { header, heights, sources, rowGroups, pointsX, pointsY }
+  return { header, heights, sources, rowGroups: blocks.map(b => b.rowGroup), pointsX, pointsY }
 }
 
 /** Whether a file is a terrain file, by its header key; false for anything that does not

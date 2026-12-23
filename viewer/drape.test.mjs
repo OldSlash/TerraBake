@@ -97,6 +97,12 @@ test('the cut keeps each triangle area and puts every vertex on the ground', () 
   assert.deepEqual([...out.colours.slice(0, 3)], [10, 20, 30].map(c => Math.min(255, Math.round(c * shade))))
 })
 
+test('unshaded, the cut leaves the colours as they are', () => {
+  const ground = new Ground(terrain(valley), 20)
+  const out = cutToGround(packed([[[3, 4], [190, 30], [60, 170]]]), ground, false)
+  for (let v = 0; v < out.colours.length; v += 3) assert.deepEqual([...out.colours.slice(v, v + 3)], [10, 20, 30])
+})
+
 test('river on a slope: every cut triangle lies in the plane of one ground triangle', () => {
   const ground = new Ground(terrain(valley), 20)
   // a ribbon 6 m wide crossing the valley from west to east
