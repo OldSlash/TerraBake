@@ -7,7 +7,8 @@
   (`cargo test --locked --release --manifest-path reader/Cargo.toml`),
   `node --test "viewer/**/*.test.mjs"` and the two Node tests of the native program
   (`node --test native/tests/verification.test.mjs native/tests/observations.test.mjs`,
-  [native.md](native.md) gives what they need).
+  [native.md](native.md) gives what they need). A change of the browser build, or of what it
+  shares with the fetch and the bake, also runs its test (below).
 - Golden terrain files in `testdata/golden/`, each with its dump written by hand, generated
   by `devkit/src/golden.rs`: `handmade.terrain.parquet`, assembled from the spec by the
   byte-level writer of `devkit/src/handmade.rs` (3 × 3 points at 5 m in blocks of 2 × 2, one
@@ -111,15 +112,18 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
   `viewer/vendor/` has its licence and a record of its source under an allowed licence.
 - `devkit/tests/fixtures.rs`: the committed fixtures of `testdata/` are the generator's
   output, byte for byte (`citybake-dev fixtures <folder>` writes them).
-- `devkit/tests/licences.rs`: every crate the Windows builds of the baker and the reader
-  use at run time carries a licence of the list in `licences.toml`, read from the lock
-  files offline with `cargo metadata` and `cargo tree`; a manifest with an MPL-2.0 crate
-  and one with a crate without licence fail it.
+- `devkit/tests/licences.rs`: every crate the Windows builds of the baker and the reader and
+  the browser build of the baker use at run time carries a licence of the list in
+  `licences.toml`, read from the lock files offline with `cargo metadata` and `cargo tree`; a
+  manifest with an MPL-2.0 crate and one with a crate without licence fail it, also when only
+  the browser build uses the crate. It needs none of the browser build's tools; on a machine
+  whose Cargo cache lacks a crate only that build uses, Cargo fetches it.
 - `devkit/tests/numbers.rs`: the transverse Mercator about an anchor, the elementary
   functions of the baker's own arithmetic, and the zoom and spacing a terrain fetch chooses.
 - `devkit/tests/network.rs`: fetches against a local HTTP server (an S3-like bucket of a
   generated release, the catalogue and the files its boxes leave out, the types by need, the
-  base map, a broken or cancelled fetch continued, stalls cancelled through the C ABI).
+  base map, a broken or cancelled fetch continued, stalls cancelled through the C ABI; the
+  size `--size-only` gives against the ranges the fetch after it asks for).
 - `devkit/tests/process.rs`: a run killed while it writes leaves nothing once it is run
   again (a fetch killed with types finished takes them over), and a second run started meanwhile stops naming what is being written.
 - `devkit/tests/runs.rs`: the C ABI's jobs, the reader's job API, a world run resumed and
@@ -140,6 +144,12 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
 - `native/raw/tests.rs`: the layer, kind and labels of a raw row of every type, subtype, class
   and geometry the class tables name, under the settings that choose between them, against
   `testdata/classes/recorded.txt` (digests; a case that differs is named with its new line).
+- `native/ordered/tests.rs`: the rows `ordered` takes of a type for the browser build against
+  those DuckDB takes of the same synthetic file, in their order, with every column a bake with
+  any settings reads: the ten types with nested, missing and empty values, a type without a
+  row, rows of one place, boxes that end on the region's sides, a region over 180 degrees, and
+  sorted runs merged. The columns come from `columns` of `raw` and `extras`, so that a column a
+  bake starts to read fails the test until `ordered` keeps it.
 - `native/tests.rs` and `native/panel/jobs.rs`: every command with every flag, and every step of
   a panel run with every option, against the table of flags.
 - Tests that read fetched map data pass with a printed note naming the data they need when
@@ -153,6 +163,22 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
   PNG row filters by its own encoder).
 - The two Node tests of the native program take their fixture from
   `citybake-dev fixture-demo`; [native.md](native.md) gives how they run.
+- The browser build is tested under Node, against the built native program:
+
+  ```powershell
+  node --test native/tests/browser.test.mjs
+  ```
+
+  `native/tests/browser-host.mjs` is its host, with files in memory; the network is one
+  function of the test, which a local server gives the native program too. Over the release of
+  `fixture-demo` and generated elevation tiles both programs fetch, bake, give terrain to and
+  join an area, once with the shipped settings and once with every field of `[extras]` on; both
+  leave the same files, with the same bytes, but for the reports, the manifests (compared
+  without times) and the raw files (compared row by row). Further tests: a lost answer asked
+  for again, a page without network, a fetch ended in its middle and continued, the commands
+  left out, the progress of four chunks, and the functions the module takes against the list
+  in [browser-bake.md](browser-bake.md). The test reads `dist/browser/citybake.wasm`
+  (`CITYBAKE_WASM` names another); without a module it passes with a note.
 - `citybake-dev seams`, `compare`, `views` and `mask` are the seams check of a grid folder,
   the comparison of two baked folders (SHA-256 of every file, the reports without the run's
   own figures, the first differing line of the dumps of a file that differs), the named

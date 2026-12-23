@@ -1,6 +1,6 @@
 //! Shared HTTP policy and publication of complete download directories.
 use super::*;
-use reqwest::Client;
+use request::{Client, client};
 use sha2::{Digest, Sha256};
 use std::{
     sync::{
@@ -9,6 +9,13 @@ use std::{
     },
     time::{Duration, Instant},
 };
+#[cfg(not(target_arch = "wasm32"))]
+mod basemap;
+#[cfg_attr(target_arch = "wasm32", path = "web/page.rs")]
+mod request;
+#[cfg(not(target_arch = "wasm32"))]
+pub use basemap::basemap;
+
 /// Canonicalize international domain names using the Windows system tables.
 /// Leave the path, query and fragment to the URL parser.
 pub fn request_url(raw: &str) -> Result<url::Url> {
@@ -106,6 +113,8 @@ pub fn hold(dest: &Path) -> Result<(PathBuf, fs::File)> {
         .read(true)
         .open(&lock)
         .with_context(|| format!("another process is writing {}", dest.display()))?;
+    // a page runs one command at a time
+    #[cfg(not(target_arch = "wasm32"))]
     fs2::FileExt::try_lock_exclusive(&file)
         .with_context(|| format!("another process is writing {}", dest.display()))?;
     Ok((lock, file))
@@ -210,18 +219,38 @@ pub const CONNECT_S: f64 = 30.;
 /// Seconds to wait for the next data of a response when `timeouts.s3_request_s` is 0. The
 /// limit is per read, so a long download whose data keeps arriving is not cut.
 pub const WAIT_S: f64 = 120.;
-fn client(connect: Duration, wait: Duration) -> Result<Client> {
-    Ok(Client::builder()
-        .user_agent(concat!("citybake-native/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(connect)
-        .read_timeout(wait)
-        .build()?)
-}
 pub struct Reply {
     pub bytes: bytes::Bytes,
     pub etag: Value,
     pub modified: Value,
     pub status: u16,
+}
+/// One request as a platform makes it (`web/request.rs`, `web/page.rs`).
+struct Ask<'a> {
+    url: &'a url::Url,
+    /// the limit of the whole request, none when zero
+    timeout: Duration,
+    /// the first and the last byte wanted
+    range: Option<(u64, u64)>,
+    etag: Option<&'a str>,
+    /// takes the bytes of a body as they arrive; a body counted so is kept only when it is a
+    /// part (status 206)
+    counter: Option<&'a AtomicU64>,
+}
+impl Ask<'_> {
+    /// The `Range` header.
+    fn range(&self) -> Option<String> {
+        self.range.map(|(a, b)| format!("bytes={a}-{b}"))
+    }
+}
+/// A request without a usable answer, and whether the same request may get one.
+struct Failure {
+    error: anyhow::Error,
+    repeat: bool,
+}
+/// Whether the server may answer a repetition of a request it refused with `status`.
+fn passing(status: u16) -> bool {
+    matches!(status, 429 | 500 | 502 | 503 | 504)
 }
 pub struct Web<'a> {
     pub cache: PathBuf,
@@ -229,7 +258,6 @@ pub struct Web<'a> {
     footer: AtomicU64,
     groups: AtomicU64,
     client: Client,
-    runtime: tokio::runtime::Runtime,
     pub cfg: settings::Fetch,
     log: Mutex<Vec<Value>>,
     pub cancel: &'a AtomicBool,
@@ -265,9 +293,6 @@ impl<'a> Web<'a> {
             footer: AtomicU64::new(0),
             groups: AtomicU64::new(0),
             client,
-            runtime: tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()?,
             cfg,
             log: Mutex::new(vec![]),
             cancel,
@@ -280,53 +305,6 @@ impl<'a> Web<'a> {
         let mut l = self.log.lock().unwrap().clone();
         l.sort_by_key(|v| (v["type"].to_string(), v["attempt"].as_u64()));
         json!(l)
-    }
-    // Keep one in-flight future across timer ticks. Dropping it cancels both
-    // the wait for headers and the body read, without a detached worker.
-    fn request(&self, req: reqwest::RequestBuilder, what: &str) -> Result<reqwest::Result<Reply>> {
-        self.runtime.block_on(async {
-            let mut pending = std::pin::pin!(async {
-                let mut res = req.send().await?;
-                let status = res.status().as_u16();
-                let counter = match what {
-                    "Parquet footer" => Some(&self.footer),
-                    "Parquet range" => Some(&self.groups),
-                    _ => None,
-                };
-                let mut bytes = bytes::BytesMut::new();
-                if let Some(counter) = counter {
-                    while let Some(chunk) = res.chunk().await? {
-                        counter.fetch_add(chunk.len() as u64, Relaxed);
-                        if status == 206 {
-                            bytes.extend_from_slice(&chunk);
-                        }
-                    }
-                }
-                if status != 404 {
-                    res.error_for_status_ref()?;
-                }
-                let field = |k: &str| json!(res.headers().get(k).and_then(|s| s.to_str().ok()));
-                Ok(Reply {
-                    etag: field("etag"),
-                    modified: field("last-modified"),
-                    status,
-                    bytes: if counter.is_some() {
-                        bytes.freeze()
-                    } else {
-                        res.bytes().await?
-                    },
-                })
-            });
-            loop {
-                check(self.cancel)?;
-                if let Ok(result) =
-                    tokio::time::timeout(Duration::from_millis(50), pending.as_mut()).await
-                {
-                    check(self.cancel)?;
-                    return Ok(result);
-                }
-            }
-        })
     }
     pub fn get(
         &self,
@@ -357,22 +335,21 @@ impl<'a> Web<'a> {
         } else {
             1
         };
-        let parsed = request_url(url)?;
-        let timeout = Duration::try_from_secs_f64(timeout)?;
+        let ask = Ask {
+            url: &request_url(url)?,
+            timeout: Duration::try_from_secs_f64(timeout)?,
+            range,
+            etag,
+            counter: match what {
+                "Parquet footer" => Some(&self.footer),
+                "Parquet range" => Some(&self.groups),
+                _ => None,
+            },
+        };
         let mut attempt = 0;
         loop {
             check(self.cancel)?;
-            let mut req = self.client.get(parsed.clone());
-            if !timeout.is_zero() {
-                req = req.timeout(timeout)
-            }
-            if let Some((a, b)) = range {
-                req = req.header("Range", format!("bytes={a}-{b}"))
-            }
-            if let Some(tag) = etag {
-                req = req.header("If-Match", tag);
-            }
-            match self.request(req, what)? {
+            match self.client.request(&ask, self.cancel)? {
                 Ok(v) => {
                     if let Some((a, b)) = range {
                         ensure!(
@@ -385,23 +362,10 @@ impl<'a> Web<'a> {
                     }
                     return Ok(v);
                 }
-                Err(e) => {
-                    let transient = e.status().map_or_else(
-                        // A pooled connection can be closed by S3 before it sends headers.
-                        // reqwest reports that as a request error, not a connect error.
-                        || {
-                            e.is_connect()
-                                || e.is_timeout()
-                                || e.is_body()
-                                || e.is_decode()
-                                || (e.is_request() && !e.is_builder() && !e.is_redirect())
-                        },
-                        |s| matches!(s.as_u16(), 429 | 500 | 502 | 503 | 504),
-                    );
-                    if !transient
-                        || attempt / attempts >= count && attempt % attempts == attempts - 1
+                Err(Failure { error, repeat }) => {
+                    if !repeat || attempt / attempts >= count && attempt % attempts == attempts - 1
                     {
-                        return Err(e).context(what.to_string());
+                        return Err(error).context(what.to_string());
                     }
                     attempt += 1;
                     let pause = if attempt % attempts == 0 {
@@ -409,7 +373,7 @@ impl<'a> Web<'a> {
                     } else {
                         0.1
                     };
-                    self.log.lock().unwrap().push(json!({"type":what,"attempt":attempt,"error":e.to_string(),"pause_seconds":pause}));
+                    self.log.lock().unwrap().push(json!({"type":what,"attempt":attempt,"error":error.to_string(),"pause_seconds":pause}));
                     let start = Instant::now();
                     let d = Duration::from_secs_f64(pause);
                     while let Some(rem) = d.checked_sub(start.elapsed()) {
@@ -439,112 +403,6 @@ pub fn string(v: &Value) -> Result<&str> {
         .filter(|s| !s.trim().is_empty())
         .context("expected non-empty text")
 }
-fn coords(v: &Value, depth: u8) -> Result<()> {
-    if depth == 0 {
-        let [x, y] = pair(v)?;
-        ensure!(x.abs() <= 180. && y.abs() <= 90., "invalid coordinates")
-    } else {
-        for p in v.as_array().context("coordinates must be nested lists")? {
-            coords(p, depth - 1)?
-        }
-    }
-    Ok(())
-}
-fn geojson(bytes: &[u8], kind: &str) -> Result<usize> {
-    let v: Value = serde_json::from_slice(bytes)?;
-    ensure!(
-        v["type"] == "FeatureCollection",
-        "expected FeatureCollection"
-    );
-    let f = v["features"]
-        .as_array()
-        .filter(|a| !a.is_empty())
-        .context("no features")?;
-    for item in f {
-        let g = &item["geometry"];
-        let d = match (kind, string(&g["type"])?) {
-            ("land" | "lakes", "Polygon") => 2,
-            ("land" | "lakes", "MultiPolygon") => 3,
-            ("borders" | "rivers", "LineString") => 1,
-            ("borders" | "rivers", "MultiLineString") => 2,
-            ("places", "Point") => 0,
-            _ => bail!("unexpected {kind} geometry"),
-        };
-        coords(&g["coordinates"], d)?;
-        if kind == "places" {
-            string(&item["properties"]["name"])?;
-        }
-    }
-    Ok(f.len())
-}
-pub fn basemap(args: &Args, cancel: &AtomicBool) -> Result<Value> {
-    let s = read_toml(
-        args.settings
-            .as_deref()
-            .unwrap_or(Path::new("basemap.toml")),
-    )?;
-    keys(&s, &["source", "requests", "scales"])?;
-    keys(&s["source"], &["name", "version", "url"])?;
-    keys(&s["requests"], &["timeout_s"])?;
-    keys(&s["scales"], &["50m", "10m"])?;
-    let source = leaf(string(&s["source"]["name"])?)?;
-    let version = leaf(string(&s["source"]["version"])?)?;
-    let url = string(&s["source"]["url"])?;
-    let timeout = num(&s["requests"]["timeout_s"])?;
-    ensure!(
-        url.contains("{version}") && url.contains("{file}") && timeout > 0.,
-        "bad basemap settings"
-    );
-    let mut files = vec![];
-    let mut seen = BTreeSet::new();
-    for scale in ["50m", "10m"] {
-        let kinds = ["land", "lakes", "rivers", "borders", "places"];
-        keys(&s["scales"][scale], &kinds)?;
-        for k in kinds {
-            let name = leaf(string(&s["scales"][scale][k])?)?;
-            ensure!(
-                name.ends_with(".geojson") && seen.insert(name),
-                "invalid base map file"
-            );
-            files.push((scale, k, name))
-        }
-    }
-    let web = Web::new(args, cancel)?;
-    let dir = args
-        .data_dir
-        .join("basemap")
-        .join(format!("{source}-{version}"));
-    if !args.force
-        && let Ok(m) = pipeline::read_json(&dir.join("manifest.json"))
-        && let Some(items) = m["files"].as_array()
-        && files.iter().all(|&(a, k, f)| {
-            items.iter().any(|v| {
-                v["name"] == f
-                    && v["scale"] == a
-                    && v["kind"] == k
-                    && raw::verify(&dir.join(f), v).is_ok()
-            })
-        })
-    {
-        return Ok(m);
-    }
-    let tmp = staging(&dir)?;
-    let start = Instant::now();
-    let mut entries = vec![];
-    for (scale, kind, f) in files {
-        let u = url.replace("{version}", version).replace("{file}", f);
-        let r = web.download(&u, f, timeout)?;
-        let count = geojson(&r.bytes, kind).with_context(|| f.to_string())?;
-        fs::write(tmp.path().join(f), &r.bytes)?;
-        entries.push(json!({"scale":scale,"kind":kind,"name":f,"url":u,"bytes":r.bytes.len(),"sha256":sha(&r.bytes),"etag":r.etag,"last_modified":r.modified,"features":count}));
-    }
-    let m = json!({"source":source,"version":version,"url":url,"fetched_at":now(),"tool":tool(),"settings":s,"fetch_settings":web.cfg,"files":entries,"run":{"requests":entries.len(),"seconds":start.elapsed().as_secs_f64(),"retries":web.retries()}});
-    pipeline::json_file(&tmp.path().join("manifest.json"), &m)?;
-    check(cancel)?;
-    publish(tmp, &dir)?;
-    Ok(m)
-}
-
 #[test]
 fn staging_under_a_fixed_name_behind_a_lock() -> Result<()> {
     let root = tempfile::tempdir()?;

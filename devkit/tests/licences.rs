@@ -1,5 +1,5 @@
-//! Every crate the Windows builds of the baker and the reader use at run time carries a
-//! licence of the project's list (`licences.toml`). The crates are read from the lock files
+//! Every crate the Windows builds of the baker and the reader and the browser build of the baker
+//! use at run time carries a licence of the project's list (`licences.toml`). The crates are read from the lock files
 //! offline: `cargo tree` gives the runtime crates (normal edges, no procedural macros) and
 //! `cargo metadata` their licences, as `tools/package-native.ps1` reads them when it stages a
 //! package.
@@ -9,11 +9,12 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Output},
 };
 
-const TARGET: &str = "x86_64-pc-windows-msvc";
+const WINDOWS: &str = "x86_64-pc-windows-msvc";
+const BROWSER: &str = "wasm32-wasip1";
 
 fn allowed() -> Result<Vec<String>> {
     let licences: toml::Value = toml::from_str(&fs::read_to_string(repo().join("licences.toml"))?)?;
@@ -54,7 +55,7 @@ struct Check {
     problems: Vec<String>,
 }
 
-fn check(manifest: &Path, allowed: &[String]) -> Result<Check> {
+fn check(manifest: &Path, target: &str, allowed: &[String]) -> Result<Check> {
     let meta = cargo(
         manifest,
         &[
@@ -62,7 +63,7 @@ fn check(manifest: &Path, allowed: &[String]) -> Result<Check> {
             "--format-version",
             "1",
             "--filter-platform",
-            TARGET,
+            target,
         ],
     )?;
     ensure!(
@@ -96,7 +97,7 @@ fn check(manifest: &Path, allowed: &[String]) -> Result<Check> {
         &[
             "tree",
             "--target",
-            TARGET,
+            target,
             "--prefix",
             "none",
             "--edges",
@@ -144,28 +145,95 @@ fn check(manifest: &Path, allowed: &[String]) -> Result<Check> {
     Ok(Check { crates, problems })
 }
 
-/// The baker's and the reader's runtime crates pass.
+/// The baker's manifest and lock file in `folder` as the browser build uses them: without the
+/// table of the dependencies it leaves out. For the whole manifest Cargo asks for the crates
+/// these would have in a browser too, which no build needs.
+fn browser_manifest(folder: &Path) -> Result<PathBuf> {
+    let mut manifest: toml::Table =
+        toml::from_str(&fs::read_to_string(repo().join("Cargo.toml"))?)?;
+    let native = manifest["target"]
+        .as_table_mut()
+        .and_then(|t| t.remove("cfg(not(target_arch = \"wasm32\"))"))
+        .context("the dependencies of the native builds have no table of their own")?;
+    ensure!(native["dependencies"].get("reqwest").is_some());
+    for key in ["lib", "bin", "profile", "dev-dependencies"] {
+        manifest.remove(key);
+    }
+    manifest["package"]
+        .as_table_mut()
+        .context("package")?
+        .remove("default-run");
+    manifest.insert("workspace".into(), toml::Table::new().into());
+    manifest["dependencies"]["worldmaps-reader"]["path"] =
+        repo().join("reader").to_string_lossy().into_owned().into();
+    fs::create_dir_all(folder.join("src"))?;
+    fs::write(folder.join("src/lib.rs"), "")?;
+    fs::copy(repo().join("Cargo.lock"), folder.join("Cargo.lock"))?;
+    let path = folder.join("Cargo.toml");
+    fs::write(&path, toml::to_string(&manifest)?)?;
+    // The lock file loses the crates left out and keeps the version of every other. A machine
+    // that never built the module may lack a few crates only it uses: Cargo then fetches them.
+    let fetch = |offline: Option<&str>| {
+        Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+            .args(["fetch", "--target", BROWSER, "--manifest-path"])
+            .arg(&path)
+            .args(offline)
+            .output()
+    };
+    let mut fetched = fetch(Some("--offline"))?;
+    if !fetched.status.success() {
+        fetched = fetch(None)?;
+    }
+    ensure!(
+        fetched.status.success(),
+        "{}",
+        String::from_utf8_lossy(&fetched.stderr)
+    );
+    let versions = |lock: &Path| -> Result<BTreeSet<(String, String)>> {
+        let lock: toml::Table = toml::from_str(&fs::read_to_string(lock)?)?;
+        let packages = lock["package"].as_array().context("package")?;
+        let text = |p: &toml::Value, k: &str| p[k].as_str().unwrap_or_default().to_owned();
+        Ok(packages
+            .iter()
+            .map(|p| (text(p, "name"), text(p, "version")))
+            .collect())
+    };
+    let changed = &versions(&folder.join("Cargo.lock"))? - &versions(&repo().join("Cargo.lock"))?;
+    ensure!(changed.is_empty(), "not the locked versions: {changed:?}");
+    Ok(path)
+}
+
+/// The runtime crates of the baker, of the reader and of the browser build pass.
 #[test]
 fn runtime_crates_have_allowed_licences() -> Result<()> {
     let allowed = allowed()?;
-    for manifest in ["Cargo.toml", "reader/Cargo.toml"] {
-        let found = check(&repo().join(manifest), &allowed)?;
+    let tmp = tempfile::tempdir()?;
+    let builds = [
+        (repo().join("Cargo.toml"), WINDOWS),
+        (repo().join("reader/Cargo.toml"), WINDOWS),
+        (browser_manifest(tmp.path())?, BROWSER),
+    ];
+    let mut found = vec![];
+    for (manifest, target) in builds {
+        let shown = format!("{} for {target}", manifest.display());
+        let check = check(&manifest, target, &allowed)?;
+        assert!(check.problems.is_empty(), "{shown}: {:?}", check.problems);
         assert!(
-            found.problems.is_empty(),
-            "{manifest}: {:?}",
-            found.problems
+            check.crates.len() > 10,
+            "{shown}: {} crates",
+            check.crates.len()
         );
-        assert!(
-            found.crates.len() > 10,
-            "{manifest}: {} crates",
-            found.crates.len()
-        );
-        println!("{manifest}: {} runtime crates", found.crates.len());
+        println!("{shown}: {} runtime crates", check.crates.len());
+        found.push(check.crates.into_iter().collect::<BTreeMap<_, _>>());
     }
+    // the browser build has crates of its own, and none of the native network
+    let [baker, _, browser] = &found[..] else {
+        bail!("three builds")
+    };
+    assert!(browser.keys().any(|k| !baker.contains_key(k)));
+    assert!(!browser.keys().any(|(name, _)| name == "reqwest"));
     // the image decoder's licence, MIT OR Apache-2.0, is accepted
-    let baker = check(&repo().join("Cargo.toml"), &allowed)?;
     let png = baker
-        .crates
         .iter()
         .find(|((name, _), _)| name == "png")
         .context("png is a runtime crate of the baker")?;
@@ -174,11 +242,12 @@ fn runtime_crates_have_allowed_licences() -> Result<()> {
 }
 
 /// A manifest whose runtime crates hold one under MPL-2.0 and one without a licence fails the
-/// check, naming both; a crate offering MIT or MPL-2.0 passes.
+/// check, naming both; a crate offering MIT or MPL-2.0 passes. A crate only the browser build uses
+/// is caught there and not in the Windows build.
 #[test]
 fn copyleft_and_unlicensed_crates_are_caught() -> Result<()> {
     let tmp = tempfile::tempdir()?;
-    let package = |name: &str, licence: Option<&str>, deps: &str| -> Result<()> {
+    let package = |name: &str, licence: Option<&str>, deps: &str| -> Result<PathBuf> {
         let dir = tmp.path().join(name);
         fs::create_dir_all(dir.join("src"))?;
         fs::write(dir.join("src/lib.rs"), "")?;
@@ -189,31 +258,33 @@ fn copyleft_and_unlicensed_crates_are_caught() -> Result<()> {
                 "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n{licence}\n[dependencies]\n{deps}"
             ),
         )?;
-        Ok(())
+        Ok(dir.join("Cargo.toml"))
+    };
+    let locked = |manifest: PathBuf| -> Result<PathBuf> {
+        fs::write(
+            &manifest,
+            fs::read_to_string(&manifest)? + "\n[workspace]\n",
+        )?;
+        let lock = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+            .args(["generate-lockfile", "--offline", "--manifest-path"])
+            .arg(&manifest)
+            .output()?;
+        ensure!(
+            lock.status.success(),
+            "{}",
+            String::from_utf8_lossy(&lock.stderr)
+        );
+        Ok(manifest)
     };
     package("copyleft", Some("MPL-2.0"), "")?;
     package("unlicensed", None, "")?;
     package("either", Some("MIT OR MPL-2.0"), "")?;
-    package(
+    let manifest = locked(package(
         "probe",
         Some("MIT"),
         "copyleft = { path = \"../copyleft\" }\nunlicensed = { path = \"../unlicensed\" }\neither = { path = \"../either\" }\n",
-    )?;
-    let manifest = tmp.path().join("probe/Cargo.toml");
-    fs::write(
-        &manifest,
-        fs::read_to_string(&manifest)? + "\n[workspace]\n",
-    )?;
-    let lock = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
-        .args(["generate-lockfile", "--offline", "--manifest-path"])
-        .arg(&manifest)
-        .output()?;
-    ensure!(
-        lock.status.success(),
-        "{}",
-        String::from_utf8_lossy(&lock.stderr)
-    );
-    let found = check(&manifest, &allowed()?)?;
+    )?)?;
+    let found = check(&manifest, WINDOWS, &allowed()?)?;
     assert_eq!(
         found.problems,
         [
@@ -222,5 +293,15 @@ fn copyleft_and_unlicensed_crates_are_caught() -> Result<()> {
         ]
     );
     assert_eq!(found.crates.len(), 3);
+    let manifest = locked(package(
+        "browser",
+        Some("MIT"),
+        "either = { path = \"../either\" }\n[target.'cfg(target_arch = \"wasm32\")'.dependencies]\ncopyleft = { path = \"../copyleft\" }\n",
+    )?)?;
+    assert!(check(&manifest, WINDOWS, &allowed()?)?.problems.is_empty());
+    assert_eq!(
+        check(&manifest, BROWSER, &allowed()?)?.problems,
+        ["copyleft 0.1.0: licence MPL-2.0 is not allowed"]
+    );
     Ok(())
 }

@@ -344,9 +344,7 @@ pub fn fetch(args: &Args, s: &Bake, name: &str, cancel: &AtomicBool) -> Result<V
             insert("mapterhorn", z)
         }
     }
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(cfg.requests.at_a_time)
-        .build()?;
+    let pool = pool(cfg.requests.at_a_time)?;
     let mut stored = vec![];
     let mut absent = vec![];
     while !pending.is_empty() {

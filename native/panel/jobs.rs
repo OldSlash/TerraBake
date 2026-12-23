@@ -395,10 +395,7 @@ impl Task {
                         return run(&a, &self.cancel);
                     }
                     let request = self.record["request"].clone();
-                    let pool = rayon::ThreadPoolBuilder::new()
-                        .num_threads(a.threads())
-                        .build()?;
-                    let done = pool.install(|| {
+                    let done = pool(a.threads())?.install(|| {
                         world::regions::bake(&a, &request, &self.cancel, |status| {
                             self.record["progress"] = status;
                             save(&self.folder, &self.record)

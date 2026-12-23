@@ -66,6 +66,65 @@ impl Drop for Db {
         let _ = fs::remove_dir_all(&self.tmp);
     }
 }
+/// The statements that take the areas' rows of a type out of the work file, run on one
+/// database.
+pub struct Statements {
+    db: Db,
+    sort: String,
+    retry: String,
+}
+impl Statements {
+    /// `work` is the fetch's own folder, held by its lock.
+    pub fn new(work: &Path, workers: usize, limits: &settings::Download) -> Result<Self> {
+        let memory = |mb| format!("SET memory_limit='{mb}MB'");
+        let made = Self {
+            db: Db::new(&work.join("duckdb"), workers)?,
+            sort: memory(limits.sort_memory_mb),
+            retry: memory(limits.sort_memory_retry_mb),
+        };
+        made.db.exec(&made.sort)?;
+        made.db
+            .exec(include_str!("../resources/sql/place_key.sql"))?;
+        Ok(made)
+    }
+    /// What the manifest names as the version of DuckDB.
+    pub fn version(&self) -> Value {
+        json!(self.db.version())
+    }
+    /// Write the rows of the file `from` that meet `bbox` to `to`, by the type's SQL.
+    pub fn run(
+        &self,
+        (_, template): (&str, &str),
+        from: &Path,
+        bbox: acquire::Box4,
+        to: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        let mut sql = template.to_string();
+        for (key, value) in ["west", "south", "east", "north"].into_iter().zip(bbox) {
+            sql = sql.replace(&format!("${{{key}}}"), &value.to_string())
+        }
+        sql = sql.replace("${files}", &quote(from));
+        let copy = format!(
+            "COPY ({sql}) TO {} (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE 16384)",
+            quote(to)
+        );
+        if let Err(error) = self.db.exec(&copy) {
+            if !error.to_string().contains("Out of Memory") {
+                return Err(error);
+            }
+            // Some large nested columns cannot spill every sort buffer.
+            check(cancel)?;
+            if to.exists() {
+                fs::remove_file(to)?;
+            }
+            self.db.exec(&self.retry)?;
+            self.db.exec(&copy)?;
+            self.db.exec(&self.sort)?;
+        }
+        Ok(())
+    }
+}
 pub fn quote(path: &Path) -> String {
     format!(
         "'{}'",

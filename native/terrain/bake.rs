@@ -415,6 +415,8 @@ pub fn bake(args: &Args, s: &settings::Bake, name: &str, cancel: &AtomicBool) ->
         })
     };
     let mut obsolete = vec![];
+    #[cfg(target_arch = "wasm32")]
+    browser::parts(grids.iter().map(|(_, ts)| ts.len()).sum());
     for (g, ts) in &grids {
         let dir = home.join(g.folder());
         fs::create_dir_all(&dir)?;
@@ -582,6 +584,8 @@ pub fn bake(args: &Args, s: &settings::Bake, name: &str, cancel: &AtomicBool) ->
                 active |= fetch.listed;
                 lengths.push(bytes.len());
                 fs::write(dir.join(stem(t)).with_extension("terrain.parquet"), bytes)?;
+                #[cfg(target_arch = "wasm32")]
+                browser::part_done();
             }
             // the chunk's grid points and its anchors' points;
             // a point of the chunk's rectangle no tile of the area holds sampled here

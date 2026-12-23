@@ -1,7 +1,10 @@
 //! Scan release metadata once per type. Splice selected compressed groups
 //! without decoding the nested columns or fetching non-intersecting groups.
 use super::*;
-use db::{Db, quote};
+#[cfg(not(target_arch = "wasm32"))]
+use db::Statements;
+#[cfg(target_arch = "wasm32")]
+use ordered::Statements;
 use parquet::{
     column::writer::ColumnCloseResult,
     file::{
@@ -366,6 +369,9 @@ pub struct Scan {
     pub scanned: usize,
     pub plan: String,
     pub bytes: u64,
+    /// the bytes a fetch asks for the row groups: from a group's first column to its last
+    #[serde(skip)]
+    pub asked: u64,
     #[serde(skip)]
     pub choice: Choice,
 }
@@ -585,6 +591,7 @@ pub fn scan(
                 hi = hi.max(start.checked_add(size).context("invalid range")?);
             }
             ensure!(lo < hi, "empty group");
+            out.asked += hi - lo;
             ranges.push((row, lo, hi));
         }
         out.groups.extend(footer.groups);
@@ -797,6 +804,39 @@ fn clear(dir: &Path) {
         }
     }
 }
+/// The release asked for, else the catalogue's newest.
+fn release(args: &Args, web: &Web<'_>) -> Result<String> {
+    match &args.release {
+        Some(r) => Ok(web::leaf(r)?.into()),
+        None => latest(web, &args.catalog),
+    }
+}
+/// What a fetch of the areas with `--force` asks for: the bytes and the row groups of each type.
+/// Nothing is written but the footers it reads, into the cache every fetch uses.
+pub fn sizes(args: &Args, s: &Bake, areas: &[String], cancel: &AtomicBool) -> Result<Value> {
+    let web = Web::new(args, cancel)?;
+    let mut boxes = vec![];
+    for name in areas {
+        let area = areas::load(&args.areas_path().join(format!("{name}.toml")))?;
+        boxes.push(region(&area, s, args.margin)?.1);
+    }
+    let release = release(args, &web)?;
+    let catalog = Some(args.catalog.as_str());
+    let pool = pool(web.cfg.download.footers_at_a_time)?;
+    let mut types = json!({});
+    let (mut bytes, mut groups) = (0, 0);
+    for kind @ (_, name, _) in wanted(s, &web.cfg) {
+        let found = pool
+            .install(|| scan(&web, &args.source, &release, kind, &boxes, catalog, None))
+            .with_context(|| format!("size of {name}"))?;
+        types[name] = json!({"bytes":found.asked,"row_groups":found.scanned});
+        bytes += found.asked;
+        groups += found.scanned;
+    }
+    Ok(
+        json!({"areas":areas,"release":release,"types":types,"total":{"bytes":bytes,"row_groups":groups}}),
+    )
+}
 pub fn fetch(args: &Args, s: &Bake, areas: &[String], cancel: &AtomicBool) -> Result<Value> {
     let mut jobs = vec![];
     match fetch_into(args, s, areas, cancel, &mut jobs) {
@@ -821,10 +861,7 @@ fn fetch_into(
         let (r, b) = region(&a, s, args.margin)?;
         pending.push((name, a, r, b))
     }
-    let release = match &args.release {
-        Some(r) => web::leaf(r)?.into(),
-        None => latest(&web, &args.catalog)?,
-    };
+    let release = release(args, &web)?;
     let raw = args.data_dir.join("raw");
     let clock = Instant::now();
     let started = web::now();
@@ -889,16 +926,11 @@ fn fetch_into(
     // The shared scan and DuckDB's spill files live in the first area's staging folder,
     // under its lock, and leave it before it is published.
     let work = jobs[0].tmp.path().join(".work");
-    let db = Db::new(&work.join("duckdb"), args.threads())?;
     let limits = &web.cfg.download;
-    let sort = format!("SET memory_limit='{}MB'", limits.sort_memory_mb);
-    db.exec(&sort)?;
-    db.exec(include_str!("../resources/sql/place_key.sql"))?;
+    let statements = Statements::new(&work, args.threads(), limits)?;
     let source = work.join("read.parquet");
     let mut total = 0;
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(limits.footers_at_a_time.max(limits.groups_at_a_time))
-        .build()?;
+    let pool = pool(limits.footers_at_a_time.max(limits.groups_at_a_time))?;
     for kind @ (_, name, template) in types {
         // The boxes choose the row groups read, not the rows of an area: its own statement
         // takes those, in an order that no other area's rows change.
@@ -924,33 +956,9 @@ fn fetch_into(
             for p in jobs.iter_mut().filter(|p| p.lacks(name)) {
                 check(cancel)?;
                 let path = p.tmp.path().join(format!("{name}.parquet"));
-                let mut sql = template.to_string();
-                for (key, value) in ["west", "south", "east", "north"].into_iter().zip(p.bbox) {
-                    sql = sql.replace(&format!("${{{key}}}"), &value.to_string())
-                }
-                sql = sql.replace("${files}", &quote(&source));
-                let copy = format!(
-                    "COPY ({sql}) TO {} (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE 16384)",
-                    quote(&path)
-                );
-                if let Err(error) = db.exec(&copy) {
-                    if !error.to_string().contains("Out of Memory") {
-                        return Err(error);
-                    }
-                    // Some large nested columns cannot spill every sort buffer.
-                    check(cancel)?;
-                    if path.exists() {
-                        fs::remove_file(&path)?;
-                    }
-                    db.exec(&format!(
-                        "SET memory_limit='{}MB'",
-                        limits.sort_memory_retry_mb
-                    ))?;
-                    db.exec(&copy)?;
-                    db.exec(&sort)?;
-                }
+                statements.run((name, template), &source, p.bbox, &path, cancel)?;
                 let rows = ParquetMetaDataReader::new()
-                    .parse_and_finish(&fs::File::open(&path)?)?
+                    .parse_and_finish(&raw::open(&path)?)?
                     .file_metadata()
                     .num_rows();
                 let plan = format!("plans/{name}.txt");
@@ -967,12 +975,12 @@ fn fetch_into(
         .iter()
         .map(|p| p.meta["area"].clone())
         .collect::<Vec<_>>();
-    let version = db.version();
-    drop(db);
+    let version = statements.version();
+    drop(statements);
     fs::remove_dir_all(&work)?;
     let mut reports = vec![];
     while let Some(p) = jobs.first_mut() {
-        p.meta["duckdb"] = json!(version);
+        p.meta["duckdb"] = version.clone();
         p.meta["run"] = json!({"areas":names,"seconds":clock.elapsed().as_secs_f64(),"transfer":web.transfer(),"bytes_read":total,"arrow_peak_bytes":0,"retries":web.retries(),"note":"Compressed groups and footer bytes shared by areas. Native splicing bypasses the Arrow allocator."});
         if !p.taken_over.is_empty() {
             p.meta["run"]["taken_over"] = json!(p.taken_over);

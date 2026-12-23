@@ -1,7 +1,9 @@
-# Stage the Windows x64 plugin with its DuckDB library.
-param([string]$Output = "dist/citybake", [switch]$Desktop, [switch]$Reader)
+# Stage the Windows x64 plugin with its DuckDB library, or the module of the browser build
+# (called by tools/build-browser.ps1).
+param([string]$Output = "dist/citybake", [switch]$Desktop, [switch]$Reader, [switch]$Browser, [string]$Tools = ".tools")
 $ErrorActionPreference = "Stop"
-if ($Reader -and $Desktop) {throw "Choose one package"}
+if (@($Reader, $Desktop, $Browser | Where-Object { $_ }).Count -gt 1) {throw "Choose one package"}
+$target = if ($Browser) { "wasm32-wasip1" } else { "x86_64-pc-windows-msvc" }
 if ($Reader -and !$PSBoundParameters.ContainsKey("Output")) {$Output="dist/reader"}
 New-Item -Force -ItemType Directory $Output | Out-Null
 if ($Reader) {
@@ -10,6 +12,13 @@ if ($Reader) {
     if (Test-Path native/unity/MapReader.cs) {$files+="native/unity/MapReader.cs"}
     Copy-Item -LiteralPath $files -Destination $Output
     New-Item -Force -ItemType Directory "$Output/licenses" | Out-Null
+} elseif ($Browser) {
+    $files=@("$Tools/browser/target/$target/release/citybake.wasm","LICENSE","DATA-LICENSE.md","THIRD-PARTY-NOTICES.md")
+    Copy-Item -LiteralPath $files -Destination $Output
+    # The C sources of zstd and the C library of the target, which no crate's folder holds.
+    New-Item -Force -ItemType Directory "$Output/licenses/zstd" | Out-Null
+    Copy-Item -Path "$Tools/browser/zstd-sys-*/LICENSE" -Destination "$Output/licenses/zstd"
+    Copy-Item -Path "$Tools/browser/licenses/*" -Recurse -Force -Destination "$Output/licenses"
 } else {
 $product = if ($Desktop) {
     @("target/release/worldmaps_client.dll")
@@ -40,13 +49,13 @@ foreach ($folder in @("areas", "viewer")) {
 # Include notices from exactly the packages resolved for this target. This
 # includes build dependencies, so a source rebuild has the same inventory.
 $manifest = if ($Reader) { "reader/Cargo.toml" } elseif ($Desktop) { "client/Cargo.toml" } else { "Cargo.toml" }
-$metadata = cargo metadata --manifest-path $manifest --locked --offline --format-version 1 --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json
+$metadata = cargo metadata --manifest-path $manifest --locked --offline --format-version 1 --filter-platform $target | ConvertFrom-Json
 if ($LASTEXITCODE) { throw "Cargo metadata failed. Build the release first." }
 $packages = $metadata.packages | Where-Object source | Sort-Object name, version
 # Verify runtime crates separately from build tools such as procedural macros.
 # Accept an OR choice when at least one option is on the project list. For
 # compound or unfamiliar expressions, require explicit review before staging.
-$runtime = cargo tree --manifest-path $manifest --locked --offline --target x86_64-pc-windows-msvc --prefix none --edges normal,no-proc-macro --format "{p}"
+$runtime = cargo tree --manifest-path $manifest --locked --offline --target $target --prefix none --edges normal,no-proc-macro --format "{p}"
 if ($LASTEXITCODE) { throw "Cannot inspect runtime dependencies" }
 $allowed = @('MIT', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', '0BSD', 'ISC', 'Zlib', 'CC0-1.0', 'PSF-2.0', 'MIT-CMU')
 foreach ($crate in ($runtime | Sort-Object -Unique)) {

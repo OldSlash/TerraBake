@@ -45,12 +45,12 @@ pub(super) fn scan_sources(
     observe: impl FnMut(i8, &str, bool),
 ) -> Result<()> {
     let path = p.with_extension("sources.parquet");
-    scan_source_file(fs::File::open(&path)?, h, rows, observe)
+    scan_source_file(raw::open(&path)?, h, rows, observe)
         .with_context(|| path.display().to_string())
 }
 
 pub(super) fn scan_source_file(
-    file: fs::File,
+    file: raw::Handle,
     h: &Value,
     mut rows: Option<&mut [Row]>,
     mut observe: impl FnMut(i8, &str, bool),

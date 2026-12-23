@@ -288,6 +288,7 @@ pub fn summarize(data: Vec<u8>, dump: bool, cancel: &AtomicBool) -> Result<(Valu
 
 /// An inspection query without its `UNION ALL` lines over a type of `missing`, or none when
 /// another of its lines reads one.
+#[cfg(not(target_arch = "wasm32"))]
 fn without(sql: &str, missing: &[&str]) -> Option<String> {
     let reads = |line: &str| {
         let words: Vec<_> = line
@@ -304,6 +305,7 @@ fn without(sql: &str, missing: &[&str]) -> Option<String> {
     (!lines.iter().any(|l| reads(l))).then(|| lines.join("\n"))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn inspect(args: &Args, name: &str, cancel: &AtomicBool) -> Result<Value> {
     let (dir, m) = raw::latest(&args.data_dir.join("raw").join(name))?;
     let work = web::Staging::new(&args.data_dir.join("duckdb").join(name))

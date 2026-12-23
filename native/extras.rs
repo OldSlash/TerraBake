@@ -43,7 +43,7 @@ fn primary<'a>(b: &'a RecordBatch, k: &str, i: usize) -> Option<&'a str> {
     text(s.column_by_name("primary").map(|a| a.as_ref()), i)
 }
 // Keep nested conditions, intervals, direction, units and source references intact.
-fn observation(a: &dyn Array, i: usize) -> Result<Value> {
+pub fn observation(a: &dyn Array, i: usize) -> Result<Value> {
     if a.is_null(i) {
         return Ok(Value::Null);
     }
@@ -80,6 +80,45 @@ fn observation(a: &dyn Array, i: usize) -> Result<Value> {
     })
 }
 
+/// The columns the fields `enabled` read of a raw file of the type `ty`, but for the ids.
+pub fn columns(ty: &str, enabled: &[&str]) -> Vec<&'static str> {
+    match ty {
+        "segment" => {
+            let mut keys = vec![];
+            if enabled.contains(&"street_names") {
+                keys.extend(["names", "subtype"]);
+            }
+            keys.extend(
+                ["speed_limits", "prohibited_transitions"]
+                    .into_iter()
+                    .filter(|k| enabled.contains(k)),
+            );
+            keys
+        }
+        "place" if enabled.contains(&"places") || enabled.contains(&"operating_status") => {
+            let mut keys = vec!["geometry_wkb", "sources_json"];
+            if enabled.contains(&"places") {
+                keys.extend(["names", "taxonomy", "basic_category"]);
+            }
+            if enabled.contains(&"operating_status") {
+                keys.push("operating_status");
+            }
+            keys
+        }
+        "building" => [
+            "roof_shape",
+            "facade_material",
+            "num_floors",
+            "building_names",
+        ]
+        .iter()
+        .copied()
+        .filter(|k| enabled.contains(k))
+        .map(|k| if k == "building_names" { "names" } else { k })
+        .collect(),
+        _ => vec![],
+    }
+}
 impl Extras {
     pub fn load(
         raw: &Path,
@@ -92,50 +131,12 @@ impl Extras {
             ..Self::default()
         };
         for ty in ["segment", "building", "place"] {
-            let mut columns = match ty {
-                "segment" => {
-                    let mut keys = vec![];
-                    if ex.enabled.contains(&"street_names") {
-                        keys.extend(["names", "subtype"]);
-                    }
-                    keys.extend(
-                        ["speed_limits", "prohibited_transitions"]
-                            .into_iter()
-                            .filter(|k| ex.enabled.contains(k)),
-                    );
-                    keys
-                }
-                "place"
-                    if ex.enabled.contains(&"places")
-                        || ex.enabled.contains(&"operating_status") =>
-                {
-                    let mut keys = vec!["geometry_wkb", "sources_json"];
-                    if ex.enabled.contains(&"places") {
-                        keys.extend(["names", "taxonomy", "basic_category"]);
-                    }
-                    if ex.enabled.contains(&"operating_status") {
-                        keys.push("operating_status");
-                    }
-                    keys
-                }
-                "building" => [
-                    "roof_shape",
-                    "facade_material",
-                    "num_floors",
-                    "building_names",
-                ]
-                .iter()
-                .copied()
-                .filter(|k| ex.enabled.contains(k))
-                .map(|k| if k == "building_names" { "names" } else { k })
-                .collect(),
-                _ => continue,
-            };
+            let mut columns = columns(ty, &ex.enabled);
             if columns.is_empty() {
                 continue;
             }
             columns.push("id");
-            let r = Reader::try_new(fs::File::open(raw.join(format!("{ty}.parquet")))?)?;
+            let r = Reader::try_new(raw::open(&raw.join(format!("{ty}.parquet")))?)?;
             for &k in &columns {
                 if r.schema().field_with_name(k).is_err() {
                     let field = match (ty, k) {

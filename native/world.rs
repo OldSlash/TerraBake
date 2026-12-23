@@ -894,9 +894,7 @@ fn execute_with(
             let mut job = a.clone();
             job.command = "bake".into();
             job.areas_dir = vec![tmp.path().to_owned()];
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(bake_workers(args.workers, &s))
-                .build()?;
+            let pool = pool(bake_workers(args.workers, &s))?;
             let mut current = ts.len() - missing.len();
             for group in chunks.chunks(step) {
                 let selected = group
@@ -955,14 +953,11 @@ pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Value> {
     let dir = root.join("plans").join(name);
     let _lock = lock_world(&root)?;
     let n = if step == "plan" { 8 } else { args.threads() };
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(n)
-        .build()?
-        .install(|| match step.as_str() {
-            "plan" => plan(args, name, &root, &dir, cancel),
-            "run" => execute(args, &root, &dir, cancel),
-            _ => bail!("expected plan or run"),
-        })
+    pool(n)?.install(|| match step.as_str() {
+        "plan" => plan(args, name, &root, &dir, cancel),
+        "run" => execute(args, &root, &dir, cancel),
+        _ => bail!("expected plan or run"),
+    })
 }
 
 pub(super) fn validate_name(name: &str) -> Result<()> {

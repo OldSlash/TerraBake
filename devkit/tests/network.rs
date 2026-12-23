@@ -304,6 +304,83 @@ fn s3_ranges_footer_cache_and_retry() -> Result<()> {
     Ok(())
 }
 
+/// `fetch --size-only` gives, per type and in all, the bytes and the row groups that the fetch
+/// after it asks the server for; it leaves no raw folder and the footers in the cache, so that
+/// the fetch asks for none again. No other command takes the flag.
+#[test]
+fn size_before_the_fetch() -> Result<()> {
+    let c = Case::new()?;
+    let rows = rich_rows(&Place::new(TOKYO));
+    citybake_devkit::release::write_release(&c.path("bucket"), RELEASE, &rows, Some(2))?;
+    c.area("demo", &anchor_text(TOKYO, 2000.0)?)?;
+    c.area("north", &anchor_text([TOKYO[0], TOKYO[1] + 0.02], 1000.0)?)?;
+    let b = Arc::new(Bucket::default());
+    *b.tag.lock().unwrap() = "\"one\"".into();
+    let server = bucket_server(c.root().to_path_buf(), b.clone())?;
+    let once = c.path("once.toml");
+    fs::write(&once, "[retries]\ncatalog_retries=0\n")?;
+    let (source, catalog) = (
+        format!("{}/bucket", server.base),
+        format!("{}/catalog.json", server.base),
+    );
+    let (areas, data, bake) = (c.s("areas"), c.s("data"), shipped());
+    let args = [
+        "fetch",
+        "demo",
+        "north",
+        "--release",
+        RELEASE,
+        "--source",
+        &source,
+        "--catalog",
+        &catalog,
+        "--areas-dir",
+        &areas,
+        "--data-dir",
+        &data,
+        "--bake-settings",
+        &bake,
+        "--settings",
+        &once.to_string_lossy(),
+    ];
+    let told = native_json(args.into_iter().chain(["--size-only"]))?;
+    assert_eq!(told["release"], RELEASE);
+    assert!(!c.path("data/raw").exists());
+    assert_eq!(b.groups.load(Ordering::SeqCst), 0);
+    assert!(b.footer.swap(0, Ordering::SeqCst) > 0);
+
+    let before = server.requests().len();
+    let m = native_json(args)?;
+    assert_eq!(b.footer.load(Ordering::SeqCst), 0, "a footer read again");
+    let mut asked = std::collections::BTreeMap::<String, (u64, u64)>::new();
+    for r in &server.requests()[before..] {
+        if let (Some(ty), Some((a, z))) = (type_of(&r.path), r.range()) {
+            let sum = asked.entry(ty.to_owned()).or_default();
+            *sum = (sum.0 + (z - a + 1) as u64, sum.1 + 1);
+        }
+    }
+    let sums = |v: &Value| {
+        let sum = |k: &str| v[k].as_u64().unwrap();
+        (sum("bytes"), sum("row_groups"))
+    };
+    let types = told["types"].as_object().unwrap();
+    assert_eq!(types.len(), 7);
+    let mut total = (0, 0);
+    for (name, v) in types {
+        assert_eq!(sums(v), asked.remove(name).unwrap_or_default(), "{name}");
+        total = (total.0 + sums(v).0, total.1 + sums(v).1);
+    }
+    assert!(asked.is_empty(), "{asked:?}");
+    assert_eq!(sums(&told["total"]), total);
+    assert!(total.1 > 7);
+    assert_eq!(m[0]["run"]["transfer"]["group_bytes"], total.0);
+
+    let e = Args::read(["citybake", "bake", "demo", "--size-only"]).unwrap_err();
+    assert_eq!(e.exit_code(), 2);
+    assert!(e.to_string().contains("bake does not take --size-only"));
+    Ok(())
+}
+
 /// A fetch through the catalog, its first object read dropped; the same fetch again does
 /// nothing; damaged fetched files stop the fetch and leave the manifest; a forced fetch from a
 /// missing source keeps the earlier fetch; the fetch is baked and joined; two fetches of one

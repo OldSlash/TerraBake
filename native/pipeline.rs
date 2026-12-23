@@ -488,6 +488,8 @@ impl CityBake<'_> {
                 chains.insert(t, lines::retain(rows));
             }
             result.encoded += timer.elapsed().as_secs_f64();
+            #[cfg(target_arch = "wasm32")]
+            batch.iter().for_each(|_| browser::part_done());
         }
         let timer = Instant::now();
 
@@ -775,6 +777,13 @@ pub fn bake(args: &Args, s: &Bake, name: &str, cancel: &AtomicBool) -> Result<Va
         files: &files,
         cancel,
     };
+    #[cfg(target_arch = "wasm32")]
+    browser::parts(
+        grids
+            .iter()
+            .map(|(_, ts)| chunks(ts, s.tiles.chunk).len())
+            .sum(),
+    );
     let mut result = BakeResult::default();
     result.sizes.columns = json!({});
     result.accounting.layers = selected.clone();
@@ -865,7 +874,7 @@ pub(super) fn verify_components(
         release,
         settings,
         extras,
-        publish::Verify::Full,
+        verify::Verify::Full,
     )?;
     join::read_sources(path, h, None).context("invalid sources")?;
     Ok(extra)
@@ -880,7 +889,7 @@ pub(super) fn verify_city_and_extras(
     release: &str,
     settings: &Value,
     extras: &settings::Extras,
-    mode: publish::Verify,
+    mode: verify::Verify,
 ) -> Result<Option<worldmaps_reader::extras::Extras>> {
     ensure!(
         h["format"] == "citymap" && h["tool"]["version"] == tool()["version"],
@@ -903,7 +912,7 @@ pub(super) fn verify_city_and_extras(
     if fields == 0 {
         return Ok(None);
     }
-    let full = mode == publish::Verify::Full;
+    let full = mode == verify::Verify::Full;
     let data = worldmaps_reader::extras::verify_open_file(h, open_extras()?, full)?;
     ensure!(data.available == fields, "incompatible extras settings");
     Ok(Some(data))
