@@ -98,6 +98,37 @@ export class Ground {
     return h00 + fx * (h11 - h[n + nx]) + fy * (h[n + nx] - h00)
   }
 
+  /** How far a line of sight goes until it meets the ground mesh: from `eye` along `ray`, a
+   * vector of length 1, both as (x, y, height). Null where it meets none, and from below. */
+  distanceAlong (eye, ray) {
+    const { x0, y0, nx, ny, step } = this
+    // the part of the line that lies over the mesh
+    let from = 0
+    let to = Infinity
+    for (const [at, by, low, high] of [[eye[0], ray[0], x0, x0 + (nx - 1) * step], [eye[1], ray[1], y0, y0 + (ny - 1) * step]]) {
+      if (by === 0 && (at < low || at > high)) return null
+      if (by === 0) continue
+      from = Math.max(from, Math.min((low - at) / by, (high - at) / by))
+      to = Math.min(to, Math.max((low - at) / by, (high - at) / by))
+    }
+    const over = d => eye[2] + d * ray[2] - this.heightAt(eye[0] + d * ray[0], eye[1] + d * ray[1])
+    if (over(from) <= 0) return from > 0 && from < to ? from : null // from outside, the side of the map
+    for (let d = from; d < to;) {
+      let next = Math.min(to, d + Math.max(step, d / 200))
+      if (over(next) > 0) {
+        d = next
+        continue
+      }
+      for (let k = 0; k < 12; k++) {
+        const middle = (d + next) / 2
+        if (over(middle) > 0) d = middle
+        else next = middle
+      }
+      return next
+    }
+    return null
+  }
+
   /** The height of the terrain file's surface at a point: bilinear in its grid, clamped
    * at its edges. Level roads take this height, not the drawn ground's. */
   surfaceAt (x, y) {
