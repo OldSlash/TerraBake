@@ -111,12 +111,23 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
     nothing moves, so screenshots do not change.
   - The camera: a three.js perspective camera with a 45° field of view, moved with the
     mouse (`MapControls`: pan, zoom and tilt, the tilt stopped 0.02 rad above the horizon)
-    and flown with W, A, S, D (forward, left, back, right) and Q, E (down, up) at a speed in
-    metres per second equal to the camera's height, at least 20. Without `?cam=` and without
-    an overview view of the area it aims at the centre of the ground plane from 1.4 times
-    its diagonal, heading 315° and tilted 45°. The near plane is a thousandth of the
+    and flown with W, A, S, D (forward, left, back, right) and Q, E (down, up). Without
+    `?cam=` and without an overview view of the area it aims at the centre of the ground plane
+    from 1.4 times its diagonal, heading 315° and tilted 45°. The near plane is a thousandth of the
     camera's distance to its target (at least 1 m) and the far plane twenty times it (at
     least 50 km), set every frame.
+  - The flight by keys (`Flight` in `smooth.js`, `keyboardFlight` in `main.js`): a second of it
+    goes 0.9 (`FLIGHT_SHARE`) of the distance between the camera and the drawn ground in the
+    middle of the picture (`Ground.distanceAlong`), and at least 80 m (`FLIGHT_SLOWEST_M`),
+    however high the ground lies over the sea. Where the camera looks past the map, or stands
+    under the ground, the distance is that to its target. Two keys at once go as fast as one,
+    opposite keys stand still. The speed gathers and runs out within 0.31 s (a change of it by
+    two thirds in 85 ms, as with the wheel), a turn back takes 0.37 s, and a change of direction
+    bends. The distance is followed within about 0.3 s, and never so fast that the speed changes by
+    more than a tenth from one frame to the next at 30 frames a second: a ridge under the view is
+    no jolt. All goes by the time that has passed, a long frame in steps of a 120th of a second, so
+    the way is the same at any frame rate. The run-out asks for its own frames, then none is drawn.
+    A window that loses the keyboard, or is not seen any more, lets the keys go.
   - No credit: the page draws no credit line, licence link or file hash, in any mode,
     because the viewer and its screenshots stay on this machine, where ODbL owes no notice;
     the credit is in every file's header and its notice, and the hash in

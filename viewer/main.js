@@ -42,7 +42,7 @@ import { buildMap, disposeGroup, disposeKept, rehearse } from './scene.js'
 import { focalOf } from './detail.js'
 import { nearPlane } from './skyline.js'
 import { PIXEL, SCREEN } from './thin.js'
-import { FrameRate, Glide, wheelStep } from './smooth.js'
+import { Flight, FrameRate, Glide, wheelStep } from './smooth.js'
 
 const root = document.documentElement
 const state = { state: 'loading', error: null, counters: {}, renderer: null, sha256: null, file: null }
@@ -151,26 +151,18 @@ function showLegend () {
   legend.hidden = false
 }
 
-function keyboardFlight (camera, controls, invalidate) {
+// W, A, S and D fly over the map, E and Q up and down. `ground()`: the drawn ground, or null on a
+// flat map. Gives what moves the camera on to the time of a frame.
+function keyboardFlight (camera, controls, ground, invalidate) {
   const held = new Set()
-  let last = performance.now()
-  window.addEventListener('keydown', e => {
-    const key = e.key.toLowerCase()
-    if (!['w', 'a', 's', 'd', 'e', 'q'].includes(key)) return
-    if (!held.size) last = performance.now()
-    held.add(key)
-    invalidate()
-  })
-  window.addEventListener('keyup', e => {
-    if (held.delete(e.key.toLowerCase()) && held.size) invalidate()
-  })
-  window.addEventListener('blur', () => held.clear())
-  return () => {
-    const now = performance.now()
-    const dt = Math.min((now - last) / 1000, 0.1)
-    last = now
-    if (!held.size) return
-    const speed = Math.max(20, camera.position.y) * dt
+  // Every change of the keys with its time, which may lie after that of the next frame: each frame
+  // shows the camera where it is at the frame's own time.
+  const changes = []
+  let keys = [] // those held at the time the camera has come to
+  let last = 0
+  const flight = new Flight()
+  // the direction the keys ask for, or null: opposite keys ask for nothing
+  const wanted = () => {
     const forward = new THREE.Vector3()
     camera.getWorldDirection(forward)
     forward.y = 0
@@ -178,18 +170,61 @@ function keyboardFlight (camera, controls, invalidate) {
     forward.normalize()
     const right = new THREE.Vector3(-forward.z, 0, forward.x)
     const move = new THREE.Vector3()
-    if (held.has('w')) move.add(forward)
-    if (held.has('s')) move.sub(forward)
-    if (held.has('d')) move.add(right)
-    if (held.has('a')) move.sub(right)
-    if (held.has('e')) move.y += 1
-    if (held.has('q')) move.y -= 1
-    if (move.lengthSq() === 0) return
-    move.normalize().multiplyScalar(speed)
-    camera.position.add(move)
-    controls.target.add(new THREE.Vector3(move.x, 0, move.z))
+    if (keys.includes('w')) move.add(forward)
+    if (keys.includes('s')) move.sub(forward)
+    if (keys.includes('d')) move.add(right)
+    if (keys.includes('a')) move.sub(right)
+    if (keys.includes('e')) move.y += 1
+    if (keys.includes('q')) move.y -= 1
+    return move.lengthSq() < 1e-9 ? null : move.normalize().toArray()
+  }
+  // How far the camera, `way` further on, is from the ground it looks at; from its target where
+  // it looks at none. Up and down leave the target where it is.
+  const distanceAt = ([x, y, z]) => {
+    const eye = [camera.position.x + x, camera.position.y + y, camera.position.z + z]
+    const ray = [controls.target.x + x - eye[0], controls.target.y - eye[1], controls.target.z + z - eye[2]]
+    const far = Math.hypot(...ray)
+    const surface = ground()
+    if (surface) return surface.distanceAlong([eye[0], -eye[2], eye[1]], [ray[0] / far, -ray[2] / far, ray[1] / far]) ?? far
+    return ray[1] < 0 && eye[1] > 0 ? far * eye[1] / -ray[1] : far
+  }
+  const run = now => {
+    const way = flight.step(now - last, wanted(), distanceAt)
+    last = Math.max(last, now)
+    if (!way.some(v => v)) return
+    camera.position.add(new THREE.Vector3(...way))
+    controls.target.add(new THREE.Vector3(way[0], 0, way[2]))
     controls.update()
+  }
+  const change = () => {
+    changes.push([performance.now(), [...held]])
     invalidate()
+  }
+  window.addEventListener('keydown', e => {
+    const key = e.key.toLowerCase()
+    if (!['w', 'a', 's', 'd', 'e', 'q'].includes(key) || held.has(key)) return
+    held.add(key)
+    change()
+  })
+  window.addEventListener('keyup', e => {
+    if (held.delete(e.key.toLowerCase())) change()
+  })
+  // nobody tells of a key let go of elsewhere, and a page that is not seen draws no frames
+  const letGo = () => {
+    if (!held.size) return
+    held.clear()
+    change()
+  }
+  window.addEventListener('blur', letGo)
+  document.addEventListener('visibilitychange', () => { if (document.hidden) letGo() })
+  return now => {
+    while (changes.length && changes[0][0] <= now) {
+      const [at, next] = changes.shift()
+      run(at)
+      keys = next
+    }
+    run(now)
+    if (changes.length || flight.moving || wanted()) invalidate()
   }
 }
 
@@ -693,7 +728,7 @@ async function main () {
     pending = true
     requestAnimationFrame(frame)
   }
-  const fly = keyboardFlight(camera, controls, invalidate)
+  const fly = keyboardFlight(camera, controls, () => now.at.surface, invalidate)
   controls.addEventListener('change', () => {
     moved = performance.now()
     invalidate()
@@ -1090,7 +1125,7 @@ async function main () {
     pending = false
     if (gone) return
     const since = goesOn ? performance.now() - lastDraw : 1000 / 60
-    fly()
+    fly(time)
     slide(since)
     motion.step(time, now.at.surface)
     if (windowAt && !busy && !motion.assembling && windowMoved(windowAt, targetNow(), params.window)) redraw(targetNow(), params)

@@ -140,7 +140,11 @@ async function flyOwn (page, move, frames) {
     if (move === 'zoom' && n % 4 === 0) await mouse('mouseWheel', { deltaX: 0, deltaY: -100 })
     await evaluate(page, 'own.step()')
   }
-  if (key) await keyEvent('keyUp')
+  if (key) {
+    await keyEvent('keyUp')
+    // the camera runs out before the next flight begins
+    await evaluate(page, 'clock.step(1000)')
+  }
   if (move === 'turn') await mouse('mouseReleased', { x: middle.x + 8 * frames, button: 'right', buttons: 0, clickCount: 1 })
   return evaluate(page, 'own.result()')
 }

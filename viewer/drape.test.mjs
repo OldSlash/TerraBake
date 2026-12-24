@@ -60,6 +60,31 @@ test('the ground of a plane is that plane everywhere', () => {
   assert.equal(mesh.triangles, 2 * 10 * 10)
 })
 
+test('a line of sight ends where it meets the drawn ground', () => {
+  const near = (value, wanted, off = 0.01) => assert.ok(value !== null && Math.abs(value - wanted) < off, `${value}, not ${wanted}`)
+  const slant = Math.SQRT1_2
+  const flat = new Ground(terrain(() => 30), 20)
+  near(flat.distanceAlong([50, 50, 80], [slant, 0, -slant]), 50 / slant)
+  near(flat.distanceAlong([50, 50, 80], [0, 0, -1]), 50)
+  assert.equal(flat.distanceAlong([50, 50, 80], [0, 1, 0]), null) // over the ground, away over its edge
+  assert.equal(flat.distanceAlong([50, 50, 80], [0.8, 0, -0.1]), null)
+  assert.equal(flat.distanceAlong([50, 50, 20], [slant, 0, -slant]), null) // from below
+  // from outside: over the edge, past the map, against its side
+  near(flat.distanceAlong([-40, 50, 130], [slant, 0, -slant]), 100 / slant)
+  assert.equal(flat.distanceAlong([-40, 50, 130], [-slant, 0, -slant]), null)
+  assert.equal(flat.distanceAlong([-40, 300, 130], [slant, 0, -slant]), null)
+  near(flat.distanceAlong([-40, 50, 10], [1, 0, 0]), 40)
+  // a ridge 60 m high at x = 100 stands in the way, and is no more in it from higher up
+  const ridge = new Ground(terrain(x => Math.max(0, 60 - 3 * Math.abs(x - 100))), 20)
+  near(ridge.distanceAlong([0, 90, 30], [1, 0, 0]), 90)
+  near(ridge.distanceAlong([0, 90, 100], [0.6, 0, -0.8]), 125)
+  // and the distance is that of the drawn ground at the place it gives
+  const slope = new Ground(terrain((x, y) => 40 + 0.2 * x - 0.1 * y + 5 * Math.sin(x / 9)), 20)
+  const ray = [0.5, 0.6, -Math.sqrt(1 - 0.25 - 0.36)]
+  const d = slope.distanceAlong([20, 30, 100], ray)
+  near(100 + d * ray[2], slope.heightAt(20 + d * ray[0], 30 + d * ray[1]), 0.5)
+})
+
 test('a grid that starts at negative indices: the ground is the plane, the mesh starts there', () => {
   const plane = (x, y) => 3 + 0.2 * x - 0.1 * y
   // points from (-20, -10) * 5 m: the grid covers -100 to 100 m east and -50 to 150 m north

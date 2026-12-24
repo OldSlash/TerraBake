@@ -271,8 +271,8 @@ the map before stays, out of focus, under the name of the look and a line that f
   a whole multiple of the file's spacing; 501 × 501 points for a 10 km box), starting at
   the terrain grid's first point, at heights sampled bilinearly from the file, each
   square split along its south-west to north-east diagonal; `heightAt` gives that
-  surface's height anywhere, `surfaceAt` the file's own surface (bilinear in its grid,
-  clamped at its edges).
+  surface's height anywhere, `distanceAlong` how far a line of sight goes until it meets it,
+  `surfaceAt` the file's own surface (bilinear in its grid, clamped at its edges).
 - Flat layers (land use, green, water, cliff bands, flat structures, trench openings,
   ghost tunnels) are cut along the squares and diagonals (`cutToGround`, each triangle
   clipped to every square it meets and then to each half of it) and every vertex takes
