@@ -3,10 +3,11 @@
 #
 # The rule: nothing that could oblige the owner to open code. Every crate the Windows builds
 # and the browser build use at run time must carry one of the allowed licences:
-# devkit/tests/licences.rs reads those of the baker, the reader and the browser build from the
-# lock files with `cargo metadata` and `cargo tree`, and tools/package-native.ps1 applies the
-# same list to the package it stages, the desktop client's and the browser's included. Copyleft licences, MPL-2.0 included, are not allowed. The
-# libraries in viewer/vendor/ are held to the same list.
+# devkit/tests/licences.rs reads those of the baker, the reader, the GLB export and the browser
+# build from the lock files with `cargo metadata` and `cargo tree`, and tools/package-native.ps1
+# applies the same list to the package it stages, the desktop client's and the browser's
+# included. Copyleft licences, MPL-2.0 included, are not allowed. The libraries in
+# viewer/vendor/ are held to the same list.
 
 allowed = [
     "MIT",

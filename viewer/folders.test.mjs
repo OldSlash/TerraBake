@@ -22,7 +22,7 @@ const PAGE = 'http://127.0.0.1:8000/viewer/index.html'
 
 test('other files left out', () => {
   const listing = readListing(listingPage('/data/baked/', ['.cache/', 'tokyo.NOTICE.txt', 'tokyo.city.parquet', 'tokyo.report.json', 'tokyo.terrain.parquet']))
-  assert.deepEqual(listing, { folders: [], maps: [{ name: 'tokyo', file: 'tokyo.city.parquet', terrain: true }], hasSet: false, hasTerrainTiles: true })
+  assert.deepEqual(listing, { folders: [], maps: [{ name: 'tokyo', file: 'tokyo.city.parquet', terrain: true }], glbs: [], hasSet: false, hasTerrainTiles: true })
 })
 
 test('one map with terrain', () => {
@@ -58,7 +58,7 @@ test('links that are not entries of the folder are dropped', () => {
     '<link href="style.city.parquet">',
     '<abbr href="abbr.city.parquet">'
   ].join('\n')
-  assert.deepEqual(readListing(html), { folders: [], maps: [], hasSet: false, hasTerrainTiles: false })
+  assert.deepEqual(readListing(html), { folders: [], maps: [], glbs: [], hasSet: false, hasTerrainTiles: false })
 })
 
 test('single-quoted, escaped and repeated links', () => {
@@ -216,4 +216,14 @@ test('one card per area, its tile set with it', async () => {
 test('the address of a map in a look', () => {
   assert.equal(mapAddress('/b/tokyo.city.parquet', true, null, 'natural'), '?file=/b/tokyo.city.parquet&terrain=1&style=natural')
   assert.equal(mapAddress('/b/set.json', false, '139', null), '?file=/b/set.json&strip=139')
+})
+
+test('a GLB goes with the card of its city file, or has one of its own', async () => {
+  const { areaCards, listEntries } = await import('./folders.js')
+  const listing = readListing(listingPage('/x/', ['tokyo.city.parquet', 'tokyo.glb', 'tokyo.glb.NOTICE.txt', 'tokyo-flat.glb', 'tokyo/', '.glb']))
+  assert.deepEqual(listing.glbs, [{ name: 'tokyo', file: 'tokyo.glb' }, { name: 'tokyo-flat', file: 'tokyo-flat.glb' }])
+  const { maps } = listEntries(listing, new Map([['tokyo', { terrain: false }]]))
+  assert.deepEqual(maps.map(m => [m.name, m.kind]), [['tokyo', 'file'], ['tokyo', 'set'], ['tokyo', 'glb'], ['tokyo-flat', 'glb']])
+  const [tokyo, flat, ...more] = areaCards(maps)
+  assert.deepEqual([tokyo.kind, tokyo.tiles.file, tokyo.glb.file, flat.kind, flat.file, more.length], ['file', 'tokyo/set.json', 'tokyo.glb', 'glb', 'tokyo-flat.glb', 0])
 })

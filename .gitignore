@@ -26,6 +26,7 @@ map-format-reference.md
 /target/
 /client/target/
 /reader/target/
+/glb/target/
 
 # Report pictures stay local: screenshots made for a report are kept on the owner's
 # machine, not in git; the reports themselves are text and numbers.

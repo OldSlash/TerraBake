@@ -38,8 +38,8 @@ export async function loadDefaultFolder () {
 
 /** The maps of a folder (`params.dir`, or the default one), from its server's listing: a card
  * per area, and the ways to other folders below them. `state` is told what is listed; `act`,
- * where the page opens a map itself: `rest(href)` when the pointer rests on a card, and
- * `open(href)` when a link to a map is pressed. */
+ * where the page opens a map itself: `rest(href)` when the pointer rests on a card, `open(href)`
+ * when a link to a map is pressed, and `files(files)` when some of this computer are chosen. */
 export async function showMaps (params, state, act = {}) {
   const root = document.documentElement
   $('counters').hidden = true
@@ -55,10 +55,12 @@ export async function showMaps (params, state, act = {}) {
       window.location.assign(link ? listAddress(link) : window.location.pathname)
     } }, input, el('button', { type: 'submit', text: 'Open' })),
     places,
-    el('p', { text: 'Or drop a city file onto the page.' }))
+    )
+  const chooser = el('input', { id: 'choose', type: 'file', multiple: true, hidden: true, accept: '.parquet,.glb', onchange: () => { if (chooser.files.length) act.files?.([...chooser.files]); chooser.value = '' } })
+  const own = el('button', { id: 'open-file', type: 'button', text: 'Open a file…', title: 'A map of this computer: a .city.parquet, with its .terrain.parquet, or a .glb. It can be dropped onto the page as well', onclick: () => chooser.click() })
   const server = params.still ? Promise.resolve(null) : bakeServerInfo()
   const looks = lookChoice()
-  page.replaceChildren(topBar('maps', server.then(Boolean)), el('main', {}, el('div', { class: 'maps-head' }, el('h1', { text: 'Maps' }), looks), entries, folders))
+  page.replaceChildren(topBar('maps', server.then(Boolean)), el('main', {}, el('div', { class: 'maps-head' }, el('h1', { text: 'Maps' }), act.files && own, looks), entries, folders, chooser))
   page.hidden = false
   try {
     const { folder, list } = await readFolder(params, link => { input.value = link })
@@ -73,7 +75,7 @@ export async function showMaps (params, state, act = {}) {
     folders.open = !cards.length
     if (!cards.length) entries.append(el('p', { id: 'empty' }, 'No maps in this folder yet. Bake one with ', el('code', { text: 'terrabake bake <area>' }), ', or open another folder.'))
     looks.addEventListener('change', () => shown.forEach(c => c.link()))
-    state.list = { folder, folders: list.folders, maps: list.maps.map(m => m.name), sets: list.maps.filter(m => m.kind === 'set').map(m => m.name) }
+    state.list = { folder, folders: list.folders, maps: list.maps.filter(m => m.kind !== 'glb').map(m => m.name), glbs: list.maps.filter(m => m.kind === 'glb').map(m => m.name), sets: list.maps.filter(m => m.kind === 'set').map(m => m.name) }
     state.state = 'list'
     root.dataset.state = 'list'
     showPictures(shown, folder, params, state).catch(error => console.warn(`no previews: ${error.message}`))
@@ -151,6 +153,8 @@ function lookChoice () {
 
 const REST_MS = 120 // the pointer rests on a card
 
+const KIND = { set: 'tile set', glb: 'GLB' } // what a map is told to be that is no city file
+
 const linkOf = (folder, map) => (map.kind === 'set' ? setFileLink(folder, map) : entryLink(folder, map.file))
 
 function showCard (card, folder, act) {
@@ -158,15 +162,17 @@ function showCard (card, folder, act) {
   const picture = el('div', { class: 'picture' })
   const title = el('a', { class: 'open', text: titleOf(card) })
   const place = el('p', { class: 'place' })
-  const facts = el('span', { class: 'facts', text: card.kind === 'set' ? 'tile set' : '' })
+  const facts = el('span', { class: 'facts', text: KIND[card.kind] ?? '' })
   const flat = card.terrain && el('a', { text: 'flat', title: 'Open without terrain' })
   const tiles = card.tiles && el('a', { text: 'tiles', title: 'Open the tile set of this area' })
-  const node = el('article', { class: 'card' }, picture, el('h2', {}, title), place, el('div', { class: 'line' }, facts, el('span', { class: 'ways' }, flat, tiles)))
+  const glb = card.glb && el('a', { text: 'GLB', title: 'Open the GLB of this area, one file that other 3D programs open too' })
+  const node = el('article', { class: 'card' }, picture, el('h2', {}, title), place, el('div', { class: 'line' }, facts, el('span', { class: 'ways' }, flat, tiles, glb)))
   const link = () => {
     const look = rememberedLook()
     title.href = mapAddress(file, card.terrain, card.strip, look)
     if (flat) flat.href = mapAddress(file, false, card.strip, look)
     if (tiles) tiles.href = mapAddress(linkOf(folder, card.tiles), card.tiles.terrain, null, look)
+    if (glb) glb.href = mapAddress(linkOf(folder, card.glb), false, null, look)
   }
   link()
   // the map begins to load when the pointer rests on its card, before it is pressed
@@ -175,9 +181,9 @@ function showCard (card, folder, act) {
     if (event.pointerType === 'mouse') resting = setTimeout(() => act.rest?.(title.href), REST_MS)
   })
   node.addEventListener('pointerleave', () => clearTimeout(resting))
-  for (const a of [title, flat, tiles].filter(Boolean)) {
+  for (const a of [title, flat, tiles, glb].filter(Boolean)) {
     a.addEventListener('click', event => {
-      carry(picture, a === tiles ? linkOf(folder, card.tiles) : file, card.strip)
+      carry(picture, a === tiles ? linkOf(folder, card.tiles) : a === glb ? linkOf(folder, card.glb) : file, card.strip)
       if (!act.open || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
       event.preventDefault()
       act.open(a.href)
@@ -195,7 +201,8 @@ const TRIES = 2 // before a map is left without a picture, until its file change
 
 const absolute = (link, strip) => new URL(link, window.location.href).href + (strip ? `#${strip}` : '')
 
-function store (mode, act) {
+/** Something done in the browser's own store, which holds the pictures of the cards. */
+export function store (mode, act) {
   return new Promise((resolve, reject) => {
     const open = indexedDB.open('terrabake', 1)
     open.onupgradeneeded = () => open.result.createObjectStore('pictures')
@@ -231,7 +238,7 @@ async function look (link, card) {
       return null
     }
   }
-  const beside = card.kind === 'set' ? null : link.replace(/\.city\.parquet$/, '')
+  const beside = card.kind !== 'file' ? null : link.replace(/\.city\.parquet$/, '')
   const [head, report, ground] = await Promise.all([
     ask(link, { method: 'HEAD' }),
     beside && ask(`${beside}.report.json`),
@@ -268,7 +275,7 @@ async function showPictures (shown, folder, params, state) {
     if (name) item.title.textContent = name
     item.place.textContent = more.join(', ')
     const [w, s, e, n] = facts?.extent_m || []
-    item.facts.textContent = [e > w && `${kilometres(e - w)} × ${kilometres(n - s)} km`, known.length && sizeText(known.length), card.kind === 'set' && 'tile set'].filter(Boolean).join('  ·  ')
+    item.facts.textContent = [e > w && `${kilometres(e - w)} × ${kilometres(n - s)} km`, known.length && sizeText(known.length), KIND[card.kind]].filter(Boolean).join('  ·  ')
     if (old?.blob) setPicture(item.picture, old.blob)
     const fresh = old?.stamp === known.stamp
     if (fresh && old.blob) told.kept++
@@ -326,7 +333,7 @@ async function cameraOf ({ card, file, name = card.name }, facts, views) {
     const { lon, lat, distance, heading, tilt } = view.cam
     return [lon, lat, Math.max(1100, 1.8 * distance), heading, Math.min(66, Math.max(56, tilt))]
   }
-  if (card.kind === 'set') return null
+  if (card.kind !== 'file') return null
   const { header } = openCity(await (await fetch(file)).arrayBuffer())
   const [w, s, e, n] = header.extent_m
   const [lon, lat] = inverseOf(header.system)((w + e) / 2, (s + n) / 2)
@@ -391,7 +398,7 @@ export function mapBackdrop (params, name = params.file) {
   let opened = null
   try { opened = JSON.parse(sessionStorage.getItem(OPENING)) } catch { /* none */ }
   if (opened?.file !== key) opened = null
-  const bare = decodeURIComponent(String(name || '').split('/').filter(part => part && part !== 'set.json').at(-1) || '').replace(/\.city\.parquet$/, '')
+  const bare = decodeURIComponent(String(name || '').split('/').filter(part => part && part !== 'set.json').at(-1) || '').replace(/(\.city\.parquet|\.glb)$/i, '')
   const title = opened?.title || titleOf({ name: bare, strip: params.strip })
   const line = el('i')
   const text = el('span', { text: 'Opening the map…' })
@@ -403,8 +410,8 @@ export function mapBackdrop (params, name = params.file) {
   }
   if (opened) place(opened.picture)
   else if (key && globalThis.indexedDB) {
-    // a tile set has the picture of the joined file beside its folder
-    const beside = key.replace(/\/set\.json$/, '.city.parquet')
+    // a tile set has the picture of the joined file beside its folder, a GLB that of the city file beside it
+    const beside = key.replace(/(\/set\.json|\.glb)$/, '.city.parquet')
     Promise.all([kept(key), kept(beside)]).then(found => {
       const old = found.find(p => p?.blob)
       if (old && node.isConnected) place(URL.createObjectURL(old.blob))

@@ -1,0 +1,389 @@
+//! All roads and rails of a map as one net: their vertices, edges and heights one line after
+//! another, as the joints of the lines are worked out from them.
+//!
+//! What is decided from it is decided as the viewer does it, so the arithmetic is written in the
+//! viewer's order and gives the same bits.
+use crate::{
+    City,
+    drape::Ground,
+    lines::{self, End},
+    rules::{self, span},
+};
+use std::{collections::HashMap, ops::Range};
+
+/// A place or a way in the plane: east, north.
+pub(crate) type P = [f64; 2];
+
+/// The length of a way, to the last bit as the viewer's `Math.hypot` gives it.
+pub(crate) fn hypot(x: f64, y: f64) -> f64 {
+    let (x, y) = (x.abs(), y.abs());
+    let most = x.max(y);
+    if most == 0. {
+        return 0.;
+    }
+    let (p, q) = (x / most, y / most);
+    (p * p + q * q).sqrt() * most
+}
+
+/// `t` of the way from `a` to `b`.
+pub(crate) fn between(a: f64, b: f64, t: f64) -> f64 {
+    a + t * (b - a)
+}
+
+/// The place `t` of the way from `a` to `b`.
+pub(crate) fn midway(a: P, b: P, t: f64) -> P {
+    [between(a[0], b[0], t), between(a[1], b[1], t)]
+}
+
+/// To the nearest whole number, halves upward.
+pub(crate) fn round(v: f64) -> f64 {
+    let down = v.floor();
+    if v - down >= 0.5 { down + 1. } else { down }
+}
+
+/// What holds of an edge: whether it lies in a tunnel, on a bridge, indoors or under a cover, its
+/// level (the one farthest from 0) and its width in metres (0: that of its class).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct State {
+    pub tunnel: bool,
+    pub bridge: bool,
+    pub enclosed: bool,
+    pub order: i32,
+    pub width: f64,
+    /// On which sides the deck goes on beyond the edge (`road_room`): 1 on the left, 2 on the
+    /// right, and 4 or 8 more where a walk or rails lie there, a step above the carriageway.
+    pub joined: u8,
+}
+impl State {
+    /// Whether the plain look leaves it out: tunnels, and what is indoors or covered.
+    pub fn hidden(&self) -> bool {
+        self.tunnel || self.enclosed
+    }
+}
+
+/// How an edge lies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Ground,
+    Raised,
+    Sunken,
+}
+
+/// Of the edge between two heights over the ground.
+pub fn mode_of(a: f64, b: f64) -> Mode {
+    if a < -1e-6 || b < -1e-6 {
+        Mode::Sunken
+    } else if a > 1e-6 || b > 1e-6 {
+        Mode::Raised
+    } else {
+        Mode::Ground
+    }
+}
+
+/// The states of the edges between `count` vertices by the spans of their line.
+pub(crate) fn states(spans: &[i32], count: usize) -> Vec<State> {
+    let mut out = vec![State::default(); count.saturating_sub(1)];
+    for &[kind, value, first, last] in spans.as_chunks::<{ span::FIELDS }>().0 {
+        let first = usize::try_from(first).unwrap_or(0);
+        let last = usize::try_from(last).unwrap_or(0).min(out.len());
+        for edge in out.iter_mut().take(last).skip(first) {
+            match kind {
+                span::BRIDGE => edge.bridge = true,
+                span::TUNNEL => edge.tunnel = true,
+                span::ORDER if value.abs() > edge.order.abs() => edge.order = value,
+                span::WIDTH => edge.width = f64::from(value) / 10.,
+                span::INDOOR | span::COVERED => edge.enclosed = true,
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// Half the width of an edge in metres: what the file states, else that of its class, halved again
+/// for a one-way road (a class's width is that of both directions).
+pub fn half_width(width: f64, state: &State, oneway: bool) -> f64 {
+    if state.width > 0. {
+        return state.width / 2.;
+    }
+    (if oneway { width / 2. } else { width }) / 2.
+}
+
+/// A road or rail line of the net.
+#[derive(Clone, Debug)]
+pub struct Line {
+    pub kind: i16,
+    pub class: u8,
+    pub way: rules::Way,
+    pub oneway: bool,
+    pub parts: Range<usize>,
+    pub vertices: Range<usize>,
+    pub(crate) spans: Vec<i32>,
+    /// It has no heights: all of it lies on the ground.
+    pub flat: bool,
+    anchorless: bool,
+}
+impl Line {
+    pub fn rail(&self) -> bool {
+        self.kind == rules::RAIL_KIND
+    }
+    /// Half the width of one of its edges in metres.
+    pub fn half(&self, state: &State) -> f64 {
+        half_width(self.way.width, state, self.oneway)
+    }
+}
+
+/// One part of a line: its vertices, and its ends.
+#[derive(Clone, Debug)]
+pub struct Part {
+    pub vertices: Range<usize>,
+    /// Whether a tunnel may go on beyond its first and its last vertex.
+    pub open: [bool; 2],
+    pub(crate) ends: [End; 2],
+}
+impl Part {
+    pub fn first(&self) -> usize {
+        self.vertices.start
+    }
+    pub fn last(&self) -> usize {
+        self.vertices.end - 1
+    }
+    /// Whether the line was cut at its first or its last vertex, so that it does not end there.
+    pub fn cut(&self, end: usize) -> bool {
+        self.ends[end].cut
+    }
+}
+
+/// The lines of a map. A line, a part and a vertex are known by their numbers in these lists; an
+/// edge has the number of the vertex before it.
+#[derive(Clone, Debug)]
+pub struct Net {
+    /// A unit of `units` in metres.
+    pub unit: f64,
+    pub lines: Vec<Line>,
+    pub parts: Vec<Part>,
+    /// The vertices in units from the origin of the map, and in metres.
+    pub units: Vec<P>,
+    pub places: Vec<P>,
+    /// Over the ground, in decimetres as the file has them, and in metres.
+    pub(crate) zs: Vec<f64>,
+    pub heights: Vec<f64>,
+    /// Of every edge; after the last vertex of a line there is none, and nothing holds of it.
+    pub edges: Vec<State>,
+    /// What `road_room` changed.
+    pub(crate) before: Before,
+}
+
+/// What of the net was otherwise before every road got the width it has room for: of a line the
+/// states of its edges, of a vertex its place in units.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Before {
+    pub edges: HashMap<usize, Vec<State>>,
+    pub units: HashMap<usize, P>,
+}
+
+impl Net {
+    /// The net of a map as its file has it.
+    pub fn new(city: &City) -> Net {
+        let mut net = Net {
+            unit: city.unit,
+            lines: vec![],
+            parts: vec![],
+            units: vec![],
+            places: vec![],
+            zs: vec![],
+            heights: vec![],
+            edges: vec![],
+            before: Before::default(),
+        };
+        for line in lines::lines(city) {
+            let first = net.units.len();
+            let part = net.parts.len();
+            for (own, track) in line.row.parts.iter().zip(&line.tracks) {
+                let from = net.units.len();
+                for (q, z) in own.pts.iter().zip(&track.zs) {
+                    net.vertex(city.units(*q), f64::from(*z));
+                }
+                net.parts.push(Part {
+                    vertices: from..net.units.len(),
+                    open: track.open,
+                    ends: track.ends,
+                });
+            }
+            let road = line.row.road.as_ref();
+            let spans = road.map_or_else(Vec::new, |road| road.spans.clone());
+            net.edges.extend(states(&spans, net.units.len() - first));
+            net.edges.resize(net.units.len(), State::default());
+            net.lines.push(Line {
+                kind: line.row.kind,
+                class: road.map_or(0, |road| road.class),
+                way: line.way,
+                oneway: road.is_some_and(|road| road.oneway),
+                parts: part..net.parts.len(),
+                vertices: first..net.units.len(),
+                spans,
+                flat: line.row.zs.len() != net.units.len() - first,
+                anchorless: line.anchorless,
+            });
+        }
+        net
+    }
+
+    /// Adds a vertex at a place in units and a height in decimetres; its edge is still to come.
+    pub(crate) fn vertex(&mut self, at: P, z: f64) {
+        self.units.push(at);
+        self.places.push(at.map(|v| v * self.unit));
+        self.zs.push(z);
+        self.heights.push(z / 10.);
+    }
+
+    /// The number of the line before or after which no edge goes on is the last of the line.
+    pub(crate) fn edge(&self, line: usize, edge: usize) -> Option<&State> {
+        let Range { start, end } = self.lines[line].vertices;
+        (start..end - 1).contains(&edge).then(|| &self.edges[edge])
+    }
+
+    /// The vertices that were moved to the middle of the room their road has, in order, and where they
+    /// lay before, in units.
+    pub fn moved(&self) -> Vec<(usize, P)> {
+        let mut out: Vec<_> = self.before.units.iter().map(|(v, at)| (*v, *at)).collect();
+        out.sort_by_key(|(v, _)| *v);
+        out
+    }
+
+    /// How an edge lies.
+    pub fn mode(&self, edge: usize) -> Mode {
+        mode_of(self.heights[edge], self.heights[edge + 1])
+    }
+
+    /// How long a line is in metres from one of its vertices to another one.
+    pub(crate) fn length(&self, from: usize, to: usize) -> f64 {
+        (from..to).fold(0., |sum, v| {
+            let [a, b] = [self.places[v], self.places[v + 1]];
+            sum + hypot(b[0] - a[0], b[1] - a[1])
+        })
+    }
+
+    /// The height of the ground's line under every vertex of a line, in metres: it is tied to the
+    /// ground where its height is 0, at the mouths of tunnels and at its ends, and between two such
+    /// places it goes straight from the one height to the other. At an end cut off the ground the
+    /// place beyond the cut counts, which the file names. `held`: vertices whose height is known,
+    /// since they lie on another line.
+    pub fn bases(&self, line: usize, ground: &Ground, held: &[(usize, f64)]) -> Vec<f64> {
+        let own = &self.lines[line];
+        let mut out = Vec::with_capacity(own.vertices.len());
+        for part in &self.parts[own.parts.clone()] {
+            self.part_bases(own, part, ground, held, &mut out);
+        }
+        out
+    }
+
+    fn part_bases(
+        &self,
+        line: &Line,
+        part: &Part,
+        ground: &Ground,
+        held: &[(usize, f64)],
+        out: &mut Vec<f64>,
+    ) {
+        /// A tie: metres along the part, the height, and the vertex that lies there.
+        type Tie = (f64, f64, Option<usize>);
+        let (a, n) = (part.vertices.start, part.vertices.len());
+        if n == 0 {
+            return;
+        }
+        if ground.flat() {
+            out.resize(out.len() + n, 0.);
+            return;
+        }
+        let last = n - 1;
+        let mut along = vec![0.; n];
+        for i in 1..n {
+            let [p, q] = [self.units[a + i - 1], self.units[a + i]];
+            let way = [(q[0] - p[0]) * self.unit, (q[1] - p[1]) * self.unit];
+            along[i] = along[i - 1] + hypot(way[0], way[1]);
+        }
+        let tunnel = |i: usize| i < last && self.edges[a + i].tunnel;
+        let tie = |i: usize| -> Tie { (along[i], ground.surface_at(self.places[a + i]), Some(i)) };
+        let beyond = |side: usize| -> Option<Tie> {
+            let (away, place) = part.ends[side].beyond.filter(|b| b.0 >= 0)?;
+            let own = self.units[a + if side == 0 { 0 } else { last }];
+            let away = away as f64 / 100.;
+            let at = if side == 0 { -away } else { along[last] + away };
+            let place = [0, 1].map(|k| (own[k] + place[k] as f64) * self.unit);
+            Some((at, ground.anchor_height(place)?, None))
+        };
+        let known = |i: usize| held.iter().find(|(v, _)| *v == a + i).map(|(_, h)| *h);
+        let mut ties: Vec<Tie> = Vec::new();
+        ties.extend(beyond(0));
+        let before = ties.len();
+        let mut ruled = vec![false; n];
+        for (i, ruled) in ruled.iter_mut().enumerate() {
+            let (before, after) = (i > 0 && tunnel(i - 1), tunnel(i));
+            let inside = i > 0 && i < last;
+            let aloft = (i == 0 && part.ends[0].aloft) || (i == last && part.ends[1].aloft);
+            *ruled = self.zs[a + i] == 0.
+                || (inside && before != after)
+                || (!inside && !before && !after && !aloft);
+            if *ruled {
+                let (at, ..) = tie(i);
+                ties.push(known(i).map_or_else(|| tie(i), |h| (at, h, Some(i))));
+            }
+        }
+        let some = ties.len() > before;
+        for &(v, h) in held {
+            if part.vertices.contains(&v) && !ruled[v - a] {
+                ties.push((along[v - a], h, Some(v - a)));
+            }
+        }
+        if line.anchorless && !some {
+            for (side, i) in [0, last].into_iter().enumerate() {
+                if !part.cut(side) && (side == 0 || last > 0) {
+                    ties.push(tie(i));
+                }
+            }
+        }
+        ties.extend(beyond(1));
+        ties.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if ties.is_empty() {
+            ties.push(tie(0));
+            if last > 0 {
+                ties.push(tie(last));
+            }
+        }
+        out.extend((0..n).map(|i| {
+            let k = ties.partition_point(|tie| tie.0 <= along[i]);
+            if k == 0 {
+                return ties[0].1;
+            }
+            let (from, below, vertex) = ties[k - 1];
+            let Some(&(to, above, _)) = ties.get(k) else {
+                return below;
+            };
+            if vertex == Some(i) {
+                return below;
+            }
+            let long = to - from;
+            let t = if long > 0. {
+                (along[i] - from) / long
+            } else {
+                0.
+            };
+            below + t * (above - below)
+        }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lengths_and_rounding() {
+        // values of the viewer's `Math.hypot` and `Math.round`
+        assert_eq!(hypot(3., -4.), 5.);
+        assert_eq!(hypot(0., 0.), 0.);
+        assert_eq!(hypot(3.1, 0.7), 3.1780497164141406);
+        assert_eq!([2.5, -2.5, 0.4, -0.6].map(round), [3., -2., 0., -1.]);
+    }
+}

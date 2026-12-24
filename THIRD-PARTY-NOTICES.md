@@ -2,19 +2,19 @@
 
 The project is built from Rust crates and a few native libraries. `licences.toml` holds the
 allowed licences and the library files the package holds beside the crates; a test of
-`devkit` checks the licence of every crate the Windows builds of the baker and the reader and
-the browser build of the baker use at run time against it, and the staging script applies the same list to every package
-it stages.
+`devkit` checks the licence of every crate the Windows builds of the baker, the reader and the
+GLB export and the browser build of the baker use at run time against it, and the staging script
+applies the same list to every package it stages.
 
 ## Native package
 
 The Rust build locks dependencies in `Cargo.lock` (and `reader/Cargo.lock`,
-`client/Cargo.lock` for the reader and the desktop client). The Windows staging script
-writes their versions, licence expressions and repository links to
-`licenses/crates.json` and copies their available licence and notice files
-beside it. The baker's geometry runs on the crates `geo` and `i_overlay`, under MIT or
-Apache-2.0, listed there with the other crates. The Windows package also includes the
-shared DuckDB 2.0.1 library from the [official release](https://github.com/duckdb/duckdb/releases/tag/v2.0.1)
+`client/Cargo.lock` and `glb/Cargo.lock` for the reader, the desktop client and the GLB
+export). The Windows staging script writes their versions, licence expressions and repository
+links to `licenses/crates.json` and copies their available licence and notice files beside it.
+The baker's geometry runs on the crates `geo` and `i_overlay`, under MIT or Apache-2.0, listed
+there with the other crates. The Windows package also includes the shared DuckDB 2.0.1 library
+from the [official release](https://github.com/duckdb/duckdb/releases/tag/v2.0.1)
 and its MIT licence in `licenses/DUCKDB-LICENSE.txt`. The third-party code compiled into
 that library was read in DuckDB's source at tag `v2.0.1`: the `third_party/` folders the core
 builds, the code of the five extensions the Windows release links in (`core_functions`,
@@ -61,4 +61,4 @@ Copied into `viewer/vendor/`, each folder with the library's own licence file an
 |---|---|---|---|
 | hyparquet | 1.33.1 | MIT | reading the city file (Parquet) in the browser and under Node |
 | fzstd | 0.1.1 | MIT | zstd pages of the city file |
-| three | 0.187.0 | MIT | drawing the city in the browser, and its map controls |
+| three | 0.187.0 | MIT | drawing the city in the browser, its map controls, and opening a GLB |

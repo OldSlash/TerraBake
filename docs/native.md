@@ -75,9 +75,10 @@ manifest under `runtime/licenses`. The viewer decompresses them locally.
 
 ### The release archives
 
-A release is three ZIP archives and their digests in `releases/`:
+A release is four ZIP archives and their digests in `releases/`:
 `terrabake-Windows-x64.zip` (the baker), `terrabake-reader-Windows-x64.zip` (the reader
-alone) and `desktop/TerraBake-Windows-x64.zip` (the desktop client), with `SHA256SUMS.txt`. The
+alone), `terrabake-glb-Windows-x64.zip` (the GLB export) and `desktop/TerraBake-Windows-x64.zip`
+(the desktop client), with `SHA256SUMS.txt`. The
 desktop script refuses a folder or archive that exists, and `tools/package-native.ps1` copies
 into its folder whatever that folder holds, so start from a `releases/` without these names,
 after the client's `cargo fetch` and the base map above. Build the desktop client before the
@@ -91,18 +92,20 @@ cargo build --manifest-path client/Cargo.toml --target-dir target --locked --rel
 rustc --edition=2024 -O -C target-feature=+crt-static client/launcher.rs -o target/release/launcher.exe
 cargo build --workspace --locked --release
 cargo build --locked --release --manifest-path reader/Cargo.toml
+cargo build --locked --release --manifest-path glb/Cargo.toml
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\package-native.ps1 -Output releases/terrabake-Windows-x64
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\package-native.ps1 -Reader -Output releases/terrabake-reader-Windows-x64
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\package-native.ps1 -Glb -Output releases/terrabake-glb-Windows-x64
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\package-desktop.ps1
 ```
 
-The desktop script packs its own archive. Pack the other two folders the way it does, with
+The desktop script packs its own archive. Pack the other three folders the way it does, with
 forward slashes in the entry names: Windows PowerShell 5.1 runs on .NET Framework, whose
 `ZipFile` writes backslashes unless its `UseBackslash` switch is off, and the switch is read
 once per process, so each folder is packed in a fresh process:
 
 ```powershell
-foreach ($name in "terrabake-Windows-x64", "terrabake-reader-Windows-x64") {
+foreach ($name in "terrabake-Windows-x64", "terrabake-reader-Windows-x64", "terrabake-glb-Windows-x64") {
     powershell.exe -NoProfile -Command {
         param($folder)
         [AppContext]::SetSwitch("Switch.System.IO.Compression.ZipFile.UseBackslash", $false)
@@ -117,7 +120,7 @@ Then write the digests, one line `<sha256>  <archive>` per archive, in lower cas
 `\n` line ends:
 
 ```powershell
-$sums = foreach ($zip in "terrabake-Windows-x64.zip", "terrabake-reader-Windows-x64.zip", "desktop/TerraBake-Windows-x64.zip") {
+$sums = foreach ($zip in "terrabake-Windows-x64.zip", "terrabake-reader-Windows-x64.zip", "terrabake-glb-Windows-x64.zip", "desktop/TerraBake-Windows-x64.zip") {
     "{0}  {1}" -f (Get-FileHash -Algorithm SHA256 -LiteralPath "releases/$zip").Hash.ToLowerInvariant(), $zip
 }
 [IO.File]::WriteAllText("$PWD/releases/SHA256SUMS.txt", ($sums -join "`n") + "`n")

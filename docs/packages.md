@@ -5,9 +5,10 @@ functions, and where a new command, layer, field, output or fetched type goes.
 
 The root crate `terrabake-native` builds the program `terrabake` and the plugin
 `terrabake_native.dll`; `devkit/` is the developer kit of the same workspace; `reader/`
-(`terrabake-reader`) and `client/` (`terrabake-client`) are crates of their own, with their
-own lock files and build folders. The baker depends on the reader, never the reverse; the
-client depends on the baker; nothing depends on `devkit`.
+(`terrabake-reader`), `client/` (`terrabake-client`) and `glb/` (`terrabake-glb`) are crates of
+their own, with their own lock files and build folders. The baker and the GLB export depend on
+the reader, never the reverse; the client depends on the baker; nothing depends on `devkit` or
+on the GLB export.
 
 ## `terrabake-reader`: the city file format, read
 
@@ -213,6 +214,27 @@ client depends on the baker; nothing depends on `devkit`.
 ## `terrabake-client`: the desktop client
 
 The window of `TerraBake.exe` around the panel of the baker ([native.md](native.md)).
+
+## `terrabake-glb`: the GLB export
+
+- Responsibility: a city file and its terrain file made into a GLB that shows what the viewer's
+  plain look shows ([glb.md](glb.md)); the program `terrabake-glb` and the library
+  `terrabake_glb.dll`.
+- Depends on: `terrabake-reader`, the Arrow crate `arrow-array` for the terrain file's columns,
+  `serde_json`; no DuckDB, no network, no thread pool. It takes in one source file of the baker by
+  its path, `native/math.rs`, for the longitude and latitude of the map's middle.
+- Must not depend on: the crate of the baker, the viewer. The widths, heights and colours of the plain look
+  stand in both the viewer and this crate; a test holds the two equal.
+- Modules: `city` (both files read and checked against each other, places counted from the middle
+  of the map), `drape` (the height of the ground), `rules` (the plain look's widths, heights,
+  colours and drawing order), `outline` (an outline cut into triangles), `ground` (the one ground
+  surface, cut in the drawing order), `lines` (roads and rail as ribbons), `decks` (bridges,
+  ramps, piers, trenches, portals), `buildings`, `walls`, `structures`, `trees` (what stands),
+  `mesh` (the triangles a layer gives, by squares of 2 000 m), `meta` (counts, place, credits,
+  notices), `write` (the GLB), `jobs` and `abi` (the C interface of `terrabake_glb.dll`,
+  [terrabake_glb.h](../glb/terrabake_glb.h)).
+- Public functions: `export(city, terrain, options, cancel)` gives an `Export` (the bytes, the
+  report, the notices); `Options` (`small`, `trees`, `threads`) and `Cancel`.
 
 ## Extension points
 

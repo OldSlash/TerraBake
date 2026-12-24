@@ -1,8 +1,8 @@
-//! Every crate the Windows builds of the baker and the reader and the browser build of the baker
-//! use at run time carries a licence of the project's list (`licences.toml`). The crates are read from the lock files
-//! offline: `cargo tree` gives the runtime crates (normal edges, no procedural macros) and
-//! `cargo metadata` their licences, as `tools/package-native.ps1` reads them when it stages a
-//! package.
+//! Every crate the Windows builds of the baker, the reader and the GLB export and the browser
+//! build of the baker use at run time carries a licence of the project's list (`licences.toml`).
+//! The crates are read from the lock files offline: `cargo tree` gives the runtime crates (normal
+//! edges, no procedural macros) and `cargo metadata` their licences, as
+//! `tools/package-native.ps1` reads them when it stages a package.
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 use std::{
@@ -203,7 +203,8 @@ fn browser_manifest(folder: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// The runtime crates of the baker, of the reader and of the browser build pass.
+/// The runtime crates of the baker, of the reader, of the GLB export and of the browser build
+/// pass.
 #[test]
 fn runtime_crates_have_allowed_licences() -> Result<()> {
     let allowed = allowed()?;
@@ -211,6 +212,7 @@ fn runtime_crates_have_allowed_licences() -> Result<()> {
     let builds = [
         (repo().join("Cargo.toml"), WINDOWS),
         (repo().join("reader/Cargo.toml"), WINDOWS),
+        (repo().join("glb/Cargo.toml"), WINDOWS),
         (browser_manifest(tmp.path())?, BROWSER),
     ];
     let mut found = vec![];
@@ -227,8 +229,8 @@ fn runtime_crates_have_allowed_licences() -> Result<()> {
         found.push(check.crates.into_iter().collect::<BTreeMap<_, _>>());
     }
     // the browser build has crates of its own, and none of the native network
-    let [baker, _, browser] = &found[..] else {
-        bail!("three builds")
+    let [baker, _, _, browser] = &found[..] else {
+        bail!("four builds")
     };
     assert!(browser.keys().any(|k| !baker.contains_key(k)));
     assert!(!browser.keys().any(|(name, _)| name == "reqwest"));

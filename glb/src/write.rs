@@ -1,0 +1,752 @@
+//! The layers as one glTF 2.0 binary file: a node per layer, below it a node and a mesh per
+//! square, a primitive per paint, and copies as nodes that share a mesh.
+use crate::{
+    Cancel, Layer, in_order,
+    mesh::{Copies, Mesh, Paint, Patch, SQUARE_M, Square, WHITE, square_of},
+};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Map, Value, json};
+use std::{
+    collections::BTreeMap,
+    ops::Range,
+    sync::{Arc, Mutex},
+};
+
+/// What a GLB can hold: its length stands in 32 bits.
+pub const LIMIT: u64 = u32::MAX as u64;
+
+const FLOAT: u32 = 5126;
+const SHORT: u32 = 5122;
+const BYTE: u32 = 5121;
+const INDEX: u32 = 5123;
+
+/// How the file is written.
+pub struct Form<'a> {
+    /// The unit of the city file in metres, for places in 16-bit whole numbers of a part of it;
+    /// `None` for 32-bit floats.
+    pub small: Option<f64>,
+    pub threads: usize,
+    /// The most bytes the file may have.
+    pub limit: u64,
+    /// Files to lie in it as they are, before all else: the views 0, 1 and so on.
+    pub within: &'a [&'a [u8]],
+    pub cancel: &'a Cancel,
+}
+
+/// A written file and how much is in it.
+#[derive(Debug)]
+pub struct Written {
+    pub bytes: Vec<u8>,
+    pub vertices: u64,
+    pub triangles: u64,
+}
+
+/// Write layers, each with the `extras` of its node, under an `asset` entry.
+pub fn glb(asset: &Value, layers: Vec<(Layer, Value)>, form: &Form) -> Result<Written> {
+    let mut file = File::default();
+    for bytes in form.within {
+        file.hold(bytes);
+    }
+    let mut pieces = vec![];
+    let mut copies = vec![];
+    for (n, (layer, extras)) in layers.into_iter().enumerate() {
+        file.layers.push((layer.name, extras));
+        gather(n, layer.patches, &mut pieces);
+        copies.push(layer.copies);
+    }
+    file.materials(&pieces, &copies);
+    let mut squares = squares(&pieces);
+    if let Some(unit) = form.small {
+        let bounds = in_order(&squares, form.threads, form.cancel, |s| {
+            let all = pieces[s.pieces.clone()].iter().map(Piece::bounds);
+            Ok(all.fold(Bounds::NONE, |a, b| a.with(b.low).with(b.high)))
+        })?;
+        frame(&mut squares, &bounds, unit);
+    }
+    let frames: Vec<Option<Frame>> = squares
+        .iter()
+        .flat_map(|s| s.pieces.clone().map(|_| s.frame))
+        .collect();
+    let work: Vec<_> = pieces
+        .into_iter()
+        .zip(&frames)
+        .map(|(p, frame)| (Mutex::new(Some(p)), frame))
+        .collect();
+    let packed = in_order(&work, form.threads, form.cancel, |(piece, frame)| {
+        // The triangles as the layer gave them are let go as soon as they are packed.
+        let piece = piece.lock().expect("taken once").take();
+        let piece = piece.context("a piece packed twice")?;
+        Ok(pack(&piece, frame.as_ref()))
+    })?;
+    drop(work);
+    let mut order = packed.into_iter();
+    for (n, copies) in copies.iter().enumerate() {
+        let of_layer = squares.iter().filter(|s| s.layer == n);
+        file.layer(n, of_layer, &mut order, copies)?;
+    }
+    form.cancel.check()?;
+    file.finish(asset, form)
+}
+
+/// The triangles of one layer, square and paint.
+struct Piece {
+    layer: usize,
+    square: Square,
+    paint: Paint,
+    /// Whether its vertices have colours of their own; its paint is white then.
+    shaded: bool,
+    patches: Vec<Patch>,
+}
+
+impl Piece {
+    fn bounds(&self) -> Bounds {
+        let places = self.patches.iter().flat_map(|p| &p.mesh.places);
+        places.fold(Bounds::NONE, |b, p| b.with(*p))
+    }
+}
+
+/// The paint of a mesh as the file gives it.
+fn paint_of(paint: Paint, mesh: &Mesh) -> (Paint, bool) {
+    match mesh.shades {
+        Some(_) => (
+            Paint {
+                colour: WHITE,
+                ..paint
+            },
+            true,
+        ),
+        None => (paint, false),
+    }
+}
+
+/// Put the patches of one square and paint together, by square (south to north, then west to
+/// east) and paint.
+fn gather(layer: usize, patches: Vec<Patch>, out: &mut Vec<Piece>) {
+    let mut all: BTreeMap<_, Vec<Patch>> = BTreeMap::new();
+    for patch in patches {
+        if patch.mesh.triangles.is_empty() {
+            continue;
+        }
+        let [i, j] = patch.square;
+        let paint = paint_of(patch.paint, &patch.mesh);
+        all.entry((j, i, paint)).or_default().push(patch);
+    }
+    let pieces = all
+        .into_iter()
+        .map(|((j, i, (paint, shaded)), patches)| Piece {
+            layer,
+            square: [i, j],
+            paint,
+            shaded,
+            patches,
+        });
+    out.extend(pieces);
+}
+
+/// The lowest and the highest of every coordinate.
+#[derive(Clone, Copy, Debug)]
+struct Bounds {
+    low: [f64; 3],
+    high: [f64; 3],
+}
+
+impl Bounds {
+    const NONE: Bounds = Bounds {
+        low: [f64::INFINITY; 3],
+        high: [f64::NEG_INFINITY; 3],
+    };
+
+    fn with(self, p: [f64; 3]) -> Bounds {
+        Bounds {
+            low: [0, 1, 2].map(|k| self.low[k].min(p[k])),
+            high: [0, 1, 2].map(|k| self.high[k].max(p[k])),
+        }
+    }
+}
+
+/// How whole numbers become metres: `middle + number * step`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Frame {
+    middle: [f64; 3],
+    step: [f64; 3],
+}
+
+/// The pieces of one layer in one square: a node with a mesh.
+struct Group {
+    layer: usize,
+    square: Square,
+    pieces: Range<usize>,
+    /// `None`: places in metres.
+    frame: Option<Frame>,
+}
+
+/// The largest whole number a place is written as.
+const MOST: f64 = 32767.;
+
+fn squares(pieces: &[Piece]) -> Vec<Group> {
+    let mut out: Vec<Group> = vec![];
+    for (n, piece) in pieces.iter().enumerate() {
+        match out.last_mut() {
+            Some(g) if (g.layer, g.square) == (piece.layer, piece.square) => g.pieces.end = n + 1,
+            _ => out.push(Group {
+                layer: piece.layer,
+                square: piece.square,
+                pieces: n..n + 1,
+                frame: None,
+            }),
+        }
+    }
+    out
+}
+
+/// Give every square whose places fit into 16-bit whole numbers a middle and steps.
+fn frame(squares: &mut [Group], bounds: &[Bounds], unit: f64) {
+    // Whole parts of the file's unit, so that nothing the file holds is rounded, and as many of
+    // them as leave half a square of room on every side for what reaches out of its own.
+    let parts = (MOST * unit / (0.75 * SQUARE_M)).floor().max(1.);
+    let step = unit / parts;
+    // One step of heights for the whole file, so that what meets at a square's border and what
+    // stands on the ground keep the same height: a tenth of a unit, or as much more as the
+    // square with the most relief needs.
+    let relief = bounds
+        .iter()
+        .map(|b| b.high[1] - b.low[1])
+        .fold(0., f64::max);
+    let mut rise = unit / 10.;
+    while relief > 2. * (MOST - 1.) * rise {
+        rise *= 2.;
+    }
+    for (group, Bounds { low, high }) in squares.iter_mut().zip(bounds) {
+        let [i, j] = group.square.map(|v| (f64::from(v) + 0.5) * SQUARE_M);
+        let height = (((low[1] + high[1]) / 2.) / rise).round() * rise;
+        let frame = Frame {
+            middle: [i, height, -j],
+            step: [step, rise, step],
+        };
+        // What reaches too far out of its square stays in metres.
+        let fits = [low, high]
+            .iter()
+            .all(|p| (0..3).all(|k| ((p[k] - frame.middle[k]) / frame.step[k]).abs() < MOST));
+        group.frame = fits.then_some(frame);
+    }
+}
+
+/// A piece as it goes into the file: every vertex once.
+struct Packed {
+    paint: Paint,
+    /// The bits of three 32-bit floats, or three whole numbers.
+    places: Vec<[u32; 3]>,
+    whole: bool,
+    bounds: Bounds,
+    colours: Option<Vec<[u8; 3]>>,
+    triangles: Vec<[u32; 3]>,
+}
+
+/// The most vertices of a primitive: the largest number of 16 bits names none. Many primitives
+/// of so many vertices are smaller than one with numbers of 32 bits.
+const VERTICES: usize = u16::MAX as usize;
+
+/// The triangles of a piece in as few primitives as hold them.
+fn pack(piece: &Piece, frame: Option<&Frame>) -> Vec<Packed> {
+    let empty = || Packed {
+        paint: piece.paint,
+        places: vec![],
+        whole: frame.is_some(),
+        bounds: Bounds::NONE,
+        colours: piece.shaded.then(Vec::new),
+        triangles: vec![],
+    };
+    let vertices = piece.patches.iter().map(|p| p.mesh.places.len()).sum();
+    let mut seen = Seen::new(VERTICES.min(vertices));
+    let mut out = vec![];
+    let mut part = empty();
+    for patch in &piece.patches {
+        let mesh = &patch.mesh;
+        let mut numbers = vec![NONE; mesh.places.len()];
+        for corners in &mesh.triangles {
+            let corners = corners.map(|v| v as usize);
+            if part.places.len() + 3 > VERTICES && corners.iter().any(|v| numbers[*v] == NONE) {
+                out.push(std::mem::replace(&mut part, empty()));
+                numbers.fill(NONE);
+                seen.slots.fill(NONE);
+            }
+            let [a, b, c] = corners.map(|v| {
+                if numbers[v] == NONE {
+                    let shade = mesh.shades.as_ref().map(|s| s[v]);
+                    numbers[v] = seen.number(&mut part, place(mesh.places[v], frame), shade);
+                }
+                numbers[v]
+            });
+            // Corners that fall together leave no area.
+            if a != b && b != c && c != a {
+                part.triangles.push([a, b, c]);
+            }
+        }
+    }
+    out.push(part);
+    out.retain(|p| !p.triangles.is_empty());
+    for part in &mut out {
+        part.bounds = part.places.iter().fold(Bounds::NONE, |b, p| {
+            b.with(p.map(|v| match part.whole {
+                true => f64::from(v as i32),
+                false => f64::from(f32::from_bits(v)),
+            }))
+        });
+    }
+    out
+}
+
+/// A place as the file holds it; a negative zero becomes a zero.
+fn place(p: [f64; 3], frame: Option<&Frame>) -> [u32; 3] {
+    match frame {
+        None => p.map(|v| (v as f32 + 0.).to_bits()),
+        Some(f) => [0, 1, 2].map(|k| ((p[k] - f.middle[k]) / f.step[k]).round() as i32 as u32),
+    }
+}
+
+/// No vertex.
+const NONE: u32 = u32::MAX;
+
+/// The vertices of a primitive so far, found by their place and shade.
+struct Seen {
+    slots: Vec<u32>,
+}
+
+impl Seen {
+    fn new(vertices: usize) -> Seen {
+        Seen {
+            slots: vec![NONE; (vertices * 2).next_power_of_two().max(2)],
+        }
+    }
+
+    /// The number of a vertex, which is added to the primitive when it is new.
+    fn number(&mut self, part: &mut Packed, place: [u32; 3], shade: Option<[u8; 3]>) -> u32 {
+        let [r, g, b] = shade.unwrap_or_default();
+        let colour = u32::from_le_bytes([r, g, b, 0]);
+        let mut hash = 0u64;
+        for bits in [place[0], place[1], place[2], colour] {
+            hash = (hash ^ u64::from(bits)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            hash ^= hash >> 29;
+        }
+        let mask = self.slots.len() - 1;
+        let mut at = hash as usize & mask;
+        loop {
+            let held = self.slots[at] as usize;
+            if held == NONE as usize {
+                self.slots[at] = part.places.len() as u32;
+                part.places.push(place);
+                if let (Some(all), Some(shade)) = (&mut part.colours, shade) {
+                    all.push(shade);
+                }
+                return self.slots[at];
+            }
+            let same = part.colours.as_ref().map(|c| c[held]) == shade;
+            if same && part.places[held] == place {
+                return held as u32;
+            }
+            at = (at + 1) & mask;
+        }
+    }
+}
+
+/// The parts of the file as they come together.
+#[derive(Default)]
+struct File {
+    layers: Vec<(&'static str, Value)>,
+    /// Per paint, without colours per vertex or with them: the number of its material.
+    materials: BTreeMap<(Paint, bool), usize>,
+    data: Vec<Block>,
+    /// The bytes of `data` so far.
+    size: u64,
+    accessors: Vec<Value>,
+    views: Vec<Value>,
+    meshes: Vec<Value>,
+    nodes: Vec<Value>,
+    vertices: u64,
+    triangles: u64,
+}
+
+/// Bytes of the binary chunk.
+enum Block {
+    Bytes(Vec<u8>),
+    /// Zeros up to a whole multiple of four.
+    Pad(u64),
+}
+
+/// One kind of numbers of a layer: a view of the file with a stretch per piece.
+struct View {
+    bytes: Vec<u8>,
+    component: u32,
+    kind: &'static str,
+    stride: Option<usize>,
+    target: u32,
+}
+
+impl View {
+    fn new(component: u32, kind: &'static str, stride: Option<usize>) -> View {
+        View {
+            bytes: vec![],
+            component,
+            kind,
+            stride,
+            target: if stride.is_some() { 34962 } else { 34963 },
+        }
+    }
+}
+
+impl File {
+    /// A view of bytes that no part of the scene uses.
+    fn hold(&mut self, bytes: &[u8]) {
+        let length = bytes.len() as u64;
+        let pad = length.next_multiple_of(4) - length;
+        self.views
+            .push(json!({"buffer": 0, "byteLength": length, "byteOffset": self.size}));
+        self.data.push(Block::Bytes(bytes.to_vec()));
+        self.data.push(Block::Pad(pad));
+        self.size += length + pad;
+    }
+
+    /// The materials of the paints in use, in the order of the paints.
+    fn materials(&mut self, pieces: &[Piece], copies: &[Vec<Copies>]) {
+        let copies = copies.iter().flatten().filter(|c| !c.places.is_empty());
+        self.materials = pieces
+            .iter()
+            .map(|p| (p.paint, p.shaded))
+            .chain(copies.map(|c| paint_of(c.paint, &c.mesh)))
+            .map(|key| (key, 0))
+            .collect();
+        for (n, number) in self.materials.values_mut().enumerate() {
+            *number = n;
+        }
+    }
+
+    /// The nodes, meshes and numbers of one layer, below its own node.
+    fn layer<'a>(
+        &mut self,
+        n: usize,
+        squares: impl Iterator<Item = &'a Group>,
+        packed: &mut std::vec::IntoIter<Vec<Packed>>,
+        copies: &[Copies],
+    ) -> Result<()> {
+        let (name, extras) = self.layers[n].clone();
+        let mut views = [
+            View::new(FLOAT, "VEC3", Some(12)),
+            View::new(SHORT, "VEC3", Some(8)),
+            View::new(BYTE, "VEC4", Some(4)),
+            View::new(INDEX, "SCALAR", None),
+        ];
+        let mut children = vec![];
+        for group in squares {
+            let parts: Vec<Value> = packed
+                .by_ref()
+                .take(group.pieces.len())
+                .flatten()
+                .map(|p| self.primitive(&p, &mut views))
+                .collect();
+            if parts.is_empty() {
+                continue;
+            }
+            let [i, j] = group.square;
+            let title = format!("{name} {i} {j}");
+            let mut node = Map::new();
+            node.insert("name".into(), json!(title));
+            node.insert("mesh".into(), json!(self.meshes.len()));
+            if let Some(frame) = group.frame {
+                node.insert("translation".into(), json!(frame.middle));
+                node.insert("scale".into(), json!(frame.step));
+            }
+            self.meshes.push(json!({"name":title,"primitives":parts}));
+            children.push(self.node(node));
+        }
+        children.extend(self.copies(name, copies, &mut views));
+        self.close(views);
+        let mut node = Map::new();
+        node.insert("name".into(), json!(name));
+        node.insert("extras".into(), extras);
+        if !children.is_empty() {
+            node.insert("children".into(), json!(children));
+        }
+        self.layers[n].1 = json!(self.node(node));
+        Ok(())
+    }
+
+    fn node(&mut self, node: Map<String, Value>) -> usize {
+        self.nodes.push(Value::Object(node));
+        self.nodes.len() - 1
+    }
+
+    /// The copies of a layer: a node per square and below it one per copy. Copies of the same
+    /// places in several paints are one mesh.
+    fn copies(&mut self, name: &str, all: &[Copies], views: &mut [View; 4]) -> Vec<usize> {
+        let all: Vec<&Copies> = all
+            .iter()
+            .filter(|c| !c.places.is_empty() && !c.mesh.triangles.is_empty())
+            .collect();
+        let mut squares: BTreeMap<[i32; 2], Vec<usize>> = BTreeMap::new();
+        for same in all.chunk_by(|a, b| a.places == b.places) {
+            let parts: Vec<Value> = same
+                .iter()
+                .flat_map(|c| {
+                    let (paint, shaded) = paint_of(c.paint, &c.mesh);
+                    let piece = Piece {
+                        layer: 0,
+                        square: [0, 0],
+                        paint,
+                        shaded,
+                        patches: vec![Patch {
+                            square: [0, 0],
+                            paint,
+                            mesh: Arc::unwrap_or_clone(c.mesh.clone()),
+                        }],
+                    };
+                    pack(&piece, None)
+                })
+                .map(|p| self.primitive(&p, views))
+                .collect();
+            if parts.is_empty() {
+                continue;
+            }
+            let mesh = self.meshes.len();
+            self.meshes
+                .push(json!({"name":format!("{name} copy"),"primitives":parts}));
+            for &([x, y, z], turn, size) in &same[0].places {
+                let mut node = Map::new();
+                node.insert("mesh".into(), json!(mesh));
+                node.insert(
+                    "translation".into(),
+                    json!([x, y, z].map(|v| rounded(v, 1e4))),
+                );
+                if turn != 0. {
+                    let length = (1. + turn * turn).sqrt();
+                    let quarter = [0., turn / length, 0., 1. / length];
+                    node.insert("rotation".into(), json!(quarter.map(|v| rounded(v, 1e7))));
+                }
+                if size != 1. {
+                    node.insert("scale".into(), json!([size; 3].map(|v| rounded(v, 1e4))));
+                }
+                let [i, j] = square_of([x, -z]);
+                let number = self.node(node);
+                squares.entry([j, i]).or_default().push(number);
+            }
+        }
+        squares
+            .into_iter()
+            .map(|([j, i], children)| {
+                let mut node = Map::new();
+                node.insert("name".into(), json!(format!("{name} copies {i} {j}")));
+                node.insert("children".into(), json!(children));
+                self.node(node)
+            })
+            .collect()
+    }
+
+    /// One primitive: its stretches in the views of its layer and the entries that name them.
+    fn primitive(&mut self, p: &Packed, views: &mut [View; 4]) -> Value {
+        let base = self.views.len();
+        self.vertices += p.places.len() as u64;
+        self.triangles += p.triangles.len() as u64;
+        let mut attributes = Map::new();
+        let at = usize::from(p.whole);
+        let start = views[at].bytes.len();
+        for place in &p.places {
+            if p.whole {
+                for v in place {
+                    views[at]
+                        .bytes
+                        .extend_from_slice(&(*v as i32 as i16).to_le_bytes());
+                }
+                views[at].bytes.extend_from_slice(&[0, 0]);
+            } else {
+                for v in place {
+                    views[at].bytes.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+        }
+        attributes.insert(
+            "POSITION".into(),
+            json!(self.accessor(base + at, &views[at], start, p.places.len(), Some(p.bounds))),
+        );
+        if let Some(colours) = &p.colours {
+            let start = views[2].bytes.len();
+            for [r, g, b] in colours {
+                views[2].bytes.extend_from_slice(&[*r, *g, *b, 255]);
+            }
+            attributes.insert(
+                "COLOR_0".into(),
+                json!(self.accessor(base + 2, &views[2], start, colours.len(), None)),
+            );
+        }
+        let start = views[3].bytes.len();
+        for v in p.triangles.iter().flatten() {
+            views[3].bytes.extend_from_slice(&(*v as u16).to_le_bytes());
+        }
+        let indices = self.accessor(base + 3, &views[3], start, 3 * p.triangles.len(), None);
+        let material = self.materials[&(p.paint, p.colours.is_some())];
+        json!({"attributes":attributes,"indices":indices,"material":material})
+    }
+
+    /// An accessor over a stretch of a view; the views of a layer are numbered from `base` as
+    /// if none were empty, which `close` puts right.
+    fn accessor(
+        &mut self,
+        view: usize,
+        given: &View,
+        start: usize,
+        count: usize,
+        bounds: Option<Bounds>,
+    ) -> usize {
+        let mut entry = Map::new();
+        entry.insert("bufferView".into(), json!(view));
+        entry.insert("byteOffset".into(), json!(start));
+        entry.insert("componentType".into(), json!(given.component));
+        entry.insert("count".into(), json!(count));
+        entry.insert("type".into(), json!(given.kind));
+        if given.component == BYTE {
+            entry.insert("normalized".into(), json!(true));
+        }
+        if let Some(Bounds { low, high }) = bounds {
+            entry.insert("min".into(), json!(low));
+            entry.insert("max".into(), json!(high));
+        }
+        self.accessors.push(Value::Object(entry));
+        self.accessors.len() - 1
+    }
+
+    /// Take the views of a layer into the file, without the empty ones.
+    fn close(&mut self, views: [View; 4]) {
+        let base = self.views.len();
+        let mut numbers = [0; 4];
+        for (view, number) in views.into_iter().zip(&mut numbers) {
+            *number = self.views.len();
+            if view.bytes.is_empty() {
+                continue;
+            }
+            let length = view.bytes.len() as u64;
+            let mut entry = Map::new();
+            entry.insert("buffer".into(), json!(0));
+            entry.insert("byteLength".into(), json!(length));
+            entry.insert("byteOffset".into(), json!(self.size));
+            entry.insert("target".into(), json!(view.target));
+            if let Some(stride) = view.stride {
+                entry.insert("byteStride".into(), json!(stride));
+            }
+            self.views.push(Value::Object(entry));
+            let pad = length.next_multiple_of(4) - length;
+            self.data.push(Block::Bytes(view.bytes));
+            self.data.push(Block::Pad(pad));
+            self.size += length + pad;
+        }
+        for entry in self.accessors.iter_mut().rev() {
+            let view = entry["bufferView"].as_u64().unwrap_or_default() as usize;
+            if view < base {
+                break;
+            }
+            entry["bufferView"] = json!(numbers[view - base]);
+        }
+    }
+
+    fn finish(self, asset: &Value, form: &Form) -> Result<Written> {
+        let fits = |size: u64| {
+            ensure!(
+                size <= form.limit,
+                "the GLB would have {:.2} GiB, and a GLB holds at most 4 GiB: export the tiles of \
+                 the set one by one, or a smaller area",
+                size as f64 / f64::from(1 << 30),
+            );
+            Ok(())
+        };
+        fits(self.size)?;
+        let roots: Vec<&Value> = self.layers.iter().map(|(_, node)| node).collect();
+        let mut root = json!({
+            "asset": asset,
+            "scene": 0,
+            "scenes": [{"name": "map", "nodes": roots}],
+            "nodes": self.nodes,
+        });
+        let materials: Vec<Value> = self
+            .materials
+            .keys()
+            .map(|&(paint, shaded)| material(paint, shaded))
+            .collect();
+        for (key, list) in [
+            ("materials", materials),
+            ("meshes", self.meshes),
+            ("accessors", self.accessors),
+            ("bufferViews", self.views),
+        ] {
+            if !list.is_empty() {
+                root[key] = Value::Array(list);
+            }
+        }
+        if self.size > 0 {
+            root["buffers"] = json!([{"byteLength": self.size}]);
+        }
+        let mut extensions = vec![];
+        if self.materials.keys().any(|(paint, _)| paint.unlit) {
+            extensions.push("KHR_materials_unlit");
+        }
+        if form.small.is_some() {
+            extensions.push("KHR_mesh_quantization");
+            root["extensionsRequired"] = json!(["KHR_mesh_quantization"]);
+        }
+        if !extensions.is_empty() {
+            root["extensionsUsed"] = json!(extensions);
+        }
+        let mut text = serde_json::to_vec(&root)?;
+        drop(root);
+        text.resize(text.len().next_multiple_of(4), b' ');
+        let binary = if self.size > 0 { 8 + self.size } else { 0 };
+        let total = 12 + 8 + text.len() as u64 + binary;
+        fits(total)?;
+        let length = |n: u64| Ok::<_, anyhow::Error>(u32::try_from(n)?.to_le_bytes());
+        let mut bytes = Vec::with_capacity(usize::try_from(total)?);
+        bytes.extend_from_slice(b"glTF");
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+        bytes.extend_from_slice(&length(total)?);
+        bytes.extend_from_slice(&length(text.len() as u64)?);
+        bytes.extend_from_slice(b"JSON");
+        bytes.append(&mut text);
+        if self.size > 0 {
+            bytes.extend_from_slice(&length(self.size)?);
+            bytes.extend_from_slice(b"BIN\0");
+        }
+        for block in self.data {
+            form.cancel.check()?;
+            match block {
+                Block::Bytes(b) => bytes.extend_from_slice(&b),
+                Block::Pad(n) => bytes.resize(bytes.len() + n as usize, 0),
+            }
+        }
+        Ok(Written {
+            bytes,
+            vertices: self.vertices,
+            triangles: self.triangles,
+        })
+    }
+}
+
+/// The material of a paint: matt, seen from both sides, in its colour or, shaded, in the
+/// colours of the vertices.
+fn material(paint: Paint, shaded: bool) -> Value {
+    let [r, g, b] = paint.colour;
+    let light = paint.colour.map(|v| f64::from(v) / 255.);
+    let kind = if paint.unlit { "ground" } else { "standing" };
+    let mut out = json!({
+        "name": if shaded { format!("{kind}, shaded") } else { format!("{kind} {r} {g} {b}") },
+        "doubleSided": true,
+        "pbrMetallicRoughness": {
+            "baseColorFactor": [light[0], light[1], light[2], 1.],
+            "metallicFactor": 0.,
+            "roughnessFactor": 1.,
+        },
+    });
+    if paint.unlit {
+        out["extensions"] = json!({"KHR_materials_unlit": {}});
+    }
+    out
+}
+
+/// A number with few digits, for the many nodes of copies.
+fn rounded(v: f64, parts: f64) -> f64 {
+    (v * parts).round() / parts + 0.
+}

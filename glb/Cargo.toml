@@ -1,0 +1,25 @@
+[workspace]
+
+[package]
+name = "terrabake-glb"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[lib]
+name = "terrabake_glb"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "terrabake-glb"
+path = "src/main.rs"
+
+[dependencies]
+terrabake-reader = { path = "../reader" }
+anyhow = "1"
+arrow-array = "60.2.0"
+bytes = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[profile.release]
+debug = "line-tables-only"

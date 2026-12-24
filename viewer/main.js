@@ -28,9 +28,10 @@ import { ViewMotion } from './motion.js'
 import { landscapeSky } from './landscape.js'
 import { selectView } from './visibility.js'
 import { Controls, LOOKS, offers } from './controls.js'
-import { STYLES, layerDrawn, parseParams, findView, cameraPose, toolDefault } from './params.js'
+import { OWN_TERRAIN, STYLES, layerDrawn, parseParams, findView, cameraPose, toolDefault } from './params.js'
 import { forwardOf, inverseOf } from './projection.js'
 import { bakeServerInfo, showPanel } from './panel.js'
+import { layFor, mapOf, readMap, takeDrops, waiting } from './files.js'
 import { lookVeil, mapBackdrop, rememberLook, showBack, showMaps } from './maps.js'
 import { rememberedLook, topBar } from './shell.js'
 import { SetError, sceneCamera, windowMoved } from './tiles.js'
@@ -290,6 +291,24 @@ async function showNewArea (params, targetOf, system) {
   })
 }
 
+// Files dropped onto the page, wherever it stands, or chosen on it. On the page of maps they are opened there; a map
+// that is open is left for them, as by the way back, and the page loaded then opens them.
+let takeFiles = async files => {
+  try {
+    await layFor(mapOf(files))
+    window.location.assign(window.location.pathname)
+  } catch (error) {
+    tellBriefly(error.message)
+  }
+}
+
+// What went wrong with files dropped onto a map, which stays as it is.
+function tellBriefly (text) {
+  $('error').textContent = text
+  $('error').hidden = false
+  setTimeout(() => { if (state.state !== 'failed') $('error').hidden = true }, 6000)
+}
+
 // The page of maps, which stands there until a map is opened from it or a file dropped onto it:
 // { search } or { dropped }. `rest` is told the address of a card the pointer rests on.
 function fromList (params, rest) {
@@ -304,21 +323,22 @@ function fromList (params, rest) {
       state.error = null
       root.dataset.state = 'loading'
     }
-    window.addEventListener('dragover', e => e.preventDefault())
-    window.addEventListener('drop', async e => {
-      e.preventDefault()
-      const file = e.dataTransfer.files[0]
-      if (file && !taken) {
+    const onMap = takeFiles
+    takeFiles = async files => {
+      if (taken) return
+      try {
+        const map = mapOf(files)
         leave()
-        if (file.name === 'set.json') {
-          fail(new SetError('a tile set is opened by its link (?file=\u2026/set.json), not dropped onto the page: its tiles are fetched from beside its set.json'))
-          return
-        }
-        resolve({ dropped: { name: file.name, buffer: await file.arrayBuffer(), file } })
+        takeFiles = onMap
+        resolve({ dropped: await readMap(map) })
+      } catch (error) {
+        if (taken) fail(error)
+        else tellBriefly(error.message)
       }
-    })
+    }
     const open = href => {
       if (taken) return
+      takeFiles = onMap
       history.pushState(null, '', href)
       let backdrop
       const change = () => {
@@ -334,7 +354,7 @@ function fromList (params, rest) {
         resolve({ backdrop })
       }
     }
-    showMaps(params, state, { rest, open }).catch(fail)
+    showMaps(params, state, { rest, open, files: files => takeFiles(files) }).catch(fail)
   })
 }
 
@@ -432,6 +452,8 @@ async function workOut (part, wanted, urgent, { tell = null, skip = () => false 
 async function begin (search, { params, light, pool, viewsRead, dropped = null }) {
   codeOf(params.style)?.catch?.(() => {}) // told where it is waited for
   const source = await openSource(params, dropped)
+  if (source.glb) return { source }
+  if (params.terrain === OWN_TERRAIN && !source.terrainFile) params.terrain = null
   const views = await viewsRead
   const { system, areaKey } = source
   // the reader refused a file without `system` and `extent_m`; vertices are used as they
@@ -547,8 +569,13 @@ class Look {
 async function main () {
   let params = parseParams(window.location.search)
   if (params.bake) return bakePanel(params)
+  takeDrops(files => takeFiles(files))
   const light = params.light ?? byTouch()
-  const read = search => ({ ...parseParams(search), light })
+  let level = false // the map came without a terrain file of its own
+  const read = search => {
+    const asked = { ...parseParams(search), light }
+    return level && asked.terrain === OWN_TERRAIN ? { ...asked, terrain: null } : asked
+  }
   params = read(window.location.search)
   let loading = params.file ? mapBackdrop(params) : null
   // (two at leisure: they take the pages the first ones left, which lie there for some seconds in any case)
@@ -579,11 +606,15 @@ async function main () {
       }, AHEAD_MS)
       ahead = { href, begun, end, keep: () => clearTimeout(timer) }
     }
-    const chosen = await fromList(params, rest)
+    const laid = await waiting()
+    const chosen = laid ? { dropped: await readMap(laid) } : await fromList(params, rest)
     dropped = chosen.dropped
-    if (dropped && !params.style && rememberedLook()) {
+    if (dropped) {
+      // told in the address, but for the file itself, which has none: loaded anew, the page shows the list
       const url = new URL(window.location.href)
-      url.searchParams.set('style', rememberedLook())
+      if (!params.style && rememberedLook()) url.searchParams.set('style', rememberedLook())
+      if (dropped.terrain) url.searchParams.set('terrain', '1')
+      else url.searchParams.delete('terrain')
       history.replaceState(history.state, '', url)
     }
     params = read(window.location.search)
@@ -595,6 +626,15 @@ async function main () {
   const { source, forward, cam, now: first } = await (ahead?.begun ?? begin(window.location.search, { params, light, pool, viewsRead, dropped }))
   state.file = source.name
   const hashed = sha256(source.bytes).then(hash => { state.sha256 = hash })
+  if (source.glb) {
+    pool.close()
+    const { showGlb } = await import('./glb.js')
+    // the city file's page with the camera where it stands here
+    const carryPlace = (address, place) => sessionStorage.setItem(PLACE, JSON.stringify({ address, place }))
+    return showGlb(source, { carryPlace, params, light, views: await viewsRead, state, root, loading, hashed, makeRenderer, keyboardFlight })
+  }
+  level = !source.terrainFile
+  if (level && params.terrain === OWN_TERRAIN) params.terrain = null
   const { unit, system, set } = source
 
   // the address of a look: what it says of the tools holds in every look
@@ -1190,7 +1230,8 @@ async function main () {
         change({}, { style })
       },
       tool (key, on) {
-        const own = key === 'terrain' || key === 'markings' ? false : toolDefault(params.style, key)
+        // a GLB lies on the terrain in it unless told otherwise
+        const own = key === 'terrain' ? Boolean(params.file && source.terrainFile) : key === 'markings' ? false : toolDefault(params.style, key)
         change({}, { [key]: on === own ? null : on ? '1' : '0' })
       },
       flow: variant => change({}, { flow: variant }),
@@ -1303,17 +1344,19 @@ async function main () {
     camera.near = map.group.visible && map.skyline ? nearPlane(map.skyline, camera.position, distance, corner) : Math.max(1, distance / 1000)
     camera.far = Math.max(50000, distance * 20)
     camera.updateProjectionMatrix()
+    // as if a pixel were next to nothing: then nothing is drawn otherwise for being far away
+    const focal = params.asis ? 1e9 : focalOf(renderer.domElement.height, camera.fov)
     if (level) {
       // on a screen with more than one pixel to a unit an error of one and a half is as hard to see
-      map.setLevel(camera.position, focalOf(renderer.domElement.height, camera.fov) / (renderer.getPixelRatio() > 1.4 ? 1.5 : 1))
+      map.setLevel(camera.position, focal / (renderer.getPixelRatio() > 1.4 ? 1.5 : 1))
       for (const receiver of lighting.receivers) receiver.visible = receiver.userData.of.visible
     }
     const shadowVolume = lighting.refreshFrustum()
     const seen = selectView(map, camera, shadowVolume, distance)
     if (seen) map.forest?.select(camera, seen, shadowVolume, distance)
     if (seen) map.field?.select(camera, seen, shadowVolume)
-    SCREEN.value.set(renderer.domElement.width / 2, renderer.domElement.height / 2)
-    PIXEL.value = 1 / focalOf(renderer.domElement.height, camera.fov)
+    SCREEN.value.set(renderer.domElement.width / 2, renderer.domElement.height / 2).multiplyScalar(params.asis ? 1e6 : 1)
+    PIXEL.value = 1 / focal
     renderer.render(scene, camera)
     renderer.show()
     if (lighting.due) invalidate()

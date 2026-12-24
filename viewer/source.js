@@ -1,25 +1,28 @@
 // The files a map is read from: those the address names, or a file dropped onto the page,
 // fetched, opened and checked by their headers. Their rows are read by the steps of
-// prepare.js.
+// prepare.js. A GLB is only told from a city file here, and opened by glb.js.
 import { openCityInParts } from './footer.js'
 import { free } from './free.js'
 import { openTerrain, terrainTileMismatch } from './terrain.js'
-import { terrainMismatch, terrainStepOf } from './params.js'
+import { OWN_TERRAIN, terrainMismatch, terrainStepOf } from './params.js'
 import { discoverTiles } from './folders.js'
 import { SetError, borderLines, chooseTiles, fileOrigin, gridTiles, loadedWhole, readSet, sceneOrigin, setArea, setCredit, terrainCredit, tileError, tileFolder, tileProblem, tileRange } from './tiles.js'
 
-export async function fetchBuffer (link, what = '') {
+/** The bytes of a link. */
+export const fetchBuffer = async (link, what = '') => (await answerTo(link, what)).arrayBuffer()
+
+async function answerTo (link, what = '') {
   let response
   try {
     // asked for already by index.html, once
     const early = globalThis.early?.[link]
     if (early) delete globalThis.early[link]
-    response = await (early || fetch(link))
+    response = await (early || fetch(link, /\.glb$/i.test(link) ? { headers: { Range: `bytes=0-${2 ** 20 - 1}` } } : {}))
   } catch {
     throw new Error(`cannot load ${what}${link}: the server refused the read or could not be reached`)
   }
   if (!response.ok) throw new Error(`cannot load ${what}${link}: HTTP ${response.status}`)
-  return response.arrayBuffer()
+  return response
 }
 
 const opened = (link, buffer, open) => {
@@ -64,10 +67,12 @@ const ANCHORS = 'bake the terrain again with `terrabake bake-terrain`'
 
 /** One city file, with the terrain file under it when the address asks for one. */
 class FileSource {
-  /** `from`: where its bytes can be read again, an address or the File that was dropped. */
-  constructor (name, buffer, from = null) {
+  /** `from`: where its bytes can be read again, an address or the File that was dropped; `ground`: the terrain
+   * file that came with it, dropped too or in the same GLB. */
+  constructor (name, buffer, from = null, ground = null) {
     this.name = name
     this.from = from
+    this.terrainFile = ground
     this.city = opened(null, buffer, openCityInParts)
     const { header } = this.city
     Object.assign(this, { header, unit: header.unit_m, system: header.system, areaKey: header.area && header.area.key, set: null, whole: true })
@@ -99,16 +104,23 @@ class FileSource {
     const dropped = typeof from !== 'string'
     // a browser refuses to read a dropped file that was written since
     const read = dropped ? from.arrayBuffer().catch(() => { throw new ChangedError(this.name, true) }) : fetchBuffer(from)
-    const [cityBytes, terrainBytes] = await Promise.all([read, held && fetchBuffer(held.link, 'the terrain file ')])
+    const [cityBytes, terrainBytes] = await Promise.all([read, held && this.#groundBytes(held.link)])
     if (markOf(cityBytes) !== city.mark) throw new ChangedError(this.name, dropped)
-    if (held && markOf(terrainBytes) !== held.terrain.mark) throw new ChangedError(held.link, dropped)
+    if (held && markOf(terrainBytes) !== held.terrain.mark) throw new ChangedError(held.link === OWN_TERRAIN ? this.terrainFile.name : held.link, dropped)
     city.buffer = cityBytes
     if (held) held.terrain.buffer = terrainBytes
   }
 
+  // of the terrain file an address names, or of the one that was dropped
+  #groundBytes (link) {
+    if (link !== OWN_TERRAIN) return fetchBuffer(link, 'the terrain file ')
+    if (!this.terrainFile) return Promise.reject(new Error(`${this.name} came without its .terrain.parquet file: drop or choose both together`))
+    return this.terrainFile.arrayBuffer().catch(() => { throw new ChangedError(this.terrainFile.name, true) })
+  }
+
   /** Whether a terrain lies beside the city file, or is asked for. */
   async hasTerrain (params) {
-    if (params.terrain) return true
+    if (params.terrain || this.terrainFile) return true
     if (!params.file || !/\.city\.parquet$/.test(params.file)) return false
     return fetch(params.file.replace(/\.city\.parquet$/, '.terrain.parquet'), { method: 'HEAD' }).then(answer => answer.ok, () => false)
   }
@@ -136,14 +148,15 @@ class FileSource {
   // its system and extent; the anchors are compared when the roads are read (prepare.js)
   async #terrain ({ terrain: link }) {
     if (this.held?.link !== link) {
-      const buffer = await (this.early?.link === link ? this.early.buffer : fetchBuffer(link, 'the terrain file '))
+      const buffer = await (this.early?.link === link ? this.early.buffer : this.#groundBytes(link))
       this.held = { link, terrain: opened(null, buffer, openTerrain) }
       this.early = null
     }
     const { terrain } = this.held
+    const name = link === OWN_TERRAIN ? this.terrainFile.name : link
     const field = terrainMismatch(this.header, terrain.header)
-    if (field) throw new Error(`the terrain file ${link} does not belong to this city file: ${field} differs`)
-    return { ...terrain, label: null, anchorProblem: `the terrain file ${link} does not answer its city file's anchors (%s); ${ANCHORS}` }
+    if (field) throw new Error(`the terrain file ${name} does not belong to this city file: ${field} differs`)
+    return { ...terrain, label: null, anchorProblem: `the terrain file ${name} does not answer its city file's anchors (%s); ${ANCHORS}` }
   }
 }
 
@@ -252,13 +265,109 @@ async function openSet (link, buffer, params) {
   return source
 }
 
-/** The map the address names (`params.file`), or a dropped file { name, buffer, file }. */
+const GLB = 0x46546C67 // the first four bytes of one
+const HEAD = 20 // bytes: the file's head and that of its JSON
+
+/** What a stream of bytes gives, as far as it is asked for. `more(from, to)`: the stream of a part further on, where
+ * this one is the beginning of `length` bytes only. */
+class Coming {
+  constructor (stream, more = null, length = Infinity) { Object.assign(this, { reader: stream.getReader(), more, length, got: new Uint8Array(0), ended: false }) }
+
+  /** At least the first `n` bytes, or all there are. */
+  async first (n) {
+    const parts = [this.got]
+    let length = this.got.length
+    while (length < n && !this.ended) {
+      const { done, value } = await this.reader.read()
+      if (done) {
+        if (this.more && length < this.length) this.reader = (await this.more(length, Math.min(n, this.length))).getReader()
+        else this.ended = true
+      } else {
+        parts.push(value)
+        length += value.length
+      }
+    }
+    if (parts.length > 1) {
+      this.got = new Uint8Array(length)
+      let at = 0
+      for (const part of parts) {
+        this.got.set(part, at)
+        at += part.length
+      }
+    }
+    return this.got
+  }
+
+  /** No more of it is wanted. */
+  leave () { this.reader.cancel().catch(() => {}) }
+}
+
+/**
+ * A file read from `stream`: { bytes }, all of it, or of a GLB of the project's export { city, terrain }, the files it was
+ * made from, which lie in it before all shapes (`source` of its `asset.extras.terrabake`): no more of it is read then.
+ * `shapes`: the GLB itself is wanted. `more`, `length`: see `Coming`.
+ */
+export async function readWithin (stream, shapes = false, more = null, length = Infinity) {
+  const coming = new Coming(stream, more, length)
+  const all = async () => ({ bytes: (await coming.first(Infinity)).buffer })
+  const head = await coming.first(HEAD)
+  const number = at => new DataView(coming.got.buffer).getUint32(at, true)
+  if (shapes || head.length < HEAD || number(0) !== GLB) return all()
+  const shapesAt = HEAD + number(12) + 8 // behind its JSON and the head of its numbers
+  const start = await coming.first(shapesAt)
+  if (start.length < shapesAt) return all()
+  let json
+  try { json = JSON.parse(new TextDecoder().decode(start.subarray(HEAD, shapesAt - 8))) } catch { return all() }
+  const within = json.asset?.extras?.terrabake?.source
+  const place = n => {
+    const view = json.bufferViews?.[n]
+    return view && !view.buffer ? [shapesAt + (view.byteOffset ?? 0), shapesAt + (view.byteOffset ?? 0) + view.byteLength] : null
+  }
+  const [city, terrain] = [within?.city, within?.terrain].map(place)
+  if (!city) return all()
+  const end = Math.max(city[1], terrain?.[1] ?? 0)
+  const found = await coming.first(end)
+  if (found.length < end) return all()
+  coming.leave()
+  const cut = ([from, to]) => found.slice(from, to).buffer
+  return { city: cut(city), terrain: terrain && cut(terrain) }
+}
+
+// The same of a link. index.html asks for the first bytes alone; a server that gives no parts sends all, and what is not
+// wanted of it is left.
+async function readGlb (link, shapes) {
+  const answer = await answerTo(link)
+  if (answer.status !== 206) return readWithin(answer.body, shapes)
+  const length = Number(/\/(\d+)$/.exec(answer.headers.get('Content-Range') ?? '')?.[1])
+  if (!length) return readWithin((await fetch(link)).body, shapes)
+  const more = async (from, to) => {
+    const next = await fetch(link, { headers: { Range: `bytes=${from}-${to - 1}` } })
+    if (next.status !== 206) throw new Error(`cannot load ${link}: HTTP ${next.status}`)
+    return next.body
+  }
+  return readWithin(answer.body, shapes, more, length)
+}
+
+/** Whether a file is a GLB, by its first four bytes. */
+export const isGlb = buffer => buffer.byteLength >= 4 && new DataView(buffer).getUint32(0, true) === GLB
+
+/** The map the address names (`params.file`), or a dropped file { name, buffer, file, terrain }; a GLB as
+ * { glb: true, name, bytes }. */
 export async function openSource (params, dropped = null) {
-  if (dropped) return Object.assign(new FileSource(dropped.name, dropped.buffer, dropped.file), { bytes: dropped.buffer })
+  // of a GLB the files it was made from, held as if they had been dropped
+  const packed = (name, { city, terrain }) => Object.assign(new FileSource(name, city, new File([city], name), terrain && new File([terrain], name)), { bytes: city })
+  if (dropped && isGlb(dropped.buffer)) return { glb: true, name: dropped.name, bytes: dropped.buffer }
+  if (dropped) return Object.assign(new FileSource(dropped.name, dropped.buffer, dropped.file, dropped.terrain), { bytes: dropped.buffer })
   // a terrain file is on its way beside the city file
-  const early = params.terrain && !params.set ? { link: params.terrain, buffer: fetchBuffer(params.terrain, 'the terrain file ') } : null
+  const early = params.terrain && params.terrain !== OWN_TERRAIN && !params.set ? { link: params.terrain, buffer: fetchBuffer(params.terrain, 'the terrain file ') } : null
   early?.buffer.catch(() => {}) // told where it is waited for
-  const buffer = await fetchBuffer(params.file)
+  let buffer
+  if (/\.glb$/i.test(params.file)) {
+    const found = await readGlb(params.file, params.shapes)
+    if (found.city) return packed(params.file, found)
+    buffer = found.bytes
+  } else buffer = await fetchBuffer(params.file)
+  if (isGlb(buffer)) return { glb: true, name: params.file, bytes: buffer }
   const source = params.set ? await openSet(params.file, buffer, params) : new FileSource(params.file, buffer, params.file)
   return Object.assign(source, { bytes: buffer, early })
 }

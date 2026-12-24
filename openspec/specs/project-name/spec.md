@@ -11,8 +11,8 @@ which older names stay because readers of the formats depend on them.
 
 The project SHALL be named TerraBake in text, titles and the windows and pages it shows, and
 `terrabake` where a name is written in lower case: the program `terrabake`, the developer program
-`terrabake-dev`, and the crates `terrabake-native`, `terrabake-reader`, `terrabake-client` and
-`terrabake-devkit`.
+`terrabake-dev`, the export's program `terrabake-glb`, and the crates `terrabake-native`,
+`terrabake-reader`, `terrabake-client`, `terrabake-glb` and `terrabake-devkit`.
 
 #### Scenario: Version
 
@@ -27,14 +27,15 @@ The project SHALL be named TerraBake in text, titles and the windows and pages i
 ### Requirement: Names of the packages
 
 The release archives SHALL be `TerraBake-Windows-x64.zip` with `TerraBake.exe`,
-`terrabake-Windows-x64.zip` with `terrabake.exe`, `terrabake_native.dll` and `terrabake.h`, and
-`terrabake-reader-Windows-x64.zip` with `terrabake_reader.dll` and `terrabake_reader.h`. The C#
-wrappers SHALL lie in the namespace `TerraBake`.
+`terrabake-Windows-x64.zip` with `terrabake.exe`, `terrabake_native.dll` and `terrabake.h`,
+`terrabake-reader-Windows-x64.zip` with `terrabake_reader.dll` and `terrabake_reader.h`, and
+`terrabake-glb-Windows-x64.zip` with `terrabake-glb.exe`, `terrabake_glb.dll` and `terrabake_glb.h`. The
+C# wrappers SHALL lie in the namespace `TerraBake`.
 
 #### Scenario: Archives made
 
 - **WHEN** the release archives are made as the documents say
-- **THEN** the three archives have these names, and no file in them has an old name
+- **THEN** the four archives have these names, and no file in them has an old name
 
 ### Requirement: Tool name in baked files
 

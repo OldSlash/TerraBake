@@ -41,19 +41,29 @@ fn dispatch(panel: &DesktopPanel, request: Request<Vec<u8>>, reply: RequestAsync
             .and_then(|s| s.to_str().ok())
             .unwrap_or("")
     };
-    let (status, mime, bytes) = if !matches!(method, "GET" | "HEAD")
+    let (status, mime, bytes, part) = if !matches!(method, "GET" | "HEAD")
         && (header("origin") != ORIGIN || !header("content-type").starts_with("application/json"))
     {
         (
             403,
             "application/json",
             br#"{"error":"Expected application JSON"}"#.to_vec(),
+            None,
         )
     } else {
-        panel.request(method, path, request.body())
+        // a part of a file: `bytes=<first>-<last>`
+        let range = header("range")
+            .strip_prefix("bytes=")
+            .and_then(|r| r.split_once('-'))
+            .and_then(|(from, to)| Some((from.parse().ok()?, to.parse().ok()?)));
+        panel.request_part(method, path, request.body(), range)
     };
+    let mut answer = Response::builder();
+    if let Some(part) = part {
+        answer = answer.header("Content-Range", part);
+    }
     reply.respond(
-        Response::builder()
+        answer
             .status(status)
             .header("Content-Type", mime)
             .header("Cache-Control", "no-store")

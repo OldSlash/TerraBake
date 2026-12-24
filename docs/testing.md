@@ -4,7 +4,8 @@
   `. .\tools\native-env.ps1`, all of which must exit 0:
   `cargo fmt --check`, `cargo clippy --workspace --locked --release --all-targets -- -D
   warnings`, `cargo test --workspace --locked --release`, the reader's tests
-  (`cargo test --locked --release --manifest-path reader/Cargo.toml`),
+  (`cargo test --locked --release --manifest-path reader/Cargo.toml`) and those of the GLB export
+  (`cargo test --locked --release --manifest-path glb/Cargo.toml`),
   `node --test "viewer/**/*.test.mjs"` and the two Node tests of the native program
   (`node --test native/tests/verification.test.mjs native/tests/observations.test.mjs`,
   [native.md](native.md) gives what they need). A change of the browser build, or of what it
@@ -164,7 +165,7 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
 - The viewer's modules are tested under Node without a browser (`viewer/*.test.mjs`: the
   reader, projection, tile merge, mesh building, terrain and its draping, segments,
   markings, water, green, walls, land use, infrastructure, the area, the base map, the
-  form, folders, points and address parsing), the memory tool's options and what it reads and
+  form, folders, files of this computer, points, address parsing and what a GLB says of itself), the memory tool's options and what it reads and
   tells, and the options and image checks of the screenshot tool, the flight recorder and the page
   before and after (`viewer/tools/*.test.mjs`); the image checks decode small PNG files that
   `viewer/tools/testdata/make-pngs.mjs` builds in memory (one of them written with all five
@@ -192,6 +193,38 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
   own figures, the first differing line of the dumps of a file that differs), the named
   views and the world land mask.
 - Randomized tests use fixed seeds.
+
+## The GLB export
+
+`cargo test --locked --release --manifest-path glb/Cargo.toml` tests the crate `glb/`
+([glb.md](glb.md)) on made-up maps and on the golden files.
+
+- `tests/file.rs`: the GLB read back by its byte layout, in both forms; the counts of every layer
+  with the features left out equal to the city file's; the place, the credits and the notices; the
+  same bytes with one and with eight threads; a result that would be too large.
+- `tests/program.rs`: the program, what it takes, what it writes beside the GLB, how it ends.
+- `tests/buildings.rs`: every corner of a building within 1 mm of the city file, flat and on a
+  slope, walls that face outward.
+- `tests/decks.rs` and `tests/standing.rs`: ribbons, decks, piers, trenches and portals; walls,
+  lines, towers and trees, each body seen from outside; the golden files' meshes against those the
+  viewer's modules build.
+- `tests/ground.rs`: the height of the ground, and what shows on top at each place, against the
+  viewer's modules.
+- `tests/rules.rs`: every width, height and colour of the crate equal to the viewer's, read from
+  its modules. A change of the plain look fails here until the export follows it.
+- In the modules: the outlines cut into triangles (courts, repeated points, outlines that touch or
+  cross themselves), the ground cut in the drawing order (its pieces add up to the ground, none
+  covers another), the height of the ground, the C interface (`src/abi.rs`).
+
+The comparisons with the viewer need Node 24 on the `PATH`; without it they print `SKIPPED` and
+pass. `TERRABAKE_VIEWER` names another folder than `viewer/` for them. One test that no check runs
+compares the walls, lines, towers, trees and flat structures of real maps with the viewer's, on the
+city files that `TERRABAKE_MAPS` lists as a `PATH` does, flat and on the terrain file beside each:
+
+```powershell
+$env:TERRABAKE_MAPS = "$PWD/data/baked/boston.city.parquet;$PWD/data/baked/kamikochi.city.parquet"
+cargo test --locked --release --manifest-path glb/Cargo.toml --test standing -- --ignored --nocapture
+```
 
 ## Flights
 
@@ -297,7 +330,7 @@ node viewer/tools/compare.mjs --list data/places.json --before data/pictures-bef
 
 ## The managed programs
 
-Four C# programs in `native/tests/` run the packages' wrappers under .NET Framework 4, as a
+Four C# programs in `native/tests/` and one in `glb/csharp/` run the packages' wrappers under .NET Framework 4, as a
 game host would; no check runs them. Each is compiled with the C# compiler of .NET Framework
 4 for x64, together with the wrapper of the package it tests, into a copy of that staged
 package, so that its DLLs lie beside the program: `ManagedSmoke.cs` and `ManagedWorkflow.cs`
@@ -337,3 +370,10 @@ Each prints its passed line last and exits 0, or ends with the exception that fa
 - `DomainReload.exe <city file>`: unloads an application domain while three reads of the
   file are pending in it, then reads from a new domain; the file must be large enough that
   its reads still run when the domain is unloaded (a joined test area).
+- `GlbSmoke.exe <city file> <its terrain file> <terrain file of another area> <GLB to write>`,
+  compiled from `glb/csharp/GlbSmoke.cs` with `MapGlb.cs` in a copy of the GLB export's package:
+  makes the GLB with the C# lines of [glb/README.md](../glb/README.md), again with one thread (the
+  same bytes), flat and small; checks the refusal of the other terrain and of a city file cut in
+  half; cancels a further export; unloads an application domain while an export runs in it and
+  exports again; and checks that of the project's libraries only `terrabake_glb.dll` was loaded. The map must be a joined test area, so that the export still runs
+  when it is cancelled.

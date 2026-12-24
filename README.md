@@ -42,10 +42,13 @@ Data: ODbL 1.0
 - **Viewer.** `viewer/` is a static page with no build step. It reads a city file or a
   tile set with its own reader, draws it with three.js, drapes it on the terrain when
   asked, and has a panel that starts bakes on a local `terrabake serve`.
+- **GLB export.** `glb/` makes a baked map into a GLB, which Blender, game engines and most 3D
+  programs open without knowing the project's formats ([docs/glb.md](docs/glb.md)).
 
 ```text
 native/            the bake and the command `terrabake`: fetch, bake, join, serve, ...
 reader/            the city file reader, a crate of its own
+glb/               a baked map as a GLB for other 3D programs, a crate of its own
 devkit/            the synthetic inputs, the tests and the developer program terrabake-dev
 resources/         the fetch's SQL and the tables of credits and terrain providers
 viewer/            the browser viewer; viewer/tools/ takes its screenshots and flights
@@ -98,6 +101,7 @@ cargo fmt --check
 cargo clippy --workspace --locked --release --all-targets -- -D warnings
 cargo test --workspace --locked --release
 cargo test --locked --release --manifest-path reader/Cargo.toml
+cargo test --locked --release --manifest-path glb/Cargo.toml
 node --test "viewer/**/*.test.mjs"
 node --test native/tests/verification.test.mjs native/tests/observations.test.mjs
 ```

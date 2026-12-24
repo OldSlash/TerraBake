@@ -409,12 +409,12 @@ export function terrainBorderProblem (tiles) {
 
 // The scene's sun, as main.js places it (three.js (-0.5, 1.0, 0.35): west, up, south),
 // normalised, in (east, north, up); and how strongly slopes are shaded.
-const SUN = (() => {
+export const SUN = (() => {
   const v = [-0.5, -0.35, 1.0]
   const length = Math.hypot(...v)
   return v.map(c => c / length)
 })()
-const SHADE_GAIN = 1.2
+export const SHADE_GAIN = 1.2
 /** The least and the most a slope is shaded by. */
 export const SHADE_MIN = 0.45
 export const SHADE_MAX = 1.2
