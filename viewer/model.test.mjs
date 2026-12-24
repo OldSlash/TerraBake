@@ -275,6 +275,21 @@ test('near cells take the fuller crown, far ones their leaders, none lies beyond
   assert.equal(far.attributes.tree.version, version, 'a still camera uploads nothing')
 })
 
+test('where crowns change their shape both stand there, and neither is missing', () => {
+  const list = Float32Array.from(Array.from({ length: 200 }, (_, k) => [10 * k, 0, 0, 64.5]).flat())
+  const field = new TreeField(crownCells([list]), () => ({ draw: new THREE.MeshBasicMaterial(), depth: new THREE.MeshBasicMaterial() }), { near: 440, cross: 100, lead: [1100, 1900], end: 6500 })
+  const camera = new THREE.PerspectiveCamera(60, 1, 1, 20000)
+  camera.position.set(-1, 30, 0)
+  field.select(camera, { intersectsBox: () => true }, null)
+  const [near, far] = field.meshes.map(({ geometry }) => new Set(Array.from({ length: geometry.instanceCount }, (_, k) => geometry.attributes.tree.array[4 * k])))
+  for (let x = 0; x < 2000; x += 10) {
+    const gone = Math.hypot(x + 1, 30)
+    if (gone < 440) assert.ok(near.has(x), `near at ${x}`)
+    if (gone > 340) assert.ok(far.has(x), `far at ${x}`)
+  }
+  assert.ok(!far.has(0) && !near.has(1500))
+})
+
 test('the crowns are closed around: every edge of the far crown but its open foot is shared', () => {
   const field = new TreeField(crownCells([]), () => ({ draw: null, depth: null }), { near: 1, lead: [2, 3], end: 4 })
   const p = field.meshes[1].geometry.attributes.position.array
@@ -518,7 +533,7 @@ test('the haze goes into the materials of the look alone, once', () => {
   hazeAll(new THREE.Group().add(new THREE.Mesh(new THREE.BufferGeometry(), a), new THREE.Mesh(new THREE.BufferGeometry(), [b, a])))
   const edit = a.onBeforeCompile
   assert.equal(haze(a).onBeforeCompile, edit)
-  const compiled = m => { const s = { vertexShader: '#include <fog_vertex>', fragmentShader: lines }; m.onBeforeCompile(s); return s }
+  const compiled = m => { const s = { uniforms: {}, vertexShader: '#include <fog_vertex>', fragmentShader: lines }; m.onBeforeCompile(s); return s }
   assert.ok(compiled(a).vertexShader.includes('vHaze') && compiled(a).fragmentShader.includes('hazeAmount()'))
   assert.ok(compiled(b).fragmentShader.includes('// edited'))
   assert.equal(compiled(c).fragmentShader, lines)

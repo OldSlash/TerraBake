@@ -6,6 +6,7 @@
 
 import * as THREE from './vendor/three/three.module.js'
 import { treeCandidate, mix32 } from './green.js'
+import { farthest } from './detail.js'
 
 export const CELL_M = 200
 // A tree is four floats: x, height, z of its foot, and its size in 64ths, 256 more for a
@@ -215,8 +216,13 @@ function trunk () {
   return out
 }
 
-/** The two meshes of the trees, near and far, over one set of cells. `material(near)` gives
- * { draw, depth } materials. */
+// Which of the two shapes, near (0) and far (1), the trees of a cell are drawn in, by its state: not
+// drawn, its leaders alone, far, some near and some far, near.
+const SHAPES = [[], [1], [1], [0, 1], [0]]
+
+/** The two meshes of the trees, near and far, over one set of cells. `material(far)` gives
+ * { draw, depth } materials, for the far shape or the near one. `reach.cross`: over so many metres
+ * before `reach.near` both shapes stand there, and one grows out of the other. */
 export class TreeField {
   constructor ({ trees, cells }, material, reach) {
     this.trees = trees
@@ -228,10 +234,10 @@ export class TreeField {
     this.meshes = [
       crown(lobes(), shape([[0.74, 0.36], [0.71, 0.2], [0.51, 0.6], [0.48, 0.36], [0.28, 0.84], [0.25, 0.56], [0.06, 1]], 6), trunk()),
       crown(shape([[0.72, 0.85], [0.26, 0.92]], 5), shape([[0.45, 0.6], [0.1, 1]], 5), [])
-    ].map(geometry => {
+    ].map((geometry, n) => {
       geometry.setAttribute('tree', new THREE.InstancedBufferAttribute(new Float32Array(trees.length), 4).setUsage(THREE.DynamicDrawUsage))
       geometry.instanceCount = 0
-      const { draw, depth } = material()
+      const { draw, depth } = material(n > 0)
       const mesh = new THREE.Mesh(geometry, draw)
       mesh.customDepthMaterial = depth
       mesh.frustumCulled = false
@@ -250,7 +256,7 @@ export class TreeField {
       const d = cell.box.distanceToPoint(this.eye)
       let state = 0
       if (d < reach.end && (frustum.intersectsBox(cell.box) || (shadow && shadow.intersectsBox(cell.box)))) {
-        state = d > reach.lead[1] ? 1 : d > reach.near ? 2 : 3
+        state = d > reach.lead[1] ? 1 : d > reach.near ? 2 : farthest(cell.box, this.eye) > reach.near - reach.cross ? 3 : 4
       }
       if (state !== cell.state) {
         cell.state = state
@@ -262,10 +268,11 @@ export class TreeField {
     this.count = 0
     for (const cell of cells) {
       if (!cell.state) continue
-      const n = cell.state === 3 ? 0 : 1
       const part = this.trees.subarray(cell.start, cell.state === 1 ? cell.lead : cell.end)
-      this.meshes[n].geometry.attributes.tree.array.set(part, used[n])
-      used[n] += part.length
+      for (const n of SHAPES[cell.state]) {
+        this.meshes[n].geometry.attributes.tree.array.set(part, used[n])
+        used[n] += part.length
+      }
       this.count += part.length / 4
     }
     this.meshes.forEach((mesh, n) => {

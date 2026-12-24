@@ -1,6 +1,11 @@
 // City lighting is independent of the bake, file reader and camera controls.
 import * as THREE from './vendor/three/three.module.js'
 
+// A pixel at the rim of a triangle takes what is spread over the triangle at its own middle, which may lie
+// far beside a sliver of ground seen from its edge. A colour below nothing has no root and comes out
+// black: dark dots in mountains far away in the haze.
+THREE.ShaderChunk.color_fragment = THREE.ShaderChunk.color_fragment.replaceAll('*= vColor', '*= max(vColor, 0.)').replaceAll('*= vColor.rgb', '*= max(vColor.rgb, 0.)')
+
 export const palette = { ground: 0xe1e4df, water: 0x52adc0, green: 0x9dd8b6, land: 0xd6ece7 }
 const direction = new THREE.Vector3(-2600, 3500, 1760).normalize()
 
@@ -55,7 +60,8 @@ export function wholeOf (map) {
 /** From afar a shadow map covers the whole map and stands still: it is not drawn anew while the
  * camera moves, and keeps its sharpness while the camera comes nearer, down to where a smaller
  * one is clearly sharper. */
-export const atMost = (want, whole) => (whole && whole.range > 0 && want.range >= 0.6 * whole.range ? whole : want)
+export const atMost = (want, whole) => (whole && whole.range > 0 && want.range >= WHOLE * whole.range ? whole : want)
+export const WHOLE = 0.6
 
 export class CityLighting {
   constructor (scene, renderer, shadowSize = 4096) {

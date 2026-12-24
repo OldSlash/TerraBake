@@ -4,8 +4,8 @@ import assert from 'node:assert/strict'
 import { segmentGeometry } from './segments.js'
 import { Squares } from './raster.js'
 import { MARKS, NATURAL_LAND, Raster, TYPES, YOUNG, landTurn, naturalEdge, naturalHouses, patch, ribbonLook, siteWoods } from './natural.js'
-import { NaturalLighting, NaturalLook, cascades, hazeOf, noisePixels } from './natural-materials.js'
-import { CELL_M, broadleaf, conifer, squareTrees } from './natural-trees.js'
+import { NaturalLighting, NaturalLook, cascades, hazeOf, noisePixels, offFaces } from './natural-materials.js'
+import { CELL_M, broadleaf, bulgeAt, conifer, pictured, shapesAt, sharesAt, squareTrees } from './natural-trees.js'
 import { CITY, MOUNTAIN, SIZE, boughPixels, materialLayer, materialLayers, materialPixels, screePixels, sprayPixels } from './natural-textures.js'
 
 test('the shader is told of every house of the look: whole tables, in the city and in the mountains', () => {
@@ -282,4 +282,73 @@ test('a light shown again takes the shadow settings back and draws only what wai
   light.sun.castShadow = false
   light.resume()
   assert.deepEqual([shadowMap.enabled, shadowMap.needsUpdate], [false, false])
+})
+
+test('a tree that changes from its model to its picture is never missing', () => {
+  let before = sharesAt(0)
+  assert.deepEqual(before, { model: 1, picture: 0 })
+  for (let far = 0; far <= 400; far += 2) {
+    const now = sharesAt(far)
+    assert.ok(now.model === 1 || now.picture === 1, `at ${far} m`)
+    assert.ok(Math.abs(now.model - before.model) < 0.12 && Math.abs(now.picture - before.picture) < 0.12)
+    // a square is drawn in every shape one of its trees may have
+    const shapes = shapesAt(far, far)
+    if (now.model > 0) assert.ok(shapes.includes(0))
+    if (now.picture > 0) assert.ok(shapes.includes(1))
+    before = now
+  }
+  assert.deepEqual(before, { model: 0, picture: 1 })
+  assert.deepEqual([shapesAt(10, 90), shapesAt(100, 300), shapesAt(500, 600)], [[0], [0, 1], [1]])
+})
+
+test('a picture is no larger than what is on it', () => {
+  for (const [data, half] of [[conifer(), 0.30], [broadleaf(), 0.57]]) {
+    const { wide, up, down } = pictured(data, half)
+    assert.deepEqual([up.length, down.length], [5, 5])
+    assert.ok([wide, ...up, ...down].every(v => v > 0.3 && v <= 1), 'the whole tree is on it')
+    // from level with it a tree is as high as it is; from above as deep as it is wide
+    assert.ok(Math.abs(down[0] - 0.5 / 0.515) < 1e-9 && up[0] <= down[0] && Math.abs(up[4] - down[4]) < 1e-9)
+  }
+})
+
+test('two crowns grown into one another keep their sides while the camera turns about them', () => {
+  // trees 6 m apart, 500 m from the eye, whose pictures are 8 m wide and face it
+  const [apart, half, away] = [6, 4, 500]
+  // where the nearer of the two changes from one to the other, along the line between them
+  const border = (turn, bulge) => {
+    const eye = [away * Math.sin(turn), away * Math.cos(turn)]
+    const depth = (foot, x) => {
+      const way = [eye[0] - foot, eye[1]]
+      const long = Math.hypot(...way)
+      // the picture's place across which x lies, and its distance along the middle line of sight
+      const u = (x - foot) * Math.cos(turn) / half
+      if (Math.abs(u) > 1) return Infinity
+      const at = [foot + u * half * way[1] / long, -u * half * way[0] / long]
+      return Math.hypot(eye[0] - at[0], eye[1] - at[1]) - bulge(u, 0) * half
+    }
+    let last = -Infinity
+    for (let x = -half; x <= apart + half; x += 0.01) if (depth(0, x) <= depth(apart, x) && depth(0, x) < Infinity) last = x
+    return last
+  }
+  const moved = bulge => {
+    let most = 0
+    for (let k = -20; k < 20; k++) most = Math.max(most, Math.abs(border((k + 1) * 0.002, bulge) - border(k * 0.002, bulge)))
+    return most
+  }
+  assert.ok(moved(bulgeAt) < 0.1)
+  assert.ok(moved(() => 0) > 10 * moved(bulgeAt), `flat ones change sides at once: ${moved(() => 0)}`)
+})
+
+test('no shadow comes or goes at a step of the maps: points are moved off their faces without a step', () => {
+  const [whole, size] = [7071, 4096]
+  let before = null
+  for (let distance = 200; distance < 20000; distance *= 1.01) {
+    const now = offFaces(distance, whole, size)
+    const held = cascades({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: distance }).map(({ range }) => (range >= 0.6 * whole ? whole : range))
+    now.forEach((metres, k) => {
+      assert.ok(metres >= 1.4 * 2 * held[k] / size - 1e-9, `enough for the texels at ${distance}`)
+      if (before) assert.ok(Math.abs(metres / before[k] - 1) < 0.03, `${before[k]} to ${metres} at ${distance}`)
+    })
+    before = now
+  }
 })

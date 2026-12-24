@@ -9,11 +9,28 @@ import { mix32 } from './green.js'
 import { CELL_M, patch } from './natural.js'
 import { COMMON_GLSL, SHADOWS_GLSL } from './natural-materials.js'
 import { boughPixels, hash01, sprayPixels } from './natural-textures.js'
+import { farthest } from './detail.js'
 
 export { CELL_M }
 export const SPACING_M = 7.6
-const FULL_M = 190 // cells nearer than this get the models
+// Trees nearer than this are models, farther ones pictures. Over the metres before it both stand
+// there: first the picture comes, behind the model, then the model goes.
+const FULL_M = 200
+const CROSS_M = 50
+// How far the middle of a picture bulges toward the eye, of half its width, so that where two crowns
+// grow into one another each keeps its side, as round ones do.
+const BULGE = 0.35
 const CAPACITY = 220000
+
+/** Which shapes the trees of a square are drawn in whose nearest and farthest places are so many metres
+ * from the eye: models (0), pictures (1), or both while some change from one to the other. */
+export const shapesAt = (nearest, last) => [...(nearest < FULL_M ? [0] : []), ...(last > FULL_M - CROSS_M ? [1] : [])]
+/** How much of a tree so far away is the model and how much the picture: { model, picture }, 0 to 1; one
+ * of the two is always whole. */
+export const sharesAt = far => ({ model: 1 - smooth(FULL_M - CROSS_M / 2, FULL_M, far), picture: smooth(FULL_M - CROSS_M, FULL_M - CROSS_M / 2, far) })
+/** How far the place (x, y) of a picture, from -1 to 1 across it and up it, is moved toward the eye, in
+ * halves of its width: a low pyramid of four faces. */
+export const bulgeAt = (x, y) => BULGE * (1 - Math.max(Math.abs(x), Math.abs(y)))
 
 const smooth = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t) }
 const byte = (h, shift) => (h >>> shift) & 255
@@ -192,17 +209,49 @@ const LIGHT = 1.6 // what the light is divided by to fit a byte
 // half the width of a kind's picture; half its height follows from the height of view
 const HALF = [0.30, 0.57]
 
-const glsl = `
+const halfHigh = (rise, half) => 0.5 * Math.cos(rise) + half * Math.sin(rise) + 0.015
+/** How much of its pictures a model fills, from the middle: { wide, up, down }, the last two by the rows
+ * of the sheet. So the pictures are no larger than what is on them. */
+export function pictured (data, half) {
+  const out = { wide: 0, up: [], down: [] }
+  for (let row = 0; row < HEIGHTS; row++) {
+    const rise = row / (HEIGHTS - 1) * Math.PI / 2
+    let [up, down] = [0, 0]
+    for (let k = 0; k < data.position.length; k += 3) {
+      const [x, y, z] = [data.position[k], data.position[k + 1] - 0.5, data.position[k + 2]]
+      for (let turn = 0; turn < TURNS; turn++) {
+        const [c, s] = [Math.cos(turn * Math.PI / 2), Math.sin(turn * Math.PI / 2)]
+        const high = (y * Math.cos(rise) - (x * s + z * c) * Math.sin(rise)) / halfHigh(rise, half)
+        up = Math.max(up, high)
+        down = Math.max(down, -high)
+        out.wide = Math.max(out.wide, Math.abs(x * c - z * s) / half)
+      }
+    }
+    out.up.push(up)
+    out.down.push(down)
+  }
+  return out
+}
+
+// `made`: of `pictured`, the two kinds
+const glsl = made => `
 const vec2 SHEET = vec2(${(2 * TURNS).toFixed(1)}, ${HEIGHTS.toFixed(1)});
 #ifdef CONIFER
 const float HALF_WIDE = ${HALF[0].toFixed(3)};
 const float COLUMN = 0.;
+${made ? filled(made[0]) : ''}
 #else
 const float HALF_WIDE = ${HALF[1].toFixed(3)};
 const float COLUMN = ${TURNS.toFixed(1)};
+${made ? filled(made[1]) : ''}
 #endif
 float halfHigh(float rise) { return .5 * cos(rise) + HALF_WIDE * sin(rise) + .015; }
 `
+// what a picture is filled of, with a little room for the edges that its smaller copies blur
+const filled = ({ wide, up, down }) => {
+  const list = values => `float[${HEIGHTS}](${values.map(v => Math.min(1, v + 0.05).toFixed(3)).join(', ')})`
+  return `const float FILLED = ${Math.min(1, wide + 0.05).toFixed(3)};\nconst float UP[${HEIGHTS}] = ${list(up)};\nconst float DOWN[${HEIGHTS}] = ${list(down)};`
+}
 // the share of a pixel that foliage covers, and its light, for models and their pictures
 const foliage = `
 uniform sampler2D uLeaf;
@@ -218,7 +267,7 @@ attribute vec3 leaf;
 attribute vec2 cell;
 varying vec3 vLeaf;
 varying vec3 vNormal_;
-${glsl}
+${glsl()}
 vec3 seen(vec3 p, float turn, float rise) {
   p = vec3(p.x * cos(turn) - p.z * sin(turn), p.y, p.x * sin(turn) + p.z * cos(turn));
   return vec3(p.x, p.y * cos(rise) - p.z * sin(rise), p.y * sin(rise) + p.z * cos(rise));
@@ -310,36 +359,60 @@ export function foliageOf (look) {
 
 // ------------------------------------------------------------------ drawing
 
-const place = `
+const place = made => `
 attribute vec4 place;
 attribute vec4 kind;
 uniform vec4 uStand; // the eye, and how far forest trees are drawn
 uniform float uMapped;
+varying float vThere; // 0 to 1: how much of a tree is this model or this picture
 #ifdef PICTURE
 varying vec3 vSide;
 varying vec3 vToward;
-varying vec2 vAt;
-${glsl}
+varying vec3 vAt; // across the picture and up it, in each of two rows of the sheet
+flat varying vec3 vRow; // column and lower row, and how much of the row above
+float bulge;
+${glsl(made)}
 #endif
+float thereOf() {
+  float far = distance(place.xyz, uStand.xyz);
+  #ifdef PICTURE
+  return smoothstep(${(FULL_M - CROSS_M).toFixed(1)}, ${(FULL_M - CROSS_M / 2).toFixed(1)}, far);
+  #else
+  return 1. - smoothstep(${(FULL_M - CROSS_M / 2).toFixed(1)}, ${FULL_M.toFixed(1)}, far);
+  #endif
+}
 float sizeOf() {
   // the farther, the fewer: each tree sinks away at its own distance
   float far = distance(place.xyz, uStand.xyz);
   float reach = mix(uStand.w * (.74 + .24 * kind.z), uMapped, kind.w);
-  return place.w * (1. - smoothstep(reach * .92, reach, far));
+  // those of the data stand alone and go over a wider stretch
+  return place.w * (1. - smoothstep(reach * mix(.92, .78, kind.w), reach, far));
 }
 // a tree's vertex; for a picture also where on the sheet it lies, by the height of view
 vec3 stand(vec3 toward) {
-  float size = sizeOf();
+  vThere = thereOf();
+  float size = vThere > 0. ? sizeOf() : 0.;
   float wide = size * (.84 + .32 * fract(kind.y * 5.3 + kind.x));
   #ifdef PICTURE
   vec3 middle = place.xyz + vec3(0., .5 * size, 0.);
   toward = normalize(toward * step(.5, dot(toward, toward)) + (cameraPosition - middle) * step(dot(toward, toward), .5));
-  float row = clamp(floor(asin(clamp(toward.y, 0., 1.)) / 1.5708 * (SHEET.y - 1.) + .5 + (kind.z - .5) * .6), 0., SHEET.y - 1.);
+  // the height of view in rows: between two of them one picture turns into the other
+  float rows = clamp(asin(clamp(toward.y, 0., 1.)) / 1.5708 * (SHEET.y - 1.) + (kind.z - .5) * .6, 0., SHEET.y - 1.001);
+  float row = floor(rows);
+  float above = smoothstep(.40, .60, rows - row);
+  vec2 high = vec2(halfHigh(row / (SHEET.y - 1.) * 1.5708), halfHigh((row + 1.) / (SHEET.y - 1.) * 1.5708));
+  // as high as what is seen of the two
+  int low = int(row);
+  vec2 reach = high * (position.y > 0. ? vec2(UP[low], UP[low + 1]) : vec2(DOWN[low], DOWN[low + 1])) * vec2(1. - step(1., above), 1. - step(above, 0.));
+  float y = position.y * max(reach.x, reach.y);
   vec3 side = normalize(vec3(toward.z, 0., -toward.x) + vec3(1e-5, 0., 0.));
   vSide = side;
   vToward = toward;
-  vAt = (vec2(COLUMN + floor(kind.y * 3.999), row) + .5 + .49 * position.xy) / SHEET;
-  return middle + side * position.x * HALF_WIDE * wide + cross(toward, side) * position.y * halfHigh(row / (SHEET.y - 1.) * 1.5708) * size;
+  vRow = vec3(COLUMN + floor(kind.y * 3.999), row, above);
+  float x = position.x * FILLED;
+  vAt = vec3(x, y / high);
+  bulge = ${BULGE.toFixed(2)} * position.z * HALF_WIDE * wide;
+  return middle + side * x * HALF_WIDE * wide + cross(toward, side) * y * size;
   #else
   float a = kind.y * 6.2832;
   vec2 turn = vec2(cos(a), sin(a));
@@ -348,10 +421,10 @@ vec3 stand(vec3 toward) {
 }
 `
 
-const treeVertex = `
+const treeVertex = made => `
 ${COMMON_GLSL}
 ${SHADOWS_GLSL}
-${place}
+${place(made)}
 varying vec3 vTone;
 varying vec4 vFar;
 varying float vSun;
@@ -386,6 +459,10 @@ void main() {
   ray /= far;
   vFar = vec4(skyColour(ray), hazeAt(ray, far));
   gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.);
+  #ifdef PICTURE
+  // nearer by so much, at the same place in the picture
+  gl_Position.z = max(-gl_Position.w, gl_Position.z + projectionMatrix[3][2] * bulge / max(gl_Position.w - bulge, 1.));
+  #endif
 }
 `
 // a picture's normal, light and outline
@@ -393,12 +470,19 @@ const picture = `
 uniform sampler2D uSheet;
 varying vec3 vSide;
 varying vec3 vToward;
-varying vec2 vAt;
+varying vec3 vAt;
+flat varying vec3 vRow;
+vec4 rowOf(float row, float y, float level) {
+  vec4 t = textureLod(uSheet, (vec2(vRow.x, row) + .5 + .49 * vec2(vAt.x, clamp(y, -1., 1.))) / vec2(${(2 * TURNS).toFixed(1)}, ${HEIGHTS.toFixed(1)}), level);
+  t.a *= step(abs(y), 1.);
+  return t;
+}
 vec4 pictured() {
-  vec2 dx = dFdx(vAt); vec2 dy = dFdy(vAt);
+  vec2 dx = dFdx(vAt.xy) * vec2(1., 1.6); vec2 dy = dFdy(vAt.xy) * vec2(1., 1.6);
   // not beyond the size at which the pictures of the sheet run into each other
-  float level = clamp(.5 * log2(max(dot(dx, dx), dot(dy, dy)) * ${((2 * TURNS * PICTURE) ** 2).toFixed(1)}), 0., 4.);
-  vec4 t = textureLod(uSheet, vAt, level);
+  float level = clamp(.5 * log2(max(dot(dx, dx), dot(dy, dy)) * ${((0.49 * PICTURE) ** 2).toFixed(1)}), 0., 4.);
+  vec4 t = vRow.z < 1. ? rowOf(vRow.y, vAt.y, level) : vec4(0.);
+  if (vRow.z > 0.) t = mix(t, rowOf(vRow.y + 1., vAt.z, level), vRow.z);
   t.a *= 1. + .16 * level;
   // the mean of a small picture holds the dark inside of the crown, which the eye does not see
   t.b *= 1. + .09 * level;
@@ -410,6 +494,7 @@ ${COMMON_GLSL}
 varying vec3 vTone;
 varying vec4 vFar;
 varying float vSun;
+varying float vThere;
 #ifdef PICTURE
 ${picture}
 #else
@@ -419,13 +504,14 @@ varying vec3 vNormal_;
 void main() {
   #ifdef PICTURE
   vec4 t = pictured();
-  float cover = clamp((t.a - .5) / max(fwidth(t.a), .08) + .5, 0., 1.);
+  float cover = clamp((t.a - .5) / max(fwidth(t.a), .08) + .5, 0., 1.) * vThere;
   if (cover < .06) discard;
   vec2 q = (t.rg * 2. - 1.);
   vec3 n = normalize(vSide * q.x + cross(vToward, vSide) * q.y + vToward * sqrt(max(1. - dot(q, q), .02)));
   vec2 f = vec2(t.b * ${LIGHT.toFixed(1)}, cover);
   #else
   vec2 f = foliage();
+  f.y *= vThere;
   if (f.y < .06) discard;
   vec3 n = normalize(vNormal_);
   #endif
@@ -435,8 +521,8 @@ void main() {
   gl_FragColor = vec4(hazed(shown(vTone * light * f.x), vFar.rgb, vFar.a), f.y);
 }
 `
-const depthVertex = `
-${place}
+const depthVertex = made => `
+${place(made)}
 #ifndef PICTURE
 attribute vec3 leaf;
 varying vec3 vLeaf;
@@ -464,7 +550,8 @@ void main() {
   gl_FragColor = vec4(1.);
 }
 `
-const CARD = { position: [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], normal: [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], leaf: [0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1], index: [0, 1, 2, 0, 2, 3] }
+// a picture: its four corners, and its middle, which bulges
+const CARD = { position: [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0, 0, 0, 1], normal: new Array(5).fill([0, 0, 1]).flat(), leaf: new Array(15).fill(0), index: [0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4] }
 
 /** The trees around the camera, as four instanced meshes in `group`. */
 export class NaturalTrees {
@@ -485,19 +572,21 @@ export class NaturalTrees {
     this.signature = null
     this.floor = site.uniforms.uReach
     const { leaves, sheet } = foliageOf(site.look)
+    const models = [conifer(), broadleaf()]
+    const made = models.map((data, k) => pictured(data, HALF[k]))
     this.meshes = ['conifer', 'coniferPicture', 'broadleaf', 'broadleafPicture'].map((name, k) => {
       const far = k % 2
-      const geometry = geometryOf(far ? CARD : k ? broadleaf() : conifer())
+      const geometry = geometryOf(far ? CARD : models[k >> 1])
       const room = far ? CAPACITY : 24000
       geometry.setAttribute('place', new THREE.InstancedBufferAttribute(new Float32Array(4 * room), 4).setUsage(THREE.DynamicDrawUsage))
       geometry.setAttribute('kind', new THREE.InstancedBufferAttribute(new Uint8Array(4 * room), 4, true).setUsage(THREE.DynamicDrawUsage))
       geometry.instanceCount = 0
       const uniforms = { uStand: this.reach, uMapped: this.mappedReach, uSun: { value: site.sun }, ...(far ? { uSheet: { value: sheet.texture } } : { uLeaf: { value: leaves[k >> 1] } }) }
-      const defines = { ...(k < 2 ? { CONIFER: 1 } : {}), ...(far ? { PICTURE: 1 } : {}) }
+      const defines = { ...(k < 2 ? { CONIFER: 1 } : {}), ...(far ? { PICTURE: 1 } : {}), ...(site.high ? { HIGH: 1 } : {}) }
       const material = new THREE.ShaderMaterial({
         uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), ...site.uniforms, ...uniforms },
         defines,
-        vertexShader: treeVertex,
+        vertexShader: treeVertex(made),
         fragmentShader: treeFragment,
         side: THREE.DoubleSide,
         alphaToCoverage: true, // soft outlines without sorting
@@ -506,7 +595,7 @@ export class NaturalTrees {
       material.userData.solid = true
       material.userData.effect = `natural-${name}`
       const mesh = new THREE.Mesh(geometry, material)
-      mesh.customDepthMaterial = new THREE.ShaderMaterial({ uniforms, defines, vertexShader: depthVertex, fragmentShader: depthFragment, side: THREE.DoubleSide })
+      mesh.customDepthMaterial = new THREE.ShaderMaterial({ uniforms, defines, vertexShader: depthVertex(made), fragmentShader: depthFragment, side: THREE.DoubleSide })
       mesh.frustumCulled = false
       // before the ground, so that depth spares the ground hidden under a forest
       mesh.renderOrder = -10
@@ -557,27 +646,25 @@ export class NaturalTrees {
         if (cell.empty) continue
         const d = Math.hypot(flat, eye.y - Math.min(eye.y, cell.box.max.y))
         if (d > far || !(frustum.intersectsBox(cell.box) || (shadow && shadow.intersectsBox(cell.box)))) continue
-        chosen.push({ cell, d, full: d < FULL_M ? 0 : 1 })
+        chosen.push({ cell, d, shapes: shapesAt(d, farthest(cell.box, eye)) })
       }
     }
     chosen.sort((a, b) => a.d - b.d)
-    const signature = chosen.map(c => `${c.cell.box.min.x},${c.cell.box.min.z},${c.full}`).join(';')
+    const signature = chosen.map(c => `${c.cell.box.min.x},${c.cell.box.min.z},${c.shapes}`).join(';')
     if (signature === this.signature) return
     this.signature = signature
     const counts = [0, 0, 0, 0]
-    for (const { cell, full } of chosen) {
+    for (const { cell, shapes } of chosen) {
       cell.kinds.forEach(({ places, kinds }, species) => {
-        let k = 2 * species + full
         const n = places.length / 4
-        if (counts[k] + n > this.meshes[k].userData.room) {
-          if (full) return
-          k++ // no room among the models
-          if (counts[k] + n > this.meshes[k].userData.room) return
+        for (const shape of shapes) {
+          const k = 2 * species + shape
+          if (counts[k] + n > this.meshes[k].userData.room) continue
+          const { attributes } = this.meshes[k].geometry
+          attributes.place.array.set(places, 4 * counts[k])
+          attributes.kind.array.set(kinds, 4 * counts[k])
+          counts[k] += n
         }
-        const { attributes } = this.meshes[k].geometry
-        attributes.place.array.set(places, 4 * counts[k])
-        attributes.kind.array.set(kinds, 4 * counts[k])
-        counts[k] += n
       })
     }
     this.count = 0

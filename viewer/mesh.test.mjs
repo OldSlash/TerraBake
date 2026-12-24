@@ -5,7 +5,8 @@ import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { readCity } from './reader.js'
-import { alongLongestEdge, buildingGeometry as blocksOf, factsOf, featuresByBlock, plainHouses, polygonsOf, SOURCE_COLOURS } from './mesh.js'
+import { alongLongestEdge, buildingGeometry as blocksOf, factsOf, featuresByBlock, housesSkyline, plainHouses, polygonsOf, ranksOf, SOURCE_COLOURS } from './mesh.js'
+import { Skyline } from './skyline.js'
 import { FACTS } from './blocks.js'
 import { corners } from './blocks-corners.mjs'
 
@@ -182,4 +183,37 @@ test('Same building meshes', async () => {
   const [joined] = mergeLayers([tile(boxes)])
   const meshes = layer => featuresBySquare(layer, 0.1).map(([square, features]) => [square, Array.from(buildingGeometry(layer, features, 0.1).positions)])
   assert.deepEqual(meshes(set), meshes(joined))
+})
+
+// ---- ranks and the skyline
+
+// boxes as a layer of buildings: [west, south, east, north] in units, and heights in decimetres
+const boxLayer = (boxes, heights = boxes.map(() => 100)) => ({
+  featureCount: boxes.length,
+  partOffsets: Uint32Array.from({ length: boxes.length + 1 }, (_, k) => k),
+  vertexOffsets: Uint32Array.from({ length: boxes.length + 1 }, (_, k) => 4 * k),
+  roles: new Uint8Array(boxes.length),
+  x: Float64Array.from(boxes.flatMap(([w, , e]) => [w, e, e, w])),
+  y: Float64Array.from(boxes.flatMap(([, s, , n]) => [s, s, n, n])),
+  columns: { height_dm: heights }
+})
+
+test('no two buildings that touch have the same rank', () => {
+  // a row of houses wall to wall, one over them all, and one apart
+  const row = Array.from({ length: 12 }, (_, k) => [100 * k, 0, 100 * k + 100, 200])
+  const ranks = ranksOf(boxLayer([...row, [0, 0, 1200, 200], [5000, 5000, 5100, 5100]]), 0.1)
+  for (let k = 1; k < 12; k++) assert.notEqual(ranks[k], ranks[k - 1])
+  for (let k = 0; k < 12; k++) assert.notEqual(ranks[k], ranks[12])
+  assert.equal(ranks[13], 0)
+  assert.ok(Math.max(...ranks) <= 2)
+  // a rank is kept in the four bits of what is known of a house
+  const shapes = blocksOf(boxLayer(row), row.map((_, k) => k), 0.1, null, { ranks })
+  assert.deepEqual([...row.keys()].map(k => shapes.facts[4 * k + 3] >>> FACTS.rank & 15), [...ranks.slice(0, 12)])
+})
+
+test('the skyline of houses is as high as their roofs over their ground', () => {
+  const skyline = Skyline.of(housesSkyline(boxLayer([[0, 0, 100, 100], [4000, 0, 4100, 100]], [100, 300]), [0, 1], 0.1, [5, 0], 20))
+  assert.equal(skyline.nearest({ x: 5, y: 115, z: -5 }), 100)
+  assert.ok(Math.abs(skyline.nearest({ x: 405, y: 130, z: -5 }) - 100) < 1e-3)
+  assert.equal(housesSkyline(boxLayer([]), [], 0.1, null, 20), null)
 })

@@ -6,10 +6,11 @@
 // the ground has no edge against the sky. No clock and no chance: every pattern is a
 // texture made from integer hashes.
 import * as THREE from './vendor/three/three.module.js'
-import { atMost, shadowTarget, toTexels, volumeOf, wholeOf } from './lighting.js'
+import { WHOLE, atMost, shadowTarget, toTexels, volumeOf, wholeOf } from './lighting.js'
 import { WAY } from './natural.js'
 import { FLOW_GLSL } from './water-flow.js'
 import { LOWEST_M, autoSnowLine } from './snow-line.js'
+import { PIXEL, ROOM, calmAt } from './thin.js'
 import { CITY, MOUNTAIN, SIZE, materialPixels } from './natural-textures.js'
 import { SUN_WAY, canopyPixels, noisePixels } from './natural-pixels.js'
 
@@ -33,6 +34,8 @@ function texture (pixels, n) {
 // ------------------------------------------------------------------ shaders
 
 const vec = (r, g, b) => `vec3(${[r, g, b].map(v => Math.pow(v / 255, 2.2).toFixed(4)).join(',')})`
+// how much houses smaller than a pixel take of the mean of the city
+const CALM = 0.6
 const display = (r, g, b) => `vec3(${[r, g, b].map(v => (v / 255).toFixed(4)).join(',')})`
 
 const common = `
@@ -85,9 +88,16 @@ const shadows = `
 #ifdef USE_SHADOWMAP
 uniform mat4 directionalShadowMatrix[ NUM_DIR_LIGHT_SHADOWS ];
 uniform sampler2DShadow directionalShadowMap[ NUM_DIR_LIGHT_SHADOWS ];
-uniform vec3 uTexel; // metres per texel of the two maps, one over their size
+uniform vec3 uTexel; // by how many metres a point is moved off its face for each of the two maps, one over their size
+#ifdef HIGH
+uniform float uReach; // how far forest trees are drawn
+// The shadows of a forest go before its trees do, which a map drawn a moment ago may still hold.
+float woodless(vec3 at) { return step(1., uReach) * smoothstep(.52 * uReach, .68 * uReach, distance(at, cameraPosition)); }
+#else
+float woodless(vec3 at) { return 0.; }
+#endif
 float sunAt(vec3 at, vec3 n) {
-  vec3 c = (directionalShadowMatrix[1] * vec4(at + n * uTexel.y * 1.4 + SUN * .25, 1.)).xyz;
+  vec3 c = (directionalShadowMatrix[1] * vec4(at + n * uTexel.y + SUN * .25, 1.)).xyz;
   vec2 m = abs(c.xy - .5);
   float o = uTexel.z * .75;
   float s = 1.;
@@ -98,7 +108,7 @@ float sunAt(vec3 at, vec3 n) {
       + texture(directionalShadowMap[1], c + vec3(-o, o, 0.)) + texture(directionalShadowMap[1], c + vec3(o, o, 0.)));
   }
   if (near < 1.) {
-    c = (directionalShadowMatrix[0] * vec4(at + n * uTexel.x * 1.4 + SUN * .6, 1.)).xyz;
+    c = (directionalShadowMatrix[0] * vec4(at + n * uTexel.x + SUN * .6, 1.)).xyz;
     m = abs(c.xy - .5);
     float far = 1.;
     if (max(m.x, m.y) <= .5) {
@@ -107,20 +117,21 @@ float sunAt(vec3 at, vec3 n) {
     }
     s = mix(far, s, near);
   }
-  return s;
+  return mix(s, 1., woodless(at));
 }
 // one sample, for a value read at every vertex
 float sunOnce(vec3 at) {
   vec3 c = (directionalShadowMatrix[1] * vec4(at, 1.)).xyz;
   vec2 m = abs(c.xy - .5);
-  float s = 1.;
-  if (max(m.x, m.y) < .495) s = texture(directionalShadowMap[1], c);
-  else {
+  float near = 1. - smoothstep(.36, .495, max(m.x, m.y));
+  float s = near > 0. ? texture(directionalShadowMap[1], c) : 0.;
+  if (near < 1.) {
     c = (directionalShadowMatrix[0] * vec4(at, 1.)).xyz;
     m = abs(c.xy - .5);
-    if (max(m.x, m.y) <= .5) s = texture(directionalShadowMap[0], c);
+    float far = max(m.x, m.y) <= .5 ? texture(directionalShadowMap[0], c) : 1.;
+    s = mix(mix(far, 1., smoothstep(.44, .5, max(m.x, m.y))), s, near);
   }
-  return s;
+  return mix(s, 1., woodless(at));
 }
 #else
 float sunOnce(vec3 at) { return 1.; }
@@ -172,7 +183,8 @@ void main() {
   // as the plain look's level roads: along the line of sight toward the camera
   vec3 toCamera = normalize(-mvPosition.xyz);
   float rise = max(dot(toCamera, normalize((viewMatrix * vec4(0., 1., 0., 0.)).xyz)), .25);
-  mvPosition.xyz += toCamera * min(pull / rise, .5 * length(mvPosition.xyz));
+  ${ROOM}
+  mvPosition.xyz += toCamera * min(pull / rise, room);
   #endif
   gl_Position = projectionMatrix * mvPosition;
 }
@@ -457,10 +469,15 @@ vec3 laid(vec3 tint, float grit) {
   float half_ = 1. / slope;
   float x = abs(vSide) * half_;
   float w = max(fwidth(vSide) * half_, .01);
+  // the way along it, of the ribbon itself where it is known: a hair off moves its dashes
+  #ifdef THIN
+  vec2 way = vRibbon.yz;
+  #else
+  vec2 way = vec2(-across.y, across.x) / slope;
+  #endif
   if (vMark > 1.5) {
     // A track: sleepers on ballast and two rails. Far off a rail is drawn as wide as a third of
     // a pixel, then the pair as one line, and both sink into the ballast slowly.
-    vec2 way = vec2(-across.y, across.x) / slope;
     float ties = dot(mod(vWorld.xz + uOrigin, 128.), way) / .8;
     float tie = max(length(vec2(dot(vec2(dx.x, dz.x), way), dot(vec2(dx.y, dz.y), way))) / .8, .01);
     float sleeper = clamp((.18 - abs(fract(ties) - .5)) / tie + .5, 0., 1.);
@@ -473,13 +490,18 @@ vec3 laid(vec3 tint, float grit) {
   tint *= 1. + .16 * band(x, half_, .4, w);
   if (vMark > .5) {
     // dashes, along the ribbon's own direction
-    vec2 way = vec2(-across.y, across.x) / slope;
     float along = dot(mod(vWorld.xz + uOrigin, 128.), way) / 10.;
     float long_ = max(length(vec2(dot(vec2(dx.x, dz.x), way), dot(vec2(dx.y, dz.y), way))) / 10., .01);
     float dash = mix(clamp((.26 - abs(fract(along) - .5)) / long_ + .5, 0., 1.), .52, smoothstep(.2, .6, long_));
-    // a wide road is parted by a whole line and its lanes by dashes, a narrow one by dashes
-    float line = band(x, 0., .17, w) * (half_ > 5.4 ? 1. : dash);
-    if (half_ > 5.4) line = max(line, dash * band(x, .5 * half_, .15, w));
+    // a wide road is parted by a whole line and its lanes by dashes, a narrow one by dashes; asked
+    // of the ribbon itself, since what the pixels make of it wavers
+    #ifdef THIN
+    bool broad = vRibbon.x > 5.4;
+    #else
+    bool broad = half_ > 5.4;
+    #endif
+    float line = band(x, 0., .17, w) * (broad ? 1. : dash);
+    if (broad) line = max(line, dash * band(x, .5 * half_, .15, w));
     tint = mix(tint, ${vec(214, 213, 207)}, .85 * line);
   }
   #ifdef HIGH
@@ -621,6 +643,8 @@ void main() {
 const shadeFragment = `
 ${common}
 ${surface}
+uniform sampler2D uCrowd;
+uniform float farPixel;
 ${shadows}
 void main() {
   vec4 site = texture2D(uSite, vWorld.xz * uSiteUv.xy + uSiteUv.zw);
@@ -631,12 +655,19 @@ void main() {
   vec3 n = normalize(texture2D(uRelief, vWorld.xz * uReliefUv.xy + uReliefUv.zw).xyz - 128.0 / 255.0);
   sun = mix(1., sun, smoothstep(.05, .45, dot(n, SUN)));
   #endif
+  vec3 ray = vWorld - cameraPosition;
+  float far = length(ray);
+  // the shade between houses smaller than a pixel runs together into that of the quarter
+  float calm = ${calmAt('far')};
+  if (calm > 0.) {
+    float built = smoothstep(0., 7., 127.5 * textureLod(uCrowd, vWorld.xz * uSiteUv.xy + uSiteUv.zw, 0.).r);
+    sun = mix(sun, 1. - .62 * built, .5 * calm);
+    site.g = mix(site.g, .62 * built, .9 * calm);
+  }
   vec3 lit = mix(daylight(up, 0.) / daylight(up, 1.), vec3(1.), sun);
   // water shows the sky in the shade as well
   lit = mix(lit, vec3(1.), .42 * smoothstep(.60, .92, site.r));
   lit *= 1. - vec3(.46, .42, .36) * smoothstep(.06, .92, site.g);
-  vec3 ray = vWorld - cameraPosition;
-  float far = length(ray);
   // steeper than the encoding alone, by the slope of the tone curve in its middle
   gl_FragColor = vec4(mix(pow(lit, vec3(.53)), vec3(1.), hazeAt(ray / far, far)), 1.);
 }
@@ -680,14 +711,33 @@ void main() {
 }
 `
 
+// the wall of a trench in the shade
+const pitFragment = `
+${common}
+${surface}
+void main() {
+  float grit = texture2D(uNoise, (vWorld.xz + uOrigin) / 24.).g;
+  gl_FragColor = vec4(finish(${vec(128, 126, 121)} * (.86 + .24 * grit) * daylight(vec3(0., 1., 0.), 0.)), 1.);
+}
+`
+
 const buildingVertex = `
 #include <common>
 uniform vec2 uOrigin;
 varying vec3 vWorld;
 varying vec3 vTint;
 varying vec4 vFacade; // walls: bays, floors, height over the foot, the wall's height; roofs: along, across, the roof's height
-varying vec4 vKind;   // type (a quarter more with balconies), roof, hash, count of floors
-varying vec2 vDuty;   // the glazed share of a bay and of a floor
+// the same all over a wall or a roof: taken from one corner, since a number that is a hair off in some
+// pixels makes another pattern there
+flat varying vec4 vKind;   // type (a quarter more with balconies), roof, hash, count of floors
+flat varying vec2 vDuty;   // the glazed share of a bay and of a floor
+// The tone of the quarter, how much of its mean light is taken, and how much of its roof's a wall takes
+// that is seen from its edge
+varying vec3 vMean;
+#ifdef BLOCK_WALLS
+flat varying uint vRoof; // the colour of the roof
+#endif
+uniform float farPixel;
 void main() {
   vWorld = position;
   vTint = pow(color.rgb, vec3(2.2));
@@ -739,6 +789,21 @@ void main() {
   #endif
   if (type > 2.5 && type < 3.5) mean = vTint;
   vTint = mix(vTint, mean, calm);
+  vMean = vec3(quarter, 0., 0.);
+  #ifdef BLOCK_WALLS
+  // a low wall of which less than a pixel shows, seen from over it, would be a row of dots
+  vec3 sight = position - cameraPosition;
+  float away = length(sight), long_ = max(length(blockAlong), 1e-3);
+  sight /= away;
+  vec3 way = blockAlong / long_;
+  float side = sqrt(max(1. - dot(sight, way) * dot(sight, way), 1e-4));
+  // in pixels: how wide the strip is that shows of it
+  float shows = blockHigh * abs(sight.x * way.z - sight.z * way.x) / (side * away * farPixel);
+  vRoof = blockRoof;
+  vMean.z = (1. - smoothstep(.5, 1.6, shows)) * (1. - smoothstep(5., 9., away * farPixel)) * step(blockHigh * sqrt(1. - sight.y * sight.y), long_ * side);
+  #endif
+  // and where it is less than a pixel, its light to that of the city around
+  vMean.y = ${CALM.toFixed(2)} * ${calmAt('gl_Position.w')} * (1. - .5 * smoothstep(30., 70., roof > .5 ? vFacade.z : whole.y));
 }
 `
 
@@ -750,8 +815,12 @@ uniform vec4 uSiteUv;
 uniform vec2 uOrigin;
 varying vec3 vTint;
 varying vec4 vFacade;
-varying vec4 vKind;
-varying vec2 vDuty;
+flat varying vec4 vKind;
+flat varying vec2 vDuty;
+varying vec3 vMean;
+#ifdef BLOCK_WALLS
+flat varying uint vRoof;
+#endif
 ${shadows}
 ${filters}
 // the share of a pixel of size w that lies in the box of half size h around c
@@ -814,6 +883,8 @@ void main() {
       // the two sides of a small house's roof, told apart as a pitched one's would be
       float ridge = max(w.y, .012);
       vec2 down = across * (smoothstep(.5 - ridge, .5 + ridge, vFacade.y) - .5) * size.y;
+      // of a roof a few pixels wide the sides would be a stripe each, that comes and goes
+      down *= 1. - smoothstep(.14, .5, w.y);
       n = normalize(vec3(.95 * down.x, 1., .95 * down.y));
     } else {
       // laid in a few sections, each of its own faint tone
@@ -835,7 +906,7 @@ void main() {
       // the parapet: a light edge and the shade behind it, close by
       vec2 rim = min(vFacade.xy, 1. - vFacade.xy) / w;
       float edge = min(rim.x, rim.y);
-      float close = 1. - smoothstep(.4, 1.8, metres);
+      float close = (1. - smoothstep(.4, 1.8, metres)) * (1. - smoothstep(.07, .22, max(w.x, w.y)));
       float wide = max(.6 / metres, 1.);
       tint *= 1. - .22 * close * (1. - smoothstep(1.8 * wide, 3.4 * wide, edge));
       tint = mix(tint, vTint * 1.28, .8 * close * (1. - smoothstep(wide - .5, wide + .5, edge)));
@@ -900,7 +971,11 @@ void main() {
     // less light reaches the foot of a wall, the less the higher and closer the city around
     colour *= 1. - .56 * crowd / (crowd + 7.) * pow(clamp(1. - vFacade.z / (1.7 * crowd + 4.), 0., 1.), 1.5);
     colour *= mix(.80, 1., smoothstep(-.5, 3., vFacade.z));
+    #ifdef BLOCK_WALLS
+    if (vMean.z > 0.) colour = mix(colour, pow(vec3(uvec3(vRoof, vRoof >> 8, vRoof >> 16) & 255u) / 255., vec3(2.2)) * daylight(vec3(0., 1., 0.), sunOnce(vWorld + vec3(0., uTexel.x, 0.) + SUN * .6)), vMean.z);
+    #endif
   }
+  if (vMean.y > 0.) colour = mix(colour, ${vec(136, 130, 121)} * (1. + vMean.x * vec3(.24, .16, .06)), vMean.y);
   gl_FragColor = vec4(finish(colour), 1.);
 }
 `
@@ -1016,6 +1091,7 @@ export class NaturalLook {
       uniforms: {
         uHaze: this.haze,
         uTexel: this.texel,
+        farPixel: PIXEL,
         uReach: this.reach,
         uSnow: this.snow,
         uClimb: this.climb,
@@ -1075,6 +1151,11 @@ export class NaturalLook {
     const material = this.make(site, 'solid', { vertexShader: flatVertex, fragmentShader: solidFragment, defines: marked ? { MARKED: 1 } : {}, vertexColors: true, side: THREE.DoubleSide, lights: true })
     material.userData.solid = true
     return material
+  }
+
+  /** What shows through an opening in the ground that is not covered by its trench. */
+  pit (site) {
+    return this.make(site, 'pit', { vertexShader: flatVertex, fragmentShader: pitFragment, depthWrite: false, side: THREE.DoubleSide })
   }
 
   /** The cut sides of the ground (natural.js `naturalEdge`). */
@@ -1137,6 +1218,7 @@ export function hazeOf (distance, pitchSine, halfView = Math.PI / 8) {
 }
 
 const step2 = v => 2 ** (Math.ceil(4 * Math.log2(v)) / 4)
+const [NEAR, FAR] = [{ least: 120, share: 0.52 }, { least: 1200, share: 1.5 }]
 
 /**
  * The shadow maps for a camera at `eye` looking at `target`: the near one covers the
@@ -1147,12 +1229,33 @@ export function cascades (target, eye) {
   const dx = eye.x - target.x
   const dz = eye.z - target.z
   const distance = Math.hypot(dx, dz, eye.y - target.y)
-  const near = step2(Math.max(120, 0.52 * distance))
-  const far = step2(Math.max(1200, 1.5 * distance))
+  const [near, far] = [NEAR, FAR].map(({ least, share }) => step2(Math.max(least, share * distance)))
   return [
     { range: far, x: target.x - 0.3 * dx, z: target.z - 0.3 * dz },
     { range: near, x: target.x + 0.22 * dx, z: target.z + 0.22 * dz }
   ]
+}
+
+// How many of its texels a point is moved off its face, so that the face throws no shadow on itself.
+// What is lower than that throws none.
+const OFF = 1.4
+/**
+ * By how many metres points are moved off their faces for the two maps, [far, near], for a camera
+ * `distance` from its target: no less than the texels ask for, but without a step where the ranges
+ * have one, and gently up to those of the map of `whole` metres that is taken from afar, lest the
+ * shadows of all low houses come or go in one frame.
+ */
+export function offFaces (distance, whole, size) {
+  return [FAR, NEAR].map(({ least, share }) => {
+    let range = 2 ** 0.25 * Math.max(least, share * distance)
+    if (whole) {
+      // from here on the whole map is taken (`atMost`)
+      const from = 2 ** ((Math.ceil(4 * Math.log2(WHOLE * whole) - 1e-9) - 1) / 4) / share
+      const t = THREE.MathUtils.smoothstep(distance, 0.6 * from, from)
+      range = Math.min(range, whole) * (1 - t) + whole * t
+    }
+    return OFF * 2 * range / size
+  })
 }
 
 /** The light of the natural look, in place of CityLighting: two shadow maps, the haze. */
@@ -1271,9 +1374,11 @@ export class NaturalLighting {
       Object.assign(sun.shadow.camera, { left: -range, right: range, top: range, bottom: -range, near: 1, far: 2 * away })
       sun.shadow.camera.updateProjectionMatrix()
       sun.shadow.needsUpdate = true
-      this.look.texel.value.setComponent(k, 2 * range / this.size)
       this.renderer.shadowMap.needsUpdate = true
       this.updates++
+    })
+    offFaces(distance, this.whole?.range, this.size).forEach((metres, k) => {
+      this.look.texel.value.setComponent(k, Math.max(metres, OFF * 2 * this.held[k].range / this.size))
     })
   }
 }

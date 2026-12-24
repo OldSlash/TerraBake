@@ -13,6 +13,9 @@ export const focalOf = (height, fov = 45) => height / (2 * Math.tan(fov * Math.P
 /** The distance beyond which an error of `metres` is at most PIXELS. */
 export const distanceOf = (metres, focal) => metres * focal / PIXELS
 
+/** From how far off on the small houses are not drawn; before that they shrink (blocks.js). */
+export const smallReach = focal => 0.9 * distanceOf(SMALL_M, focal)
+
 /** Whether the simpler level is drawn `distance` metres from the map: beyond the distance of its
  * error, and once drawn until a tenth nearer, so that it does not flicker at the bound. */
 export const isFar = (distance, metres, focal, now = false) => distance > distanceOf(metres, focal) * (now ? 0.9 : 1)
@@ -65,6 +68,9 @@ export class Levels {
     return changed
   }
 }
+
+/** The distance from a point to the farthest one of a box { min, max }. */
+export const farthest = ({ min, max }, { x, y, z }) => Math.hypot(Math.max(x - min.x, max.x - x), Math.max(y - min.y, max.y - y), Math.max(z - min.z, max.z - z))
 
 /** The distance of a point from a box [low x, y, z, high x, y, z]. */
 export const boxDistance = ({ x, y, z }, [x0, y0, z0, x1, y1, z1]) => Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(y0 - y, 0, y - y1), Math.max(z0 - z, 0, z - z1))

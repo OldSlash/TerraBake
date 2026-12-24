@@ -484,9 +484,11 @@ export function segmentPart (layer, features, unit, options = {}) {
   for (const f of features) {
     const style = segmentStyle(layer.kind[f], layer.columns.class ? layer.columns.class[f] : 0)
     const cls = classId.get(style.name)
-    const colour = options.colour ? options.colour(style) : style.colour
-    const [concrete, parapet, trench] = [CONCRETE, PARAPET, TRENCH].map(c => (options.body ? options.body(c, style) : c))
-    const side = options.side ? options.side(style) : concrete
+    // kinds in place of colours carry the rank of the line they belong to
+    const ranked = c => (options.ranks ? [c[0], c[1], f % options.ranks] : c)
+    const colour = ranked(options.colour ? options.colour(style) : style.colour)
+    const [concrete, parapet, trench] = [CONCRETE, PARAPET, TRENCH].map(c => ranked(options.body ? options.body(c, style) : c))
+    const side = options.side ? ranked(options.side(style)) : concrete
     if (options.width) style.width = options.width(style)
     const oneway = Boolean(layer.columns.oneway && layer.columns.oneway[f])
     const deckThickness = style.light ? lightThickness : thickness
@@ -558,7 +560,7 @@ export function segmentPart (layer, features, unit, options = {}) {
         } else if (md === 'raised') {
           counts.stretches++
           counts.raised++
-          strip(bodies, points, s.bridge ? options.deck ? options.deck(style) : options.colour ? colour : bridgeTint(colour) : colour, cls)
+          strip(bodies, points, s.bridge ? options.deck ? ranked(options.deck(style)) : options.colour ? colour : bridgeTint(colour) : colour, cls)
           // a deck has an underside; a road or rail ramp stands on sides down to the
           // ground; footways and steps are always thin decks, open below
           const slab = s.bridge || style.light
@@ -586,8 +588,8 @@ export function segmentPart (layer, features, unit, options = {}) {
           // a tunnel begins or ends exactly there
           const before = e > a ? edges[e - 1].tunnel : partEnd(layer, f, p, a, 'start')
           const after = last + 1 < b - 1 ? edges[last + 1].tunnel : partEnd(layer, f, p, b - 1, 'end')
-          if (before && points[0].y < -0.05) { portal(bodies, points[0], cls, options.portal); counts.portals++ }
-          if (after && points[points.length - 1].y < -0.05) { portal(bodies, points[points.length - 1], cls, options.portal); counts.portals++ }
+          if (before && points[0].y < -0.05) { portal(bodies, points[0], cls, options.portal && ranked(options.portal)); counts.portals++ }
+          if (after && points[points.length - 1].y < -0.05) { portal(bodies, points[points.length - 1], cls, options.portal && ranked(options.portal)); counts.portals++ }
         }
         e = last + 1
       }

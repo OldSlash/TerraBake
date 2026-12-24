@@ -40,6 +40,8 @@ import { Pool, workerCount } from './pool.js'
 import { FAR, lookNeeds } from './prepare.js'
 import { buildMap, disposeGroup, disposeKept, rehearse } from './scene.js'
 import { focalOf } from './detail.js'
+import { nearPlane } from './skyline.js'
+import { PIXEL, SCREEN } from './thin.js'
 import { FrameRate, Glide, wheelStep } from './smooth.js'
 
 const root = document.documentElement
@@ -124,6 +126,10 @@ function makeRenderer ({ still }, light) {
   renderer.fit = resize
   document.body.appendChild(renderer.domElement)
   const gl = renderer.getContext()
+  // Direct3D takes what is the same all over a triangle from its first corner; to take it from the
+  // last, as is the rule here, costs a step more for every triangle
+  const corner = gl.getExtension('WEBGL_provoking_vertex')
+  corner?.provokingVertexWEBGL(corner.FIRST_VERTEX_CONVENTION_WEBGL)
   const info = gl.getExtension('WEBGL_debug_renderer_info')
   state.renderer = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)
   // which graphics card draws the map, for whoever wonders at its speed
@@ -1050,7 +1056,9 @@ async function main () {
   function draw ({ map, lighting, scene }, level = true) {
     const distance = camera.position.distanceTo(controls.target)
     lighting.update(controls.target, distance, map.group.visible, camera)
-    camera.near = Math.max(1, distance / 1000)
+    // as far out as the nearest thing allows: what lies far away is then told apart
+    const corner = Math.tan(camera.fov * Math.PI / 360) * Math.hypot(1, camera.aspect)
+    camera.near = map.group.visible && map.skyline ? nearPlane(map.skyline, camera.position, distance, corner) : Math.max(1, distance / 1000)
     camera.far = Math.max(50000, distance * 20)
     camera.updateProjectionMatrix()
     if (level) {
@@ -1062,6 +1070,8 @@ async function main () {
     const seen = selectView(map, camera, shadowVolume, distance)
     if (seen) map.forest?.select(camera, seen, shadowVolume, distance)
     if (seen) map.field?.select(camera, seen, shadowVolume)
+    SCREEN.value.set(renderer.domElement.width / 2, renderer.domElement.height / 2)
+    PIXEL.value = 1 / focalOf(renderer.domElement.height, camera.fov)
     renderer.render(scene, camera)
     if (lighting.due) invalidate()
   }
@@ -1123,6 +1133,8 @@ async function main () {
     if (counters.textContent !== text) counters.textContent = text
   }
   shown.lighting.resume()
+  // for the tool that moves the camera and looks at every frame (tools/record.mjs)
+  window.viewerRig = { camera, controls, renderer, frame, draw: () => draw(shown), get look () { return shown }, get part () { return now } }
   await hashed
   invalidate()
   requestAnimationFrame(() => {
