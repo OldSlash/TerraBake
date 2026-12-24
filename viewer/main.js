@@ -774,7 +774,7 @@ async function main () {
   if (now.terrain) source.matched = params.terrain // the terrain that is known to belong to the city file
   // What stands on the graphics card is let go of here; the layers stay, for another look, and
   // what a set's tiles are assembled from.
-  const release = part => part.held.release(name => /^(layer:|city:|houses\/order|terrain:|surface|flow)/.test(name) || /^(heights|fitted)$/.test(name) || (OWN.test(name) && !part.at.kept.has(name)))
+  const release = part => part.held.release(name => /^(layer:|city:|houses\/order|terrain:|surface|flow)/.test(name) || /^(heights|fitted|meets|joints)$/.test(name) || (OWN.test(name) && !part.at.kept.has(name)))
   const others = [...Object.keys(STYLES), null]
   release(now)
   // every shader is given to the driver before the first is waited for: it builds them side by side

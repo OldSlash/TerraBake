@@ -11,8 +11,12 @@
 // pairs, one on each side of it (segments.js `strip`, `wall`), so a vertex needs the one before or
 // after it. It is read from the same buffer, a vertex aside: the buffers have one vertex more at each
 // end (`besides`), and lie on the graphics card once.
+//
+// An end that is cut along another way may run out into a wedge, whose pairs lie close together (joints.js).
+// So the vertices hand on how wide the ribbon is there, and every pixel works out from it how pale it is:
+// only the tip that is narrower than a pixel fades, not the whole piece up to the next pair.
 
-import * as THREE from './vendor/three/three.module.js'
+import { THREE } from './three-of-page.js'
 
 /**
  * The text of a vertex shader by which one of two surfaces in one plane is seen, at every place they
@@ -67,7 +71,7 @@ export function calmMaterial (material, mean, near) {
 }
 
 /** Half the picture's width and height in pixels, for every material that draws ribbons. */
-export const SCREEN = { value: new THREE.Vector2(800, 450) }
+export const SCREEN = { value: THREE && new THREE.Vector2(800, 450) }
 /** A ribbon is drawn at least so many pixels wide. */
 export const LEAST_PX = 1.5
 // How much paler: less than by its width alone, so that the streets of a city seen whole stay.
@@ -80,6 +84,9 @@ export function thinned (pixels) {
   const wider = Math.max(1, LEAST_PX / pixels)
   return { wider, share: wider ** -PALER }
 }
+/** The same share between two pairs of a ribbon, of `from` and of `to` pixels, `t` of the way from the one to
+ * the other, as the shader has it: by the width there. */
+export const shareAlong = (from, to, t) => thinned(from + t * (to - from)).share
 
 /** An array of `size` numbers a vertex with one vertex more before the first and after the last. */
 export function besides (array, size) {
@@ -114,7 +121,7 @@ export function thin (shader, { own = 'position', beside = tail => `position${ta
 attribute vec3 positionBefore;
 attribute vec3 positionAfter;
 uniform vec2 thinScreen;
-varying float vThin;
+varying float vThin; // how wide it is drawn here, in parts of LEAST_PX
 flat varying vec3 vRibbon; // half the ribbon's own width in metres, and the way it goes over the ground
 float thinMore = 0.;
 vec3 thinPlace;
@@ -136,14 +143,16 @@ void placeThin () {
   if (flat_ > 0.) vRibbon = vec3(sqrt(flat_), (second ? 1. : -1.) * vec2(across.z, -across.x) / sqrt(flat_));
   vec3 from = (modelViewMatrix * vec4(middle, 1.)).xyz;
   float upright = across.y * across.y;
+  if (from.z >= 0.) vThin = 100.;
   if (from.z >= 0. || flat_ + upright < 1e-6) return;
   // wide enough even where it lies across the line of sight, as most do: no more to be asked
   float share = upright > flat_ ? .7 : abs(dot(from, modelViewMatrix[1].xyz)) / length(from);
-  if (sqrt(flat_ + upright) * share * thinScreen.y * projectionMatrix[1][1] > ${number(LEAST_PX)} * -from.z) return;
+  vThin = sqrt(flat_ + upright) * share * thinScreen.y * projectionMatrix[1][1] / (${number(LEAST_PX)} * -from.z);
+  if (vThin > 1.) return;
   vec2 way = thinWay(from, across);
   if (upright > flat_) {
-    // what stands is not made taller
-    vThin = clamp(2. * length(way) / ${number(LEAST_PX)}, 0., 1.);
+    // what stands is not made taller, and is paler by all that it lacks
+    vThin = pow(2. * length(way) / ${number(LEAST_PX)}, ${number(1 / PALER)});
     return;
   }
   // as wide as it is seen from beside
@@ -152,7 +161,7 @@ void placeThin () {
   float wider = clamp(${number(LEAST_PX)} / max(wide, 1e-6), 1., 100.);
   thinPlace = middle + across * wider;
   thinMore = ${number(RISE)} * vRibbon.x * (wider - 1.);
-  vThin = pow(wider, ${number(-PALER)});
+  vThin = max(wide / ${number(LEAST_PX)}, .01);
 }
 ` + shader.vertexShader.replaceAll(names, 'thinPlace').replace('min(pull / rise', 'min((pull + thinMore) / rise').replace('void main() {', 'void thinMain() {') + `
 void main() {
@@ -163,7 +172,7 @@ void main() {
   shader.fragmentShader = '#define THIN\nvarying float vThin;\nflat varying vec3 vRibbon;\n' + shader.fragmentShader.replace('void main() {', 'void thinMain() {') + `
 void main() {
   thinMain();
-  gl_FragColor.a *= vThin;
+  if (vThin < 1.) gl_FragColor.a *= pow(max(vThin, 0.), ${number(PALER)});
 }
 `
 }

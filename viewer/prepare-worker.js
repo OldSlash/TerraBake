@@ -6,12 +6,12 @@
 // All the code a step may need, asked for at once: one file after another by who names whom are ten rounds.
 const FILES = [
   'prepare.js', 'free.js', 'levels.js', 'lists.js', 'reader.js', 'columns.js', 'terrain.js', 'tiles.js', 'paints.js',
-  'drape.js', 'weld.js', 'grow.js', 'segments.js', 'roads.js', 'green.js', 'water.js', 'mesh.js',
+  'drape.js', 'weld.js', 'grow.js', 'segments.js', 'meets.js', 'joints.js', 'roads.js', 'green.js', 'water.js', 'mesh.js',
   'blocks.js', 'skyline.js', 'thin.js', 'visibility.js', 'detail.js', 'lean.js', 'infrastructure.js',
   'landuse.js', 'walls.js', 'markings.js', 'params.js', 'folders.js', 'snow-line.js', 'landscape.js',
   'natural.js', 'raster.js', 'natural-textures.js', 'natural-pixels.js', 'model-fields.js',
   'model-paint.js', 'model-buildings.js', 'model-trees.js', 'road-room.js',
-  'vendor/three/three.module.js', 'vendor/three/three.core.js', 'vendor/fzstd/index.mjs',
+  'three-of-page.js', 'triangles.js', 'vendor/three/earcut.js', 'vendor/fzstd/index.mjs',
   ...['index', 'indexes', 'constants', 'convert', 'wkb', 'metadata', 'schema', 'thrift', 'geoparquet', 'read',
   'filter', 'bloom', 'xxhash', 'utils', 'plan', 'rowgroup', 'assemble', 'variant', 'column', 'datapage',
   'alp', 'delta', 'encoding', 'plain', 'snappy', 'scan', 'query'].map(name => `vendor/hyparquet/src/${name}.js`)

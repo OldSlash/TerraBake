@@ -6,7 +6,7 @@
 // (roads.js); and the turn of the pattern on it (natural.js `landTurn`), or for a deck its rank
 // among those it may share a plane with (thin.js `before`).
 
-import * as THREE from './vendor/three/three.module.js'
+import { THREE } from './three-of-page.js'
 import { GROUND_COLOUR, FACE_COLOUR, SHADE_MAX, SHADE_MIN } from './drape.js'
 import { PARK_COLOUR, FOREST_COLOUR } from './green.js'
 import { AREA_COLOURS, LINE_COLOURS, TOWER_COLOUR } from './infrastructure.js'

@@ -1,4 +1,4 @@
-import * as THREE from './vendor/three/three.module.js'
+import { THREE } from './three-of-page.js'
 
 // Periodic coordinates keep the pattern fixed across tile-window rebases, even
 // when the projected grid origin is far from the map. Work in linear RGB.

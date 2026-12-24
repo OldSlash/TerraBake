@@ -2,7 +2,7 @@
 // lines as ribbons as wide as their kind. One water colour for both. Pure functions over
 // the reader's arrays, so they are tested under Node.
 
-import { ShapeUtils, Vector2 } from './vendor/three/three.module.js'
+import { trianglesOf } from './triangles.js'
 import { polygonsOf } from './mesh.js'
 import { lineRibbon, newBuffer, pack, vertex } from './segments.js'
 import { WATER_LINE_KINDS } from './reader.js'
@@ -22,16 +22,16 @@ export function waterAreaGeometry (layer, features, unit, colour = WATER_COLOUR)
     for (const polygon of polygonsOf(layer, f)) {
       const rings = [polygon.outer, ...polygon.holes].map(part => {
         const ring = []
-        for (let v = layer.vertexOffsets[part]; v < layer.vertexOffsets[part + 1]; v++) ring.push(new Vector2(layer.x[v] * unit, layer.y[v] * unit))
+        for (let v = layer.vertexOffsets[part]; v < layer.vertexOffsets[part + 1]; v++) ring.push({ x: layer.x[v] * unit, y: layer.y[v] * unit })
         return ring
       })
       const [contour, ...holes] = rings
-      const faces = ShapeUtils.triangulateShape(contour, holes)
+      const corners = trianglesOf(contour, holes)
       const base = buffer.next
       for (const ring of rings) {
         for (const p of ring) vertex(buffer, p.x, 0, -p.y, rgb)
       }
-      for (const [a, b, c] of faces) buffer.index.push3(base + a, base + b, base + c)
+      for (let k = 0; k < corners.length; k += 3) buffer.index.push3(base + corners[k], base + corners[k + 1], base + corners[k + 2])
     }
   }
   return pack(buffer)
@@ -57,27 +57,69 @@ export function waterLineGeometry (layer, features, unit, colourOf = () => WATER
 
 /** A test for places in metres: whether one lies in the water. */
 export function waterTest (areas, unit) {
-  const boxes = Array.from({ length: areas.featureCount }, (_, f) => {
+  let known = tests.get(areas)
+  if (!known) tests.set(areas, known = Array.from({ length: areas.featureCount }, (_, f) => new WaterArea(areas, f)))
+  return (x, y) => {
+    const [u, v] = [x / unit, y / unit]
+    return known.some(area => u >= area.x1 && u <= area.x2 && v >= area.y1 && v <= area.y2 && area.holds(u, v))
+  }
+}
+const tests = new WeakMap() // the areas of a layer, whose edges are sorted once
+
+// One area of water: its box, and its edges by the bands of it from south to north they lie in, once a place in it is asked
+// for: a bay has a hundred thousand edges, and a line across it meets a few.
+class WaterArea {
+  constructor (areas, f) {
     let [x1, y1, x2, y2] = [Infinity, Infinity, -Infinity, -Infinity]
     for (let v = areas.vertexOffsets[areas.partOffsets[f]]; v < areas.vertexOffsets[areas.partOffsets[f + 1]]; v++) {
       x1 = Math.min(x1, areas.x[v]); x2 = Math.max(x2, areas.x[v])
       y1 = Math.min(y1, areas.y[v]); y2 = Math.max(y2, areas.y[v])
     }
-    return [x1, y1, x2, y2]
-  })
-  const inside = (f, x, y) => {
-    let odd = false
-    for (let p = areas.partOffsets[f]; p < areas.partOffsets[f + 1]; p++) {
-      const [from, to] = [areas.vertexOffsets[p], areas.vertexOffsets[p + 1]]
-      for (let v = from, w = to - 1; v < to; w = v++) {
-        if ((areas.y[v] > y) !== (areas.y[w] > y) && x < (areas.x[w] - areas.x[v]) * (y - areas.y[v]) / (areas.y[w] - areas.y[v]) + areas.x[v]) odd = !odd
+    Object.assign(this, { areas, f, x1, y1, x2, y2, bands: 0, starts: null, edges: null })
+  }
+
+  band (y) { return Math.max(0, Math.min(this.bands - 1, Math.floor((y - this.y1) / (this.y2 - this.y1) * this.bands))) }
+
+  sort () {
+    const { areas: { x, y, partOffsets, vertexOffsets }, f } = this
+    const count = vertexOffsets[partOffsets[f + 1]] - vertexOffsets[partOffsets[f]]
+    this.bands = Math.max(1, Math.min(1024, count >> 3))
+    // counted, then put in: the two ends of every edge that is not level
+    const each = put => {
+      for (let p = partOffsets[f]; p < partOffsets[f + 1]; p++) {
+        const to = vertexOffsets[p + 1]
+        for (let v = vertexOffsets[p], w = to - 1; v < to; w = v++) {
+          if (y[v] === y[w]) continue
+          const last = this.band(Math.max(y[v], y[w]))
+          for (let b = this.band(Math.min(y[v], y[w])); b <= last; b++) put(b, x[v], y[v], x[w], y[w])
+        }
       }
     }
-    return odd
+    const starts = this.starts = new Uint32Array(this.bands + 1)
+    each(b => { starts[b + 1]++ })
+    for (let b = 0; b < this.bands; b++) starts[b + 1] += starts[b]
+    const next = starts.slice()
+    const edges = this.edges = new Float64Array(4 * starts[this.bands])
+    each((b, ax, ay, bx, by) => {
+      const k = 4 * next[b]++
+      edges[k] = ax
+      edges[k + 1] = ay
+      edges[k + 2] = bx
+      edges[k + 3] = by
+    })
   }
-  return (x, y) => {
-    const [u, v] = [x / unit, y / unit]
-    return boxes.some(([x1, y1, x2, y2], f) => u >= x1 && u <= x2 && v >= y1 && v <= y2 && inside(f, u, v))
+
+  holds (x, y) {
+    if (!this.edges) this.sort()
+    const { starts, edges } = this
+    const b = this.band(y)
+    let odd = false
+    for (let k = 4 * starts[b], end = 4 * starts[b + 1]; k < end; k += 4) {
+      const ay = edges[k + 1]
+      const by = edges[k + 3]
+      if ((ay > y) !== (by > y) && x < (edges[k + 2] - edges[k]) * (y - ay) / (by - ay) + edges[k]) odd = !odd
+    }
+    return odd
   }
 }
 

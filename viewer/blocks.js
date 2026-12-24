@@ -16,7 +16,7 @@
 // It looks, as the card paints it: the colours of the walls and of the roof with a byte of the look's
 // own each.
 import { free } from './free.js'
-import * as THREE from './vendor/three/three.module.js'
+import { THREE } from './three-of-page.js'
 import { Skyline } from './skyline.js'
 import { PIXEL, before } from './thin.js'
 import { STRIDE, groupRuns, usePrepared } from './visibility.js'
@@ -626,12 +626,12 @@ function reading (material, form, uniforms) {
 }
 
 const FORMATS = {
-  R32UI: [THREE.RedIntegerFormat, THREE.UnsignedIntType, 1],
-  RGBA32UI: [THREE.RGBAIntegerFormat, THREE.UnsignedIntType, 4]
+  R32UI: ['RedIntegerFormat', 1],
+  RGBA32UI: ['RGBAIntegerFormat', 4]
 }
 function texture (data, name) {
-  const [format, type, numbers] = FORMATS[name]
-  const out = new THREE.DataTexture(data, WIDTH, data.length / WIDTH / numbers, format, type)
+  const [format, numbers] = FORMATS[name]
+  const out = new THREE.DataTexture(data, WIDTH, data.length / WIDTH / numbers, THREE[format], THREE.UnsignedIntType)
   out.internalFormat = name
   out.needsUpdate = true
   return out

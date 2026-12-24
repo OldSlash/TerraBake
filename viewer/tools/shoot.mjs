@@ -134,12 +134,13 @@ async function evaluate (page, expression) {
   return result.result?.value
 }
 
-async function preparePage (page) {
+/** A page ready to be shot from, of the size `viewport`: the errors it will write are in the list. */
+export async function preparePage (page, viewport = VIEWPORT) {
   const errors = []
   await page.send('Page.enable')
   await page.send('Runtime.enable')
   await page.send('Log.enable')
-  await page.send('Emulation.setDeviceMetricsOverride', VIEWPORT)
+  await page.send('Emulation.setDeviceMetricsOverride', viewport)
   page.on('Runtime.consoleAPICalled', p => {
     if (p.type === 'error' || p.type === 'assert') errors.push(p.args.map(a => a.value ?? a.description ?? '').join(' '))
   })
@@ -148,7 +149,9 @@ async function preparePage (page) {
   return errors
 }
 
-async function shootOnce (page, url, timeoutMs) {
+/** Opens an address and shoots it once the map is drawn; `picture`: how the browser packs it; `bare`:
+ * without the counters. */
+export async function shootOnce (page, url, timeoutMs, picture = { format: 'png' }, bare = false) {
   const started = Date.now()
   await page.send('Page.navigate', { url })
   let state = 'loading'
@@ -162,7 +165,8 @@ async function shootOnce (page, url, timeoutMs) {
   const viewer = JSON.parse(await evaluate(page, 'JSON.stringify(window.viewerState || null)') || 'null')
   const box = 'JSON.stringify((() => { const e = document.getElementById("counters"); if (!e || e.hidden) return null; const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } })())'
   const counters = JSON.parse(await evaluate(page, box) || 'null')
-  const shot = await page.send('Page.captureScreenshot', { format: 'png' })
+  if (bare) await evaluate(page, 'document.getElementById("counters").hidden = true')
+  const shot = await page.send('Page.captureScreenshot', picture)
   return { state, ms, viewer, counters, png: Buffer.from(shot.data, 'base64') }
 }
 

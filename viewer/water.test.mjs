@@ -67,6 +67,25 @@ test('a place is asked whether it lies in the water: islands do not, nor does wh
   assert.equal(waterTest({ featureCount: 0, partOffsets: [0], vertexOffsets: [0], x: [], y: [] }, 0.1)(0, 0), false)
 })
 
+test('a bay of many corners is asked by its bands as by all its edges', () => {
+  // a ragged shore about an island, with level edges and corners at whole numbers among them
+  let state = 5
+  const random = () => ((state = (state * 48271) % 2147483647) / 2147483647)
+  const ring = (n, far, uneven) => Array.from({ length: n }, (_, k) => { const [a, r] = [2 * Math.PI * k / n, far * (1 - uneven * random())]; return [Math.round(r * Math.cos(a)), Math.round(r * Math.sin(a))] })
+  const rings = [ring(900, 5000, 0.4), ring(200, 1500, 0.3).reverse()]
+  const all = rings.flat()
+  const bay = { featureCount: 1, partOffsets: [0, 2], vertexOffsets: [0, 900, 1100], roles: [0, 1], x: all.map(p => p[0]), y: all.map(p => p[1]) }
+  const byAll = (x, y) => rings.reduce((odd, ring) => ring.reduce((odd, [ax, ay], k) => { const [bx, by] = ring[(k + ring.length - 1) % ring.length]; return (ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax ? !odd : odd }, odd), false)
+  const isWet = waterTest(bay, 1)
+  let wet = 0
+  for (let n = 0; n < 4000; n++) {
+    const [x, y] = n % 4 ? [10400 * random() - 5200, 10400 * random() - 5200] : [all[n % 1100][0] + 1, all[n % 1100][1]]
+    assert.equal(isWet(x, y), byAll(x, y), `${x}, ${y}`)
+    if (isWet(x, y)) wet++
+  }
+  assert.ok(wet > 1000 && wet < 3000, String(wet))
+})
+
 test('the triangles of the waters cover them, islands left out, in metres east and north', () => {
   const triangles = waterTriangles(waters(), 0.1)
   assert.ok(triangles instanceof Float32Array)

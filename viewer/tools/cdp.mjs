@@ -120,7 +120,8 @@ export async function openPage (port) {
   return connect(target.webSocketDebuggerUrl)
 }
 
-/** A DevTools session over one WebSocket: send(method, params) and on(event, handler). */
+/** A DevTools session over one WebSocket: send(method, params) and on(event, handler). What waits for an
+ * answer fails when the page has crashed or is gone, since no answer comes then. */
 export async function connect (url) {
   const socket = new WebSocket(url)
   await new Promise((resolve, reject) => {
@@ -130,8 +131,16 @@ export async function connect (url) {
   let next = 1
   const pending = new Map()
   const handlers = new Map()
+  let gone = null
+  const giveUp = why => {
+    gone = new Error(why)
+    for (const { reject } of pending.values()) reject(gone)
+    pending.clear()
+  }
+  socket.addEventListener('close', () => giveUp('the page is gone'))
   socket.addEventListener('message', event => {
     const message = JSON.parse(String(event.data))
+    if (message.method === 'Inspector.targetCrashed') giveUp('the page has crashed')
     if (message.id && pending.has(message.id)) {
       const { resolve, reject } = pending.get(message.id)
       pending.delete(message.id)
@@ -143,6 +152,7 @@ export async function connect (url) {
   })
   return {
     send (method, params = {}) {
+      if (gone) return Promise.reject(gone)
       const id = next++
       socket.send(JSON.stringify({ id, method, params }))
       return new Promise((resolve, reject) => pending.set(id, { resolve, reject }))

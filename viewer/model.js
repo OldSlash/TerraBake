@@ -13,7 +13,7 @@ import { CityLighting, atMost, takeMap, wholeOf } from './lighting.js'
 import { ORDER } from './order.js'
 import { SHORE_GLSL, TILES_GLSL } from './card-pictures.js'
 import { SHORE_LAND, SHORE_STEPS } from './raster.js'
-import { KERB_IN, ROCK_STEPS, SUN, modelRoadWidth, paintModel, placeOnGround, plinthData, rockPixels, terrainPixels } from './model-fields.js'
+import { KERB_IN, ROCK_STEPS, SUN as TOWARD_SUN, modelRoadWidth, paintModel, placeOnGround, plinthData, rockPixels, terrainPixels } from './model-fields.js'
 import { TRACK, linear } from './model-paint.js'
 import { BAY_STEPS, EDGE_STEPS, ROOF } from './blocks.js'
 import { CUTS } from './model-buildings.js'
@@ -22,7 +22,8 @@ import { LOWEST_M } from './snow-line.js'
 import { PIXEL, calmAt, onDecks } from './thin.js'
 import { FLOW_GLSL } from './water-flow.js'
 
-export { SUN, terrainPixels, rockPixels }
+export { terrainPixels, rockPixels }
+export const SUN = new THREE.Vector3(TOWARD_SUN.x, TOWARD_SUN.y, TOWARD_SUN.z)
 
 const vec = v => `vec3(${v.map(x => x.toFixed(4)).join(', ')})`
 const colour = hex => vec(linear(hex).map(c => c / 255))

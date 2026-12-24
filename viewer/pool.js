@@ -166,28 +166,42 @@ export class Pool {
     // no more workers than there are steps left: each reads all the code
     if (next.length) this.start(next.some(step => step.rank >= URGENT) ? [...this.maps.values()].reduce((n, map) => n + map.wanted.size, 0) : AT_LEISURE)
     for (;;) {
-      let free = this.workers.filter(seat => seat.ready && !seat.steps.size)
-      if (!free.length) {
-        // The page may be busy for a while, making meshes or giving shaders to the driver: so that no worker
-        // stands idle then, the one that is through first is given steps for a moment ahead, as long as somebody
-        // waits and there is more to do than there are workers.
-        if (this.here || !(this.ahead || this.#more())) return
-        const ready = this.workers.filter(seat => seat.ready)
-        const first = Math.min(...ready.map(seat => seat.due))
-        if (!(first < performance.now() + (this.ahead ?? AHEAD_MS))) return
-        free = ready.filter(seat => seat.due === first)
-      }
       let best = null
       for (const map of this.maps.values()) {
         const step = map.best()
         if (step && (!best || step.rank > best.step.rank)) best = { map, step }
       }
       if (!best) return
+      let free = this.workers.filter(seat => seat.ready && !seat.steps.size)
+      if (!free.length) {
+        // The page may be busy for a while, making meshes or giving shaders to the driver: so that no worker
+        // stands idle then, the one that is through first is given steps for a moment ahead, as long as somebody
+        // waits and there is more to do than there are workers.
+        if (this.here || !(this.ahead || this.#more())) return
+        const ready = this.workers.filter(seat => seat.ready && !this.#awaited(seat, best.step.rank))
+        if (!ready.length) return
+        const first = Math.min(...ready.map(seat => seat.due))
+        if (!(first < performance.now() + (this.ahead ?? AHEAD_MS))) return
+        free = ready.filter(seat => seat.due === first)
+      }
       const { map, step } = best
       const missing = seat => step.after.reduce((n, name) => n + (seat.knows.get(map.id)?.has(name) ? 0 : map.size(name)), 0)
       const seat = free.map(s => [missing(s), s]).sort((a, b) => a[0] - b[0])[0][1]
       this.#send(seat, map, step)
     }
+  }
+
+  // Whether a step that matters more than `rank` waits for nothing but what this worker has in hand: it is to begin
+  // as soon as that is there, not behind what the worker was given ahead.
+  #awaited (seat, rank) {
+    for (const map of this.maps.values()) {
+      for (const entry of map.wanted.values()) {
+        if (entry.rank <= rank) continue
+        const missing = entry.after.filter(name => !map.results.has(name))
+        if (missing.length && missing.every(name => seat.steps.has(map.plan.giver.get(name)))) return true
+      }
+    }
+    return false
   }
 
   // whether more steps that somebody waits for could begin now than there are workers

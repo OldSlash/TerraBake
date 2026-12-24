@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Grow, Kept } from './grow.js'
+import { Ends, Grow, Kept, Recent } from './grow.js'
 
 test('a list holds what was pushed, in an exactly sized array of its own', () => {
   for (const List of [Float32Array, Uint8Array, Uint16Array, Uint32Array]) {
@@ -45,4 +45,34 @@ test('a kept number is found again under its key, however many there are', () =>
     for (const [key, k] of seen) assert.equal(kept.values[kept.at(key)], k)
     kept.clear()
   }
+})
+
+test('of what was worked out last no more than a few values are held, each under its own number', () => {
+  const recent = new Recent()
+  for (let k = 0; k < 5000; k++) {
+    assert.equal(recent.get(k), undefined)
+    recent.set(k, { k })
+    assert.equal(recent.get(k).k, k)
+    assert.equal(recent.get(k + 64), undefined) // of another number in the same slot
+  }
+  assert.equal(recent.values.length, 64)
+  recent.delete(4999)
+  recent.delete(4998 - 64) // gone long ago: what lies there now stays
+  assert.deepEqual([recent.get(4999), recent.get(4998).k], [undefined, 4998])
+})
+
+test('values that come and go take the slots of those that went', () => {
+  const ends = new Ends(1000)
+  for (let n = 0; n < 1000; n++) {
+    ends.set(n, `end ${n}`)
+    if (n >= 3) ends.delete(n - 3)
+  }
+  assert.deepEqual([ends.has(996), ends.has(997), ends.get(996), ends.get(999)], [false, true, undefined, 'end 999'])
+  assert.ok(ends.values.length <= 4, String(ends.values.length))
+  ends.set(999, 'another')
+  assert.equal(ends.get(999), 'another')
+  ends.clear()
+  assert.deepEqual([ends.has(999), ends.get(998), ends.values.length], [false, undefined, 0])
+  ends.set(5, 'again')
+  assert.equal(ends.get(5), 'again')
 })

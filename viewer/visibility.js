@@ -1,4 +1,4 @@
-import * as THREE from './vendor/three/three.module.js'
+import { THREE } from './three-of-page.js'
 import { blockOf, cellAt } from './detail.js'
 import { free } from './free.js'
 import { Grow } from './grow.js'
@@ -873,8 +873,9 @@ export function selectMesh (mesh, view, shadow = null) {
   else geometry.instanceCount = batch.shown ?? count
 }
 
-const frustum = new THREE.Frustum()
-const projection = new THREE.Matrix4()
+// the page's alone, as all below
+const frustum = THREE && new THREE.Frustum()
+const projection = THREE && new THREE.Matrix4()
 
 // A selection that changes in every frame of a moving camera is copied and sent to the graphics
 // card in every frame. So each mesh is selected for a wider view than the camera's and kept
@@ -885,7 +886,7 @@ const WIDER = 1.15 // the held view's width and height at a distance, times the 
 const ROOM = 0.06 // how far the eye may move, of its distance to the target
 const EARLY = 0.3 // the part of that used up from which a mesh may be selected anew
 
-const clip = new THREE.Vector3()
+const clip = THREE && new THREE.Vector3()
 
 /** What the camera sees, as five points: its far corners and the eye. */
 export function viewPoints (camera) {

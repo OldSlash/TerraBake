@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { Worker } from 'node:worker_threads'
 
 const read = file => readFileSync(new URL(file, import.meta.url), 'utf8')
 
@@ -18,6 +19,10 @@ function graph (start) {
   start.forEach(walk)
   return [...seen]
 }
+
+test('a thread loads no three.js, whose text alone is 3.6 MB of memory in each', () => {
+  assert.deepEqual(graph(['prepare-worker.js', 'prepare.js', 'natural.js', 'model-fields.js', 'model-buildings.js', 'model-trees.js']).filter(file => /three\.(core|module)/.test(file)), [])
+})
 
 test('a thread asks for every module of its steps at once, and for no other', () => {
   const text = read('prepare-worker.js').match(/const FILES = (\[[\s\S]*?\n\])/)[1]
@@ -37,4 +42,14 @@ test('index.html asks for every module of the page and of a look at once, and fo
     const all = graph(names.match(/[\w-]+\.js/g)).filter(file => !modules.includes(file))
     assert.deepEqual(list(look).sort(), all.sort(), look)
   }
+})
+
+test('what a thread loads runs without three.js', async () => {
+  const files = new Function(`return ${read('prepare-worker.js').match(/const FILES = (\[[\s\S]*?\n\])/)[1]}`)()
+  const code = `globalThis.WorkerGlobalScope = class {}
+    const { parentPort } = require('node:worker_threads')
+    Promise.all(${JSON.stringify(files.map(file => new URL(file, import.meta.url).href))}.map(file => import(file))).then(() => parentPort.postMessage('read'), error => parentPort.postMessage(error.stack))`
+  const worker = new Worker(code, { eval: true })
+  assert.equal(await new Promise((resolve, reject) => worker.once('message', resolve).once('error', reject)), 'read')
+  await worker.terminate()
 })

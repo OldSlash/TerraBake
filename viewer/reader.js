@@ -741,14 +741,11 @@ export async function readCityGroups ({ buffer, metadata, groups: all }, groups 
 
 const plain = column => (column instanceof Flags ? Array.from(column, Boolean) : column instanceof Nulls ? new Array(column.length).fill(null) : Array.from(column))
 const joinLists = columns => {
-  const ends = []
-  columns.reduce((n, c) => (ends.push(n + c.length), n + c.length), 0)
-  let k = 0
-  return Lists.of(ends.at(-1), n => {
-    if (!n) k = 0
-    while (n >= ends[k]) k++
-    return [columns[k], n - (k ? ends[k - 1] : 0)]
-  })
+  const count = columns.reduce((n, c) => n + c.length, 0)
+  const [rows, from, row] = [new Uint32Array(count), new Uint16Array(count), new Uint32Array(count)]
+  let n = 0
+  columns.forEach((column, k) => { for (let f = 0; f < column.length; f++, n++) { rows[n] = n; from[n] = k; row[n] = f } })
+  return Lists.joined(columns, rows, from, row, Infinity, [])
 }
 
 /** One layer from the parts of it that were read apart, in the order of the file. */

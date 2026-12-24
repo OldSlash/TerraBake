@@ -5,7 +5,8 @@
 // vertex shader moves it (paints.js `painted`). A face under an edge that lies elsewhere in
 // another look is there once for each, and drawn by the looks it names.
 
-import { edgeStates, halfWidth, miters } from './segments.js'
+import { Recent } from './grow.js'
+import { edgeStates, halfWidth, mitersInto, newMiters } from './segments.js'
 
 /** The looks by their bit in a vertex's second byte: 1, 2, 4. */
 export const LOOKS = ['natural', 'model', 'plain']
@@ -15,6 +16,34 @@ export const FITTED = 3
 /** Metres in a step of the two ways a vertex carries, east and scene z. */
 export const ASIDE_M = 1 / 256
 const step = m => Math.max(-32767, Math.min(32767, Math.round(m / ASIDE_M)))
+
+/** What the plain look has of a feature that road-room.js changed: its edges as they were, or null. */
+export function edgesBefore (unfitted) {
+  const known = new Recent()
+  return f => {
+    const spans = unfitted.spans.get(f)
+    if (!spans) return null
+    let was = known.get(f)
+    if (!was) known.set(f, was = edgeStates(unfitted.layer, f, spans, null))
+    return was
+  }
+}
+
+/** The looks as joints.js takes them, with the same arguments. */
+export function looksOf ({ natural, model, unfitted, unit }) {
+  const before = edgesBefore(unfitted)
+  const wide = new WeakMap() // the styles of the model look by those of the classes
+  const styled = style => {
+    let own = wide.get(style)
+    if (!own) wide.set(style, own = { ...style, width: model(style) })
+    return own
+  }
+  return [
+    { half: (style, state, oneway) => natural(style, halfWidth(style, state, oneway)) },
+    { half: (style, state, oneway) => halfWidth(styled(style), state, oneway) },
+    { half: (style, state, oneway, f, e) => halfWidth(style, before(f)?.[e] ?? state, oneway), at: v => unfitted.at.get(v)?.map(c => c * unit), own: f => unfitted.spans.has(f) }
+  ]
+}
 
 /**
  * How wide and where every look has a stretch: a function of { f, style, oneway, edges, heights,
@@ -26,22 +55,31 @@ const step = m => Math.max(-32767, Math.min(32767, Math.round(m / ASIDE_M)))
  * a ground.
  */
 export function widthsOf ({ natural, model, unfitted, unit, flat = false }) {
-  let last = -1
-  let was = null
+  const before = edgesBefore(unfitted)
+  const wide = new WeakMap() // the styles of the model look by those of the classes
+  const styled = style => {
+    let own = wide.get(style)
+    if (!own) wide.set(style, own = { ...style, width: model(style) })
+    return own
+  }
   return ({ f, style, oneway, edges, heights, first, v0, from, to, end }) => {
-    if (f !== last) {
-      last = f
-      const spans = unfitted.spans.get(f)
-      was = spans && edgeStates({ ...unfitted.layer, joined: null, columns: { spans: { [f]: spans } } }, f)
-    }
+    const was = before(f)
     const state = edges[from]
+    if (!was && !flat) {
+      // as most are: one line, as wide as each look has it
+      const stated = halfWidth(style, state, oneway)
+      const own = { half: natural(style, stated), shift: null, before: null, after: null }
+      const half = halfWidth(styled(style), state, oneway)
+      const other = Math.abs(half - own.half) < ASIDE_M ? own : { half, shift: null, before: null, after: null }
+      const plain = Math.abs(own.half - stated) < ASIDE_M ? own : Math.abs(other.half - stated) < ASIDE_M ? other : { half: stated, shift: null, before: null, after: null }
+      return [own, other, plain]
+    }
     // a flat map's ribbons turn at the ends of a stretch as if they went on
     const { x, y } = unfitted.layer
     const next = (goes, v) => (flat && goes ? [x[v0 + v] * unit, y[v0 + v] * unit] : null)
     const line = half => ({ half, shift: null, before: next(from > first, from - 1), after: next(to < end - 1, to + 1) })
     const own = line(natural(style, halfWidth(style, state, oneway)))
-    const widths = { ...style, width: model(style) }
-    const other = halfWidth(widths, state, oneway)
+    const other = halfWidth(styled(style), state, oneway)
     const lines = [own, Math.abs(other - own.half) < ASIDE_M ? own : line(other)]
     const plain = line(halfWidth(style, was ? was[from] : state, oneway))
     if (was) {
@@ -64,9 +102,49 @@ export function widthsOf ({ natural, model, unfitted, unit, flat = false }) {
   }
 }
 
-// The left and right edge of a line at every point: { lx, ly, rx, ry }.
-function edgesOf ({ half, shift, before, after }, { xs, ys, vertexAt }) {
+/** The left and right edge of a line at every point, `lx`, `ly`, `rx`, `ry`, for its `n` points; whether its last end is
+ * cut, `slanted`; and `cores`, null or for each end null or the corners [l, r] of its own width where it begins
+ * wider. The lists are used again. */
+export class Edges {
+  constructor () { Object.assign(this, { n: 0, lx: new Float64Array(64), ly: new Float64Array(64), rx: new Float64Array(64), ry: new Float64Array(64), slanted: false, cores: null }) }
+
+  room (n) {
+    this.n = n
+    if (this.lx.length < n) for (const key of ['lx', 'ly', 'rx', 'ry']) this[key] = new Float64Array(2 * n)
+  }
+
+  // from the corners of an end, that of point `i`, the edges go straight to the next cross-section, that of `to`
+  straighten ({ xs, ys }, { l, r }, i, to) {
+    const { lx, ly, rx, ry } = this
+    const long = Math.hypot(xs[to] - xs[i], ys[to] - ys[i]) || 1
+    const by = to > i ? 1 : -1
+    for (let k = i; k !== to; k += by) {
+      const t = Math.hypot(xs[k] - xs[i], ys[k] - ys[i]) / long
+      lx[k] = l[0] + t * (lx[to] - l[0])
+      ly[k] = l[1] + t * (ly[to] - l[1])
+      rx[k] = r[0] + t * (rx[to] - r[0])
+      ry[k] = r[1] + t * (ry[to] - r[1])
+    }
+  }
+
+  // The corners of an end's own width in the place of the wider ones it begins with, or these again.
+  swapCore (end) {
+    const core = this.cores?.[end]
+    if (!core) return
+    const { lx, ly, rx, ry } = this
+    const i = end ? this.n - 1 : 0
+    const [l, r] = core
+    this.cores[end] = [[lx[i], ly[i]], [rx[i], ry[i]]]
+    ;[lx[i], ly[i], rx[i], ry[i]] = [...l, ...r]
+  }
+}
+
+/** Fills `out` for a look of a line. `start` and `end`: { l, r, slant }, the corners of an end that is cut (joints.js),
+ * with those of its own width { nl, nr } where it begins wider. */
+export function edgesOf ({ half, shift = null, before = null, after = null, start = null, end = null }, line, out = new Edges()) {
+  const { xs, ys, vertexAt } = line
   const n = xs.length
+  out.room(n)
   let [px, py] = [xs, ys]
   if (shift) {
     px = xs.slice()
@@ -82,18 +160,53 @@ function edgesOf ({ half, shift, before, after }, { xs, ys, vertexAt }) {
     }
   }
   const lead = before ? 1 : 0
-  const m = before || after
-    ? miters([...(before ? [before[0]] : []), ...px, ...(after ? [after[0]] : [])], [...(before ? [before[1]] : []), ...py, ...(after ? [after[1]] : [])])
-    : miters(px, py)
-  const out = { lx: new Float64Array(n), ly: new Float64Array(n), rx: new Float64Array(n), ry: new Float64Array(n) }
+  // most looks have the line itself, whose miters are worked out once
+  const own = !shift && !before && !after
+  const m = own
+    ? (line.turns ??= mitersInto(LINE, px, py))
+    : mitersInto(OTHER, before || after ? [...(before ? [before[0]] : []), ...px, ...(after ? [after[0]] : [])] : px, before || after ? [...(before ? [before[1]] : []), ...py, ...(after ? [after[1]] : [])] : py)
+  const { lx, ly, rx, ry } = out
+  const { x, y } = m
   for (let i = 0; i < n; i++) {
-    const { x, y, scale } = m[i + lead]
-    out.lx[i] = px[i] + x * scale * half
-    out.ly[i] = py[i] + y * scale * half
-    out.rx[i] = px[i] - x * scale * half
-    out.ry[i] = py[i] - y * scale * half
+    const ox = x[i + lead] * half
+    const oy = y[i + lead] * half
+    lx[i] = px[i] + ox
+    ly[i] = py[i] + oy
+    rx[i] = px[i] - ox
+    ry[i] = py[i] - oy
   }
+  if (start) out.straighten(line, start, 0, vertexAt[1])
+  if (end) out.straighten(line, end, n - 1, vertexAt[vertexAt.length - 2])
+  out.slanted = Boolean(end?.slant)
+  out.cores = start?.nl || end?.nl ? [start, end].map(cut => (cut?.nl ? [cut.nl, cut.nr] : null)) : null
   return out
+}
+const [LINE, OTHER] = [newMiters(), newMiters()]
+const NONE = [false, false]
+
+/** The two triangles of a ribbon after the pair of vertices at `l0`. A shader takes the way and the width
+ * of the ribbon from their last vertex (thin.js `vRibbon`), which is one of the pair after, or, where
+ * that one is the slanted end of the ribbon, of the pair before. */
+export function piece (buffer, l0, slanted = false) {
+  if (slanted) {
+    buffer.index.push3(l0 + 1, l0 + 2, l0)
+    buffer.index.push3(l0 + 3, l0 + 2, l0 + 1)
+    return
+  }
+  buffer.index.push3(l0, l0 + 1, l0 + 2)
+  buffer.index.push3(l0 + 1, l0 + 3, l0 + 2)
+}
+
+/** The triangles of the ends of a ribbon that begin wider than it is, of the pair of vertices before its
+ * first at `base` and of the one after its last of `n`: its corners on one side alone, so that no line is
+ * drawn there. `put` is called for the two of an end with the piece they lie beside. */
+export function wedges (buffer, base, n, [start, end], put) {
+  for (const [there, wide, narrow, next, at] of [[start, base - 2, base, base + 2, 0], [end, base + 2 * n, base + 2 * n - 2, base + 2 * n - 4, n - 2]]) {
+    if (!there) continue
+    buffer.index.push3(wide, narrow, next)
+    buffer.index.push3(wide + 1, next + 1, narrow + 1)
+    put(at)
+  }
 }
 
 /** The decks, ramps and trenches of the natural look with those of the model look beside them, from
@@ -107,6 +220,7 @@ export function besideBodies (body, other) {
   return { ...body, asides }
 }
 
+const EDGES = [new Edges(), new Edges(), new Edges()]
 /**
  * A ribbon on the ground for all the looks: as segments.js `strip` or, with `level`, as its
  * `levelRibbon`. `line`: { xs, ys, vertexAt, hs, pulls }, the last two with `level`; `looks`:
@@ -115,11 +229,35 @@ export function besideBodies (body, other) {
 export function sharedRibbon (buffer, line, looks, kind, face, cls, level = null) {
   const { xs, ys, hs, pulls, vertexAt } = line
   const n = xs.length
-  const edges = []
-  looks.forEach((look, k) => edges.push(looks.indexOf(look) < k ? edges[looks.indexOf(look)] : edgesOf(look, line)))
+  const edges = [edgesOf(looks[0], line, EDGES[0]), null, null]
+  edges[1] = looks[1] === looks[0] ? edges[0] : edgesOf(looks[1], line, EDGES[1])
+  edges[2] = looks[2] === looks[0] ? edges[0] : looks[2] === looks[1] ? edges[1] : edgesOf(looks[2], line, EDGES[2])
   const [own, model, plain] = edges
   const cells = level?.cellAt ? new Uint32Array(n) : null
   if (cells) for (let e = 0; e + 1 < vertexAt.length; e++) cells.fill(level.cellAt((xs[vertexAt[e]] + xs[vertexAt[e + 1]]) / 2, (ys[vertexAt[e]] + ys[vertexAt[e + 1]]) / 2), vertexAt[e], vertexAt[e + 1])
+  // an end that begins as wide as the way before keeps its own strip, on which the lines of a road are
+  // drawn, and a wedge on either side
+  const wedged = edges.some(({ cores }) => cores) ? [0, 1].map(k => edges.some(({ cores }) => cores?.[k])) : NONE
+  const swap = k => edges.forEach((edge, n) => { if (edges.indexOf(edge) === n) edge.swapCore(k) })
+  // the two vertices of one point, as the edges are then
+  const pair = i => {
+    const y = level ? hs[i] : 0
+    buffer.next += 2
+    buffer.positions.push3(own.lx[i], y, -own.ly[i])
+    buffer.positions.push3(own.rx[i], y, -own.ry[i])
+    for (let k = 0; k < 2; k++) buffer.colours.push3(kind, ALL, 0)
+    const at = buffer.asides.more(8)
+    const asides = buffer.asides.list
+    for (const [other, k] of [[model, at], [plain, at + 2]]) {
+      asides[k] = step(other.lx[i] - own.lx[i])
+      asides[k + 1] = step(own.ly[i] - other.ly[i])
+      asides[k + 4] = step(other.rx[i] - own.rx[i])
+      asides[k + 5] = step(own.ry[i] - other.ry[i])
+    }
+    if (level) buffer.pulls.push2(pulls[i], pulls[i])
+  }
+  if (wedged[0]) pair(0)
+  for (const k of [0, 1]) if (wedged[k]) swap(k)
   // The longest loops of the opening: the numbers are written straight into the lists. The left and the
   // right vertex of every point.
   const base = buffer.next
@@ -156,6 +294,14 @@ export function sharedRibbon (buffer, line, looks, kind, face, cls, level = null
     const list = buffer.pulls.list
     for (let i = 0; i < n; i++, at += 2) list[at] = list[at + 1] = pulls[i]
   }
+  if (wedged[0] || wedged[1]) {
+    for (const k of [0, 1]) if (wedged[k]) swap(k)
+    if (wedged[1]) pair(n - 1)
+    wedges(buffer, base, n, wedged, (at) => {
+      buffer.cls.push2(cls, cls)
+      if (cells) buffer.cells.push2(cells[at], cells[at])
+    })
+  }
   at = buffer.index.more(6 * (n - 1))
   const index = buffer.index.list
   for (let i = 0, l0 = base; i < n - 1; i++, at += 6, l0 += 2) {
@@ -163,6 +309,11 @@ export function sharedRibbon (buffer, line, looks, kind, face, cls, level = null
     index[at + 1] = index[at + 3] = l0 + 1
     index[at + 2] = index[at + 5] = l0 + 2
     index[at + 4] = l0 + 3
+  }
+  if (own.slanted) {
+    // as `piece`
+    const l0 = base + 2 * (n - 2)
+    index.set([l0 + 1, l0 + 2, l0, l0 + 3, l0 + 2, l0 + 1], at - 6)
   }
   at = buffer.cls.more(2 * (n - 1))
   buffer.cls.list.fill(cls, at, at + 2 * (n - 1))
@@ -174,9 +325,13 @@ export function sharedRibbon (buffer, line, looks, kind, face, cls, level = null
   if (!level) return 0
   let faces = 0
   // the looks whose edges are the same draw one face
-  const groups = [...new Set(edges)].map(edge => [edge, edges.reduce((bits, e, k) => bits | (e === edge ? 1 << k : 0), 0)])
-  for (const [edge, bits] of groups) {
-    for (const [ex, ey] of [[edge.lx, edge.ly], [edge.rx, edge.ry]]) {
+  for (let k = 0; k < 3; k++) {
+    const edge = edges[k]
+    if (edges.indexOf(edge) < k) continue
+    const bits = (1 << k) | (k < 2 && edges[2] === edge ? 4 : 0) | (k < 1 && edges[1] === edge ? 2 : 0)
+    for (let side = 0; side < 2; side++) {
+      const ex = side ? edge.rx : edge.lx
+      const ey = side ? edge.ry : edge.ly
       let ground = level.groundAt(ex[0], ey[0])
       for (let i = 1; i < n; i++) {
         const to = level.groundAt(ex[i], ey[i])

@@ -229,29 +229,34 @@ export function anchorFieldsError (header) {
  * the order of its `cut_anchors`, leaving out the ends without one: the cut point plus the
  * anchor's offset, in units, over the spacing in units, rounded down. */
 export function cityAnchorCells (city, cellM) {
-  const segments = city.layers.find(layer => layer.code === 2)
   const out = []
-  if (!segments || !segments.anchorStart) return out
-  const per = Math.round(cellM / city.header.unit_m)
-  for (let f = 0; f < segments.featureCount; f++) {
-    for (const [triple, v] of [[segments.anchorStart[f], segments.vertexOffsets[segments.partOffsets[f]]], [segments.anchorEnd[f], segments.vertexOffsets[segments.partOffsets[f + 1]] - 1]]) {
-      if (!triple || triple[0] < 0) continue
-      out.push([Math.floor((segments.x[v] + triple[1]) / per), Math.floor((segments.y[v] + triple[2]) / per)])
-    }
-  }
+  eachAnchorCell(city, cellM, (i, j) => { out.push([i, j]) })
   return out
+}
+
+function eachAnchorCell (city, cellM, take) {
+  const segments = city.layers.find(layer => layer.code === 2)
+  if (!segments || !segments.anchorStart) return
+  const { x, y, partOffsets, vertexOffsets, anchorStart, anchorEnd } = segments
+  const per = Math.round(cellM / city.header.unit_m)
+  const at = (triple, v) => { if (triple && triple[0] >= 0) take(Math.floor((x[v] + triple[1]) / per), Math.floor((y[v] + triple[2]) / per)) }
+  for (let f = 0; f < segments.featureCount; f++) {
+    if (anchorStart[f]) at(anchorStart[f], vertexOffsets[partOffsets[f]])
+    if (anchorEnd[f]) at(anchorEnd[f], vertexOffsets[partOffsets[f + 1]] - 1)
+  }
 }
 
 /** Whether a terrain file answers its city file's anchors: the cells it holds, in order,
  * are those of the city file's anchors. A message naming what differs, or null. */
 export function terrainAnchorProblem (city, terrainHeader) {
-  const want = cityAnchorCells(city, terrainHeader.cell_m)
   const cells = terrainHeader.anchor_cells || []
-  if (cells.length / 2 !== want.length) return `the city file holds ${want.length} anchors beyond its cuts and its terrain file ${cells.length / 2}`
-  for (let n = 0; n < want.length; n++) {
-    if (cells[2 * n] !== want[n][0] || cells[2 * n + 1] !== want[n][1]) return `anchor ${n + 1} lies in the cell ${want[n].join(', ')} and the terrain file holds ${cells[2 * n]}, ${cells[2 * n + 1]}`
-  }
-  return null
+  let count = 0
+  let other = null // the first that lies elsewhere
+  eachAnchorCell(city, terrainHeader.cell_m, (i, j) => {
+    const n = count++
+    if (!other && (cells[2 * n] !== i || cells[2 * n + 1] !== j)) other = `anchor ${n + 1} lies in the cell ${i}, ${j} and the terrain file holds ${cells[2 * n]}, ${cells[2 * n + 1]}`
+  })
+  return cells.length / 2 !== count ? `the city file holds ${count} anchors beyond its cuts and its terrain file ${cells.length / 2}` : other
 }
 
 /** The anchor points of a terrain header by cell ("I,J"): the four heights in metres in the
