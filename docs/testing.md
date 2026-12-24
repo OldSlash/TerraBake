@@ -164,8 +164,8 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
 - The viewer's modules are tested under Node without a browser (`viewer/*.test.mjs`: the
   reader, projection, tile merge, mesh building, terrain and its draping, segments,
   markings, water, green, walls, land use, infrastructure, the area, the base map, the
-  form, folders, points and address parsing), and the screenshot tool's options and image
-  checks (`viewer/tools/*.test.mjs`); the image checks decode small PNG files that
+  form, folders, points and address parsing), and the screenshot tool's and the flight
+  recorder's options and image checks (`viewer/tools/*.test.mjs`); the image checks decode small PNG files that
   `viewer/tools/testdata/make-pngs.mjs` builds in memory (one of them written with all five
   PNG row filters by its own encoder).
 - The two Node tests of the native program take their fixture from
@@ -191,6 +191,50 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
   own figures, the first differing line of the dumps of a file that differs), the named
   views and the world land mask.
 - Randomized tests use fixed seeds.
+
+## Flights
+
+A picture that stands still shows no blinking. `viewer/tools/record.mjs` moves the camera and reads
+every frame from the page as it is drawn (`viewer/tools/flight.js`, tested by
+`viewer/tools/record.test.mjs`), under a server of the repository:
+
+```powershell
+node viewer/tools/record.mjs --area bangkok --view canals --look natural --move forward
+node viewer/tools/record.mjs --area kamikochi --cam 137.64,36.26,6000,315,45 --move zoom --own
+node viewer/tools/record.mjs --all --run before
+node viewer/tools/record.mjs --all --areas tokyo --looks model,plain --stations low --moves turn
+node viewer/tools/record.mjs --sweep --areas bangkok --looks natural
+node viewer/tools/record.mjs --clean
+```
+
+- A slow flight (`--move forward`, `side`, `turn`, `rise` or `zoom`) takes 40 frames with steps of
+  about a tenth of a pixel at the target. A pixel that leaves its colour by more than 26 of 255 for
+  one frame and comes back blinks. The line of a flight gives the share of the pixels that ever
+  blink, how many do in a frame, the squares of 40 by 40 pixels in which one pixel blinks in more
+  than 2 of the 40 frames, the most frames in which one does, and the worst squares by their place
+  from the left and the top. With larger steps (`--step`) whatever is narrow is marked, because it
+  moves on by more than its width.
+- A flight at the page's own speed (`--own`) is driven by the keys, the wheel, the right mouse
+  button and "Fly over" (`--move flyover`) at 30 frames a second, by a clock the tool holds, so
+  that a flight is the same twice. Every frame is drawn first with the levels of detail and the
+  small houses, the trees and the shadow maps held as they were; then these three are let go one
+  after another, and the line gives the frames in which one of them changed and how much of the
+  picture jumped by it. What enters the picture from its side counts with it: a fast turn or a flight
+  through a forest jumps by the trees that were outside in the frame before, which is no fault.
+- `--all` flies every test area (`STATIONS`) from afar, near by and 50 m over the ground, in the
+  three looks with every move, slowly and at the page's own speed: about 3 minutes an area.
+- `--sweep` looks for holes: with the sky in a colour the map has not, from the middle of every
+  square of 1 km (`--square`) in four directions, 50 m over the ground and from 600 m at a slant,
+  once with the full ground and once with the simpler one. A pixel of that colour whose line of
+  sight meets the ground inside the map is a hole. `--without <block>` leaves a block of the ground
+  out, to see that the tool finds it.
+- Every run leaves a folder in `data/flights/`: `flights.json` with the numbers, for each flight a
+  `-sheet.png` with every fifth frame and a `-strip.png` with the four worst places, a row for each,
+  six frames one after another at three times their size. The tool only marks: a person looks at the
+  sheet for what comes and goes, and at the strip row by row for what is there in one frame and not
+  in the next.
+- `--clean` deletes all recordings, those of a run that was broken off as well, and ends the browsers
+  such a run has left.
 
 ## The managed programs
 

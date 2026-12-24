@@ -303,10 +303,18 @@ export function prepareMesh ({ positions, index = null, packed = false, grid = n
 // Index array -> position array -> the runs made for the two beforehand.
 const prepared = new WeakMap()
 
+/** The boxes a geometry was prepared with, those of its runs or the one of all of it, each given to
+ * `take` as low x, y, z, high x, y, z. */
+export function boxesOf (geometry, take) {
+  const batch = prepared.get(chosenBy(geometry)?.array)?.get(placesOf(geometry))
+  if (batch) for (let i = 0; i < batch.runs.length; i += STRIDE) take(...batch.runs.subarray(i, i + 6))
+  else if (geometry.boundingBox) take(...geometry.boundingBox.min.toArray(), ...geometry.boundingBox.max.toArray())
+}
+
 // The buffer a mesh is selected by: matrices, the walls of buildings (blocks.js) or an index.
 const chosenBy = geometry => geometry.attributes.wallAt ?? geometry.index
 // The places its triangles lie at; buildings have them in a texture, not in an array.
-const placesOf = geometry => geometry.attributes.position?.array ?? chosenBy(geometry).array
+const placesOf = geometry => geometry.userData.places ?? geometry.attributes.position?.array ?? chosenBy(geometry).array
 
 /** Gives a geometry what prepareMesh made of its positions and index. The runs are found by the
  * two arrays, so any other geometry of the same arrays finds them too. */
@@ -661,7 +669,9 @@ export class HeldView {
     clip.set(1, 1, 0.5).applyMatrix4(projection.copy(camera.projectionMatrix).invert())
     const x = Math.abs(clip.x / clip.z)
     const y = Math.abs(clip.y / clip.z)
-    const { near, far } = camera
+    // the eye itself lies in the view: its near plane is not the camera's
+    const near = Math.min(camera.near, distance / 1000)
+    const { far } = camera
     this.turn = Math.min(...[x, y].map(v => Math.atan(WIDER * v) - Math.atan(v)))
     this.frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4()
       .makePerspective(-WIDER * x * near, WIDER * x * near, WIDER * y * near, -WIDER * y * near, near, 2 * far)

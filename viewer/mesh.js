@@ -5,6 +5,7 @@
 
 import { ShapeUtils, Vector2 } from './vendor/three/three.module.js'
 import { DETAILS, FACTS, STRAIGHT, Shapes, ringStart } from './blocks.js'
+import { Skyline } from './skyline.js'
 
 export const SOURCE_COLOURS = {
   0: [150, 150, 150], // unknown
@@ -155,14 +156,102 @@ function detailsOf (ring, from, box, square) {
   }
 }
 
+/** Puts the box of a feature, west, south, east, north in units, into `out` from `at` on. */
+function boxInto (out, at, { x, y, vertexOffsets, partOffsets }, f) {
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity]
+  for (let v = vertexOffsets[partOffsets[f]], end = vertexOffsets[partOffsets[f + 1]]; v < end; v++) {
+    if (x[v] < x0) x0 = x[v]
+    if (x[v] > x1) x1 = x[v]
+    if (y[v] < y0) y0 = y[v]
+    if (y[v] > y1) y1 = y[v]
+  }
+  out[at] = x0
+  out[at + 1] = y0
+  out[at + 2] = x1
+  out[at + 3] = y1
+}
+
+// Buildings nearer than this may share a wall as the eye sees them, in metres.
+const TOUCH_M = 0.3
+const RANKS = 16
+/**
+ * A rank, 0 to 15, for every building of a layer, no two alike that touch: where two of them have a wall
+ * or a roof in one plane, the higher one is seen (blocks.js). Each takes the lowest that none of its
+ * neighbours before it has.
+ */
+export function ranksOf (layer, unit) {
+  const n = layer.featureCount
+  const ranks = new Uint8Array(n)
+  const boxes = new Float64Array(4 * n)
+  const cell = Math.round(40 / unit)
+  const touch = TOUCH_M / unit
+  // the buildings of a square of the map, in lists: the last one of each, and before it `next`
+  const mask = 2 ** Math.ceil(Math.log2(2 * n + 2)) - 1
+  const last = new Int32Array(mask + 1).fill(-1)
+  let next = new Int32Array(2 * n + 16)
+  let whose = new Int32Array(2 * n + 16)
+  let count = 0
+  for (let f = 0; f < n; f++) {
+    const at = 4 * f
+    boxInto(boxes, at, layer, f)
+    const [x0, y0, x1, y1] = [boxes[at] - touch, boxes[at + 1] - touch, boxes[at + 2] + touch, boxes[at + 3] + touch]
+    const [i0, i1, j0, j1] = [Math.floor(x0 / cell), Math.floor(x1 / cell), Math.floor(y0 / cell), Math.floor(y1 / cell)]
+    let taken = 0
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        const list = (Math.imul(i, 73856093) ^ Math.imul(j, 19349663)) & mask
+        for (let e = last[list]; e >= 0; e = next[e]) {
+          const g = 4 * whose[e]
+          if (boxes[g] <= x1 && boxes[g + 2] >= x0 && boxes[g + 1] <= y1 && boxes[g + 3] >= y0) taken |= 1 << ranks[whose[e]]
+        }
+      }
+    }
+    let rank = 0
+    while (rank < RANKS - 1 && taken >> rank & 1) rank++
+    ranks[f] = rank
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        if (count === next.length) [next, whose] = [grown(next), grown(whose)]
+        const list = (Math.imul(i, 73856093) ^ Math.imul(j, 19349663)) & mask
+        next[count] = last[list]
+        whose[count] = f
+        last[list] = count++
+      }
+    }
+  }
+  return ranks
+}
+function grown (list) {
+  const more = new Int32Array(2 * list.length)
+  more.set(list)
+  return more
+}
+
+/** How high the given buildings reach (skyline.js), in squares of `cell` metres. */
+export function housesSkyline (layer, features, unit, bases, cell) {
+  if (!features.length) return null
+  const boxes = new Float64Array(4 * features.length)
+  const all = [Infinity, Infinity, -Infinity, -Infinity]
+  features.forEach((f, k) => {
+    boxInto(boxes, 4 * k, layer, f)
+    for (let q = 0; q < 4; q++) all[q] = Math[q < 2 ? 'min' : 'max'](all[q], boxes[4 * k + q])
+  })
+  const skyline = new Skyline(all.map(v => v * unit), cell)
+  features.forEach((f, k) => skyline.raise(boxes[4 * k] * unit, -boxes[4 * k + 3] * unit, boxes[4 * k + 2] * unit, -boxes[4 * k + 1] * unit, (bases ? bases[f] : 0) + heightsOf(layer, f)[1] / 10))
+  return { ...skyline }
+}
+
 /** The shapes of the given features as a part for blocks.js `joinBlocks`; `bases`: per feature the
- * ground it stands on in metres, or null; `origin` in units and `isWet` as `factsOf` takes them. */
-export function buildingGeometry (layer, features, unit, bases = null, { origin = [0, 0], isWet = null } = {}) {
+ * ground it stands on in metres, or null; `origin` in units and `isWet` as `factsOf` takes them;
+ * `ranks`: of `ranksOf`. */
+export function buildingGeometry (layer, features, unit, bases = null, { origin = [0, 0], isWet = null, ranks = null } = {}) {
   const shapes = new Shapes(layer, features)
   const [index, squares] = [[], []]
   for (const f of features) {
     // with terrain, a building stands at its base: the lowest ground under its vertices
-    shapes.building(layer, f, bases ? bases[f] : 0, ...heightsOf(layer, f), factsOf(layer, f, unit, origin, isWet))
+    const facts = factsOf(layer, f, unit, origin, isWet)
+    if (ranks) facts[3] |= ranks[f] << FACTS.rank
+    shapes.building(layer, f, bases ? bases[f] : 0, ...heightsOf(layer, f), facts)
     for (const polygon of polygonsOf(layer, f)) {
       let box = null
       let square = false

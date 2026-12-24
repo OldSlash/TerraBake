@@ -28,10 +28,6 @@ export function findBrowser (given) {
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-/**
- * Start the browser without a window. `software` asks for the SwiftShader renderer.
- * Returns { port, close }.
- */
 // The prefix of the temporary profile folder of every browser this tool starts, by which a
 // browser left behind by an interrupted run is recognised and closed at the next start.
 export const PROFILE_PREFIX = 'citymap-shoot-'
@@ -62,7 +58,11 @@ export function closeLeftBrowsers () {
   }
 }
 
-export async function startBrowser (path, { software = false } = {}) {
+/**
+ * Start the browser without a window. `software` asks for the SwiftShader renderer; `gpu`, 'high'
+ * or 'low', for the faster or the slower of two graphics cards. Returns { port, close }.
+ */
+export async function startBrowser (path, { software = false, gpu = null } = {}) {
   const profile = mkdtempSync(join(tmpdir(), PROFILE_PREFIX))
   const args = [
     '--headless=new',
@@ -81,6 +81,7 @@ export async function startBrowser (path, { software = false } = {}) {
     '--ignore-gpu-blocklist'
   ]
   if (software) args.push('--use-angle=swiftshader', '--enable-unsafe-swiftshader')
+  if (gpu) args.push(gpu === 'low' ? '--force_low_power_gpu' : '--force_high_performance_gpu')
   args.push('about:blank')
   const child = spawn(path, args, { stdio: ['ignore', 'ignore', 'pipe'] })
   let port = 0

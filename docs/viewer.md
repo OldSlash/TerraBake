@@ -216,7 +216,9 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
   them is drawn, then `ready`; on any error it is `failed`, with the message. The folder
   list sets it to `list` (and `window.viewerState.list` to the folder, its folders and
   its maps). `window.viewerState` also holds the counters, the WebGL renderer, the camera
-  and the file's SHA-256.
+  and the file's SHA-256. `window.viewerRig` gives the flight recorder
+  ([testing.md](testing.md#flights)) the camera, the renderer and the function that draws a
+  frame.
 - `views.json`: the named views of every area, written by `terrabake-dev views` from the
   fetched data. Each area has an `overview` (aimed at the area's anchor from 1.25 times
   its diagonal, heading 315°, that is from the south-east, at a 45° tilt) and one view per

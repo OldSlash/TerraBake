@@ -38,7 +38,7 @@ export function waterAreaGeometry (layer, features, unit, colour = WATER_COLOUR)
 }
 
 /** Ribbons of the given water lines, each as wide as its kind. */
-export function waterLineGeometry (layer, features, unit, colour = WATER_COLOUR) {
+export function waterLineGeometry (layer, features, unit, colourOf = () => WATER_COLOUR) {
   const buffer = newBuffer()
   for (const f of features) {
     const half = (WATER_LINE_WIDTH[WATER_LINE_KINDS[layer.kind[f]]] || WATER_LINE_WIDTH.unknown) / 2
@@ -49,7 +49,7 @@ export function waterLineGeometry (layer, features, unit, colour = WATER_COLOUR)
         xs.push(layer.x[v] * unit)
         ys.push(layer.y[v] * unit)
       }
-      if (xs.length >= 2) lineRibbon(buffer, xs, ys, half, 0, colour)
+      if (xs.length >= 2) lineRibbon(buffer, xs, ys, half, 0, colourOf(2 * half))
     }
   }
   return pack(buffer)

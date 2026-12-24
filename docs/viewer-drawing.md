@@ -172,12 +172,57 @@ calculation. The two variants have separate program cache keys.
   their middle, road pieces by the middle of their edge. Narrow walls hang from the borders of
   the blocks (`withSkirts`), so that no gap shows between two levels. The second level is made
   after the first picture, and not for a map drawn light, whose memory it is not worth.
-- Houses up to 10 m in size are meshes of their own, left out by the same rule.
+- Houses up to 10 m in size are meshes of their own, left out by the same rule; before that, from
+  three quarters of the distance on, each shrinks into the ground.
 - Walls are selected by the cell and the way they face; those facing away from the camera are
   left out of the picture, those facing away from the sun out of the shadow maps.
 - A ground triangle covered by one colour is drawn whole, however the polygon was divided.
 - Shadow maps move by whole texels, and from afar cover the whole map and stand still, so that
   shadows do not flicker while the camera moves; the natural look draws one of its two a frame.
+
+### A picture that stays steady
+
+Standing still every picture is stable. What would blink while the camera moves is kept from it by
+these rules, in every look unless one is named; [testing.md](testing.md#flights) says how flights
+are recorded and looked through.
+
+- **Depth.** The near plane goes as far out as the nearest thing drawn allows, up to a sixteenth of the
+  distance to the target (`nearPlane` of `skyline.js`), because a depth buffer of 24 bits tells two
+  far surfaces apart by it: a near plane of 1 m leaves 6 m at a distance of 10 km, one of 50 m
+  leaves 12 cm (computed). A `Skyline` holds how high the ground, the houses, the trees and all else
+  that stands reach in squares of 20 m, made while the map is prepared, and gives the distance of the
+  eye from the nearest of them in each frame. A road pulled toward the eye is not pulled past it.
+- **Two surfaces in one plane.** Every house has a rank that no house it touches has (`ranksOf` of
+  `mesh.js`, four bits in the table of the houses), every line of decks one of 32 by its number. The
+  vertex shader moves the one of the higher rank toward the eye by a small part of the distance and
+  some steps of the depth buffer (`before` of `thin.js`), so that at every place they share the same
+  one is seen from everywhere. The shift is the same sum for every vertex, never held at the near
+  plane: a roof that reaches behind the eye would be cut away where it is in sight.
+- **Narrower than a pixel** (`thin.js`). Roads, walks, rails, decks, walls and power lines are drawn at
+  least a pixel and a half wide and paler by as much; parapets and other upright faces are only
+  paler, streams too, which are cut along the ground and keep their width in the third byte of their
+  kind. The vertices of a ribbon lie in pairs, and a vertex reads the one beside it from the same
+  buffer, a vertex aside. A wall of a house in the natural look of which less than a pixel shows
+  takes the colour of its roof.
+- **Houses smaller than a pixel.** From 5 to 16 m a pixel their colours and light draw nearer to the
+  mean of the city around them (`calmAt` of `thin.js`), in the natural look the shade between them
+  as well. The template trees of the plain look shrink away from 3 to 6 m a pixel.
+- **Crowns.** The far trees of the natural look are pictures that face the eye. The middle of each bulges
+  toward it, so that two crowns grown into one another keep their sides. Seen from between two of
+  the heights a tree has pictures of, one turns into the other.
+- **What comes and goes.** A tree of the natural look is a model up to 200 m and a picture beyond, and
+  over the 50 m before that both stand there while one fades into the other; the crowns of the model
+  look change their shape over 100 m before 440 m, the one that goes shrinking into the one that
+  comes. By how much a point is moved off its face before it is looked up in a shadow map
+  (`offFaces`) changes with the distance without a step, though the maps have steps: the shadow of
+  what is lower than that shows or not, and a step would let those of all low houses come in one
+  frame. In mountains the shadows of a forest go before its trees do.
+- **Patterns.** What is the same all over a wall, a roof or a ribbon (the type and the hash of a house,
+  the way and the width of a road) is taken from one corner of the triangle (`flat`), not worked out
+  from neighbouring pixels, where a hair makes a dash or a stripe jump.
+- **Holes.** The opening of a trench is as wide as its road, its walls reach up to the line's own base,
+  and the ground beside it may lie higher. So the openings are filled, behind their trenches, with
+  the tone of a trench wall (`pits` in the drawing order).
 
 ### One city, three looks
 
@@ -382,7 +427,8 @@ are in `MARKING_STYLE`.
 The table is `order.js` (`ORDER`, three.js `renderOrder`).
 
 - First the trench openings, without colour or depth, writing 1 into the stencil buffer
-  (the renderer is created with one).
+  (the renderer is created with one), then the same openings in the tone of a trench wall, without
+  depth, for where the ground beside a trench lies higher than its walls reach.
 - Then the ground, with polygon offset, writing depth wherever the stencil is not 1, so
   nothing below the ground shows except in a trench. Only the ground writes depth before
   the trenches, so only it needs the stencil test, and no hole is merged into it or
@@ -393,8 +439,9 @@ The table is `order.js` (`ORDER`, three.js `renderOrder`).
   depth; then the tile borders with `?tiles=1`; then the ghost tunnels when shown. A ray
   that meets the ground cannot meet anything behind it, so flat layers need only an order
   among themselves.
-- Then buildings, trees, walls, power lines and towers, decks, ramps, trenches, portals
-  and piers with the depth buffer, and the deck markings after them.
+- Then buildings, trees, towers and piers with the depth buffer, then decks, ramps, trenches,
+  portals, walls and power lines, which are blended where they are narrower than a pixel, and the
+  deck markings after them.
 
-Roads and rail take four draws whatever the number of classes (openings, ground ribbons,
-bodies, piers), five with the ghost tunnels.
+Roads and rail take five draws whatever the number of classes (the openings twice, ground ribbons,
+bodies, piers), six with the ghost tunnels.

@@ -13,9 +13,12 @@
 // A point: east and north of its house in 13 bits each, then the house in 6 bits, counted from that
 // of the first of its 64 points; the houses of those follow the points. A house stands at: east,
 // north (whole units of the file), the heights of its roof and of its foot in metres (floats).
-// It looks, as the card paints it: the colours of the walls and of the roof with a byte of the look's own each, a number of
-// the look's own, and its height and its foot's over the ground in decimetres (16 bits each).
+// It looks, as the card paints it: the colours of the walls and of the roof with a byte of the look's
+// own each, a number of the look's own, and its height and its foot's over the ground in decimetres
+// (14 bits each) with its rank (4 bits).
 import * as THREE from './vendor/three/three.module.js'
+import { Skyline } from './skyline.js'
+import { before } from './thin.js'
 import { STRIDE, groupRuns, unselect, usePrepared, wholeIndex } from './visibility.js'
 
 /** What is known of a house: east and north of its first corner in whole units from the system's
@@ -29,7 +32,8 @@ export const FACTS = {
   long: 13, // it covers little of the square around it
   wide: 14, // it reaches over 34 m
   wider: 15, // over 60 m
-  wet: 16 // a tower that stands in water
+  wet: 16, // a tower that stands in water
+  rank: 17 // 4 bits: which of the houses it touches it is drawn before (mesh.js `ranksOf`)
 }
 /** What is known of a point: its place in the rectangle around the building along its longest edge, 0
  * to 4095, first along the longer side (12 bits each), and these. */
@@ -39,6 +43,8 @@ export const DETAILS = {
   from: 26, // 2 bits: of those the corner of the file its points begin at
   nth: 28 // 3 bits: which point of them it is
 }
+// From this part of the distance at which they are left out small houses shrink.
+const SMALL_FROM = 0.75
 const REACH = 2 ** 13 // how far a point may lie from the place of its house, in units
 const WIDTH = 4096 // of the textures
 const GROUP = 64 // the points that name their houses by the first one's
@@ -318,7 +324,7 @@ export function joinBlocks (parts, unit) {
     for (const end = s + part.squares.length; s < end; s++) squares[s] += first
     house += part.stands.length / 4
   }
-  return { unit, points, grouped, stands: joined(parts, 'stands', 4 * WIDTH), facts: joined(parts, 'facts', 4 * WIDTH), details: joined(parts, 'details', WIDTH), walls, index, squares, sides: joinRuns(parts, 'sides', 'walls'), tops: joinRuns(parts, 'tops', 'index'), squareTops: joinRuns(parts, 'squareTops', 'squares'), triangles: 2 * walls.length + (index.length + squares.length) / 3 }
+  return { unit, skyline: Skyline.join(parts.map(p => p.skyline).filter(Boolean)), points, grouped, stands: joined(parts, 'stands', 4 * WIDTH), facts: joined(parts, 'facts', 4 * WIDTH), details: joined(parts, 'details', WIDTH), walls, index, squares, sides: joinRuns(parts, 'sides', 'walls'), tops: joinRuns(parts, 'tops', 'index'), squareTops: joinRuns(parts, 'squareTops', 'squares'), triangles: 2 * walls.length + (index.length + squares.length) / 3 }
 }
 
 /** Parts of the roofs a look cuts up itself as one; their corners name points of the shapes. A part:
@@ -405,6 +411,12 @@ uniform vec2 blockUnit; // in metres: a unit, and as many as blockSteps, about a
 uniform int blockSteps;
 vec3 blockPosition;
 float blockTall; // the height of the house over the ground in metres
+float blockRank = 0.;
+#if defined(BLOCK_WALLS) && defined(BLOCK_SPOTS)
+vec3 blockAlong; // from the start of the wall to its end, and its height, in metres
+float blockHigh;
+uint blockRoof; // the colour of the roof over it
+#endif
 vec4 blockColor;
 vec2 facade;
 vec4 rise;
@@ -422,6 +434,9 @@ vec2 blockMetres(ivec2 at) {
   ivec2 whole = at / blockSteps;
   return vec2(whole) * blockUnit.y + vec2(at - whole * blockSteps) * blockUnit.x;
 }
+#ifdef BLOCK_SMALL
+uniform vec4 blockSmall; // the eye, and from how far off small houses are not drawn
+#endif
 vec4 blockBytes(uint c) { return vec4(uvec4(c, c >> 8, c >> 16, c >> 24) & 255u) / 255.; }
 void readBlock() {
   bool top = true;
@@ -440,10 +455,17 @@ void readBlock() {
   uvec4 stands = texelFetch(blockStands, house, 0);
   vec2 place = blockMetres(ivec2(stands.xy) + blockPlace(here));
   blockPosition = vec3(place.x, uintBitsToFloat(top ? stands.z : stands.w), -place.y);
+  #ifdef BLOCK_SMALL
+  // before that it shrinks to the corner its place is counted from (Walk.begin)
+  vec2 corner = blockMetres(ivec2(stands.xy) + ${Math.floor((REACH - 1) / 2)});
+  vec3 into = vec3(corner.x, uintBitsToFloat(stands.w), -corner.y);
+  blockPosition = mix(into, blockPosition, 1. - smoothstep(${SMALL_FROM.toFixed(2)}, 1., distance(into, blockSmall.xyz) / blockSmall.w));
+  #endif
   #ifndef BLOCK_DEPTH
   uvec4 looks = texelFetch(blockLooks, house, 0);
-  float height = float(looks.w & 0xffffu);
-  float foot = float(looks.w >> 16);
+  float height = float(looks.w & 0x3fffu);
+  float foot = float(looks.w >> 14 & 0x3fffu);
+  blockRank = float(looks.w >> 28);
   blockTall = height / 10.;
   #ifdef BLOCK_WALLS
   blockColor = blockBytes(looks.x);
@@ -452,6 +474,9 @@ void readBlock() {
   // twice the length and the height of the wall in decimetres, odd at its end and at its top
   vec2 along = vec2(blockPlace(blockPoint(wallAt + 1u)) - blockPlace(blockPoint(wallAt)));
   facade = 2. * vec2(min(32767., floor(10. * blockUnit.x * length(along) + .5)), height - foot) + vec2(end, top);
+  blockAlong = blockUnit.x * vec3(along.x, 0., -along.y);
+  blockHigh = (height - foot) / 10.;
+  blockRoof = looks.y;
   #elif defined(BLOCK_BAYS)
   uvec2 bays = texelFetch(blockBays, blockAt(wallAt), 0).xy;
   rise.z = float(end == 0u ? bays.x : bays.y);
@@ -486,19 +511,33 @@ void readBlock() {
 }
 `
 
+// Two houses may share a wall or a roof: the one of the higher rank is seen, by this part of the
+// distance for each rank.
+const HAIR = 6e-5
+const BEFORE = `
+void main() {
+  readBlock();
+  blockMain();
+  #ifndef BLOCK_DEPTH
+  ${before('blockRank', HAIR)}
+  #endif
+}
+`
+
 // A material whose corners are read from the textures; `form`: names to define.
 function reading (material, form, uniforms) {
-  const before = material.onBeforeCompile
+  const edit = material.onBeforeCompile
   // a key of its own is asked for each time; without one it is the text of the edit itself
   const own = Object.hasOwn(material, 'customProgramCacheKey') && material.customProgramCacheKey
-  const plain = own ? '' : before.toString()
-  const head = form.map(name => `#define ${name}\n`).join('') + HEAD
+  const plain = own ? '' : edit.toString()
+  const names = form.map(name => `#define ${name}\n`).join('')
   material.onBeforeCompile = (shader, renderer) => {
-    before.call(material, shader, renderer)
+    edit.call(material, shader, renderer)
     Object.assign(shader.uniforms, uniforms)
-    shader.vertexShader = head + shader.vertexShader
+    shader.fragmentShader = names + shader.fragmentShader
+    shader.vertexShader = names + HEAD + shader.vertexShader
       .replace('#include <color_vertex>', '#ifdef USE_COLOR\n\tvColor = blockColor;\n#endif')
-      .replace('void main() {', 'void main() {\n\treadBlock();')
+      .replace('void main() {', 'void blockMain() {') + BEFORE
   }
   material.customProgramCacheKey = () => ['blocks', ...form, own ? own.call(material) : plain].join(' ')
   return material
@@ -549,6 +588,7 @@ export function cityOf (data, onceTexture = () => {}, users = 0) {
       for (const map of maps) map.dispose()
     },
     triangles: data.triangles,
+    skyline: data.skyline,
     bytes: bytesOfBlocks(data),
     sizes: { houses: { w: WIDTH, h: stands.image.height }, points: { w: WIDTH, h: Math.ceil(data.grouped / WIDTH) } },
     known: { blockFacts: { value: facts } },
@@ -581,7 +621,7 @@ out uvec4 value;
 void main() {
   uvec4 facts = texelFetch(blockFacts, ivec2(gl_FragCoord.xy), 0);
   value = houseLook(ivec2(facts.xy), facts.z & 0xffffu, facts.w);
-  value.w = facts.z;
+  value.w = min(facts.z & 0xffffu, 0x3fffu) | min(facts.z >> 16, 0x3fffu) << 14 | (facts.w >> ${FACTS.rank} & 15u) << 28;
 }`, uniforms)
   let bays = null
   if (look.bays) {
@@ -661,12 +701,13 @@ void main() {
  * The meshes of a city in a look: its walls and its roofs. `own`: { painted, form, roofs }: how its
  * houses are painted (`paintHouses`); `form`: 'natural', 'model' or null, what its materials read of
  * a corner beside its colour; `roofs`: for the model look those that have not four corners
- * (`joinRoofs`), or null. `material`: makes one of the look's materials; `once`: told of every buffer
+ * (`joinRoofs`), or null; `small`: of houses left out from afar the uniform of the eye and the distance
+ * at which they are (x, y, z, metres). `material`: makes one of the look's materials; `once`: told of every buffer
  * that is not read again once it is on the graphics card. The `userData.blocks` of each lets go of
  * them all.
  */
-export function blockMeshes (city, { painted, form = null, roofs = null }, material, once = a => a) {
-  const uniforms = { ...city.uniforms, blockLooks: { value: painted.looks }, blockBays: { value: painted.bays } }
+export function blockMeshes (city, { painted, form = null, roofs = null, small = null }, material, once = a => a) {
+  const uniforms = { ...city.uniforms, blockLooks: { value: painted.looks }, blockBays: { value: painted.bays }, ...(small && { blockSmall: small }) }
   const model = form === 'model'
   const shared = city.roofs.filter(roof => !model || roof.square)
   for (const roof of shared) roof.users++
@@ -693,7 +734,8 @@ export function blockMeshes (city, { painted, form = null, roofs = null }, mater
       city.leave()
     }
   }
-  const add = (geometry, shape, look) => {
+  const add = (geometry, own, look) => {
+    const shape = small ? [...own, 'BLOCK_SMALL'] : own
     const mesh = new THREE.Mesh(geometry, reading(material(), [...shape, ...look], uniforms))
     mesh.customDepthMaterial = reading(new THREE.MeshDepthMaterial(), [...shape, 'BLOCK_DEPTH'], uniforms)
     mesh.userData.blocks = blocks

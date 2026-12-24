@@ -48,7 +48,7 @@ native/            the bake and the command `terrabake`: fetch, bake, join, serv
 reader/            the city file reader, a crate of its own
 devkit/            the synthetic inputs, the tests and the developer program terrabake-dev
 resources/         the fetch's SQL and the tables of credits and terrain providers
-viewer/            the browser viewer; viewer/tools/shoot.mjs takes its screenshots
+viewer/            the browser viewer; viewer/tools/ takes its screenshots and flights
 openspec/specs/    the specs of what the project does
 ```
 

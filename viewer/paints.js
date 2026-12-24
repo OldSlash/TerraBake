@@ -3,7 +3,8 @@
 // a kind has is a small table of the look, read in the vertex shader, so that a change of the
 // look changes the table and no buffer. A vertex carries three bytes where a colour would be:
 // its kind; the shade of the slope it lies on, or for a ribbon the looks that draw it
-// (roads.js); and the turn of the pattern on it (natural.js `landTurn`).
+// (roads.js); and the turn of the pattern on it (natural.js `landTurn`), or for a deck its rank
+// among those it may share a plane with (thin.js `before`).
 
 import * as THREE from './vendor/three/three.module.js'
 import { GROUND_COLOUR, FACE_COLOUR, SHADE_MAX, SHADE_MIN } from './drape.js'
@@ -15,6 +16,7 @@ import { RAIL_CLASSES, ROAD_CLASSES } from './reader.js'
 import { CONCRETE, PARAPET, PORTAL, TRENCH, bridgeTint, segmentStyle } from './segments.js'
 import { CLIFF_COLOUR, STONE } from './walls.js'
 import { WATER_COLOUR } from './water.js'
+import { DECKS, before as inFront, thin } from './thin.js'
 
 // What the sides of a deck or a trench are made of, by who runs on it.
 const BEARERS = { road: { group: 'road', light: false }, light: { group: 'road', light: true }, rail: { group: 'rail', light: false } }
@@ -52,6 +54,7 @@ export const kindOf = name => numbers.get(name)
 /** The options of segments.js by which decks and trenches are built of kinds, for the `looks` (bits of
  * roads.js) that draw them. */
 export const bodyKinds = looks => ({
+  ranks: DECKS.ranks,
   colour: style => [roadKind(style), looks, 0],
   deck: style => [deckKind(style), looks, 0],
   body: (colour, style) => [partKind(colour === CONCRETE ? 'concrete' : colour === PARAPET ? 'parapet' : 'trench', style), looks, 0],
@@ -103,15 +106,18 @@ export const plainPaints = () => paintsOf(({ colour }) => colour)
 /**
  * A material that reads kinds in place of colours. `look`: 'plain', 'natural' or 'model';
  * `paints`: its table; `paint`, what the geometry says of itself: 'lying' (with the shade of the
- * slope, which the plain look draws), 'standing' or 'ribbon' (a road, as wide as the look has it).
+ * slope, which the plain look draws), 'standing' or 'ribbon' (a road, as wide as the look has it);
+ * `beside`: its vertices know those beside them (thin.js).
  */
-export function painted (material, look, paints, paint) {
+export function painted (material, look, paints, paint, beside = false) {
   const before = material.onBeforeCompile
   const key = material.customProgramCacheKey
   const ribbon = paint === 'ribbon'
   const shaded = look === 'plain' && paint === 'lying'
   const bit = 1 << LOOKS.indexOf(look)
   const aside = { model: 'aside.xy', plain: 'aside.zw' }[look]
+  const isOther = `mod(floor(floor(color.g * 255. + .5) / ${bit}.), 2.) < 1.`
+  const from = tail => `position${tail}${aside ? ` + vec3(${aside.replace('.', tail + '.')}, 0.).xzy * ${ASIDE_M.toFixed(8)}` : ''}`
   const head = `
 #ifdef USE_COLOR
 uniform vec3 paints[${KINDS.length}];
@@ -119,14 +125,14 @@ vec3 paintOf () {
   vec3 code = floor(color * 255. + .5);
   vec3 colour = paints[int(code.x)];
   ${shaded ? `colour = min(colour * (code.y * ${((SHADE_MAX - SHADE_MIN) / 255).toFixed(8)} + ${SHADE_MIN.toFixed(4)}), vec3(1.));` : ''}
-  ${look === 'natural' ? 'colour.rg += vec2(mod(code.z, 4.), floor(code.z / 4.)) / 255.;' : ''}
+  ${look === 'natural' && !ribbon ? 'colour.rg += vec2(mod(code.z, 4.), floor(code.z / 4.)) / 255.;' : ''}
   return colour;
 }
 ${ribbon ? `${aside ? 'attribute vec4 aside;' : ''}
 // a triangle that this look does not draw shrinks to a point
 vec3 placeOf () {
-  if (mod(floor(floor(color.g * 255. + .5) / ${bit}.), 2.) < 1.) return vec3(0.);
-  return position${aside ? ` + vec3(${aside}, 0.).xzy * ${ASIDE_M.toFixed(8)}` : ''};
+  if (${isOther}) return vec3(0.);
+  return ${from('')};
 }
 ` : ''}
 #endif
@@ -137,9 +143,19 @@ vec3 placeOf () {
     // the names are those of attributes, and of fields of structures in three.js's own text
     let text = shader.vertexShader.replace('#include <color_vertex>', '#include <color_vertex>\n#ifdef USE_COLOR\n  vColor.rgb = paintOf();\n#endif').replace(/(?<![\w.])color(?=\.[rgb]+\b)/g, 'paintOf()')
     if (ribbon) text = text.replace('#include <begin_vertex>', 'vec3 transformed = placeOf();').replace(/(?<![\w.])position(?!\w)/g, 'placeOf()')
-    shader.vertexShader = head + text
+    if (ribbon) text = text.replace('void main() {', 'void paintMain() {') + `
+void main() {
+  paintMain();
+  ${inFront('floor(color.b * 255. + .5)', DECKS.part)}
+}
+`
+    shader.vertexShader = text
+    if (beside && !ribbon) thin(shader)
+    else if (beside) thin(shader, { own: 'placeOf()', beside: from, skip: `${isOther} || floor(color.r * 255. + .5) == ${FACE_KIND}.`, attributes: aside ? 'attribute vec4 asideBefore;\nattribute vec4 asideAfter;' : '' })
+    shader.vertexShader = head + shader.vertexShader
   }
-  material.customProgramCacheKey = () => `${look[0]}${ribbon ? 'r' : shaded ? 's' : 'k'}|${key.call(material)}`
+  if (beside) material.blending = THREE.CustomBlending
+  material.customProgramCacheKey = () => `${look[0]}${beside ? 'b' : ''}${ribbon ? 'r' : shaded ? 's' : 'k'}|${key.call(material)}`
   material.userData.paint = paint
   return material
 }

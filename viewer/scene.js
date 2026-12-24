@@ -6,15 +6,17 @@ import { free } from './free.js'
 import { palette } from './lighting.js'
 import { DEFAULT_TREE_STEP_M, layerDrawn } from './params.js'
 import { asideDepth, painted, plainPaints } from './paints.js'
-import { hiddenIds, visibleCells, visibleIndex, CONCRETE } from './segments.js'
+import { hiddenIds, visibleCells, visibleIndex, CONCRETE, TRENCH } from './segments.js'
 import { landscapeMaterial, ReliefGrid } from './landscape.js'
-import { resetInstances, usePrepared, usePreparedInstances } from './visibility.js'
+import { boxesOf, resetInstances, usePrepared, usePreparedInstances } from './visibility.js'
+import { Skyline, TREE_M } from './skyline.js'
 import { FAR, siteCell, treeTemplate } from './prepare.js'
 import { Shapes, blockMeshes, bytesOfBlocks, cityOf, joinBlocks, paintHouses, roofsFromAbove, selectBlocks, selectRoofs } from './blocks.js'
 import { plainHouses } from './mesh.js'
 import { Pictures, TALL_M, deepPicture, kerbPicture, shorePictures, sitePictures } from './card-pictures.js'
-import { Levels, SMALL_M, boxDistance, isFar } from './detail.js'
+import { Levels, boxDistance, smallReach } from './detail.js'
 import { Ground } from './drape.js'
+import { PIXEL, ROOM, calmMaterial, fading, onDecks, setBesides, thinMaterial, withBesides } from './thin.js'
 import { SHORE_LAND, SHORE_STEPS, SHORE_WATER } from './raster.js'
 
 const bytesOf = data => data.bytes ?? ['positions', 'colours', 'index', 'pulls', 'asides'].reduce((n, name) => n + (data[name]?.byteLength ?? 0), 0)
@@ -39,12 +41,18 @@ function onceTexture (texture) {
 function geometryOf (data) {
   if (data.geometry) return data.geometry
   const geometry = new THREE.BufferGeometry()
-  const position = new THREE.BufferAttribute(data.positions, 3)
+  let position
+  if (data.beside) {
+    position = setBesides(geometry, 'position', data.positions, 3)
+    if (data.asides) once(setBesides(geometry, 'aside', data.asides, 4))
+    geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity) // until it is prepared
+    Object.assign(geometry.userData, { beside: true, ...(data.cls && { places: data.positions.subarray(3, data.positions.length - 3) }) })
+  } else geometry.setAttribute('position', position = new THREE.BufferAttribute(data.positions, 3))
   // the places of what has classes are read again when a class is switched
-  geometry.setAttribute('position', data.ranges || data.cls ? position : once(position))
+  if (!data.ranges && !data.cls) once(position)
   geometry.setAttribute('color', once(new THREE.BufferAttribute(data.colours, 3, true)))
   if (data.pulls) geometry.setAttribute('pull', once(new THREE.BufferAttribute(data.pulls, 1)))
-  if (data.asides) geometry.setAttribute('aside', once(new THREE.BufferAttribute(data.asides, 4)))
+  if (data.asides && !data.beside) geometry.setAttribute('aside', once(new THREE.BufferAttribute(data.asides, 4)))
   geometry.setIndex(new THREE.BufferAttribute(data.index, 1))
   geometry.userData.paint = data.paint
   if (data.prepared) usePrepared(geometry, data.prepared)
@@ -109,7 +117,8 @@ function pulledMaterial () {
     vec3 toCamera = normalize(-mvPosition.xyz);
     vec3 upward = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
     float rise = max(dot(toCamera, upward), ${PULL_MIN_RISE.toFixed(2)});
-    mvPosition.xyz += toCamera * min(pull / rise, 0.5 * length(mvPosition.xyz));
+    ${ROOM}
+    mvPosition.xyz += toCamera * min(pull / rise, room);
     gl_Position = projectionMatrix * mvPosition;
   }`)
   }
@@ -122,6 +131,9 @@ function pulledMaterial () {
 function solidMaterial (model, rise = false) {
   return model ? model.solid(rise) : new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide })
 }
+
+// the houses of the plain look, far away of the tone of its city
+const plainHouse = () => calmMaterial(solidMaterial(null), 'vec3(.55, .60, .59)', 0.65)
 
 // Roads and rail in a fixed number of meshes: the ground ribbons (sorted by level and
 // class rank), the bodies (decks, ramps, trenches, portals), the piers, the openings of the
@@ -150,7 +162,7 @@ function segmentMeshes (data, rails, params, onTerrain, { add, natural, site, mo
   let bytes = 0
   for (const [name, packed, material, order] of [
     ['ground', data.flat, onTerrain && !natural ? ribbon(pulledMaterial()) : natural ? flat : ribbon(flat), ORDER.ribbons],
-    ['bodies', data.bodies, solid, ORDER.raised],
+    ['bodies', data.bodies, solid, ORDER.decks],
     ['openings', data.openings, mask, ORDER.openings]
   ]) {
     if (!packed.triangles) continue
@@ -159,11 +171,16 @@ function segmentMeshes (data, rails, params, onTerrain, { add, natural, site, mo
   }
   // the vertices are where the natural look has them; a shadow falls from where this one does
   if (model && meshes.bodies && data.bodies.paint) meshes.bodies.customDepthMaterial = asideDepth('model')
+  // the openings are holes in the ground: filled with the tone of a trench, so that the sky does not
+  // show where the ground beside a trench lies higher than its walls reach, or where it is too far to
+  // be seen into
+  if (meshes.openings) {
+    const pit = new THREE.Mesh(meshes.openings.geometry, model ? model.pit() : natural ? natural.pit(site) : new THREE.MeshBasicMaterial({ color: new THREE.Color(...TRENCH.map(v => v / 255)), depthWrite: false, side: THREE.DoubleSide }))
+    pit.renderOrder = ORDER.pits
+    add(pit)
+  }
   let tracks = null
   if (model) {
-    // the openings are holes in the ground: filled with the tone of a trench, so that nothing
-    // that lies beyond the ground shows where a trench is too far to be seen into
-    if (meshes.openings) add(model.pit(meshes.openings.geometry))
     tracks = { meshes: [], classes: rails.classes }
     for (const [packed, raised] of [[rails.flat, false], [rails.bodies, true]]) {
       if (!packed.triangles) continue
@@ -179,8 +196,9 @@ function segmentMeshes (data, rails, params, onTerrain, { add, natural, site, mo
   const colours = new Float32Array(box.attributes.position.count * 3).fill(natural ? 140 / 255 : 0.69)
   if (model) model.repaint({ colours: colours.fill(0).map((_, k) => CONCRETE[k % 3]) }).colours.forEach((c, k) => { colours[k] = c / 255 })
   box.setAttribute('color', new THREE.BufferAttribute(colours, 3))
-  // the bodies' material may be given kinds in place of colours, which the piers have not
-  const piers = new THREE.InstancedMesh(box, data.bodies.paint ? stone() : solid, Math.max(data.piers.length, 1))
+  // the bodies' material is edited for what they are: with kinds in place of colours, and with vertices
+  // that know those beside them, which the piers have not
+  const piers = new THREE.InstancedMesh(box, stone(), Math.max(data.piers.length, 1))
   piers.renderOrder = ORDER.raised
   piers.frustumCulled = false
   bytes += data.piers.length * 16 * 4
@@ -279,7 +297,7 @@ function borderMesh (lines, unit, surface = null) {
 }
 
 export function shadowCasters (group) {
-  return group.children.filter(mesh => (mesh.material?.isMeshLambertMaterial || mesh.material?.userData.solid) && mesh.renderOrder === ORDER.raised)
+  return group.children.filter(mesh => (mesh.material?.isMeshLambertMaterial || mesh.material?.userData.solid) && (mesh.renderOrder === ORDER.raised || mesh.renderOrder === ORDER.decks))
 }
 
 /**
@@ -324,8 +342,9 @@ export function buildMap (held, { unit, origin, extent, surface, borders = [], l
   // kinds take the look's colours
   const paints = natural ? code.naturalPaints(Boolean(surface && get('surface').high)) : style === 'model' ? code.modelPaints() : plainPaints()
   const paintAll = () => group.traverse(({ geometry, material }) => {
-    const { paint } = geometry?.userData ?? {}
-    if (paint && !material.userData.paint) painted(material, style, paints, paint)
+    const { paint, beside } = geometry?.userData ?? {}
+    if (paint && !material.userData.paint) painted(material, style, paints, paint, beside)
+    else if (beside && !paint && !material.userData.thin) thinMaterial(material).userData.thin = true
   })
   // a prepared layer as a mesh, or nothing where it is empty
   const layer = (data, material, order) => {
@@ -420,7 +439,7 @@ export function buildMap (held, { unit, origin, extent, surface, borders = [], l
       ? natural.water(site, line)
       : model ? model.water(flatMaterial(), line) : landscapeMaterial(flatMaterial(palette.water), 'water', offset, detail.water)
     if (model) material.setDetail(detail.water)
-    return material
+    return line ? fading(material) : material
   }
   // The ground and what lies on it but the roads, at one level of detail ('' the full one).
   const grounds = []
@@ -482,8 +501,9 @@ export function buildMap (held, { unit, origin, extent, surface, borders = [], l
     mesh.renderOrder = ORDER.ground
   }
 
+  const small = { value: new THREE.Vector4(0, 0, 0, 1e9) }
   for (const { part, shapes, ...looks } of houses) {
-    const meshes = blockMeshes(shapes, looks, () => (natural ? (own ? natural.building(site) : natural.solid(site)) : solidMaterial(model, Boolean(model) && own)), once)
+    const meshes = blockMeshes(shapes, { ...looks, small: part ? small : null }, () => (natural ? (own ? natural.building(site) : natural.solid(site)) : model ? solidMaterial(model, own) : own ? plainHouse() : solidMaterial(null)), once)
     for (const mesh of meshes) add(mesh).renderOrder = ORDER.buildings
     result.geometryBytes += shapes.bytes + bytesOfBlocks(looks.roofs)
     if (part) result.small = meshes
@@ -505,7 +525,7 @@ export function buildMap (held, { unit, origin, extent, surface, borders = [], l
         // pulled as they are); deck markings with the depth buffer, pushed toward the camera
         // by polygon offset so they win over the deck they lie on
         const { counts, flat: lines, decks } = get(`${params.style ? 'fitted' : 'plain'}/markings`)
-        const deckMaterial = new THREE.MeshBasicMaterial({ vertexColors: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide })
+        const deckMaterial = onDecks(new THREE.MeshBasicMaterial({ vertexColors: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide }))
         markings = { counts, meshes: [layer(lines, () => (surface ? pulledMaterial() : flatMaterial()), ORDER.markings), layer(decks, deckMaterial, ORDER.raised + 1)].filter(Boolean) }
         if (model) code.hazeAll(group)
       }
@@ -536,12 +556,12 @@ export function buildMap (held, { unit, origin, extent, surface, borders = [], l
   if (model && !shared && has('model/crowns')) modelTrees(result, get('model/crowns'), add)
   if (drawn('walls')) {
     const walls = city('city/walls')
-    layer(walls, () => (natural ? natural.solid(site) : solidMaterial(model)), ORDER.buildings)
+    layer(walls, () => (natural ? natural.solid(site) : solidMaterial(model)), ORDER.decks)
     if (walls) result.walls = walls.walls
   }
   const structures = drawn('infrastructure') && city('city/structures')
   if (structures) {
-    for (const part of [structures.lines, structures.towers]) layer(part, () => (natural ? natural.solid(site) : solidMaterial(model)), ORDER.buildings)
+    for (const [part, order] of [[structures.lines, ORDER.decks], [structures.towers, ORDER.buildings]]) layer(part, () => (natural ? natural.solid(site) : solidMaterial(model)), order)
     result.infrastructure = structures.counts
   }
   if (params.tiles && borders.length) add(borderMesh(borders, unit, surface))
@@ -578,16 +598,47 @@ export function buildMap (held, { unit, origin, extent, surface, borders = [], l
   result.setLevel = (eye, focal) => {
     const distance = box ? boxDistance(eye, box) : 0
     if (result.small) {
-      const away = isFar(distance, SMALL_M, focal, !result.small[0].visible)
-      for (const mesh of result.small) mesh.visible = !away
+      const reach = smallReach(focal)
+      if (box) small.value.set(eye.x, eye.y, eye.z, reach)
+      for (const mesh of result.small) mesh.visible = distance < reach
     }
     if (far) levels.look(eye, focal, 0.05 * Math.max(distance, eye.y - (box?.[4] ?? 0), 100))
   }
   if (result.setTrees) result.setTrees(params.trees)
   else result.solids = shadowCasters(group)
+  if (!shared && (kept?.has('city/skyline') || has('city/skyline'))) result.skyline = skylineOf(held, kept, houses, group, style, code)
   paintAll()
   if (model) code.hazeAll(group)
   return result
+}
+
+// How high the ground and what stands on it reach, kept from look to look: each adds what it draws.
+// Trees stand on the ground that is there, wherever a square may have one.
+function skylineOf (held, kept, houses, group, style, code) {
+  let skyline = kept?.get('city/skyline')
+  if (!skyline) {
+    skyline = Skyline.of(held.get('city/skyline'))
+    skyline.bare = skyline.highs.slice()
+    for (const { shapes } of houses) if (shapes.skyline) skyline.add(shapes.skyline)
+    kept?.set('city/skyline', skyline)
+  }
+  const trees = (x0, z0, x1, z1) => skyline.raise(x0, z0, x1, z1, TREE_M, skyline.bare)
+  for (const mesh of group.children) {
+    if (mesh.isMesh && !mesh.isInstancedMesh && mesh.renderOrder >= ORDER.raised && !mesh.userData.blocks) boxesOf(mesh.geometry, (x0, y0, z0, x1, y1, z1) => skyline.raise(x0, z0, x1, z1, y1))
+  }
+  const of = (look, name) => (style === look && held.has(name) ? held.get(name) : null)
+  const site = of('natural', 'natural/site')
+  if (site) {
+    for (const square of site.squares) {
+      const [i, j] = square.split(',').map(Number)
+      trees(i * code.CELL_M, -(j + 1) * code.CELL_M, (i + 1) * code.CELL_M, -j * code.CELL_M)
+    }
+    for (const [x, y] of site.mapped || []) trees(x - 6, -y - 6, x + 6, -y + 6)
+  }
+  for (const { box: [x0, , z0, x1, , z1] } of of('model', 'model/crowns')?.cells ?? []) trees(x0, z0, x1, z1)
+  const plain = of('plain', 'plain/trees')
+  for (let k = 0; k < (plain?.count ?? 0); k++) trees(plain.matrices[16 * k + 12] - 3, plain.matrices[16 * k + 14] - 3, plain.matrices[16 * k + 12] + 3, plain.matrices[16 * k + 14] + 3)
+  return skyline
 }
 
 // The moving water of a look: its field given to the look before the water is made.
@@ -614,6 +665,19 @@ function useFlow ({ site, model }, held, flow, map) {
   }
 }
 
+// A material of trees that shrink where they are about a pixel wide, over the forest's own green,
+// from so many metres a pixel to as many.
+const TREES_GO_M = [3, 6]
+function farther (material) {
+  material.onBeforeCompile = shader => {
+    shader.uniforms.farPixel = PIXEL
+    shader.vertexShader = 'uniform float farPixel;\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+  transformed *= 1. - smoothstep(${TREES_GO_M.map(v => v.toFixed(1)).join(', ')}, distance((modelMatrix * instanceMatrix[3]).xyz, cameraPosition) * farPixel);`)
+  }
+  material.customProgramCacheKey = () => 'farther'
+  return material
+}
+
 // The template trees of the plain look, drawn as instances.
 function plainTrees (result, { count, matrices, prepared }, add) {
   let instances = null
@@ -628,7 +692,7 @@ function plainTrees (result, { count, matrices, prepared }, add) {
       instances = null
     }
     if (enabled && count) {
-      instances = new THREE.InstancedMesh(treeTemplate(), new THREE.MeshLambertMaterial({ vertexColors: true }), 0)
+      instances = new THREE.InstancedMesh(treeTemplate(), farther(new THREE.MeshLambertMaterial({ vertexColors: true })), 0)
       instances.count = count
       // the selection rewrites the matrices it is given
       instances.instanceMatrix = new THREE.InstancedBufferAttribute(matrices.slice(), 16)
@@ -761,11 +825,12 @@ export function rehearse (found, params, look, flow) {
   const pull = surface ? { pulls: new Float32Array(3) } : {}
   const lying = { paint: surface ? 'lying' : 'standing' }
   const classes = [{ id: 0, group: 'road', name: 'path', rank: 0 }]
-  const ribbons = { classes, counts: { tunnels: 0 }, piers: [{ cls: 0, x: 0, y: 0, bottom: 0, along: 1, height: 1, across: 1, angle: 0 }], bodies: flatPiece({ cls: new Uint8Array(1) }), openings: flatPiece({ cls: new Uint8Array(1) }) }
+  const ribbons = { classes, counts: { tunnels: 0 }, piers: [{ cls: 0, x: 0, y: 0, bottom: 0, along: 1, height: 1, across: 1, angle: 0 }], bodies: withBesides(flatPiece({ cls: new Uint8Array(1) })), openings: flatPiece({ cls: new Uint8Array(1) }) }
   const cells = look.natural ? new look.code.Raster(extent, siteCell(false)) : null
   const plane = n => new Uint8Array(n * cells.w * cells.h)
   const special = {
     surface: () => found,
+    'city/skyline': () => ({ ...new Skyline(extent) }),
     relief: () => null,
     'natural/lines': () => ({ triangles: Float32Array.of(0, 0, 9, 0, 0, 9), rivers: Float32Array.of(0, 0, 9, 0, 2), ways: Float32Array.of(0, 0, 9, 0, 2) }),
     'natural/site': () => ({ forest: plane(1), inside: found?.climb ? plane(1) : null, squares: new Set(), mapped: [[1, 1]] }),
@@ -774,22 +839,23 @@ export function rehearse (found, params, look, flow) {
     'model/kerb': () => Float32Array.of(0, 0, 9, 0, 2),
     'model/covers': () => ({ cover: field(4), tint: field(4) }),
     'model/shore': () => ({ triangles: Float32Array.of(0, 0, 9, 0, 0, 9), edges: Float32Array.of(0, 0, 9, 0), rivers: Float32Array.of(0, 0, 9, 0, 2) }),
+    'model/roofs/small': () => special['model/roofs'](),
     'model/roofs': () => ({ corners: Uint32Array.of(0, 1, 2), rises: new Uint16Array(12), ...selectRoofs(Uint32Array.of(0, 1, 2), place) }),
     'model/crowns': () => ({ trees: new Float32Array(4), cells: [] }),
-    'model/tracks': () => ({ ...ribbons, flat: flatPiece({ ...pull, cls: new Uint8Array(1) }) }),
-    'city/segments': () => flatPiece({ ...pull, cls: new Uint8Array(1), asides: new Int16Array(12), paint: 'ribbon' }),
-    'city/walls': () => flatPiece({ paint: 'standing' }),
-    'city/structures': () => ({ counts: {}, lines: flatPiece({ paint: 'standing' }), towers: flatPiece({ paint: 'standing' }) }),
+    'model/tracks': () => ({ ...ribbons, bodies: flatPiece({ cls: new Uint8Array(1) }), flat: flatPiece({ ...pull, cls: new Uint8Array(1) }) }),
+    'city/segments': () => withBesides(flatPiece({ ...pull, cls: new Uint8Array(1), asides: new Int16Array(12), paint: 'ribbon' })),
+    'city/walls': () => withBesides(flatPiece({ paint: 'standing' })),
+    'city/structures': () => ({ counts: {}, lines: withBesides(flatPiece({ paint: 'standing' })), towers: flatPiece({ paint: 'standing' }) }),
     'plain/trees': () => ({ count: 1, matrices: Float32Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1), prepared: null })
   }
   const held = {
-    has: name => !name.endsWith('/small') && !name.endsWith(FAR),
+    has: name => !name.endsWith(FAR),
     get (name) {
       if (special[name]) return special[name]()
       if (/\/standing$/.test(name)) return ribbons
       if (name === 'city/bridges') {
         const { bodies, openings, piers, ...rest } = ribbons
-        return { ...rest, bodies: { ...bodies, asides: new Int16Array(12), paint: 'ribbon' }, openings: { natural: openings, model: openings }, piers: { natural: piers, model: piers } }
+        return { ...rest, bodies: { ...bodies, asides: new Int16Array(20), paint: 'ribbon' }, openings: { natural: openings, model: openings }, piers: { natural: piers, model: piers } }
       }
       if (/\/buildings/.test(name)) return city()
       if (/^flow:/.test(name)) return { w: 1, h: 1, cell: 8, x0: 0, y0: 0, data: new Uint8Array(4) }

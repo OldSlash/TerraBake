@@ -18,6 +18,7 @@ import { BAY_STEPS, EDGE_STEPS, ROOF } from './blocks.js'
 import { CUTS } from './model-buildings.js'
 import { CONIFER, LEADER, TreeField } from './model-trees.js'
 import { LOWEST_M } from './snow-line.js'
+import { PIXEL, calmAt, onDecks } from './thin.js'
 import { FLOW_GLSL } from './water-flow.js'
 
 export { SUN, terrainPixels, rockPixels }
@@ -55,7 +56,9 @@ vec3 modelBackdrop(float up) {
   return mix(c, ${shown('#94b0c0')}, smoothstep(-.02, .5, up));
 }
 `
-const calm = depth => `smoothstep(.6 * fogNear, mix(fogNear, fogFar, .32), ${depth})`
+// how calm what is smaller than a pixel grows by that alone
+const CALM = 0.75
+const calm = depth => `max(smoothstep(.6 * fogNear, mix(fogNear, fogFar, .32), ${depth}), ${CALM.toFixed(2)} * ${calmAt(depth)})`
 const FOG = {
   fog_pars_vertex: '#ifdef USE_FOG\n varying vec3 vHaze;\n#endif',
   fog_vertex: '#ifdef USE_FOG\n vHaze = mvPosition.xyz;\n#endif',
@@ -63,6 +66,7 @@ const FOG = {
   uniform vec3 fogColor;
   uniform float fogNear;
   uniform float fogFar;
+  uniform float farPixel;
   varying vec3 vHaze;
   ${BACKDROP}
   float hazeAmount() {
@@ -88,6 +92,7 @@ export function haze (material) {
   const plain = material.customProgramCacheKey()
   material.onBeforeCompile = (shader, renderer) => {
     before.call(material, shader, renderer)
+    shader.uniforms.farPixel = PIXEL
     for (const [name, text] of Object.entries(FOG)) {
       const part = name.endsWith('vertex') ? 'vertexShader' : 'fragmentShader'
       shader[part] = shader[part].replace(`#include <${name}>`, () => text)
@@ -538,7 +543,8 @@ export class ModelLook {
   float wall = 1. - step(.5, up.y);
   float root = floor(vColor.a * 255. / 32. + .01);
   float tall = wall > 0. ? vRise.x + vRise.y : 1.6 * root * root;
-  float stands_ = wall > 0. ? vRise.x : tall;
+  // the middle of a pixel may lie far under or over a wall that covers only a part of it
+  float stands_ = wall > 0. ? clamp(vRise.x, 0., tall) : tall;
   calm *= 1. - .45 * smoothstep(25., 60., tall);
   float deep = texture2D(deepField, (vPlace.xz + up.xz * 10. * wall) * deepAt.xy + deepAt.zw).r * 63.75;
   deep = wall > 0. ? 1.35 * deep * exp(-stands_ / (4. + .45 * deep)) : max(0., deep - stands_);
@@ -578,7 +584,11 @@ export class ModelLook {
 
   /** The materials of the crowns: what is seen, and what casts the shadow. */
   #crown (reach) {
-    const shape = `
+    // the shape that goes shrinks into the other one, the one that comes grows out of it
+    const share = far => (far
+      ? `smoothstep(${(reach.near - reach.cross).toFixed(1)}, ${(reach.near - reach.cross / 2).toFixed(1)}, gone)`
+      : `1. - smoothstep(${(reach.near - reach.cross / 2).toFixed(1)}, ${reach.near.toFixed(1)}, gone)`)
+    const shapeOf = beyond => `
   float seed = fract(abs(tree.w));
   float code = floor(abs(tree.w));
   float conifer = step(${CONIFER.toFixed(1)}, code);
@@ -595,15 +605,18 @@ export class ModelLook {
   grow *= size * (1. - smoothstep(${(reach.end * 0.8).toFixed(1)}, ${reach.end.toFixed(1)}, gone));
   float turn = seed * 43.98;
   vec2 round_ = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * mix(position.xz, cone.xz, conifer);
+  float there = ${share(beyond)};
+  grow *= there > 0. ? mix(.72, 1., there) : 0.;
   // a trunk is too thin for the shadow map: a stout one ties a crown to its shadow
   if (position.y < .31 && dot(position.xz, position.xz) < .012) round_ *= trunkWide;
   vec3 transformed = foot + vec3(round_.x * grow.x, mix(position.y, cone.y, conifer) * grow.y, round_.y * grow.x);`
     const declare = wide => `attribute vec4 tree;\nattribute vec3 cone;\nuniform vec3 crownEye;\nuniform float climb;\nconst float trunkWide = ${wide};\n`
-    return () => {
+    return far => {
       const eye = { value: null }
-      const draw = this.#patch(new THREE.MeshLambertMaterial({ flatShading: true, side: THREE.FrontSide }), 'crown', shader => {
+      const shape = shapeOf(far)
+      const draw = this.#patch(new THREE.MeshLambertMaterial({ flatShading: true, side: THREE.FrontSide }), far ? 'crown-far' : 'crown', shader => {
         shader.uniforms.crownEye = eye
-        shader.vertexShader = FIELDS + declare('1.15') + 'varying vec3 vPlace;\nvarying float vSun;\nvarying vec4 vCrown;\nvarying float vCalm;\nuniform float fogNear;\nuniform float fogFar;\n' + SWELL + shader.vertexShader.replace('#include <begin_vertex>', `${shape}
+        shader.vertexShader = FIELDS + declare('1.15') + 'varying vec3 vPlace;\nvarying float vSun;\nvarying vec4 vCrown;\nvarying float vCalm;\nuniform float fogNear;\nuniform float fogFar;\nuniform float farPixel;\n' + SWELL + shader.vertexShader.replace('#include <begin_vertex>', `${shape}
   vPlace = tree.xyz;
   vSun = texture2D(terrainField, tree.xz * terrainAt.xy + terrainAt.zw).z;
   // a stand has its own tone, and every tree in it a little of its own
@@ -624,22 +637,18 @@ export class ModelLook {
         shader.uniforms.crownEye = eye
         shader.vertexShader = declare('3.6') + shader.vertexShader.replace('#include <begin_vertex>', shape)
       }
-      depth.customProgramCacheKey = () => 'model-crown-depth'
+      depth.customProgramCacheKey = () => (far ? 'model-crown-far-depth' : 'model-crown-depth')
       return { draw, depth, eye }
     }
   }
 
   /** What shows through an opening in the ground that is not covered by its trench. */
-  pit (geometry) {
-    const mesh = new THREE.Mesh(geometry, haze(new THREE.MeshBasicMaterial({ color: '#8d9391', depthWrite: false, side: THREE.DoubleSide })))
-    mesh.renderOrder = -0.4
-    return mesh
-  }
+  pit () { return haze(new THREE.MeshBasicMaterial({ color: '#8d9391', depthWrite: false, side: THREE.DoubleSide })) }
 
   /** The tracks on a railway bed: quiet lines that go out where they get thinner than a pixel. */
   track (material, raised = false) {
     // on a deck just before its surface
-    if (raised) Object.assign(material, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 })
+    if (raised) Object.assign(onDecks(material), { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 })
     material.color.set(TRACK)
     material.vertexColors = false
     material.blending = THREE.CustomBlending
@@ -725,11 +734,11 @@ ${this.mountain ? '  // sunlit snow stays short of plain white\n  light = mix(li
 
   /** The crowns of the trees (`joinCrowns` of model-fields.js), as a field of two meshes. */
   trees (crowns) {
-    const reach = { near: 420, lead: [1100, 1900], end: 6500 }
+    const reach = { near: 440, cross: 100, lead: [1100, 1900], end: 6500 }
     const eyes = []
     const make = this.#crown(reach)
-    const field = new TreeField(crowns, () => {
-      const m = make()
+    const field = new TreeField(crowns, far => {
+      const m = make(far)
       eyes.push(m.eye)
       return m
     }, reach)

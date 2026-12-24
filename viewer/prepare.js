@@ -14,10 +14,12 @@ import * as THREE from './vendor/three/three.module.js'
 import { LAYER_NAMES, ROAD_CLASSES, WATER_LINE_KINDS, asCityFileError, finishCity, joinLayers, openCity, readCityGroups } from './reader.js'
 import { joinTerrain, openTerrain, readTerrainBlocks, terrainAnchorProblem } from './terrain.js'
 import { SetError, mergeLayers } from './tiles.js'
-import { FACE_KIND, GROUND_KIND, bodyKinds, roadKind, toKinds } from './paints.js'
+import { FACE_KIND, GROUND_KIND, bodyKinds, kindOf, roadKind, toKinds } from './paints.js'
 import { FITTED, besideBodies, widthsOf } from './roads.js'
 import { Ground, LEVEL, FACE_COLOUR, buildingBases, cutToGround, levelLine, liftToGround, mergeTerrainTiles, segmentBases, terrainBorderProblem } from './drape.js'
-import { buildingGeometry, featuresBySquare } from './mesh.js'
+import { buildingGeometry, featuresBySquare, housesSkyline, ranksOf } from './mesh.js'
+import { Skyline } from './skyline.js'
+import { wideByte, withBesides } from './thin.js'
 import { joinBlocks, joinRoofs, selectBlocks } from './blocks.js'
 import { CONCRETE, DECK_THICKNESS_M, LIGHT_DECK_THICKNESS_M, ghostStrips, joinPacked, joinRibbons, joinSegmentParts, ribbonPieces, segmentClasses, segmentGeometry, segmentPart } from './segments.js'
 import { TREE_COLOUR, TREE_HEIGHT_M, TRUNK_COLOUR, greenGeometry, placeTrees, polygonClearance, ribbonClearance } from './green.js'
@@ -532,6 +534,13 @@ export function planSteps (task) {
     return Ground.of({ ...held, plain, ...(light && { bend: LEVEL.lightBend }), ...(level && { bend: LEVEL.farBend }), grid: { ...held.grid, heights: exact ? wholeHeights(get('heights')) : null } })
   }
   const highOf = get => terrain && get('surface').high
+  // how high the ground reaches, on which the page lays what stands (skyline.js)
+  add('city/skyline', [ground.surface], get => {
+    const skyline = new Skyline(extent)
+    if (terrain) skyline.ground(surfaceOf(get))
+    else skyline.raise(extent[0], -extent[3], extent[2], -extent[1], 0)
+    return { ...skyline }
+  }, { cost: 15 })
   if (terrain) add('relief', ['surface'], get => reliefPixels(surfaceOf(get)), { cost: 15 })
   // What all the looks draw alike is made once: `city/`, with kinds in place of colours (paints.js).
   const lies = data => (data.triangles ? { ...data, paint: terrain ? 'lying' : 'standing' } : data)
@@ -599,7 +608,7 @@ export function planSteps (task) {
       const all = own.map(get)
       if (!all[0]) return null
       const { bodies, ...rest } = joinStanding(get, all)
-      return { ...rest, bodies: dressed(bodies, true) }
+      return { ...rest, bodies: withBesides(dressed(bodies, true)) }
     }, { cost: 50 })
     // the two others have the same but for their rails, whose beds are not as wide: one body for
     // both, of kinds in place of colours, whose vertices the shader moves; the openings in the ground
@@ -615,7 +624,7 @@ export function planSteps (task) {
       if (!all[0]) return null
       const [natural, model] = ['natural', 'model'].map(look => joinStanding(get, all.map(part => part[look])))
       const { classes, counts, bodies } = natural
-      return { classes, counts, bodies: dressed({ ...bodies, paint: 'ribbon' }, true), openings: { natural: natural.openings, model: model.openings }, piers: { natural: natural.piers, model: model.piers } }
+      return { classes, counts, bodies: withBesides(dressed({ ...bodies, paint: 'ribbon' }, true)), openings: { natural: natural.openings, model: model.openings }, piers: { natural: natural.piers, model: model.piers } }
     }, { cost: 80 })
   }
   for (const style of has('segments') ? ['plain', 'natural', 'model'] : []) {
@@ -656,7 +665,7 @@ export function planSteps (task) {
     }, { cost: (level ? 1500 : 3200) / n, once: true }))
     add('city/segments' + level, [...parts, ground.surface], get => {
       const all = parts.map(get)
-      return all[0] ? dressed({ ...joinRibbons(all, 'ribbons', terrain), paint: 'ribbon' }, true, terrain && get('surface').blocks) : null
+      return all[0] ? withBesides(dressed({ ...joinRibbons(all, 'ribbons', terrain), paint: 'ribbon' }, true, terrain && get('surface').blocks)) : null
     }, { cost: 100 })
   }
   for (const level of has('segments') ? levels : []) {
@@ -718,7 +727,7 @@ export function planSteps (task) {
     }, { cost: 20 })
   }
   flat('city/water_areas', 'water_areas', (layer, all) => toKinds(waterAreaGeometry(layer, all, unit)))
-  flat('city/water_lines', 'water_lines', (layer, all) => toKinds(waterLineGeometry(layer, all, unit)), { parts: 1, cost: 30 })
+  flat('city/water_lines', 'water_lines', (layer, all) => waterLineGeometry(layer, all, unit, wide => [kindOf('water'), 0, wideByte(wide)]), { parts: 1, cost: 30 })
   for (const [kind, surfaces] of [['base', false], ['surface', true]]) {
     // the way a pattern on it lies is the natural look's, the only one that draws one
     flat(`city/land:${kind}`, 'land_use', (layer, all, { landTurn }) => landUseGeometry(layer, all, unit, surfaces, landTurn(layer, unit)), { code: 'natural' })
@@ -735,7 +744,7 @@ export function planSteps (task) {
     add('city/walls', ['layer:walls', ground.surface], get => {
       const layer = unpackLayer(get('layer:walls'))
       const data = layer ? lifted(get, toKinds(wallGeometry(layer, every(layer), unit))) : { triangles: 0, walls: null }
-      return { ...dressed(data), walls: data.walls }
+      return { ...withBesides(dressed(data)), walls: data.walls }
     }, { cost: 15 })
   }
   // only the large structures are drawn (infrastructure.js); the rest is read and counted
@@ -745,7 +754,8 @@ export function planSteps (task) {
       if (!layer) return null
       const built = infrastructureGeometry(layer, unit)
       const out = { counts: built.counts }
-      for (const name of ['lines', 'towers']) out[name] = dressed(lifted(get, toKinds(built[name])))
+      out.lines = withBesides(dressed(lifted(get, toKinds(built.lines))))
+      out.towers = dressed(lifted(get, toKinds(built.towers)))
       return out
     }, { cost: 15 })
   }
@@ -758,6 +768,10 @@ export function planSteps (task) {
       const out = { large: [], small: [] }
       if (layer) for (const [, features] of featuresBySquare(layer, unit, origin)) for (const f of features) out[isSmall(layer, f, unit) ? 'small' : 'large'].push(f)
       return { large: Uint32Array.from(out.large), small: Uint32Array.from(out.small) }
+    }, { cost: 80 })
+    add('city/ranks', ['layer:buildings'], get => {
+      const layer = unpackLayer(get('layer:buildings'))
+      return layer ? ranksOf(layer, unit) : null
     }, { cost: 80 })
   }
   // `make` gives a part of them, `join` puts the parts together
@@ -774,9 +788,11 @@ export function planSteps (task) {
   const basesOf = (get, layer, features) => (terrain ? buildingBases(layer, unit, surfaceOf(get), features) : null)
   // their shapes and what is known of them, from which every look is drawn; and of the model look the
   // roofs that have not four corners
-  batch('city/buildings', [ground.surface, ...needs('water_areas')], 1100, wide, (get, layer, features) => {
+  batch('city/buildings', [ground.surface, 'city/ranks', ...needs('water_areas')], 1100, wide, (get, layer, features) => {
     const water = has('water_areas') && unpackLayer(get('layer:water_areas'))
-    return selectBlocks(buildingGeometry(layer, features, unit, basesOf(get, layer, features), { origin, isWet: water ? waterTest(water, unit) : null }), unit)
+    const bases = basesOf(get, layer, features)
+    const shapes = selectBlocks(buildingGeometry(layer, features, unit, bases, { origin, isWet: water ? waterTest(water, unit) : null, ranks: get('city/ranks') }), unit)
+    return { ...shapes, skyline: housesSkyline(layer, features, unit, bases, Skyline.cellOf(extent)) }
   }, parts => joinBlocks(parts, unit))
   batch('model/roofs', [ground.surface], 400, wide, async (get, layer, features) => (await lookCode.model()).modelRoofs(layer, features, unit, basesOf(get, layer, features)), joinRoofs)
   if (has('green_areas')) {
@@ -956,6 +972,7 @@ export function lookNeeds (plan, { style = null, flow = 0, markings = false, tun
   if (style === 'natural' && !part) list.push('natural/lines', 'natural/site', 'natural/edge', 'natural/noise', 'natural/canopy', 'natural/leaves', 'natural/material')
   if (style === 'model' && !part) list.push('model/terrain', 'model/rock', 'model/kerb', 'model/covers', 'model/shore', trees && 'model/crowns')
   if (style && flow && !part) list.push(`flow:${flow}`, 'flow/pattern')
+  if (!part) list.push('city/skyline')
   // what lies on the ground, at every level asked for
   const lies = /\/(ground|segments|tracks|water_areas|water_lines|land:\w+|green:\w+|cliffs|works)$/
   return list.flatMap(name => (name && lies.test(name) ? onGround(name) : [name])).filter(name => name && plan.giver.has(name))
