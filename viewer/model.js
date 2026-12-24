@@ -9,14 +9,15 @@
 // lit by the same function in its own material. The fields it reads are worked out once from
 // the map (model-fields.js), in a worker or here, and kept as small textures.
 import * as THREE from './vendor/three/three.module.js'
-import { CityLighting, atMost, shadowTarget, wholeOf } from './lighting.js'
+import { CityLighting, atMost, takeMap, wholeOf } from './lighting.js'
 import { ORDER } from './order.js'
+import { SHORE_GLSL, TILES_GLSL } from './card-pictures.js'
 import { SHORE_LAND, SHORE_STEPS } from './raster.js'
 import { KERB_IN, ROCK_STEPS, SUN, modelRoadWidth, paintModel, placeOnGround, plinthData, rockPixels, terrainPixels } from './model-fields.js'
 import { TRACK, linear } from './model-paint.js'
 import { BAY_STEPS, EDGE_STEPS, ROOF } from './blocks.js'
 import { CUTS } from './model-buildings.js'
-import { CONIFER, LEADER, TreeField } from './model-trees.js'
+import { CONIFER, LEADER, TreeField, crownShapes } from './model-trees.js'
 import { LOWEST_M } from './snow-line.js'
 import { PIXEL, calmAt, onDecks } from './thin.js'
 import { FLOW_GLSL } from './water-flow.js'
@@ -157,8 +158,47 @@ const MASS = '#c6bfb1'
 const FIELDS = `
 uniform sampler2D terrainField;
 uniform vec4 terrainAt;
+`
+// How high the houses around a place stand, in metres, and the share of the ground they cover.
+const AROUND = `
 uniform sampler2D deepField;
 uniform vec4 deepAt;
+vec2 housesAround(vec2 at) { return texture2D(deepField, at * deepAt.xy + deepAt.zw).rg * vec2(63.75, 1.); }
+`
+// The same of pictures with cells twice as wide (card-pictures.js `deepPicture`, `half`).
+const AROUND_HALF = `
+uniform sampler2D deepField;
+uniform sampler2D deepRest;
+uniform sampler2D deepCover;
+uniform vec4 deepAt;
+uniform vec2 deepCells;
+float heightOf(ivec2 cell) {
+  cell = min(cell, ivec2(deepCells) - 1);
+  vec2 two = (cell.x + cell.y & 1) == 0 ? texelFetch(deepField, cell >> 1, 0).rg : texelFetch(deepRest, cell >> 1, 0).rg;
+  return (cell.y & 1) == 0 ? two.x : two.y;
+}
+vec2 housesAround(vec2 place) {
+  vec2 at = clamp(place * deepAt.xy + deepAt.zw, vec2(.5), deepCells - .5) - .5;
+  vec2 f = fract(at);
+  ivec2 first = ivec2(at);
+  float high = mix(mix(heightOf(first), heightOf(first + ivec2(1, 0)), f.x), mix(heightOf(first + ivec2(0, 1)), heightOf(first + 1), f.x), f.y) * 63.75;
+  // of sixteen cells around, the inner ones whole
+  first -= 1;
+  vec4 wx = vec4(1. - f.x, 1., 1., f.x);
+  vec4 wy = vec4(1. - f.y, 1., 1., f.y);
+  ivec2 from = max(first, ivec2(0)) / ivec2(2, 4);
+  ivec2 to = min((first + 3) / ivec2(2, 4), textureSize(deepCover, 0) - 1);
+  float share = 0.;
+  for (int y = from.y; y <= to.y; y++) for (int x = from.x; x <= to.x; x++) {
+    int bits = int(texelFetch(deepCover, ivec2(x, y), 0).r * 255. + .5);
+    if (bits == 0) continue;
+    for (int k = 0; k < 8; k++) {
+      ivec2 c = ivec2(2 * x + (k & 1), 4 * y + (k >> 1)) - first;
+      if ((bits >> k & 1) == 1 && all(greaterThanEqual(c, ivec2(0))) && all(lessThan(c, ivec2(4)))) share += wx[c.x] * wy[c.y];
+    }
+  }
+  return vec2(high, share / 9.);
+}
 `
 
 function field (pixels, w, h, format) {
@@ -335,7 +375,7 @@ float cutRoof(float tall) {
 
 export class ModelLook {
   /** `fields`: what is known of the map, each null or missing where it has none: { terrain, rock }
-   * (bytes per node of the ground) and { cover, tint } (model-fields.js), { deep, kerb, shore, open },
+   * (bytes per node of the ground; `ground`: the texture of the first where another keeps it) and { cover, tint } (model-fields.js), { deep, kerb, shore, open },
    * pictures the card drew (card-pictures.js), let go of with the look. `mountain`, `ownSnow`, `climb`: what `modelLand` gives. */
   constructor ({ unit, origin, surface = null, extent, ownSnow = null, climb = 0, mountain = false, fields }) {
     this.unit = unit
@@ -351,10 +391,11 @@ export class ModelLook {
     // snow line: they stay when the line is set by hand
     this.climb = { value: climb }
     this.uniforms = { reliefOn: this.relief, snowLine: this.snow, climb: this.climb }
-    const { terrain, rock, deep, kerb, cover, tint, shore, open } = fields
+    const { terrain, ground, rock, deep, edges, cover, tint } = fields
     if (surface) {
       const at = new THREE.Vector4(...placeOnGround(surface))
-      this.#keep('terrain', field(terrain, surface.nx, surface.ny, THREE.RGBAFormat), at)
+      if (ground) Object.assign(this.uniforms, { terrainField: { value: ground }, terrainAt: { value: at } })
+      else this.#keep('terrain', field(terrain, surface.nx, surface.ny, THREE.RGBAFormat), at)
       if (mountain) {
         this.#keep('rock', field(rock, surface.nx, surface.ny, THREE.RedFormat), at)
         this.uniforms.landFrom = { value: new THREE.Vector2(origin[0] * unit, -origin[1] * unit) }
@@ -366,19 +407,23 @@ export class ModelLook {
       this.targets.push(picture.target)
       Object.assign(this.uniforms, { [name + 'Field']: { value: picture.texture }, [name + 'At']: { value: new THREE.Vector4(...picture.at) } })
     }
-    const keep = (name, f, format) => f && this.#keep(name, field(f.pixels, f.w, f.h, format), new THREE.Vector4(...f.at))
+    const keep = (name, f, format) => f && this.#keep(name, f.texture ?? field(f.pixels, f.w, f.h, format), new THREE.Vector4(...f.at))
     draw('deep', deep)
+    this.around = deep?.cover ? AROUND_HALF : AROUND
+    if (deep?.cover) {
+      this.targets.push(deep.cover, deep.rest)
+      Object.assign(this.uniforms, { deepCover: { value: deep.cover.texture }, deepRest: { value: deep.rest.texture }, deepCells: { value: new THREE.Vector2(...deep.cells) } })
+    }
     if (mountain) {
       keep('cover', cover, THREE.RGBAFormat)
       keep('tint', tint, THREE.RGBAFormat)
     }
-    draw('kerb', kerb)
-    draw('shore', shore)
-    draw('open', open)
+    // the kerbs and the shore (card-pictures.js `edgePictures`)
+    for (const [name, value] of Object.entries(edges?.uniforms ?? {})) this.uniforms[name] = { value }
   }
 
   #keep (name, texture, at) {
-    this.textures.push(texture)
+    if (!texture.userData.kept) this.textures.push(texture)
     this.uniforms[name + 'Field'] = { value: texture }
     if (at) this.uniforms[name + 'At'] = { value: at }
   }
@@ -428,15 +473,15 @@ export class ModelLook {
     const kerb = !ribbon && Boolean(this.uniforms.kerbField)
     return this.#patch(material, ribbon ? (this.mountain ? 'ribbon-carved' : 'ribbon') : kerb ? 'flat-kerb' : 'flat', shader => {
       shader.vertexShader = 'varying vec3 vPlace;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vPlace = position;')
-      shader.fragmentShader = FIELDS + (kerb ? 'uniform sampler2D kerbField;\nuniform vec4 kerbAt;\n' : '') + 'varying vec3 vPlace;\n' + shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      shader.fragmentShader = FIELDS + this.around + (kerb ? TILES_GLSL + 'uniform highp usampler2D kerbField;\nuniform vec4 kerbAt;\nuniform vec2 kerbSize;\n' : '') + 'varying vec3 vPlace;\n' + shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
   {
     float calm = modelCalm();
     ${kerb ? `float wide = max(.3, .7 * length(fwidth(vPlace.xz)));
-    float off = texture2D(kerbField, vPlace.xz * kerbAt.xy + kerbAt.zw).r * 12.75 - ${KERB_IN.toFixed(1)};
+    float off = tileAt(kerbField, 0., vPlace.xz * kerbAt.xy + kerbAt.zw, kerbSize, 0.) * 12.75 - ${KERB_IN.toFixed(1)};
     // the pavement: a light band along the road
     float walk = clamp((3.4 - off) / max(wide, 1.6) + .5, 0., 1.) * min(1., 3.4 / wide);
     diffuseColor.rgb = mix(diffuseColor.rgb, ${colour('#cfcbbf')}, .9 * walk);` : ''}
-    ${ribbon ? `diffuseColor.a *= ${this.mountain ? '1. - .6 * smoothstep(1000., 3000., -vHaze.z)' : '1. - .45 * calm'};` : `float built = smoothstep(.2, 1.6, texture2D(deepField, vPlace.xz * deepAt.xy + deepAt.zw).r * 63.75);
+    ${ribbon ? `diffuseColor.a *= ${this.mountain ? '1. - .6 * smoothstep(1000., 3000., -vHaze.z)' : '1. - .45 * calm'};` : `float built = smoothstep(.2, 1.6, housesAround(vPlace.xz).x);
     diffuseColor.rgb = mix(diffuseColor.rgb, ${colour(MASS)} * .86, .6 * calm * built);`}
   }`)
     })
@@ -449,7 +494,7 @@ export class ModelLook {
     if (!this.mountain) return this.flat(material)
     return this.#patch(material, 'land', shader => {
       shader.vertexShader = 'varying vec3 vPlace;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vPlace = position;')
-      shader.fragmentShader = 'varying vec3 vPlace;\nuniform sampler2D shoreField;\nuniform vec4 shoreAt;\nuniform sampler2D tintField;\n' + SWELL + SLOPES + COVERS + shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      shader.fragmentShader = 'varying vec3 vPlace;\n' + SHORE_GLSL + 'uniform sampler2D tintField;\n' + SWELL + SLOPES + COVERS + shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
   {
     float tone = landTone(vPlace, -vHaze.z);
     float rock = modelRock(vPlace, tone);
@@ -472,7 +517,7 @@ export class ModelLook {
     base = mix(base, stone, smoothstep(-soft, soft, rock));
     base = mix(base, ${colour('#eef0f0')}, max(modelSnow(vPlace, rock, tone), covers.w));
     // a rim of gravel along the water, and the water itself rounded off at its bends
-    float shore = texture2D(shoreField, vPlace.xz * shoreAt.xy + shoreAt.zw).r * ${(255 / SHORE_STEPS).toFixed(2)} - ${SHORE_LAND.toFixed(1)};
+    float shore = shoreOf(vPlace.xz) * ${(255 / SHORE_STEPS).toFixed(2)} - ${SHORE_LAND.toFixed(1)};
     // a pixel's width, but never so wide that ground out of the field's reach counts as wet
     float wide = max(.4, .7 * length(fwidth(vPlace.xz)));
     base = mix(base, ${colour('#cfc5ae')}, .9 * smoothstep(-6., -4., shore + 2.4 * (broad - .5) + 1.2 * (tone - .5)));
@@ -502,11 +547,11 @@ export class ModelLook {
       if (flow) Object.assign(shader.uniforms, flow.uniforms)
       shader.uniforms.bandsOn = on
       shader.vertexShader = 'varying vec3 vPlace;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vPlace = position;')
-      shader.fragmentShader = 'varying vec3 vPlace;\nuniform float bandsOn;\n' + (lines ? '' : 'uniform sampler2D shoreField;\nuniform vec4 shoreAt;\nuniform sampler2D openField;\nuniform vec4 openAt;\n') + SWELL + (flow ? FLOW_GLSL : '') +
+      shader.fragmentShader = 'varying vec3 vPlace;\nuniform float bandsOn;\n' + (lines ? '' : SHORE_GLSL + 'uniform sampler2D openField;\nuniform vec4 openAt;\n') + SWELL + (flow ? FLOW_GLSL : '') +
         shader.fragmentShader.replace('#include <color_fragment>', lines
           ? `vec3 shade = ${STREAM};${moving}\n  diffuseColor.rgb = shade;`
           : `
-  float out_ = texture2D(shoreField, vPlace.xz * shoreAt.xy + shoreAt.zw).r * ${(255 / SHORE_STEPS).toFixed(2)} - ${SHORE_LAND.toFixed(1)};
+  float out_ = shoreOf(vPlace.xz) * ${(255 / SHORE_STEPS).toFixed(2)} - ${SHORE_LAND.toFixed(1)};
   float wide = max(.5, length(fwidth(vPlace.xz)));
   float uneven = modelSwell(vPlace.xz / 74.) * .6 + modelSwell(vPlace.zx / 27. + 40.) * .4 - .5;
   float open = texture2D(openField, vPlace.xz * openAt.xy + openAt.zw).r + uneven * .10;
@@ -546,7 +591,7 @@ export class ModelLook {
   // the middle of a pixel may lie far under or over a wall that covers only a part of it
   float stands_ = wall > 0. ? clamp(vRise.x, 0., tall) : tall;
   calm *= 1. - .45 * smoothstep(25., 60., tall);
-  float deep = texture2D(deepField, (vPlace.xz + up.xz * 10. * wall) * deepAt.xy + deepAt.zw).r * 63.75;
+  float deep = housesAround(vPlace.xz + up.xz * 10. * wall).x;
   deep = wall > 0. ? 1.35 * deep * exp(-stands_ / (4. + .45 * deep)) : max(0., deep - stands_);
   vec3 left = mix(modelHollow(deep), vec3(.86), .7 * calm) * (1. - wall * (1. - calm) * (.24 * exp(-stands_ * .45) + .12 * exp(-stands_ * .09)));
   diffuseColor.rgb = mix(diffuseColor.rgb, ${colour(MASS)}, .5 * calm);
@@ -565,7 +610,7 @@ export class ModelLook {
   // The light of a standing thing in place of three.js's: `before` gives \`left\`, the part of
   // the light its surroundings leave it, from \`up\`, its normal in the scene.
   #lit (shader, before) {
-    shader.fragmentShader = FIELDS + LIGHT + 'varying vec3 vPlace;\nvarying float vSun;\n' + shader.fragmentShader
+    shader.fragmentShader = FIELDS + this.around + LIGHT + 'varying vec3 vPlace;\nvarying float vSun;\n' + shader.fragmentShader
       .replace('#include <shadowmap_pars_fragment>', '#include <shadowmap_pars_fragment>\n' + SHADOW + (before.includes('vRise') ? CUT_FRAGMENT : ''))
       .replace('#include <lights_lambert_fragment>', '')
       .replace('#include <lights_fragment_maps>', '')
@@ -684,13 +729,13 @@ export class ModelLook {
       // what throws it
       shader.vertexShader = 'varying vec3 vPlace;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vPlace = position;')
         .replace('#include <shadowmap_vertex>', '#if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0\n vDirectionalShadowCoord[0] = directionalShadowMatrix[0] * worldPosition;\n#endif')
-      shader.fragmentShader = FIELDS + LIGHT + (this.mountain ? SWELL + SLOPES + COVERS : '') + (wet ? 'uniform sampler2D shoreField;\nuniform vec4 shoreAt;\n' : '') + 'varying vec3 vPlace;\nuniform float reliefOn;\n' + shader.fragmentShader
+      shader.fragmentShader = FIELDS + this.around + LIGHT + (this.mountain ? SWELL + SLOPES + COVERS : '') + (wet ? SHORE_GLSL : '') + 'varying vec3 vPlace;\nuniform float reliefOn;\n' + shader.fragmentShader
         .replace('#include <shadowmask_pars_fragment>', SHADOW)
         .replace('gl_FragColor = vec4( color, opacity * ( 1.0 - getShadowMask() ) );', `
   vec4 land = texture2D(terrainField, vPlace.xz * terrainAt.xy + terrainAt.zw);
   vec3 up = vec3((land.x * 255. - 128.) / 127., 0., (land.y * 255. - 128.) / 127.) * reliefOn;
   up.y = sqrt(max(.05, 1. - dot(up, up)));
-  vec2 around = texture2D(deepField, vPlace.xz * deepAt.xy + deepAt.zw).rg;
+  vec2 around = housesAround(vPlace.xz);
   float calm = modelCalm();
   // near by, a slope shows the faces it is built of
   vec3 face = normalize(cross(dFdx(vPlace), dFdy(vPlace)));
@@ -698,7 +743,7 @@ export class ModelLook {
   float facet = ${this.mountain ? '0.' : '.95'} * reliefOn * smoothstep(.035, .12, 1. - up.y) * (1. - smoothstep(1.5, 6., length(fwidth(vPlace.xz))));
   up = mix(up, face, facet);
   // water lies level whatever the ground under it does
-  ${wet ? `float wet = smoothstep(-.5, 1.5, texture2D(shoreField, vPlace.xz * shoreAt.xy + shoreAt.zw).r * ${(255 / SHORE_STEPS).toFixed(2)} - ${SHORE_LAND.toFixed(1)});` : 'const float wet = 0.;'}
+  ${wet ? `float wet = smoothstep(-.5, 1.5, shoreOf(vPlace.xz) * ${(255 / SHORE_STEPS).toFixed(2)} - ${SHORE_LAND.toFixed(1)});` : 'const float wet = 0.;'}
   ${this.mountain ? `float tone = landTone(vPlace, -vHaze.z);
   float rock = modelRock(vPlace, tone);
   float stone = smoothstep(-.012, .012, rock);
@@ -706,11 +751,11 @@ export class ModelLook {
   up = mix(up, vec3(0., 1., 0.), wet);
   float shadow = calm > .98 ? .85 : modelShadow(vec3(0.));
   // deep between houses the sun comes through in scraps: they run together into one shade
-  float lane = max(smoothstep(.10, .42, around.g), smoothstep(4., 16., around.r * 63.75));
+  float lane = max(smoothstep(.10, .42, around.g), smoothstep(4., 16., around.r));
   shadow = mix(mix(shadow, .34, .72 * lane * (1. - wet)), .85, calm);
   vec3 light = modelLight(normalize(up), mix(1., land.z, reliefOn * (1. - wet)) * shadow);
   // the hollow between buildings, and a firm dark line where they meet the ground
-  light *= mix(modelHollow(around.r * 63.75), vec3(1.), .8 * calm) * (1. - .42 * smoothstep(.02, .55, around.g) * (1. - calm) * (1. - wet));
+  light *= mix(modelHollow(around.r), vec3(1.), .8 * calm) * (1. - .42 * smoothstep(.02, .55, around.g) * (1. - calm) * (1. - wet));
   light *= 1. + (land.w - .5) * ${this.mountain ? 'mix(.9, 1.15, stone)' : '.9'} * reliefOn * (1. - wet);
 ${this.mountain ? `  // carved rock shows its form harder than turf
   light = mix(light, pow(max(light, 0.), vec3(1.45)) * .92, stone * reliefOn);
@@ -733,7 +778,7 @@ ${this.mountain ? '  // sunlit snow stays short of plain white\n  light = mix(li
   // --- trees
 
   /** The crowns of the trees (`joinCrowns` of model-fields.js), as a field of two meshes. */
-  trees (crowns) {
+  trees (crowns, geometries) {
     const reach = { near: 440, cross: 100, lead: [1100, 1900], end: 6500 }
     const eyes = []
     const make = this.#crown(reach)
@@ -741,7 +786,7 @@ ${this.mountain ? '  // sunlit snow stays short of plain white\n  light = mix(li
       const m = make(far)
       eyes.push(m.eye)
       return m
-    }, reach)
+    }, reach, geometries)
     for (const eye of eyes) eye.value = field.eye
     for (const mesh of field.meshes) mesh.renderOrder = ORDER.buildings
     return field
@@ -749,24 +794,18 @@ ${this.mountain ? '  // sunlit snow stays short of plain white\n  light = mix(li
 
   // --- the model's own edge
 
-  /** The sides of the model down to its base and its soft shadow on the table. */
-  plinth (data = plinthData(this.surface, this.extent)) {
+  /** The sides of the model down to its base and its soft shadow on the table; `kept`: the map's own. */
+  plinth (kept = null) {
     const group = new THREE.Group()
-    if (!data) return group
-    const { positions, colours, index, base, bounds: [west, south, east, north] } = data
-    const span = Math.max(east - west, north - south)
-    const geometry = new THREE.BufferGeometry()
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-    geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3, true))
-    geometry.setIndex(new THREE.BufferAttribute(index, 1))
+    const shapes = kept?.get('model/plinth') ?? plinthShapes(this.surface, this.extent)
+    if (!shapes) return group
+    const { base, bounds: [west, south, east, north], sides: geometry, table: plane, reach } = shapes
     const walls = new THREE.Mesh(geometry, this.solid())
     walls.renderOrder = ORDER.ground
     group.add(walls)
     // the table: only the shadow the model throws on it
     const w = (east - west) / 2
     const h = (north - south) / 2
-    const reach = span * 0.34
-    const plane = new THREE.PlaneGeometry(2 * (w + reach), 2 * (h + reach)).rotateX(-Math.PI / 2)
     const shade = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
@@ -793,8 +832,33 @@ void main() {
 
   dispose () {
     for (const texture of this.textures) texture.dispose()
-    for (const target of this.targets) target.dispose()
+    for (const target of this.targets) if (!target.kept) target.dispose()
+    this.edges?.leave()
   }
+}
+
+export { crownShapes }
+
+/** The covers and the tint of a mountain's slopes (model-fields.js `coverFields`) as pictures that a map keeps. */
+export const keptCovers = covers => Object.fromEntries(['cover', 'tint'].filter(name => covers[name]).map(name => {
+  const { pixels, w, h, at } = covers[name]
+  const texture = field(pixels, w, h, THREE.RGBAFormat)
+  texture.userData.kept = true
+  return [name, { texture, at }]
+}))
+
+/** The shapes of the model's own edge: { sides, table, base, bounds, reach }, or null. */
+export function plinthShapes (surface, extent) {
+  const data = plinthData(surface, extent)
+  if (!data) return null
+  const { positions, colours, index, base, bounds } = data
+  const [west, south, east, north] = bounds
+  const sides = new THREE.BufferGeometry()
+  sides.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  sides.setAttribute('color', new THREE.BufferAttribute(colours, 3, true))
+  sides.setIndex(new THREE.BufferAttribute(index, 1))
+  const reach = 0.34 * Math.max(east - west, north - south)
+  return { sides, table: new THREE.PlaneGeometry(east - west + 2 * reach, north - south + 2 * reach).rotateX(-Math.PI / 2), base, bounds, reach }
 }
 
 const CLEAR = 0xe6e4dc
@@ -837,7 +901,6 @@ void main() {
     this.lit = map.overlays
     for (const mesh of this.lit) mesh.receiveShadow = true
     this.sun.castShadow = true
-    this.sun.shadow.map ??= shadowTarget(this.sun.shadow)
     Object.assign(this.renderer.shadowMap, { enabled: true, type: THREE.PCFShadowMap, autoUpdate: false })
     this.invalidate()
   }
@@ -863,6 +926,7 @@ void main() {
     this.fog.far = distance * 3.2 + 900
     const { sun } = this
     if (!visible || !sun.castShadow) return
+    takeMap(this.renderer, sun.shadow)
     this.centre.copy(target)
     if (camera) this.centre.addScaledVector(camera.getWorldDirection(this.ahead).setY(0).normalize(), distance * 0.35)
     const { range, x, z } = atMost({ range: modelRange(distance, this.range), x: this.centre.x, z: this.centre.z }, this.whole)

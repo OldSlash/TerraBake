@@ -1,26 +1,29 @@
 // Tests of the natural look's pure parts: node --test "viewer/**/*.test.mjs"
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import * as THREE from './vendor/three/three.module.js'
 import { segmentGeometry } from './segments.js'
 import { Squares } from './raster.js'
 import { MARKS, NATURAL_LAND, Raster, TYPES, YOUNG, landTurn, naturalEdge, naturalHouses, patch, ribbonLook, siteWoods } from './natural.js'
 import { NaturalLighting, NaturalLook, cascades, hazeOf, noisePixels, offFaces } from './natural-materials.js'
-import { CELL_M, broadleaf, bulgeAt, conifer, pictured, shapesAt, sharesAt, squareTrees } from './natural-trees.js'
-import { CITY, MOUNTAIN, SIZE, boughPixels, materialLayer, materialLayers, materialPixels, screePixels, sprayPixels } from './natural-textures.js'
+import { CELL_M, NaturalTrees, broadleaf, bulgeAt, conifer, pictured, shapesAt, sharesAt, squareTrees } from './natural-trees.js'
+import { withLevels } from './levels.js'
+import { CITY, MOUNTAIN, SIZE, boughPixels, laidTogether, materialLayer, materialLayers, materialPixels, screePixels, sprayPixels } from './natural-textures.js'
 
 test('the shader is told of every house of the look: whole tables, in the city and in the mountains', () => {
   const [city, high] = [false, true].map(high => naturalHouses(high, 0.1))
   assert.notEqual(city.key, high.key)
-  assert.notEqual(city.key, naturalHouses(false, 1).key, 'the quarters are counted in units')
-  for (const { house, bays } of [city, high]) {
+  const other = naturalHouses(false, 1)
+  assert.deepEqual([city.lists.district, other.lists.district], [9000, 900], 'the quarters are counted in units')
+  assert.deepEqual([other.key, other.house], [city.key, city.house], 'and no other shader is built for others')
+  for (const { house, lists: { colours }, bays } of [city, high]) {
     assert.equal(bays, null)
     assert.ok(!/undefined|NaN/.test(house))
-    assert.ok(/uvec4 houseLook\(ivec2 at, uint height, uint flags\)/.test(house))
+    assert.ok(/uvec2 houseLook\(ivec2 at, uint height, uint flags\)/.test(house))
     // the table holds as many colours as it says, each of three bytes
-    const [, count, list] = house.match(/const vec3 colours\[(\d+)\] = vec3\[\]\((.*)\);/)
-    const colours = [...list.matchAll(/vec3\(([\d.]+),([\d.]+),([\d.]+)\)/g)]
-    assert.equal(colours.length, Number(count))
-    assert.ok(colours.every(([, ...c]) => c.every(v => Number(v) >= 0 && Number(v) <= 255)))
+    const [, count] = house.match(/uniform vec3 colours\[(\d+)\];/)
+    assert.equal(colours.length, 3 * count)
+    assert.ok(colours.every(v => v >= 0 && v <= 255))
     // every list that is chosen from lies in it
     const lists = [...house.matchAll(/ivec2\((\d+), (\d+)\)/g)].map(m => [Number(m[1]), Number(m[2])]).filter(([, n]) => n > 1)
     assert.ok(lists.length >= 3)
@@ -258,13 +261,29 @@ test('the materials made layer by layer are those made at once', () => {
   for (let k = 0; k < CITY.length; k++) assert.equal(Buffer.compare(materialLayer(false, k), all.subarray(k * bytes, (k + 1) * bytes)), 0)
 })
 
+test('two layers of a city lie in one, light and grain of each; its other numbers say nothing', () => {
+  const all = materialPixels(CITY)
+  const texels = SIZE * SIZE
+  const { high, count, pixels } = laidTogether(all, false)
+  assert.deepEqual([high, count, pixels.length], [false, CITY.length / 2, all.length / 2])
+  for (let layer = 0; layer < CITY.length; layer++) {
+    for (let k = 0; k < texels; k += 97) {
+      const [from, to] = [4 * (layer * texels + k), 4 * ((layer >> 1) * texels + k) + 2 * (layer & 1)]
+      assert.deepEqual([...all.subarray(from, from + 4)], [128, 128, pixels[to], pixels[to + 1]])
+    }
+  }
+  const mountain = new Uint8Array(4 * texels * MOUNTAIN.length)
+  assert.deepEqual(laidTogether(mountain, true), { high: true, count: MOUNTAIN.length, pixels: mountain })
+})
+
 test('a look takes pixels made beforehand, the materials only for ground of their kind', () => {
   const noise = new Uint8Array(4 * 256 * 256)
-  const material = new Uint8Array(4 * SIZE * SIZE * MOUNTAIN.length)
+  const material = { high: true, count: MOUNTAIN.length, pixels: withLevels(new Uint8Array(4 * SIZE * SIZE * MOUNTAIN.length), SIZE, MOUNTAIN.length) }
   const look = new NaturalLook(null, { noise, material })
   assert.equal(look.noise.image.data, noise)
-  assert.equal(look.materials(true).image.data, material)
-  assert.equal(look.materials(false).image.data.length, 4 * SIZE * SIZE * CITY.length)
+  assert.equal(look.materials(true).mipmaps[0].data.buffer, material.pixels.buffer)
+  assert.equal(look.materials(false).mipmaps[0].data.length, 4 * SIZE * SIZE * CITY.length / 2)
+  assert.equal(look.materials(false).mipmaps.length, 10)
 })
 
 test('a light shown again takes the shadow settings back and draws only what waits', () => {
@@ -351,4 +370,35 @@ test('no shadow comes or goes at a step of the maps: points are moved off their 
     })
     before = now
   }
+})
+
+test('the forest has room for the trees there are, and makes more when more are drawn', () => {
+  const extent = [0, 0, 4 * CELL_M, 2 * CELL_M]
+  const camera = new THREE.PerspectiveCamera(45, 1, 1, 100000)
+  camera.position.set(2 * CELL_M, 500, 0)
+  const all = { intersectsBox: () => true }
+  const made = most => {
+    const look = { foliage: { leaves: [new THREE.Texture(), new THREE.Texture()], sheet: { texture: new THREE.Texture() } } }
+    const site = { look, uniforms: { uReach: { value: 0 } }, sun: null, high: false }
+    const trees = new NaturalTrees(site, { stands: () => 1, holds: () => true, heightAt: () => 0, offset: [0, 0], mapped: [[10, 10], [-900, 10]], extent, most })
+    trees.select(camera, all, null, 600)
+    return trees
+  }
+  const [small, large] = [made(100), made(undefined)]
+  assert.ok(small.count > 1000)
+  assert.equal(small.count, large.count)
+  assert.equal(large.meshes[1].userData.room, 220000)
+  const gone = made(100)
+  gone.dispose()
+  assert.ok(!gone.cells.length && gone.meshes.every(({ geometry }) => !geometry.attributes.place && !geometry.attributes.kind), 'one let go of holds no trees')
+  small.meshes.forEach((mesh, k) => {
+    const { instanceCount, attributes } = mesh.geometry
+    assert.ok(mesh.userData.room >= instanceCount && mesh.userData.room <= Math.max(100, 2 * instanceCount + 600))
+    assert.equal(attributes.place.array.length, 4 * mesh.userData.room)
+    for (const name of ['place', 'kind']) assert.deepEqual(attributes[name].array.slice(0, 4 * instanceCount), large.meshes[k].geometry.attributes[name].array.slice(0, 4 * instanceCount))
+  })
+  // nothing moved: nothing is sent again
+  const { version } = small.meshes[3].geometry.attributes.place
+  small.select(camera, all, null, 600)
+  assert.equal(small.meshes[3].geometry.attributes.place.version, version)
 })

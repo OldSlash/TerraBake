@@ -2,7 +2,7 @@
 // for results by their names and is told when they are there; whatever several looks share
 // is worked out once. Without workers (Node, or a browser that refuses them) the steps run
 // on the page itself, one after another.
-import { StepRunner, handOver, planSteps } from './prepare.js'
+import { StepRunner, handOver, planSteps, readOnce } from './prepare.js'
 
 const bytesOf = value => {
   let n = 0
@@ -45,9 +45,17 @@ class HereWorker {
   terminate () { this.maps.clear() }
 }
 
-/** As many workers as this machine can lend the map: some cores stay for the page, the
- * browser and whatever else runs. */
-export const workerCount = (cores = globalThis.navigator?.hardwareConcurrency || 4) => Math.max(2, Math.min(8, cores - 2))
+/** As many workers as this machine can lend the map. Each has a heap of its own, 30 to 60 megabytes
+ * while it works, which the browser does not give back when it ends; five open a map about
+ * as soon as eight of the kind that kept their rows as objects did. */
+export const workerCount = (cores = globalThis.navigator?.hardwareConcurrency || 4) => Math.max(2, Math.min(4, cores - 2))
+
+// What somebody waits for has at least this rank (`want`); for the rest one worker is enough, whose heap is
+// all it costs.
+const URGENT = 1e6
+const AT_LEISURE = 1
+// How far ahead the workers are given steps.
+const AHEAD_MS = 150
 
 export class Pool {
   constructor ({ count = workerCount(), here = typeof Worker === 'undefined' } = {}) {
@@ -56,18 +64,21 @@ export class Pool {
     this.workers = []
     this.maps = new Map()
     this.next = 1
+    this.ahead = null // ms, for as long as `feed` runs
     this.start()
   }
 
-  /** The workers are started before there is work, so that they have read their code by then. */
-  start () {
-    while (this.workers.length < this.count) this.workers.push(this.#worker())
+  /** The workers are started before there is work, so that they have read their code by then; `count`: no
+   * more than so many. */
+  start (count = this.count) {
+    while (this.workers.length < Math.min(count, this.count)) this.workers.push(this.#worker())
   }
 
   #worker () {
     const worker = this.here ? new HereWorker() : new Worker(new URL('./prepare-worker.js', import.meta.url), { type: 'module' })
     // knows: map -> the results it holds; steps are given to a worker that has read its code
-    const seat = { worker, ready: this.here, busy: null, knows: new Map() }
+    // `steps`: name -> cost of those it was given and has not answered; `due`: about when it is through with them
+    const seat = { worker, ready: this.here, steps: new Map(), due: 0, knows: new Map() }
     worker.onmessage = ({ data }) => {
       if (data.ready) {
         seat.ready = true
@@ -84,6 +95,7 @@ export class Pool {
       }
       // it never began: the others do without it
       this.workers.splice(this.workers.indexOf(seat), 1)
+      this.count = Math.max(1, this.count - 1)
       if (!this.workers.length) this.#stayHere()
     }
     return seat
@@ -99,7 +111,7 @@ export class Pool {
   /** The workers and their memory let go; `start` or the next step brings them back. */
   rest () {
     if ([...this.maps.values()].some(map => map.running.size)) return false
-    for (const seat of this.workers) seat.worker.terminate()
+    for (const { worker } of this.workers) this.here ? worker.terminate() : worker.postMessage({ leave: true })
     this.workers = []
     return true
   }
@@ -118,23 +130,53 @@ export class Pool {
   }
 
   #answer (seat, { map: id, step, results, error, ms }) {
-    seat.busy = null
+    seat.steps.delete(step)
+    seat.due = performance.now() + [...seat.steps.values()].reduce((a, b) => a + b, 0)
     const map = this.maps.get(id)
     if (map) {
       if (error) map.fail(new Error(error, { cause: step }))
       else map.take(step, results, ms)
     }
     this.pump()
+    this.#retire()
+  }
+
+  // A worker with nothing left to do ends while the others finish the last steps, and what it holds goes with it.
+  #retire () {
+    if (this.here || [...this.maps.values()].some(map => map.wanted.size)) return
+    const idle = this.workers.filter(seat => seat.ready && !seat.steps.size)
+    if (idle.length === this.workers.length) return // `rest` ends them all
+    for (const { worker } of idle) worker.postMessage({ leave: true })
+    this.workers = this.workers.filter(seat => !idle.includes(seat))
   }
 
   /** Every free worker given the step that matters most, one whose reads it holds already
    * before another. */
+  /** Steps for so many ms to each worker, whatever is left after: the page is about to stand still, and hands out
+   * none meanwhile. */
+  feed (ms) {
+    this.ahead = ms
+    this.pump()
+    this.ahead = null
+  }
+
   pump () {
     if (this.closed) return
-    if (!this.workers.length && [...this.maps.values()].some(map => map.best())) this.start()
+    const next = [...this.maps.values()].map(map => map.best()).filter(Boolean)
+    // no more workers than there are steps left: each reads all the code
+    if (next.length) this.start(next.some(step => step.rank >= URGENT) ? [...this.maps.values()].reduce((n, map) => n + map.wanted.size, 0) : AT_LEISURE)
     for (;;) {
-      const free = this.workers.filter(seat => seat.ready && !seat.busy)
-      if (!free.length) return
+      let free = this.workers.filter(seat => seat.ready && !seat.steps.size)
+      if (!free.length) {
+        // The page may be busy for a while, making meshes or giving shaders to the driver: so that no worker
+        // stands idle then, the one that is through first is given steps for a moment ahead, as long as somebody
+        // waits and there is more to do than there are workers.
+        if (this.here || !(this.ahead || this.#more())) return
+        const ready = this.workers.filter(seat => seat.ready)
+        const first = Math.min(...ready.map(seat => seat.due))
+        if (!(first < performance.now() + (this.ahead ?? AHEAD_MS))) return
+        free = ready.filter(seat => seat.due === first)
+      }
       let best = null
       for (const map of this.maps.values()) {
         const step = map.best()
@@ -146,6 +188,13 @@ export class Pool {
       const seat = free.map(s => [missing(s), s]).sort((a, b) => a[0] - b[0])[0][1]
       this.#send(seat, map, step)
     }
+  }
+
+  // whether more steps that somebody waits for could begin now than there are workers
+  #more () {
+    let n = 0
+    for (const map of this.maps.values()) for (const { after, rank } of map.wanted.values()) if (rank >= URGENT && after.every(name => map.results.has(name))) n++
+    return n > this.workers.length
   }
 
   #send (seat, map, step) {
@@ -174,7 +223,8 @@ export class Pool {
       for (const name of knows) if (map.results.has(name) && !read.has(name)) message.drop.push(name)
     }
     for (const name of message.drop) knows.delete(name)
-    seat.busy = step.name
+    seat.steps.set(step.name, step.step.cost)
+    seat.due = Math.max(seat.due, performance.now()) + step.step.cost
     map.running.add(step.name)
     seat.worker.postMessage(message, blocks)
     map.sent(step)
@@ -187,6 +237,11 @@ export class Pool {
     }
   }
 }
+
+const TAKEN = {}
+
+// What puts parts together goes before the rest: it is short, and until then the parts lie on the page.
+const JOINS = 1e5
 
 /** One map being prepared. */
 export class Preparation {
@@ -216,6 +271,31 @@ export class Preparation {
     return this.sizes.get(name)
   }
 
+  /** Whether some of `names` are worked out from what the page gave and has let go of (`give`). */
+  lacks (names) {
+    const seen = new Set()
+    const visit = name => {
+      if (seen.has(name) || this.results.has(name)) return false
+      seen.add(name)
+      const step = this.plan.steps.get(this.plan.giver.get(name))
+      return step ? !this.running.has(step.name) && step.after.some(visit) : true
+    }
+    return names.some(visit)
+  }
+
+  /** Whether nothing is worked out or waited for. */
+  get idle () { return !this.wanted.size && !this.running.size }
+
+  /** Those results another map of the same files can be given (by their names): { name: result }. Only
+   * such as more than one step may read, which no thread is ever given for good. */
+  shared (which) {
+    const own = ([name, value]) => which(name) && value && value !== TAKEN && !readOnce(this.plan.steps.get(this.plan.giver.get(name)), name)
+    return Object.fromEntries([...this.results].filter(own))
+  }
+
+  /** What the page gives, as with `open`, once more. */
+  give (given) { for (const [name, value] of Object.entries(given)) this.results.set(name, value) }
+
   /** Resolves when all of `names` are there. Of what is asked for, the higher `urgent` comes
    * first; asking again for the same raises it. `tell(share)`: how much of it is done. */
   want (names, urgent = 0, tell = null) {
@@ -231,7 +311,8 @@ export class Preparation {
       const entry = this.wanted.get(step.name)
       if (entry && entry.rank >= rank) return
       // the longer the way that begins with a step, the sooner it runs
-      this.wanted.set(step.name, { name: step.name, after: step.after, rank, step })
+      const joins = step.after.some(read => this.plan.steps.get(this.plan.giver.get(read))?.once === true)
+      this.wanted.set(step.name, { name: step.name, after: step.after, rank, step, joins })
       for (const read of step.after) visit(read, rank)
     }
     for (const name of names) {
@@ -248,8 +329,10 @@ export class Preparation {
 
   best () {
     let best = null
+    let most = 0
     for (const entry of this.wanted.values()) {
-      if ((!best || entry.rank > best.rank) && entry.after.every(name => this.results.has(name))) best = entry
+      const rank = entry.rank + (entry.joins ? JOINS : 0)
+      if ((!best || rank > most) && entry.after.every(name => this.results.has(name))) [best, most] = [entry, rank]
     }
     return best
   }
@@ -258,7 +341,7 @@ export class Preparation {
   lastRead (name, step) {
     if (this.kept.has(name)) return false
     const giver = this.plan.steps.get(this.plan.giver.get(name))
-    return Boolean(giver?.once) && ![...this.wanted.values()].some(other => other.name !== step.name && other.after.includes(name))
+    return readOnce(giver, name) && ![...this.wanted.values()].some(other => other.name !== step.name && other.after.includes(name))
   }
 
   sent (entry) {
@@ -275,7 +358,19 @@ export class Preparation {
     this.running.delete(step)
     this.times[step] = Math.round(ms)
     for (const [name, value] of Object.entries(results)) this.results.set(name, value)
+    this.offer()
     this.#settle()
+  }
+
+  /** What the page asked for and no other step will read is given to it as soon as it is there, by
+   * `taker(name)`, which returns whether it took all of it: then it is let go of here. */
+  offer () {
+    if (!this.taker) return
+    for (const name of this.kept) {
+      if (!this.results.has(name) || this.results.get(name) === TAKEN) continue
+      if ([...this.wanted.values()].some(other => other.after.includes(name))) continue
+      if (this.taker(name)) this.results.set(name, TAKEN)
+    }
   }
 
   #settle () {
@@ -299,10 +394,12 @@ export class Preparation {
     for (const { reject } of this.waits.splice(0)) reject(error)
   }
 
-  /** Lets go of all results but those `keep` names; what is wanted again is worked out again. */
+  /** Lets go of all results but those `keep` names; what is wanted again is worked out again. What somebody
+   * waits for stays, and what a step still to run reads: nothing would work it out a second time. */
   release (keep) {
+    const awaited = new Set([...this.waits.flatMap(wait => wait.names), ...[...this.wanted.values()].flatMap(step => step.after)])
     for (const name of [...this.results.keys()]) {
-      if (keep(name)) continue
+      if (awaited.has(name) || keep(name)) continue
       this.results.delete(name)
       this.sizes.delete(name)
       this.kept.delete(name)

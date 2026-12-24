@@ -3,25 +3,28 @@
 // time it grows the old one waits for the collector; here the old block is given back at once,
 // where the browser can do that.
 
+import { free } from './free.js'
+
 const moves = typeof ArrayBuffer.prototype.transfer === 'function'
 
-/** A typed array that grows: `List` is its kind, `room` for how many numbers it begins with. */
-export class Grow {
-  constructor (List, room = 64) {
-    this.list = new List(room)
+// The code of a list for one kind of array: each kind has a copy of its own, so that the engine knows what
+// it writes to.
+const codeFor = () => class {
+  constructor (list) {
+    this.list = list
     this.length = 0
   }
 
   push (a) {
     const n = this.length
-    if (n + 1 > this.list.length) this.#to(2 * n + 2)
+    if (n + 1 > this.list.length) this.list = resized(this.list, 2 * n + 2)
     this.list[n] = a
     this.length = n + 1
   }
 
   push2 (a, b) {
     const n = this.length
-    if (n + 2 > this.list.length) this.#to(2 * n + 2)
+    if (n + 2 > this.list.length) this.list = resized(this.list, 2 * n + 2)
     const list = this.list
     list[n] = a
     list[n + 1] = b
@@ -30,7 +33,7 @@ export class Grow {
 
   push3 (a, b, c) {
     const n = this.length
-    if (n + 3 > this.list.length) this.#to(2 * n + 3)
+    if (n + 3 > this.list.length) this.list = resized(this.list, 2 * n + 3)
     const list = this.list
     list[n] = a
     list[n + 1] = b
@@ -38,24 +41,37 @@ export class Grow {
     this.length = n + 3
   }
 
+  /** Room for so many numbers more, 0 until they are written straight into `list`: where they begin. */
+  more (count) {
+    const n = this.length
+    if (n + count > this.list.length) this.list = resized(this.list, 2 * n + count)
+    this.length = n + count
+    return n
+  }
+
   /** What was pushed, in an array of its own that is exactly as long; the list is empty after. */
   take () {
-    if (this.length !== this.list.length) this.#to(this.length)
-    const out = this.list
+    const out = this.length === this.list.length ? this.list : resized(this.list, this.length)
     this.list = new out.constructor(0)
     this.length = 0
     return out
   }
+}
 
-  #to (room) {
-    const { list } = this
-    const List = list.constructor
-    if (moves) {
-      this.list = new List(list.buffer.transfer(room * List.BYTES_PER_ELEMENT))
-    } else {
-      this.list = new List(room)
-      this.list.set(room < list.length ? list.subarray(0, room) : list)
-    }
+function resized (list, room) {
+  const List = list.constructor
+  if (moves) return new List(list.buffer.transfer(room * List.BYTES_PER_ELEMENT))
+  const out = new List(room)
+  out.set(room < list.length ? list.subarray(0, room) : list)
+  return out
+}
+
+const codes = new Map()
+/** A typed array that grows: `List` is its kind, `room` for how many numbers it begins with. */
+export class Grow {
+  constructor (List, room = 64) {
+    if (!codes.has(List)) codes.set(List, codeFor())
+    return new (codes.get(List))(new List(room))
   }
 }
 
@@ -112,5 +128,82 @@ export class Kept {
       while (places[k]) k = (k + 1) & mask
       places[k] = n + 1
     }
+  }
+}
+
+/** Keys, any whole numbers, numbered 0, 1, 2 in the order they first come. A Map of a hundred thousand of them
+ * takes several megabytes of the garbage heap, and as much again each time it grows. */
+export class Ids {
+  constructor () {
+    this.places = new Int32Array(1024) // the number of the key there, and 1; 0: none
+    this.keys = new Float64Array(512)
+    this.size = 0
+  }
+
+  /** The number of a key, -1 where it is not known. */
+  find (key) {
+    const { places, keys } = this
+    const mask = places.length - 1
+    let k = Math.imul(key | 0, 0x9e3779b1)
+    for (k = (k ^ (k >>> 15)) & mask; places[k]; k = (k + 1) & mask) if (keys[places[k] - 1] === key) return places[k] - 1
+    return -1
+  }
+
+  /** The number of a key, which is known from then on. */
+  of (key) {
+    const found = this.find(key)
+    if (found >= 0) return found
+    if (this.size === this.keys.length) this.#grow()
+    this.keys[this.size] = key
+    this.#put(this.size)
+    return this.size++
+  }
+
+  #put (id) {
+    const { places, keys } = this
+    const mask = places.length - 1
+    let k = Math.imul(keys[id] | 0, 0x9e3779b1)
+    k = (k ^ (k >>> 15)) & mask
+    while (places[k]) k = (k + 1) & mask
+    places[k] = id + 1
+  }
+
+  #grow () {
+    const { keys, places } = this
+    this.keys = new Float64Array(2 * keys.length)
+    this.keys.set(keys)
+    this.places = new Int32Array(2 * places.length)
+    free(keys, places)
+    for (let id = 0; id < this.size; id++) this.#put(id)
+  }
+}
+
+/**
+ * Whole numbers sorted into the squares of a map they lie in. `visit(take)` calls take(key, value) for
+ * every one of them, the same each time it is called; they come back in that order.
+ */
+export class Buckets {
+  constructor (visit) {
+    const ids = this.ids = new Ids()
+    const ends = new Grow(Uint32Array)
+    visit(key => {
+      const id = ids.of(key)
+      if (id === ends.length) ends.push(0)
+      ends.list[id]++
+    })
+    let sum = 0
+    for (let id = 0; id < ids.size; id++) ends.list[id] = sum += ends.list[id]
+    this.ends = ends.take()
+    this.values = new Uint32Array(sum)
+    const next = this.ends.map((_, id) => (id ? this.ends[id - 1] : 0))
+    visit((key, value) => { this.values[next[ids.find(key)]++] = value })
+  }
+
+  /** What lies in a square, in `values` from `from` to before `to`; sets both. */
+  at (key) {
+    const id = this.ids.find(key)
+    this.from = id > 0 ? this.ends[id - 1] : 0
+    this.to = id < 0 ? 0 : this.ends[id]
+    return id >= 0
   }
 }

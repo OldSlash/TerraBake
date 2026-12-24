@@ -79,7 +79,7 @@ test('points come only on long edges of decks off the ground, with their heights
   assert.deepEqual([...out.x.slice(0, 5)], [0, 300, 600, 900, 1200])
   assert.deepEqual(out.columns.zs[0], [0, 20, 40, 60, 80])
   assert.deepEqual(out.columns.spans[0], [BRIDGE, 1, 0, 4, WIDTH, 80, 0, 4])
-  assert.deepEqual(out.vertexOffsets, [0, 5, 7, 9])
+  assert.deepEqual([...out.vertexOffsets], [0, 5, 7, 9])
 })
 
 test('where decks join stands a kerb or nothing, on the open side a parapet; the carriageway lies lower', () => {

@@ -18,7 +18,9 @@
 // Indoor and covered stretches are left out unless asked for. Every triangle carries the
 // number of its class, so that classes can be switched off by rebuilding the index.
 
-import { Grow } from './grow.js'
+import { listOf } from './lists.js'
+import { free } from './free.js'
+import { Buckets, Grow } from './grow.js'
 import { sharedRibbon } from './roads.js'
 import { ROAD_CLASSES, RAIL_CLASSES, SPAN_FIELDS } from './reader.js'
 
@@ -88,7 +90,7 @@ export function bridgeTint (colour) {
 }
 
 function spansOf (layer, f) {
-  const list = layer.columns.spans ? layer.columns.spans[f] : []
+  const list = layer.columns.spans ? listOf(layer.columns.spans, f) : []
   const out = []
   for (let i = 0; i + SPAN_FIELDS <= list.length; i += SPAN_FIELDS) out.push({ kind: list[i], value: list[i + 1], first: list[i + 2], last: list[i + 3] })
   return out
@@ -106,7 +108,7 @@ export function edgeStates (layer, f) {
   // most edges have no span: they share one state, and an edge gets its own with its first
   const edges = new Array(Math.max(n - 1, 0)).fill(NO_SPAN)
   const own = e => (edges[e] === NO_SPAN ? (edges[e] = { tunnel: false, bridge: false, enclosed: false, order: 0, width: 0 }) : edges[e])
-  const list = layer.columns.spans ? layer.columns.spans[f] : []
+  const list = layer.columns.spans ? listOf(layer.columns.spans, f) : []
   for (let i = 0; i + SPAN_FIELDS <= list.length; i += SPAN_FIELDS) {
     const kind = list[i]
     const value = list[i + 1]
@@ -140,7 +142,7 @@ export function partEnd (layer, f, p, v, which) {
 /** The height in metres of every vertex of a feature, over all its parts. */
 export function vertexHeights (layer, f) {
   const n = layer.vertexOffsets[layer.partOffsets[f + 1]] - layer.vertexOffsets[layer.partOffsets[f]]
-  const zs = layer.columns.zs ? layer.columns.zs[f] : null
+  const zs = layer.columns.zs ? listOf(layer.columns.zs, f) : null
   if (!zs || zs.length !== n) return new Array(n).fill(0)
   // into a list of its own kind of number, whatever kind the file's come in
   const out = new Array(n)
@@ -202,8 +204,10 @@ export function miters (xs, ys) {
 }
 const DIRECTION = { x: new Float64Array(64), y: new Float64Array(64) } // of the edges of the line at hand
 
-export function newBuffer () {
-  return { positions: new Grow(Float32Array), colours: new Grow(Uint8Array), index: new Grow(Uint32Array), cls: new Grow(Uint16Array), next: 0 }
+/** `room`: for about how many vertices, twice as many triangles at most. */
+export function newBuffer (room = 0) {
+  const of = (List, n) => new Grow(List, Math.max(64, n * room))
+  return { positions: of(Float32Array, 3), colours: of(Uint8Array, 3), index: of(Uint32Array, 3), cls: of(Uint16Array, 1), next: 0 }
 }
 
 export function vertex (buffer, x, y, z, colour) {
@@ -390,7 +394,7 @@ export function ghostStrips (tunnels) {
 
 /** The ribbons `name` of parts in one drawing order, by the runs of equal order
  * each part lists. */
-export function joinRibbons (parts, name, pulled = name === 'level') {
+export function joinRibbons (parts, name, pulled = name === 'level', spent = false) {
   if (parts.length === 1) return parts[0][name]
   const runs = parts.flatMap(part => part.runs.map(run => ({ ...run, part }))).sort((a, b) => a.key - b.key)
   return joinPacked(runs.map(({ part, vertices: [v0, v1], triangles: [t0, t1] }) => {
@@ -405,7 +409,7 @@ export function joinRibbons (parts, name, pulled = name === 'level') {
       ...(p.cells && { cells: p.cells.subarray(t0, t1) }),
       first: v0
     }
-  }), pulled)
+  }), pulled, spent)
 }
 
 /**
@@ -414,52 +418,66 @@ export function joinRibbons (parts, name, pulled = name === 'level') {
  * part. The ribbons on the ground are put in one drawing order again, by the runs of equal
  * order each part lists.
  */
-export function joinSegmentParts (parts, unit, groundAt = null) {
+export function joinSegmentParts (parts, unit, groundAt = null, spent = false) {
   const ribbons = name => joinRibbons(parts, name)
   const counts = { ...parts[0].counts }
   for (const part of parts.slice(1)) for (const [key, n] of Object.entries(part.counts)) counts[key] = (counts[key] || 0) + n
   const level = parts.some(p => p.leveled)
-  const piers = standPiers(parts.flatMap(p => p.candidates), () => parts.flatMap(p => p.pieces), unit, groundAt)
+  const decks = function * () { for (const p of parts) yield * p.candidates instanceof Float64Array ? candidatesOf(p.candidates) : p.candidates }
+  const piers = standPiers(decks(), () => piecesOf(parts.map(p => p.pieces)), unit, groundAt)
   counts.piers = piers.length
   return {
     classes: parts[0].classes,
     ground: level ? joinPacked([]) : ribbons('ground'),
     level: level ? ribbons('level') : joinPacked([], true),
-    bodies: joinPacked(parts.map(p => p.bodies)),
-    openings: joinPacked(parts.map(p => p.openings)),
+    bodies: joinPacked(parts.map(p => p.bodies), undefined, spent && 'beside'),
+    openings: joinPacked(parts.map(p => p.openings), undefined, spent),
     piers,
     counts
   }
 }
 
 /** Packed buffers one after the other; `first`: the number of a part's first vertex in its
- * own index (0). `pulled`: with a pull per vertex. */
-export function joinPacked (parts, pulled = parts.some(p => p.pulls)) {
-  if (parts.length === 1 && !parts[0].first) {
+ * own index (0). `pulled`: with a pull per vertex. `spent`: nobody needs the parts any more, whose memory is
+ * given back array by array, so that the two do not lie there whole side by side; 'beside': with room for
+ * a vertex before the first and after the last (thin.js `withBesides`). */
+export function joinPacked (parts, pulled = parts.some(p => p.pulls), spent = false) {
+  if (parts.length === 1 && !parts[0].first && !spent) {
     const { first, ...part } = parts[0]
     return { ...part, triangles: part.index.length / 3 }
   }
   const sum = key => parts.reduce((n, p) => n + p[key].length, 0)
-  const out = { positions: new Float32Array(sum('positions')), colours: new Uint8Array(sum('colours')), index: new Uint32Array(sum('index')), cls: new Uint16Array(sum('cls')), triangles: sum('index') / 3 }
-  if (pulled) out.pulls = new Float32Array(sum('pulls'))
-  const aside = parts.length > 0 && parts.every(p => p.asides)
-  if (aside) out.asides = new Int16Array(sum('asides'))
-  const cells = parts.length > 0 && parts.every(p => p.cells)
-  if (cells) out.cells = new Uint32Array(sum('cells'))
-  let v = 0
-  let t = 0
-  for (const part of parts) {
-    out.positions.set(part.positions, 3 * v)
-    out.colours.set(part.colours, 3 * v)
-    out.cls.set(part.cls, t)
-    if (cells) out.cells.set(part.cells, t)
-    if (pulled) out.pulls.set(part.pulls, v)
-    if (aside) out.asides.set(part.asides, 4 * v)
-    const shift = v - (part.first || 0)
-    for (let k = 0; k < part.index.length; k++) out.index[3 * t + k] = part.index[k] + shift
-    v += part.positions.length / 3
-    t += part.index.length / 3
+  const all = key => parts.length > 0 && parts.every(p => p[key])
+  const out = { triangles: sum('index') / 3 }
+  const vertices = parts.map(p => p.positions.length / 3)
+  const put = (key, List, size = 0) => {
+    const beside = spent === 'beside' ? size : 0
+    const whole = new List(sum(key) + 2 * beside)
+    let at = beside
+    parts.forEach(part => {
+      whole.set(part[key], at)
+      at += part[key].length
+    })
+    if (spent) free(...parts.map(part => part[key]))
+    out[key] = beside ? whole.subarray(size, whole.length - size) : whole
   }
+  // the index first, while the places are there to count the vertices by
+  out.index = new Uint32Array(sum('index'))
+  let [v, t] = [0, 0]
+  parts.forEach((part, n) => {
+    const shift = v - (part.first || 0)
+    const { index } = part
+    for (let k = 0; k < index.length; k++) out.index[t + k] = index[k] + shift
+    v += vertices[n]
+    t += index.length
+  })
+  if (spent) free(...parts.map(part => part.index))
+  if (pulled) put('pulls', Float32Array)
+  if (all('cells')) put('cells', Uint32Array)
+  put('cls', Uint16Array)
+  put('colours', Uint8Array)
+  if (all('asides')) put('asides', Int16Array, 4)
+  put('positions', Float32Array, 3)
   return out
 }
 
@@ -476,16 +494,20 @@ export function segmentPart (layer, features, unit, options = {}) {
   const classId = new Map(classes.map(c => [c.name, c.id]))
   const counts = { stretches: 0, raised: 0, sunken: 0, tunnels: 0, enclosed: 0, portals: 0, piers: 0 }
   const groundStretches = []
+  // of the ribbons for all the looks only which vertices each has: laid out when it is drawn, they
+  // are not all held at once
+  const [keys, places] = lying ? [new Grow(Float64Array), new Grow(Uint32Array)] : []
+  const edgesOnGround = options.only === 'standing' ? new Grow(Float64Array) : null
   const bodies = newBuffer()
   bodies.lift = true
   const openings = newBuffer()
   const tunnels = []
-  const candidates = []
+  const candidates = options.only === 'standing' ? new Grow(Float64Array) : []
   for (const f of features) {
     const style = segmentStyle(layer.kind[f], layer.columns.class ? layer.columns.class[f] : 0)
     const cls = classId.get(style.name)
     // kinds in place of colours carry the rank of the line they belong to
-    const ranked = c => (options.ranks ? [c[0], c[1], f % options.ranks] : c)
+    const ranked = c => (options.ranks ? [c[0], c[1], (f + (options.first ?? 0)) % options.ranks] : c)
     const colour = ranked(options.colour ? options.colour(style) : style.colour)
     const [concrete, parapet, trench] = [CONCRETE, PARAPET, TRENCH].map(c => ranked(options.body ? options.body(c, style) : c))
     const side = options.side ? ranked(options.side(style)) : concrete
@@ -533,7 +555,7 @@ export function segmentPart (layer, features, unit, options = {}) {
         const half = options.half ? options.half(style, halfWidth(style, s, oneway)) : halfWidth(style, s, oneway)
         if (s.tunnel) {
           // Keep the part's original miters at the joins with adjacent stretches.
-          if (!lying) tunnels.push({ xs, ys, m: own(), start: e - a, end: last + 1 - a, half, colour, cls })
+          if (!lying && options.ghosts !== false) tunnels.push({ xs, ys, m: own(), start: e - a, end: last + 1 - a, half, colour, cls })
           counts.tunnels++
           e = last + 1
           continue
@@ -553,8 +575,16 @@ export function segmentPart (layer, features, unit, options = {}) {
           counts.stretches++
           // the points are laid out when the stretch is drawn, not kept for the whole layer
           const [from, to] = [e, last + 1]
-          const looks = lying && options.widths({ f, style, oneway, edges, heights, first: a, v0, from, to, end: b })
-          groundStretches.push({ looks, kind: lying && options.kind(style), key: s.order * 1000 + style.rank, points: options.level || options.only ? null : () => pointsOf(from, to, half, sunk), colour, cls, half, xs, ys, start: e - a, end: last + 1 - a })
+          if (lying) {
+            keys.push(s.order * 1000 + style.rank)
+            places.push3(f, a, b)
+            places.push2(from, to)
+          } else if (edgesOnGround) {
+            for (let i = e - a; i < last + 1 - a; i++) {
+              edgesOnGround.push2(xs[i] / unit, ys[i] / unit)
+              edgesOnGround.push3(xs[i + 1] / unit, ys[i + 1] / unit, half / unit)
+            }
+          } else groundStretches.push({ key: s.order * 1000 + style.rank, points: options.level ? null : () => pointsOf(from, to, half, sunk), colour, cls, half, xs, ys, start: e - a, end: last + 1 - a })
         } else if (options.bare) {
           strip(bodies, points, colour, cls)
         } else if (md === 'raised') {
@@ -574,7 +604,11 @@ export function segmentPart (layer, features, unit, options = {}) {
               if (!(s.joined & 4 * bit)) wall(bodies, points, to, q => q.y, q => q.y + (s.joined & bit ? KERB_M : PARAPET_M), parapet, cls)
             }
           }
-          if (s.bridge) candidates.push({ points, xs: xs.slice(e - a, last + 2 - a), ys: ys.slice(e - a, last + 2 - a), deckThickness, half, cls, spacing, rail: style.group === 'rail' })
+          if (s.bridge) {
+            const deck = { points, xs: xs.slice(e - a, last + 2 - a), ys: ys.slice(e - a, last + 2 - a), deckThickness, half, cls, spacing, rail: style.group === 'rail' }
+            if (options.only === 'standing') packDeck(candidates, deck)
+            else candidates.push(deck)
+          }
         } else {
           counts.stretches++
           counts.sunken++
@@ -598,14 +632,40 @@ export function segmentPart (layer, features, unit, options = {}) {
   // ground ribbons in drawing order: lower levels first, then minor classes first; with
   // terrain (`level`) they are level across and go into their own buffer with pulls
   groundStretches.sort((p, q) => p.key - q.key)
-  const ground = newBuffer()
-  const level = newBuffer()
-  level.pulls = new Grow(Float32Array)
-  if (options.level?.cellAt) level.cells = new Grow(Uint32Array)
-  if (lying) ground.asides = new Grow(Int16Array)
-  if (lying) level.asides = new Grow(Int16Array)
+  // with about the room they take, where the layer holds these features alone: two vertices a point, and on
+  // terrain the points and faces between
+  const room = lying && features.length === layer.featureCount ? Math.round((options.level ? 4.5 : 2) * layer.x.length) : 0
+  const ground = newBuffer(options.level ? 0 : room)
+  const level = newBuffer(options.level ? room : 0)
+  level.pulls = new Grow(Float32Array, room || 64)
+  if (options.level?.cellAt) level.cells = new Grow(Uint32Array, room || 64)
+  if (lying) (options.level ? level : ground).asides = new Grow(Int16Array, 4 * room || 64)
   const runs = []
-  for (const g of options.only === 'standing' ? [] : groundStretches) {
+  const sorted = lying ? new Uint32Array(keys.length).map((_, k) => k).sort((p, q) => keys.list[p] - keys.list[q] || p - q) : groundStretches
+  let here = null // the feature laid out last
+  const laidOut = k => {
+    const [f, first, end, from, to] = places.list.subarray(5 * k, 5 * k + 5)
+    if (here?.f !== f) {
+      here = {
+        f,
+        style: segmentStyle(layer.kind[f], layer.columns.class ? layer.columns.class[f] : 0),
+        oneway: Boolean(layer.columns.oneway && layer.columns.oneway[f]),
+        edges: edgeStates(layer, f),
+        heights: vertexHeights(layer, f),
+        v0: layer.vertexOffsets[layer.partOffsets[f]]
+      }
+    }
+    const { style, v0 } = here
+    const xs = new Array(to - from + 1)
+    const ys = new Array(to - from + 1)
+    for (let v = from; v <= to; v++) {
+      xs[v - from] = layer.x[v0 + v] * unit
+      ys[v - from] = layer.y[v0 + v] * unit
+    }
+    return { key: keys.list[k], cls: classId.get(style.name), kind: options.kind(style), looks: options.widths({ ...here, first, from, to, end }), xs, ys, start: 0, end: to - from }
+  }
+  for (const stretch of options.only === 'standing' ? [] : sorted) {
+    const g = lying ? laidOut(stretch) : stretch
     const buffer = options.level ? level : ground
     let run = runs.at(-1)
     if (run?.key !== g.key) runs.push(run = { key: g.key, vertices: [buffer.next, 0], triangles: [buffer.cls.length, 0] })
@@ -635,11 +695,19 @@ export function segmentPart (layer, features, unit, options = {}) {
     bodies: pack(bodies),
     openings: pack(openings),
     tunnels,
-    candidates,
+    candidates: Array.isArray(candidates) ? candidates : candidates.take(),
     // a list for every edge: made only for who asks
-    get pieces () { return (pieces ??= stretchPieces(groundStretches, unit)) },
+    get pieces () { return (pieces ??= edgesOnGround ? edgesOnGround.take() : stretchPieces(groundStretches, unit)) },
     counts
   }
+}
+
+// The edges on the ground of several parts, each a list of them or their numbers one after another.
+function piecesOf (parts) {
+  if (!parts.every(p => p instanceof Float64Array)) return parts.flatMap(p => (p instanceof Float64Array ? Array.from({ length: p.length / 5 }, (_, i) => p.subarray(5 * i, 5 * i + 5)) : p))
+  const out = new Float64Array(parts.reduce((n, p) => n + p.length, 0))
+  parts.reduce((at, p) => { out.set(p, at); return at + p.length }, 0)
+  return out
 }
 
 // The edges of the stretches on the ground, as `ribbonClearance` takes them.
@@ -660,6 +728,58 @@ function stretchPieces (stretches, unit) {
  */
 export function placePiers (candidates, groundStretches, unit, groundAt = null) {
   return standPiers(candidates, () => stretchPieces(groundStretches, unit), unit, groundAt)
+}
+
+// A deck piers may stand under, as numbers one after another; `candidatesOf` gives such decks again.
+function packDeck (out, { points, xs, ys, deckThickness, half, cls, spacing, rail }) {
+  out.push3(xs.length, deckThickness, half)
+  out.push3(cls, spacing, Number(rail))
+  points.forEach(({ y, b }, i) => {
+    out.push2(xs[i], ys[i])
+    out.push2(y, b || 0)
+  })
+}
+function * candidatesOf (packed) {
+  for (let k = 0; k < packed.length;) {
+    const [n, deckThickness, half, cls, spacing, rail] = packed.subarray(k, k += 6)
+    const c = { points: [], xs: [], ys: [], deckThickness, half, cls, spacing, rail: rail === 1 }
+    for (let i = 0; i < n; i++, k += 4) {
+      c.xs.push(packed[k])
+      c.ys.push(packed[k + 1])
+      c.points.push({ y: packed[k + 2], b: packed[k + 3] })
+    }
+    yield c
+  }
+}
+
+// How far along its deck a pier reaches under rails, and under a road.
+const PIER_ALONG = [1.2, 1.5]
+/** Piers as arrays, for the page to hold: some fifty thousand of a city as an object each are megabytes of
+ * its garbage heap. Where one stands and how high it is are kept in the 32 bits its matrix has for them. */
+export function packPiers (piers) {
+  const out = { length: piers.length, places: new Float32Array(4 * piers.length), turns: new Float64Array(2 * piers.length), kinds: new Uint16Array(piers.length) }
+  piers.forEach(({ x, y, angle, height, bottom, along, across, cls }, k) => {
+    out.places.set([x, y, height, bottom], 4 * k)
+    out.turns.set([angle, across], 2 * k)
+    out.kinds[k] = 2 * cls + PIER_ALONG.indexOf(along)
+  })
+  return out
+}
+
+/** The piers of `packPiers` one after another; always the same object, written over. */
+export function * piersOf ({ length, places, turns, kinds }) {
+  const pier = { x: 0, y: 0, angle: 0, height: 0, bottom: 0, along: 0, across: 0, cls: 0 }
+  for (let k = 0; k < length; k++) {
+    pier.x = places[4 * k]
+    pier.y = places[4 * k + 1]
+    pier.height = places[4 * k + 2]
+    pier.bottom = places[4 * k + 3]
+    pier.angle = turns[2 * k]
+    pier.across = turns[2 * k + 1]
+    pier.along = PIER_ALONG[kinds[k] & 1]
+    pier.cls = kinds[k] >> 1
+    yield pier
+  }
 }
 
 function standPiers (candidates, pieces, unit, groundAt) {
@@ -683,7 +803,7 @@ function standPiers (candidates, pieces, unit, groundAt) {
         const bottom = groundAt ? groundAt(x, y) : 0
         const height = underside - bottom
         if (height > PIER_MIN_M && !onRibbon(x / unit, y / unit)) {
-          out.push({ x, y, angle: Math.atan2(dy, dx), height, bottom, along: c.rail ? 1.2 : 1.5, across: Math.max(2, 0.8 * c.half), cls: c.cls })
+          out.push({ x, y, angle: Math.atan2(dy, dx), height, bottom, along: PIER_ALONG[c.rail ? 0 : 1], across: Math.max(2, 0.8 * c.half), cls: c.cls })
         }
         next += c.spacing
       }
@@ -699,35 +819,36 @@ function standPiers (candidates, pieces, unit, groundAt) {
  * the point lies within a ribbon's half width of its centre line.
  */
 export function ribbonClearance (pieces, cell = 500) {
-  const grid = new Map()
-  for (const p of pieces) {
-    const [x1, y1, x2, y2, half] = p
-    const gx0 = Math.floor((Math.min(x1, x2) - half) / cell)
-    const gx1 = Math.floor((Math.max(x1, x2) + half) / cell)
-    const gy0 = Math.floor((Math.min(y1, y2) - half) / cell)
-    const gy1 = Math.floor((Math.max(y1, y2) + half) / cell)
-    for (let gx = gx0; gx <= gx1; gx++) {
-      for (let gy = gy0; gy <= gy1; gy++) {
-        const k = gx * 1000003 + gy
-        if (!grid.has(k)) grid.set(k, [])
-        grid.get(k).push(p)
-      }
+  // five numbers a piece, one piece after the other
+  const all = pieces instanceof Float64Array ? pieces : Float64Array.from({ length: 5 * pieces.length }, (_, k) => pieces[Math.floor(k / 5)][k % 5])
+  const grid = new Buckets(take => {
+    for (let k = 0; k < all.length; k += 5) {
+      const [x1, y1, x2, y2, half] = [all[k], all[k + 1], all[k + 2], all[k + 3], all[k + 4]]
+      const gx1 = Math.floor((Math.max(x1, x2) + half) / cell)
+      const gy0 = Math.floor((Math.min(y1, y2) - half) / cell)
+      const gy1 = Math.floor((Math.max(y1, y2) + half) / cell)
+      for (let gx = Math.floor((Math.min(x1, x2) - half) / cell); gx <= gx1; gx++) for (let gy = gy0; gy <= gy1; gy++) take(gx * 1000003 + gy, k)
     }
-  }
+  })
   return (x, y) => {
-    const list = grid.get(Math.floor(x / cell) * 1000003 + Math.floor(y / cell))
-    if (!list) return false
-    for (const [x1, y1, x2, y2, half] of list) {
-      const dx = x2 - x1
-      const dy = y2 - y1
-      const len2 = dx * dx + dy * dy
-      const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - x1) * dx + (y - y1) * dy) / len2)) : 0
-      const ex = x1 + t * dx - x
-      const ey = y1 + t * dy - y
-      if (ex * ex + ey * ey <= half * half) return true
-    }
+    if (!grid.at(Math.floor(x / cell) * 1000003 + Math.floor(y / cell))) return false
+    for (let n = grid.from; n < grid.to; n++) if (onPiece(all, grid.values[n], x, y)) return true
     return false
   }
+}
+
+/** Whether a point lies on the piece of a ribbon whose five numbers begin at k. */
+export function onPiece (all, k, x, y) {
+  const x1 = all[k]
+  const y1 = all[k + 1]
+  const half = all[k + 4]
+  const dx = all[k + 2] - x1
+  const dy = all[k + 3] - y1
+  const len2 = dx * dx + dy * dy
+  const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - x1) * dx + (y - y1) * dy) / len2)) : 0
+  const ex = x1 + t * dx - x
+  const ey = y1 + t * dy - y
+  return ex * ex + ey * ey <= half * half
 }
 
 /** A flat ribbon along one line (x, y in metres, y north) at a height, into a buffer. */
@@ -783,7 +904,13 @@ export function hiddenIds (classes, names) {
  * Used to keep trees off roads. `matters` (layer, feature): whether one is wanted at all.
  */
 export function ribbonPieces (layer, features, unit, hidden = new Set(), showIndoor = false, matters = null) {
-  const out = []
+  const all = ribbonNumbers(layer, features, unit, hidden, showIndoor, matters)
+  return Array.from({ length: all.length / 5 }, (_, k) => Array.from(all.subarray(5 * k, 5 * k + 5)))
+}
+
+/** The same, five numbers a piece in one array. */
+export function ribbonNumbers (layer, features, unit, hidden = new Set(), showIndoor = false, matters = null) {
+  const out = new Grow(Float64Array)
   for (const f of features) {
     if (matters && !matters(layer, f)) continue
     const style = segmentStyle(layer.kind[f], layer.columns.class ? layer.columns.class[f] : 0)
@@ -795,9 +922,10 @@ export function ribbonPieces (layer, features, unit, hidden = new Set(), showInd
       for (let v = layer.vertexOffsets[p]; v < layer.vertexOffsets[p + 1] - 1; v++) {
         const s = edges[v - v0]
         if (s.tunnel || (s.enclosed && !showIndoor)) continue
-        out.push([layer.x[v], layer.y[v], layer.x[v + 1], layer.y[v + 1], halfWidth(style, s, oneway) / unit])
+        out.push2(layer.x[v], layer.y[v])
+        out.push3(layer.x[v + 1], layer.y[v + 1], halfWidth(style, s, oneway) / unit)
       }
     }
   }
-  return out
+  return out.take()
 }

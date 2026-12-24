@@ -85,9 +85,14 @@ export class Skyline {
    * all of it; 0 within something. `enough`: how far off all is far enough, so that less will do. */
   nearest ({ x, y, z }, enough = Infinity) {
     const { cell, i0, j0, w, h, bw, bh, highs, blocks } = this
+    // Math.hypot makes garbage, and this is asked thousands of times a frame
     const far = (i, j, size, top) => {
-      const [west, north] = [i0 * cell + i * size, j0 * cell + j * size]
-      return Math.hypot(Math.max(west - x, 0, x - west - size), Math.max(y - top, 0), Math.max(north - z, 0, z - north - size))
+      const west = i0 * cell + i * size
+      const north = j0 * cell + j * size
+      const dx = west > x ? west - x : x > west + size ? x - west - size : 0
+      const dy = y > top ? y - top : 0
+      const dz = north > z ? north - z : z > north + size ? z - north - size : 0
+      return Math.sqrt(dx * dx + dy * dy + dz * dz)
     }
     const wide = BLOCK * cell
     const away = this.away ??= new Float32Array(blocks.length)

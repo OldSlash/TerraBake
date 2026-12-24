@@ -13,6 +13,10 @@ import { segmentStyle, bridgeTint, CONCRETE, PARAPET, TRENCH, PORTAL } from './s
 import { STONE, CLIFF_COLOUR } from './walls.js'
 import { AREA_COLOURS, LINE_COLOURS, TOWER_COLOUR } from './infrastructure.js'
 
+// From how many metres a pixel on the walls of a cut show no openings any more: where one is half a storey
+// high (model.js `cutFacade`), a storey being up to 1.6 times its own height, the ground floor a metre more.
+const LOST = Array.from({ length: 16 }, (_, k) => (CUTS[k] ? 0.51 * Math.max(1.6 * CUTS[k].storey, CUTS[k].ground + 1) : 1e9))
+
 /** '#rrggbb' as it shows -> linear bytes [r, g, b]. */
 export function linear (hex) {
   return [1, 3, 5].map(k => {
@@ -126,27 +130,30 @@ for (const [kind, boards] of Object.entries(BOARDS)) BOARDS[kind] = boards.map((
  */
 export function modelHouses () {
   const vec = c => `vec3(${c.map(v => v.toFixed(1)).join()})`
-  const list = colours => `vec3[](${colours.map(vec).join()})`
+  const list = colours => colours.flat().map(v => +v.toFixed(1))
+  // one of four numbers under 256, by the last two bits of a number
+  const oneOf = (four, by) => `(${four.reduce((n, v, k) => n + v * 2 ** (8 * k), 0)}u >> 8u * (${by} & 3u) & 255u)`
   const kinds = Array.from({ length: 16 }, (_, k) => BOARDS[k] ?? [])
   const boards = kinds.flat()
-  return { key: 'model', bays: CUTS.map(cut => cut.bay), house: `
-const vec3 walls[${WALLS.length}] = ${list(WALLS)};
-const vec3 roofs[${ROOFS.length}] = ${list(ROOFS)};
-const vec3 clays[${CLAY.length}] = ${list(CLAY)};
-const vec3 boards[${2 * boards.length}] = ${list(boards.flatMap(b => [b.wall, b.roof]))};
-const uvec2 uses[16] = uvec2[](${kinds.map((b, k) => `uvec2(${kinds.slice(0, k).flat().length}u, ${b.length}u)`).join()});
+  const lists = { walls: list(WALLS), roofs: list(ROOFS), clays: list(CLAY), boards: list(boards.flatMap(b => [b.wall, b.roof])), uses: kinds.flatMap((b, k) => [kinds.slice(0, k).flat().length, b.length]) }
+  return { key: 'model', bays: CUTS.map(cut => cut.bay), lost: LOST, lists, house: `
+uniform vec3 walls[${WALLS.length}];
+uniform vec3 roofs[${ROOFS.length}];
+uniform vec3 clays[${CLAY.length}];
+uniform vec3 boards[${2 * boards.length}];
+uniform vec2 uses[16];
 uint cutOf(uint kind, uint height, uint area, uint seed) {
   if (height < 26u || area == 0u || kind == 8u || kind == 5u) return ${CUT.blank}u;
-  if (height > 450u) return uint[](${[CUT.piers, CUT.bands, CUT.grid, CUT.frame].join('u, ')}u)[seed & 3u];
+  if (height > 450u) return ${oneOf([CUT.piers, CUT.bands, CUT.grid, CUT.frame], 'seed')};
   if (kind == 3u || kind == 6u || kind == 7u) return ${CUT.hall}u;
   if (kind == 4u) return ${CUT.civic}u;
-  if (kind == 2u || height > 260u || area > 4u) return height < 90u && area == 6u ? ${CUT.hall}u : uint[](${[CUT.ribbon, CUT.frame, CUT.flats, CUT.civic].join('u, ')}u)[seed & 3u];
+  if (kind == 2u || height > 260u || area > 4u) return height < 90u && area == 6u ? ${CUT.hall}u : ${oneOf([CUT.ribbon, CUT.frame, CUT.flats, CUT.civic], 'seed')};
   if (height < 110u && area < 3u) return ${CUT.house}u;
-  return uint[](${[CUT.flats, CUT.flats, CUT.house, CUT.frame].join('u, ')}u)[seed & 3u];
+  return ${oneOf([CUT.flats, CUT.flats, CUT.house, CUT.frame], 'seed')};
 }
-uvec4 houseLook(ivec2 at, uint height, uint flags) {
+uvec2 houseLook(ivec2 at, uint height, uint flags) {
   uint hash = placeHash(at);
-  uint seed = mix32(uint(at.x) * 40503u ^ uint(at.y) * 73856093u);
+  uint seed = blockSeed(at);
   uint kind = flags >> ${FACTS.kind} & 15u;
   uint area = flags >> ${FACTS.model} & 7u;
   bool shaft = area < 2u && height > (isSo(flags, ${FACTS.wet}) ? 120u : 700u);
@@ -154,7 +161,7 @@ uvec4 houseLook(ivec2 at, uint height, uint flags) {
   float tone = .95 + .05 * float(hash >> 24 & 15u) / 15.;
   uint n = hash % ${WALLS.length}u;
   if (height > 600u) n %= 3u;
-  uvec2 use = uses[kind];
+  uvec2 use = uvec2(uses[kind]);
   vec3 wall = walls[n] * tone;
   vec3 roof = roofs[n];
   float clay = isSo(flags, ${FACTS.wide}) ? 0. : height < 120u ? .24 : height < 250u ? .1 : height < 450u ? .03 : 0.;
@@ -169,6 +176,6 @@ uvec4 houseLook(ivec2 at, uint height, uint flags) {
   if (shaft) { wall = ${vec(SHAFT.wall)}; roof = ${vec(SHAFT.roof)}; }
   uint code = narrow || height < 26u ? ${ROOF.plain}u : area < 4u ? ${ROOF.low}u : (seed >> 4 & 3u) != 0u && height > 90u ? ${ROOF.plant}u : ${ROOF.panels}u;
   uint high = min(7u, uint(ceil(sqrt(float(height) / 16.) - 1e-4))) << 5;
-  return uvec4(blockBytes(wall, narrow ? ${CUT.blank}u : cutOf(kind, height, area, seed)), blockBytes(roof, high | code), seed & 0xffffu, 0u);
+  return uvec2(blockBytes(wall, narrow ? ${CUT.blank}u : cutOf(kind, height, area, seed)), blockBytes(roof, high | code));
 }` }
 }

@@ -54,8 +54,8 @@ tables are starting values, judged from pictures.
   Indoor and covered stretches are left out unless `?indoor=1`, which draws them as a
   strip at their height, never below the ground. Classes (and the groups road and rail)
   can be hidden with `?hide=` or the switches under **Roads** in the bar; a switch
-  rebuilds the index buffers from a class id per triangle (`visibleIndex`), so the number
-  of draws stays the same.
+  leaves the triangles of a class out of what is drawn, by a class id per triangle
+  (`leaveOut` of `visibility.js`).
 
 ## Water, green and template trees
 
@@ -228,8 +228,8 @@ are recorded and looked through.
 
 The city lies on the graphics card once, for all the looks, as long as the map is open (`city/…` of
 `viewer/prepare.js`, `at.kept` of `viewer/scene.js`). A look is its shaders, a small table of colours
-and what the card draws for it when it is asked for; nothing of a look that is not shown is held but
-its shaders, built by a map of nearly nothing (`rehearse`).
+and what the card draws for it when it is asked for. Of a look that is not shown only its shaders are
+held, built by a map of nearly nothing (`rehearse`), and what the threads worked out for it.
 
 - **Colours.** The ground, water, green, land use, walls, roads and bridges carry a kind in place of
   a colour, and the vertex shader takes its colour from the look's table (`viewer/paints.js`). The
@@ -246,14 +246,65 @@ its shaders, built by a map of nearly nothing (`rehearse`).
   Other roofs of the model look are cut up by the threads (`viewer/model-buildings.js`).
 - **The map from above.** What a look's shaders read of the surroundings of a place (how far a kerb
   or a shore is, how high the houses around are, whose lot it is) the card draws from the outlines
-  of the map itself (`viewer/card-pictures.js`), and it is let go of with the look.
+  of the map itself (`viewer/card-pictures.js`). It is let go of with the look, but for the three
+  pictures of the natural look, which stay with the map (`ABOVE` of `viewer/scene.js`): to draw
+  them takes four times the memory they lie in.
 - **Trees.** The threads look for the places of the trees, and only at what lies beside a forest or
   a single tree (`Squares` of `viewer/raster.js`).
 
-A look is begun when the pointer comes to its button. Between two changes the threads are let go of
-with their memory and empty ones wait in their place, but on a telephone. Until the new look is drawn
-the map before stays, out of focus, under the name of the look and a line that fills (`lookVeil` of
+What the threads work out for the two other looks (roofs, crowns, places of trees, some 30 MB for a
+city) one thread makes after the first picture, and it stays on the page; so a change of the look
+needs no thread. No thread waits between two changes. Until the new look is drawn the map before
+stays, out of focus, under the name of the look and a line that fills (`lookVeil` of
 `viewer/maps.js`).
+
+### Memory
+
+One opened map keeps the page's process and the browser's graphics process small together
+(`viewer/tools/memory.mjs` measures it, [testing.md](testing.md)). What that asks of the code:
+
+- **Nothing large is made at a change of the look**, since what is let go of comes back seconds later.
+  What a look needs is sent or drawn once for a map, ahead, while nothing moves (`makeReady` of `main.js`;
+  `keepOwn`, `edgesAhead`, `deepAhead` of `scene.js`), and stays: one pair of tables of the houses, one
+  picture of the ground and one set of piers for all looks, written over.
+- **Threads.** The memory of a thread is what its heap has grown to. So at most four work (`workerCount`
+  of `pool.js`), and none keeps rows, pieces or points as objects: a row group is read straight into
+  typed arrays (`columns.js`; what it does not know it leaves to `reader.js`), lists are one array with
+  the end of each (`lists.js`), and the page alone opens the file's footer (`tableOf`). Steps are given
+  out for the next 150 ms, so that no thread waits while the page is busy. The houses stand in the order
+  of the parts the long steps are cut into, so on a computer these are always as many.
+- **What ended threads leave** the browser gives back by itself, some seconds later.
+- **Work ahead and a look being made.** While a look is being made nothing is made ahead (`choosing` of
+  `main.js`), and letting go of results (`release` of `pool.js`) leaves what a step still to run reads or
+  somebody waits for: nothing works it out twice.
+- **The city goes to the graphics card as it comes** (`keep` of `scene.js`, `offer` of `pool.js`), and
+  the page lets go of it. What puts parts together is worked out before anything else (`JOINS`).
+- **Buffers** (`lean.js`). On Windows a browser draws by Direct3D and keeps the copy in ordinary memory
+  from which a buffer on the card was made. The card itself writes the first number of every buffer once
+  more, so that its own is the newest and the copy is let go of. On Intel's cards this is done at rest, one
+  large buffer after another (`settleAtRest`): there it costs more than it gives back while the map opens.
+  Colours lie four bytes apart, since three are no format of Direct3D and are kept twice more. Nothing is
+  written to a buffer in every frame: a mesh is drawn by ranges out of one still index
+  (`visibility.js`), by one call
+  (`WEBGL_multi_draw`) where there is one, and the page keeps no copy of an index. An index takes two
+  bytes where its points lie close together.
+- **Points once.** The pieces a flat layer is cut into along the ground share their corners
+  (`weld.js`).
+- **Pictures from above** are drawn one after another, and what is worked out in between lies in strips of
+  the map (`inStrips` of `card-pictures.js`). None is seen before it is done. The kerbs and the shore of
+  the model look, the same everywhere but for some metres beside a line, are kept as tiles
+  (`TILES_GLSL`). How high the houses around are is read for every pixel of the model look, from afar each
+  time at another place, so it lies in a picture of two bytes a place and in no larger one; what is known of
+  the lots lies in the largest picture of the natural look.
+- **Pictures with smaller copies** made of numbers bring these copies with them (`levels.js`).
+- **The two files of the map** leave the page once all looks are worked out, and are read again when the
+  terrain is switched (`letGo` of `source.js`, `lacks` of `pool.js`); a map baked anew meanwhile is
+  opened anew. Those of a set of tiles stay.
+- **Shadow maps** are the largest textures. One set serves all looks (`takeMap`, `giveMap` of
+  `lighting.js`), without the colours that three.js adds and nobody reads; from afar, where both maps of
+  the natural look are the same, there is one.
+- **One after another.** The canvas is one pixel until the first frame, the look before goes before the
+  next is made, and after what is deleted follows a `flush`, without which the driver gives nothing back.
 
 ## Terrain
 

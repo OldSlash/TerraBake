@@ -144,13 +144,14 @@ test('the rectangle along the longest edge', () => {
 })
 
 test('the plain look tells the shader the colour of every source, or that of a height', () => {
-  const { house, bays, key } = plainHouses('height-source')
-  for (const colour of Object.values(SOURCE_COLOURS)) assert.ok(house.includes(`vec3(${colour.map(v => v.toFixed(1)).join()})`))
-  assert.equal(house.match(/vec3\(/g).length, 8, 'a colour for each number a source may have')
+  const { house, lists, bays, key } = plainHouses('height-source')
+  for (const [source, colour] of Object.entries(SOURCE_COLOURS)) assert.deepEqual(lists.colours.slice(3 * source, 3 * source + 3), colour)
+  assert.ok(house.includes('uniform vec3 colours[8];'))
+  assert.equal(lists.colours.length, 3 * 8, 'a colour for each number a source may have')
   assert.equal(bays, null)
   const plain = plainHouses()
   assert.notEqual(plain.key, key)
-  for (const text of [house, plain.house]) assert.ok(/uvec4 houseLook\(ivec2 at, uint height, uint flags\)/.test(text) && !/undefined|NaN/.test(text))
+  for (const text of [house, plain.house]) assert.ok(/uvec2 houseLook\(ivec2 at, uint height, uint flags\)/.test(text) && !/undefined|NaN/.test(text))
 })
 
 test('features are grouped by block in file order', async () => {
@@ -163,10 +164,10 @@ test('Building past its tile', async () => {
   // a building whose box centre lies in the square (0, 0) reaches 120 m east past 2 000 m:
   // it stays in one group, drawn whole
   const layer = { featureCount: 1, kind: [0], block: [0], partOffsets: [0, 1], vertexOffsets: [0, 4], x: [15000, 21200, 21200, 15000], y: [0, 0, 500, 500], roles: [0], columns: {} }
-  assert.deepEqual(featuresBySquare(layer, 0.1), [[[0, 0], [0]]])
+  assert.deepEqual(featuresBySquare(layer, 0.1), [[[0, 0], Uint32Array.of(0)]])
   // with a scene origin of (10 000, 0) units the same building in the scene coordinates
   const moved = { ...layer, x: layer.x.map(x => x - 10000) }
-  assert.deepEqual(featuresBySquare(moved, 0.1, [10000, 0]), [[[0, 0], [0]]])
+  assert.deepEqual(featuresBySquare(moved, 0.1, [10000, 0]), [[[0, 0], Uint32Array.of(0)]])
 })
 
 test('Same building meshes', async () => {

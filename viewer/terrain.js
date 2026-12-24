@@ -2,6 +2,8 @@
 // (openspec/specs/terrain-file-format/spec.md). It runs unchanged in a browser and under
 // Node. The footer checks and the Parquet and zstd libraries are those of reader.js.
 
+import { free } from './free.js'
+import { readList } from './columns.js'
 import { parquetMetadata, parquetRead } from './vendor/hyparquet/src/index.js'
 import {
   CityFileError, crc32, compressors, num, isInt, chunkRange, checkRawFooter, checkFooter,
@@ -373,10 +375,11 @@ export async function readTerrainBlocks ({ buffer, metadata, header, blocks, foo
     if (crc32(bytes.subarray(start, start + length)) !== entry.crc32) throw new CityFileError('checksum mismatch', where)
     const blockNumber = num(await readColumn(buffer, metadata, index, 'block', where))
     if (blockNumber !== number) throw new CityFileError('the row holds another block number', where)
-    const stored = await readColumn(buffer, metadata, index, 'heights', where)
-    const points = await readColumn(buffer, metadata, index, 'sources', where)
-    if (!Array.isArray(stored) || !Array.isArray(points) || stored.length !== nx * ny || points.length !== nx * ny) {
-      throw new CityFileError(`${Array.isArray(stored) ? stored.length : 0} heights for a block of ${nx} x ${ny} points`, where)
+    const stored = readList({ buffer, metadata }, index, 'heights') ?? await readColumn(buffer, metadata, index, 'heights', where)
+    const points = readList({ buffer, metadata }, index, 'sources') ?? await readColumn(buffer, metadata, index, 'sources', where)
+    const list = value => Array.isArray(value) || value instanceof Int32Array
+    if (!list(stored) || !list(points) || stored.length !== nx * ny || points.length !== nx * ny) {
+      throw new CityFileError(`${list(stored) ? stored.length : 0} heights for a block of ${nx} x ${ny} points`, where)
     }
     // in place: a block's points are not held several times over
     for (let k = 0; k < stored.length; k++) {
@@ -392,7 +395,9 @@ export async function readTerrainBlocks ({ buffer, metadata, header, blocks, foo
       if (Math.abs(heights[k]) >= MAX_HEIGHT) throw new CityFileError('a height is beyond ±2^30 units', where)
       if (sources[k] === 0 && heights[k] !== 0) throw new CityFileError('a point without a source has a height', where)
     }
-    out.push({ x0, y0, nx, ny, heights: Int32Array.from(heights), sources, rowGroup: { block: number, rows: 1, start, length, crc32: entry.crc32 } })
+    const own = Int32Array.from(heights)
+    free(heights, ...[stored, points].filter(ArrayBuffer.isView))
+    out.push({ x0, y0, nx, ny, heights: own, sources, rowGroup: { block: number, rows: 1, start, length, crc32: entry.crc32 } })
   }
   return out
 }

@@ -6,12 +6,14 @@
 // the ground has no edge against the sky. No clock and no chance: every pattern is a
 // texture made from integer hashes.
 import * as THREE from './vendor/three/three.module.js'
-import { WHOLE, atMost, shadowTarget, toTexels, volumeOf, wholeOf } from './lighting.js'
+import { freeWhenSent } from './free.js'
+import { TRIAL, WHOLE, atMost, giveMap, takeMap, toTexels, volumeOf, wholeOf } from './lighting.js'
 import { WAY } from './natural.js'
 import { FLOW_GLSL } from './water-flow.js'
 import { LOWEST_M, autoSnowLine } from './snow-line.js'
 import { PIXEL, ROOM, calmAt } from './thin.js'
-import { CITY, MOUNTAIN, SIZE, materialPixels } from './natural-textures.js'
+import { CITY, MOUNTAIN, SIZE, laidTogether, materialPixels } from './natural-textures.js'
+import { layeredTexture } from './levels.js'
 import { SUN_WAY, canopyPixels, noisePixels } from './natural-pixels.js'
 
 export { canopyPixels, noisePixels }
@@ -28,7 +30,7 @@ function texture (pixels, n) {
   map.generateMipmaps = true
   map.anisotropy = 4
   map.needsUpdate = true
-  return map
+  return freeWhenSent(map)
 }
 
 // ------------------------------------------------------------------ shaders
@@ -192,13 +194,40 @@ void main() {
 
 // natural-textures.js: MOUNTAIN on mountain maps (slope, light, height), CITY elsewhere (light
 // and grain in the last two)
-const tiled = 'uniform sampler2DArray uMaterial;'
+const tiled = `uniform sampler2DArray uMaterial;
+// light and grain of a layer; of a city two layers lie in one (natural-textures.js \`laidTogether\`)
+vec2 materialAt(vec2 at, float layer) {
+  #ifdef HIGH
+  return texture(uMaterial, vec3(at, layer)).ba;
+  #else
+  vec4 two = texture(uMaterial, vec3(at, floor(layer * .5)));
+  return fract(layer * .5) < .25 ? two.rg : two.ba;
+  #endif
+}`
 
 const surface = `
 ${tiled}
 uniform sampler2D uNoise;
 uniform sampler2D uSite;
+uniform sampler2D uBroad;
 uniform vec4 uSiteUv;
+uniform vec4 uWide;
+// how built up a place is and the water within a wider way, each a smooth curve by its cells
+vec2 broadCell(vec2 at) {
+  vec4 v = textureLod(uBroad, at, 0.);
+  return (v.rb * 65280. + v.ga * 255.) / 65535. * 1.5 - .25;
+}
+vec2 broadly(vec2 at) {
+  vec2 all_ = vec2(textureSize(uBroad, 0));
+  vec2 p = at * uWide.xy + uWide.zw;
+  vec2 f = fract(p);
+  vec2 i = floor(p);
+  vec2 w0 = (1. - f) * (1. - f) * (1. - f) / 6.;
+  vec2 g0 = w0 + (4. - 6. * f * f + 3. * f * f * f) / 6.;
+  vec2 a = (i + .5 - w0 / g0) / all_;
+  vec2 b = (i + 1.5 + f * f * f / 6. / (1. - g0)) / all_;
+  return clamp(mix(mix(broadCell(b), broadCell(vec2(a.x, b.y)), g0.x), mix(broadCell(vec2(b.x, a.y)), broadCell(a), g0.x), g0.y), 0., 1.);
+}
 uniform vec2 uOrigin;
 #ifdef RELIEF
 uniform sampler2D uRelief;
@@ -306,13 +335,14 @@ void main() {
   vec2 p = vWorld.xz + uOrigin;
   vec4 broad = texture2D(uNoise, p / 1024.);
   vec4 middle = texture2D(uNoise, p / 128. + .37);
+  vec4 site = texture2D(uSite, vWorld.xz * uSiteUv.xy + uSiteUv.zw);
   #ifdef PLOTS
-  vec2 lots = texture2D(uLots, vWorld.xz * uSiteUv.xy + uSiteUv.zw).rg;
-  vec4 close = texture(uMaterial, vec3(p / 16., laidWith(lots))).baba;
+  vec2 lots = site.ba;
+  vec4 close = materialAt(p / 16., laidWith(lots)).xyxy;
   #else
   vec4 close = texture2D(uNoise, p / 16.);
   #endif
-  vec4 site = texture2D(uSite, vWorld.xz * uSiteUv.xy + uSiteUv.zw);
+  site.b = broadly(vWorld.xz * uSiteUv.xy + uSiteUv.zw).x;
   float footprint = max(length(dFdx(vWorld.xz)), length(dFdy(vWorld.xz)));
   #ifdef RELIEF
   #ifdef HIGH
@@ -530,7 +560,7 @@ void main() {
   float grit = texture2D(uNoise, p / 9.).g;
   vec3 tint = laid(vTint * (.80 + .24 * wear + .14 * grit), grit);
   #else
-  vec2 worn = texture(uMaterial, vec3(p / 16., 5.)).ba;
+  vec2 worn = materialAt(p / 16., 5.);
   float grit = worn.y;
   vec3 tint = laid(vTint * (.62 + .74 * worn.x), grit);
   #endif
@@ -540,8 +570,8 @@ void main() {
   float thin = smoothstep(.45, 1.1, fwidth(vSide)) * step(vMark, .5);
   if (thin > 0.) {
     vec2 at = vWorld.xz * uSiteUv.xy + uSiteUv.zw;
-    float town = textureLod(uSite, at, 0.).b;
-    float away = smoothstep(.85, 1., textureLod(uLots, at, 0.).r);
+    float town = broadly(at).x;
+    float away = smoothstep(.85, 1., textureLod(uLots, at, 0.).b);
     tint = mix(tint, mix(${vec(160, 159, 154)}, ${vec(108, 118, 78)}, away), .62 * thin * mix(1., 1. - smoothstep(.16, .36, town), away));
   }
   #endif
@@ -559,6 +589,7 @@ ${FLOW_GLSL}
 void main() {
   vec2 p = vWorld.xz + uOrigin;
   vec4 site = texture2D(uSite, vWorld.xz * uSiteUv.xy + uSiteUv.zw);
+  site.a = broadly(vWorld.xz * uSiteUv.xy + uSiteUv.zw).y;
   float inner = site.r;
   // wind has less hold on a moat or a stream than on a wide river
   float open = smoothstep(.45, .97, site.a);
@@ -878,7 +909,7 @@ void main() {
     float metres = max(length(gx), length(gy));
     // tiles or sheet on houses, sheet on halls, strips or gravel on flat roofs
     float layer = type < .5 ? (vKind.z > .25 ? 3. : 2.) : type > 3.5 && type < 4.5 ? 2. : fract(vKind.z * 5.7) < .55 ? 0. : 1.;
-    vec3 tint = vTint * (.48 + 1. * texture(uMaterial, vec3(x / (layer == 3. ? 8. : 16.) + vKind.z * 3., layer)).b);
+    vec3 tint = vTint * (.48 + 1. * materialAt(x / (layer == 3. ? 8. : 16.) + vKind.z * 3., layer).x);
     if (type < .5) {
       // the two sides of a small house's roof, told apart as a pitched one's would be
       float ridge = max(w.y, .012);
@@ -1034,18 +1065,11 @@ export class NaturalLook {
   /** The tiled materials of mountain ground or of a city, made when first needed. */
   materials (high) {
     const held = this.tiled ??= {}
-    const layers = high ? MOUNTAIN : CITY
     if (held[high]) return held[high]
-    // mountain ground and a city differ in their number of layers
     const { material } = this.ready
-    const pixels = material?.length === 4 * SIZE * SIZE * layers.length ? material : materialPixels(layers)
-    const map = held[high] = new THREE.DataArrayTexture(pixels, SIZE, SIZE, layers.length)
-    map.wrapS = map.wrapT = THREE.RepeatWrapping
-    map.magFilter = THREE.LinearFilter
-    map.minFilter = THREE.LinearMipmapLinearFilter
-    map.generateMipmaps = true
+    const { pixels, count } = material?.high === high ? material : laidTogether(materialPixels(high ? MOUNTAIN : CITY), high)
+    const map = held[high] = layeredTexture(pixels, SIZE, count)
     map.anisotropy = this.maxAnisotropy
-    map.needsUpdate = true
     return map
   }
 
@@ -1074,9 +1098,9 @@ export class NaturalLook {
 
   /** What belongs to one loaded map: its extent, origin, site raster and relief. */
   site (extent, offset, site, grid, high) {
-    const { raster, data, lots, crowd } = site
+    const { raster, data, crowd, broad } = site
     // pictures the card drew (card-pictures.js `sitePictures`)
-    const maps = [data, lots, crowd]
+    const maps = [data, crowd, broad]
     const w = raster.w * raster.cell
     const h = raster.h * raster.cell
     const [west, south, east, north] = extent
@@ -1098,8 +1122,11 @@ export class NaturalLook {
         uNoise: { value: this.noise },
         uCanopy: { value: this.canopy },
         uSite: { value: data.texture },
-        uLots: { value: lots.texture },
+        uLots: { value: data.texture }, // in its last two numbers
         uCrowd: { value: crowd.texture },
+        uBroad: { value: broad.texture },
+        // from the site's place to the cells of it, the middle of the first at 0
+        uWide: { value: new THREE.Vector4(raster.w * raster.cell / broad.grid.cell, raster.h * raster.cell / broad.grid.cell, (raster.x0 - broad.grid.x0) / broad.grid.cell - .5, (raster.y0 - broad.grid.y0) / broad.grid.cell - .5) },
         uSiteUv: { value: new THREE.Vector4(1 / w, -1 / h, -raster.x0 / w, -raster.y0 / h) },
         uOrigin: { value: new THREE.Vector2(wrap(offset[0]), wrap(-offset[1])) },
         uExtent: { value: new THREE.Vector4(west, -north, east, -south) },
@@ -1282,6 +1309,12 @@ export class NaturalLighting {
     this.updates = 0
   }
 
+  /** Shadow maps of a few texels, for a map that is only tried out; `small` false: the real ones. */
+  tryOut (small) {
+    const size = small ? TRIAL : this.size
+    for (const sun of this.suns) sun.shadow.mapSize.set(size, size)
+  }
+
   attach (map, enabled) {
     this.detach()
     this.whole = wholeOf(map)
@@ -1300,7 +1333,6 @@ export class NaturalLighting {
     for (const mesh of this.solids) mesh.castShadow = mesh.receiveShadow = true
     for (const sun of this.suns) {
       sun.castShadow = true
-      sun.shadow.map ??= shadowTarget(sun.shadow)
     }
     Object.assign(this.renderer.shadowMap, { enabled: true, type: THREE.PCFShadowMap, autoUpdate: false })
     this.invalidate()
@@ -1308,21 +1340,38 @@ export class NaturalLighting {
 
   detach () {
     for (const receiver of this.receivers) receiver.removeFromParent()
-    this.receivers[0]?.material.dispose()
+    if (this.receivers.length) {
+      // the last one stays until there is another: with it its shader does, for the next map and the next return
+      this.lastShade?.dispose()
+      this.lastShade = this.receivers[0].material
+    }
     this.receivers.length = 0
     if (!this.sun.castShadow) return
     for (const mesh of this.solids) mesh.castShadow = mesh.receiveShadow = false
     this.solids = null
+    this.share(false)
     for (const sun of this.suns) {
       sun.castShadow = false
-      sun.shadow.dispose()
-      sun.shadow.map = null
+      giveMap(this.renderer, sun.shadow)
     }
     this.renderer.shadowMap.enabled = false
     this.renderer.shadowMap.needsUpdate = false
   }
 
   invalidate () { this.held = [null, null] }
+
+  // Seen from afar both maps would be the whole map, the same to the last texel: then there is one, and
+  // the second is made when the camera first comes near. It stays from then on.
+  share (one) {
+    if (one === Boolean(this.shared)) return
+    const { shadow } = this.suns[1]
+    if (one) this.shared = { own: shadow.map }
+    else {
+      shadow.map = this.shared.own
+      this.shared = null
+    }
+    this.held[1] = null
+  }
 
   /** Takes the renderer back when this scene is shown again after another used it: its shadow
    * settings, and a refresh of the maps that still wait for one. The maps drawn stay. */
@@ -1352,11 +1401,18 @@ export class NaturalLighting {
     this.look.haze.value.set(...hazeOf(distance, (target.y - eye.y) / Math.max(distance, 1e-6), half))
     this.sky.visible = visible
     if (!visible || !this.sun.castShadow) return
+    const wants = cascades(target, eye).map(want => atMost(want, this.whole))
+    const [far, near] = this.suns
+    this.share(wants[0] === wants[1])
+    takeMap(this.renderer, far.shadow)
+    if (this.shared) near.shadow.map = far.shadow.map
+    else takeMap(this.renderer, near.shadow)
     // one map a frame: each takes what lies in its own volume; the other waits for the next frame
     const waits = this.held[0] !== null && this.held[1] !== null
     let drawn = 0
     this.due = false
-    cascades(target, eye).map(want => atMost(want, this.whole)).forEach((want, k) => {
+    wants.forEach((want, k) => {
+      if (k && this.shared) return
       const held = this.held[k]
       if (held && held.range === want.range && Math.abs(held.y - target.y) < want.range / 4 &&
           Math.hypot(held.x - want.x, held.z - want.z) < want.range / 5) return
@@ -1377,6 +1433,18 @@ export class NaturalLighting {
       this.renderer.shadowMap.needsUpdate = true
       this.updates++
     })
+    if (this.shared && this.held[1] !== this.held[0]) {
+      this.held[1] = this.held[0]
+      near.position.copy(far.position)
+      near.target.position.copy(far.target.position)
+      const { left, right, top, bottom, near: first, far: last } = far.shadow.camera
+      Object.assign(near.shadow.camera, { left, right, top, bottom, near: first, far: last })
+      near.shadow.camera.updateProjectionMatrix()
+      near.target.updateMatrixWorld()
+      near.updateMatrixWorld()
+      near.shadow.updateMatrices(near)
+      near.shadow.needsUpdate = false
+    }
     offFaces(distance, this.whole?.range, this.size).forEach((metres, k) => {
       this.look.texel.value.setComponent(k, Math.max(metres, OFF * 2 * this.held[k].range / this.size))
     })

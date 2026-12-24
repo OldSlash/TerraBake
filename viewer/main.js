@@ -23,7 +23,7 @@ import * as THREE from 'three'
 import { MapControls } from './vendor/three/controls/MapControls.js'
 import { SOURCE_COLOURS } from './mesh.js'
 import { HEIGHT_SOURCES } from './reader.js'
-import { CityLighting } from './lighting.js'
+import { CityLighting, dropMaps } from './lighting.js'
 import { ViewMotion } from './motion.js'
 import { landscapeSky } from './landscape.js'
 import { selectView } from './visibility.js'
@@ -34,11 +34,13 @@ import { bakeServerInfo, showPanel } from './panel.js'
 import { lookVeil, mapBackdrop, rememberLook, showBack, showMaps } from './maps.js'
 import { rememberedLook, topBar } from './shell.js'
 import { SetError, sceneCamera, windowMoved } from './tiles.js'
-import { openSource } from './source.js'
+import { ChangedError, openSource } from './source.js'
+import { tableOf } from './columns.js'
+import { settleAtRest } from './lean.js'
 import { Ground } from './drape.js'
 import { Pool, workerCount } from './pool.js'
 import { FAR, lookNeeds } from './prepare.js'
-import { buildMap, disposeGroup, disposeKept, rehearse } from './scene.js'
+import { RELIEF, buildMap, disposeGroup, disposeKept, deepAhead, edgesAhead, keep, keepOwn, rehearse, shadersAhead } from './scene.js'
 import { focalOf } from './detail.js'
 import { nearPlane } from './skyline.js'
 import { PIXEL, SCREEN } from './thin.js'
@@ -50,6 +52,16 @@ window.viewerState = state
 root.dataset.state = 'loading'
 
 const $ = id => document.getElementById(id)
+
+// Lets the page answer what has come in the meantime.
+const breath = () => new Promise(resolve => {
+  const { port1, port2 } = new MessageChannel()
+  port1.onmessage = () => {
+    port1.close()
+    resolve()
+  }
+  port2.postMessage(null)
+})
 
 // The code of the looks. The plain one needs none of it.
 const LOOK_FILES = {
@@ -67,6 +79,8 @@ function codeOf (style) {
 // each takes about as much memory again.
 // How much of a hidden look is sent to the graphics card at a time.
 const WARM_BYTES = 24 * 2 ** 20
+// For how long the threads are given steps before the page waits for the driver to build a shader.
+const STILL_MS = 500
 
 // The camera's place kept over a loading of the page that was not asked for.
 const PLACE = 'terrabake.place'
@@ -114,6 +128,8 @@ const AHEAD_MS = 15000
 function makeRenderer ({ still }, light) {
   // without an alpha of its own: the soft edges of the trees would let the page shine through
   const canvas = document.createElement('canvas')
+  // one pixel until the first frame (`fit`): its four samples take as much memory as anything of the map
+  canvas.width = canvas.height = 1
   const options = { alpha: false, antialias: true, depth: true, powerPreference: 'high-performance', preserveDrawingBuffer: !light || still, stencil: true }
   const context = canvas.getContext('webgl2', options)
   const renderer = new THREE.WebGLRenderer({ ...options, canvas, ...(context && { context }) })
@@ -122,7 +138,6 @@ function makeRenderer ({ still }, light) {
     renderer.setPixelRatio(light && !still ? Math.max(1, Math.min(ratio, 2, Math.sqrt(LIGHT_PIXELS / (w * h)))) : 1)
     renderer.setSize(w, h)
   }
-  resize()
   renderer.fit = resize
   document.body.appendChild(renderer.domElement)
   const gl = renderer.getContext()
@@ -286,7 +301,7 @@ function fromList (params, rest) {
           fail(new SetError('a tile set is opened by its link (?file=…/set.json), not dropped onto the page: its tiles are fetched from beside its set.json'))
           return
         }
-        resolve({ dropped: { name: file.name, buffer: await file.arrayBuffer() } })
+        resolve({ dropped: { name: file.name, buffer: await file.arrayBuffer(), file } })
       }
     })
     const open = href => {
@@ -314,7 +329,7 @@ function fromList (params, rest) {
  * The part of a source to draw, its files given to the threads of `pool`, and where it lies.
  * `params` and `search`, the address they are of, say how it is drawn.
  */
-function openPart (source, part, { params, search, light, pool, ownSnow = null, given = {} }) {
+function openPart (source, part, { params, search, light, pool, ownSnow = null, given = {}, ground = null }) {
   const { unit, set } = source
   const treeStep = style => {
     const address = new URLSearchParams(search)
@@ -333,6 +348,8 @@ function openPart (source, part, { params, search, light, pool, ownSnow = null, 
       i,
       j,
       groups: city.groups.map(g => ({ layer: g.layer, length: g.length })),
+      table: tableOf(city),
+      header: { ...city.header, row_groups: undefined },
       terrain: terrain && { label: terrain.label, blocks: terrain.blocks.length, anchorProblem: terrain.anchorProblem }
     })),
     unit,
@@ -343,10 +360,13 @@ function openPart (source, part, { params, search, light, pool, ownSnow = null, 
     terrainStep: part.terrainStep,
     nodes: part.terrainStep ? (east - west) * (north - south) / part.terrainStep ** 2 : 0,
     light,
+    fitted: Boolean(given.fitted),
     // a second, simpler level where squares twice as wide fit the ground and the tiles
     far: !light && Boolean(part.terrainStep) && [east - west, north - south, ...(set ? [set.sizeM] : [])].every(m => Math.abs(m / (2 * part.terrainStep) % 1) < 1e-9),
     ownSnow,
-    workers: pool.count,
+    // into how many parts the long steps are cut: not by the threads there are, since the houses stand in the
+    // order of the parts and two in one plane would show another
+    workers: light ? pool.count : 8,
     params: {
       layers: params.layers,
       indoor: params.indoor,
@@ -355,12 +375,26 @@ function openPart (source, part, { params, search, light, pool, ownSnow = null, 
       treeSteps: { plain: treeStep(null), model: treeStep('model') }
     }
   }
+  // the bytes of the files under their names; let go of by `letFilesGo`, there again after `refill`
+  const give = () => {
+    const [{ city, terrain }] = part.files
+    if (terrain) terrain.buffer = source.held.terrain.buffer
+    held.give({ 'city:0': city.buffer, ...(terrain && { 'terrain:0': terrain.buffer }) })
+  }
   part.files.forEach((file, k) => {
+    // the footer as the reader gives it, thousands of small objects, is not asked for again
+    file.city.metadata = null
     given[`city:${k}`] = file.city.buffer
     if (file.terrain) given[`terrain:${k}`] = file.terrain.buffer
   })
+  const asked = JSON.stringify([task.params, part.terrainStep])
+  if (ground?.asked === asked) Object.assign(given, ground.results)
   const held = pool.open(task, given)
-  return { ...part, held, far: task.far, at: { unit, origin, extent, borders: part.borders, surface: null, light, kept: new Map() }, offset: [ox, oy] }
+  const refill = source.refill && (async () => {
+    await source.refill()
+    give()
+  })
+  return { ...part, refill, held, asked, far: task.far, at: { unit, origin, extent, borders: part.borders, surface: null, light, kept: new Map() }, offset: [ox, oy] }
 }
 
 /** What a look needs of a part, worked out, but for the names `skip` leaves out. Whether slopes
@@ -370,6 +404,7 @@ async function workOut (part, wanted, urgent, { tell = null, skip = () => false 
   const { held } = part
   const code = await codeOf(wanted.style)
   const needs = mountain => lookNeeds(held.plan, { ...wanted, mountain }).filter(name => !skip(name))
+  if (part.refill && held.lacks(needs(false))) await part.refill()
   if (part.terrain && !part.at.surface) {
     const first = held.want(needs(true), urgent)
     first.catch(() => {}) // told by the next
@@ -404,6 +439,20 @@ async function begin (search, { params, light, pool, viewsRead, dropped = null }
   return { source, forward, cam, now }
 }
 
+// What only one look is drawn from, but for the pixels it takes once and keeps.
+const OWN = /^(plain|natural|model)\/(?!noise|canopy|leaves|material)[^:]*$/
+// Of these the page keeps what the threads made, some thirty megabytes for a city, so that no thread has
+// to be woken when the look is chosen again: a look is given copies, which go to the graphics card and
+// are let go of there. The woods are only read.
+const copiesOf = held => ({
+  has: name => held.has(name),
+  read: name => held.get(name),
+  get: name => (OWN.test(name) && name !== 'natural/site' ? structuredClone(held.get(name)) : held.get(name))
+})
+
+// What is worked out from the ground of a map, and stays right for as long as the map is asked for alike.
+const ON_GROUND = new RegExp(`^(surface(${FAR})?|heights|model/(terrain|rock|covers|crowns))$`)
+
 /** One look on the page: its scene, its light and, once built, the map in it. */
 class Look {
   constructor (style, code, renderer, pixels, shadowSize) {
@@ -420,7 +469,7 @@ class Look {
   build (held, at, params, flow) {
     const { code, natural } = this
     if (natural && held.has('natural/material')) Object.assign(natural.ready, { material: held.get('natural/material') })
-    const map = buildMap(held, at, params, { code, natural, flow, renderer: this.renderer })
+    const map = buildMap(copiesOf(held), at, params, { code, natural, flow, renderer: this.renderer })
     map.addFar()
     this.clear()
     this.map = map
@@ -439,6 +488,8 @@ class Look {
     this.scene.remove(map.group)
     map.forest?.dispose()
     disposeGroup(map.group)
+    // three.js would keep what it drew last of this scene, and with it all the map held
+    this.renderer.renderLists.dispose()
     this.map = null
   }
 
@@ -551,7 +602,7 @@ async function main () {
       tell,
       skip: name => (there && !/^flow|(markings|tunnels)$/.test(name) && !name.endsWith(FAR)) ||
         // what another look draws alike is on the graphics card, and so are the pictures of a look
-        part.at.kept.has(name) || (looks.has('natural') && /^natural\/(noise|canopy|leaves|material)$/.test(name))
+        part.at.kept.has(name === 'relief' ? RELIEF : name) || (looks.has('natural') && /^natural\/(noise|canopy|leaves|material)$/.test(name))
     })
   }
 
@@ -584,14 +635,17 @@ async function main () {
     if (trials.has(next.style)) return
     const { held } = part
     const code = await codeOf(next.style)
+    shadersAhead({ code, renderer }, next)
     const early = [part.terrain && 'surface', ...(next.style === 'natural' ? ['natural/noise', 'natural/canopy', 'natural/leaves', 'natural/material'] : []), ...(next.flow ? ['flow/pattern'] : [])].filter(Boolean)
     await held.want(early, urgent)
     const flow = await flowOf(held, next.flow)
     if (gone || trials.has(next.style) || looks.get(next.style)?.map) return
     const look = lookOf(next.style, code, held)
     if (look.natural) look.natural.ready.material = held.get('natural/material')
-    const { map } = rehearse(part.terrain ? held.get('surface') : null, next, { code, natural: look.natural, renderer }, flow)
+    if (!shown) pool.feed(STILL_MS)
+    const { map } = rehearse(part.terrain ? held.get('surface') : null, next, { code, natural: look.natural, renderer }, flow, light)
     look.scene.add(map.group)
+    look.lighting.tryOut(true)
     look.lighting.attach(map, next.shadows)
     let left = false
     trials.set(next.style, {
@@ -599,22 +653,56 @@ async function main () {
         if (left) return
         left = true
         look.lighting.detach()
+        look.lighting.tryOut(false)
+        dropMaps(renderer)
         look.scene.remove(map.group)
       }
     })
+    // The first look's while the threads still work: one shader after another, so that the page can give them
+    // their steps in between; all at once held it for some hundred milliseconds, and most of them stood idle.
+    if (!shown) {
+      const meshes = []
+      look.scene.traverse(mesh => { if (mesh.material) meshes.push(mesh) })
+      for (const mesh of meshes) {
+        await breath()
+        if (left || gone) return
+        renderer.compile(mesh, camera, look.scene)
+      }
+    }
+    const built = renderer.compileAsync(look.scene, camera)
     if (shown) shown.lighting.resume()
-    await renderer.compileAsync(look.scene, camera)
+    await built
     if (left || gone) return
     // and those of the shadows, which are built only when they are drawn; by a camera of its own
     const eye = camera.clone()
     eye.position.set(20, 30, 20)
     eye.lookAt(20, 0, -20)
-    look.lighting.resume()
-    look.lighting.update(new THREE.Vector3(20, 0, -20), 50, true, eye)
-    renderer.setScissor(0, 0, 1, 1)
-    renderer.setScissorTest(true)
-    renderer.render(look.scene, eye)
-    renderer.setScissorTest(false)
+    const draw = () => {
+      look.lighting.resume()
+      look.lighting.update(new THREE.Vector3(20, 0, -20), 50, true, eye)
+      renderer.setScissor(0, 0, 1, 1)
+      renderer.setScissorTest(true)
+      renderer.render(look.scene, eye)
+      renderer.setScissorTest(false)
+    }
+    if (shown) draw()
+    else {
+      // the page stands still until the driver has built what is drawn: of the first look, whose map the threads
+      // still work at, one mesh after another, so that they are given their steps in between
+      const meshes = []
+      look.scene.traverse(mesh => { if (mesh.isMesh && mesh.visible) meshes.push(mesh) })
+      for (const one of meshes) {
+        await breath()
+        if (left || gone) return
+        pool.feed(STILL_MS)
+        const above = new Set([one])
+        one.traverseAncestors(object => above.add(object))
+        for (const mesh of meshes) mesh.visible = above.has(mesh)
+        look.lighting.invalidate()
+        draw()
+        for (const mesh of meshes) mesh.visible = true
+      }
+    }
     trials.get(next.style).leave()
     if (shown) {
       shown.lighting.resume()
@@ -628,26 +716,65 @@ async function main () {
     await prepared(part, next, urgent, tell)
     // the threads are let go of before the map is put together: both at once is too much
     if (!shown) await whole
-    if (light) pool.rest()
+    pool.rest()
     const flow = await flowOf(held, next.flow)
     if (!valid()) return null
     const look = lookOf(next.style, code, held)
     trials.get(next.style)?.leave()
-    if (!look.map || look.held !== held) look.build(held, at, next, flow)
-    else look.settle(next, flow)
+    if (!look.map || look.held !== held) {
+      const gl = renderer.getContext()
+      // The look before goes first, not to stand beside this one: its picture stays on the canvas, and
+      // nothing is drawn before this one is there.
+      if (shown && shown !== look && shown.held === held) {
+        shown.clear()
+        gl.finish()
+        gl.flush()
+      }
+      look.build(held, at, next, flow)
+      // what the pictures of the map were drawn over goes before the shadow maps are made
+      if (shown) gl.finish()
+      gl.flush()
+    } else look.settle(next, flow)
     if (shown && shown !== look) shown.lighting.resume()
     return look
   }
 
+  // The card gives nothing back before it is told that there is no more to come, and what it still
+  // reads only the next time.
+  const giveBack = () => {
+    const gl = renderer.getContext()
+    gl.flush()
+    setTimeout(() => { if (!gone) gl.flush() }, 200)
+  }
+
+  // Once the card has done all it was told; the page goes on in the meantime.
+  const cardDone = async () => {
+    const gl = renderer.getContext()
+    const told = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+    gl.flush()
+    while (gl.clientWaitSync(told, 0, 0) === gl.TIMEOUT_EXPIRED) await new Promise(resolve => setTimeout(resolve, 1))
+    gl.deleteSync(told)
+    gl.flush()
+  }
+
   let now = first
+  // what all looks draw alike goes to the graphics card as it comes, and leaves the page
+  const toCard = ({ held, at }) => {
+    held.taker = name => keep(held, at.kept, name, renderer)
+    held.offer()
+  }
+  toCard(now)
   // every layer is read, so that damage anywhere in the file is told
   const whole = now.held.want([...now.held.plan.steps.keys()].filter(name => name.startsWith('layer:')), 0.5)
   whole.catch(() => {})
-  tryOut(now, params, 2).catch(() => {}) // the map is built without it
+  // what the shaders need comes before all else: the driver builds them while the threads still work, and
+  // the first frame waits for whichever of the two is there last
+  tryOut(now, params, 3).catch(() => {}) // the map is built without it
   shown = await makeLook(now, params, 2, { tell: share => loading.progress(share, 'Building the map…') })
+  if (now.terrain) source.matched = params.terrain // the terrain that is known to belong to the city file
   // What stands on the graphics card is let go of here; the layers stay, for another look, and
   // what a set's tiles are assembled from.
-  const release = part => part.held.release(name => /^(layer:|city:|city\/order|terrain:|surface|flow)/.test(name) || (!light && /^(heights|fitted)$/.test(name)))
+  const release = part => part.held.release(name => /^(layer:|city:|houses\/order|terrain:|surface|flow)/.test(name) || /^(heights|fitted)$/.test(name) || (OWN.test(name) && !part.at.kept.has(name)))
   const others = [...Object.keys(STYLES), null]
   release(now)
   // every shader is given to the driver before the first is waited for: it builds them side by side
@@ -755,21 +882,50 @@ async function main () {
   let busy = false
   let coming = null // what is being worked out for it
   const giveUp = () => {
-    coming?.held.close()
+    if (!coming) return
+    coming.held.close()
+    disposeKept(coming.at.kept)
     coming = null
   }
+  // What a file is that was baked anew while its map stood open: the map is opened anew as well, where it
+  // stands; a dropped one has no address, so it is told.
+  const failed = error => {
+    if (!(error instanceof ChangedError) || error.dropped) return fail(error)
+    keepPlace()
+    window.location.reload()
+  }
+  // All that is drawn is worked out: the files' bytes go, until something more is asked of them.
+  const letFilesGo = part => {
+    if (!source.letGo || !part.held.idle || !source.letGo()) return
+    for (const { terrain } of part.files) if (terrain) terrain.buffer = null
+    part.held.release(name => !/^(city|terrain):\d+$/.test(name))
+  }
+
   const redraw = async (target, next) => {
     busy = true
     const turn = ++turns
     giveUp()
     const waiting = setTimeout(() => $('controls').setAttribute('aria-busy', 'true'), 150)
     try {
+      // the threads read their code while the files are read
+      pool.start()
+      await source.refill?.()
       const chosen = await source.choose(target, next)
       if (!chosen || turn !== turns) return
       const before = now
       params = next
-      const after = open(chosen, { ownSnow: before.held.has('surface') ? before.held.get('surface').ownSnow : null })
+      const ownSnow = before.held.has('surface') ? before.held.get('surface').ownSnow : null
+      // Of the same files what does not lie on a ground is worked out already: the layers, and the roads as wide as
+      // there is room. Not where this terrain was never drawn: the roads are what it is checked by.
+      const same = !set && (!chosen.terrain || source.matched === next.terrain)
+      const given = same ? before.held.shared(name => /^layer:|^fitted$/.test(name)) : {}
+      // And the ground itself with what is worked out from it alone, two or three megabytes, waits for its return
+      // while the map is flat; for the same map only, with the same roads off.
+      if (before.terrain) source.ground = set ? null : { asked: before.asked, results: before.held.shared(name => ON_GROUND.test(name)) }
+      const after = open(chosen, { ownSnow, given, ground: same && chosen.terrain ? source.ground : null })
+      if (after.terrain) source.ground = null
       coming = after
+      toCard(after)
       const style = next.style
       const old = looks.get(style)
       // the camera moves by the change of origin, so that the picture stays where it was, and
@@ -784,6 +940,7 @@ async function main () {
       for (const point of [camera.position, controls.target]) point.set(point.x + dx, point.y + rise, point.z - dy)
       controls.update()
       now = after
+      if (after.terrain) source.matched = next.terrain
       windowAt = set && !source.whole ? targetNow() : null
       for (const other of looks.values()) if (other !== look) other.clear()
       before.held.close()
@@ -791,7 +948,7 @@ async function main () {
       if (old !== shown || look !== shown) shown = look
       present()
     } catch (error) {
-      if (turn === turns) fail(error)
+      if (turn === turns) failed(error)
     } finally {
       clearTimeout(waiting)
       if (turn === turns) {
@@ -807,6 +964,7 @@ async function main () {
     // one look at a time: the one before goes as soon as this one is there
     for (const look of looks.values()) if (look !== shown) look.clear()
     release(now)
+    giveBack()
     shown.lighting.resume()
     record()
     syncControls()
@@ -817,6 +975,7 @@ async function main () {
 
   // The page as another address or setting asks: at once where the look is ready.
   let turns = 0
+  let choosing = 0 // the turn in which a look is being made; nothing is made ahead or let go of beside it
   const veil = lookVeil()
   const change = async (own, search = {}) => {
     motion.stop()
@@ -831,6 +990,7 @@ async function main () {
     }
     const turn = ++turns
     busy = false
+    choosing = turn
     giveUp()
     params = next
     // another look takes a moment: the map goes out of focus until it is there
@@ -843,9 +1003,10 @@ async function main () {
       shown = look
       present()
     } catch (error) {
-      if (turn === turns) fail(error)
+      if (turn === turns) failed(error)
     } finally {
       clearTimeout(waiting)
+      if (turn === choosing) choosing = 0
       if (turn === turns) {
         $('controls').removeAttribute('aria-busy')
         // once the new look has been drawn
@@ -857,12 +1018,11 @@ async function main () {
   // What is made while nothing else is asked for: the simpler level of the shown look, and the
   // shaders of the others. Nothing else of a look that is not shown is held.
   let making = false
-  // the threads and their memory are let go until something is asked for again; empty ones take their
-  // place, since a thread is slow to wake, but on a telephone, which has no memory to spare
-  const restThreads = () => { if (pool.rest() && !light && !params.still) pool.start() }
+  // the threads and their memory are let go until something is asked for again
+  const restThreads = () => pool.rest()
   const quiet = () => new Promise(resolve => {
     const wait = () => {
-      if (!motion.mode && !busy && !document.hidden && performance.now() - moved > 400) requestIdleCallback(resolve, { timeout: 500 })
+      if (!motion.mode && !busy && !choosing && !document.hidden && performance.now() - moved > 400) requestIdleCallback(resolve, { timeout: 500 })
       else setTimeout(wait, 200)
     }
     wait()
@@ -884,13 +1044,34 @@ async function main () {
           await warm(look, valid)
         }
       }
+      // what the other looks are drawn from, by one thread, which ends before anything else is made: a change of
+      // the look is then a matter of the page and the graphics card alone
+      for (const style of others) {
+        if (style !== shown.style && valid()) await prepared(part, styled(style), 0)
+      }
+      restThreads()
       for (const style of others) {
         if (trials.has(style)) continue
         await quiet()
         if (!valid()) break
         await tryOut(part, styled(style), 0)
+        if (valid()) keepOwn(part.held, part.at, style, await codeOf(style), renderer)
+      }
+      // the kerbs and the shore of the model look, which are drawn once for a map
+      if (others.includes('model')) {
+        const code = await codeOf('model')
+        await quiet()
+        if (valid() && await edgesAhead(part.held, part.at, styled('model'), { code, renderer, cardDone })) {
+          shown.lighting.resume()
+          if (valid()) release(part)
+        }
+        await quiet()
+        if (valid() && deepAhead(part.at, renderer)) shown.lighting.resume()
       }
       state.ready = [...trials.keys()].map(style => style || 'plain')
+      giveBack()
+      await quiet()
+      if (valid() && restThreads()) letFilesGo(part)
     } catch (error) {
       if (gone || part !== now) return // closed for another map
       if (now.held.error) console.warn(error)
@@ -899,6 +1080,7 @@ async function main () {
       making = false
       restThreads()
       if (!gone && !valid()) makeReady()
+      else settleAtRest(renderer.getContext(), quiet)
     }
   }
 
@@ -917,7 +1099,7 @@ async function main () {
     await compiled
     const meshes = []
     look.scene.traverse(mesh => { if (mesh.isMesh && (mesh.visible || mesh.userData.far)) meshes.push(mesh) })
-    const bytes = mesh => Object.values(mesh.geometry.attributes).reduce((n, a) => n + (a.array?.byteLength ?? 0), mesh.geometry.index?.array.byteLength ?? 0)
+    const bytes = mesh => Object.values(mesh.geometry.attributes).reduce((n, a) => n + (a.array?.byteLength ?? 0), mesh.geometry.index?.array?.byteLength ?? 0)
     for (let k = 0; k < meshes.length;) {
       await quiet()
       if (gone || !valid() || look.map === null) return
@@ -957,7 +1139,6 @@ async function main () {
   // is let go of again.
   let begun = 0
   const beginLook = async style => {
-    pool.start()
     if (busy || style === shown.style) return
     const [part, turn] = [now, turns]
     const mine = ++begun
@@ -1130,6 +1311,7 @@ async function main () {
     motion.step(time, now.at.surface)
     if (windowAt && !busy && !motion.assembling && windowMoved(windowAt, targetNow(), params.window)) redraw(targetNow(), params)
     draw(shown)
+    if (dropMaps(renderer)) giveBack()
     const { map, lighting } = shown
     const drawnAt = performance.now()
     const fps = rate.frame(drawnAt, goesOn)
@@ -1171,6 +1353,9 @@ async function main () {
   // for the tool that moves the camera and looks at every frame (tools/record.mjs)
   window.viewerRig = { camera, controls, renderer, frame, draw: () => draw(shown), get look () { return shown }, get part () { return now } }
   await hashed
+  // what the map was made of on the card goes before the shadow maps and the canvas are made
+  // await cardDone()
+  renderer.fit()
   invalidate()
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {

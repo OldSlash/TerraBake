@@ -1,11 +1,40 @@
 // Runs the steps of prepare.js away from the page. A message starts a map (`task`), hands
 // over what a step reads (`given`, and of it what no other step will, `spent`) and names the
-// step to run, lets results go (`drop`) or forgets a map (`end`).
-import { StepRunner, pass, receive } from './prepare.js'
+// step to run, lets results go (`drop`), forgets a map (`end`) or ends the thread (`leave`). The next step
+// may come while one runs: its inputs are read meanwhile.
+
+// All the code a step may need, asked for at once: one file after another by who names whom are ten rounds.
+const FILES = [
+  'prepare.js', 'free.js', 'levels.js', 'lists.js', 'reader.js', 'columns.js', 'terrain.js', 'tiles.js', 'paints.js',
+  'drape.js', 'weld.js', 'grow.js', 'segments.js', 'roads.js', 'green.js', 'water.js', 'mesh.js',
+  'blocks.js', 'skyline.js', 'thin.js', 'visibility.js', 'detail.js', 'lean.js', 'infrastructure.js',
+  'landuse.js', 'walls.js', 'markings.js', 'params.js', 'folders.js', 'snow-line.js', 'landscape.js',
+  'natural.js', 'raster.js', 'natural-textures.js', 'natural-pixels.js', 'model-fields.js',
+  'model-paint.js', 'model-buildings.js', 'model-trees.js', 'road-room.js',
+  'vendor/three/three.module.js', 'vendor/three/three.core.js', 'vendor/fzstd/index.mjs',
+  ...['index', 'indexes', 'constants', 'convert', 'wkb', 'metadata', 'schema', 'thrift', 'geoparquet', 'read',
+  'filter', 'bloom', 'xxhash', 'utils', 'plan', 'rowgroup', 'assemble', 'variant', 'column', 'datapage',
+  'alp', 'delta', 'encoding', 'plain', 'snappy', 'scan', 'query'].map(name => `vendor/hyparquet/src/${name}.js`)
+]
+const [{ StepRunner, pass, receive }] = await Promise.all(FILES.map(file => import(`./${file}`)))
 
 const maps = new Map()
 
-self.onmessage = async ({ data: { map, task, given, step, drop, spent, end } }) => {
+// one message after another
+let before = Promise.resolve()
+self.onmessage = ({ data }) => {
+  const read = data.step ? receive(data.given) : null
+  read?.catch(() => {}) // told where it is waited for
+  before = before.then(() => obey(data, read))
+}
+
+async function obey ({ map, task, step, drop, spent, end, leave }, read) {
+  if (leave) {
+    for (const runner of maps.values()) runner.drop([...runner.held.keys()])
+    maps.clear()
+    self.close()
+    return
+  }
   if (end) {
     maps.delete(map)
     return
@@ -15,7 +44,7 @@ self.onmessage = async ({ data: { map, task, given, step, drop, spent, end } }) 
     const runner = maps.get(map)
     if (drop) runner.drop(drop)
     if (!step) return
-    runner.give(await receive(given))
+    runner.give(await read)
     const start = performance.now()
     const { sent, blocks } = pass(await runner.run(step), runner.reads(step))
     self.postMessage({ map, step, results: sent, ms: performance.now() - start }, blocks)

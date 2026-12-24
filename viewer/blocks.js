@@ -14,12 +14,13 @@
 // of the first of its 64 points; the houses of those follow the points. A house stands at: east,
 // north (whole units of the file), the heights of its roof and of its foot in metres (floats).
 // It looks, as the card paints it: the colours of the walls and of the roof with a byte of the look's
-// own each, a number of the look's own, and its height and its foot's over the ground in decimetres
-// (14 bits each) with its rank (4 bits).
+// own each.
+import { free } from './free.js'
 import * as THREE from './vendor/three/three.module.js'
 import { Skyline } from './skyline.js'
-import { before } from './thin.js'
-import { STRIDE, groupRuns, unselect, usePrepared, wholeIndex } from './visibility.js'
+import { PIXEL, before } from './thin.js'
+import { STRIDE, groupRuns, usePrepared } from './visibility.js'
+import { inOrder, still } from './lean.js'
 
 /** What is known of a house: east and north of its first corner in whole units from the system's
  * origin, its height and its foot's over the ground in decimetres (16 bits each), and these bits. */
@@ -45,7 +46,8 @@ export const DETAILS = {
 }
 // From this part of the distance at which they are left out small houses shrink.
 const SMALL_FROM = 0.75
-const REACH = 2 ** 13 // how far a point may lie from the place of its house, in units
+export const REACH = 2 ** 13 // how far a point may lie from the place of its house, in units
+const FARTHEST = 2 ** 21 // and how far a house from the middle of the map (packStands): 209 km at 0.1 m
 const WIDTH = 4096 // of the textures
 const GROUP = 64 // the points that name their houses by the first one's
 // Steps of the numbers of a corner in the model look: of a bay, and of a metre on a roof.
@@ -53,6 +55,13 @@ export const BAY_STEPS = 32
 export const EDGE_STEPS = 16
 // What a roof of it is given besides its parapet; from 16, so that a roof is told from a wall.
 export const ROOF = { plain: 16, low: 17, panels: 18, plant: 19, seams: 20 }
+// Where a pixel is wider than so many metres no line on a roof is drawn (model.js `cutRoof`: 2.2, and what
+// the rounded distances may be off); of a roof that reaches no farther than so many from its house's corner.
+const ROOF_LOST_M = 2.6
+export const ROOF_REACH_M = 200
+// All of a house lies so near to its middle, with its height, in metres (GLSL).
+const HOUSE_REACH_M = `(${(0.75 * REACH).toFixed(1)} * blockUnit.x + 100.)`
+const KINDS_OF_WALLS = 16
 // A bend of less than this goes on in the same wall (the cosine).
 export const STRAIGHT = Math.cos(25 * Math.PI / 180)
 
@@ -319,6 +328,9 @@ export function joinBlocks (parts, unit) {
       if (at % GROUP === 0) points[group] = own
       points[at] = (part.points[k] & 0x3ffffff | own - points[group] << 26) >>> 0
     }
+    for (let h = 0; h < part.stands.length; h += 4) {
+      if (Math.max(Math.abs(part.stands[h] | 0), Math.abs(part.stands[h + 1] | 0)) >= FARTHEST) throw new Error(`a house lies more than ${Math.floor(FARTHEST * unit / 1000)} km from the middle of the map`)
+    }
     for (const end = w + part.walls.length; w < end; w++) walls[w] += first
     for (const end = i + part.index.length; i < end; i++) index[i] += first
     for (const end = s + part.squares.length; s < end; s++) squares[s] += first
@@ -328,12 +340,12 @@ export function joinBlocks (parts, unit) {
 }
 
 /** Parts of the roofs a look cuts up itself as one; their corners name points of the shapes. A part:
- * { count (of all points it went over), corners, rises, index, tops }. */
+ * { count (of all points it went over), corners, rises, edges, index, tops }. */
 export function joinRoofs (parts) {
   parts = parts.filter(p => p.count)
   const roofs = parts.filter(p => p.index.length)
   if (!roofs.length) return null
-  const out = { corners: joined(roofs, 'corners'), rises: joined(roofs, 'rises'), index: joined(roofs, 'index'), tops: joinRuns(roofs, 'tops', 'index') }
+  const out = { corners: joined(roofs, 'corners'), rises: joined(roofs, 'rises'), edges: joined(roofs, 'edges'), index: joined(roofs, 'index'), tops: joinRuns(roofs, 'tops', 'index') }
   let [points, c, i] = [0, 0, 0]
   for (const part of parts) {
     const first = c
@@ -362,7 +374,9 @@ function selected (data, unit) {
     // outlines run counter-clockwise: the outer side of a wall is on its right
     return Math.atan2(reader.x - x, reader.y - y)
   })
-  return { walls: sides.order.map(i => walls[i]), sides: sides.prepared, ...selectRoofs(index, place), ...(({ index, tops }) => ({ squares: index, squareTops: tops }))(selectRoofs(squares, place)) }
+  const out = { walls: sides.order.map(i => walls[i]), sides: sides.prepared, ...selectRoofs(index, place), ...(({ index, tops }) => ({ squares: index, squareTops: tops }))(selectRoofs(squares, place)) }
+  free(sides.order)
+  return out
 }
 
 /** The triangles of roofs in the order they are selected by; `at(n, out)`: puts the
@@ -379,7 +393,9 @@ export function selectRoofs (index, at) {
     }
     return null
   })
-  return { index: tripled(tops.order, index), tops: tops.prepared }
+  const out = { index: tripled(tops.order, index), tops: tops.prepared }
+  free(tops.order)
+  return out
 }
 
 function tripled (order, index) {
@@ -391,6 +407,11 @@ function tripled (order, index) {
 // ------------------------------------------------------------------ drawing
 
 // What the shapes and the facts are read by, in every shader.
+const MIX = `
+uint mix32(uint h) { h ^= h >> 16; h *= 0x85ebca6bu; h ^= h >> 13; h *= 0xc2b2ae35u; return h ^ h >> 16; }
+// what is drawn by lot for a house of the model look
+uint blockSeed(ivec2 at) { return mix32(uint(at.x) * 40503u ^ uint(at.y) * 73856093u); }
+`
 const READ = `
 precision highp usampler2D;
 uniform usampler2D blockPoints;
@@ -400,6 +421,9 @@ ivec2 blockAt(uint n) { return ivec2(n & ${WIDTH - 1}u, n >> ${Math.log2(WIDTH)}
 uint blockPoint(uint n) { return texelFetch(blockPoints, blockAt(n), 0).x; }
 ivec2 blockHouse(uint n, uint point) { return blockAt((point >> 26) + blockPoint(uint(blockGrouped) + n / ${GROUP}u)); }
 ivec2 blockPlace(uint point) { return ivec2(point & 8191u, point >> 13 & 8191u); }
+// where a house stands, and the 18 bits beside it (packStands)
+ivec2 blockStand(uvec4 stands) { return ivec2(stands.xy << 10) >> 10; }
+uint blockBeside(uvec4 stands) { return stands.x >> 22 | stands.y >> 22 << 10; }
 `
 // What a corner is read by. A material names `position`, `color`, `facade` and `rise` as if they
 // were attributes.
@@ -424,18 +448,43 @@ vec4 rise;
 #define color blockColor
 #ifdef BLOCK_WALLS
 attribute uint wallAt;
-#elif defined(BLOCK_CORNERS)
-attribute uint cornerAt;
-attribute vec4 spot;
+#else
+attribute uint blockBase; // from which the numbers of the points count (lean.js)
+#ifdef BLOCK_CORNERS
+uniform usampler2D blockCuts; // roofs cut up for this look (cutRoofs)
+#endif
+#endif
+#if defined(BLOCK_BAYS) || defined(BLOCK_CORNERS) || defined(BLOCK_SQUARES)
+uniform float blockPixel; // how many metres a pixel covers a metre before the eye
+uniform float blockLost[${KINDS_OF_WALLS}]; // from how many metres a pixel on a kind of wall shows no opening
 #endif
 // whole metres apart, so that nothing is lost far from the middle of a map: in whole numbers, which
 // no compiler puts together again
 vec2 blockMetres(ivec2 at) {
-  ivec2 whole = at / blockSteps;
+  // at / blockSteps, but a card is slow to divide whole numbers; the half keeps it exact as far as 22 bits go
+  ivec2 whole = ivec2((vec2(at) + .5 * sign(vec2(at))) / float(blockSteps));
   return vec2(whole) * blockUnit.y + vec2(at - whole * blockSteps) * blockUnit.x;
 }
 #ifdef BLOCK_SMALL
 uniform vec4 blockSmall; // the eye, and from how far off small houses are not drawn
+#endif
+#ifdef BLOCK_CORNERS
+// how far a way goes to the left of the edge that begins at a point, in steps
+float blockAway(int edge, ivec2 way) {
+  ivec2 along = blockPlace(blockPoint(uint(edge + 1))) - blockPlace(blockPoint(uint(edge)));
+  if (along == ivec2(0)) return 0.;
+  return clamp(floor(float(along.x * way.y - along.y * way.x) / length(vec2(along)) * blockUnit.x * ${EDGE_STEPS.toFixed(1)} + .5), 0., 65534.);
+}
+#endif
+#if defined(BLOCK_BAYS) || defined(BLOCK_CORNERS) || defined(BLOCK_SQUARES)
+// how many metres a pixel covers at the least on what of a house lies within so many metres of its middle:
+// the same for all its corners
+float blockAfar(uvec4 stands, float reach) {
+  vec2 middle = vec2(blockStand(stands) + ${Math.floor((REACH - 1) / 2)}) * blockUnit.x;
+  vec3 seen = (modelViewMatrix * vec4(middle.x, uintBitsToFloat(stands.z), -middle.y, 1.)).xyz;
+  float ahead = max(0., -seen.z - reach);
+  return ahead * ahead * blockPixel / (length(seen) + reach);
+}
 #endif
 vec4 blockBytes(uint c) { return vec4(uvec4(c, c >> 8, c >> 16, c >> 24) & 255u) / 255.; }
 void readBlock() {
@@ -446,30 +495,35 @@ void readBlock() {
   top = (gl_VertexID & 1) == 1;
   uint n = wallAt + end;
   #elif defined(BLOCK_CORNERS)
-  uint n = cornerAt;
+  uint number = uint(gl_VertexID) + blockBase;
+  uint nth = number % 3u;
+  uvec4 cut = texelFetch(blockCuts, blockAt(number / 3u), 0);
+  ivec3 points = int(cut.x) + ivec3(0, int(cut.y) << 16 >> 16, int(cut.y) >> 16);
+  uint n = uint(points[nth]);
   #else
-  uint n = uint(gl_VertexID);
+  uint n = uint(gl_VertexID) + blockBase;
   #endif
   uint here = blockPoint(n);
   ivec2 house = blockHouse(n, here);
   uvec4 stands = texelFetch(blockStands, house, 0);
-  vec2 place = blockMetres(ivec2(stands.xy) + blockPlace(here));
+  vec2 place = blockMetres(blockStand(stands) + blockPlace(here));
   blockPosition = vec3(place.x, uintBitsToFloat(top ? stands.z : stands.w), -place.y);
   #ifdef BLOCK_SMALL
   // before that it shrinks to the corner its place is counted from (Walk.begin)
-  vec2 corner = blockMetres(ivec2(stands.xy) + ${Math.floor((REACH - 1) / 2)});
+  vec2 corner = blockMetres(blockStand(stands) + ${Math.floor((REACH - 1) / 2)});
   vec3 into = vec3(corner.x, uintBitsToFloat(stands.w), -corner.y);
   blockPosition = mix(into, blockPosition, 1. - smoothstep(${SMALL_FROM.toFixed(2)}, 1., distance(into, blockSmall.xyz) / blockSmall.w));
   #endif
   #ifndef BLOCK_DEPTH
-  uvec4 looks = texelFetch(blockLooks, house, 0);
-  float height = float(looks.w & 0x3fffu);
-  float foot = float(looks.w >> 14 & 0x3fffu);
-  blockRank = float(looks.w >> 28);
+  uvec2 looks = texelFetch(blockLooks, house, 0).xy;
+  uint beside = blockBeside(stands);
+  float foot = float(beside & 0x3fffu);
+  float height = min(foot + floor((uintBitsToFloat(stands.z) - uintBitsToFloat(stands.w)) * 10. + .5), 16383.);
+  blockRank = float(beside >> 14);
   blockTall = height / 10.;
   #ifdef BLOCK_WALLS
   blockColor = blockBytes(looks.x);
-  rise = vec4(top ? vec2(height, 0.) : vec2(foot, height - foot), 0., looks.z);
+  rise = vec4(top ? vec2(height, 0.) : vec2(foot, height - foot), 0., 0.);
   #ifdef BLOCK_SPOTS
   // twice the length and the height of the wall in decimetres, odd at its end and at its top
   vec2 along = vec2(blockPlace(blockPoint(wallAt + 1u)) - blockPlace(blockPoint(wallAt)));
@@ -478,8 +532,12 @@ void readBlock() {
   blockHigh = (height - foot) / 10.;
   blockRoof = looks.y;
   #elif defined(BLOCK_BAYS)
-  uvec2 bays = texelFetch(blockBays, blockAt(wallAt), 0).xy;
-  rise.z = float(end == 0u ? bays.x : bays.y);
+  // from so far that no opening is drawn (cutFacade in model.js) any numbers do that differ much
+  if (blockAfar(stands, ${HOUSE_REACH_M}) > blockLost[min(looks.x >> 24, ${KINDS_OF_WALLS - 1}u)]) rise.z = 1e6 * float(end);
+  else {
+    bool first = end == 0u && (wallAt == 0u || (texelFetch(blockDetails, blockAt(wallAt), 0).x >> ${DETAILS.bend} & 1u) == 1u);
+    rise.z = first ? 0. : float(texelFetch(blockBays, blockAt(wallAt + end - 1u), 0).x);
+  }
   #endif
   #else
   blockColor = blockBytes(looks.y);
@@ -487,13 +545,37 @@ void readBlock() {
   // what stands on a large roof of four corners stands on no other
   uint code = looks.y >> 24;
   if ((code & 31u) == ${ROOF.plant}u || (code & 31u) == ${ROOF.panels}u) blockColor.a = float((code & 224u) | ${ROOF.seams}u) / 255.;
-  rise = spot;
+  // from so far that a pixel is wider than any line on a roof they show nothing (cutRoof in model.js): then
+  // any numbers do that differ much from corner to corner, and the points need not be read
+  if ((cut.z >> 7 & 1u) == 1u && blockAfar(stands, ${ROOF_REACH_M.toFixed(1)}) > ${ROOF_LOST_M.toFixed(1)}) rise = vec4(1e6 * float(nth), 65535., 65535., 65535.);
+  else if ((cut.z & 1u) == 1u) {
+    // its distances are written down
+    uvec4 far = texelFetch(blockCuts, blockAt(cut.w + nth / 2u), 0);
+    uvec2 own = nth == 1u ? far.zw : far.xy;
+    rise = vec4(own.x & 65535u, own.x >> 16, own.y & 65535u, own.y >> 16);
+  } else {
+    ivec2 spot = blockPlace(here);
+    for (int k = 0; k < 4; k++) {
+      uint way = cut.z >> (4 + 4 * k) & 7u;
+      rise[k] = 65535.;
+      if (way == 0u) continue;
+      // an edge of the outline from a point to the next: that of a corner, or the one before it
+      int from = points[(way - 1u) % 3u];
+      if (way > 3u) from += (cut.z >> 2 & 3u) == way - 3u ? int(cut.z >> 20) - 1 : -1;
+      rise[k] = blockAway(from, spot - blockPlace(blockPoint(uint(from))));
+    }
+    if ((cut.z >> 1 & 1u) == 1u) rise.w = blockAway(points.x + (int(cut.w) << 16 >> 16), spot - blockPlace(blockPoint(uint(points.x + (int(cut.w) >> 16)))));
+  }
   #elif defined(BLOCK_SPOTS)
   uint detail = texelFetch(blockDetails, blockAt(n), 0).x;
   float metres = min(255., floor(blockTall + .5));
   facade = vec2(detail & 4095u, detail >> 12 & 4095u) + 4096. * vec2(mod(metres, 16.), floor(metres / 16.));
   #elif defined(BLOCK_SQUARES)
   // how far this corner of four lies from the edges, as the file has them
+  if (blockAfar(stands, ${HOUSE_REACH_M}) > ${ROOF_LOST_M.toFixed(1)}) {
+    rise = vec4(1e6 * float(n & 3u), 65535., 65535., 65535.);
+    return;
+  }
   uint detail = texelFetch(blockDetails, blockAt(n), 0).x;
   uint first = n - (detail >> ${DETAILS.nth} & 7u);
   uint from = detail >> ${DETAILS.from} & 3u;
@@ -555,6 +637,18 @@ function texture (data, name) {
   return out
 }
 
+// The places of the houses for the shaders: beside east and north, which need 22 bits each, their feet over
+// the ground (14 bits) and their ranks (4), so that a corner of a house is worked out from one reading.
+// In place: nobody on the page reads them again.
+function packStands (stands, facts) {
+  for (let h = 0; h < stands.length; h += 4) {
+    const beside = Math.min(facts[h + 2] >>> 16, 0x3fff) | (facts[h + 3] >>> FACTS.rank & 15) << 14
+    stands[h] = stands[h] & 0x3fffff | beside << 22
+    stands[h + 1] = stands[h + 1] & 0x3fffff | beside >>> 10 << 22
+  }
+  return stands
+}
+
 /**
  * The shapes of joined buildings on the graphics card, with what is known of them, for the meshes of
  * any number of looks (`blockMeshes`): `leave` ends one use of them, the last lets go of them.
@@ -562,7 +656,8 @@ function texture (data, name) {
  * read again once it is there.
  */
 export function cityOf (data, onceTexture = () => {}, users = 0) {
-  const maps = [texture(data.points, 'R32UI'), texture(data.stands, 'RGBA32UI'), texture(data.facts, 'RGBA32UI'), texture(data.details, 'R32UI')]
+  const bytes = bytesOfBlocks(data)
+  const maps = [texture(data.points, 'R32UI'), texture(packStands(data.stands, data.facts), 'RGBA32UI'), texture(data.facts, 'RGBA32UI'), texture(data.details, 'R32UI')]
   maps.forEach(onceTexture)
   const steps = Math.max(1, Math.round(1 / data.unit))
   const walls = new THREE.InstancedBufferGeometry()
@@ -570,12 +665,12 @@ export function cityOf (data, onceTexture = () => {}, users = 0) {
   walls.setAttribute('wallAt', new THREE.InstancedBufferAttribute(data.walls, 1))
   walls.instanceCount = data.walls.length
   usePrepared(walls, data.sides)
-  // the roofs of four corners apart from the others: `users` count the looks that draw them
+  // the roofs of four corners apart from the others
   const roofs = [[data.squares, data.squareTops, true], [data.index, data.tops, false]].filter(([index]) => index.length).map(([index, tops, square]) => {
     const geometry = new THREE.BufferGeometry()
-    geometry.setIndex(new THREE.BufferAttribute(index, 1))
+    geometry.setIndex(still(new THREE.BufferAttribute(index, 1), true, true))
     usePrepared(geometry, tops)
-    return { geometry, square, users: 0 }
+    return { geometry, square }
   })
   const [points, stands, facts, details] = maps
   return {
@@ -585,58 +680,63 @@ export function cityOf (data, onceTexture = () => {}, users = 0) {
     leave () {
       if (--this.users) return
       walls.dispose()
+      for (const { geometry } of roofs) geometry.dispose()
       for (const map of maps) map.dispose()
+      for (const table of Object.values(this.painted ?? {})) table.dispose()
     },
     triangles: data.triangles,
     skyline: data.skyline,
-    bytes: bytesOfBlocks(data),
+    bytes,
     sizes: { houses: { w: WIDTH, h: stands.image.height }, points: { w: WIDTH, h: Math.ceil(data.grouped / WIDTH) } },
     known: { blockFacts: { value: facts } },
     uniforms: { blockPoints: { value: points }, blockStands: { value: stands }, blockDetails: { value: details }, blockGrouped: { value: data.grouped }, blockUnit: { value: new THREE.Vector2(data.unit, data.unit * steps) }, blockSteps: { value: steps } }
   }
 }
 
-const PAINT = `${READ}
+const PAINT = `${READ}${MIX}
 uniform usampler2D blockFacts;
-uint mix32(uint h) { h ^= h >> 16; h *= 0x85ebca6bu; h ^= h >> 13; h *= 0xc2b2ae35u; return h ^ h >> 16; }
 float unitOf(uint h) { return float(h >> 8) / 16777216.; }
 uint placeHash(ivec2 at) { return mix32(uint(at.x) * 73856093u ^ uint(at.y) * 19349663u); }
 uint blockBytes(vec3 colour, uint more) { uvec3 c = uvec3(min(colour, 255.) + .5); return c.x | c.y << 8 | c.z << 16 | more << 24; }
 bool isSo(uint flags, int bit) { return (flags >> bit & 1u) == 1u; }
 `
 
+/** The key and the text of the shader that paints the houses of a `look`. */
+export const housesText = look => [`houses ${look.key}`, `${PAINT}${look.house}
+out uvec4 value;
+void main() {
+  uvec4 facts = texelFetch(blockFacts, ivec2(gl_FragCoord.xy), 0);
+  value = uvec4(houseLook(ivec2(facts.xy), facts.z & 0xffffu, facts.w), 0u, 0u);
+}`]
+
 /**
  * How the houses of a city look, painted by the graphics card (`pictures`, card-pictures.js) from what
- * is known of them. `look`: { key, house, bays }: `house`, the text of a shader function
- * `uvec4 houseLook(ivec2 at, uint height, uint flags)` that gives the colours of the walls and of the
- * roof with a byte of the look's own each (`blockBytes`), and a number of the look's own; `bays`:
- * null, or by the byte of the walls how wide the openings of a wall are. Lasts until `dispose`.
+ * is known of them. `look`: { key, house, lists, bays }: `house`, the text of a shader function
+ * `uvec2 houseLook(ivec2 at, uint height, uint flags)` that gives the colours of the walls and of the
+ * roof with a byte of the look's own each (`blockBytes`); `lists`: { name: value }, the uniforms it picks
+ * from; `bays`:
+ * null, or by the byte of the walls how wide the openings of a wall are. A city has one pair of tables,
+ * made with the first look; every other look is painted over it, so that a change makes nothing on
+ * the card. They last as long as the city.
  */
 export function paintHouses (pictures, city, look) {
   const { houses, points } = city.sizes
   const uniforms = { ...Object.fromEntries(Object.entries({ ...city.uniforms, ...city.known }).map(([name, { value }]) => [name, value])) }
-  const looks = pictures.numbers(houses, 'RGBA32UI')
-  pictures.paint(looks, `houses ${look.key}`, `${PAINT}${look.house}
-out uvec4 value;
-void main() {
-  uvec4 facts = texelFetch(blockFacts, ivec2(gl_FragCoord.xy), 0);
-  value = houseLook(ivec2(facts.xy), facts.z & 0xffffu, facts.w);
-  value.w = min(facts.z & 0xffffu, 0x3fffu) | min(facts.z >> 16, 0x3fffu) << 14 | (facts.w >> ${FACTS.rank} & 15u) << 28;
-}`, uniforms)
-  let bays = null
+  const { looks, bays } = city.painted ??= { looks: pictures.numbers(houses, 'RG32UI'), bays: pictures.numbers(points, 'R16UI') }
+  pictures.paint(looks, ...housesText(look), { ...uniforms, ...look.lists })
   if (look.bays) {
-    bays = pictures.numbers(points, 'RG16UI')
     pictures.paint(bays, `bays ${look.key}`, `${PAINT}
 uniform usampler2D blockDetails;
 uniform usampler2D looks;
 uniform vec2 blockUnit;
+uniform float wide[${look.bays.length}];
 out uvec4 value;
 bool bends(uint n) { return (texelFetch(blockDetails, blockAt(n), 0).x >> ${DETAILS.bend} & 1u) == 1u; }
-ivec2 placeOf(uint n) { uint point = blockPoint(n); return ivec2(texelFetch(blockStands, blockHouse(n, point), 0).xy) + blockPlace(point); }
+ivec2 placeOf(uint n) { uint point = blockPoint(n); return blockStand(texelFetch(blockStands, blockHouse(n, point), 0)) + blockPlace(point); }
 float wall(uint n) { return length(vec2(placeOf(n + 1u) - placeOf(n))) * blockUnit.x; }
-// the openings of a wall sit evenly between two bends: which of them its two ends are at
+// the openings of a wall sit evenly between two bends: which of them its end is at; its start is at
+// the first one after a bend, else where the wall before it ends
 void main() {
-  const float wide[${look.bays.length}] = float[](${look.bays.map(v => v.toFixed(3)).join()});
   uint n = uint(gl_FragCoord.y) * ${WIDTH}u + uint(gl_FragCoord.x);
   value = uvec4(0u);
   if (n + 1u >= uint(blockGrouped)) return;
@@ -647,16 +747,16 @@ void main() {
   float own = wall(n);
   float all = before + own;
   for (uint b = n + 1u, k = 0u; k < 4096u && b + 1u < uint(blockGrouped) && !bends(b); k++) all += wall(b++);
-  if (all > 0.) value.xy = uvec2(floor(vec2(before, before + own) / all * floor(all / bay + .5) * ${BAY_STEPS.toFixed(1)} + .5));
-}`, { ...uniforms, looks: looks.texture })
+  if (all > 0.) value.x = uint(floor((before + own) / all * floor(all / bay + .5) * ${BAY_STEPS.toFixed(1)} + .5));
+}`, { ...uniforms, looks: looks.texture, wide: look.bays.map(v => +v.toFixed(3)) })
   }
-  return { looks: looks.texture, bays: bays?.texture ?? null, dispose () { looks.dispose(); bays?.dispose() } }
+  return { lost: look.lost ?? null, looks: looks.texture, bays: bays.texture }
 }
 
 /** The roofs as meshes for a picture of the map from above (card-pictures.js). `value`: what one
  * writes, the text of a `vec4` from its height in decimetres `tall` and the hash of its house `hash`;
  * `highest`: the greater of two that lie over one another stays. Drawn once: `dispose`. */
-export function roofsFromAbove (city, value, highest) {
+export function roofsFromAbove (pictures, city, value, highest) {
   const material = new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
     uniforms: { ...city.uniforms, ...city.known, grid: { value: null }, size: { value: null } },
@@ -667,16 +767,17 @@ uniform vec2 blockUnit;
 uniform int blockSteps;
 uniform vec4 grid;
 uniform vec2 size;
+in uint blockBase;
 flat out vec4 roof;
 void main() {
-  uint n = uint(gl_VertexID);
+  uint n = uint(gl_VertexID) + blockBase;
   uint point = blockPoint(n);
   ivec2 house = blockHouse(n, point);
   uvec4 facts = texelFetch(blockFacts, house, 0);
   float tall = float(facts.z & 0xffffu);
   uint hash = placeHash(ivec2(facts.xy));
   roof = ${value};
-  ivec2 at = ivec2(texelFetch(blockStands, house, 0).xy) + blockPlace(point);
+  ivec2 at = blockStand(texelFetch(blockStands, house, 0)) + blockPlace(point);
   ivec2 whole = at / blockSteps;
   vec2 place = vec2(whole) * blockUnit.y + vec2(at - whole * blockSteps) * blockUnit.x;
   gl_Position = vec4((place - grid.xy) / grid.z / size * 2. - 1., 0., 1.);
@@ -688,11 +789,26 @@ void main() {
     blending: highest ? THREE.CustomBlending : THREE.NoBlending,
     ...(highest && { blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor })
   })
+  // the first of its kind stays, and with it the shader, which the real map finds built by the one tried out
+  const { materials } = pictures
+  const name = `roofs ${value}`
+  if (!materials.has(name)) materials.set(name, material)
+  const stays = materials.get(name) === material
   return city.roofs.map(({ geometry }) => {
-    const all = new THREE.BufferGeometry()
-    all.setIndex(new THREE.BufferAttribute(wholeIndex(geometry), 1))
-    const mesh = new THREE.Mesh(all, material)
-    mesh.dispose = () => { all.dispose(); material.dispose() }
+    const mesh = new THREE.Mesh(geometry, material)
+    mesh.frustumCulled = false
+    // all of them, whatever is selected for a view
+    let [parts, count] = [null, 0]
+    mesh.onBeforeRender = () => {
+      [parts, count] = [geometry.index.parts, geometry.drawRange.count]
+      geometry.index.parts = null
+      geometry.setDrawRange(0, Infinity)
+    }
+    mesh.onAfterRender = () => {
+      geometry.index.parts = parts
+      geometry.setDrawRange(0, count)
+    }
+    mesh.dispose = () => { if (!stays) material.dispose() }
     return mesh
   })
 }
@@ -707,19 +823,11 @@ void main() {
  * them all.
  */
 export function blockMeshes (city, { painted, form = null, roofs = null, small = null }, material, once = a => a) {
-  const uniforms = { ...city.uniforms, blockLooks: { value: painted.looks }, blockBays: { value: painted.bays }, ...(small && { blockSmall: small }) }
+  const uniforms = { ...city.uniforms, ...city.known, blockLooks: { value: painted.looks }, blockBays: { value: painted.bays }, blockCuts: { value: roofs?.map ?? null }, blockPixel: PIXEL, blockLost: { value: painted.lost }, ...(small && { blockSmall: small }) }
   const model = form === 'model'
   const shared = city.roofs.filter(roof => !model || roof.square)
-  for (const roof of shared) roof.users++
   city.users++
-  let cut = null
-  if (model && roofs) {
-    cut = new THREE.BufferGeometry()
-    cut.setIndex(new THREE.BufferAttribute(roofs.index, 1))
-    cut.setAttribute('cornerAt', once(new THREE.BufferAttribute(roofs.corners, 1)))
-    cut.setAttribute('spot', once(new THREE.BufferAttribute(roofs.rises, 4)))
-    usePrepared(cut, roofs.tops)
-  }
+  const cut = model && roofs ? roofs.geometry : null
   let there = true
   const out = []
   const blocks = {
@@ -727,10 +835,7 @@ export function blockMeshes (city, { painted, form = null, roofs = null, small =
       if (!there) return
       there = false
       for (const mesh of out) mesh.customDepthMaterial.dispose()
-      painted.dispose()
-      cut?.dispose()
-      // no other look may need the triangles of the roofs again: only this page keeps them
-      for (const roof of shared) if (!--roof.users) unselect(roof.geometry)
+      if (!cut?.userData.kept) roofs?.dispose()
       city.leave()
     }
   }
@@ -746,6 +851,41 @@ export function blockMeshes (city, { painted, form = null, roofs = null, small =
   for (const { geometry } of shared) add(geometry, [], model ? ['BLOCK_SQUARES'] : spots)
   if (cut) add(cut, ['BLOCK_CORNERS'], [])
   return out
+}
+
+/** The roofs a look cuts up itself (`joinRoofs`) on the graphics card, for `blockMeshes`: one table, four
+ * numbers a triangle in the order they are drawn in, from which the vertex shader works out the rest:
+ * the point of its first corner; how far on those of the two others are (16 bits each); by what edges
+ * its distances go (model-buildings.js `modelRoofs`), and of a large roof how far on the edge begins that
+ * its panels run along, and the point least far from it. A triangle that cannot be told so has its
+ * twelve distances written down after the last triangle, in eight numbers, the last two empty.
+ * `onceTexture`: as `cityOf` takes it. */
+export function cutRoofs ({ index, corners, rises, edges, tops }, onceTexture = () => {}) {
+  const count = index.length / 3
+  let written = 0
+  for (let k = 0; k < count; k++) written += edges[2 * k] & 1
+  const table = new Uint32Array(whole(4 * count + 8 * written, 4 * WIDTH))
+  let more = 4 * count
+  for (let k = 0; k < count; k++) {
+    const v = index[3 * k] // the corners of a triangle follow one another
+    const own = 2 * v / 3
+    let along = edges[own + 1]
+    if (edges[own] & 1) {
+      along = more / 4
+      for (let n = 0; n < 6; n++) table[more + n] = rises[4 * v + 2 * n] | rises[4 * v + 2 * n + 1] << 16
+      more += 8
+    }
+    table[4 * k] = corners[v]
+    table[4 * k + 1] = corners[v + 1] - corners[v] & 0xffff | corners[v + 2] - corners[v] << 16
+    table[4 * k + 2] = edges[own]
+    table[4 * k + 3] = along
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setIndex(inOrder(index.length))
+  usePrepared(geometry, tops)
+  const map = texture(table, 'RGBA32UI')
+  onceTexture(map)
+  return { triangles: count, written, bytes: table.byteLength, geometry, map, dispose () { geometry.dispose(); map.dispose() } }
 }
 
 /** The bytes of joined shapes, or of roofs a look cuts up itself, on the graphics card. */

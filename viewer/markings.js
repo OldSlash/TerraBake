@@ -5,6 +5,7 @@
 //
 // Coordinates: x east and y north in metres; buffers use three.js's (x, up, -y).
 
+import { listOf } from './lists.js'
 import { Grow } from './grow.js'
 import { segmentStyle, edgeStates, vertexHeights, halfWidth, miters } from './segments.js'
 
@@ -180,7 +181,7 @@ function darker (colour) {
  */
 export function lineLengths (layer, f, unit) {
   const first = layer.partOffsets[f]
-  const pieceStart = layer.columns.piece_start_dm ? layer.columns.piece_start_dm[f] : null
+  const pieceStart = layer.columns.piece_start_dm ? listOf(layer.columns.piece_start_dm, f) : null
   const start = layer.cutStart && layer.cutStart[first] && pieceStart !== null && pieceStart !== undefined ? pieceStart / 10 : 0
   const out = []
   let total = start

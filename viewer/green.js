@@ -10,6 +10,7 @@
 // (the `trees` layer) are not drawn. Pure functions over the reader's arrays, so they are
 // tested under Node.
 
+import { onPiece, ribbonClearance } from './segments.js'
 import { waterAreaGeometry } from './water.js'
 
 export const PARK_COLOUR = [188, 218, 160]
@@ -107,22 +108,108 @@ export function placeTrees (layer, features, spacing, clear = () => false, origi
   return trees.sort((p, q) => p.j - q.j || p.i - q.i)
 }
 
+/**
+ * Trees that may stand, from which what lies there strikes out its own. A city is gone through once, one
+ * feature after another, and nothing is kept of it: only the trees lie in squares of `cell` units.
+ */
+export class Standing {
+  constructor (trees, cell = 1000) {
+    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity]
+    for (const { x, y } of trees) {
+      if (x < x0) x0 = x
+      if (x > x1) x1 = x
+      if (y < y0) y0 = y
+      if (y > y1) y1 = y
+    }
+    const [west, south] = [Math.floor(x0 / cell), Math.floor(y0 / cell)]
+    const [w, h] = trees.length ? [Math.floor(x1 / cell) - west + 1, Math.floor(y1 / cell) - south + 1] : [0, 0]
+    Object.assign(this, { trees, cell, west, south, w, h, first: new Int32Array(w * h).fill(-1), next: new Int32Array(trees.length), gone: new Uint8Array(trees.length) })
+    trees.forEach(({ x, y }, n) => {
+      const k = (Math.floor(y / cell) - south) * w + Math.floor(x / cell) - west
+      this.next[n] = this.first[k]
+      this.first[k] = n
+    })
+  }
+
+  // every tree in the squares of a box that still stands, until `act` says that this is enough
+  #within (x0, y0, x1, y1, act) {
+    const { cell, west, south, w, h, first, next, gone } = this
+    const [i0, i1] = [Math.max(0, Math.floor(x0 / cell) - west), Math.min(w - 1, Math.floor(x1 / cell) - west)]
+    const [j0, j1] = [Math.max(0, Math.floor(y0 / cell) - south), Math.min(h - 1, Math.floor(y1 / cell) - south)]
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) for (let n = first[j * w + i]; n >= 0; n = next[n]) if (!gone[n] && act(n)) return true
+    return false
+  }
+
+  /** Whether a tree may stand within `more` units of feature f: told by the squares. */
+  beside (layer, f, more = 0) {
+    const [x0, y0, x1, y1] = boxOf(layer, f)
+    return this.#within(x0 - more, y0 - more, x1 + more, y1 + more, () => true)
+  }
+
+  /** Those inside one of the features go, by the even-odd rule (`polygonClearance`). */
+  clearPolygons (layer, features) {
+    for (const f of features) {
+      const [x0, y0, x1, y1] = boxOf(layer, f)
+      this.#within(x0, y0, x1, y1, n => {
+        const { x, y } = this.trees[n]
+        if (!(x < x0 || x > x1 || y < y0 || y > y1) && insideOf(layer, f, x, y)) this.gone[n] = 1
+      })
+    }
+  }
+
+  /** Those on ribbons go: five numbers a piece, one piece after the other (`ribbonClearance`). */
+  clearRibbons (pieces) {
+    for (let k = 0; k < pieces.length; k += 5) {
+      const x1 = pieces[k]
+      const y1 = pieces[k + 1]
+      const x2 = pieces[k + 2]
+      const y2 = pieces[k + 3]
+      const half = pieces[k + 4]
+      this.#within(Math.min(x1, x2) - half, Math.min(y1, y2) - half, Math.max(x1, x2) + half, Math.max(y1, y2) + half, n => {
+        const { x, y } = this.trees[n]
+        if (onPiece(pieces, k, x, y)) this.gone[n] = 1
+      })
+    }
+  }
+
+  /** The trees that are left, in their order. */
+  left () { return this.trees.filter((_, n) => !this.gone[n]) }
+}
+
+// The box around a feature: [x0, y0, x1, y1].
+function boxOf ({ x, y, partOffsets, vertexOffsets }, f) {
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity]
+  for (let v = vertexOffsets[partOffsets[f]]; v < vertexOffsets[partOffsets[f + 1]]; v++) {
+    if (x[v] < x0) x0 = x[v]
+    if (x[v] > x1) x1 = x[v]
+    if (y[v] < y0) y0 = y[v]
+    if (y[v] > y1) y1 = y[v]
+  }
+  return [x0, y0, x1, y1]
+}
+
+// Whether a point lies inside feature f by the even-odd rule over all its rings.
+function insideOf (layer, f, x, y) {
+  let odd = false
+  for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
+    const a = layer.vertexOffsets[p]
+    const b = layer.vertexOffsets[p + 1]
+    for (let v = a; v < b; v++) if (crosses(layer, v, v + 1 < b ? v + 1 : a, x, y)) odd = !odd
+  }
+  return odd
+}
+
 // The test against drawn ribbons lives with the ribbons; it is offered here as well.
-export { ribbonClearance } from './segments.js'
+export { ribbonClearance }
 
 /**
  * A test for tree positions against polygons (water, buildings): returns clear(x, y), true
  * when the point (in units) lies inside one of the given features by the even-odd rule.
  */
 export function polygonClearance (layer, features, cell = 2000) {
-  const { x: xs, y: ys } = layer
   const grid = new Map()
   for (const f of features) {
-    let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity
-    for (let v = layer.vertexOffsets[layer.partOffsets[f]]; v < layer.vertexOffsets[layer.partOffsets[f + 1]]; v++) {
-      x0 = Math.min(x0, xs[v]); x1 = Math.max(x1, xs[v])
-      y0 = Math.min(y0, ys[v]); y1 = Math.max(y1, ys[v])
-    }
+    const [x0, y0, x1, y1] = boxOf(layer, f)
     const item = { x0, y0, x1, y1, f }
     for (let gx = Math.floor(x0 / cell); gx <= Math.floor(x1 / cell); gx++) {
       for (let gy = Math.floor(y0 / cell); gy <= Math.floor(y1 / cell); gy++) {
@@ -132,21 +219,12 @@ export function polygonClearance (layer, features, cell = 2000) {
       }
     }
   }
-  const inside = (f, x, y) => {
-    let odd = false
-    for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
-      const a = layer.vertexOffsets[p]
-      const b = layer.vertexOffsets[p + 1]
-      for (let v = a; v < b; v++) if (crosses(layer, v, v + 1 < b ? v + 1 : a, x, y)) odd = !odd
-    }
-    return odd
-  }
   return (x, y) => {
     const list = grid.get(Math.floor(x / cell) * 1000003 + Math.floor(y / cell))
     if (!list) return false
     for (const it of list) {
       if (x < it.x0 || x > it.x1 || y < it.y0 || y > it.y1) continue
-      if (inside(it.f, x, y)) return true
+      if (insideOf(layer, it.f, x, y)) return true
     }
     return false
   }

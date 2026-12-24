@@ -2,6 +2,7 @@
 // fetched, opened and checked by their headers. Their rows are read by the steps of
 // prepare.js.
 import { openCity } from './reader.js'
+import { free } from './free.js'
 import { openTerrain, terrainTileMismatch } from './terrain.js'
 import { terrainMismatch, terrainStepOf } from './params.js'
 import { discoverTiles } from './folders.js'
@@ -29,15 +30,73 @@ const opened = (link, buffer, open) => {
   }
 }
 
+/** By what a file read again is known to be the same: its length and two mixes of all it holds. */
+export function markOf (buffer) {
+  const words = new Uint32Array(buffer, 0, buffer.byteLength >>> 2)
+  let [a, b] = [0x9e3779b9, buffer.byteLength]
+  const mix = word => {
+    a = Math.imul(a ^ word, 0x85ebca6b)
+    a ^= a >>> 15
+    b = Math.imul(b + word | 0, 0xc2b2ae35)
+    b ^= b >>> 13
+  }
+  for (let k = 0; k < words.length; k++) mix(words[k])
+  for (const byte of new Uint8Array(buffer, 4 * words.length)) mix(byte)
+  return `${buffer.byteLength} ${a >>> 0} ${b >>> 0}`
+}
+
+/** A file is not what it was when the map was opened. `dropped`: it has no address to open it by again. */
+export class ChangedError extends Error {
+  constructor (name, dropped) {
+    super(`${name} has changed since the map was opened${dropped ? '; drop it onto the page again' : ''}`)
+    this.dropped = dropped
+  }
+}
+
 const ANCHORS = 'bake the terrain again with `terrabake bake-terrain`'
 
 /** One city file, with the terrain file under it when the address asks for one. */
 class FileSource {
-  constructor (name, buffer) {
+  /** `from`: where its bytes can be read again, an address or the File that was dropped. */
+  constructor (name, buffer, from = null) {
     this.name = name
+    this.from = from
     this.city = opened(null, buffer, openCity)
     const { header } = this.city
     Object.assign(this, { header, unit: header.unit_m, system: header.system, areaKey: header.area && header.area.key, set: null, whole: true })
+  }
+
+  /** Lets go of the bytes of its files, some megabytes, once all that is drawn is worked out: whether there
+   * were any. They must be read by nobody any more. */
+  letGo () {
+    if (!this.from || !this.city.buffer || this.filling) return false
+    for (const file of [this.city, this.held?.terrain]) {
+      if (!file) continue
+      file.mark ??= markOf(file.buffer)
+      free(file.buffer)
+      file.buffer = null
+    }
+    this.bytes = null
+    return true
+  }
+
+  /** Has the bytes there again, for what is asked for only now: read where they came from, and refused when
+   * they are not the same. */
+  async refill () {
+    if (this.city.buffer) return
+    await (this.filling ??= this.#fill().finally(() => { this.filling = null }))
+  }
+
+  async #fill () {
+    const { from, city, held } = this
+    const dropped = typeof from !== 'string'
+    // a browser refuses to read a dropped file that was written since
+    const read = dropped ? from.arrayBuffer().catch(() => { throw new ChangedError(this.name, true) }) : fetchBuffer(from)
+    const [cityBytes, terrainBytes] = await Promise.all([read, held && fetchBuffer(held.link, 'the terrain file ')])
+    if (markOf(cityBytes) !== city.mark) throw new ChangedError(this.name, dropped)
+    if (held && markOf(terrainBytes) !== held.terrain.mark) throw new ChangedError(held.link, dropped)
+    city.buffer = cityBytes
+    if (held) held.terrain.buffer = terrainBytes
   }
 
   /** Whether a terrain lies beside the city file, or is asked for. */
@@ -186,13 +245,13 @@ async function openSet (link, buffer, params) {
   return source
 }
 
-/** The map the address names (`params.file`), or a dropped file { name, buffer }. */
+/** The map the address names (`params.file`), or a dropped file { name, buffer, file }. */
 export async function openSource (params, dropped = null) {
-  if (dropped) return Object.assign(new FileSource(dropped.name, dropped.buffer), { bytes: dropped.buffer })
+  if (dropped) return Object.assign(new FileSource(dropped.name, dropped.buffer, dropped.file), { bytes: dropped.buffer })
   // a terrain file is on its way beside the city file
   const early = params.terrain && !params.set ? { link: params.terrain, buffer: fetchBuffer(params.terrain, 'the terrain file ') } : null
   early?.buffer.catch(() => {}) // told where it is waited for
   const buffer = await fetchBuffer(params.file)
-  const source = params.set ? await openSet(params.file, buffer, params) : new FileSource(params.file, buffer)
+  const source = params.set ? await openSet(params.file, buffer, params) : new FileSource(params.file, buffer, params.file)
   return Object.assign(source, { bytes: buffer, early })
 }

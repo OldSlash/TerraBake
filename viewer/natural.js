@@ -3,6 +3,7 @@
 // water and the trees are drawn from. Colours are sRGB bytes; the shaders of
 // natural-materials.js decode them. Nothing here depends on a browser or on chance: a
 // building's tone comes from a hash of its place, counted from the system's origin.
+import { free as giveBack } from './free.js'
 import { ShapeUtils } from './vendor/three/three.module.js'
 import { mix32 } from './green.js'
 import { landKind, paintsOf } from './paints.js'
@@ -179,19 +180,21 @@ export function naturalHouses (high, unit) {
   const [render, concrete, brick, glass, metal, stone, flat, tiles, sheet, lodge, lodgeRoofs] = lists.map((list, k) => `ivec2(${lists.slice(0, k).reduce((n, l) => n + l.length, 0)}, ${list.length})`)
   const colours = lists.flat()
   const step = Math.round(900 / unit)
-  return { key: `natural ${high ? 'high ' : ''}${step}`, bays: null, house: `
-const vec3 colours[${colours.length}] = vec3[](${colours.map(c => `vec3(${c.map(v => v.toFixed(1)).join()})`).join()});
+  // `district`: its metres in whole units, no part of the text: the map a look is tried out on has other units
+  return { key: `natural${high ? ' high' : ''}`, bays: null, lists: { colours: colours.flat(), district: step }, house: `
+uniform vec3 colours[${colours.length}];
+uniform int district;
 vec3 pick(ivec2 list, uint h) { return colours[list.x + min(list.y - 1, int(unitOf(mix32(h)) * float(list.y)))]; }
 int down(int a, int b) { return a >= 0 ? a / b : -((b - 1 - a) / b); }
 // a smooth value over the plane, one step per 900 m
 float region(ivec2 at) {
-  ivec2 cell = ivec2(down(at.x, ${step}), down(at.y, ${step}));
-  vec2 f = vec2(at - cell * ${step}) / float(${step});
+  ivec2 cell = ivec2(down(at.x, district), down(at.y, district));
+  vec2 f = vec2(at - cell * district) / float(district);
   f = f * f * (3. - 2. * f);
   cell += ivec2(7919, -104729);
   return mix(mix(unitOf(placeHash(cell)), unitOf(placeHash(cell + ivec2(1, 0))), f.x), mix(unitOf(placeHash(cell + ivec2(0, 1))), unitOf(placeHash(cell + 1)), f.x), f.y);
 }
-uvec4 houseLook(ivec2 at, uint height, uint flags) {
+uvec2 houseLook(ivec2 at, uint height, uint flags) {
   uint hash = placeHash(at);
   float quarter = region(at);
   float a = unitOf(mix32(hash ^ 0x9e3779b9u));
@@ -219,7 +222,7 @@ ${high ? `  if (type != ${TYPES.stone}) type = area < 2u ? ${TYPES.house} : ${TY
   float warm = .07 * (.5 - abs(2. * quarter - 1.));
   vec3 toned = tone * (1. + warm * vec3(1., 0., -1.));
   uint code = uint(type) + 16u * (hash >> 28);
-  return uvec4(blockBytes(pick(walls, hash ^ 0x94d049bbu) * toned, code), blockBytes(pick(roofs, hash ^ 0x1b873593u) * toned, code + 8u), 0u, 0u);
+  return uvec2(blockBytes(pick(walls, hash ^ 0x94d049bbu) * toned, code), blockBytes(pick(roofs, hash ^ 0x1b873593u) * toned, code + 8u));
 }` }
 }
 
@@ -436,11 +439,18 @@ export function siteWoods (extent, unit, { green, surfaces, water, buildings, ri
   const beside = metres => (layer, f) => forests.besideFeature(layer, f, unit, metres)
   const free = cover(raster, surfaces?.layer, unit, wood.slice(), surfaces?.keep, 0)
   const narrow = half => half * unit <= 1.6
-  const lines = [...ribbons(beside(60)), ...waterLines].filter(([x1, y1, x2, y2, half]) => forests.besideLine(x1 * unit, y1 * unit, x2 * unit, y2 * unit, half * unit + 20))
-  for (const [x1, y1, x2, y2, half] of lines) {
+  // five numbers a line
+  const near60 = ribbons(beside(60))
+  const all = Float64Array.from(near60 instanceof Float64Array ? near60 : near60.flat())
+  const lines = function * () {
+    for (const list of [all, Float64Array.from(waterLines.flat())]) {
+      for (let k = 0; k < list.length; k += 5) if (forests.besideLine(list[k] * unit, list[k + 1] * unit, list[k + 2] * unit, list[k + 3] * unit, list[k + 4] * unit + 20)) yield [list[k], list[k + 1], list[k + 2], list[k + 3], list[k + 4]]
+    }
+  }
+  for (const [x1, y1, x2, y2, half] of lines()) {
     if (narrow(half)) raster.stroke(free, x1 * unit, y1 * unit, x2 * unit, y2 * unit, half * unit + 9, YOUNG, 255)
   }
-  for (const [x1, y1, x2, y2, half] of lines) raster.stroke(free, x1 * unit, y1 * unit, x2 * unit, y2 * unit, half * unit + (narrow(half) ? 3.6 : 3))
+  for (const [x1, y1, x2, y2, half] of lines()) raster.stroke(free, x1 * unit, y1 * unit, x2 * unit, y2 * unit, half * unit + (narrow(half) ? 3.6 : 3))
   // a bank stays open beside a lake or a river, beside a stream (never this wet) it may not
   const near = beside(8 * raster.cell + 60)
   const wet = cover(raster, water, unit, raster.plane(), f => near(water, f))
@@ -448,6 +458,7 @@ export function siteWoods (extent, unit, { green, surfaces, water, buildings, ri
   const shore = raster.blur(wet, 12, 2, forests)
   const houses = raster.blur(cover(raster, buildings, unit, raster.plane(), f => near(buildings, f)), 6, 2, forests)
   for (let k = 0; k < free.length; k++) if (free[k] && (wet[k] || shore[k] > 88 || houses[k] > 40)) free[k] = 0
+  giveBack(wet, shore, houses)
   return { wood, forest: free }
 }
 

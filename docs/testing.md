@@ -164,8 +164,9 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
 - The viewer's modules are tested under Node without a browser (`viewer/*.test.mjs`: the
   reader, projection, tile merge, mesh building, terrain and its draping, segments,
   markings, water, green, walls, land use, infrastructure, the area, the base map, the
-  form, folders, points and address parsing), and the screenshot tool's and the flight
-  recorder's options and image checks (`viewer/tools/*.test.mjs`); the image checks decode small PNG files that
+  form, folders, points and address parsing), the memory tool's options and what it reads and
+  tells, and the screenshot tool's and the flight recorder's options and image checks
+  (`viewer/tools/*.test.mjs`); the image checks decode small PNG files that
   `viewer/tools/testdata/make-pngs.mjs` builds in memory (one of them written with all five
   PNG row filters by its own encoder).
 - The two Node tests of the native program take their fixture from
@@ -235,6 +236,38 @@ node viewer/tools/record.mjs --clean
   in the next.
 - `--clean` deletes all recordings, those of a run that was broken off as well, and ends the browsers
   such a run has left.
+
+## Memory
+
+`viewer/tools/memory.mjs` opens an area in a browser of its own, flies over it for ten seconds, chooses
+its three looks one after another as a pointer would, with five seconds of flight in each, and tells how
+much memory the map took at its peak (tested by `viewer/tools/memory.test.mjs`). Under a server of the
+repository, on Windows:
+
+```powershell
+node viewer/tools/memory.mjs --area tokyo
+node viewer/tools/memory.mjs --area bangkok,kamikochi,tokyo,osaka,boston
+node viewer/tools/memory.mjs --area tokyo --light --gpu high --rounds 3
+```
+
+- The first number of a line is the peak: the page's process, the browser's graphics process and what the
+  browser's other processes have grown by since the tab was empty, at the moment they together hold the
+  most. The peak while opening, in the flight, over the looks and what is held at rest follow, each with
+  its three parts. `--limit` ends with an error above so many MB, `--still` leaves the flights out,
+  `--rest` waits longer before them. The graphics process holds more in some runs than in others: take
+  three rounds.
+- On the built-in graphics (`--gpu low`, the default) it is the private memory of the processes. A card
+  with memory of its own (`--gpu high`) has what lies there charged to the graphics process as well, so
+  there the number is what lies in the machine's own memory, the private working set, and the whole
+  stands beside it.
+- `--light` opens the map as on a telephone: `&light=1` in a window of 390 by 844 units, two pixels to a
+  unit, touch.
+- The page's process is every one that draws pages and has ever held more than 48 MB; the empty ones the
+  browser keeps for itself and its extensions are left out. The counters are read every 2 ms.
+
+`viewer/tools/made.mjs` lists the pictures and buffers a change of the look makes on the graphics card, by the
+line of code that makes them; `viewer/tools/made.test.mjs` fails when a change makes more than what is on its
+list, and is skipped where no browser is found.
 
 ## The managed programs
 

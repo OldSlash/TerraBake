@@ -5,7 +5,7 @@
 // vertex shader moves it (paints.js `painted`). A face under an edge that lies elsewhere in
 // another look is there once for each, and drawn by the looks it names.
 
-import { edgeStates, halfWidth, miters, vertex } from './segments.js'
+import { edgeStates, halfWidth, miters } from './segments.js'
 
 /** The looks by their bit in a vertex's second byte: 1, 2, 4. */
 export const LOOKS = ['natural', 'model', 'plain']
@@ -120,48 +120,89 @@ export function sharedRibbon (buffer, line, looks, kind, face, cls, level = null
   const [own, model, plain] = edges
   const cells = level?.cellAt ? new Uint32Array(n) : null
   if (cells) for (let e = 0; e + 1 < vertexAt.length; e++) cells.fill(level.cellAt((xs[vertexAt[e]] + xs[vertexAt[e + 1]]) / 2, (ys[vertexAt[e]] + ys[vertexAt[e + 1]]) / 2), vertexAt[e], vertexAt[e + 1])
-  const colour = [kind, ALL, 0]
+  // The longest loops of the opening: the numbers are written straight into the lists. The left and the
+  // right vertex of every point.
   const base = buffer.next
-  for (let i = 0; i < n; i++) {
-    const y = level ? hs[i] : 0
-    vertex(buffer, own.lx[i], y, -own.ly[i], colour)
-    vertex(buffer, own.rx[i], y, -own.ry[i], colour)
-    buffer.asides.push2(step(model.lx[i] - own.lx[i]), step(own.ly[i] - model.ly[i]))
-    buffer.asides.push2(step(plain.lx[i] - own.lx[i]), step(own.ly[i] - plain.ly[i]))
-    buffer.asides.push2(step(model.rx[i] - own.rx[i]), step(own.ry[i] - model.ry[i]))
-    buffer.asides.push2(step(plain.rx[i] - own.rx[i]), step(own.ry[i] - plain.ry[i]))
-    if (level) buffer.pulls.push2(pulls[i], pulls[i])
+  buffer.next += 2 * n
+  let at = buffer.positions.more(6 * n)
+  const positions = buffer.positions.list
+  for (let i = 0; i < n; i++, at += 6) {
+    positions[at] = own.lx[i]
+    positions[at + 2] = -own.ly[i]
+    positions[at + 3] = own.rx[i]
+    positions[at + 5] = -own.ry[i]
+    if (level) positions[at + 1] = positions[at + 4] = hs[i]
   }
-  for (let i = 0; i < n - 1; i++) {
-    const l0 = base + 2 * i
-    buffer.index.push3(l0, l0 + 1, l0 + 2)
-    buffer.index.push3(l0 + 1, l0 + 3, l0 + 2)
-    buffer.cls.push2(cls, cls)
-    if (cells) buffer.cells.push2(cells[i], cells[i])
+  at = buffer.colours.more(6 * n)
+  const colours = buffer.colours.list
+  for (let i = 0; i < 2 * n; i++, at += 3) {
+    colours[at] = kind
+    colours[at + 1] = ALL
+  }
+  // the ways to where the two others have it, 0 where they have it in the same place
+  at = buffer.asides.more(8 * n)
+  const asides = buffer.asides.list
+  for (const [other, first] of [[model, at], [plain, at + 2]]) {
+    if (other === own) continue
+    for (let i = 0, k = first; i < n; i++, k += 8) {
+      asides[k] = step(other.lx[i] - own.lx[i])
+      asides[k + 1] = step(own.ly[i] - other.ly[i])
+      asides[k + 4] = step(other.rx[i] - own.rx[i])
+      asides[k + 5] = step(own.ry[i] - other.ry[i])
+    }
+  }
+  if (level) {
+    at = buffer.pulls.more(2 * n)
+    const list = buffer.pulls.list
+    for (let i = 0; i < n; i++, at += 2) list[at] = list[at + 1] = pulls[i]
+  }
+  at = buffer.index.more(6 * (n - 1))
+  const index = buffer.index.list
+  for (let i = 0, l0 = base; i < n - 1; i++, at += 6, l0 += 2) {
+    index[at] = l0
+    index[at + 1] = index[at + 3] = l0 + 1
+    index[at + 2] = index[at + 5] = l0 + 2
+    index[at + 4] = l0 + 3
+  }
+  at = buffer.cls.more(2 * (n - 1))
+  buffer.cls.list.fill(cls, at, at + 2 * (n - 1))
+  if (cells) {
+    at = buffer.cells.more(2 * (n - 1))
+    const list = buffer.cells.list
+    for (let i = 0; i < n - 1; i++, at += 2) list[at] = list[at + 1] = cells[i]
   }
   if (!level) return 0
   let faces = 0
-  const corner = (x, y, z, colour) => {
-    vertex(buffer, x, y, z, colour)
-    buffer.asides.push2(0, 0)
-    buffer.asides.push2(0, 0)
-  }
   // the looks whose edges are the same draw one face
   const groups = [...new Set(edges)].map(edge => [edge, edges.reduce((bits, e, k) => bits | (e === edge ? 1 << k : 0), 0)])
   for (const [edge, bits] of groups) {
-    const colour = [face, bits, 0]
     for (const [ex, ey] of [[edge.lx, edge.ly], [edge.rx, edge.ry]]) {
       let ground = level.groundAt(ex[0], ey[0])
       for (let i = 1; i < n; i++) {
         const to = level.groundAt(ex[i], ey[i])
         if (!(Math.max(Math.abs(hs[i - 1] - ground), Math.abs(hs[i] - to)) <= level.face)) {
           const q = buffer.next
-          corner(ex[i - 1], hs[i - 1], -ey[i - 1], colour)
-          corner(ex[i - 1], ground, -ey[i - 1], colour)
-          corner(ex[i], to, -ey[i], colour)
-          corner(ex[i], hs[i], -ey[i], colour)
-          buffer.pulls.push2(pulls[i - 1], pulls[i - 1])
-          buffer.pulls.push2(pulls[i], pulls[i])
+          buffer.next += 4
+          let p = buffer.positions.more(12)
+          const places = buffer.positions.list
+          places[p] = places[p + 3] = ex[i - 1]
+          places[p + 6] = places[p + 9] = ex[i]
+          places[p + 1] = hs[i - 1]
+          places[p + 4] = ground
+          places[p + 7] = to
+          places[p + 10] = hs[i]
+          places[p + 2] = places[p + 5] = -ey[i - 1]
+          places[p + 8] = places[p + 11] = -ey[i]
+          p = buffer.colours.more(12)
+          const kinds = buffer.colours.list
+          for (let k = 0; k < 4; k++, p += 3) {
+            kinds[p] = face
+            kinds[p + 1] = bits
+          }
+          buffer.asides.more(16) // it lies where these looks have it
+          p = buffer.pulls.more(4)
+          buffer.pulls.list[p] = buffer.pulls.list[p + 1] = pulls[i - 1]
+          buffer.pulls.list[p + 2] = buffer.pulls.list[p + 3] = pulls[i]
           buffer.index.push3(q, q + 1, q + 2)
           buffer.index.push3(q, q + 2, q + 3)
           buffer.cls.push2(cls, cls)

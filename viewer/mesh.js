@@ -3,6 +3,8 @@
 // No normals: the material shades each face flat from screen-space derivatives. Pure
 // functions over the reader's arrays, so they are tested under Node.
 
+import { free } from './free.js'
+import { Grow } from './grow.js'
 import { ShapeUtils, Vector2 } from './vendor/three/three.module.js'
 import { DETAILS, FACTS, STRAIGHT, Shapes, ringStart } from './blocks.js'
 import { Skyline } from './skyline.js'
@@ -18,18 +20,17 @@ export const SOURCE_COLOURS = {
 /** How the houses of the plain look are painted (blocks.js `paintHouses`): the higher the lighter, or by
  * where their height comes from. */
 export function plainHouses (mode = 'default') {
-  const vec = c => `vec3(${c.map(v => v.toFixed(1)).join()})`
   if (mode === 'height-source') {
     const colours = Array.from({ length: 8 }, (_, k) => SOURCE_COLOURS[k] || SOURCE_COLOURS[0])
-    return { key: 'plain by source', bays: null, house: `uvec4 houseLook(ivec2 at, uint height, uint flags) {
-  const vec3 colours[8] = vec3[](${colours.map(vec).join()});
+    return { key: 'plain by source', bays: null, lists: { colours: colours.flat() }, house: `uniform vec3 colours[8];
+uvec2 houseLook(ivec2 at, uint height, uint flags) {
   vec3 colour = colours[flags >> ${FACTS.source} & 7u];
-  return uvec4(blockBytes(colour, 0u), blockBytes(colour + 25., 0u), 0u, 0u);
+  return uvec2(blockBytes(colour, 0u), blockBytes(colour + 25., 0u));
 }` }
   }
-  return { key: 'plain', bays: null, house: `uvec4 houseLook(ivec2 at, uint height, uint flags) {
+  return { key: 'plain', bays: null, house: `uvec2 houseLook(ivec2 at, uint height, uint flags) {
   float t = min(float(height) / 1500., 1.);
-  return uvec4(blockBytes(mix(vec3(176., 168., 155.), vec3(228., 224., 215.), t), 0u), blockBytes(mix(vec3(205., 198., 186.), vec3(246., 243., 236.), t), 0u), 0u, 0u);
+  return uvec2(blockBytes(mix(vec3(176., 168., 155.), vec3(228., 224., 215.), t), 0u), blockBytes(mix(vec3(205., 198., 186.), vec3(246., 243., 236.), t), 0u));
 }` }
 }
 
@@ -219,11 +220,13 @@ export function ranksOf (layer, unit) {
       }
     }
   }
+  free(boxes, last, next, whose)
   return ranks
 }
 function grown (list) {
   const more = new Int32Array(2 * list.length)
   more.set(list)
+  free(list)
   return more
 }
 
@@ -246,7 +249,7 @@ export function housesSkyline (layer, features, unit, bases, cell) {
  * `ranks`: of `ranksOf`. */
 export function buildingGeometry (layer, features, unit, bases = null, { origin = [0, 0], isWet = null, ranks = null } = {}) {
   const shapes = new Shapes(layer, features)
-  const [index, squares] = [[], []]
+  const [index, squares] = [new Grow(Uint32Array), new Grow(Uint32Array)]
   for (const f of features) {
     // with terrain, a building stands at its base: the lowest ground under its vertices
     const facts = factsOf(layer, f, unit, origin, isWet)
@@ -268,7 +271,7 @@ export function buildingGeometry (layer, features, unit, bases = null, { origin 
       else for (const face of ShapeUtils.triangulateShape(shape[0], shape.slice(1))) for (const k of face) index.push(numbers[k])
     }
   }
-  return shapes.data(Uint32Array.from(index), Uint32Array.from(squares))
+  return shapes.data(index.take(), squares.take())
 }
 
 export const SQUARE_M = 2000
@@ -294,13 +297,13 @@ export function featuresBySquare (layer, unit, origin = [0, 0]) {
     }
     const cx = Math.floor((x0 + x1 + 2 * origin[0]) / 2)
     const cy = Math.floor((y0 + y1 + 2 * origin[1]) / 2)
-    const key = `${Math.floor(cx / side)},${Math.floor(cy / side)}`
-    if (!groups.has(key)) groups.set(key, [])
-    groups.get(key).push(f)
+    const [i, j] = [Math.floor(cx / side), Math.floor(cy / side)]
+    const key = i * 2 ** 26 + j
+    if (!groups.has(key)) groups.set(key, [[i, j], new Grow(Uint32Array)])
+    groups.get(key)[1].push(f)
   }
-  const square = key => key.split(',').map(Number)
-  return [...groups.entries()]
-    .map(([key, features]) => [square(key), features])
+  return [...groups.values()]
+    .map(([square, features]) => [square, features.take()])
     .sort((a, b) => a[0][1] - b[0][1] || a[0][0] - b[0][0])
 }
 

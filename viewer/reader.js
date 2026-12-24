@@ -3,6 +3,7 @@
 // it shares no code with the native reader. Parquet is read with hyparquet, zstd pages
 // with fzstd. Any damage raises CityFileError, naming the row group where it can.
 
+import { Flags, Lists, Nulls, joinNumbers, listOf } from './lists.js'
 import { parquetMetadata, parquetRead } from './vendor/hyparquet/src/index.js'
 import { deserializeTCompactProtocol } from './vendor/hyparquet/src/thrift.js'
 import { decompress } from './vendor/fzstd/index.mjs'
@@ -110,9 +111,14 @@ export function layerName (code) {
   return LAYER_NAMES[code] || `layer${code}`
 }
 
+const noNumber = () => NaN
 export const compressors = {
   ZSTD: (input, outputLength) => {
-    const out = decompress(input, new Uint8Array(outputLength))
+    // fzstd compares the room it is given with 1, and an array compared with a number is first written
+    // out as text, all of it: it is told what to say instead
+    const room = new Uint8Array(outputLength)
+    room[Symbol.toPrimitive] = noNumber
+    const out = decompress(input, room)
     if (out.length !== outputLength) throw new Error('zstd page has the wrong size')
     return out
   }
@@ -188,8 +194,9 @@ export function offGroundCutEnds (layer) {
   const zs = layer.columns.zs
   if (!starts || !ends || !zs) return out
   for (let f = 0; f < layer.featureCount; f++) {
-    const z = zs[f]
-    if ((!num(starts[f]) && !num(ends[f])) || !z || !z.length) continue
+    if (!num(starts[f]) && !num(ends[f])) continue
+    const z = listOf(zs, f)
+    if (!z || !z.length) continue
     if (num(starts[f]) && Number(z[0]) !== 0) out.push([f, 0])
     if (num(ends[f]) && Number(z[z.length - 1]) !== 0) out.push([f, 1])
   }
@@ -621,14 +628,14 @@ function checkNodes (vertices, numbers, count, where) {
 function checkNumbering (layer) {
   const numbers = layer.columns.node
   if (!numbers) return
-  const seen = new Set()
-  for (const list of numbers) {
-    for (const n of list) {
-      if (seen.has(n)) continue
-      if (n !== seen.size) throw new CityFileError("the road graph's node numbers do not first appear as 0, 1, 2 and so on")
-      seen.add(n)
-    }
+  let next = 0 // all below it have appeared
+  const see = n => {
+    if (n < next) return
+    if (n !== next) throw new CityFileError("the road graph's node numbers do not first appear as 0, 1, 2 and so on")
+    next++
   }
+  if (numbers instanceof Lists) numbers.values.forEach(see)
+  else for (const list of numbers) list.forEach(see)
 }
 
 // Spans come in fields of four (kind, value, first, last), with first and last vertex inside
@@ -732,6 +739,18 @@ export async function readCityGroups ({ buffer, metadata, groups: all }, groups 
   return [...byLayer.keys()].sort((a, b) => a - b).map(code => assemble(code, byLayer.get(code).pieces))
 }
 
+const plain = column => (column instanceof Flags ? Array.from(column, Boolean) : column instanceof Nulls ? new Array(column.length).fill(null) : Array.from(column))
+const joinLists = columns => {
+  const ends = []
+  columns.reduce((n, c) => (ends.push(n + c.length), n + c.length), 0)
+  let k = 0
+  return Lists.of(ends.at(-1), n => {
+    if (!n) k = 0
+    while (n >= ends[k]) k++
+    return [columns[k], n - (k ? ends[k - 1] : 0)]
+  })
+}
+
 /** One layer from the parts of it that were read apart, in the order of the file. */
 export function joinLayers (parts) {
   if (parts.length === 1) return parts[0]
@@ -752,7 +771,7 @@ export function joinLayers (parts) {
     }
   }
   out.columns = {}
-  for (const name of new Set(parts.flatMap(p => Object.keys(p.columns)))) out.columns[name] = [].concat(...parts.map(p => p.columns[name] || new Array(p.featureCount)))
+  for (const name of new Set(parts.flatMap(p => Object.keys(p.columns)))) out.columns[name] = parts.every(p => p.columns[name] instanceof Lists) ? joinLists(parts.map(p => p.columns[name])) : joinNumbers(parts.map(p => p.columns[name])) ?? [].concat(...parts.map(p => (p.columns[name] ? plain(p.columns[name]) : new Array(p.featureCount))))
   return out
 }
 

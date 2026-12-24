@@ -83,6 +83,8 @@ export function thinned (pixels) {
 
 /** An array of `size` numbers a vertex with one vertex more before the first and after the last. */
 export function besides (array, size) {
+  // made with room for them already (segments.js `joinPacked`)
+  if (array.byteOffset === size * array.BYTES_PER_ELEMENT && array.buffer.byteLength === (array.length + 2 * size) * array.BYTES_PER_ELEMENT) return new array.constructor(array.buffer)
   const out = new array.constructor(array.length + 2 * size)
   out.set(array, size)
   return out
