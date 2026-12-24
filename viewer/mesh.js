@@ -5,7 +5,7 @@
 
 import { free } from './free.js'
 import { Grow } from './grow.js'
-import { ShapeUtils, Vector2 } from './vendor/three/three.module.js'
+import { trianglesOf } from './triangles.js'
 import { DETAILS, FACTS, STRAIGHT, Shapes, ringStart } from './blocks.js'
 import { Skyline } from './skyline.js'
 
@@ -59,7 +59,7 @@ export function outlines (layer, { outer, holes }, unit, ring) {
     const first = layer.vertexOffsets[part]
     const n = layer.vertexOffsets[part + 1] - first
     const points = []
-    for (let v = first; v < first + n; v++) points.push(new Vector2(layer.x[v] * unit, layer.y[v] * unit))
+    for (let v = first; v < first + n; v++) points.push({ x: layer.x[v] * unit, y: layer.y[v] * unit })
     shape.push(points)
     for (const at of ring(first, n, points)) numbers.push(at)
   }
@@ -142,16 +142,23 @@ export function isSquare (shape) {
   })
 }
 
+// How far of a length a place lies, in twelve bits.
+const partOf = (v, of) => Math.max(0, Math.min(4095, Math.round(4095 * v / (of || 1))))
+
 // What is known of the points of a ring begun at `from` (blocks.js DETAILS).
 function detailsOf (ring, from, box, square) {
   const n = ring.length
-  const part = (v, of) => Math.max(0, Math.min(4095, Math.round(4095 * v / (of || 1))))
   return k => {
     const i = (from + k) % n
-    const [p, a, b] = [ring[i], ring[(i + n - 1) % n], ring[(i + 1) % n]]
-    const s = part(p.x * box.ux + p.y * box.uy - box.s0, box.w)
-    const t = part(-p.x * box.uy + p.y * box.ux - box.t0, box.d)
-    const [x0, y0, x1, y1] = [p.x - a.x, p.y - a.y, b.x - p.x, b.y - p.y]
+    const p = ring[i]
+    const a = ring[(i + n - 1) % n]
+    const b = ring[(i + 1) % n]
+    const s = partOf(p.x * box.ux + p.y * box.uy - box.s0, box.w)
+    const t = partOf(-p.x * box.uy + p.y * box.ux - box.t0, box.d)
+    const x0 = p.x - a.x
+    const y0 = p.y - a.y
+    const x1 = b.x - p.x
+    const y1 = b.y - p.y
     const bend = k === 0 || k === n || !(x0 * x1 + y0 * y1 > STRAIGHT * Math.hypot(x0, y0) * Math.hypot(x1, y1))
     return ((box.w >= box.d ? s : t) | (box.w >= box.d ? t : s) << 12 | Number(bend) << DETAILS.bend | (square ? 1 << DETAILS.square | from << DETAILS.from | k << DETAILS.nth : 0)) >>> 0
   }
@@ -175,15 +182,21 @@ function boxInto (out, at, { x, y, vertexOffsets, partOffsets }, f) {
 // Buildings nearer than this may share a wall as the eye sees them, in metres.
 const TOUCH_M = 0.3
 const RANKS = 16
+/** The boxes of all features of a layer, four numbers each (`boxInto`). */
+export function boxesOf (layer) {
+  const boxes = new Float64Array(4 * layer.featureCount)
+  for (let f = 0; f < layer.featureCount; f++) boxInto(boxes, 4 * f, layer, f)
+  return boxes
+}
+
 /**
  * A rank, 0 to 15, for every building of a layer, no two alike that touch: where two of them have a wall
  * or a roof in one plane, the higher one is seen (blocks.js). Each takes the lowest that none of its
- * neighbours before it has.
+ * neighbours before it has. `boxes`: of `boxesOf`.
  */
-export function ranksOf (layer, unit) {
+export function ranksOf (layer, unit, boxes = boxesOf(layer)) {
   const n = layer.featureCount
   const ranks = new Uint8Array(n)
-  const boxes = new Float64Array(4 * n)
   const cell = Math.round(40 / unit)
   const touch = TOUCH_M / unit
   // the buildings of a square of the map, in lists: the last one of each, and before it `next`
@@ -194,9 +207,14 @@ export function ranksOf (layer, unit) {
   let count = 0
   for (let f = 0; f < n; f++) {
     const at = 4 * f
-    boxInto(boxes, at, layer, f)
-    const [x0, y0, x1, y1] = [boxes[at] - touch, boxes[at + 1] - touch, boxes[at + 2] + touch, boxes[at + 3] + touch]
-    const [i0, i1, j0, j1] = [Math.floor(x0 / cell), Math.floor(x1 / cell), Math.floor(y0 / cell), Math.floor(y1 / cell)]
+    const x0 = boxes[at] - touch
+    const y0 = boxes[at + 1] - touch
+    const x1 = boxes[at + 2] + touch
+    const y1 = boxes[at + 3] + touch
+    const i0 = Math.floor(x0 / cell)
+    const i1 = Math.floor(x1 / cell)
+    const j0 = Math.floor(y0 / cell)
+    const j1 = Math.floor(y1 / cell)
     let taken = 0
     for (let j = j0; j <= j1; j++) {
       for (let i = i0; i <= i1; i++) {
@@ -220,7 +238,7 @@ export function ranksOf (layer, unit) {
       }
     }
   }
-  free(boxes, last, next, whose)
+  free(last, next, whose)
   return ranks
 }
 function grown (list) {
@@ -268,7 +286,7 @@ export function buildingGeometry (layer, features, unit, bases = null, { origin 
       })
       // roof: the outer ring with its holes, triangulated
       if (square) for (const k of [0, 1, 2, 0, 2, 3]) squares.push(numbers[k])
-      else for (const face of ShapeUtils.triangulateShape(shape[0], shape.slice(1))) for (const k of face) index.push(numbers[k])
+      else for (const k of trianglesOf(shape[0], shape.slice(1))) index.push(numbers[k])
     }
   }
   return shapes.data(index.take(), squares.take())
@@ -283,18 +301,11 @@ export const SQUARE_M = 2000
  * then west to east) and of the features within each: a list of [square, feature indices].
  * The same buildings give the same groups from a tile set and from its joined file.
  */
-export function featuresBySquare (layer, unit, origin = [0, 0]) {
+export function featuresBySquare (layer, unit, origin = [0, 0], boxes = boxesOf(layer)) {
   const side = Math.round(SQUARE_M / unit)
   const groups = new Map()
   for (let f = 0; f < layer.featureCount; f++) {
-    let x0 = Infinity; let x1 = -Infinity; let y0 = Infinity; let y1 = -Infinity
-    for (let v = layer.vertexOffsets[layer.partOffsets[f]]; v < layer.vertexOffsets[layer.partOffsets[f + 1]]; v++) {
-      const x = layer.x[v]; const y = layer.y[v]
-      if (x < x0) x0 = x
-      if (x > x1) x1 = x
-      if (y < y0) y0 = y
-      if (y > y1) y1 = y
-    }
+    const [x0, y0, x1, y1] = [boxes[4 * f], boxes[4 * f + 1], boxes[4 * f + 2], boxes[4 * f + 3]]
     const cx = Math.floor((x0 + x1 + 2 * origin[0]) / 2)
     const cy = Math.floor((y0 + y1 + 2 * origin[1]) / 2)
     const [i, j] = [Math.floor(cx / side), Math.floor(cy / side)]

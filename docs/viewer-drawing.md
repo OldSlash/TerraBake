@@ -15,7 +15,8 @@ tables are starting values, judged from pictures.
   1.5 m, rail 3 to 4 m), half that width where the segment is one-way (`halfWidth`),
   because two carriageways are two one-way segments, which overlapped at full width (336
   of Tokyo's 339 motorway segments are one-way). Joins are mitred (`miters`, the mitre
-  limited to 2.5 half widths).
+  limited to 2.5 half widths). How lines are cut where they meet is below, under
+  [Where lines meet](#where-lines-meet).
 - Stretches: the edges of a part are grouped into stretches of the same state (tunnel,
   bridge, indoor or covered, width span, and place); every vertex stands at the height the
   file gives it (`zs`), and each stretch is drawn one of three ways by its heights:
@@ -36,8 +37,8 @@ tables are starting values, judged from pictures.
     deck, open below.
   - Below the ground outside a tunnel span: a trench, its floor at the file's heights
     between two walls up to the ground, closed by a dark portal face where it meets a
-    tunnel span or ends more than 5 cm below the ground, with a strip at height 0 over it
-    that opens the ground (see the drawing order).
+    tunnel span or ends more than 5 cm below the ground without another trench going on, with a
+    strip at height 0 over it that opens the ground (see the drawing order).
   Bodies, trenches and portals share one buffer, drawn flat-shaded like the buildings.
 - Piers (`placePiers`): piers stand under each bridge span whose underside is more than
   3 m up, every 30 m along roads, 12 m along rail and 15 m along footways from the span's
@@ -56,6 +57,93 @@ tables are starting values, judged from pictures.
   can be hidden with `?hide=` or the switches under **Roads** in the bar; a switch
   leaves the triangles of a class out of what is drawn, by a class id per triangle
   (`leaveOut` of `visibility.js`).
+
+### Where lines meet
+
+A line is drawn by itself. Where the data joins it to others and that leaves a fault one sees, its ends are cut so
+that it looks joined; everywhere else they stay as they are.
+
+- **Meeting points** (`meetingPoints` of `meets.js`, worked out once for a map after its tiles are merged). The
+  file names none, so they are found by place and height. Two lines meet where an end of one lies on a vertex of
+  the other or within 1 m of the middle of one of its edges, because the bake simplifies lines to 1 m and drops
+  the vertex of a line that goes straight on through a junction; up to that distance 99 % of such ends are
+  joined in the data of the five test areas, beyond it hardly any. Two decks that cross in the middle of their
+  edges at one height meet there too, if they are also drawn at one height: each stands on a ground of its own.
+  Heights may differ by 0.3 m: in the files they are the same to a decimetre or metres apart. An end cut at the
+  border of the loaded tiles is none; a vertex that is there twice is one, and a line does not meet itself
+  within 10 m along it. What does not meet by these rules stays apart: nothing is made up over a gap.
+- **Who goes on** (`Joints` of `joints.js`). Of the ways that leave a point two go on into one another: a line
+  that has no end there, or two ends, by the higher class, then by how straight, how equally wide and how wide
+  they are, so that the widest is not cut to a point along two narrow ones. A single road that ends among walks
+  is not cut for them, and raised stairs begin at the edge of a level walk instead of going on over it into one
+  another. It is chosen once, from the lines as the file has them, for every look and for what lies and what
+  stands (`withChosen`); of choices alike the direction decides, not the order of the lines, which a tile set
+  has otherwise than a joined file.
+- **Two ends that go on** are cut along the line that halves the angle between them, as inside a line, with the
+  same limit. Ends that lie side by side, less than 35 degrees apart, stay square, and so do two that turn so
+  little that no gap over a centimetre opens at their edges. Where the two are not equally wide the line they
+  share is slanted against the wider one by what the narrower one asks for, so that no corner is thrown out, and
+  up to a turn of 45 degrees the narrower begins as wide as the wider and comes down to its own width by 1 m on
+  either side in 2 m, within 12 m at the most, and so does a stretch of a line on the ground whose width
+  changes: its own strip runs on unchanged, on which the natural look paints its lines, with a wedge on either
+  side. Where it would come down by more than 9 m on either side the ledge stays, on the ground and on decks:
+  such a wedge lies over what stands beside the road. A walk does not widen to a road; of decks the wide one is then closed on either side of the narrow one.
+- **Every other way** is cut where each of its edges leaves the two that go on. On the ground it reaches half a
+  metre in under their edge and takes the height of the ground there from them, so that no slit opens on a
+  slope; no way is cut farther than it is covered, at its middle and all along the cut; an edge that would meet
+  the other's only far behind the point ends square there; it is slanted by at most 2.5 half widths and else
+  reaches in farther. A deck ends on the edge itself, so that no surface lies twice. One that is cut far more
+  slanted follows that edge, its cross-sections square to its way and growing to its width, for at most 160 m,
+  and only as far as the edge lies beside its own line, no farther to the side than the two are wide; where the
+  other line ends before the edge is left, it has its whole width from there on. Two decks that run side by
+  side, of which one climbs more than half a metre away from the other, are two again from there on, each with
+  its parapet. A line counts as covering only as far as no other point can cut it (`sure`), so that two that lie
+  on one another are not both taken away; the same deck twice is left whole.
+- **What stays as it is** (`withChosen`: `joined`, `square`), decided once from the file and the ground under
+  every line by itself, so it is the same in every look. Railways are drawn line by line, whatever they meet. On
+  the ground an end stays square that lies closed under what it meets, as most side streets and walks into a
+  road do; it is cut where one of its corners would stand out or where it lies slantwise over a road of its own
+  class (`gapes`). A point off the ground is joined, with all its lines, only where they have a fault when they
+  are drawn by themselves: a notch of over 10 cm at a bend, a step of over 15 cm, a parapet or the dark end of a
+  trench across the way, a corner that stands out (`better`). And only if the joint brings none of its own:
+  every edge leaves the others or runs along on them, no line climbs more than 4 cm in a metre further to meet
+  another, no walk is drawn up into a roadway by more than half a metre, and no deck comes down by more than 9 m
+  on either side. Where a point is not joined every end there is square, with its parapets. The looks move and
+  widen the lines, so the joined points off the ground are looked at once more as they are drawn
+  (`withoutBreaks`, the step `fitted/cuts` of `prepare.js`): one at which an edge has left the others' far behind
+  the point is given up in every look, since that edge would stand out beside an outer edge that ran on. So is
+  one whose edge comes out just where one piece of the way beside it follows another (`wary`): it turns on a
+  hand's breadth, and the outer edge often has a kink then. And where a deck that is held at one end would come
+  to lie more than 0.35 m farther from what it meets at its other, that other end stays on its own ground
+  (`hangingLines`).
+- **Around decks.** Parapets, and the walls of trenches, are left out where another way comes in (`mouths`), and
+  a way has none along the edge it follows. The part of a joined end that the next one leaves open below has a
+  face, as a ramp under the first metre and a half of a bridge. A pier is left out where the end of its deck is
+  cut away.
+- **On terrain** the ends at a point have one height, since each stands on the ground there, but a deck that
+  goes on over the point has its base from its own ends. What begins on it takes its base there as an anchor
+  (`heldOf`, `segmentBases`), unless it is too short to climb there: then both stay as they are, apart. From the
+  height of the edge it is cut at a deck comes to its own over ten metres for every metre between them
+  (`climb`), or by its next vertex where it is steeper itself. A stair that climbs from the middle of a deck
+  begins there. A ramp that leaves a road on the ground begins at the height that road is drawn at, the ground's
+  under its middle (`levelAt`), level from edge to edge. The corners of an end stay at the height of the point
+  where what they meet falls away steeply.
+- **The looks.** The cuts are worked out for the widths of every look that shares a geometry, with the same
+  cross-sections, and carried by the way a vertex goes to its place in another look; so every look must have the
+  same vertices, and openings lie at the same places in all. The natural look moves the lines of bridges to the
+  middle of their room (`road-room.js`); where two ends are joined each comes over to the middle between them by
+  a metre in ten, everywhere else they stay where the look has moved them.
+- **The markings** of a road end where its strip is cut and bend with it.
+- **By which thread.** Where the lines meet, who goes on and how wide each may be needs no ground and is worked
+  out with the layer (the step `layer:segments` of `prepare.js`); what is joined, and each thread's part of the
+  roads with the joints of its own lines (`tablesOfParts` of `meets.js`), once the ground is there
+  (`fitted/cuts`). The cuts on the ground are most of all and simple, two ways or a side against a level strip,
+  so they are worked out in plain numbers (`GroundCuts` of `joints.js`), those off the ground by `Joints`; both
+  give the same, which a test holds them to.
+- The vertices of a cut strip lie in pairs like all others. A shader takes the way and the width of a ribbon
+  from one corner of each triangle, so the last piece before a slanted end is numbered to take it from the
+  square cross-section (`piece` of `roads.js`). What fills a wedge or the bend of an edge uses the vertices of
+  one side alone, by which the natural look draws no lines on it.
 
 ## Water, green and template trees
 
@@ -193,17 +281,20 @@ are recorded and looked through.
   that stands reach in squares of 20 m, made while the map is prepared, and gives the distance of the
   eye from the nearest of them in each frame. A road pulled toward the eye is not pulled past it.
 - **Two surfaces in one plane.** Every house has a rank that no house it touches has (`ranksOf` of
-  `mesh.js`, four bits in the table of the houses), every line of decks one of 32 by its number. The
-  vertex shader moves the one of the higher rank toward the eye by a small part of the distance and
-  some steps of the depth buffer (`before` of `thin.js`), so that at every place they share the same
-  one is seen from everywhere. The shift is the same sum for every vertex, never held at the near
-  plane: a roof that reaches behind the eye would be cut away where it is in sight.
-- **Narrower than a pixel** (`thin.js`). Roads, walks, rails, decks, walls and power lines are drawn at
-  least a pixel and a half wide and paler by as much; parapets and other upright faces are only
+  `mesh.js`, four bits in the table of the houses), every line of decks one of 32, by its number or,
+  where two that are drawn as joined would have the same, another that is free there (`partRanks` of
+  `joints.js`). The vertex shader moves
+  the one of the higher rank toward the eye by a small part of the distance and some steps of the
+  depth buffer (`before` of `thin.js`), so that at every place they share the same one is seen from
+  everywhere. The shift is the same sum for every vertex, never held at the near plane: a roof that
+  reaches behind the eye would be cut away where it is in sight.
+- **Narrower than a pixel** (`thin.js`). Roads, walks, rails, decks, walls and power lines are drawn
+  at least a pixel and a half wide and paler by as much; parapets and other upright faces are only
   paler, streams too, which are cut along the ground and keep their width in the third byte of their
   kind. The vertices of a ribbon lie in pairs, and a vertex reads the one beside it from the same
   buffer, a vertex aside. A wall of a house in the natural look of which less than a pixel shows
-  takes the colour of its roof.
+  takes the colour of its roof. The vertices hand on how wide a ribbon is, and every pixel works out
+  how pale it is: a deck that is cut to a wedge fades at its tip alone.
 - **Houses smaller than a pixel.** From 5 to 16 m a pixel their colours and light draw nearer to the
   mean of the city around them (`calmAt` of `thin.js`), in the natural look the shade between them
   as well. The template trees of the plain look shrink away from 3 to 6 m a pixel.
@@ -273,10 +364,22 @@ One opened map keeps the page's process and the browser's graphics process small
   the end of each (`lists.js`), and the page alone opens the file's footer (`tableOf`). Steps are given
   out for the next 150 ms, so that no thread waits while the page is busy. The houses stand in the order
   of the parts the long steps are cut into, so on a computer these are always as many.
+- **What a thread loads and what the browser makes of it.** The threads do not load three.js, whose text alone takes
+  3.6 MB in each: a module that both read takes it from `three-of-page.js`, where it is null in a thread, and
+  polygons are divided by `triangles.js`. The code of a step is in small functions, since the browser translates a
+  function that is used much as a whole and takes memory by its length, in every thread at the same moment: for
+  one that drew every line of a layer it took 21 MB four times.
+- **What a step works out on the way** it holds for a few lines, not for the whole layer (`Recent` and `Ends` of
+  `grow.js`): what lives past two of the browser's young collections makes the heap of the thread grow a size
+  further, and one thread does the roads. A Map whose oldest entry is taken out for every new one does not do:
+  what it leaves behind when it is laid out anew keeps the next alive.
 - **What ended threads leave** the browser gives back by itself, some seconds later.
 - **Work ahead and a look being made.** While a look is being made nothing is made ahead (`choosing` of
   `main.js`), and letting go of results (`release` of `pool.js`) leaves what a step still to run reads or
   somebody waits for: nothing works it out twice.
+- **Steps given ahead.** A worker has steps for a moment ahead, for the page stands still while the driver builds
+  shaders and hands out none. None goes ahead to the worker that has in hand the last thing a weightier step
+  waits for (`#awaited` of `pool.js`): that step, mostly one of the roads, begins as soon as it can.
 - **The city goes to the graphics card as it comes** (`keep` of `scene.js`, `offer` of `pool.js`), and
   the page lets go of it. What puts parts together is worked out before anything else (`JOINS`).
 - **Buffers** (`lean.js`). On Windows a browser draws by Direct3D and keeps the copy in ordinary memory

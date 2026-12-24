@@ -165,8 +165,8 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
   reader, projection, tile merge, mesh building, terrain and its draping, segments,
   markings, water, green, walls, land use, infrastructure, the area, the base map, the
   form, folders, points and address parsing), the memory tool's options and what it reads and
-  tells, and the screenshot tool's and the flight recorder's options and image checks
-  (`viewer/tools/*.test.mjs`); the image checks decode small PNG files that
+  tells, and the options and image checks of the screenshot tool, the flight recorder and the page
+  before and after (`viewer/tools/*.test.mjs`); the image checks decode small PNG files that
   `viewer/tools/testdata/make-pngs.mjs` builds in memory (one of them written with all five
   PNG row filters by its own encoder).
 - The two Node tests of the native program take their fixture from
@@ -268,6 +268,32 @@ node viewer/tools/memory.mjs --area tokyo --light --gpu high --rounds 3
 `viewer/tools/made.mjs` lists the pictures and buffers a change of the look makes on the graphics card, by the
 line of code that makes them; `viewer/tools/made.test.mjs` fails when a change makes more than what is on its
 list, and is skipped where no browser is found.
+
+## Before and after
+
+`viewer/tools/compare.mjs` makes one HTML page of pictures of the same places in two states of the viewer,
+one over the other, with a curtain that mouse, finger and arrow keys draw across. The pictures lie inside
+the page, so it opens from the disk without a server and without the network; it goes below `data/`, not
+into git.
+
+```powershell
+node viewer/tools/compare.mjs --list data/places.json --before /data/viewer-before/index.html --after /viewer/index.html --out data/before-after.html
+node viewer/tools/compare.mjs --list data/places.json --before data/pictures-before --after data/pictures-now --out data/before-after.html --looks natural,plain
+```
+
+- `--before` and `--after` are each a page of the viewer under the server, which is opened for every
+  view, or a folder of pictures `<name>-<look>.jpg` (or `.png`, `.webp`) taken before. The viewer of
+  before a change is a copy of `viewer/` made below `data/`.
+- The list is a JSON file with a `title` and `views`: each a `name`, an `area`, a `cam` as in the address
+  or a named `view`, and if wanted its `looks`, `kind`, `note`, `label` and `crops`, parts of the
+  picture shown enlarged beneath it, before beside after. A `section` is a heading over the views that share
+  it, a `verdict` is `better`, `same` or `worse`, `always` shows a view whatever look is chosen; `notes`, `verdicts` and `cropsOf` hold them for one look.
+  `lang` and `words` give the page's own words in another language, `first` the look the page opens
+  with, `head` names a file of HTML to stand above the views, a report for one, whose links
+  `#<name>-<look>` lead to the pictures.
+- A view that does not load, whose page crashes or gives no answer within `--timeout` seconds (60) and
+  half a minute more is shot again in a new browser, `--tries` times (3) in all. Exit 1 when one fails
+  every time.
 
 ## The managed programs
 

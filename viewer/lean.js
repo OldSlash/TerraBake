@@ -14,7 +14,7 @@
 // Three bytes a vertex are a format Direct3D lacks: it keeps such a buffer twice more. So colours
 // lie four bytes apart (`fourBytes`), and are read as four.
 
-import * as THREE from './vendor/three/three.module.js'
+import { THREE } from './three-of-page.js'
 import { free } from './free.js'
 
 const LEAST = 2 ** 14 // bytes; what is smaller is not worth the calls

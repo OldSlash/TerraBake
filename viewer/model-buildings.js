@@ -6,7 +6,7 @@
 // reader's arrays, tested under Node.
 
 import { free } from './free.js'
-import { ShapeUtils } from './vendor/three/three.module.js'
+import { trianglesOf } from './triangles.js'
 import { Grow } from './grow.js'
 import { heightsOf, isSquare, outlines, polygonsOf } from './mesh.js'
 import { EDGE_STEPS, Numbers, REACH, ROOF_REACH_M, ringStart, selectRoofs } from './blocks.js'
@@ -119,7 +119,11 @@ function roofOf (shape, numbers, vertex, face, large, tell, corner) {
   const convex = i => away(before[i], points[after[i]]) > 0
   // the panels of a large roof run along its longest edge
   let along = 0
-  for (let i = 1; large && i < shape[0].length; i++) if (points[i].distanceTo(points[after[i]]) > points[along].distanceTo(points[after[along]])) along = i
+  const lengthOf = i => {
+    const [dx, dy] = [points[i].x - points[after[i]].x, points[i].y - points[after[i]].y]
+    return Math.sqrt(dx * dx + dy * dy)
+  }
+  for (let i = 1; large && i < shape[0].length; i++) if (lengthOf(i) > lengthOf(along)) along = i
   let least = Infinity
   let near = 0
   if (large) {
@@ -137,7 +141,9 @@ function roofOf (shape, numbers, vertex, face, large, tell, corner) {
   const room = large ? 3 : 4
   const corners = [0, 0, 0]
   const far = [0, 0, 0, 0]
-  for (const triangle of ShapeUtils.triangulateShape(shape[0], shape.slice(1))) {
+  const all = trianglesOf(shape[0], shape.slice(1))
+  for (let at = 0; at < all.length; at += 3) {
+    const triangle = [all[at], all[at + 1], all[at + 2]]
     const edges = []
     for (let k = 0; k < 3; k++) if (after[triangle[k]] === triangle[(k + 1) % 3]) edges.push(triangle[k])
     for (const i of triangle) if (convex(i)) for (const e of [before[i], i]) if (edges.length < room && !edges.includes(e)) edges.push(e)

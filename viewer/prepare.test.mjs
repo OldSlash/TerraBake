@@ -106,7 +106,10 @@ test('what many threads read goes as a Blob and comes back the same', async () =
   assert.ok(sent['layer:segments'].blob instanceof Blob)
   assert.equal(blocks.length, 1)
   const back = await receive(structuredClone(sent))
-  assert.deepEqual(spelt(unpackLayer(back['layer:segments'])), layer)
+  // lists that hold nothing are not sent
+  const { anchorStart, anchorEnd, anchorless, ...rest } = layer
+  assert.ok([...anchorStart, ...anchorEnd, ...anchorless].every(v => !v))
+  assert.deepEqual(spelt(unpackLayer(back['layer:segments'])), rest)
   assert.deepEqual(back['natural/noise'], Uint8Array.of(1, 2))
 })
 
@@ -144,6 +147,91 @@ test('without workers that start, the steps are run on the page', async () => {
     await held.want(['layer:segments'])
   } finally {
     delete globalThis.Worker
+  }
+})
+
+test('the bands of the tracks lie on their beds, on bridges and in cuttings too', async () => {
+  const [buffer, ground] = [golden('segments'), golden('full', 'terrain')]
+  const held = new Pool({ here: true }).open({ ...taskOf(buffer, 1, ground), nodes: 200000 }, { 'city:0': buffer, 'terrain:0': ground })
+  await held.want(['model/tracks', 'city/bridges'])
+  const [bands, beds] = ['model/tracks', 'city/bridges'].map(name => held.get(name).bodies.positions)
+  assert.ok(bands.length > 12)
+  for (let v = 3; v < bands.length - 3; v += 3) {
+    let off = Infinity
+    for (let b = 3; b < beds.length - 3; b += 3) if (Math.hypot(bands[v] - beds[b], bands[v + 2] - beds[b + 2]) < 4) off = Math.min(off, Math.abs(bands[v + 1] - beds[b + 1]))
+    assert.ok(off < 0.3, `a band ${off} m off its bed`)
+  }
+})
+
+test('the roads of every part and their joints stay until their last reader has them', () => {
+  const buffer = golden('segments')
+  globalThis.Worker = class { postMessage () {} terminate () {} }
+  const pool = new Pool({ count: 2, here: false })
+  try {
+    const held = pool.open(taskOf(buffer, 4), { 'city:0': buffer })
+    held.want(['city/segments', 'city/bridges', 'plain/standing', 'fitted/markings']).catch(() => {})
+    const { name: step, gives } = held.plan.steps.get(held.plan.giver.get('joints'))
+    assert.ok(gives.includes('joints') && gives.filter(name => name.startsWith('fitted/part:')).length === 4)
+    for (const before of ['layer:segments', 'fitted', 'meets', step]) held.wanted.delete(before)
+    held.take(step, Object.fromEntries(gives.map(name => [name, { given: name }])), 1)
+    held.release(() => false)
+    for (const name of gives) assert.ok(held.has(name), name)
+    // the parts are read by two steps, the joints by those of the whole roads
+    for (const name of [...held.wanted.keys()].filter(name => /^city\/segments:/.test(name))) held.wanted.delete(name)
+    held.release(() => false)
+    for (const name of gives) assert.ok(held.has(name), name)
+    held.wanted.clear()
+    held.waits.length = 0
+    held.release(() => false)
+    assert.ok(!gives.some(name => held.has(name)))
+  } finally {
+    pool.close()
+    delete globalThis.Worker
+  }
+})
+
+test('a step that matters more does not stand behind what a worker was given ahead', () => {
+  const buffer = golden('segments')
+  globalThis.Worker = class { postMessage () {} terminate () {} }
+  const pool = new Pool({ count: 2, here: false })
+  try {
+    const held = pool.open(taskOf(buffer, 4), { 'city:0': buffer })
+    pool.start(2)
+    const [one, other] = pool.workers
+    assert.ok(other)
+    for (const seat of pool.workers) seat.ready = true
+    // the roads are in one worker's hands, and all else they need is there
+    const { after } = held.plan.steps.get('fitted/cuts')
+    for (const name of after) if (held.plan.giver.get(name) !== 'layer:segments') held.results.set(name, null)
+    one.steps.set('layer:segments', 1)
+    held.running.add('layer:segments')
+    held.want(['city/segments', 'natural/material', 'natural/leaves', 'natural/canopy', 'natural/noise'], 1).catch(() => {})
+    pool.feed(500)
+    assert.deepEqual([...one.steps.keys()], ['layer:segments'])
+    assert.ok(other.steps.size > 1, String(other.steps.size))
+  } finally {
+    pool.close()
+    delete globalThis.Worker
+  }
+})
+
+test('every step runs in a thread that holds nothing but what the step names', async () => {
+  const [buffer, ground] = [golden('full'), golden('full', 'terrain')]
+  for (const light of [false, true]) {
+    const task = { ...taskOf(buffer, 4, ground), nodes: 200000, light }
+    const { steps } = planSteps(task)
+    const results = new Map(Object.entries({ 'city:0': buffer, 'terrain:0': ground }))
+    const left = new Set(steps.values())
+    while (left.size) {
+      const ready = [...left].filter(step => step.after.every(name => results.has(name)))
+      assert.ok(ready.length, 'a step reads what none gives')
+      for (const step of ready) {
+        left.delete(step)
+        const runner = new StepRunner(task)
+        runner.give(structuredClone(Object.fromEntries(step.after.map(name => [name, results.get(name)]))))
+        for (const [name, value] of Object.entries(await runner.run(step.name))) results.set(name, value)
+      }
+    }
   }
 })
 
@@ -236,24 +324,4 @@ test('a map given the layers and the ground of the one before it comes out the s
   assert.deepEqual(again.all, alone.all)
   assert.ok(!Object.keys(again.held.times).some(name => /^(raw|layer|blocks|ground|fitted$|model\/crowns)/.test(name)))
   assert.ok('fitted/cuts' in again.held.times)
-})
-
-test('every step runs in a thread that holds nothing but what the step names', async () => {
-  const [buffer, ground] = [golden('full'), golden('full', 'terrain')]
-  for (const light of [false, true]) {
-    const task = { ...taskOf(buffer, 4, ground), nodes: 200000, light }
-    const { steps } = planSteps(task)
-    const results = new Map(Object.entries({ 'city:0': buffer, 'terrain:0': ground }))
-    const left = new Set(steps.values())
-    while (left.size) {
-      const ready = [...left].filter(step => step.after.every(name => results.has(name)))
-      assert.ok(ready.length, 'a step reads what none gives')
-      for (const step of ready) {
-        left.delete(step)
-        const runner = new StepRunner(task)
-        runner.give(structuredClone(Object.fromEntries(step.after.map(name => [name, results.get(name)]))))
-        for (const [name, value] of Object.entries(await runner.run(step.name))) results.set(name, value)
-      }
-    }
-  }
 })

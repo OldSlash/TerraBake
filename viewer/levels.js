@@ -1,4 +1,4 @@
-import * as THREE from './vendor/three/three.module.js'
+import { THREE } from './three-of-page.js'
 import { free } from './free.js'
 
 // The smaller levels of layered pictures, worked out beside them. The graphics card can make them itself, but

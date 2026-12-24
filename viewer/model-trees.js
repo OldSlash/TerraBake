@@ -4,7 +4,7 @@
 // chosen per 200 m square of the map as the camera moves. Far away a third of a forest's
 // crowns grow and stand for all, farther still the colour of the ground does.
 
-import * as THREE from './vendor/three/three.module.js'
+import { THREE } from './three-of-page.js'
 import { treeCandidate, mix32 } from './green.js'
 import { farthest } from './detail.js'
 

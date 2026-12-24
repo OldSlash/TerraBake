@@ -4,7 +4,6 @@
 // Pure functions over plain data (the reader's layers, a Ground's fields, typed arrays), so
 // that they run in a worker and are tested under Node. What becomes a texture is given as
 // { pixels, w, h, at }, `at` the scale and offset from the scene's x and z to its place in it.
-import * as THREE from './vendor/three/three.module.js'
 import { Bits, Raster, Squares, blur, shoreAt, shoreField, softCover, tidy, SHORE_LAND, SHORE_STEPS } from './raster.js'
 import { EDGE, GROUND, FACE, RAIL as RAIL_COLOUR, linear, paintTable, repaint } from './model-paint.js'
 import { free, freeBut } from './free.js'
@@ -19,7 +18,8 @@ import { LAND_USE_KINDS, WATER_LINE_KINDS } from './reader.js'
 import { LOWEST_M, autoSnowLine } from './snow-line.js'
 
 // Toward the sun: from the south-west, 34 degrees high.
-export const SUN = new THREE.Vector3(-0.48, 0.56, 0.68).normalize()
+const inverse = 1 / Math.sqrt(0.48 * 0.48 + 0.56 * 0.56 + 0.68 * 0.68)
+export const SUN = { x: -0.48 * inverse, y: 0.56 * inverse, z: 0.68 * inverse }
 
 // Above this height (m) a terrain is a mountain: rock and snow by slope and height.
 const MOUNTAIN_M = 400

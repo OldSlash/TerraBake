@@ -4,7 +4,6 @@
 // natural-materials.js decode them. Nothing here depends on a browser or on chance: a
 // building's tone comes from a hash of its place, counted from the system's origin.
 import { free as giveBack } from './free.js'
-import { ShapeUtils } from './vendor/three/three.module.js'
 import { mix32 } from './green.js'
 import { landKind, paintsOf } from './paints.js'
 import { FACTS } from './blocks.js'

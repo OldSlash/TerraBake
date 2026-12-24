@@ -512,7 +512,7 @@ function lineLayer (name, { code, unit, layers, columns }, origin) {
     anchorEnd: new Array(parts).fill(null),
     // per feature: its line has no ground anchor, so its own ends are anchors
     anchorless: Array.from(rows, k => Boolean(k < whole ? layers[from[k]].anchorless?.[row[k]] : lines[k - whole].anchorless)),
-    columns: Object.fromEntries(names.map(c => [c, columnOf(c, layers, rows, k => (k < whole ? [layers[from[k]].columns[c], row[k]] : [null, lines[k - whole].columns[c]]))]))
+    columns: Object.fromEntries(names.map(c => [c, columnOf(layers.map(layer => layer.columns[c]), rows, from, row, whole, lines.map(line => line.columns[c]))]))
   }
   let p = 0
   let v = 0
@@ -565,22 +565,26 @@ function compareVertices (p, f, q, g) {
   return d
 }
 
-// One column of the merged layer: `at(k)` gives where row k comes from, a column and its row in it, or null
-// and its value.
-function columnOf (name, layers, rows, at) {
-  const given = k => {
-    const [column, value] = at(k)
-    const own = column === null ? value : column === undefined ? undefined : listOf(column, value)
-    return (column instanceof Flags ? Boolean(own) : own) ?? null
+// One column of the merged layer, of `columns`, one for each layer: its rows in the order of `rows`, row k being
+// `row[k]` of the layer `from[k]`, and from `whole` on one of `values`.
+function columnOf (columns, rows, from, row, whole = Infinity, values = []) {
+  const count = rows.length
+  if (!values.length && columns.every(column => column instanceof Nulls)) return new Nulls(count)
+  const Kind = values.length ? null : [Int32Array, Flags].find(Kind => columns.every(column => column instanceof Kind))
+  if (Kind) {
+    const out = new Kind(count)
+    for (let n = 0; n < count; n++) out[n] = columns[from[rows[n]]][row[rows[n]]]
+    return out
   }
-  if (layers.every(layer => layer.columns[name] instanceof Nulls) && !rows.some(k => at(k)[0] === null)) return new Nulls(rows.length)
-  const Kind = [Int32Array, Flags].find(Kind => layers.every(layer => layer.columns[name] instanceof Kind))
-  if (Kind && !rows.some(k => at(k)[0] === null)) return new Kind(rows.length).map((_, n) => { const [column, f] = at(rows[n]); return column[f] })
-  if (!layers.every(layer => layer.columns[name] instanceof Lists) || rows.some(k => at(k)[0] === null && !Array.isArray(at(k)[1]))) return Array.from(rows, given)
-  return Lists.of(rows.length, n => {
-    const from = at(rows[n])
-    return from[0] === null ? from[1] : from
-  })
+  if (columns.every(column => column instanceof Lists) && values.every(value => Array.isArray(value))) return Lists.joined(columns, rows, from, row, whole, values)
+  const out = new Array(count)
+  for (let n = 0; n < count; n++) {
+    const k = rows[n]
+    const column = k < whole ? columns[from[k]] : null
+    const own = k >= whole ? values[k - whole] : column === undefined ? undefined : listOf(column, row[k])
+    out[n] = (column instanceof Flags ? Boolean(own) : own) ?? null
+  }
+  return out
 }
 
 function order (xs, ys, compare) {
@@ -625,10 +629,9 @@ function sortedLayer (name, { code, layers, columns }, origin) {
     roles: new Uint8Array(parts),
     cutStart: new Uint8Array(parts),
     cutEnd: new Uint8Array(parts),
-    anchorStart: new Array(parts).fill(null),
-    anchorEnd: new Array(parts).fill(null),
-    anchorless: Array.from(rows, k => Boolean(layers[from[k]].anchorless?.[row[k]])),
-    columns: Object.fromEntries(own.map(c => [c, columnOf(c, layers, rows, k => [layers[from[k]].columns[c], row[k]])]))
+    // no line of it is cut, so there are no anchors beyond the cuts
+    ...(layers.some(layer => layer.anchorless) && { anchorless: Array.from(rows, k => Boolean(layers[from[k]].anchorless?.[row[k]])) }),
+    columns: Object.fromEntries(own.map(c => [c, columnOf(layers.map(layer => layer.columns[c]), rows, from, row)]))
   }
   let p = 0
   let v = 0

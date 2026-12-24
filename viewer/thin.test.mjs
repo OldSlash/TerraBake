@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from './vendor/three/three.module.js'
-import { DECKS, LEAST_PX, ROOM, before, besides, onDecks, setBesides, thin, thinMaterial, thinned, withBesides } from './thin.js'
+import { DECKS, LEAST_PX, ROOM, before, besides, onDecks, setBesides, shareAlong, thin, thinMaterial, thinned, withBesides } from './thin.js'
 
 test('what is as wide as the least is left as it is, what is narrower is widened to it and paler', () => {
   assert.deepEqual(thinned(LEAST_PX), { wider: 1, share: 1 })
@@ -14,6 +14,21 @@ test('what is as wide as the least is left as it is, what is narrower is widened
     assert.ok(share < before && share >= pixels / LEAST_PX)
     before = share
   }
+})
+
+test('an end that runs out into a wedge fades at its tip alone', () => {
+  // a deck 60 pixels wide whose cut brings its two edges together
+  for (const tip of [0, 0.02, 0.5]) {
+    assert.ok(shareAlong(tip, 60, 0) < 0.6)
+    for (const t of [0.03, 0.1, 0.5, 1]) assert.equal(shareAlong(tip, 60, t), 1)
+  }
+  // and one that is narrower than a pixel everywhere is as pale as it was
+  assert.equal(shareAlong(0.4, 0.4, 0.5), thinned(0.4).share)
+  // the shader hands on a width, and no share, from vertex to vertex
+  const shader = { uniforms: {}, vertexShader: 'void main() {\n vec4 p = vec4( position, 1.0 );\n}', fragmentShader: 'void main() {\n gl_FragColor = vec4(1.);\n}' }
+  thin(shader)
+  assert.doesNotMatch(shader.vertexShader, /vThin = pow\(wider/)
+  assert.match(shader.vertexShader, /vThin = max\(wide \/ 1\.5000, \.01\)/)
 })
 
 // the texts of a shader that are JavaScript as well
@@ -63,5 +78,5 @@ test('the edit takes the place of a vertex wherever the shader names it, and of 
   const main = shader.vertexShader.slice(shader.vertexShader.indexOf('void thinMain'))
   assert.match(main, /vec4\( thinPlace, 1\.0 \); vec3 q = light\.position; float positions;/)
   assert.equal(shader.vertexShader.split('void main() {').length, 2)
-  assert.match(shader.fragmentShader, /gl_FragColor\.a \*= vThin;/)
+  assert.match(shader.fragmentShader, /if \(vThin < 1\.\) gl_FragColor\.a \*= pow\(/)
 })

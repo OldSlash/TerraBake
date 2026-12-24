@@ -13,7 +13,7 @@
 import { listOf } from './lists.js'
 import { weld } from './weld.js'
 import { Grow, Kept } from './grow.js'
-import { edgeStates, miters } from './segments.js'
+import { edgeStates, mitersInto, newMiters } from './segments.js'
 import { anchorPoints } from './terrain.js'
 
 export class Ground {
@@ -489,9 +489,13 @@ function edgePoints (x0, y0, x1, y1, ground) {
  * bends; hs, the terrain file's surface height at every point; pulls, how far in metres
  * the point is moved toward the camera: the most the drawn ground rises above the level
  * road across its section (left edge, centre, right edge at `half` metres) there and as far
- * as the neighbouring points, plus the margin; vertexAt, the index of every input point.
+ * as the neighbouring points, plus the margin; vertexAt, the index of every input point. `rests`: for the
+ * first and the last end null or { at, whole }: `at`, the place [x, y] whose surface height it takes, or
+ * null: where a road is cut at the edge of another, it lies as high as that one does; `whole`: the
+ * piece beside it gets no points, so that its edges run straight from its corners. `turns`: the miters
+ * (segments.js `mitersInto`), until the next line is laid.
  */
-export function levelLine (xs, ys, ground, half) {
+export function levelLine (xs, ys, ground, half, rests = null) {
   const px = [xs[0]]
   const py = [ys[0]]
   const hs = [ground.surfaceAt(xs[0], ys[0])]
@@ -503,6 +507,7 @@ export function levelLine (xs, ys, ground, half) {
   const ends = []
   for (let i = 0; i < xs.length - 1; i++) {
     const n = edgePoints(xs[i], ys[i], xs[i + 1], ys[i + 1], ground)
+    if ((i === 0 && rests?.[0]?.whole) || (i === xs.length - 2 && rests?.[1]?.whole)) EDGE.kept.fill(0, 0, n)
     let from = 0
     for (let k = 1; k <= n; k++) {
       if (!EDGE.kept[k]) continue
@@ -519,12 +524,14 @@ export function levelLine (xs, ys, ground, half) {
     }
     vertexAt.push(px.length - 1)
   }
-  const m = miters(px, py)
+  if (rests?.[0]?.at) hs[0] = ground.surfaceAt(...rests[0].at)
+  if (rests?.[1]?.at) hs[hs.length - 1] = ground.surfaceAt(...rests[1].at)
+  const turns = mitersInto(TURNS, px, py)
   // how far the drawn ground, `g` high at the point itself, rises above a height `h`
   const over = (x, y, g, h, ox, oy) => Math.max(0, ground.heightAt(x + ox, y + oy) - h, g - h, ground.heightAt(x - ox, y - oy) - h)
   const count = px.length
   const rise = new Array(count)
-  for (let i = 0; i < count; i++) rise[i] = over(px[i], py[i], gs[i], hs[i], m[i].x * m[i].scale * half, m[i].y * m[i].scale * half)
+  for (let i = 0; i < count; i++) rise[i] = over(px[i], py[i], gs[i], hs[i], turns.x[i] * half, turns.y[i] * half)
   // of a piece: the most at its ends and between them
   const places = PLACES.list
   const pulls = new Array(count)
@@ -541,8 +548,9 @@ export function levelLine (xs, ys, ground, half) {
     pulls[i] = Math.max(rise[i], before, along) + LEVEL.margin
     before = along
   }
-  return { xs: px, ys: py, hs, pulls, vertexAt }
+  return { xs: px, ys: py, hs, pulls, vertexAt, turns }
 }
+const TURNS = newMiters()
 const PLACES = new Grow(Float64Array, 1024)
 
 // Clip a polygon, `n` points x, y one after the other in `from`, to the half plane
@@ -746,9 +754,13 @@ export function cutGrid (ground, layer, unit) {
   // The squares around a place, as far as half a square and some points: of an edge no longer than a square
   // every point lies as near to one of its ends.
   const see = (x, y) => {
-    const [gx, gy] = [x * scale - left, y * scale - top]
+    const gx = x * scale - left
+    const gy = y * scale - top
     if (gx >= x0 && gx < x1 && gy >= y0 && gy < y1) return
-    const [i0, i1, j0, j1] = [place(gx - REACH, pointsX), place(gx + REACH, pointsX), place(gy - REACH, pointsY), place(gy + REACH, pointsY)]
+    const i0 = place(gx - REACH, pointsX)
+    const i1 = place(gx + REACH, pointsX)
+    const j0 = place(gy - REACH, pointsY)
+    const j1 = place(gy + REACH, pointsY)
     x0 = Math.max(i0 * SQUARE + REACH, i1 * SQUARE - REACH)
     x1 = Math.min(i0 * SQUARE + SQUARE + REACH, i1 * SQUARE + SQUARE - REACH)
     y0 = Math.max(j0 * SQUARE + REACH, j1 * SQUARE - REACH)
@@ -759,7 +771,8 @@ export function cutGrid (ground, layer, unit) {
   const { x, y, roles, vertexOffsets } = layer
   for (let v = 0; v < x.length; v++) see(x[v], y[v])
   for (let p = 0; p < roles.length; p++) {
-    const [a, b] = [vertexOffsets[p], vertexOffsets[p + 1] - 1]
+    const a = vertexOffsets[p]
+    const b = vertexOffsets[p + 1] - 1
     for (let v = a; v < b; v++) {
       const dx = x[v + 1] - x[v]
       const dy = y[v + 1] - y[v]
@@ -773,8 +786,12 @@ export function cutGrid (ground, layer, unit) {
   const out = new heights.constructor(SQUARE * SQUARE * count)
   squares.forEach((at, s) => {
     if (at < 0) return
-    const [i0, j0] = [s % wide * SQUARE, Math.floor(s / wide) * SQUARE]
-    for (let j = j0; j < Math.min(j0 + SQUARE, pointsY); j++) out.set(heights.subarray(j * pointsX + i0, j * pointsX + Math.min(i0 + SQUARE, pointsX)), at + (j - j0) * SQUARE)
+    const i0 = s % wide * SQUARE
+    const j0 = Math.floor(s / wide) * SQUARE
+    const i1 = Math.min(i0 + SQUARE, pointsX)
+    const j1 = Math.min(j0 + SQUARE, pointsY)
+    // number by number: a view of each row would be an object for 32 of them
+    for (let j = j0; j < j1; j++) for (let i = i0, from = j * pointsX + i0, to = at + (j - j0) * SQUARE; i < i1; i++) out[to++] = heights[from++]
   })
   return { heights: out, low, squares, wide }
 }
@@ -844,9 +861,10 @@ export function groundAnchors (count, height, tunnel) {
  * ground is no anchor: the anchor its file holds beyond it is (`anchorStart`, `anchorEnd`, its
  * distance in centimetres), and a row whose line has no ground anchor (`anchorless`) is
  * anchored at its own ends. An anchor's height is the terrain file's surface height
- * (`surfaceAt`), the one level roads take.
+ * (`surfaceAt`), the one level roads take. `held`: vertices of the feature whose base is known, vertex ->
+ * metres, because they lie on another line off the ground (joints.js); they are anchors too.
  */
-export function segmentBases (layer, f, unit, ground) {
+export function segmentBases (layer, f, unit, ground, held = null) {
   const v0 = layer.vertexOffsets[layer.partOffsets[f]]
   const n = layer.vertexOffsets[layer.partOffsets[f + 1]] - v0
   const zs = layer.columns.zs ? listOf(layer.columns.zs, f) : null
@@ -881,7 +899,8 @@ export function segmentBases (layer, f, unit, ground) {
     const height = k => flat ? 0 : Number(zs[a + k])
     const open = k => (k === 0 && cutStart) || (k === b - 1 - a && cutEnd)
     const rule = ruleAnchors(b - a, height, k => tunnel(a + k), open)
-    for (const k of rule) anchors.push({ at: along[k], h: groundOf(a + k), v: a + k })
+    for (const k of rule) anchors.push({ at: along[k], h: held?.get(a + k) ?? groundOf(a + k), v: a + k })
+    if (held) for (const [v, h] of held) if (v >= a && v < b && !rule.includes(v - a)) anchors.push({ at: along[v - a], h, v })
     // a row whose line has no ground anchor: its own ends (no cut) are its anchors
     if (anchorless && !rule.length) {
       const own = []

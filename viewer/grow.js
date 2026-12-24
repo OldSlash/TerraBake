@@ -207,3 +207,47 @@ export class Buckets {
     return id >= 0
   }
 }
+
+const KNOWN = 64 // values `Recent` holds: a power of two
+/** Values by a number below `count`, of which few are there at a time, in the slots of those that went. */
+export class Ends {
+  constructor (count) { Object.assign(this, { places: new Int32Array(count), keys: [], values: [], left: [] }) }
+
+  has (n) { return this.places[n] > 0 }
+
+  get (n) { return this.places[n] ? this.values[this.places[n] - 1] : undefined }
+
+  set (n, value) {
+    if (!this.places[n]) this.places[n] = this.left.length ? this.left.pop() : this.values.length + 1
+    this.keys[this.places[n] - 1] = n
+    this.values[this.places[n] - 1] = value
+  }
+
+  delete (n) {
+    if (!this.places[n]) return
+    this.values[this.places[n] - 1] = undefined
+    this.keys[this.places[n] - 1] = -1
+    this.left.push(this.places[n])
+    this.places[n] = 0
+  }
+
+  clear () {
+    for (const n of this.keys) if (n >= 0) this.places[n] = 0
+    this.keys.length = this.values.length = this.left.length = 0
+  }
+}
+
+/** What was worked out last, a few values by their numbers: of a whole layer they would lie in every thread to its end.
+ * (Not a Map whose oldest entry is taken out: what a Map leaves behind when it is laid out anew keeps the next alive.) */
+export class Recent {
+  constructor () { Object.assign(this, { keys: new Int32Array(KNOWN).fill(-1), values: new Array(KNOWN).fill(undefined) }) }
+
+  get (k) { return this.keys[k & (KNOWN - 1)] === k ? this.values[k & (KNOWN - 1)] : undefined }
+
+  set (k, value) {
+    this.keys[k & (KNOWN - 1)] = k
+    this.values[k & (KNOWN - 1)] = value
+  }
+
+  delete (k) { if (this.get(k) !== undefined) this.set(k, undefined) }
+}

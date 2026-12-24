@@ -8,9 +8,9 @@
 // a walk or rails, so that the lines of one bridge make one deck, and the edge they share is
 // marked: a kerb stands there and no parapet. Nothing is added: where the file has no walk, none is drawn.
 
-import { free } from './free.js'
+import { free as letGo } from './free.js'
 import { Buckets, Grow } from './grow.js'
-import { listOf, ownLists, setList } from './lists.js'
+import { lengthOf, listOf, ownLists, setList } from './lists.js'
 import { edgeStates, halfWidth, segmentStyle, vertexHeights } from './segments.js'
 import { SPAN_FIELDS } from './reader.js'
 
@@ -31,6 +31,7 @@ const RAIL_BED = 1.15 // a bed is drawn a little wider than its class
 
 /** The bits of `joined`: the deck goes on beyond the left, the right edge; `up`: with a walk or
  * rails, which lie a step above the carriageway. */
+const NO_SPAN = { tunnel: false, bridge: false, enclosed: false, order: 0, width: 0 }
 export const JOINED = { left: 1, right: 2, up: 4 }
 
 /**
@@ -39,7 +40,7 @@ export const JOINED = { left: 1, right: 2, up: 4 }
  * spans in place of those of the changed edges, and `joined`, a map from a feature to the
  * bits of its edges. `counts` says what changed, and `unfitted` what it was, for the ribbons of
  * the plain look (roads.js): of the features with other widths their `spans`, and of the moved
- * vertices their places, `at`. The given layer stays as it is.
+ * vertices their places, `at`; `added` as `withPoints` gives it. The given layer stays as it is.
  */
 export function fitRoads (given, unit) {
   const layer = withPoints(given, unit)
@@ -59,22 +60,47 @@ export function fitRoads (given, unit) {
     const own = halfWidth(style, { width: 0 }, oneway) * (style.group === 'rail' ? RAIL_BED : 1)
     return { style, oneway, edges, heights, v0, own }
   }
+  const spanned = f => lengthOf(layer.columns.spans, f) > 0
+  // the same of one without spans and heights, by its class
+  const known = []
+  const plainAbout = f => {
+    const code = 2 * (256 * layer.kind[f] + (layer.columns.class ? layer.columns.class[f] : 0)) + (layer.columns.oneway && layer.columns.oneway[f] ? 1 : 0)
+    if (!known[code]) {
+      const style = segmentStyle(layer.kind[f], (code >> 1) & 255)
+      known[code] = { style, edges: null, heights: null, v0: 0, own: halfWidth(style, NO_SPAN, (code & 1) === 1) * (style.group === 'rail' ? RAIL_BED : 1) }
+    }
+    return known[code]
+  }
   for (let f = 0; f < count; f++) {
-    const { style, edges, heights, v0, own } = about(f)
+    // most have neither spans nor heights
+    const plain = !spanned(f) && !lengthOf(layer.columns.zs, f)
+    const { style, edges, heights, v0, own } = plain ? plainAbout(f) : about(f)
+    const up = Number(style.light || style.group === 'rail')
     for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
-      for (let v = layer.vertexOffsets[p]; v < layer.vertexOffsets[p + 1] - 1; v++) {
-        const s = edges[v - v0]
+      const last = layer.vertexOffsets[p + 1] - 1
+      for (let v = layer.vertexOffsets[p]; v < last; v++) {
+        const s = plain ? NO_SPAN : edges[v - v0]
         if (s.tunnel || s.enclosed) continue
-        const ax = layer.x[v] * unit; const ay = layer.y[v] * unit
-        const bx = layer.x[v + 1] * unit; const by = layer.y[v + 1] * unit
+        const ax = layer.x[v] * unit
+        const ay = layer.y[v] * unit
+        const bx = layer.x[v + 1] * unit
+        const by = layer.y[v + 1] * unit
         const length = Math.hypot(bx - ax, by - ay)
         if (length < 0.2) continue
         // a stated width narrower than the class is believed, a wider one may be the street's
         const half = s.width > 0 ? (style.light ? s.width / 2 : Math.min(s.width / 2, own)) : own
-        lines.push2(f, ax)
-        lines.push3(ay, (bx - ax) / length, (by - ay) / length)
-        lines.push2(length, half)
-        lines.push3(Math.max(half, s.width / 2), Number(style.light || style.group === 'rail'), (heights[v - v0] + heights[v - v0 + 1]) / 2)
+        const at = lines.more(FIELDS)
+        const { list } = lines
+        list[at] = f
+        list[at + 1] = ax
+        list[at + 2] = ay
+        list[at + 3] = (bx - ax) / length
+        list[at + 4] = (by - ay) / length
+        list[at + 5] = length
+        list[at + 6] = half
+        list[at + 7] = Math.max(half, s.width / 2)
+        list[at + 8] = up
+        list[at + 9] = plain ? 0 : (heights[v - v0] + heights[v - v0 + 1]) / 2
         // where it ends, for the squares it lies in
         ends.push2(bx, by)
       }
@@ -84,10 +110,14 @@ export function fitRoads (given, unit) {
   const to = ends.take()
   const grid = new Buckets(take => {
     for (let k = 0; k < all.length; k += FIELDS) {
-      const [ax, ay, bx, by] = [all[k + AX], all[k + AY], to[k / FIELDS * 2], to[k / FIELDS * 2 + 1]]
-      for (let gx = Math.floor(Math.min(ax, bx) / CELL); gx <= Math.floor(Math.max(ax, bx) / CELL); gx++) {
-        for (let gy = Math.floor(Math.min(ay, by) / CELL); gy <= Math.floor(Math.max(ay, by) / CELL); gy++) take(gx * 1000003 + gy, k)
-      }
+      const ax = all[k + AX]
+      const ay = all[k + AY]
+      const bx = to[k / FIELDS * 2]
+      const by = to[k / FIELDS * 2 + 1]
+      const gx1 = Math.floor(Math.max(ax, bx) / CELL)
+      const gy0 = Math.floor(Math.min(ay, by) / CELL)
+      const gy1 = Math.floor(Math.max(ay, by) / CELL)
+      for (let gx = Math.floor(Math.min(ax, bx) / CELL); gx <= gx1; gx++) for (let gy = gy0; gy <= gy1; gy++) take(gx * 1000003 + gy, k)
     }
   })
   // the free way from (x, y) to the left and to the right of a direction, up to `reach`, whether
@@ -99,7 +129,7 @@ export function fitRoads (given, unit) {
         if (!grid.at(gx * 1000003 + gy)) continue
         for (let i = grid.from; i < grid.to; i++) {
           const k = grid.values[i]
-          const [ldx, ldy, lh, half] = [all[k + DX], all[k + DY], all[k + H], all[k + HALF]]
+          const ldx = all[k + DX]; const ldy = all[k + DY]; const lh = all[k + H]; const half = all[k + HALF]
           if (all[k + F] === f || Math.abs(lh - h) > APART || Math.abs(ldx * dx + ldy * dy) < ALONG) continue
           // where the line across from (x, y) meets this one
           const along = ((x - all[k + AX]) * dx + (y - all[k + AY]) * dy) / (ldx * dx + ldy * dy)
@@ -124,6 +154,8 @@ export function fitRoads (given, unit) {
   const y = Float64Array.from(layer.y)
   const spans = layer.columns.spans ? ownLists(layer.columns.spans) : new Array(count).fill([])
   for (let f = 0; f < count; f++) {
+    // without a stated width or a bridge it is as wide as its class
+    if (!spanned(f)) continue
     const { style, oneway, edges, heights, v0, own } = about(f)
     if (style.group === 'rail' || style.light) continue
     const widths = new Float64Array(edges.length)
@@ -222,6 +254,7 @@ export function fitRoads (given, unit) {
   }
   // walks and rails beside a carriageway of a deck: the edge they share has no parapet
   for (let f = 0; f < count; f++) {
+    if (!spanned(f)) continue
     const { style, edges, heights, v0 } = about(f)
     if (!style.light || !edges.some(s => s.bridge)) continue
     const bits = new Uint8Array(edges.length)
@@ -242,7 +275,7 @@ export function fitRoads (given, unit) {
     if (bits.some(Boolean)) joined.set(f, bits)
   }
   // the points as `withPoints` left them, and the lines by their squares
-  free(layer.x, layer.y, all, to, grid.values, grid.ends)
+  letGo(layer.x, layer.y, all, to, grid.values, grid.ends)
   return { ...layer, x, y, columns: { ...layer.columns, spans }, joined, counts, unfitted }
 }
 
@@ -250,14 +283,29 @@ export function fitRoads (given, unit) {
  * The layer with points added along the long edges of its decks, so that a deck can follow what
  * comes and goes beside it. The lines, the heights along them and the edges' spans stay the
  * same. An edge on the ground at both ends gets none: a point at height 0 is tied to the ground.
+ * `added`: from a feature that got some to the place of each vertex it had among those it has now.
  */
 export function withPoints (layer, unit) {
   const [x, y, vertexOffsets] = [new Grow(Float64Array), new Grow(Float64Array), new Grow(Float64Array)]
   vertexOffsets.push(0)
   const spans = layer.columns.spans ? ownLists(layer.columns.spans) : null
   const zs = layer.columns.zs ? ownLists(layer.columns.zs) : null
+  const added = new Map()
   for (let f = 0; f < layer.featureCount; f++) {
     const v0 = layer.vertexOffsets[layer.partOffsets[f]]
+    if (!lengthOf(layer.columns.spans, f)) {
+      // no bridge, no points
+      const n = layer.vertexOffsets[layer.partOffsets[f + 1]] - v0
+      const by = x.more(n) - v0
+      y.more(n)
+      const [toX, toY] = [x.list, y.list]
+      for (let v = v0; v < v0 + n; v++) {
+        toX[by + v] = layer.x[v]
+        toY[by + v] = layer.y[v]
+      }
+      for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) vertexOffsets.push(by + layer.vertexOffsets[p + 1])
+      continue
+    }
     const edges = edgeStates(layer, f)
     const heights = vertexHeights(layer, f)
     const start = x.length
@@ -283,13 +331,14 @@ export function withPoints (layer, unit) {
       vertexOffsets.push(x.length)
     }
     if (high.length === at.length) continue
+    added.set(f, at)
     if (zs) setList(zs, f, high)
     if (spans) setList(spans, f, listOf(spans, f).map((value, i) => (i % SPAN_FIELDS >= 2 ? at[value] : value)))
   }
   const columns = { ...layer.columns }
   if (spans) columns.spans = spans
   if (zs) columns.zs = zs
-  return { ...layer, x: x.take(), y: y.take(), vertexOffsets: vertexOffsets.take(), columns }
+  return { ...layer, x: x.take(), y: y.take(), vertexOffsets: vertexOffsets.take(), columns, added }
 }
 
 // The way that half of a run's length has at most, 0 to Infinity.

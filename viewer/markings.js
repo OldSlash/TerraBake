@@ -7,6 +7,7 @@
 
 import { listOf } from './lists.js'
 import { Grow } from './grow.js'
+import { alongLine, stationsOf } from './joints.js'
 import { segmentStyle, edgeStates, vertexHeights, halfWidth, miters } from './segments.js'
 
 // Starting values, revisited from the pictures.
@@ -116,9 +117,11 @@ function band (buffer, points, width, colour) {
   }
 }
 
-/** The polyline moved sideways by `offset` metres (to the left), each point by its miter. */
-export function offsetLine (points, offset) {
-  const m = miters(points.map(p => p.x), points.map(p => p.y))
+/** The polyline moved sideways by `offset` metres (to the left), each point by its miter. `before` and
+ * `after`: a point the line comes from and goes on to, where another line continues it. */
+export function offsetLine (points, offset, before = null, after = null) {
+  const all = [...(before ? [before] : []), ...points, ...(after ? [after] : [])]
+  const m = miters(all.map(p => p.x), all.map(p => p.y)).slice(before ? 1 : 0)
   return points.map((p, i) => ({ x: p.x + m[i].x * m[i].scale * offset, y: p.y + m[i].y * m[i].scale * offset, z: p.z, pull: p.pull }))
 }
 
@@ -203,9 +206,10 @@ export function lineLengths (layer, f, unit) {
  * with points { x, y, z } in metres, z the height above the ground (with `base`, plus the
  * base of every vertex). With `level` (as for the ribbons, segments.js), a stretch on the
  * ground follows its level line: its points are the line's, z its height and `pull` its
- * pull, and the stretch is marked `level`.
+ * pull, and the stretch is marked `level`. With `joints` (joints.js) a stretch ends where its road is cut
+ * at the edge of another, and has a point `before` or `after` it where another line continues it.
  */
-export function markedStretches (layer, unit, base = null, level = null) {
+export function markedStretches (layer, unit, base = null, level = null, joints = null) {
   const out = []
   for (let f = 0; f < layer.featureCount; f++) {
     if (layer.kind[f] !== 1) continue
@@ -233,18 +237,35 @@ export function markedStretches (layer, unit, base = null, level = null) {
           out.push(current)
         }
         current.points.push(point(e + 1))
+        if (joints && e === a && !layer.cutStart?.[p]) current.cuts = [joints.cut(v0 + a, 1), null]
+        if (joints && e === b - 2 && !layer.cutEnd?.[p]) current.cuts = [current.cuts?.[0], joints.cut(v0 + b - 1, -1)]
       }
     }
   }
+  for (const s of out) if (s.cuts) cutStretch(s)
   if (level) {
     for (const s of out) {
       if (!s.ground) continue
-      const line = level.line(s.points.map(p => p.x), s.points.map(p => p.y), s.half)
+      const line = level.line(s.points.map(p => p.x), s.points.map(p => p.y), s.half, s.cuts?.map(cut => cut?.rest && { at: cut.rest }))
       s.points = line.xs.map((x, i) => ({ x, y: line.ys[i], z: line.hs[i], pull: line.pulls[i] }))
       s.level = true
     }
   }
   return out
+}
+
+// A stretch cut at its ends as its road is.
+function cutStretch (s) {
+  const [start, end] = s.cuts.map(cut => (cut?.looks ? cut : null))
+  const beyond = (cut, p) => (cut?.on ? { x: p.x + cut.on[0], y: p.y + cut.on[1] } : null)
+  s.before = beyond(start, s.points[0])
+  s.after = beyond(end, s.points[s.points.length - 1])
+  const along = runningLength(s.points)
+  const at = cut => (cut?.from ? { from: cut.from, clear: cut.from } : null)
+  if (!at(start) && !at(end)) return
+  const keys = ['x', 'y', 'z']
+  s.points = alongLine(along, stationsOf(along, at(start), at(end)), (k, t) => Object.fromEntries(keys.map(key => [key, between(s.points[k][key], s.points[k + 1][key], t)])))
+  s.start += start?.from ?? 0
 }
 
 /** The lines along every marked stretch, into the ground or deck buffer. */
@@ -259,7 +280,7 @@ function linesAlong (stretches, ground, decks) {
     // on every line beside it
     const along = runningLength(points, s.start || 0)
     for (const { offset, dashed } of lineOffsets(s.name, 2 * s.half, s.oneway)) {
-      const line = offsetLine(points, offset)
+      const line = offsetLine(points, offset, s.before, s.after)
       const pieces = dashed ? dashes(line, MARKING_STYLE.dash, MARKING_STYLE.gap, along) : [line]
       for (const piece of pieces) band(buffer, piece, MARKING_STYLE.line, s.colour)
       lines++
@@ -383,10 +404,11 @@ function atPoints (points, unit, find, ground, decks) {
  * colours, index, triangles }), ground markings at height 0 and deck markings on their
  * decks. `base`, with terrain, gives the base of every vertex of a segment (as for the
  * road bodies); `level`, with terrain, puts ground markings on the level roads (as for
- * the ribbons, segments.js), with a pull per vertex in `ground.pulls`.
+ * the ribbons, segments.js), with a pull per vertex in `ground.pulls`; `joints` cuts them where
+ * the roads are cut.
  */
-export function markingGeometry (segments, points, unit, base = null, level = null) {
-  const stretches = markedStretches(segments, unit, base, level)
+export function markingGeometry (segments, points, unit, base = null, level = null, joints = null) {
+  const stretches = markedStretches(segments, unit, base, level, joints)
   const ground = newBuffer(Boolean(level))
   const decks = newBuffer()
   const lines = linesAlong(stretches, ground, decks)
