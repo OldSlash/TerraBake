@@ -57,20 +57,63 @@ export class ReliefGrid {
     this.ready = ready
     this.texture = { value: null }
     this.uv = { value: new THREE.Vector4() }
+    this.kept = null
+  }
+
+  /** From now on its picture is made once and stays on the card until `leave`, for every look. */
+  keep () {
+    this.kept = { map: null, lent: false }
+    return this
+  }
+
+  /** Its picture with other bytes for every node of the ground, for a look that does not read which way
+   * the ground faces: `enable` writes its own over them. Null where it has another size or is not kept. */
+  lend (pixels, w, h) {
+    const there = this.kept?.map?.image
+    if (!this.kept || (there && (there.width !== w || there.height !== h))) return null
+    this.texture.value = null
+    this.kept.lent = true
+    return this.#put(pixels, w, h)
+  }
+
+  // The one picture with these bytes: written over on the card, not made anew.
+  #put (data, width, height) {
+    const map = this.kept?.map ?? new THREE.DataTexture(null, width, height)
+    map.image = { data, width, height }
+    map.minFilter = map.magFilter = THREE.LinearFilter
+    map.onUpdate = null
+    map.needsUpdate = true
+    if (this.kept) this.kept.map = map
+    return map
+  }
+
+  leave () {
+    this.kept?.map?.dispose()
+    this.kept = this.texture.value = null
   }
 
   enable (enabled) {
     if (enabled === Boolean(this.texture.value)) return
     if (!enabled) {
-      this.texture.value.dispose()
+      if (!this.kept) this.texture.value.dispose()
       this.texture.value = null
+      return
+    }
+    if (this.kept?.map && !this.kept.lent) {
+      this.texture.value = this.kept.map
       return
     }
     const { pixels, w, h, uv } = this.ready ?? reliefPixels(this.surface)
     this.uv.value.set(...uv)
-    const map = this.texture.value = new THREE.DataTexture(pixels, w, h)
-    map.minFilter = map.magFilter = THREE.LinearFilter
-    map.needsUpdate = true
+    if (this.kept) {
+      const { width = w, height = h } = this.kept.map?.image ?? {}
+      if (width !== w || height !== h) {
+        this.kept.map.dispose()
+        this.kept.map = null
+      }
+      this.kept.lent = false
+    }
+    this.texture.value = this.#put(pixels, w, h)
   }
 }
 

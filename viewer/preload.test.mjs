@@ -19,6 +19,13 @@ function graph (start) {
   return [...seen]
 }
 
+test('a thread asks for every module of its steps at once, and for no other', () => {
+  const text = read('prepare-worker.js').match(/const FILES = (\[[\s\S]*?\n\])/)[1]
+  const files = new Function(`return ${text}`)()
+  const looks = [...read('prepare.js').matchAll(/import\('\.\/([\w-]+\.js)'\)/g)].map(m => m[1]).filter(file => file !== 'water-flow.js')
+  assert.deepEqual([...files].sort(), graph(['prepare.js', ...looks]).sort())
+})
+
 test('index.html asks for every module of the page and of a look at once, and for no other', () => {
   const page = read('index.html')
   const list = name => JSON.parse(page.match(new RegExp(`${name}(?: =|:) (\\[[^\\]]*\\])`))[1].replaceAll("'", '"'))

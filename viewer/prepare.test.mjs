@@ -1,10 +1,12 @@
+import { Flags } from './lists.js'
+import { readPacked, tableOf } from './columns.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { Pool } from './pool.js'
 import { STRIDE } from './visibility.js'
-import { FAR, handOver, pass, receive, lookNeeds, packLayer, planSteps, unpackLayer } from './prepare.js'
-import { openCity, readCity } from './reader.js'
+import { FAR, StepRunner, handOver, pass, receive, lookNeeds, packInts, packLayer, planSteps, unpackLayer } from './prepare.js'
+import { openCity, readCity, readCityGroups } from './reader.js'
 import { openTerrain } from './terrain.js'
 import { fileOrigin } from './tiles.js'
 
@@ -33,9 +35,12 @@ async function results (buffer, workers, look, ground = null) {
   return Object.fromEntries(names.map(name => [name, held.get(name)]))
 }
 
+// a layer with its columns as the reader gives them, a list or a value a row
+const spelt = layer => ({ ...layer, ...Object.fromEntries(['partOffsets', 'vertexOffsets', 'x', 'y'].map(key => [key, Float64Array.from(layer[key])])), columns: Object.fromEntries(Object.entries(layer.columns).map(([name, column]) => [name, column instanceof Flags ? Array.from(column, Boolean) : [...column]])) })
+
 test('a layer packed for another thread comes back the same', async () => {
   for (const name of ['green', 'infrastructure']) {
-    for (const layer of (await readCity(golden(name))).layers) assert.deepEqual(unpackLayer(structuredClone(packLayer(layer))), layer)
+    for (const layer of (await readCity(golden(name))).layers) assert.deepEqual(spelt(unpackLayer(structuredClone(packLayer(layer)))), layer)
   }
 })
 
@@ -97,11 +102,11 @@ test('the simpler level holds less and says how far it lies from the full one', 
 test('what many threads read goes as a Blob and comes back the same', async () => {
   const [layer] = (await readCity(golden('segments'))).layers.filter(l => l.name === 'segments')
   const packed = packLayer(layer)
-  const { sent, blocks } = pass({ 'layer:segments': packed, 'natural/noise': Uint8Array.of(1, 2) }, [])
+  const { sent, blocks } = pass({ 'layer:segments': structuredClone(packed), 'natural/noise': Uint8Array.of(1, 2) }, [])
   assert.ok(sent['layer:segments'].blob instanceof Blob)
   assert.equal(blocks.length, 1)
   const back = await receive(structuredClone(sent))
-  assert.deepEqual(unpackLayer(back['layer:segments']), layer)
+  assert.deepEqual(spelt(unpackLayer(back['layer:segments'])), layer)
   assert.deepEqual(back['natural/noise'], Uint8Array.of(1, 2))
 })
 
@@ -142,6 +147,34 @@ test('without workers that start, the steps are run on the page', async () => {
   }
 })
 
+test('what is still waited for, or read by a step to come, is not let go of', async () => {
+  const buffer = golden('buildings')
+  // threads that never answer: what is there is put there by hand
+  globalThis.Worker = class { postMessage () {} terminate () {} }
+  const pool = new Pool({ count: 2, here: false })
+  try {
+    const held = pool.open(taskOf(buffer, 3), { 'city:0': buffer })
+    const parts = held.plan.steps.get(held.plan.giver.get('model/roofs')).after
+    assert.ok(parts.length > 1)
+    let came = false
+    const wanted = held.want(['model/roofs', 'natural/noise']).then(() => { came = true })
+    for (const name of [...parts, 'natural/noise', 'plain/trees']) held.results.set(name, { triangles: 0 })
+    held.release(() => false)
+    for (const name of [...parts, 'natural/noise']) assert.ok(held.has(name), name)
+    assert.ok(!held.has('plain/trees'))
+    held.wanted.clear()
+    held.take('model/roofs', { 'model/roofs': { triangles: 0 } }, 1)
+    await wanted
+    assert.ok(came)
+    // nobody waits any more
+    held.release(() => false)
+    assert.equal(held.results.size, 0)
+  } finally {
+    pool.close()
+    delete globalThis.Worker
+  }
+})
+
 test('a step that fails is told to all who wait, and to who asks later', async () => {
   const buffer = golden('green')
   const broken = buffer.slice(0)
@@ -167,5 +200,60 @@ test('every step names all that it reads, at both levels and in every look', asy
     const runner = new StepRunner(task)
     runner.give(Object.fromEntries(step.after.map(read => [read, structuredClone(held.get(read))])))
     await runner.run(name)
+  }
+})
+
+test('row groups read straight into typed arrays are what the reader gives', async () => {
+  for (const name of ['green', 'infrastructure', 'segments', 'full']) {
+    const city = openCity(golden(name))
+    const table = tableOf(city)
+    city.groups.forEach((_, n) => assert.ok(readPacked(city.buffer, table, n, n + 1, packInts), `${name}: row group ${n}`))
+    const [own, given] = [readPacked(city.buffer, table, 0, city.groups.length, packInts), (await readCityGroups(city)).map(packLayer)]
+    assert.deepEqual(own, given)
+  }
+})
+
+test('a map given the layers and the ground of the one before it comes out the same, with less done', async () => {
+  const buffer = golden('full')
+  const ground = golden('full', 'terrain')
+  const look = { style: 'model', markings: true }
+  const files = { 'city:0': buffer, 'terrain:0': ground }
+  const opened = async (task, given) => {
+    const held = new Pool({ here: true }).open({ ...taskOf(buffer, 2, ground), ...task }, { ...files, ...given })
+    const names = lookNeeds(held.plan, look)
+    await held.want(names)
+    return { held, all: Object.fromEntries(names.map(name => [name, held.get(name)])) }
+  }
+  const alone = await opened({}, {})
+  const flat = new Pool({ here: true }).open(taskOf(buffer, 2), { 'city:0': buffer })
+  await flat.want(lookNeeds(flat.plan, look))
+  const layers = flat.shared(name => /^layer:|^fitted$/.test(name))
+  assert.ok(layers.fitted && layers['layer:segments'] && !Object.keys(layers).some(name => /^raw/.test(name)))
+  // what one step alone reads is never handed on: it may have gone to a thread for good
+  assert.deepEqual(flat.shared(name => /^(houses\/large|fitted\/part)/.test(name)), {})
+  const given = { ...layers, ...alone.held.shared(name => /^(surface|heights|model\/(terrain|rock|covers|crowns))$/.test(name)) }
+  const again = await opened({ fitted: true }, structuredClone(given))
+  assert.deepEqual(again.all, alone.all)
+  assert.ok(!Object.keys(again.held.times).some(name => /^(raw|layer|blocks|ground|fitted$|model\/crowns)/.test(name)))
+  assert.ok('fitted/cuts' in again.held.times)
+})
+
+test('every step runs in a thread that holds nothing but what the step names', async () => {
+  const [buffer, ground] = [golden('full'), golden('full', 'terrain')]
+  for (const light of [false, true]) {
+    const task = { ...taskOf(buffer, 4, ground), nodes: 200000, light }
+    const { steps } = planSteps(task)
+    const results = new Map(Object.entries({ 'city:0': buffer, 'terrain:0': ground }))
+    const left = new Set(steps.values())
+    while (left.size) {
+      const ready = [...left].filter(step => step.after.every(name => results.has(name)))
+      assert.ok(ready.length, 'a step reads what none gives')
+      for (const step of ready) {
+        left.delete(step)
+        const runner = new StepRunner(task)
+        runner.give(structuredClone(Object.fromEntries(step.after.map(name => [name, results.get(name)]))))
+        for (const [name, value] of Object.entries(await runner.run(step.name))) results.set(name, value)
+      }
+    }
   }
 })

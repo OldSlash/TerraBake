@@ -32,12 +32,58 @@ export function toTexels (centre, way, texel) {
   return centre.addScaledVector(across, Math.round(a / texel) * texel - a).addScaledVector(along, Math.round(b / texel) * texel - b)
 }
 
-/** The target of a sun's shadow map, as three.js would make it for PCFShadowMap, but for its
- * colours, which nobody reads: one byte a texel in place of four. */
+/** The target of a sun's shadow map, as three.js would make it for PCFShadowMap. Its colours nobody
+ * reads: `takeMap` lets go of them. */
 export function shadowTarget ({ mapSize: { x, y } }) {
   const target = new THREE.WebGLRenderTarget(x, y, { format: THREE.RedFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })
   target.depthTexture = new THREE.DepthTexture(x, y, THREE.UnsignedIntType)
   Object.assign(target.depthTexture, { format: THREE.DepthFormat, compareFunction: THREE.LessEqualCompare, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })
+  return target
+}
+
+// The shadow maps no light uses at the moment. They are the largest things on the graphics card, so each
+// is made once, when it is first drawn into, and stays for as long as the map is open: the light of
+// another look takes it over, and in a look without shadows it lies there for the next.
+const spare = new WeakMap() // renderer -> targets
+
+/** Gives a sun its shadow map, one that is left over or a new one. */
+export function takeMap (renderer, shadow) {
+  if (shadow.map) return
+  const left = spare.get(renderer) ?? []
+  const k = left.findIndex(({ width, height }) => width === shadow.mapSize.x && height === shadow.mapSize.y)
+  shadow.map = k < 0 ? depthAlone(renderer, shadowTarget(shadow)) : left.splice(k, 1)[0]
+}
+
+/** Takes it away again. */
+export function giveMap (renderer, shadow) {
+  if (!shadow.map) return
+  if (!spare.has(renderer)) spare.set(renderer, [])
+  spare.get(renderer).push(shadow.map)
+  shadow.map = null
+}
+
+/** Lets go of the little maps left over from trying out a look (`TRIAL`); whether there was one. */
+export function dropMaps (renderer) {
+  const left = spare.get(renderer) ?? []
+  const stay = left.filter(({ width }) => width > TRIAL)
+  if (stay.length === left.length) return false
+  for (const target of left) {
+    if (stay.includes(target)) continue
+    target.depthTexture.dispose()
+    target.dispose()
+  }
+  spare.set(renderer, stay)
+  return true
+}
+
+// Without the part for the colours, which three.js always makes: a byte for every texel.
+function depthAlone (renderer, target) {
+  renderer.initRenderTarget(target)
+  const gl = renderer.getContext()
+  renderer.state.bindFramebuffer(gl.FRAMEBUFFER, renderer.properties.get(target).__webglFramebuffer)
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0)
+  gl.deleteTexture(renderer.properties.get(target.texture).__webglTexture)
+  renderer.state.bindFramebuffer(gl.FRAMEBUFFER, null)
   return target
 }
 
@@ -62,6 +108,8 @@ export function wholeOf (map) {
  * one is clearly sharper. */
 export const atMost = (want, whole) => (whole && whole.range > 0 && want.range >= WHOLE * whole.range ? whole : want)
 export const WHOLE = 0.6
+/** The texels of a shadow map that is made for the sake of its shaders. */
+export const TRIAL = 16
 
 export class CityLighting {
   constructor (scene, renderer, shadowSize = 4096) {
@@ -76,9 +124,16 @@ export class CityLighting {
     sun.shadow.bias = -0.00009
     sun.shadow.normalBias = 0.26
     sun.shadow.radius = 1.4
+    this.size = size
     this.receivers = []
     this.range = 0
     this.updates = 0
+  }
+
+  /** Shadow maps of a few texels, for a map that is only tried out; `small` false: the real ones. */
+  tryOut (small) {
+    const size = small ? TRIAL : this.size
+    this.sun.shadow.mapSize.set(size, size)
   }
 
   // Ground and roads are unlit layers. Draw only the shadow on top of them,
@@ -103,7 +158,6 @@ export class CityLighting {
       map.group.add(receiver)
     }
     this.sun.castShadow = true
-    this.sun.shadow.map ??= shadowTarget(this.sun.shadow)
     Object.assign(this.renderer.shadowMap, { enabled: true, type: THREE.PCFShadowMap, autoUpdate: false })
     this.invalidate()
   }
@@ -116,8 +170,7 @@ export class CityLighting {
     this.receivers[0]?.material.dispose()
     this.receivers.length = 0
     this.sun.castShadow = false
-    this.sun.shadow.dispose()
-    this.sun.shadow.map = null
+    giveMap(this.renderer, this.sun.shadow)
     this.renderer.shadowMap.enabled = false
     this.renderer.shadowMap.needsUpdate = false
   }
@@ -148,6 +201,7 @@ export class CityLighting {
     this.fog.far = distance * 2.58 + 400
     const { sun } = this
     if (!visible || !sun.castShadow) return
+    takeMap(this.renderer, sun.shadow)
     const { range, x, z } = atMost({ range: shadowRange(distance, this.range), x: target.x, z: target.z }, this.whole)
     target = middle.set(x, target.y, z)
     if (this.range === range && sun.target.position.distanceTo(target) < range / 4) return

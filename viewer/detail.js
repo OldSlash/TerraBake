@@ -70,7 +70,12 @@ export class Levels {
 }
 
 /** The distance from a point to the farthest one of a box { min, max }. */
-export const farthest = ({ min, max }, { x, y, z }) => Math.hypot(Math.max(x - min.x, max.x - x), Math.max(y - min.y, max.y - y), Math.max(z - min.z, max.z - z))
+export function farthest ({ min, max }, { x, y, z }) {
+  const dx = Math.max(x - min.x, max.x - x)
+  const dy = Math.max(y - min.y, max.y - y)
+  const dz = Math.max(z - min.z, max.z - z)
+  return Math.sqrt(dx * dx + dy * dy + dz * dz)
+}
 
 /** The distance of a point from a box [low x, y, z, high x, y, z]. */
 export const boxDistance = ({ x, y, z }, [x0, y0, z0, x1, y1, z1]) => Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(y0 - y, 0, y - y1), Math.max(z0 - z, 0, z - z1))

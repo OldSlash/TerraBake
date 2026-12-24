@@ -10,6 +10,8 @@
 // `first_point` (i0, j0), at i0 * cell_m, j0 * cell_m, and the ground mesh starts there too,
 // so its points lie at whole multiples of the step from that corner.
 
+import { listOf } from './lists.js'
+import { weld } from './weld.js'
 import { Grow, Kept } from './grow.js'
 import { edgeStates, miters } from './segments.js'
 import { anchorPoints } from './terrain.js'
@@ -132,7 +134,9 @@ export class Ground {
   /** The height of the terrain file's surface at a point: bilinear in its grid, clamped
    * at its edges. Level roads take this height, not the drawn ground's. */
   surfaceAt (x, y) {
-    const { heights, pointsX, pointsY } = this.grid
+    // `low`: what is left out of every height, so that they fit into half the room (prepare.js `packInts`)
+    // `squares`: of a grid cut to where it is read (`cutGrid`) where its squares begin
+    const { heights, low = 0, pointsX, pointsY, squares = null, wide = 0 } = this.grid
     const gx = Math.max(0, Math.min((x - this.x0) / this.cell, pointsX - 1))
     const gy = Math.max(0, Math.min((y - this.y0) / this.cell, pointsY - 1))
     const i0 = Math.max(0, Math.min(Math.floor(gx), pointsX - 2))
@@ -142,10 +146,15 @@ export class Ground {
     const fx = gx - i0
     const fy = gy - j0
     const { unit } = this
-    const a = j0 * pointsX
-    const b = j1 * pointsX
-    const south = heights[a + i0] * unit * (1 - fx) + heights[a + i1] * unit * fx
-    const north = heights[b + i0] * unit * (1 - fx) + heights[b + i1] * unit * fx
+    let [sw, se, nw, ne] = [j0 * pointsX + i0, j0 * pointsX + i1, j1 * pointsX + i0, j1 * pointsX + i1]
+    if (squares) {
+      sw = placeIn(squares, wide, i0, j0)
+      se = placeIn(squares, wide, i1, j0)
+      nw = placeIn(squares, wide, i0, j1)
+      ne = placeIn(squares, wide, i1, j1)
+    }
+    const south = (heights[sw] + low) * unit * (1 - fx) + (heights[se] + low) * unit * fx
+    const north = (heights[nw] + low) * unit * (1 - fx) + (heights[ne] + low) * unit * fx
     return south * (1 - fy) + north * fy
   }
 
@@ -640,21 +649,26 @@ export function cutToGround (packed, ground, shaded = true, from = 0, to = packe
       corners[2 * k] = packed.positions[3 * v]
       corners[2 * k + 1] = -packed.positions[3 * v + 2]
     }
-    const i0 = Math.max(0, Math.min(lastI, Math.floor((Math.min(corners[0], corners[2], corners[4]) - x0) / s)))
-    const i1 = Math.max(0, Math.min(lastI, Math.floor((Math.max(corners[0], corners[2], corners[4]) - x0) / s)))
-    const j0 = Math.max(0, Math.min(lastJ, Math.floor((Math.min(corners[1], corners[3], corners[5]) - y0) / s)))
-    const j1 = Math.max(0, Math.min(lastJ, Math.floor((Math.max(corners[1], corners[3], corners[5]) - y0) / s)))
+    const xLow = Math.min(corners[0], corners[2], corners[4])
+    const xHigh = Math.max(corners[0], corners[2], corners[4])
+    const yLow = Math.min(corners[1], corners[3], corners[5])
+    const yHigh = Math.max(corners[1], corners[3], corners[5])
+    const i0 = Math.max(0, Math.min(lastI, Math.floor((xLow - x0) / s)))
+    const i1 = Math.max(0, Math.min(lastI, Math.floor((xHigh - x0) / s)))
+    const j0 = Math.max(0, Math.min(lastJ, Math.floor((yLow - y0) / s)))
+    const j1 = Math.max(0, Math.min(lastJ, Math.floor((yHigh - y0) / s)))
     for (let j = j0; j <= j1; j++) {
       for (let i = i0; i <= i1; i++) {
         let n = 3
         for (let k = 0; k < 6; k++) piece[k] = corners[k]
-        // the square's sides; at the mesh's edges the side is left open, so nothing is lost
+        // the square's sides; at the mesh's edges the side is left open, so nothing is lost. A side that the
+        // whole triangle lies within cuts nothing, and most triangles lie in one square
         const west = x0 + i * s
         const south = y0 + j * s
-        if (i > 0) n = cut(n, 1, 0, -west)
-        if (i < lastI) n = cut(n, -1, 0, west + s)
-        if (j > 0) n = cut(n, 0, 1, -south)
-        if (j < lastJ) n = cut(n, 0, -1, south + s)
+        if (i > 0 && !(xLow - west >= 0)) n = cut(n, 1, 0, -west)
+        if (i < lastI && !(-xHigh + (west + s) >= 0)) n = cut(n, -1, 0, west + s)
+        if (j > 0 && !(yLow - south >= 0)) n = cut(n, 0, 1, -south)
+        if (j < lastJ && !(-yHigh + (south + s) >= 0)) n = cut(n, 0, -1, south + s)
         if (n < 3) continue
         // the diagonal x - west = y - south splits the square into its two ground triangles
         for (let sign = 1; sign >= -1; sign -= 2) {
@@ -704,7 +718,65 @@ export function cutToGround (packed, ground, shaded = true, from = 0, to = packe
     nodes.clear()
   }
   const triangles = index.length / 3
-  return { positions: positions.take(), colours: colours.take(), index: index.take(), cls: cls.take(), triangles }
+  return weld({ positions: positions.take(), colours: colours.take(), index: index.take(), cls: cls.take(), triangles })
+}
+
+// Where a point of such a grid lies in its heights.
+function placeIn (squares, wide, i, j) {
+  const at = squares[Math.floor(j / SQUARE) * wide + Math.floor(i / SQUARE)]
+  if (at < 0) throw new Error(`the terrain at ${i}, ${j} was not given to this part of the roads`)
+  return at + j % SQUARE * SQUARE + i % SQUARE
+}
+// A grid cut to where it is read holds squares of so many points each way (a power of two).
+const SQUARE = 32
+const REACH = SQUARE / 2 + 3
+/** The part of a ground's grid that the lines of a road or rail layer are laid by, as a grid for
+ * `Ground.of`: the squares of it under its lines and under the anchors its file holds beyond its cut
+ * ends, one after another in `heights`, and in `squares` where each begins, -1 for one that is left out. */
+export function cutGrid (ground, layer, unit) {
+  const { heights, low = 0, pointsX, pointsY } = ground.grid
+  const wide = Math.ceil(pointsX / SQUARE)
+  const squares = new Int32Array(wide * Math.ceil(pointsY / SQUARE)).fill(-1)
+  let count = 0
+  const scale = unit / ground.cell
+  const [left, top] = [ground.x0 / ground.cell, ground.y0 / ground.cell]
+  const place = (v, points) => Math.floor(Math.max(0, Math.min(v, points - 1)) / SQUARE)
+  // while a place lies between these, the squares around it are those marked last
+  let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity]
+  // The squares around a place, as far as half a square and some points: of an edge no longer than a square
+  // every point lies as near to one of its ends.
+  const see = (x, y) => {
+    const [gx, gy] = [x * scale - left, y * scale - top]
+    if (gx >= x0 && gx < x1 && gy >= y0 && gy < y1) return
+    const [i0, i1, j0, j1] = [place(gx - REACH, pointsX), place(gx + REACH, pointsX), place(gy - REACH, pointsY), place(gy + REACH, pointsY)]
+    x0 = Math.max(i0 * SQUARE + REACH, i1 * SQUARE - REACH)
+    x1 = Math.min(i0 * SQUARE + SQUARE + REACH, i1 * SQUARE + SQUARE - REACH)
+    y0 = Math.max(j0 * SQUARE + REACH, j1 * SQUARE - REACH)
+    y1 = Math.min(j0 * SQUARE + SQUARE + REACH, j1 * SQUARE + SQUARE - REACH)
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (squares[j * wide + i] < 0) squares[j * wide + i] = SQUARE * SQUARE * count++
+  }
+  const long = SQUARE / scale
+  const { x, y, roles, vertexOffsets } = layer
+  for (let v = 0; v < x.length; v++) see(x[v], y[v])
+  for (let p = 0; p < roles.length; p++) {
+    const [a, b] = [vertexOffsets[p], vertexOffsets[p + 1] - 1]
+    for (let v = a; v < b; v++) {
+      const dx = x[v + 1] - x[v]
+      const dy = y[v + 1] - y[v]
+      if (dx < long && dx > -long && dy < long && dy > -long) continue
+      const pieces = Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / long)
+      for (let k = 1; k < pieces; k++) see(x[v] + dx * k / pieces, y[v] + dy * k / pieces)
+    }
+    if (layer.anchorStart?.[p]) see(x[a] + layer.anchorStart[p][1], y[a] + layer.anchorStart[p][2])
+    if (layer.anchorEnd?.[p]) see(x[b] + layer.anchorEnd[p][1], y[b] + layer.anchorEnd[p][2])
+  }
+  const out = new heights.constructor(SQUARE * SQUARE * count)
+  squares.forEach((at, s) => {
+    if (at < 0) return
+    const [i0, j0] = [s % wide * SQUARE, Math.floor(s / wide) * SQUARE]
+    for (let j = j0; j < Math.min(j0 + SQUARE, pointsY); j++) out.set(heights.subarray(j * pointsX + i0, j * pointsX + Math.min(i0 + SQUARE, pointsX)), at + (j - j0) * SQUARE)
+  })
+  return { heights: out, low, squares, wide }
 }
 
 /** Every vertex lifted by the ground's height under it (walls standing on the ground). */
@@ -777,7 +849,7 @@ export function groundAnchors (count, height, tunnel) {
 export function segmentBases (layer, f, unit, ground) {
   const v0 = layer.vertexOffsets[layer.partOffsets[f]]
   const n = layer.vertexOffsets[layer.partOffsets[f + 1]] - v0
-  const zs = layer.columns.zs ? layer.columns.zs[f] : null
+  const zs = layer.columns.zs ? listOf(layer.columns.zs, f) : null
   const flat = !zs || zs.length !== n
   const edges = edgeStates(layer, f)
   const anchorless = Boolean(layer.anchorless && layer.anchorless[f])

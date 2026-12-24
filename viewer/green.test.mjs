@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { readCity } from './reader.js'
-import { greenGeometry, placeTrees, ribbonClearance, polygonClearance, treeCandidate, mix32, FOREST_COLOUR, PARK_COLOUR } from './green.js'
+import { Standing, greenGeometry, placeTrees, ribbonClearance, polygonClearance, treeCandidate, mix32, FOREST_COLOUR, PARK_COLOUR } from './green.js'
 import { ribbonPieces } from './segments.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -175,4 +175,23 @@ test('the pinned candidates hold with a scene origin other than (0, 0)', () => {
     const found = moved.find(t => t.i === i && t.j === j)
     if (found) assert.deepEqual([found.x + origin[0], found.y + origin[1]], [x, y])
   }
+})
+
+test('trees that stand in squares are struck out as the clearances would leave them out', () => {
+  const layer = forests([[[0, 0], [9000, 0], [9000, 7000], [0, 7000]]])
+  const trees = placeTrees(layer, [0], 90)
+  const houses = forests(Array.from({ length: 60 }, (_, k) => { const [x, y] = [(k * 1973) % 9000 - 300, (k * 3571) % 7000 - 200]; return [[x, y], [x + 420, y + 60], [x + 380, y + 500], [x - 20, y + 300]] }))
+  const roads = Float64Array.from(Array.from({ length: 40 }, (_, k) => [(k * 2741) % 9000, (k * 1229) % 7000, (k * 4513) % 9000, (k * 3331) % 7000, 20 + k]).flat())
+  const [inside, on] = [polygonClearance(houses, all(houses)), ribbonClearance(roads)]
+  for (const cell of [250, 1000, 20000]) {
+    const standing = new Standing(trees, cell)
+    standing.clearPolygons(houses, all(houses))
+    standing.clearRibbons(roads)
+    const left = standing.left()
+    assert.ok(left.length > 1000 && left.length < trees.length - 1000)
+    assert.deepEqual(left, trees.filter(({ x, y }) => !inside(x, y) && !on(x, y)))
+  }
+  assert.ok(new Standing(trees).beside(houses, 5))
+  assert.ok(!new Standing(trees).beside(forests([[[20000, 0], [21000, 0], [21000, 900]]]), 0, 600))
+  assert.deepEqual(new Standing([]).left(), [])
 })

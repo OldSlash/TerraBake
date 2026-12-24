@@ -5,6 +5,7 @@
 // reach the ground's crown texture stands in for them. A tree's place, height and tone come
 // from integer hashes of its grid cell, so a forest is the same every time it is built.
 import * as THREE from './vendor/three/three.module.js'
+import { freeWhenSent } from './free.js'
 import { mix32 } from './green.js'
 import { CELL_M, patch } from './natural.js'
 import { COMMON_GLSL, SHADOWS_GLSL } from './natural-materials.js'
@@ -20,11 +21,14 @@ const CROSS_M = 50
 // How far the middle of a picture bulges toward the eye, of half its width, so that where two crowns
 // grow into one another each keeps its side, as round ones do.
 const BULGE = 0.35
-const CAPACITY = 220000
+// how many trees of a shape are drawn at most: as models, and as pictures
+const CAPACITY = [24000, 220000]
+const LEAST = 64
 
 /** Which shapes the trees of a square are drawn in whose nearest and farthest places are so many metres
  * from the eye: models (0), pictures (1), or both while some change from one to the other. */
-export const shapesAt = (nearest, last) => [...(nearest < FULL_M ? [0] : []), ...(last > FULL_M - CROSS_M ? [1] : [])]
+export const shapesAt = (nearest, last) => SHAPES[Number(nearest < FULL_M) + 2 * Number(last > FULL_M - CROSS_M)]
+const SHAPES = [[], [0], [1], [0, 1]]
 /** How much of a tree so far away is the model and how much the picture: { model, picture }, 0 to 1; one
  * of the two is always whole. */
 export const sharesAt = far => ({ model: 1 - smooth(FULL_M - CROSS_M / 2, FULL_M, far), picture: smooth(FULL_M - CROSS_M, FULL_M - CROSS_M / 2, far) })
@@ -301,6 +305,15 @@ function geometryOf (data) {
   return geometry
 }
 
+// The places and kinds of so many trees, those there were first.
+function makeRoom (geometry, room, places = null, kinds = null) {
+  const [place, kind] = [new Float32Array(4 * room), new Uint8Array(4 * room)]
+  if (places) place.set(places)
+  if (kinds) kind.set(kinds)
+  geometry.setAttribute('place', new THREE.InstancedBufferAttribute(place, 4).setUsage(THREE.DynamicDrawUsage))
+  geometry.setAttribute('kind', new THREE.InstancedBufferAttribute(kind, 4, true).setUsage(THREE.DynamicDrawUsage))
+}
+
 /** The textures of foliage and the sheet of pictures, made once for a look, of its ready
  * `leaves` if it has them. The renderer is left as it was found. */
 export function foliageOf (look) {
@@ -313,7 +326,7 @@ export function foliageOf (look) {
     map.generateMipmaps = true
     map.anisotropy = look.maxAnisotropy
     map.needsUpdate = true
-    return map
+    return freeWhenSent(map)
   })
   const { renderer } = look
   const [across, down] = [2 * TURNS * PICTURE, HEIGHTS * PICTURE]
@@ -553,33 +566,46 @@ void main() {
 // a picture: its four corners, and its middle, which bulges
 const CARD = { position: [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0, 0, 0, 1], normal: new Array(5).fill([0, 0, 1]).flat(), leaf: new Array(15).fill(0), index: [0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4] }
 
+let shaped = null // the two models and how much of their pictures they fill, the same for every map
+
 /** The trees around the camera, as four instanced meshes in `group`. */
 export class NaturalTrees {
   constructor (site, trees) {
     this.trees = trees
-    this.cells = new Map()
+    // the squares of the map in rows from its south-west corner: their trees, worked out when first
+    // needed, and the places of the mapped ones. A frame asks for thousands, so by a number and not a name.
+    const [west, south, east, north] = trees.extent
+    this.grid = { i: Math.floor(west / CELL_M), j: Math.floor(south / CELL_M) }
+    this.grid.w = Math.max(1, Math.floor(east / CELL_M) - this.grid.i + 1)
+    this.grid.h = Math.max(1, Math.floor(north / CELL_M) - this.grid.j + 1)
+    this.cells = new Array(this.grid.w * this.grid.h).fill(null)
     this.mapped = new Map()
+    this.isMapped = new Uint8Array(this.cells.length)
     for (const [x, y] of trees.mapped || []) {
-      const key = `${Math.floor(x / CELL_M)},${Math.floor(y / CELL_M)}`
-      if (!this.mapped.has(key)) this.mapped.set(key, [])
-      this.mapped.get(key).push([x, y])
+      const [i, j] = [Math.floor(x / CELL_M) - this.grid.i, Math.floor(y / CELL_M) - this.grid.j]
+      if (i < 0 || j < 0 || i >= this.grid.w || j >= this.grid.h) continue
+      const k = j * this.grid.w + i
+      if (!this.mapped.has(k)) this.mapped.set(k, [])
+      this.mapped.get(k).push([x, y])
+      this.isMapped[k] = 1
     }
+    this.chosen = [] // used again by every frame
+    this.drawn = null // the squares and shapes drawn last, a number each
     this.reach = { value: new THREE.Vector4() }
     this.mappedReach = { value: 0 }
     this.group = new THREE.Group()
     this.count = 0
     this.matrix = new THREE.Matrix4()
-    this.signature = null
     this.floor = site.uniforms.uReach
     const { leaves, sheet } = foliageOf(site.look)
-    const models = [conifer(), broadleaf()]
-    const made = models.map((data, k) => pictured(data, HALF[k]))
+    shaped ??= (models => ({ models, made: models.map((data, k) => pictured(data, HALF[k])) }))([conifer(), broadleaf()])
+    const { models, made } = shaped
     this.meshes = ['conifer', 'coniferPicture', 'broadleaf', 'broadleafPicture'].map((name, k) => {
       const far = k % 2
       const geometry = geometryOf(far ? CARD : models[k >> 1])
-      const room = far ? CAPACITY : 24000
-      geometry.setAttribute('place', new THREE.InstancedBufferAttribute(new Float32Array(4 * room), 4).setUsage(THREE.DynamicDrawUsage))
-      geometry.setAttribute('kind', new THREE.InstancedBufferAttribute(new Uint8Array(4 * room), 4, true).setUsage(THREE.DynamicDrawUsage))
+      // for the trees there are, where that is known; more is made when more are to be drawn
+      const room = Math.min(CAPACITY[far], Math.max(LEAST, trees.most ?? Infinity))
+      makeRoom(geometry, room)
       geometry.instanceCount = 0
       const uniforms = { uStand: this.reach, uMapped: this.mappedReach, uSun: { value: site.sun }, ...(far ? { uSheet: { value: sheet.texture } } : { uLeaf: { value: leaves[k >> 1] } }) }
       const defines = { ...(k < 2 ? { CONIFER: 1 } : {}), ...(far ? { PICTURE: 1 } : {}), ...(site.high ? { HIGH: 1 } : {}) }
@@ -606,12 +632,12 @@ export class NaturalTrees {
     })
   }
 
-  cell (i, j) {
-    const key = `${i},${j}`
-    let cell = this.cells.get(key)
+  // Square (i, j), whose number is k.
+  cell (i, j, k) {
+    let cell = this.cells[k]
     if (cell) return cell
     const { stands, holds, mapped, ...rest } = this.trees
-    const kinds = squareTrees(i, j, { ...rest, stands: stands && holds(i, j) ? stands : null, mapped: this.mapped.get(key) || [] })
+    const kinds = squareTrees(i, j, { ...rest, stands: stands && holds(i, j) ? stands : null, mapped: this.mapped.get(k) || [] })
     let low = Infinity; let high = -Infinity
     for (const { places } of kinds) {
       for (let k = 1; k < places.length; k += 4) {
@@ -620,8 +646,18 @@ export class NaturalTrees {
       }
     }
     cell = { kinds, empty: low === Infinity, box: new THREE.Box3(new THREE.Vector3(i * CELL_M - 6, low, -(j + 1) * CELL_M - 6), new THREE.Vector3((i + 1) * CELL_M + 6, high, -j * CELL_M + 6)) }
-    this.cells.set(key, cell)
+    this.cells[k] = cell
     return cell
+  }
+
+  // Room for `n` trees in mesh k, twice as much as there was at least; what lies there stays.
+  grow (k, n) {
+    const { geometry, userData } = this.meshes[k]
+    const { place, kind } = geometry.attributes
+    userData.room = Math.min(CAPACITY[k % 2], Math.max(n, 2 * userData.room))
+    // the buffers on the card go with the attributes
+    geometry.dispose()
+    makeRoom(geometry, userData.room, place.array, kind.array)
   }
 
   /** Choose the cells the camera or a shadow map being drawn sees, nearest first. */
@@ -635,31 +671,42 @@ export class NaturalTrees {
     const far = Math.max(reach, this.mapped.size ? 6500 : 0)
     const i0 = Math.floor(Math.max(west, eye.x - far) / CELL_M); const i1 = Math.floor(Math.min(east, eye.x + far) / CELL_M)
     const j0 = Math.floor(Math.max(south, -eye.z - far) / CELL_M); const j1 = Math.floor(Math.min(north, -eye.z + far) / CELL_M)
-    const chosen = []
+    const { grid, chosen, isMapped } = this
+    let count = 0
     for (let j = j0; j <= j1; j++) {
+      const ez = Math.max(j * CELL_M + eye.z, -eye.z - (j + 1) * CELL_M, 0)
       for (let i = i0; i <= i1; i++) {
         const ex = Math.max(i * CELL_M - eye.x, eye.x - (i + 1) * CELL_M, 0)
-        const ez = Math.max(j * CELL_M + eye.z, -eye.z - (j + 1) * CELL_M, 0)
-        const flat = Math.hypot(ex, ez)
-        if (flat > (this.mapped.has(`${i},${j}`) ? far : reach)) continue
-        const cell = this.cell(i, j)
+        const flat = Math.sqrt(ex * ex + ez * ez)
+        const k = (j - grid.j) * grid.w + i - grid.i
+        if (flat > (isMapped[k] ? far : reach)) continue
+        const cell = this.cells[k] ?? this.cell(i, j, k)
         if (cell.empty) continue
-        const d = Math.hypot(flat, eye.y - Math.min(eye.y, cell.box.max.y))
+        const over = eye.y - Math.min(eye.y, cell.box.max.y)
+        const d = Math.sqrt(flat * flat + over * over)
         if (d > far || !(frustum.intersectsBox(cell.box) || (shadow && shadow.intersectsBox(cell.box)))) continue
-        chosen.push({ cell, d, shapes: shapesAt(d, farthest(cell.box, eye)) })
+        if (count === chosen.length) chosen.push({ cell: null, k: 0, d: 0, shapes: null })
+        const one = chosen[count++]
+        one.cell = cell
+        one.k = k
+        one.d = d
+        one.shapes = shapesAt(d, farthest(cell.box, eye))
       }
     }
-    chosen.sort((a, b) => a.d - b.d)
-    const signature = chosen.map(c => `${c.cell.box.min.x},${c.cell.box.min.z},${c.shapes}`).join(';')
-    if (signature === this.signature) return
-    this.signature = signature
+    const near = chosen.slice(0, count).sort((a, b) => a.d - b.d)
+    // the same as in the frame before: nothing to send
+    const { drawn } = this
+    const told = ({ k, shapes }) => 4 * k + SHAPES.indexOf(shapes)
+    if (drawn?.length === count && near.every((one, n) => drawn[n] === told(one))) return
+    this.drawn = Int32Array.from(near, told)
     const counts = [0, 0, 0, 0]
-    for (const { cell, shapes } of chosen) {
+    for (const { cell, shapes } of near) {
       cell.kinds.forEach(({ places, kinds }, species) => {
         const n = places.length / 4
         for (const shape of shapes) {
           const k = 2 * species + shape
-          if (counts[k] + n > this.meshes[k].userData.room) continue
+          if (counts[k] + n > CAPACITY[shape]) continue
+          if (counts[k] + n > this.meshes[k].userData.room) this.grow(k, counts[k] + n)
           const { attributes } = this.meshes[k].geometry
           attributes.place.array.set(places, 4 * counts[k])
           attributes.kind.array.set(kinds, 4 * counts[k])
@@ -692,6 +739,11 @@ export class NaturalTrees {
       mesh.geometry.dispose()
       mesh.material.dispose()
       mesh.customDepthMaterial.dispose()
+      for (const name of ['place', 'kind']) mesh.geometry.deleteAttribute(name)
     }
+    // whoever still knows of this forest does not hold its trees
+    this.cells = []
+    this.chosen = []
+    this.mapped.clear()
   }
 }

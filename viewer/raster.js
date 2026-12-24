@@ -27,6 +27,11 @@ export class Raster {
 
   get length () { return this.w * this.h }
 
+  /** The first cell of the rows of a band, and how many cells they have: what is only read there is
+   * held for them alone, cell k at k - `first`. */
+  get first () { return this.low * this.w }
+  get size () { return Math.max(0, this.high - this.low + 1) * this.w }
+
   /** The cell holding a point, or -1 outside the grid. */
   at (x, y) {
     const i = Math.floor((x - this.x0) / this.cell)
@@ -85,7 +90,7 @@ export class Raster {
 
   /** Every cell whose centre lies within `reach` metres of a straight piece of a line:
    * visit(cell, distance). Long pieces are cut so that their boxes stay small. `skip`:
-   * { plane, from }, no visit where the squared distance is from[plane[cell]] or more. */
+   * { plane, first, from }, no visit where the squared distance is from[plane[cell - first]] or more. */
   near (x1, y1, x2, y2, reach, visit, skip = null) {
     const { cell, w } = this
     if ((Math.max(y1, y2) + reach - this.y0) / cell < this.low || (Math.min(y1, y2) - reach - this.y0) / cell > this.high + 1) return
@@ -108,10 +113,31 @@ export class Raster {
           const ex = px - t * dx
           const ey = py - t * dy
           const d2 = ex * ex + ey * ey
-          if (d2 <= reach * reach && !(skip && d2 >= skip.from[skip.plane[j * w + i]])) visit(j * w + i, Math.sqrt(d2))
+          if (d2 <= reach * reach && !(skip && d2 >= skip.from[skip.plane[j * w + i - skip.first]])) visit(j * w + i, Math.sqrt(d2))
         }
       }
     }
+  }
+}
+
+/** Yes or no for each of `n` cells, eight to a byte. */
+export class Bits {
+  constructor (n) { this.words = new Uint32Array((n + 31) >>> 5) }
+
+  has (k) { return (this.words[k >>> 5] >>> (k & 31) & 1) === 1 }
+  clear (k) { this.words[k >>> 5] &= ~(1 << (k & 31)) }
+
+  /** The cells from `a` up to `b`, that one not among them, all yes or all no. */
+  fill (yes, a, b) {
+    const { words } = this
+    const put = (word, mask) => { words[word] = yes ? words[word] | mask : words[word] & ~mask }
+    if (b <= a) return
+    const [first, last] = [a >>> 5, (b - 1) >>> 5]
+    const [head, tail] = [-1 << (a & 31), -1 >>> (31 - ((b - 1) & 31))]
+    if (first === last) return put(first, head & tail)
+    put(first, head)
+    words.fill(yes ? 0xffffffff : 0, first + 1, last)
+    put(last, tail)
   }
 }
 
@@ -292,29 +318,30 @@ export const SHORE_WATER = 51
 export const SHORE_STEPS = 4
 
 /**
- * How far every cell lies from the nearest shore of the given water polygons: { wet, far }, 1 for a
- * cell that is water and the metres in fifths, 255 for more than `reach`, exact at the centres of the
+ * How far every cell lies from the nearest shore of the given water polygons: { wet, far, first } (the
+ * rows of a band alone, cell k at k - `first`), 1 for a cell that is water and the metres in fifths, 255 for more than `reach`, exact at the centres of the
  * cells; `shoreAt` reads them. Water polygons that touch share no shore, and the edges along the
  * map's own cut are none either. Of a band of a raster only its rows are worked out, and with
  * `matters` (Squares) only what lies in them.
  */
 export function shoreField (layer, unit, raster, extent, reach = SHORE_WATER, matters = null) {
-  const wet = new Uint8Array(raster.length)
   // of a band of the grid also the rows from which a shore reaches into it
   const around = Math.ceil((reach + 2 * raster.cell) / raster.cell)
   const wide = raster.band(raster.low - around, raster.high + around)
-  for (let f = 0; f < layer.featureCount; f++) if (!matters || matters.besideFeature(layer, f, unit, reach + 2 * raster.cell)) wide.scan(layer, f, unit, (a, b) => wet.fill(1, a, b))
-  const far = new Uint8Array(raster.length).fill(255)
+  const { first } = wide
+  const wet = new Uint8Array(wide.size)
+  for (let f = 0; f < layer.featureCount; f++) if (!matters || matters.besideFeature(layer, f, unit, reach + 2 * raster.cell)) wide.scan(layer, f, unit, (a, b) => wet.fill(1, a - first, b - first))
+  const far = new Uint8Array(wide.size).fill(255)
   const touch = (cell, d) => {
     const v = Math.min(255, Math.round(d * 5))
-    if (v < far[cell]) far[cell] = v
+    if (v < far[cell - first]) far[cell - first] = v
   }
   // a little over the squared distance from which a cell of that value is not lowered
-  const skip = { plane: far, from: Float64Array.from({ length: 256 }, (_, v) => (v === 255 ? Infinity : Math.max(0, (v - 0.5) / 5) ** 2 * (1 + 1e-9))) }
+  const skip = { plane: far, first, from: Float64Array.from({ length: 256 }, (_, v) => (v === 255 ? Infinity : Math.max(0, (v - 0.5) / 5) ** 2 * (1 + 1e-9))) }
   const [west, south, east, north] = extent
   const isWet = (x, y) => {
     const k = raster.at(x, y)
-    return k < 0 || wet[k] === 1
+    return k < 0 || wet[k - first] === 1
   }
   const off = raster.cell * 0.9
   for (let p = 0; p < layer.partOffsets[layer.featureCount]; p++) {
@@ -345,8 +372,8 @@ export function shoreField (layer, unit, raster, extent, reach = SHORE_WATER, ma
       }
     }
   }
-  return { wet, far }
+  return { wet, far, first }
 }
 
 /** How far cell k lies from the shore, as bytes: 0 for SHORE_LAND metres or more on land. */
-export const shoreAt = ({ wet, far }, k) => Math.max(0, Math.min(255, Math.round(((wet[k] ? far[k] : -far[k]) / 5 + SHORE_LAND) * SHORE_STEPS)))
+export const shoreAt = ({ wet, far, first }, k) => Math.max(0, Math.min(255, Math.round(((wet[k - first] ? far[k - first] : -far[k - first]) / 5 + SHORE_LAND) * SHORE_STEPS)))

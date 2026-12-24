@@ -2,6 +2,7 @@
 // hashes: the same on every machine. All are layers of one texture array, so that a surface
 // chooses its material without another sampler. Four bytes a texel: the slope of the
 // surface in x and y (128 is flat), how light it is, and its height.
+import { free } from './free.js'
 import { mix32 } from './green.js'
 
 export const SIZE = 512
@@ -15,6 +16,7 @@ const modulo = (i, n) => ((i % n) + n) % n
 // The hashes of a grid of cx by cy points, held while textures are made: every texel asks for
 // several.
 const grids = new Map()
+let planes = null // those of the layer that is made, two megabytes each
 function gridOf (cx, cy, seed) {
   const key = seed + 4096 * (cx + 4096 * cy)
   let grid = grids.get(key)
@@ -58,6 +60,7 @@ const wrapped = (i, n) => (i < 0 ? i + n : i >= n ? i - n : i)
 // The same noise at every texel of the tile, row by row.
 function roughPlane (cx, cy, octaves, seed, keep = 0.5) {
   const out = new Float64Array(SIZE * SIZE)
+  planes?.push(out)
   let total = 0
   let weight = 1
   const i0 = new Int32Array(SIZE); const i1 = new Int32Array(SIZE); const s = new Float64Array(SIZE)
@@ -475,11 +478,33 @@ export function materialPixels (layers) {
   return out
 }
 
+/** Layers as the shaders read them. Those of mountain ground (`high`) as they are. Of a city's only the last two
+ * numbers say something, light and grain: two layers lie in one, the first in its first two numbers. Gives
+ * { high, count, pixels }. */
+export function laidTogether (pixels, high) {
+  const layer = 4 * SIZE * SIZE
+  if (high) return { high, count: pixels.length / layer, pixels }
+  const count = Math.ceil(pixels.length / layer / 2)
+  const out = new Uint8Array(count * layer)
+  for (let k = 0; k < count; k++) {
+    for (const [second, from] of [2 * k * layer, (2 * k + 1) * layer].entries()) {
+      for (let i = from + 2, to = k * layer + 2 * second; i < from + layer; i += 4, to += 4) {
+        out[to] = pixels[i]
+        out[to + 1] = pixels[i + 1]
+      }
+    }
+  }
+  return { high, count, pixels: out }
+}
+
 /** The number of layers of mountain ground (`high`) or of a city, and one of them, for making
  * them apart: laid one after the other they are what `materialPixels` gives. */
 export const materialLayers = high => (high ? MOUNTAIN : CITY).length
 export function materialLayer (high, k) {
+  planes = []
   const out = (high ? MOUNTAIN : CITY)[k]()
   grids.clear()
+  free(...planes)
+  planes = null
   return out
 }

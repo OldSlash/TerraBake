@@ -220,22 +220,36 @@ function trunk () {
 // drawn, its leaders alone, far, some near and some far, near.
 const SHAPES = [[], [1], [1], [0, 1], [0]]
 
+// Numbers there is room for at first in a shape, of trees drawn at once: more is made when more are drawn.
+const FIRST = 4 * 2 ** 16
+
+// Room for so many numbers of the trees that stand in a shape.
+function makeRoom (geometry, room) {
+  geometry.setAttribute('tree', new THREE.InstancedBufferAttribute(new Float32Array(room), 4).setUsage(THREE.DynamicDrawUsage))
+}
+
+/** The near and the far shape of a crown, for a field of `numbers` (four a tree). */
+export function crownShapes (numbers) {
+  const shapes = [
+    crown(lobes(), shape([[0.74, 0.36], [0.71, 0.2], [0.51, 0.6], [0.48, 0.36], [0.28, 0.84], [0.25, 0.56], [0.06, 1]], 6), trunk()),
+    crown(shape([[0.72, 0.85], [0.26, 0.92]], 5), shape([[0.45, 0.6], [0.1, 1]], 5), [])
+  ]
+  for (const geometry of shapes) makeRoom(geometry, Math.min(numbers, FIRST))
+  return shapes
+}
+
 /** The two meshes of the trees, near and far, over one set of cells. `material(far)` gives
  * { draw, depth } materials, for the far shape or the near one. `reach.cross`: over so many metres
  * before `reach.near` both shapes stand there, and one grows out of the other. */
 export class TreeField {
-  constructor ({ trees, cells }, material, reach) {
+  constructor ({ trees, cells }, material, reach, geometries = null) {
     this.trees = trees
     this.cells = cells.map(({ start, lead, end, box: b }) => ({ start, lead, end, state: 0, box: new THREE.Box3(new THREE.Vector3(b[0], b[1], b[2]), new THREE.Vector3(b[3], b[4], b[5])) }))
     this.reach = reach
     this.total = trees.length / 4
     this.count = 0
     this.eye = new THREE.Vector3()
-    this.meshes = [
-      crown(lobes(), shape([[0.74, 0.36], [0.71, 0.2], [0.51, 0.6], [0.48, 0.36], [0.28, 0.84], [0.25, 0.56], [0.06, 1]], 6), trunk()),
-      crown(shape([[0.72, 0.85], [0.26, 0.92]], 5), shape([[0.45, 0.6], [0.1, 1]], 5), [])
-    ].map((geometry, n) => {
-      geometry.setAttribute('tree', new THREE.InstancedBufferAttribute(new Float32Array(trees.length), 4).setUsage(THREE.DynamicDrawUsage))
+    this.meshes = (geometries ?? crownShapes(trees.length)).map((geometry, n) => {
       geometry.instanceCount = 0
       const { draw, depth } = material(n > 0)
       const mesh = new THREE.Mesh(geometry, draw)
@@ -243,8 +257,10 @@ export class TreeField {
       mesh.frustumCulled = false
       return mesh
     })
-    this.bytes = trees.byteLength * 2
   }
+
+  /** Bytes held for the drawn trees: the instance buffers. */
+  get bytes () { return this.meshes.reduce((n, { geometry }) => n + geometry.attributes.tree.array.byteLength, 0) }
 
   /** Choose the cells for this frame: those in view (or in the volume of a shadow about to
    * be drawn), the near ones with the fuller crown, the far ones by their leaders alone. */
@@ -264,6 +280,15 @@ export class TreeField {
       }
     }
     if (!changed) return
+    // as much room as is drawn, half as much again when it grows, and at most for all
+    const need = [0, 0]
+    for (const cell of cells) for (const n of SHAPES[cell.state]) need[n] += (cell.state === 1 ? cell.lead : cell.end) - cell.start
+    this.meshes.forEach(({ geometry }, n) => {
+      if (need[n] <= geometry.attributes.tree.array.length) return
+      // its buffer on the card goes with the attribute; all of it is written anew below
+      geometry.dispose()
+      makeRoom(geometry, Math.min(this.trees.length, 4 * Math.ceil(1.5 * need[n] / 4)))
+    })
     const used = [0, 0]
     this.count = 0
     for (const cell of cells) {

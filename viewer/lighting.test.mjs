@@ -1,12 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from './vendor/three/three.module.js'
-import { CityLighting, shadowRange } from './lighting.js'
+import { CityLighting, TRIAL, dropMaps, giveMap, shadowRange, takeMap } from './lighting.js'
 import { flightOffset } from './motion.js'
 import { parseParams } from './params.js'
 
 function fixture () {
-  const renderer = { shadowMap: { enabled: false }, capabilities: { maxTextureSize: 2048 } }
+  const gl = { framebufferTexture2D () {}, deleteTexture () {} }
+  const renderer = { shadowMap: { enabled: false }, capabilities: { maxTextureSize: 2048 }, initRenderTarget () {}, getContext: () => gl, properties: { get: () => ({}) }, state: { bindFramebuffer () {} } }
   const light = new CityLighting(new THREE.Scene(), renderer)
   const group = new THREE.Group()
   const ground = new THREE.Group()
@@ -41,8 +42,20 @@ test('shadow receivers reuse terrain and detach without freeing shared geometry'
   target.addEventListener('dispose', () => disposed++)
   light.receivers[0].geometry.addEventListener('dispose', () => assert.fail('shared geometry disposed'))
   light.attach(map, false)
-  assert.equal(disposed, 1)
   assert.equal(light.sun.shadow.map, null)
+  // left over: another light takes it, and only then it is let go of
+  const { shadow } = new CityLighting(new THREE.Scene(), renderer).sun
+  shadow.mapSize.set(target.width, target.height)
+  target.depthTexture = new THREE.DepthTexture()
+  takeMap(renderer, shadow)
+  assert.equal(shadow.map, target)
+  assert.equal(dropMaps(renderer), false)
+  light.attach(map, true)
+  light.sun.shadow.map = target
+  light.detach()
+  assert.equal(disposed, 0)
+  assert.equal(dropMaps(renderer), true)
+  assert.equal(disposed, 1)
   assert.equal(solid.receiveShadow, false)
   assert.equal(map.group.children.length, 2)
   assert.equal(renderer.shadowMap.enabled, false)
@@ -78,4 +91,24 @@ test('flight starts at the original pose and ends above the ground', () => {
   const end = flightOffset(start, 500, 1)
   assert.equal(end.radius, 500)
   assert.ok(end.phi > 0 && end.phi < Math.PI / 2)
+})
+
+test('a shadow map stays for the next look, one tried out does not', () => {
+  const { renderer } = fixture()
+  const maps = [2048, TRIAL].map(size => {
+    const map = new THREE.WebGLRenderTarget(size, size)
+    map.depthTexture = new THREE.DepthTexture()
+    return map
+  })
+  const gone = []
+  for (const map of maps) {
+    map.addEventListener('dispose', () => gone.push(map.width))
+    giveMap(renderer, { map })
+  }
+  assert.equal(dropMaps(renderer), true)
+  assert.deepEqual(gone, [TRIAL])
+  assert.equal(dropMaps(renderer), false)
+  const shadow = { map: null, mapSize: new THREE.Vector2(2048, 2048) }
+  takeMap(renderer, shadow)
+  assert.equal(shadow.map, maps[0])
 })

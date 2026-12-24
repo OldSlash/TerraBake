@@ -3,9 +3,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from './vendor/three/three.module.js'
-import { Raster, Squares, blur, shoreAt, shoreField, softCover, tidy, SHORE_LAND, SHORE_STEPS, SHORE_WATER } from './raster.js'
+import { Bits, Raster, Squares, blur, shoreAt, shoreField, softCover, tidy, SHORE_LAND, SHORE_STEPS, SHORE_WATER } from './raster.js'
 import { linear, modelHouses, paintTable, repaint, PARK, LAND, ROADS } from './model-paint.js'
-import { CELL_M, CONIFER, LEADER, TreeField, crownCells, forestCrowns, forestShare, mappedCrowns, swell } from './model-trees.js'
+import { CELL_M, CONIFER, LEADER, TreeField, crownCells, crownShapes, forestCrowns, forestShare, mappedCrowns, swell } from './model-trees.js'
 import { SUN, ModelLighting, haze, hazeAll, modelRange, rockPixels, terrainPixels } from './model.js'
 import { crownPart, isMountain, joinCrowns, kerbEdges, modelLand, modelRoadWidth, plinthData, shoreEdges, waterFor } from './model-fields.js'
 import { CUTS, modelRoofs } from './model-buildings.js'
@@ -125,22 +125,21 @@ test('repainting takes known colours from the table and leaves the others', () =
 })
 
 test('the shader is told of every house of the look: whole tables, a width for every cut', () => {
-  const { house, bays, key } = modelHouses()
+  const { house, lists, bays, key } = modelHouses()
   assert.equal(key, 'model')
   assert.deepEqual(bays, CUTS.map(cut => cut.bay))
   assert.ok(!/undefined|NaN/.test(house))
-  assert.ok(/uvec4 houseLook\(ivec2 at, uint height, uint flags\)/.test(house))
+  assert.ok(/uvec2 houseLook\(ivec2 at, uint height, uint flags\)/.test(house))
   // a table holds as many colours as it says, each of three bytes
   let tables = 0
-  for (const [, count, list] of house.matchAll(/const vec3 \w+\[(\d+)\] = vec3\[\]\((.*)\);/g)) {
-    const colours = [...list.matchAll(/vec3\(([\d.]+),([\d.]+),([\d.]+)\)/g)]
-    assert.equal(colours.length, Number(count))
-    assert.ok(colours.every(([, ...c]) => c.every(v => Number(v) >= 0 && Number(v) <= 255)))
+  for (const [, name, count] of house.matchAll(/uniform vec3 (\w+)\[(\d+)\];/g)) {
+    assert.equal(lists[name].length, 3 * count)
+    assert.ok(lists[name].every(v => v >= 0 && v <= 255))
     tables++
   }
   assert.equal(tables, 4)
   // the boards of a use lie one after another in theirs
-  const uses = [...house.match(/uvec2 uses\[16\] = uvec2\[\]\((.*)\);/)[1].matchAll(/uvec2\((\d+)u, (\d+)u\)/g)].map(m => [Number(m[1]), Number(m[2])])
+  const uses = Array.from({ length: lists.uses.length / 2 }, (_, k) => lists.uses.slice(2 * k, 2 * k + 2))
   assert.equal(uses.length, 16)
   uses.reduce((next, [from, count]) => { assert.equal(from, next); return from + count }, 0)
   assert.equal(uses[1][1], 0, 'housing has none')
@@ -248,6 +247,26 @@ test('cells hold every tree once, the leaders and the mapped trees first', () =>
     }
   }
   assert.ok(cells.length >= (600 / CELL_M) ** 2)
+})
+
+test('a field makes room for the trees it draws, and draws them as one that has room for all', () => {
+  const cells = crownCells([forestCrowns([-100, -100, 5000, 100], 0.1, 60, [0, 0], () => true, () => 0)])
+  const of = shapes => new TreeField(cells, () => ({ draw: new THREE.MeshBasicMaterial(), depth: new THREE.MeshBasicMaterial() }), { near: 400, lead: [900, 1500], end: 3000 }, shapes)
+  const [all, some] = [of(null), of(crownShapes(8))]
+  const every = { intersectsBox: () => true }
+  for (const x of [-50, 2500, 4900]) {
+    const camera = new THREE.PerspectiveCamera(60, 1, 1, 20000)
+    camera.position.set(x, 50, 0)
+    for (const field of [all, some]) field.select(camera, every, null)
+    some.meshes.forEach(({ geometry }, n) => {
+      const other = all.meshes[n].geometry
+      assert.equal(geometry.instanceCount, other.instanceCount)
+      const [mine, whole] = [geometry, other].map(g => g.attributes.tree.array.slice(0, 4 * g.instanceCount))
+      assert.deepEqual(mine, whole)
+      assert.ok(geometry.attributes.tree.array.length <= cells.trees.length)
+    })
+  }
+  assert.equal(some.bytes, some.meshes.reduce((n, { geometry }) => n + geometry.attributes.tree.array.byteLength, 0))
 })
 
 test('near cells take the fuller crown, far ones their leaders, none lies beyond the reach', () => {
@@ -408,7 +427,7 @@ test('the roofs of the look name the same points as the shapes, however the hous
 test('moving tiles move their buildings themselves and put the other solids together', () => {
   const layer = block([square(0, 0, 100, 200)], { height_dm: [120] })
   const parts = [0, 1].map(() => new THREE.Group().add(
-    ...blockMeshes(cityOf(joinBlocks([buildingGeometry(layer, [0], 0.1)], 0.1)), { painted: { looks: null, bays: null, dispose () {} }, form: 'model' }, () => new THREE.MeshLambertMaterial()),
+    ...blockMeshes(cityOf(joinBlocks([buildingGeometry(layer, [0], 0.1)], 0.1)), { painted: { looks: null, bays: null }, form: 'model' }, () => new THREE.MeshLambertMaterial()),
     new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial())))
   const { group, update } = batchTiles(parts)
   parts[1].position.set(5, 6, 7)
@@ -554,4 +573,16 @@ test('a look shown again takes the renderer back', () => {
   light.detach()
   light.resume()
   assert.equal(renderer.shadowMap.enabled, false)
+})
+
+test('bits are filled, cleared and read as bytes would be', () => {
+  const [bits, bytes] = [new Bits(300), new Uint8Array(300)]
+  for (const [yes, a, b] of [[1, 3, 9], [1, 30, 200], [0, 64, 96], [0, 100, 101], [1, 31, 33], [1, 250, 300], [0, 290, 290], [0, 255, 288]]) {
+    bits.fill(yes, a, b)
+    bytes.fill(yes, a, b)
+    assert.deepEqual(Array.from(bytes, (_, k) => Number(bits.has(k))), [...bytes])
+  }
+  bits.clear(70)
+  bits.clear(150)
+  assert.deepEqual([149, 150, 151].map(k => bits.has(k)), [true, false, true])
 })

@@ -1,4 +1,5 @@
 // Tests of viewer/segments.js: node --test "viewer/**/*.test.mjs"
+import { packPiers, piersOf } from './segments.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
@@ -343,4 +344,11 @@ test('Footway meeting steps', async () => {
   const ground = layer => segmentGeometry(layer, all(layer), 0.1).ground
   assert.deepEqual(Array.from(ground(b).positions), Array.from(ground(a).positions))
   assert.deepEqual(Array.from(ground(b).colours), Array.from(ground(a).colours))
+})
+
+test('piers held as arrays are the same piers', () => {
+  const piers = [{ x: 12.34567, y: -7.1, angle: 0.3, height: 5.25, bottom: 101.7, along: 1.2, across: 2.4, cls: 9 }, { x: 0, y: 3, angle: -2, height: 4, bottom: 0, along: 1.5, across: 5.6, cls: 0 }]
+  const back = Array.from(piersOf(packPiers(piers)), pier => ({ ...pier }))
+  const round = Math.fround
+  assert.deepEqual(back, piers.map(p => ({ ...p, x: round(p.x), y: round(p.y), height: round(p.height), bottom: round(p.bottom) })))
 })

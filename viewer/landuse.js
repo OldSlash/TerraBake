@@ -61,8 +61,11 @@ export function landUseGeometry (layer, features, unit, surface, colourOf = name
 }
 
 /** A test for tree positions (in units): true inside a feature of a surface kind. */
-export function surfaceClearance (layer) {
+export const surfaceClearance = layer => polygonClearance(layer, surfacesOf(layer))
+
+/** The features of a surface kind, on which no tree stands. */
+export function surfacesOf (layer) {
   const surfaces = []
   for (let f = 0; f < layer.featureCount; f++) if (isSurface(layer, f)) surfaces.push(f)
-  return polygonClearance(layer, surfaces)
+  return surfaces
 }

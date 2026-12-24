@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from './vendor/three/three.module.js'
-import { DETAILS, Numbers, PointReader, Shapes, blockMeshes, cityOf, joinBlocks, joinRoofs, ringStart } from './blocks.js'
+import { DETAILS, EDGE_STEPS, Numbers, PointReader, Shapes, blockMeshes, cityOf, cutRoofs, joinBlocks, joinRoofs, ringStart } from './blocks.js'
 import { buildingGeometry } from './mesh.js'
 import { modelRoofs } from './model-buildings.js'
 import { selectMesh } from './visibility.js'
@@ -46,6 +46,9 @@ test('parts put together are the whole, however many buildings and however far',
   for (const [row, data] of [[4096, joined.points], [4096, joined.details], [16384, joined.stands], [16384, joined.facts]]) assert.equal(data.length % row, 0)
   assert.deepEqual([joinBlocks([{ triangles: 0 }], 0.1), joinRoofs([{ triangles: 0 }])], [{ triangles: 0 }, null])
   assert.equal(joinRoofs([modelRoofs(layerOf([square(0, 0)]), [0], 0.1, null)]), null, 'no roof but such of four corners')
+  const far = x => joinBlocks([buildingGeometry(layerOf([square(x, 0)]), [0], 0.1)], 0.1)
+  assert.equal(far(-2090000).triangles, 10)
+  assert.throws(() => far(2110000), /209 km/)
 })
 
 test('a building wider than a house may reach keeps its outline', () => {
@@ -83,11 +86,11 @@ test('there is room for more points and houses than were asked for', () => {
 test('of the buildings only the walls that may face the eye are drawn, and the roofs', () => {
   const layer = layerOf(Array.from({ length: 2000 }, (_, n) => square(n % 10 * 200, Math.floor(n / 10) % 10 * 200)))
   const city = cityOf(joinBlocks([buildingGeometry(layer, all(layer), 0.1)], 0.1))
-  let painted = 0
-  const look = () => {
-    painted++
-    return blockMeshes(city, { painted: { looks: null, bays: null, dispose () { painted-- } } }, () => new THREE.MeshLambertMaterial())
-  }
+  // the tables all looks are painted into go with the city
+  let tables = 2
+  const table = { dispose () { tables-- } }
+  city.painted = { looks: table, bays: table }
+  const look = () => blockMeshes(city, { painted: { looks: null, bays: null } }, () => new THREE.MeshLambertMaterial())
   const [walls, roofs] = look()
   const source = [...walls.geometry.attributes.wallAt.array]
   assert.equal(new Set(source).size, 8000)
@@ -119,14 +122,14 @@ test('of the buildings only the walls that may face the eye are drawn, and the r
   for (const { geometry } of [walls, roofs]) geometry.addEventListener('dispose', () => gone++)
   walls.userData.blocks.dispose()
   roofs.userData.blocks.dispose()
-  assert.equal(gone, 0)
+  assert.deepEqual([gone, tables], [0, 2])
   others.castShadow = true
   selectMesh(others, eye, { planes: [] })
   others.onBeforeShadow()
   assert.equal(others.geometry.instanceCount, 8000)
   // the last one lets go of them, and what is let go of may be drawn once more
   tops.userData.blocks.dispose()
-  assert.deepEqual([gone, painted], [2, 0])
+  assert.deepEqual([gone, tables], [2, 0])
   const again = look()[1]
   selectMesh(again, eye)
   assert.equal(again.geometry.index.array.length, 6 * 2000)
@@ -136,14 +139,53 @@ test('of the buildings only the walls that may face the eye are drawn, and the r
 test('the model look draws the shared roofs of four corners alone, and those it cuts itself', () => {
   const layer = layerOf([square(0, 0), outlinesOf(300, 0, 1)])
   const city = cityOf(joinBlocks([buildingGeometry(layer, all(layer), 0.1)], 0.1))
-  const painted = { looks: null, bays: null, dispose () {} }
+  const painted = { looks: null, bays: null }
   const make = (form, roofs) => blockMeshes(city, { painted, form, roofs }, () => new THREE.MeshLambertMaterial())
   const triangles = meshes => meshes.slice(1).map(mesh => mesh.geometry.index.count / 3)
   assert.deepEqual(triangles(make('natural', null)), [2, 3])
-  const model = make('model', joinRoofs([modelRoofs(layer, all(layer), 0.1, null)]))
+  const model = make('model', cutRoofs(joinRoofs([modelRoofs(layer, all(layer), 0.1, null)])))
   assert.deepEqual(triangles(model), [2, 3])
-  assert.ok(model[2].geometry.attributes.cornerAt && !model[1].geometry.attributes.cornerAt)
   assert.deepEqual(triangles(make('model', null)), [2])
+})
+
+test('the distances of a cut roof are worked out from its points as they were written down', () => {
+  // houses of three to nine corners, turned, with and without a hole, some large, one too wide for a house
+  const ring = (x, y, n, r, turn) => Array.from({ length: n }, (_, k) => [Math.round(x + r * Math.cos(turn + 2 * Math.PI * k / n)), Math.round(y + r * (k % 3 ? 1 : 0.7) * Math.sin(turn + 2 * Math.PI * k / n))])
+  const layer = layerOf([...Array.from({ length: 200 }, (_, k) => ring(k * 700, k * 90, 3 + k % 7, 60 + 17 * (k % 23), k / 9)), [[0, 0], [9000, 0], [9900, 5000], [0, 6000], [-200, 900]]])
+  const cuts = [all(layer).slice(0, 90), all(layer).slice(90)]
+  const { points } = joinBlocks(cuts.map(list => buildingGeometry(layer, list, 0.1)), 0.1)
+  const joined = joinRoofs(cuts.map(list => modelRoofs(layer, list, 0.1, null)))
+  const { map, triangles, written } = cutRoofs(joined)
+  const table = map.image.data
+  const place = n => [points[n] & 8191, points[n] >>> 13 & 8191]
+  // as the shader does (blocks.js BLOCK_CORNERS)
+  const away = (edge, [x, y]) => {
+    const [[ax, ay], [bx, by]] = [place(edge), place(edge + 1)]
+    return Math.max(0, Math.min(65534, Math.floor(((bx - ax) * y - (by - ay) * x) / Math.hypot(bx - ax, by - ay) * 0.1 * EDGE_STEPS + 0.5)))
+  }
+  const to = ([x, y], [a, b]) => [x - a, y - b]
+  for (let t = 0; t < triangles; t++) {
+    const [a, more, ways, along] = table.subarray(4 * t, 4 * t + 4)
+    const own = [a, a + (more << 16 >> 16), a + (more >> 16)]
+    for (let c = 0; c < 3; c++) {
+      const v = joined.index[3 * t + c]
+      assert.equal(own[c], joined.corners[v])
+      const want = [...joined.rises.subarray(4 * v, 4 * v + 4)]
+      const far = [65535, 65535, 65535, 65535]
+      if (ways & 1) for (let k = 0; k < 4; k++) far[k] = table[4 * along + 2 * c + (k >> 1)] >>> 16 * (k & 1) & 65535
+      else {
+        for (let k = 0; k < 4; k++) {
+          const way = ways >>> 4 + 4 * k & 7
+          if (!way) continue
+          const from = own[(way - 1) % 3] + (way < 4 ? 0 : (ways >>> 2 & 3) === way - 3 ? (ways >>> 20) - 1 : -1)
+          far[k] = away(from, to(place(own[c]), place(from)))
+        }
+        if (ways >>> 1 & 1) far[3] = away(a + (along << 16 >> 16), to(place(own[c]), place(a + (along >> 16))))
+      }
+      assert.deepEqual(far, want)
+    }
+  }
+  assert.ok(written > 0 && written < triangles / 10, `${written} of ${triangles}`)
 })
 
 test('what is known of a point: its place in the rectangle around, and where a wall bends', () => {
