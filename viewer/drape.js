@@ -198,18 +198,21 @@ export class Ground {
     return Math.min(SHADE_MAX, Math.max(SHADE_MIN, 1 + SHADE_GAIN * (facing - SUN[2])))
   }
 
-  /** The shade of every node of the mesh (`shadeAt` at the node), computed once. */
-  nodeShades () {
+  /** The shade of a node of the mesh (`shadeAt` there), worked out when it is first asked for: few are. */
+  nodeShade (i, j) {
+    const { shades } = this
+    const n = j * this.nx + i
+    const known = shades[n]
+    return known === known ? known : (shades[n] = this.shadeAt(this.x0 + i * this.step, this.y0 + j * this.step))
+  }
+
+  /** Where those of the nodes stand that are known, NaN for the others. */
+  startShades () {
     // every step of a thread makes a Ground of its own over the same heights
-    if (!this.plain) this.shades ??= SHADES.get(this.h)
-    if (!this.shades) {
-      this.shades = new Float64Array(this.nx * this.ny)
-      if (!this.plain) SHADES.set(this.h, this.shades)
-      for (let j = 0; j < this.ny; j++) {
-        for (let i = 0; i < this.nx; i++) this.shades[j * this.nx + i] = this.shadeAt(this.x0 + i * this.step, this.y0 + j * this.step)
-      }
-    }
-    return this.shades
+    if (!this.plain) this.shades = SHADES.get(this.h) ?? null
+    if (this.shades) return
+    this.shades = new Float64Array(this.nx * this.ny).fill(NaN)
+    if (!this.plain) SHADES.set(this.h, this.shades)
   }
 
   /** The drawn ground's shade at a point: its nodes' shades interpolated over the mesh
@@ -217,20 +220,23 @@ export class Ground {
    * a triangle, so a flat layer cut along the triangles takes the same shade at a point
    * however its own triangles were laid. */
   meshShadeAt (x, y) {
-    const s = this.nodeShades()
+    if (!this.shades) this.startShades()
     const { nx, ny } = this
-    if (nx < 2 || ny < 2) return s[0] || 1
+    if (nx < 2 || ny < 2) return (nx && ny && this.nodeShade(0, 0)) || 1
     const gx = (x - this.x0) / this.step
     const gy = (y - this.y0) / this.step
     const i = Math.max(0, Math.min(nx - 2, Math.floor(gx)))
     const j = Math.max(0, Math.min(ny - 2, Math.floor(gy)))
     const fx = gx - i
     const fy = gy - j
-    const n = j * nx + i
-    const s00 = s[n]
-    const s11 = s[n + nx + 1]
-    if (fx >= fy) return s00 + fx * (s[n + 1] - s00) + fy * (s11 - s[n + 1])
-    return s00 + fx * (s11 - s[n + nx]) + fy * (s[n + nx] - s00)
+    const s00 = this.nodeShade(i, j)
+    const s11 = this.nodeShade(i + 1, j + 1)
+    if (fx >= fy) {
+      const s10 = this.nodeShade(i + 1, j)
+      return s00 + fx * (s10 - s00) + fy * (s11 - s10)
+    }
+    const s01 = this.nodeShade(i, j + 1)
+    return s00 + fx * (s11 - s01) + fy * (s01 - s00)
   }
 
   /** The ground mesh: { positions, colours, index, triangles }, coloured `colour`

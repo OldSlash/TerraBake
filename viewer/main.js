@@ -80,8 +80,9 @@ function codeOf (style) {
 // each takes about as much memory again.
 // How much of a hidden look is sent to the graphics card at a time.
 const WARM_BYTES = 24 * 2 ** 20
-// For how long the threads are given steps before the page waits for the driver to build a shader.
-const STILL_MS = 500
+// So much work, in the costs of the steps (several times their ms), the threads are given before the page waits for the driver to
+// build a shader.
+const STILL_MS = 1000
 
 // The camera's place kept over a loading of the page that was not asked for.
 const PLACE = 'terrabake.place'
@@ -650,6 +651,9 @@ async function main () {
     const code = await codeOf(next.style)
     shadersAhead({ code, renderer }, next)
     const early = [part.terrain && 'surface', ...(next.style === 'natural' ? ['natural/noise', 'natural/canopy', 'natural/leaves', 'natural/material'] : []), ...(next.flow ? ['flow/pattern'] : [])].filter(Boolean)
+    // The page will stand still for these shaders: by then the threads are to have the longest ways to the picture in hand, and
+    // what they read is to be there of as many steps as may be.
+    if (!shown) held.hasten(name => name.startsWith('layer:'), urgent + 1)
     await held.want(early, urgent)
     const flow = await flowOf(held, next.flow)
     if (gone || trials.has(next.style) || looks.get(next.style)?.map) return

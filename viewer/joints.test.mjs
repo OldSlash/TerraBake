@@ -885,6 +885,144 @@ test('no line climbs more than a little to be joined, and no walk is drawn up in
   assert.deepEqual([at(1, 60, FOOTWAY), at(1, 12, FOOTWAY), at(4, 300, FOOTWAY)], [1, 0, 0])
 })
 
+// The table as the page has it: the ground is level, and every line stands on it.
+const judgedOf = (layer, options = {}) => {
+  const n = f => layer.vertexOffsets[f + 1] - layer.vertexOffsets[f]
+  const flat = f => new Float64Array(n(f))
+  return withoutBreaks(layer, UNIT, chosenOf(layer), STATED, { baseOf: flat, baseWith: flat, levelAt: () => 0, ...options })
+}
+
+test('a road on the ground that begins wider is not drawn straight past a bend', () => {
+  // it comes down from the width of the one before over twelve metres, and bends after four
+  const layer = layerOf([{ points: [[-80, 0], [0, 0]], spans: wide(20) }, { points: [[0, 0], [4, 0], [19, 26]], spans: wide(8, 2) }])
+  const [joined, alone] = [triangles(stripsOf(layer)), triangles(segmentPart(layer, all(layer), UNIT).ground)]
+  for (const [x, y] of about(10, 8, 24)) if (covers(alone, x, y)) assert.ok(covers(joined, x, y) > 0, `${x.toFixed(1)}, ${y.toFixed(1)}`)
+})
+
+test('a road on terrain is as wide as ever between a hairpin and an end that is cut', () => {
+  // its corner at the hairpin is cut short, and lies nearer to its middle than its edge does
+  const layer = layerOf([{ points: [[100, 60], [20, 60], [100, 72]], code: RESIDENTIAL }, { points: [[100, 72], [140, 90]], code: RESIDENTIAL }])
+  const ground = new Ground({ header: { cell_m: 20, height_unit_m: 0.1, first_point: [0, 0] }, pointsX: 11, pointsY: 11, heights: Int32Array.from({ length: 121 }, (_, k) => 30 * (k % 2) + 5 * Math.floor(k / 11)) }, 20)
+  const fitted = fitRoads(layer, UNIT)
+  const own = { natural: ribbonLook(false).half, model: style => modelRoadWidth(style, false), unfitted: { ...fitted.unfitted, layer: fitted }, unit: UNIT }
+  const partOf = joints => segmentPart(fitted, all(fitted), UNIT, { only: 'lying', joints, kind: () => 1, faceKind: 2, widths: widthsOf({ ...own, flat: false }), level: { line: (xs, ys, half, rests) => levelLine(xs, ys, ground, half, rests), groundAt: (x, y) => ground.heightAt(x, y), face: 99, faceColour: [2, 0, 0] } }).level
+  const [joined, alone] = [partOf(new Joints(fitted, UNIT, withAdded(meetingPoints(layer, UNIT), fitted), looksOf(own), { only: 'lying' })), partOf(null)].map(part => triangles(part, 1, 0, part.asides))
+  for (const [x, y] of about(66, 67, 28)) if (x < 92 && [-0.2, 0.2].every(by => covers(alone, x, y + by))) assert.ok(covers(joined, x, y) > 0, `${x.toFixed(1)}, ${y.toFixed(1)}`)
+})
+
+test('a wide road that goes on into a narrow one loses no corner', () => {
+  const layer = layerOf([{ points: [[-60, 0], [0, 0]], spans: wide(28) }, { points: [[0, 0], [30, 40]], spans: wide(7) }])
+  const [joined, alone] = [triangles(stripsOf(layer)), triangles(segmentPart(layer, [0], UNIT).ground)]
+  for (const [x, y] of about(0, 0, 18)) if (covers(alone, x, y)) assert.ok(covers(joined, x, y) > 0, `${x.toFixed(1)}, ${y.toFixed(1)}`)
+})
+
+test('a line that gets narrower where it turns sharply, or where a deck begins, has no wider beginning there', () => {
+  const taperOf = (points, spans) => {
+    const layer = layerOf([{ points, spans }])
+    return new Joints(layer, UNIT, meetingPoints(layer, UNIT), STATED).inner(0, 1, 1, 30)
+  }
+  const widths = [WIDTH, 160, 0, 1, WIDTH, 80, 1, 2]
+  assert.ok(taperOf([[0, 0], [50, 0], [100, 10]], widths))
+  assert.equal(taperOf([[0, 0], [50, 0], [50, 60]], widths), null)
+  const high = [[0, 0, 6], [50, 0, 6], [100, 0, 6]]
+  assert.ok(taperOf(high, [BRIDGE, 0, 0, 2, ...widths]))
+  assert.equal(taperOf(high, [BRIDGE, 0, 1, 2, ...widths]), null)
+  // where it turns a little its first square cross-section stands beyond the seam, however little it comes down
+  const { clear } = taperOf([[0, 0], [50, 0], [100, 12]], [WIDTH, 164, 0, 1, WIDTH, 160, 1, 2])
+  assert.ok(clear > 8.2 * Math.tan(Math.atan2(12, 50) / 2), `${clear}`)
+})
+
+test('beside another deck a line is drawn wider only by a joint, up to what leaves it there', () => {
+  // the deck goes on beyond the left edge of the narrower stretch, which begins at x = 60
+  const at = joint => {
+    const layer = layerOf([bridge([[0, 0], [60, 0], [160, 0]], { spans: [BRIDGE, 0, 0, 2, WIDTH, 100, 0, 1, WIDTH, 70, 1, 2] }), bridge([[joint, 0], [joint + 60, 14]], { spans: [BRIDGE, 0, 0, 1, ...wide(5)] })])
+    const joints = new Joints(layer, UNIT, meetingPoints(layer, UNIT), STATED)
+    const { edges } = joints.facts(0)
+    for (let e = 0; e < edges.length; e++) if (edges[e].width === 7) edges[e] = { ...edges[e], joined: 1 }
+    const v = [0, 1, 2, 3].find(v => layer.x[v] === 600)
+    const { l, r, nl, nr } = joints.inner(0, v, 1, 30).looks[0]
+    return [Math.hypot(l[0] - nl[0], l[1] - nl[1]) > 1, Math.hypot(r[0] - nr[0], r[1] - nr[1]) > 1]
+  }
+  assert.deepEqual([at(60), at(0)], [[true, true], [false, true]])
+})
+
+test('a joint that takes away more than it mends is taken back', () => {
+  // a road that falls away from a deck to the ground on both sides cannot cover the place it cuts out of it
+  const deck = (points, more = {}) => ({ points, spans: [BRIDGE, 0, 0, points.length - 1, ...wide(17, points.length - 1)], ...more })
+  const cross = z => layerOf([deck([[0, -80, 9], [0, 0, 9]]), deck([[0, 0, 9], [0, 80, 9]]), { points: [[-60, 0, z], [-7, 0, z], [0, 0, 9]], spans: wide(14, 2) }, { points: [[0, 0, 9], [7, 0, z], [60, 0, z]], spans: wide(14, 2) }])
+  const k = layer => new Joints(layer, UNIT, meetingPoints(layer, UNIT), STATED).pointAt(1)
+  const [falls, stays] = [cross(1), cross(9)]
+  assert.equal(judgedOf(falls).joined[k(falls)], 0)
+  assert.equal(judgedOf(stays).joined[k(stays)], chosenOf(stays).joined[k(stays)])
+  for (let f = 0; f < 4; f++) asBefore(falls, f, judgedOf(falls))
+  // two walks that part, and a stair that turns off one so steeply that a slanted end would stand beside it as a step
+  const turn = z => layerOf([bridge([[-40, 0, 6], [0, 0, 6]], { code: FOOTWAY }), bridge([[0, 0, 6], [0, 6, z]], { code: FOOTWAY })])
+  const [level, stair] = [turn(5.8), turn(0.5)]
+  assert.deepEqual([chosenOf(level).joined[k(level)], judgedOf(level).joined[k(level)]], [1, 1])
+  assert.deepEqual([chosenOf(stair).joined[k(stair)], judgedOf(stair).joined[k(stair)]], [1, 0])
+})
+
+test('a joint that uncovers a ramp which lies under a bulge of the ground is taken back', () => {
+  // a street reaches over the foot of a ramp by its square end; joined it ends at it
+  const layer = layerOf([{ points: [[-60, -30, 6], [0, 0, 0]], spans: wide(12) }, { points: [[0, 0], [60, 0]], spans: wide(12) }])
+  const k = new Joints(layer, UNIT, meetingPoints(layer, UNIT), STATED).pointAt(1)
+  assert.equal(chosenOf(layer).joined[k], 1)
+  assert.deepEqual([-1, 0.5].map(bulge => judgedOf(layer, { groundAt: () => bulge }).joined[k]), [1, 0])
+})
+
+test('a joint that takes a parapet from within a deck whose own edge has only a kerb is taken back', () => {
+  // the lane begins on the road and comes out at its right edge; there the road has a kerb alone, since the lane goes on beside it
+  const lines = kerb => {
+    const layer = layerOf([bridge([[-90, 0], [0, 0], [90, 0]], { spans: [BRIDGE, 0, 0, 2, ...wide(10, 2)] }), bridge([[0, 0], [90, -14]], { spans: [BRIDGE, 0, 0, 1, ...wide(3)] })])
+    const { prototype } = Joints
+    const { facts } = prototype
+    // (what road-room.js finds of lines beside each other)
+    prototype.facts = function (f) {
+      const out = facts.call(this, f)
+      if (!f && kerb) for (const e of [0, 1]) if (!out.edges[e].joined) out.edges[e] = { ...out.edges[e], joined: 2 }
+      return out
+    }
+    try { return judgedOf(layer).joined[0] } finally { prototype.facts = facts }
+  }
+  assert.deepEqual([lines(false), lines(true)], [1, 0])
+})
+
+test('a line that rises from the ground covers an end there only as far as it lies on it', () => {
+  // a lane that ends at a flat angle on a road: along one that lies on the ground it is cut far along, along a ramp only near its foot
+  const cutBeside = rise => {
+    const layer = layerOf([{ points: [[-40, 0], [0, 0], [3, 0], [90, 0, rise]], spans: wide(14, 3) }, { points: [[0, 0], [60, 14]], spans: wide(5) }])
+    const looks = [STATED[0], STATED[0], { ...STATED[0], own: () => false, at: () => null }]
+    const [numbers, joints] = [new GroundCuts(new Joints(layer, UNIT, chosenOf(layer), looks, { only: 'lying' })), new Joints(layer, UNIT, chosenOf(layer), looks, { only: 'lying' })]
+    const [one, other] = [numbers.cut(4, 1), joints.cut(4, 1)]
+    assert.ok(Math.abs((one?.clear ?? 0) - (other?.clear ?? 0)) < 0.01, `${one?.clear} and ${other?.clear}`)
+    return other?.clear ?? 0
+  }
+  const [flat, ramp] = [cutBeside(0), cutBeside(6)]
+  assert.ok(flat > 15 && ramp < 6, `${flat.toFixed(1)} and ${ramp.toFixed(1)} m`)
+})
+
+test('no square cross-section stands where it would cross that of a bend', () => {
+  // the deck leaves another at a flat angle and bends just behind its cut: its strip never folds back over itself
+  for (let at = 10; at < 40; at += 1.5) {
+    const layer = layerOf([bridge([[-60, 0], [0, 0], [60, 0]], { spans: [BRIDGE, 0, 0, 2, ...wide(10, 2)] }), bridge([[0, 0], [at, 0.45 * at], [at + 30, 0.45 * at + 40]], { spans: [BRIDGE, 0, 0, 2, ...wide(7, 2)] })])
+    const own = segmentPart(layer, [1], UNIT, { joints: new Joints(layer, UNIT, meetingPoints(layer, UNIT), STATED), only: 'standing', colour: () => [TOP, 0, 0], body: () => [WALL, 0, 0] }).bodies
+    const tops = triangles(own, TOP)
+    let twice = 0
+    for (const [x, y] of about(at, 0.45 * at, 9, 0.29)) if (covers(tops, x, y) > 1) twice += 0.29 ** 2
+    assert.ok(twice < 1, `${twice.toFixed(1)} m2 twice with a bend at ${at}`)
+  }
+})
+
+test('a line that needs another rank gets a higher one where there is any', () => {
+  // the 53rd line has the rank of the 21st, 20 of 32, and is joined with it: one of the two goes up
+  const lines = Array.from({ length: 53 }, (_, k) => bridge([[0, 100 * k], [40, 100 * k]]))
+  lines[52] = bridge([[40, 2000], [70, 2030]])
+  const { ranks } = chosenOf(layerOf(lines))
+  assert.notEqual(ranks[20], ranks[52])
+  assert.ok(ranks[20] >= 20 && ranks[52] >= 20, `${ranks[20]} and ${ranks[52]}`)
+})
+
+
 test('of two joined lines neither has the rank of the other', () => {
   const lines = Array.from({ length: 34 }, (_, k) => bridge([[0, 100 * k], [40, 100 * k]]))
   lines[32] = bridge([[40, 0], [70, 30]])

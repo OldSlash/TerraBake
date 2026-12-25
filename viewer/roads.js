@@ -114,17 +114,22 @@ export class Edges {
     if (this.lx.length < n) for (const key of ['lx', 'ly', 'rx', 'ry']) this[key] = new Float64Array(2 * n)
   }
 
-  // from the corners of an end, that of point `i`, the edges go straight to the next cross-section, that of `to`
-  straighten ({ xs, ys }, { l, r }, i, to) {
+  // from the corners of an end, that of point `i`, the edges go straight to the next cross-section, that of `to`; where the line
+  // turns so sharply there that its corners are cut short, on along its own edges, `half` metres from its middle
+  straighten ({ xs, ys }, half, { l, r }, i, to) {
     const { lx, ly, rx, ry } = this
     const long = Math.hypot(xs[to] - xs[i], ys[to] - ys[i]) || 1
     const by = to > i ? 1 : -1
+    let [ax, ay, bx, by1] = [lx[to], ly[to], rx[to], ry[to]]
+    const [nx, ny] = [-by * (ys[to] - ys[i]) / long, by * (xs[to] - xs[i]) / long]
+    const [mx, my] = [(ax + bx) / 2, (ay + by1) / 2]
+    if ((ax - mx) * nx + (ay - my) * ny < half - 0.01) [ax, ay, bx, by1] = [mx + half * nx, my + half * ny, mx - half * nx, my - half * ny]
     for (let k = i; k !== to; k += by) {
       const t = Math.hypot(xs[k] - xs[i], ys[k] - ys[i]) / long
-      lx[k] = l[0] + t * (lx[to] - l[0])
-      ly[k] = l[1] + t * (ly[to] - l[1])
-      rx[k] = r[0] + t * (rx[to] - r[0])
-      ry[k] = r[1] + t * (ry[to] - r[1])
+      lx[k] = l[0] + t * (ax - l[0])
+      ly[k] = l[1] + t * (ay - l[1])
+      rx[k] = r[0] + t * (bx - r[0])
+      ry[k] = r[1] + t * (by1 - r[1])
     }
   }
 
@@ -176,8 +181,8 @@ export function edgesOf ({ half, shift = null, before = null, after = null, star
     rx[i] = px[i] - ox
     ry[i] = py[i] - oy
   }
-  if (start) out.straighten(line, start, 0, vertexAt[1])
-  if (end) out.straighten(line, end, n - 1, vertexAt[vertexAt.length - 2])
+  if (start) out.straighten(line, half, start, 0, vertexAt[1])
+  if (end) out.straighten(line, half, end, n - 1, vertexAt[vertexAt.length - 2])
   out.slanted = Boolean(end?.slant)
   out.cores = start?.nl || end?.nl ? [start, end].map(cut => (cut?.nl ? [cut.nl, cut.nr] : null)) : null
   return out

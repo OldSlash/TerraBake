@@ -216,6 +216,184 @@ test('a step that matters more does not stand behind what a worker was given ahe
   }
 })
 
+// Two threads that never answer by themselves, and a map of roads whose layer one of them has in hand.
+function withRoads (test) {
+  const sent = []
+  globalThis.Worker = class {
+    postMessage (message) { sent.push([this, message]) }
+    terminate () {}
+  }
+  const pool = new Pool({ count: 2, here: false })
+  try {
+    const held = pool.open(taskOf(golden('segments'), 4, golden('full', 'terrain')), { 'city:0': golden('segments'), 'terrain:0': golden('full', 'terrain') })
+    pool.start(2)
+    for (const seat of pool.workers) seat.ready = true
+    const roads = held.plan.steps.get('layer:segments')
+    for (const name of roads.after) if (!held.has(name)) held.results.set(name, null)
+    held.want(['city/segments', 'city/bridges', 'fitted/markings'], 1).catch(() => {})
+    const seat = pool.workers.find(({ steps }) => steps.has('layer:segments'))
+    const answer = (step, more) => seat.worker.onmessage({ data: { map: held.id, step, ms: 1, ...more } })
+    const ground = () => {
+      for (const name of ['surface', 'heights']) held.results.set(name, { h: Float32Array.of(1) })
+      pool.pump()
+    }
+    const last = name => sent.findLast(([, { step }]) => step === name)
+    test({ pool, held, seat, sent, roads, answer, ground, last })
+  } finally {
+    pool.close()
+    delete globalThis.Worker
+  }
+}
+const made = names => Object.fromEntries(names.map(name => [name, { own: Uint8Array.of(1, 2) }]))
+
+test('a step that follows another is sent to its thread before what that one makes is on the page', () => {
+  withRoads(({ held, seat, roads, answer, ground, last }) => {
+    // the thread keeps what the cuts read, which wait for the ground alone
+    assert.deepEqual(last('layer:segments')[1].keep.toSorted(), ['fitted', 'layer:segments', 'meets'])
+    assert.ok(!last('fitted/cuts'))
+    ground()
+    const [worker, cuts] = last('fitted/cuts')
+    assert.equal(worker, seat.worker)
+    assert.deepEqual(Object.keys(cuts.given).toSorted(), ['heights', 'surface'])
+    assert.ok(cuts.spent.includes('meets') && !cuts.spent.includes('fitted') && !cuts.drop.includes('fitted') && !cuts.drop.includes('layer:segments'))
+    // and the first part of the roads behind them
+    assert.deepEqual([...seat.steps.keys()].slice(0, 3), ['layer:segments', 'fitted/cuts', 'city/segments:0'])
+    // what nobody else reads does not stay on the page when it comes
+    const results = made(roads.gives)
+    answer('layer:segments', { results })
+    assert.ok(held.has('fitted') && held.has('layer:segments') && !held.has('meets'))
+    assert.equal(results.meets.own.length, 0)
+    assert.equal(results.fitted.own.length, 2)
+    assert.equal(held.early.size, 0)
+  })
+})
+
+test('a step sent in between does not have the thread let go of what it is still making', () => {
+  withRoads(({ pool, held, seat, answer, roads, ground, last, sent }) => {
+    ground()
+    for (const other of pool.workers) if (other !== seat) other.due = Infinity
+    held.want(['natural/noise', 'natural/canopy', 'natural/leaves'], 5).catch(() => {})
+    pool.feed(1e6)
+    const behind = sent.filter(([worker, { step }]) => worker === seat.worker && step && step !== 'layer:segments').map(([, message]) => message)
+    assert.ok(behind.filter(({ step }) => /^natural/.test(step)).length > 1)
+    // others read all three after the steps that were sent ahead
+    for (const { step, drop } of behind) for (const name of ['layer:segments', 'fitted', 'fitted/part:0']) assert.ok(!drop.includes(name), `${name} with ${step}`)
+    answer('layer:segments', { results: made(roads.gives) })
+    answer('fitted/cuts', { results: made(held.plan.steps.get('fitted/cuts').gives) })
+    // it has it still, and is not given it again
+    held.want(['fitted/markings'], 6).catch(() => {})
+    for (let n = 0; n < 40 && !last('fitted/markings'); n++) {
+      seat.steps.clear()
+      pool.pump()
+    }
+    const [worker, markings] = last('fitted/markings')
+    assert.equal(worker, seat.worker)
+    assert.ok(!('fitted' in markings.given))
+  })
+})
+
+test('without its ground a step that follows waits, and what the thread kept is not sent to it again', () => {
+  withRoads(({ pool, held, seat, answer, roads, ground, last }) => {
+    answer('layer:segments', { results: made(roads.gives) })
+    assert.ok(held.has('meets') && !last('fitted/cuts'))
+    ground()
+    for (let n = 0; n < 40 && !last('fitted/cuts'); n++) {
+      seat.steps.clear()
+      pool.pump()
+    }
+    const [worker, cuts] = last('fitted/cuts')
+    assert.equal(worker, seat.worker)
+    assert.deepEqual(Object.keys(cuts.given).toSorted(), ['heights', 'surface'])
+    assert.ok(!held.has('meets'))
+  })
+})
+
+test('a step that fails is what is told, not the one sent ahead that lacks what it was to make', async () => {
+  let failed = null
+  withRoads(({ held, answer, ground, last }) => {
+    failed = assert.rejects(held.want(['city/segments']), /^Error: the roads are torn$/)
+    ground()
+    assert.ok(last('fitted/cuts'))
+    answer('layer:segments', { error: 'the roads are torn' })
+    answer('fitted/cuts', { error: 'step fitted/cuts reads fitted, which it does not name' })
+    assert.equal(held.error.message, 'the roads are torn')
+    assert.equal(held.early.size, 0)
+  })
+  await failed
+})
+
+test('a map closed with a step sent ahead lets its thread forget it, and late answers count for nothing', () => {
+  withRoads(({ pool, held, seat, answer, roads, ground, last, sent }) => {
+    ground()
+    assert.ok(last('fitted/cuts'))
+    held.close()
+    assert.ok(sent.some(([worker, { end, map }]) => worker === seat.worker && end && map === held.id))
+    answer('layer:segments', { results: made(roads.gives) })
+    answer('fitted/cuts', { error: 'step fitted/cuts reads fitted, which it does not name' })
+    assert.equal(held.results.size, 0)
+    assert.equal(pool.maps.size, 0)
+  })
+})
+
+test('what a map lets go of is not what a step sent ahead has still to give', () => {
+  withRoads(({ held, answer, roads, ground, last }) => {
+    ground()
+    assert.ok(last('fitted/cuts'))
+    held.release(() => false)
+    answer('layer:segments', { results: made(roads.gives) })
+    const { gives } = held.plan.steps.get('fitted/cuts')
+    answer('fitted/cuts', { results: made(gives) })
+    held.release(() => false)
+    // the other parts are still to be read
+    for (const name of gives.filter(name => /part:[1-3]/.test(name))) assert.ok(held.has(name), name)
+  })
+})
+
+test('what stays in the thread is not taken from it by the sending', () => {
+  const layer = () => ({ x: Float64Array.of(1, 2, 3), kind: Uint8Array.of(4) })
+  for (const light of [false, true]) {
+    const results = { 'layer:segments': layer(), meets: { starts: Uint32Array.of(5) }, other: Uint8Array.of(6) }
+    const mine = [results['layer:segments'], results.meets]
+    const { sent, blocks } = pass(results, [], light, ['layer:segments', 'meets'])
+    const got = structuredClone(sent, { transfer: blocks })
+    assert.deepEqual(mine, [layer(), { starts: Uint32Array.of(5) }])
+    assert.deepEqual(got.meets, { starts: Uint32Array.of(5) })
+    assert.equal(light, !got['layer:segments'].blob)
+    assert.equal(results.other.length, 0)
+  }
+})
+
+test('of two results that share a block one can be let go of', () => {
+  const runner = new StepRunner(taskOf(golden('green'), 1))
+  const shared = Uint8Array.of(1, 2)
+  runner.give({ one: { shared, own: Uint8Array.of(3) }, other: { shared } })
+  const { own } = runner.held.get('one')
+  runner.drop(['one'])
+  assert.deepEqual([own.length, shared.length], [0, 2])
+  runner.drop(['other'])
+  assert.equal(shared.length, 0)
+})
+
+test('all layers can be made to come before other steps, without anybody waiting for them', () => {
+  // threads that have not begun: all that is wanted stays so
+  globalThis.Worker = class { postMessage () {} terminate () {} }
+  const pool = new Pool({ count: 2, here: false })
+  try {
+    const held = pool.open(taskOf(golden('full'), 4), { 'city:0': golden('full') })
+    held.want(lookNeeds(held.plan, { style: 'natural' }), 1).catch(() => {})
+    const ranks = which => [...held.wanted.values()].filter(({ name }) => which.test(name)).map(({ rank }) => rank)
+    assert.ok(ranks(/^(raw|layer):/).length > 2 && ranks(/./).every(rank => rank < 4e6))
+    held.hasten(name => name.startsWith('layer:'), 4)
+    assert.ok(ranks(/^(raw|layer):/).every(rank => rank >= 4e6))
+    assert.ok(ranks(/^(city|natural)/).every(rank => rank < 4e6))
+    assert.equal(held.waits.length, 1)
+    assert.ok(![...held.kept].some(name => name.startsWith('layer:')))
+  } finally {
+    pool.close()
+    delete globalThis.Worker
+  }
+})
+
 test('every step runs in a thread that holds nothing but what the step names', async () => {
   const [buffer, ground] = [golden('full'), golden('full', 'terrain')]
   for (const light of [false, true]) {

@@ -1,12 +1,13 @@
 // Runs the steps of prepare.js away from the page. A message starts a map (`task`), hands
 // over what a step reads (`given`, and of it what no other step will, `spent`) and names the
 // step to run, lets results go (`drop`), forgets a map (`end`) or ends the thread (`leave`). The next step
-// may come while one runs: its inputs are read meanwhile.
+// may come while one runs: its inputs are read meanwhile, but for those that one makes: of its results it keeps
+// here what is named (`keep`), for the step that follows it.
 
 // All the code a step may need, asked for at once: one file after another by who names whom are ten rounds.
 const FILES = [
   'prepare.js', 'free.js', 'levels.js', 'lists.js', 'reader.js', 'columns.js', 'terrain.js', 'tiles.js', 'paints.js',
-  'drape.js', 'weld.js', 'grow.js', 'segments.js', 'meets.js', 'joints.js', 'roads.js', 'green.js', 'water.js', 'mesh.js',
+  'drape.js', 'weld.js', 'grow.js', 'segments.js', 'meets.js', 'joints.js', 'judge.js', 'roads.js', 'green.js', 'water.js', 'mesh.js',
   'blocks.js', 'skyline.js', 'thin.js', 'visibility.js', 'detail.js', 'lean.js', 'infrastructure.js',
   'landuse.js', 'walls.js', 'markings.js', 'params.js', 'folders.js', 'snow-line.js', 'landscape.js',
   'natural.js', 'raster.js', 'natural-textures.js', 'natural-pixels.js', 'model-fields.js',
@@ -28,7 +29,7 @@ self.onmessage = ({ data }) => {
   before = before.then(() => obey(data, read))
 }
 
-async function obey ({ map, task, step, drop, spent, end, leave }, read) {
+async function obey ({ map, task, step, drop, spent, keep, end, leave }, read) {
   if (leave) {
     for (const runner of maps.values()) runner.drop([...runner.held.keys()])
     maps.clear()
@@ -46,7 +47,9 @@ async function obey ({ map, task, step, drop, spent, end, leave }, read) {
     if (!step) return
     runner.give(await read)
     const start = performance.now()
-    const { sent, blocks } = pass(await runner.run(step), runner.reads(step, spent), runner.light)
+    const results = await runner.run(step)
+    if (keep) runner.give(Object.fromEntries(keep.map(name => [name, results[name]])))
+    const { sent, blocks } = pass(results, runner.reads(step, spent), runner.light, keep)
     self.postMessage({ map, step, results: sent, ms: performance.now() - start }, blocks)
     // what was handed over for this step alone
     runner.drop(spent)

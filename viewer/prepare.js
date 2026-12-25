@@ -594,7 +594,8 @@ function share ({ positions, index }, ground, k, n) {
  * A step: { name, after: names of results, gives: names of results or null (its own name),
  * run (get, context) -> its result (with `gives` one per name), cost: about how long it
  * takes beside the others, once: only one other step reads it (a pattern: of its results those it fits),
- * follows: the step whose thread should run it as well, or null, last: that thread ends with it, and another
+ * follows: the step whose thread should run it as well, with what that one made and without waiting for the
+ * page (pool.js), or null, last: that thread ends with it, and another
  * takes its place (pool.js) }.
  *
  * task: what the page knows once the files are opened, all of it cloneable:
@@ -851,7 +852,8 @@ export function planSteps (task) {
     return {
       baseOf: kept(layer.featureCount, f => segmentBases(layer, f, unit, surface)),
       baseWith: (f, held) => segmentBases(layer, f, unit, surface, held),
-      levelAt: (x, y) => surface.surfaceAt(x, y)
+      levelAt: (x, y) => surface.surfaceAt(x, y),
+      groundAt: (x, y) => surface.heightAt(x, y)
     }
   }
   // How the lines are cut where they meet (joints.js), and the ground under the raised ones: options of
@@ -1004,7 +1006,7 @@ export function planSteps (task) {
     const n = ribbonParts(level)
     const parts = Array.from({ length: n }, (_, k) => {
       const name = `city/segments${level}:${k}`
-      return giver.has(name) ? name : add(name, [sourceOf(level, k), level && 'joints', ground.surface, level && 'surface' + level, level && ground.heights], get => ribbonsOf(get, k, level), { cost: (level ? 1500 : 3200) / n, once: true })
+      return giver.has(name) ? name : add(name, [sourceOf(level, k), level && 'joints', ground.surface, level && 'surface' + level, level && ground.heights], get => ribbonsOf(get, k, level), { cost: (level ? 1500 : 3200) / n, once: true, follows: level || k ? null : 'fitted/cuts' })
     })
     add('city/segments' + level, [...parts, ground.surface], get => {
       const all = parts.map(get)
@@ -1142,7 +1144,7 @@ export function planSteps (task) {
         const own = get(reads(k)[0])
         if (!own) return { triangles: 0 }
         return whole ? make(get, unpackLayer(own), slice(get('houses/order')[size], k, n)) : make(get, unpackLayer(own.layer), every(own.layer), own.ranks)
-      }, { cost: cost * share / n, once: true }))
+      }, { cost: cost * share / n, once: true, follows: name === 'city/buildings' && !tail && !k && !task.fitted ? 'layer:buildings' : null }))
       add(name + tail, parts, get => join(parts.map(get)), { cost: 20 * share })
     }
   }
@@ -1381,7 +1383,8 @@ export class StepRunner {
       const value = this.held.get(name)
       this.held.delete(name)
       this.opened.delete(name)
-      free(...blocksOf(value), ...unpackedBlocks(value))
+      // two results of one step may share a block
+      freeBut([...this.held.values()], value, unpackedBlocks(value))
     }
   }
 
@@ -1411,8 +1414,13 @@ export const LAID = ['layer:buildings', 'layer:segments', 'fitted', 'joints', 'h
 const ARRAYS = { Uint8Array, Int8Array, Uint16Array, Int16Array, Uint32Array, Int32Array, Float32Array, Float64Array, BigInt64Array, BigUint64Array }
 
 /** Results as they leave a worker: { sent, blocks }. `light`: as they are, without a Blob: the page's process and the
- * browser's would each hold one of it, and the page sends a copy that is made in one go (`copied`). */
-export function pass (results, held, light = false) {
+ * browser's would each hold one of it, and the page sends a copy that is made in one go (`copied`). `keep`: the names of
+ * those that stay here as well. */
+export function pass (results, held, light = false, keep = []) {
+  const staying = keep.map(name => results[name])
+  held = [held, staying]
+  const mine = keep.filter(name => light || !SHARED.test(name)) // a Blob is a copy already
+  results = { ...results, ...copied(Object.fromEntries(mine.map(name => [name, results[name]]))).sent }
   if (light) return handOver(results, held, true)
   const shared = {}
   const own = {}
