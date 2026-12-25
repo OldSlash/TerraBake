@@ -251,3 +251,26 @@ export class Recent {
 
   delete (k) { if (this.get(k) !== undefined) this.set(k, undefined) }
 }
+
+/** A function of a number up to `count` that gives an array of 64-bit numbers, worked out once by `make`: all of
+ * them lie one after another in one list, since an array of its own takes a hundred bytes and more for two or three. */
+export function kept (count, make) {
+  const starts = new Int32Array(count).fill(-1)
+  const sizes = new Uint32Array(count)
+  const all = new Grow(Float64Array)
+  const last = new Recent()
+  return k => {
+    let own = last.get(k)
+    if (own) return own
+    if (starts[k] >= 0) own = all.list.slice(starts[k], starts[k] + sizes[k])
+    else {
+      own = make(k)
+      const at = all.more(own.length)
+      all.list.set(own, at)
+      starts[k] = at
+      sizes[k] = own.length
+    }
+    last.set(k, own)
+    return own
+  }
+}

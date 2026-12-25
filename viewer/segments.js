@@ -106,23 +106,33 @@ function spansOf (layer, f) {
  */
 export function edgeStates (layer, f, list = layer.columns.spans ? listOf(layer.columns.spans, f) : [], joined = layer.joined?.get(f)) {
   const n = layer.vertexOffsets[layer.partOffsets[f + 1]] - layer.vertexOffsets[layer.partOffsets[f]]
-  // most edges have no span: they share one state, and an edge gets its own with its first
+  // most edges have no span: they share one state, and so do all that are alike (`stateOf`)
   const edges = new Array(Math.max(n - 1, 0)).fill(NO_SPAN)
-  const own = e => (edges[e] === NO_SPAN ? (edges[e] = { tunnel: false, bridge: false, enclosed: false, order: 0, width: 0 }) : edges[e])
+  if (!list.length && !joined) return edges
+  if (STATE.length < 3 * edges.length) STATE = new Float64Array(6 * edges.length)
+  STATE.fill(0, 0, 3 * edges.length)
   for (let i = 0; i + SPAN_FIELDS <= list.length; i += SPAN_FIELDS) {
     const kind = list[i]
     const value = list[i + 1]
     for (let e = list[i + 2]; e < list[i + 3] && e < edges.length; e++) {
-      const edge = own(e)
-      if (kind === TUNNEL) edge.tunnel = true
-      else if (kind === BRIDGE) edge.bridge = true
-      else if (kind === INDOOR || kind === COVERED) edge.enclosed = true
-      else if (kind === ORDER) { if (Math.abs(value) > Math.abs(edge.order)) edge.order = value }
-      else if (kind === WIDTH) edge.width = value / 10
+      const k = 3 * e
+      // 8: an edge with a span, whatever it says
+      STATE[k] |= kind === TUNNEL ? 9 : kind === BRIDGE ? 10 : kind === INDOOR || kind === COVERED ? 12 : 8
+      if (kind === ORDER) { if (Math.abs(value) > Math.abs(STATE[k + 1])) STATE[k + 1] = value } else if (kind === WIDTH) STATE[k + 2] = value / 10
     }
   }
-  if (joined) for (let e = 0; e < edges.length; e++) own(e).joined = joined[e]
+  for (let e = 0; e < edges.length; e++) if (joined || STATE[3 * e]) edges[e] = stateOf(STATE[3 * e], STATE[3 * e + 1], STATE[3 * e + 2], joined?.[e])
   return edges
+}
+let STATE = new Float64Array(96) // flags, order and width of every edge of the feature at hand
+const states = new Map() // width -> order -> by flags and joined bits: the state, one for all edges that are alike; nobody writes into it
+function stateOf (flags, order, width, joined) {
+  let orders = states.get(width)
+  if (!orders) states.set(width, orders = new Map())
+  let own = orders.get(order)
+  if (!own) orders.set(order, own = [])
+  const k = 8 * (joined === undefined ? 0 : joined + 1) + (flags & 7)
+  return (own[k] ??= { tunnel: (flags & 1) > 0, bridge: (flags & 2) > 0, enclosed: (flags & 4) > 0, order, width, ...(joined !== undefined && { joined }) })
 }
 /** Which edges of a feature lie in a tunnel or are enclosed (`edgeStates`), a 1 for each, in `out` or a longer list. */
 export function hiddenEdges (layer, f, out) {
@@ -247,9 +257,9 @@ const MITER = { x: 0.5, y: 0.5, scale: 0.5 }
 const DIRECTION = { x: new Float64Array(64), y: new Float64Array(64) } // of the edges of the line at hand
 
 /** `room`: for about how many vertices, twice as many triangles at most. */
-export function newBuffer (room = 0) {
-  const of = (List, n) => new Grow(List, Math.max(64, n * room))
-  return { positions: of(Float32Array, 3), colours: of(Uint8Array, 3), index: of(Uint32Array, 3), cls: of(Uint16Array, 1), next: 0 }
+export function newBuffer (room = 0, faces = room) {
+  const of = (List, n) => new Grow(List, Math.max(64, n))
+  return { positions: of(Float32Array, 3 * room), colours: of(Uint8Array, 3 * room), index: of(Uint32Array, 3 * faces), cls: of(Uint16Array, faces), next: 0 }
 }
 
 export function vertex (buffer, x, y, z, colour) {
@@ -906,11 +916,13 @@ export function segmentPart (layer, features, unit, options = {}) {
   groundStretches.sort((p, q) => p.key - q.key)
   // with about the room they take, where these features are the first of the layer (`leads`): two vertices a point, and on
   // terrain the points and faces between
-  const room = lying && (options.leads || features.length === layer.featureCount) ? Math.round((options.level ? 4.5 : 2) * layer.vertexOffsets[layer.partOffsets[features.length]]) : 0
-  const ground = newBuffer(options.level ? 0 : room)
-  const level = newBuffer(options.level ? room : 0)
+  // (`room`: how many of each a point of a line comes to there)
+  const [corners, triangles] = options.level ? options.room ?? [4.5, 4.5] : [2, 2]
+  const [room, faces] = [corners, triangles].map(n => (lying && (options.leads || features.length === layer.featureCount) ? Math.round(n * layer.vertexOffsets[layer.partOffsets[features.length]]) : 0))
+  const ground = options.level ? newBuffer() : newBuffer(room, faces)
+  const level = options.level ? newBuffer(room, faces) : newBuffer()
   level.pulls = new Grow(Float32Array, room || 64)
-  if (options.level?.cellAt) level.cells = new Grow(Uint32Array, room || 64)
+  if (options.level?.cellAt) level.cells = new Grow(Uint32Array, faces || 64)
   if (lying) (options.level ? level : ground).asides = new Grow(Int16Array, 4 * room || 64)
   const runs = []
   const sorted = lying ? new Uint32Array(keys.length).map((_, k) => k).sort((p, q) => keys.list[p] - keys.list[q] || p - q) : groundStretches

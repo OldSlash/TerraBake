@@ -109,17 +109,17 @@ export function setBesides (geometry, name, array, size, normalized = false) {
 }
 
 const number = v => v.toFixed(4)
+/** The places of the vertices beside, as a shader declares them. */
+export const BESIDE = 'attribute vec3 positionBefore;\nattribute vec3 positionAfter;'
 /**
  * The edit of a shader that draws ribbons: `own`, the text by which it names the place of a vertex;
  * `beside(tail)`, the same of the vertex `Before` or `After`; `skip`: true of vertices that are none of
  * a ribbon's; `attributes`: declared before.
  */
-export function thin (shader, { own = 'position', beside = tail => `position${tail}`, skip = 'false', attributes = '' } = {}) {
+export function thin (shader, { own = 'position', beside = tail => `position${tail}`, skip = 'false', attributes = BESIDE } = {}) {
   const names = own === 'position' ? /(?<![\w.])position(?!\w)/g : own
   shader.uniforms.thinScreen = SCREEN
-  shader.vertexShader = `${attributes}
-attribute vec3 positionBefore;
-attribute vec3 positionAfter;
+  shader.vertexShader = `${attributes ?? ''}
 uniform vec2 thinScreen;
 varying float vThin; // how wide it is drawn here, in parts of LEAST_PX
 flat varying vec3 vRibbon; // half the ribbon's own width in metres, and the way it goes over the ground

@@ -1,7 +1,7 @@
 // The files a map is read from: those the address names, or a file dropped onto the page,
 // fetched, opened and checked by their headers. Their rows are read by the steps of
 // prepare.js.
-import { openCity } from './reader.js'
+import { openCityInParts } from './footer.js'
 import { free } from './free.js'
 import { openTerrain, terrainTileMismatch } from './terrain.js'
 import { terrainMismatch, terrainStepOf } from './params.js'
@@ -32,16 +32,23 @@ const opened = (link, buffer, open) => {
 
 /** By what a file read again is known to be the same: its length and two mixes of all it holds. */
 export function markOf (buffer) {
-  const words = new Uint32Array(buffer, 0, buffer.byteLength >>> 2)
-  let [a, b] = [0x9e3779b9, buffer.byteLength]
-  const mix = word => {
-    a = Math.imul(a ^ word, 0x85ebca6b)
-    a ^= a >>> 15
-    b = Math.imul(b + word | 0, 0xc2b2ae35)
-    b ^= b >>> 13
+  const words = new Int32Array(buffer, 0, buffer.byteLength >>> 2)
+  // whole numbers of 32 bits, and no function in the loop: anything else is an object for every word
+  let a = 0x9e3779b9 | 0
+  let b = buffer.byteLength | 0
+  const mix = list => {
+    let [x, y] = [a, b]
+    for (let k = 0; k < list.length; k++) {
+      x = Math.imul(x ^ list[k], 0x85ebca6b)
+      x ^= x >>> 15
+      y = Math.imul(y + list[k] | 0, 0xc2b2ae35)
+      y ^= y >>> 13
+    }
+    a = x
+    b = y
   }
-  for (let k = 0; k < words.length; k++) mix(words[k])
-  for (const byte of new Uint8Array(buffer, 4 * words.length)) mix(byte)
+  mix(words)
+  mix(new Uint8Array(buffer, 4 * words.length))
   return `${buffer.byteLength} ${a >>> 0} ${b >>> 0}`
 }
 
@@ -61,7 +68,7 @@ class FileSource {
   constructor (name, buffer, from = null) {
     this.name = name
     this.from = from
-    this.city = opened(null, buffer, openCity)
+    this.city = opened(null, buffer, openCityInParts)
     const { header } = this.city
     Object.assign(this, { header, unit: header.unit_m, system: header.system, areaKey: header.area && header.area.key, set: null, whole: true })
   }
@@ -161,7 +168,7 @@ class SetSource {
       const key = `${entry.i},${entry.j}`
       if (!this.cities.has(key)) {
         const link = set.folder + entry.file
-        const city = opened(link, await fetchBuffer(link), openCity)
+        const city = opened(link, await fetchBuffer(link), openCityInParts)
         const field = tileProblem(city.header, entry, set)
         if (field) throw tileError(link, set.link, field)
         this.cities.set(key, { label: link, city, i: entry.i, j: entry.j })

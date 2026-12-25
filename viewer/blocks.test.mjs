@@ -43,7 +43,8 @@ test('parts put together are the whole, however many buildings and however far',
     const own = joinRoofs(parts.map(roofs))
     assert.deepEqual(shapes(corners(joined, own)), shapes(corners(whole, roofs(all(layer)))))
   }
-  for (const [row, data] of [[4096, joined.points], [4096, joined.details], [16384, joined.stands], [16384, joined.facts]]) assert.equal(data.length % row, 0)
+  assert.ok(joined.row * joined.row >= joined.points.length - joined.grouped && joined.row <= 4096)
+  for (const [row, data] of [[joined.row, joined.points], [joined.row, joined.details], [4 * joined.row, joined.stands], [4 * joined.row, joined.facts]]) assert.equal(data.length % row, 0)
   assert.deepEqual([joinBlocks([{ triangles: 0 }], 0.1), joinRoofs([{ triangles: 0 }])], [{ triangles: 0 }, null])
   assert.equal(joinRoofs([modelRoofs(layerOf([square(0, 0)]), [0], 0.1, null)]), null, 'no roof but such of four corners')
   const far = x => joinBlocks([buildingGeometry(layerOf([square(x, 0)]), [0], 0.1)], 0.1)

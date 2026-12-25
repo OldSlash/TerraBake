@@ -31,6 +31,9 @@ export function withLevels (pixels, n, layers = 1) {
   return out
 }
 
+/** Such a picture without levels in half its size, as its second level is. */
+export const halved = (pixels, n) => withLevels(pixels, n).slice(pixels.length, pixels.length + n * n)
+
 /** The levels of what `withLevels` gave, as a texture takes them. */
 export function levelsOf (bytes, n, layers = 1) {
   let at = 0

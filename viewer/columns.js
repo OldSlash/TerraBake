@@ -231,7 +231,7 @@ const float = (parts, start) => {
 
 // Of every column of every row group where it begins, its bytes, its values and whether it is packed
 // with zstd; -1 bytes: not to be read here.
-function chunksOf (groups) {
+export function chunksOf (groups) {
   const out = new Float64Array(groups.reduce((n, g) => n + 4 * g.columns.length, 0))
   let at = 0
   for (const { columns } of groups) {

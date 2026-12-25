@@ -59,8 +59,9 @@ for (const style of [null, 'natural', 'model']) {
 function unordered (results) {
   return Object.fromEntries(Object.entries(results).map(([name, value]) => {
     if (!value?.tops) return [name, value]
-    const triangles = Array.from({ length: value.index.length / 3 }, (_, k) => value.index.slice(3 * k, 3 * k + 3).join())
-    const { sides, tops, ...rest } = value
+    const { sides, tops, table, ...rest } = value
+    // of the roofs the model look cuts up a row a triangle, whose fourth number says where the rest of it stands
+    const triangles = table ? Array.from({ length: value.count }, (_, k) => table.slice(4 * k, 4 * k + 3).join()) : Array.from({ length: value.index.length / 3 }, (_, k) => value.index.slice(3 * k, 3 * k + 3).join())
     const count = x => { let n = 0; for (let i = 0; i < x.batch.runs.length; i += STRIDE) n += x.batch.runs[i + 7] - x.batch.runs[i + 6]; return n }
     return [name, { ...rest, ...(sides && { walls: value.walls.slice().sort(), sides: [sides.box, count(sides)] }), index: triangles.sort(), tops: [tops.box, count(tops)] }]
   }))
@@ -324,4 +325,31 @@ test('a map given the layers and the ground of the one before it comes out the s
   assert.deepEqual(again.all, alone.all)
   assert.ok(!Object.keys(again.held.times).some(name => /^(raw|layer|blocks|ground|fitted$|model\/crowns)/.test(name)))
   assert.ok('fitted/cuts' in again.held.times)
+})
+
+test('what is laid aside is given back but for what another map of the same files holds', () => {
+  const buffer = golden('segments')
+  globalThis.Worker = class { postMessage () {} terminate () {} }
+  const pool = new Pool({ count: 2, here: false })
+  try {
+    const task = { ...taskOf(buffer, 3), light: true }
+    const lay = (held, value) => {
+      held.results.set('layer:segments', value)
+      held.layAside(['layer:segments']).catch(() => {})
+      held.take('laid/layer:segments', { 'laid/layer:segments': { shape: null, bytes: Uint8Array.of(1) } }, 1)
+      assert.ok(held.get('layer:segments').blob)
+    }
+    const [own, both] = [Uint8Array.of(1, 2, 3), Uint8Array.of(4, 5, 6)]
+    const before = pool.open(task, { 'city:0': buffer })
+    lay(before, { own })
+    assert.equal(own.length, 0)
+    // the terrain switched: the new map is given the roads of the one before, which is laying them aside
+    before.results.set('layer:segments', { both })
+    pool.open(task, { 'city:0': buffer, ...before.shared(name => name === 'layer:segments') })
+    lay(before, { both })
+    assert.equal(both.length, 3)
+  } finally {
+    pool.close()
+    delete globalThis.Worker
+  }
 })

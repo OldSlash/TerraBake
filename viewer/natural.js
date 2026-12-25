@@ -240,7 +240,7 @@ export class Raster {
 
   plane () { return new Uint8Array(this.w * this.h) }
 
-  /** Fill the cells whose centre lies inside the rings ([[x, y, x, y, …], …], metres) by the
+  /** Fill the cells whose centre lies inside the rings ([[x, y, x, y, ...], ...], metres) by the
    * even-odd rule. */
   fill (plane, rings, value = 255) {
     let low = Infinity

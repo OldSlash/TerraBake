@@ -159,7 +159,7 @@ export function parseAnchor (text) {
   const numbers = parts.map(p => p.trim() === '' ? NaN : Number(p))
   if (parts.length !== 2 || !numbers.every(Number.isFinite)) throw new ParamError(`anchor must be <longitude>,<latitude> (got "${text}")`)
   const [lon, lat] = numbers
-  if (lon < -180 || lon > 180 || lat < -90 || lat > 90) throw new ParamError(`anchor ${text}: the longitude comes first, from −180 to 180, then the latitude, from −90 to 90`)
+  if (lon < -180 || lon > 180 || lat < -90 || lat > 90) throw new ParamError(`anchor ${text}: the longitude comes first, from \u2212180 to 180, then the latitude, from \u221290 to 90`)
   return { lon, lat }
 }
 

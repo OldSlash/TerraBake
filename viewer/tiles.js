@@ -12,7 +12,7 @@
 // off every vertex: the GPU never sees a strip's millions of metres, and a point two tiles
 // share gets the same scene coordinates, bit for bit.
 
-import { Flags, Lists, Nulls, listOf } from './lists.js'
+import { Flags, Lists, Nulls, Some, listOf, mostly } from './lists.js'
 export class SetError extends Error {}
 
 export const DEFAULT_WINDOW_M = 10000
@@ -127,7 +127,7 @@ export function windowMoved (chosenAt, target, windowM) {
 }
 
 /** The scene origin in units for tiles i0..i1, j0..j1 of edge N units: the corner
- * (N·⌊(i0 + i1 + 1) / 2⌋, N·⌊(j0 + j1 + 1) / 2⌋). */
+ * (N times floor((i0 + i1 + 1) / 2), N times floor((j0 + j1 + 1) / 2)). */
 export function originOfRange (i0, i1, j0, j1, edge) {
   return [edge * Math.floor((i0 + i1 + 1) / 2), edge * Math.floor((j0 + j1 + 1) / 2)]
 }
@@ -459,7 +459,7 @@ function lineLayer (name, { code, unit, layers, columns }, origin) {
   layers.forEach((layer, k) => {
     const keys = LINE_LAYERS.has(name) ? layer.columns.line_key : null
     for (let f = 0; f < layer.featureCount; f++, at++) {
-      if (keys && keys[f] !== null && keys[f] !== undefined) {
+      if (keys && (listOf(keys, f) ?? null) !== null) {
         const piece = featureOf(layer, f, origin)
         piece.at = at
         pieces.push(piece)
@@ -508,16 +508,17 @@ function lineLayer (name, { code, unit, layers, columns }, origin) {
     cutStart: new Uint8Array(parts),
     cutEnd: new Uint8Array(parts),
     // per part the stored anchor beyond its first and last vertex, [distance dm, dx, dy]
-    anchorStart: new Array(parts).fill(null),
-    anchorEnd: new Array(parts).fill(null),
+    anchorStart: mostly(parts, null),
+    anchorEnd: mostly(parts, null),
     // per feature: its line has no ground anchor, so its own ends are anchors
-    anchorless: Array.from(rows, k => Boolean(k < whole ? layers[from[k]].anchorless?.[row[k]] : lines[k - whole].anchorless)),
+    anchorless: mostly(count, false),
     columns: Object.fromEntries(names.map(c => [c, columnOf(layers.map(layer => layer.columns[c]), rows, from, row, whole, lines.map(line => line.columns[c]))]))
   }
   let p = 0
   let v = 0
   rows.forEach((k, f) => {
     out.partOffsets[f] = p
+    if (k < whole ? layers[from[k]].anchorless?.[row[k]] : lines[k - whole].anchorless) out.anchorless[f] = true
     if (k < whole) {
       const layer = layers[from[k]]
       out.kind[f] = layer.kind[row[k]]
@@ -538,8 +539,8 @@ function lineLayer (name, { code, unit, layers, columns }, origin) {
       out.roles[p] = line.roles[i]
       out.cutStart[p] = line.cutStarts[i]
       out.cutEnd[p] = line.cutEnds[i]
-      out.anchorStart[p] = line.anchorStarts[i]
-      out.anchorEnd[p] = line.anchorEnds[i]
+      if (line.anchorStarts[i]) out.anchorStart[p] = line.anchorStarts[i]
+      if (line.anchorEnds[i]) out.anchorEnd[p] = line.anchorEnds[i]
       out.x.set(px, v)
       out.y.set(py, v)
       v += px.length
@@ -570,12 +571,13 @@ function compareVertices (p, f, q, g) {
 function columnOf (columns, rows, from, row, whole = Infinity, values = []) {
   const count = rows.length
   if (!values.length && columns.every(column => column instanceof Nulls)) return new Nulls(count)
-  const Kind = values.length ? null : [Int32Array, Flags].find(Kind => columns.every(column => column instanceof Kind))
+  const Kind = [Int32Array, Flags].find(Kind => columns.every(column => column instanceof Kind) && values.every(value => (Kind === Flags ? typeof value === 'boolean' : value === (value | 0))))
   if (Kind) {
     const out = new Kind(count)
-    for (let n = 0; n < count; n++) out[n] = columns[from[rows[n]]][row[rows[n]]]
+    for (let n = 0; n < count; n++) out[n] = rows[n] < whole ? columns[from[rows[n]]][row[rows[n]]] : values[rows[n] - whole]
     return out
   }
+  if (columns.every(column => column instanceof Some || column instanceof Nulls)) return Some.of(count, (n, out) => out(rows[n] < whole ? columns[from[rows[n]]].get?.(row[rows[n]]) : values[rows[n] - whole]))
   if (columns.every(column => column instanceof Lists) && values.every(value => Array.isArray(value))) return Lists.joined(columns, rows, from, row, whole, values)
   const out = new Array(count)
   for (let n = 0; n < count; n++) {

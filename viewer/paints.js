@@ -11,12 +11,12 @@ import { GROUND_COLOUR, FACE_COLOUR, SHADE_MAX, SHADE_MIN } from './drape.js'
 import { PARK_COLOUR, FOREST_COLOUR } from './green.js'
 import { AREA_COLOURS, LINE_COLOURS, TOWER_COLOUR } from './infrastructure.js'
 import { LAND_USE_COLOURS } from './landuse.js'
-import { LOOKS, ASIDE_M } from './roads.js'
+import { LOOKS, ASIDE_M, SPOTS } from './roads.js'
 import { RAIL_CLASSES, ROAD_CLASSES } from './reader.js'
 import { CONCRETE, PARAPET, PORTAL, TRENCH, bridgeTint, segmentStyle } from './segments.js'
 import { CLIFF_COLOUR, STONE } from './walls.js'
 import { WATER_COLOUR } from './water.js'
-import { DECKS, before as inFront, thin } from './thin.js'
+import { BESIDE, DECKS, before as inFront, thin } from './thin.js'
 
 // What the sides of a deck or a trench are made of, by who runs on it.
 const BEARERS = { road: { group: 'road', light: false }, light: { group: 'road', light: true }, rail: { group: 'rail', light: false } }
@@ -88,9 +88,21 @@ export function toKinds (data) {
   return data
 }
 
-/** The material that draws such a body into a shadow map, where the look has it. */
-export function asideDepth (look) {
+const spotWay = look => ({ model: 'spotWayModel', plain: 'spotWayPlain' }[look])
+const readSpots = (shader, { low, step }) => Object.assign(shader.uniforms, { spotLow: { value: low }, spotStep: { value: step } })
+/** The material that draws such a body into a shadow map, where the look has it. `grid`: of its vertices, where
+ * they are packed (roads.js `packSpots`), else null. */
+export function asideDepth (look, grid = null) {
   const material = new THREE.MeshDepthMaterial()
+  if (grid) {
+    const way = spotWay(look)
+    material.onBeforeCompile = shader => {
+      readSpots(shader, grid)
+      shader.vertexShader = SPOTS + shader.vertexShader.replace('#include <begin_vertex>', `vec3 transformed = spotPlace(spot)${way ? ` + ${way}(spot)` : ''};`)
+    }
+    material.customProgramCacheKey = () => 'spots ' + look
+    return material
+  }
   const aside = { model: 'aside.xy', plain: 'aside.zw' }[look]
   material.onBeforeCompile = shader => {
     shader.vertexShader = 'attribute vec4 aside;\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>\n  transformed.xz += ${aside} * ${ASIDE_M.toFixed(8)};`)
@@ -107,28 +119,33 @@ export const plainPaints = () => paintsOf(({ colour }) => colour)
  * A material that reads kinds in place of colours. `look`: 'plain', 'natural' or 'model';
  * `paints`: its table; `paint`, what the geometry says of itself: 'lying' (with the shade of the
  * slope, which the plain look draws), 'standing' or 'ribbon' (a road, as wide as the look has it);
- * `beside`: its vertices know those beside them (thin.js).
+ * `beside`: its vertices know those beside them (thin.js); `grid`: that of vertices that are packed
+ * (roads.js `packSpots`), or null.
  */
-export function painted (material, look, paints, paint, beside = false) {
+export function painted (material, look, paints, paint, beside = false, grid = null) {
   const before = material.onBeforeCompile
   const key = material.customProgramCacheKey
   const ribbon = paint === 'ribbon'
   const shaded = look === 'plain' && paint === 'lying'
   const bit = 1 << LOOKS.indexOf(look)
   const aside = { model: 'aside.xy', plain: 'aside.zw' }[look]
-  const isOther = `mod(floor(floor(color.g * 255. + .5) / ${bit}.), 2.) < 1.`
-  const from = tail => `position${tail}${aside ? ` + vec3(${aside.replace('.', tail + '.')}, 0.).xzy * ${ASIDE_M.toFixed(8)}` : ''}`
-  const head = `
+  const way = spotWay(look)
+  const code = grid ? 'spotCode(spot)' : 'floor(color * 255. + .5)'
+  const isOther = `mod(floor(${code}.g / ${bit}.), 2.) < 1.`
+  const from = grid
+    ? tail => `spotPlace(spot${tail})${way ? ` + ${way}(spot${tail})` : ''}`
+    : tail => `position${tail}${aside ? ` + vec3(${aside.replace('.', tail + '.')}, 0.).xzy * ${ASIDE_M.toFixed(8)}` : ''}`
+  const head = `${grid ? SPOTS + '#define pull spotPull()' : ''}
 #ifdef USE_COLOR
 uniform vec3 paints[${KINDS.length}];
 vec3 paintOf () {
-  vec3 code = floor(color * 255. + .5);
+  vec3 code = ${code};
   vec3 colour = paints[int(code.x)];
   ${shaded ? `colour = min(colour * (code.y * ${((SHADE_MAX - SHADE_MIN) / 255).toFixed(8)} + ${SHADE_MIN.toFixed(4)}), vec3(1.));` : ''}
   ${look === 'natural' && !ribbon ? 'colour.rg += vec2(mod(code.z, 4.), floor(code.z / 4.)) / 255.;' : ''}
   return colour;
 }
-${ribbon ? `${aside ? 'attribute vec4 aside;' : ''}
+${ribbon ? `${aside && !grid ? 'attribute vec4 aside;' : ''}
 // a triangle that this look does not draw shrinks to a point
 vec3 placeOf () {
   if (${isOther}) return vec3(0.);
@@ -140,22 +157,24 @@ vec3 placeOf () {
   material.onBeforeCompile = (shader, renderer) => {
     before.call(material, shader, renderer)
     shader.uniforms.paints = { value: paints }
+    if (grid) readSpots(shader, grid)
     // the names are those of attributes, and of fields of structures in three.js's own text
     let text = shader.vertexShader.replace('#include <color_vertex>', '#include <color_vertex>\n#ifdef USE_COLOR\n  vColor.rgb = paintOf();\n#endif').replace(/(?<![\w.])color(?=\.[rgb]+\b)/g, 'paintOf()')
     if (ribbon) text = text.replace('#include <begin_vertex>', 'vec3 transformed = placeOf();').replace(/(?<![\w.])position(?!\w)/g, 'placeOf()')
+    if (grid) text = text.replace('attribute float pull;', '')
     if (ribbon) text = text.replace('void main() {', 'void paintMain() {') + `
 void main() {
   paintMain();
-  ${inFront('floor(color.b * 255. + .5)', DECKS.part)}
+  ${inFront(`${code}.b`, DECKS.part)}
 }
 `
     shader.vertexShader = text
     if (beside && !ribbon) thin(shader)
-    else if (beside) thin(shader, { own: 'placeOf()', beside: from, skip: `${isOther} || floor(color.r * 255. + .5) == ${FACE_KIND}.`, attributes: aside ? 'attribute vec4 asideBefore;\nattribute vec4 asideAfter;' : '' })
+    else if (beside) thin(shader, { own: 'placeOf()', beside: from, skip: `${isOther} || ${code}.r == ${FACE_KIND}.`, attributes: grid ? null : BESIDE + (aside ? '\nattribute vec4 asideBefore;\nattribute vec4 asideAfter;' : '') })
     shader.vertexShader = head + shader.vertexShader
   }
   if (beside) material.blending = THREE.CustomBlending
-  material.customProgramCacheKey = () => `${look[0]}${beside ? 'b' : ''}${ribbon ? 'r' : shaded ? 's' : 'k'}|${key.call(material)}`
+  material.customProgramCacheKey = () => `${look[0]}${beside ? 'b' : ''}${grid ? 'p' : ribbon ? 'r' : shaded ? 's' : 'k'}|${key.call(material)}`
   material.userData.paint = paint
   return material
 }

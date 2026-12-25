@@ -7,6 +7,7 @@
 import { THREE } from './three-of-page.js'
 import { treeCandidate, mix32 } from './green.js'
 import { farthest } from './detail.js'
+import { Grow } from './grow.js'
 
 export const CELL_M = 200
 // A tree is four floats: x, height, z of its foot, and its size in 64ths, 256 more for a
@@ -45,7 +46,7 @@ export function forestCrowns (extent, unit, spacing, origin, stands, heightAt, c
  * `conifers` is given the height of the ground too. */
 export function forestRows (extent, unit, spacing, origin, stands, heightAt, conifers, from, to) {
   const [west, , east] = extent
-  const out = []
+  const out = new Grow(Float32Array) // four numbers a tree, of which a mountain has a million
   const step = spacing * unit
   const ox = origin[0] * unit
   const oy = origin[1] * unit
@@ -61,10 +62,11 @@ export function forestRows (extent, unit, spacing, origin, stands, heightAt, con
       // the kinds keep together: a stand of conifers, a patch of round crowns
       const height = heightAt(x, y)
       const conifer = kind * 0.5 + swell(c.x * unit / 85 + 40, c.y * unit / 85) * 0.5 < conifers(x, y, height)
-      out.push(x, height, -y, packed(c.size * (0.5 + 0.7 * clump) * (kind > 0.95 ? 1.35 : 1), seed, conifer, false))
+      out.push2(x, height)
+      out.push2(-y, packed(c.size * (0.5 + 0.7 * clump) * (kind > 0.95 ? 1.35 : 1), seed, conifer, false))
     }
   }
-  return new Float32Array(out)
+  return out.take()
 }
 
 /** The share of a mountain forest's trees that stand at a place: fewer toward rock (`rock` above
@@ -85,15 +87,16 @@ export function mappedCrowns (layer, unit, origin, taken, heightAt) {
 
 /** The crowns of the given trees of the `trees` layer. */
 export function crownsOf (layer, features, unit, origin, heightAt) {
-  const out = []
+  const out = new Grow(Float32Array)
   for (const f of features) {
     const v = layer.vertexOffsets[layer.partOffsets[f]]
     const x = layer.x[v] * unit
     const y = layer.y[v] * unit
     const h = mix32((Math.imul(layer.x[v] + origin[0], 73856093) ^ Math.imul(layer.y[v] + origin[1], 19349663)) >>> 0)
-    out.push(x, heightAt(x, y), -y, packed(0.62 + 0.5 * (h & 255) / 255, ((h >>> 8) & 1023) / 1024, (h >>> 18) % 12 === 0, true))
+    out.push2(x, heightAt(x, y))
+    out.push2(-y, packed(0.62 + 0.5 * (h & 255) / 255, ((h >>> 8) & 1023) / 1024, (h >>> 18) % 12 === 0, true))
   }
-  return new Float32Array(out)
+  return out.take()
 }
 
 /** The trees sorted into squares of the map: { trees, cells }, each cell { start, lead, end,

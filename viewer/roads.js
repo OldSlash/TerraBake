@@ -5,6 +5,7 @@
 // vertex shader moves it (paints.js `painted`). A face under an edge that lies elsewhere in
 // another look is there once for each, and drawn by the looks it names.
 
+import { free } from './free.js'
 import { Recent } from './grow.js'
 import { edgeStates, halfWidth, mitersInto, newMiters } from './segments.js'
 
@@ -224,7 +225,8 @@ const EDGES = [new Edges(), new Edges(), new Edges()]
 /**
  * A ribbon on the ground for all the looks: as segments.js `strip` or, with `level`, as its
  * `levelRibbon`. `line`: { xs, ys, vertexAt, hs, pulls }, the last two with `level`; `looks`:
- * three lines of `widthsOf`; `kind` and `face`: kinds of paints.js. Returns the number of faces.
+ * three lines of `widthsOf`; `kind` and `face`: kinds of paints.js. `level.cut`: the least gap of a face up
+ * to the ground, where it is another than `level.face`. Returns the number of faces.
  */
 export function sharedRibbon (buffer, line, looks, kind, face, cls, level = null) {
   const { xs, ys, hs, pulls, vertexAt } = line
@@ -324,6 +326,7 @@ export function sharedRibbon (buffer, line, looks, kind, face, cls, level = null
   }
   if (!level) return 0
   let faces = 0
+  const { face: over, cut: under = over } = level
   // the looks whose edges are the same draw one face
   for (let k = 0; k < 3; k++) {
     const edge = edges[k]
@@ -332,34 +335,27 @@ export function sharedRibbon (buffer, line, looks, kind, face, cls, level = null
     for (let side = 0; side < 2; side++) {
       const ex = side ? edge.rx : edge.lx
       const ey = side ? edge.ry : edge.ly
+      // the two vertices of a face at a point, on the road and on the ground; the next face goes on from them
+      const post = (i, ground) => {
+        const q = buffer.next
+        buffer.next += 2
+        buffer.positions.push3(ex[i], hs[i], -ey[i])
+        buffer.positions.push3(ex[i], ground, -ey[i])
+        for (let k = 0; k < 2; k++) buffer.colours.push3(face, bits, 0)
+        buffer.asides.more(8) // it lies where these looks have it
+        buffer.pulls.push2(pulls[i], pulls[i])
+        return q
+      }
       let ground = level.groundAt(ex[0], ey[0])
+      let last = -1 // the post the face before ends at
       for (let i = 1; i < n; i++) {
         const to = level.groundAt(ex[i], ey[i])
-        if (!(Math.max(Math.abs(hs[i - 1] - ground), Math.abs(hs[i] - to)) <= level.face)) {
-          const q = buffer.next
-          buffer.next += 4
-          let p = buffer.positions.more(12)
-          const places = buffer.positions.list
-          places[p] = places[p + 3] = ex[i - 1]
-          places[p + 6] = places[p + 9] = ex[i]
-          places[p + 1] = hs[i - 1]
-          places[p + 4] = ground
-          places[p + 7] = to
-          places[p + 10] = hs[i]
-          places[p + 2] = places[p + 5] = -ey[i - 1]
-          places[p + 8] = places[p + 11] = -ey[i]
-          p = buffer.colours.more(12)
-          const kinds = buffer.colours.list
-          for (let k = 0; k < 4; k++, p += 3) {
-            kinds[p] = face
-            kinds[p + 1] = bits
-          }
-          buffer.asides.more(16) // it lies where these looks have it
-          p = buffer.pulls.more(4)
-          buffer.pulls.list[p] = buffer.pulls.list[p + 1] = pulls[i - 1]
-          buffer.pulls.list[p + 2] = buffer.pulls.list[p + 3] = pulls[i]
-          buffer.index.push3(q, q + 1, q + 2)
-          buffer.index.push3(q, q + 2, q + 3)
+        if (Math.max(hs[i - 1] - ground, hs[i] - to) <= over && Math.max(ground - hs[i - 1], to - hs[i]) <= under) last = -1
+        else {
+          const from = last < 0 ? post(i - 1, ground) : last
+          last = post(i, to)
+          buffer.index.push3(from, from + 1, last + 1)
+          buffer.index.push3(from, last + 1, last)
           buffer.cls.push2(cls, cls)
           if (cells) buffer.cells.push2(cells[i - 1], cells[i - 1])
           faces++
@@ -370,3 +366,84 @@ export function sharedRibbon (buffer, line, looks, kind, face, cls, level = null
   }
   return faces
 }
+
+// ------------------------------------------------ a vertex in sixteen bytes
+//
+// On a map drawn light the ribbons and the decks, which are half of all vertices, take four whole numbers a
+// vertex in place of 28 bytes: its place on a grid of a centimetre or two that all of them share, so that
+// what meets still meets; its pull, rounded up; its kind, looks and rank; and the ways to the other looks.
+// `SPOTS` is how a shader reads them.
+
+const SPOT = 4
+const ACROSS = 2 ** 20 - 1 // steps of the grid east and south
+const UPWARD = 2 ** 16 - 1
+const BESIDE_M = 100 // how far around the map
+const UNDER_M = 150 // and how far under and over its ground anything lies
+const OVER_M = 500
+const PULL_M = 64
+const WAY_M = 1 / 64
+
+// The finest step, a half, a quarter or so of a metre, of which so many go into `count`.
+const stepFor = (metres, count) => {
+  let step = 1 / 128
+  while (metres / step > count) step *= 2
+  return step
+}
+
+/** The grid of a map: { low: its corner west, down and north, step: along and up }, in metres. `extent`: west,
+ * south, east, north; `heights`: those of its ground, or null. */
+export function spotGrid ([west, south, east, north], heights = null) {
+  let [least, most] = heights?.length ? [Infinity, -Infinity] : [0, 0]
+  for (const h of heights ?? []) {
+    if (h < least) least = h
+    if (h > most) most = h
+  }
+  const step = stepFor(Math.max(east - west, north - south) + 2 * BESIDE_M, ACROSS)
+  const rise = stepFor(most - least + UNDER_M + OVER_M, UPWARD)
+  const down = (v, by) => Math.floor(v / by) * by
+  return { low: [down(west - BESIDE_M, step), down(least - UNDER_M, rise), down(-north - BESIDE_M, step)], step: [step, rise] }
+}
+
+/** Packed ribbons or decks with such vertices, with one more before the first and after the last (thin.js); the
+ * arrays they are made of are let go of. */
+export function packSpots (data, { low, step }) {
+  if (!data.triangles) return data
+  const { positions, colours, pulls, asides, ...rest } = data
+  const count = positions.length / 3
+  const spots = new Uint32Array(SPOT * (count + 2))
+  const on = (v, from, by, most) => Math.max(0, Math.min(most, Math.round((v - from) / by)))
+  const way = v => Math.max(-2047, Math.min(2047, Math.round(v * ASIDE_M / WAY_M))) & 0xfff
+  for (let i = 0, p = 0, n = SPOT; i < count; i++, p += 3, n += SPOT) {
+    const x = on(positions[p], low[0], step[0], ACROSS)
+    const y = on(positions[p + 1], low[1], step[1], UPWARD)
+    const z = on(positions[p + 2], low[2], step[0], ACROSS)
+    const pull = pulls ? Math.min(255, Math.ceil(255 * Math.sqrt(pulls[i] / PULL_M))) : 0
+    spots[n] = x | z << 20
+    spots[n + 1] = z >>> 12 | y << 8 | pull << 24
+    spots[n + 2] = colours[p] | colours[p + 1] << 7 | colours[p + 2] << 10
+    if (asides) {
+      const a = 4 * i
+      spots[n + 2] |= way(asides[a + 3]) << 20
+      spots[n + 3] = way(asides[a]) | way(asides[a + 1]) << 12 | way(asides[a + 2]) << 24
+      spots[n + 2] |= way(asides[a + 2]) >>> 8 << 16
+    }
+  }
+  free(positions, colours, pulls, asides)
+  return { ...rest, spots, spotGrid: { low, step }, beside: true }
+}
+
+/** What a shader reads such vertices by: `spotPlace`, its place; `spotCode`, what stands in place of its
+ * colour, 0 to 255 each; `spotWay`, the way to where a look has it. */
+export const SPOTS = `
+attribute uvec4 spot;
+attribute uvec4 spotBefore;
+attribute uvec4 spotAfter;
+uniform vec3 spotLow;
+uniform vec2 spotStep;
+vec3 spotPlace (uvec4 s) { return spotLow + spotStep.xyx * vec3(float(s.x & 0xfffffu), float(s.y >> 8 & 0xffffu), float(s.x >> 20 | (s.y & 0xffu) << 12)); }
+vec3 spotCode (uvec4 s) { return vec3(float(s.z & 127u), float(s.z >> 7 & 7u), float(s.z >> 10 & 63u)); }
+float spotPull () { float p = float(spot.y >> 24) / 255.; return p * p * ${PULL_M.toFixed(1)}; }
+float spotSigned (uint v) { return float(int(v << 20) >> 20) * ${WAY_M.toFixed(8)}; }
+vec3 spotWayModel (uvec4 s) { return vec3(spotSigned(s.w), 0., spotSigned(s.w >> 12)); }
+vec3 spotWayPlain (uvec4 s) { return vec3(spotSigned(s.w >> 24 | (s.z >> 16 & 15u) << 8), 0., spotSigned(s.z >> 20)); }
+`

@@ -48,7 +48,7 @@ export const DETAILS = {
 const SMALL_FROM = 0.75
 export const REACH = 2 ** 13 // how far a point may lie from the place of its house, in units
 const FARTHEST = 2 ** 21 // and how far a house from the middle of the map (packStands): 209 km at 0.1 m
-const WIDTH = 4096 // of the textures
+const WIDEST = 4096 // of the textures
 const GROUP = 64 // the points that name their houses by the first one's
 // Steps of the numbers of a corner in the model look: of a bay, and of a metre on a roof.
 export const BAY_STEPS = 32
@@ -281,6 +281,17 @@ export class PointReader {
 
 const whole = (n, of) => Math.ceil(n / of) * of
 
+// How wide a table of `n` cells is: as wide as high, or up to twice, a power of two. A graphics card lays a picture down
+// in tiles, on Intel's 32 rows high: of a table 4096 wide and one high it took 2 MB for 64 KB, and thirty of them
+// filled the driver's store for small pictures, for which it then took 128 MB more at once.
+function rowOf (n) {
+  let row = 16
+  while (row < WIDEST && row * row < n) row *= 2
+  return row
+}
+// The same for a shader: what is left of a number within a row, and how many bits that is.
+const rowUniform = row => ({ value: new THREE.Vector2(row - 1, Math.log2(row)) })
+
 // One array of some, longer by what fills the last row of a texture.
 function joined (parts, name, row = 1) {
   const out = new parts[0][name].constructor(whole(parts.reduce((n, p) => n + p[name].length, 0), row))
@@ -316,8 +327,9 @@ export function joinBlocks (parts, unit) {
   parts = parts.filter(p => p.triangles).map(p => (p.sides ? p : selectBlocks(p, unit)))
   if (!parts.length) return { triangles: 0 }
   const count = parts.reduce((n, p) => n + p.points.length, 0)
-  const grouped = whole(count, WIDTH)
-  const points = new Uint32Array(grouped + whole(Math.ceil(count / GROUP), WIDTH))
+  const row = rowOf(count)
+  const grouped = whole(count, row)
+  const points = new Uint32Array(grouped + whole(Math.ceil(count / GROUP), row))
   const [walls, index, squares] = [joined(parts, 'walls'), joined(parts, 'index'), joined(parts, 'squares')]
   let [at, house, w, i, s] = [0, 0, 0, 0, 0]
   for (const part of parts) {
@@ -336,7 +348,7 @@ export function joinBlocks (parts, unit) {
     for (const end = s + part.squares.length; s < end; s++) squares[s] += first
     house += part.stands.length / 4
   }
-  return { unit, skyline: Skyline.join(parts.map(p => p.skyline).filter(Boolean)), points, grouped, stands: joined(parts, 'stands', 4 * WIDTH), facts: joined(parts, 'facts', 4 * WIDTH), details: joined(parts, 'details', WIDTH), walls, index, squares, sides: joinRuns(parts, 'sides', 'walls'), tops: joinRuns(parts, 'tops', 'index'), squareTops: joinRuns(parts, 'squareTops', 'squares'), triangles: 2 * walls.length + (index.length + squares.length) / 3 }
+  return { unit, row, skyline: Skyline.join(parts.map(p => p.skyline).filter(Boolean)), points, grouped, stands: joined(parts, 'stands', 4 * row), facts: joined(parts, 'facts', 4 * row), details: joined(parts, 'details', row), walls, index, squares, sides: joinRuns(parts, 'sides', 'walls'), tops: joinRuns(parts, 'tops', 'index'), squareTops: joinRuns(parts, 'squareTops', 'squares'), triangles: 2 * walls.length + (index.length + squares.length) / 3 }
 }
 
 /** Parts of the roofs a look cuts up itself as one; their corners name points of the shapes. A part:
@@ -417,7 +429,9 @@ precision highp usampler2D;
 uniform usampler2D blockPoints;
 uniform usampler2D blockStands;
 uniform int blockGrouped; // the number in blockPoints at which the houses of the groups begin
-ivec2 blockAt(uint n) { return ivec2(n & ${WIDTH - 1}u, n >> ${Math.log2(WIDTH)}); }
+uniform uvec2 blockRow; // of the tables: the width less one, and its bits (rowOf)
+ivec2 blockIn(uint n, uvec2 row) { return ivec2(n & row.x, n >> row.y); }
+ivec2 blockAt(uint n) { return blockIn(n, blockRow); }
 uint blockPoint(uint n) { return texelFetch(blockPoints, blockAt(n), 0).x; }
 ivec2 blockHouse(uint n, uint point) { return blockAt((point >> 26) + blockPoint(uint(blockGrouped) + n / ${GROUP}u)); }
 ivec2 blockPlace(uint point) { return ivec2(point & 8191u, point >> 13 & 8191u); }
@@ -452,6 +466,7 @@ attribute uint wallAt;
 attribute uint blockBase; // from which the numbers of the points count (lean.js)
 #ifdef BLOCK_CORNERS
 uniform usampler2D blockCuts; // roofs cut up for this look (cutRoofs)
+uniform uvec2 blockCutRow; // as blockRow
 #endif
 #endif
 #if defined(BLOCK_BAYS) || defined(BLOCK_CORNERS) || defined(BLOCK_SQUARES)
@@ -497,7 +512,7 @@ void readBlock() {
   #elif defined(BLOCK_CORNERS)
   uint number = uint(gl_VertexID) + blockBase;
   uint nth = number % 3u;
-  uvec4 cut = texelFetch(blockCuts, blockAt(number / 3u), 0);
+  uvec4 cut = texelFetch(blockCuts, blockIn(number / 3u, blockCutRow), 0);
   ivec3 points = int(cut.x) + ivec3(0, int(cut.y) << 16 >> 16, int(cut.y) >> 16);
   uint n = uint(points[nth]);
   #else
@@ -550,7 +565,7 @@ void readBlock() {
   if ((cut.z >> 7 & 1u) == 1u && blockAfar(stands, ${ROOF_REACH_M.toFixed(1)}) > ${ROOF_LOST_M.toFixed(1)}) rise = vec4(1e6 * float(nth), 65535., 65535., 65535.);
   else if ((cut.z & 1u) == 1u) {
     // its distances are written down
-    uvec4 far = texelFetch(blockCuts, blockAt(cut.w + nth / 2u), 0);
+    uvec4 far = texelFetch(blockCuts, blockIn(cut.w + nth / 2u, blockCutRow), 0);
     uvec2 own = nth == 1u ? far.zw : far.xy;
     rise = vec4(own.x & 65535u, own.x >> 16, own.y & 65535u, own.y >> 16);
   } else {
@@ -629,9 +644,9 @@ const FORMATS = {
   R32UI: ['RedIntegerFormat', 1],
   RGBA32UI: ['RGBAIntegerFormat', 4]
 }
-function texture (data, name) {
+function texture (data, name, row) {
   const [format, numbers] = FORMATS[name]
-  const out = new THREE.DataTexture(data, WIDTH, data.length / WIDTH / numbers, THREE[format], THREE.UnsignedIntType)
+  const out = new THREE.DataTexture(data, row, data.length / row / numbers, THREE[format], THREE.UnsignedIntType)
   out.internalFormat = name
   out.needsUpdate = true
   return out
@@ -657,7 +672,8 @@ function packStands (stands, facts) {
  */
 export function cityOf (data, onceTexture = () => {}, users = 0) {
   const bytes = bytesOfBlocks(data)
-  const maps = [texture(data.points, 'R32UI'), texture(packStands(data.stands, data.facts), 'RGBA32UI'), texture(data.facts, 'RGBA32UI'), texture(data.details, 'R32UI')]
+  const { row } = data
+  const maps = [texture(data.points, 'R32UI', row), texture(packStands(data.stands, data.facts), 'RGBA32UI', row), texture(data.facts, 'RGBA32UI', row), texture(data.details, 'R32UI', row)]
   maps.forEach(onceTexture)
   const steps = Math.max(1, Math.round(1 / data.unit))
   const walls = new THREE.InstancedBufferGeometry()
@@ -687,9 +703,9 @@ export function cityOf (data, onceTexture = () => {}, users = 0) {
     triangles: data.triangles,
     skyline: data.skyline,
     bytes,
-    sizes: { houses: { w: WIDTH, h: stands.image.height }, points: { w: WIDTH, h: Math.ceil(data.grouped / WIDTH) } },
+    sizes: { houses: { w: row, h: stands.image.height }, points: { w: row, h: data.grouped / row } },
     known: { blockFacts: { value: facts } },
-    uniforms: { blockPoints: { value: points }, blockStands: { value: stands }, blockDetails: { value: details }, blockGrouped: { value: data.grouped }, blockUnit: { value: new THREE.Vector2(data.unit, data.unit * steps) }, blockSteps: { value: steps } }
+    uniforms: { blockPoints: { value: points }, blockStands: { value: stands }, blockDetails: { value: details }, blockGrouped: { value: data.grouped }, blockRow: rowUniform(row), blockUnit: { value: new THREE.Vector2(data.unit, data.unit * steps) }, blockSteps: { value: steps } }
   }
 }
 
@@ -737,7 +753,7 @@ float wall(uint n) { return length(vec2(placeOf(n + 1u) - placeOf(n))) * blockUn
 // the openings of a wall sit evenly between two bends: which of them its end is at; its start is at
 // the first one after a bend, else where the wall before it ends
 void main() {
-  uint n = uint(gl_FragCoord.y) * ${WIDTH}u + uint(gl_FragCoord.x);
+  uint n = (uint(gl_FragCoord.y) << blockRow.y) + uint(gl_FragCoord.x);
   value = uvec4(0u);
   if (n + 1u >= uint(blockGrouped)) return;
   float bay = wide[texelFetch(looks, blockHouse(n, blockPoint(n)), 0).x >> 24];
@@ -823,7 +839,7 @@ void main() {
  * them all.
  */
 export function blockMeshes (city, { painted, form = null, roofs = null, small = null }, material, once = a => a) {
-  const uniforms = { ...city.uniforms, ...city.known, blockLooks: { value: painted.looks }, blockBays: { value: painted.bays }, blockCuts: { value: roofs?.map ?? null }, blockPixel: PIXEL, blockLost: { value: painted.lost }, ...(small && { blockSmall: small }) }
+  const uniforms = { ...city.uniforms, ...city.known, blockLooks: { value: painted.looks }, blockBays: { value: painted.bays }, blockCuts: { value: roofs?.map ?? null }, blockCutRow: roofs?.row ?? { value: new THREE.Vector2() }, blockPixel: PIXEL, blockLost: { value: painted.lost }, ...(small && { blockSmall: small }) }
   const model = form === 'model'
   const shared = city.roofs.filter(roof => !model || roof.square)
   city.users++
@@ -853,39 +869,57 @@ export function blockMeshes (city, { painted, form = null, roofs = null, small =
   return out
 }
 
-/** The roofs a look cuts up itself (`joinRoofs`) on the graphics card, for `blockMeshes`: one table, four
- * numbers a triangle in the order they are drawn in, from which the vertex shader works out the rest:
+/** The roofs a look cuts up itself, of the parts model-buildings.js `modelRoofs` gives: { table, row, count, written,
+ * tops }, or null where there are none: one table, `row` places wide, four numbers a triangle in the order they are drawn in, from which the vertex shader works out the rest:
  * the point of its first corner; how far on those of the two others are (16 bits each); by what edges
  * its distances go (model-buildings.js `modelRoofs`), and of a large roof how far on the edge begins that
  * its panels run along, and the point least far from it. A triangle that cannot be told so has its
  * twelve distances written down after the last triangle, in eight numbers, the last two empty.
- * `onceTexture`: as `cityOf` takes it. */
-export function cutRoofs ({ index, corners, rises, edges, tops }, onceTexture = () => {}) {
-  const count = index.length / 3
+ * `spent`: nobody else reads the parts: the memory of each goes as soon as it is in the table. */
+export function roofTable (parts, spent = false) {
+  const roofs = parts.filter(p => p.count && p.index.length)
+  if (!roofs.length) return null
+  const count = roofs.reduce((n, p) => n + p.index.length / 3, 0)
   let written = 0
-  for (let k = 0; k < count; k++) written += edges[2 * k] & 1
-  const table = new Uint32Array(whole(4 * count + 8 * written, 4 * WIDTH))
-  let more = 4 * count
-  for (let k = 0; k < count; k++) {
-    const v = index[3 * k] // the corners of a triangle follow one another
-    const own = 2 * v / 3
-    let along = edges[own + 1]
-    if (edges[own] & 1) {
-      along = more / 4
-      for (let n = 0; n < 6; n++) table[more + n] = rises[4 * v + 2 * n] | rises[4 * v + 2 * n + 1] << 16
-      more += 8
+  for (const { edges } of roofs) for (let k = 0; k < edges.length; k += 2) written += edges[k] & 1
+  const row = rowOf(count + 2 * written)
+  const table = new Uint32Array(whole(4 * count + 8 * written, 4 * row))
+  const tops = joinRuns(roofs, 'tops', 'index')
+  let [at, more, points] = [0, 4 * count, 0]
+  for (const part of parts) {
+    if (!part.count) continue
+    const { index, corners, rises, edges } = part
+    for (let k = 0; k < index.length; k += 3, at += 4) {
+      const v = index[k] // the corners of a triangle follow one another
+      const own = 2 * v / 3
+      let along = edges[own + 1]
+      if (edges[own] & 1) {
+        along = more / 4
+        for (let n = 0; n < 6; n++) table[more + n] = rises[4 * v + 2 * n] | rises[4 * v + 2 * n + 1] << 16
+        more += 8
+      }
+      table[at] = corners[v] + points
+      table[at + 1] = corners[v + 1] - corners[v] & 0xffff | corners[v + 2] - corners[v] << 16
+      table[at + 2] = edges[own]
+      table[at + 3] = along
     }
-    table[4 * k] = corners[v]
-    table[4 * k + 1] = corners[v + 1] - corners[v] & 0xffff | corners[v + 2] - corners[v] << 16
-    table[4 * k + 2] = edges[own]
-    table[4 * k + 3] = along
+    points += part.count
+    if (spent) free(index, corners, rises, edges)
   }
+  return { table, row, count, written, tops }
+}
+
+/** That table on the graphics card, for `blockMeshes`; `roofs`: as `roofTable` or `joinRoofs` gives them.
+ * `onceTexture`: as `cityOf` takes it. */
+export function cutRoofs (roofs, onceTexture = () => {}) {
+  const { table, row, count, written } = roofs.table ? roofs : roofTable([{ ...roofs, count: 1 }])
+  const { tops } = roofs
   const geometry = new THREE.BufferGeometry()
-  geometry.setIndex(inOrder(index.length))
+  geometry.setIndex(inOrder(3 * count))
   usePrepared(geometry, tops)
-  const map = texture(table, 'RGBA32UI')
+  const map = texture(table, 'RGBA32UI', row)
   onceTexture(map)
-  return { triangles: count, written, bytes: table.byteLength, geometry, map, dispose () { geometry.dispose(); map.dispose() } }
+  return { triangles: count, written, bytes: table.byteLength, geometry, map, row: rowUniform(row), dispose () { geometry.dispose(); map.dispose() } }
 }
 
 /** The bytes of joined shapes, or of roofs a look cuts up itself, on the graphics card. */

@@ -22,7 +22,7 @@ export const SUN = new THREE.Vector3(...SUN_WAY)
 
 // ------------------------------------------------------------------ textures
 
-function texture (pixels, n) {
+function texture (pixels, n = Math.sqrt(pixels.length / 4)) {
   const map = new THREE.DataTexture(pixels, n, n)
   map.wrapS = map.wrapT = THREE.RepeatWrapping
   map.magFilter = THREE.LinearFilter
@@ -1044,13 +1044,13 @@ export class NaturalLook {
   /**
    * `ready`: pixels made beforehand, each made here where it is missing: `noise` and `canopy`
    * of noisePixels() and canopyPixels(), `material` the layers of materialPixels() for the map
-   * at hand, `leaves` [boughPixels(), sprayPixels()].
+   * at hand, `leaves` [boughPixels(), sprayPixels()]; `light`: its pictures of trees are small.
    */
   constructor (renderer = null, ready = {}) {
     this.renderer = renderer
     this.ready = ready
     this.noise = texture(ready.noise ?? noisePixels(), 256)
-    this.canopy = texture(ready.canopy ?? canopyPixels(), 512)
+    this.canopy = texture(ready.canopy ?? canopyPixels())
     this.haze = { value: new THREE.Vector4(1000, 1 / 4000, 0, 0.6) }
     this.texel = { value: new THREE.Vector3(1, 1, 1 / 4096) }
     // how far forest trees are drawn, set by natural-trees.js
@@ -1067,8 +1067,8 @@ export class NaturalLook {
     const held = this.tiled ??= {}
     if (held[high]) return held[high]
     const { material } = this.ready
-    const { pixels, count } = material?.high === high ? material : laidTogether(materialPixels(high ? MOUNTAIN : CITY), high)
-    const map = held[high] = layeredTexture(pixels, SIZE, count)
+    const { pixels, count, size = SIZE } = material?.high === high ? material : laidTogether(materialPixels(high ? MOUNTAIN : CITY), high)
+    const map = held[high] = layeredTexture(pixels, size, count)
     map.anisotropy = this.maxAnisotropy
     return map
   }

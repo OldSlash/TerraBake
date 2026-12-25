@@ -211,8 +211,8 @@ export function kerbEdges ({ segments: layer, unit }) {
  * forest and glacier around every place, one byte each, and `tint`, the colour of the land
  * use. Mapped outlines are straight pieces with corners; as soft fields they become rounded
  * washes. */
-export function coverFields ({ landUse: use, green, unit, extent }) {
-  const r = new Raster(extent, 8, 1600)
+export function coverFields ({ landUse: use, green, unit, extent, light = false }) {
+  const r = new Raster(extent, light ? 16 : 8, 1600)
   const masks = Array.from({ length: 4 }, () => new Uint8Array(r.length))
   const [land, meadow, forest, ice] = masks
   const tint = [0, 1, 2].map(() => new Float32Array(r.length))
@@ -284,8 +284,8 @@ function eachRiver (lines, unit, visit) {
   }
 }
 
-/** The grids of the pictures over the map (raster.js). */
-export const pictureGrids = extent => ({ shore: new Raster(extent, FINE_M), kerb: new Raster(extent, FINE_M), deep: new Raster(extent, 4, 2560) })
+/** The grid of the kerbs and the shore over the map (raster.js). */
+export const edgeGrid = extent => new Raster(extent, FINE_M)
 
 // What a crown asks of the water, over a band of the shore's grid: { wet (cell), bank (cell), damp }:
 // whether it is water, or too near to it for a crown, conifers standing farther back still so that

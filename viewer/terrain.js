@@ -198,7 +198,7 @@ export const NOT_BAKED = -1
 /** What is wrong with a terrain header's anchor points, or null (also when it holds none):
  * `anchor_cells`, `anchor_heights` and `anchor_sources` all or none; lists of integers, four
  * heights and four sources per anchor and two cells; a source within the header's list, or
- * −1 for all four points of an anchor; and a point of source 0 or −1 at height 0. The same
+ * -1 for all four points of an anchor; and a point of source 0 or -1 at height 0. The same
  * checks as the native reader. */
 export function anchorFieldsError (header) {
   const given = ANCHOR_FIELDS.filter(name => name in header)
@@ -261,7 +261,7 @@ export function terrainAnchorProblem (city, terrainHeader) {
 
 /** The anchor points of a terrain header by cell ("I,J"): the four heights in metres in the
  * order (I, J), (I + 1, J), (I, J + 1), (I + 1, J + 1); null for a cell whose terrain is not
- * baked (its four sources −1). A cell's known points come before those not baked. */
+ * baked (its four sources -1). A cell's known points come before those not baked. */
 export function anchorPoints (header) {
   const out = new Map()
   const cells = header.anchor_cells || []

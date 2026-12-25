@@ -46,7 +46,7 @@ async function obey ({ map, task, step, drop, spent, end, leave }, read) {
     if (!step) return
     runner.give(await read)
     const start = performance.now()
-    const { sent, blocks } = pass(await runner.run(step), runner.reads(step))
+    const { sent, blocks } = pass(await runner.run(step), runner.reads(step, spent), runner.light)
     self.postMessage({ map, step, results: sent, ms: performance.now() - start }, blocks)
     // what was handed over for this step alone
     runner.drop(spent)
