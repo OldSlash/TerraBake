@@ -4,7 +4,7 @@ TerraBake bakes Overture extracts into local datasets. The Windows x64 desktop a
 
 ## The archives
 
-The preview is three ZIP archives. Each unpacks into a folder of its own name. They run on
+The preview is four ZIP archives. Each unpacks into a folder of its own name. They run on
 Windows x64. The desktop client's archive and the baker's have names that differ in case
 alone, which Windows takes for one: keep and unpack them in two folders.
 
@@ -13,11 +13,12 @@ alone, which Windows takes for one: keep and unpack them in two folders.
 | `TerraBake-Windows-x64.zip` | The desktop client: `TerraBake.exe`, and in `runtime/` the client library, DuckDB, the viewer and the offline overview map. It also needs the Microsoft WebView2 Runtime. | `START.md` |
 | `terrabake-Windows-x64.zip` | The baker: `terrabake.exe`, the library `terrabake_native.dll` with `terrabake.h` and the C# wrapper `Baker.cs`, DuckDB, the settings files, the test areas and the viewer | `USAGE.md` |
 | `terrabake-reader-Windows-x64.zip` | The reader alone: `terrabake_reader.dll`, `terrabake_reader.h` and the C# wrapper `MapReader.cs`. It holds no baker and no DuckDB. | `README.md` |
+| `terrabake-glb-Windows-x64.zip` | The GLB export: `terrabake-glb.exe`, the library `terrabake_glb.dll` with `terrabake_glb.h` and the C# wrapper `MapGlb.cs`. It holds no baker and no DuckDB. | `README.md` |
 
 Each archive holds the licence (`LICENSE`), the data licence (`DATA-LICENSE.md`) and a
 `licenses/` folder for the code it contains; the desktop client keeps them in `runtime/`. `SHA256SUMS.txt` beside the archives gives the
 SHA-256 of each. Compare it with `Get-FileHash <archive>` before unpacking. "The release
-archives" in [native.md](native.md#the-release-archives) gives the steps that make the three
+archives" in [native.md](native.md#the-release-archives) gives the steps that make the four
 archives and the digest file from the repository.
 
 ## Produce a snapshot

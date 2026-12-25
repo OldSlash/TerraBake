@@ -14,7 +14,7 @@ result. The format and the bake are meant to go into a game later.
 
 Inside: fetching the raw data of an area (and its elevation tiles), the bake rules, the
 city and terrain file formats with their writers and readers, the bake server with its
-panel, and a minimal browser viewer.
+panel, a minimal browser viewer, and an export of a baked map to GLB for other 3D programs.
 
 Outside: a game or game engine, a renderer meant to last, building parts, routing on the
 road graph (the graph itself is an option of the bake), partial loading and levels of
@@ -66,6 +66,9 @@ Elevation tiles ──fetch-terrain──▶ raw tiles ──bake-terrain──�
 5. **View.** A static page reads a joined file or a tile set with its own reader and draws
    it with three.js. [viewer.md](viewer.md).
 
+On request a city file and its terrain file are made into a GLB, which other 3D programs open; it
+is an output and not a file the project works with. [glb.md](glb.md).
+
 Every bake works by tiles: a tile's content depends on its square, the fetch and the
 settings alone, so grid tiles are the same from every area and one file of an area exists
 only as the join of its tiles.
@@ -103,6 +106,7 @@ developer program `terrabake-dev`, which the package does not hold.
 | Part | Is | Depends on |
 |---|---|---|
 | `reader/` | the city and terrain file formats, read: layouts, checks, selective reads, snapshots | the Parquet and Arrow crates |
+| `glb/` | a city file and its terrain made into a GLB for other 3D programs: a library and the program `terrabake-glb` | `reader/` |
 | `native/` | the bake and the program `terrabake`: fetch, projection, geometry, heights, tiles, layers, figures, join, terrain, world, publication, the bake server; the browser build | `reader/`, `geo` and `i_overlay`, the Parquet and Arrow crates, DuckDB (not in the browser build) |
 | `devkit/` | synthetic inputs, bake cases, tests, `terrabake-dev` | `native/`, `reader/` |
 | `viewer/` | a static page that imports nothing from the crates, has no build step, and has its own reader of both file kinds | libraries copied into `viewer/vendor/` |
@@ -133,6 +137,7 @@ The modules of each crate and their public functions are in [packages.md](packag
 | The viewer: page, reader, tile sets, address parameters, screenshots | [viewer.md](viewer.md) |
 | The viewer: meshes, terrain draping, markings, drawing order | [viewer-drawing.md](viewer-drawing.md) |
 | The viewer: the bake panel | [viewer-panel.md](viewer-panel.md) |
+| The GLB export: what the file holds, its size, its library | [glb.md](glb.md) |
 | Tests and checks | [testing.md](testing.md) |
 
 ## Choices that hold across the project

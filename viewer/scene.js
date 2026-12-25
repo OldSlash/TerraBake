@@ -239,12 +239,12 @@ function pulledMaterial () {
 
 // The material of whatever stands: three.js's own, or a look's (`rise`: with the buildings'
 // heights per vertex).
-function solidMaterial (model, rise = false) {
+export function solidMaterial (model, rise = false) {
   return model ? model.solid(rise) : new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide })
 }
 
 // the houses of the plain look, far away of the tone of its city
-const plainHouse = () => calmMaterial(solidMaterial(null), 'vec3(.55, .60, .59)', 0.65)
+export const plainHouse = () => calmMaterial(solidMaterial(null), 'vec3(.55, .60, .59)', 0.65)
 
 // Roads and rail in a fixed number of meshes: the ground ribbons (sorted by level and
 // class rank), the bodies (decks, ramps, trenches, portals), the piers, the openings of the

@@ -6,7 +6,8 @@ repository root, or any server without `/api/`): it is static files with vendore
 (`index.html` maps `three` to `vendor/three/three.module.js`), no bundler, so nothing is
 installed or built. Libraries are copied into `viewer/vendor/` with their licence and a
 `source.json` (name, version, source, integrity, changes): hyparquet 1.33.1 (Parquet),
-fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls`), all MIT.
+fzstd 0.1.1 (zstd) and three.js 0.187.0 (drawing, with its `MapControls` and its
+`GLTFLoader`), all MIT.
 
 What is drawn (meshes, terrain, markings, the drawing order) is in
 [viewer-drawing.md](viewer-drawing.md); the bake panel (`?bake=1`) is in
@@ -94,7 +95,15 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
     strip folder (a whole number as its name) is listed as a tile set linking with
     `&strip=`, and leads back to that folder. A set has a "with terrain" link when its
     `set.json` has a terrain part (a strip: and its folder holds terrain tiles). The page
-    is marked `list` once the list is drawn; a file can still be dropped onto it.
+    is marked `list` once the list is drawn. A GLB (`<area>.glb`) is a link on the card of the
+    city file beside it, or has a card of its own.
+  - Files of this computer (`files.js`): **Open a file…** on the list, or dropped onto the page wherever
+    it stands: a city file, with its terrain file when the two come together, or a GLB. Beside a map
+    other files are passed over; two maps, a terrain file alone or none is told, and the page stays as it is. On the
+    list the map opens there. A map that is open is left for it: the files are laid into the browser's own
+    store and the page is loaded anew, so that all it held goes. The address tells the look and `&terrain=1`,
+    which without `?file=` means the terrain file that came with it (`OWN_TERRAIN` of `params.js`); loaded again, the
+    page shows the list.
   - A map: the page loads the file named by `?file=` or dropped onto it, reads it with
     `reader.js`, and shows any read error on the page and in the console. It refuses a file
     without `system` and `extent_m`, draws a ground plane over the area's extent and the
@@ -104,6 +113,19 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
     area its folder is named after, and `?view=` on a strip is refused naming `cam`. With
     `?terrain=1` a set is drawn on its terrain tiles (see `drape.js`); `?terrain=<path>` is
     refused for a set.
+  - A GLB: `?file=` names one, the list has it, or it is chosen or dropped. A GLB of the project's export
+    ([glb.md](glb.md)) holds the city file and the terrain file it was made from, before all shapes, and the map is
+    drawn from those: in the three looks, on its terrain (`&terrain=0` leaves it out), with everything a map has.
+    `source.js` reads no more of the file than that (`readWithin`): it asks a server for the first megabyte and
+    then for what is still missing, and leaves the rest where a server gives no parts.
+  - The shapes of a GLB, as other programs see them (`glb.js`): `&shapes=1`, and by itself for a GLB without the
+    files it was made from. Only then are `glb.js` and the loader of three.js in `vendor/three/` fetched. A GLB of
+    the export is known by its `asset.extras.terrabake`. It is drawn in the plain look and offers no other: with the
+    named views of its area and `?cam=`, with a switch for each layer it holds, and with `?layers=`, `?hide=` and
+    `?trees=`. Its ground is one surface, so a layer of the ground that is switched off is painted as bare ground
+    and not taken away. **All looks →** opens the map itself with the camera where it stands. A GLB of another
+    origin is drawn as it is, seen from outside its box, without views and switches. One that is cut off or damaged
+    fails the page with a message.
   - Back to the list: while a map is shown, the button "← Maps" in the top-left corner
     (the counters move to its right) and the Escape key load the list of the folder the
     `?file=` link points into, in the link's form, or the page without parameters for a
@@ -191,7 +213,8 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
   (20 m by default) must be a whole multiple of the terrain file's spacing
   (`checkTerrainStep`) and, on a set, divide the tile edge (`checkTileStep`). The other
   switches are `?colour=height-source`, `?hide=`, `?tunnels=1`, `?indoor=1`,
-  `?markings=1` and `?window=`.
+  `?markings=1`, `?window=` and `?asis=1`, which draws everything in its own size and colour
+  however small it is in the picture: no road is widened, no small house left out.
   - The projection: the target of `?cam=` and of a named view is in degrees;
     `cameraPose` turns it into the map's metres with `projection.js` (`forwardOf`), a
     JavaScript copy of the bake's forward transverse Mercator on JavaScript's own `Math`
@@ -269,6 +292,23 @@ SHA-256 and the tiles loaded (with `--terrain`, the terrain tiles loaded); with 
 page), since a set's polygon pieces take other numbers of triangles than its joined
 file's polygons, and the draw calls are compared from `shots.json`. `--tiles` adds
 `&tiles=1`.
+
+`tools/compare-glb.mjs` holds a GLB to the city file it was made from: it takes a view from both
+in the plain look at the same size and gives the share of the pixels that differ by more than 16 of
+255 in a colour channel, without the box of the counters.
+
+```powershell
+node viewer/tools/compare-glb.mjs --glb data/glb/{area}.glb --terrain --area boston --view overview
+node viewer/tools/compare-glb.mjs --glb data/glb/{area}.glb --terrain --all --asis --jobs 2
+```
+
+`{area}` stands for the area, `--terrain` for a GLB made with terrain (without it the city file is
+drawn flat), `--layers` for some layers alone and `--trees` for a GLB with the template trees.
+`--asis` opens both with `?asis=1` and so compares the two files. Without it the pictures are those
+people see, and a view from afar differs in more than the limit: the viewer then widens thin roads
+and leaves out small houses, which a file cannot. The two pictures of every view, one that shows where they differ, and a table go to
+`data/screens/<run>/`; exit 1 when a view does not load or differs in more than `--limit` per cent
+of the pixels (0.5 by default).
 
 The views include one corner view per landmark that crosses a tile border
 (`terrabake-dev views`: the landmark's crossings with the 1 km grid lines within 1.5 km of

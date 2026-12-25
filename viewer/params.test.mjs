@@ -4,14 +4,14 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { parseParams, parseCamera, findView, cameraPose, ParamError, checkTerrainStep, checkTileStep, terrainStepOf, terrainMismatch, treeGrid, panelSearch } from './params.js'
+import { OWN_TERRAIN, parseParams, parseCamera, findView, cameraPose, ParamError, checkTerrainStep, checkTileStep, terrainStepOf, terrainMismatch, treeGrid, panelSearch } from './params.js'
 import { forwardOf } from './projection.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const views = JSON.parse(readFileSync(join(here, 'views.json'), 'utf8'))
 
 test('defaults when nothing is given', () => {
-  assert.deepEqual(parseParams(''), { file: null, dir: null, view: null, cam: null, layers: null, colour: 'default', hide: [], tunnels: false, indoor: false, still: false, shadows: false, relief: false, water: false, trees: true, terrain: null, terrainStep: null, light: null, treeStep: 20, markings: false, style: null, flow: 0, snow: null, set: false, strip: null, window: 10000, tiles: false, bake: false, area: null, anchor: null, run: null })
+  assert.deepEqual(parseParams(''), { file: null, dir: null, view: null, cam: null, layers: null, colour: 'default', hide: [], tunnels: false, indoor: false, still: false, shadows: false, relief: false, water: false, trees: true, terrain: null, terrainStep: null, light: null, treeStep: 20, asis: false, shapes: false, markings: false, style: null, flow: 0, snow: null, set: false, strip: null, window: 10000, tiles: false, bake: false, area: null, anchor: null, run: null })
 })
 
 test('the look is one of the known ones', () => {
@@ -159,7 +159,10 @@ test('terrain next to the city file, or named', () => {
   assert.equal(parseParams('?file=/data/baked/tokyo.city.parquet&terrain=/x/osaka.terrain.parquet').terrain, '/x/osaka.terrain.parquet')
   assert.equal(parseParams('?file=/data/baked/tokyo.city.parquet').terrain, null)
   assert.equal(parseParams('?file=/data/baked/tokyo.city.parquet&terrain=0').terrain, null)
-  assert.throws(() => parseParams('?terrain=1'), ParamError)
+  assert.throws(() => parseParams('?file=/data/baked/tokyo.parquet&terrain=1'), ParamError)
+  // a map dropped onto the page has no address: its terrain is the file dropped with it, and that of a GLB lies in it
+  assert.equal(parseParams('?terrain=1').terrain, OWN_TERRAIN)
+  assert.deepEqual(['', '&terrain=1', '&terrain=0'].map(more => parseParams(`?file=/data/baked/tokyo.glb${more}`).terrain), [OWN_TERRAIN, OWN_TERRAIN, null])
 })
 
 test('terrain step parsed and checked against the spacing', () => {

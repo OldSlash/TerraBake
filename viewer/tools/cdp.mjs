@@ -60,10 +60,12 @@ export function closeLeftBrowsers () {
 
 /**
  * Start the browser without a window. `software` asks for the SwiftShader renderer; `gpu`, 'high'
- * or 'low', for the faster or the slower of two graphics cards. Returns { port, close }.
+ * or 'low', for the faster or the slower of two graphics cards; `prefix`: of its profile folder,
+ * of another name where `closeLeftBrowsers` shall not take it for one left behind. Returns
+ * { port, close }.
  */
-export async function startBrowser (path, { software = false, gpu = null } = {}) {
-  const profile = mkdtempSync(join(tmpdir(), PROFILE_PREFIX))
+export async function startBrowser (path, { software = false, gpu = null, prefix = PROFILE_PREFIX } = {}) {
+  const profile = mkdtempSync(join(tmpdir(), prefix))
   const args = [
     '--headless=new',
     '--remote-debugging-port=0',
@@ -94,7 +96,8 @@ export async function startBrowser (path, { software = false, gpu = null } = {})
     })
     child.on('exit', code => reject(new Error(`browser exited with code ${code} before DevTools was ready`)))
   })
-  port = await Promise.race([found, sleep(20000).then(() => { throw new Error('browser did not start within 20 s') })])
+  // the timer does not keep a finished run waiting
+  port = await Promise.race([found, new Promise((resolve, reject) => { setTimeout(() => reject(new Error('browser did not start within 20 s')), 20000).unref() })])
   let closed = false
   async function close () {
     if (closed) return

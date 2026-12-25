@@ -1,15 +1,22 @@
-# Stage the Windows x64 plugin with its DuckDB library, or the module of the browser build
-# (called by tools/build-browser.ps1).
-param([string]$Output = "dist/terrabake", [switch]$Desktop, [switch]$Reader, [switch]$Browser, [string]$Tools = ".tools")
+# Stage the Windows x64 plugin with its DuckDB library, the reader or the GLB export alone, or the
+# module of the browser build (called by tools/build-browser.ps1).
+param([string]$Output = "dist/terrabake", [switch]$Desktop, [switch]$Reader, [switch]$Glb, [switch]$Browser, [string]$Tools = ".tools")
 $ErrorActionPreference = "Stop"
-if (@($Reader, $Desktop, $Browser | Where-Object { $_ }).Count -gt 1) {throw "Choose one package"}
+if (@($Reader, $Glb, $Desktop, $Browser | Where-Object { $_ }).Count -gt 1) {throw "Choose one package"}
 $target = if ($Browser) { "wasm32-wasip1" } else { "x86_64-pc-windows-msvc" }
 if ($Reader -and !$PSBoundParameters.ContainsKey("Output")) {$Output="dist/reader"}
+if ($Glb -and !$PSBoundParameters.ContainsKey("Output")) {$Output="dist/glb"}
 New-Item -Force -ItemType Directory $Output | Out-Null
 if ($Reader) {
     # The reader builds into its own folder: in target/ its crates clash with the baker's.
     $files=@("reader/target/release/terrabake_reader.dll","reader/terrabake_reader.h","reader/README.md","LICENSE","DATA-LICENSE.md")
     if (Test-Path native/unity/MapReader.cs) {$files+="native/unity/MapReader.cs"}
+    Copy-Item -LiteralPath $files -Destination $Output
+    New-Item -Force -ItemType Directory "$Output/licenses" | Out-Null
+} elseif ($Glb) {
+    # The GLB export builds into its own folder too.
+    $files=@("glb/target/release/terrabake_glb.dll","glb/target/release/terrabake-glb.exe","glb/terrabake_glb.h",
+        "glb/csharp/MapGlb.cs","glb/README.md","LICENSE","DATA-LICENSE.md","THIRD-PARTY-NOTICES.md")
     Copy-Item -LiteralPath $files -Destination $Output
     New-Item -Force -ItemType Directory "$Output/licenses" | Out-Null
 } elseif ($Browser) {
@@ -48,7 +55,7 @@ foreach ($folder in @("areas", "viewer")) {
 }
 # Include notices from exactly the packages resolved for this target. This
 # includes build dependencies, so a source rebuild has the same inventory.
-$manifest = if ($Reader) { "reader/Cargo.toml" } elseif ($Desktop) { "client/Cargo.toml" } else { "Cargo.toml" }
+$manifest = if ($Reader) { "reader/Cargo.toml" } elseif ($Glb) { "glb/Cargo.toml" } elseif ($Desktop) { "client/Cargo.toml" } else { "Cargo.toml" }
 $metadata = cargo metadata --manifest-path $manifest --locked --offline --format-version 1 --filter-platform $target | ConvertFrom-Json
 if ($LASTEXITCODE) { throw "Cargo metadata failed. Build the release first." }
 $packages = $metadata.packages | Where-Object source | Sort-Object name, version
@@ -62,7 +69,7 @@ foreach ($crate in ($runtime | Sort-Object -Unique)) {
     if ($crate -notmatch '^([^ ]+) v([^ ]+)') { throw "Cannot parse crate $crate" }
     $name = $Matches[1]
     $version = $Matches[2]
-    if ($name -in 'terrabake-native', 'terrabake-client', 'terrabake-reader') { continue }
+    if ($name -in 'terrabake-native', 'terrabake-client', 'terrabake-reader', 'terrabake-glb') { continue }
     $record = $packages | Where-Object { $_.name -eq $name -and $_.version -eq $version }
     if (!$record -or !$record.license) { throw "Missing licence for $crate" }
     foreach ($part in ($record.license -split ' AND ')) {

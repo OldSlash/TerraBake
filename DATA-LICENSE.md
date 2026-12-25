@@ -81,6 +81,20 @@ file, and each of its elevation sources keeps its own licence.
 - A map shown with terrain credits the city files' sources and the terrain files' sources,
   where the people who see it look for credits.
 
+## GLB files
+
+A GLB made by `terrabake-glb` or its library ([docs/glb.md](docs/glb.md)) holds the data of a city
+file, and of its terrain file when one is given, in another form.
+
+- It is under ODbL 1.0 as the city file is, and its heights keep the licences of their elevation
+  sources. All that is said above of a city file and of a terrain file holds for it.
+- The credit lines of both files stand in the GLB (`asset.copyright`) as those files give them,
+  with the licence of each and the sources of the heights beside them.
+- Beside `<name>.glb` the program writes `<name>.glb.NOTICE.txt` and, for a map on terrain,
+  `<name>.glb.terrain.NOTICE.txt`; the library hands both over with the GLB. A GLB is handed on with
+  its notices.
+- Whoever puts a GLB into another file or a scene of a game keeps these duties for the data in it.
+
 ## Commercial use
 
 The files may go into a commercial product, under the duties above. The tool ships every
@@ -88,8 +102,8 @@ licence and credit with the data it bakes (headers and notice files); the produc
 shows the data shows the credits, where its users look for credits (a credits screen or a
 menu is enough; the map itself need not carry them).
 
-- City files and tiles: ODbL 1.0 allows commercial use; the files are handed on open with
-  their notices, as said above.
+- City files, tiles and GLB files: ODbL 1.0 allows commercial use; the files are handed on open
+  with their notices, as said above.
 - Terrain from the Environment Agency's LIDAR terrain model of England (source
   `ukengland`): the Open Government Licence v3.0 allows commercial use, also inside a
   product. Its duties: the Environment Agency's credit, where possible a link to the

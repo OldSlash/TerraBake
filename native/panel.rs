@@ -1,7 +1,7 @@
 //! Loopback-only static viewer and bake API. All worker execution is native.
 use super::*;
 use std::{
-    io::{Read, Write},
+    io::{Read, Seek, Write},
     time::Duration,
 };
 use tiny_http::{Header, Request, Response, Server};
@@ -504,20 +504,35 @@ impl DesktopPanel {
     }
 
     pub fn request(&self, method: &str, url: &str, body: &[u8]) -> (u16, &'static str, Vec<u8>) {
+        let (code, mime, bytes, _) = self.request_part(method, url, body, None);
+        (code, mime, bytes)
+    }
+
+    /// The same of a part of a file, `range` its first byte and the last one asked for: 206, and
+    /// the text of the answer's `Content-Range`. What is no file is given whole.
+    pub fn request_part(
+        &self,
+        method: &str,
+        url: &str,
+        body: &[u8],
+        range: Option<(u64, u64)>,
+    ) -> (u16, &'static str, Vec<u8>, Option<String>) {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.api.as_ref().unwrap().respond(method, url, body)
         }))
         .unwrap_or_else(|_| Err(anyhow::anyhow!("500 request failed")));
         let (code, value) = match result {
             Ok(Answer::Json(value)) => (200, value),
-            Ok(Answer::Listing(s)) => return (200, "text/html; charset=utf-8", s.into_bytes()),
-            Ok(Answer::File(mut f, mime)) => {
-                let mut bytes = Vec::new();
+            Ok(Answer::Listing(s)) => {
+                return (200, "text/html; charset=utf-8", s.into_bytes(), None);
+            }
+            Ok(Answer::File(f, mime)) => {
                 if method == "HEAD" {
-                    return (200, mime, bytes);
+                    return (200, mime, vec![], None);
                 }
-                match f.read_to_end(&mut bytes) {
-                    Ok(_) => return (200, mime, bytes),
+                match read_part(f, range) {
+                    Ok((bytes, None)) => return (200, mime, bytes, None),
+                    Ok((bytes, part)) => return (206, mime, bytes, part),
                     Err(e) => error_response(e.into()),
                 }
             }
@@ -527,8 +542,27 @@ impl DesktopPanel {
             code,
             "application/json; charset=utf-8",
             value.to_string().into_bytes(),
+            None,
         )
     }
+}
+
+/// The bytes of a file, or those from one to another and which they are; a range that begins
+/// behind its end is passed over.
+fn read_part(
+    mut f: fs::File,
+    range: Option<(u64, u64)>,
+) -> std::io::Result<(Vec<u8>, Option<String>)> {
+    let mut bytes = Vec::new();
+    let size = f.metadata()?.len();
+    let Some((from, to)) = range.filter(|&(from, to)| from <= to && from < size) else {
+        f.read_to_end(&mut bytes)?;
+        return Ok((bytes, None));
+    };
+    let to = to.min(size - 1);
+    f.seek(std::io::SeekFrom::Start(from))?;
+    f.take(to - from + 1).read_to_end(&mut bytes)?;
+    Ok((bytes, Some(format!("bytes {from}-{to}/{size}"))))
 }
 impl Drop for DesktopPanel {
     fn drop(&mut self) {
@@ -538,5 +572,24 @@ impl Drop for DesktopPanel {
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_part_of_a_file_says_which_it_is() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join("map.glb");
+        fs::write(&path, [0, 1, 2, 3, 4, 5]).expect("a file");
+        let part = |range| read_part(fs::File::open(&path).expect("the file"), range).expect("it");
+        let said = |text: &str| Some(text.to_owned());
+        assert_eq!(part(None), (vec![0, 1, 2, 3, 4, 5], None));
+        assert_eq!(part(Some((1, 3))), (vec![1, 2, 3], said("bytes 1-3/6")));
+        assert_eq!(part(Some((4, 99))), (vec![4, 5], said("bytes 4-5/6")));
+        assert_eq!(part(Some((6, 9))).1, None);
+        assert_eq!(part(Some((3, 2))).0.len(), 6);
     }
 }

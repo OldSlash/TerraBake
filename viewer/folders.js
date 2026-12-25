@@ -25,6 +25,7 @@ export const BUILT_IN_DIR = '../data/baked/'
 export const SETTINGS_FILE = 'viewer/settings.json'
 const CITY = '.city.parquet'
 const TERRAIN = '.terrain.parquet'
+const GLB = '.glb'
 
 export class FolderError extends Error {}
 
@@ -82,7 +83,7 @@ const LINK = /<a\s[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/gi
  * `terrabake serve` and static file servers write it): only names directly inside the folder count, not
  * names that start with a dot; a name ending in `/` is a folder, one ending in
  * `.city.parquet` a map, marked as having terrain when `<name>.terrain.parquet` is listed
- * too. Each sorted by name, each name once. `hasSet` tells that a `set.json` is listed;
+ * too; `glbs` names those that end in `.glb`. Each sorted by name, each name once. `hasSet` tells that a `set.json` is listed;
  * `hasTerrainTiles` that some `.terrain.parquet` is.
  */
 export function readListing (html) {
@@ -103,6 +104,7 @@ export function readListing (html) {
   }
   const terrain = new Set()
   const maps = []
+  const glbs = []
   const hasSet = files.has('set.json')
   let hasTerrainTiles = false
   for (const name of files) {
@@ -111,10 +113,12 @@ export function readListing (html) {
       hasTerrainTiles = true
     }
     if (name.endsWith(CITY) && name.length > CITY.length) maps.push(name.slice(0, -CITY.length))
+    if (name.endsWith(GLB) && name.length > GLB.length) glbs.push(name.slice(0, -GLB.length))
   }
   return {
     folders: [...folders].sort(byName),
     maps: maps.sort(byName).map(name => ({ name, file: name + CITY, terrain: terrain.has(name) })),
+    glbs: glbs.sort(byName).map(name => ({ name, file: name + GLB })),
     hasSet,
     hasTerrainTiles
   }
@@ -131,16 +135,18 @@ export function stripFolders (listing) {
  * { terrain } (whether its set.json has a terrain part), and of every strip of the grid the
  * listed folder holds to { strip: true, terrain } (the grid's set.json has a terrain part
  * and the strip's folder holds terrain tiles). Folders that are sets are listed as maps;
- * maps (city files and sets) sorted by name, a city file before a set of the same name. A
+ * maps (city files, sets and GLBs) sorted by name, of the same name a city file first and a GLB last. A
  * set with terrain is marked as having terrain.
  */
 export function listEntries (listing, sets) {
   const folders = listing.folders.filter(name => !sets.has(name))
   const maps = [
     ...listing.maps.map(m => ({ ...m, kind: 'file' })),
-    ...[...sets.entries()].map(([name, s]) => ({ name, file: s.strip ? 'set.json' : `${name}/set.json`, kind: 'set', strip: s.strip ? name : null, terrain: Boolean(s.terrain) }))
+    ...[...sets.entries()].map(([name, s]) => ({ name, file: s.strip ? 'set.json' : `${name}/set.json`, kind: 'set', strip: s.strip ? name : null, terrain: Boolean(s.terrain) })),
+    ...(listing.glbs ?? []).map(g => ({ ...g, kind: 'glb', terrain: false }))
   ]
-  maps.sort((a, b) => byName(a.name, b.name) || (a.kind === b.kind ? 0 : a.kind === 'file' ? -1 : 1))
+  const order = ['file', 'set', 'glb']
+  maps.sort((a, b) => byName(a.name, b.name) || order.indexOf(a.kind) - order.indexOf(b.kind))
   return { folders, maps }
 }
 
@@ -211,15 +217,15 @@ export function mapAddress (file, terrain = false, strip = null, style = null) {
   return `?file=${queryValue(file)}${strip !== null && strip !== undefined ? `&strip=${encodeURIComponent(strip)}` : ''}${terrain ? '&terrain=1' : ''}${style ? `&style=${style}` : ''}`
 }
 
-/** The maps of a list (`listEntries`) as cards, one per area: a tile set beside its joined
- * file goes with the file's card, as its `tiles` (null without one). */
+/** The maps of a list (`listEntries`) as cards, one per area: a tile set and a GLB beside the joined
+ * file go with the file's card, as its `tiles` and its `glb` (null without one). */
 export function areaCards (maps) {
-  const files = new Map(maps.filter(m => m.kind === 'file').map(m => [m.name, { ...m, tiles: null }]))
+  const files = new Map(maps.filter(m => m.kind === 'file').map(m => [m.name, { ...m, tiles: null, glb: null }]))
   const cards = []
   for (const map of maps) {
     if (map.kind === 'file') cards.push(files.get(map.name))
-    else if (!map.strip && files.has(map.name)) files.get(map.name).tiles = map
-    else cards.push({ ...map, tiles: null })
+    else if (!map.strip && files.has(map.name)) files.get(map.name)[map.kind === 'glb' ? 'glb' : 'tiles'] = map
+    else cards.push({ ...map, tiles: null, glb: null })
   }
   return cards
 }

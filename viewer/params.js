@@ -2,6 +2,9 @@
 // so the same code is tested under Node.
 //
 //   ?file=/data/baked/tokyo.city.parquet   the city file
+//   ?file=/data/tokyo.glb                  a GLB made of one: from the files inside it, in every look
+//   ?file=/data/tokyo.glb&shapes=1         the shapes a GLB holds, as other programs see them, in the plain look
+//                                          (glb.js): &view=, &cam=, &layers= and &trees= go with it
 //   ?file=/data/baked/tokyo/set.json       a tile set, by the link of its set.json
 //   ?file=/data/baked/grid/set.json&strip=139
 //                                          one strip of the grid
@@ -17,6 +20,7 @@
 //   ?layers=buildings                      layers to draw (default: all)
 //   ?colour=height-source                  colour buildings by the source of their height
 //   ?hide=footway,path                     road and rail classes (or road, rail) not to draw
+//                                          (of a GLB: the names of layers)
 //   ?tunnels=1                             tunnels drawn as translucent ribbons on the map
 //   ?indoor=1                              indoor and covered stretches drawn
 //   ?still=1                               screenshots: no changing counters on screen and
@@ -37,10 +41,14 @@
 //   ?terrain=1                             the map draped on the terrain file next to the
 //                                          city file (<area>.terrain.parquet), or for a
 //                                          tile set on its terrain tiles
+//                                          (without ?file=: on the one dropped with it; a GLB
+//                                          lies on its own unless ?terrain=0)
 //   ?terrain=/data/baked/x.terrain.parquet the map draped on that terrain file
 //   ?terrainstep=20                        metres between the ground mesh's points
 //   ?light=1                               drawn with less memory and fewer triangles, as a
 //                                          telephone or a tablet does by itself (?light=0: not)
+//   ?asis=1                                everything drawn in its own size and colour, however small
+//                                          it is in the picture: no way widened, no house left out
 //   ?markings=1                            road markings drawn
 //   ?treestep=20                           metres between the template trees' grid lines in
 //                                          forest, a whole number of the file's units,
@@ -60,6 +68,8 @@ export class ParamError extends Error {}
 
 export const FLOWS = [1, 2]
 export const COLOURS = ['default', 'height-source']
+// what `terrain` is where the terrain file has no address: it was dropped with the map, or lies in its GLB
+export const OWN_TERRAIN = 'own'
 export const DEFAULT_TERRAIN_STEP_M = 20
 export const LIGHT_TERRAIN_STEP_M = 40
 export const DEFAULT_TREE_STEP_M = 20
@@ -205,6 +215,8 @@ export function parseParams (search) {
     terrainStep: null, // null: by itself (terrainStepOf)
     light: params.has('light') ? params.get('light') === '1' : null, // null: by the device
     treeStep: style ? STYLES[style].treeStep : DEFAULT_TREE_STEP_M,
+    asis: params.get('asis') === '1',
+    shapes: params.get('shapes') === '1',
     markings: params.get('markings') === '1',
     set: false,
     strip: null,
@@ -239,15 +251,16 @@ export function parseParams (search) {
     if (windowText.trim() === '' || !Number.isFinite(value) || value <= 0) throw new ParamError(`window must be a number of metres above 0 (got "${windowText}")`)
     result.window = value
   }
-  const terrain = params.get('terrain')
+  const packed = /\.glb$/i.test(result.file ?? '')
+  const terrain = params.get('terrain') || (packed ? '1' : null)
   if (terrain !== null && terrain !== '' && terrain !== '0' && result.set) {
     // a set's terrain is its terrain tiles, beside its city tiles
     if (terrain !== '1') throw new ParamError('terrain: a tile set takes ?terrain=1 (the terrain tiles beside its city tiles), not a path')
     result.terrain = 'tiles'
   } else if (terrain !== null && terrain !== '' && terrain !== '0') {
     if (terrain === '1') {
-      if (!result.file || !/\.city\.parquet$/.test(result.file)) throw new ParamError('terrain=1 needs ?file= naming a .city.parquet file; give ?terrain=<path> instead')
-      result.terrain = result.file.replace(/\.city\.parquet$/, '.terrain.parquet')
+      if (result.file && !packed && !/\.city\.parquet$/.test(result.file)) throw new ParamError('terrain=1 needs ?file= naming a .city.parquet file; give ?terrain=<path> instead')
+      result.terrain = result.file && !packed ? result.file.replace(/\.city\.parquet$/, '.terrain.parquet') : OWN_TERRAIN
     } else {
       result.terrain = terrain
     }

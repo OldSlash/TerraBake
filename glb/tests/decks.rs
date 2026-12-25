@@ -1,0 +1,575 @@
+//! Roads and rail over, on and under the ground: made-up lines and the golden files.
+use anyhow::Result;
+use serde_json::json;
+use std::path::{Path, PathBuf};
+use terrabake_glb::{
+    Cancel, City, Layer,
+    city::Terrain,
+    decks::layers,
+    drape::Ground,
+    ground::{Area, Openings},
+    lines::{self, outline},
+    mesh::Paint,
+    roads::Roads,
+    rules,
+};
+use terrabake_reader::{Part, Q, Road, Row};
+
+mod viewer;
+
+const PRIMARY: u8 = 3;
+const RESIDENTIAL: u8 = 6;
+const STEPS: u8 = 12;
+const STANDARD_GAUGE: u8 = 1;
+
+/// A line of one part: kind, class, points in units of 0.1 m, spans, heights in decimetres.
+fn row(kind: i16, class: u8, points: &[Q], spans: &[i32], zs: &[i32]) -> Row {
+    Row {
+        layer: 2,
+        kind,
+        parts: vec![Part {
+            role: 0,
+            pts: points.to_vec(),
+        }],
+        road: Some(Box::new(Road {
+            class,
+            spans: spans.to_vec(),
+            ..Road::default()
+        })),
+        zs: zs.to_vec(),
+        ..Row::default()
+    }
+}
+
+/// Points along the x axis, so many metres from its start.
+fn along(metres: &[i32]) -> Vec<Q> {
+    metres.iter().map(|x| [x * 10, 0]).collect()
+}
+
+/// A map of 2 x 2 km around the origin. `slope`: its ground's height in metres at (east, north).
+fn city(rows: Vec<Row>, slope: Option<fn(f64, f64) -> f64>) -> City {
+    let header = json!({"unit_m": 0.1, "extent_m": [-1000., -1000., 1000., 1000.]});
+    let terrain = slope.map(|slope| Terrain {
+        cell: 5.,
+        unit: 0.01,
+        first: [-200, -200],
+        points: [401, 401],
+        heights: (0..401 * 401)
+            .map(|k| {
+                (slope((k % 401) as f64 * 5. - 1000., (k / 401) as f64 * 5. - 1000.) * 100.).round()
+                    as i32
+            })
+            .collect(),
+        anchors: Default::default(),
+    });
+    City::of_rows(header, rows, terrain).expect("a made-up map")
+}
+
+fn roads(city: &City) -> Roads {
+    Roads::new(city, &Ground::new(city), &Cancel::new()).expect("roads")
+}
+
+fn ribbons(city: &City) -> Result<Vec<Area>> {
+    lines::ribbons(&roads(city), &Ground::new(city), 1, &Cancel::new())
+}
+
+fn decks(city: &City) -> (Layer, Openings) {
+    let on = Ground::new(city);
+    let (mut found, openings) = layers(city, &roads(city), &on, &Cancel::new()).expect("decks");
+    assert_eq!(found.len(), 1);
+    (found.remove(0), openings)
+}
+
+/// The faces of a colour: their corners, their way outwards (as long as the area) and whether they are
+/// unlit.
+fn faces(layer: &Layer, colour: [u8; 3]) -> Vec<([[f64; 3]; 3], [f64; 3], bool)> {
+    let of = layer.patches.iter().filter(|p| p.paint.colour == colour);
+    of.flat_map(|p| {
+        p.mesh.triangles.iter().map(|t| {
+            let at = t.map(|i| p.mesh.places[i as usize]);
+            let [u, v] = [1, 2].map(|k| [0, 1, 2].map(|c| at[k][c] - at[0][c]));
+            let out = [(1, 2), (2, 0), (0, 1)].map(|(a, b)| (u[a] * v[b] - u[b] * v[a]) / 2.);
+            (at, out, p.paint.unlit)
+        })
+    })
+    .collect()
+}
+
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-6
+}
+
+/// The area of a ring, more than 0 when it turns to the left.
+fn area(ring: &[[f64; 2]]) -> f64 {
+    let next = |k: usize| ring[(k + 1) % ring.len()];
+    (0..ring.len())
+        .map(|k| (ring[k][0] * next(k)[1] - next(k)[0] * ring[k][1]) / 2.)
+        .sum()
+}
+
+#[test]
+fn ribbon_on_the_ground() -> Result<()> {
+    let line = row(
+        1,
+        PRIMARY,
+        &along(&[0, 10, 20, 30, 40, 50]),
+        &[rules::span::WIDTH, 75, 2, 4],
+        &[],
+    );
+    let city = city(vec![line], None);
+    let areas = ribbons(&city)?;
+    // the class is 14 m wide, the file states 7.5 m for the middle
+    let sizes: Vec<f64> = areas.iter().map(|a| area(&a.rings[0])).collect();
+    let strips = [sizes[0], sizes[1], sizes[6]];
+    for (size, wanted) in strips.into_iter().zip([20. * 14., 20. * 7.5, 10. * 14.]) {
+        assert!(near(size, wanted), "{sizes:?}");
+    }
+    // which comes down to its width by a metre on either side in two: a wedge beside each of its ends
+    assert_eq!(sizes.len(), 7);
+    assert!(
+        sizes[2..6].iter().all(|size| near(*size, 3.25 * 6.5 / 2.)),
+        "{sizes:?}"
+    );
+    assert!(areas.iter().all(|a| a.paint
+        == Paint {
+            colour: [246, 200, 110],
+            unlit: true
+        }));
+    let (layer, openings) = decks(&city);
+    assert!(layer.patches.is_empty() && openings.is_empty());
+    assert_eq!(
+        (layer.name, layer.drawn, layer.left_out.len()),
+        ("segments", 1, 0)
+    );
+    Ok(())
+}
+
+#[test]
+fn drawing_order() -> Result<()> {
+    let street = row(1, RESIDENTIAL, &along(&[0, 100]), &[], &[]);
+    let below = row(
+        1,
+        PRIMARY,
+        &[[0, 10], [1000, 10]],
+        &[rules::span::ORDER, -1, 0, 1],
+        &[],
+    );
+    let rail = row(2, STANDARD_GAUGE, &[[0, 20], [1000, 20]], &[], &[]);
+    let city = city(vec![rail, street, below], None);
+    let colours: Vec<_> = ribbons(&city)?.iter().map(|a| a.paint.colour).collect();
+    // the level first, then the rank of the class
+    assert_eq!(colours, [[246, 200, 110], [255, 255, 255], [90, 90, 100]]);
+    Ok(())
+}
+
+#[test]
+fn folded_ribbon_covers_its_triangles() {
+    // a hairpin of short edges and a wide road: the inner side folds
+    let points = [[0., 0.], [30., 0.], [32., 2.], [30., 4.], [0., 4.]];
+    let rings = outline(&points, 5.);
+    assert!(rings.len() > 1);
+    assert!(rings.iter().all(|ring| area(ring) > 0.));
+    // a straight one is a single ring
+    let rings = outline(&[[0., 0.], [10., 0.], [30., 0.]], 2.);
+    assert_eq!(rings.len(), 1);
+    assert!(near(area(&rings[0]), 120.));
+}
+
+#[test]
+fn deck_is_a_body_seen_from_outside() {
+    let line = row(
+        1,
+        PRIMARY,
+        &along(&[0, 10, 20, 30, 40, 50, 60]),
+        &[rules::span::BRIDGE, 0, 2, 5],
+        &[0, 0, 35, 70, 70, 70, 0],
+    );
+    let (layer, openings) = decks(&city(vec![line], None));
+    assert!(openings.is_empty());
+    // the tops of the bridge and of its two ramps
+    let deck = faces(&layer, rules::bridge_tint([246, 200, 110]));
+    assert!(deck.iter().all(|(_, out, unlit)| out[1] > 0. && !unlit));
+    assert!(near(deck.iter().map(|f| f.1[1]).sum(), 30. * 14.));
+    let ramps = faces(&layer, [246, 200, 110]);
+    assert!(near(ramps.iter().map(|f| f.1[1]).sum(), 20. * 14.));
+    // the underside looks down, 1.5 m below; the sides look away from the middle
+    let concrete = faces(&layer, rules::CONCRETE);
+    let under: Vec<_> = concrete.iter().filter(|f| f.1[1].abs() > 1e-9).collect();
+    assert!(near(under.iter().map(|f| f.1[1]).sum(), -30. * 14.));
+    assert!(
+        under
+            .iter()
+            .flat_map(|f| f.0)
+            .any(|p| near(p[1], 7. - rules::DECK_THICKNESS_M))
+    );
+    let sides = concrete.iter().filter(|f| f.1[1].abs() < 1e-9);
+    assert!(sides.clone().count() > 0);
+    for (at, out, _) in sides {
+        assert!(
+            near(at[0][2].abs(), 7.) && at[0][2] * out[2] > 0.,
+            "{at:?} {out:?}"
+        );
+    }
+    // parapets along the bridge alone, 1 m high
+    let parapets = faces(&layer, rules::PARAPET);
+    assert_eq!(parapets.len(), 2 * 2 * 3);
+    assert!(
+        parapets.iter().all(|(at, out, _)| at[0][2] * out[2] > 0.
+            && at.iter().all(|p| (20. ..=50.).contains(&p[0])))
+    );
+    assert!(near(
+        parapets
+            .iter()
+            .flat_map(|f| f.0)
+            .map(|p| p[1])
+            .fold(0., f64::max),
+        8.
+    ));
+}
+
+#[test]
+fn ways_differ_in_what_carries_them() {
+    // steps of a footbridge: a thin deck, open below; tracks on a viaduct: no parapets
+    let steps = row(1, STEPS, &along(&[0, 6, 13]), &[], &[65, 33, 0]);
+    let (layer, _) = decks(&city(vec![steps], None));
+    let concrete = faces(&layer, rules::CONCRETE);
+    let at_top: Vec<f64> = concrete
+        .iter()
+        .flat_map(|f| f.0)
+        .filter(|p| near(p[0], 0.))
+        .map(|p| p[1])
+        .collect();
+    assert!(
+        at_top
+            .iter()
+            .all(|y| near(*y, 6.5) || near(*y, 6.5 - rules::LIGHT_DECK_THICKNESS_M)),
+        "{at_top:?}"
+    );
+    let track = row(
+        2,
+        STANDARD_GAUGE,
+        &along(&[0, 10, 20]),
+        &[rules::span::BRIDGE, 0, 0, 2],
+        &[70, 70, 70],
+    );
+    let (layer, _) = decks(&city(vec![track], None));
+    assert!(faces(&layer, rules::PARAPET).is_empty());
+    assert!(!faces(&layer, rules::CONCRETE).is_empty());
+}
+
+#[test]
+fn trench_with_its_portal_and_opening() {
+    let line = row(
+        1,
+        PRIMARY,
+        &along(&[0, 10, 20, 30, 40, 50, 60]),
+        &[rules::span::TUNNEL, 0, 4, 6],
+        &[0, 0, 0, -30, -65, -80, -80],
+    );
+    let (layer, openings) = decks(&city(vec![line], None));
+    assert!(near(
+        openings.iter().map(|o| area(&o.ring)).sum(),
+        20. * 14.
+    ));
+    // the portal: at 40 m, from the floor to the ground, seen from the trench
+    let portal = faces(&layer, rules::PORTAL);
+    assert_eq!(portal.len(), 2);
+    for (at, out, _) in &portal {
+        assert!(
+            at.iter()
+                .all(|p| near(p[0], 40.) && (-6.5..=0.).contains(&p[1]))
+                && out[0] < 0.
+        );
+    }
+    assert!(near(portal.iter().map(|f| -f.1[0]).sum(), 6.5 * 14.));
+    // the walls look into the trench, the floor up; nothing of the tunnel is there
+    for (at, out, _) in faces(&layer, rules::TRENCH) {
+        assert!(at[0][2] * out[2] < 0.);
+    }
+    let floor = faces(&layer, [246, 200, 110]);
+    assert!(near(floor.iter().map(|f| f.1[1]).sum(), 20. * 14.));
+    assert!(
+        layer
+            .patches
+            .iter()
+            .flat_map(|p| &p.mesh.places)
+            .all(|p| p[0] <= 40.)
+    );
+}
+
+#[test]
+fn tunnel_beyond_a_cut_end() {
+    // a cut end below the ground has a portal only where a tunnel begins exactly there
+    let portals = |cuts: [u8; 2], spans: &[i32]| {
+        let mut line = row(
+            1,
+            RESIDENTIAL,
+            &along(&[0, 50, 100]),
+            spans,
+            &[-65, -65, -65],
+        );
+        line.cuts = cuts;
+        faces(&decks(&city(vec![line], None)).0, rules::PORTAL).len() / 2
+    };
+    assert_eq!(portals([0, 0], &[]), 2);
+    assert_eq!(portals([1, 0], &[]), 1);
+    assert_eq!(portals([0, 2], &[rules::span::TUNNEL, 0, 2, 2]), 2);
+    assert_eq!(portals([0, 2], &[]), 1);
+}
+
+#[test]
+fn piers_keep_off_the_street_below() {
+    let deck = row(
+        1,
+        PRIMARY,
+        &along(&[0, 100]),
+        &[rules::span::BRIDGE, 0, 0, 1],
+        &[100, 100],
+    );
+    let street = row(1, RESIDENTIAL, &[[600, -300], [600, 300]], &[], &[]);
+    let (layer, _) = decks(&city(vec![deck, street], None));
+    let sides = faces(&layer, rules::PIER_COLOUR);
+    assert_eq!(sides.len(), 2 * 4 * 2); // at 30 m and at 90 m; the one at 60 m would stand on the street
+    for (at, out, _) in &sides {
+        let middle = if at[0][0] < 60. { 30. } else { 90. };
+        assert!((at[0][0] - middle) * out[0] >= 0. && at[0][2] * out[2] >= 0.);
+        assert!(
+            at.iter()
+                .all(|p| near(p[1], 0.) || near(p[1], 10. - rules::DECK_THICKNESS_M))
+        );
+    }
+    // none under a deck whose underside is no more than 3 m high
+    let low = row(
+        1,
+        PRIMARY,
+        &along(&[0, 100]),
+        &[rules::span::BRIDGE, 0, 0, 1],
+        &[40, 40],
+    );
+    assert!(faces(&decks(&city(vec![low], None)).0, rules::PIER_COLOUR).is_empty());
+}
+
+#[test]
+fn ends_of_a_deck_lie_on_the_ground() {
+    // ground that rises by a tenth to the east: the deck's line goes from the ground at its one end to
+    // that at the other
+    let line = row(
+        1,
+        PRIMARY,
+        &along(&[0, 50, 100, 150]),
+        &[rules::span::BRIDGE, 0, 1, 2],
+        &[0, 60, 60, 0],
+    );
+    let (layer, _) = decks(&city(vec![line], Some(|east, _| 100. + east / 10.)));
+    for (at, _, _) in faces(&layer, rules::bridge_tint([246, 200, 110])) {
+        assert!(at.iter().all(|p| near(p[1], 106. + p[0] / 10.)), "{at:?}");
+    }
+}
+
+#[test]
+fn opening_has_the_rim_of_its_trench() {
+    // ground that rises by a tenth to the east: the trench's walls reach up to its line on the ground
+    let line = row(
+        1,
+        PRIMARY,
+        &along(&[0, 40, 80, 120]),
+        &[],
+        &[0, -30, -30, 0],
+    );
+    let (layer, openings) = decks(&city(vec![line], Some(|east, _| 100. + east / 10.)));
+    assert_eq!(openings.len(), 3);
+    for opening in &openings {
+        assert_eq!(opening.ring.len(), opening.rims.len());
+        for (p, rim) in opening.ring.iter().zip(&opening.rims) {
+            assert!(
+                near(*rim, 100. + p[0] / 10.) && near(p[1].abs(), 7.),
+                "{p:?} {rim}"
+            );
+        }
+    }
+    // the floor runs from the ground to 3 m under it and back
+    let deepest = openings
+        .iter()
+        .flat_map(|o| o.ring.iter().zip(&o.floors))
+        .map(|(p, y)| y - p[0] / 10.)
+        .fold(f64::MAX, f64::min);
+    assert!(near(deepest, 97.) && openings.iter().all(|o| o.floors.len() == o.ring.len()));
+    let highest = faces(&layer, rules::TRENCH)
+        .iter()
+        .flat_map(|f| f.0)
+        .map(|p| p[1] - p[0] / 10.)
+        .fold(0., f64::max);
+    assert!(near(highest, 100.));
+}
+
+#[test]
+fn ground_closes_where_the_floor_comes_up() {
+    // from 3 m under the ground to 6 m over it, 90 m apart: open for the first 30 m
+    let line = row(1, PRIMARY, &along(&[0, 50, 140]), &[], &[-30, -30, 60]);
+    let (_, openings) = decks(&city(vec![line.clone()], None));
+    let ends = |openings: &Openings| {
+        let all = openings.iter().flat_map(|o| &o.ring).map(|p| p[0]);
+        (
+            all.clone().fold(f64::MAX, f64::min),
+            all.fold(f64::MIN, f64::max),
+        )
+    };
+    assert_eq!(ends(&openings), (0., 80.));
+    assert!(near(
+        openings.iter().map(|o| area(&o.ring)).sum(),
+        80. * 14.
+    ));
+    // on ground that rises to the north it stays open until both edges of the floor are out of it
+    let (_, openings) = decks(&city(vec![line], Some(|_, north| 100. + north / 10.)));
+    let (west, east) = ends(&openings);
+    assert!(near(west, 0.) && (east - 87.).abs() < 0.01, "{east}");
+}
+
+#[test]
+fn ribbon_lies_level_across_on_terrain() -> Result<()> {
+    // over ground that rises by a tenth to the north and bends at the crest of a hill
+    let hill: fn(f64, f64) -> f64 = |east, north| 100. + north / 10. - (east - 60.).abs() / 5.;
+    let line = row(1, PRIMARY, &along(&[0, 120]), &[], &[]);
+    let city = city(vec![line], Some(hill));
+    let areas = ribbons(&city)?;
+    assert!(areas.len() > 1);
+    let mut covered = 0.;
+    for piece in &areas {
+        let ring = &piece.rings[0];
+        assert_eq!(ring.len(), piece.heights.len());
+        covered += area(ring);
+        for (p, height) in ring.iter().zip(&piece.heights) {
+            // both edges as high as the ground under the middle line
+            assert!((height - hill(p[0], 0.)).abs() < 0.011, "{p:?} {height}");
+        }
+    }
+    assert!(near(covered, 120. * 14.));
+    // two pieces in turn share their corners to the bit
+    for pair in areas.windows(2) {
+        assert_eq!(
+            (pair[0].rings[0][1], pair[0].heights[1]),
+            (pair[1].rings[0][0], pair[1].heights[0])
+        );
+        assert_eq!(
+            (pair[0].rings[0][2], pair[0].heights[2]),
+            (pair[1].rings[0][3], pair[1].heights[3])
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn golden_file() -> Result<()> {
+    let bytes = std::fs::read("../testdata/golden/segments.city.parquet")?;
+    let city = City::read(&bytes, None)?;
+    let (layer, openings) = decks(&city);
+    assert_eq!(layer.drawn, 3);
+    assert_eq!(
+        layer.left_out.into_iter().collect::<Vec<_>>(),
+        [("in a tunnel", 1), ("indoors or covered", 1)]
+    );
+    assert!(openings.is_empty());
+    // the origin is the middle of the map, 1 km from its corner; the rail deck is 7 m high
+    let places = layer.patches.iter().flat_map(|p| &p.mesh.places);
+    assert!(places.clone().all(|p| (-1010. ..=-930.).contains(&p[0])));
+    assert!(near(places.map(|p| p[1]).fold(0., f64::max), 7.5));
+    // of the footway in two parts, the first lies on the ground, the second partly on a bridge
+    assert_eq!(
+        ribbons(&city)?
+            .iter()
+            .filter(|a| a.paint.colour == [210, 160, 150])
+            .count(),
+        2
+    );
+    Ok(())
+}
+
+/// Whether everything the viewer's own steps make of the decks, ramps, trenches and portals of a map is where
+/// the library has it: how many triangles there are; none where Node is missing.
+fn beside_the_viewer(file: &Path, terrain: Option<&Path>) -> Result<Option<usize>> {
+    let grid = terrain.map(std::fs::read).transpose()?;
+    let city = City::read(&std::fs::read(file)?, grid.as_deref())?;
+    let Some(theirs) = viewer::triangles(&city, [Some(file), terrain], &["plain/standing:bodies"])
+    else {
+        return Ok(None);
+    };
+    let (layer, _) = decks(&city);
+    // the piers are a list of their own in the viewer, the rims of trenches none at all
+    let own =
+        |p: &&terrabake_glb::mesh::Patch| !p.paint.unlit && p.paint.colour != rules::PIER_COLOUR;
+    let area = |t: &viewer::Triangle| {
+        let [u, v] = [1, 2].map(|k| [0, 1, 2].map(|c| t.corners[k][c] - t.corners[0][c]));
+        let twice = [(1, 2), (2, 0), (0, 1)].map(|(a, b)| u[a] * v[b] - u[b] * v[a]);
+        twice.iter().map(|v| v * v).sum::<f64>().sqrt() / 2.
+    };
+    let large = |list: Vec<viewer::Triangle>, least: f64| -> Vec<_> {
+        list.into_iter().filter(|t| area(t) > least).collect()
+    };
+    let ours = large(viewer::of_patches(layer.patches.iter().filter(own)), 1e-3);
+    let theirs = large(theirs.into_iter().flatten().collect(), 1e-3);
+    let found = viewer::compare(&ours, &theirs, 0.001);
+    // slivers may be larger than the least on one side alone, which holds its places in 32 bits; and the
+    // viewer leaves the end of a trench open where nothing goes on
+    let mut only = large(found.only_ours, 1e-2);
+    only.retain(|t| t.colour != rules::TRENCH);
+    let missing = large(found.only_theirs, 1e-2);
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    assert!(
+        only.is_empty() && missing.is_empty(),
+        "{name} {terrain:?}: {} only here {:?}, {} only in the viewer {:?}",
+        only.len(),
+        only.first(),
+        missing.len(),
+        missing.first()
+    );
+    println!(
+        "{name}, terrain {}: {} triangles, at most {:.6} m off",
+        terrain.is_some(),
+        found.same,
+        found.farthest
+    );
+    Ok(Some(found.same))
+}
+
+/// Whatever the golden files hold of decks, ramps, trenches and portals, among them lines cut at the
+/// border of a tile with their anchors beyond it, is where the viewer has it.
+#[test]
+fn golden_files_beside_the_viewer() -> Result<()> {
+    let mut all = 0;
+    for (name, on_terrain) in [
+        ("segments", false),
+        ("joined", false),
+        ("full", false),
+        ("tile_anchors", false),
+        ("tile_anchors", true),
+        ("tile_point", false),
+    ] {
+        let file = viewer::golden(&format!("{name}.city.parquet"));
+        let terrain = on_terrain.then(|| viewer::golden(&format!("{name}.terrain.parquet")));
+        let Some(same) = beside_the_viewer(&file, terrain.as_deref())? else {
+            return Ok(());
+        };
+        all += same;
+    }
+    assert!(all > 100, "{all}");
+    Ok(())
+}
+
+/// The same of the city files that `TERRABAKE_MAPS` lists as a PATH lists folders, each flat and,
+/// where its terrain file lies beside it, on terrain.
+#[test]
+#[ignore = "needs maps, named by TERRABAKE_MAPS"]
+fn maps_beside_the_viewer() {
+    let maps = std::env::var_os("TERRABAKE_MAPS").expect("TERRABAKE_MAPS");
+    std::thread::scope(|scope| {
+        for file in std::env::split_paths(&maps) {
+            scope.spawn(move || {
+                let name = file.to_string_lossy().replace(".city.", ".terrain.");
+                let terrain = PathBuf::from(name);
+                for under in [None, terrain.exists().then_some(&*terrain)] {
+                    beside_the_viewer(&file, under).expect("a map");
+                }
+            });
+        }
+    });
+}

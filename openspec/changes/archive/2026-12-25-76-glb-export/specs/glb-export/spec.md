@@ -1,0 +1,170 @@
+# Spec Delta
+
+## Purpose
+
+Turns a baked map into a GLB that common 3D programs and game engines open without knowing the
+project's formats, showing the same map as the file it was made from.
+
+## ADDED Requirements
+
+### Requirement: Library apart from the baker
+
+The export SHALL be a library of its own with a C interface and a C# wrapper, and a program over it.
+It SHALL need no baker, no DuckDB, no network and no file of the bake but the city file and, when
+terrain is wanted, the terrain file beside it.
+
+#### Scenario: Game with one library
+
+- **WHEN** a program loads only this library and hands it the bytes of a city file and its terrain
+- **THEN** it receives the bytes of a GLB
+
+#### Scenario: Files that do not belong together
+
+- **WHEN** the terrain file belongs to another area than the city file
+- **THEN** the export stops with a message naming what differs, and writes nothing
+
+#### Scenario: Cancelled
+
+- **WHEN** a running export is cancelled
+- **THEN** it ends without a result and leaves no partial file
+
+### Requirement: Valid GLB for other programs
+
+The output SHALL be a valid glTF 2.0 binary file. It SHALL require no extension unless the caller
+asks for the small form.
+
+#### Scenario: Validator
+
+- **WHEN** the GLB of each test area is checked by the glTF validator of the Khronos Group
+- **THEN** it reports no error
+
+#### Scenario: Page that knows nothing of the project
+
+- **WHEN** the GLB of a test area is drawn by three.js with its own loader and the materials the file
+  gives
+- **THEN** buildings, roads, water and green stand where the viewer shows them, in its colours
+
+### Requirement: One ground surface
+
+No two surfaces of the ground SHALL lie over one another. At each place the GLB SHALL hold the kind
+the viewer's plain look shows on top there, and the ground SHALL be open where a road or a rail line
+runs in a trench below it. On terrain roads and rail SHALL lie level across, at the heights the plain
+look gives them, and upright faces SHALL close the step to what lies beside them.
+
+#### Scenario: Road across a park
+
+- **WHEN** a road on the ground crosses a park
+- **THEN** the park's surface ends at the road's edges and no surface lies under the road
+
+#### Scenario: Road along a slope
+
+- **WHEN** a road runs along a slope of a map on terrain
+- **THEN** both its edges lie at the same height, and no gap shows between the road and the ground on
+  either side
+
+#### Scenario: Drawn with a depth buffer alone
+
+- **WHEN** the GLB is drawn from the overview by a program that knows nothing of the project
+- **THEN** water, green and roads show no stripes or flicker
+
+### Requirement: Outlines filled whole
+
+The triangles of an outline SHALL cover its area and nothing else: holes stay open, and their summed
+area SHALL differ from the outline's by at most one part in a million. An outline that cannot be cut
+SHALL be left out and counted in the export's report, never filled roughly.
+
+#### Scenario: Lake with islands
+
+- **WHEN** a lake with islands is exported
+- **THEN** the water ends at the shore of every island
+
+#### Scenario: Outline that cannot be cut
+
+- **WHEN** an outline gives no whole set of triangles
+- **THEN** the export goes on without it, and the report names its layer and counts it
+
+### Requirement: What the map holds is in the GLB
+
+Every building, line and area the plain look draws SHALL be in the GLB. Each layer SHALL be a node
+named as the city format names it, and SHALL say how many of its features it holds. The bare ground
+SHALL be the node `ground`, and the template trees, when asked for, the node `template_trees`.
+
+#### Scenario: Counts
+
+- **WHEN** a city file is exported
+- **THEN** the counts in the GLB equal those of the city file's layers, less the features the plain
+  look does not draw, which the export's report counts by reason
+
+### Requirement: Place and size
+
+The GLB SHALL be in metres with y up, its origin at the middle of the map, rounded down to 10 m. It SHALL hold the file's
+coordinate system, the origin's coordinates in it and its longitude and latitude. A corner of a
+building SHALL lie within 1 mm of its place in the city file.
+
+#### Scenario: Building corner
+
+- **WHEN** the corners of the buildings of a test area are read from the GLB and moved by its origin
+- **THEN** each lies within 1 mm of the coordinates in the city file
+
+### Requirement: Template trees only when asked for
+
+The mapped trees SHALL be in the GLB. The template trees of forests, which no file of the project
+stores, SHALL be in it only when the caller asks for them, and then stand where the viewer places
+them.
+
+#### Scenario: Default
+
+- **WHEN** Kamikochi is exported without the option
+- **THEN** its forest is a green surface, and only mapped trees stand
+
+### Requirement: Credits and licence in the file
+
+The GLB SHALL hold the credit lines of the city file and of the terrain file, as those give them, and
+the licence of each. The program SHALL write the notices beside it. No credit SHALL be written by
+hand.
+
+#### Scenario: Map on terrain
+
+- **WHEN** a map is exported with terrain
+- **THEN** the copyright text of the GLB holds both credit lines, and two notices lie beside it
+
+### Requirement: Same bytes every time
+
+The same input and options SHALL give the same bytes, whatever the number of threads and the system.
+
+#### Scenario: One and eight threads
+
+- **WHEN** an area is exported once with one thread and once with eight
+- **THEN** both files have the same SHA-256
+
+### Requirement: Output too large refused
+
+The export SHALL stop before it writes when the result would exceed what a GLB can hold, 4 GiB, and
+SHALL say so and name smaller inputs: the tiles of the set.
+
+#### Scenario: Very large joined file
+
+- **WHEN** a joined file would give more than 4 GiB
+- **THEN** the export stops with that message, and no file is written
+
+### Requirement: Files it was made from in the GLB
+
+The GLB SHALL hold the city file and, on terrain, the terrain file as they are, before all shapes, and say where, so that
+the viewer can draw the map in all its looks. No part of the scene SHALL use them, and it SHALL be possible to leave
+them out.
+
+#### Scenario: Read back
+
+- **WHEN** the GLB of a map on terrain is read
+- **THEN** the two views its extras name hold the bytes of the city file and of the terrain file, and the scene is that of
+  the GLB made without them
+
+### Requirement: Roads meet as in the plain look
+
+Where the viewer's plain look joins roads, walks, decks and ramps that share a point, the GLB SHALL join them by the same
+rules, and where it leaves them as they are, so SHALL the GLB.
+
+#### Scenario: Fork of an expressway
+
+- **WHEN** two raised roads leave a third at one point and the viewer draws them as one deck
+- **THEN** the GLB has one deck there too, with parapets along the outside alone
