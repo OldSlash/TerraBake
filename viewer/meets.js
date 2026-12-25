@@ -270,40 +270,42 @@ export function meetingPoints (layer, unit, ofEnds = null) {
   function nearEdges () {
     const cells = new Cells()
     for (let place = 0; place < ends.length; place++) if (ends[place]) cells.put(Math.floor(places.x[place] / cell), Math.floor(places.y[place] / cell), place)
-    for (let f = 0; f < layer.featureCount; f++) {
-      for (let p = partOffsets[f]; p < partOffsets[f + 1]; p++) {
-        for (let v = vertexOffsets[p]; v < last(p); v++) {
-          const ax = x[v]
-          const ay = y[v]
-          const dx = x[v + 1] - ax
-          const dy = y[v + 1] - ay
-          const long = dx * dx + dy * dy
-          if (!long) continue
-          const i0 = Math.floor((Math.min(ax, ax + dx) - reach) / cell)
-          const i1 = Math.floor((Math.max(ax, ax + dx) + reach) / cell)
-          for (let i = i0; i <= i1; i++) {
-            // the part of the edge over this column of cells
-            let y0 = ay
-            let y1 = ay + dy
-            if (dx && i1 > i0) {
-              const s = Math.sign(dx)
-              y0 = ay + dy * Math.min(1, Math.max(0, ((s > 0 ? i : i + 1) * cell - s * reach - ax) / dx))
-              y1 = ay + dy * Math.min(1, Math.max(0, ((s > 0 ? i + 1 : i) * cell + s * reach - ax) / dx))
-            }
-            const j1 = Math.floor((Math.max(y0, y1) + reach) / cell)
-            for (let j = Math.floor((Math.min(y0, y1) - reach) / cell); j <= j1; j++) {
-              for (let q = cells.head(i, j); q >= 0; q = cells.next.list[q]) {
-                const place = cells.values.list[q]
-                const px = places.x[place] - ax
-                const py = places.y[place] - ay
-                const t = (px * dx + py * dy) / long
-                if (t <= 0 || t >= 1 || (px * dy - py * dx) ** 2 > reach * reach * long) continue
-                const h = heightAlong(v, t)
-                if (meets(place, f, v, t, h)) join(place, f, p, v, t, THROUGH, h)
-              }
-            }
+    // (a call for each edge: a loop that long in one function is slow for long before the browser has compiled it)
+    const edge = (f, p, v) => {
+      const ax = x[v]
+      const ay = y[v]
+      const dx = x[v + 1] - ax
+      const dy = y[v + 1] - ay
+      const long = dx * dx + dy * dy
+      if (!long) return
+      const i0 = Math.floor((Math.min(ax, ax + dx) - reach) / cell)
+      const i1 = Math.floor((Math.max(ax, ax + dx) + reach) / cell)
+      for (let i = i0; i <= i1; i++) {
+        // the part of the edge over this column of cells
+        let y0 = ay
+        let y1 = ay + dy
+        if (dx && i1 > i0) {
+          const s = Math.sign(dx)
+          y0 = ay + dy * Math.min(1, Math.max(0, ((s > 0 ? i : i + 1) * cell - s * reach - ax) / dx))
+          y1 = ay + dy * Math.min(1, Math.max(0, ((s > 0 ? i + 1 : i) * cell + s * reach - ax) / dx))
+        }
+        const j1 = Math.floor((Math.max(y0, y1) + reach) / cell)
+        for (let j = Math.floor((Math.min(y0, y1) - reach) / cell); j <= j1; j++) {
+          for (let q = cells.head(i, j); q >= 0; q = cells.next.list[q]) {
+            const place = cells.values.list[q]
+            const px = places.x[place] - ax
+            const py = places.y[place] - ay
+            const t = (px * dx + py * dy) / long
+            if (t <= 0 || t >= 1 || (px * dy - py * dx) ** 2 > reach * reach * long) continue
+            const h = heightAlong(v, t)
+            if (meets(place, f, v, t, h)) join(place, f, p, v, t, THROUGH, h)
           }
         }
+      }
+    }
+    for (let f = 0; f < layer.featureCount; f++) {
+      for (let p = partOffsets[f]; p < partOffsets[f + 1]; p++) {
+        for (let v = vertexOffsets[p], end = last(p); v < end; v++) edge(f, p, v)
       }
     }
   }
@@ -339,12 +341,14 @@ export function tablesOfParts (table, layer, bounds) {
   const inside = new Uint8Array(featureCount)
   for (let f = 0; f < featureCount; f++) inside[f] = 1 << partOf[f]
   const own = new Uint8Array(points)
-  for (let k = 0; k < points; k++) {
+  // (Calls for each point here and below, as in `nearEdges`.)
+  const owned = k => {
     let bits = 0
     for (let m = starts[k]; m < starts[k + 1]; m++) bits |= 1 << partOf[features[m]]
     own[k] = bits
     if (bits & (bits - 1)) for (let m = starts[k]; m < starts[k + 1]; m++) inside[features[m]] |= bits
   }
+  for (let k = 0; k < points; k++) owned(k)
   const there = new Uint8Array(points)
   for (let k = 0; k < points; k++) {
     let bits = 0
@@ -383,8 +387,7 @@ export function tablesOfParts (table, layer, bounds) {
     const out = { list, starts: new Uint32Array(n + 1), vertices: new Uint32Array(members), along: new Float32Array(members), does: new Uint8Array(members), roles: new Uint8Array(members), features: new Uint32Array(members), parts: new Uint32Array(members), chosen: new Int32Array(2 * n).fill(-1), joined: new Uint8Array(n), square: new Uint8Array(2 * members), ranks: new Uint8Array(list.length) }
     n = 0
     let at = 0
-    for (let k = 0; k < points; k++) {
-      if (!(there[k] & bit)) continue
+    const put = k => {
       if (own[k] & bit) {
         // all its members are there
         const by = 2 * (at - starts[k])
@@ -407,6 +410,7 @@ export function tablesOfParts (table, layer, bounds) {
         at++
       }
     }
+    for (let k = 0; k < points; k++) if (there[k] & bit) put(k)
     out.starts[n] = at
     for (let i = 0; i < list.length; i++) out.ranks[i] = ranks[list[i]]
     if (held) {

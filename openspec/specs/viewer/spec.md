@@ -2293,8 +2293,9 @@ parapet, side or end face across the way from one to the other.
 ### Requirement: Joined only where it is better
 
 A point SHALL be joined in every look or in none. One whose lines have no fault when they are drawn by
-themselves, or whose joint would bring a fault of its own, SHALL be drawn line by line, and so SHALL railways,
-whatever they meet.
+themselves SHALL be drawn line by line, and so SHALL railways, whatever they meet. A joint off the ground SHALL be
+compared, as it is seen, with its lines drawn by themselves, and SHALL be given up where it uncovers ground that was
+covered, leaves the edge of a deck without its parapet, adds steps or lays a line over itself.
 
 #### Scenario: Rail into its bridge
 
@@ -2305,6 +2306,12 @@ whatever they meet.
 
 - **WHEN** joining a fork of decks would break an outer edge that runs on straight
 - **THEN** the fork is drawn line by line, with the parapets of each line
+
+#### Scenario: Ramp that begins under the ground
+
+- **WHEN** the first metres of a ramp lie under a bulge of the drawn ground, and the road it leaves would be cut
+  there by the joint
+- **THEN** the road is drawn over the place as far as without the joint, and no ground shows in it
 
 ### Requirement: Real gaps stay
 

@@ -82,22 +82,30 @@ that it looks joined; everywhere else they stay as they are.
 - **Two ends that go on** are cut along the line that halves the angle between them, as inside a line, with the
   same limit. Ends that lie side by side, less than 35 degrees apart, stay square, and so do two that turn so
   little that no gap over a centimetre opens at their edges. Where the two are not equally wide the line they
-  share is slanted against the wider one by what the narrower one asks for, so that no corner is thrown out, and
+  share is slanted against the wider one only as far as the narrower one would else stand out beside it, so that
+  the wider one has no corner thrown out and none taken away, and
   up to a turn of 45 degrees the narrower begins as wide as the wider and comes down to its own width by 1 m on
-  either side in 2 m, within 12 m at the most, and so does a stretch of a line on the ground whose width
-  changes: its own strip runs on unchanged, on which the natural look paints its lines, with a wedge on either
-  side. Where it would come down by more than 9 m on either side the ledge stays, on the ground and on decks:
+  either side in 2 m, within 12 m at the most, and so does a stretch of a line whose width
+  changes (`inner`): on the ground its own strip runs on unchanged, on which the natural look paints its lines,
+  with a wedge on either side. Such a beginning ends at the next bend of the line, or that would be drawn
+  straight, and its first square cross-section stands beyond the seam. There is none where a deck begins, whose
+  parapet would stand slanted there. Beside another deck (`joined` of `road-room.js`), where only a kerb stands,
+  a line is wider only within 20 m of a joint and on the side where another line leaves it there (`beside`):
+  farther out it would run into the open. Where it would come down by more than 9 m on either side the ledge stays, on the ground and on decks:
   such a wedge lies over what stands beside the road. A walk does not widen to a road; of decks the wide one is then closed on either side of the narrow one.
 - **Every other way** is cut where each of its edges leaves the two that go on. On the ground it reaches half a
   metre in under their edge and takes the height of the ground there from them, so that no slit opens on a
-  slope; no way is cut farther than it is covered, at its middle and all along the cut; an edge that would meet
+  slope; no way is cut farther than it is covered, at its middle and all along the cut, nor past a bend of its
+  own that its straight sides would leave out (`bendIn`); a line that rises from the ground counts as covering it only up to there (`sure`); an end that meets
+  a line where that turns sharply and changes its width stays square; an edge that would meet
   the other's only far behind the point ends square there; it is slanted by at most 2.5 half widths and else
   reaches in farther. A deck ends on the edge itself, so that no surface lies twice. One that is cut far more
   slanted follows that edge, its cross-sections square to its way and growing to its width, for at most 160 m,
   and only as far as the edge lies beside its own line, no farther to the side than the two are wide; where the
   other line ends before the edge is left, it has its whole width from there on. Two decks that run side by
   side, of which one climbs more than half a metre away from the other, are two again from there on, each with
-  its parapet. A line counts as covering only as far as no other point can cut it (`sure`), so that two that lie
+  its parapet. No square cross-section stands so close to a bend that it would cross the slanted one there
+  (`tooNear`), or the strip would lie over itself. A line counts as covering only as far as no other point can cut it (`sure`), so that two that lie
   on one another are not both taken away; the same deck twice is left whole.
 - **What stays as it is** (`withChosen`: `joined`, `square`), decided once from the file and the ground under
   every line by itself, so it is the same in every look. Railways are drawn line by line, whatever they meet. On
@@ -115,7 +123,17 @@ that it looks joined; everywhere else they stay as they are.
   one whose edge comes out just where one piece of the way beside it follows another (`wary`): it turns on a
   hand's breadth, and the outer edge often has a kink then. And where a deck that is held at one end would come
   to lie more than 0.35 m farther from what it meets at its other, that other end stays on its own ground
-  (`hangingLines`).
+  (`hangingLines`). A stair that would fall by more than 0.6 m along a slanted end keeps its square one
+  (`falls`). Last, every joint off the ground that is left is judged by what is drawn (`verdict`, `judge.js`):
+  its lines are laid out on a grid of half a metre, by themselves and joined, and it is given up if it takes
+  away more than 0.25 m2 of deck or road that was seen (a hair's breadth along a seam is none, nor the corner of a
+  square end that stood out beyond the other way), lays more than 0.5 m2 of a line over itself, adds more than
+  0.75 m2 of steps between its lines, or leaves more than 0.75 m of an edge open: without a parapet where none of
+  its lines goes on, or with only a kerb, as beside another deck, where it has moved by more than 0.4 m or was
+  guarded by a parapet within the deck that is left out now. What lies on the
+  ground is always seen, since it is pulled toward the eye, but a raised surface only above the drawn ground
+  (`groundAt`): the first metres of a ramp often lie under a bulge of it, and the square ends of the roads on the
+  ground reach over them.
 - **Around decks.** Parapets, and the walls of trenches, are left out where another way comes in (`mouths`), and
   a way has none along the edge it follows. The part of a joined end that the next one leaves open below has a
   face, as a ramp under the first metre and a half of a bridge. A pier is left out where the end of its deck is
@@ -387,6 +405,14 @@ One opened map keeps the page's process and the browser's graphics process small
 - **Steps given ahead.** A worker has steps for a moment ahead, for the page stands still while the driver builds
   shaders and hands out none. None goes ahead to the worker that has in hand the last thing a weightier step
   waits for (`#awaited` of `pool.js`): that step, mostly one of the roads, begins as soon as it can.
+- **Steps that go on by themselves.** A step that `follows` another (the cuts of the roads after their layer, the
+  first part of the houses after theirs, in full the first part of the roads after the cuts) is sent to the thread that
+  has that one in hand before its results are on the page (`#follow` of `pool.js`): the thread keeps what is read of them
+  (`keep`), and begins at once, though the page may stand still by then. What nobody else reads is not kept by the page
+  when it comes (`early`).
+- **The layers first.** The page stands still longest for the shaders of the first look, as soon as the small pictures
+  are there. So the layers of the city are read and made before those (`hasten`), and before it stands still every thread
+  is given steps for `STILL_MS` of `main.js`, counted in the costs of the steps, several times their real time.
 - **The city goes to the graphics card as it comes** (`keep` of `scene.js`, `offer` of `pool.js`), and
   the page lets go of it. What puts parts together is worked out before anything else (`JOINS`).
 - **Small pictures on the built-in graphics.** Its driver keeps pictures under some 1 MB in blocks that grow by 3, 6

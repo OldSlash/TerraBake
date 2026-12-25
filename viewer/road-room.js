@@ -71,7 +71,9 @@ export function fitRoads (given, unit) {
     }
     return known[code]
   }
-  for (let f = 0; f < count; f++) {
+  // (Calls for each feature and each line here and below: a loop that long in one function is slow for long before the browser has
+  // compiled it.)
+  const linesOf = f => {
     // most have neither spans nor heights
     const plain = !spanned(f) && !lengthOf(layer.columns.zs, f)
     const { style, edges, heights, v0, own } = plain ? plainAbout(f) : about(f)
@@ -106,10 +108,11 @@ export function fitRoads (given, unit) {
       }
     }
   }
+  for (let f = 0; f < count; f++) linesOf(f)
   const all = lines.take()
   const to = ends.take()
   const grid = new Buckets(take => {
-    for (let k = 0; k < all.length; k += FIELDS) {
+    const line = k => {
       const ax = all[k + AX]
       const ay = all[k + AY]
       const bx = to[k / FIELDS * 2]
@@ -119,6 +122,7 @@ export function fitRoads (given, unit) {
       const gy1 = Math.floor(Math.max(ay, by) / CELL)
       for (let gx = Math.floor(Math.min(ax, bx) / CELL); gx <= gx1; gx++) for (let gy = gy0; gy <= gy1; gy++) take(gx * 1000003 + gy, k)
     }
+    for (let k = 0; k < all.length; k += FIELDS) line(k)
   })
   // the free way from (x, y) to the left and to the right of a direction, up to `reach`, whether
   // a walk or rails end it, and the least way to any deck that is not clear above or below
@@ -153,11 +157,9 @@ export function fitRoads (given, unit) {
   const x = Float64Array.from(layer.x)
   const y = Float64Array.from(layer.y)
   const spans = layer.columns.spans ? ownLists(layer.columns.spans) : new Array(count).fill([])
-  for (let f = 0; f < count; f++) {
-    // without a stated width or a bridge it is as wide as its class
-    if (!spanned(f)) continue
+  const fit = f => {
     const { style, oneway, edges, heights, v0, own } = about(f)
-    if (style.group === 'rail' || style.light) continue
+    if (style.group === 'rail' || style.light) return
     const widths = new Float64Array(edges.length)
     const bits = new Uint8Array(edges.length)
     let changed = false
@@ -245,18 +247,19 @@ export function fitRoads (given, unit) {
         changed = true
       }
     }
-    if (!changed) continue
+    if (!changed) return
     unfitted.spans.set(f, listOf(spans, f))
     for (let v = layer.vertexOffsets[layer.partOffsets[f]]; v < layer.vertexOffsets[layer.partOffsets[f + 1]]; v++) if (x[v] !== layer.x[v] || y[v] !== layer.y[v]) unfitted.at.set(v, [layer.x[v], layer.y[v]])
     setList(spans, f, withWidths(listOf(spans, f), widths))
     if (bits.some(Boolean)) joined.set(f, bits)
     counts.edges += widths.reduce((n, w) => n + (w > 0 ? 1 : 0), 0)
   }
+  // without a stated width or a bridge a line is as wide as its class
+  for (let f = 0; f < count; f++) if (spanned(f)) fit(f)
   // walks and rails beside a carriageway of a deck: the edge they share has no parapet
-  for (let f = 0; f < count; f++) {
-    if (!spanned(f)) continue
+  const walk = f => {
     const { style, edges, heights, v0 } = about(f)
-    if (!style.light || !edges.some(s => s.bridge)) continue
+    if (!style.light || !edges.some(s => s.bridge)) return
     const bits = new Uint8Array(edges.length)
     for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
       for (let v = layer.vertexOffsets[p]; v < layer.vertexOffsets[p + 1] - 1; v++) {
@@ -274,6 +277,7 @@ export function fitRoads (given, unit) {
     }
     if (bits.some(Boolean)) joined.set(f, bits)
   }
+  for (let f = 0; f < count; f++) if (spanned(f)) walk(f)
   // the points as `withPoints` left them, and the lines by their squares
   letGo(layer.x, layer.y, all, to, grid.values, grid.ends)
   return { ...layer, x, y, columns: { ...layer.columns, spans }, joined, counts, unfitted }

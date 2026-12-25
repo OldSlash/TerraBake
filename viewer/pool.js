@@ -84,8 +84,9 @@ export class Pool {
     const worker = this.here ? new HereWorker() : new Worker(new URL('./prepare-worker.js', import.meta.url), { type: 'module' })
     // knows: map -> the results it holds; steps are given to a worker that has read its code
     // `steps`: name -> cost of those it was given and has not answered; `due`: about when it is through with them;
-    // `did`: the names of those it has done; `relief`: the seat that takes its place when it is through
-    const seat = { worker, ready: this.here, steps: new Map(), due: 0, knows: new Map(), did: new Set(), relief: null }
+    // `did`: the names of those it has done; `keeps`: step -> what it keeps here of its results for the one that
+    // follows it, by map; `relief`: the seat that takes its place when it is through
+    const seat = { worker, ready: this.here, steps: new Map(), due: 0, knows: new Map(), did: new Set(), keeps: new Map(), relief: null }
     worker.onmessage = ({ data }) => {
       if (data.ready) {
         seat.ready = true
@@ -158,9 +159,16 @@ export class Pool {
     }
     seat.due = performance.now() + [...seat.steps.values()].reduce((a, b) => a + b, 0)
     const map = this.maps.get(id)
+    const keep = seat.keeps.get(`${id} ${step}`)
+    seat.keeps.delete(`${id} ${step}`)
     if (map) {
-      if (error) map.fail(new Error(error, { cause: step }))
-      else map.take(step, results, ms)
+      // a step sent before what it reads was there fails with the one that was to make that
+      if (error) map.error || map.fail(new Error(error, { cause: step }))
+      else {
+        // unless the step that follows had it for itself
+        for (const name of keep ?? []) if (!map.early.has(name) && map.readers(name).length) seat.knows.get(id)?.add(name)
+        map.take(step, results, ms)
+      }
     }
     this.pump()
     this.#retire()
@@ -190,8 +198,29 @@ export class Pool {
     this.ahead = null
   }
 
+  // A step that follows another goes to the thread that has that one in hand, as soon as all else it reads is there: it
+  // begins with what the thread made itself, though the page may stand still by then.
+  #follow () {
+    if (this.here) return
+    for (const map of this.maps.values()) {
+      const next = () => {
+        for (const entry of map.wanted.values()) {
+          const { follows } = entry.step
+          if (!follows || !map.running.has(follows)) continue
+          const seat = this.workers.find(({ keeps }) => keeps.has(`${map.id} ${follows}`))
+          const own = seat?.keeps.get(`${map.id} ${follows}`)
+          if (own && !seat.relief && entry.after.every(name => map.results.has(name) || own.includes(name))) return [seat, entry]
+        }
+        return null
+      }
+      // one that goes ahead may have one that follows it
+      for (let found = next(); found; found = next()) this.#send(found[0], map, found[1])
+    }
+  }
+
   pump () {
     if (this.closed) return
+    this.#follow()
     const next = [...this.maps.values()].map(map => map.best()).filter(Boolean)
     // no more workers than there are steps left: each reads all the code
     if (next.length) this.start(next.some(step => step.rank >= URGENT) ? [...this.maps.values()].reduce((n, map) => n + map.wanted.size, 0) : next.some(step => step.rank >= UNASKED) ? this.leisure : AT_LEISURE)
@@ -251,6 +280,12 @@ export class Pool {
     const knows = seat.knows.get(map.id)
     const blocks = []
     for (const name of step.after) {
+      if (!map.results.has(name)) {
+        // the step before it in this thread makes it
+        if (map.lastRead(name, step)) message.spent.push(name)
+        else knows.add(name)
+        continue
+      }
       if (knows.has(name)) continue
       message.given[name] = map.results.get(name)
       if (map.lastRead(name, step)) {
@@ -266,7 +301,8 @@ export class Pool {
         blocks.push(...own)
       }
     }
-    message.drop = [...knows].filter(name => !map.results.has(name))
+    // (nor what a step in some thread's hands is making: the page has that later than the thread that keeps it)
+    message.drop = [...knows].filter(name => !map.results.has(name) && !map.running.has(map.plan.giver.get(name)))
     if (!this.here) {
       // what no step waited for will read is not held in every thread; it is given again if need be
       const read = new Set(step.after)
@@ -274,6 +310,11 @@ export class Pool {
       for (const name of knows) if (map.results.has(name) && !read.has(name)) message.drop.push(name)
     }
     for (const name of message.drop) knows.delete(name)
+    const keep = this.here ? [] : [...map.wanted.values()].flatMap(other => (other.step.follows === step.name ? other.after : [])).filter(name => (step.step.gives ?? [step.name]).includes(name))
+    if (keep.length) {
+      message.keep = [...new Set(keep)]
+      seat.keeps.set(`${map.id} ${step.name}`, message.keep)
+    }
     seat.steps.set(step.name, step.step.cost)
     // begun now, to have read its code by then; where there is much left to do
     if (step.step.last && !this.here && map.wanted.size > this.workers.length) seat.relief = this.#worker()
@@ -308,6 +349,7 @@ export class Preparation {
     this.kept = new Set() // results the page asked for
     this.waits = []
     this.aside = new Set() // results to lay aside
+    this.early = new Set() // results that a thread keeps for itself: their last reader was sent before they were there
     this.times = {}
     this.done = 0
     this.error = null
@@ -354,6 +396,23 @@ export class Preparation {
    * first; asking again for the same raises it. `tell(share)`: how much of it is done. */
   want (names, urgent = 0, tell = null) {
     if (this.error) return Promise.reject(this.error)
+    for (const name of names) this.kept.add(name)
+    const cost = this.#ask(names, urgent)
+    return new Promise((resolve, reject) => {
+      const all = [...cost.values()].reduce((a, b) => a + b, 0)
+      this.waits.push({ names, resolve, reject, tell, cost, all })
+      this.#settle()
+      this.pool.pump()
+    })
+  }
+
+  /** Has those steps still to be sent that `which` names, and all before them, run as soon as `urgent` says. */
+  hasten (which, urgent) {
+    for (const { name, step } of [...this.wanted.values()]) if (which(name)) this.#ask([step.gives?.[0] ?? name], urgent)
+  }
+
+  // Asks for the steps that make `names`, and all before them, unless they run already: step -> cost of them.
+  #ask (names, urgent) {
     const cost = new Map()
     const visit = (name, rest) => {
       if (this.results.has(name)) return
@@ -369,16 +428,8 @@ export class Preparation {
       this.wanted.set(step.name, { name: step.name, after: step.after, rank, step, joins })
       for (const read of step.after) visit(read, rank)
     }
-    for (const name of names) {
-      this.kept.add(name)
-      visit(name, urgent * 1e6)
-    }
-    return new Promise((resolve, reject) => {
-      const all = [...cost.values()].reduce((a, b) => a + b, 0)
-      this.waits.push({ names, resolve, reject, tell, cost, all })
-      this.#settle()
-      this.pool.pump()
-    })
+    for (const name of names) visit(name, urgent * 1e6)
+    return cost
   }
 
   best () {
@@ -395,13 +446,20 @@ export class Preparation {
   lastRead (name, step) {
     if (this.kept.has(name)) return false
     const giver = this.plan.steps.get(this.plan.giver.get(name))
-    return readOnce(giver, name) && ![...this.wanted.values()].some(other => other.name !== step.name && other.after.includes(name))
+    return readOnce(giver, name) && !this.readers(name, step.name).length
   }
+
+  /** The steps still to be sent that read a result, but for the one named. */
+  readers (name, but) { return [...this.wanted.values()].filter(other => other.name !== but && other.after.includes(name)) }
 
   sent (entry) {
     this.wanted.delete(entry.name)
     for (const name of entry.after) {
       if (!this.lastRead(name, entry)) continue
+      if (!this.results.has(name)) {
+        this.early.add(name)
+        continue
+      }
       const value = this.results.get(name)
       this.results.delete(name)
       this.sizes.delete(name)
@@ -414,7 +472,12 @@ export class Preparation {
   take (step, results, ms) {
     this.running.delete(step)
     this.times[step] = Math.round(ms)
-    for (const [name, value] of Object.entries(results)) this.results.set(name, value)
+    const read = []
+    for (const [name, value] of Object.entries(results)) {
+      if (this.early.delete(name) && !this.kept.has(name) && !this.readers(name).length) read.push(value)
+      else this.results.set(name, value)
+    }
+    if (read.length) freeBut(Object.keys(results).map(name => this.results.get(name)), ...read)
     this.#lay()
     this.offer()
     this.#settle()
@@ -449,6 +512,7 @@ export class Preparation {
     this.error = error
     this.wanted.clear()
     this.running.clear()
+    this.early.clear()
     for (const { reject } of this.waits.splice(0)) reject(error)
   }
 
