@@ -10,6 +10,8 @@
 // (the `trees` layer) are not drawn. Pure functions over the reader's arrays, so they are
 // tested under Node.
 
+import { free } from './free.js'
+import { Grow } from './grow.js'
 import { onPiece, ribbonClearance } from './segments.js'
 import { waterAreaGeometry } from './water.js'
 
@@ -70,14 +72,20 @@ function crosses ({ x, y }, v, w, px, py) {
   return y[w] > y[v] ? left < 0 : left > 0
 }
 
+/** The trees `treesOf` gives, one object each: [{ x, y, size, i, j }]. */
+export function placeTrees (...given) {
+  const { length, x, y, size, i, j } = treesOf(...given)
+  return Array.from({ length }, (_, n) => ({ x: x[n], y: y[n], size: size[n], i: i[n], j: j[n] }))
+}
+
 /**
- * The trees of the forest features among `features`: [{ x, y, size, i, j }] in units, in
- * the order of their grid cells (j, then i). `clear(x, y)` (in units) returns true where a
+ * The trees of the forest features among `features`: { length, x, y, size, i, j }, a list of numbers each, x and
+ * y in units, in the order of their grid cells (j, then i). `clear(x, y)` (in units) returns true where a
  * tree must not stand. `origin`: the scene origin in units, by which the coordinates are
  * moved; the grid is counted from the system's origin whatever it is.
  */
-export function placeTrees (layer, features, spacing, clear = () => false, origin = [0, 0]) {
-  const trees = []
+export function treesOf (layer, features, spacing, clear = () => false, origin = [0, 0]) {
+  const cells = new Grow(Int32Array) // i and j of each
   const [ox, oy] = origin
   for (const f of features) {
     if (layer.kind[f] !== FOREST) continue
@@ -96,39 +104,64 @@ export function placeTrees (layer, features, spacing, clear = () => false, origi
       if (!edges) continue
       for (let i = Math.floor((x0 + ox) / spacing); i <= Math.floor((x1 + ox) / spacing); i++) {
         const cell = treeCandidate(i, j, spacing)
-        const c = { x: cell.x - ox, y: cell.y - oy, size: cell.size, i, j }
+        const c = { x: cell.x - ox, y: cell.y - oy }
         if (c.x < x0 || c.x > x1 || c.y < y0 || c.y > y1) continue
         let odd = false
         for (let e = 0; e < edges.length; e += 2) if (crosses(layer, edges[e], edges[e + 1], c.x, c.y)) odd = !odd
-        if (odd && !clear(c.x, c.y)) trees.push(c)
+        if (odd && !clear(c.x, c.y)) cells.push2(i, j)
       }
     }
   }
   // in the order of their cells, whatever the order of the forest pieces
-  return trees.sort((p, q) => p.j - q.j || p.i - q.i)
+  const length = cells.length / 2
+  const own = cells.take()
+  let [i0, i1, j0] = [Infinity, -Infinity, Infinity]
+  for (let n = 0; n < length; n++) {
+    i0 = Math.min(i0, own[2 * n])
+    i1 = Math.max(i1, own[2 * n])
+    j0 = Math.min(j0, own[2 * n + 1])
+  }
+  const wide = i1 - i0 + 1
+  const order = new Float64Array(length)
+  for (let n = 0; n < length; n++) order[n] = (own[2 * n + 1] - j0) * wide + own[2 * n] - i0
+  order.sort()
+  free(own)
+  const out = { length, x: new Float64Array(length), y: new Float64Array(length), size: new Float64Array(length), i: new Int32Array(length), j: new Int32Array(length) }
+  for (let n = 0; n < length; n++) {
+    const i = out.i[n] = order[n] % wide + i0
+    const j = out.j[n] = Math.floor(order[n] / wide) + j0
+    const { x, y, size } = treeCandidate(i, j, spacing)
+    out.x[n] = x - ox
+    out.y[n] = y - oy
+    out.size[n] = size
+  }
+  free(order)
+  return out
 }
 
 /**
  * Trees that may stand, from which what lies there strikes out its own. A city is gone through once, one
  * feature after another, and nothing is kept of it: only the trees lie in squares of `cell` units.
+ * `trees`: as `treesOf` gives them, or a list of { x, y }.
  */
 export class Standing {
   constructor (trees, cell = 1000) {
+    const { x, y } = this.at = Array.isArray(trees) ? { x: Float64Array.from(trees, t => t.x), y: Float64Array.from(trees, t => t.y) } : trees
     let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity]
-    for (const { x, y } of trees) {
-      if (x < x0) x0 = x
-      if (x > x1) x1 = x
-      if (y < y0) y0 = y
-      if (y > y1) y1 = y
+    for (let n = 0; n < trees.length; n++) {
+      if (x[n] < x0) x0 = x[n]
+      if (x[n] > x1) x1 = x[n]
+      if (y[n] < y0) y0 = y[n]
+      if (y[n] > y1) y1 = y[n]
     }
     const [west, south] = [Math.floor(x0 / cell), Math.floor(y0 / cell)]
     const [w, h] = trees.length ? [Math.floor(x1 / cell) - west + 1, Math.floor(y1 / cell) - south + 1] : [0, 0]
     Object.assign(this, { trees, cell, west, south, w, h, first: new Int32Array(w * h).fill(-1), next: new Int32Array(trees.length), gone: new Uint8Array(trees.length) })
-    trees.forEach(({ x, y }, n) => {
-      const k = (Math.floor(y / cell) - south) * w + Math.floor(x / cell) - west
+    for (let n = 0; n < trees.length; n++) {
+      const k = (Math.floor(y[n] / cell) - south) * w + Math.floor(x[n] / cell) - west
       this.next[n] = this.first[k]
       this.first[k] = n
-    })
+    }
   }
 
   // every tree in the squares of a box that still stands, until `act` says that this is enough
@@ -151,7 +184,7 @@ export class Standing {
     for (const f of features) {
       const [x0, y0, x1, y1] = boxOf(layer, f)
       this.#within(x0, y0, x1, y1, n => {
-        const { x, y } = this.trees[n]
+        const [x, y] = [this.at.x[n], this.at.y[n]]
         if (!(x < x0 || x > x1 || y < y0 || y > y1) && insideOf(layer, f, x, y)) this.gone[n] = 1
       })
     }
@@ -166,14 +199,20 @@ export class Standing {
       const y2 = pieces[k + 3]
       const half = pieces[k + 4]
       this.#within(Math.min(x1, x2) - half, Math.min(y1, y2) - half, Math.max(x1, x2) + half, Math.max(y1, y2) + half, n => {
-        const { x, y } = this.trees[n]
+        const [x, y] = [this.at.x[n], this.at.y[n]]
         if (onPiece(pieces, k, x, y)) this.gone[n] = 1
       })
     }
   }
 
   /** The trees that are left, in their order. */
-  left () { return this.trees.filter((_, n) => !this.gone[n]) }
+  left () {
+    const { trees, gone } = this
+    const stands = (_, n) => !gone[n]
+    if (Array.isArray(trees)) return trees.filter(stands)
+    const left = Object.fromEntries(['x', 'y', 'size', 'i', 'j'].map(key => [key, trees[key].filter(stands)]))
+    return { length: left.x.length, ...left }
+  }
 }
 
 // The box around a feature: [x0, y0, x1, y1].

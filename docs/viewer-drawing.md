@@ -374,6 +374,13 @@ One opened map keeps the page's process and the browser's graphics process small
   further, and one thread does the roads. A Map whose oldest entry is taken out for every new one does not do:
   what it leaves behind when it is laid out anew keeps the next alive.
 - **What ended threads leave** the browser gives back by itself, some seconds later.
+- **What the page and the threads hand one another** drawn light: the results come as copies made in one go
+  (`copied` of `prepare.js`), so that neither the page nor the browser holds a large layer besides. The thread that has
+  made the layer of the roads ends with it and another takes its place (`last` and `follows` of a step), since its heap
+  would go on doubling. After the first picture two threads press the largest layers, which the browser keeps then and
+  the page does not (`layAside` of `pool.js`), and the bytes of the files go before the other looks are tried out.
+- **The footer of the city file** is read four row groups at a time (`footer.js`); whatever is not in order there goes
+  the way of `reader.js`.
 - **Work ahead and a look being made.** While a look is being made nothing is made ahead (`choosing` of
   `main.js`), and letting go of results (`release` of `pool.js`) leaves what a step still to run reads or
   somebody waits for: nothing works it out twice.
@@ -382,10 +389,13 @@ One opened map keeps the page's process and the browser's graphics process small
   waits for (`#awaited` of `pool.js`): that step, mostly one of the roads, begins as soon as it can.
 - **The city goes to the graphics card as it comes** (`keep` of `scene.js`, `offer` of `pool.js`), and
   the page lets go of it. What puts parts together is worked out before anything else (`JOINS`).
+- **Small pictures on the built-in graphics.** Its driver keeps pictures under some 1 MB in blocks that grow by 3, 6
+  and 10 MB and then by 128 MB at once, and a picture lies there in tiles 32 rows high. So the tables of the houses are
+  as wide as they are high (`blocks.js`), never one row of 4096, which takes 2 MB for 64 KB.
 - **Buffers** (`lean.js`). On Windows a browser draws by Direct3D and keeps the copy in ordinary memory
   from which a buffer on the card was made. The card itself writes the first number of every buffer once
-  more, so that its own is the newest and the copy is let go of. On Intel's cards this is done at rest, one
-  large buffer after another (`settleAtRest`): there it costs more than it gives back while the map opens.
+  more, so that its own is the newest and the copy is let go of. A program lets go of its shaders once it is linked:
+  the browser keeps their text, and what it made of it, for as long as a program has them.
   Colours lie four bytes apart, since three are no format of Direct3D and are kept twice more. Nothing is
   written to a buffer in every frame: a mesh is drawn by ranges out of one still index
   (`visibility.js`), by one call
@@ -399,13 +409,21 @@ One opened map keeps the page's process and the browser's graphics process small
   (`TILES_GLSL`). How high the houses around are is read for every pixel of the model look, from afar each
   time at another place, so it lies in a picture of two bytes a place and in no larger one; what is known of
   the lots lies in the largest picture of the natural look.
-- **Pictures with smaller copies** made of numbers bring these copies with them (`levels.js`).
+- **Pictures with smaller copies** made of numbers bring these copies with them (`levels.js`). One that is drawn
+  into and read without them has one level only (`texImage2D` of `lean.js`): asked for without saying so, the
+  driver adds the whole chain, half as much again.
 - **The two files of the map** leave the page once all looks are worked out, and are read again when the
   terrain is switched (`letGo` of `source.js`, `lacks` of `pool.js`); a map baked anew meanwhile is
   opened anew. Those of a set of tiles stay.
 - **Shadow maps** are the largest textures. One set serves all looks (`takeMap`, `giveMap` of
   `lighting.js`), without the colours that three.js adds and nobody reads; from afar, where both maps of
   the natural look are the same, there is one.
+- **Drawn light** (`&light=1`, a telephone) a map has less of what one hardly sees. The canvas has at most a million
+  pixels, and its picture is drawn beside it with two samples a pixel and laid into it (`screen.js`); on Android the
+  browser smooths by itself. Shadow maps have depths of two bytes. The kerbs lie in cells of 5 m and not of 2.5, the
+  heights of the houses in one picture of 8 m, a mountain's colours in cells of 16 m, the tiled materials and the
+  trees' sheet in half their size. A road's vertex takes 16 bytes, its place on a grid of 1.6 cm (`packSpots` of
+  `roads.js`), and there are no faces between its edge and the ground where they would be low.
 - **One after another.** The canvas is one pixel until the first frame, the look before goes before the
   next is made, and after what is deleted follows a `flush`, without which the driver gives nothing back.
 

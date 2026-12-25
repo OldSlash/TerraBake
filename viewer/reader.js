@@ -3,7 +3,7 @@
 // it shares no code with the native reader. Parquet is read with hyparquet, zstd pages
 // with fzstd. Any damage raises CityFileError, naming the row group where it can.
 
-import { Flags, Lists, Nulls, joinNumbers, listOf } from './lists.js'
+import { Flags, Lists, Nulls, joinNumbers, listOf, mostly } from './lists.js'
 import { parquetMetadata, parquetRead } from './vendor/hyparquet/src/index.js'
 import { deserializeTCompactProtocol } from './vendor/hyparquet/src/thrift.js'
 import { decompress } from './vendor/fzstd/index.mjs'
@@ -142,7 +142,7 @@ export function crc32 (bytes) {
 export const num = value => (typeof value === 'bigint' ? Number(value) : value)
 export const isInt = value => typeof value === 'number' && Number.isInteger(value)
 
-function readHeader (metadata) {
+export function readHeader (metadata) {
   const entry = (metadata.key_value_metadata || []).find(kv => kv.key === 'citymap')
   if (!entry || typeof entry.value !== 'string') throw new CityFileError("no city file header (key 'citymap') in the file's metadata")
   const size = new TextEncoder().encode(entry.value).length
@@ -170,7 +170,7 @@ export const ANCHORLESS_ROWS = 'anchorless_rows'
 /** What is wrong with the shape of a header's `cut_anchors`, or null (also when it is
  * absent): a list of integers, three per cut end off the ground (the distance in
  * centimetres to the ground anchor at or beyond the cut, its x and y less the cut point's),
- * a distance of −1 or more, and −1 only with the point 0, 0. The same checks as the native
+ * a distance of -1 or more, and -1 only with the point 0, 0. The same checks as the native
  * reader. */
 export function cutAnchorsError (header) {
   if (!(CUT_ANCHORS in header)) return null
@@ -248,9 +248,9 @@ export function anchorlessRowsCountError (header, layer) {
  * (`layer.anchorStart`, `layer.anchorEnd`), and whether its line has no ground anchor, so
  * that its own ends are anchors (`layer.anchorless`). */
 export function attachCutAnchors (layer, header) {
-  layer.anchorStart = new Array(layer.featureCount).fill(null)
-  layer.anchorEnd = new Array(layer.featureCount).fill(null)
-  layer.anchorless = new Array(layer.featureCount).fill(false)
+  layer.anchorStart = mostly(layer.featureCount, null)
+  layer.anchorEnd = mostly(layer.featureCount, null)
+  layer.anchorless = mostly(layer.featureCount, false)
   for (const row of header[ANCHORLESS_ROWS] || []) layer.anchorless[row] = true
   const values = header[CUT_ANCHORS]
   if (!values) return layer
@@ -367,20 +367,21 @@ export function chunkRange (rowGroup) {
   return [start, total]
 }
 
-function readGroups (header, metadata, bytes, footerStart) {
-  const groups = metadata.row_groups
-  if (groups.length > MAX_ROW_GROUPS) throw new CityFileError(`${groups.length} row groups are over the limit of ${MAX_ROW_GROUPS}`)
+// The row groups of a file, given one after another, checked against its header: `take(group, index)`, and
+// `out`, the list of them.
+export function groupsOf (header, count, bytes, footerStart) {
+  if (count > MAX_ROW_GROUPS) throw new CityFileError(`${count} row groups are over the limit of ${MAX_ROW_GROUPS}`)
   const listed = header.row_groups
-  if (!Array.isArray(listed) || listed.length !== groups.length) throw new CityFileError("the header's row group list does not match the file's row groups")
+  if (!Array.isArray(listed) || listed.length !== count) throw new CityFileError("the header's row group list does not match the file's row groups")
   const out = []
   const firstFeature = {}
   let rowStart = 0
-  listed.forEach((entry, index) => {
+  const take = (group, index) => {
+    const entry = listed[index]
     if (!entry || typeof entry !== 'object' || !GROUP_FIELDS.every(k => isInt(entry[k]))) {
       throw new CityFileError(`row group ${index}: header entry is incomplete`)
     }
     const where = `row group ${index} (layer ${layerName(entry.layer)}, block ${entry.block})`
-    const group = groups[index]
     const rows = num(group.num_rows)
     if (entry.rows !== rows) throw new CityFileError('row count differs from the header', where)
     if (rows > MAX_ROWS_PER_GROUP) throw new CityFileError(`${rows} rows are over the limit`, where)
@@ -398,8 +399,8 @@ function readGroups (header, metadata, bytes, footerStart) {
     out.push({ layer: entry.layer, block: entry.block, rows, start, length, crc32: entry.crc32, firstFeature: firstFeature[entry.layer] || 0, rowStart, where })
     firstFeature[entry.layer] = (firstFeature[entry.layer] || 0) + rows
     rowStart += rows
-  })
-  return out
+  }
+  return { take, out }
 }
 
 // The raw footer, parsed by hyparquet's Thrift reader alone, checked before hyparquet
@@ -463,6 +464,12 @@ export function schemaLeaves (schema) {
 
 // The footer's column chunk metadata checked against the schema before anything is read.
 export function checkFooter (metadata) {
+  const total = rowsOf(metadata)
+  if (total !== num(metadata.num_rows)) throw new CityFileError("row groups do not add up to the file's row count")
+}
+
+/** The rows of the row groups of a footer, each checked against the schema. */
+export function rowsOf (metadata) {
   const leaves = schemaLeaves(metadata.schema)
   let total = 0
   metadata.row_groups.forEach((group, index) => {
@@ -483,10 +490,10 @@ export function checkFooter (metadata) {
       if (!leaf.path.includes('.') && num(meta.num_values) !== rows) throw new CityFileError(`${at}: value count differs from the row count`)
     })
   })
-  if (total !== num(metadata.num_rows)) throw new CityFileError("row groups do not add up to the file's row count")
+  return total
 }
 
-function checkSchema (metadata) {
+export function checkSchema (metadata) {
   const names = new Set(metadata.schema.map(element => element.name))
   for (const name of COMMON) if (!names.has(name)) throw new CityFileError(`column ${name} is missing`)
   // a layer column is a list exactly when the format says so
@@ -701,7 +708,8 @@ export function openCity (buffer) {
   }
 }
 
-function open (buffer) {
+/** Where the footer of a file begins, { bytes, size, footerStart }. */
+export function footerOf (buffer) {
   if (!(buffer instanceof ArrayBuffer)) throw new CityFileError('expected an ArrayBuffer')
   const bytes = new Uint8Array(buffer)
   const size = bytes.length
@@ -709,12 +717,17 @@ function open (buffer) {
   if (size < 12 || magic.some((m, i) => bytes[i] !== m || bytes[size - 4 + i] !== m)) throw new CityFileError('not a Parquet file')
   const footer = new DataView(buffer).getUint32(size - 8, true)
   if (footer > size - 12) throw new CityFileError('footer length exceeds the file')
-  const footerStart = size - 8 - footer
+  return { bytes, size, footerStart: size - 8 - footer }
+}
+
+function open (buffer) {
+  const { bytes, size, footerStart } = footerOf(buffer)
   checkRawFooter(buffer, footerStart, size)
   const metadata = parquetMetadata(buffer)
   checkFooter(metadata)
   const header = readHeader(metadata)
-  const groups = readGroups(header, metadata, bytes, footerStart)
+  const { take, out: groups } = groupsOf(header, metadata.row_groups.length, bytes, footerStart)
+  metadata.row_groups.forEach(take)
   checkSchema(metadata)
   return { buffer, metadata, header, groups }
 }

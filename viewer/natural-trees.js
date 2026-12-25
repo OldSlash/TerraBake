@@ -329,7 +329,8 @@ export function foliageOf (look) {
     return freeWhenSent(map)
   })
   const { renderer } = look
-  const [across, down] = [2 * TURNS * PICTURE, HEIGHTS * PICTURE]
+  const side = look.ready?.light ? PICTURE / 2 : PICTURE
+  const [across, down] = [2 * TURNS * side, HEIGHTS * side]
   // drawn with several samples a pixel, then kept as a plain texture with its mipmaps
   const drawn = new THREE.WebGLRenderTarget(across, down, { samples: 4, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })
   const sheet = new THREE.WebGLRenderTarget(across, down, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter })
@@ -481,12 +482,15 @@ void main() {
 // a picture's normal, light and outline
 const picture = `
 uniform sampler2D uSheet;
+#ifndef FINEST
+#define FINEST 0.
+#endif
 varying vec3 vSide;
 varying vec3 vToward;
 varying vec3 vAt;
 flat varying vec3 vRow;
 vec4 rowOf(float row, float y, float level) {
-  vec4 t = textureLod(uSheet, (vec2(vRow.x, row) + .5 + .49 * vec2(vAt.x, clamp(y, -1., 1.))) / vec2(${(2 * TURNS).toFixed(1)}, ${HEIGHTS.toFixed(1)}), level);
+  vec4 t = textureLod(uSheet, (vec2(vRow.x, row) + .5 + .49 * vec2(vAt.x, clamp(y, -1., 1.))) / vec2(${(2 * TURNS).toFixed(1)}, ${HEIGHTS.toFixed(1)}), level - FINEST);
   t.a *= step(abs(y), 1.);
   return t;
 }
@@ -608,7 +612,7 @@ export class NaturalTrees {
       makeRoom(geometry, room)
       geometry.instanceCount = 0
       const uniforms = { uStand: this.reach, uMapped: this.mappedReach, uSun: { value: site.sun }, ...(far ? { uSheet: { value: sheet.texture } } : { uLeaf: { value: leaves[k >> 1] } }) }
-      const defines = { ...(k < 2 ? { CONIFER: 1 } : {}), ...(far ? { PICTURE: 1 } : {}), ...(site.high ? { HIGH: 1 } : {}) }
+      const defines = { ...(k < 2 ? { CONIFER: 1 } : {}), ...(far ? { PICTURE: 1, ...(sheet.width < 2 * TURNS * PICTURE && { FINEST: '1.' }) } : {}), ...(site.high ? { HIGH: 1 } : {}) }
       const material = new THREE.ShaderMaterial({
         uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), ...site.uniforms, ...uniforms },
         defines,

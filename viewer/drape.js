@@ -163,7 +163,7 @@ export class Ground {
    * origin: bilinear in the four grid points the terrain holds for its cell (the cell its
    * point falls in, from its whole units), the rule of `surfaceAt`; the drawn file's surface
    * there when the terrain holds no points for it; null when no terrain is baked where it
-   * lies (its four sources −1), so that it counts as no anchor.
+   * lies (its four sources -1), so that it counts as no anchor.
    */
   anchorHeight (x, y, unit) {
     const per = Math.round(this.cell / unit)
@@ -364,7 +364,7 @@ export function mergeTerrainTiles (tiles, sizeM) {
   // the anchor points every tile holds, in the order of the tiles
   const anchorCells = tiles.flatMap(t => t.terrain.header.anchor_cells || [])
   const anchorHeights = tiles.flatMap(t => t.terrain.header.anchor_heights || [])
-  // each tile's sources by its own numbers: only whether a point's terrain is baked (−1 not)
+  // each tile's sources by its own numbers: only whether a point's terrain is baked (-1 not)
   // is read from them
   const anchorSources = tiles.flatMap(t => t.terrain.header.anchor_sources || [])
   return {
@@ -423,8 +423,11 @@ export const LEVEL = {
   bend: 0.1, // m, how far the surface or the drawn ground may leave an edge's straight line
   margin: 0.3, // m, added to the drawn ground's rise over a road for its pull
   face: 0.2, // m, the least gap between a road's edge and the drawn ground that gets a face
-  lightBend: 0.3, // m, and
-  lightFace: 0.8, // m, the same two for a map drawn light, whose ground is coarser
+  // the same for a map drawn light, whose ground is coarser and where a metre is few pixels; the ground goes on
+  // under a road, so that no face leaves a hole
+  lightBend: 0.5, // m
+  lightFace: 1.5, // m, of a road over the ground
+  lightCut: 3, // m, of one under it, which is drawn over the ground all the same
   farBend: 1, // m, and
   farFace: 2, // m, for the level that is drawn from afar
   faceShade: 0.8 // cut and fill faces: the ground's colour darkened by this factor

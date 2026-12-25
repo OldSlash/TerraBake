@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from './vendor/three/three.module.js'
-import { combineParts, leaveOut, partsOf, layMatrices, lendInstances, placesOf, prepareInstances, prepareMesh, resetInstances, selectMesh, selectView, usePrepared, usePreparedInstances } from './visibility.js'
+import { combineParts, leaveOut, partsOf, layMatrices, lendInstances, placesOf, prepareInstances, prepareMesh, resetInstances, selectMesh, selectView, usePrepared, usePreparedInstances, usePreparedPlaces } from './visibility.js'
 import { CityLighting } from './lighting.js'
 import { batchTiles } from './assembly.js'
 
@@ -365,6 +365,23 @@ test('upright things say all by four numbers, and their matrices are held only u
     for (const { start, count } of ranges) assert.deepEqual(all.slice(start, start + count), plain.instanceMatrix.array.slice(start, start + count))
     if (all.length) sent()
     assert.equal(instanceMatrix.array.length, 0)
+  }
+})
+
+test('trees whose buffer holds their places alone are chosen as those with matrices', () => {
+  const plain = grove()
+  const { min, max } = new THREE.Box3().setFromBufferAttribute(plain.geometry.attributes.position)
+  const { source, runs } = prepareInstances(plain.instanceMatrix.array.slice(), [...min.toArray(), ...max.toArray()])
+  const places = placesOf(source)
+  const geometry = new THREE.InstancedBufferGeometry().copy(plain.geometry)
+  const treeAt = new THREE.InstancedBufferAttribute(places.slice(), 4)
+  geometry.setAttribute('treeAt', treeAt)
+  usePreparedPlaces(treeAt, { places, runs })
+  const mesh = new THREE.Mesh(geometry)
+  for (const [from, to] of [[799, 801], [-10, 900], [100, 300]]) {
+    for (const one of [plain, mesh]) selectMesh(one, box(from, to))
+    assert.equal(geometry.instanceCount, plain.count)
+    assert.deepEqual(treeAt.array.slice(0, 4 * plain.count), placesOf(plain.instanceMatrix.array.slice(0, 16 * plain.count)))
   }
 })
 

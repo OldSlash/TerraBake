@@ -228,8 +228,8 @@ function spatialRuns (positions, index) {
   const cells = new Map() // column -> row -> cell, in the order the cells are first met
   const boxes = [] // six numbers a cell
   const counts = [] // spans of a cell
-  const starts = []
-  const owners = [] // the cell of each span
+  const starts = new Grow(Uint32Array)
+  const owners = new Grow(Uint32Array) // the cell of each span
   let cell = -1
   let cx = 0
   let cz = 0
@@ -279,9 +279,10 @@ function spatialRuns (positions, index) {
     runs[STRIDE * c + 7] = end += counts[c]
   }
   const spans = new Uint32Array(owners.length)
-  for (let k = 0; k < owners.length; k++) spans[next[owners[k]]++] = k
+  for (let k = 0; k < owners.length; k++) spans[next[owners.list[k]]++] = k
   starts.push(index.length)
-  return { runs, spans, starts: Uint32Array.from(starts) }
+  free(owners.list)
+  return { runs, spans, starts: starts.take() }
 }
 
 /**
@@ -323,8 +324,9 @@ export function boxesOf (geometry, take) {
   else if (geometry.boundingBox) take(...geometry.boundingBox.min.toArray(), ...geometry.boundingBox.max.toArray())
 }
 
-// The buffer a mesh is selected by: matrices, the walls of buildings (blocks.js) or an index.
-const chosenBy = geometry => geometry.attributes.wallAt ?? geometry.index
+// The buffer a mesh is selected by: matrices, the walls of buildings (blocks.js), the places of trees
+// (scene.js) or an index.
+const chosenBy = geometry => geometry.attributes.wallAt ?? geometry.attributes.treeAt ?? geometry.index
 
 /** Gives a geometry what prepareMesh made of its positions and index, which may leave the page then. */
 export function usePrepared (geometry, { sphere, box, batch }) {
@@ -503,7 +505,7 @@ function selectParts (mesh, view, shadow) {
     let runs = prepared.get(index)
     if (runs === undefined) {
       const { grid, cells } = geometry.userData
-      const positions = geometry.attributes.position.array
+      const positions = geometry.attributes.position?.array // packed ones are prepared
       runs = grid ? cellRuns(positions, index.array, grid, cells) : meshRuns(positions, index.array, Boolean(mesh.userData.packed))
       prepared.set(index, runs)
     }
@@ -715,6 +717,15 @@ export function usePreparedInstances (mesh, runs) {
   batches.set(mesh.instanceMatrix, batchFrom(runs))
 }
 
+/** The same of upright things whose buffer `attribute` holds their places alone, four numbers each. */
+export function usePreparedPlaces (attribute, prepared) {
+  if (!prepared) return
+  const runs = Float64Array.from(prepared.runs)
+  for (let i = 0; i < runs.length; i += STRIDE) { runs[i + 6] /= 4; runs[i + 7] /= 4 } // they count matrices
+  attribute.setUsage(THREE.StaticDrawUsage)
+  batches.set(attribute, batchFrom({ source: prepared.places, runs }))
+}
+
 /** The matrices of such a mesh leave the page when they are on the card, and are borrowed when others are
  * chosen (`lend`). Before it is drawn. */
 export function lendInstances ({ instanceMatrix: attribute }) {
@@ -870,7 +881,7 @@ export function selectMesh (mesh, view, shadow = null) {
   }
   const count = compact(batch, attribute, view, mesh.castShadow ? shadow : null)
   if (instances) mesh.count = count / 16
-  else geometry.instanceCount = batch.shown ?? count
+  else geometry.instanceCount = (batch.shown ?? count) / attribute.itemSize
 }
 
 // the page's alone, as all below
@@ -953,7 +964,7 @@ function selectHeld (map, camera, shadow, distance) {
   let most = 0
   for (const mesh of map.group.children) {
     if (!selectable(mesh) || small.has(attributeOf(mesh))) continue
-    if (mesh.isInstancedMesh) {
+    if (mesh.isInstancedMesh || mesh.geometry.attributes.treeAt) {
       selectMesh(mesh, frustum, shadow)
       continue
     }

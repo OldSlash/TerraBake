@@ -6,7 +6,7 @@ import { FACE_KIND, KINDS, bodyKinds, kindOf, landKind, paintsOf, plainPaints, r
 import { LAND_USE_COLOURS } from './landuse.js'
 import { LAND_USE_KINDS } from './reader.js'
 import { fitRoads } from './road-room.js'
-import { ASIDE_M, FITTED, LOOKS, besideBodies, widthsOf } from './roads.js'
+import { ASIDE_M, FITTED, LOOKS, besideBodies, packSpots, spotGrid, widthsOf } from './roads.js'
 import { modelPaints, modelRoadWidth, paintModel } from './model-fields.js'
 import { naturalPaints, ribbonLook } from './natural.js'
 import { CONCRETE, segmentClasses, segmentPart } from './segments.js'
@@ -165,4 +165,50 @@ test('every part of a bridge is of a kind, whose colour in a look is what the lo
     }
     for (const part of ['deck/road/trunk', 'road/trunk', 'concrete/road', 'side/rail', 'parapet/light', 'trench/rail', 'portal']) assert.ok(seen.has(part), part)
   }
+})
+
+// what a shader reads of the packed vertex `n` (roads.js SPOTS)
+function unpacked ({ spots, spotGrid: { low, step } }, n) {
+  const [a, b, c, d] = spots.subarray(4 * n + 4)
+  const signed = v => (v << 20 >> 20) / 64
+  return {
+    place: [low[0] + (a & 0xfffff) * step[0], low[1] + (b >>> 8 & 0xffff) * step[1], low[2] + (a >>> 20 | (b & 255) << 12) * step[0]],
+    code: [c & 127, c >>> 7 & 7, c >>> 10 & 63],
+    pull: ((b >>> 24) / 255) ** 2 * 64,
+    ways: [signed(d), signed(d >>> 12), signed(d >>> 24 | (c >>> 16 & 15) << 8), signed(c >>> 20)]
+  }
+}
+
+test('a vertex in sixteen bytes says where it is, what it is and how the other looks have it', () => {
+  const extent = [-5000, -5000, 5000, 5000]
+  const grid = spotGrid(extent, Float32Array.of(-3, 40))
+  assert.deepEqual(grid.step, [1 / 64, 1 / 64])
+  const positions = Float32Array.of(-5012.3, -140, 5011.7, 0, 0, 0, 4999.99, 510.2, -5020.4)
+  const colours = Uint8Array.of(KINDS.length - 1, 7, 31, 0, 1, 0, 64, 4, 5)
+  const pulls = Float32Array.of(0.3, 12.34, 63)
+  const asides = Int16Array.of(-8000, 8000, 300, -300, 0, 0, 0, 0, 1, -256, 32767, -32767)
+  const given = { positions, colours, pulls, asides }
+  const now = structuredClone(given)
+  const packed = packSpots({ ...given, index: Uint32Array.of(0, 1, 2), triangles: 1 }, grid)
+  assert.equal(packed.spots.length, 4 * 5)
+  assert.ok(packed.beside && !packed.positions)
+  for (let n = 0; n < 3; n++) {
+    const { place, code, pull, ways } = unpacked(packed, n)
+    place.forEach((v, k) => assert.ok(Math.abs(v - now.positions[3 * n + k]) <= 1 / 128 + 1e-3, `${v}`))
+    assert.deepEqual(code, [...now.colours.subarray(3 * n, 3 * n + 3)])
+    assert.ok(pull >= now.pulls[n] - 1e-5 && pull < now.pulls[n] + 0.6)
+    ways.forEach((v, k) => assert.ok(Math.abs(v - Math.max(-32, Math.min(32, now.asides[4 * n + k] * ASIDE_M))) <= 1 / 64))
+  }
+  // so far from one end to the other that a step has to be longer
+  assert.ok(spotGrid([0, 0, 50000, 40000]).step[0] === 1 / 16)
+  assert.equal(packSpots({ triangles: 0 }, grid).triangles, 0)
+})
+
+test('faces that follow one another share their vertices, and a road under the ground has a limit of its own', () => {
+  const layer = street()
+  const of = level => segmentPart(layer, all(layer), UNIT, { level, only: 'lying', kind: roadKind, faceKind: FACE_KIND, classes: segmentClasses(layer, all(layer)), widths: widthsOf({ natural: ribbonLook(false).half, model: style => modelRoadWidth(style, false), unfitted: { spans: new Map(), layer }, unit: UNIT, flat: false }) })
+  const count = ({ level: { colours } }) => { let n = 0; for (let k = 0; k < colours.length; k += 3) n += Number(colours[k] === FACE_KIND); return n }
+  const [full, high] = [of(level), of({ ...level, cut: 1e9 })]
+  assert.ok(full.counts.faces > 4 && count(full) < 4 * full.counts.faces)
+  assert.ok(high.counts.faces > 0 && high.counts.faces < full.counts.faces)
 })

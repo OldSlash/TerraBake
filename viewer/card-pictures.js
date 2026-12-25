@@ -310,26 +310,15 @@ void main() {
   vec2 v = floor((goesOn(cell, most) + bend / 6. + .25) / 1.5 * 65535. + .5);
   value = vec4(floor(v.x / 256.), mod(v.x, 256.), floor(v.y / 256.), mod(v.y, 256.)) / 255.;
 }`],
-  // which of eight cells, two by four, a house covers
-  covered: () => [ALL, `${READ}uniform int above;
+  // the mean of four cells each, written as `heights` writes them
+  halved: ({ tall }) => [ALL, `${READ}uniform int above;
 void main() {
-  ivec2 first = ivec2(gl_FragCoord.xy) * ivec2(2, 4) - ivec2(0, above);
-  ivec2 most = textureSize(from, 0);
-  int bits = 0;
-  for (int k = 0; k < 8; k++) {
-    ivec2 at = first + ivec2(k & 1, k >> 1);
-    if (all(lessThan(at, most)) && texelFetch(from, at, 0).y > .5) bits |= 1 << k;
-  }
-  value = vec4(float(bits) / 255.);
+  ivec2 first = ivec2(gl_FragCoord.xy) * 2 - ivec2(0, above);
+  ivec2 most = textureSize(from, 0) - 1;
+  vec2 sum = vec2(0.);
+  for (int k = 0; k < 4; k++) sum += texelFetch(from, min(first + ivec2(k & 1, k >> 1), most), 0).xy;
+  value = vec4(min(sum.x * ${tall.toFixed(1)} / 255., 1.), sum.y / 4., 0., 1.);
 }`],
-  // two of four cells each, `corners`: which of them; heights as `heights` writes them
-  corners: ({ tall }) => [ALL, `${READ}uniform int above;
-uniform ivec4 corners;
-float high(ivec2 corner) {
-  ivec2 cell = min(ivec2(gl_FragCoord.xy) * 2 + corner - ivec2(0, above), textureSize(from, 0) - 1);
-  return min(texelFetch(from, cell, 0).x * ${(tall * 4).toFixed(1)} / 255., 1.);
-}
-void main() { value = vec2(high(corners.xy), high(corners.zw)).xyxy; }`],
   // the ground beside houses and trees
   beside: () => [ALL, `${READ}uniform sampler2D trees;
 uniform int above;
@@ -564,15 +553,15 @@ const result = target => ({ target, texture: target.texture, w: target.width, h:
 
 /**
  * The kerbs and the shore of a map for the model look, in tiles: { store, kerb, shore, open }. `kerbs`: what
- * `kerbEdges` gives, or null; `shores`: what `shoreEdges` gives, or null; `grids`: { kerb, shore }, of the same cells.
+ * `kerbEdges` gives, or null; `shores`: what `shoreEdges` gives, or null; `grid`: of the shore's cells, of which a kerb's is `kerbSize` (1 or 2) wide.
  * `inside`: the metres a kerb is written from inside its road; `land`, `water`, `steps`: how the metres from the
  * shore are written (raster.js). Everything is drawn in drafts of DRAFT cells, one after the other.
  */
-export function * edgePictures (pictures, { kerbs, shores }, grids, extent, { inside, land, water, steps }) {
-  const grid = grids.shore
+export function * edgePictures (pictures, { kerbs, shores }, grid, extent, { inside, land, water, steps, kerbSize = 1 }) {
+  const kerbGrid = kerbSize > 1 ? { ...grid, cell: 2 * grid.cell, w: Math.max(1, grid.w >> 1), h: Math.max(1, grid.h >> 1) } : grid
   const of = { inside, land, water, steps }
   const [across, down] = [Math.ceil(grid.w / TILE), Math.ceil(grid.h / TILE)]
-  const layers = [kerbs && { name: 'kerb', size: 1 }, shores && { name: 'shore', size: 1 }, shores && { name: 'half', size: 2 }].filter(Boolean)
+  const layers = [kerbs && { name: 'kerb', size: kerbSize }, shores && { name: 'shore', size: 1 }, shores && { name: 'half', size: 2 }].filter(Boolean)
   let below = 0
   for (const layer of layers) {
     Object.assign(layer, { below, across: Math.ceil(across / layer.size), down: Math.ceil(down / layer.size) })
@@ -596,8 +585,10 @@ export function * edgePictures (pictures, { kerbs, shores }, grids, extent, { in
       const [wet, metres, picture] = [0, 1, 2].map(() => pictures.picture(wide(DRAFT + 2 * ROOM)))
       const half = pictures.picture(wide(DRAFT / 2 + ROOM))
       if (kerbs) {
-        pictures.part(picture, grids.kerb, begin, () => pictures.draw(picture, 'kerb', lines.kerb, { begin }, { clear: 1, of }))
-        use('kerb', picture, begin, at)
+        const draft = kerbSize > 1 ? half : picture
+        const first = begin.map(v => v / kerbSize)
+        pictures.part(draft, kerbGrid, first, () => pictures.draw(draft, 'kerb', lines.kerb, { begin: first }, { clear: 1, of }))
+        use('kerb', draft, first, at)
       }
       if (shores) {
         pictures.part(wet, grid, begin, () => {
@@ -702,7 +693,7 @@ export function * edgePictures (pictures, { kerbs, shores }, grids, extent, { in
       tileStore: store.texture,
       acrossSteps,
       downSteps,
-      ...(kerbs && { kerbField: tables.kerb, kerbAt: at, kerbSize: size }),
+      ...(kerbs && { kerbField: tables.kerb, kerbAt: new THREE.Vector4(...placeOf(kerbGrid)), kerbSize: new THREE.Vector2(kerbGrid.w, kerbGrid.h), kerbLevel: kerbSize - 1 }),
       ...(shores && { shoreField: tables.shore, shoreHalf: tables.half, shoreFar: far.texture, copies: copyNumbers(), shoreAt: at, shoreSize: size, shoreFirst: new THREE.Vector2(...layers.slice(-2).map(layer => layer.first)), openField: open.texture, openAt: new THREE.Vector4(...placeOf(coarse)) })
     },
     tiles: count,
@@ -722,9 +713,7 @@ export const TALL_M = 90 // a house counts as no higher
 /** The mean height of the houses around a place and the share of the ground they cover close by: the
  * two numbers of `into`, a picture at least as wide and high, whose cells from the first on are those of
  * `grid` (null: a picture of its own).
- * `half`: `into` has cells twice as wide: of the four of `grid` in one of them two lie there, along the
- * diagonal, the other two in `rest`, and in `cover` which of them a house covers, eight in a byte
- * (model.js `housesAround`).
+ * `half`: `into` has cells twice as wide.
  * `roofs`: meshes that write the height of a roof (of TALL_M) and 1, the higher one staying. */
 export function deepPicture (pictures, roofs, grid, into = null, half = false) {
   const coarse = { ...grid, cell: 2 * grid.cell, w: Math.ceil(grid.w / 2), h: Math.ceil(grid.h / 2) }
@@ -732,10 +721,8 @@ export function deepPicture (pictures, roofs, grid, into = null, half = false) {
   // in strips, the houses too: what lies beyond the rows a strip is made for is as far as the four means reach
   const passes = [[[1, 0], [2, 1]], [[0, 1], [2, 1]], [[1, 0], [2, 0]], [[0, 1], [2, 0]]]
   const beyond = 4
-  const cover = half ? pictures.picture({ ...coarse, h: Math.ceil(grid.h / 4) }, { stays: true }) : null
-  const rest = half ? pictures.picture(coarse, { format: THREE.RGFormat, stays: true }) : null
-  // as high as those of `sitePictures`, to be drawn over them
-  const strip = { ...grid, h: Math.min(grid.h, stripHigh(grid)) }
+  // as high as those of `sitePictures`, to be drawn over them; drawn light it is done alone, in lower ones
+  const strip = { ...grid, h: Math.min(grid.h, half ? 256 + 2 * beyond : stripHigh(grid)) }
   const rows = strip.h < grid.h ? strip.h - 2 * beyond : grid.h
   let [a, b] = [pictures.picture(strip, { fine: true }), pictures.picture(strip, { fine: true })]
   for (let y = 0; y < grid.h; y += rows) {
@@ -748,24 +735,17 @@ export function deepPicture (pictures, roofs, grid, into = null, half = false) {
     a.grid = strip
     a.viewport.set(0, 0, strip.w, strip.h)
     const n = Math.min(rows, grid.h - y)
-    if (half) pictures.draw(cover, 'covered', null, { from: a.texture, above }, { rows: [y / 4, Math.ceil(n / 4)] })
     for (const [way, reach] of passes) {
       pictures.draw(b, 'mean', null, { from: a.texture, way, reach })
       ;[a, b] = [b, a]
     }
-    if (!half) pictures.draw(deep, 'heights', null, { from: a.texture, above }, { of: { tall: TALL_M }, rows: [y, n] })
-    else {
-      const part = { of: { tall: TALL_M }, rows: [y / 2, Math.ceil(n / 2)] }
-      pictures.draw(deep, 'corners', null, { from: a.texture, above, corners: [0, 0, 1, 1] }, part)
-      pictures.draw(rest, 'corners', null, { from: a.texture, above, corners: [1, 0, 0, 1] }, part)
-    }
+    pictures.draw(deep, half ? 'halved' : 'heights', null, { from: a.texture, above }, { of: { tall: TALL_M }, rows: half ? [y / 2, Math.ceil(n / 2)] : [y, n] })
   }
   pictures.drop(a, b)
   pictures.clear()
   const at = placeOf(grid)
-  // counted in cells
-  if (half) return { ...result(deep), cover, rest, cells: [grid.w, grid.h], at: [at[0] * grid.w, at[1] * grid.h, at[2] * grid.w, at[3] * grid.h] }
-  const [x, y] = [grid.w / deep.width, grid.h / deep.height]
+  const cells = half ? 2 : 1
+  const [x, y] = [grid.w / cells / deep.width, grid.h / cells / deep.height]
   return { ...result(deep), at: [at[0] * x, at[1] * y, at[2] * x, at[3] * y] }
 }
 

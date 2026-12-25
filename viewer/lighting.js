@@ -32,11 +32,15 @@ export function toTexels (centre, way, texel) {
   return centre.addScaledVector(across, Math.round(a / texel) * texel - a).addScaledVector(along, Math.round(b / texel) * texel - b)
 }
 
+// The most texels to a side whose depths take two bytes. The depth of a map is four times its width at the most,
+// so that a step of them is a thirtieth of a texel: less than what a shadow is drawn beside its face by.
+const SHORT = 2048
+
 /** The target of a sun's shadow map, as three.js would make it for PCFShadowMap. Its colours nobody
- * reads: `takeMap` lets go of them. */
+ * reads: `takeMap` makes none. */
 export function shadowTarget ({ mapSize: { x, y } }) {
   const target = new THREE.WebGLRenderTarget(x, y, { format: THREE.RedFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })
-  target.depthTexture = new THREE.DepthTexture(x, y, THREE.UnsignedIntType)
+  target.depthTexture = new THREE.DepthTexture(x, y, x > SHORT ? THREE.UnsignedIntType : THREE.UnsignedShortType)
   Object.assign(target.depthTexture, { format: THREE.DepthFormat, compareFunction: THREE.LessEqualCompare, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })
   return target
 }
@@ -76,10 +80,14 @@ export function dropMaps (renderer) {
   return true
 }
 
-// Without the part for the colours, which three.js always makes: a byte for every texel.
+// Without the part for the colours, which three.js always makes: a byte for every texel. It is not even made and
+// let go of, since the driver keeps its place for seconds.
 function depthAlone (renderer, target) {
-  renderer.initRenderTarget(target)
   const gl = renderer.getContext()
+  const { texImage2D } = gl
+  gl.texImage2D = () => {}
+  renderer.initRenderTarget(target)
+  gl.texImage2D = texImage2D
   renderer.state.bindFramebuffer(gl.FRAMEBUFFER, renderer.properties.get(target).__webglFramebuffer)
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0)
   gl.deleteTexture(renderer.properties.get(target.texture).__webglTexture)

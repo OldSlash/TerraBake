@@ -1,7 +1,7 @@
 // The viewer page: load a city file or a tile set, draw its layers, move around. Nothing
 // more. Without ?file= it lists a folder of city files and tile sets (?dir=, or default_dir
 // of settings.json) and each map is a link to the page's address for it; a map leads back
-// to its folder's list. A tile set (?file=…/set.json, a grid strip with &strip=) is drawn
+// to its folder's list. A tile set (?file=.../set.json, a grid strip with &strip=) is drawn
 // from its tiles, named by an index or folder listing and each checked by its
 // own header, merged into one layer per name (tiles.js), every vertex less one scene origin; a set wider than
 // ?window= is loaded around the camera's target and loaded again when the target moves.
@@ -36,12 +36,13 @@ import { rememberedLook, topBar } from './shell.js'
 import { SetError, sceneCamera, windowMoved } from './tiles.js'
 import { ChangedError, openSource } from './source.js'
 import { tableOf } from './columns.js'
-import { settleAtRest } from './lean.js'
+import { screenOf } from './screen.js'
 import { Ground } from './drape.js'
 import { Pool, workerCount } from './pool.js'
-import { FAR, lookNeeds } from './prepare.js'
+import { FAR, LAID, lookNeeds } from './prepare.js'
 import { RELIEF, buildMap, disposeGroup, disposeKept, deepAhead, edgesAhead, keep, keepOwn, rehearse, shadersAhead } from './scene.js'
 import { focalOf } from './detail.js'
+import { lean } from './lean.js'
 import { nearPlane } from './skyline.js'
 import { PIXEL, SCREEN } from './thin.js'
 import { Flight, FrameRate, Glide, wheelStep } from './smooth.js'
@@ -120,27 +121,38 @@ const byTouch = () => window.matchMedia('(hover: none) and (pointer: coarse)').m
 // Every thread takes memory of its own while a map is worked out: three where the device says it
 // has plenty, two where it has less or does not say.
 const lightThreads = () => (navigator.deviceMemory > 4 ? 3 : 2)
-// The most pixels of a picture drawn light, on a screen that has more than one to a unit.
-const LIGHT_PIXELS = 1.8e6
+// The most pixels of a picture drawn light, on a screen that has more than one to a unit: on most telephones
+// some 1.75 to a unit. They and their samples are the most memory a light map takes beside the city.
+const LIGHT_PIXELS = 1e6
 // How long a map begun for a card the pointer rested on is kept while nobody opens it.
 const AHEAD_MS = 15000
 
 function makeRenderer ({ still }, light) {
   // without an alpha of its own: the soft edges of the trees would let the page shine through
-  const canvas = document.createElement('canvas')
-  // one pixel until the first frame (`fit`): its four samples take as much memory as anything of the map
-  canvas.width = canvas.height = 1
-  const options = { alpha: false, antialias: true, depth: true, powerPreference: 'high-performance', preserveDrawingBuffer: !light || still, stencil: true }
-  const context = canvas.getContext('webgl2', options)
-  const renderer = new THREE.WebGLRenderer({ ...options, canvas, ...(context && { context }) })
+  const make = more => {
+    const canvas = document.createElement('canvas')
+    // one pixel until the first frame (`fit`): its samples take as much memory as anything of the map
+    canvas.width = canvas.height = 1
+    const options = { alpha: false, antialias: true, depth: true, powerPreference: 'high-performance', preserveDrawingBuffer: !light || still, stencil: true, ...more }
+    const context = canvas.getContext('webgl2', options)
+    return { ...options, canvas, ...(context && { context }) }
+  }
+  // the graphics card of an Android telephone draws in tiles, whose samples take no memory
+  const own = light && !still && !/Android/.test(navigator.userAgent) && make({ antialias: false, depth: false, stencil: false })
+  const screen = own?.context ? screenOf(own.context) : null
+  if (own && !screen) own.context?.getExtension('WEBGL_lose_context')?.loseContext()
+  const renderer = new THREE.WebGLRenderer(screen ? { ...own, stencil: true } : make())
   const resize = () => {
     const { innerWidth: w, innerHeight: h, devicePixelRatio: ratio } = window
     renderer.setPixelRatio(light && !still ? Math.max(1, Math.min(ratio, 2, Math.sqrt(LIGHT_PIXELS / (w * h)))) : 1)
     renderer.setSize(w, h)
+    screen?.fit()
   }
   renderer.fit = resize
+  renderer.show = () => screen?.show()
   document.body.appendChild(renderer.domElement)
   const gl = renderer.getContext()
+  lean(gl)
   // Direct3D takes what is the same all over a triangle from its first corner; to take it from the
   // last, as is the rule here, costs a step more for every triangle
   const corner = gl.getExtension('WEBGL_provoking_vertex')
@@ -298,7 +310,7 @@ function fromList (params, rest) {
       if (file && !taken) {
         leave()
         if (file.name === 'set.json') {
-          fail(new SetError('a tile set is opened by its link (?file=…/set.json), not dropped onto the page: its tiles are fetched from beside its set.json'))
+          fail(new SetError('a tile set is opened by its link (?file=\u2026/set.json), not dropped onto the page: its tiles are fetched from beside its set.json'))
           return
         }
         resolve({ dropped: { name: file.name, buffer: await file.arrayBuffer(), file } })
@@ -538,7 +550,8 @@ async function main () {
   const read = search => ({ ...parseParams(search), light })
   params = read(window.location.search)
   let loading = params.file ? mapBackdrop(params) : null
-  const threads = light ? { count: Math.min(lightThreads(), workerCount()) } : {}
+  // (two at leisure: they take the pages the first ones left, which lie there for some seconds in any case)
+  const threads = light ? { count: Math.min(lightThreads(), workerCount()), leisure: 2 } : {}
   let pool = params.file ? new Pool(threads) : null
   const viewsRead = loadViews()
   viewsRead.catch(() => {})
@@ -623,7 +636,7 @@ async function main () {
   // A look with the map of `part` in it, as `next` asks; drawn before, it is only changed.
   // Null when the page wants something else by the time it is there (`valid`).
   const lookOf = (style, code, held) => {
-    if (!looks.has(style)) looks.set(style, new Look(style, code, renderer, style === 'natural' ? { noise: held.get('natural/noise'), canopy: held.get('natural/canopy'), leaves: held.get('natural/leaves') } : null, light ? 2048 : 4096))
+    if (!looks.has(style)) looks.set(style, new Look(style, code, renderer, style === 'natural' ? { light, noise: held.get('natural/noise'), canopy: held.get('natural/canopy'), leaves: held.get('natural/leaves') } : null, light ? 2048 : 4096))
     return looks.get(style)
   }
 
@@ -643,7 +656,7 @@ async function main () {
     const look = lookOf(next.style, code, held)
     if (look.natural) look.natural.ready.material = held.get('natural/material')
     if (!shown) pool.feed(STILL_MS)
-    const { map } = rehearse(part.terrain ? held.get('surface') : null, next, { code, natural: look.natural, renderer }, flow, light)
+    const { map } = rehearse(part.terrain ? held.get('surface') : null, next, { code, natural: look.natural, renderer }, flow, light, light && !source.set)
     look.scene.add(map.group)
     look.lighting.tryOut(true)
     look.lighting.attach(map, next.shadows)
@@ -770,7 +783,7 @@ async function main () {
   // what the shaders need comes before all else: the driver builds them while the threads still work, and
   // the first frame waits for whichever of the two is there last
   tryOut(now, params, 3).catch(() => {}) // the map is built without it
-  shown = await makeLook(now, params, 2, { tell: share => loading.progress(share, 'Building the map…') })
+  shown = await makeLook(now, params, 2, { tell: share => loading.progress(share, 'Building the map\u2026') })
   if (now.terrain) source.matched = params.terrain // the terrain that is known to belong to the city file
   // What stands on the graphics card is let go of here; the layers stay, for another look, and
   // what a set's tiles are assembled from.
@@ -1044,12 +1057,22 @@ async function main () {
           await warm(look, valid)
         }
       }
-      // what the other looks are drawn from, by one thread, which ends before anything else is made: a change of
-      // the look is then a matter of the page and the graphics card alone
+      // What the other looks are drawn from, by threads which end before anything else is made: a change of
+      // the look is then a matter of the page and the graphics card alone. Drawn light, the largest of what they
+      // read is pressed by them first and laid aside: after them only the ground switched on or off, the markings and
+      // the tunnels ask for it.
+      if (light) {
+        const laid = part.held.layAside(LAID)
+        await Promise.all([laid, ...others.filter(style => style !== shown.style).map(style => prepared(part, styled(style), 0))])
+      }
       for (const style of others) {
         if (style !== shown.style && valid()) await prepared(part, styled(style), 0)
       }
-      restThreads()
+      // the files' bytes go with the threads
+      if (restThreads()) {
+        await quiet()
+        if (valid()) letFilesGo(part)
+      }
       for (const style of others) {
         if (trials.has(style)) continue
         await quiet()
@@ -1080,7 +1103,6 @@ async function main () {
       making = false
       restThreads()
       if (!gone && !valid()) makeReady()
-      else settleAtRest(renderer.getContext(), quiet)
     }
   }
 
@@ -1230,7 +1252,7 @@ async function main () {
     }
     motion.assemble(map.group, now.chosen, now.at.extent, set.sizeM, k => {
       const { held, at } = parts[k]
-      const { group } = buildMap(held, { ...at, kept: null }, wanted, { code, natural, renderer }, map.site || map.model ? map : null)
+      const { group } = buildMap(held, { ...at, kept: null, part: true }, wanted, { code, natural, renderer }, map.site || map.model ? map : null)
       held.close()
       return group
     }, wait)
@@ -1289,6 +1311,7 @@ async function main () {
     SCREEN.value.set(renderer.domElement.width / 2, renderer.domElement.height / 2)
     PIXEL.value = 1 / focalOf(renderer.domElement.height, camera.fov)
     renderer.render(scene, camera)
+    renderer.show()
     if (lighting.due) invalidate()
   }
 

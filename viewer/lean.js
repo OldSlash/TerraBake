@@ -4,9 +4,7 @@
 // memory, from which the card's is made. The first stays for good, because it counts as the newest of
 // the two, and takes one to two times the buffer. So the card itself writes the first number of every
 // buffer once more: then its own is the newest, and the other is let go of when the buffer has been
-// asked for a few times (`settle`). A buffer of indices may not be written so. On Intel's cards, whose
-// memory is the ordinary one, the driver takes far more for this than it gives back (measured: 95 to
-// 170 MB for a map), so nothing is written there.
+// asked for a few times (`settle`). A buffer of indices may not be written so.
 //
 // So an index is sent once and lies still: a frame draws the ranges of it that are seen
 // (visibility.js), and the page keeps none.
@@ -19,8 +17,6 @@ import { free } from './free.js'
 
 const LEAST = 2 ** 14 // bytes; what is smaller is not worth the calls
 const LARGE = 2 ** 22 // bytes; what is larger may be sent in pieces, into a buffer that is first filled with zeros
-const WORTH = 2 ** 20 // bytes of a buffer that is worth writing at rest
-const PAUSE = 150 // ms between two of them
 const TIMES = 12 // uses after which the copy in ordinary memory is let go of: more than eight
 const known = new WeakSet()
 
@@ -35,15 +31,16 @@ void main() { none = vec4(0.); }`
 
 function writer (gl) {
   const program = gl.createProgram()
-  for (const [type, text] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
+  const shaders = [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]].map(([type, text]) => {
     const shader = gl.createShader(type)
     gl.shaderSource(shader, text)
     gl.compileShader(shader)
     gl.attachShader(program, shader)
-    gl.deleteShader(shader)
-  }
+    return shader
+  })
   gl.transformFeedbackVaryings(program, ['first'], gl.INTERLEAVED_ATTRIBS)
   gl.linkProgram(program)
+  for (const shader of shaders) gl.deleteShader(shader)
   const [nowhere, pixel] = [gl.createFramebuffer(), gl.createRenderbuffer()]
   gl.bindRenderbuffer(gl.RENDERBUFFER, pixel)
   gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, 1, 1)
@@ -152,44 +149,20 @@ export function fourBytes (colours) {
   return out
 }
 
-const waits = new WeakMap() // context -> { waiting, settle }
-
-/** On a card where the first writing of a buffer by the card costs more than it gives back while the map is
- * made, the largest buffers are written so when nothing else is done: one after another, the largest
- * first. `quiet()`: resolves when nobody moves the map. Ends when none is left. */
-export async function settleAtRest (gl, quiet) {
-  const own = waits.get(gl)
-  if (!own || own.busy) return
-  own.busy = true
-  while (own.waiting.size) {
-    await quiet()
-    if (gl.isContextLost()) break
-    const [next] = [...own.waiting].sort((a, b) => b[1].size - a[1].size)
-    if (!next) break
-    own.waiting.delete(next[0])
-    own.settle(next[1].first, next[0])
-    gl.flush()
-    await new Promise(resolve => setTimeout(resolve, PAUSE))
-  }
-  own.busy = false
-}
-
 /** Makes a graphics context send its buffers and tables so. */
 export function lean (gl) {
   if (known.has(gl) || typeof gl.transformFeedbackVaryings !== 'function') return
   known.add(gl)
-  const { bufferData, bufferSubData, deleteBuffer, deleteProgram, drawElements, vertexAttribIPointer, vertexAttribPointer, texSubImage2D } = gl
+  const { attachShader, bufferData, deleteBuffer, deleteProgram, deleteShader, drawElements, vertexAttribIPointer, vertexAttribPointer, texImage2D, texParameteri, texSubImage2D } = gl
   const many = gl.getExtension('WEBGL_multi_draw')
   const info = gl.getExtension('WEBGL_debug_renderer_info')
-  const card = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : ''
-  const direct = /Direct3D/.test(card)
-  const written = direct && !/Intel/.test(card)
+  const direct = /Direct3D/.test(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : '')
   let pen = null
   const gone = new WeakSet() // programs that were deleted, though one of them may be in use yet
   // three.js keeps in mind what is bound, so all of it is put back; the browser knows it without
   // asking the card
-  const settle = (first, buffer = gl.getParameter(gl.ARRAY_BUFFER_BINDING)) => {
-    const bound = gl.getParameter(gl.ARRAY_BUFFER_BINDING)
+  const settle = first => {
+    const buffer = gl.getParameter(gl.ARRAY_BUFFER_BINDING)
     const [drawn, read] = [gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), gl.getParameter(gl.READ_FRAMEBUFFER_BINDING)]
     const program = gl.getParameter(gl.CURRENT_PROGRAM)
     const corners = gl.getParameter(gl.VERTEX_ARRAY_BINDING)
@@ -212,12 +185,10 @@ export function lean (gl) {
     gl.vertexAttrib4f(pen.at, 0, 0, 0, 1)
     if (!gone.has(program)) gl.useProgram(program)
     gl.bindVertexArray(corners)
-    gl.bindBuffer(gl.ARRAY_BUFFER, bound)
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, drawn)
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read)
   }
-  const waiting = new Map() // buffer -> { size, first }, those that wait for `settleAtRest`
-  waits.set(gl, { waiting, settle })
   // The zeros a large buffer was first filled with stay in memory as long as no more than a thousand
   // smaller ones were asked for: so they are, of one number each.
   const letZerosGo = () => {
@@ -227,29 +198,33 @@ export function lean (gl) {
     gl.bindBuffer(gl.COPY_WRITE_BUFFER, null)
     gl.deleteBuffer(buffer)
   }
+  // The browser keeps the text of a shader, its own and what it made of it, as long as a program has it, though it
+  // asks for it no more once the program is linked: three.js lets go of the shaders then, but not from the program.
+  const owner = new WeakMap() // shader -> the program it was put into last
+  gl.attachShader = (program, shader) => {
+    owner.set(shader, program)
+    attachShader.call(gl, program, shader)
+  }
+  gl.deleteShader = shader => {
+    const program = shader && owner.get(shader)
+    if (program && !gone.has(program)) gl.detachShader(program, shader)
+    deleteShader.call(gl, shader)
+  }
   gl.deleteProgram = program => {
     if (program) gone.add(program)
     deleteProgram.call(gl, program)
   }
   gl.deleteBuffer = buffer => {
-    waiting.delete(buffer)
     const bases = buffer && inParts.get(buffer)?.bases
     if (bases) deleteBuffer.call(gl, bases)
     deleteBuffer.call(gl, buffer)
-  }
-  gl.bufferSubData = (target, ...given) => {
-    // written again: ordinary memory holds the newest once more
-    if (target === gl.ARRAY_BUFFER && waiting.size) waiting.delete(gl.getParameter(gl.ARRAY_BUFFER_BINDING))
-    bufferSubData.call(gl, target, ...given)
   }
   gl.bufferData = (target, data, usage, ...rest) => {
     bufferData.call(gl, target, data, usage, ...rest)
     latest = target === gl.ELEMENT_ARRAY_BUFFER ? { buffer: gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING), basesOf } : null
     if (!(data?.byteLength >= LEAST)) return
     if (direct && target === gl.ARRAY_BUFFER && usage === gl.STATIC_DRAW) {
-      const first = new Uint32Array(data.buffer.slice(data.byteOffset, data.byteOffset + 4))[0]
-      if (written) settle(first)
-      else if (data.byteLength >= WORTH) waiting.set(gl.getParameter(gl.ARRAY_BUFFER_BINDING), { size: data.byteLength, first })
+      settle(new Uint32Array(data.buffer.slice(data.byteOffset, data.byteOffset + 4))[0])
     }
     if (direct && data.byteLength > LARGE) letZerosGo()
     // what is let go of is given back, and what is sent leaves the page, only then
@@ -330,6 +305,36 @@ export function lean (gl) {
   gl.vertexAttribIPointer = (at, size, type, stride, offset) => {
     begin({ whole: true, at, size, type, stride, offset })
     vertexAttribIPointer.call(gl, at, size, type, stride, offset)
+  }
+  // A picture to be drawn into that is asked for without saying how many smaller copies it has gets the room for
+  // all of them, half as much again; one that is read without them says so. It is cleared at once as a whole,
+  // or as many zeros would be sent there before it is first drawn into.
+  let copies = true // whether the picture bound last is read by its smaller copies
+  const blank = gl.createFramebuffer()
+  const clearAll = () => {
+    const [drawn, read] = [gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), gl.getParameter(gl.READ_FRAMEBUFFER_BINDING)]
+    const [cut, mask] = [gl.isEnabled(gl.SCISSOR_TEST), gl.getParameter(gl.COLOR_WRITEMASK)]
+    gl.bindFramebuffer(gl.FRAMEBUFFER, blank)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, gl.getParameter(gl.TEXTURE_BINDING_2D), 0)
+    if (cut) gl.disable(gl.SCISSOR_TEST)
+    gl.colorMask(true, true, true, true)
+    gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0])
+    gl.colorMask(...mask)
+    if (cut) gl.enable(gl.SCISSOR_TEST)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0)
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, drawn)
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read)
+  }
+  gl.texParameteri = (target, name, value) => {
+    if (target === gl.TEXTURE_2D && name === gl.TEXTURE_MIN_FILTER) copies = value !== gl.NEAREST && value !== gl.LINEAR
+    texParameteri.call(gl, target, name, value)
+  }
+  gl.texImage2D = (...given) => {
+    const [target, level, format, w, h, , as] = given
+    const counted = [gl.RED_INTEGER, gl.RG_INTEGER, gl.RGBA_INTEGER].includes(as)
+    if (!direct || copies || counted || target !== gl.TEXTURE_2D || level || given.length < 9 || given[8] !== null) return texImage2D.apply(gl, given)
+    gl.texStorage2D(target, 1, format, w, h)
+    clearAll()
   }
   gl.texSubImage2D = (...given) => {
     texSubImage2D.apply(gl, given)

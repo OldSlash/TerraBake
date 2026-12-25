@@ -2,14 +2,14 @@
 // worked out any more, buffers and pixels are only given to three.js with their materials.
 import * as THREE from 'three'
 import { ORDER } from './order.js'
-import { free } from './free.js'
+import { blocksOf, free } from './free.js'
 import { fourBytes, lean, still } from './lean.js'
 import { palette } from './lighting.js'
 import { DEFAULT_TREE_STEP_M, layerDrawn } from './params.js'
 import { asideDepth, painted, plainPaints } from './paints.js'
 import { hiddenIds, packPiers, piersOf, CONCRETE, TRENCH } from './segments.js'
 import { landscapeMaterial, ReliefGrid } from './landscape.js'
-import { boxesOf, dropSpares, layMatrices, leaveOut, lendInstances, resetInstances, usePrepared, usePreparedInstances } from './visibility.js'
+import { boxesOf, dropSpares, layMatrices, leaveOut, lendInstances, resetInstances, usePrepared, usePreparedInstances, usePreparedPlaces } from './visibility.js'
 import { Skyline, TREE_M } from './skyline.js'
 import { FAR, siteCell, treeTemplate } from './prepare.js'
 import { Shapes, blockMeshes, cityOf, housesText, joinBlocks, paintHouses, roofsFromAbove, selectBlocks, selectRoofs, cutRoofs } from './blocks.js'
@@ -17,6 +17,7 @@ import { plainHouses } from './mesh.js'
 import { Pictures, TALL_M, deepPicture, edgePictures, siteAhead, sitePictures } from './card-pictures.js'
 import { Levels, boxDistance, smallReach } from './detail.js'
 import { Ground } from './drape.js'
+import { packSpots, spotGrid } from './roads.js'
 import { PIXEL, ROOM, calmMaterial, fading, onDecks, setBesides, thinMaterial, withBesides } from './thin.js'
 import { Raster, SHORE_LAND, SHORE_STEPS, SHORE_WATER } from './raster.js'
 
@@ -26,7 +27,7 @@ function highestOf (list) {
   for (let k = 0; k < list.length; k++) if (list[k] > most) most = list[k]
   return most
 }
-const bytesOf = data => data.bytes ?? ['positions', 'colours', 'index', 'pulls', 'asides'].reduce((n, name) => n + (data[name]?.byteLength ?? 0), 0)
+const bytesOf = data => data.bytes ?? ['positions', 'colours', 'index', 'pulls', 'asides', 'spots'].reduce((n, name) => n + (data[name]?.byteLength ?? 0), 0)
 
 // Once a buffer or the pixels of a texture are on the graphics card, the page lets go of its
 // own copy of them (a lost graphics context loads the page again, main.js).
@@ -50,6 +51,15 @@ function geometryOf (data, short = false) {
   if (data.geometry) return data.geometry
   data.bytes = bytesOf(data)
   const geometry = new THREE.BufferGeometry()
+  if (data.spots) {
+    once(setBesides(geometry, 'spot', data.spots, 4))
+    geometry.setIndex(still(new THREE.BufferAttribute(data.index, 1), short && Boolean(data.prepared)))
+    Object.assign(geometry.userData, { beside: true, paint: data.paint, spots: data.spotGrid })
+    geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity)
+    if (data.prepared) usePrepared(geometry, data.prepared)
+    if (data.blocks) Object.assign(geometry.userData, { grid: data.blocks, cells: data.cells })
+    return geometry
+  }
   let position
   if (data.beside) {
     position = setBesides(geometry, 'position', data.positions, 3)
@@ -80,10 +90,10 @@ const EDGES = 'model/edges'
 // The name by which the ways the ground faces are kept.
 export const RELIEF = 'ground/faces'
 // What the model look reads of the houses from above (`deep`) lies in one of two numbers a cell (`heights`), over
-// cells of four metres (`light`: twice as wide, card-pictures.js `deepPicture`); it is read for every pixel, of
+// cells of four metres (`light`: of eight, card-pictures.js `deepPicture`); it is read for every pixel, of
 // which each reads another place from afar, so it is as small as it can be. Each is null until it is drawn.
 function aboveOf (kept) {
-  if (!kept.has(ABOVE)) kept.set(ABOVE, { data: null, heights: null, crowd: null, broad: null, deep: null, leave () { for (const target of [this.data, this.heights, this.crowd, this.broad, this.deep?.cover, this.deep?.rest]) target?.dispose() } })
+  if (!kept.has(ABOVE)) kept.set(ABOVE, { data: null, heights: null, crowd: null, broad: null, deep: null, leave () { for (const target of [this.data, this.heights, this.crowd, this.broad]) target?.dispose() } })
   return kept.get(ABOVE)
 }
 // The meshes for it: of a house its height, the higher one staying, and 1.
@@ -96,13 +106,8 @@ function deepOf (pictures, houses, extent, light, kept) {
     above.heights = pictures.picture(new Raster(extent, siteCell(light), 2560), { format: THREE.RGFormat, stays: true })
     above.heights.kept = true
   }
-  above?.deep?.cover?.dispose()
-  above?.deep?.rest?.dispose()
   const deep = deepPicture(pictures, roofs, grid, above?.heights, light)
-  if (above) {
-    above.deep = deep
-    if (deep.cover) deep.cover.kept = deep.rest.kept = true
-  }
+  if (above) above.deep = deep
   for (const roof of roofs) roof.dispose()
   return deep
 }
@@ -112,7 +117,10 @@ function shape (kept, name, data) {
   if (/^city\/buildings/.test(name)) data = data.triangles ? cityOf(data, onceTexture, 1) : { triangles: 0 }
   else if (/^model\/roofs/.test(name)) {
     const cut = data && cutRoofs(data, onceTexture)
-    if (cut) cut.geometry.userData.kept = true
+    if (cut) {
+      cut.geometry.userData.kept = true
+      free(data.index, data.corners, data.rises, data.edges) // the table holds them now
+    }
     data = { cut, leave () { cut?.dispose() } }
   } else {
     for (const part of shapesOf(data)) {
@@ -273,7 +281,8 @@ function segmentMeshes (data, rails, params, onTerrain, { add, natural, site, mo
     bytes += bytesOf(packed)
   }
   // the vertices are where the natural look has them; a shadow falls from where this one does
-  if (model && meshes.bodies && data.bodies.paint) meshes.bodies.customDepthMaterial = asideDepth('model')
+  const packed = meshes.bodies?.geometry.userData.spots
+  if (meshes.bodies && (packed || (model && data.bodies.paint))) meshes.bodies.customDepthMaterial = asideDepth(model ? 'model' : natural ? 'natural' : 'plain', packed)
   // the openings are holes in the ground: filled with the tone of a trench, so that the sky does not
   // show where the ground beside a trench lies higher than its walls reach, or where it is too far to
   // be seen into
@@ -423,9 +432,9 @@ export function shadowCasters (group) {
  * held: the preparation (pool.js) that holds what `lookNeeds` names for this look;
  * at: { unit, origin, extent, surface, borders, light }, `surface` the Ground or null;
  * look: { code, natural } the look's modules and, for the natural one, its NaturalLook;
- * shared: when only a tile of the map is built, the whole map, whose fields are used.
+ * shared: when only a tile of the map is built (`part`), the whole map, whose fields are used.
  */
-export function buildMap (held, { unit, origin, extent, surface, borders = [], light = false, kept = null }, params, look, shared = null) {
+export function buildMap (held, { unit, origin, extent, surface, borders = [], light = false, kept = null, part = false }, params, look, shared = null) {
   const { code, natural = null } = look
   lean(look.renderer.getContext())
   const style = params.style || 'plain'
@@ -456,8 +465,8 @@ export function buildMap (held, { unit, origin, extent, surface, borders = [], l
   // kinds take the look's colours
   const paints = natural ? code.naturalPaints(Boolean(surface && get('surface').high)) : style === 'model' ? code.modelPaints() : plainPaints()
   const paintAll = () => group.traverse(({ geometry, material }) => {
-    const { paint, beside } = geometry?.userData ?? {}
-    if (paint && !material.userData.paint) painted(material, style, paints, paint, beside)
+    const { paint, beside, spots } = geometry?.userData ?? {}
+    if (paint && !material.userData.paint) painted(material, style, paints, paint, beside, spots)
     else if (beside && !paint && !material.userData.thin) thinMaterial(material).userData.thin = true
   })
   // a prepared layer as a mesh, or nothing where it is empty
@@ -495,9 +504,8 @@ export function buildMap (held, { unit, origin, extent, surface, borders = [], l
     // a city's shores are drawn in its water only
     const shore = mountain || drawn('water_areas') || drawn('water_lines') ? get('model/shore') : null
     // what the shaders read of the map around a place, the card draws from the map itself
-    const grids = code.pictureGrids(extent)
     const kerb = get('model/kerb')
-    const edges = kept?.get(EDGES) ?? drawEdges(pictures, { kerb, shore }, extent, code)
+    const edges = kept?.get(EDGES) ?? drawEdges(pictures, { kerb, shore }, extent, code, light)
     if (edges) keepEdges(kept, edges)
     const drawnByCard = { deep: kept?.get(ABOVE)?.deep ?? deepOf(pictures, houses, extent, light, kept), edges }
     model = new code.ModelLook({
@@ -529,12 +537,14 @@ export function buildMap (held, { unit, origin, extent, surface, borders = [], l
     const roofs = drawnAbove?.data ? [] : houses.flatMap(({ shapes }) => roofsFromAbove(pictures, shapes, 'vec4(1., float(1u + mix32(hash ^ 0x3c6ef372u) % 255u) / 255., min(.32 * tall / 255., 1.), min(tall / 1275., 1.))', false))
     const trees = Float32Array.from((mapped || []).flat())
     // it does so once: to draw them takes four times the memory they lie in while another look is shown
-    const above = drawnAbove?.data ? drawnAbove : sitePictures(pictures, { ...get('natural/lines'), trees, roofs }, raster, code.WAY, Boolean(kept) && !drawnAbove?.heights)
+    const lines = drawnAbove?.data ? null : get('natural/lines')
+    const above = drawnAbove?.data ? drawnAbove : sitePictures(pictures, { ...lines, trees, roofs }, raster, code.WAY, Boolean(kept) && !drawnAbove?.heights)
     if (kept && !drawnAbove?.data) {
       for (const target of Object.values(above)) target.kept = true
       Object.assign(aboveOf(kept), above)
       // the lines they were drawn from are read by nobody else
       kept.set('natural/lines', NOTHING)
+      free(...blocksOf([lines, held.read?.('natural/lines')]))
     }
     site = natural.site(extent, offset, { raster, ...above }, relief, Boolean(ground?.high))
     for (const roof of roofs) roof.dispose()
@@ -673,7 +683,7 @@ export function buildMap (held, { unit, origin, extent, surface, borders = [], l
   }
 
   if (drawn('green_areas')) {
-    if (!params.style && has('plain/trees')) plainTrees(result, (kept?.has('plain/trees:mesh') && held.read ? held.read : get)('plain/trees'), add, kept)
+    if (!params.style && has('plain/trees')) plainTrees(result, (kept?.has('plain/trees:mesh') && held.read ? held.read : get)('plain/trees'), add, kept, part)
   }
   if (natural && !shared) naturalTrees(result, held, { code, extent, offset, surface, params, site, light })
   // the trees themselves and no copy: they are only read
@@ -818,6 +828,35 @@ function farther (material) {
   return material
 }
 
+// The same trees with four numbers each in the place of a matrix of sixteen, for all but the maps that are put
+// together of tiles (assembly.js).
+const placed = size => `#include <begin_vertex>
+  transformed = transformed * (${size}) + treeAt.xyz;`
+function placedTrees ({ count, places, prepared }) {
+  const geometry = new THREE.InstancedBufferGeometry().copy(treeTemplate())
+  const treeAt = new THREE.InstancedBufferAttribute(places.slice(), 4)
+  geometry.setAttribute('treeAt', treeAt)
+  geometry.instanceCount = count
+  usePreparedPlaces(treeAt, prepared)
+  const mesh = new THREE.Mesh(geometry)
+  Object.defineProperty(mesh, 'count', { get: () => geometry.instanceCount })
+  return mesh
+}
+function placedMaterial (material) {
+  material.onBeforeCompile = shader => {
+    shader.uniforms.farPixel = PIXEL
+    shader.vertexShader = 'attribute vec4 treeAt;\nuniform float farPixel;\n' + shader.vertexShader.replace('#include <begin_vertex>', placed(`treeAt.w * (1. - smoothstep(${TREES_GO_M.map(v => v.toFixed(1)).join(', ')}, distance((modelMatrix * vec4(treeAt.xyz, 1.)).xyz, cameraPosition) * farPixel))`))
+  }
+  material.customProgramCacheKey = () => 'placed'
+  return material
+}
+function placedDepth () {
+  const material = new THREE.MeshDepthMaterial()
+  material.onBeforeCompile = shader => { shader.vertexShader = 'attribute vec4 treeAt;\n' + shader.vertexShader.replace('#include <begin_vertex>', placed('treeAt.w')) }
+  material.customProgramCacheKey = () => 'placed'
+  return material
+}
+
 // `places`: x, y, z and size of each tree; `prepared`: by what they are chosen, or null.
 function treesMesh ({ count, places, prepared }) {
   const mesh = new THREE.InstancedMesh(treeTemplate(), null, 0)
@@ -840,8 +879,8 @@ export function keepOwn (held, { kept, surface, extent }, style, code, renderer)
   if (!style && held.has('plain/trees') && !kept.has('plain/trees:mesh')) {
     const data = held.get('plain/trees')
     if (!data.count) return
-    const mesh = treesMesh(data)
-    lendInstances(mesh)
+    const mesh = placedTrees(data)
+    lendInstances({ instanceMatrix: mesh.geometry.attributes.treeAt })
     put('plain/trees:mesh', [mesh], { mesh })
     // the mesh has them now, and the skyline gets them here
     const skyline = kept.get('city/skyline')
@@ -871,8 +910,9 @@ export function keepOwn (held, { kept, surface, extent }, style, code, renderer)
   }
 }
 
-// The template trees of the plain look, drawn as instances.
-function plainTrees (result, { count, places, prepared }, add, kept) {
+// The template trees of the plain look, drawn as instances. `part`: of a map of one tile among others.
+function plainTrees (result, { count, places, prepared }, add, kept, part) {
+  const bytes = count * (part ? 64 : 16)
   let instances = null
   result.hasTrees = count > 0
   result.setTrees = enabled => {
@@ -883,15 +923,18 @@ function plainTrees (result, { count, places, prepared }, add, kept) {
         instances.geometry.dispose()
       }
       instances.material.dispose()
-      result.geometryBytes -= count * 16 * 4
+      instances.customDepthMaterial?.dispose()
+      result.geometryBytes -= bytes
       instances = null
     }
     if (enabled && count) {
-      instances = kept?.get('plain/trees:mesh')?.mesh ?? treesMesh({ count, places, prepared })
-      instances.material = farther(new THREE.MeshLambertMaterial({ vertexColors: true }))
+      instances = kept?.get('plain/trees:mesh')?.mesh ?? (part ? treesMesh : placedTrees)({ count, places, prepared })
+      const material = new THREE.MeshLambertMaterial({ vertexColors: true })
+      instances.material = part ? farther(material) : placedMaterial(material)
+      if (!part) instances.customDepthMaterial = placedDepth()
       instances.renderOrder = ORDER.buildings
       instances.frustumCulled = false
-      add(instances, count * 16 * 4)
+      add(instances, bytes)
     }
     result.trees = enabled ? count : 0
     result.solids = shadowCasters(result.group)
@@ -981,7 +1024,7 @@ function naturalTrees (result, held, { code, extent, offset, surface, params, si
 }
 
 // The kerbs and the shore for the model look, drawn by the card in tiles.
-const edgeSteps = (pictures, { kerb, shore }, extent, code) => (shore || kerb ? edgePictures(pictures, { kerbs: kerb, shores: shore }, code.pictureGrids(extent), extent, { inside: code.KERB_IN, land: SHORE_LAND, water: SHORE_WATER, steps: SHORE_STEPS }) : null)
+const edgeSteps = (pictures, { kerb, shore }, extent, code, light) => (shore || kerb ? edgePictures(pictures, { kerbs: kerb, shores: shore }, code.edgeGrid(extent), extent, { inside: code.KERB_IN, land: SHORE_LAND, water: SHORE_WATER, steps: SHORE_STEPS, kerbSize: light ? 2 : 1 }) : null)
 const drawEdges = (...given) => {
   const steps = edgeSteps(...given)
   steps?.next()
@@ -996,12 +1039,12 @@ const keepEdges = (kept, edges) => {
 
 /** Draws them before the model look is chosen, once its results are there: whether there was anything to draw.
  * `cardDone`: waited for before the card is asked what it drew. */
-export async function edgesAhead (held, { extent, surface, kept }, params, { code, renderer, cardDone }) {
+export async function edgesAhead (held, { extent, surface, light, kept }, params, { code, renderer, cardDone }) {
   const drawn = name => layerDrawn(params.layers, name)
   const get = name => (held.has(name) ? held.get(name) : null)
   if (kept.has(EDGES)) return false
   const pictures = new Pictures(renderer)
-  const steps = edgeSteps(pictures, { kerb: get('model/kerb'), shore: code.isMountain(surface) || drawn('water_areas') || drawn('water_lines') ? get('model/shore') : null }, extent, code)
+  const steps = edgeSteps(pictures, { kerb: get('model/kerb'), shore: code.isMountain(surface) || drawn('water_areas') || drawn('water_lines') ? get('model/shore') : null }, extent, code, light)
   steps?.next()
   pictures.pause()
   if (steps) await cardDone()
@@ -1012,6 +1055,7 @@ export async function edgesAhead (held, { extent, surface, kept }, params, { cod
   // chosen in the meantime, the look has drawn its own
   if (kept.has(EDGES)) edges.leave()
   else keepEdges(kept, edges)
+  free(...blocksOf([get('model/kerb'), get('model/shore')]))
   return true
 }
 /** Draws what the model look reads of the houses from above, once for a map; whether it had to. */
@@ -1063,9 +1107,9 @@ export function shadersAhead ({ code, renderer }, params, high = false) {
  * A map of nearly nothing with every material a look may need, so that the graphics driver can
  * build their shaders while the real map is still being worked out. `found`: the ground's
  * `surface` result of prepare.js, or null. Gives { map, done () }: `done` is called when the
- * real map has been drawn; until then the shaders are held.
+ * real map has been drawn; until then the shaders are held. `packs`: the ribbons come packed (prepare.js).
  */
-export function rehearse (found, params, look, flow, light = false) {
+export function rehearse (found, params, look, flow, light = false, packs = light) {
   const extent = [0, 0, 40, 40]
   const flatPiece = more => ({ triangles: 1, positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 0, -1), colours: new Uint8Array(9), index: Uint32Array.of(0, 1, 2), ...more })
   // one building of three corners, its roof once as one of four corners is drawn and once as others
@@ -1084,6 +1128,7 @@ export function rehearse (found, params, look, flow, light = false) {
   const pull = surface ? { pulls: new Float32Array(3) } : {}
   const lying = { paint: surface ? 'lying' : 'standing' }
   const classes = [{ id: 0, group: 'road', name: 'path', rank: 0 }]
+  const beside = data => (packs ? packSpots(data, spotGrid(extent)) : withBesides(data))
   const ribbons = { classes, counts: { tunnels: 0 }, piers: packPiers([{ cls: 0, x: 0, y: 0, bottom: 0, along: 1.5, height: 1, across: 1, angle: 0 }]), bodies: withBesides(flatPiece({ cls: new Uint8Array(1) })), openings: flatPiece({ cls: new Uint8Array(1) }) }
   const cells = look.natural ? new look.code.Raster(extent, siteCell(light)) : null
   const plane = n => new Uint8Array(n * cells.w * cells.h)
@@ -1102,7 +1147,7 @@ export function rehearse (found, params, look, flow, light = false) {
     'model/roofs': () => ({ corners: Uint32Array.of(0, 1, 2), rises: new Uint16Array(12), edges: Uint32Array.of(1, 0), ...selectRoofs(Uint32Array.of(0, 1, 2), place) }),
     'model/crowns': () => ({ trees: new Float32Array(4), cells: [] }),
     'model/tracks': () => ({ ...ribbons, bodies: flatPiece({ cls: new Uint8Array(1) }), flat: flatPiece({ ...pull, cls: new Uint8Array(1) }) }),
-    'city/segments': () => withBesides(flatPiece({ ...pull, cls: new Uint8Array(1), asides: new Int16Array(12), paint: 'ribbon' })),
+    'city/segments': () => beside(flatPiece({ ...pull, cls: new Uint8Array(1), asides: new Int16Array(12), paint: 'ribbon' })),
     'city/walls': () => withBesides(flatPiece({ paint: 'standing' })),
     'city/structures': () => ({ counts: {}, lines: withBesides(flatPiece({ paint: 'standing' })), towers: flatPiece({ paint: 'standing' }) }),
     'plain/trees': () => ({ count: 1, places: Float32Array.of(0, 0, 0, 1), prepared: null })
@@ -1113,8 +1158,8 @@ export function rehearse (found, params, look, flow, light = false) {
       if (special[name]) return special[name]()
       if (/\/standing$/.test(name)) return ribbons
       if (name === 'city/bridges') {
-        const { bodies, openings, piers, ...rest } = ribbons
-        return { ...rest, bodies: { ...bodies, asides: new Int16Array(20), paint: 'ribbon' }, openings: { natural: openings, model: openings }, piers: { natural: piers, model: piers } }
+        const { openings, piers, ...rest } = ribbons
+        return { ...rest, bodies: beside(flatPiece({ cls: new Uint8Array(1), asides: new Int16Array(12), paint: 'ribbon' })), openings: { natural: openings, model: openings }, piers: { natural: piers, model: piers } }
       }
       if (/\/buildings/.test(name)) return city()
       if (/^flow:/.test(name)) return { w: 1, h: 1, cell: 8, x0: 0, y0: 0, data: new Uint8Array(4) }

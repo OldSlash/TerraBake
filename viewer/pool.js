@@ -2,7 +2,8 @@
 // for results by their names and is told when they are there; whatever several looks share
 // is worked out once. Without workers (Node, or a browser that refuses them) the steps run
 // on the page itself, one after another.
-import { StepRunner, handOver, planSteps, readOnce } from './prepare.js'
+import { StepRunner, copied, handOver, planSteps, readOnce } from './prepare.js'
+import { freeBut } from './free.js'
 
 const bytesOf = value => {
   let n = 0
@@ -54,12 +55,17 @@ export const workerCount = (cores = globalThis.navigator?.hardwareConcurrency ||
 // all it costs.
 const URGENT = 1e6
 const AT_LEISURE = 1
+// Less than this has what is made ahead of any wish. Of that one step runs at a time and by itself, even where two workers
+// are there at leisure for what comes before it (`layAside`): each that works at it holds the city's layers.
+const UNASKED = 1e4
 // How far ahead the workers are given steps.
 const AHEAD_MS = 150
 
 export class Pool {
-  constructor ({ count = workerCount(), here = typeof Worker === 'undefined' } = {}) {
+  /** `leisure`: how many work at what nobody waits for, at most. */
+  constructor ({ count = workerCount(), leisure = AT_LEISURE, here = typeof Worker === 'undefined' } = {}) {
     this.count = here ? 1 : count
+    this.leisure = leisure
     this.here = here
     this.workers = []
     this.maps = new Map()
@@ -77,8 +83,9 @@ export class Pool {
   #worker () {
     const worker = this.here ? new HereWorker() : new Worker(new URL('./prepare-worker.js', import.meta.url), { type: 'module' })
     // knows: map -> the results it holds; steps are given to a worker that has read its code
-    // `steps`: name -> cost of those it was given and has not answered; `due`: about when it is through with them
-    const seat = { worker, ready: this.here, steps: new Map(), due: 0, knows: new Map() }
+    // `steps`: name -> cost of those it was given and has not answered; `due`: about when it is through with them;
+    // `did`: the names of those it has done; `relief`: the seat that takes its place when it is through
+    const seat = { worker, ready: this.here, steps: new Map(), due: 0, knows: new Map(), did: new Set(), relief: null }
     worker.onmessage = ({ data }) => {
       if (data.ready) {
         seat.ready = true
@@ -87,7 +94,11 @@ export class Pool {
     }
     worker.onerror = event => {
       event.preventDefault?.()
-      if (!this.workers.includes(seat)) return // let go of already
+      if (!this.workers.includes(seat)) {
+        // let go of already, or to take another's place, which stays then
+        for (const other of this.workers) if (other.relief === seat) other.relief = null
+        return
+      }
       if (seat.ready) {
         const error = new Error(`a worker stopped: ${event.message || 'unknown reason'}`)
         for (const map of this.maps.values()) map.fail(error)
@@ -111,7 +122,10 @@ export class Pool {
   /** The workers and their memory let go; `start` or the next step brings them back. */
   rest () {
     if ([...this.maps.values()].some(map => map.running.size)) return false
-    for (const { worker } of this.workers) this.here ? worker.terminate() : worker.postMessage({ leave: true })
+    for (const { worker, relief } of this.workers) {
+      this.here ? worker.terminate() : worker.postMessage({ leave: true })
+      relief?.worker.terminate()
+    }
     this.workers = []
     return true
   }
@@ -119,7 +133,10 @@ export class Pool {
   /** The end of all maps and workers. */
   close () {
     for (const map of [...this.maps.values()]) map.close()
-    for (const seat of this.workers) seat.worker.terminate()
+    for (const seat of this.workers) {
+      seat.worker.terminate()
+      seat.relief?.worker.terminate()
+    }
     Object.assign(this, { workers: [], closed: true })
   }
 
@@ -131,6 +148,14 @@ export class Pool {
 
   #answer (seat, { map: id, step, results, error, ms }) {
     seat.steps.delete(step)
+    seat.did.add(step)
+    if (seat.relief && !seat.steps.size) {
+      const at = this.workers.indexOf(seat)
+      if (at >= 0) {
+        this.workers[at] = seat.relief
+        seat.worker.postMessage({ leave: true })
+      }
+    }
     seat.due = performance.now() + [...seat.steps.values()].reduce((a, b) => a + b, 0)
     const map = this.maps.get(id)
     if (map) {
@@ -143,9 +168,14 @@ export class Pool {
 
   // A worker with nothing left to do ends while the others finish the last steps, and what it holds goes with it.
   #retire () {
-    if (this.here || [...this.maps.values()].some(map => map.wanted.size)) return
+    if (this.here) return
+    const left = [...this.maps.values()].flatMap(map => [...map.wanted.values()])
+    if (left.length && (this.leisure === 1 || left.some(step => step.rank >= UNASKED))) return
     const idle = this.workers.filter(seat => seat.ready && !seat.steps.size)
-    if (idle.length === this.workers.length) return // `rest` ends them all
+    if (idle.length === this.workers.length) {
+      if (!left.length) return // `rest` ends them all
+      idle.pop()
+    }
     for (const { worker } of idle) worker.postMessage({ leave: true })
     this.workers = this.workers.filter(seat => !idle.includes(seat))
   }
@@ -164,7 +194,7 @@ export class Pool {
     if (this.closed) return
     const next = [...this.maps.values()].map(map => map.best()).filter(Boolean)
     // no more workers than there are steps left: each reads all the code
-    if (next.length) this.start(next.some(step => step.rank >= URGENT) ? [...this.maps.values()].reduce((n, map) => n + map.wanted.size, 0) : AT_LEISURE)
+    if (next.length) this.start(next.some(step => step.rank >= URGENT) ? [...this.maps.values()].reduce((n, map) => n + map.wanted.size, 0) : next.some(step => step.rank >= UNASKED) ? this.leisure : AT_LEISURE)
     for (;;) {
       let best = null
       for (const map of this.maps.values()) {
@@ -172,13 +202,14 @@ export class Pool {
         if (step && (!best || step.rank > best.step.rank)) best = { map, step }
       }
       if (!best) return
-      let free = this.workers.filter(seat => seat.ready && !seat.steps.size)
+      if (this.leisure > 1 && best.step.rank < UNASKED && this.workers.some(seat => seat.steps.size)) return
+      let free = this.workers.filter(seat => seat.ready && !seat.steps.size && !seat.relief)
       if (!free.length) {
         // The page may be busy for a while, making meshes or giving shaders to the driver: so that no worker
         // stands idle then, the one that is through first is given steps for a moment ahead, as long as somebody
         // waits and there is more to do than there are workers.
         if (this.here || !(this.ahead || this.#more())) return
-        const ready = this.workers.filter(seat => seat.ready && !this.#awaited(seat, best.step.rank))
+        const ready = this.workers.filter(seat => seat.ready && !seat.relief && !this.#awaited(seat, best.step.rank))
         if (!ready.length) return
         const first = Math.min(...ready.map(seat => seat.due))
         if (!(first < performance.now() + (this.ahead ?? AHEAD_MS))) return
@@ -186,7 +217,7 @@ export class Pool {
       }
       const { map, step } = best
       const missing = seat => step.after.reduce((n, name) => n + (seat.knows.get(map.id)?.has(name) ? 0 : map.size(name)), 0)
-      const seat = free.map(s => [missing(s), s]).sort((a, b) => a[0] - b[0])[0][1]
+      const seat = free.find(s => step.step.follows && s.did.has(step.step.follows)) ?? free.map(s => [missing(s), s]).sort((a, b) => a[0] - b[0])[0][1]
       this.#send(seat, map, step)
     }
   }
@@ -227,7 +258,13 @@ export class Pool {
         message.given[name] = sent
         message.spent.push(name)
         blocks.push(...own)
-      } else knows.add(name)
+      } else {
+        knows.add(name)
+        if (this.here) continue
+        const { sent, blocks: own } = copied(message.given[name])
+        message.given[name] = sent
+        blocks.push(...own)
+      }
     }
     message.drop = [...knows].filter(name => !map.results.has(name))
     if (!this.here) {
@@ -238,6 +275,8 @@ export class Pool {
     }
     for (const name of message.drop) knows.delete(name)
     seat.steps.set(step.name, step.step.cost)
+    // begun now, to have read its code by then; where there is much left to do
+    if (step.step.last && !this.here && map.wanted.size > this.workers.length) seat.relief = this.#worker()
     seat.due = Math.max(seat.due, performance.now()) + step.step.cost
     map.running.add(step.name)
     seat.worker.postMessage(message, blocks)
@@ -268,6 +307,7 @@ export class Preparation {
     this.running = new Set()
     this.kept = new Set() // results the page asked for
     this.waits = []
+    this.aside = new Set() // results to lay aside
     this.times = {}
     this.done = 0
     this.error = null
@@ -361,10 +401,13 @@ export class Preparation {
   sent (entry) {
     this.wanted.delete(entry.name)
     for (const name of entry.after) {
-      if (this.lastRead(name, entry)) {
-        this.results.delete(name)
-        this.sizes.delete(name)
-      }
+      if (!this.lastRead(name, entry)) continue
+      const value = this.results.get(name)
+      this.results.delete(name)
+      this.sizes.delete(name)
+      // Handed over it holds nothing any more; a thread that had a copy of it was not sent it again, and then it
+      // would lie here until the page's collector comes. What the same step gave may share a block with it.
+      if (!this.pool.here) freeBut((this.plan.steps.get(this.plan.giver.get(name)).gives ?? []).map(other => this.results.get(other)), value)
     }
   }
 
@@ -372,6 +415,7 @@ export class Preparation {
     this.running.delete(step)
     this.times[step] = Math.round(ms)
     for (const [name, value] of Object.entries(results)) this.results.set(name, value)
+    this.#lay()
     this.offer()
     this.#settle()
   }
@@ -417,6 +461,30 @@ export class Preparation {
       this.results.delete(name)
       this.sizes.delete(name)
       this.kept.delete(name)
+    }
+  }
+
+  /** Lays results aside that the page itself does not read: pressed by a thread (`laid/...`) and kept by the browser,
+   * not by the page; a thread that needs one reads it for itself (prepare.js `receive`). Comes before all that
+   * nobody waits for. Resolves when all are. */
+  layAside (names) {
+    if (this.pool.here) return Promise.resolve()
+    const there = names.filter(name => this.results.get(name) && !this.results.get(name).blob)
+    this.aside = new Set(there)
+    return this.want(there.map(name => `laid/${name}`), 0.02)
+  }
+
+  #lay () {
+    for (const name of this.aside) {
+      const small = this.results.get(`laid/${name}`)
+      if (!small) continue
+      this.aside.delete(name)
+      const value = this.results.get(name)
+      this.results.set(name, { shape: small.shape, blob: new Blob([small.bytes]), pressed: !small.plain })
+      this.results.set(`laid/${name}`, TAKEN)
+      this.sizes.delete(name)
+      // another map of the same files may hold it too (`shared`): the terrain switched
+      freeBut([...this.pool.maps.values()].map(map => [...map.results.values()]), value, small)
     }
   }
 

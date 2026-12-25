@@ -166,42 +166,6 @@ uniform sampler2D deepField;
 uniform vec4 deepAt;
 vec2 housesAround(vec2 at) { return texture2D(deepField, at * deepAt.xy + deepAt.zw).rg * vec2(63.75, 1.); }
 `
-// The same of pictures with cells twice as wide (card-pictures.js `deepPicture`, `half`).
-const AROUND_HALF = `
-uniform sampler2D deepField;
-uniform sampler2D deepRest;
-uniform sampler2D deepCover;
-uniform vec4 deepAt;
-uniform vec2 deepCells;
-float heightOf(ivec2 cell) {
-  cell = min(cell, ivec2(deepCells) - 1);
-  vec2 two = (cell.x + cell.y & 1) == 0 ? texelFetch(deepField, cell >> 1, 0).rg : texelFetch(deepRest, cell >> 1, 0).rg;
-  return (cell.y & 1) == 0 ? two.x : two.y;
-}
-vec2 housesAround(vec2 place) {
-  vec2 at = clamp(place * deepAt.xy + deepAt.zw, vec2(.5), deepCells - .5) - .5;
-  vec2 f = fract(at);
-  ivec2 first = ivec2(at);
-  float high = mix(mix(heightOf(first), heightOf(first + ivec2(1, 0)), f.x), mix(heightOf(first + ivec2(0, 1)), heightOf(first + 1), f.x), f.y) * 63.75;
-  // of sixteen cells around, the inner ones whole
-  first -= 1;
-  vec4 wx = vec4(1. - f.x, 1., 1., f.x);
-  vec4 wy = vec4(1. - f.y, 1., 1., f.y);
-  ivec2 from = max(first, ivec2(0)) / ivec2(2, 4);
-  ivec2 to = min((first + 3) / ivec2(2, 4), textureSize(deepCover, 0) - 1);
-  float share = 0.;
-  for (int y = from.y; y <= to.y; y++) for (int x = from.x; x <= to.x; x++) {
-    int bits = int(texelFetch(deepCover, ivec2(x, y), 0).r * 255. + .5);
-    if (bits == 0) continue;
-    for (int k = 0; k < 8; k++) {
-      ivec2 c = ivec2(2 * x + (k & 1), 4 * y + (k >> 1)) - first;
-      if ((bits >> k & 1) == 1 && all(greaterThanEqual(c, ivec2(0))) && all(lessThan(c, ivec2(4)))) share += wx[c.x] * wy[c.y];
-    }
-  }
-  return vec2(high, share / 9.);
-}
-`
-
 function field (pixels, w, h, format) {
   const map = new THREE.DataTexture(pixels, w, h, format)
   map.magFilter = THREE.LinearFilter
@@ -410,11 +374,6 @@ export class ModelLook {
     }
     const keep = (name, f, format) => f && this.#keep(name, f.texture ?? field(f.pixels, f.w, f.h, format), new THREE.Vector4(...f.at))
     draw('deep', deep)
-    this.around = deep?.cover ? AROUND_HALF : AROUND
-    if (deep?.cover) {
-      this.targets.push(deep.cover, deep.rest)
-      Object.assign(this.uniforms, { deepCover: { value: deep.cover.texture }, deepRest: { value: deep.rest.texture }, deepCells: { value: new THREE.Vector2(...deep.cells) } })
-    }
     if (mountain) {
       keep('cover', cover, THREE.RGBAFormat)
       keep('tint', tint, THREE.RGBAFormat)
@@ -474,11 +433,11 @@ export class ModelLook {
     const kerb = !ribbon && Boolean(this.uniforms.kerbField)
     return this.#patch(material, ribbon ? (this.mountain ? 'ribbon-carved' : 'ribbon') : kerb ? 'flat-kerb' : 'flat', shader => {
       shader.vertexShader = 'varying vec3 vPlace;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vPlace = position;')
-      shader.fragmentShader = FIELDS + this.around + (kerb ? TILES_GLSL + 'uniform highp usampler2D kerbField;\nuniform vec4 kerbAt;\nuniform vec2 kerbSize;\n' : '') + 'varying vec3 vPlace;\n' + shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      shader.fragmentShader = FIELDS + AROUND + (kerb ? TILES_GLSL + 'uniform highp usampler2D kerbField;\nuniform vec4 kerbAt;\nuniform vec2 kerbSize;\n' : '') + 'varying vec3 vPlace;\n' + shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
   {
     float calm = modelCalm();
     ${kerb ? `float wide = max(.3, .7 * length(fwidth(vPlace.xz)));
-    float off = tileAt(kerbField, 0., vPlace.xz * kerbAt.xy + kerbAt.zw, kerbSize, 0.) * 12.75 - ${KERB_IN.toFixed(1)};
+    float off = tileAt(kerbField, 0., vPlace.xz * kerbAt.xy + kerbAt.zw, kerbSize, ${this.uniforms.kerbLevel.value.toFixed(1)}) * 12.75 - ${KERB_IN.toFixed(1)};
     // the pavement: a light band along the road
     float walk = clamp((3.4 - off) / max(wide, 1.6) + .5, 0., 1.) * min(1., 3.4 / wide);
     diffuseColor.rgb = mix(diffuseColor.rgb, ${colour('#cfcbbf')}, .9 * walk);` : ''}
@@ -611,7 +570,7 @@ export class ModelLook {
   // The light of a standing thing in place of three.js's: `before` gives \`left\`, the part of
   // the light its surroundings leave it, from \`up\`, its normal in the scene.
   #lit (shader, before) {
-    shader.fragmentShader = FIELDS + this.around + LIGHT + 'varying vec3 vPlace;\nvarying float vSun;\n' + shader.fragmentShader
+    shader.fragmentShader = FIELDS + AROUND + LIGHT + 'varying vec3 vPlace;\nvarying float vSun;\n' + shader.fragmentShader
       .replace('#include <shadowmap_pars_fragment>', '#include <shadowmap_pars_fragment>\n' + SHADOW + (before.includes('vRise') ? CUT_FRAGMENT : ''))
       .replace('#include <lights_lambert_fragment>', '')
       .replace('#include <lights_fragment_maps>', '')
@@ -730,7 +689,7 @@ export class ModelLook {
       // what throws it
       shader.vertexShader = 'varying vec3 vPlace;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vPlace = position;')
         .replace('#include <shadowmap_vertex>', '#if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0\n vDirectionalShadowCoord[0] = directionalShadowMatrix[0] * worldPosition;\n#endif')
-      shader.fragmentShader = FIELDS + this.around + LIGHT + (this.mountain ? SWELL + SLOPES + COVERS : '') + (wet ? SHORE_GLSL : '') + 'varying vec3 vPlace;\nuniform float reliefOn;\n' + shader.fragmentShader
+      shader.fragmentShader = FIELDS + AROUND + LIGHT + (this.mountain ? SWELL + SLOPES + COVERS : '') + (wet ? SHORE_GLSL : '') + 'varying vec3 vPlace;\nuniform float reliefOn;\n' + shader.fragmentShader
         .replace('#include <shadowmask_pars_fragment>', SHADOW)
         .replace('gl_FragColor = vec4( color, opacity * ( 1.0 - getShadowMask() ) );', `
   vec4 land = texture2D(terrainField, vPlace.xz * terrainAt.xy + terrainAt.zw);

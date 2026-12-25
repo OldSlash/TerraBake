@@ -88,10 +88,82 @@ export class Nulls {
   constructor (length) { this.length = length }
 }
 
+/** A column of whole numbers that some rows lack, as the keys of cut lines are: `given`, 1 or 0 a row, and `some`,
+ * the numbers. As a list of its own it would take four bytes a row and an object for every key. */
+export class Some {
+  constructor (given, some) { Object.assign(this, { given, some, length: given.length }) }
+
+  get (f) { return this.given[f] ? this.some[f] : null }
+
+  * [Symbol.iterator] () { for (let f = 0; f < this.length; f++) yield this.get(f) }
+
+  /** The column of `count` rows that `read(k, out)` gives, which sets row k by `out(value)`: a number, or null; `Nulls` when
+   * none has one. */
+  static of (count, read) {
+    const given = new Uint8Array(count)
+    let some = null
+    let k = 0
+    const out = value => {
+      if (value === null || value === undefined) return
+      some ??= new (typeof value === 'bigint' ? BigUint64Array : Int32Array)(count)
+      given[k] = 1
+      some[k] = value
+    }
+    for (; k < count; k++) read(k, out)
+    return some ? new Some(given, some) : new Nulls(count)
+  }
+}
+
+/** What a few features have, by their numbers: read as a map, but made when it is asked for. `keys`: the numbers;
+ * `make(k)`: what the k-th of them has. */
+export class Few {
+  constructor (keys, make) {
+    Object.assign(this, { list: keys, make, order: null, size: keys.length })
+    for (let k = 1; k < keys.length; k++) {
+      if (keys[k] > keys[k - 1]) continue
+      // not in their order: where each stands in it
+      this.order = new Uint32Array(keys.length).map((_, i) => i).sort((a, b) => keys[a] - keys[b])
+      break
+    }
+  }
+
+  #find (f) {
+    const { list, order } = this
+    let [low, high] = [0, list.length]
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if (list[order ? order[middle] : middle] < f) low = middle + 1
+      else high = middle
+    }
+    if (low === list.length) return -1
+    const k = order ? order[low] : low
+    return list[k] === f ? k : -1
+  }
+
+  has (f) { return this.#find(f) >= 0 }
+
+  get (f) {
+    const k = this.#find(f)
+    return k < 0 ? undefined : this.make(k)
+  }
+
+  keys () { return this.list.values() }
+
+  * values () { for (let k = 0; k < this.size; k++) yield this.make(k) }
+
+  * [Symbol.iterator] () { for (let k = 0; k < this.size; k++) yield [this.list[k], this.make(k)] }
+}
+
 /** The columns `parts` one after the other as an array of numbers like them, or null where they are not all
  * of one kind of it. */
 export function joinNumbers (parts) {
   if (parts.every(p => p instanceof Nulls)) return new Nulls(parts.reduce((n, p) => n + p.length, 0))
+  if (parts.every(p => p instanceof Some || p instanceof Nulls)) {
+    const count = parts.reduce((n, p) => n + p.length, 0)
+    const [given, some] = [new Uint8Array(count), new (parts.find(p => p instanceof Some).some.constructor)(count)]
+    parts.reduce((at, p) => { if (p instanceof Some) { given.set(p.given, at); some.set(p.some, at) } return at + p.length }, 0)
+    return new Some(given, some)
+  }
   const Kind = [Int32Array, Flags].find(Kind => parts.every(p => p instanceof Kind))
   if (!Kind) return null
   const out = new Kind(parts.reduce((n, p) => n + p.length, 0))
@@ -99,10 +171,22 @@ export function joinNumbers (parts) {
   return out
 }
 
+/** A list of `length` rows that hold `none`, for a few to be given something else: a long one with nothing where
+ * `none` is (four bytes a row in every thread that reads it, and there are hundred thousands), so what is read of
+ * it is asked for as true or not, and not whether it is null. */
+export function mostly (length, none) {
+  if (length < 5000) return new Array(length).fill(none)
+  // its last row far beyond the others makes it a table of what it holds
+  const out = []
+  out[length - 1] = none
+  return out
+}
+
 /** The rows `features` of a column, in their order, as a column of its kind. */
 export function pickRows (column, features) {
   if (column instanceof Lists) return Lists.of(features.length, k => (column.own?.has(features[k]) ? column.own.get(features[k]) : [column, features[k]]))
   if (column instanceof Nulls) return new Nulls(features.length)
+  if (column instanceof Some) return Some.of(features.length, (k, out) => out(column.get(features[k])))
   // a list too: `Array.from` makes an object for every row on the way
   const out = new column.constructor(features.length)
   for (let k = 0; k < out.length; k++) out[k] = column[features[k]]
@@ -110,7 +194,7 @@ export function pickRows (column, features) {
 }
 
 /** The list of row `f` of a column, however it is held. */
-export const listOf = (column, f) => (column instanceof Lists ? column.get(f) : column instanceof Nulls ? null : column[f])
+export const listOf = (column, f) => (column instanceof Lists || column instanceof Some ? column.get(f) : column instanceof Nulls ? null : column[f])
 
 /** How long that list is, 0 where there is none. */
 export const lengthOf = (column, f) => (column instanceof Lists && !column.own?.has(f) ? column.ends[f] - start(column.ends, f) : column ? listOf(column, f)?.length ?? 0 : 0)

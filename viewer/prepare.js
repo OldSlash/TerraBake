@@ -10,23 +10,23 @@
 // `natural/`, `model/`, `city/` (what every look draws alike, with kinds in place of colours,
 // paints.js) or nothing (what the others are made of).
 
-import { Flags, Lists, Nulls, listOf, pickRows } from './lists.js'
+import { Few, Flags, Lists, Nulls, Some, listOf, mostly, pickRows } from './lists.js'
 import { THREE } from './three-of-page.js'
 import { LAYER_NAMES, ROAD_CLASSES, WATER_LINE_KINDS, asCityFileError, finishCity, joinLayers, openCity, readCityGroups } from './reader.js'
 import { readPacked, tableOf } from './columns.js'
 import { joinTerrain, openTerrain, readTerrainBlocks, terrainAnchorProblem } from './terrain.js'
 import { SetError, mergeLayers } from './tiles.js'
 import { FACE_KIND, GROUND_KIND, bodyKinds, kindOf, roadKind, toKinds } from './paints.js'
-import { FITTED, besideBodies, looksOf, widthsOf } from './roads.js'
+import { FITTED, besideBodies, looksOf, packSpots, spotGrid, widthsOf } from './roads.js'
 import { Joints, STATED, whoGoesOn, withChosen, withoutBreaks } from './joints.js'
 import { meetingPoints, tablesOfParts, withAdded } from './meets.js'
 import { Ground, LEVEL, FACE_COLOUR, buildingBases, cutGrid, cutToGround, levelLine, liftToGround, mergeTerrainTiles, segmentBases, terrainBorderProblem } from './drape.js'
 import { boxesOf, buildingGeometry, featuresBySquare, housesSkyline, ranksOf } from './mesh.js'
 import { Skyline } from './skyline.js'
 import { wideByte, withBesides } from './thin.js'
-import { joinBlocks, joinRoofs, selectBlocks } from './blocks.js'
+import { joinBlocks, roofTable, selectBlocks } from './blocks.js'
 import { CONCRETE, DECK_THICKNESS_M, LIGHT_DECK_THICKNESS_M, ghostStrips, joinPacked, joinRibbons, joinSegmentParts, ribbonNumbers, segmentClasses, segmentGeometry, segmentPart } from './segments.js'
-import { Standing, TREE_COLOUR, TREE_HEIGHT_M, TRUNK_COLOUR, greenGeometry, placeTrees } from './green.js'
+import { Standing, TREE_COLOUR, TREE_HEIGHT_M, TRUNK_COLOUR, greenGeometry, treesOf } from './green.js'
 import { WATER_LINE_WIDTH, waterAreaGeometry, waterLineGeometry, waterTest, waterTriangles } from './water.js'
 import { cliffGeometry, wallGeometry } from './walls.js'
 import { infrastructureGeometry } from './infrastructure.js'
@@ -37,8 +37,8 @@ import { reliefPixels } from './landscape.js'
 import { LOWEST_M, autoSnowLine } from './snow-line.js'
 import { placesOf, prepareInstances, prepareMesh } from './visibility.js'
 import { blocksOf, free, freeBut } from './free.js'
-import { Grow } from './grow.js'
-import { withLevels } from './levels.js'
+import { Grow, kept } from './grow.js'
+import { halved, withLevels } from './levels.js'
 import { SMALL_M, blockCounts, blockGrid, cellAt } from './detail.js'
 
 // Above this height a terrain is drawn as high ground by the natural look (as the plain
@@ -109,6 +109,7 @@ function packColumn (list) {
   }
   if (list instanceof Flags) return { flags: Uint8Array.from(list) }
   if (list instanceof Nulls) return { given: new Uint8Array(list.length), some: new Int32Array(list.length) }
+  if (list instanceof Some) return { given: list.given, some: list.some }
   if (list.every(isInt32)) return packInts(list)
   if (list.every(v => typeof v === 'boolean')) return { flags: Uint8Array.from(list) }
   if (list.every(v => Array.isArray(v) && v.every(n => typeof n === 'number'))) {
@@ -128,18 +129,18 @@ function unpackColumn ({ low, ints, flags, ends, values, given, some, list }) {
   if (ints) return unpackInts({ low, ints }, Int32Array)
   if (flags) return new Flags(flags)
   if (ends) return new Lists(ends, values)
-  if (given) return given.includes(1) ? filled(Array, given, (yes, k) => (yes ? some[k] : null)) : new Nulls(given.length)
+  if (given) return given.includes(1) ? new Some(given, some) : new Nulls(given.length)
   return list
 }
 
 // a list that is null or false nearly everywhere: only what is not, and nothing where that is all of it
 const packFew = (list, none) => {
   const at = []
-  list.forEach((v, k) => { if (v !== none) at.push(k) })
+  list.forEach((v, k) => { if ((v ?? none) !== none) at.push(k) })
   return at.length ? { length: list.length, none, at: Uint32Array.from(at), values: at.map(k => list[k]) } : undefined
 }
 function unpackFew ({ length, none, at, values }) {
-  const list = new Array(length).fill(none)
+  const list = mostly(length, none)
   at.forEach((k, n) => { list[k] = values[n] })
   return list
 }
@@ -185,8 +186,14 @@ export function cutLayer (layer, features) {
     return out
   })
   const out = { ...layer, featureCount: n, partOffsets, vertexOffsets, x, y, columns: {} }
-  for (const key of ['block', 'kind', 'anchorless']) if (layer[key]) out[key] = pickRows(layer[key], features)
-  for (const key of ['roles', 'cutStart', 'cutEnd', 'anchorStart', 'anchorEnd']) if (layer[key]) out[key] = pickRows(layer[key], parts)
+  for (const key of ['block', 'kind']) if (layer[key]) out[key] = pickRows(layer[key], features)
+  for (const key of ['roles', 'cutStart', 'cutEnd']) if (layer[key]) out[key] = pickRows(layer[key], parts)
+  for (const [key, none] of FEW) {
+    if (!layer[key]) continue
+    const rows = key === 'anchorless' ? features : parts
+    out[key] = mostly(rows.length, none)
+    rows.forEach((row, k) => { if (layer[key][row]) out[key][k] = layer[key][row] })
+  }
   for (const [name, column] of Object.entries(layer.columns)) out.columns[name] = pickRows(column, features)
   const own = map => {
     const out = new Map()
@@ -364,17 +371,17 @@ export function unpackLayer (layer) {
   for (const key of WIDE) if (layer[key]?.ints) lazy(out, key, () => (layer[key].ints instanceof Int32Array ? layer[key].ints : unpackInts(layer[key], Int32Array)))
   if (layer.joined) {
     const { keys, ends, bits } = layer.joined
-    out.joined = new Map(Array.from(keys, (f, k) => [f, bits.slice(k ? ends[k - 1] : 0, ends[k])]))
+    out.joined = new Few(keys, k => bits.slice(k ? ends[k - 1] : 0, ends[k]))
   }
   if (layer.added) {
     const { keys, places } = layer.added
-    lazy(out, 'added', () => { const lists = unpackColumn(places); return new Map(Array.from(keys, (f, k) => [f, listOf(lists, k)])) })
+    lazy(out, 'added', () => { const lists = unpackColumn(places); return new Few(keys, k => listOf(lists, k)) })
   }
   if (layer.unfitted) {
     const { keys, spans, vertices, places } = layer.unfitted
     lazy(out, 'unfitted', () => {
       const lists = unpackColumn(spans)
-      return { spans: new Map(Array.from(keys, (f, k) => [f, listOf(lists, k)])), at: new Map(Array.from(vertices, (v, k) => [v, [places[2 * k], places[2 * k + 1]]])) }
+      return { spans: new Few(keys, k => listOf(lists, k)), at: new Few(vertices, k => [places[2 * k], places[2 * k + 1]]) }
     })
   }
   unpacked.set(layer, out)
@@ -442,6 +449,7 @@ const levelOption = (surface, light, faceColour = FACE_COLOUR) => ({
   line: (xs, ys, half, rests = null) => levelLine(xs, ys, surface, half, rests),
   groundAt: (x, y) => surface.heightAt(x, y),
   face: light === 'far' ? LEVEL.farFace : light ? LEVEL.lightFace : LEVEL.face,
+  ...(light === true && { cut: LEVEL.lightCut }),
   faceColour,
   ...(surface.blocks && { cellAt: (x, y) => cellAt(surface.blocks, x, y) })
 })
@@ -585,7 +593,9 @@ function share ({ positions, index }, ground, k, n) {
  * The steps of one map: { steps: Map name -> step, giver: Map result -> name of its step }.
  * A step: { name, after: names of results, gives: names of results or null (its own name),
  * run (get, context) -> its result (with `gives` one per name), cost: about how long it
- * takes beside the others, once: only one other step reads it (a pattern: of its results those it fits) }.
+ * takes beside the others, once: only one other step reads it (a pattern: of its results those it fits),
+ * follows: the step whose thread should run it as well, or null, last: that thread ends with it, and another
+ * takes its place (pool.js) }.
  *
  * task: what the page knows once the files are opened, all of it cloneable:
  *   files: per city file { label, groups: [{ layer, length }], terrain: null | { label, blocks } }, and
@@ -602,10 +612,13 @@ function share ({ positions, index }, ground, k, n) {
 export function planSteps (task) {
   const { unit, origin, extent, header, params, light = false } = task
   const cell = siteCell(light)
+  // the ribbons and the decks of a map drawn light take fewer bytes; those of a set of tiles are put together
+  // on the page, which reads them (assembly.js)
+  const ofRibbons = (get, data) => (light && !task.sizeM ? packSpots(data, spotGrid(extent, task.files[0].terrain ? get('surface').h : null)) : withBesides(data))
   const steps = new Map()
   const giver = new Map()
-  const add = (name, after, run, { cost = 10, once = false, gives = null } = {}) => {
-    steps.set(name, { name, after: after.filter(Boolean), run, cost, once, gives })
+  const add = (name, after, run, { cost = 10, once = false, gives = null, follows = null, last = false } = {}) => {
+    steps.set(name, { name, after: after.filter(Boolean), run, cost, once, gives, follows, last })
     for (const given of gives || [name]) giver.set(given, name)
     return name
   }
@@ -828,17 +841,15 @@ export function planSteps (task) {
       const { table, who } = get('meets')
       const meets = withChosen(given, unit, table, groundUnder(given, surfaceOf(get, { exact: true })), who)
       return cutRoads(get, unpackLayer(packed), packed, meets)
-    }, { cost: 190, gives: ['joints', ...cuts], once: /^fitted/ })
+      // These two steps leave the most behind in their thread, whose heap would go on growing with the next and lie
+      // there long after its end: drawn light another thread takes over.
+    }, { cost: 190, gives: ['joints', ...cuts], once: /^fitted/, follows: 'layer:segments', last: light && !task.fitted })
   }
   // the ground under every line by itself, as joints.js takes it
   const groundUnder = (layer, surface) => {
     if (!surface) return {}
-    const bases = new Map()
     return {
-      baseOf: f => {
-        if (!bases.has(f)) bases.set(f, segmentBases(layer, f, unit, surface))
-        return bases.get(f)
-      },
+      baseOf: kept(layer.featureCount, f => segmentBases(layer, f, unit, surface)),
       baseWith: (f, held) => segmentBases(layer, f, unit, surface, held),
       levelAt: (x, y) => surface.surfaceAt(x, y)
     }
@@ -846,11 +857,7 @@ export function planSteps (task) {
   // How the lines are cut where they meet (joints.js), and the ground under the raised ones: options of
   // segments.js.
   const jointsOf = (layer, table, looks, surface = null, only = null) => {
-    const bases = new Map()
-    const base = f => {
-      if (!bases.has(f)) bases.set(f, segmentBases(layer, f, unit, surface, joints.heldOf(f, (x, y) => surface.surfaceAt(x, y))))
-      return bases.get(f)
-    }
+    const base = kept(layer.featureCount, f => segmentBases(layer, f, unit, surface, joints.heldOf(f, (x, y) => surface.surfaceAt(x, y))))
     const joints = new Joints(layer, unit, table, looks, { only, baseOf: surface && base, levelAt: surface && ((x, y) => surface.surfaceAt(x, y)) })
     return { joints, ...(surface && { base }) }
   }
@@ -922,7 +929,7 @@ export function planSteps (task) {
     // the two others have the same but for their rails, whose beds are not as wide: one body for
     // both, of kinds in place of colours, whose vertices the shader moves; the openings in the ground
     // and the piers of each
-    const both = Array.from({ length: lanes }, (_, k) => add(`city/bridges:${k}`, [`fitted/part:${k}`, ground.surface], async get => {
+    const bridgesOf = async (get, k) => {
       const cut = `fitted/part:${k}`
       // the same cuts for both, so that they have the same vertices
       const own = bodyKinds(FITTED)
@@ -934,13 +941,21 @@ export function planSteps (task) {
       const out = { natural: { ...natural, bodies: besideBodies(natural.bodies, bodies) }, model: { ...other, bodies: joinPacked([]) } }
       freeBut(out, bodies)
       return out
-    }, { cost: 2000 / lanes, once: true })) // ahead of the houses, so that what they are given does not lie beside it
+    }
+    // Ahead of the houses, so that what they are given does not lie beside it. Drawn light each part is made in one
+    // go with that of the ribbons (`city/roads`): else what both are made of, some ten megabytes a part, would lie
+    // on the page as well until the second begins.
+    const both = Array.from({ length: lanes }, (_, k) => {
+      const [name, after] = [`city/bridges:${k}`, [`fitted/part:${k}`, ground.surface]]
+      return light ? add(`city/roads:${k}`, after, async get => ({ [`city/segments:${k}`]: await ribbonsOf(get, k), [name]: await bridgesOf(get, k) }), { cost: 5200 / lanes, once: true, gives: [`city/segments:${k}`, name] }) && name
+        : add(name, after, get => bridgesOf(get, k), { cost: 2000 / lanes, once: true })
+    })
     add('city/bridges', [...both, ground.surface], get => {
       const all = both.map(get)
       if (!all[0]) return null
       const [natural, model] = ['natural', 'model'].map(look => joinStanding(get, all.map(part => part[look])))
       const { classes, counts, bodies } = natural
-      return { classes, counts, bodies: withBesides(dressed({ ...bodies, paint: 'ribbon' }, true)), openings: { natural: natural.openings, model: model.openings }, piers: { natural: natural.piers, model: model.piers } }
+      return { classes, counts, bodies: ofRibbons(get, dressed({ ...bodies, paint: 'ribbon' }, true)), openings: { natural: natural.openings, model: model.openings }, piers: { natural: natural.piers, model: model.piers } }
     }, { cost: 80 })
   }
   for (const style of has('segments') ? ['plain', 'natural', 'model'] : []) {
@@ -960,33 +975,40 @@ export function planSteps (task) {
   }
   // The ribbons on the ground, of all the looks in one (roads.js). From afar only they differ:
   // decks, piers and trenches are those of the full level.
+  const ribbonParts = level => (level ? Math.max(1, Math.ceil(wide / 2)) : lanes)
+  const sourceOf = (level, k) => (level ? 'fitted' : `fitted/part:${k}`)
+  const ribbonsOf = async (get, k, level = '') => {
+    const of = partOf(get, sourceOf(level, k), k, ribbonParts(level))
+    if (!of) return null
+    const { layer, features, table, classes, exact, leads } = of
+    const surface = surfaceOf(get, { exact, level })
+    const [natural, model] = [await lookCode.natural(), await lookCode.model()]
+    const mountain = model.isMountain(surface)
+    const { joints } = jointsOf(layer, table, await fittedLooks(layer, surface), null, 'lying')
+    const part = segmentPart(layer, features, unit, {
+      ...await segmentOptions('plain', get, layer, surface, level),
+      joints,
+      classes,
+      leads,
+      // drawn light a line has few faces beside it (drape.js); measured in five cities: 2.0 to 2.8 and 1.3 to 2.1
+      ...(light && { room: [2.9, 2.2] }),
+      only: 'lying',
+      kind: roadKind,
+      faceKind: FACE_KIND,
+      widths: widthsOf({ natural: natural.ribbonLook(false).half, model: style => model.modelRoadWidth(style, mountain), unfitted: { ...layer.unfitted, layer }, unit, flat: !surface })
+    })
+    joints.letGo()
+    return { classes: part.classes, ribbons: surface ? part.level : part.ground, runs: part.runs }
+  }
   for (const level of has('segments') ? levels : []) {
-    const n = level ? Math.max(1, Math.ceil(wide / 2)) : lanes
-    const source = k => (level ? 'fitted' : `fitted/part:${k}`)
-    const parts = Array.from({ length: n }, (_, k) => add(`city/segments${level}:${k}`, [source(k), level && 'joints', ground.surface, level && 'surface' + level, level && ground.heights], async get => {
-      const of = partOf(get, source(k), k, n)
-      if (!of) return null
-      const { layer, features, table, classes, exact, leads } = of
-      const surface = surfaceOf(get, { exact, level })
-      const [natural, model] = [await lookCode.natural(), await lookCode.model()]
-      const mountain = model.isMountain(surface)
-      const { joints } = jointsOf(layer, table, await fittedLooks(layer, surface), null, 'lying')
-      const part = segmentPart(layer, features, unit, {
-        ...await segmentOptions('plain', get, layer, surface, level),
-        joints,
-        classes,
-        leads,
-        only: 'lying',
-        kind: roadKind,
-        faceKind: FACE_KIND,
-        widths: widthsOf({ natural: natural.ribbonLook(false).half, model: style => model.modelRoadWidth(style, mountain), unfitted: { ...layer.unfitted, layer }, unit, flat: !surface })
-      })
-      joints.letGo()
-      return { classes: part.classes, ribbons: surface ? part.level : part.ground, runs: part.runs }
-    }, { cost: (level ? 1500 : 3200) / n, once: true }))
+    const n = ribbonParts(level)
+    const parts = Array.from({ length: n }, (_, k) => {
+      const name = `city/segments${level}:${k}`
+      return giver.has(name) ? name : add(name, [sourceOf(level, k), level && 'joints', ground.surface, level && 'surface' + level, level && ground.heights], get => ribbonsOf(get, k, level), { cost: (level ? 1500 : 3200) / n, once: true })
+    })
     add('city/segments' + level, [...parts, ground.surface], get => {
       const all = parts.map(get)
-      return all[0] ? withBesides(dressed({ ...joinRibbons(all, 'ribbons', terrain, 'beside'), paint: 'ribbon' }, true, terrain && get('surface').blocks)) : null
+      return all[0] ? ofRibbons(get, dressed({ ...joinRibbons(all, 'ribbons', terrain, 'beside'), paint: 'ribbon' }, true, terrain && get('surface').blocks)) : null
     }, { cost: 100 })
   }
   for (const level of has('segments') ? levels : []) {
@@ -1015,6 +1037,9 @@ export function planSteps (task) {
       }, { cost: 200 })
     }
   }
+  // Drawn light, the largest of what only the ground switched on or off, the markings and the tunnels read once all
+  // looks are made: pressed by a thread, for the page to lay aside (pool.js `lay`).
+  if (light) for (const name of LAID) if (giver.has(name)) add(`laid/${name}`, [name], get => pressed(get(name)), { cost: 100 })
   // the centre lines of what is drawn on the ground, that nothing may stand on
   const ribbons = (get, source, hidden = [], matters = null) => {
     const layer = has('segments') && unpackLayer(get(source))
@@ -1130,7 +1155,7 @@ export function planSteps (task) {
     const shapes = selectBlocks(buildingGeometry(layer, features, unit, bases, { origin, isWet: water ? waterTest(water, unit) : null, ranks }), unit)
     return { ...shapes, skyline: housesSkyline(layer, features, unit, bases, Skyline.cellOf(extent)) }
   }, parts => joinBlocks(parts, unit))
-  batch('model/roofs', [ground.surface], 400, async (get, layer, features) => (await lookCode.model()).modelRoofs(layer, features, unit, basesOf(get, layer, features)), joinRoofs, true)
+  batch('model/roofs', [ground.surface], 400, async (get, layer, features) => (await lookCode.model()).modelRoofs(layer, features, unit, basesOf(get, layer, features)), parts => roofTable(parts, true), true)
   if (has('green_areas')) {
     // the template trees of the plain look: their grid is the viewer's (?treestep=), counted
     // from the system's origin whatever the scene origin
@@ -1138,7 +1163,7 @@ export function planSteps (task) {
       const green = unpackLayer(get('layer:green_areas'))
       if (!green) return { count: 0 }
       // one layer after another strikes out the trees on it, and what was unpacked of it goes before the next
-      const standing = new Standing(placeTrees(green, every(green), treeGrid(params.treeSteps.plain, header), undefined, origin))
+      const standing = new Standing(treesOf(green, every(green), treeGrid(params.treeSteps.plain, header), undefined, origin))
       const strike = (name, act) => {
         const layer = has(name) && unpackLayer(get(`layer:${name}`))
         if (!layer) return
@@ -1155,14 +1180,15 @@ export function planSteps (task) {
       if (!trees.length) return { count: 0 }
       const surface = surfaceOf(get)
       const matrices = new Float32Array(16 * trees.length)
-      trees.forEach((t, n) => {
+      for (let n = 0; n < trees.length; n++) {
         const at = 16 * n
-        matrices[at] = matrices[at + 5] = matrices[at + 10] = t.size
-        matrices[at + 12] = t.x * unit
-        matrices[at + 13] = surface ? surface.heightAt(t.x * unit, t.y * unit) : 0
-        matrices[at + 14] = -t.y * unit
+        const [x, y] = [trees.x[n] * unit, trees.y[n] * unit]
+        matrices[at] = matrices[at + 5] = matrices[at + 10] = trees.size[n]
+        matrices[at + 12] = x
+        matrices[at + 13] = surface ? surface.heightAt(x, y) : 0
+        matrices[at + 14] = -y
         matrices[at + 15] = 1
-      })
+      }
       const chosen = prepareInstances(matrices, TREE_BOX)
       // upright, each as large every way: of sixteen numbers four say all
       const result = { count: trees.length, places: placesOf(matrices), prepared: chosen && { places: placesOf(chosen.source), runs: chosen.runs } }
@@ -1228,7 +1254,7 @@ export function planSteps (task) {
   if (terrain) add('natural/edge', ['surface'], async get => dressed((await lookCode.natural()).naturalEdge(surfaceOf(get))), { cost: 5 })
   // what is the same for every map
   add('natural/noise', [], async () => (await lookCode.natural()).noisePixels(), { cost: 30 })
-  add('natural/canopy', [], async () => (await lookCode.natural()).canopyPixels(), { cost: 40 })
+  add('natural/canopy', [], async () => { const pixels = (await lookCode.natural()).canopyPixels(); return light ? halved(pixels, 512) : pixels }, { cost: 40 })
   add('natural/leaves', [], async () => { const { boughPixels, sprayPixels } = await lookCode.natural(); return [boughPixels(), sprayPixels()] }, { cost: 60 })
   const TILES = 6 // the most layers a set of tiled materials has
   const tiles = Array.from({ length: TILES }, (_, k) => add(`natural/material:${k}`, [ground.surface], async get => {
@@ -1241,7 +1267,8 @@ export function planSteps (task) {
     const out = new Uint8Array(layers.reduce((n, l) => n + l.length, 0))
     layers.reduce((at, l) => { out.set(l, at); return at + l.length }, 0)
     const { count, pixels, ...kind } = laidTogether(out, Boolean(highOf(get)))
-    return { ...kind, count, pixels: withLevels(pixels, SIZE, count) }
+    const levels = withLevels(pixels, SIZE, count)
+    return light ? { ...kind, count, size: SIZE / 2, pixels: levels.slice(pixels.length) } : { ...kind, count, size: SIZE, pixels: levels }
   }, { cost: 15 })
 
   // --- the fields of the model look
@@ -1257,7 +1284,7 @@ export function planSteps (task) {
     return segments && !(terrain && m.isMountain(surfaceOf(get))) ? m.kerbEdges({ segments, unit }) : null
   }, 40)
   if (terrain) {
-    model('covers', ['surface', ...needs('land_use', 'green_areas')], (get, m) => (m.isMountain(surfaceOf(get)) ? m.coverFields({ landUse: drawnLayer(get, 'land_use'), green: drawnLayer(get, 'green_areas'), unit, extent }) : { cover: null, tint: null }), 300)
+    model('covers', ['surface', ...needs('land_use', 'green_areas')], (get, m) => (m.isMountain(surfaceOf(get)) ? m.coverFields({ landUse: drawnLayer(get, 'land_use'), green: drawnLayer(get, 'green_areas'), unit, extent, light }) : { cover: null, tint: null }), 300)
   }
   // the shore as lines, of which the card draws its pictures
   model('shore', needs('water_areas', 'water_lines'), (get, m) => m.shoreEdges({ areas: whole(get, 'water_areas'), lines: whole(get, 'water_lines'), unit }), 40)
@@ -1333,6 +1360,7 @@ export function lookNeeds (plan, { style = null, flow = 0, markings = false, tun
 export class StepRunner {
   constructor (task) {
     this.plan = planSteps(task)
+    this.light = Boolean(task.light)
     this.held = new Map()
     this.opened = new Map()
     const open = (kind, make) => k => {
@@ -1357,8 +1385,9 @@ export class StepRunner {
     }
   }
 
-  /** What a step reads, as it is held here. */
-  reads (name) { return this.plan.steps.get(name).after.map(read => this.held.get(read)) }
+  /** What a step reads, as it is held here, but for what was handed over for it alone (`spent`): a result may take
+   * arrays of that along. */
+  reads (name, spent = []) { return this.plan.steps.get(name).after.filter(read => !spent.includes(read)).map(read => this.held.get(read)) }
 
   /** The results of a step by their names. */
   async run (name) {
@@ -1377,10 +1406,14 @@ export class StepRunner {
  * handle, and each thread that needs it reads them for itself.
  */
 const SHARED = /^(layer:(buildings|segments)|fitted|joints|heights)$/
+/** Of these what is laid aside at rest. */
+export const LAID = ['layer:buildings', 'layer:segments', 'fitted', 'joints', 'heights']
 const ARRAYS = { Uint8Array, Int8Array, Uint16Array, Int16Array, Uint32Array, Int32Array, Float32Array, Float64Array, BigInt64Array, BigUint64Array }
 
-/** Results as they leave a worker: { sent, blocks }. */
-export function pass (results, held) {
+/** Results as they leave a worker: { sent, blocks }. `light`: as they are, without a Blob: the page's process and the
+ * browser's would each hold one of it, and the page sends a copy that is made in one go (`copied`). */
+export function pass (results, held, light = false) {
+  if (light) return handOver(results, held, true)
   const shared = {}
   const own = {}
   for (const [name, value] of Object.entries(results)) (value && SHARED.test(name) ? shared : own)[name] = value
@@ -1392,6 +1425,27 @@ export function pass (results, held) {
 
 /** A result as its shape and a Blob of all its numbers, one array after another. */
 function asBlob (value) {
+  const { shape, parts } = inOneRow(value)
+  return { shape, blob: new Blob(parts) }
+}
+
+/** What waits for long to be read again, pressed: its shape and the bytes, about a third of what they were (`plain`: as
+ * they are, in a browser that cannot). */
+async function pressed (value) {
+  if (!value) return null
+  const { shape, parts } = inOneRow(value)
+  if (typeof CompressionStream === 'undefined') return { shape, bytes: new Uint8Array(await new Blob(parts).arrayBuffer()), plain: true }
+  const press = new CompressionStream('deflate-raw')
+  const writer = press.writable.getWriter()
+  const bytes = new Response(press.readable).arrayBuffer()
+  for (const part of parts) await writer.write(new Uint8Array(part.buffer, part.byteOffset, part.byteLength))
+  await writer.close()
+  return { shape, bytes: new Uint8Array(await bytes) }
+}
+
+// The arrays of a value one after another, each at a place its numbers may begin at, and the value with their places
+// for them.
+function inOneRow (value) {
   const parts = []
   const places = new Map()
   let at = 0
@@ -1411,8 +1465,24 @@ function asBlob (value) {
     if (v instanceof Map || v instanceof Set) return v
     return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]))
   }
-  const shape = walk(value)
-  return { shape, blob: new Blob(parts) }
+  return { shape: walk(value), parts }
+}
+
+/** A copy of a result to hand over: { sent, blocks }. Sent as it is, the browser would write all of it into one
+ * long list first, which grows by doubling, and read that into arrays again. */
+export function copied (value) {
+  const copies = new Map()
+  const walk = v => {
+    if (!v || typeof v !== 'object' || v instanceof Blob || v instanceof Map || v instanceof Set) return v
+    if (ArrayBuffer.isView(v) || v instanceof ArrayBuffer) {
+      if (!copies.has(v)) copies.set(v, v.slice())
+      return copies.get(v)
+    }
+    if (Array.isArray(v)) return v.some(x => x && typeof x === 'object') ? v.map(walk) : v
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]))
+  }
+  const sent = walk(value)
+  return { sent, blocks: [...copies.values()].map(copy => copy.buffer ?? copy) }
 }
 
 /** What a worker was given, with what came as a Blob read. */
@@ -1423,7 +1493,7 @@ export async function receive (given) {
       out[name] = value
       return
     }
-    const buffer = await value.blob.arrayBuffer()
+    const buffer = await (value.pressed ? new Response(value.blob.stream().pipeThrough(new DecompressionStream('deflate-raw'))) : value.blob).arrayBuffer()
     const walk = v => {
       if (!v || typeof v !== 'object') return v
       if (typeof v.array === 'string') return new ARRAYS[v.array](buffer, v.at, v.length)
