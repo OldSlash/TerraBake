@@ -60,6 +60,8 @@
   "tool.roads.hint.road": "Silnice: které se zobrazují",
   "tool.roads.hint.rail": "Koleje: které se zobrazují",
   "tool.roads.hint.both": "Silnice a koleje: které se zobrazují",
+  "tool.fog": "Mlha",
+  "tool.fog.hint": "Jak daleko je vidět",
   "tool.flyover": "Přelet",
   "tool.flyover.hint": "Pomalý let nad mapou",
   "tool.assemble": "Složit",
@@ -80,6 +82,8 @@
   "snow.slider": "Výška sněžné čáry v metrech",
   "snow.auto": "Auto",
   "snow.auto.hint": "Letní sněžná čára těchto hor",
+  "fog.to": "Viditelnost do",
+  "fog.off": "Bez mlhy",
 
   "roads.road": "Silnice",
   "roads.rail": "Koleje",

@@ -43,7 +43,7 @@ const display = (r, g, b) => `vec3(${[r, g, b].map(v => (v / 255).toFixed(4)).jo
 const common = `
 #include <common>
 varying vec3 vWorld;
-uniform vec4 uHaze;   // where it starts, one over its depth, the sky's low and high sine
+uniform vec4 uHaze;   // where it starts, where it is whole, the sky's low and high sine
 uniform vec4 uExtent; // west, north, east, south in scene metres
 const vec3 SUN = vec3(${SUN.toArray().map(v => v.toFixed(6)).join(',')});
 vec3 daylight(vec3 n, float sun) {
@@ -67,15 +67,16 @@ vec3 shown(vec3 c) {
   return mix(c, c * c * (3. - 2. * c), .42);
 }
 float hazeAt(vec3 ray, float far) {
-  float f = 1. - exp(-pow(max(far - uHaze.x, 0.) * uHaze.y, 1.6));
-  // the map's own end lies in the haze when seen from low
+  float f = smoothstep(uHaze.x, uHaze.y, far);
+  // the map's own end lies in the haze when seen from low, but nothing before the haze sets in
   vec2 gap = min(vWorld.xz - uExtent.xy, uExtent.zw - vWorld.xz);
   float rim = (1. - smoothstep(0., 1500., min(gap.x, gap.y))) * (1. - smoothstep(.06, .3, -ray.y));
-  return max(f, rim);
+  return max(f, rim * smoothstep(uHaze.x, mix(uHaze.x, uHaze.y, .5), far));
 }
-// air takes the red out of what is far before it covers it
+// air takes the red out of what is far before it covers it (at the rim of a triangle the haze of its
+// corners may come out over 1, and less than nothing has no power)
 vec3 hazed(vec3 c, vec3 air, float haze) {
-  return mix(c, air, 1. - pow(vec3(1. - haze), vec3(.80, 1., 1.24)));
+  return mix(c, air, 1. - pow(vec3(max(0., 1. - haze)), vec3(.80, 1., 1.24)));
 }
 vec3 finish(vec3 light) {
   vec3 ray = vWorld - cameraPosition;
@@ -87,10 +88,10 @@ vec3 finish(vec3 light) {
 
 // Both shadow maps: the near one where it reaches, the far one beyond.
 const shadows = `
+uniform vec3 uTexel; // by how many metres a point is moved off its face for each of the two maps, one over their size
 #ifdef USE_SHADOWMAP
 uniform mat4 directionalShadowMatrix[ NUM_DIR_LIGHT_SHADOWS ];
 uniform sampler2DShadow directionalShadowMap[ NUM_DIR_LIGHT_SHADOWS ];
-uniform vec3 uTexel; // by how many metres a point is moved off its face for each of the two maps, one over their size
 #ifdef HIGH
 uniform float uReach; // how far forest trees are drawn
 // The shadows of a forest go before its trees do, which a map drawn a moment ago may still hold.
@@ -1051,7 +1052,7 @@ export class NaturalLook {
     this.ready = ready
     this.noise = texture(ready.noise ?? noisePixels(), 256)
     this.canopy = texture(ready.canopy ?? canopyPixels())
-    this.haze = { value: new THREE.Vector4(1000, 1 / 4000, 0, 0.6) }
+    this.haze = { value: new THREE.Vector4(1e9, 2e9, 0, 0.6) }
     this.texel = { value: new THREE.Vector3(1, 1, 1 / 4096) }
     // how far forest trees are drawn, set by natural-trees.js
     this.reach = { value: 0 }
@@ -1234,14 +1235,13 @@ export { common as COMMON_GLSL, shadows as SHADOWS_GLSL }
 
 // ------------------------------------------------------------------ light
 
-/** How the haze and the sky lie for a camera: [start, 1 / depth, low, high]. */
-export function hazeOf (distance, pitchSine, halfView = Math.PI / 8) {
+/** How the sky lies for a camera: the sines [low, high] between which it goes from pale to blue. */
+export function skyOf (distance, pitchSine, halfView = Math.PI / 8) {
   const top = Math.sin(Math.min(Math.PI / 2, Math.asin(pitchSine) + halfView))
   // over a city the air is pale at the picture's top; a whole map lies against a full sky
   const whole = THREE.MathUtils.smoothstep(distance, 5000, 13000)
   const low = Math.min(0, top - (0.10 + 0.34 * whole))
-  const reach = distance + 350
-  return [(0.55 + 0.37 * whole) * reach, (0.36 + 0.14 * whole) / reach, low, low + 0.74]
+  return [low, low + 0.74]
 }
 
 const step2 = v => 2 ** (Math.ceil(4 * Math.log2(v)) / 4)
@@ -1395,10 +1395,16 @@ export class NaturalLighting {
     return volumeOf(sun)
   }
 
+  /** How far one sees: { near, far } of `fogOf` (fog.js). */
+  setFog ({ near, far }) {
+    Object.assign(this.look.haze.value, { x: near, y: far })
+  }
+
   update (target, distance, visible = true, camera = null) {
     const eye = camera ? camera.position : target
     const half = camera ? camera.fov * Math.PI / 360 : Math.PI / 8
-    this.look.haze.value.set(...hazeOf(distance, (target.y - eye.y) / Math.max(distance, 1e-6), half))
+    const { value: haze } = this.look.haze
+    haze.set(haze.x, haze.y, ...skyOf(distance, (target.y - eye.y) / Math.max(distance, 1e-6), half))
     this.sky.visible = visible
     if (!visible || !this.sun.castShadow) return
     const wants = cascades(target, eye).map(want => atMost(want, this.whole))

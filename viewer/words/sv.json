@@ -60,6 +60,8 @@
   "tool.roads.hint.road": "Vägar: vilka som ritas",
   "tool.roads.hint.rail": "Järnväg: vilka spår som ritas",
   "tool.roads.hint.both": "Vägar och järnväg: vilka som ritas",
+  "tool.fog": "Dimma",
+  "tool.fog.hint": "Hur långt man ser",
   "tool.flyover": "Flygtur",
   "tool.flyover.hint": "En långsam flygtur över kartan",
   "tool.assemble": "Bygg upp",
@@ -80,6 +82,8 @@
   "snow.slider": "Snögränsens höjd i meter",
   "snow.auto": "Auto",
   "snow.auto.hint": "De här bergens snögräns på sommaren",
+  "fog.to": "Sikt till",
+  "fog.off": "Ingen dimma",
 
   "roads.road": "Vägar",
   "roads.rail": "Järnväg",

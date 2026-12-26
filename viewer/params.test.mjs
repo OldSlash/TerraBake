@@ -12,7 +12,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const views = JSON.parse(readFileSync(join(here, 'views.json'), 'utf8'))
 
 test('defaults when nothing is given', () => {
-  assert.deepEqual(parseParams(''), { file: null, dir: null, view: null, cam: null, layers: null, colour: 'default', hide: [], tunnels: false, indoor: false, still: false, shadows: false, relief: false, water: false, trees: true, terrain: null, terrainStep: null, light: null, treeStep: 20, asis: false, shapes: false, markings: false, style: null, flow: 0, snow: null, set: false, strip: null, window: 10000, tiles: false, bake: false, area: null, anchor: null, run: null })
+  assert.deepEqual(parseParams(''), { file: null, dir: null, view: null, cam: null, layers: null, colour: 'default', hide: [], tunnels: false, indoor: false, still: false, shadows: false, relief: false, water: false, trees: true, terrain: null, terrainStep: null, light: null, treeStep: 20, asis: false, shapes: false, markings: false, style: null, flow: 0, snow: null, fog: 1500, set: false, strip: null, window: 10000, tiles: false, bake: false, area: null, anchor: null, run: null })
 })
 
 test('the look is one of the known ones', () => {
@@ -24,6 +24,11 @@ test('the look is one of the known ones', () => {
   assert.deepEqual([parseParams('?style=model').treeStep, parseParams('?style=natural').treeStep], [8, 20])
   assert.equal(parseParams('?style=').style, null)
   assert.throws(() => parseParams('?style=neon'), /style must be one of/)
+})
+
+test('the fog is told in metres, 0 for none, in every look; a map drawn as it is has none by itself', () => {
+  assert.deepEqual(['?fog=3000', '?style=natural&fog=800', '?fog=0', '?fog=', '?asis=1', '?asis=1&fog=2000'].map(search => parseParams(search).fog), [3000, 800, 0, 1500, 0, 2000])
+  for (const bad of ['-5', 'far']) assert.throws(() => parseParams('?fog=' + bad), ParamError)
 })
 
 test('moving water and the snow line belong to a style; the plain look ignores them', () => {

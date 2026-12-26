@@ -894,6 +894,8 @@ const projection = THREE && new THREE.Matrix4()
 // the same. The meshes take turns to be selected anew, ahead of time, so that no frame has to
 // do them all.
 const WIDER = 1.15 // the held view's width and height at a distance, times the camera's
+const DEEPER = 1.1 // how far the held view reaches, times the camera's far plane
+const TOO_DEEP = 1.25 // and how much nearer that plane may come until the view is too deep for it
 const ROOM = 0.06 // how far the eye may move, of its distance to the target
 const EARLY = 0.3 // the part of that used up from which a mesh may be selected anew
 
@@ -917,17 +919,18 @@ export class HeldView {
     const y = Math.abs(clip.y / clip.z)
     // the eye itself lies in the view: its near plane is not the camera's
     const near = Math.min(camera.near, distance / 1000)
-    const { far } = camera
+    const far = this.far = camera.far
     this.turn = Math.min(...[x, y].map(v => Math.atan(WIDER * v) - Math.atan(v)))
     this.frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4()
-      .makePerspective(-WIDER * x * near, WIDER * x * near, WIDER * y * near, -WIDER * y * near, near, 2 * far)
+      .makePerspective(-WIDER * x * near, WIDER * x * near, WIDER * y * near, -WIDER * y * near, near, DEEPER * far)
       .multiply(camera.matrixWorldInverse))
     for (const plane of this.frustum.planes) plane.constant += this.room
     Object.assign(this.frustum, { eye: this.eye, room: this.room })
   }
 
-  /** Whether all that the camera sees lies in this view, and the view is not too wide for it. */
+  /** Whether all that the camera sees lies in this view, and the view is not too wide or too deep for it. */
   holds (camera, distance, points) {
+    if (this.far > TOO_DEEP * camera.far) return false
     if (this.eye.distanceTo(camera.position) > Math.min(this.room, ROOM * distance)) return false
     return points.every(p => this.frustum.containsPoint(p))
   }

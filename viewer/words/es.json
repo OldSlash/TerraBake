@@ -60,6 +60,8 @@
   "tool.roads.hint.road": "Carreteras: cuáles se dibujan",
   "tool.roads.hint.rail": "Ferrocarril: qué vías se dibujan",
   "tool.roads.hint.both": "Carreteras y ferrocarril: qué vías se dibujan",
+  "tool.fog": "Niebla",
+  "tool.fog.hint": "Hasta dónde se ve",
   "tool.flyover": "Volar",
   "tool.flyover.hint": "Un vuelo lento sobre el mapa",
   "tool.assemble": "Montar",
@@ -80,6 +82,8 @@
   "snow.slider": "Altura de la línea de nieve en metros",
   "snow.auto": "Auto",
   "snow.auto.hint": "La línea de nieve de estas montañas en verano",
+  "fog.to": "Visible hasta",
+  "fog.off": "Sin niebla",
 
   "roads.road": "Carreteras",
   "roads.rail": "Ferrocarril",

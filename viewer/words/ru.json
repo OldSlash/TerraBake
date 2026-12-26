@@ -60,6 +60,8 @@
   "tool.roads.hint.road": "Дороги: какие показаны",
   "tool.roads.hint.rail": "Рельсовые пути: какие показаны",
   "tool.roads.hint.both": "Дороги и рельсовые пути: какие показаны",
+  "tool.fog": "Туман",
+  "tool.fog.hint": "Как далеко видно",
   "tool.flyover": "Облёт",
   "tool.flyover.hint": "Медленный полёт над картой",
   "tool.assemble": "Сборка",
@@ -80,6 +82,8 @@
   "snow.slider": "Высота снеговой линии в метрах",
   "snow.auto": "Авто",
   "snow.auto.hint": "Летняя снеговая линия этих гор",
+  "fog.to": "Видно до",
+  "fog.off": "Без тумана",
 
   "roads.road": "Дороги",
   "roads.rail": "Рельсовые пути",

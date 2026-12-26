@@ -5,7 +5,7 @@ import * as THREE from './vendor/three/three.module.js'
 import { segmentGeometry } from './segments.js'
 import { Squares } from './raster.js'
 import { MARKS, NATURAL_LAND, Raster, TYPES, YOUNG, landTurn, naturalEdge, naturalHouses, patch, ribbonLook, siteWoods } from './natural.js'
-import { NaturalLighting, NaturalLook, cascades, hazeOf, noisePixels, offFaces } from './natural-materials.js'
+import { NaturalLighting, NaturalLook, cascades, noisePixels, offFaces, skyOf } from './natural-materials.js'
 import { CELL_M, NaturalTrees, broadleaf, bulgeAt, conifer, pictured, shapesAt, sharesAt, squareTrees } from './natural-trees.js'
 import { withLevels } from './levels.js'
 import { CITY, MOUNTAIN, SIZE, boughPixels, laidTogether, materialLayer, materialLayers, materialPixels, screePixels, sprayPixels } from './natural-textures.js'
@@ -190,10 +190,11 @@ test('the near shadow map is finer than the far one and both hold the target', (
   for (const c of [far, near]) assert.ok(Math.hypot(c.x - target.x, c.z - target.z) < c.range)
 })
 
-test('haze starts before the target and thins with distance', () => {
-  const [start, density] = hazeOf(1000, 0.5)
-  const [farStart, thinner] = hazeOf(10000, 0.5)
-  assert.ok(start > 400 && start < 1000 && farStart > start && thinner < density)
+test('the sky is pale at the top of the picture over a city and blue over a whole map', () => {
+  const [low, high] = skyOf(1000, -0.5)
+  const [farLow, farHigh] = skyOf(14000, -0.5)
+  assert.ok(farLow < low && low <= 0)
+  assert.ok(high > low && farHigh > farLow)
 })
 
 test('the tiled materials are the same every time, of a middle light, and meet at their borders', () => {
@@ -284,6 +285,41 @@ test('a look takes pixels made beforehand, the materials only for ground of thei
   assert.equal(look.materials(true).mipmaps[0].data.buffer, material.pixels.buffer)
   assert.equal(look.materials(false).mipmaps[0].data.length, 4 * SIZE * SIZE * CITY.length / 2)
   assert.equal(look.materials(false).mipmaps.length, 10)
+})
+
+// the lines of a shader that are left where only `defines` are defined
+function linesWith (text, defines) {
+  const open = []
+  return text.replace(/\/\/.*/g, '').split('\n').filter(line => {
+    const [, word, rest] = line.match(/^\s*#(if|ifdef|ifndef|else|endif)\b\s*(.*?)\s*$/) ?? []
+    assert.ok(!/^\s*#elif\b/.test(line), line)
+    const defined = name => Object.hasOwn(defines, name)
+    if (word === 'if') {
+      const known = rest.replace(/defined\s*\(\s*(\w+)\s*\)/g, (_, name) => defined(name)).replace(/\b[A-Z]\w*\b/g, name => Number(defines[name] ?? 0))
+      open.push(Boolean(new Function(`return ${known}`)()))
+    } else if (word === 'ifdef') open.push(defined(rest))
+    else if (word === 'ifndef') open.push(!defined(rest))
+    else if (word === 'else') open.push(!open.pop())
+    else if (word === 'endif') open.pop()
+    else return open.every(Boolean)
+    return false
+  }).join('\n')
+}
+
+test('without shadows every shader that knows them still declares each value it reads', () => {
+  const look = Object.create(NaturalLook.prototype)
+  for (const high of [false, true]) {
+    // the walls of the houses are a variant of their own (blocks.js)
+    for (const [name, more] of [['building', {}], ['building', { BLOCK_WALLS: 1 }], ['solid', {}], ['shade', {}]]) {
+      const { vertexShader, fragmentShader, defines } = look[name]({ uniforms: {}, high, grid: null })
+      for (const text of [vertexShader, fragmentShader]) {
+        const left = linesWith(text, { ...defines, ...more })
+        assert.ok(!left.includes('directionalShadowMap'))
+        const declared = new Set([...left.matchAll(/uniform (?:highp )?\w+ (u[A-Z]\w*)/g)].map(m => m[1]))
+        assert.deepEqual([...new Set(left.match(/\bu[A-Z]\w*/g))].filter(value => !declared.has(value)), [], name)
+      }
+    }
+  }
 })
 
 test('a light shown again takes the shadow settings back and draws only what waits', () => {

@@ -60,6 +60,8 @@
   "tool.roads.hint.road": "Wegen: welke worden getekend",
   "tool.roads.hint.rail": "Spoor: welke lijnen worden getekend",
   "tool.roads.hint.both": "Wegen en spoor: wat wordt getekend",
+  "tool.fog": "Mist",
+  "tool.fog.hint": "Hoe ver je kunt kijken",
   "tool.flyover": "Vlucht",
   "tool.flyover.hint": "Een langzame vlucht over de kaart",
   "tool.assemble": "Opbouwen",
@@ -80,6 +82,8 @@
   "snow.slider": "Hoogte van de sneeuwgrens in meters",
   "snow.auto": "Auto",
   "snow.auto.hint": "De sneeuwgrens van deze bergen in de zomer",
+  "fog.to": "Zicht tot",
+  "fog.off": "Geen mist",
 
   "roads.road": "Wegen",
   "roads.rail": "Spoor",

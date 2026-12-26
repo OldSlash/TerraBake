@@ -16,6 +16,7 @@ import { forwardOf } from './projection.js'
 import { sceneCamera } from './tiles.js'
 import { plainHouse, solidMaterial } from './scene.js'
 import { focalOf } from './detail.js'
+import { farPlane, fogOf } from './fog.js'
 import { PIXEL } from './thin.js'
 import { showBack } from './maps.js'
 import { mapAddress } from './folders.js'
@@ -290,9 +291,12 @@ export async function showGlb (source, { carryPlace, params, light, views, state
     pending = false
     fly(time)
     const distance = camera.position.distanceTo(controls.target)
+    // a file of another program may be of any size: no fog fits it
+    const fog = fogOf(entry ? params.fog : 0, distance, camera.position.y - controls.target.y)
+    lighting.setFog(fog)
     lighting.update(controls.target, distance)
     camera.near = entry ? Math.max(1, distance / 1000) : distance / 1000
-    camera.far = Math.max(entry ? 50000 : 0, distance * 20)
+    camera.far = entry ? farPlane(fog, distance) : distance * 20
     camera.updateProjectionMatrix()
     PIXEL.value = params.asis ? 0 : 1 / focalOf(renderer.domElement.height, camera.fov)
     renderer.render(scene, camera)

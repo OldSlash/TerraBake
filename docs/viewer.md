@@ -136,8 +136,8 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
     and flown with W, A, S, D (forward, left, back, right) and Q, E (down, up). Without
     `?cam=` and without an overview view of the area it aims at the centre of the ground plane
     from 1.4 times its diagonal, heading 315° and tilted 45°. The near plane is a thousandth of the
-    camera's distance to its target (at least 1 m) and the far plane twenty times it (at
-    least 50 km), set every frame.
+    camera's distance to its target (at least 1 m) and the far plane lies where the fog is whole,
+    or without fog twenty times that distance away (at least 50 km), set every frame.
   - The flight by keys (`Flight` in `smooth.js`, `keyboardFlight` in `main.js`): a second of it
     goes 0.9 (`FLIGHT_SHARE`) of the distance between the camera and the drawn ground in the
     middle of the picture (`Ground.distanceAlong`), and at least 80 m (`FLIGHT_SLOWEST_M`),
@@ -167,7 +167,11 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
     A frame refreshing the shadow map also retains groups in the light's view.
     See the [rendering measurements](reports/viewer-visibility.md) and
     [Tokyo road and terrain comparison](reports/tokyo-roads-relief.md).
-  - Warm sunlight, cool skylight and distance fog follow the current view. **Shadows**
+  - **Fog** sets how far one sees: a slider from 500 m to 20 km, with no fog at its right end
+    (`?fog=<metres>`, 1500 by default, 0 for none; with `?asis=1` none by default). What lies
+    where the fog is whole is not drawn. The distance is one from the camera and stays while one
+    zooms in; [viewer-drawing.md](viewer-drawing.md#fog) says when it goes farther off.
+  - Warm sunlight and cool skylight follow the current view. **Shadows**
     (`?shadows=1`) adds a cached directional shadow map, off by default. Disabling
     it releases the render target. See the [Tokyo measurements](reports/tokyo-viewer-lighting.md).
   - **Fly over** starts an eight-second camera move. **Assemble tiles** is available

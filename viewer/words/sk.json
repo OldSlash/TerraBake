@@ -60,6 +60,8 @@
   "tool.roads.hint.road": "Cesty: ktoré sa zobrazujú",
   "tool.roads.hint.rail": "Koľaje: ktoré sa zobrazujú",
   "tool.roads.hint.both": "Cesty a koľaje: ktoré sa zobrazujú",
+  "tool.fog": "Hmla",
+  "tool.fog.hint": "Ako ďaleko vidno",
   "tool.flyover": "Prelet",
   "tool.flyover.hint": "Pomalý let nad mapou",
   "tool.assemble": "Zložiť",
@@ -80,6 +82,8 @@
   "snow.slider": "Výška snežnej čiary v metroch",
   "snow.auto": "Auto",
   "snow.auto.hint": "Letná snežná čiara týchto hôr",
+  "fog.to": "Viditeľnosť do",
+  "fog.off": "Bez hmly",
 
   "roads.road": "Cesty",
   "roads.rail": "Koľaje",

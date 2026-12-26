@@ -60,6 +60,8 @@
   "tool.roads.hint.road": "道路：表示する種類",
   "tool.roads.hint.rail": "鉄道：表示する種類",
   "tool.roads.hint.both": "道路と鉄道：表示する種類",
+  "tool.fog": "霧",
+  "tool.fog.hint": "どこまで見えるか",
   "tool.flyover": "空から見る",
   "tool.flyover.hint": "地図の上をゆっくり飛ぶ",
   "tool.assemble": "組み立て",
@@ -80,6 +82,8 @@
   "snow.slider": "雪線の高さ（メートル）",
   "snow.auto": "自動",
   "snow.auto.hint": "この山々の夏の雪線",
+  "fog.to": "見える距離",
+  "fog.off": "霧なし",
 
   "roads.road": "道路",
   "roads.rail": "鉄道",

@@ -45,6 +45,7 @@ import { Pool, workerCount } from './pool.js'
 import { FAR, LAID, lookNeeds } from './prepare.js'
 import { RELIEF, buildMap, disposeGroup, disposeKept, deepAhead, edgesAhead, keep, keepOwn, rehearse, shadersAhead } from './scene.js'
 import { focalOf } from './detail.js'
+import { DEFAULT_FOG_M, farPlane, fogOf } from './fog.js'
 import { lean } from './lean.js'
 import { nearPlane } from './skyline.js'
 import { PIXEL, SCREEN } from './thin.js'
@@ -1242,6 +1243,18 @@ async function main () {
     history.replaceState(history.state, '', url)
   }
 
+  // So does the fog, which the next frame draws.
+  const moveFog = (value, done) => {
+    motion.stop()
+    params = { ...params, fog: value }
+    invalidate()
+    if (!done) return
+    const url = new URL(window.location.href)
+    if (value === DEFAULT_FOG_M) url.searchParams.delete('fog')
+    else url.searchParams.set('fog', value)
+    history.replaceState(history.state, '', url)
+  }
+
   // A look is begun when the pointer comes to its button, before it is asked for. Not asked for, it
   // is let go of again.
   let begun = 0
@@ -1277,6 +1290,7 @@ async function main () {
       },
       flow: variant => change({}, { flow: variant }),
       snow: moveSnow,
+      fog: moveFog,
       hide: hide => change({ hide }),
       tunnels: tunnels => change({ tunnels }),
       fly: () => motion.fly(now.at.extent),
@@ -1306,6 +1320,7 @@ async function main () {
       on: { terrain: Boolean(now.terrain), relief: params.relief, trees: params.trees, shadows: params.shadows, water: params.water, markings: params.markings },
       flow: params.flow,
       snow: heights && { value: params.snow, line: held.get('surface').ownSnow, heights },
+      fog: params.fog,
       hide: params.hide,
       tunnels: params.tunnels
     })
@@ -1386,11 +1401,14 @@ async function main () {
   // `level`: whether the level of detail follows the camera
   function draw ({ map, lighting, scene }, level = true) {
     const distance = camera.position.distanceTo(controls.target)
+    const { x, y, z } = camera.position
+    const fog = fogOf(params.fog, distance, y - (now.at.surface?.heightAt(x, -z) ?? 0))
+    lighting.setFog(fog)
     lighting.update(controls.target, distance, map.group.visible, camera)
     // as far out as the nearest thing allows: what lies far away is then told apart
     const corner = Math.tan(camera.fov * Math.PI / 360) * Math.hypot(1, camera.aspect)
     camera.near = map.group.visible && map.skyline ? nearPlane(map.skyline, camera.position, distance, corner) : Math.max(1, distance / 1000)
-    camera.far = Math.max(50000, distance * 20)
+    camera.far = farPlane(fog, distance)
     camera.updateProjectionMatrix()
     // as if a pixel were next to nothing: then nothing is drawn otherwise for being far away
     const focal = params.asis ? 1e9 : focalOf(renderer.domElement.height, camera.fov)

@@ -5,6 +5,7 @@ import { ORDER } from './order.js'
 import { blocksOf, free } from './free.js'
 import { fourBytes, lean, still } from './lean.js'
 import { palette } from './lighting.js'
+import { ofGroup, plainFog } from './fog.js'
 import { DEFAULT_TREE_STEP_M, layerDrawn } from './params.js'
 import { asideDepth, painted, plainPaints } from './paints.js'
 import { hiddenIds, packPiers, piersOf, CONCRETE, TRENCH } from './segments.js'
@@ -469,6 +470,11 @@ export function buildMap (held, { unit, origin, extent, surface, borders = [], l
     if (paint && !material.userData.paint) painted(material, style, paints, paint, beside, spots)
     else if (beside && !paint && !material.userData.thin) thinMaterial(material).userData.thin = true
   })
+  // the fog of the look; the natural one has it in its shaders
+  const fogAll = () => {
+    if (style === 'model') code.hazeAll(group)
+    else if (!natural) ofGroup(group, plainFog)
+  }
   // a prepared layer as a mesh, or nothing where it is empty
   const layer = (data, material, order) => {
     if (!data?.triangles) return null
@@ -660,7 +666,7 @@ export function buildMap (held, { unit, origin, extent, surface, borders = [], l
         const { counts, flat: lines, decks } = get(`${params.style ? 'fitted' : 'plain'}/markings`)
         const deckMaterial = onDecks(new THREE.MeshBasicMaterial({ vertexColors: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide }))
         markings = { counts, meshes: [layer(lines, () => (surface ? pulledMaterial() : flatMaterial()), ORDER.markings), layer(decks, deckMaterial, ORDER.raised + 1)].filter(Boolean) }
-        if (model) code.hazeAll(group)
+        fogAll()
       }
       const lying = markings?.meshes || []
       result.markingMeshes = lying.filter(mesh => mesh.geometry.userData.grid)
@@ -679,7 +685,7 @@ export function buildMap (held, { unit, origin, extent, surface, borders = [], l
       old.dispose()
     }
     paintAll()
-    if (model) code.hazeAll(group)
+    fogAll()
   }
 
   if (drawn('green_areas')) {
@@ -725,7 +731,7 @@ export function buildMap (held, { unit, origin, extent, surface, borders = [], l
     levels.measure(get('surface' + FAR).measure)
     for (const mesh of far) mesh.userData.far = true
     paintAll()
-    if (model) code.hazeAll(group)
+    fogAll()
     return true
   }
   /** The levels for an eye at that place, on a picture of that focal length in pixels. */
@@ -742,7 +748,7 @@ export function buildMap (held, { unit, origin, extent, surface, borders = [], l
   else result.solids = shadowCasters(group)
   if (!shared && (kept?.has('city/skyline') || has('city/skyline'))) result.skyline = skylineOf(held, kept, houses, group, style, code)
   paintAll()
-  if (model) code.hazeAll(group)
+  fogAll()
   return result
 }
 
