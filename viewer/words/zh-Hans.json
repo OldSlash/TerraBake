@@ -60,6 +60,8 @@
   "tool.roads.hint.road": "道路：显示哪些",
   "tool.roads.hint.rail": "铁路：显示哪些",
   "tool.roads.hint.both": "道路与铁路：显示哪些",
+  "tool.fog": "雾",
+  "tool.fog.hint": "能看多远",
   "tool.flyover": "飞越",
   "tool.flyover.hint": "缓缓飞过地图上空",
   "tool.assemble": "拼合",
@@ -80,6 +82,8 @@
   "snow.slider": "雪线高度（米）",
   "snow.auto": "自动",
   "snow.auto.hint": "这些山的夏季雪线",
+  "fog.to": "可见距离",
+  "fog.off": "无雾",
 
   "roads.road": "道路",
   "roads.rail": "铁路",

@@ -60,6 +60,8 @@
   "tool.roads.hint.road": "Utak: melyek látszanak",
   "tool.roads.hint.rail": "Vasút: mely vonalak látszanak",
   "tool.roads.hint.both": "Utak és vasút: melyek látszanak",
+  "tool.fog": "Köd",
+  "tool.fog.hint": "Meddig lehet ellátni",
   "tool.flyover": "Repülés",
   "tool.flyover.hint": "Lassú repülés a térkép felett",
   "tool.assemble": "Építés",
@@ -80,6 +82,8 @@
   "snow.slider": "A hóhatár magassága méterben",
   "snow.auto": "Auto",
   "snow.auto.hint": "E hegyek nyári hóhatára",
+  "fog.to": "Látótávolság:",
+  "fog.off": "Nincs köd",
 
   "roads.road": "Utak",
   "roads.rail": "Vasút",

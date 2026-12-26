@@ -60,6 +60,8 @@
   "tool.roads.hint.road": "Ruas e estradas: quais são desenhadas",
   "tool.roads.hint.rail": "Ferrovias: quais são desenhadas",
   "tool.roads.hint.both": "Ruas, estradas e ferrovias: quais são desenhadas",
+  "tool.fog": "Névoa",
+  "tool.fog.hint": "Até onde se vê",
   "tool.flyover": "Sobrevoar",
   "tool.flyover.hint": "Um voo lento sobre o mapa",
   "tool.assemble": "Montar",
@@ -80,6 +82,8 @@
   "snow.slider": "Altitude da linha de neve em metros",
   "snow.auto": "Auto",
   "snow.auto.hint": "A linha de neve destas montanhas no verão",
+  "fog.to": "Visível até",
+  "fog.off": "Sem névoa",
 
   "roads.road": "Ruas e estradas",
   "roads.rail": "Ferrovias",

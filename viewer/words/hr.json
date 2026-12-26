@@ -60,6 +60,8 @@
   "tool.roads.hint.road": "Ceste: koje se crtaju",
   "tool.roads.hint.rail": "Pruge: koje se crtaju",
   "tool.roads.hint.both": "Ceste i pruge: koje se crtaju",
+  "tool.fog": "Magla",
+  "tool.fog.hint": "Dokle se vidi",
   "tool.flyover": "Prelet",
   "tool.flyover.hint": "Spori let iznad karte",
   "tool.assemble": "Složi",
@@ -80,6 +82,8 @@
   "snow.slider": "Visina snježne granice u metrima",
   "snow.auto": "Auto",
   "snow.auto.hint": "Ljetna snježna granica ovih planina",
+  "fog.to": "Vidljivo do",
+  "fog.off": "Bez magle",
 
   "roads.road": "Ceste",
   "roads.rail": "Pruge",

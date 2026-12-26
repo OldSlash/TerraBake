@@ -10,6 +10,7 @@
 // the map (model-fields.js), in a worker or here, and kept as small textures.
 import * as THREE from './vendor/three/three.module.js'
 import { CityLighting, atMost, takeMap, wholeOf } from './lighting.js'
+import { inFog, ofGroup } from './fog.js'
 import { ORDER } from './order.js'
 import { SHORE_GLSL, TILES_GLSL } from './card-pictures.js'
 import { SHORE_LAND, SHORE_STEPS } from './raster.js'
@@ -46,10 +47,11 @@ vec3 modelHollow(float deep) {
 
 // The backdrop: one soft sweep by the height of the line of sight ('up', the sine of its
 // angle above the horizon), warm where one looks down on the table, the tone of the haze at
-// the horizon and cooler above. The haze has one tone however the camera is tilted; it takes
-// the colour out of everything alike, then the thing itself. 'modelCalm' goes from 0 to 1 as
-// it sets in: roofs, walls, shadows and streets too small to be told apart draw nearer to one
-// tone, so that the distance lies calm instead of breaking into grains.
+// the horizon and cooler above. The haze sets in with one tone however the camera is tilted; it
+// takes the colour out of everything alike, then the thing itself, and ends in the backdrop behind
+// it, since beyond its end nothing is drawn (fog.js). 'modelCalm' goes from 0 to 1 as it sets in:
+// roofs, walls, shadows and streets too small to be told apart draw nearer to one tone, so that the
+// distance lies calm instead of breaking into grains.
 const HAZE = '#c6d1d2'
 const BACKDROP = `
 vec3 modelBackdrop(float up) {
@@ -60,7 +62,7 @@ vec3 modelBackdrop(float up) {
 `
 // how calm what is smaller than a pixel grows by that alone
 const CALM = 0.75
-const calm = depth => `max(smoothstep(.6 * fogNear, mix(fogNear, fogFar, .32), ${depth}), ${CALM.toFixed(2)} * ${calmAt(depth)})`
+const calm = depth => `max(smoothstep(fogNear, mix(fogNear, fogFar, .8), ${depth}), ${CALM.toFixed(2)} * ${calmAt(depth)})`
 const FOG = {
   fog_pars_vertex: '#ifdef USE_FOG\n varying vec3 vHaze;\n#endif',
   fog_vertex: '#ifdef USE_FOG\n vHaze = mvPosition.xyz;\n#endif',
@@ -71,44 +73,22 @@ const FOG = {
   uniform float farPixel;
   varying vec3 vHaze;
   ${BACKDROP}
-  float hazeAmount() {
-    float t = max(0., (-vHaze.z - .82 * fogNear) / (fogFar - .82 * fogNear));
-    return .94 * (1. - exp(-1.9 * pow(t, 1.5)));
-  }
+  float hazeAmount() { return smoothstep(fogNear, fogFar, -vHaze.z); }
   float modelCalm() { return ${calm('-vHaze.z')}; }
 #endif`,
-  fog_fragment: `#ifdef USE_FOG\n float haze = hazeAmount();\n gl_FragColor.rgb = mix(mix(gl_FragColor.rgb, vec3(dot(gl_FragColor.rgb, vec3(.3, .59, .11))), .5 * haze), ${shown(HAZE)}, haze);\n#endif`
+  fog_fragment: `#ifdef USE_FOG
+  float haze = hazeAmount();
+  vec3 behind = mix(${shown(HAZE)}, modelBackdrop(dot(normalize(vHaze), viewMatrix[1].xyz)), haze);
+  gl_FragColor.rgb = mix(mix(gl_FragColor.rgb, vec3(dot(gl_FragColor.rgb, vec3(.3, .59, .11))), .5 * haze), behind, haze);
+#endif`
 }
-
-// The materials that have the haze already.
-const hazed = new WeakSet()
 
 /** A material whose fog is the haze of this look; what else is edited into its shader is edited
  * before. Once is enough. Returns the material. */
-export function haze (material) {
-  if (hazed.has(material)) return material
-  hazed.add(material)
-  const before = material.onBeforeCompile
-  // a key of its own is asked for each time; without one it is the text of the edit itself
-  const own = Object.hasOwn(material, 'customProgramCacheKey') && material.customProgramCacheKey
-  const plain = material.customProgramCacheKey()
-  material.onBeforeCompile = (shader, renderer) => {
-    before.call(material, shader, renderer)
-    shader.uniforms.farPixel = PIXEL
-    for (const [name, text] of Object.entries(FOG)) {
-      const part = name.endsWith('vertex') ? 'vertexShader' : 'fragmentShader'
-      shader[part] = shader[part].replace(`#include <${name}>`, () => text)
-    }
-  }
-  material.customProgramCacheKey = () => 'haze ' + (own ? own.call(material) : plain)
-  return material
-}
+export const haze = material => inFog(material, 'haze', FOG, { farPixel: PIXEL })
 
 /** `haze` for every material of a group. */
-export function hazeAll (group) {
-  group.traverse(o => { for (const material of [o.material || []].flat()) haze(material) })
-  return group
-}
+export const hazeAll = group => ofGroup(group, haze)
 
 // The shadow map read with a 5 by 5 tent of nine filtered samples, without noise. The point
 // is moved off its face by the face's own normal (the meshes store none), which keeps a
@@ -879,11 +859,9 @@ void main() {
     this.renderer.shadowMap.needsUpdate = this.sun.castShadow
   }
 
-  // The shadow map covers the ground from behind the camera to where the haze closes, in
+  // The shadow map covers the ground from behind the camera to well past its target, in
   // steps of the fourth root of 2, so that its texels stay about as fine as the picture's.
   update (target, distance, visible = true, camera = null) {
-    this.fog.near = distance * 1.2 + 150
-    this.fog.far = distance * 3.2 + 900
     const { sun } = this
     if (!visible || !sun.castShadow) return
     takeMap(this.renderer, sun.shadow)

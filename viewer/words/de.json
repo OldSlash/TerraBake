@@ -60,6 +60,8 @@
   "tool.roads.hint.road": "Straßen: welche gezeichnet werden",
   "tool.roads.hint.rail": "Bahn: welche Strecken gezeichnet werden",
   "tool.roads.hint.both": "Straßen und Bahn: was gezeichnet wird",
+  "tool.fog": "Nebel",
+  "tool.fog.hint": "Wie weit man sieht",
   "tool.flyover": "Überflug",
   "tool.flyover.hint": "Ein langsamer Flug über die Karte",
   "tool.assemble": "Aufbau",
@@ -80,6 +82,8 @@
   "snow.slider": "Höhe der Schneegrenze in Metern",
   "snow.auto": "Auto",
   "snow.auto.hint": "Die sommerliche Schneegrenze dieser Berge",
+  "fog.to": "Sicht bis",
+  "fog.off": "Kein Nebel",
 
   "roads.road": "Straßen",
   "roads.rail": "Bahn",

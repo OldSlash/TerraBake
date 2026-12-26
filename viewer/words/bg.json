@@ -60,6 +60,8 @@
   "tool.roads.hint.road": "Пътища: кои се рисуват",
   "tool.roads.hint.rail": "Железници: кои се рисуват",
   "tool.roads.hint.both": "Пътища и железници: кои се рисуват",
+  "tool.fog": "Мъгла",
+  "tool.fog.hint": "Докъде се вижда",
   "tool.flyover": "Полет",
   "tool.flyover.hint": "Бавен полет над картата",
   "tool.assemble": "Монтаж",
@@ -80,6 +82,8 @@
   "snow.slider": "Височина на снежната линия в метри",
   "snow.auto": "Авто",
   "snow.auto.hint": "Лятната снежна линия на тези планини",
+  "fog.to": "Видимост до",
+  "fog.off": "Без мъгла",
 
   "roads.road": "Пътища",
   "roads.rail": "Железници",

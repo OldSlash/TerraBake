@@ -1,4 +1,5 @@
 import { THREE } from './three-of-page.js'
+import { SKY, SKY_ON, SKY_ROWS } from './fog.js'
 
 // Periodic coordinates keep the pattern fixed across tile-window rebases, even
 // when the projected grid origin is far from the map. Work in linear RGB.
@@ -226,19 +227,20 @@ export function landscapeMaterial (material, kind, origin, enabled, grid = null,
   return material
 }
 
-// A small gradient behind the ridges. Allocate it only for relief views.
+// A small gradient behind the ridges, which the fog ends in (fog.js). Allocate it only for relief views.
 export function landscapeSky (scene) {
   const plain = scene.background
   let sky = null
   return enabled => {
+    SKY_ON.value = Number(enabled)
     if (enabled === Boolean(sky)) return
     if (enabled) {
-      const pixels = new Uint8Array(128 * 4)
-      for (let i = 0; i < 128; i++) {
-        const t = THREE.MathUtils.smoothstep(i, 56, 136)
-        pixels.set([222 - 100 * t, 237 - 52 * t, 240 - 17 * t, 255], i * 4)
+      const pixels = new Uint8Array(SKY_ROWS * 4)
+      for (let i = 0; i < SKY_ROWS; i++) {
+        const t = THREE.MathUtils.smoothstep(i, SKY.from, SKY.to)
+        pixels.set([...SKY.low.map((low, k) => low + (SKY.high[k] - low) * t), 255], i * 4)
       }
-      sky = new THREE.DataTexture(pixels, 1, 128)
+      sky = new THREE.DataTexture(pixels, 1, SKY_ROWS)
       sky.colorSpace = THREE.SRGBColorSpace
       sky.magFilter = THREE.LinearFilter
       sky.needsUpdate = true

@@ -60,6 +60,8 @@
   "tool.roads.hint.road": "Routes : lesquelles sont dessinées",
   "tool.roads.hint.rail": "Voies ferrées : lesquelles sont dessinées",
   "tool.roads.hint.both": "Routes et voies ferrées : lesquelles sont dessinées",
+  "tool.fog": "Brume",
+  "tool.fog.hint": "Jusqu’où porte la vue",
   "tool.flyover": "Survol",
   "tool.flyover.hint": "Un vol lent au-dessus de la carte",
   "tool.assemble": "Assembler",
@@ -80,6 +82,8 @@
   "snow.slider": "Altitude de la limite des neiges en mètres",
   "snow.auto": "Auto",
   "snow.auto.hint": "La limite des neiges de ces montagnes en été",
+  "fog.to": "Visible jusqu’à",
+  "fog.off": "Sans brume",
 
   "roads.road": "Routes",
   "roads.rail": "Voies ferrées",

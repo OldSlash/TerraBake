@@ -34,6 +34,9 @@
 //                                          (default: by itself, from the terrain)
 //   ?flow=1                                with a style: moving water, 1 a current, 2 drawn
 //                                          streaks (default: still water)
+//   ?fog=3000                              metres from the camera at which the fog is whole; nothing
+//                                          beyond is drawn (default: 1500, with ?asis=1 none);
+//                                          0 for no fog
 //   ?shadows=1                             enable shadows, including in still captures
 //   ?relief=1                              colour terrain by slope and altitude
 //   ?water=1                               add ripple highlights to water
@@ -66,6 +69,7 @@ import { folderLink } from './folders.js'
 import { Told, say, withLanguage } from './language.js'
 import { isSetLink, DEFAULT_WINDOW_M } from './tiles.js'
 import { MOST_M } from './snow-line.js'
+import { DEFAULT_FOG_M } from './fog.js'
 
 export class ParamError extends Told {}
 const refuse = (what, values) => { throw new ParamError(say(`address.${what}`, values)) }
@@ -214,6 +218,7 @@ export function parseParams (search) {
     style,
     flow: 0,
     snow: null,
+    fog: params.get('asis') === '1' ? 0 : DEFAULT_FOG_M,
     shadows: tool('shadows'),
     relief: tool('relief'),
     water: tool('water'),
@@ -281,6 +286,8 @@ export function parseParams (search) {
     if (!Number.isFinite(value) || value < 0 || value > MOST_M) refuse('snow', { most: MOST_M, given: snow })
     result.snow = value
   }
+  const fog = params.get('fog')
+  if (fog) result.fog = fog === '0' ? 0 : metres('fog', fog)
   const treeStep = params.get('treestep')
   if (treeStep !== null) result.treeStep = metres('treestep', treeStep)
   const cam = params.get('cam')

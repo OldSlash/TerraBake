@@ -60,6 +60,8 @@
   "tool.roads.hint.road": "Tiet: mitkä piirretään",
   "tool.roads.hint.rail": "Radat: mitkä piirretään",
   "tool.roads.hint.both": "Tiet ja radat: mitkä piirretään",
+  "tool.fog": "Sumu",
+  "tool.fog.hint": "Kuinka kauas näkee",
   "tool.flyover": "Ylilento",
   "tool.flyover.hint": "Hidas lento kartan yllä",
   "tool.assemble": "Kokoa",
@@ -80,6 +82,8 @@
   "snow.slider": "Lumirajan korkeus metreinä",
   "snow.auto": "Auto",
   "snow.auto.hint": "Näiden vuorten kesäinen lumiraja",
+  "fog.to": "Näkyvyys",
+  "fog.off": "Ei sumua",
 
   "roads.road": "Tiet",
   "roads.rail": "Radat",

@@ -60,6 +60,8 @@
   "tool.roads.hint.road": "도로: 표시할 종류",
   "tool.roads.hint.rail": "철도: 표시할 종류",
   "tool.roads.hint.both": "도로와 철도: 표시할 종류",
+  "tool.fog": "안개",
+  "tool.fog.hint": "얼마나 멀리 보이는지",
   "tool.flyover": "비행",
   "tool.flyover.hint": "지도 위를 천천히 날아갑니다",
   "tool.assemble": "조립",
@@ -80,6 +82,8 @@
   "snow.slider": "설선 높이(미터)",
   "snow.auto": "자동",
   "snow.auto.hint": "이 산들의 여름 설선",
+  "fog.to": "보이는 거리",
+  "fog.off": "안개 없음",
 
   "roads.road": "도로",
   "roads.rail": "철도",

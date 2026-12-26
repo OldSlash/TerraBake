@@ -87,13 +87,14 @@
 .switch :checked + i::after { transform: translateX(18px) }
 .switch :focus-visible + i { outline: 3px solid #3674cc; outline-offset: 2px }
 
-/* the hand has the whole height to take the line of snow by */
-#snow-line { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 44px; margin: 0; background: none; cursor: grab; touch-action: none }
-#snow-line:active { cursor: grabbing }
-#snow-line::-webkit-slider-runnable-track { height: 12px; border-radius: 6px; box-shadow: inset 0 0 0 1px #17323d26; background: linear-gradient(90deg, #6f9a63 0 calc(14px + (100% - 28px) * var(--at)), #f4f9fd 0) }
-#snow-line::-moz-range-track { height: 12px; border-radius: 6px; box-shadow: inset 0 0 0 1px #17323d26; background: linear-gradient(90deg, #6f9a63 0 calc(14px + (100% - 28px) * var(--at)), #f4f9fd 0) }
-#snow-line::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; margin-top: -8px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px var(--accent), 0 2px 7px #0f2a3566 }
-#snow-line::-moz-range-thumb { width: 28px; height: 28px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px var(--accent), 0 2px 7px #0f2a3566 }
+/* the hand has the whole height to take the line of snow or of fog by; left of it the land, right of it snow or fog */
+#sheet .line { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 44px; margin: 0; background: none; cursor: grab; touch-action: none }
+#fog-line { --right: #c6d1d2 }
+#sheet .line:active { cursor: grabbing }
+#sheet .line::-webkit-slider-runnable-track { height: 12px; border-radius: 6px; box-shadow: inset 0 0 0 1px #17323d26; background: linear-gradient(90deg, #6f9a63 0 calc(14px + (100% - 28px) * var(--at)), var(--right, #f4f9fd) 0) }
+#sheet .line::-moz-range-track { height: 12px; border-radius: 6px; box-shadow: inset 0 0 0 1px #17323d26; background: linear-gradient(90deg, #6f9a63 0 calc(14px + (100% - 28px) * var(--at)), var(--right, #f4f9fd) 0) }
+#sheet .line::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; margin-top: -8px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px var(--accent), 0 2px 7px #0f2a3566 }
+#sheet .line::-moz-range-thumb { width: 28px; height: 28px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px var(--accent), 0 2px 7px #0f2a3566 }
 .ends { display: flex; justify-content: space-between; color: var(--sub); font-size: 12px }
 
 /* a bar too long for one row takes two: the looks, and what is drawn, under the thumb */
@@ -110,7 +111,8 @@
   .tool[aria-expanded] .name::after { position: absolute; right: 6px; top: 9px; margin: 0 }
   #sheet { width: min(560px, 100%) }
 }
-@media (max-width: 400px) { #controls .tools { gap: 0 } .tool { font-size: 10.2px; letter-spacing: -.3px } .tool .icon { width: 24px; height: 24px } }
+/* eight tools have room there only when each is as wide as its name asks */
+@media (max-width: 400px) { #controls .tools { gap: 0 } .tool { flex-basis: auto; font-size: 10.2px; letter-spacing: -.3px } .tool .icon { width: 24px; height: 24px } }
 /* a telephone on its side has no height to give away */
 @media (max-width: 860px) and (max-height: 480px) {
   #controls .bar { flex-direction: row; width: 100% }

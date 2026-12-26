@@ -60,6 +60,8 @@
   "tool.roads.hint.road": "Veje: hvilke der tegnes",
   "tool.roads.hint.rail": "Baner: hvilke der tegnes",
   "tool.roads.hint.both": "Veje og baner: hvilke der tegnes",
+  "tool.fog": "Tåge",
+  "tool.fog.hint": "Hvor langt man kan se",
   "tool.flyover": "Flyvetur",
   "tool.flyover.hint": "En langsom flyvetur hen over kortet",
   "tool.assemble": "Saml",
@@ -80,6 +82,8 @@
   "snow.slider": "Snegrænsens højde i meter",
   "snow.auto": "Auto",
   "snow.auto.hint": "Disse bjerges snegrænse om sommeren",
+  "fog.to": "Sigt indtil",
+  "fog.off": "Ingen tåge",
 
   "roads.road": "Veje",
   "roads.rail": "Baner",

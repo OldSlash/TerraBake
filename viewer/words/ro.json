@@ -60,6 +60,8 @@
   "tool.roads.hint.road": "Drumuri: care se desenează",
   "tool.roads.hint.rail": "Căi ferate: care se desenează",
   "tool.roads.hint.both": "Drumuri și căi ferate: care se desenează",
+  "tool.fog": "Ceață",
+  "tool.fog.hint": "Până unde se vede",
   "tool.flyover": "Survol",
   "tool.flyover.hint": "Un zbor lent deasupra hărții",
   "tool.assemble": "Montare",
@@ -80,6 +82,8 @@
   "snow.slider": "Altitudinea limitei zăpezii în metri",
   "snow.auto": "Auto",
   "snow.auto.hint": "Limita zăpezii vara în acești munți",
+  "fog.to": "Vizibil până la",
+  "fog.off": "Fără ceață",
 
   "roads.road": "Drumuri",
   "roads.rail": "Căi ferate",

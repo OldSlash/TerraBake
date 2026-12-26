@@ -60,6 +60,8 @@
   "tool.roads.hint.road": "Strade: quali si disegnano",
   "tool.roads.hint.rail": "Ferrovie: quali si disegnano",
   "tool.roads.hint.both": "Strade e ferrovie: quali si disegnano",
+  "tool.fog": "Nebbia",
+  "tool.fog.hint": "Fin dove si vede",
   "tool.flyover": "Sorvola",
   "tool.flyover.hint": "Un volo lento sopra la mappa",
   "tool.assemble": "Componi",
@@ -80,6 +82,8 @@
   "snow.slider": "Quota del limite delle nevi in metri",
   "snow.auto": "Auto",
   "snow.auto.hint": "Il limite estivo delle nevi di queste montagne",
+  "fog.to": "Visibile fino a",
+  "fog.off": "Senza nebbia",
 
   "roads.road": "Strade",
   "roads.rail": "Ferrovie",

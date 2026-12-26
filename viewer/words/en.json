@@ -60,6 +60,8 @@
   "tool.roads.hint.road": "Roads: which are drawn",
   "tool.roads.hint.rail": "Rail: which are drawn",
   "tool.roads.hint.both": "Roads & rail: which are drawn",
+  "tool.fog": "Fog",
+  "tool.fog.hint": "How far one sees",
   "tool.flyover": "Fly over",
   "tool.flyover.hint": "A slow flight over the map",
   "tool.assemble": "Assemble",
@@ -80,6 +82,8 @@
   "snow.slider": "Height of the snow line in metres",
   "snow.auto": "Auto",
   "snow.auto.hint": "The summer snow line of these mountains",
+  "fog.to": "Visible up to",
+  "fog.off": "No fog",
 
   "roads.road": "Roads",
   "roads.rail": "Rail",

@@ -9,7 +9,7 @@ const FILES = [
   'prepare.js', 'language.js', 'free.js', 'levels.js', 'lists.js', 'reader.js', 'columns.js', 'terrain.js', 'tiles.js', 'paints.js',
   'drape.js', 'weld.js', 'grow.js', 'segments.js', 'meets.js', 'joints.js', 'judge.js', 'roads.js', 'green.js', 'water.js', 'mesh.js',
   'blocks.js', 'skyline.js', 'thin.js', 'visibility.js', 'detail.js', 'lean.js', 'infrastructure.js',
-  'landuse.js', 'walls.js', 'markings.js', 'params.js', 'folders.js', 'snow-line.js', 'landscape.js',
+  'landuse.js', 'walls.js', 'markings.js', 'params.js', 'folders.js', 'snow-line.js', 'fog.js', 'landscape.js',
   'natural.js', 'raster.js', 'natural-textures.js', 'natural-pixels.js', 'model-fields.js',
   'model-paint.js', 'model-buildings.js', 'model-trees.js', 'road-room.js',
   'three-of-page.js', 'triangles.js', 'vendor/three/earcut.js', 'vendor/fzstd/index.mjs',

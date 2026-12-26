@@ -1,6 +1,7 @@
 // The controls over a map: the look, what is drawn of the map, and the settings that open
-// above the bar (snow, water, roads). Only what the map at hand has is offered (`offers`),
+// above the bar (snow, water, roads, fog). Only what the map at hand has is offered (`offers`),
 // and nothing moves under the hand: every value has a place of a fixed width.
+import { DEFAULT_FOG_M, LEAST_M, SLIDER, fogAt, placeOf } from './fog.js'
 import { hasWords, number, say } from './language.js'
 import { MARKED_CLASSES } from './markings.js'
 import { SNOW_FROM_M, STEP_M, snowRange } from './snow-line.js'
@@ -10,6 +11,8 @@ const FLOWING = new Set([1, 2, 3]) // reader.js WATER_LINE_KINDS: river, stream,
 /** The name of a road or rail class; one there are no words for by its own name. */
 export const roadName = name => (hasWords(`road.${name}`) ? say(`road.${name}`) : (name[0].toUpperCase() + name.slice(1)).replaceAll('_', ' '))
 const metres = value => say('unit.m', { n: number(value) })
+// how far one sees: 0 is without an end
+const sight = value => (!value ? say('fog.off') : value < 1000 ? metres(value) : say('unit.km', { n: number(value / 1000) }))
 
 /**
  * What the bar offers for a map in a look: { terrain, relief, trees, shadows, water, flow, snow,
@@ -52,6 +55,7 @@ const ICONS = {
   water: icon('<path d="M2.5 8c2.4-2 4.7-2 7.1 0s4.7 2 7.1 0 3.2-1.5 4.8-.9M2.5 13c2.4-2 4.7-2 7.1 0s4.7 2 7.1 0 3.2-1.5 4.8-.9M2.5 18c2.4-2 4.7-2 7.1 0s4.7 2 7.1 0 3.2-1.5 4.8-.9"/>'),
   snow: icon('<path d="M12 2.5v19M3.8 7.25l16.4 9.5M20.2 7.25l-16.4 9.5M9.5 4 12 6.2 14.5 4M9.5 20l2.5-2.2 2.5 2.2M3.7 10.5l3-1-.6-3.2M20.3 13.5l-3 1 .6 3.2M20.3 10.5l-3-1 .6-3.2M3.7 13.5l3 1-.6 3.2"/>'),
   roads: icon('<path d="M8.5 3 4 21M15.5 3 20 21M12 4v3M12 10.5v3M12 17v3.5"/>'),
+  fog: icon('<path d="M7 13.5a4 4 0 0 1 .6-8 5 5 0 0 1 9.4 1.2 3.4 3.4 0 0 1 .5 6.8z"/><path d="M3.5 17h10M16.5 17h4M6 20.5h4M13 20.5h6"/>'),
   flyover: icon('<path d="M21 3 3 10.5l7 3 3 7z"/><path d="m10 13.5 4.5-4.5"/>'),
   assemble: icon('<path d="M4 4h6.5v6.5H4zM13.5 4H20v6.5h-6.5zM4 13.5h6.5V20H4z"/><path d="M16.75 13.5v6.5M13.5 16.75H20"/>')
 }
@@ -83,8 +87,8 @@ function el (tag, attrs = {}, ...children) {
 const press = (button, on) => button.setAttribute('aria-pressed', String(Boolean(on)))
 
 /** The bar on the page. `act`: what is done when a control is used: { look (style), tool (key,
- * on), flow (variant or null), snow (metres or null for auto, whether the hand let go), hide
- * (names), tunnels (on), fly (), assemble () }. */
+ * on), flow (variant or null), snow (metres or null for auto, whether the hand let go), fog (metres
+ * or 0 for none, whether the hand let go), hide (names), tunnels (on), fly (), assemble () }. */
 export class Controls {
   constructor (root, act) {
     this.root = root
@@ -116,11 +120,12 @@ export class Controls {
       water: tool('water', () => (this.state.offer.flow ? this.show(this.open === 'water' ? null : 'water') : act.tool('water', !this.state.on.water)), { 'aria-controls': 'sheet' }),
       snow: sheet('snow'),
       roads: sheet('roads'),
+      fog: sheet('fog'),
       flyover: tool('flyover', () => act.fly(), { 'aria-pressed': 'false' }),
       assemble: tool('assemble', () => act.assemble(), { 'aria-pressed': 'false' })
     }
     this.sheet = el('div', { id: 'sheet', role: 'region', hidden: true })
-    this.sheets = { water: this.#water(), snow: this.#snow(), roads: el('div', { class: 'roads' }) }
+    this.sheets = { water: this.#water(), snow: this.#snow(), roads: el('div', { class: 'roads' }), fog: this.#fog() }
     this.roadsKey = null
     this.bar = el('div', { class: 'bar' }, el('div', { class: 'looks', role: 'group', 'aria-label': say('look') }, ...this.looks), el('div', { class: 'tools', role: 'group', 'aria-label': say('tools.drawn') }, ...Object.values(this.tools).filter(b => !ACTIONS.includes(b.id))))
     this.actions = el('div', { class: 'actions', role: 'group', 'aria-label': say('tools.motion') }, ...ACTIONS.map(id => this.tools[id]))
@@ -145,7 +150,7 @@ export class Controls {
   }
 
   #snow () {
-    this.slider = el('input', { type: 'range', id: 'snow-line', 'aria-label': say('snow.slider') })
+    this.slider = el('input', { type: 'range', id: 'snow-line', class: 'line', 'aria-label': say('snow.slider') })
     this.metres = el('output', { id: 'snow-value', for: 'snow-line' })
     this.auto = el('button', { type: 'button', id: 'snow-auto', class: 'pill', title: say('snow.auto.hint'), onclick: () => this.#moveSnow(null, true) }, say('snow.auto'))
     const moved = done => () => this.#moveSnow(Math.round(Number(this.slider.value) / STEP_M) * STEP_M, done)
@@ -177,6 +182,29 @@ export class Controls {
     press(this.auto, value === null)
     const { min, max } = this.slider
     this.slider.style.setProperty('--at', (this.slider.value - min) / (max - min))
+  }
+
+  #fog () {
+    this.sight = el('input', { type: 'range', id: 'fog-line', class: 'line', min: 0, max: SLIDER, step: 'any', 'aria-label': say('tool.fog.hint') })
+    this.seen = el('output', { id: 'fog-value', for: 'fog-line' })
+    const moved = done => () => {
+      this.state.fog = fogAt(this.sight.valueAsNumber)
+      this.#tellFog()
+      this.act.fog(this.state.fog, done)
+    }
+    this.sight.addEventListener('input', moved(false))
+    this.sight.addEventListener('change', moved(true))
+    this.upTo = el('strong', {}, say('fog.to'))
+    return el('div', {}, el('div', { class: 'sheet-row' }, this.upTo, this.seen), this.sight, el('div', { class: 'ends' }, el('span', {}, sight(LEAST_M)), el('span', {}, sight(0))))
+  }
+
+  #tellFog () {
+    const { fog } = this.state
+    this.upTo.hidden = !fog
+    this.seen.textContent = sight(fog)
+    this.sight.setAttribute('aria-valuetext', sight(fog))
+    this.sight.style.setProperty('--at', this.sight.value / SLIDER)
+    press(this.tools.fog, fog !== DEFAULT_FOG_M)
   }
 
   #switch (name, set) {
@@ -226,7 +254,7 @@ export class Controls {
   }
 
   #expand () {
-    for (const id of ['water', 'snow', 'roads']) {
+    for (const id of ['water', 'snow', 'roads', 'fog']) {
       if (id === 'water' && !this.state?.offer.flow) this.tools.water.removeAttribute('aria-expanded')
       else this.tools[id].setAttribute('aria-expanded', String(this.open === id))
     }
@@ -234,20 +262,22 @@ export class Controls {
 
   /**
    * The bar as the map is: `look`; `offer` of offers(); `on` { terrain, relief, trees, shadows,
-   * water, markings }; `flow`; `snow` { value, line, heights } or null; `hide` the names of
-   * what is hidden; `tunnels`. Called after every change, it touches only what differs.
+   * water, markings }; `flow`; `snow` { value, line, heights } or null; `fog` in metres; `hide`
+   * the names of what is hidden; `tunnels`. Called after every change, it touches only what differs.
    */
-  update ({ look, offer, on, flow, snow, hide, tunnels }) {
+  update ({ look, offer, on, flow, snow, fog, hide, tunnels }) {
     const range = snow && (this.state?.snow?.heights === snow.heights ? this.state.snow.range : snowRange(snow.heights))
     const before = this.state?.snow
-    this.state = { offer, on, hide, snow: snow && { ...snow, range }, hidden: (name, group) => hide.includes(name) || hide.includes(group) }
+    if (this.state?.fog !== fog) this.sight.value = placeOf(fog)
+    this.state = { offer, on, hide, fog, snow: snow && { ...snow, range }, hidden: (name, group) => hide.includes(name) || hide.includes(group) }
     this.root.hidden = false
     for (const button of this.looks) press(button, button.dataset.look === (look || ''))
-    const shown = { ...offer, water: offer.water || offer.flow, flyover: true }
+    const shown = { ...offer, water: offer.water || offer.flow, fog: true, flyover: true }
     for (const [id, button] of Object.entries(this.tools)) {
       button.hidden = !shown[id]
       if (id in on) press(button, on[id])
     }
+    this.#tellFog()
     if (offer.flow) {
       press(this.tools.water, Boolean(flow))
       for (const button of this.flows) press(button, button.dataset.flow === String(flow || ''))

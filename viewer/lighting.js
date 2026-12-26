@@ -1,5 +1,6 @@
 // City lighting is independent of the bake, file reader and camera controls.
 import * as THREE from './vendor/three/three.module.js'
+import { fogOf, plainFog } from './fog.js'
 
 // A pixel at the rim of a triangle takes what is spread over the triangle at its own middle, which may lie
 // far beside a sliver of ground seen from its edge. A colour below nothing has no root and comes out
@@ -122,7 +123,9 @@ export const TRIAL = 16
 export class CityLighting {
   constructor (scene, renderer, shadowSize = 4096) {
     this.renderer = renderer
-    this.fog = scene.fog = new THREE.Fog(0xdbebf1)
+    // where the fog is whole nothing is drawn, so it has the colour of what is behind
+    this.fog = scene.fog = new THREE.Fog(0xe6eff2)
+    this.setFog(fogOf(0))
     scene.background = new THREE.Color(0xe6eff2)
     const sun = this.sun = new THREE.DirectionalLight(0xfff5df, 1.98)
     sun.position.copy(direction).multiplyScalar(4700)
@@ -152,11 +155,11 @@ export class CityLighting {
     if (!enabled || !map.solids.length) return
     this.solids = map.solids
     for (const mesh of this.solids) mesh.castShadow = mesh.receiveShadow = true
-    const material = new THREE.ShadowMaterial({
+    const material = plainFog(new THREE.ShadowMaterial({
       color: 0x1c384b, opacity: 0.42, depthWrite: false,
       polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
       stencilWrite: true, stencilWriteMask: 0, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc
-    })
+    }))
     for (const surface of map.grounds) {
       const receiver = new THREE.Mesh(surface.geometry, material)
       receiver.receiveShadow = true
@@ -204,9 +207,12 @@ export class CityLighting {
     return volumeOf(sun)
   }
 
+  /** How far one sees: { near, far } of `fogOf` (fog.js). */
+  setFog ({ near, far }) {
+    Object.assign(this.fog, { near, far })
+  }
+
   update (target, distance, visible = true) {
-    this.fog.near = distance * 1.12 + 70
-    this.fog.far = distance * 2.58 + 400
     const { sun } = this
     if (!visible || !sun.castShadow) return
     takeMap(this.renderer, sun.shadow)

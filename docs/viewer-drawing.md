@@ -286,6 +286,23 @@ calculation. The two variants have separate program cache keys.
 - Shadow maps move by whole texels, and from afar cover the whole map and stand still, so that
   shadows do not flicker while the camera moves; the natural look draws one of its two a frame.
 
+### Fog
+
+`fog.js` says how far one sees, in every look and for the shapes of a GLB of a map.
+
+- **Where** (`fogOf`). The fog is whole at the distance chosen (`DEFAULT_FOG_M`, 1.5 km), clear up to
+  half of it (`CLEAR`) and closes between the two by a `smoothstep`. It does not depend on how near the
+  camera is to its target, but lies no nearer than twice the distance to the target and three times
+  the height of the camera over the ground, so that neither is lost in it: a map seen from afar is seen whole.
+- **What is left out.** The camera's far plane lies where the fog is whole (`farPlane`), so the cells
+  behind it are not selected. The wider view a selection is kept for (`HeldView`) reaches 1.1 times
+  as far, and is given up when the far plane comes nearer by a fifth.
+- **Its colour** at the end is that of what lies behind the map, or what is left out would show as an
+  edge before the sky: the sky in the natural look and the backdrop in the model look, both by the line of
+  sight, in the plain look one colour, or with relief the gradient over the height of the picture
+  (`plainFog`, `SKY`). `inFog` puts the text of a look's fog into a material.
+- In the natural look the edge of the map lies in haze when seen from low, no nearer than the fog begins.
+
 ### A picture that stays steady
 
 Standing still every picture is stable. What would blink while the camera moves is kept from it by

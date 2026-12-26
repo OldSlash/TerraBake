@@ -60,6 +60,8 @@
   "tool.roads.hint.road": "Drogi: które są pokazane",
   "tool.roads.hint.rail": "Kolej: które linie są pokazane",
   "tool.roads.hint.both": "Drogi i kolej: co jest pokazane",
+  "tool.fog": "Mgła",
+  "tool.fog.hint": "Jak daleko widać",
   "tool.flyover": "Przelot",
   "tool.flyover.hint": "Powolny lot nad mapą",
   "tool.assemble": "Składanie",
@@ -80,6 +82,8 @@
   "snow.slider": "Wysokość granicy śniegu w metrach",
   "snow.auto": "Auto",
   "snow.auto.hint": "Letnia granica śniegu w tych górach",
+  "fog.to": "Widoczność do",
+  "fog.off": "Bez mgły",
 
   "roads.road": "Drogi",
   "roads.rail": "Kolej",
