@@ -617,10 +617,10 @@ fn said_by(p: &Panel, args: &[&str], said: &std::sync::Mutex<String>) -> Result<
 
 /// The size warning stands on standard error before a fetch's first request (the server
 /// answers none until it has read the line) and before a bake reads a raw file (it stops at
-/// a damaged one, with the line said), and is the line the panel's check gives for the same
-/// settings and workers.
+/// a damaged one, with the line said), and holds the figures the panel's check gives for the
+/// same settings and workers.
 #[test]
-fn size_warning_first_and_as_the_panel_gives_it() -> Result<()> {
+fn size_warning_first_and_with_the_figures_of_the_panel() -> Result<()> {
     use std::sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -631,20 +631,31 @@ fn size_warning_first_and_as_the_panel_gives_it() -> Result<()> {
     let p = panel(&c)?;
     let area = json!({"name": "Test area", "anchor": TOKYO, "size_m": [10000, 10000]});
     p.call("areas/1/test", Some(area), "PUT", 200)?;
-    let checked = |workers: Option<u64>| -> Result<String> {
+    // the parts of the line that hold the figures of the check, rounded as the line rounds them
+    let checked = |workers: Option<u64>| -> Result<Vec<String>> {
         let options = json!({"bake": {"workers": workers}});
         let areas = json!([{"key": "test", "folder": "data/areas-extra"}]);
         let answer = p.post("check", json!({"areas": areas, "options": options}))?;
-        let line = answer["areas"][0]["warning"].as_str();
-        Ok(line.context("no warning")?.to_owned())
+        let area = &answer["areas"][0];
+        assert!(area["warning"].is_null(), "a sentence in the answer");
+        let figure = |name: &str| area["expected"][name].as_f64().context("no figure");
+        Ok(vec![
+            format!("area test: {:.1} km²", area["km2"].as_f64().context("km2")?),
+            format!("{} tiles in {} chunks", area["tiles"], area["chunks"]),
+            format!(" {} workers;", figure("workers")?),
+            format!("about {:.2} GB", figure("peak_bytes")? / 1e9),
+            format!("and about {:.0} s", figure("seconds")?),
+            format!("{:.2} cm per km", figure("distortion_cm_per_km")?),
+            format!("at {:.1} km from", figure("farthest_m")? / 1000.),
+        ])
+    };
+    let holds = |line: &str, parts: &[String]| {
+        assert!(line.starts_with("terrabake: warning: "), "{line}");
+        for part in parts {
+            assert!(line.contains(part.as_str()), "{part}: {line}");
+        }
     };
     let shown = checked(None)?;
-    for part in [
-        "terrabake: warning: area test: 100.0 km²",
-        "100 tiles in 4 chunks",
-    ] {
-        assert!(shown.contains(part), "{shown}");
-    }
 
     let said = Arc::new(Mutex::new(String::new()));
     let (asked, late) = (
@@ -670,13 +681,14 @@ fn size_warning_first_and_as_the_panel_gives_it() -> Result<()> {
     let lines = said_by(&p, &[&fetch[..], &["--catalog", &catalog]].concat(), &said)?;
     assert!(asked.load(Ordering::SeqCst) > 0, "no request: {lines:?}");
     assert!(!late.load(Ordering::SeqCst), "a request before the warning");
-    assert_eq!(lines[0], shown);
+    holds(&lines[0], &shown);
+    let line = lines[0].clone();
     assert!(lines.len() == 2 && lines[1].contains("404"), "{lines:?}");
 
     let release = terrabake_devkit::release::RELEASE;
     let from = ["--source", &bucket, "--release", release];
     let lines = said_by(&p, &[&fetch[..], &from[..]].concat(), &said)?;
-    assert_eq!(lines, [shown.as_str()]);
+    assert_eq!(lines, [line.as_str()]);
     let raw = p.root.join(format!("data/raw/test/{release}"));
     for file in fs::read_dir(&raw)? {
         let file = file?.path();
@@ -686,15 +698,15 @@ fn size_warning_first_and_as_the_panel_gives_it() -> Result<()> {
     }
     let bake = [["bake", "test"], areas].concat();
     let lines = said_by(&p, &bake, &said)?;
-    assert_eq!(lines[0], shown);
+    assert_eq!(lines[0], line);
     assert!(
         lines.len() == 2 && lines[1].contains("SHA-256"),
         "{lines:?}"
     );
     let three = checked(Some(3))?;
-    assert!(three.contains(" 4 chunks, 3 workers;"), "{three}");
     let lines = said_by(&p, &[&bake[..], &["--workers", "3"]].concat(), &said)?;
-    assert_eq!(lines[0], three);
+    assert!(lines[0].contains(" 4 chunks, 3 workers;"), "{}", lines[0]);
+    holds(&lines[0], &three);
     Ok(())
 }
 
@@ -730,7 +742,63 @@ fn panel_requests() -> Result<()> {
         json!([137.64, 36.26])
     );
     let area = json!({"name": "Test area", "anchor": [139.75, 35.68], "size_m": [2000, 2000]});
-    p.call("areas/0/test", Some(area.clone()), "PUT", 403)?;
+    let refused = p.call("areas/0/test", Some(area.clone()), "PUT", 403)?;
+    assert_eq!(refused["code"], "area_read_only", "{refused}");
+    // a rule between settings: its values, and every setting it ties
+    let check = |changes: Value| -> Result<Value> {
+        let body = json!({"areas": [{"inline": area}], "changes": changes});
+        p.call("check", Some(body), "POST", 400)
+    };
+    let margin = check(json!({"bake.tiles.margin_m": 2000}))?;
+    assert_eq!(margin["code"], "margin", "{margin}");
+    assert_eq!(margin["values"]["margin"], 2000.0);
+    let tied = ["tiles.margin_m", "heights.reach_m", "heights.held_m"];
+    assert_eq!(margin["paths"], json!(tied.map(|k| format!("bake.{k}"))));
+    assert!(margin["error"].is_null(), "a sentence in the answer");
+    let chunk = check(json!({"bake.tiles.chunk": 0}))?;
+    let path = "bake.tiles.chunk";
+    assert_eq!(
+        chunk,
+        json!({"code": "setting_value", "values": {"setting": path}, "paths": [path]})
+    );
+    // what cannot be used stands in its list with its code
+    fs::create_dir_all(p.root.join("data/areas-extra"))?;
+    fs::write(p.root.join("data/areas-extra/broken.toml"), "name = 5")?;
+    assert_eq!(p.get("areas/1/broken")?["error"]["code"], "area_name");
+    fs::write(p.root.join("data/areas-extra/broken.toml"), "name =")?;
+    assert_eq!(p.get("areas/1/broken")?["error"]["code"], "file");
+    fs::remove_file(p.root.join("data/areas-extra/broken.toml"))?;
+    // the language of the viewer
+    let kept = p.root.join("data/viewer.json");
+    assert_eq!(p.get("viewer")?, json!({"language": null}));
+    assert!(!kept.exists());
+    let set = |v: Value, status: u16| p.call("viewer", Some(v), "PUT", status);
+    assert_eq!(
+        set(json!({"language": "zh-Hant"}), 200)?["language"],
+        "zh-Hant"
+    );
+    let text = fs::read_to_string(&kept)?;
+    assert_eq!(
+        serde_json::from_str::<Value>(&text)?,
+        json!({"language": "zh-Hant"})
+    );
+    for bad in [
+        json!({"language": "../x"}),
+        json!({"language": 5}),
+        json!({}),
+        json!({"language": "de", "more": 1}),
+    ] {
+        set(bad, 400)?;
+    }
+    assert_eq!(fs::read_to_string(&kept)?, text);
+    let german = json!({"language": "de"});
+    let address = format!("{}/api/viewer", p.base);
+    let other = Some("http://example.test");
+    assert_eq!(http("PUT", &address, Some(&german), other)?.0, 403);
+    assert_eq!(p.get("viewer")?["language"], "zh-Hant");
+    fs::write(&kept, "{")?;
+    assert_eq!(p.get("viewer")?, json!({"language": null}));
+    fs::remove_file(&kept)?;
     let (s, _) = http(
         "PUT",
         &format!("{}/api/areas/1/test", p.base),
@@ -882,11 +950,9 @@ fn panel_requests() -> Result<()> {
     p.call("runs", Some(r), "POST", 400)?;
     let mut too_many = request.clone();
     too_many["world"] = json!((0..129).map(|i| json!([139, 1, i])).collect::<Vec<_>>());
-    assert!(
-        p.call("runs", Some(too_many), "POST", 400)?["error"]
-            .as_str()
-            .unwrap_or("")
-            .contains("128")
+    assert_eq!(
+        p.call("runs", Some(too_many), "POST", 400)?,
+        json!({"code": "tile_count", "values": {"most": 128}, "paths": []})
     );
     let mut outside = view.clone();
     outside["baked_dir"] = json!("../outside");

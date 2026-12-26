@@ -5,6 +5,7 @@ import { discoverTiles } from './folders.js'
 import { CityFileError, crc32, readCity } from './reader.js'
 import { segmentGeometry, visibleIndex } from './segments.js'
 import { compareFeatures } from './tiles.js'
+import './tools/words.mjs'
 import { parquetMetadata } from './vendor/hyparquet/src/index.js'
 
 test('a folder is opened with every tile of its listing, whatever a tile-index.json in it names', async () => {
@@ -22,7 +23,7 @@ test('a folder is opened with every tile of its listing, whatever a tile-index.j
   assert.equal(tiles.length, 10)
   assert.deepEqual(tiles.map(t => t.file).sort(), [...names].sort())
   assert.equal(tiles.find(t => t.i === -1).terrainFile, '-1_0.terrain.parquet')
-  await assert.rejects(discoverTiles('tiles/', async () => new Response('', { status: 403 })), /HTTP 403/)
+  await assert.rejects(discoverTiles('tiles/', async () => new Response('', { status: 403 })), /tiles\/ cannot be read: the server answers 403/)
 })
 
 test('two corrupt columns in a correctly checksummed group reject together', async () => {

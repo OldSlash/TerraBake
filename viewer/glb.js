@@ -19,25 +19,16 @@ import { focalOf } from './detail.js'
 import { PIXEL } from './thin.js'
 import { showBack } from './maps.js'
 import { mapAddress } from './folders.js'
+import { hasWords, number, say } from './language.js'
 import { rememberedLook } from './shell.js'
 
 const JSON_CHUNK = 0x4E4F534A
-const NAMES = {
-  buildings: 'Buildings',
-  segments: 'Roads and rail',
-  water_areas: 'Water',
-  water_lines: 'Streams',
-  green_areas: 'Green',
-  land_use: 'Land use',
-  walls: 'Walls',
-  infrastructure: 'Structures',
-  trees: 'Trees',
-  template_trees: 'Forest trees'
-}
+// the reason why a file is told to be damaged
+const unreadable = why => Object.assign(new Error(`the GLB cannot be read: ${why}`), { damaged: true })
 
 /** The JSON of a GLB, once its parts are found to be whole. */
 export function glbJson (buffer) {
-  const refuse = why => { throw new Error(`the GLB cannot be read: ${why}`) }
+  const refuse = why => { throw unreadable(why) }
   const view = new DataView(buffer)
   if (buffer.byteLength < 20) refuse('it is cut off')
   if (view.getUint32(4, true) !== 2) refuse(`it is of version ${view.getUint32(4, true)}, and only version 2 is read`)
@@ -217,10 +208,11 @@ function switches (root, layers, state, params, invalidate, city) {
   const pills = document.createElement('div')
   pills.className = 'pills layers'
   pills.setAttribute('role', 'group')
-  pills.setAttribute('aria-label', 'What is drawn')
+  pills.setAttribute('aria-label', say('tools.drawn'))
+  root.setAttribute('aria-label', say('page.map'))
   for (const [name, layer] of layers) {
     if (name === 'ground' || !layer.meshes.length) continue
-    const pill = Object.assign(document.createElement('button'), { type: 'button', className: 'pill', textContent: NAMES[name] ?? name })
+    const pill = Object.assign(document.createElement('button'), { type: 'button', className: 'pill', textContent: hasWords(`glb.${name}`) ? say(`glb.${name}`) : name })
     pill.dataset.layer = name
     const tell = on => {
       layer.show(on)
@@ -238,7 +230,7 @@ function switches (root, layers, state, params, invalidate, city) {
   bar.className = 'bar'
   bar.append(pills)
   if (city) {
-    const whole = Object.assign(document.createElement('button'), { type: 'button', className: 'pill whole', textContent: 'All looks →', title: 'The map this GLB was made from: natural, model and plain' })
+    const whole = Object.assign(document.createElement('button'), { type: 'button', className: 'pill whole', textContent: `${say('glb.all_looks')} →`, title: say('glb.all_looks.hint') })
     whole.addEventListener('click', city)
     pills.append(whole)
   }
@@ -246,11 +238,12 @@ function switches (root, layers, state, params, invalidate, city) {
   root.hidden = params.still || pills.childElementCount === 0
 }
 
-/** A GLB { name, bytes } on the page. `page`: what main.js gives of its own. */
-export async function showGlb (source, { carryPlace, params, light, views, state, root, loading, hashed, makeRenderer, keyboardFlight }) {
+/** A GLB { name, bytes } on the page. `page`: what main.js gives of its own; `onLanguage` is told what
+ * to do when another language is chosen. */
+export async function showGlb (source, { carryPlace, params, light, views, state, root, loading, hashed, makeRenderer, keyboardFlight, onLanguage }) {
   const entry = entryOf(glbJson(source.bytes))
   const renderer = makeRenderer(params, light)
-  const { scene: model } = await new GLTFLoader().parseAsync(source.bytes, '').catch(error => { throw new Error(`the GLB cannot be read: ${error.message}`) })
+  const { scene: model } = await new GLTFLoader().parseAsync(source.bytes, '').catch(error => { throw unreadable(error.message) })
   source.bytes = null
   const scene = new THREE.Scene()
   const lighting = new CityLighting(scene, renderer)
@@ -307,7 +300,7 @@ export async function showGlb (source, { carryPlace, params, light, views, state
     const { calls, triangles } = renderer.info.render
     state.counters = { drawCalls: calls, triangles }
     state.camera = { position: camera.position.toArray(), target: controls.target.toArray() }
-    counters.textContent = `draw calls ${calls}  ·  triangles ${triangles.toLocaleString('en-US')}`
+    counters.textContent = [say('counters.calls', { count: calls }), say('counters.triangles', { count: number(triangles, { grouped: true }) })].join('  ·  ')
   }
   // for the tool that puts the camera where the city file's page has it (tools/compare-glb.mjs)
   window.viewerRig = { camera, controls, draw: () => frame(performance.now()) }
@@ -324,7 +317,12 @@ export async function showGlb (source, { carryPlace, params, light, views, state
     carryPlace(new URL(city, window.location.href).href, [p.x + x, p.y, p.z - y, t.x + x, t.y, t.z - y])
     window.location.assign(city)
   })
-  switches(document.getElementById('controls'), layers, state, params, invalidate, toCity)
+  const bar = () => switches(document.getElementById('controls'), layers, state, params, invalidate, toCity)
+  bar()
+  onLanguage(() => {
+    bar()
+    invalidate()
+  })
   showBack(params, { mode: null })
   await hashed
   renderer.fit() // the canvas is one pixel until here

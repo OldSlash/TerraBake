@@ -226,7 +226,7 @@ a choice of its own; for a class list, leaving it out SHALL be shown as every cl
 
 ### Requirement: Refusals on the fields
 
-A message of the server that names paths SHALL be shown on the field of each path it names,
+A refusal of the server that names paths SHALL be shown, worded by the page, on the field of each path it names,
 and the rules between settings SHALL be shown beside the fields they tie.
 
 #### Scenario: Margin below twice the reach
@@ -515,3 +515,14 @@ the credit their service gives in its TileJSON, with its links. Of that credit o
 
 - **WHEN** the view is wider than 1 000 km
 - **THEN** the line names Natural Earth alone
+
+### Requirement: Size warning in the language of the page
+
+The panel SHALL word the size warning, and the warning that a joined file leaves out the extras, in the language of
+the page, with the figures the server gives.
+
+#### Scenario: Warning in Dutch
+
+- **WHEN** an area is checked in the Dutch panel
+- **THEN** its tiles, chunks, memory, time and distortion stand there in Dutch, with the numbers of the line that
+  `terrabake bake` prints for the same area and settings

@@ -9,6 +9,7 @@ import { readListing } from './folders.js'
 import { cameraPose } from './params.js'
 import { forwardOf } from './projection.js'
 import { Ground, segmentBases } from './drape.js'
+import './tools/words.mjs'
 
 const SYSTEM = { ellipsoid: 'WGS84', latitude_of_origin: 35.685, longitude_of_origin: 139.753, projection: 'transverse-mercator', scale_factor: 1 }
 const UNIT = 0.1

@@ -5,7 +5,7 @@
 // followed, stopped and its outputs opened. Plain DOM; the logic lives in the pure modules
 // (point.js, form.js, area.js, basemap.js), tested under Node.
 
-import { FormModel, FormError, parseValue, providersText, spacingAdvice, finerAreas, zoomNote } from './form.js'
+import { FormModel, FormError, expectedText, helpText, parseValue, providersText, refusalText, spacingAdvice, finerAreas, zoomNote } from './form.js'
 import { parsePoint, parseLatitude, parseLongitude, formatPoint, checkLink, PointError } from './point.js'
 import { Region, regional, selected, strokeRegion, toggleTile } from './regions.js'
 import { cellAt, centre, coverage, drawGrid, paint, progress, viewport, worldRequest } from './world.js'
@@ -15,6 +15,7 @@ import * as bm from './basemap.js'
 import { MapLayer, screenRect } from './map-layer.js'
 import { rememberedLook, settingsText, topBar } from './shell.js'
 import { detailTiles } from './folders.js'
+import { Told, hasWords, languageButton, number, say, toldBy } from './language.js'
 
 const CHECK_DELAY_MS = 300
 const POLL_MS = 1000
@@ -35,10 +36,11 @@ export async function bakeServerInfo () {
   }
 }
 
-export class ApiError extends Error {
-  constructor (message, paths = [], status = 0) {
-    super(message)
-    this.paths = paths
+/** A refusal of the server ({ code, values, paths }) in the language of the page. */
+export class ApiError extends Told {
+  constructor (refusal, status = 0) {
+    super(refusalText(refusal))
+    this.paths = refusal.paths || []
     this.status = status
   }
 }
@@ -55,9 +57,9 @@ async function api (method, path, body) {
   try {
     data = await answer.json()
   } catch {
-    data = { error: `HTTP ${answer.status}` }
+    data = null
   }
-  if (!answer.ok) throw new ApiError(data.error || `HTTP ${answer.status}`, data.paths || [], answer.status)
+  if (!answer.ok) throw data?.code ? new ApiError(data, answer.status) : new Told(say('load.status', { file: `/api/${path}`, status: answer.status }))
   return data
 }
 
@@ -93,6 +95,12 @@ function timeText (iso) {
   if (!iso) return ''
   return iso.replace('T', ' ').replace(/\.\d+Z$/, ' UTC').replace(/Z$/, ' UTC')
 }
+
+const kilometres = (metres, digits = null) => say('unit.km', { n: number(metres / 1000, { digits }) })
+const stateText = state => (hasWords(`run.state.${state}`) ? say(`run.state.${state}`) : state)
+// the unit of a setting, as the server's description names it
+const UNITS = { m: 'm', 'm²': 'm2', s: 's', MB: 'mb', MiB: 'mib' }
+const unitText = unit => (UNITS[unit] ? say(`unit.${UNITS[unit]}`, { n: '' }).trim() : unit === 'tiles' ? say('unit.tiles') : unit)
 
 // ------------------------------------------------------------------ the panel
 
@@ -137,7 +145,7 @@ export async function showPanel (container, info, params, state) {
   state.panel = { area: null, check: null, run: null, basemap: { coarse_ms: null, fine_ms: null } }
   if (params.area) {
     const entry = P.areas.find(a => a.folder === params.area.folder && a.key === params.area.key)
-    if (!entry) throw new Error(`no area ${params.area.folder}/${params.area.key} on this server; areas: ${P.areas.map(a => `${a.folder}/${a.key}`).join(', ')}`)
+    if (!entry) throw new Told(say('address.no_area', { area: `${params.area.folder}/${params.area.key}`, list: P.areas.map(a => `${a.folder}/${a.key}`).join(', ') }))
     P.area = areaFromEntry(entry)
   }
 
@@ -149,7 +157,14 @@ export async function showPanel (container, info, params, state) {
   const [mapWidth, mapSource, mapUse] = [el('span'), el('span', { id: 'basemap-source' }), el('span')]
   const mapHint = el('div', { id: 'basemap-hint' }, mapWidth, mapSource, mapUse)
   mapBox.append(canvas, mapStatus, mapHint)
-  container.replaceChildren(topBar('bake'), side, mapBox)
+  // the page is loaded anew in another language: its address keeps the area, the point and the run,
+  // and what it does not hold is asked about
+  const button = languageButton({
+    changed: () => window.location.reload(),
+    may: () => !(P.form.own.size || P.form.ownOptions.size || grid.undo.length || (P.area.folder && P.area.edited)) || window.confirm(say('language.unsaved')),
+    failed: fail
+  })
+  container.replaceChildren(topBar('bake', true, button), side, mapBox)
   container.hidden = false
 
   const areaSection = el('section', { id: 'panel-area' })
@@ -162,8 +177,8 @@ export async function showPanel (container, info, params, state) {
     mask: new Region(), brush: 32, omit: new Map(), undo: [], again: false
   }
   const fold = (title, child, open = false) => el('details', { class: 'fold', open }, el('summary', { text: title }), child)
-  const pointTab = el('button', { text: 'Point', onclick: () => mode(false) })
-  const worldTab = el('button', { text: 'World grid', onclick: () => mode(true) })
+  const pointTab = el('button', { text: say('bake.point'), onclick: () => mode(false) })
+  const worldTab = el('button', { text: say('bake.world'), onclick: () => mode(true) })
   const tabs = el('div', { class: 'modes' }, pointTab, worldTab)
   tabs.hidden = !grid.edge
   const backup = () => {
@@ -183,7 +198,7 @@ export async function showPanel (container, info, params, state) {
     backup()
     resetSelection(bytes)
   }
-  const undo = el('button', { id: 'world-undo', text: 'Undo', onclick: () => {
+  const undo = el('button', { id: 'world-undo', text: say('world.undo'), onclick: () => {
     const saved = grid.undo.pop()
     if (!saved) return
     grid.mask = new Region(saved.bytes)
@@ -196,11 +211,11 @@ export async function showPanel (container, info, params, state) {
     refreshAction()
   } })
   const actions = el('div', { class: 'fills' },
-    el('button', { id: 'world-land', text: 'Land preset', onclick: () => fill(grid.land) }),
-    el('button', { id: 'world-all', text: 'All Earth', onclick: () => fill(new Uint8Array(grid.mask.bytes.length).fill(255)) }),
-    el('button', { id: 'world-clear', text: 'Clear', onclick: () => fill() }), undo)
+    el('button', { id: 'world-land', text: say('world.land'), onclick: () => fill(grid.land) }),
+    el('button', { id: 'world-all', text: say('world.all'), onclick: () => fill(new Uint8Array(grid.mask.bytes.length).fill(255)) }),
+    el('button', { id: 'world-clear', text: say('world.clear'), onclick: () => fill() }), undo)
   const tools = el('div', { class: 'tools' }, ...['Paint', 'Erase', 'Tile', 'Pan'].map(tool =>
-    el('button', { text: tool, onclick: () => { grid.tool = tool; refreshAction() } })))
+    el('button', { text: say(`world.${tool.toLowerCase()}`), 'data-tool': tool, onclick: () => { grid.tool = tool; refreshAction() } })))
   const brushText = el('output', { text: grid.brush + ' px' })
   const brush = el('input', { id: 'world-brush', type: 'range', min: 6, max: 160, step: 2, value: grid.brush,
     oninput: () => { grid.brush = Number(brush.value); brushText.textContent = grid.brush + ' px' } })
@@ -209,7 +224,7 @@ export async function showPanel (container, info, params, state) {
   const edgeSelect = el('select', { id: 'world-size', onchange: () => {
     backup()
     if (grid.selection.size || grid.omit.size) {
-      if (!window.confirm('Changing the tile size clears individual tile edits. Keep the regional selection and continue?')) {
+      if (!window.confirm(say('world.edge.ask'))) {
         edgeSelect.value = String(grid.edge)
         grid.undo.pop()
         return
@@ -223,16 +238,16 @@ export async function showPanel (container, info, params, state) {
     reloadGrid()
     renderRun()
   } }, ...[...new Set([...(info.world_edges || []), grid.edge])].filter(Boolean).sort((a, b) => a - b)
-    .map(n => el('option', { value: n, text: (n / 1000) + ' km', selected: n === grid.edge })))
-  const legend = el('div', { class: 'grid-key' }, ...['Selected', 'Queued', 'Baking', 'Baked'].map((label, i) =>
-    el('span', {}, el('b', { text: ['+', '…', '●', '✓'][i] }), label)))
+    .map(n => el('option', { value: n, text: kilometres(n), selected: n === grid.edge })))
+  const legend = el('div', { class: 'grid-key' }, ...['selected', 'queued', 'baking', 'baked'].map((label, i) =>
+    el('span', {}, el('b', { text: ['+', '…', '●', '✓'][i] }), say(`world.${label}`))))
   const again = el('input', { type: 'checkbox', onchange: () => { grid.again = again.checked } })
-  const rebake = el('label', { class: 'choice' }, again, ' Rebake matching tiles too')
+  const rebake = el('label', { class: 'choice' }, again, ` ${say('world.again')}`)
   const worldBox = el('section', { id: 'world' },
-    actions, el('p', { class: 'note', text: 'Land preset excludes open ocean, Antarctica, Iran and Syria. Shared border cells stay included.' }),
+    actions, el('p', { class: 'note', text: say('world.land.about') }),
     tools, el('div', { class: 'world-options' },
-      el('label', { for: 'world-brush', text: 'Brush' }), brush, brushText,
-      el('label', { for: 'world-size', text: 'Tile edge' }), edgeSelect),
+      el('label', { for: 'world-brush', text: say('world.brush') }), brush, brushText,
+      el('label', { for: 'world-size', text: say('world.edge') }), edgeSelect),
     legend, rebake)
   const title = el('h2')
   const description = el('p')
@@ -240,9 +255,9 @@ export async function showPanel (container, info, params, state) {
   const primary = el('button', { id: 'start', onclick: () => start().catch(fail) })
   const alert = el('div', { class: 'error-line', role: 'alert' })
   const result = el('section', { id: 'activity' })
-  const checks = fold('Steps & output', runSection)
-  const settingsFold = fold('Advanced settings', settingsSection)
-  const history = fold('Run history', runsSection)
+  const checks = fold(say('bake.steps_output'), runSection)
+  const settingsFold = fold(say('bake.advanced'), settingsSection)
+  const history = fold(say('bake.history'), runsSection)
   const options = el('div', { id: 'options' }, areaSection, checks, settingsFold, history)
   const intro = el('section', { id: 'intro' }, tabs, title, description, worldBox, summary, primary, alert)
   side.append(intro, result, options)
@@ -251,10 +266,10 @@ export async function showPanel (container, info, params, state) {
     view = factor ? bm.zoomAt(view, view.width / 2, view.height / 2, factor) : bm.worldView(view.width, view.height)
     drawMap()
   }
-  const focus = el('button', { text: 'Zoom to selection', onclick: () => grid.enabled ? fitGrid() : fitArea() })
+  const focus = el('button', { text: say('map.to_selection'), onclick: () => grid.enabled ? fitGrid() : fitArea() })
   const coords = el('span')
   mapBox.append(el('div', { class: 'map-top' }, focus, coords),
-    el('div', { class: 'map-zoom' }, ...[['+', 2, 'Zoom in'], ['−', 0.5, 'Zoom out'], ['◎', 0, 'Show world']].map(([text, factor, title]) =>
+    el('div', { class: 'map-zoom' }, ...[['+', 2, say('map.zoom_in')], ['−', 0.5, say('map.zoom_out')], ['◎', 0, say('map.world')]].map(([text, factor, title]) =>
       el('button', { title, 'aria-label': title, text, onclick: () => zoom(factor) }))))
 
   // ---------------------------------------------------------------- the address
@@ -310,7 +325,7 @@ export async function showPanel (container, info, params, state) {
     }
     lat.addEventListener('change', take)
     lon.addEventListener('change', take)
-    const paste = el('input', { id: 'point-paste', type: 'text', spellcheck: 'false', autocomplete: 'off', placeholder: '35.685, 139.753 · 35°41′06″N 139°45′11″E · a map link · geo:', disabled: !a.writable && !a.edited && Boolean(a.folder) })
+    const paste = el('input', { id: 'point-paste', type: 'text', spellcheck: 'false', autocomplete: 'off', placeholder: '35.685, 139.753', disabled: !a.writable && !a.edited && Boolean(a.folder) })
     const pasteError = el('div', { class: 'error-line', id: 'point-paste-error' })
     const read = () => {
       pasteError.textContent = ''
@@ -327,16 +342,16 @@ export async function showPanel (container, info, params, state) {
     paste.addEventListener('change', read)
     paste.addEventListener('keydown', e => { if (e.key === 'Enter') read() })
     const shown = a.point
-      ? el('div', { id: 'point-shown' }, el('span', { class: 'point-text', text: formatPoint(a.point) }), ' ', el('a', { href: checkLink(a.point), target: '_blank', rel: 'noopener noreferrer', text: 'check on openstreetmap.org ↗' }))
-      : el('div', { id: 'point-shown', class: 'note', text: 'No point yet: type it, paste it, or click the map.' })
+      ? el('div', { id: 'point-shown' }, el('span', { class: 'point-text', text: formatPoint(a.point) }), ' ', el('a', { href: checkLink(a.point), target: '_blank', rel: 'noopener noreferrer', text: `${say('point.check')} ↗` }))
+      : el('div', { id: 'point-shown', class: 'note', text: say('point.none') })
     return el('div', { class: 'block' },
       el('div', { class: 'row' },
-        el('label', { for: 'point-lat', text: 'Latitude' }), lat, el('span', { class: 'unit', text: '° (−90 to 90)' })),
+        el('label', { for: 'point-lat', text: say('point.latitude') }), lat, el('span', { class: 'unit', text: say('point.latitude.range') })),
       latError,
       el('div', { class: 'row' },
-        el('label', { for: 'point-lon', text: 'Longitude' }), lon, el('span', { class: 'unit', text: '° (−180 to 180)' })),
+        el('label', { for: 'point-lon', text: say('point.longitude') }), lon, el('span', { class: 'unit', text: say('point.longitude.range') })),
       lonError,
-      el('div', { class: 'row' }, el('label', { for: 'point-paste', text: 'Paste' }), paste, el('button', { type: 'button', onclick: read, text: 'Read' })),
+      el('div', { class: 'row' }, el('label', { for: 'point-paste', text: say('point.paste') }), paste, el('button', { type: 'button', onclick: read, text: say('point.read') }), el('span', { class: 'unit', text: say('point.paste.hint') })),
       pasteError,
       shown)
   }
@@ -356,7 +371,7 @@ export async function showPanel (container, info, params, state) {
     }
     const radios = ['rect', 'box', 'polygon'].map(kind => el('label', { class: 'choice' },
       el('input', { type: 'radio', name: 'outline-kind', value: kind, checked: o.kind === kind, disabled: locked, onchange: () => choose(kind) }),
-      { rect: ' rectangle', box: ' box', polygon: ' polygon' }[kind]))
+      ` ${say({ rect: 'area.rectangle', box: 'area.box', polygon: 'area.polygon' }[kind])}`))
     let body
     const error = el('div', { class: 'error-line' })
     const edited = () => {
@@ -370,7 +385,7 @@ export async function showPanel (container, info, params, state) {
         const W = Number(w.value)
         const H = Number(h.value)
         if (!(W > 0 && H > 0)) {
-          error.textContent = 'the width and the height are metres above 0'
+          error.textContent = say('area.error.size')
           return
         }
         o.size_m = [W, H]
@@ -378,22 +393,22 @@ export async function showPanel (container, info, params, state) {
       }
       w.addEventListener('change', take)
       h.addEventListener('change', take)
-      body = el('div', { class: 'row' }, el('label', { text: 'Size' }), w, ' × ', h, el('span', { class: 'unit', text: 'm around the point' }))
+      body = el('div', { class: 'row' }, el('label', { text: say('area.size.label') }), w, ' × ', h, el('span', { class: 'unit', text: say('area.size.unit') }))
     } else if (o.kind === 'box') {
-      const inputs = ['west', 'south', 'east', 'north'].map((n, k) => el('input', { type: 'text', title: n, placeholder: n, value: numberText(o.box[k]), disabled: locked, size: 9 }))
+      const inputs = ['west', 'south', 'east', 'north'].map(side => say(`area.${side}`)).map((n, k) => el('input', { type: 'text', title: n, placeholder: n, value: numberText(o.box[k]), disabled: locked, size: 9 }))
       const take = () => {
         const box = inputs.map(i => Number(i.value))
         if (!box.every(Number.isFinite) || !(box[0] < box[2] && box[1] < box[3])) {
-          error.textContent = 'a box is four numbers: west, south, east, north, west below east and south below north'
+          error.textContent = say('area.error.box')
           return
         }
         o.box = box
         edited()
       }
       inputs.forEach(i => i.addEventListener('change', take))
-      body = el('div', { class: 'row' }, el('label', { text: 'Box' }), ...inputs, el('span', { class: 'unit', text: '° W, S, E, N' }))
+      body = el('div', { class: 'row' }, el('label', { text: say('area.box.label') }), ...inputs, el('span', { class: 'unit', text: say('area.box.unit') }))
     } else {
-      const text = el('textarea', { id: 'outline-geojson', rows: 3, spellcheck: 'false', placeholder: 'Paste a GeoJSON polygon, or click its points on the map', disabled: locked })
+      const text = el('textarea', { id: 'outline-geojson', rows: 3, spellcheck: 'false', placeholder: say('area.geojson.hint'), disabled: locked })
       const take = () => {
         error.textContent = ''
         if (!text.value.trim()) return
@@ -410,19 +425,19 @@ export async function showPanel (container, info, params, state) {
       body = el('div', { class: 'block' },
         text,
         el('div', { class: 'row' },
-          el('label', { class: 'choice' }, el('input', { type: 'checkbox', checked: P.polygonClick, disabled: locked, onchange: e => { P.polygonClick = e.target.checked; renderArea(); drawMap() } }), ' click points on the map'),
-          el('button', { type: 'button', disabled: locked || !o.polygon.length, onclick: () => { o.polygon = []; edited() }, text: 'Clear' }),
-          el('span', { class: 'note', text: `${o.polygon.length} points; the point above is the anchor` })))
+          el('label', { class: 'choice' }, el('input', { type: 'checkbox', checked: P.polygonClick, disabled: locked, onchange: e => { P.polygonClick = e.target.checked; renderArea(); drawMap() } }), ` ${say('area.click_points')}`),
+          el('button', { type: 'button', disabled: locked || !o.polygon.length, onclick: () => { o.polygon = []; edited() }, text: say('area.clear') }),
+          el('span', { class: 'note', text: say('area.points', { count: o.polygon.length }) })))
     }
-    return el('div', { class: 'block' }, el('div', { class: 'row' }, el('label', { text: 'Outline' }), ...radios), body, error)
+    return el('div', { class: 'block' }, el('div', { class: 'row' }, el('label', { text: say('area.outline') }), ...radios), body, error)
   }
 
   function saveSection () {
     const a = P.area
     const writable = P.folders.filter(f => f.writable)
     const folderSelect = el('select', { id: 'save-folder' }, ...writable.map(f => el('option', { value: String(f.index), text: f.path, selected: a.folder === f.path })))
-    const key = el('input', { id: 'save-key', type: 'text', spellcheck: 'false', value: a.folder && a.writable && !a.copyOf ? a.key : '', placeholder: 'lisbon-centre', size: 16 })
-    const name = el('input', { id: 'save-name', type: 'text', value: a.name, placeholder: 'Lisbon, the centre', size: 22 })
+    const key = el('input', { id: 'save-key', type: 'text', spellcheck: 'false', value: a.folder && a.writable && !a.copyOf ? a.key : '', placeholder: say('area.key.example'), size: 16 })
+    const name = el('input', { id: 'save-name', type: 'text', value: a.name, placeholder: say('area.name.example'), size: 22 })
     const error = el('div', { class: 'error-line', id: 'save-error' })
     const save = async () => {
       error.textContent = ''
@@ -432,19 +447,19 @@ export async function showPanel (container, info, params, state) {
         const written = await api('PUT', `areas/${folderSelect.value}/${encodeURIComponent(key.value.trim())}`, file)
         P.areas = (await api('GET', 'areas')).areas
         P.area = areaFromEntry(written)
-        P.message = `saved ${folder.path}/${written.key}.toml`
+        P.message = say('area.was_saved', { file: `${folder.path}/${written.key}.toml` })
         changeArea('push')
       } catch (e) {
         if (!(e instanceof ApiError) && !(e instanceof AreaError)) throw e
         error.textContent = e.message
       }
     }
-    if (!writable.length) return el('div', { class: 'note', text: 'No area folder of this server is writable.' })
+    if (!writable.length) return el('div', { class: 'note', text: say('area.no_folder') })
     const locked = a.folder && !a.writable && !a.edited
     return el('div', { class: 'block' },
-      locked ? el('div', { class: 'note', id: 'read-only' }, `${a.folder}/ is read only: `, el('button', { type: 'button', id: 'copy-area', onclick: () => { a.edited = false; a.writable = true; a.copyOf = `${a.folder}/${a.key}`; renderArea() }, text: 'Copy as a new area' })) : null,
-      locked ? null : el('div', { class: 'row' }, el('label', { text: 'Save in' }), folderSelect, el('span', { text: '/' }), key, el('span', { text: '.toml' })),
-      locked ? null : el('div', { class: 'row' }, el('label', { for: 'save-name', text: 'Name' }), name, el('button', { type: 'button', id: 'save-area', onclick: save, text: a.folder && a.writable && !a.copyOf ? 'Save area' : 'Save as new area' })),
+      locked ? el('div', { class: 'note', id: 'read-only' }, `${say('area.folder_locked', { folder: a.folder })} `, el('button', { type: 'button', id: 'copy-area', onclick: () => { a.edited = false; a.writable = true; a.copyOf = `${a.folder}/${a.key}`; renderArea() }, text: say('area.copy') })) : null,
+      locked ? null : el('div', { class: 'row' }, el('label', { text: say('area.save_in') }), folderSelect, el('span', { text: '/' }), key, el('span', { text: '.toml' })),
+      locked ? null : el('div', { class: 'row' }, el('label', { for: 'save-name', text: say('area.name') }), name, el('button', { type: 'button', id: 'save-area', onclick: save, text: say(a.folder && a.writable && !a.copyOf ? 'area.save' : 'area.save_new') })),
       error,
       P.message ? el('div', { class: 'ok-line', text: P.message }) : null)
   }
@@ -453,9 +468,9 @@ export async function showPanel (container, info, params, state) {
     const a = P.area
     const expanded = Array.from(areaSection.children, section => section.open)
     const select = el('select', { id: 'area-choice' },
-      el('option', { value: '', text: '— a new area —', selected: !a.folder }),
-      ...P.folders.map(f => el('optgroup', { label: `${f.path}/${f.writable ? '' : ' (read only)'}` },
-        ...P.areas.filter(e => e.folder === f.path).map(e => el('option', { value: `${e.folder}/${e.key}`, text: `${e.key} — ${e.name || e.error || ''}`, selected: a.folder === e.folder && a.key === e.key && !a.copyOf })))))
+      el('option', { value: '', text: say('area.new.choice'), selected: !a.folder }),
+      ...P.folders.map(f => el('optgroup', { label: `${f.path}/${f.writable ? '' : ` ${say('area.read_only')}`}` },
+        ...P.areas.filter(e => e.folder === f.path).map(e => el('option', { value: `${e.folder}/${e.key}`, text: `${e.key} — ${e.name || (e.error ? refusalText(e.error) : '')}`, selected: a.folder === e.folder && a.key === e.key && !a.copyOf })))))
     select.addEventListener('change', () => {
       P.message = null
       if (!select.value) {
@@ -468,12 +483,14 @@ export async function showPanel (container, info, params, state) {
       P.fitNext = true
       changeArea('push')
     })
-    const title = a.folder ? `${a.folder}/${a.key}${a.edited ? ' (changed, not saved)' : ''}${a.copyOf ? ` (a copy of ${a.copyOf})` : ''}` : 'A new area'
+    let title = a.folder ? `${a.folder}/${a.key}` : say('area.new')
+    if (a.folder && a.edited) title = say('area.changed', { area: title })
+    if (a.folder && a.copyOf) title = say('area.copy_of', { area: title, source: a.copyOf })
     replace(areaSection,
-      fold('Coordinates & map link', pointSection(), expanded[0]),
-      fold('Size & outline', outlineSection(), expanded[1]),
-      fold('Saved areas', el('div', {},
-        el('div', { class: 'row' }, el('label', { for: 'area-choice', text: 'Area' }), select),
+      fold(say('area.coordinates'), pointSection(), expanded[0]),
+      fold(say('area.size'), outlineSection(), expanded[1]),
+      fold(say('area.saved'), el('div', {},
+        el('div', { class: 'row' }, el('label', { for: 'area-choice', text: say('area.area') }), select),
         el('div', { class: 'note', id: 'area-title', text: title }),
         saveSection()), expanded[2]))
     state.panel.area = { folder: a.folder, key: a.key, edited: a.edited, point: a.point, outline: a.outline }
@@ -483,7 +500,7 @@ export async function showPanel (container, info, params, state) {
   const areaRef = () => {
     const a = P.area
     if (a.folder && !a.edited && !a.copyOf) return { folder: a.folder, key: a.key }
-    return { folder: '', key: a.key && /^[a-z0-9][a-z0-9-]*$/.test(a.key) ? a.key : 'new-area', inline: areaFile(a, a.name || 'New area') }
+    return { folder: '', key: a.key && /^[a-z0-9][a-z0-9-]*$/.test(a.key) ? a.key : 'new-area', inline: areaFile(a, a.name || say('area.new.name')) }
   }
   const orderedSteps = () => P.info.steps.filter(s => P.steps.has(s))
   const runBody = ref => ({ areas: [ref], steps: orderedSteps(), baked_dir: P.bakedDir.trim(), ...P.form.request() })
@@ -509,7 +526,7 @@ export async function showPanel (container, info, params, state) {
     } catch (e) {
       if (!(e instanceof AreaError)) throw e
       P.check = null
-      P.checkError = { error: e.message, paths: [] }
+      P.checkError = { message: e.message, paths: [] }
       renderRun()
       drawMap()
       return
@@ -526,7 +543,7 @@ export async function showPanel (container, info, params, state) {
       if (!(e instanceof ApiError)) throw e
       if (revision !== P.revision) return
       P.check = null
-      P.checkError = { error: e.message, paths: e.paths }
+      P.checkError = { message: e.message, paths: e.paths }
     } finally {
       if (revision === P.revision) P.checking = false
     }
@@ -558,7 +575,7 @@ export async function showPanel (container, info, params, state) {
       }
     }
     const leftOut = f.may_be_left_out && f.kind !== 'number_table'
-      ? el('label', { class: 'choice left-out' }, el('input', { type: 'checkbox', checked: !v.given, onchange: e => change(() => { if (e.target.checked) P.form.leaveOut(path); else P.form.set(path, v.value === null || v.value === undefined ? defaultFor(f) : v.value) })() }), f.kind === 'names' ? (f.when_left_out === null ? ' every class' : ' none') : ' left out')
+      ? el('label', { class: 'choice left-out' }, el('input', { type: 'checkbox', checked: !v.given, onchange: e => change(() => { if (e.target.checked) P.form.leaveOut(path); else P.form.set(path, v.value === null || v.value === undefined ? defaultFor(f) : v.value) })() }), ` ${say(f.kind === 'names' ? (f.when_left_out === null ? 'form.every_class' : 'form.none') : 'form.left_out')}`)
       : null
     let control
     const disabled = !v.given && f.kind !== 'number_table'
@@ -589,16 +606,16 @@ export async function showPanel (container, info, params, state) {
         const rows = v.rows.map(r => el('div', { class: `table-row mark-${r.mark || 'none'}` },
           el('span', { class: 'row-name', text: r.name }),
           el('input', { type: 'text', size: 7, value: numberText(r.value), onchange: e => change(() => P.form.setRow(path, r.name, parseValue({ ...f, kind: 'number' }, e.target.value)))() }),
-          el('button', { type: 'button', class: 'small', title: `remove ${r.name}`, onclick: change(() => P.form.removeRow(path, r.name)), text: '−' })))
-        const name = el('input', { type: 'text', size: 10, placeholder: 'name', class: 'new-row-name' })
-        const value = el('input', { type: 'text', size: 7, placeholder: f.unit || 'value', class: 'new-row-value' })
+          el('button', { type: 'button', class: 'small', title: say('form.remove_row', { name: r.name }), onclick: change(() => P.form.removeRow(path, r.name)), text: '−' })))
+        const name = el('input', { type: 'text', size: 10, placeholder: say('form.name'), class: 'new-row-name' })
+        const value = el('input', { type: 'text', size: 7, placeholder: unitText(f.unit) || say('form.value'), class: 'new-row-value' })
         const add = change(() => {
-          if (!name.value.trim()) throw new FormError('a row needs a name')
+          if (!name.value.trim()) throw new FormError(say('form.error.row_needs_name'))
           P.form.setRow(path, name.value.trim(), parseValue({ ...f, kind: 'number' }, value.value))
         })
         control = el('div', { class: 'table' }, ...rows,
-          v.removed.length ? el('div', { class: 'note', text: `removed: ${v.removed.join(', ')}` }) : null,
-          el('div', { class: 'table-row' }, name, value, el('button', { type: 'button', class: 'small add-row', onclick: add, text: 'add' })))
+          v.removed.length ? el('div', { class: 'note', text: say('form.removed', { names: v.removed.join(', ') }) }) : null,
+          el('div', { class: 'table-row' }, name, value, el('button', { type: 'button', class: 'small add-row', onclick: add, text: say('form.add') })))
         break
       }
       case 'providers': {
@@ -647,15 +664,15 @@ export async function showPanel (container, info, params, state) {
   function fieldRow (path, refusal) {
     const { control, leftOut, view, field } = fieldControl(path)
     const name = path.split('.').slice(2).join('.') || path.split('.')[1]
-    const mark = view.mark ? el('span', { class: `mark mark-${view.mark}`, text: view.mark === 'own' ? 'changed' : `preset ${P.form.preset ? P.form.preset.name : ''}` }) : null
-    const reset = view.source === 'own' ? el('button', { type: 'button', class: 'small reset', title: 'back to the shipped value with the preset\'s change', onclick: () => { P.form.resetPath(path); afterForm(path) }, text: '↺' }) : null
-    const rules = P.form.rulesOf(path).map(r => el('div', { class: 'rule', text: `rule: ${r.text} (${r.paths.join(', ')})` }))
+    const mark = view.mark ? el('span', { class: `mark mark-${view.mark}`, text: view.mark === 'own' ? say('form.mark.own') : say('form.mark.preset_name', { name: P.form.preset ? P.form.preset.name : '' }) }) : null
+    const reset = view.source === 'own' ? el('button', { type: 'button', class: 'small reset', title: say('form.reset'), onclick: () => { P.form.resetPath(path); afterForm(path) }, text: '↺' }) : null
+    const rules = P.form.rulesOf(path).map(r => el('div', { class: 'rule', text: `${say('form.rule', { rule: helpText(`rule.${r.paths.join('+')}`, r.text) })} (${r.paths.join(', ')})` }))
     const error = refusal.get(path) || errors.get(path)
     return el('div', { class: `field mark-${view.mark || 'none'}${error ? ' refused' : ''}`, id: `field-${path}`, 'data-path': path },
       el('div', { class: 'field-head' }, el('span', { class: 'field-name', text: name }), mark, reset, leftOut,
-        el('span', { class: 'unit', text: [field.unit, bounds(field)].filter(Boolean).join(' · ') })),
+        el('span', { class: 'unit', text: [unitText(field.unit), bounds(field)].filter(Boolean).join(' · ') })),
       control,
-      el('div', { class: 'help', text: field.help }),
+      el('div', { class: 'help', text: helpText(`help.${path}`, field.help) }),
       ...(path === 'terrain.grid.cell_m' ? spacingRows(view.value) : []),
       ...rules,
       error ? el('div', { class: 'error-line', text: error }) : null)
@@ -670,12 +687,12 @@ export async function showPanel (container, info, params, state) {
     if (!advice.length) return []
     const finer = finerAreas(advice)
     const rows = advice.map(a => {
-      if (a.none) return el('div', { class: 'note spacing-advice', 'data-area': a.key, text: `${a.name}: no recommended spacing: ${a.reason}` })
-      const take = cell === a.spacing ? null : el('button', { type: 'button', class: 'small take-spacing', onclick: () => { P.form.set('terrain.grid.cell_m', a.spacing); afterForm('terrain.grid.cell_m') }, text: `take ${a.spacing} m` })
+      if (a.none) return el('div', { class: 'note spacing-advice', 'data-area': a.key, text: say('spacing.none', { area: a.name, reason: a.reason }) })
+      const take = cell === a.spacing ? null : el('button', { type: 'button', class: 'small take-spacing', onclick: () => { P.form.set('terrain.grid.cell_m', a.spacing); afterForm('terrain.grid.cell_m') }, text: say('spacing.take', { spacing: a.spacing }) })
       return el('div', { class: `${a.finer ? 'warning-line' : 'note'} spacing-advice`, 'data-area': a.key },
-        `${a.name}: recommended ${a.spacing} m from ${a.source} (${a.resolution} m)${a.finer ? `; ${cell} m is finer than this data` : ''} `, take)
+        `${say('spacing.recommended', { area: a.name, spacing: a.spacing, source: a.source, resolution: a.resolution })}${a.finer ? `; ${say('spacing.finer', { cell })}` : ''} `, take)
     })
-    if (finer.length) rows.unshift(el('div', { class: 'warning-line', id: 'spacing-finer', text: `finer than the data of ${finer.map(a => `${a.name} (${a.source}, ${a.resolution} m)`).join(', ')}; the run can still start` }))
+    if (finer.length) rows.unshift(el('div', { class: 'warning-line', id: 'spacing-finer', text: say('spacing.finer_areas', { areas: finer.map(a => `${a.name} (${a.source}, ${say('unit.m', { n: a.resolution })})`).join(', ') }) }))
     return rows
   }
 
@@ -688,17 +705,17 @@ export async function showPanel (container, info, params, state) {
     } else if (option.kind === 'names') {
       const chosen = new Set(v.value || [])
       control = el('div', { class: 'names' },
-        el('label', { class: 'choice' }, el('input', { type: 'checkbox', checked: v.value === null, onchange: e => set(e.target.checked ? null : [...option.choices]) }), ' every one'),
+        el('label', { class: 'choice' }, el('input', { type: 'checkbox', checked: v.value === null, onchange: e => set(e.target.checked ? null : [...option.choices]) }), ` ${say('form.every_one')}`),
         ...option.choices.map(c => el('label', { class: 'choice' }, el('input', { type: 'checkbox', disabled: v.value === null, checked: v.value === null || chosen.has(c), onchange: e => { const n = new Set(chosen); if (e.target.checked) n.add(c); else n.delete(c); set(option.choices.filter(x => n.has(x))) } }), ` ${c}`)))
     } else {
-      const input = el('input', { type: 'text', size: option.kind === 'text' ? 30 : 8, value: v.value === null ? '' : String(v.value), placeholder: option.may_be_none ? 'none' : '' })
+      const input = el('input', { type: 'text', size: option.kind === 'text' ? 30 : 8, value: v.value === null ? '' : String(v.value), placeholder: option.may_be_none ? say('form.none') : '' })
       input.addEventListener('change', () => {
         const t = input.value.trim()
         if (t === '' && option.may_be_none) return set(null)
         if (option.kind === 'text') return set(t)
         const n = Number(t)
         if (!Number.isFinite(n) || (option.kind === 'whole' && !Number.isInteger(n))) {
-          errors.set(`options.${command}.${option.name}`, `${option.flag}: "${t}" is not a ${option.kind === 'whole' ? 'whole number' : 'number'}`)
+          errors.set(`options.${command}.${option.name}`, say(option.kind === 'whole' ? 'form.error.whole' : 'form.error.number', { setting: option.flag, given: t }))
           renderSettings()
           return
         }
@@ -707,20 +724,20 @@ export async function showPanel (container, info, params, state) {
       })
       control = input
     }
-    const mark = v.mark ? el('span', { class: `mark mark-${v.mark}`, text: v.mark === 'own' ? 'changed' : 'preset' }) : null
+    const mark = v.mark ? el('span', { class: `mark mark-${v.mark}`, text: say(`form.mark.${v.mark}`) }) : null
     const reset = v.source === 'own' ? el('button', { type: 'button', class: 'small reset', onclick: () => { P.form.resetOption(command, option.name); renderSettings(); scheduleCheck() }, text: '↺' }) : null
     const error = errors.get(`options.${command}.${option.name}`)
     return el('div', { class: `field mark-${v.mark || 'none'}`, id: `option-${command}-${option.name}` },
       el('div', { class: 'field-head' }, el('span', { class: 'field-name', text: option.flag }), mark, reset, el('span', { class: 'unit', text: option.minimum !== null && option.minimum !== undefined ? `≥ ${option.minimum}` : '' })),
       control,
-      el('div', { class: 'help', text: option.help }),
+      el('div', { class: 'help', text: helpText(`help.option.${command}.${option.name}`, option.help) }),
       error ? el('div', { class: 'error-line', text: error }) : null)
   }
 
   function presetBlock () {
     const select = el('select', { id: 'preset-choice' },
-      el('option', { value: '', text: '— none —', selected: !P.form.preset }),
-      ...P.presets.map(p => el('option', { value: p.name, text: p.error ? `${p.name} (refused: ${p.error})` : p.name, selected: P.form.preset && P.form.preset.name === p.name, disabled: Boolean(p.error) })))
+      el('option', { value: '', text: say('form.preset.none'), selected: !P.form.preset }),
+      ...P.presets.map(p => el('option', { value: p.name, text: p.error ? say('form.preset.refused', { name: p.name, reason: refusalText(p.error) }) : p.name, selected: P.form.preset && P.form.preset.name === p.name, disabled: Boolean(p.error) })))
     select.addEventListener('change', () => {
       const preset = P.presets.find(p => p.name === select.value) || null
       P.form.applyPreset(preset)
@@ -729,7 +746,7 @@ export async function showPanel (container, info, params, state) {
       P.confirmed = false
       scheduleCheck()
     })
-    const name = el('input', { id: 'preset-name', type: 'text', size: 14, placeholder: 'name', spellcheck: 'false' })
+    const name = el('input', { id: 'preset-name', type: 'text', size: 14, placeholder: say('form.name'), spellcheck: 'false' })
     const error = el('div', { class: 'error-line', id: 'preset-error' })
     const save = async () => {
       error.textContent = ''
@@ -761,10 +778,10 @@ export async function showPanel (container, info, params, state) {
       }
     }
     const removing = el('span', { class: 'confirm' })
-    const askRemove = () => replace(removing, `remove ${P.form.preset.name}? `, el('button', { type: 'button', id: 'preset-remove-yes', onclick: remove, text: 'Yes, remove' }), el('button', { type: 'button', onclick: () => replace(removing), text: 'No' }))
+    const askRemove = () => replace(removing, `${say('form.preset.remove.ask', { name: P.form.preset.name })} `, el('button', { type: 'button', id: 'preset-remove-yes', onclick: remove, text: say('form.preset.remove.yes') }), el('button', { type: 'button', onclick: () => replace(removing), text: say('form.no') }))
     return el('div', { class: 'block' },
-      el('div', { class: 'row' }, el('label', { for: 'preset-choice', text: 'Preset' }), select, P.form.preset ? el('button', { type: 'button', id: 'preset-remove', onclick: askRemove, text: 'Remove' }) : null, removing),
-      el('div', { class: 'row' }, el('label', { for: 'preset-name', text: 'Save as' }), name, el('button', { type: 'button', id: 'preset-save', onclick: save, text: 'Save preset' }), el('span', { class: 'note', text: 'the preset\'s changes with the form\'s on top' })),
+      el('div', { class: 'row' }, el('label', { for: 'preset-choice', text: say('form.preset') }), select, P.form.preset ? el('button', { type: 'button', id: 'preset-remove', onclick: askRemove, text: say('form.preset.remove') }) : null, removing),
+      el('div', { class: 'row' }, el('label', { for: 'preset-name', text: say('form.save_as') }), name, el('button', { type: 'button', id: 'preset-save', onclick: save, text: say('form.save_preset') }), el('span', { class: 'note', text: say('form.save_preset.hint') })),
       error)
   }
 
@@ -774,10 +791,10 @@ export async function showPanel (container, info, params, state) {
     const changedList = changed.length
       ? el('ul', { id: 'changed-list' }, ...changed.map(p => {
           const v = P.form.view(p)
-          const value = v.given ? JSON.stringify(v.value) : 'left out'
-          return el('li', {}, el('a', { href: `#field-${p}`, onclick: e => { e.preventDefault(); openGroups.add(p.split('.').slice(0, 2).join('.')); renderSettings(); document.getElementById(`field-${p}`)?.scrollIntoView({ block: 'center' }) }, text: p }), ` = ${value.length > 60 ? value.slice(0, 57) + '…' : value}`, v.mark ? el('span', { class: `mark mark-${v.mark}`, text: v.mark === 'own' ? 'changed' : 'preset' }) : null)
+          const value = v.given ? JSON.stringify(v.value) : say('form.left_out')
+          return el('li', {}, el('a', { href: `#field-${p}`, onclick: e => { e.preventDefault(); openGroups.add(p.split('.').slice(0, 2).join('.')); renderSettings(); document.getElementById(`field-${p}`)?.scrollIntoView({ block: 'center' }) }, text: p }), ` = ${value.length > 60 ? value.slice(0, 57) + '…' : value}`, v.mark ? el('span', { class: `mark mark-${v.mark}`, text: say(`form.mark.${v.mark}`) }) : null)
         }))
-      : el('div', { class: 'note', text: 'Every value as shipped' + (P.form.preset ? ` with the preset ${P.form.preset.name}` : '') + '.' })
+      : el('div', { class: 'note', text: P.form.preset ? say('form.as_preset', { name: P.form.preset.name }) : say('form.as_shipped') })
     const groups = []
     let file = null
     for (const g of P.form.groups()) {
@@ -790,8 +807,8 @@ export async function showPanel (container, info, params, state) {
       const refused = g.paths.some(p => refusal.has(p))
       const open = openGroups.has(g.key) || refused
       const details = el('details', { class: 'group', open, 'data-group': g.key },
-        el('summary', {}, `[${g.table}]`, marked ? el('span', { class: 'mark mark-own', text: `${marked} marked` }) : null, refused ? el('span', { class: 'mark refused-mark', text: 'refused' }) : null,
-          g.paths.some(p => P.form.view(p).source === 'own') ? el('button', { type: 'button', class: 'small reset', onclick: e => { e.preventDefault(); P.form.resetTable(g.key); afterForm(g.key) }, text: 'reset table' }) : null),
+        el('summary', {}, `[${g.table}]`, marked ? el('span', { class: 'mark mark-own', text: say('form.marked', { count: marked }) }) : null, refused ? el('span', { class: 'mark refused-mark', text: say('form.refused') }) : null,
+          g.paths.some(p => P.form.view(p).source === 'own') ? el('button', { type: 'button', class: 'small reset', onclick: e => { e.preventDefault(); P.form.resetTable(g.key); afterForm(g.key) }, text: say('form.reset_table') }) : null),
         ...(open ? g.paths.filter(p => !grid.enabled || !['bake.tiles.mode', 'bake.tiles.size_m'].includes(p)).map(p => fieldRow(p, refusal)) : []))
       details.addEventListener('toggle', () => {
         if (details.open === openGroups.has(g.key)) return
@@ -817,74 +834,68 @@ export async function showPanel (container, info, params, state) {
       return details
     })
     replace(settingsSection,
-      el('h2', { text: 'Settings' }),
+      el('h2', { text: say('form.title') }),
       presetBlock(),
-      el('div', { class: 'row' }, el('strong', { text: 'Changed' }), el('button', { type: 'button', id: 'reset-all', class: 'small', onclick: () => { P.form.resetAll(); errors.clear(); afterForm('') }, text: 'reset all' })),
+      el('div', { class: 'row' }, el('strong', { text: say('form.changed') }), el('button', { type: 'button', id: 'reset-all', class: 'small', onclick: () => { P.form.resetAll(); errors.clear(); afterForm('') }, text: say('form.reset_all') })),
       changedList,
       ...groups,
-      el('h3', { text: 'Options of the commands' }),
+      el('h3', { text: say('form.options') }),
       ...options)
     state.panel.request = P.form.request()
   }
 
   // ---------------------------------------------------------------- the run
   function checkView () {
-    if (P.checking) return el('div', { class: 'note', text: 'checking…' })
-    if (P.checkError) return el('div', { class: 'error-line', id: 'check-error', text: `refused: ${P.checkError.error}${P.checkError.paths.length ? ` (${P.checkError.paths.join(', ')})` : ''}` })
-    if (!P.check) return el('div', { class: 'note', text: 'Not checked yet.' })
+    if (P.checking) return el('div', { class: 'note', text: say('check.checking') })
+    if (P.checkError) return el('div', { class: 'error-line', id: 'check-error', text: `${say('check.refused', { reason: P.checkError.message })}${P.checkError.paths.length ? ` (${P.checkError.paths.join(', ')})` : ''}` })
+    if (!P.check) return el('div', { class: 'note', text: say('check.not_yet') })
     const a = P.check.area
+    const figures = [say('unit.km2', { n: number(a.km2, { digits: 1, grouped: true }) }), say('check.tiles', { count: a.tiles }), say('check.chunks', { count: a.chunks })]
     const lines = [
-      el('div', { id: 'check-figures', text: `${a.name}: ${a.km2.toFixed(1)} km², ${a.tiles} tile${a.tiles === 1 ? '' : 's'} in ${a.chunks} chunk${a.chunks === 1 ? '' : 's'}` }),
-      el('div', { class: 'warning-line', text: a.warning })
+      el('div', { id: 'check-figures', text: `${a.name}: ${figures.join(' · ')}` }),
+      ...expectedText(a.expected).map(text => el('div', { class: 'warning-line', text }))
     ]
-    if (a.extras_warning) lines.unshift(el('div', { class: 'warning-line', id: 'extras-warning', text: a.extras_warning }))
-    const fetch = a.fetch
+    if (a.extras_lost) lines.unshift(el('div', { class: 'warning-line', id: 'extras-warning', text: say('check.extras_lost') }))
+    const note = (key, values) => el('div', { class: 'note', text: say(key, values) })
+    const warning = (key, values) => el('div', { class: 'warning-line', text: say(key, values) })
+    const force = (step, id = null) => el('label', { class: 'choice' }, el('input', { type: 'checkbox', id, checked: P.form.optionView(step, 'force').value, onchange: e => { P.form.setOption(step, 'force', e.target.checked); renderSettings(); renderRun() } }), ` ${say('check.force')}`)
+    const { fetch } = a
     if (P.steps.has('fetch')) {
-      const force = P.form.optionView('fetch', 'force').value
-      if (!fetch) lines.push(el('div', { class: 'note', text: 'fetch: nothing fetched yet; the fetch step fetches it' }))
-      else if (fetch.covers) lines.push(el('div', { class: 'note', text: `fetch: ${fetch.release} covers the area (${fetch.folder})` }))
-      else {
-        lines.push(el('div', { class: 'warning-line', id: 'fetch-not-covering' }, `fetch: the newest fetch (${fetch.release}) does not cover the area; the fetch step stops unless forced `,
-          el('label', { class: 'choice' }, el('input', { type: 'checkbox', id: 'force-fetch', checked: force, onchange: e => { P.form.setOption('fetch', 'force', e.target.checked); renderSettings(); renderRun() } }), ' force')))
-      }
+      if (!fetch) lines.push(note('check.fetch.none'))
+      else if (fetch.covers) lines.push(note('check.fetch.covers', { release: fetch.release, folder: fetch.folder }))
+      else lines.push(el('div', { class: 'warning-line', id: 'fetch-not-covering' }, `${say('check.fetch.not_covering', { release: fetch.release })} `, force('fetch', 'force-fetch')))
     } else if (fetch && !fetch.covers) {
-      lines.push(el('div', { class: 'warning-line', text: `the newest fetch (${fetch.release}) does not cover the area; add the fetch step with force` }))
+      lines.push(warning('check.fetch.add_force', { release: fetch.release }))
     } else if (!fetch) {
-      lines.push(el('div', { class: 'warning-line', text: 'nothing fetched yet: add the fetch step' }))
+      lines.push(warning('check.fetch.add'))
     }
     const terrain = a.terrain_fetch
     if (P.steps.has('fetch-terrain') || P.steps.has('bake-terrain')) {
-      if (!terrain) lines.push(el('div', { class: 'note', text: 'terrain: nothing fetched yet; the first terrain fetch gives a recommended spacing' }))
-      else if (terrain.error) lines.push(el('div', { class: 'warning-line', text: `terrain: ${terrain.error}` }))
+      const again = P.steps.has('fetch-terrain')
+      if (!terrain) lines.push(note('check.terrain.none'))
+      else if (terrain.error) lines.push(warning('check.terrain.error', { reason: refusalText(terrain.error) }))
       else {
-        const force = P.form.optionView('fetch-terrain', 'force').value
-        const not = P.steps.has('fetch-terrain') ? 'does not cover the area; the fetch-terrain step fetches it again' : 'does not cover the area by its manifest; add the fetch-terrain step'
-        lines.push(el('div', { class: terrain.covers ? 'note' : 'warning-line', id: 'terrain-fetch' }, `terrain: fetch of ${terrain.date} ${terrain.covers ? 'covers the area' : not}`,
-          P.steps.has('fetch-terrain') ? el('label', { class: 'choice' }, el('input', { type: 'checkbox', checked: force, onchange: e => { P.form.setOption('fetch-terrain', 'force', e.target.checked); renderSettings(); renderRun() } }), ' force') : null))
+        lines.push(el('div', { class: terrain.covers ? 'note' : 'warning-line', id: 'terrain-fetch' }, `${say(`check.terrain.${terrain.covers ? 'covers' : again ? 'again' : 'add'}`, { date: terrain.date })} `, again ? force('fetch-terrain') : null))
         const zoom = zoomNote(terrain)
         if (zoom) {
-          lines.push(el('div', { class: zoom.differs ? 'warning-line' : 'note', id: 'terrain-zoom', text: `terrain: the run would fetch ${zoom.text}` }))
-          if (zoom.needsForce) {
-            const forced = P.form.optionView('fetch-terrain', 'force').value
-            lines.push(el('div', { class: 'warning-line', id: 'terrain-needs-force' }, `terrain: ${zoom.forceText} `,
-              P.steps.has('fetch-terrain') ? el('label', { class: 'choice' }, el('input', { type: 'checkbox', id: 'force-terrain-zoom', checked: forced, onchange: e => { P.form.setOption('fetch-terrain', 'force', e.target.checked); renderSettings(); renderRun() } }), ' force') : ' (add the fetch-terrain step)'))
-          }
+          lines.push(el('div', { class: zoom.differs ? 'warning-line' : 'note', id: 'terrain-zoom', text: zoom.text }))
+          if (zoom.needsForce) lines.push(el('div', { class: 'warning-line', id: 'terrain-needs-force' }, `${zoom.forceText} `, again ? force('fetch-terrain', 'force-terrain-zoom') : say('check.zoom.add')))
         }
-        if (terrain.uncredited_sources && terrain.uncredited_sources.length) lines.push(el('div', { class: 'note', id: 'listed-sources', text: `elevation sources not in the table of credits, credited from the provider's listing: ${terrain.uncredited_sources.join(', ')}` }))
+        if (terrain.uncredited_sources && terrain.uncredited_sources.length) lines.push(el('div', { class: 'note', id: 'listed-sources', text: say('check.listed_sources', { sources: terrain.uncredited_sources.join(', ') }) }))
       }
     }
     if (a.replaces.length) {
-      lines.push(el('div', { class: 'warning-line', id: 'replaces' }, 'the run replaces: ', a.replaces.join(', ')))
-      lines.push(el('label', { class: 'choice', id: 'confirm-replace' }, el('input', { type: 'checkbox', checked: P.confirmed, onchange: e => { P.confirmed = e.target.checked; renderRun() } }), ' replace them'))
+      lines.push(el('div', { class: 'warning-line', id: 'replaces', text: say('check.replaces', { files: a.replaces.join(', ') }) }))
+      lines.push(el('label', { class: 'choice', id: 'confirm-replace' }, el('input', { type: 'checkbox', checked: P.confirmed, onchange: e => { P.confirmed = e.target.checked; renderRun() } }), ` ${say('check.replaces.yes')}`))
     }
     return el('div', { class: 'block', id: 'check-result' }, ...lines)
   }
 
   function canStart () {
-    if (P.submitting || (P.run && !FINISHED.has(P.run.state))) return { ok: false, why: 'Run in progress' }
+    if (P.submitting || (P.run && !FINISHED.has(P.run.state))) return { ok: false, why: say('bake.in_progress') }
     if (errors.size) return { ok: false, why: [...errors.values()][0] }
     if (grid.enabled) return { ok: (grid.mask.count > 0 || grid.selection.size > 0) && !grid.error, why: grid.error || '' }
-    if (!orderedSteps().length) return { ok: false, why: 'Choose at least one step.' }
+    if (!orderedSteps().length) return { ok: false, why: say('bake.choose_step') }
     try { areaRef() } catch (e) { return { ok: false, why: e.message } }
     return { ok: true, why: '' }
   }
@@ -908,25 +919,25 @@ export async function showPanel (container, info, params, state) {
     const ready = P.check && !P.stale && !P.checking && P.check.area
     const area = P.area
     const size = area.outline.size_m
-    primary.textContent = P.submitting ? 'Preparing…' : P.run && !FINISHED.has(P.run.state) ? 'Run in progress'
-      : world ? grid.mask.count ? 'Bake selected region' : (count ? `${existing ? 'Rebake' : 'Bake'} ${count} tile${count === 1 ? '' : 's'}` : 'Bake tiles') : 'Bake area'
-    title.textContent = world ? 'Bake world tiles' : 'Bake an area'
-    description.textContent = world ? 'Drag to paint or erase. Right-drag to pan. Zoom with the wheel for individual tiles.' : 'Click the map or enter coordinates below.'
+    primary.textContent = P.submitting ? say('bake.preparing') : P.run && !FINISHED.has(P.run.state) ? say('bake.in_progress')
+      : !world ? say('bake.start.area') : grid.mask.count ? say('bake.start.region') : count ? say(existing ? 'bake.start.again' : 'bake.start.tiles', { count }) : say('bake.start.none')
+    title.textContent = say(world ? 'bake.title.world' : 'bake.title.area')
+    description.textContent = say(world ? 'bake.about.world' : 'bake.about.area')
     focus.hidden = world ? !(count || P.run?.request.world?.length) : !P.area.point && !ready
     if (world) {
       const { published, damaged } = coverage(grid.cells, gridStages())
       const edits = [count && '+' + count, grid.omit.size && '−' + grid.omit.size].filter(Boolean).join(' / ')
-      const selectedArea = '≈ ' + Math.round(grid.mask.area).toLocaleString() + ' km²' + (edits ? '  ·  ' + edits + ' tiles' : '')
-      replace(summary, el('strong', { text: grid.mask.count ? selectedArea : `${count} selected${existing ? ' · ' + existing + ' to replace' : ''}` }),
-        el('span', { text: grid.message || (grid.zoom ? 'Overview · 0.25° cells' : `${published} baked in view${damaged ? ' · ' + damaged + ' damaged (!)' : ''}`) }))
+      const selectedArea = `≈ ${say('unit.km2', { n: number(Math.round(grid.mask.area), { grouped: true }) })}${edits ? `  ·  ${say('world.edits', { edits })}` : ''}`
+      replace(summary, el('strong', { text: grid.mask.count ? selectedArea : [say('world.count', { count }), existing && say('world.to_replace', { count: existing })].filter(Boolean).join(' · ') }),
+        el('span', { text: grid.message || (grid.zoom ? say('world.overview') : [say('world.in_view', { count: published }), damaged && say('world.damaged', { count: damaged })].filter(Boolean).join(' · ')) }))
     } else {
-      const dimensions = size ? size.map(n => n / 1000).join(' × ') + ' km' : area.outline.kind
-      replace(summary, el('strong', { text: area.point ? formatPoint(area.point) : ready?.name || 'Choose a location' }),
-        el('span', { text: [dimensions, ready ? ready.tiles + ' tiles' : '', orderedSteps().length + ' steps'].filter(Boolean).join('  ·  ') }))
+      const dimensions = size ? say('unit.km', { n: size.map(n => number(n / 1000)).join(' × ') }) : say(`area.${area.outline.kind}`)
+      replace(summary, el('strong', { text: area.point ? formatPoint(area.point) : ready?.name || say('bake.choose_place') }),
+        el('span', { text: [dimensions, ready ? say('check.tiles', { count: ready.tiles }) : '', say('bake.steps', { count: orderedSteps().length })].filter(Boolean).join('  ·  ') }))
     }
     const refusal = !world && !P.stale && !P.checking && (area.point || area.outline.kind === 'box') && P.checkError
-    alert.textContent = P.problem || grid.error && world || (refusal && refusal.error) || (errors.size || !world && !orderedSteps().length ? go.why : '')
-    for (const button of tools.children) button.setAttribute('aria-pressed', String(button.textContent === grid.tool))
+    alert.textContent = P.problem || grid.error && world || (refusal && refusal.message) || (errors.size || !world && !orderedSteps().length ? go.why : '')
+    for (const button of tools.children) button.setAttribute('aria-pressed', String(button.dataset.tool === grid.tool))
     canvas.style.cursor = world && grid.tool === 'Pan' ? 'grab' : 'crosshair'
   }
 
@@ -943,14 +954,14 @@ export async function showPanel (container, info, params, state) {
       if (grid.enabled) {
         const replace = [...grid.selection.values()].filter(c => c.exists).length
         const region = regional(grid)
-        if (region && !window.confirm(`Start a regional bake? ${summary.firstChild.textContent}. Large selections may need substantial time, downloads and disk space. ${grid.again ? 'Replace all selected tiles.' : 'Reuse matching tiles and replace outdated tiles.'}`)) return
-        if (!region && replace && !window.confirm(`Replace ${replace} existing city tile(s) in this selection?`)) return
+        if (region && !window.confirm(`${say('world.start.ask', { selection: summary.firstChild.textContent })} ${say(grid.again ? 'world.start.replace_all' : 'world.start.reuse')}`)) return
+        if (!region && replace && !window.confirm(say('world.replace.ask', { count: replace }))) return
         body = worldRequest(grid, P.form, P.bakedDir, region || replace > 0)
       } else {
         const invalid = [...areaSection.querySelectorAll('.error-line')].find(n => n.textContent)
         if (invalid) throw new AreaError(invalid.textContent)
         const ref = quickArea(P.area, P.folders, Date.now().toString(36) + '-' + crypto.randomUUID().slice(0, 8))
-        if (ref.inline && P.areas.some(a => a.key === ref.key)) throw new AreaError('Area key is in use. Try again.')
+        if (ref.inline && P.areas.some(a => a.key === ref.key)) throw new AreaError(say('area.error.key'))
         body = runBody({ folder: ref.folder, key: ref.key })
         const check = await api('POST', 'check', { ...body, areas: [ref.inline ? { key: ref.key, inline: ref.inline } : body.areas[0]] })
         const { replaces } = check.areas[0]
@@ -970,9 +981,9 @@ export async function showPanel (container, info, params, state) {
       P.confirmed = false
       await showRun(run.run, run)
     } catch (e) {
-      P.problem = e.message
+      P.problem = toldBy(e)
       if (e.paths?.length) {
-        P.checkError = { error: e.message, paths: e.paths }
+        P.checkError = { message: e.message, paths: e.paths }
         settingsFold.open = true
         renderSettings()
       }
@@ -985,9 +996,9 @@ export async function showPanel (container, info, params, state) {
   }
 
   function regionStatus (p) {
-    if (!p) return el('div', { class: 'progress', text: 'Preparing selection…' })
+    if (!p) return el('div', { class: 'progress', text: say('run.preparing') })
     return el('div', { class: 'progress' },
-      `${p.finished} of ${p.bands} regions · ${p.phase} · ${p.done} tiles`,
+      [say('run.regions', { finished: p.finished, count: p.bands }), hasWords(`run.phase.${p.phase}`) ? say(`run.phase.${p.phase}`) : p.phase, say('check.tiles', { count: p.done })].join(' · '),
       el('progress', { max: p.bands, value: p.finished }))
   }
 
@@ -995,14 +1006,14 @@ export async function showPanel (container, info, params, state) {
     const run = P.run
     if (!run) return null
     const stepRows = run.steps.map(s => el('tr', { class: `state-${s.state}` },
-      el('td', { text: s.step }), el('td', { text: s.tile ? s.tile.join(' / ') : run.request.world ? 'Selection' : s.area || '' }), el('td', { text: s.state }),
-      el('td', { class: 'num', text: s.seconds === null || s.seconds === undefined ? '' : `${s.seconds} s` }),
+      el('td', { text: s.step }), el('td', { text: s.tile ? s.tile.join(' / ') : run.request.world ? say('run.selection') : s.area || '' }), el('td', { text: stateText(s.state) }),
+      el('td', { class: 'num', text: s.seconds === null || s.seconds === undefined ? '' : say('unit.s', { n: s.seconds }) }),
       el('td', { class: 'num', text: s.exit_code === null || s.exit_code === undefined ? '' : String(s.exit_code) })))
     const ended = endedIn(run)
     const stop = !FINISHED.has(run.state)
       ? (P.stopAsked
-          ? el('span', { class: 'confirm', id: 'stop-confirm' }, 'stop the run? ', el('button', { type: 'button', id: 'stop-yes', onclick: () => stopRun().catch(fail), text: 'Yes, stop' }), el('button', { type: 'button', onclick: () => { P.stopAsked = false; renderRun() }, text: 'No' }))
-          : el('button', { type: 'button', id: 'stop', onclick: () => { P.stopAsked = true; renderRun() }, text: 'Stop' }))
+          ? el('span', { class: 'confirm', id: 'stop-confirm' }, `${say('run.stop.ask')} `, el('button', { type: 'button', id: 'stop-yes', onclick: () => stopRun().catch(fail), text: say('run.stop.yes') }), el('button', { type: 'button', onclick: () => { P.stopAsked = false; renderRun() }, text: say('form.no') }))
+          : el('button', { type: 'button', id: 'stop', onclick: () => { P.stopAsked = true; renderRun() }, text: say('run.stop') }))
       : null
     const outputs = FINISHED.has(run.state) ? runOutputs(run, path => P.terrainKnown.has(path)) : []
     // a map opens on its terrain when it has one, in the look last chosen
@@ -1010,27 +1021,30 @@ export async function showPanel (container, info, params, state) {
     const inLook = link => link + (look ? `&style=${look}` : '')
     function outputLink (output) {
       const link = inLook(output.terrainLink || output.link)
-      if (output.kind !== 'strip') return el('a', { href: link, title: output.path, text: output.kind === 'set' ? 'View tile set' : 'View joined map' })
+      if (output.kind !== 'strip') return el('a', { href: link, title: output.path, text: say(output.kind === 'set' ? 'run.view_set' : 'run.view_joined') })
       const strip = Number(output.path.split('/').at(-1))
       const tile = run.progress?.published?.[strip] || run.steps.find(s => s.tile?.[0] === strip && s.state === 'done')?.tile
       const camera = tile ? `&cam=${centre(tile, run.request.size_m).join(',')},${run.request.size_m * 1.5},0,25` : ''
-      return el('a', { href: link + camera, title: output.path, text: `View strip ${strip} in 3D` })
+      return el('a', { href: link + camera, title: output.path, text: say('run.view_strip', { strip }) })
     }
     const log = el('pre', { id: 'run-log', text: P.log })
     setTimeout(() => { log.scrollTop = log.scrollHeight }, 0)
+    const baked = run.steps.filter(s => s.tile && s.state === 'done').length
+    const times = [say('run.asked', { time: timeText(run.asked) }), run.started && say('run.started', { time: timeText(run.started) }), run.ended && say('run.ended', { time: timeText(run.ended) }), run.request?.preset && say('run.preset', { name: run.request.preset })]
+    // what a step says when it fails is the output of its command, as the log has it
     return el('div', { class: 'block', id: 'run-view' },
-      el('div', { class: 'row' }, el('strong', { text: `Run ${run.name}` }), el('span', { class: `run-state state-${run.state}`, id: 'run-state', text: run.state }), stop),
-      ended ? el('div', { class: run.state === 'failed' ? 'error-line' : 'warning-line', id: 'run-ended', text: `${ended.state} in ${ended.step}${ended.area ? ` of ${ended.area}` : ''}` }) : null,
-      run.error ? el('div', { class: 'error-line', text: run.error }) : null,
-      run.request.mask ? regionStatus(run.progress) : run.request.world ? el('div', { class: 'progress' }, `${run.steps.filter(s => s.tile && s.state === 'done').length} of ${run.request.world.length} tiles baked`,
-        el('progress', { max: run.request.world.length, value: run.steps.filter(s => s.tile && s.state === 'done').length })) : null,
-      outputs.length ? el('div', { id: 'run-outputs' }, el('strong', { text: 'Outputs' }), el('ul', {}, ...outputs.map(o => el('li', {},
-        outputLink(o), o.terrainLink ? [' · ', el('a', { href: inLook(o.link), class: 'terrain', text: 'flat' })] : null)))) : null,
-      el('div', { class: 'note', text: `asked ${timeText(run.asked)}${run.started ? `, started ${timeText(run.started)}` : ''}${run.ended ? `, ended ${timeText(run.ended)}` : ''}${run.request && run.request.preset ? `, preset ${run.request.preset}` : ''}` }),
-      el('div', { class: 'steps-wrap' }, el('table', { class: 'steps' }, el('tr', {}, ...['step', 'area', 'state', 'time', 'exit'].map(h => el('th', { text: h }))), ...stepRows)),
-      el('details', { id: 'run-commands' }, el('summary', {}, 'Commands ', el('button', { type: 'button', class: 'small', onclick: e => { e.preventDefault(); navigator.clipboard?.writeText(runCommands(run)) }, text: 'copy' })),
+      el('div', { class: 'row' }, el('strong', { text: say('run.title', { name: run.name }) }), el('span', { class: `run-state state-${run.state}`, id: 'run-state', text: stateText(run.state) }), stop),
+      ended ? el('div', { class: run.state === 'failed' ? 'error-line' : 'warning-line', id: 'run-ended', text: `${stateText(ended.state)}: ${[ended.step, ended.area].filter(Boolean).join(' · ')}` }) : null,
+      run.error ? el('div', { class: 'error-line', lang: 'en', text: run.error }) : null,
+      run.request.mask ? regionStatus(run.progress) : run.request.world ? el('div', { class: 'progress' }, say('run.tiles', { done: baked, count: run.request.world.length }),
+        el('progress', { max: run.request.world.length, value: baked })) : null,
+      outputs.length ? el('div', { id: 'run-outputs' }, el('strong', { text: say('run.outputs') }), el('ul', {}, ...outputs.map(o => el('li', {},
+        outputLink(o), o.terrainLink ? [' · ', el('a', { href: inLook(o.link), class: 'terrain', text: say('maps.flat') })] : null)))) : null,
+      el('div', { class: 'note', text: times.filter(Boolean).join(', ') }),
+      el('div', { class: 'steps-wrap' }, el('table', { class: 'steps' }, el('tr', {}, ...['step', 'area', 'state', 'time', 'exit'].map(h => el('th', { text: say(`run.${h}`) }))), ...stepRows)),
+      el('details', { id: 'run-commands' }, el('summary', {}, `${say('run.commands')} `, el('button', { type: 'button', class: 'small', onclick: e => { e.preventDefault(); navigator.clipboard?.writeText(runCommands(run)) }, text: say('run.copy') })),
         el('pre', { class: 'commands', text: runCommands(run) })),
-      el('details', { open: P.logOpen, ontoggle: e => { P.logOpen = e.target.open } }, el('summary', { text: 'Run log' }), log))
+      el('details', { open: P.logOpen, ontoggle: e => { P.logOpen = e.target.open } }, el('summary', { text: say('run.log') }), log))
   }
 
   function renderRun () {
@@ -1040,9 +1054,9 @@ export async function showPanel (container, info, params, state) {
     baked.addEventListener('change', () => { P.bakedDir = baked.value; P.confirmed = false; scheduleCheck() })
     refreshAction()
     replace(runSection,
-      grid.enabled ? null : el('div', { class: 'row', id: 'run-steps' }, el('label', { text: 'Steps' }), ...steps),
-      el('div', { class: 'row' }, el('label', { for: 'baked-dir', text: 'Output' }), baked, el('span', { class: 'unit', text: 'under the data folder' })),
-      grid.enabled ? null : el('button', { type: 'button', id: 'check', onclick: () => runCheck().catch(fail), text: 'Check' }),
+      grid.enabled ? null : el('div', { class: 'row', id: 'run-steps' }, el('label', { text: say('bake.steps.label') }), ...steps),
+      el('div', { class: 'row' }, el('label', { for: 'baked-dir', text: say('bake.output') }), baked, el('span', { class: 'unit', text: say('bake.output.hint') })),
+      grid.enabled ? null : el('button', { type: 'button', id: 'check', onclick: () => runCheck().catch(fail), text: say('check.button') }),
       grid.enabled ? null : checkView())
     replace(result, runView())
   }
@@ -1172,9 +1186,9 @@ export async function showPanel (container, info, params, state) {
   function renderRuns () {
     const items = P.runs.map(r => el('li', { class: `state-${r.state}` },
       el('a', { href: window.location.pathname + panelSearch({ run: r.name }), onclick: e => { e.preventDefault(); showRun(r.name).catch(fail) }, text: r.name }),
-      ` ${r.areas.join(', ') || '(no area)'} · ${r.steps.join(', ')}${r.preset ? ` · preset ${r.preset}` : ''} · `,
-      el('span', { class: `run-state state-${r.state}`, text: r.state }), ` · ${timeText(r.asked)}`))
-    replace(runsSection, el('h2', { text: 'Earlier runs' }), items.length ? el('ul', { id: 'runs-list' }, ...items) : el('div', { class: 'note', text: 'No run yet.' }))
+      ` ${r.areas.join(', ') || say('run.no_area')} · ${r.steps.join(', ')}${r.preset ? ` · ${say('run.preset', { name: r.preset })}` : ''} · `,
+      el('span', { class: `run-state state-${r.state}`, text: stateText(r.state) }), ` · ${timeText(r.asked)}`))
+    replace(runsSection, items.length ? el('ul', { id: 'runs-list' }, ...items) : el('div', { class: 'note', text: say('run.none') }))
   }
 
   // ---------------------------------------------------------------- the base map
@@ -1185,7 +1199,7 @@ export async function showPanel (container, info, params, state) {
     if (!labelWidths.has(text)) labelWidths.set(text, ctx.measureText(text).width)
     return labelWidths.get(text)
   }
-  const say = (node, text) => { if (node.textContent !== text) node.textContent = text }
+  const write = (node, text) => { if (node.textContent !== text) node.textContent = text }
   // the source of what is drawn: the base map's, or the credit of the tiles over it
   let shownCredit
   function showSource (credit) {
@@ -1226,8 +1240,8 @@ export async function showPanel (container, info, params, state) {
   async function loadBasemap () {
     if (!P.basemap) {
       replace(mapStatus, el('div', { id: 'no-basemap' },
-        el('strong', { text: 'No base map yet. ' }),
-        'Natural Earth\'s map of the world (about 35 MB, public domain) is fetched once into data/basemap/. ',
+        el('strong', { text: `${say('map.none')} ` }),
+        `${say('map.none.about')} `,
         el('button', { type: 'button', id: 'fetch-basemap', onclick: async () => {
           try {
             const run = await api('POST', 'runs', { steps: [P.info.basemap_step], options: {} })
@@ -1236,7 +1250,7 @@ export async function showPanel (container, info, params, state) {
             if (!(e instanceof ApiError)) throw e
             replace(mapStatus, el('div', { class: 'error-line', text: e.message }))
           }
-        }, text: 'Fetch the base map' })))
+        }, text: say('map.fetch') })))
       mapStatus.hidden = false
       state.panel.basemap.present = false
       return
@@ -1310,9 +1324,9 @@ export async function showPanel (container, info, params, state) {
         }
       }
       const km = bm.viewWidthMetres(view) / 1000
-      say(mapWidth, `${km >= 100 ? Math.round(km) : km.toFixed(1)} km across  ·  `)
+      write(mapWidth, `${say('map.across', { width: kilometres(km * 1000, km >= 100 ? 0 : 1) })}  ·  `)
       showSource(credit)
-      say(mapUse, `  ·  ${grid.enabled ? 'Wheel to zoom' : 'Drag to pan, wheel to zoom'}`)
+      write(mapUse, `  ·  ${say(grid.enabled ? 'map.use.world' : 'map.use.area')}`)
       state.panel.basemap.view = { ...view, scale_files: shown, counts, settled, renders: geography.renders, source: credit ? 'tiles' : 'base map', tiles: geography.tiles.count(view) }
       if (!drawn) {
         drawn = true
@@ -1331,7 +1345,7 @@ export async function showPanel (container, info, params, state) {
     worldTab.setAttribute('aria-pressed', String(grid.enabled))
     worldBox.hidden = !grid.enabled
     areaSection.hidden = grid.enabled
-    checks.querySelector('summary').textContent = grid.enabled ? 'Output folder' : 'Steps & output'
+    checks.querySelector('summary').textContent = say(grid.enabled ? 'bake.output_folder' : 'bake.steps_output')
     P.problem = ''
     if (!grid.enabled && (P.area.point || P.area.outline.kind === 'box')) scheduleCheck()
     renderSettings()
@@ -1369,7 +1383,7 @@ export async function showPanel (container, info, params, state) {
     const current = view
     const revision = grid.revision = (grid.revision || 0) + 1
     grid.view = current
-    grid.message = 'Loading grid…'
+    grid.message = say('world.loading')
     grid.zoom = bm.viewWidthMetres(view) > grid.edge * 80
     grid.cells = new Map()
     refreshAction()
@@ -1378,7 +1392,7 @@ export async function showPanel (container, info, params, state) {
       try {
         const answer = await api('POST', 'world/grid', { size_m: grid.edge, box: viewport(current), baked_dir: P.bakedDir.trim(), unit_m: P.form.view('bake.format.unit_m').value })
         if (revision !== grid.revision || current !== grid.view || current !== view) return
-        if (answer.size_m !== grid.edge) throw new Error('Tile size changed. Reload the panel.')
+        if (answer.size_m !== grid.edge) throw new Told(say('world.size_changed'))
         grid.error = ''
         grid.zoom = answer.zoom
         grid.preview = null
@@ -1396,7 +1410,7 @@ export async function showPanel (container, info, params, state) {
         if (revision !== grid.revision || grid.view !== current) return
         grid.preview = null
         grid.message = ''
-        grid.error = e.message
+        grid.error = toldBy(e)
         refreshAction()
         drawMap()
       }
@@ -1419,7 +1433,7 @@ export async function showPanel (container, info, params, state) {
       if (grid.tool === 'Tile') {
         const cell = grid.cells.get(cellAt(...bm.pointAt(view, ...xy), grid.edge).join())
         if (!cell) {
-          grid.message = 'Zoom in with the wheel to select a tile.'
+          grid.message = say('world.zoom_in')
           refreshAction()
           return
         }
@@ -1514,7 +1528,7 @@ export async function showPanel (container, info, params, state) {
   // ---------------------------------------------------------------- start
   if (grid.edge) {
     const answer = await fetch('./world-land.bin')
-    if (!answer.ok) throw new Error('Could not load the offline land preset')
+    if (!answer.ok) throw new Told(say('world.no_land'))
     grid.land = new Uint8Array(await answer.arrayBuffer())
     grid.mask = new Region(grid.land)
   }
@@ -1533,7 +1547,7 @@ export async function showPanel (container, info, params, state) {
 
   function fail (error) {
     console.error(error)
-    replace(mapStatus, el('div', { class: 'error-line', text: error && error.message ? error.message : String(error) }))
+    replace(mapStatus, el('div', { class: 'error-line', text: toldBy(error) }))
     mapStatus.hidden = false
   }
 }

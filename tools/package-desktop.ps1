@@ -51,6 +51,11 @@ foreach ($asset in "world.js", "regions.js", "world-land.bin", "panel.css", "mar
         "tile-service.js", "vector-tile.js", "vendor/three/three.module.js") {
     if (!(Test-Path -LiteralPath "$app/viewer/$asset")) { throw "Missing viewer asset: $asset" }
 }
+# The words of every language the viewer offers.
+$languages = Get-Content -Raw -LiteralPath "$app/viewer/words/languages.json" | ConvertFrom-Json
+foreach ($code in $languages.PSObject.Properties.Name) {
+    if (!(Test-Path -LiteralPath "$app/viewer/words/$code.json")) { throw "Missing words of the viewer: $code" }
+}
 if ((Get-Item -LiteralPath "$app/viewer/world-land.bin").Length -ne 129600) { throw "Invalid land preset" }
 # Windows PowerShell 5.1 runs on .NET Framework, whose ZipFile writes backslashes in entry
 # names unless this switch is off; the zip format and PowerShell 7 use forward slashes.

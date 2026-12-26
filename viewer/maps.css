@@ -17,6 +17,24 @@
 .top-bar nav a:hover, #panel .top-bar nav a:hover { color: var(--ink); background: #ffffff80; text-decoration: none }
 .top-bar nav a[aria-current], #panel .top-bar nav a[aria-current] { color: var(--accent); background: #fff; box-shadow: 0 1px 5px #20394920; view-transition-name: top-bar-tab }
 
+/* the button of the languages: the browser's own list lies over it, unseen until it opens */
+.language {
+  position: relative; display: flex; align-items: center; gap: 7px; box-sizing: border-box; height: 34px; padding: 0 11px 0 9px; border-radius: 9px;
+  color: #18343d; font: 600 13px "Segoe UI", system-ui, sans-serif; white-space: nowrap; cursor: pointer;
+}
+.language-globe { display: flex }
+.language svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.6 }
+.language select, #panel .language select { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; opacity: 0; font: 14px "Segoe UI", system-ui, sans-serif; cursor: pointer }
+.language:focus-within { outline: 3px solid #3674cc; outline-offset: 1px }
+.top-bar .language { margin-left: auto; color: var(--sub) }
+.top-bar .language:hover { color: var(--ink); background: #eaf0f2 }
+#language .language { height: 100%; min-height: 30px; border-radius: 8px; background: rgba(255,255,255,.94); box-shadow: 0 1px 6px #153c4226 }
+#language .language:hover { color: white; background: #086b60 }
+@media (max-width: 1100px) {
+  #language .language { padding: 0 6px }
+  #language .language-name { display: none }
+}
+
 #maps { position: fixed; inset: 0; background: #eef3f5; accent-color: var(--accent) }
 #maps[hidden] { display: none }
 #maps * { box-sizing: border-box }
@@ -110,6 +128,10 @@
   .top-bar .brand { font-size: 0; gap: 0 }
   #maps main { padding: 18px 16px 32px }
   #entries { gap: 24px }
+}
+@media (max-width: 480px) {
+  .top-bar .language { padding: 0 8px }
+  .top-bar .language-name { display: none }
 }
 @media (prefers-reduced-motion: reduce) {
   #maps *, #maps *::before, #backdrop, #backdrop *, #veil, #veil * { animation: none !important; transition: none !important }

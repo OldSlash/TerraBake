@@ -2,6 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parsePoint, parseLatitude, parseLongitude, formatPoint, checkLink, anchorOf, PointError } from './point.js'
+import './tools/words.mjs'
 
 const near = (a, b, eps = 1e-9) => Math.abs(a - b) < eps
 
@@ -62,8 +63,8 @@ test('hemisphere letters on both numbers decide, in either order', () => {
   for (const text of ['33.8568 S, 151.2153 E', '151.2153E 33.8568S']) {
     assert.deepEqual(point(text), [-33.8568, 151.2153], text)
   }
-  assert.throws(() => parsePoint('35.685 N, 39.753 N'), /both numbers carry a letter of N or S/)
-  assert.throws(() => parsePoint('35.685 E, 139.753 W'), /both numbers carry a letter of E or W/)
+  assert.throws(() => parsePoint('35.685 N, 39.753 N'), /Both numbers carry a letter of N or S/)
+  assert.throws(() => parsePoint('35.685 E, 139.753 W'), /Both numbers carry a letter of E or W/)
   assert.throws(() => parsePoint('-35.685 S, 139.753 E'), /minus sign or the letter S, not both/)
 })
 

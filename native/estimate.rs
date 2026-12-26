@@ -89,8 +89,25 @@ impl Bake {
         self.farthest_m.powi(2) / (2. * EARTH_RADIUS_M.powi(2)) * 1e5
     }
 
+    /// Half a coordinate unit in centimetres: a distortion above it is told.
+    fn half_unit_cm(unit_m: f64) -> f64 {
+        unit_m / 2. * 100.
+    }
+
+    /// The figures of the size warning, which the panel words itself.
+    pub fn figures(&self, unit_m: f64, workers: usize) -> Value {
+        json!({
+            "workers": workers,
+            "peak_bytes": self.peak_bytes(workers),
+            "seconds": self.seconds(workers),
+            "distortion_cm_per_km": self.distortion_cm_per_km(),
+            "farthest_m": self.farthest_m,
+            "half_unit_cm": Self::half_unit_cm(unit_m),
+        })
+    }
+
     /// The size warning of the area `name` of `km2` km² in units of `unit_m`: the whole line
-    /// the commands print and the panel shows.
+    /// the commands print.
     pub fn warning(&self, name: &str, km2: f64, unit_m: f64, workers: usize) -> String {
         let plural = |n: usize, one: &str| {
             format!(
@@ -107,7 +124,7 @@ impl Bake {
         };
         let distortion = self.distortion_cm_per_km();
         let digits = if distortion < 1. { 2 } else { 1 };
-        let half_unit_cm = unit_m / 2. * 100.;
+        let half_unit_cm = Self::half_unit_cm(unit_m);
         let note = if distortion > half_unit_cm {
             format!(", more than half the coordinate unit per km ({half_unit_cm} cm)")
         } else {

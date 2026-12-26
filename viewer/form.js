@@ -10,7 +10,10 @@
 // the table with the row's name after it (`bake.buildings.class_height_m.tower`), as the
 // presets and the runs take it, so the rows nobody changed stay as the layer below has them.
 
-export class FormError extends Error {}
+import { Told, hasWords, number, say } from './language.js'
+
+export class FormError extends Told {}
+const refuse = (what, values) => { throw new FormError(say(`form.error.${what}`, values)) }
 
 const LEFT = Symbol('left out')
 
@@ -62,7 +65,7 @@ export class FormModel {
 
   field (path) {
     const field = this.fields.get(path)
-    if (!field) throw new FormError(`no setting ${path}`)
+    if (!field) throw new FormError(say('refusal.setting_unknown', { setting: path }))
     return field
   }
 
@@ -190,14 +193,14 @@ export class FormModel {
   /** Leave a key out: a choice of its own, for a key the file may leave out. */
   leaveOut (path) {
     const field = this.field(path)
-    if (!field.may_be_left_out) throw new FormError(`${path} may not be left out`)
+    if (!field.may_be_left_out) refuse('left_out', { setting: path })
     if (this.below(path) === LEFT) this.own.delete(path)
     else this.own.set(path, LEFT)
     if (field.kind === 'number_table') for (const p of [...this.own.keys()]) if (p.startsWith(`${path}.`)) this.own.delete(p)
   }
 
   setRow (path, name, value) {
-    if (!/^[A-Za-z0-9_-]+$/.test(name)) throw new FormError(`a row's name holds letters, digits, hyphens and underscores, not "${name}"`)
+    if (!/^[A-Za-z0-9_-]+$/.test(name)) refuse('row_name', { given: name })
     const below = this.belowRows(path).get(name)
     const key = `${path}.${name}`
     if (below && same(below.value, value)) this.own.delete(key)
@@ -243,7 +246,7 @@ export class FormModel {
 
   option (command, name) {
     const option = this.options.get(`${command}.${name}`)
-    if (!option) throw new FormError(`no option ${command}.${name}`)
+    if (!option) throw new FormError(say('refusal.setting_unknown', { setting: `${command}.${name}` }))
     return option
   }
 
@@ -344,14 +347,14 @@ export class FormModel {
     return this.rules.filter(r => r.paths.includes(path))
   }
 
-  /** A refusal of the server on the fields it names: path -> message. A row's path goes on
-   * its table. */
+  /** A refusal of the server ({ message, paths }) on the fields it names: path -> message. A row's
+   * path goes on its table. */
   refusalOn (refusal) {
     const out = new Map()
     for (const p of (refusal && refusal.paths) || []) {
       const row = this.rowOf(p)
       const at = row ? row.field.path : p
-      if (this.fields.has(at)) out.set(at, refusal.error)
+      if (this.fields.has(at)) out.set(at, refusal.message)
     }
     return out
   }
@@ -362,7 +365,7 @@ export class FormModel {
 export function parseValue (field, text) {
   const t = String(text).trim().replace(/−/g, '-')
   const number = s => {
-    if (!/^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/.test(s)) throw new FormError(`${field.path}: "${s}" is not a number`)
+    if (!/^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/.test(s)) refuse('number', { setting: field.path, given: s })
     return Number(s)
   }
   switch (field.kind) {
@@ -370,7 +373,7 @@ export function parseValue (field, text) {
       return number(t)
     case 'whole': {
       const v = number(t)
-      if (!Number.isInteger(v)) throw new FormError(`${field.path}: "${t}" is not a whole number`)
+      if (!Number.isInteger(v)) refuse('whole', { setting: field.path, given: t })
       return v
     }
     case 'numbers':
@@ -380,7 +383,7 @@ export function parseValue (field, text) {
     case 'providers':
       return parseProviders(text)
     default:
-      throw new FormError(`${field.path}: a ${field.kind} is not typed as text`)
+      throw new Error(`${field.path}: a ${field.kind} is not typed as text`)
   }
 }
 
@@ -399,8 +402,8 @@ export function spacingAdvice (areas, cell) {
       return { ...out, none: false, spacing: found.spacing_m, source: found.source, resolution: found.resolution_m, finer: typeof cell === 'number' && cell < found.spacing_m }
     }
     const reason = !terrain
-      ? 'no terrain fetch yet; the first terrain fetch gives one'
-      : terrain.error ? terrain.error : 'its terrain fetch recorded none; fetch the terrain again'
+      ? say('spacing.none.fetch')
+      : terrain.error ? refusalText(terrain.error) : say('spacing.none.recorded')
     return { ...out, none: true, reason, finer: false }
   })
 }
@@ -419,9 +422,34 @@ export function zoomNote (terrain) {
   const zoom = terrain.zoom
   const differs = zoom.set_by_hand && zoom.rule !== null && zoom.rule !== undefined && zoom.rule !== zoom.asked
   const forced = terrain.needs_force || null
-  let text = `zoom ${zoom.asked} ${zoom.set_by_hand ? 'set by hand' : 'chosen by the rule'}`
-  if (differs) text += `; the rule gives ${zoom.rule}`
-  return { asked: zoom.asked, byHand: Boolean(zoom.set_by_hand), rule: zoom.rule ?? null, differs, needsForce: forced, text, forceText: forced ? `the fetch asked for zoom ${forced.asked}, the run's settings give zoom ${forced.now}; the fetch-terrain step needs force` : null }
+  const how = differs ? 'by_hand_rule' : zoom.set_by_hand ? 'by_hand' : 'by_rule'
+  const text = say(`check.zoom.${how}`, { zoom: zoom.asked, rule: zoom.rule })
+  return { asked: zoom.asked, byHand: Boolean(zoom.set_by_hand), rule: zoom.rule ?? null, differs, needsForce: forced, text, forceText: forced ? say('check.zoom.force', forced) : null }
+}
+
+// ------------------------------------------------------- what the server tells by codes
+
+/** A refusal of the server ({ code, values }) in the language of the page. One the page has no words
+ * for, of a server newer than it, is told by its code. */
+export function refusalText ({ code, values = {} }) {
+  const key = `refusal.${code}`
+  return hasWords(key) ? say(key, values) : `${code} ${JSON.stringify(values)}`
+}
+
+/** The help of a setting, an option or a rule: the page's words for it, else the server's own. */
+export const helpText = (key, own) => (hasWords(key) ? say(key) : own)
+
+/** The sentences of the size warning of a checked area, from the figures of the server: what its
+ * bake takes, and how far lengths in it are off. */
+export function expectedText ({ workers, peak_bytes: bytes, seconds, distortion_cm_per_km: distortion, farthest_m: farthest, half_unit_cm: half }) {
+  const time = seconds < 120
+    ? say('unit.s', { n: number(Math.max(1, Math.round(seconds))) })
+    : say('unit.min', { n: number(Math.round(seconds / 60), { grouped: true }) })
+  const off = say('check.distortion', { distortion: number(distortion, { digits: distortion < 1 ? 2 : 1 }), distance: number(farthest / 1000, { digits: 1 }) })
+  return [
+    `${say('check.expected', { memory: say('unit.gb', { n: number(bytes / 1e9, { digits: 2 }) }), time })} (${say('check.workers', { count: workers })})`,
+    distortion > half ? `${off} ${say('check.distortion.much', { half })}` : off
+  ]
 }
 
 // ------------------------------------------------------------------ providers as TOML
@@ -436,7 +464,7 @@ function tomlValue (v) {
   if (typeof v === 'number') return Number.isInteger(v) && !Object.is(v, -0) ? String(v) : String(v)
   if (Array.isArray(v)) return `[${v.map(tomlValue).join(', ')}]`
   if (v && typeof v === 'object') return `{ ${Object.entries(v).map(([k, x]) => `${k} = ${tomlValue(x)}`).join(', ')} }`
-  throw new FormError(`a value ${v} has no TOML form`)
+  throw new Error(`a value ${v} has no TOML form`)
 }
 
 /** The providers as the TOML text of `terrain.toml`: one `[[providers]]` table each. */
@@ -461,9 +489,9 @@ export function parseProviders (text) {
   let i = 0
   const out = []
   let current = null
-  const fail = message => {
+  const fail = (what, given) => {
     const line = src.slice(0, i).split('\n').length
-    throw new FormError(`providers, line ${line}: ${message}`)
+    throw new FormError(say('form.providers.line', { line, problem: say(`form.providers.${what}`, { given }) }))
   }
   const space = (newlines) => {
     for (;;) {
@@ -477,7 +505,7 @@ export function parseProviders (text) {
   }
   const key = () => {
     const m = /^[A-Za-z0-9_-]+/.exec(src.slice(i))
-    if (!m) fail('a key is expected')
+    if (!m) fail('key')
     i += m[0].length
     return m[0]
   }
@@ -488,7 +516,7 @@ export function parseProviders (text) {
       i++
       let s = ''
       while (i < src.length && src[i] !== '"') {
-        if (src[i] === '\n') fail('a text ends at the end of its line')
+        if (src[i] === '\n') fail('text_line')
         if (src[i] === '\\') {
           const e = src[i + 1]
           const map = { n: '\n', t: '\t', '"': '"', '\\': '\\', r: '\r' }
@@ -497,14 +525,14 @@ export function parseProviders (text) {
             i += 6
             continue
           }
-          if (!(e in map)) fail(`unknown escape \\${e}`)
+          if (!(e in map)) fail('escape', `\\${e}`)
           s += map[e]
           i += 2
           continue
         }
         s += src[i++]
       }
-      if (src[i] !== '"') fail('a text is not closed')
+      if (src[i] !== '"') fail('text_open')
       i++
       return s
     }
@@ -527,7 +555,7 @@ export function parseProviders (text) {
           i++
           return items
         }
-        fail('an array needs a comma or ]')
+        fail('array')
       }
     }
     if (c === '{') {
@@ -542,7 +570,7 @@ export function parseProviders (text) {
         space(false)
         const k = key()
         space(false)
-        if (src[i] !== '=') fail('= is expected')
+        if (src[i] !== '=') fail('equals')
         i++
         table[k] = value()
         space(false)
@@ -554,11 +582,11 @@ export function parseProviders (text) {
           i++
           return table
         }
-        fail('an inline table needs a comma or }')
+        fail('table')
       }
     }
     const m = /^(true|false|[-+]?(\d[\d_]*)(\.\d+)?([eE][-+]?\d+)?)/.exec(src.slice(i))
-    if (!m) fail('a value is expected')
+    if (!m) fail('value')
     i += m[0].length
     if (m[0] === 'true') return true
     if (m[0] === 'false') return false
@@ -572,19 +600,19 @@ export function parseProviders (text) {
       current = {}
       out.push(current)
     } else if (src[i] === '[') {
-      fail('only [[providers]] tables are taken here')
+      fail('only')
     } else {
-      if (!current) fail('a key before the first [[providers]]')
+      if (!current) fail('before')
       const k = key()
       space(false)
-      if (src[i] !== '=') fail('= is expected')
+      if (src[i] !== '=') fail('equals')
       i++
-      if (Object.prototype.hasOwnProperty.call(current, k)) fail(`${k} is given twice`)
+      if (Object.prototype.hasOwnProperty.call(current, k)) fail('twice', k)
       current[k] = value()
     }
     space(false)
-    if (i < src.length && src[i] !== '\n') fail('the line goes on after its value')
+    if (i < src.length && src[i] !== '\n') fail('rest')
   }
-  if (!out.length) throw new FormError('providers: no [[providers]] table')
+  if (!out.length) throw new FormError(say('form.providers.none'))
   return out
 }

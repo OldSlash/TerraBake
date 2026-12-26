@@ -1,5 +1,6 @@
 import * as THREE from './vendor/three/three.module.js'
 import { batchTiles } from './assembly.js'
+import { say } from './language.js'
 
 const smooth = t => t * t * (3 - 2 * t)
 const phase = (start, end, t) => smooth(THREE.MathUtils.clamp((t - start) / (end - start), 0, 1))
@@ -37,7 +38,7 @@ export class ViewMotion {
     this.startTime = null
     this.button = document.getElementById(mode)
     this.title = this.name.textContent
-    this.name.textContent = 'Stop'
+    this.name.textContent = say('tool.stop')
     this.button.setAttribute('aria-pressed', 'true')
     this.other = document.getElementById(this.assembling ? 'flyover' : 'assemble')
     this.other.disabled = true
@@ -100,7 +101,7 @@ export class ViewMotion {
     this.maxJ = tiles.reduce((z, tile) => Math.max(z, tile.j), -Infinity)
     this.width = (e - w) / size
     this.height = (n - s) / size
-    this.name.textContent = 'Cancel'
+    this.name.textContent = say('tool.cancel')
   }
 
   // Materialise the current selection only on request. Keep the original map
@@ -116,7 +117,7 @@ export class ViewMotion {
       }
     } while (this.parts.length < this.tiles.length && performance.now() < until)
     if (this.parts.length < this.tiles.length) return false
-    this.name.textContent = 'Stop'
+    this.name.textContent = say('tool.stop')
     this.merged.visible = false
     this.scene.background = new THREE.Color(0x102b35)
     if (this.multiDraw) {

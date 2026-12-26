@@ -12,8 +12,10 @@
 // off every vertex: the GPU never sees a strip's millions of metres, and a point two tiles
 // share gets the same scene coordinates, bit for bit.
 
+import { Told, say } from './language.js'
 import { Flags, Lists, Nulls, Some, listOf, mostly } from './lists.js'
-export class SetError extends Error {}
+export class SetError extends Told {}
+const refuse = (what, values) => { throw new SetError(say(`set.${what}`, values)) }
 
 export const DEFAULT_WINDOW_M = 10000
 const SPAN_FIELDS = 4
@@ -38,17 +40,18 @@ const finite = value => typeof value === 'number' && Number.isFinite(value)
  * hasTerrain }. A set.json without a city part is refused, a grid's without a strip too.
  */
 export function readSet (json, link = 'set.json', strip = null) {
-  if (!json || typeof json !== 'object') throw new SetError(`${link} is not the set.json of a tile set`)
+  const wrong = field => refuse('not_a_set', { file: link, field })
+  if (!json || typeof json !== 'object') wrong('mode')
   const mode = json.mode
-  if (mode !== 'point' && mode !== 'grid') throw new SetError(`${link}: mode must be point or grid`)
-  if (!json.city || typeof json.city !== 'object') throw new SetError(`the set ${link} has no city tiles; bake them with \`terrabake bake\``)
-  if (!finite(json.size_m) || json.size_m <= 0) throw new SetError(`${link}: size_m must be a number of metres above 0`)
-  if (!finite(json.unit_m) || json.unit_m <= 0) throw new SetError(`${link}: unit_m must be a number of metres above 0`)
-  if (mode === 'point' && (!json.system || typeof json.system !== 'object')) throw new SetError(`${link}: no system`)
-  if (mode === 'grid' && (strip === null || strip === undefined)) throw new SetError(`${link} is the grid's set.json: open one strip of it with &strip=<k>`)
-  if (mode === 'point' && strip !== null && strip !== undefined) throw new SetError(`${link} is a point set: &strip= names a strip of the grid`)
+  if (mode !== 'point' && mode !== 'grid') wrong('mode')
+  if (!json.city || typeof json.city !== 'object') refuse('no_city', { file: link })
+  if (!finite(json.size_m) || json.size_m <= 0) wrong('size_m')
+  if (!finite(json.unit_m) || json.unit_m <= 0) wrong('unit_m')
+  if (mode === 'point' && (!json.system || typeof json.system !== 'object')) wrong('system')
+  if (mode === 'grid' && (strip === null || strip === undefined)) refuse('needs_strip', { file: link })
+  if (mode === 'point' && strip !== null && strip !== undefined) refuse('no_strips', { file: link })
   const edge = Math.round(json.size_m / json.unit_m)
-  if (Math.abs(edge * json.unit_m - json.size_m) > 1e-9 * json.size_m) throw new SetError(`${link}: size_m is not a whole number of units`)
+  if (Math.abs(edge * json.unit_m - json.size_m) > 1e-9 * json.size_m) wrong('size_m')
   return {
     mode,
     strip: mode === 'grid' ? String(strip) : null,
@@ -83,13 +86,13 @@ function tileOfName (name) {
  * The tiles a folder listing names (the maps of `readListing`, each `<i>_<j>`), by j, then i:
  * [{ i, j, file, terrainFile }]. Any other name is left out; none at all is an error.
  */
-export function tilesOfListing (listing, folder = 'the tile folder') {
+export function tilesOfListing (listing, folder = 'tiles/') {
   const tiles = []
   for (const map of listing.maps) {
     const place = tileOfName(map.name)
     if (place) tiles.push({ ...place, file: map.file, terrainFile: `${map.name}.terrain.parquet` })
   }
-  if (!tiles.length) throw new SetError(`the folder ${folder} holds no city tiles; bake them with \`terrabake bake\``)
+  if (!tiles.length) refuse('no_tiles', { folder })
   return tiles.sort((a, b) => a.j - b.j || a.i - b.i)
 }
 
@@ -164,7 +167,7 @@ function canonical (value) {
 /** The error for a tile whose header differs from its place in the set in `field`: it names
  * the tile and the field. */
 export function tileError (tile, setLink, field) {
-  return new SetError(`the tile ${tile} does not match the set ${setLink}: ${field} differs`)
+  return new SetError(say('set.other_tile', { file: tile, set: setLink, field }))
 }
 
 /**
@@ -328,7 +331,7 @@ export function joinPieces (pieces, unit) {
       newIndex.push(kept)
     }
     for (let k = 0; k < spans.length; k += SPAN_FIELDS) {
-      if (r.dropped.has(spans[k + 2]) || r.dropped.has(spans[k + 3])) throw new SetError('a span ends at a point a cut added')
+      if (r.dropped.has(spans[k + 2]) || r.dropped.has(spans[k + 3])) throw Object.assign(new Error('a span ends at a point a cut added'), { damaged: true })
       spans[k + 2] = newIndex[spans[k + 2]]
       spans[k + 3] = newIndex[spans[k + 3]]
     }
@@ -768,7 +771,7 @@ export function gridTiles (header) {
  */
 export function setArea (set, link, view = null) {
   if (set.mode === 'point') return setName(link)
-  if (view) throw new SetError('cam: a strip holds tiles of several areas and has no named views; give ?cam=')
+  if (view) refuse('strip_views')
   return null
 }
 

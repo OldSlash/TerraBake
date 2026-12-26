@@ -2,6 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { newArea, areaFromEntry, areaFile, polygonFromGeoJSON, runOutputs, endedIn, runCommands, viewerLink, AreaError } from './area.js'
+import './tools/words.mjs'
 
 const TOKYO_ENTRY = {
   folder: 'areas',
@@ -17,7 +18,7 @@ const TOKYO_ENTRY = {
 test('Default rectangle around a point', () => {
   const area = newArea({ lat: 42.36, lon: -71.06 })
   assert.deepEqual(areaFile(area, 'Boston'), { name: 'Boston', anchor: [-71.06, 42.36], size_m: [10000, 10000] })
-  assert.throws(() => areaFile(newArea(), 'Nowhere'), /set a point first/)
+  assert.throws(() => areaFile(newArea(), 'Nowhere'), /Set a point first/)
   assert.throws(() => areaFile(area, ''), /needs a name/)
 })
 

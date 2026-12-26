@@ -66,7 +66,7 @@ class Panel {
     }
     await page.send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: args.ratio, mobile: false })
     panel.base = args.base
-    await page.send('Page.navigate', { url: `${args.base}/viewer/index.html?bake=1` })
+    await page.send('Page.navigate', { url: `${args.base}/viewer/index.html?bake=1&lang=en` })
     await panel.until('viewerState?.panel?.ready && viewerState.panel.basemap.view?.settled || viewerState?.error', 'the panel')
   }
 

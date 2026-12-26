@@ -127,7 +127,7 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
     origin is drawn as it is, seen from outside its box, without views and switches. One that is cut off or damaged
     fails the page with a message.
   - Back to the list: while a map is shown, the button "← Maps" in the top-left corner
-    (the counters move to its right) and the Escape key load the list of the folder the
+    (the counters move to its right, on a narrow window under it) and the Escape key load the list of the folder the
     `?file=` link points into, in the link's form, or the page without parameters for a
     dropped file; no view option is carried. With `?still=1` the button is not drawn and
     nothing moves, so screenshots do not change.
@@ -249,6 +249,35 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
   shipped and without the key or the file; the tiles must be of the OpenMapTiles schema. An empty text
   turns the detail off, and with it every request of the panel to another site; any other value that is
   no `http` or `https` link fails the panel naming the file and the key.
+
+- `language.js` and `words/`: the languages of the page.
+  - Every text of the interface stands in `words/<code>.json` under a key, a value in braces (`{count}`), a text that
+    depends on a number as an object by plural form (`one`, `few`, `many`, `other`, those that `Intl.PluralRules` has for
+    the language). `words/languages.json` names the 24 languages in themselves, in the order they are offered. The modules
+    hold keys: `say(key, values)` gives the text, `number` a number as the language writes it. English in this document
+    is what `words/en.json` says.
+  - The language of a page (`languageOf`): `?lang=<code>` in the address, else the one kept on this computer, else the
+    first of the browser's languages that there is, else English. A code counts in any case of letters and by its first
+    part (`de-AT` is `de`); `zh-Hant`, `zh-TW`, `zh-HK` and `zh-MO` are Traditional Chinese, any other `zh` Simplified.
+    An unknown code gives English, never an error.
+  - **A page that opens the viewer hands its language over with `&lang=`.** Then no button for the language is drawn and no
+    kept choice is read or written; every link of the page carries `lang` on (`withLanguage`).
+  - Without `lang` a globe stands in the bar of the list and of the bake panel and in the top-right corner of a map
+    (`languageButton`), under it the browser's own list of the languages. `terrabake serve` and the desktop client keep the
+    choice in `data/viewer.json` ([bake-server.md](bake-server.md)); under another server the browser's storage does. Over a map
+    the words change and the map stays as it is; the list and the panel are loaded anew, the panel after a question when
+    something in it is not saved or used yet.
+  - `?still=1` is English unless `lang` is given, so that pictures are the same on every computer.
+  - The head of `index.html` asks for the words beside the files of the map, and the map does not wait for them: the bake
+    server answers one request after another. What is said before they are there keeps its key and is worded once they
+    are (`worded`). Threads have no words; they hand their errors over the same way.
+  - Errors: one a person can understand or mend is a text of its own (`Told`). A file that cannot be read says that it is
+    damaged or no map, with the reader's reason in English under it; `window.viewerState.error` holds that reason alone.
+  - To change a text, change it in every file of `words/`. To add a language, add its file and its line in
+    `languages.json`. `language.test.mjs` fails, naming the language and the text, when one is missing, empty, has lost a
+    value or lacks a plural form, when a module has words of its own, and when a setting of the bake
+    (`testdata/viewer/settings.json`) or a refusal of the server (`testdata/viewer/refusals.json`) has no text. Whether the words
+    fit is looked at by `tools/check-words.mjs` ([testing.md](testing.md#the-words-in-their-places)).
 
 - The ready mark: `document.documentElement.dataset.state` (and `window.viewerState`)
   is `loading` until the file is read, the meshes are built and the first frame with

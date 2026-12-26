@@ -3,6 +3,7 @@
 // frame, and kept in the browser; they also stand behind a map while it loads.
 
 import { areaCards, backFolder, defaultFolder, entryLink, listAddress, listEntries, mapAddress, parentLink, readListing, setFileLink, sizeText, stripFolders, titleOf } from './folders.js'
+import { Told, hasWords, languageButton, number, say, toldBy, withLanguage } from './language.js'
 import { bakeServerInfo } from './panel.js'
 import { inverseOf } from './projection.js'
 import { openCity } from './reader.js'
@@ -36,41 +37,46 @@ export async function loadDefaultFolder () {
 /** The maps of a folder (`params.dir`, or the default one), from its server's listing: a card
  * per area, and the ways to other folders below them. `state` is told what is listed; `act`,
  * where the page opens a map itself: `rest(href)` when the pointer rests on a card, `open(href)`
- * when a link to a map is pressed, and `files(files)` when some of this computer are chosen. */
+ * when a link to a map is pressed, `files(files)` when some of this computer are chosen, and
+ * `tell(text)` what went wrong while the page stays. */
 export async function showMaps (params, state, act = {}) {
   const root = document.documentElement
   $('counters').hidden = true
   const page = $('maps')
-  const input = el('input', { id: 'dir', type: 'text', spellcheck: 'false', autocomplete: 'off', placeholder: 'a link to a folder of city files', 'aria-label': 'Folder' })
+  const input = el('input', { id: 'dir', type: 'text', spellcheck: 'false', autocomplete: 'off', placeholder: say('maps.folder.hint'), 'aria-label': say('maps.folder') })
   const entries = el('div', { id: 'entries' })
   const places = el('ul', { id: 'places' })
   const folders = el('details', { id: 'folders' },
-    el('summary', { text: 'Other folders' }),
+    el('summary', { text: say('maps.other_folders') }),
     el('form', { id: 'dir-form', onsubmit: e => {
       e.preventDefault()
       const link = input.value.trim()
-      window.location.assign(link ? listAddress(link) : window.location.pathname)
-    } }, input, el('button', { type: 'submit', text: 'Open' })),
+      window.location.assign(link ? listAddress(link) : withLanguage(window.location.pathname))
+    } }, input, el('button', { type: 'submit', text: say('maps.open') })),
     places,
     )
   const chooser = el('input', { id: 'choose', type: 'file', multiple: true, hidden: true, accept: '.parquet,.glb', onchange: () => { if (chooser.files.length) act.files?.([...chooser.files]); chooser.value = '' } })
-  const own = el('button', { id: 'open-file', type: 'button', text: 'Open a file…', title: 'A map of this computer: a .city.parquet, with its .terrain.parquet, or a .glb. It can be dropped onto the page as well', onclick: () => chooser.click() })
+  const own = el('button', { id: 'open-file', type: 'button', text: say('maps.open_file'), title: say('maps.open_file.hint'), onclick: () => chooser.click() })
   const server = params.still ? Promise.resolve(null) : bakeServerInfo()
   const looks = lookChoice()
-  page.replaceChildren(topBar('maps', server.then(Boolean)), el('main', {}, el('div', { class: 'maps-head' }, el('h1', { text: 'Maps' }), act.files && own, looks), entries, folders, chooser))
+  const button = languageButton({ changed: () => window.location.reload(), failed: error => act.tell?.(toldBy(error)) })
+  page.replaceChildren(topBar('maps', server.then(Boolean), button), el('main', {}, el('div', { class: 'maps-head' }, el('h1', { text: say('page.maps') }), act.files && own, looks), entries, folders, chooser))
   page.hidden = false
   try {
     const { folder, list } = await readFolder(params, link => { input.value = link })
     const cards = areaCards(list.maps)
     const up = parentLink(folder, window.location.href)
     const place = (text, href) => places.append(el('li', {}, el('a', { href, text })))
-    if (up) place('↑ up', listAddress(up))
+    if (up) place(`↑ ${say('maps.up')}`, listAddress(up))
     for (const name of list.folders) place(`${name}/`, listAddress(entryLink(folder, `${name}/`)))
     const shown = cards.map(card => showCard(card, folder, act))
     entries.append(...shown.map(c => c.node))
     looks.hidden = !cards.length
     folders.open = !cards.length
-    if (!cards.length) entries.append(el('p', { id: 'empty' }, 'No maps in this folder yet. Bake one with ', el('code', { text: 'terrabake bake <area>' }), ', or open another folder.'))
+    if (!cards.length) {
+      const [before, after] = say('maps.empty', { command: '\n' }).split('\n')
+      entries.append(el('p', { id: 'empty' }, before, el('code', { text: 'terrabake bake <area>' }), after))
+    }
     looks.addEventListener('change', () => shown.forEach(c => c.link()))
     state.list = { folder, folders: list.folders, maps: list.maps.filter(m => m.kind !== 'glb').map(m => m.name), glbs: list.maps.filter(m => m.kind === 'glb').map(m => m.name), sets: list.maps.filter(m => m.kind === 'set').map(m => m.name) }
     state.state = 'list'
@@ -78,7 +84,7 @@ export async function showMaps (params, state, act = {}) {
     showPictures(shown, folder, params, state).catch(error => console.warn(`no previews: ${error.message}`))
     if (await server) {
       state.bakeServer = true
-      entries.append(el('a', { id: 'bake-open', class: 'card', href: '?bake=1' }, el('span', { class: 'plus', text: '+' }), el('strong', { text: 'Bake a new area' }), el('span', { text: 'Pick a place on the world map' })))
+      entries.append(el('a', { id: 'bake-open', class: 'card', href: withLanguage('?bake=1') }, el('span', { class: 'plus', text: '+' }), el('strong', { text: say('maps.bake') }), el('span', { text: say('maps.bake.hint') })))
     }
   } catch (error) {
     folders.open = true
@@ -94,9 +100,9 @@ async function readFolder (params, told) {
     response = await fetch(folder)
   } catch {
     // a refusal by another server and an unreachable one look the same to the page
-    throw new Error(`cannot read the folder ${folder}: the server refused the read or could not be reached`)
+    throw new Told(say('folder.refused', { folder }))
   }
-  if (!response.ok) throw new Error(`cannot read the folder ${folder}: HTTP ${response.status}`)
+  if (!response.ok) throw new Told(say('folder.status', { folder, status: response.status }))
   const listing = readListing(await response.text())
   return { folder, list: listEntries(listing, await setsOf(folder, listing)) }
 }
@@ -142,15 +148,14 @@ async function setsOf (folder, listing) {
 
 function lookChoice () {
   const now = rememberedLook() || 'plain'
-  return el('fieldset', { id: 'looks', hidden: true }, el('legend', { text: 'Open as' }), ...['Natural', 'Model', 'Plain'].map(name => {
-    const value = name.toLowerCase()
-    return el('label', {}, el('input', { type: 'radio', name: 'look', value, checked: value === now, onchange: () => rememberLook(value === 'plain' ? null : value) }), el('span', { text: name }))
-  }))
+  return el('fieldset', { id: 'looks', hidden: true }, el('legend', { text: say('maps.open_as') }), ...['natural', 'model', 'plain'].map(value =>
+    el('label', {}, el('input', { type: 'radio', name: 'look', value, checked: value === now, onchange: () => rememberLook(value === 'plain' ? null : value) }), el('span', { text: say(`look.${value}`) }))))
 }
 
 const REST_MS = 120 // the pointer rests on a card
 
-const KIND = { set: 'tile set', glb: 'GLB' } // what a map is told to be that is no city file
+// what a map is told to be that is no city file
+const kindOf = ({ kind }) => (kind === 'set' ? say('maps.tile_set') : kind === 'glb' ? 'GLB' : '')
 
 const linkOf = (folder, map) => (map.kind === 'set' ? setFileLink(folder, map) : entryLink(folder, map.file))
 
@@ -159,10 +164,10 @@ function showCard (card, folder, act) {
   const picture = el('div', { class: 'picture' })
   const title = el('a', { class: 'open', text: titleOf(card) })
   const place = el('p', { class: 'place' })
-  const facts = el('span', { class: 'facts', text: KIND[card.kind] ?? '' })
-  const flat = card.terrain && el('a', { text: 'flat', title: 'Open without terrain' })
-  const tiles = card.tiles && el('a', { text: 'tiles', title: 'Open the tile set of this area' })
-  const glb = card.glb && el('a', { text: 'GLB', title: 'Open the GLB of this area, one file that other 3D programs open too' })
+  const facts = el('span', { class: 'facts', text: kindOf(card) })
+  const flat = card.terrain && el('a', { text: say('maps.flat'), title: say('maps.flat.hint') })
+  const tiles = card.tiles && el('a', { text: say('maps.tiles'), title: say('maps.tiles.hint') })
+  const glb = card.glb && el('a', { text: 'GLB', title: say('maps.glb.hint') })
   const node = el('article', { class: 'card' }, picture, el('h2', {}, title), place, el('div', { class: 'line' }, facts, el('span', { class: 'ways' }, flat, tiles, glb)))
   const link = () => {
     const look = rememberedLook()
@@ -253,7 +258,7 @@ async function look (link, card) {
   return { length, facts, stamp: [PICTURE.version, length, sumOf(text), ...signs].join('|') }
 }
 
-const kilometres = m => `${m < 9950 && m % 1000 ? (m / 1000).toFixed(1) : Math.round(m / 1000)}`
+const kilometres = m => number(m / 1000, { digits: m < 9950 && m % 1000 ? 1 : 0 })
 
 // Fill in the cards, first with what is at hand, then with new pictures, one after another.
 async function showPictures (shown, folder, params, state) {
@@ -272,7 +277,7 @@ async function showPictures (shown, folder, params, state) {
     if (name) item.title.textContent = name
     item.place.textContent = more.join(', ')
     const [w, s, e, n] = facts?.extent_m || []
-    item.facts.textContent = [e > w && `${kilometres(e - w)} × ${kilometres(n - s)} km`, known.length && sizeText(known.length), KIND[card.kind]].filter(Boolean).join('  ·  ')
+    item.facts.textContent = [e > w && say('unit.km', { n: `${kilometres(e - w)} × ${kilometres(n - s)}` }), known.length && sizeText(known.length), kindOf(card)].filter(Boolean).join('  ·  ')
     if (old?.blob) setPicture(item.picture, old.blob)
     const fresh = old?.stamp === known.stamp
     if (fresh && old.blob) told.kept++
@@ -386,21 +391,28 @@ globalThis.window?.addEventListener('pageshow', () => {
 /**
  * What stands on the page while a map loads: its kept picture, out of focus, its name and a
  * thin line that fills. Call it before the first `await` of the page, so that it is there in
- * the first frame. Returns { progress(share from 0 to 1, text), done() }; `done` once the map
- * is drawn fades it out. Nothing is shown with `still`, nor after a failure.
+ * the first frame: its words come with `words`, once those of the page are there. Returns
+ * { words(), progress(share from 0 to 1, text), done() }; `done` once the map is drawn fades it
+ * out. Nothing is shown with `still`, nor after a failure.
  */
 export function mapBackdrop (params, name = params.file) {
-  if (params.still) return { progress () {}, done () {} }
+  if (params.still) return { words () {}, progress () {}, done () {} }
   const key = params.file ? absolute(params.file, params.strip) : null
   let opened = null
   try { opened = JSON.parse(sessionStorage.getItem(OPENING)) } catch { /* none */ }
   if (opened?.file !== key) opened = null
   const bare = decodeURIComponent(String(name || '').split('/').filter(part => part && part !== 'set.json').at(-1) || '').replace(/(\.city\.parquet|\.glb)$/i, '')
-  const title = opened?.title || titleOf({ name: bare, strip: params.strip })
+  const title = el('strong')
   const line = el('i')
-  const text = el('span', { text: 'Opening the map…' })
+  const text = el('span')
+  const words = () => {
+    title.textContent = opened?.title || titleOf({ name: bare, strip: params.strip })
+    text.textContent = say('page.opening')
+  }
   const picture = el('div', { class: 'backdrop-picture' })
-  const node = el('div', { id: 'backdrop', role: 'status' }, picture, el('div', { class: 'backdrop-text' }, el('strong', { text: title }), el('div', { class: 'backdrop-line' }, line), text))
+  const node = el('div', { id: 'backdrop', role: 'status' }, picture, el('div', { class: 'backdrop-text' }, title, el('div', { class: 'backdrop-line' }, line), text))
+  if (hasWords('page.opening')) words()
+  else title.textContent = opened?.title || (params.strip === null ? titleOf({ name: bare }) : bare)
   const place = url => {
     picture.style.backgroundImage = `url("${url}")`
     node.classList.add('pictured')
@@ -417,9 +429,10 @@ export function mapBackdrop (params, name = params.file) {
   document.body.append(node)
   if (params.file) offerBack(params)
   return {
-    progress (share, words) {
+    words,
+    progress (share, what) {
       line.style.transform = `scaleX(${Math.min(1, Math.max(0, share))})`
-      if (words) text.textContent = words
+      if (what) text.textContent = what
     },
     done () {
       if (node.classList.contains('gone')) return
@@ -436,15 +449,24 @@ let leave = null
 
 function offerBack (params) {
   if (leave) return leave
-  const target = params.file ? listAddress(backFolder(params.file, params.strip)) : window.location.pathname
+  const target = params.file ? listAddress(backFolder(params.file, params.strip)) : withLanguage(window.location.pathname)
   leave = () => window.location.assign(target)
   if (!params.still) {
     const button = $('back')
     button.hidden = false
     button.addEventListener('click', leave)
-    $('counters').style.left = `${Math.ceil(button.getBoundingClientRect().right) + 6}px`
+    nameBack()
   }
   return leave
+}
+
+/** The words of the way back and of the counters beside it, once those of the page are there and when
+ * another language is chosen. */
+export function nameBack () {
+  const button = $('back')
+  button.textContent = hasWords('page.maps') ? `← ${say('page.maps')}` : '←'
+  button.title = hasWords('page.back') ? say('page.back') : ''
+  $('counters').style.left = `${Math.ceil(button.getBoundingClientRect().right) + 6}px`
 }
 
 /** Back to the list by the button in the top-left corner or the Escape key: the folder the

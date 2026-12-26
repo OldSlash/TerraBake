@@ -6,7 +6,7 @@
 
 // All the code a step may need, asked for at once: one file after another by who names whom are ten rounds.
 const FILES = [
-  'prepare.js', 'free.js', 'levels.js', 'lists.js', 'reader.js', 'columns.js', 'terrain.js', 'tiles.js', 'paints.js',
+  'prepare.js', 'language.js', 'free.js', 'levels.js', 'lists.js', 'reader.js', 'columns.js', 'terrain.js', 'tiles.js', 'paints.js',
   'drape.js', 'weld.js', 'grow.js', 'segments.js', 'meets.js', 'joints.js', 'judge.js', 'roads.js', 'green.js', 'water.js', 'mesh.js',
   'blocks.js', 'skyline.js', 'thin.js', 'visibility.js', 'detail.js', 'lean.js', 'infrastructure.js',
   'landuse.js', 'walls.js', 'markings.js', 'params.js', 'folders.js', 'snow-line.js', 'landscape.js',
@@ -17,7 +17,7 @@ const FILES = [
   'filter', 'bloom', 'xxhash', 'utils', 'plan', 'rowgroup', 'assemble', 'variant', 'column', 'datapage',
   'alp', 'delta', 'encoding', 'plain', 'snappy', 'scan', 'query'].map(name => `vendor/hyparquet/src/${name}.js`)
 ]
-const [{ StepRunner, pass, receive }] = await Promise.all(FILES.map(file => import(`./${file}`)))
+const [{ StepRunner, pass, receive }, { Told }] = await Promise.all(FILES.map(file => import(`./${file}`)))
 
 const maps = new Map()
 
@@ -54,7 +54,8 @@ async function obey ({ map, task, step, drop, spent, keep, end, leave }, read) {
     // what was handed over for this step alone
     runner.drop(spent)
   } catch (error) {
-    self.postMessage({ map, step, error: error?.message || String(error) })
+    // what the page needs of it to tell it in its language (language.js `toldBy`)
+    self.postMessage({ map, step, error: error?.message || String(error), kind: { told: error instanceof Told, damaged: Boolean(error?.damaged) } })
   }
 }
 // its code is read: steps may come

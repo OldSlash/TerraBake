@@ -110,12 +110,18 @@ impl Queue {
         }
     }
     fn path(&self, name: &str) -> Result<PathBuf> {
-        ensure!(valid_run(name), "404 unknown run");
+        ensure!(
+            valid_run(name),
+            refusal(Cause::RunMissing {}, "unknown run").at(404)
+        );
         under(&self.folder, &self.folder.join(name))
     }
     pub fn get(&self, name: &str) -> Result<Value> {
         let path = self.path(name)?.join("run.json");
-        ensure!(path.is_file(), "404 no run {name}");
+        ensure!(
+            path.is_file(),
+            refusal(Cause::RunMissing {}, format!("no run {name}")).at(404)
+        );
         pipeline::read_json(&path)
     }
     pub fn list(&self) -> Value {
@@ -144,7 +150,7 @@ impl Queue {
             .unwrap()
             .get(name)
             .cloned()
-            .context("409 run is not active")?;
+            .with_context(|| refusal(Cause::RunNotActive {}, "run is not active").at(409))?;
         token.store(true, Ordering::Relaxed);
         if r["state"] == "waiting" {
             finish(&mut r, "stopped");

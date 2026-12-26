@@ -4,9 +4,12 @@
 // swapped; hemisphere letters on both numbers decide which is which in any order; links are
 // read by their known parts only. Pure functions, tested under Node; no request is sent.
 
-export class PointError extends Error {}
+import { Told, say } from './language.js'
 
-const FORMS = 'paste a latitude and longitude (35.685, 139.753 or 35°41′06″N 139°45′11″E), a link of openstreetmap.org (#map= or mlat and mlon) or of Google Maps (@, q= or ll=), or a geo: link'
+export class PointError extends Told {}
+const refuse = (what, values) => { throw new PointError(say(`point.${what}`, values)) }
+// what is wrong, and which forms are read
+const refuseText = (what, values) => { throw new PointError(`${say(`point.${what}`, values)} ${say('point.forms')}`) }
 
 // the minus sign and the dashes a page may copy instead of a hyphen
 function plain (text) {
@@ -23,29 +26,29 @@ function decimal (text) {
  * any other text. */
 export function parseLatitude (text) {
   const value = decimal(text)
-  if (!Number.isFinite(value)) throw new PointError(`latitude "${text}" is not a number of decimal degrees`)
-  if (value < -90 || value > 90) throw new PointError(`latitude ${value} lies outside −90 to 90`)
+  if (!Number.isFinite(value)) refuse('latitude.number', { given: text })
+  if (value < -90 || value > 90) refuse('latitude.outside', { given: value })
   return value
 }
 
 /** A longitude typed into its field, in decimal degrees from −180 to 180. */
 export function parseLongitude (text) {
   const value = decimal(text)
-  if (!Number.isFinite(value)) throw new PointError(`longitude "${text}" is not a number of decimal degrees`)
-  if (value < -180 || value > 180) throw new PointError(`longitude ${value} lies outside −180 to 180`)
+  if (!Number.isFinite(value)) refuse('longitude.number', { given: text })
+  if (value < -180 || value > 180) refuse('longitude.outside', { given: value })
   return value
 }
 
 function checked (lat, lon) {
-  if (!(lat >= -90 && lat <= 90)) throw new PointError(`latitude ${lat} lies outside −90 to 90`)
-  if (!(lon >= -180 && lon <= 180)) throw new PointError(`longitude ${lon} lies outside −180 to 180`)
+  if (!(lat >= -90 && lat <= 90)) refuse('latitude.outside', { given: lat })
+  if (!(lon >= -180 && lon <= 180)) refuse('longitude.outside', { given: lon })
   return { lat, lon }
 }
 
 // "<lat>,<lon>" of a link: two decimal numbers, latitude first
-function linkPair (text, where) {
+function linkPair (text) {
   const m = /^\s*([-+]?\d+(?:\.\d+)?)\s*,\s*([-+]?\d+(?:\.\d+)?)/.exec(plain(text))
-  if (!m) throw new PointError(`the ${where} holds no latitude and longitude`)
+  if (!m) refuse('link.empty')
   return checked(Number(m[1]), Number(m[2]))
 }
 
@@ -54,7 +57,7 @@ function fromLink (text) {
   try {
     url = new URL(text)
   } catch {
-    throw new PointError(`the link cannot be read; ${FORMS}`)
+    refuseText('link.unread')
   }
   const host = url.hostname.toLowerCase()
   if (host === 'openstreetmap.org' || host.endsWith('.openstreetmap.org')) {
@@ -63,23 +66,23 @@ function fromLink (text) {
     if (mlat !== null && mlon !== null) {
       const lat = decimal(mlat)
       const lon = decimal(mlon)
-      if (!Number.isFinite(lat) || !Number.isFinite(lon)) throw new PointError('the link\'s mlat and mlon are not numbers')
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) refuse('link.numbers')
       return checked(lat, lon)
     }
     const map = /(?:^#|&)map=([0-9.]+)\/([-+]?[0-9.]+)\/([-+]?[0-9.]+)/.exec(url.hash)
     if (map) return checked(Number(map[2]), Number(map[3]))
-    throw new PointError('the link of openstreetmap.org holds neither #map=<zoom>/<lat>/<lon> nor mlat and mlon')
+    refuse('link.osm')
   }
   if (/(^|\.)google\.[a-z.]+$/.test(host)) {
     const at = /\/@([-+]?\d+(?:\.\d+)?),([-+]?\d+(?:\.\d+)?)/.exec(url.pathname)
     if (at) return checked(Number(at[1]), Number(at[2]))
     for (const name of ['q', 'll']) {
       const value = url.searchParams.get(name)
-      if (value !== null) return linkPair(value, `link's ${name}=`)
+      if (value !== null) return linkPair(value)
     }
-    throw new PointError('the link of Google Maps holds neither @<lat>,<lon> nor q= or ll= with a latitude and longitude')
+    refuse('link.google')
   }
-  throw new PointError(`links are read from openstreetmap.org and Google Maps only; ${FORMS}`)
+  refuseText('link.other')
 }
 
 // The pieces of a pasted text: numbers with the unit after them, hemisphere letters and
@@ -146,13 +149,13 @@ function coordinates (pieces) {
   }
   if (pending !== null || parts.length !== 2) return null
   return parts.map(part => {
-    if ((part.min !== null || part.sec !== null) && !Number.isInteger(part.deg)) throw new PointError('degrees with minutes must be whole degrees')
-    if (part.min !== null && part.min >= 60) throw new PointError(`${part.min} minutes: minutes lie below 60`)
-    if (part.sec !== null && part.sec >= 60) throw new PointError(`${part.sec} seconds: seconds lie below 60`)
-    if (part.sec !== null && part.min === null) throw new PointError('seconds need minutes before them')
-    if (part.sec !== null && !Number.isInteger(part.min)) throw new PointError('minutes with seconds must be whole minutes')
+    if ((part.min !== null || part.sec !== null) && !Number.isInteger(part.deg)) refuse('whole_degrees')
+    if (part.min !== null && part.min >= 60) refuse('minutes', { given: part.min })
+    if (part.sec !== null && part.sec >= 60) refuse('seconds', { given: part.sec })
+    if (part.sec !== null && part.min === null) refuse('seconds_alone')
+    if (part.sec !== null && !Number.isInteger(part.min)) refuse('whole_minutes')
     const size = Math.abs(part.deg) + (part.min || 0) / 60 + (part.sec || 0) / 3600
-    if (part.letter !== null && part.negative) throw new PointError(`a coordinate takes a minus sign or the letter ${part.letter}, not both`)
+    if (part.letter !== null && part.negative) refuse('sign_and_letter', { letter: part.letter })
     const negative = part.negative || part.letter === 'S' || part.letter === 'W'
     return { value: negative ? -size : size, letter: part.letter, text: part.dms ? `${part.deg}°` : String(part.deg) }
   })
@@ -163,18 +166,18 @@ function coordinates (pieces) {
  * PointError whose message says what is wrong and which forms are read. */
 export function parsePoint (text) {
   const t = plain(text)
-  if (t === '') throw new PointError(`nothing pasted; ${FORMS}`)
+  if (t === '') refuseText('nothing')
   const geo = /^geo:\s*(.*)$/i.exec(t)
-  if (geo) return linkPair(geo[1], 'geo: link')
+  if (geo) return linkPair(geo[1])
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(t)) return fromLink(t)
   const pieces = tokens(t)
   const pair = pieces && coordinates(pieces)
-  if (!pair) throw new PointError(`no point can be read from "${t}"; ${FORMS}`)
+  if (!pair) refuseText('unread', { given: t })
   const [a, b] = pair
   const axis = letter => (letter === 'N' || letter === 'S') ? 'lat' : (letter === 'E' || letter === 'W') ? 'lon' : null
   const axisA = axis(a.letter)
   const axisB = axis(b.letter)
-  if (axisA !== null && axisA === axisB) throw new PointError(`both numbers carry a letter of ${axisA === 'lat' ? 'N or S' : 'E or W'}; one is the latitude (N or S), the other the longitude (E or W)`)
+  if (axisA !== null && axisA === axisB) refuse(axisA === 'lat' ? 'two_latitudes' : 'two_longitudes')
   let lat, lon
   if (axisA === 'lon' || axisB === 'lat') {
     lat = b.value
@@ -183,7 +186,7 @@ export function parsePoint (text) {
     lat = a.value
     lon = b.value
   } else {
-    if (Math.abs(a.value) > 90) throw new PointError(`${a.value} is not a latitude: in a pair the latitude comes first, as map sites copy it (latitude, longitude); type the longitude second`)
+    if (Math.abs(a.value) > 90) refuse('order', { given: a.value })
     lat = a.value
     lon = b.value
   }
@@ -211,5 +214,3 @@ export function checkLink ({ lat, lon }, zoom = 16) {
 export function anchorOf ({ lat, lon }) {
   return [lon, lat]
 }
-
-export const POINT_FORMS = FORMS

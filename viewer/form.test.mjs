@@ -7,7 +7,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { FormModel, FormError, parseValue, parseProviders, providersText, same, spacingAdvice, finerAreas, zoomNote } from './form.js'
+import { FormModel, FormError, expectedText, helpText, parseValue, parseProviders, providersText, refusalText, same, spacingAdvice, finerAreas, zoomNote } from './form.js'
+import './tools/words.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const SETTINGS = JSON.parse(readFileSync(join(here, '..', 'testdata', 'viewer', 'settings.json'), 'utf8'))
@@ -169,7 +170,7 @@ test('a preset\'s rows and options under the form\'s own', () => {
 
 test('refusals go on the fields they name, rules beside the fields they tie', () => {
   const form = model()
-  const on = form.refusalOn({ error: 'the margin must be at least twice', paths: ['bake.tiles.margin_m', 'bake.heights.reach_m', 'bake.buildings.class_height_m.tower'] })
+  const on = form.refusalOn({ message: 'the margin must be at least twice', paths: ['bake.tiles.margin_m', 'bake.heights.reach_m', 'bake.buildings.class_height_m.tower'] })
   assert.deepEqual([...on.keys()], ['bake.tiles.margin_m', 'bake.heights.reach_m', 'bake.buildings.class_height_m'])
   const rules = form.rulesOf('bake.heights.reach_m')
   assert.ok(rules.some(r => r.paths.includes('bake.tiles.margin_m') && /twice/.test(r.text)))
@@ -237,7 +238,7 @@ test('a spacing finer than the data never makes the form refuse', () => {
 test('an area without a terrain fetch is shown as having none', () => {
   const [none, failed, old] = spacingAdvice([
     { key: 'one', name: 'One', terrain_fetch: null },
-    { key: 'two', terrain_fetch: { error: 'broken manifest' } },
+    { key: 'two', terrain_fetch: { error: { code: 'internal', values: { reason: 'broken manifest' }, paths: [] } } },
     { key: 'three', terrain_fetch: { recommendation: null } }
   ], 5)
   assert.equal(none.none, true)
@@ -261,13 +262,31 @@ test("Hand zoom coarser than the rule: shown beside the rule's", () => {
   const note = zoomNote({ zoom: { asked: 15, set_by_hand: true, rule: 16 }, needs_force: null })
   assert.equal(note.byHand, true)
   assert.equal(note.differs, true)
-  assert.equal(note.text, 'zoom 15 set by hand; the rule gives 16')
+  assert.equal(note.text, 'terrain: the run would fetch zoom 15, set by hand; the rule gives 16')
   const same = zoomNote({ zoom: { asked: 16, set_by_hand: true, rule: 16 } })
   assert.equal(same.differs, false)
-  assert.equal(same.text, 'zoom 16 set by hand')
+  assert.equal(same.text, 'terrain: the run would fetch zoom 16, set by hand')
   assert.equal(zoomNote({ zoom: { asked: 15, set_by_hand: true, rule: null } }).differs, false)
   assert.equal(zoomNote(null), null)
   assert.equal(zoomNote({ recommendation: null }), null)
+})
+
+test('what the server tells by codes and figures is worded here', () => {
+  assert.equal(refusalText({ code: 'margin', values: { margin: 2000, reach: 1400, held: 150 } }), 'margin_m (2000 m) must cover twice reach_m and held_m (2 × 1400 m + 150 m).')
+  // of a server newer than the page
+  assert.equal(refusalText({ code: 'new_one', values: { a: 1 } }), 'new_one {"a":1}')
+  assert.equal(helpText('help.bake.tiles.chunk', 'x'), 'tiles per chunk side')
+  assert.equal(helpText('help.bake.tiles.new', 'the server\'s own'), 'the server\'s own')
+})
+
+test('the size warning holds the numbers of the line the commands print', () => {
+  // "4 workers; the bake takes about 0.53 GB of memory at its peak and about 5 s, ... distortion 0.03 cm per km at 5.0 km ..."
+  const tokyo = expectedText({ workers: 4, peak_bytes: 526.4e6, seconds: 4.8, distortion_cm_per_km: 0.0308, farthest_m: 5000, half_unit_cm: 5 })
+  assert.match(tokyo[0], /0\.53 GB.* 5 s.*4 workers/)
+  assert.match(tokyo[1], /0\.03 cm per km at 5\.0 km from the central meridian\.$/)
+  const wide = expectedText({ workers: 1, peak_bytes: 2e9, seconds: 7200, distortion_cm_per_km: 6.04, farthest_m: 70000, half_unit_cm: 5 })
+  assert.match(wide[0], /2\.00 GB.* 120 min.*1 worker\)/)
+  assert.match(wide[1], /6\.0 cm per km at 70\.0 km .*half the coordinate unit per km \(5 cm\)/)
 })
 
 test("the providers' text with zoom set by hand reads back with it", () => {

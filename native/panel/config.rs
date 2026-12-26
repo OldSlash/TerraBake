@@ -83,7 +83,11 @@ fn field(path: &str) -> Result<(&'static Value, bool)> {
             return Ok((f, true));
         }
     }
-    bail!("unknown setting {path}")
+    let setting = path.to_owned();
+    bail!(refusal(
+        Cause::SettingUnknown { setting },
+        format!("unknown setting {path}")
+    ))
 }
 fn set(root: &mut Value, path: &str, value: Option<&Value>) -> Result<()> {
     let (parent, key) = path.rsplit_once('.').context("invalid setting")?;
@@ -106,10 +110,13 @@ fn apply(m: &mut Value, options: &mut Value, v: &Value) -> Result<()> {
     if !v["changes"].is_null() {
         for (path, value) in v["changes"]
             .as_object()
-            .context("expected changes object")?
+            .with_context(|| odd("expected changes object"))?
         {
             let (f, item) = field(path)?;
-            ensure!(check_field(f, value, item), "invalid value for {path}");
+            ensure!(
+                check_field(f, value, item),
+                bad_setting(path, format!("invalid value for {path}"))
+            );
             let written = if item || f["kind"] == "number" {
                 json!(num(value)?)
             } else {
@@ -119,40 +126,63 @@ fn apply(m: &mut Value, options: &mut Value, v: &Value) -> Result<()> {
         }
     }
     if !v["unset"].is_null() {
-        for path in v["unset"].as_array().context("expected unset array")? {
+        for path in v["unset"]
+            .as_array()
+            .with_context(|| odd("expected unset array"))?
+        {
             let path = string(path)?;
             let (f, _) = field(path)?;
+            let setting = path.to_owned();
             ensure!(
                 f["may_be_left_out"] == true && v["changes"].get(path).is_none(),
-                "cannot unset {path}"
+                refusal(
+                    Cause::SettingUnset { setting },
+                    format!("cannot unset {path}")
+                )
             );
             set(m, path, None)?
         }
     }
     if !v["options"].is_null() {
-        for (step, fields) in v["options"].as_object().context("options")? {
+        for (step, fields) in v["options"].as_object().with_context(|| odd("options"))? {
             ensure!(
                 STEPS.contains(&step.as_str()) || step == BASE,
-                "unknown step {step}"
+                odd(format!("unknown step {step}"))
             );
-            for (k, val) in fields.as_object().context("expected options table")? {
+            for (k, val) in fields
+                .as_object()
+                .with_context(|| odd("expected options table"))?
+            {
+                let bad = |said: String| {
+                    let option = format!("{step}.{k}");
+                    refusal(Cause::OptionValue { option }, said)
+                };
                 if step == BASE {
-                    ensure!(k == "force" && val.is_boolean(), "invalid basemap option")
+                    ensure!(
+                        k == "force" && val.is_boolean(),
+                        odd("invalid basemap option")
+                    )
                 } else {
                     let f = SCHEMA["options"][step]
                         .as_array()
                         .unwrap()
                         .iter()
                         .find(|f| f["name"] == *k)
-                        .with_context(|| format!("unknown option {step}.{k}"))?;
-                    ensure!(check_field(f, val, false), "invalid option {step}.{k}");
+                        .with_context(|| odd(format!("unknown option {step}.{k}")))?;
+                    ensure!(
+                        check_field(f, val, false),
+                        bad(format!("invalid option {step}.{k}"))
+                    );
                     if k == "workers" && !val.is_null() {
-                        ensure!(num(val)? <= 64., "workers must be at most 64")
+                        ensure!(
+                            num(val)? <= 64.,
+                            bad("workers must be at most 64".to_owned())
+                        )
                     }
                     if k == "layers" && !val.is_null() {
                         ensure!(
                             val.as_array().is_some_and(|a| !a.is_empty()),
-                            "empty layers"
+                            refusal(Cause::LayersEmpty {}, "empty layers")
                         )
                     }
                 }
@@ -184,7 +214,11 @@ pub fn resolve(data: &Path, body: &Value, terrain: bool) -> Result<Resolved> {
         let (edge, cell) = (s.tiles.size_m, t.grid.cell_m.get());
         ensure!(
             ((edge / cell).round() * cell - edge).abs() < 1e-8,
-            "terrain.grid.cell_m must divide bake.tiles.size_m"
+            refusal(
+                Cause::TerrainEdge { cell, edge },
+                "terrain.grid.cell_m must divide bake.tiles.size_m"
+            )
+            .on(&["terrain.grid.cell_m", "bake.tiles.size_m"])
         );
     }
     Ok(Resolved {
@@ -227,7 +261,10 @@ pub fn preset_path(data: &Path, key: &str) -> Result<PathBuf> {
     under(data, &data.join("presets").join(format!("{key}.toml")))
 }
 fn flatten(out: &mut Value, node: &Value, prefix: &str) -> Result<()> {
-    for (k, v) in node.as_object().context("invalid preset")? {
+    for (k, v) in node
+        .as_object()
+        .with_context(|| bad_setting(prefix, "invalid preset"))?
+    {
         let path = format!("{prefix}.{k}");
         if v.is_object() && field(&path).map_or(true, |(f, _)| f["kind"] == "number_table") {
             flatten(out, v, &path)?
@@ -238,9 +275,13 @@ fn flatten(out: &mut Value, node: &Value, prefix: &str) -> Result<()> {
     }
     Ok(())
 }
+pub fn no_preset(key: &str) -> Refusal {
+    let preset = key.to_owned();
+    refusal(Cause::PresetMissing { preset }, format!("no preset {key}")).at(404)
+}
 pub fn preset(data: &Path, key: &str) -> Result<Value> {
     let p = preset_path(data, key)?;
-    ensure!(p.is_file(), "404 no preset {key}");
+    ensure!(p.is_file(), no_preset(key));
     let doc = read_toml(&p)?;
     let mut out = json!({"name":key,"changes":{},"options":{},"unset":[]});
     for (k, v) in doc.as_object().context("preset")? {

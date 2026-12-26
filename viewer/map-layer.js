@@ -1,4 +1,5 @@
 import { COLOURS, viewRect } from './basemap.js'
+import { Told, say } from './language.js'
 import { MapRaster } from './map-raster.js'
 import { TileService } from './tile-service.js'
 
@@ -95,7 +96,7 @@ export class MapLayer {
     // Fetch via the owning window, including on private WebView2 origins.
     const files = await Promise.all(Object.entries(entry.files).map(async ([kind, path]) => {
       const answer = await fetch('/' + path)
-      if (!answer.ok) throw new Error(`cannot load the base map file ${path}: HTTP ${answer.status}`)
+      if (!answer.ok) throw new Told(say('load.status', { file: path, status: answer.status }))
       return { kind, bytes: await answer.arrayBuffer(), gzip: path.endsWith('.gz') }
     }))
     this.engine = await this.ready

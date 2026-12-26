@@ -77,17 +77,24 @@ other read only. The data folder must lie in the repository root.
   header, so it never agrees. A request body is at most 2 000 000 bytes (413 otherwise).
   Names of areas and presets are lower-case letters, digits and hyphens; writes go under
   the data folder only.
-- **The API**, all JSON; a refusal answers 400 or above with `error` and, when it concerns
-  settings, their `paths`:
+- **The API**, all JSON. A refusal answers 400 or above with a `code`, its `values` and, when it
+  concerns settings, their `paths`, and with no sentence: the page words it in its language. For a margin
+  too small: `{"code": "margin", "values": {"margin": 2000, "reach": 1400, "held": 200}, "paths": […]}`.
+  The codes stand in `native/refusal.rs`, with the names of their values also in
+  `testdata/viewer/refusals.json`. `request` is a request that no page of the project sends; `internal`
+  is what the system or a library refused, with its own words as `reason`. An area, a preset or a terrain
+  fetch that cannot be used holds the same object as its `error`. The command line and the console
+  give each refusal as an English sentence. What is there:
 
   | Method and path | What it does |
   |---|---|
   | `GET /api/info` | tool and version, data folder, area folders and which are writable, shipped settings files (`basemap.toml` among them), the five steps and the base map's step |
   | `GET /api/basemap` | the newest complete base map and the file of each kind at each scale, coarse first, or `null`; the shipped base map settings |
   | `GET /api/settings` | every key of the three files with its description, value and whether the file gives it; the rules; the command options |
+  | `GET`/`PUT /api/viewer` | what the viewer keeps on this computer, `{"language": "ko"}` in `viewer.json` of the data folder; `null` while nothing is kept or the file cannot be read; a short code of letters, digits and hyphens is taken, whether the viewer has the language or not |
   | `GET /api/areas`, `GET`/`PUT`/`DELETE /api/areas/<folder>/<key>` | area files (`<folder>` the folder's place in the list); a written area is checked by the area checks and read back to the same area |
   | `GET /api/presets`, `GET`/`PUT`/`DELETE /api/presets/<name>` | presets, a saved one checked against the shipped files |
-  | `POST /api/check` | a run checked, not started: per area (from its file, or given inline and not written) the outline, the tiles' squares and the fetch region in degrees through the inverse of the tiles' system, tiles, chunks, the size warning line, whether the newest fetch and terrain fetch cover it and which they are, and the outputs the run would replace |
+  | `POST /api/check` | a run checked, not started: per area (from its file, or given inline and not written) the outline, the tiles' squares and the fetch region in degrees through the inverse of the tiles' system, tiles, chunks, the figures of the size warning (`expected`: the workers, the memory at the peak, the seconds, the distortion and how far from the central meridian it holds), whether the join loses the extras (`extras_lost`), whether the newest fetch and terrain fetch cover it and which they are, and the outputs the run would replace |
   | `POST /api/runs`, `GET /api/runs`, `GET /api/runs/<run>` | start a run, list the runs newest first, one run's record |
   | `GET /api/runs/<run>/log?from=N` | the run's output from byte N, cut at a whole UTF-8 character, and the next offset |
   | `POST /api/runs/<run>/stop` | stop a waiting or running run (409 for a run that is neither) |

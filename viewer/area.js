@@ -2,7 +2,10 @@
 // polygon read from pasted GeoJSON, and the viewer links of a run's outputs. Pure
 // functions, tested under Node.
 
-export class AreaError extends Error {}
+import { Told, say, withLanguage } from './language.js'
+
+export class AreaError extends Told {}
+const refuse = (what, values) => { throw new AreaError(say(`area.error.${what}`, values)) }
 
 export const DEFAULT_SIZE_M = [10000, 10000]
 
@@ -10,8 +13,8 @@ export const DEFAULT_SIZE_M = [10000, 10000]
 export function quickArea (area, folders, suffix) {
   if (area.folder && !area.edited && !area.copyOf) return { folder: area.folder, key: area.key }
   const folder = folders.find(f => f.writable)
-  if (!folder) throw new AreaError('No writable area folder is available.')
-  const label = area.point ? [area.point.lat, area.point.lon].map(n => n.toFixed(5)).join(', ') : 'Map area'
+  if (!folder) refuse('folder')
+  const label = area.point ? [area.point.lat, area.point.lon].map(n => n.toFixed(5)).join(', ') : say('area.on_map')
   return { folder: folder.path, key: 'map-' + suffix, inline: areaFile(area, label), index: folder.index }
 }
 
@@ -47,21 +50,21 @@ export function areaFromEntry (entry) {
  * outline: a rectangle around the point, a box (its centre the anchor), or a polygon with
  * the point as its anchor. */
 export function areaFile (area, name = area.name) {
-  if (!name) throw new AreaError('the area needs a name')
+  if (!name) refuse('name')
   if (area.original && !area.edited) return { ...area.original, name }
   const o = area.outline
   if (o.kind === 'box') {
-    if (!o.box || o.box.length !== 4 || !o.box.every(Number.isFinite)) throw new AreaError('a box is four numbers: west, south, east, north')
+    if (!o.box || o.box.length !== 4 || !o.box.every(Number.isFinite)) refuse('box')
     return { name, box: [...o.box] }
   }
-  if (!area.point) throw new AreaError('set a point first: by its latitude and longitude, by pasting it, or by a click on the map')
+  if (!area.point) refuse('point')
   const anchor = [area.point.lon, area.point.lat]
   if (o.kind === 'polygon') {
-    if (!o.polygon || o.polygon.length < 3) throw new AreaError('a polygon needs at least three points')
+    if (!o.polygon || o.polygon.length < 3) refuse('points')
     return { name, polygon: o.polygon.map(p => [p[0], p[1]]), anchor }
   }
   const [w, h] = o.size_m
-  if (!(w > 0 && h > 0)) throw new AreaError('the rectangle needs a width and a height above 0 m')
+  if (!(w > 0 && h > 0)) refuse('size')
   return { name, anchor, size_m: [w, h] }
 }
 
@@ -72,26 +75,26 @@ export function polygonFromGeoJSON (text) {
   try {
     data = JSON.parse(text)
   } catch (error) {
-    throw new AreaError(`the GeoJSON cannot be read: ${error.message}`)
+    refuse('geojson', { reason: error.message })
   }
   let geometry = data
   if (data && data.type === 'FeatureCollection') {
     const polys = (data.features || []).filter(f => f && f.geometry && f.geometry.type === 'Polygon')
-    if (polys.length !== 1) throw new AreaError(`a feature collection gives the outline when it holds one polygon, not ${polys.length}`)
+    if (polys.length !== 1) refuse('one_polygon', { count: polys.length })
     geometry = polys[0].geometry
   } else if (data && data.type === 'Feature') {
     geometry = data.geometry
   }
   if (!geometry || geometry.type !== 'Polygon' || !Array.isArray(geometry.coordinates) || !Array.isArray(geometry.coordinates[0])) {
-    throw new AreaError('the GeoJSON is not a polygon (a MultiPolygon or a line is not an outline)')
+    refuse('not_polygon')
   }
   const ring = geometry.coordinates[0].map(p => {
-    if (!Array.isArray(p) || p.length < 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) throw new AreaError('a point of the polygon is not longitude and latitude')
-    if (p[0] < -180 || p[0] > 180 || p[1] < -90 || p[1] > 90) throw new AreaError(`the point ${p[0]}, ${p[1]} is not a longitude and latitude in range`)
+    if (!Array.isArray(p) || p.length < 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) refuse('coordinate')
+    if (p[0] < -180 || p[0] > 180 || p[1] < -90 || p[1] > 90) refuse('range', { given: `${p[0]}, ${p[1]}` })
     return [p[0], p[1]]
   })
   if (ring.length > 1 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]) ring.pop()
-  if (ring.length < 3) throw new AreaError('a polygon needs at least three points')
+  if (ring.length < 3) refuse('points')
   return ring
 }
 
@@ -104,7 +107,7 @@ export function ringBox (ring) {
  * grid's set.json (`path` the strip's folder, `<baked dir>/grid/<k>`) with `&strip=<k>`. */
 export function viewerLink (path, terrain = false, strip = null) {
   const file = strip === null ? path : `${path.replace(/\/[^/]+\/?$/, '')}/set.json`
-  return `?file=${encodeURI('/' + file.replace(/^\/+/, ''))}${strip === null ? '' : `&strip=${encodeURIComponent(strip)}`}${terrain ? '&terrain=1' : ''}`
+  return withLanguage(`?file=${encodeURI('/' + file.replace(/^\/+/, ''))}${strip === null ? '' : `&strip=${encodeURIComponent(strip)}`}${terrain ? '&terrain=1' : ''}`)
 }
 
 /** The maps a run wrote, each once: a point set's set.json, a joined city file, a strip of
@@ -141,8 +144,8 @@ export function runOutputs (run, hasTerrain = () => false) {
 /** Use the submission check even if an earlier replacement was confirmed. */
 export function bakeConfirmation (area, confirmed) {
   const prompts = []
-  if (area.extras_warning) prompts.push(area.extras_warning + '\nContinue without extras?')
-  if (area.replaces.length && !confirmed) prompts.push('Replace these outputs?\n' + area.replaces.join('\n'))
+  if (area.extras_lost) prompts.push(`${say('check.extras_lost')}\n${say('check.extras_lost.ask')}`)
+  if (area.replaces.length && !confirmed) prompts.push([say('check.replace.ask'), ...area.replaces].join('\n'))
   return prompts.join('\n\n')
 }
 

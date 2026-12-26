@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { OWN_TERRAIN, parseParams, parseCamera, findView, cameraPose, ParamError, checkTerrainStep, checkTileStep, terrainStepOf, terrainMismatch, treeGrid, panelSearch } from './params.js'
 import { forwardOf } from './projection.js'
+import './tools/words.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const views = JSON.parse(readFileSync(join(here, 'views.json'), 'utf8'))
@@ -119,7 +120,7 @@ test('an unknown colour mode and view with cam are errors', () => {
 test('an unknown view names the views that exist', () => {
   assert.throws(() => findView(views, 'tokyo', 'nowhere'), error => {
     assert.ok(error instanceof ParamError)
-    assert.match(error.message, /view "nowhere" not found/)
+    assert.match(error.message, /view "nowhere" was not found/)
     assert.match(error.message, /palace-moats/)
     assert.match(error.message, /overview/)
     return true

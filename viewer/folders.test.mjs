@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { BUILT_IN_DIR, BUILT_IN_TILES, FolderError, defaultFolder, detailTiles, entryLink, folderLink, folderOf, listAddress, mapAddress, parentLink, readListing, sizeText } from './folders.js'
+import './tools/words.mjs'
 
 // The page a static file server writes for a folder without an index.html, in the form of
 // Python 3.14's http.server, a common one: one <li><a> per entry, the link URL-quoted, a

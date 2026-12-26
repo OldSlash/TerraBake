@@ -17,20 +17,20 @@ pub fn load(path: &Path) -> Result<Value> {
 }
 pub fn normalize(doc: &Value) -> Result<Value> {
     let mut a = doc.clone();
-    web::string(&a["name"]).context("area needs a name")?;
+    web::string(&a["name"]).context(refusal(Cause::AreaName {}, "area needs a name"))?;
     if !a["tiles"].is_null() {
         ensure!(
             ["anchor", "size_m", "box", "polygon"]
                 .iter()
                 .all(|&k| a[k].is_null()),
-            "give tiles alone"
+            refusal(Cause::AreaTiles {}, "give tiles alone")
         );
         let ts: Vec<[i32; 3]> = serde_json::from_value(a["tiles"].clone())?;
         ensure!(
             !ts.is_empty()
                 && ts.iter().collect::<BTreeSet<_>>().len() == ts.len()
                 && ts.iter().all(|t| (-180..180).contains(&t[0])),
-            "invalid or duplicate grid tile"
+            refusal(Cause::AreaTiles {}, "invalid or duplicate grid tile")
         );
         let lo = ts.iter().map(|t| t[0]).min().unwrap();
         let hi = ts.iter().map(|t| t[0]).max().unwrap() + 1;
@@ -41,19 +41,31 @@ pub fn normalize(doc: &Value) -> Result<Value> {
         let [w, s, e, n]: Box4 = serde_json::from_value(a["box"].clone())?;
         ensure!(
             -180. <= w && w < e && e <= 180. && -90. <= s && s < n && n <= 90.,
-            "invalid area box"
+            refusal(Cause::AreaBox {}, "invalid area box")
         );
         if !a["anchor"].is_null() {
             let [x, y] = pair(&a["anchor"])?;
-            ensure!(w <= x && x <= e && s <= y && y <= n, "anchor outside box")
+            ensure!(
+                w <= x && x <= e && s <= y && y <= n,
+                refusal(Cause::AreaAnchorOutside {}, "anchor outside box")
+            )
         }
     }
     if !a["anchor"].is_null() {
         let [x, y] = pair(&a["anchor"])?;
-        ensure!(x.abs() <= 180. && y.abs() < 90., "invalid anchor")
+        ensure!(
+            x.abs() <= 180. && y.abs() < 90.,
+            refusal(Cause::AreaAnchor {}, "invalid anchor")
+        )
     }
     if let Some(points) = a["polygon"].as_array() {
-        ensure!(a["size_m"].is_null(), "polygon and size_m are incompatible");
+        ensure!(
+            a["size_m"].is_null(),
+            refusal(
+                Cause::AreaPolygonSize {},
+                "polygon and size_m are incompatible"
+            )
+        );
         let mut pts = points.iter().map(pair).collect::<Result<Vec<_>>>()?;
         let p = outline(pts.clone())?;
         let b = extent(&pts);
@@ -61,7 +73,7 @@ pub fn normalize(doc: &Value) -> Result<Value> {
             planar::valid(&[p])
                 && b[2] - b[0] < 180.
                 && pts.iter().all(|p| p[0].abs() <= 180. && p[1].abs() <= 90.),
-            "invalid polygon"
+            refusal(Cause::AreaPolygon {}, "invalid polygon")
         );
         if pts.first() != pts.last() {
             pts.push(pts[0])
@@ -89,7 +101,10 @@ pub fn normalize(doc: &Value) -> Result<Value> {
     }
     let g = centred(pair(&a["anchor"])?)?;
     let [x, y] = pair(&a["size_m"])?.map(|v| v * 0.5);
-    ensure!(x > 0. && y > 0. && x + y < 2e7, "bad area size");
+    ensure!(
+        x > 0. && y > 0. && x + y < 2e7,
+        refusal(Cause::AreaSize {}, "bad area size")
+    );
     if a["box"].is_null() {
         a["box"] = json!(acquire::border(&g, [-x, -y, x, y], 100.))
     }
