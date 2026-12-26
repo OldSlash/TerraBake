@@ -63,6 +63,7 @@ grade_road = 0.09
 grade_rail = 0.03
 grade_light = 1
 grade_steps = 0.6
+held_m = 0
 reach_m = 2000
 [walls]
 tolerance_m = 0
@@ -403,8 +404,20 @@ fn bake_settings_refused_with_their_message() {
             ),
             (
                 "heights.reach_m",
-                set(json!(1501)),
-                "tiles.margin_m must cover twice heights.reach_m",
+                set(json!(1401)),
+                "tiles.margin_m (3000 m) must cover twice heights.reach_m and heights.held_m \
+                 (2 x 1401 m + 200 m)",
+            ),
+            (
+                "heights.held_m",
+                set(json!(201)),
+                "tiles.margin_m (3000 m) must cover twice heights.reach_m and heights.held_m \
+                 (2 x 1400 m + 201 m)",
+            ),
+            (
+                "heights.held_m",
+                set(json!(-1)),
+                "invalid height setting held_m",
             ),
             (
                 "walls.tolerance_m",

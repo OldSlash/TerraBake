@@ -52,7 +52,8 @@ fn checks(name: &str, case: &Case) -> Result<()> {
                 top == 75 && (at == Some(0) || at == Some(on.len() - 1)),
                 "s-on {on:?}"
             );
-            ensure!(z["s-beside"].concat().into_iter().max() == Some(65));
+            // nothing holds its level up
+            ensure!(z["s-beside"].concat().into_iter().all(|v| v == 0));
         }
         "parts" => {
             let ids = baked_ids(&baked)?;
@@ -64,6 +65,28 @@ fn checks(name: &str, case: &Case) -> Result<()> {
                 .into_iter()
                 .max();
             ensure!(top == Some(75), "hump top {top:?}");
+        }
+        "levels" => {
+            let all = segment_heights(&baked)?;
+            for (id, heights) in &all {
+                let z = if ["r-viaduct", "r-bank"].contains(&id.as_str()) {
+                    65
+                } else {
+                    0
+                };
+                ensure!(
+                    heights.concat().into_iter().all(|v| v == z),
+                    "{id} {heights:?}"
+                );
+            }
+            let report = fs::read_to_string(baked.join("levels/report.json"))?;
+            let report: serde_json::Value = serde_json::from_str(&report)?;
+            let m = &report["figures"]["segments"]["heights"]["level_without_bridge_m"];
+            // the viaduct and the bank; the tram
+            let [up, down] = ["held_up", "on_the_ground"].map(|k| m["rail"][k].as_f64());
+            let near = |a: Option<f64>, b: f64| a.is_some_and(|a| (a - b).abs() < 1.0);
+            ensure!(near(up, 2600.0) && near(down, 1200.0), "{m}");
+            ensure!(m["roads"]["held_up"] == 0.0 && m["walks"]["on_the_ground"] == 0.0);
         }
         "outline-sliver" => {
             let strips: Vec<String> = fs::read_dir(baked.join("grid"))?

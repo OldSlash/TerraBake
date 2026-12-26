@@ -229,7 +229,7 @@ fn settings() -> Result<()> {
         (
             vec![("tiles", "margin_m", json!(2000.0))],
             "",
-            "tiles.margin_m must cover twice heights.reach_m",
+            "tiles.margin_m (2000 m) must cover twice heights.reach_m and heights.held_m (2 x 1400 m + 200 m)",
         ),
         (
             vec![("format", "zstd_level", json!(20))],

@@ -843,6 +843,21 @@
     "value": 0.5
    },
    {
+    "path": "bake.heights.held_m",
+    "kind": "number",
+    "help": "the most between two crossings or bridges that hold up a level without a bridge flag",
+    "unit": "m",
+    "minimum": 0.0,
+    "minimum_open": false,
+    "maximum": null,
+    "choices": [],
+    "when_left_out": 200.0,
+    "may_be_left_out": true,
+    "in_header": true,
+    "given": true,
+    "value": 200.0
+   },
+   {
     "path": "bake.heights.reach_m",
     "kind": "number",
     "help": "how far along the network a height bound travels",
@@ -1374,9 +1389,10 @@
   {
    "paths": [
     "bake.tiles.margin_m",
-    "bake.heights.reach_m"
+    "bake.heights.reach_m",
+    "bake.heights.held_m"
    ],
-   "text": "the margin must be at least twice the reach of the height rules"
+   "text": "the margin must be at least twice the reach of the height rules and held_m"
   },
   {
    "paths": [

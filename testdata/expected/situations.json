@@ -54,7 +54,7 @@
     "s-heights/tiles/1_1.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
     "s-heights/tiles/1_1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
     "s-layers.NOTICE.txt": "51381fb6d9e265a90fad6ec38ed10b401d683ee8d01cd1b16f276ce61df5dd50",
-    "s-layers.city.parquet": "82aa99e80d002544e7b57f1fcd05e09367241a0539893aae7c4d710ac9833cbf",
+    "s-layers.city.parquet": "b0d0c3f958e6b0ca619e2063ad236725989525481d921a93ba741113c381bb58",
     "s-layers.ids.tsv": "8bf4b87509b9979fbd5a841913e48a306297c0ae847d1ccff69beca390e5a1e5",
     "s-layers/NOTICE.txt": "0c7289f93ff0b89a79b79b793d3e0bf9e7fbe56aae4f12d4aa4d8b20521d4125",
     "s-layers/set.json": "8e106a3c9eaa1004309657bdc7960567f7edf0502c0576609df60e4a2e1f3941",
@@ -88,7 +88,7 @@
     "s-layers/tiles/0_-2.city.parquet": "b45506c0a136047ac7b8586c606a5735c83ec37b6e080f23113a0cfa8391257c",
     "s-layers/tiles/0_-2.ids.tsv": "4d393de37b9f4d7f38695e6921c7403017eca61be7650e44e4b7e2d72d17ae45",
     "s-layers/tiles/0_-2.sources.parquet": "9fe00e5a33fe8deefdd0d1525c42ed1c5eb7df4c71a723fc104c3b0a0fcc5549",
-    "s-layers/tiles/0_0.city.parquet": "ff4eff33b5c3c75e6e13bc374b7321d5f7cd1ce7445842016c3aa1c76130f124",
+    "s-layers/tiles/0_0.city.parquet": "9097bf96a6d15e216fe6b059a24bb96465e5f5dae3ac0f9a0d74e7bc1ace55ec",
     "s-layers/tiles/0_0.ids.tsv": "74329514232a7e017c12bdbe0887496f89fa1ffeb978dae3ed52ce0448442d16",
     "s-layers/tiles/0_0.sources.parquet": "3129ade84ebd344e3f4136736d186360a05b62a3d610df46429c04b76adc3fd1",
     "s-layers/tiles/0_1.city.parquet": "3dd155276d1e8929ba9de24a448cdcb7eefc607c45086895891e46a7f1d99e90",
@@ -100,7 +100,7 @@
     "s-layers/tiles/1_-2.city.parquet": "69944f8d489571bd004111927ca776176bb87ae5c53c3f336d239964aa722eb9",
     "s-layers/tiles/1_-2.ids.tsv": "1c009457baa651942a54a8d4ded756f280fd800d8163d5e233919497429e76ce",
     "s-layers/tiles/1_-2.sources.parquet": "e77cb9580d97065ec6ca9ab89def07d7fb280bda2281544d628bb0d4e68f522e",
-    "s-layers/tiles/1_0.city.parquet": "26712b304b2ee76db10278a583dcb90bf9c076e0e1c721d5368c867ea7190147",
+    "s-layers/tiles/1_0.city.parquet": "04a5b5a25d8feaeb6912cad7da14dcf0db45b91625f827e312e59f047b7b17be",
     "s-layers/tiles/1_0.ids.tsv": "ea008efdf0bac0195c038ccabb31a63b5db7ce983bf3416440e8be0316f0deeb",
     "s-layers/tiles/1_0.sources.parquet": "4eb9b97790512ba21bb9f0622628354afa1f643ff92ceb3d900a7d8bc2bc761a",
     "s-layers/tiles/1_1.city.parquet": "5a2542f01fb4401a885080fe7c5933367fffe57df0e00257ed83bee65cf92a9c",
@@ -1708,10 +1708,10 @@
       "sizes": {
         "bytes_per_building": 31.95,
         "bytes_per_building_vertex": 7.43,
-        "bytes_per_km2": 2918.9,
-        "bytes_per_line_vertex": 20.11,
-        "file_bytes": 46702,
-        "header_bytes": 32059,
+        "bytes_per_km2": 2919.2,
+        "bytes_per_line_vertex": 19.958,
+        "file_bytes": 46708,
+        "header_bytes": 32063,
         "layers": {
           "buildings": {
             "columns": {
@@ -2212,26 +2212,26 @@
                 "stored": 118
               },
               "xs": {
-                "raw": 546,
-                "stored": 200
+                "raw": 552,
+                "stored": 203
               },
               "y0": {
                 "raw": 245,
                 "stored": 171
               },
               "ys": {
-                "raw": 545,
-                "stored": 113
+                "raw": 551,
+                "stored": 115
               },
               "zs": {
-                "raw": 142,
-                "stored": 122
+                "raw": 145,
+                "stored": 119
               }
             },
             "features": 52,
-            "raw": 4786,
-            "stored": 2373,
-            "vertices": 118
+            "raw": 4801,
+            "stored": 2375,
+            "vertices": 119
           },
           "terrain_points": {
             "columns": {
@@ -2833,7 +2833,7 @@
                 "crossings checked": 0,
                 "decks raised": 0,
                 "nodes where a ramp did not fit": 0,
-                "ramp ends inserted": 4
+                "ramp ends inserted": 5
               },
               "segments": 53
             }
@@ -3351,6 +3351,20 @@
                 "p95": 0.06
               }
             },
+            "level_without_bridge_m": {
+              "rail": {
+                "held_up": 0.0,
+                "on_the_ground": 0.0
+              },
+              "roads": {
+                "held_up": 108.3,
+                "on_the_ground": 191.7
+              },
+              "walks": {
+                "held_up": 0.0,
+                "on_the_ground": 0.0
+              }
+            },
             "one_way": {
               "road/motorway": 1
             },
@@ -3397,7 +3411,7 @@
             "subclass": 8
           },
           "vertices_per_segment": {
-            "mean": 2.269,
+            "mean": 2.288,
             "median": 2.0,
             "p95": 3.4499999999999957
           },
@@ -3888,10 +3902,10 @@
       "sizes": {
         "bytes_per_building": 35.225,
         "bytes_per_building_vertex": 8.192,
-        "bytes_per_km2": 8009.8,
-        "bytes_per_line_vertex": 31.057,
-        "file_bytes": 128157,
-        "header_bytes": 108850,
+        "bytes_per_km2": 8003.7,
+        "bytes_per_line_vertex": 30.748,
+        "file_bytes": 128059,
+        "header_bytes": 108759,
         "layers": {
           "buildings": {
             "columns": {
@@ -4265,7 +4279,7 @@
               },
               "spans": {
                 "raw": 311,
-                "stored": 239
+                "stored": 240
               },
               "subclass": {
                 "raw": 310,
@@ -4276,26 +4290,26 @@
                 "stored": 192
               },
               "xs": {
-                "raw": 620,
-                "stored": 306
+                "raw": 624,
+                "stored": 309
               },
               "y0": {
                 "raw": 287,
                 "stored": 251
               },
               "ys": {
-                "raw": 619,
+                "raw": 623,
                 "stored": 206
               },
               "zs": {
-                "raw": 207,
-                "stored": 206
+                "raw": 199,
+                "stored": 195
               }
             },
             "features": 54,
             "raw": 5782,
-            "stored": 3789,
-            "vertices": 122
+            "stored": 3782,
+            "vertices": 123
           },
           "terrain_points": {
             "columns": {
@@ -4649,7 +4663,7 @@
         "side_files_bytes": 21274,
         "tiles": {
           "count": 16,
-          "largest_bytes": 15200,
+          "largest_bytes": 15173,
           "median_bytes": 7397.5,
           "smallest_bytes": 3798,
           "without_features": 1

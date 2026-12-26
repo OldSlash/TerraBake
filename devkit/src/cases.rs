@@ -678,6 +678,46 @@ fn long_hump() -> Def {
     paired("hump", r, vec![], "")
 }
 
+/// Levels above 0 without a bridge flag: a tram that streets on the ground meet and one crosses
+/// without a connector, a viaduct over five streets, a railway on a bank.
+fn levels_alone() -> Def {
+    let p = Place::new(TOKYO);
+    let street = |id: &str, x: f64, y: f64, links: &[(&str, f64)]| {
+        let line = p.line(&[(x, y - 50.0), (x, y), (x, y + 50.0)]);
+        road(id, line, "residential", links)
+    };
+    let stops: Vec<f64> = (-5..=5).map(|k| 100.0 * f64::from(k)).collect();
+    let mut line = vec![(-600.0, 300.0)];
+    line.extend(stops.iter().map(|&x| (x, 300.0)));
+    line.push((600.0, 300.0));
+    let names: Vec<String> = (0..stops.len()).map(|k| format!("tram-{k}")).collect();
+    let links: Vec<Value> = names
+        .iter()
+        .zip(&stops)
+        .map(|(id, x)| json!({"connector_id": id, "at": (x + 600.0) / 1200.0}))
+        .collect();
+    let tram = feature(
+        "r-tram",
+        p.line(&line),
+        json!({"subtype": "rail", "class": "tram", "connectors": links, "sources": src("r-tram"),
+            "level_rules": level(1)}),
+    );
+    let mut segments = vec![
+        tram,
+        street("s-between", 50.0, 300.0, &[]),
+        rail(&p, "r-viaduct", &[(-900.0, -300.0), (900.0, -300.0)]).with("level_rules", level(1)),
+        rail(&p, "r-bank", &[(-400.0, 700.0), (400.0, 700.0)]).with("level_rules", level(1)),
+    ];
+    for (id, &x) in names.iter().zip(&stops) {
+        segments.push(street(&format!("s-{id}"), x, 300.0, &[(id, 0.5)]));
+    }
+    for k in 0..5 {
+        let x = -180.0 + 90.0 * f64::from(k);
+        segments.push(street(&format!("s-under-{k}"), x, -300.0, &[]));
+    }
+    paired("levels", rows(vec![("segment", segments)]), vec![], "")
+}
+
 fn small_loop() -> Def {
     let p = Place::new(TOKYO);
     let ring = [
@@ -1503,6 +1543,7 @@ pub fn all() -> Result<Vec<Def>> {
         three_numbers(),
         links(),
         long_hump(),
+        levels_alone(),
         small_loop(),
         crossing_markings(),
         first_dataset(),

@@ -98,7 +98,7 @@ tiles cut and place features in [tiles.md](tiles.md).
 - **Heights per chunk**: the segment layer sets the heights of every segment the chunk read,
   on that whole network, before any cut; a segment in two chunks is set in both, and gets
   the same heights in both, since a height depends only on the network within twice
-  `[heights] reach_m` and the bake refuses a margin below that (the checks of the margin,
+  `[heights] reach_m` and `held_m` and the bake refuses a margin below that (the checks of the margin,
   the tile sizes, the grid tiles of two areas and every shared border measure it). One pass
   over the whole area would grow with the area, and heights stored per segment would not
   make the grid tiles of two areas equal. A segment whose box lies more than 1 m outside the

@@ -2,6 +2,8 @@ use super::*;
 use rayon::prelude::*;
 use settings::{Bake, Mode};
 use std::{io::Write, time::Instant};
+/// `[heights] held_m` as shipped.
+const HELD_M: f64 = 200.;
 /// The settings a city file's header holds: those the bake reads, with their values. `[tiles]`,
 /// `[output]`, `[run]`, `[tool]` and `[extras]` are not among them.
 pub fn header_settings(s: &Bake) -> Value {
@@ -15,6 +17,11 @@ pub fn header_settings(s: &Bake) -> Value {
         "heights": s.heights,
         "walls": s.walls,
     });
+    // named only when it is not the shipped one, so that a bake without a stretch it speaks of
+    // keeps its bytes
+    if s.heights.held_m == HELD_M {
+        out["heights"].as_object_mut().unwrap().remove("held_m");
+    }
     let classes = |rail| {
         s.segments
             .classes(rail)
