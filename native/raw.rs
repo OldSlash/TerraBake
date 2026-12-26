@@ -3,11 +3,12 @@ use arrow_array::*;
 use arrow_schema::ArrowError;
 use codec::array;
 use geometry::*;
+use network::bridges::Bridges;
 use parquet::{
     arrow::{
         ProjectionMask,
         arrow_reader::{
-            ArrowPredicateFn, ArrowReaderMetadata, ArrowReaderOptions,
+            ArrowPredicate, ArrowPredicateFn, ArrowReaderMetadata, ArrowReaderOptions,
             ParquetRecordBatchReaderBuilder as Reader, RowFilter,
         },
     },
@@ -18,6 +19,8 @@ use planar::{Kind as G, Shape};
 use settings::{Bake, Forest};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
+
+mod bridges;
 
 /// A Parquet file as the crate's reader takes it: the reader asks for further handles of the
 /// file, one for every part it reads.
@@ -78,7 +81,9 @@ pub fn files(
         verify(&root.join(format!("{name}.parquet")), meta)?;
     }
     for (name, layers) in TYPES {
-        if layers.iter().any(|l| selected.contains(l)) {
+        // the roads take the lanes and outlines of their bridges from the infrastructure
+        let bridges = name == "infrastructure" && selected.contains(&2);
+        if bridges || layers.iter().any(|l| selected.contains(l)) {
             ensure!(m["types"][name].is_object(), "missing {name}.parquet");
             out.push((name, root.join(format!("{name}.parquet"))));
         }
@@ -212,7 +217,10 @@ pub fn readable(name: &str, t: &arrow_schema::DataType) -> bool {
         }
         "has_parts" | "is_underground" => *t == D::Boolean,
         "sources" => matches!(t, D::List(f)
-            if matches!(f.data_type(), D::Struct(s) if fields_are(s, &[("dataset", D::Utf8)]))),
+        if matches!(f.data_type(), D::Struct(s) if fields_are(s, &[("dataset", D::Utf8), ("record_id", D::Utf8)])
+                && s.iter().filter(|x| x.name() == "between").all(|x| {
+                    matches!(x.data_type(), D::List(f) if *f.data_type() == D::Float64)
+                }))),
         "bbox" => matches!(t, D::Struct(s) if fields_are(s, &[
             ("xmin", D::Float64),
             ("xmax", D::Float64),
@@ -466,6 +474,8 @@ struct Chunk<'a> {
     layers: &'a [i8],
     areas: Areas,
     roads: Vec<network::Segment>,
+    /// what the infrastructure says of the bridges of the network
+    bridges: Bridges,
     stats: report::Chunk,
     /// the infrastructure row being read: its type and, where the class table lacks its
     /// class, its type and class
@@ -499,8 +509,15 @@ impl<'a> Feature<'a> {
             .downcast_ref::<Int32Array>()
             .map(|v| v.value(i) as f64)
     }
-    fn attributes(self) -> network::Attributes<'a> {
+    /// `bridges`: with the lanes by source record.
+    fn attributes(self, bridges: &Bridges) -> network::Attributes<'a> {
         let subtype = self.text("subtype");
+        let mut lanes = vec![];
+        if !bridges.lanes.is_empty() {
+            for (record, [a, b]) in bridges::records(self.batch, self.index) {
+                lanes.extend(bridges.lanes.get(record).map(|&n| (a, b, n)));
+            }
+        }
         network::Attributes {
             subtype,
             class: self.text("class"),
@@ -514,6 +531,7 @@ impl<'a> Feature<'a> {
             widths: self.text("width_rules_json"),
             connectors: self.text("connectors_json"),
             access: self.text("access_restrictions_json"),
+            lanes,
         }
     }
     fn set_height(self, r: &mut Row, s: &Bake) {
@@ -630,7 +648,8 @@ impl Chunk<'_> {
         };
 
         if layer == 2 {
-            return self.segments(r, &shape, &feature.attributes(), reason);
+            let fields = feature.attributes(&self.bridges);
+            return self.segments(r, &shape, &fields, reason);
         }
         feature.set_height(&mut r, self.s);
         self.infra = (layer == 11).then(|| {
@@ -974,10 +993,34 @@ impl Chunk<'_> {
 pub fn read_box(g: &Grid, lo: Q, hi: Q, pad: f64) -> acquire::Box4 {
     acquire::border(g, g.extent(lo, hi, pad), 100.)
 }
-/// The filter that keeps the rows whose own box meets the box `[w, south, e, north]`, the
+/// The row groups of a file that may hold a row whose box meets the box.
+fn groups_in(reader: &ArrowReaderMetadata, [w, south, e, north]: acquire::Box4) -> Vec<usize> {
+    let groups = reader.metadata().row_groups().iter().enumerate();
+    groups
+        .filter(|(_, m)| {
+            !m.columns().iter().any(|c| {
+                let Some(Statistics::Double(d)) = c.statistics() else {
+                    return false;
+                };
+                match c.column_path().string().as_str() {
+                    "bbox.xmin" => d.min_opt().is_some_and(|x| *x > e),
+                    "bbox.xmax" => d.max_opt().is_some_and(|x| *x < w),
+                    "bbox.ymin" => d.min_opt().is_some_and(|x| *x > north),
+                    "bbox.ymax" => d.max_opt().is_some_and(|x| *x < south),
+                    _ => false,
+                }
+            })
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+/// The predicate that keeps the rows whose own box meets the box `[w, south, e, north]`, the
 /// edges included. It reads the box columns alone, so that the others are decoded only for
 /// the rows it keeps.
-fn box_filter(schema: &SchemaDescriptor, [w, south, e, north]: acquire::Box4) -> RowFilter {
+fn box_predicate(
+    schema: &SchemaDescriptor,
+    [w, south, e, north]: acquire::Box4,
+) -> Box<dyn ArrowPredicate> {
     let sides = schema.columns().iter().enumerate().filter_map(|(i, c)| {
         let side = matches!(
             c.path().string().as_str(),
@@ -1004,8 +1047,10 @@ fn box_filter(schema: &SchemaDescriptor, [w, south, e, north]: acquire::Box4) ->
             .collect();
         Ok(BooleanArray::from(kept))
     };
-    let predicate = ArrowPredicateFn::new(ProjectionMask::leaves(schema, sides), meets);
-    RowFilter::new(vec![Box::new(predicate)])
+    Box::new(ArrowPredicateFn::new(
+        ProjectionMask::leaves(schema, sides),
+        meets,
+    ))
 }
 /// The columns the bake of `layers` reads of a raw file of the type `ty`.
 pub fn columns(ty: &str, layers: &[i8]) -> Vec<&'static str> {
@@ -1034,7 +1079,7 @@ pub fn columns(ty: &str, layers: &[i8]) -> Vec<&'static str> {
             if layers.contains(&7) || layers.contains(&11) {
                 names.push("height");
             }
-            if layers.contains(&9) {
+            if layers.contains(&9) || layers.contains(&2) {
                 names.push("source_tags");
             }
         }
@@ -1060,6 +1105,7 @@ pub fn run(
         layers,
         areas: Areas::default(),
         roads: vec![],
+        bridges: Bridges::default(),
         stats: report::Chunk::default(),
         infra: None,
     };
@@ -1067,18 +1113,31 @@ pub fn run(
     // holds, and it is gone before the rows of the other types come.
     let mut files: Vec<_> = files.iter().collect();
     files.sort_by_key(|(ty, _)| *ty != "segment");
+    // The region read: the tiles,
+    // for segments and their bridges widened by the margin, then widened by 10 m, in this order.
+    let region = |margin| {
+        let [w0, s0, e0, n0] = g.extent(lo, hi, margin);
+        acquire::border(g, [w0 - 10., s0 - 10., e0 + 10., n0 + 10.], 100.)
+    };
+    if layers.contains(&2)
+        && let Some((_, path)) = files.iter().find(|(ty, _)| *ty == "infrastructure")
+    {
+        let region = region(s.tiles.margin_m);
+        chunk.bridges = bridges::read(path, g, region, chunk.tiles, cancel)?;
+        chunk.stats.lanes_no_number = chunk.bridges.no_number;
+    }
     for (ty, path) in files {
         check(cancel)?;
-        // The region read: the tiles,
-        // for segments widened by the margin, then widened by 10 m, in this order.
-        let margin = if *ty == "segment" {
+        let read = |(t, own): &(&str, &[i8])| t == ty && own.iter().any(|l| layers.contains(l));
+        if !TYPES.iter().any(read) {
+            // read for the bridges alone
+            continue;
+        }
+        let region = region(if *ty == "segment" {
             s.tiles.margin_m
         } else {
             0.
-        };
-        let [w0, s0, e0, n0] = g.extent(lo, hi, margin);
-        let [w, south, e, north] =
-            acquire::border(g, [w0 - 10., s0 - 10., e0 + 10., n0 + 10.], 100.);
+        });
         let file = open(path)?;
         let reader = ArrowReaderMetadata::load(&file, ArrowReaderOptions::default())?;
         let names = columns(ty, layers);
@@ -1095,27 +1154,7 @@ pub fn run(
                 field.data_type()
             );
         }
-        let groups: Vec<usize> = reader
-            .metadata()
-            .row_groups()
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| {
-                !m.columns().iter().any(|c| {
-                    let Some(Statistics::Double(d)) = c.statistics() else {
-                        return false;
-                    };
-                    match c.column_path().string().as_str() {
-                        "bbox.xmin" => d.min_opt().is_some_and(|x| *x > e),
-                        "bbox.xmax" => d.max_opt().is_some_and(|x| *x < w),
-                        "bbox.ymin" => d.min_opt().is_some_and(|x| *x > north),
-                        "bbox.ymax" => d.max_opt().is_some_and(|x| *x < south),
-                        _ => false,
-                    }
-                })
-            })
-            .map(|(i, _)| i)
-            .collect();
+        let groups = groups_in(&reader, region);
         let mut rows = 0usize;
         let total = reader.metadata().num_row_groups();
         let scanned = groups.len();
@@ -1133,10 +1172,15 @@ pub fn run(
                 .filter_map(|(i, c)| {
                     let p = c.path().parts();
                     let name = p[0].as_str();
+                    // of the sources a segment's records say which bridge it is
+                    let of_sources = c.name() == "dataset"
+                        || *ty == "segment"
+                            && p.iter()
+                                .any(|k| matches!(k.as_str(), "record_id" | "between"));
                     // the box is read by the filter alone
                     (names.contains(&name)
                         && name != "bbox"
-                        && (name != "sources" || c.name() == "dataset")
+                        && (name != "sources" || of_sources)
                         && (name != "cartography" || c.name() == "min_zoom"))
                         .then_some(i)
                 }),
@@ -1149,7 +1193,10 @@ pub fn run(
                 .with_projection(mask.clone())
                 .with_batch_size(4096)
                 .with_row_groups(vec![group])
-                .with_row_filter(box_filter(reader.parquet_schema(), [w, south, e, north]))
+                .with_row_filter(RowFilter::new(vec![box_predicate(
+                    reader.parquet_schema(),
+                    region,
+                )]))
                 .build()?;
             for b in batches {
                 check(cancel)?;
@@ -1167,6 +1214,7 @@ pub fn run(
         if *ty == "segment" {
             network::bake(
                 std::mem::take(&mut chunk.roads),
+                &std::mem::take(&mut chunk.bridges),
                 g,
                 s,
                 chunk.tiles,

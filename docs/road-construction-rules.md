@@ -1,0 +1,204 @@
+# Building roads, junctions and bridges: rules by case
+
+One algorithm does not fit every road. This document says how the cases are told apart, which construction
+each case gets, and what stays as the lines of the data give it. The rules were judged at 24 places in Osaka,
+Boston and Bangkok beside photographs, aerial images and the source data (sections 6 and 7).
+
+How the heights are made is in [bake-layers.md](bake-layers.md), how things are drawn in
+[viewer-drawing.md](viewer-drawing.md). Shares of the data were counted on the fetched files of Overture
+release 2026-11-18.0; thresholds were chosen from pictures.
+
+## How to use these rules
+
+**The place in the photograph decides, not the rule.**
+
+- **A rule that does not work is changed or dropped,** and this document corrected in the same change.
+- **Do not force every situation under one rule,** above all not interchanges. Two simple constructions that
+  each fit their places are better than one that nearly fits all.
+- **A special case is welcome** when it clearly improves its places, leaves the others as they were and stays
+  small. It recognises its places by what the data says, never by a name, an id or a coordinate.
+- **Roughly alike is the goal.** A sidewalk is part of its bridge and not a small bridge of its own, a crossing
+  is one surface, supports stand where one expects them. No railing pattern, lamp or stone is modelled.
+
+## 1. What a photograph shows and the lines do not
+
+1. **A bridge is one slab;** the data has a line for the road, for each sidewalk and for each track.
+2. **Its lines have one height.** Solved line by line the walks of a bridge come to lie metres above or below
+   the road.
+3. **Width is the weakest input.** A one-way road of five lanes and a ramp of one lane have the same class.
+4. **A junction is a surface of its own** with rounded corners, and no lane line runs through it.
+5. **Supports follow the structure, not a step.** Over a river the spans are far longer than on land.
+
+## 2. Width
+
+### On a bridge: in the bake
+
+The first source that holds:
+
+1. **Lanes** times 3.25 m and 0.5 m on either side. The transportation theme has no lanes, but the
+   infrastructure theme holds a copy of every bridge line with its tags, and both name the source record, so the
+   join needs no geometry.
+2. **Stated width**, when the lanes are not known or it gives at most 5.5 m a lane. In Boston it usually
+   describes the whole street: over 589 bridge rows with both values the median is 10.1 m a lane.
+3. **Class width**, halved for one-way roads.
+
+The width goes on for 30 m on the ground beyond the bridge, where the drawing leads one width into the other;
+else the deck would end in a step.
+
+| Share of road bridge length | Osaka | Boston | Bangkok | Tokyo | Kamikōchi |
+|---|---|---|---|---|---|
+| with a lane count | 91 % | 94 % | 50 % | 81 % | 62 % |
+| inside a bridge outline | 13 % | 28 % | 22 % | 19 % | 0 % |
+
+### On the ground: in the drawing
+
+There are no lanes. A stated width counts as far as there is room up to the next line beside it, in every look:
+two carriageways that both state the width of the whole street share it.
+
+## 3. Bridges
+
+### Which lines share a deck
+
+- **A walk and a road** of one level, within 10 degrees of one another and with at most 6 m between their edges,
+  over 70 % of the walk's way within 50 m of a place. It is asked place by place, not for a line as a whole,
+  so a walk that leaves its bridge does so where it leaves it.
+- **By an outline** (an area of the infrastructure type bridge) also over a wider gap, and a walk one level above or
+  below its road, if the outline holds no road of the walk's own level and the walk does not lie under the
+  middle of the roadway. From such an outline on it goes by its road for 400 m, since outlines often end at the banks.
+- **An expressway** has no walk but on the outline of its bridge.
+- **Two carriageways** are one deck by an outline alone, with a gap of at most 10 m that no other level crosses. Each is widened
+  by half of the gap. Without an outline they stay two bridges: side by side they are as often two as one.
+- **One over the other** they are a bridge of two storeys, whatever the outline says.
+
+### One height
+
+- The walks take the height of their road at the nearest place, and stand on the ground their road stands on.
+- Of carriageways of one deck and one level the widest gives the height; between two levels the higher one at every place, so that
+  none is led down into the ground at its end. Where a road is held on the ground it stays there.
+- Where the roads beside a line lie at other heights one after another it goes by none of them.
+- Walks that go on from a bridge, up to 80 m, and roads, up to 150 m, come to its height at their grade; a link of at
+  most 30 m to a stair is level with it.
+- **A level is an order, not a height.** A stretch on a bridge shorter than 30 m whose neighbours at both ends lie lower, a
+  deck among them, takes their height, unless it crosses another line. Stairs rise no higher than what they lead to.
+
+### Edges
+
+- A parapet stands on the outer edge of a deck. Where a deck goes on, a kerb stands or nothing, and the roadway lies
+  0.12 m below its walks.
+- An edge is open where another surface joins it.
+- A wall mapped along the edge of a deck and over water is the bridge's parapet and not drawn on the ground.
+
+### Supports
+
+One row for a whole deck, in the middle of its width, never on a road, walk or railway beneath, on the ground or on a lower
+deck: a support is moved beside it, made narrower, split into two columns or left out.
+
+- Over water they stand at the banks and on islands. A longer way between two of these is divided into equal
+  spans of at most 90 m (road), 60 m (railway) or 45 m (walk); over water wider than 300 m, of 45 m.
+- On land every 30, 12 or 15 m along the line.
+
+The kind of structure is tagged on some outlines only and is no more than a hint: Tenjinbashi is tagged `humpback` and stands on
+arches. Arches, trusses, pylons and cables are not drawn.
+
+## 4. Junctions on the ground
+
+Counted on 61 319 junctions of streets in four areas: 98 % get a surface.
+
+### The surface
+
+Three or more arms of streets that share a connector on the ground. Drives, tracks and walks do not count.
+
+- The arms are sorted by direction. Between two neighbours, where their edges meet, the corner is rounded with a radius of 3 to 7 m;
+  arms that part by more than 165 degrees have no corner between them, and two that part by less than 30 are a fork: the
+  surface is short there and the lane lines go on.
+- The surface ends square on every arm just beyond its corners, at most 32 m from the middle.
+- It lies over the ends of the roads, in the colour of the road of the highest class, and has no line on it.
+- A ramp may begin at a junction: the surface climbs with it.
+
+### Clusters
+
+An arm whose next junction is so near that the two surfaces would leave less than 3 m of road between them is laid out as
+far as that. So the crossing of two divided roads becomes one surface. Whatever lies between the roads stays as it is mapped: green,
+buildings, platforms and islands.
+
+### Roundabouts and wide streets
+
+Neither has a construction of its own. A ring is a road whose junctions with its arms are rounded like others, which is enough for it to look
+like one, and its middle stays what is mapped there. The carriageways of a wide street share their room (section 2), and a median stays where the data has a gap.
+
+### What keeps the lines alone
+
+- junctions up on a bridge, where the decks are cut into one another as described in viewer-drawing.md;
+- junctions in a tunnel, and those where an arm goes down into a trench or climbs by more than 15 %;
+- points where the same way leaves twice or the next bend is nearer than half a metre.
+
+## 5. What was tried and left out
+
+- **A street over an underpass, laid flat with the road beneath lowered.** Where the crossing exists the elevation data has the cut
+  already, and the lower roads lie in it; lowering them again would double it.
+- **Forks on viaducts, stacked decks and networks of footbridges as cases of their own.** With the right widths and heights the
+  joints of the decks serve them.
+
+And what the data cannot tell:
+
+- **Lanes on the ground,** kerbs, refuges and the paint of turning lanes.
+- **Real heights.** The clearance and level rules only keep the order right.
+- **The type of structure** of most bridges, and with it where its supports stand.
+- **Plazas on bridges.** An outline wider than its lines is not filled, since the city file does not hold outlines unless the
+  infrastructure type `bridge` is baked (1.4 to 1.7 % of a joined city file).
+
+## 6. The places
+
+"Photo" and "aerial" say what a place was compared with. There was no open aerial image for Bangkok.
+
+| Place | Centre (lat, lon) | Compared with | Now | What still differs |
+|---|---|---|---|---|
+| Tenjinbashi, Osaka | 34.6914, 135.5118 | photo, aerial | like | no arches |
+| Tenmabashi, Osaka | 34.6914, 135.5175 | photo, aerial | like | no support in the river |
+| Naniwabashi, Osaka | 34.6926, 135.5074 | photo, aerial | like | no arches |
+| Minatomachi, Osaka | 34.6680, 135.4957 | photo, aerial | like | no paved wedge with hatching where a ramp leaves |
+| Awaza, Osaka | 34.6813, 135.4857 | aerial | like | no paved wedges where the ramps leave |
+| Ebisubashi, Osaka | 34.6691, 135.5013 | photo, aerial | partly like | three walks in place of the plaza |
+| Honmachi, Osaka | 34.6826, 135.5006 | photo, aerial | like | the main carriageway is narrower than its lanes |
+| Umeda, Osaka | 34.7019, 135.4987 | aerial | partly like | footbridges as narrow as a walk, with parapets across |
+| Longfellow Bridge, Boston | 42.3616, −71.0752 | photo, aerial | like | no arches |
+| Harvard Bridge, Boston | 42.3546, −71.0912 | photo, aerial | like | |
+| Zakim Bridge, Boston | 42.3689, −71.0633 | photo, aerial | partly like | a support in the river under the main span; no cables |
+| Boston University Bridge | 42.3527, −71.1106 | photo, aerial | like | no arch |
+| Charlesgate, Boston | 42.3497, −71.0915 | photo, aerial | like | |
+| Kosciuszko Circle, Boston | 42.3214, −71.0516 | aerial | like | some corners are sharp |
+| Massachusetts Avenue, Boston | 42.3503, −71.0893 | aerial | like | crosswalks only with the markings switched on |
+| Commonwealth Avenue underpass, Boston | 42.3491, −71.0887 | photo | like | the upper street rises by a metre |
+| Kenmore Square, Boston | 42.3488, −71.0955 | photo, aerial | like | lines of some lanes run on through the square |
+| Victory Monument, Bangkok | 13.7649, 100.5383 | photo | partly like | the ring is narrower: its lanes are not known |
+| Democracy Monument, Bangkok | 13.7567, 100.5018 | photo | like | |
+| 22 July Circle, Bangkok | 13.7422, 100.5141 | photo | like | |
+| Rama VIII Bridge, Bangkok | 13.7692, 100.4967 | photo | partly like | supports in the river; no pylon and cables |
+| Memorial and Phra Pok Klao Bridges, Bangkok | 13.7391, 100.4980 | photo | like | no truss |
+| Taksin Bridge, Bangkok | 13.7187, 100.5130 | photo | like | |
+| Asok, Bangkok | 13.7370, 100.5612 | photo | partly like | two narrow carriageways in place of one wide street |
+
+## 7. Photographs
+
+All from [Wikimedia Commons](https://commons.wikimedia.org), by file name. Aerial images:
+seamless photo of the Geospatial Information Authority of Japan; MassGIS orthophotos of 2021.
+
+| Place | Files and licence |
+|---|---|
+| Tenjinbashi | `Tenjinbashi Bridge (Osaka)1.jpg`, `Nakanoshima - panoramio (12).jpg`, `Tenjinmatsuri 2009 Tenjinbashi DSCN7182 20090725.JPG` (licences on their pages) |
+| Tenmabashi | `Temmabashi - panoramio (1).jpg` (CC BY-SA 3.0) |
+| Minatomachi | `Minatomachi PA - panoramio.jpg` (CC BY-SA 3.0), `Minatomachi 1-chome - panoramio - DVMG.jpg` (CC BY 3.0) |
+| Ebisubashi | `Ebisubashi Bridge in 201408.JPG` (CC BY-SA 4.0) |
+| Honmachi | `Senbachuo, Chuo Ward, Osaka, Osaka Prefecture 541-0055, Japan - panoramio.jpg` (CC BY-SA 3.0) |
+| Longfellow Bridge | `Longfellow bridge, boston.jpg` (CC BY 2.0), `Longfellow Bridge, November 2019.jpg` (CC BY-SA 4.0) |
+| Zakim Bridge | `Zakim Bridge Aerial.jpg` (CC BY-SA 4.0) |
+| Boston University Bridge | `Boston University Bridge, August 2008.jpg` (CC BY 2.0), `Boston University Bridge eastern sidewalk June 2025.jpg` (CC BY 4.0) |
+| Charlesgate | `Bowker Overpass, Boston MA.jpg` (CC BY 3.0), `Bowker Overpass ramps north of Beacon Street, May 2010.jpg` (CC BY 2.0), `Outrigger supports on Bowker Overpass, July 2021.jpg` (CC BY-SA 4.0) |
+| Commonwealth Avenue | `Comm Ave under Mass Ave.JPG` (CC BY-SA 3.0) |
+| Kenmore Square | `Newly completed Kenmore busway, May 2010.jpg` (CC BY 2.0), `Kenmore Square (26110575383).jpg` (CC BY-SA 2.0) |
+| Victory Monument | `Victory monument.jpg` (CC BY-SA 4.0), `Victory Monument, Bangkok (8121170240) (2).jpg` (CC BY 2.0) |
+| Democracy Monument | `อนุสาวรีย์ประชาธิปไตย-1.jpg` (CC BY-SA 4.0) |
+| Rama VIII Bridge | `Rama VIII Bridge spanning the Chao Phraya River in Bangkok.jpg` (CC BY-SA 2.0) |
+| Memorial Bridge | `สะพานพระพุทธยอดฟ้า Phra Phuttha Yodfa Bridge (Memorial Bridge) - panoramio.jpg` (CC BY 3.0) |
+| Asok | `Thanon Asok Montri at Thanon Sukhumvit crossing.jpg` (CC BY-SA 3.0) |
+| Pathum Wan | `Siam Piwat Tower.jpg`, `National Stadium BTS Station (2021).jpg` (CC BY-SA 4.0) |

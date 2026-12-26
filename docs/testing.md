@@ -360,6 +360,11 @@ node viewer/tools/compare.mjs --list data/places.json --before data/pictures-bef
   `lang` and `words` give the page's own words in another language, `first` the look the page opens
   with, `head` names a file of HTML to stand above the views, a report for one, whose links
   `#<name>-<look>` lead to the pictures.
+- A place that is held against the real one has `photos`, each a `file` beside the list with its `credit` (author,
+  licence, source) and a `link`; `features`, what the pictures show and the drawing should too, each a text or a `text`
+  with how far the drawing `before` and `after` has it; and `likeness`, the judgement of both. They stand beneath the
+  pair, a photograph once in the page however many views show it. A picture that cannot be read ends the run
+  before any view is shot, with the name of the view and of the file. Such pictures stay below `data/`.
 - A view that does not load, whose page crashes or gives no answer within `--timeout` seconds (60) and
   half a minute more is shot again in a new browser, `--tries` times (3) in all. Exit 1 when one fails
   every time.

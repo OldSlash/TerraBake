@@ -331,7 +331,7 @@ export function meetingPoints (layer, unit, ofEnds = null) {
  * own is keeps only the members of the others, and who goes on there is told by their `roles` alone.
  */
 export function tablesOfParts (table, layer, bounds) {
-  const { starts, vertices, along, does, features, parts, chosen, joined, square, roles, ranks, held } = table
+  const { starts, vertices, along, does, features, parts, chosen, joined, square, roles, ranks, held, streets, ahead } = table
   const { featureCount, partOffsets, vertexOffsets } = layer
   const points = starts.length - 1
   const count = bounds.length - 1
@@ -384,7 +384,7 @@ export function tablesOfParts (table, layer, bounds) {
       n++
       for (let m = starts[k]; m < starts[k + 1]; m++) if (inside[features[m]] & bit) members++
     }
-    const out = { list, starts: new Uint32Array(n + 1), vertices: new Uint32Array(members), along: new Float32Array(members), does: new Uint8Array(members), roles: new Uint8Array(members), features: new Uint32Array(members), parts: new Uint32Array(members), chosen: new Int32Array(2 * n).fill(-1), joined: new Uint8Array(n), square: new Uint8Array(2 * members), ranks: new Uint8Array(list.length) }
+    const out = { list, starts: new Uint32Array(n + 1), vertices: new Uint32Array(members), along: new Float32Array(members), does: new Uint8Array(members), roles: new Uint8Array(members), features: new Uint32Array(members), parts: new Uint32Array(members), chosen: new Int32Array(2 * n).fill(-1), joined: new Uint8Array(n), streets: new Uint8Array(n), mine: new Uint8Array(n), square: new Uint8Array(2 * members), ahead: new Float32Array(2 * members), ranks: new Uint8Array(list.length) }
     n = 0
     let at = 0
     const put = k => {
@@ -395,6 +395,9 @@ export function tablesOfParts (table, layer, bounds) {
         if (chosen[2 * k + 1] >= 0) out.chosen[2 * n + 1] = chosen[2 * k + 1] + by
       }
       out.joined[n] = joined[k]
+      if (streets) out.streets[n] = streets[k]
+      // the first of the parts with a line there draws what belongs to the point
+      out.mine[n] = own[k] & bit && !(own[k] & (bit - 1)) ? 1 : 0
       out.starts[n++] = at
       for (let m = starts[k]; m < starts[k + 1]; m++) {
         const f = features[m]
@@ -405,6 +408,7 @@ export function tablesOfParts (table, layer, bounds) {
         out.roles[at] = roles[m]
         out.features[at] = number[f]
         out.parts[at] = parts[m] + partsBy[f]
+        if (ahead) out.ahead.set(ahead.subarray(2 * m, 2 * m + 2), 2 * at)
         out.square[2 * at] = square[2 * m]
         out.square[2 * at + 1] = square[2 * m + 1]
         at++
@@ -453,4 +457,22 @@ export function withAdded (table, { featureCount, partOffsets, vertexOffsets, ad
     along[m] = along[m] * pieces - n
   }
   return { ...table, vertices, along }
+}
+
+/** What is known of some vertices of a layer with points added (`fitRoads`), for the vertices of the layer before: a map
+ * from a vertex. */
+export function withoutAdded (known, before, { partOffsets, vertexOffsets, added }) {
+  const out = new Map()
+  if (!known.size) return out
+  for (let f = 0; f < before.featureCount; f++) {
+    if (!lengthOf(before.columns.zs, f)) continue
+    const [from, to] = [before.vertexOffsets[before.partOffsets[f]], before.vertexOffsets[before.partOffsets[f + 1]]]
+    const first = vertexOffsets[partOffsets[f]]
+    const places = added?.get(f)
+    for (let k = 0; k < to - from; k++) {
+      const v = first + (places ? places[k] : k)
+      if (known.has(v)) out.set(from + k, known.get(v))
+    }
+  }
+  return out
 }

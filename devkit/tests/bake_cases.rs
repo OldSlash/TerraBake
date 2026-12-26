@@ -88,6 +88,38 @@ fn checks(name: &str, case: &Case) -> Result<()> {
             ensure!(near(up, 2600.0) && near(down, 1200.0), "{m}");
             ensure!(m["roads"]["held_up"] == 0.0 && m["walks"]["on_the_ground"] == 0.0);
         }
+        "bridges" => {
+            let z = segment_heights(&baked)?;
+            let top = |id: &str| z[id].concat().into_iter().max();
+            // the walk comes down with its road, and the stairs end at the walk
+            ensure!(top("s-deck") == Some(65) && top("s-walk") == Some(65));
+            ensure!(
+                z["s-walk"].concat().iter().any(|&v| v < 20),
+                "{:?}",
+                z["s-walk"]
+            );
+            ensure!(top("s-stairs") <= Some(65), "{:?}", z["s-stairs"]);
+            let mut widths = std::collections::BTreeSet::new();
+            for tile in files_ending(&baked, ".city.parquet")? {
+                let (_, rows) = terrabake_native::read_city(fs::read(&tile)?)?;
+                for road in rows.iter().filter_map(|r| r.road.as_ref()) {
+                    let spans = road.spans.as_chunks::<4>().0.iter();
+                    widths.extend(spans.filter(|s| s[0] == 4).map(|s| s[1]));
+                }
+            }
+            // five lanes, and two in place of the 30.5 m
+            ensure!(widths.iter().copied().eq([75, 173]), "{widths:?}");
+            let report = fs::read_to_string(baked.join("bridges/report.json"))?;
+            let report: serde_json::Value = serde_json::from_str(&report)?;
+            let figures = &report["figures"]["segments"];
+            let m = &figures["bridge_road_width_m"];
+            let near = |k: &str, b: f64| m[k].as_f64().is_some_and(|a| (a - b).abs() < 1.0);
+            let ok = near("from_lanes", 300.0)
+                && near("stated_and_replaced_by_lanes", 800.0)
+                && near("lanes_not_known", 800.0);
+            ensure!(ok, "{m}");
+            ensure!(figures["bridge_rows_without_a_number_of_lanes"] == 1);
+        }
         "outline-sliver" => {
             let strips: Vec<String> = fs::read_dir(baked.join("grid"))?
                 .filter_map(|e| e.ok())

@@ -663,7 +663,7 @@ export function buildMap (held, { unit, origin, extent, surface, borders = [], l
         // ground markings after the ribbons without depth (with terrain on the level roads,
         // pulled as they are); deck markings with the depth buffer, pushed toward the camera
         // by polygon offset so they win over the deck they lie on
-        const { counts, flat: lines, decks } = get(`${params.style ? 'fitted' : 'plain'}/markings`)
+        const { counts, flat: lines, decks } = get('fitted/markings')
         const deckMaterial = onDecks(new THREE.MeshBasicMaterial({ vertexColors: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide }))
         markings = { counts, meshes: [layer(lines, () => (surface ? pulledMaterial() : flatMaterial()), ORDER.markings), layer(decks, deckMaterial, ORDER.raised + 1)].filter(Boolean) }
         fogAll()

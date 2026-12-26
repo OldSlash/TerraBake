@@ -6,7 +6,6 @@ use terrabake_glb::{
     city::Terrain,
     decks,
     drape::Ground,
-    joints::Look,
     lines,
     meets::{self, Does},
     net::Net,
@@ -316,7 +315,7 @@ fn points_stay_where_they_are_when_a_deck_gets_more_vertices() {
         road(&[[90., 40., 6.5], [90., 20., 6.5], [215., 0., 6.5]]),
         bridge(&[[140., 0.], [140., 60.]]),
     ];
-    let net = map(&roads).roads.net;
+    let net = Net::new(&map(&roads).city);
     let points = meets::points(&net);
     let (more, added) = road_room::with_points(&net);
     assert!(more.units.len() > net.units.len());
@@ -808,7 +807,8 @@ fn a_ramp_leaves_a_road_at_the_height_the_road_has_there() {
 
 #[test]
 fn no_pier_stands_where_the_end_of_a_deck_is_cut_away() {
-    // a wide deck, and a walk that comes in under it at a flat angle, with a pier due on its last metres
+    // a wide deck, and a walk that comes in under it at a flat angle, with a pier due on its last metres; near its end
+    // the two are one deck, with one row of piers
     let main = bridge(&[[-200., 0.], [0., 0.], [200., 0.]]).wide(20.);
     let walk = bridge(&[[-200., -16.], [0., 0.]]).class(FOOTWAY);
     let piers = |roads: &[Road]| map(roads).bodies(rules::PIER_COLOUR).len() / 8;
@@ -821,7 +821,7 @@ fn no_pier_stands_where_the_end_of_a_deck_is_cut_away() {
         both < main_alone + walk_alone,
         "{both} of {main_alone} and {walk_alone}"
     );
-    assert!(both > main_alone + 3);
+    assert!(both >= main_alone, "{both} of {main_alone}");
 }
 
 #[test]
@@ -833,11 +833,14 @@ fn the_ends_of_moved_carriageways_come_together_where_they_are_joined() {
         bridge(&[[0., 6.], [60., 6.]]).class(FOOTWAY),
     ];
     let map = map(&roads);
-    let moved = map.roads.room.moved();
-    assert!(!moved.is_empty());
-    // the plain look has every line where the file has it
-    for t in map.tops(&[PRIMARY]) {
-        assert!(t.iter().all(|p| p[1].abs() < 7.01));
+    let moved = |v: usize| map.roads.net.places[v][1].abs() > 0.1;
+    let line = map.roads.net.lines[0].vertices.clone();
+    assert!(line.clone().all(moved));
+    // the walk joins the deck, and the second bridge begins where the first ends
+    let all = map.tops(&[PRIMARY, FOOTWAY]);
+    for x in [20., 59.9, 60.1, 100.] {
+        assert!(covers(&all, x, 0.03) > 0, "nothing at {x}");
     }
-    assert_eq!(map.roads.looks[2], Look::Plain);
+    let across = (0..9).map(|k| 4.2 + 0.31 * f64::from(k));
+    assert!(across.into_iter().all(|y| covers(&all, 30.013, y) > 0));
 }

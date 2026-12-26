@@ -3,6 +3,14 @@
     "every": {
       "header": {
         "block_m": 1500.0,
+        "bridges": {
+          "beside": 0.5,
+          "gap_m": 4.0,
+          "lane_m": 3.0,
+          "shoulder_m": 0.0,
+          "turn_deg": 15.0,
+          "widest_lane_m": 6.0
+        },
         "buildings": {
           "class_height_m": {
             "chapel": 0.0,
@@ -74,6 +82,14 @@
       },
       "report": {
         "block_m": 1500.0,
+        "bridges": {
+          "beside": 0.5,
+          "gap_m": 4.0,
+          "lane_m": 3.0,
+          "shoulder_m": 0.0,
+          "turn_deg": 15.0,
+          "widest_lane_m": 6.0
+        },
         "buildings": {
           "class_height_m": {
             "chapel": 0.0,

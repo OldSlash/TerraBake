@@ -22,6 +22,9 @@ pub fn header_settings(s: &Bake) -> Value {
     if s.heights.held_m == HELD_M {
         out["heights"].as_object_mut().unwrap().remove("held_m");
     }
+    if settings::shipped().is_ok_and(|shipped| shipped.bridges != s.bridges) {
+        out["bridges"] = json!(s.bridges);
+    }
     let classes = |rail| {
         s.segments
             .classes(rail)

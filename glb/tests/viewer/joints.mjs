@@ -17,25 +17,25 @@
 //   high     the points where a way is off the ground
 //   room     with every road as wide as it has room: of every vertex east, north and height in metres
 //   states   the same: of every edge tunnel, bridge, enclosed, level, width and where the deck goes on
-//   moved    the vertices that were moved for that, and where they lay
 //   added    of every member its vertex and its way along the edge then
 //   chosen   of every point whether it is joined by the lines as the file has them
 //   joined   and whether it is as the looks draw them
 //   ends     the roles and the square ends that go with that
-//   bases    the ground under every vertex of the lines of the file as the plain look draws them
+//   bases    the ground under every vertex of the lines as the plain look draws them
 //   standing of every way out of a point how the plain look cuts it off the ground (`cutRow`)
 //   lying    the same of the three looks on the ground
 //   ribbons  what the plain look draws of the roads on the ground, without the faces beside them: of every
 //            triangle the three places of its corners and the bytes of its colour
 //   bodies   the same of what stands or is sunk in
 //   piers    of every pier its place, the height of its foot, its height, and its size along and across
+//   junctions the triangles of the surfaces of the junctions, as the plain look has them
 import { readFileSync, writeSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const [viewer, cityFile, terrainFile, east, north, ...lists] = process.argv.slice(2)
 const load = name => import(pathToFileURL(join(resolve(viewer), name)))
-const [{ Pool }, { openCity }, { openTerrain }, params, { packLayer, unpackLayer }, { mergeLayers }, meets, joints, { fitRoads }, segments, { looksOf, widthsOf }, { ribbonLook }, { isMountain, modelRoadWidth }, { Ground, LEVEL, levelLine, segmentBases }, { readTerrain }] = await Promise.all(['pool.js', 'reader.js', 'terrain.js', 'params.js', 'prepare.js', 'tiles.js', 'meets.js', 'joints.js', 'road-room.js', 'segments.js', 'roads.js', 'natural.js', 'model-fields.js', 'drape.js', 'terrain.js'].map(load))
+const [{ Pool }, { openCity }, { openTerrain }, params, { packLayer, unpackLayer }, { mergeLayers }, meets, joints, { fitRoads }, segments, { looksOf, widthsOf }, { ribbonLook }, { isMountain, modelRoadWidth }, { Ground, LEVEL, carriedBases, levelLine, segmentBases }, { readTerrain }, { waterTest }, { junctionsOf, withStreets }] = await Promise.all(['pool.js', 'reader.js', 'terrain.js', 'params.js', 'prepare.js', 'tiles.js', 'meets.js', 'joints.js', 'road-room.js', 'segments.js', 'roads.js', 'natural.js', 'model-fields.js', 'drape.js', 'terrain.js', 'water.js', 'junctions.js'].map(load))
 
 const bytes = path => {
   const data = readFileSync(path)
@@ -65,8 +65,9 @@ async function layerOfFile () {
     workers: 1,
     params: { layers: null, indoor: false, hide: [], colour: 'default', treeSteps: { plain: params.DEFAULT_TREE_STEP_M, model: params.STYLES.model.treeStep } }
   }, { 'city:0': city, ...(terrain && { 'terrain:0': terrain }) })
-  await held.want(['layer:segments'])
-  return { unit, layer: unpackLayer(held.get('layer:segments')), surface: terrain && new Ground(await readTerrain(terrain), terrainStep, origin.map(v => v * unit)), heights: settings?.heights ?? {} }
+  const wet = groups.some(g => g.layer === 3) // the code of the areas of water
+  await held.want(['layer:segments', ...(wet ? ['layer:water_areas'] : [])])
+  return { water: wet && unpackLayer(held.get('layer:water_areas')), unit, layer: unpackLayer(held.get('layer:segments')), surface: terrain && new Ground(await readTerrain(terrain), terrainStep, origin.map(v => v * unit)), heights: settings?.heights ?? {} }
 }
 // the same of a made-up map
 function layerOfLines () {
@@ -81,26 +82,35 @@ function layerOfLines () {
   }
   return { unit, layer: mergeLayers([{ header: { unit_m: unit }, layers: [layer] }], origin)[0], surface: terrain && new Ground(terrain, params.DEFAULT_TERRAIN_STEP_M, origin.map(v => v * unit)), heights: {} }
 }
-const { unit, layer, surface, heights } = cityFile.endsWith('.json') ? layerOfLines() : await layerOfFile()
+const { unit, layer, surface, heights, water = null } = cityFile.endsWith('.json') ? layerOfLines() : await layerOfFile()
 
 // each list is worked out when it is asked for
 const known = new Map()
 const once = (name, make) => () => { if (!known.has(name)) known.set(name, make()); return known.get(name) }
 const table = once('table', () => meets.meetingPoints(layer, unit))
 const who = once('who', () => joints.whoGoesOn(layer, unit, table()))
-const fitted = once('fitted', () => unpackLayer(packLayer(fitRoads(layer, unit))))
+const fitted = once('fitted', () => {
+  const own = unpackLayer(packLayer(fitRoads(layer, unit)))
+  if (surface) {
+    const { vertices, bases } = carriedBases(own, unit, surface)
+    own.carried = new Map(Array.from(vertices, (v, k) => [v, bases[k]]))
+  }
+  return own
+})
+// the lines of the file, with what the walks of their bridges stand on
+const seen = once('seen', () => (surface ? { ...layer, carried: meets.withoutAdded(fitted().carried, layer, fitted()) } : layer))
 const added = once('added', () => meets.withAdded(table(), fitted()))
 // the ground under the lines of a layer, as prepare.js gives it
 const kept = make => { const all = new Map(); return f => { const own = all.get(f) ?? make(f); all.set(f, own); return own } }
 const levelAt = (x, y) => surface.surfaceAt(x, y)
 const under = l => (surface ? { baseOf: kept(f => segmentBases(l, f, unit, surface)), baseWith: (f, held) => segmentBases(l, f, unit, surface, held), levelAt, groundAt: (x, y) => surface.heightAt(x, y) } : {})
-const looks = once('looks', () => looksOf({ natural: ribbonLook(false).half, model: style => modelRoadWidth(style, isMountain(surface)), unfitted: { ...fitted().unfitted, layer: fitted() }, unit }))
-const chosen = once('chosen', () => joints.withChosen(layer, unit, table(), under(layer), who()))
+const looks = once('looks', () => looksOf({ natural: ribbonLook(false).half, model: style => modelRoadWidth(style, isMountain(surface)) }))
+const chosen = once('chosen', () => joints.withChosen(seen(), unit, table(), under(seen()), who()))
 const joined = once('joined', () => joints.withoutBreaks(fitted(), unit, meets.withAdded(chosen(), fitted()), looks().slice(0, 2), under(fitted())))
 // what the plain look draws off the ground is cut by, and the ground under it
 const standing = once('standing', () => {
-  const base = kept(f => segmentBases(layer, f, unit, surface, own.heldOf(f, levelAt)))
-  const own = new joints.Joints(layer, unit, { ...chosen(), joined: joined().joined }, joints.STATED, { only: 'standing', baseOf: surface && base, levelAt: surface && levelAt })
+  const base = kept(f => segmentBases(fitted(), f, unit, surface, own.heldOf(f, levelAt)))
+  const own = new joints.Joints(fitted(), unit, joined(), joints.STATED, { only: 'standing', baseOf: surface && base, levelAt: surface && levelAt })
   return { own, base }
 })
 const lying = once('lying', () => new joints.Joints(fitted(), unit, joined(), looks(), { only: 'lying' }))
@@ -126,8 +136,8 @@ const every = l => Array.from({ length: l.featureCount }, (_, f) => f)
 const stood = once('stood', () => {
   const { own, base } = standing()
   const groundAt = surface && ((x, y) => surface.heightAt(x, y))
-  const part = segments.segmentPart(layer, every(layer), unit, { thickness: heights.deck_thickness_m, lightThickness: heights.light_deck_thickness_m, ...(surface && { groundAt, base }), joints: own, only: 'standing', ghosts: false })
-  const { bodies, piers } = segments.joinSegmentParts([part], unit, groundAt)
+  const part = segments.segmentPart(fitted(), every(fitted()), unit, { thickness: heights.deck_thickness_m, lightThickness: heights.light_deck_thickness_m, ...(surface && { groundAt, base }), joints: own, only: 'standing', ghosts: false })
+  const { bodies, piers } = segments.joinSegmentParts([part], unit, groundAt, undefined, water ? waterTest(water, unit) : null)
   return { bodies, piers }
 })
 // The ribbons are of all the looks in one, and how far one lies from another is held in steps of 4 mm; here the
@@ -138,7 +148,7 @@ const ribbons = () => {
   const plain = cut => cut && { ...cut, looks: [2, 2, 2].map(n => cut.looks[n]) }
   const numbers = new joints.GroundCuts(own)
   const alone = Object.assign(Object.create(own), { looks: [], cut: (v, dir) => plain(numbers.cut(v, dir)), inner: (...given) => plain(own.inner(...given)) })
-  const widths = widthsOf({ natural: ribbonLook(false).half, model: style => modelRoadWidth(style, isMountain(surface)), unfitted: { ...l.unfitted, layer: l }, unit, flat: !surface })
+  const widths = widthsOf({ natural: ribbonLook(false).half, model: style => modelRoadWidth(style, isMountain(surface)), ...(!surface && { layer: l, unit }) })
   const styles = []
   const kind = style => { const n = styles.findIndex(own => own.name === style.name && own.group === style.group); return n < 0 ? styles.push(style) - 1 : n }
   const part = segments.segmentPart(l, every(l), unit, {
@@ -165,12 +175,22 @@ const make = {
   high: () => { const out = []; for (let i = 0, { high } = who(); i < high.length; i += 2 + high[i + 1]) out.push(high[i]); return out },
   room: () => { const l = fitted(); return each(l.featureCount, f => vertexHeights(l, f).flatMap((h, k) => { const v = l.vertexOffsets[l.partOffsets[f]] + k; return [l.x[v], l.y[v], h] })) },
   states: () => { const l = fitted(); return each(l.featureCount, f => edgeStates(l, f).flatMap(({ tunnel, bridge, enclosed, order, width, joined = 0 }) => [Number(tunnel), Number(bridge), Number(enclosed), order, width, joined])) },
-  moved: () => { const { at } = fitted().unfitted; return [...at.keys()].sort((a, b) => a - b).flatMap(v => [v, ...at.get(v)]) },
   added: () => each(added().vertices.length, m => [added().vertices[m], added().along[m]]),
   chosen: () => Array.from(chosen().joined),
   joined: () => Array.from(joined().joined),
   ends: () => { const { roles, square } = joined(); return each(roles.length, m => [roles[m], square[2 * m], square[2 * m + 1]]) },
   bases: () => (surface ? each(layer.featureCount, f => Array.from(standing().base(f))) : []),
+  junctions: () => {
+    const out = []
+    for (const { x, y, f, arms, points: [own] } of junctionsOf(fitted(), unit, withStreets(fitted(), joined(), unit), joints.STATED)) {
+      const { colour } = segments.segmentStyle(1, fitted().columns.class[f])
+      const heights = arms.map(arm => (surface ? levelAt(arm.x, arm.y) + arm.up : 0))
+      const at = i => { const [px, py, arm, share] = own.slice(4 * i, 4 * i + 4); return [px, surface ? heights[arm] + share * (heights[(arm + 1) % arms.length] - heights[arm]) : 0, -py] }
+      const count = own.length / 4
+      for (let i = 0; i < count; i++) out.push(x, surface ? levelAt(x, y) : 0, -y, ...at(i), ...at((i + 1) % count), ...colour)
+    }
+    return out
+  },
   standing: () => cutRows(standing().own, 1),
   lying: () => cutRows(lying(), 3),
   ribbons,

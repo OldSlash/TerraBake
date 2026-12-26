@@ -7,7 +7,8 @@
 
 import { listOf } from './lists.js'
 import { Grow } from './grow.js'
-import { alongLine, stationsOf } from './joints.js'
+import { STATED, alongLine, stationsOf } from './joints.js'
+import { junctionsOf, withStreets } from './junctions.js'
 import { segmentStyle, edgeStates, vertexHeights, halfWidth, miters } from './segments.js'
 
 // Starting values, revisited from the pictures.
@@ -233,7 +234,7 @@ export function markedStretches (layer, unit, base = null, level = null, joints 
         if (base && !(level && ground)) bases ??= base(f)
         const point = v => ({ x: layer.x[v0 + v] * unit, y: layer.y[v0 + v] * unit, z: heights[v] + (bases ? bases[v] : 0) })
         if (!current || current.half !== half || current.ground !== ground) {
-          current = { name: style.name, oneway, half, ground, colour: darker(style.colour), points: [point(e)], start: along[e] }
+          current = { f, name: style.name, oneway, half, ground, colour: darker(style.colour), points: [point(e)], start: along[e] }
           out.push(current)
         }
         current.points.push(point(e + 1))
@@ -268,8 +269,51 @@ function cutStretch (s) {
   s.start += start?.from ?? 0
 }
 
-/** The lines along every marked stretch, into the ground or deck buffer. */
-function linesAlong (stretches, ground, decks) {
+/** Where the lines of a road stop because a junction has a surface of its own there (junctions.js): of a feature
+ * [from, to] in metres from its first vertex. */
+function gapsOf (layer, unit, { table }) {
+  const out = new Map()
+  const along = new Map()
+  for (const { arms } of junctionsOf(layer, unit, withStreets(layer, table, unit), STATED)) {
+    for (const { m, dir, ends: [end] } of arms) {
+      const f = table.features[m]
+      if (!along.has(f)) along.set(f, lineLengths(layer, f, unit))
+      const own = along.get(f)
+      const v = table.vertices[m] - layer.vertexOffsets[layer.partOffsets[f]]
+      const at = own[v] + (table.along[m] ? table.along[m] * (own[v + 1] - own[v]) : 0)
+      if (!out.has(f)) out.set(f, [])
+      out.get(f).push(dir > 0 ? [at, at + end] : [at - end, at])
+    }
+  }
+  for (const list of out.values()) list.sort((a, b) => a[0] - b[0])
+  return out
+}
+
+// The parts of a line, whose points lie `along` metres from its first vertex, that lie in none of the gaps.
+function outside (line, along, gaps) {
+  if (!gaps?.length) return [{ line, along }]
+  const end = along[along.length - 1]
+  const ranges = []
+  let from = along[0]
+  for (const [a, b] of gaps) {
+    if (a > from) ranges.push([from, Math.min(a, end)])
+    from = Math.max(from, b)
+  }
+  ranges.push([from, end])
+  return ranges.filter(([a, b]) => b - a > 0.5).map(([a, b]) => {
+    const at = s => {
+      const next = along.findIndex(v => v > s)
+      const k = next < 0 ? along.length - 2 : Math.max(0, next - 1)
+      const t = Math.max(0, Math.min(1, (s - along[k]) / (along[k + 1] - along[k] || 1)))
+      return Object.fromEntries(Object.keys(line[k]).map(key => [key, between(line[k][key], line[k + 1][key], t)]))
+    }
+    const inner = along.map((s, k) => k).filter(k => along[k] > a + 1e-6 && along[k] < b - 1e-6)
+    return { line: [at(a), ...inner.map(k => line[k]), at(b)], along: [a, ...inner.map(k => along[k]), b] }
+  })
+}
+
+/** The lines along every marked stretch, into the ground or deck buffer, but in `gaps`. */
+function linesAlong (stretches, ground, decks, gaps = null) {
   let lines = 0
   for (const s of stretches) {
     const buffer = s.ground ? ground : decks
@@ -280,9 +324,11 @@ function linesAlong (stretches, ground, decks) {
     // on every line beside it
     const along = runningLength(points, s.start || 0)
     for (const { offset, dashed } of lineOffsets(s.name, 2 * s.half, s.oneway)) {
-      const line = offsetLine(points, offset, s.before, s.after)
-      const pieces = dashed ? dashes(line, MARKING_STYLE.dash, MARKING_STYLE.gap, along) : [line]
-      for (const piece of pieces) band(buffer, piece, MARKING_STYLE.line, s.colour)
+      const whole = offsetLine(points, offset, s.before, s.after)
+      for (const part of outside(whole, along, s.ground && gaps?.get(s.f))) {
+        const pieces = dashed ? dashes(part.line, MARKING_STYLE.dash, MARKING_STYLE.gap, part.along) : [part.line]
+        for (const piece of pieces) band(buffer, piece, MARKING_STYLE.line, s.colour)
+      }
       lines++
     }
   }
@@ -405,13 +451,13 @@ function atPoints (points, unit, find, ground, decks) {
  * decks. `base`, with terrain, gives the base of every vertex of a segment (as for the
  * road bodies); `level`, with terrain, puts ground markings on the level roads (as for
  * the ribbons, segments.js), with a pull per vertex in `ground.pulls`; `joints` cuts them where
- * the roads are cut.
+ * the roads are cut, and ends them before the junctions that have a surface of their own.
  */
 export function markingGeometry (segments, points, unit, base = null, level = null, joints = null) {
   const stretches = markedStretches(segments, unit, base, level, joints)
   const ground = newBuffer(Boolean(level))
   const decks = newBuffer()
-  const lines = linesAlong(stretches, ground, decks)
+  const lines = linesAlong(stretches, ground, decks, joints?.table ? gapsOf(segments, unit, joints) : null)
   const counts = atPoints(points, unit, stretchFinder(stretches), ground, decks)
   return { ground: pack(ground), decks: pack(decks), counts: { stretches: stretches.length, lines, ...counts } }
 }

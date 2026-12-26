@@ -140,12 +140,22 @@ fn ours(city: &City) -> Vec<Ours> {
     let goes = goes_on::goes_on(&net, &points);
     let (room, places) = road_room::with_points(&net);
     let added = meets::with_added(&points, &net, &room, &places);
-    let room = road_room::fitted(room, 1, &Cancel::new()).expect("the room of roads");
+    let (mut room, rides) = road_room::fitted(room, 1, &Cancel::new()).expect("the room of roads");
+    let mut net = net;
+    if on.is_some() {
+        road_room::carry(&mut room, &rides, &ground);
+        net.carry(road_room::without_added(
+            room.carried(),
+            &net,
+            &room,
+            &places,
+        ));
+    }
     let table =
         breaks::chosen(&net, points.clone(), goes.clone(), on, 1, &cancel).expect("a table");
     let chosen = table.joined.clone();
     let mountain = ground.highest() > rules::MOUNTAIN_M;
-    let looks = [Look::Natural, Look::Model { mountain }, Look::Plain];
+    let looks = [Look::Natural, Look::Model { mountain }, Look::Stated];
     let drawn = joints::Table {
         points: added.clone(),
         ..table.clone()
@@ -157,11 +167,7 @@ fn ours(city: &City) -> Vec<Ours> {
         *why.entry(format!("{given:?}")).or_insert(0) += 1;
     }
     println!("given up: {why:?}");
-    let plain = joints::Table {
-        joined: drawn.joined.clone(),
-        ..table
-    };
-    let (standing, bases) = joints::all_standing(&net, &plain, on);
+    let (standing, bases) = joints::all_standing(&room, &drawn, on);
     let lying = joints::all_lying(&room, &drawn, &looks);
     let line = |line: &terrabake_glb::net::Line| {
         [
@@ -215,13 +221,6 @@ fn ours(city: &City) -> Vec<Ours> {
             }),
         ),
         list(
-            "moved",
-            3,
-            room.moved()
-                .into_iter()
-                .flat_map(|(v, [x, y])| [number(v), x, y]),
-        ),
-        list(
             "added",
             2,
             added
@@ -244,7 +243,7 @@ fn ours(city: &City) -> Vec<Ours> {
             room: 1e-9,
             ..list("bases", 1, bases)
         },
-        cut_rows("standing", &plain, &standing, 1),
+        cut_rows("standing", &drawn, &standing, 1),
         cut_rows("lying", &drawn, &lying, 3),
     ]
 }
@@ -286,7 +285,7 @@ fn large(corners: [[f64; 3]; 3], least: f64) -> bool {
 
 /// Compares the triangles the plain look has of a map; the numbers to tell, or what differs.
 fn shapes(city: &City, files: [Option<&Path>; 2]) -> Option<Result<String, String>> {
-    let theirs = theirs(city, files, &["ribbons", "bodies", "piers"])?;
+    let theirs = theirs(city, files, &["ribbons", "bodies", "piers", "junctions"])?;
     let (ground, cancel) = (Ground::new(city), Cancel::new());
     let started = std::time::Instant::now();
     let roads = Roads::new(city, &ground, &cancel).expect("roads");
@@ -305,6 +304,15 @@ fn shapes(city: &City, files: [Option<&Path>; 2]) -> Option<Result<String, Strin
                 colour,
             })
     });
+    let surfaces = terrabake_glb::junctions::areas(&roads, &ground);
+    let surfaces = surfaces.iter().flat_map(|area| {
+        let height = move |k: usize| area.heights.get(k).copied().unwrap_or(0.);
+        let corner = move |k: usize| [area.rings[0][k][0], height(k), -area.rings[0][k][1]];
+        (2..area.rings[0].len()).map(move |k| viewer::Triangle {
+            corners: [0, k - 1, k].map(corner),
+            colour: area.paint.colour,
+        })
+    });
     let own = |patch: &&terrabake_glb::mesh::Patch| patch.paint.colour != rules::PIER_COLOUR;
     let patches = &layers[0].patches;
     let bodies = viewer::of_patches(patches.iter().filter(own));
@@ -315,6 +323,7 @@ fn shapes(city: &City, files: [Option<&Path>; 2]) -> Option<Result<String, Strin
     for (name, own, other) in [
         ("ribbons", ribbons.collect(), &theirs[0]),
         ("bodies", bodies, &theirs[1]),
+        ("junctions", surfaces.collect(), &theirs[3]),
     ] {
         let own: Vec<viewer::Triangle> = own;
         let other = other.as_chunks::<12>().0.iter().map(|n| viewer::Triangle {

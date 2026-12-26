@@ -6,8 +6,8 @@ use std::{
     path::{Path, PathBuf},
 };
 use terrabake_glb::{
-    Cancel, City, Layer, city::Terrain, drape::Ground, ground::Area, mesh::Mesh, rules, structures,
-    trees, walls,
+    Cancel, City, Layer, city::Terrain, drape::Ground, ground::Area, mesh::Mesh, roads::Roads,
+    rules, structures, trees, walls,
 };
 use terrabake_reader::{Part, Q, Road, Row};
 
@@ -70,6 +70,11 @@ fn slope() -> Terrain {
     }
 }
 
+/// The walls, of which none is the parapet of a bridge.
+fn all_walls(city: &City, ground: &Ground, cancel: &Cancel) -> anyhow::Result<Layer> {
+    walls::layer(city, &BTreeSet::new(), ground, cancel)
+}
+
 fn on(city: &City, what: fn(&City, &Ground, &Cancel) -> anyhow::Result<Layer>) -> Layer {
     what(city, &Ground::new(city), &Cancel::new()).expect("a layer")
 }
@@ -103,7 +108,7 @@ fn a_straight_wall_is_a_body_seen_from_outside() {
         vec![row(WALLS, 2, 30, &[(0, &[[100, 0], [300, 0], [300, 0]])])],
         None,
     );
-    let layer = on(&city, walls::layer);
+    let layer = on(&city, all_walls);
     let [patch] = &layer.patches[..] else {
         panic!("one patch")
     };
@@ -126,13 +131,13 @@ fn a_straight_wall_is_a_body_seen_from_outside() {
 fn cut_ends_stay_open_and_a_ring_has_none() {
     let mut cut = row(WALLS, 1, 20, &[(0, &[[0, 0], [100, 0], [200, 50]])]);
     cut.cuts = [0, 2];
-    let layer = on(&map(vec![cut], None), walls::layer);
+    let layer = on(&map(vec![cut], None), all_walls);
     assert_eq!(layer.patches[0].mesh.triangles.len(), 2 * 6 + 2);
 
     let ring = [[0, 0], [200, 0], [200, 200], [0, 200], [0, 0]];
     let layer = on(
         &map(vec![row(WALLS, 3, 60, &[(0, &ring)])], None),
-        walls::layer,
+        all_walls,
     );
     let mesh = &layer.patches[0].mesh;
     assert_eq!(mesh.triangles.len(), 4 * 6);
@@ -157,7 +162,7 @@ fn walls_stand_on_the_slope_under_every_corner() {
         Some(slope()),
     );
     let ground = Ground::new(&city);
-    let layer = on(&city, walls::layer);
+    let layer = on(&city, all_walls);
     for (n, p) in layer.patches[0].mesh.places.iter().enumerate() {
         let foot = 100. + 0.1 * p[0] - 0.05 * p[2];
         assert!((ground.height_at([p[0], -p[2]]) - foot).abs() < 1e-3);
@@ -171,7 +176,7 @@ fn a_long_wall_goes_into_the_squares_its_edges_lie_in() {
     let line: Vec<Q> = (-8..=8).map(|k| [1000 * k, 10]).collect();
     let layer = on(
         &map(vec![row(WALLS, 1, 20, &[(0, &line)])], None),
-        walls::layer,
+        all_walls,
     );
     let squares: Vec<_> = layer.patches.iter().map(|p| p.square).collect();
     assert_eq!(squares, [[-1, 0], [0, 0]]);
@@ -189,7 +194,7 @@ fn every_wall_is_counted_once() {
         row(WALLS, rules::CLIFF_KIND, 0, &[(0, line)]),
     ];
     let city = map(rows, None);
-    let layer = on(&city, walls::layer);
+    let layer = on(&city, all_walls);
     assert_eq!((layer.name, layer.drawn), ("walls", 2));
     assert_eq!(layer.left_out, BTreeMap::from([("without a height", 1)]));
     let bands = walls::cliffs(&city, &Ground::new(&city)).expect("bands");
@@ -443,7 +448,10 @@ fn beside_the_viewer(file: &Path, terrain: Option<&Path>) -> Option<String> {
         "city/works",
     ];
     let theirs = viewer::parts(&city, [Some(file), terrain], &names)?;
-    let walls = on(&city, walls::layer);
+    let ground = Ground::new(&city);
+    let roads = Roads::new(&city, &ground, &Cancel::new()).expect("roads");
+    let parapets = walls::parapets(&city, &roads.net);
+    let walls = walls::layer(&city, &parapets, &ground, &Cancel::new()).expect("walls");
     let works = on(&city, structures::layer);
     let (towers, lines): (Vec<_>, Vec<_>) = works
         .patches
@@ -578,4 +586,34 @@ fn maps_equal_the_viewers() {
             });
         }
     });
+}
+
+#[test]
+fn a_wall_along_a_deck_over_water_is_no_wall() {
+    let line = |y: i32| row(WALLS, 1, 20, &[(0, &[[100, y], [2100, y]])]);
+    let mut bridge = row(SEGMENTS, 1, 0, &[(0, &[[100, 0], [2100, 0]])]);
+    bridge.zs = vec![65, 65];
+    bridge.road = Some(Box::new(Road {
+        class: 3,
+        spans: vec![1, 1, 0, 1, 4, 160, 0, 1],
+        ..Default::default()
+    }));
+    let ring: &[Q] = &[
+        [600, -900],
+        [1600, -900],
+        [1600, 900],
+        [600, 900],
+        [600, -900],
+    ];
+    let water = row(WATER_AREAS, 1, 0, &[(1, ring)]);
+    let count = |rows: Vec<Row>| {
+        let city = map(rows, None);
+        let ground = Ground::new(&city);
+        let roads = Roads::new(&city, &ground, &Cancel::new()).expect("roads");
+        walls::parapets(&city, &roads.net)
+    };
+    // the first at the edge of the deck, the second far from it
+    let found = count(vec![line(85), line(300), bridge.clone(), water]);
+    assert_eq!(found.into_iter().collect::<Vec<_>>(), [0]);
+    assert!(count(vec![line(85), bridge]).is_empty());
 }

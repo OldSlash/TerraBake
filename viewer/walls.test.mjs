@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { readCity, WALL_KINDS } from './reader.js'
-import { cliffGeometry, wallGeometry, wallStyle, CLIFF_COLOUR, CLIFF_WIDTH_M, STONE } from './walls.js'
+import { cliffGeometry, parapetWalls, wallGeometry, wallStyle, CLIFF_COLOUR, CLIFF_WIDTH_M, STONE } from './walls.js'
 import { CONCRETE } from './segments.js'
 import { layerDrawn } from './params.js'
 import { Ground, cutToGround } from './drape.js'
@@ -173,4 +173,14 @@ test('Wall cut by a border', () => {
   assert.equal(own.triangles - cut.triangles, 2)
   const faceAt = x => vertices(cut).filter(v => near(v.p[0], x)).length
   assert.ok(faceAt(130) > faceAt(100))
+})
+
+test('a wall along the edge of a deck and over water is the parapet of its bridge', () => {
+  // walls along x at `y` metres, from `from` to `to`
+  const walls = list => ({ featureCount: list.length, kind: list.map(() => 1), partOffsets: list.map((_, i) => i).concat(list.length), vertexOffsets: list.map((_, i) => 2 * i).concat(2 * list.length), x: list.flatMap(([, from, to]) => [from * 10, to * 10]), y: list.flatMap(([y]) => [y * 10, y * 10]) })
+  const deck = [0, 0, 2000, 0, 80] // 200 m long and 16 m wide, in units
+  const layer = walls([[8.5, 0, 200], [30, 0, 200], [8.5, -300, 100], [8.5, 0, 40]])
+  const isWet = x => x > 50 && x < 150
+  assert.deepEqual([...parapetWalls(layer, 0.1, deck, isWet)], [0])
+  assert.equal(parapetWalls(layer, 0.1, deck, () => false).size, 0)
 })

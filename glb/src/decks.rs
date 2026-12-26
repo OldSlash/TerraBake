@@ -6,11 +6,13 @@ use crate::{
     drape::Ground,
     ground::{Opening, Openings},
     joints::{Climb, Cover, Cut, Joints, Look, Only, on_border},
-    lines::{self, Clearance, Stretch, along_line, length, measured, miters, stations, stretches},
+    lines::{self, Clearance, Stretch, along_line, measured, miters, stations, stretches},
     mesh::{Mesh, Paint, Patch, Square, square_of},
-    net::{Line, Mode, Net, P, between, midway},
+    net::{Line, Mode, Net, P, State, between, midway},
+    piers::{self, Pier},
     roads::Roads,
     rules,
+    water::Water,
 };
 use anyhow::Result;
 use std::{
@@ -349,17 +351,6 @@ impl Thickness {
     }
 }
 
-/// A pier under a deck.
-struct Pier {
-    at: P,
-    /// Along the deck, of length 1.
-    along: P,
-    /// Metres along and across the deck.
-    size: [f64; 2],
-    bottom: f64,
-    top: f64,
-}
-
 /// The four sides of a pier; its top lies in the deck and its foot on the ground.
 fn stand(pier: &Pier, sheets: &mut Sheets) {
     let [x, y] = pier.along;
@@ -379,13 +370,22 @@ fn stand(pier: &Pier, sheets: &mut Sheets) {
 /// The two ends of a stretch as they are cut; none where one is square.
 type Ends = [Option<Rc<Cut>>; 2];
 
-/// The cross-sections of a stretch `half` as wide on either side, cut at its ends. `miters`: of every vertex of its
+/// How far a carriageway lies below the walks and rails of one deck with it.
+fn sunk(line: &Line, state: &State) -> f64 {
+    if state.joined != 0 && state.bridge && !line.way.light && !line.rail() {
+        rules::SUNK_M
+    } else {
+        0.
+    }
+}
+
+/// The cross-sections of a stretch `half` as wide on either side and `sunk` metres lower, cut at its ends. `miters`: of every vertex of its
 /// part; `bases`: the ground's line under its own.
 fn strip(
     net: &Net,
     part: usize,
     stretch: &Stretch,
-    half: f64,
+    (half, sunk): (f64, f64),
     miters: &[P],
     bases: Option<&[f64]>,
     cuts: &Ends,
@@ -415,7 +415,7 @@ fn strip(
         };
         let middle = midway(a, b, t);
         let side = |w: f64| [middle[0] + out[0] * w, middle[1] + out[1] * w];
-        let up = between(net.heights[from + k], net.heights[from + k + 1], t);
+        let up = between(net.heights[from + k], net.heights[from + k + 1], t) - sunk;
         Section {
             at: [side(half), side(-half)],
             up: [up; 2],
@@ -705,7 +705,7 @@ struct Drawer<'a> {
     thickness: Thickness,
     sheets: Sheets,
     openings: Openings,
-    piers: Vec<Pier>,
+    decks: Vec<piers::Deck>,
 }
 
 impl Drawer<'_> {
@@ -745,7 +745,7 @@ impl Drawer<'_> {
                 net,
                 part,
                 stretch,
-                own.half(&stretch.state),
+                (own.half(&stretch.state), sunk(own, &stretch.state)),
                 miters,
                 bases,
                 &cuts,
@@ -764,7 +764,7 @@ impl Drawer<'_> {
             if stretch.mode == Mode::Raised {
                 self.raised(own, stretch, &strip, &cuts, (&none, &gaps));
                 if stretch.state.bridge {
-                    self.piers(own, stretch, bases, &cuts);
+                    self.pier_deck(own, stretch, bases, &cuts);
                 }
             } else {
                 let beside = [
@@ -854,7 +854,17 @@ impl Drawer<'_> {
         }
         if railed {
             for (side, gaps) in gaps.iter().enumerate() {
-                let rail = |up: f64| [up, up + rules::PARAPET_M];
+                // where the deck goes on beyond the edge a kerb stands, and beside what lies higher nothing
+                let bit = 1 << side;
+                if stretch.state.joined & (4 * bit) != 0 {
+                    continue;
+                }
+                let high = if stretch.state.joined & bit != 0 {
+                    rules::KERB_M
+                } else {
+                    rules::PARAPET_M
+                };
+                let rail = |up: f64| [up, up + high];
                 body.wall(rules::PARAPET, side, false, rail, gaps);
             }
         }
@@ -938,57 +948,25 @@ impl Drawer<'_> {
         }
     }
 
-    /// Piers at every multiple of the spacing from the first point of a bridge deck, where its underside is high
-    /// enough over the ground; where another deck lies in the place of an end that is cut, that one has its own.
-    fn piers(&mut self, line: &Line, stretch: &Stretch, bases: Option<&[f64]>, cuts: &Ends) {
+    /// What the piers of a bridge deck are placed by.
+    fn pier_deck(&mut self, line: &Line, stretch: &Stretch, bases: Option<&[f64]>, cuts: &Ends) {
         let net = self.net;
-        let rail = line.rail();
-        let spacing = match (rail, line.way.light) {
-            (true, _) => rules::PIER_SPACING_RAIL_M,
-            (_, true) => rules::PIER_SPACING_LIGHT_M,
-            _ => rules::PIER_SPACING_ROAD_M,
-        };
-        let along = if rail {
-            rules::PIER_ALONG_RAIL_M
-        } else {
-            rules::PIER_ALONG_ROAD_M
-        };
-        let half = line.half(&stretch.state);
-        let across = (rules::PIER_ACROSS_OF_HALF * half).max(rules::PIER_ACROSS_MIN_M);
         let bare = cuts.each_ref().map(|cut| {
             let own = cut.as_ref().filter(|cut| cut.keep).map(|cut| cut.look(0).s);
             own.map_or(0., |[l, r]| ((l + r) / 2.).max(0.))
         });
-        let most = if bare[1] == 0. {
-            f64::INFINITY
-        } else {
-            net.length(stretch.from, stretch.to) - bare[1]
-        };
-        let high = |v: usize| net.heights[v] + bases.map_or(0., |bases| bases[v - stretch.from]);
-        let (mut walked, mut next) = (0., spacing);
-        for v in stretch.from..stretch.to {
-            let [a, b] = [net.places[v], net.places[v + 1]];
-            let way = [b[0] - a[0], b[1] - a[1]];
-            let long = length(way);
-            while long > 0. && next <= walked + long {
-                let t = (next - walked) / long;
-                let at = midway(a, b, t);
-                let top = between(high(v), high(v + 1), t) - self.thickness.of(line);
-                let bottom = self.ground.height_at(at);
-                let free = (bare[0] == 0. || next > bare[0] + 1.) && next < most - 1.;
-                if top - bottom > rules::PIER_MIN_M && free {
-                    self.piers.push(Pier {
-                        at,
-                        along: way.map(|v| v / long),
-                        size: [along, across],
-                        bottom,
-                        top,
-                    });
-                }
-                next += spacing;
-            }
-            walked += long;
-        }
+        let vertices = stretch.from..=stretch.to;
+        let sunk = sunk(line, &stretch.state);
+        let base = |v: usize| bases.map_or(0., |bases| bases[v - stretch.from]);
+        self.decks.push(piers::Deck {
+            places: net.places[vertices.clone()].to_vec(),
+            tops: vertices.map(|v| net.heights[v] - sunk + base(v)).collect(),
+            thick: self.thickness.of(line),
+            half: line.half(&stretch.state),
+            rail: line.rail(),
+            light: line.way.light,
+            bare,
+        });
     }
 }
 
@@ -1035,7 +1013,7 @@ pub fn layers(
         thickness: Thickness::new(city),
         sheets: Sheets::default(),
         openings: vec![],
-        piers: vec![],
+        decks: vec![],
     };
     for (number, line) in net.lines.iter().enumerate() {
         cancel.check()?;
@@ -1052,14 +1030,13 @@ pub fn layers(
     let Drawer {
         mut sheets,
         openings,
-        piers,
+        decks,
         ..
     } = drawer;
-    if !piers.is_empty() {
-        // no pier stands on a road or on rails
-        let ways = Clearance::new(lines::pieces(net), 50.);
-        for pier in piers.iter().filter(|pier| !ways.covers(pier.at)) {
-            stand(pier, &mut sheets);
+    if !decks.is_empty() {
+        let ways = Clearance::new(lines::pieces(net, piers::CLEAR_M), 50.);
+        for pier in piers::piers(&decks, &ways, ground, Water::new(city).as_ref()) {
+            stand(&pier, &mut sheets);
         }
     }
     layer.patches = sheets.patches();

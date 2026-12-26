@@ -14,7 +14,8 @@ tables are starting values, judged from pictures.
   class's width in a table of the viewer (`segmentStyle`: motorway 20 m down to path
   1.5 m, rail 3 to 4 m), half that width where the segment is one-way (`halfWidth`),
   because two carriageways are two one-way segments, which overlapped at full width (336
-  of Tokyo's 339 motorway segments are one-way). Joins are mitred (`miters`, the mitre
+  of Tokyo's 339 motorway segments are one-way). In every look a road is as wide as it has room
+  (`road-room.js`): on the ground two lines beside one another share it, on a bridge the file's width holds. Joins are mitred (`miters`, the mitre
   limited to 2.5 half widths). How lines are cut where they meet is below, under
   [Where lines meet](#where-lines-meet).
 - Stretches: the edges of a part are grouped into stretches of the same state (tunnel,
@@ -32,7 +33,10 @@ tables are starting values, judged from pictures.
     `light_deck_thickness_m` 0.6 m for footways, paths, cycleways and steps; the viewer's
     own values when the header holds none) and, on roads and footways, a parapet of 1 m on
     each edge (rail decks have none: the tracks of a viaduct are separate lines side by
-    side). A raised road or rail stretch without a bridge span (a ramp) has sides down to
+    side). The lines of one bridge are one deck (`joined` of `road-room.js`): a carriageway reaches over a gap of up to
+    6 m to a walk of its height and of 3.5 m to rails, a kerb or nothing stands between them, the carriageway lies 0.12 m
+    lower, and the walk stands on the ground under its road (`carriedBases` of `drape.js`), not on that under its own
+    ends. A raised road or rail stretch without a bridge span (a ramp) has sides down to
     the ground, while a raised footway, path, cycleway or steps stretch is always a thin
     deck, open below.
   - Below the ground outside a tunnel span: a trench, its floor at the file's heights
@@ -40,13 +44,23 @@ tables are starting values, judged from pictures.
     tunnel span or ends more than 5 cm below the ground without another trench going on, with a
     strip at height 0 over it that opens the ground (see the drawing order).
   Bodies, trenches and portals share one buffer, drawn flat-shaded like the buildings.
-- Piers (`placePiers`): piers stand under each bridge span whose underside is more than
-  3 m up, every 30 m along roads, 12 m along rail and 15 m along footways from the span's
-  first vertex, unless the position lies on a lower ribbon (`ribbonClearance`, the test
-  that keeps trees off roads); one instanced box, as tall as the underside, 1.5 m along
-  the deck (1.2 m on rail) and 40 % of the deck wide (at least 2 m). The rule uses the
-  file alone, so every load places the same piers; it stays in the viewer and is not
-  stored, since a game builds its own structures from the heights and widths.
+- Piers (`placeAll` of `piers.js`): one row for all lines of a deck, in the middle of the whole, where its underside is more
+  than 3 m up. The decks that touch at one height are one; the widest of its lines places them, of two alike always the same.
+  Over water they stand at the banks and on islands, and a longer way is divided into equal spans of at most 90 m (roads),
+  60 m (rail) or 45 m (walks), over water wider than 300 m of 45 m (`PIER_SPAN_M`); on land every 30, 12 or 15 m along the
+  line, counted on where its width changes. None stands on a road, walk or rail beneath, on the ground (`ribbonClearance`) or on a lower
+  deck: the free places across the deck are looked for, and the pier stands beside what is there, is narrower or becomes
+  two columns, or is left out. One instanced box, as tall as the underside, 1.5 m along the deck (1.2 m on rail) and 40 % of
+  the deck wide on land, 70 % in water, at least 2 m. The rule uses the file alone, so every load places the same piers; it
+  stays in the viewer and is not stored, since a game builds its own structures from the heights and widths.
+- Junctions on the ground (`junctions.js`): where three or more arms of streets meet, a surface of their own lies over the
+  ends of the ribbons: a fan of triangles from the middle through the ends of the arms and the rounded corners between
+  them (3 to 7 m), in the colour of the road of the highest class. An arm whose next junction leaves less than 3 m of road
+  between the two is laid out as far as that, so that a cluster is one surface; what lies between its roads stays as it is.
+  Its key in the drawing order is over all roads and under the rails of its level. Its points lie there twice and each triangle has one of
+  each pair, by which no shader takes it for a ribbon and draws lines on it. Where a ramp begins at the junction the surface
+  climbs with it, and as a ramp is drawn after the ground its start is laid once more over it, without lines (`rampStarts`).
+  Junctions on decks, in tunnels and at trenches have none.
 - Tunnels, indoor, classes: tunnel stretches are hidden; with `?tunnels=1` or the switch
   they show as translucent ribbons (opacity 0.45) at height 0 that buildings still hide.
   Only the first request for tunnels in a loaded window builds the ribbons, projects
@@ -146,9 +160,10 @@ that it looks joined; everywhere else they stay as they are.
   begins there. A ramp that leaves a road on the ground begins at the height that road is drawn at, the ground's
   under its middle (`levelAt`), level from edge to edge. The corners of an end stay at the height of the point
   where what they meet falls away steeply.
+- **Over the cuts** a junction of streets on the ground has its surface (above); the cuts beneath it are the same.
 - **The looks.** The cuts are worked out for the widths of every look that shares a geometry, with the same
   cross-sections, and carried by the way a vertex goes to its place in another look; so every look must have the
-  same vertices, and openings lie at the same places in all. The natural look moves the lines of bridges to the
+  same vertices, and openings lie at the same places in all. The lines of bridges are moved to the
   middle of their room (`road-room.js`); where two ends are joined each comes over to the middle between them by
   a metre in ten, everywhere else they stay where the look has moved them.
 - **The markings** of a road end where its strip is cut and bend with it.
@@ -202,7 +217,8 @@ that it looks joined; everywhere else they stay as they are.
 - `walls.js`: walls as thin bodies standing on the ground along their lines
   (`wallGeometry`): a top at the wall's height, two sides to the ground, end faces on an
   open line, and a miter at every vertex (a closed line joins its last edge to its
-  first). A wall without a height above 0 is not drawn. As wide as the kind's width in a
+  first). A wall without a height above 0 is not drawn, nor one that runs along the edge of a deck over most of its length and
+  over water: that is the parapet of the bridge, which the deck has already (`parapetWalls`). As wide as the kind's width in a
   table of the viewer (wall 0.4 m, retaining wall 0.8 m, city wall 2.5 m); stone for city
   walls, concrete otherwise; flat-shaded like the buildings, all in one draw. A cliff is no
   body (`cliffGeometry`): it is a dark rock-coloured band 2 m wide lying on the ground
@@ -366,8 +382,8 @@ held, built by a map of nearly nothing (`rehearse`), and what the threads worked
   pattern on land use.
 - **Widths.** The looks draw a road by different widths. A vertex stands where the natural look has
   it and carries the way to where the two others have it (`viewer/roads.js`). The natural and the
-  model look share their bridges in the same way; those of the plain look are of another shape, as
-  wide as the file states them, and are built when it is asked for.
+  model look share their bridges in the same way; those of the plain look are of another shape, without
+  the wider beds of the rails, and are built when it is asked for.
 - **Houses.** Beside the shapes lies what is known of every house and of every corner
   (`FACTS` and `DETAILS` of `viewer/blocks.js`). When a look is asked for, a shader paints a table
   of the colours of all houses from it (`paintHouses`; `naturalHouses`, `modelHouses`,
@@ -626,6 +642,8 @@ are in `MARKING_STYLE`.
   motorway, trunk and primary roads get solid edge lines 0.25 m inside their edges. Lines
   are 0.15 m wide, dashes 5 m with 5 m gaps (`dashes`), counted along the centre line
   (`lineLengths`).
+- Where a junction has a surface of its own (`junctions.js`) the lines of its roads stop at its edge (`gapsOf`); crosswalks,
+  stop lines and give-ways stay, on the surface or before it.
 - At the road points (`stretchFinder`): the nearest marked centre line within its half
   width plus 1 m is the road. Crossings with marking 2 to 8 get a crosswalk across its
   whole drawn width, 4 m along it: stripes 0.45 m wide every 0.9 m for marked, zebra and

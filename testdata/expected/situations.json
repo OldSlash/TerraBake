@@ -786,6 +786,13 @@
             "inserted": 2,
             "on_vertex": 2
           },
+          "bridge_road_width_m": {
+            "from_lanes": 0.0,
+            "lanes_not_known": 4890.1,
+            "stated_and_kept": 0.0,
+            "stated_and_replaced_by_lanes": 0.0
+          },
+          "bridge_rows_without_a_number_of_lanes": 0,
           "by_kind_and_class": {
             "rail": {
               "standard_gauge": 3
@@ -3293,6 +3300,13 @@
             "inserted": 8,
             "on_vertex": 1
           },
+          "bridge_road_width_m": {
+            "from_lanes": 0.0,
+            "lanes_not_known": 400.0,
+            "stated_and_kept": 0.0,
+            "stated_and_replaced_by_lanes": 0.0
+          },
+          "bridge_rows_without_a_number_of_lanes": 0,
           "by_kind_and_class": {
             "rail": {
               "funicular": 1,
@@ -5310,6 +5324,13 @@
             "inserted": 0,
             "on_vertex": 0
           },
+          "bridge_road_width_m": {
+            "from_lanes": 0.0,
+            "lanes_not_known": 15400.0,
+            "stated_and_kept": 0.0,
+            "stated_and_replaced_by_lanes": 0.0
+          },
+          "bridge_rows_without_a_number_of_lanes": 0,
           "by_kind_and_class": {
             "rail": {
               "standard_gauge": 2
@@ -9002,6 +9023,13 @@
             "inserted": 3,
             "on_vertex": 2
           },
+          "bridge_road_width_m": {
+            "from_lanes": 0.0,
+            "lanes_not_known": 3840.0,
+            "stated_and_kept": 0.0,
+            "stated_and_replaced_by_lanes": 0.0
+          },
+          "bridge_rows_without_a_number_of_lanes": 0,
           "by_kind_and_class": {
             "rail": {},
             "road": {

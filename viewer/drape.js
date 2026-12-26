@@ -10,7 +10,7 @@
 // `first_point` (i0, j0), at i0 * cell_m, j0 * cell_m, and the ground mesh starts there too,
 // so its points lie at whole multiples of the step from that corner.
 
-import { listOf } from './lists.js'
+import { lengthOf, listOf } from './lists.js'
 import { weld } from './weld.js'
 import { Grow, Kept } from './grow.js'
 import { edgeStates, mitersInto, newMiters } from './segments.js'
@@ -859,6 +859,26 @@ export function groundAnchors (count, height, tunnel) {
 }
 
 /**
+ * The bases (m) of the vertices of walks that lie on the deck of a road (`rides` of road-room.js), whose
+ * ground is the road's: { vertices, bases }, the vertices in their order. By itself a walk would
+ * stand on its own two ends, and off its bridge where the banks are not level.
+ */
+export function carriedBases (layer, unit, ground) {
+  const vertices = new Uint32Array(layer.rides?.size ?? 0)
+  const bases = new Float64Array(vertices.length)
+  const roads = new Map()
+  let n = 0
+  for (const [vertex, [f, before, on]] of layer.rides ?? []) {
+    if (!roads.has(f)) roads.set(f, segmentBases(layer, f, unit, ground))
+    const base = roads.get(f)
+    const v = before - layer.vertexOffsets[layer.partOffsets[f]]
+    vertices[n] = vertex
+    bases[n++] = base[v] + on * (base[v + 1] - base[v])
+  }
+  return { vertices, bases }
+}
+
+/**
  * The base of every vertex of a road or rail feature (m), over all its parts. Anchors lie on
  * the ground: vertices at height 0 in the file, tunnel mouths (a vertex between a tunnel
  * edge and an edge that is not one, where the line enters a hill at ground level), and a
@@ -871,11 +891,18 @@ export function groundAnchors (count, height, tunnel) {
  * distance in centimetres), and a row whose line has no ground anchor (`anchorless`) is
  * anchored at its own ends. An anchor's height is the terrain file's surface height
  * (`surfaceAt`), the one level roads take. `held`: vertices of the feature whose base is known, vertex ->
- * metres, because they lie on another line off the ground (joints.js); they are anchors too.
+ * metres, because they lie on another line off the ground (joints.js); they are anchors too, and so are those
+ * of `layer.carried` (`carriedBases`).
  */
 export function segmentBases (layer, f, unit, ground, held = null) {
   const v0 = layer.vertexOffsets[layer.partOffsets[f]]
   const n = layer.vertexOffsets[layer.partOffsets[f + 1]] - v0
+  // a walk on the deck of a road stands on the ground the road stands on there
+  if (layer.carried?.size && layer.columns.zs && lengthOf(layer.columns.zs, f)) {
+    const own = new Map()
+    for (let v = 0; v < n; v++) if (layer.carried.has(v0 + v)) own.set(v, layer.carried.get(v0 + v))
+    if (own.size) held = held ? new Map([...own, ...held]) : own
+  }
   const zs = layer.columns.zs ? listOf(layer.columns.zs, f) : null
   const flat = !zs || zs.length !== n
   const edges = edgeStates(layer, f)

@@ -67,18 +67,17 @@ function trianglesOf ({ positions, index, asides, colours }, look) {
 const own = {
   natural: layer => [fitRoads(layer, UNIT), ribbonLook(false)],
   model: layer => [fitRoads(layer, UNIT), { width: style => modelRoadWidth(style, false) }],
-  plain: layer => [layer, {}]
+  plain: layer => [fitRoads(layer, UNIT), {}]
 }
 for (const name of ['level', 'ground']) {
   test(`one ribbon is as wide in every look as the look's own (${name === 'level' ? 'on terrain' : 'flat'})`, () => {
     const layer = street()
     const fitted = fitRoads(layer, UNIT)
-    assert.equal(fitted.unfitted.spans.size, 2)
     const classes = segmentClasses(layer, all(layer))
     const more = name === 'level' ? { level } : {}
     const shared = segmentPart(fitted, all(fitted), UNIT, {
       ...more, classes, only: 'lying', kind: roadKind, faceKind: FACE_KIND,
-      widths: widthsOf({ natural: ribbonLook(false).half, model: style => modelRoadWidth(style, false), unfitted: { ...fitted.unfitted, layer: fitted }, unit: UNIT, flat: name === 'ground' })
+      widths: widthsOf({ natural: ribbonLook(false).half, model: style => modelRoadWidth(style, false), ...(name === 'ground' && { layer: fitted, unit: UNIT }) })
     })
     assert.equal(shared.bodies.triangles, 0)
     for (const look of LOOKS) {
@@ -206,7 +205,7 @@ test('a vertex in sixteen bytes says where it is, what it is and how the other l
 
 test('faces that follow one another share their vertices, and a road under the ground has a limit of its own', () => {
   const layer = street()
-  const of = level => segmentPart(layer, all(layer), UNIT, { level, only: 'lying', kind: roadKind, faceKind: FACE_KIND, classes: segmentClasses(layer, all(layer)), widths: widthsOf({ natural: ribbonLook(false).half, model: style => modelRoadWidth(style, false), unfitted: { spans: new Map(), layer }, unit: UNIT, flat: false }) })
+  const of = level => segmentPart(layer, all(layer), UNIT, { level, only: 'lying', kind: roadKind, faceKind: FACE_KIND, classes: segmentClasses(layer, all(layer)), widths: widthsOf({ natural: ribbonLook(false).half, model: style => modelRoadWidth(style, false) }) })
   const count = ({ level: { colours } }) => { let n = 0; for (let k = 0; k < colours.length; k += 3) n += Number(colours[k] === FACE_KIND); return n }
   const [full, high] = [of(level), of({ ...level, cut: 1e9 })]
   assert.ok(full.counts.faces > 4 && count(full) < 4 * full.counts.faces)

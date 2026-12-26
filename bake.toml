@@ -123,6 +123,20 @@ held_m = 200.0
 # the reach and held_m, and [tiles] margin_m must be at least that.
 reach_m = 1400.0
 
+# Roads on bridges. The data has no width for most of them but, for nine in ten metres in
+# cities, the number of lanes: the width is then the lanes and a shoulder on either side. A width
+# the data states is often that of the whole street, so on a bridge it counts only up to
+# widest_lane_m a lane. A walk lies on the bridge of a road, and has its height, where an outline
+# of a bridge holds both, or where it runs beside a road of its level within gap_m from edge to
+# edge and turn_deg of its way over beside of its length. In the header only when changed.
+[bridges]
+lane_m = 3.25           # width of a lane
+shoulder_m = 0.5        # beside the lanes, on either side
+widest_lane_m = 5.5     # the most a stated width may give a lane
+gap_m = 6.0             # between the edges of a road and of a walk on its bridge
+turn_deg = 10.0         # between their directions
+beside = 0.7            # the share of the walk that must run so
+
 # Walls, retaining walls and city walls. The data gives few heights; where it gives none,
 # a wall takes its kind's height. Wall and retaining wall from the medians of the measured
 # walls in Tokyo and Osaka; the city wall height is an estimate.

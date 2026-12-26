@@ -53,9 +53,24 @@ test('a carriageway that states the width of its whole bridge ends at the rails 
 })
 
 test('two carriageways with water between them stay two decks', () => {
-  const fit = fitRoads(layerOf([{ y: -10, width: 30.5 }, { y: 10, width: 30.5 }]), UNIT)
-  assert.ok(bandOf(fit, 0)[1] < bandOf(fit, 1)[0])
+  const fit = fitRoads(layerOf([{ y: -10, width: 8 }, { y: 10, width: 8 }]), UNIT)
+  assert.deepEqual([bandOf(fit, 0), bandOf(fit, 1)], [[-14, -6], [6, 14]])
   assert.deepEqual([jointOf(fit, 0), jointOf(fit, 1)], [0, 0])
+})
+
+test('a bridge has the width the file gives it, and two that would lie over one another meet between their lines', () => {
+  assert.deepEqual(bandOf(fitRoads(layerOf([{ y: 0, width: 17.3 }]), UNIT), 0), [-8.65, 8.65])
+  const fit = fitRoads(layerOf([{ y: -5, width: 14 }, { y: 5, width: 14 }]), UNIT)
+  assert.ok(Math.abs(bandOf(fit, 0)[1] - bandOf(fit, 1)[0]) < 0.15, `${bandOf(fit, 0)} ${bandOf(fit, 1)}`)
+  assert.ok(Math.abs(bandOf(fit, 0)[1]) < 0.15)
+})
+
+test('a walk beside the roadway on one bridge joins it, one a level higher does not', () => {
+  const near = fitRoads(layerOf([{ y: 0, width: 17.3 }, { y: 13, width: 2, code: FOOTWAY, oneway: false }]), UNIT)
+  assert.ok(jointOf(near, 0) && jointOf(near, 1))
+  assert.ok(bandOf(near, 1)[0] - bandOf(near, 0)[1] < 0.15, `${bandOf(near, 0)} ${bandOf(near, 1)}`)
+  const over = fitRoads(layerOf([{ y: 0, width: 17.3 }, { y: 13, width: 2, code: FOOTWAY, oneway: false, high: 130 }]), UNIT)
+  assert.equal(jointOf(over, 1), 0)
 })
 
 test('a deck high above another road keeps its width', () => {
