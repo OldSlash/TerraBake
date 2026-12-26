@@ -167,10 +167,10 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
     A frame refreshing the shadow map also retains groups in the light's view.
     See the [rendering measurements](reports/viewer-visibility.md) and
     [Tokyo road and terrain comparison](reports/tokyo-roads-relief.md).
-  - **Fog** sets how far one sees: a slider from 500 m to 20 km, with no fog at its right end
-    (`?fog=<metres>`, 1500 by default, 0 for none; with `?asis=1` none by default). What lies
-    where the fog is whole is not drawn. The distance is one from the camera and stays while one
-    zooms in; [viewer-drawing.md](viewer-drawing.md#fog) says when it goes farther off.
+  - **Fog** is a slider from all the fog there may be, at its left end, to none. `?fog=<percent>` opens
+    a map with so much of it: 100 (the default) as near as it comes, 50 twice as far off, 0 none
+    (the default with `?asis=1`). It tells how many kilometres from the camera the fog is whole now;
+    beyond that nothing is drawn. How near it comes is in [viewer-drawing.md](viewer-drawing.md#fog).
   - Warm sunlight and cool skylight follow the current view. **Shadows**
     (`?shadows=1`) adds a cached directional shadow map, off by default. Disabling
     it releases the render target. See the [Tokyo measurements](reports/tokyo-viewer-lighting.md).

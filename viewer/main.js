@@ -45,7 +45,7 @@ import { Pool, workerCount } from './pool.js'
 import { FAR, LAID, lookNeeds } from './prepare.js'
 import { RELIEF, buildMap, disposeGroup, disposeKept, deepAhead, edgesAhead, keep, keepOwn, rehearse, shadersAhead } from './scene.js'
 import { focalOf } from './detail.js'
-import { DEFAULT_FOG_M, farPlane, fogOf } from './fog.js'
+import { FULL, farPlane, fogOf } from './fog.js'
 import { lean } from './lean.js'
 import { nearPlane } from './skyline.js'
 import { PIXEL, SCREEN } from './thin.js'
@@ -707,6 +707,8 @@ async function main () {
   const looks = new Map()
   const flows = new Map()
   let shown = null // the look that is drawn
+  let fogSeen = fogOf(params.fog, 0) // the fog of the last frame, and who tells it
+  let tellFog = () => {}
   let gone = false
   let clock = null
 
@@ -1250,7 +1252,7 @@ async function main () {
     invalidate()
     if (!done) return
     const url = new URL(window.location.href)
-    if (value === DEFAULT_FOG_M) url.searchParams.delete('fog')
+    if (value === FULL) url.searchParams.delete('fog')
     else url.searchParams.set('fog', value)
     history.replaceState(history.state, '', url)
   }
@@ -1324,6 +1326,8 @@ async function main () {
       hide: params.hide,
       tunnels: params.tunnels
     })
+    tellFog = () => controls3d.see(fogSeen)
+    tellFog()
   }
   syncControls()
   onLanguage(() => {
@@ -1404,6 +1408,7 @@ async function main () {
     const { x, y, z } = camera.position
     const fog = fogOf(params.fog, distance, y - (now.at.surface?.heightAt(x, -z) ?? 0))
     lighting.setFog(fog)
+    fogSeen = fog
     lighting.update(controls.target, distance, map.group.visible, camera)
     // as far out as the nearest thing allows: what lies far away is then told apart
     const corner = Math.tan(camera.fov * Math.PI / 360) * Math.hypot(1, camera.aspect)
@@ -1451,6 +1456,7 @@ async function main () {
     motion.step(time, now.at.surface)
     if (windowAt && !busy && !motion.assembling && windowMoved(windowAt, targetNow(), params.window)) redraw(targetNow(), params)
     draw(shown)
+    tellFog()
     if (dropMaps(renderer)) giveBack()
     const { map, lighting } = shown
     const drawnAt = performance.now()

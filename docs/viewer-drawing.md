@@ -290,10 +290,13 @@ calculation. The two variants have separate program cache keys.
 
 `fog.js` says how far one sees, in every look and for the shapes of a GLB of a map.
 
-- **Where** (`fogOf`). The fog is whole at the distance chosen (`DEFAULT_FOG_M`, 1.5 km), clear up to
-  half of it (`CLEAR`) and closes between the two by a `smoothstep`. It does not depend on how near the
-  camera is to its target, but lies no nearer than twice the distance to the target and three times
-  the height of the camera over the ground, so that neither is lost in it: a map seen from afar is seen whole.
+- **Where** (`fogOf`). At the nearest the fog is whole 1.5 km from the camera (`NEAREST_M`), or four times as
+  far as the target or five times as far as the camera stands over the ground, whichever is most: so it
+  begins well behind what is looked at. The last two count from 375 m to the target or 300 m of height, and
+  a map seen from afar is seen whole. Up to half the way (`CLEAR`) it is clear; then the fog closes by a
+  `smoothstep`.
+- **Less of it.** `?fog=` and the slider take percent: the distance is divided by it, so that 50 is twice as far
+  off from any height. It is never nearer than at 100.
 - **What is left out.** The camera's far plane lies where the fog is whole (`farPlane`), so the cells
   behind it are not selected. The wider view a selection is kept for (`HeldView`) reaches 1.1 times
   as far, and is given up when the far plane comes nearer by a fifth.

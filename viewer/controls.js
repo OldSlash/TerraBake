@@ -1,7 +1,7 @@
 // The controls over a map: the look, what is drawn of the map, and the settings that open
 // above the bar (snow, water, roads, fog). Only what the map at hand has is offered (`offers`),
 // and nothing moves under the hand: every value has a place of a fixed width.
-import { DEFAULT_FOG_M, LEAST_M, SLIDER, fogAt, placeOf } from './fog.js'
+import { FULL, roundly } from './fog.js'
 import { hasWords, number, say } from './language.js'
 import { MARKED_CLASSES } from './markings.js'
 import { SNOW_FROM_M, STEP_M, snowRange } from './snow-line.js'
@@ -87,8 +87,8 @@ function el (tag, attrs = {}, ...children) {
 const press = (button, on) => button.setAttribute('aria-pressed', String(Boolean(on)))
 
 /** The bar on the page. `act`: what is done when a control is used: { look (style), tool (key,
- * on), flow (variant or null), snow (metres or null for auto, whether the hand let go), fog (metres
- * or 0 for none, whether the hand let go), hide (names), tunnels (on), fly (), assemble () }. */
+ * on), flow (variant or null), snow (metres or null for auto, whether the hand let go), fog (percent,
+ * whether the hand let go), hide (names), tunnels (on), fly (), assemble () }. */
 export class Controls {
   constructor (root, act) {
     this.root = root
@@ -185,26 +185,38 @@ export class Controls {
   }
 
   #fog () {
-    this.sight = el('input', { type: 'range', id: 'fog-line', class: 'line', min: 0, max: SLIDER, step: 'any', 'aria-label': say('tool.fog.hint') })
+    this.sight = el('input', { type: 'range', id: 'fog-line', class: 'line', min: 0, max: FULL, step: 1, 'aria-label': say('tool.fog.hint') })
     this.seen = el('output', { id: 'fog-value', for: 'fog-line' })
+    // from all the fog there may be, at the left, to none
     const moved = done => () => {
-      this.state.fog = fogAt(this.sight.valueAsNumber)
+      this.state.fog = FULL - this.sight.valueAsNumber
       this.#tellFog()
       this.act.fog(this.state.fog, done)
     }
     this.sight.addEventListener('input', moved(false))
     this.sight.addEventListener('change', moved(true))
     this.upTo = el('strong', {}, say('fog.to'))
-    return el('div', {}, el('div', { class: 'sheet-row' }, this.upTo, this.seen), this.sight, el('div', { class: 'ends' }, el('span', {}, sight(LEAST_M)), el('span', {}, sight(0))))
+    return el('div', {}, el('div', { class: 'sheet-row' }, this.upTo, this.seen), this.sight, el('div', { class: 'ends' }, el('span', {}, `${FULL} %`), el('span', {}, sight(0))))
+  }
+
+  /** The fog as the last frame has it (`fogOf`): how far one sees from the camera changes as it moves. */
+  see (fog) {
+    if (this.sees === fog.far) return
+    this.sees = fog.far
+    this.#tellFog()
   }
 
   #tellFog () {
     const { fog } = this.state
     this.upTo.hidden = !fog
-    this.seen.textContent = sight(fog)
-    this.sight.setAttribute('aria-valuetext', sight(fog))
-    this.sight.style.setProperty('--at', this.sight.value / SLIDER)
-    press(this.tools.fog, fog !== DEFAULT_FOG_M)
+    // the frame with what the hand has just set tells how far that is
+    const told = fog ? (this.sees < 1e8 ? sight(roundly(this.sees)) : '') : sight(0)
+    if (this.seen.textContent !== told) {
+      this.seen.textContent = told
+      this.sight.setAttribute('aria-valuetext', told)
+    }
+    this.sight.style.setProperty('--at', this.sight.value / FULL)
+    press(this.tools.fog, fog !== FULL)
   }
 
   #switch (name, set) {
@@ -262,13 +274,13 @@ export class Controls {
 
   /**
    * The bar as the map is: `look`; `offer` of offers(); `on` { terrain, relief, trees, shadows,
-   * water, markings }; `flow`; `snow` { value, line, heights } or null; `fog` in metres; `hide`
+   * water, markings }; `flow`; `snow` { value, line, heights } or null; `fog` in percent; `hide`
    * the names of what is hidden; `tunnels`. Called after every change, it touches only what differs.
    */
   update ({ look, offer, on, flow, snow, fog, hide, tunnels }) {
     const range = snow && (this.state?.snow?.heights === snow.heights ? this.state.snow.range : snowRange(snow.heights))
     const before = this.state?.snow
-    if (this.state?.fog !== fog) this.sight.value = placeOf(fog)
+    if (this.state?.fog !== fog) this.sight.value = FULL - fog
     this.state = { offer, on, hide, fog, snow: snow && { ...snow, range }, hidden: (name, group) => hide.includes(name) || hide.includes(group) }
     this.root.hidden = false
     for (const button of this.looks) press(button, button.dataset.look === (look || ''))
