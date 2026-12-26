@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { addressOf, pageOf, parseArgs, pictureIn, plan, within } from './compare.mjs'
+import { addressOf, pageOf, parseArgs, photosOf, pictureIn, plan, within } from './compare.mjs'
 
 const whole = ['--list', 'l.json', '--before', '/a/index.html', '--after', '/viewer/index.html', '--out', 'p.html']
 const views = [{ name: 'bend', area: 'tokyo', cam: '1,2,3,4,5' }, { name: 'whole', area: 'boston', view: 'overview', looks: ['plain'], query: 'markings=1' }]
@@ -81,6 +81,37 @@ test('pictures that are there already are taken from their folder', () => {
     writeFileSync(join(folder, 'bend-plain.png'), Buffer.from([1, 2, 3]))
     assert.equal(pictureIn(folder, 'bend-plain'), 'data:image/png;base64,AQID')
     assert.throws(() => pictureIn(folder, 'bend-model'), /holds no picture bend-model/)
+  } finally {
+    rmSync(folder, { recursive: true })
+  }
+})
+
+test('pictures of the real place stand beneath a pair with their credit, the features and the judgement', () => {
+  const photo = { image: 'data:image/jpeg;base64,CCCC', credit: 'A. <Person>, CC BY 4.0', link: 'https://example.org/a?b=1&c=2' }
+  const row = { name: 'bridge', area: 'osaka', look: 'plain', before: 'data:image/png;base64,AAAA', after: 'data:image/png;base64,BBBB', photos: [photo], features: [{ text: 'road & walks are one deck', before: 'no', after: 'yes' }], likeness: { before: 'not like', after: 'like' } }
+  const page = pageOf({ title: 'Bridges', rows: [row, { ...row, look: 'model' }], size: { width: 1280, height: 800 } })
+  // the photograph is in the page once, both views show it
+  assert.equal(page.match(/CCCC/g).length, 1)
+  assert.equal(page.match(/<img data-photo="0"/g).length, 2)
+  assert.match(page, /A\. &lt;Person&gt;, CC BY 4\.0 <a href="https:\/\/example\.org\/a\?b=1&amp;c=2">source<\/a>/)
+  assert.match(page, /<td>road &amp; walks are one deck<\/td><td>no<\/td><td>yes<\/td>/)
+  assert.match(page, /<tr class="likeness"><td>verdict<\/td><td>not like<\/td><td>like<\/td>/)
+  // features without an answer are a list, and a view without all that has nothing beneath
+  const bare = pageOf({ title: 'Bridges', rows: [{ ...row, photos: [], features: ['one deck'], likeness: undefined }, { ...row, look: 'model', photos: undefined, features: undefined, likeness: undefined }], size: { width: 1280, height: 800 } })
+  assert.equal(bare.match(/<div class="real">/g).length, 1)
+  assert.match(bare, /<tr><td>one deck<\/td><\/tr>/)
+})
+
+test('a picture of the real place that cannot be read is an error with the place and the file', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'compare-'))
+  try {
+    writeFileSync(join(folder, 'deck.jpg'), Buffer.from([1, 2, 3]))
+    writeFileSync(join(folder, 'empty.jpg'), '')
+    writeFileSync(join(folder, 'text.txt'), 'a')
+    const view = { name: 'bridge', photos: [{ file: 'deck.jpg', credit: 'someone' }] }
+    assert.deepEqual(photosOf(view, folder), [{ image: 'data:image/jpeg;base64,AQID', credit: 'someone', link: undefined }])
+    assert.deepEqual(photosOf({ name: 'bend' }, folder), [])
+    for (const file of ['gone.jpg', 'empty.jpg', 'text.txt', undefined]) assert.throws(() => photosOf({ name: 'bridge', photos: [{ file }] }, folder), new RegExp(`bridge: the picture ${file} cannot be read`))
   } finally {
     rmSync(folder, { recursive: true })
   }

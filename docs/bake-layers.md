@@ -236,6 +236,35 @@ reader, so that every reader draws the same decks, ramps and tunnels.
   stretches with only a level 4.2 km of rail, 2.6 km of roads and 2.7 km of walks lie on the
   ground, 60.2, 3.0 and 12.8 km are held up.
 
+## Bridges
+
+`native/raw/bridges.rs`, `native/network/bridges.rs`, values in `[bridges]` of `bake.toml`. The data has a line for
+the road, for each sidewalk and for each track of a bridge; the bake gives a road the width it has there and all lines of
+one bridge one height, so that a reader can draw one deck. What is told apart, and why, is in
+[road-construction-rules.md](road-construction-rules.md).
+
+- **What is read.** The rows of the infrastructure subtype `bridge` of the chunk's tiles and margin: of a line its
+  `lanes` tag and the source record, of a polygon the outline. They are read whether infrastructure is baked or not, and
+  write nothing into the file but through widths and heights.
+- **Width** (`widen`): on the stretch of a segment that has a source record (`sources[].between`) with a number of
+  lanes, `lane_m` (3.25 m) a lane and `shoulder_m` (0.5 m) on either side. A width the segment states stays when it gives at
+  most `widest_lane_m` (5.5 m) a lane, and where the lanes are not known. On a bridge the width goes on for 30 m beyond
+  it. A `lanes` tag that is no whole number above 0 counts as unknown and is counted.
+- **Carriageways of one deck** (`one_deck`): two roads on a bridge that run side by side in one outline, at most
+  10 m apart and one level from one another, are widened over the strip between them, half each.
+- **One height** (`share`), between the pass of the decks and that of everything else: the roads of one deck first, then the walks
+  beside them, each by the height of the road at the nearest place. A walk and a road are of one bridge when they run within
+  `turn_deg` (10 degrees) of one another with at most `gap_m` (6 m) between their edges along `beside` (70 %) of the
+  walk's way within 50 m of a place. What goes on from there comes to that height at its grade.
+- **A level that only orders the drawing** (`lower_what_only_joins`): a stretch on a bridge shorter than 30 m whose
+  neighbours all lie lower, a deck among them, takes their level, unless it crosses another line.
+- **Same bytes for every cut.** All of it looks no farther than 690 m (`LOOK_M`), which is taken off the way a bound of
+  the later pass may go, so that a height still depends only on the network within the margin.
+- **In the report**: `bridge_road_width_m`, metres of bridge road with the width from its lanes, stated and kept, stated
+  and replaced, and with unknown lanes; `bridge_rows_without_a_number_of_lanes`; and of the heights the "stretches whose level only
+  orders the drawing".
+- On the five test areas the widths and heights make the joined city files up to 0.20 % larger, the tile sets up to 0.13 %.
+
 ## Water, green and trees
 
 - **Water** (registered as `water_areas` and `water_lines`, both

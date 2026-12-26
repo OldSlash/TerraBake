@@ -1,12 +1,14 @@
 // The room a road has beside the lines that run along it, as a pure function over the
-// segment layer (tested under Node), for the looks of `?style=`.
+// segment layer (tested under Node), for every look.
 //
-// The width a segment states is often that of the whole street or bridge: each of two
+// The width a segment states on the ground is often that of the whole street: each of two
 // one-way carriageways states it, and drawn that wide each covers the other, the rails
 // between them and the walks beside them. Here a carriageway ends where the line beside it
-// begins. On a bridge it also reaches over a narrow gap to its neighbour, a little way in under
-// a walk or rails, so that the lines of one bridge make one deck, and the edge they share is
-// marked: a kerb stands there and no parapet. Nothing is added: where the file has no walk, none is drawn.
+// begins. On a bridge the file has the carriageway's own width, and it also reaches over the gap to
+// its neighbour, a little way in under a walk or rails, so that the lines of one bridge make one
+// deck, and the edge they share is marked: a kerb stands there and no parapet. A walk of such a deck
+// stands on the ground its road stands on (`rides`). Nothing is added: where the file has no walk,
+// none is drawn.
 
 import { free as letGo } from './free.js'
 import { Buckets, Grow } from './grow.js'
@@ -18,9 +20,11 @@ const WIDTH = 4 // the span kind of a width, in decimetres
 const CELL = 60 // m, of the grid of edges
 const ALONG = 0.97 // the least cosine between lines that run side by side
 const LEVEL = 1.5 // m, the most the heights of one deck differ
+const WALK_LEVEL = 0.5 // m, the same for a walk, which has its road's height in the file
 const LOOSE = 0.75 // of its stated half width, what a deck must have free beside a neighbour's stated one
 const APART = 4.5 // m, less than this one deck cannot lie over another
-const BRIDGE_GAP = 3.5 // m, the widest gap to a walk or rails a deck is drawn across
+const BRIDGE_GAP = 3.5 // m, the widest gap to rails a deck is drawn across
+const WALK_GAP = 6 // m, the same to a walk: the file gives one the road's height up to as far (`[bridges] gap_m`)
 const TWIN_GAP = 0.3 // m, the same between two carriageways: wider apart they are two decks
 const POINTS = 30 // m between the points of a long edge of a deck
 const SAMPLE = 15 // m between the places a long edge is measured at
@@ -36,20 +40,21 @@ export const JOINED = { left: 1, right: 2, up: 4 }
 
 /**
  * The layer with every road as wide as it has room: { ...layer, x, y, columns.spans,
- * joined } with the lines of bridge carriageways moved to the middle of their room, width
- * spans in place of those of the changed edges, and `joined`, a map from a feature to the
- * bits of its edges. `counts` says what changed, and `unfitted` what it was, for the ribbons of
- * the plain look (roads.js): of the features with other widths their `spans`, and of the moved
- * vertices their places, `at`; `added` as `withPoints` gives it. The given layer stays as it is.
+ * joined, rides } with the lines of bridge carriageways moved to the middle of their room, width
+ * spans in place of those of the changed edges, `joined`, a map from a feature to the bits of its
+ * edges, and `rides`, of the vertices of walks on the deck of a road the place on that: a map from a
+ * vertex to [the road, its vertex before that place, how far on to the next, 0 to 1]. `counts` says
+ * what changed; `added` as `withPoints` gives it. The given layer stays as it is.
  */
 export function fitRoads (given, unit) {
   const layer = withPoints(given, unit)
   const count = layer.featureCount
   // the lines nothing is hidden of, edge by edge: its feature, x and y of its beginning, its direction and
-  // length, half its width and half the widest it may be, whether it is a walk or rails, and its height
+  // length, half its width and half the widest it may be, whether it is a walk or rails, its heights at both ends and, on a bridge, its first vertex
   const lines = new Grow(Float64Array)
   const ends = new Grow(Float64Array)
-  const [F, AX, AY, DX, DY, LENGTH, HALF, WIDE, UP, H, FIELDS] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+  const [F, AX, AY, DX, DY, LENGTH, HALF, WIDE, UP, H, H1, V, FIELDS] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+  const [WALK, RAILS] = [1, 2] // what `UP` says, 0 a road
   // what is known of a feature, worked out again when it is asked for
   const about = f => {
     const style = segmentStyle(layer.kind[f], layer.columns.class ? layer.columns.class[f] : 0)
@@ -77,7 +82,7 @@ export function fitRoads (given, unit) {
     // most have neither spans nor heights
     const plain = !spanned(f) && !lengthOf(layer.columns.zs, f)
     const { style, edges, heights, v0, own } = plain ? plainAbout(f) : about(f)
-    const up = Number(style.light || style.group === 'rail')
+    const up = style.light ? WALK : style.group === 'rail' ? RAILS : 0
     for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
       const last = layer.vertexOffsets[p + 1] - 1
       for (let v = layer.vertexOffsets[p]; v < last; v++) {
@@ -89,8 +94,8 @@ export function fitRoads (given, unit) {
         const by = layer.y[v + 1] * unit
         const length = Math.hypot(bx - ax, by - ay)
         if (length < 0.2) continue
-        // a stated width narrower than the class is believed, a wider one may be the street's
-        const half = s.width > 0 ? (style.light ? s.width / 2 : Math.min(s.width / 2, own)) : own
+        // a stated width narrower than the class is believed, a wider one may be the street's but on a bridge
+        const half = s.width > 0 ? (style.light || s.bridge ? s.width / 2 : Math.min(s.width / 2, own)) : own
         const at = lines.more(FIELDS)
         const { list } = lines
         list[at] = f
@@ -102,7 +107,9 @@ export function fitRoads (given, unit) {
         list[at + 6] = half
         list[at + 7] = Math.max(half, s.width / 2)
         list[at + 8] = up
-        list[at + 9] = plain ? 0 : (heights[v - v0] + heights[v - v0 + 1]) / 2
+        list[at + 9] = plain ? 0 : heights[v - v0]
+        list[at + 10] = plain ? 0 : heights[v - v0 + 1]
+        list[at + 11] = s.bridge ? v : -1
         // where it ends, for the squares it lies in
         ends.push2(bx, by)
       }
@@ -124,35 +131,40 @@ export function fitRoads (given, unit) {
     }
     for (let k = 0; k < all.length; k += FIELDS) line(k)
   })
-  // the free way from (x, y) to the left and to the right of a direction, up to `reach`, whether
-  // a walk or rails end it, and the least way to any deck that is not clear above or below
-  const free = (f, x, y, dx, dy, h, reach) => {
-    const out = [Infinity, Infinity, false, false, Infinity]
+  const heightAt = (k, t) => all[k + H] + t * (all[k + H1] - all[k + H])
+  // the free way from (x, y) to the left and to the right of a direction, up to `reach`, what ends
+  // it, and the least way to any deck that is not clear above or below. On a bridge (`own` > 0, half the
+  // width of the deck itself) two carriageways that would lie over one another meet between their lines.
+  const free = (f, x, y, dx, dy, h, reach, own = 0) => {
+    const out = [Infinity, Infinity, 0, 0, Infinity]
     for (let gx = Math.floor((x - reach) / CELL); gx <= Math.floor((x + reach) / CELL); gx++) {
       for (let gy = Math.floor((y - reach) / CELL); gy <= Math.floor((y + reach) / CELL); gy++) {
         if (!grid.at(gx * 1000003 + gy)) continue
         for (let i = grid.from; i < grid.to; i++) {
           const k = grid.values[i]
-          const ldx = all[k + DX]; const ldy = all[k + DY]; const lh = all[k + H]; const half = all[k + HALF]
-          if (all[k + F] === f || Math.abs(lh - h) > APART || Math.abs(ldx * dx + ldy * dy) < ALONG) continue
+          const ldx = all[k + DX]; const ldy = all[k + DY]; const half = all[k + HALF]
+          if (all[k + F] === f || Math.abs(ldx * dx + ldy * dy) < ALONG) continue
           // where the line across from (x, y) meets this one
           const along = ((x - all[k + AX]) * dx + (y - all[k + AY]) * dy) / (ldx * dx + ldy * dy)
           if (along < 0 || along > all[k + LENGTH]) continue
+          const lh = heightAt(k, along / all[k + LENGTH])
+          if (Math.abs(lh - h) > APART) continue
           const across = (all[k + AX] + along * ldx - x) * -dy + (all[k + AY] + along * ldy - y) * dx
           if (Math.abs(across) < 1) continue
           const side = across > 0 ? 0 : 1
-          const way = Math.max(Math.abs(across) - half, 0)
+          const apart = Math.abs(across)
+          const way = own && !all[k + UP] && apart < own + half ? apart * own / (own + half) : Math.max(apart - half, 0)
+          const one = Math.abs(lh - h) <= (all[k + UP] === WALK && own ? WALK_LEVEL : LEVEL)
           // a neighbour that keeps the width it states must not reach this one either
-          out[4] = Math.min(out[4], way, Math.max(Math.abs(across) - all[k + WIDE], 0) / LOOSE)
-          if (Math.abs(lh - h) > LEVEL) continue
-          if (way < out[side]) { out[side] = way; out[side + 2] = all[k + UP] === 1 }
+          if (!own || !one) out[4] = Math.min(out[4], way, Math.max(apart - all[k + WIDE], 0) / LOOSE)
+          if (!one) continue
+          if (way < out[side]) { out[side] = way; out[side + 2] = all[k + UP] }
         }
       }
     }
     return out
   }
   const counts = { narrowed: 0, decks: 0, edges: 0 }
-  const unfitted = { spans: new Map(), at: new Map() }
   const joined = new Map()
   const x = Float64Array.from(layer.x)
   const y = Float64Array.from(layer.y)
@@ -186,7 +198,7 @@ export function fitRoads (given, unit) {
           const parts = s.bridge ? Math.ceil(length / SAMPLE) : 1
           for (let i = 0; i < parts; i++) {
             const t = (i + 0.5) / parts
-            const [left, right, leftUp, rightUp, tight] = free(f, ax + (bx - ax) * t, ay + (by - ay) * t, (bx - ax) / length, (by - ay) / length, heights[k] + (heights[k + 1] - heights[k]) * t, stated + BRIDGE_GAP + 3)
+            const [left, right, leftUp, rightUp, tight] = free(f, ax + (bx - ax) * t, ay + (by - ay) * t, (bx - ax) / length, (by - ay) / length, heights[k] + (heights[k + 1] - heights[k]) * t, stated + WALK_GAP + 3, s.bridge ? stated : 0)
             room.push({ k, length: length / parts, left, right, leftUp, rightUp, tight })
           }
         }
@@ -201,7 +213,7 @@ export function fitRoads (given, unit) {
           changed = true
           continue
         }
-        // a stated width that runs over a neighbour is not this carriageway's own
+        // a stated width that runs over what lies a little higher or lower is not this carriageway's own
         const half = middle(room, 'tight') < stated ? Math.min(stated, own) : stated
         // edge by edge: which sides go on, whether to what lies higher, and how far
         const sides = ['left', 'right']
@@ -212,7 +224,8 @@ export function fitRoads (given, unit) {
           const row = { k: room[i].k, bit: 0, part }
           for (const side of sides) {
             row[side] = half
-            row[side + 'Up'] = 2 * part.filter(r => r[side + 'Up']).length > part.length
+            const over = part.filter(r => r[side + 'Up'])
+            row[side + 'Up'] = 2 * over.length > part.length ? over[over.length >> 1][side + 'Up'] : 0
           }
           rows.push(row)
         }
@@ -227,9 +240,10 @@ export function fitRoads (given, unit) {
           row[side] = Math.max(1.2, row[side + 'Up'] ? Math.min(usual + 1.5, most) + UNDER : usual)
         }
         for (const side of sides) {
-          for (const row of rows) join(row, side, row[side + 'Up'] ? BRIDGE_GAP : TWIN_GAP)
+          const gap = row => (row[side + 'Up'] === WALK ? WALK_GAP : row[side + 'Up'] ? BRIDGE_GAP : TWIN_GAP)
+          for (const row of rows) join(row, side, gap(row))
           // a deck once joined goes on where the gap grows a little
-          const spread = (row, from) => { if (from && row[side + 'Up'] && from[side + 'Up'] && from.bit & JOINED[side]) join(row, side, BRIDGE_GAP + 1.5) }
+          const spread = (row, from) => { if (from && row[side + 'Up'] && from[side + 'Up'] && from.bit & JOINED[side]) join(row, side, gap(row) + 1.5) }
           rows.forEach((row, i) => spread(row, rows[i - 1]))
           for (let i = rows.length - 2; i >= 0; i--) spread(rows[i], rows[i + 1])
         }
@@ -248,15 +262,43 @@ export function fitRoads (given, unit) {
       }
     }
     if (!changed) return
-    unfitted.spans.set(f, listOf(spans, f))
-    for (let v = layer.vertexOffsets[layer.partOffsets[f]]; v < layer.vertexOffsets[layer.partOffsets[f + 1]]; v++) if (x[v] !== layer.x[v] || y[v] !== layer.y[v]) unfitted.at.set(v, [layer.x[v], layer.y[v]])
     setList(spans, f, withWidths(listOf(spans, f), widths))
     if (bits.some(Boolean)) joined.set(f, bits)
     counts.edges += widths.reduce((n, w) => n + (w > 0 ? 1 : 0), 0)
   }
   // without a stated width or a bridge a line is as wide as its class
   for (let f = 0; f < count; f++) if (spanned(f)) fit(f)
-  // walks and rails beside a carriageway of a deck: the edge they share has no parapet
+  // the nearest road on whose deck a walk of half the width `half` lies at (x, y): its line, the side and the place along it
+  const under = (f, x, y, dx, dy, h, half) => {
+    let [best, side, at] = [-1, 0, 0]
+    let least = Infinity
+    const reach = WALK_GAP + 12
+    for (let gx = Math.floor((x - reach) / CELL); gx <= Math.floor((x + reach) / CELL); gx++) {
+      for (let gy = Math.floor((y - reach) / CELL); gy <= Math.floor((y + reach) / CELL); gy++) {
+        if (!grid.at(gx * 1000003 + gy)) continue
+        for (let i = grid.from; i < grid.to; i++) {
+          const k = grid.values[i]
+          const [ldx, ldy, length] = [all[k + DX], all[k + DY], all[k + LENGTH]]
+          if (all[k + F] === f || all[k + UP] || all[k + V] < 0 || Math.abs(ldx * dx + ldy * dy) < ALONG) continue
+          const [ax, ay] = [x - all[k + AX], y - all[k + AY]]
+          const along = ax * ldx + ay * ldy
+          // a little beyond its end the walk still goes by it
+          if (along < -3 || along > length + 3) continue
+          const across = ax * -ldy + ay * ldx
+          const gap = Math.abs(across) - all[k + HALF] - half
+          const t = Math.max(0, Math.min(1, along / length))
+          if (gap > WALK_GAP + 1.5 || gap >= least || Math.abs(heightAt(k, t) - h) > WALK_LEVEL) continue
+          least = gap
+          best = k
+          at = t
+          side = across * (ldx * dx + ldy * dy) > 0 ? JOINED.right : JOINED.left
+        }
+      }
+    }
+    return best < 0 ? null : { line: best, side, at }
+  }
+  const rides = new Map()
+  // walks beside a carriageway of a deck: the edge they share has no parapet, and they stand on what it stands on
   const walk = f => {
     const { style, edges, heights, v0 } = about(f)
     if (!style.light || !edges.some(s => s.bridge)) return
@@ -270,9 +312,12 @@ export function fitRoads (given, unit) {
         const length = Math.hypot(dx, dy)
         if (length < 0.2) continue
         const half = halfWidth(style, s, false)
-        const [left, right] = free(f, (layer.x[v] + layer.x[v + 1]) / 2 * unit, (layer.y[v] + layer.y[v + 1]) / 2 * unit, dx / length, dy / length, (heights[k] + heights[k + 1]) / 2, half + BRIDGE_GAP + 8)
-        const near = way => way < half + BRIDGE_GAP + 1.5
-        bits[k] = (near(left) ? JOINED.left : 0) | (near(right) ? JOINED.right : 0)
+        const at = t => under(f, (layer.x[v] * unit) + dx * t, (layer.y[v] * unit) + dy * t, dx / length, dy / length, heights[k] + (heights[k + 1] - heights[k]) * t, half)
+        bits[k] = at(0.5)?.side ?? 0
+        for (const end of [0, 1]) {
+          const road = heights[k + end] > 0 && !rides.has(v + end) && at(end)
+          if (road) rides.set(v + end, [all[road.line + F], all[road.line + V], road.at])
+        }
       }
     }
     if (bits.some(Boolean)) joined.set(f, bits)
@@ -280,7 +325,7 @@ export function fitRoads (given, unit) {
   for (let f = 0; f < count; f++) if (spanned(f)) walk(f)
   // the points as `withPoints` left them, and the lines by their squares
   letGo(layer.x, layer.y, all, to, grid.values, grid.ends)
-  return { ...layer, x, y, columns: { ...layer.columns, spans }, joined, counts, unfitted }
+  return { ...layer, x, y, columns: { ...layer.columns, spans }, joined, rides, counts }
 }
 
 /**

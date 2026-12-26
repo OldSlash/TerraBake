@@ -21,18 +21,21 @@ pub mod ground;
 mod jobs;
 pub mod joints;
 mod judge;
+pub mod junctions;
 pub mod lines;
 pub mod meets;
 pub mod mesh;
 pub mod meta;
 pub mod net;
 pub mod outline;
+mod piers;
 pub mod road_room;
 pub mod roads;
 pub mod rules;
 pub mod structures;
 pub mod trees;
 pub mod walls;
+mod water;
 pub mod write;
 
 pub use city::City;
@@ -159,11 +162,12 @@ fn layers(city: &City, options: &Options, cancel: &Cancel) -> Result<Vec<Layer>>
     areas.extend(walls::cliffs(city, &ground).context("walls")?);
     areas.extend(structures::flat(city, &ground).context("infrastructure")?);
     let (raised, openings) = decks::layers(city, &roads, &ground, cancel).context("segments")?;
+    let parapets = walls::parapets(city, &roads.net);
     drop(roads);
     let mut parts = ground::ground(city, &ground, areas, openings, cancel).context("the ground")?;
     parts.extend(raised);
     parts.push(buildings::layer(city, &ground, cancel).context("buildings")?);
-    parts.push(walls::layer(city, &ground, cancel).context("walls")?);
+    parts.push(walls::layer(city, &parapets, &ground, cancel).context("walls")?);
     parts.push(structures::layer(city, &ground, cancel).context("infrastructure")?);
     parts.push(trees::mapped(city, &ground, cancel).context("trees")?);
     if options.trees {

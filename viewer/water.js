@@ -3,6 +3,7 @@
 // the reader's arrays, so they are tested under Node.
 
 import { trianglesOf } from './triangles.js'
+import { Buckets } from './grow.js'
 import { polygonsOf } from './mesh.js'
 import { lineRibbon, newBuffer, pack, vertex } from './segments.js'
 import { WATER_LINE_KINDS } from './reader.js'
@@ -58,12 +59,30 @@ export function waterLineGeometry (layer, features, unit, colourOf = () => WATER
 /** A test for places in metres: whether one lies in the water. */
 export function waterTest (areas, unit) {
   let known = tests.get(areas)
-  if (!known) tests.set(areas, known = Array.from({ length: areas.featureCount }, (_, f) => new WaterArea(areas, f)))
+  if (!known) {
+    // the areas by the squares their boxes lie in: of the hundreds of a city a place asks for one or two
+    const list = Array.from({ length: areas.featureCount }, (_, f) => new WaterArea(areas, f))
+    const size = SQUARE_M / unit
+    const squares = new Buckets(take => {
+      list.forEach(({ x1, y1, x2, y2 }, k) => {
+        for (let gx = Math.floor(x1 / size); gx <= Math.floor(x2 / size); gx++) for (let gy = Math.floor(y1 / size); gy <= Math.floor(y2 / size); gy++) take(gx * 1000003 + gy, k)
+      })
+    })
+    tests.set(areas, known = { list, squares, size })
+  }
+  const { list, squares, size } = known
   return (x, y) => {
-    const [u, v] = [x / unit, y / unit]
-    return known.some(area => u >= area.x1 && u <= area.x2 && v >= area.y1 && v <= area.y2 && area.holds(u, v))
+    const u = x / unit
+    const v = y / unit
+    if (!squares.at(Math.floor(u / size) * 1000003 + Math.floor(v / size))) return false
+    for (let i = squares.from; i < squares.to; i++) {
+      const area = list[squares.values[i]]
+      if (u >= area.x1 && u <= area.x2 && v >= area.y1 && v <= area.y2 && area.holds(u, v)) return true
+    }
+    return false
   }
 }
+const SQUARE_M = 200
 const tests = new WeakMap() // the areas of a layer, whose edges are sorted once
 
 // One area of water: its box, and its edges by the bands of it from south to north they lie in, once a place in it is asked

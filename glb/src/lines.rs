@@ -6,6 +6,7 @@ use crate::{
     ground::Area,
     in_order,
     joints::{Corners, Cut, Joints, LEAST_M, Look, Only},
+    junctions,
     mesh::Paint,
     net::{Mode, Net, P, State, half_width, hypot, midway, states},
     roads::Roads,
@@ -423,11 +424,10 @@ pub(crate) fn triangle<T: Copy>([a, b, c]: [(P, T); 3]) -> Option<(Vec<P>, Vec<T
 
 // ---------------------------------------------------------------- ribbons on the ground
 
-/// How the plain look has a stretch: half its width, how far it lies from the lines as they have room at every
-/// vertex, and the places before and after it by which its ends turn as if it went on.
+/// How the plain look has a stretch: half its width, and the places before and after it by which its ends turn as if
+/// it went on.
 struct Laid {
     half: f64,
-    shift: Option<Vec<P>>,
     before: Option<P>,
     after: Option<P>,
 }
@@ -437,7 +437,7 @@ const ASIDE_M: f64 = 1. / 256.;
 
 /// The plain look's own of the vertices `from` to `to` of a part.
 fn laid(roads: &Roads, line: usize, part: usize, stretch: &Stretch, flat: bool) -> Laid {
-    let net = &roads.room;
+    let net = &roads.net;
     let (first, last) = (net.parts[part].first(), net.parts[part].last());
     let (from, to) = (stretch.from, stretch.to);
     let half = |look: Look| look.half(net, line, from);
@@ -447,36 +447,10 @@ fn laid(roads: &Roads, line: usize, part: usize, stretch: &Stretch, flat: bool) 
         .find(|half| (half - stated).abs() < ASIDE_M);
     // a flat map's ribbons turn at the ends of a stretch as if they went on
     let next = |goes: bool, v: usize| (flat && goes).then(|| net.places[v]);
-    let alike = Laid {
+    Laid {
         half: like.unwrap_or(stated),
-        shift: None,
         before: next(from > first, from.wrapping_sub(1)),
         after: next(to < last, to + 1),
-    };
-    let start = net.lines[line].vertices.start;
-    let Some(was) = net.before.edges.get(&line) else {
-        return alike;
-    };
-    // where the plain look goes on past an end with the same width, it turns there as it did
-    let same = |edge: usize| was[edge - start] == was[from - start];
-    let lies = |edge: usize| net.heights[edge] == 0. && net.heights[edge + 1] == 0.;
-    let at = |v: usize| Look::Plain.place(net, v);
-    let goes = |edge: usize| flat || (same(edge) && lies(edge));
-    let before = (from > first && goes(from - 1)).then(|| at(from - 1));
-    let after = (to < last && goes(to)).then(|| at(to + 1));
-    let moved = (from..=to).any(|v| net.before.units.contains_key(&v));
-    let shift = |v: usize| match net.before.units.get(&v) {
-        Some(was) => [0, 1].map(|k| (was[k] - net.units[v][k]) * net.unit),
-        None => [0.; 2],
-    };
-    if like.is_some() && !moved && (flat || (before.is_none() && after.is_none())) {
-        return alike;
-    }
-    Laid {
-        half: stated,
-        shift: moved.then(|| (from..=to).map(shift).collect()),
-        before,
-        after,
     }
 }
 
@@ -491,11 +465,10 @@ struct Rest {
 /// A line on the ground with its ends cut.
 struct CutLine {
     places: Vec<P>,
-    shift: Option<Vec<P>>,
     rests: [Rest; 2],
 }
 
-fn cut_line(places: Vec<P>, shift: Option<Vec<P>>, cuts: [Option<&Cut>; 2]) -> CutLine {
+fn cut_line(places: Vec<P>, cuts: [Option<&Cut>; 2]) -> CutLine {
     let [start, end] = cuts;
     let rests = cuts.map(|cut| {
         cut.map_or(Rest::default(), |cut| Rest {
@@ -503,13 +476,8 @@ fn cut_line(places: Vec<P>, shift: Option<Vec<P>>, cuts: [Option<&Cut>; 2]) -> C
             whole: cut.guard,
         })
     });
-    let as_is = |places, shift| CutLine {
-        places,
-        shift,
-        rests,
-    };
     if start.is_none() && end.is_none() {
-        return as_is(places, shift);
+        return CutLine { places, rests };
     }
     let n = places.len() - 1;
     let far = length(way(places[0], places[1]));
@@ -520,12 +488,12 @@ fn cut_line(places: Vec<P>, shift: Option<Vec<P>>, cuts: [Option<&Cut>; 2]) -> C
     if guard || both > far - 0.1 || clear[1] > near - 0.1 {
         let along = measured(&places);
         let at = along_line(&along, &stations(&along, cuts));
-        let on = |list: &[P]| {
-            at.iter()
-                .map(|&(k, t)| midway(list[k], list[k + 1], t))
-                .collect()
+        let at = at.iter();
+        let places = at.map(|&(k, t)| midway(places[k], places[k + 1], t));
+        return CutLine {
+            places: places.collect(),
+            rests,
         };
-        return as_is(on(&places), shift.as_deref().map(on));
     }
     // the line keeps its vertices, only its ends lie a little farther in
     let mut own = places.clone();
@@ -535,7 +503,7 @@ fn cut_line(places: Vec<P>, shift: Option<Vec<P>>, cuts: [Option<&Cut>; 2]) -> C
     if let Some(cut) = end {
         own[n] = midway(places[n], places[n - 1], cut.from / near);
     }
-    as_is(own, shift)
+    CutLine { places: own, rests }
 }
 
 /// The places along an edge where the viewer gives a level road on terrain a point of its own: every
@@ -693,12 +661,11 @@ fn ribbon(
     stretch: &Stretch,
     ground: &Ground,
 ) -> Ribbon {
-    let net = &roads.room;
+    let net = &roads.net;
     let own = &net.lines[line];
     let flat = ground.flat();
     let Laid {
         half,
-        shift,
         before,
         after,
     } = laid(roads, line, part, stretch, flat);
@@ -708,11 +675,7 @@ fn ribbon(
         ground_cuts(net, joints, line, part, stretch)
     };
     let places = net.places[stretch.from..=stretch.to].to_vec();
-    let CutLine {
-        places,
-        shift,
-        rests,
-    } = cut_line(places, shift, [0, 1].map(|k| cuts[k].as_deref()));
+    let CutLine { places, rests } = cut_line(places, [0, 1].map(|k| cuts[k].as_deref()));
 
     // level across, with the points the ground asks for; `at`: where the vertices are among them
     let (mut all, mut heights, mut at) = (vec![places[0]], vec![0.; places.len()], vec![0]);
@@ -736,30 +699,16 @@ fn ribbon(
             }
         }
     }
-    let mut middle = all.clone();
-    if let Some(shift) = &shift {
-        for (pair, by) in at.windows(2).zip(shift.windows(2)) {
-            let (a, b) = (pair[0], pair[1]);
-            let long = match length(way(all[a], all[b])) {
-                0. => 1.,
-                long => long,
-            };
-            for i in a..=b {
-                let by = midway(by[0], by[1], length(way(all[a], all[i])) / long);
-                middle[i] = [all[i][0] + by[0], all[i][1] + by[1]];
-            }
-        }
-    }
     let lead = usize::from(before.is_some());
     let turns: Vec<P> = before
         .into_iter()
-        .chain(middle.iter().copied())
+        .chain(all.iter().copied())
         .chain(after)
         .collect();
     let turns = miters(&turns);
     let mut edges = [half, -half].map(|w| -> Vec<P> {
         let at = |(p, m): (&P, &P)| [p[0] + m[0] * w, p[1] + m[1] * w];
-        middle.iter().zip(&turns[lead..]).map(at).collect()
+        all.iter().zip(&turns[lead..]).map(at).collect()
     });
     // the end as one looks along the line
     let look = roads.looks.len() - 1;
@@ -838,14 +787,14 @@ pub fn strips(
     threads: usize,
     cancel: &Cancel,
 ) -> anyhow::Result<Vec<Ribbon>> {
-    let net = &roads.room;
+    let net = &roads.net;
     let count = net.lines.len();
     let shares: Vec<Range<usize>> = (0..count)
         .step_by(4096)
         .map(|from| from..(from + 4096).min(count))
         .collect();
     let found = in_order(&shares, threads, cancel, |share| {
-        let mut joints = Joints::new(net, &roads.lying, &roads.looks, None, Only::Lying);
+        let mut joints = Joints::new(net, &roads.table, &roads.looks, None, Only::Lying);
         let mut out = vec![];
         for line in share.clone() {
             for part in net.lines[line].parts.clone() {
@@ -876,19 +825,20 @@ pub fn ribbons(
         .iter()
         .flat_map(|strip| strip.areas(ground.flat()))
         .collect();
+    out.extend(junctions::areas(roads, ground));
     out.sort_by_key(|area| area.order);
     Ok(out)
 }
 
 /// The middle lines of what lies on the ground of roads and rail, edge by edge: both ends and half the width
-/// in metres.
-pub(crate) fn pieces(net: &Net) -> Vec<(P, P, f64)> {
+/// in metres, and `more`.
+pub(crate) fn pieces(net: &Net, more: f64) -> Vec<(P, P, f64)> {
     let mut out = Vec::new();
     for line in &net.lines {
         for part in line.parts.clone() {
             for stretch in stretches(net, part, |_| false) {
                 if stretch.mode == Mode::Ground && !stretch.state.hidden() {
-                    let half = line.half(&stretch.state);
+                    let half = line.half(&stretch.state) + more;
                     let places = net.places[stretch.from..=stretch.to].windows(2);
                     out.extend(places.map(|p| (p[0], p[1], half)));
                 }

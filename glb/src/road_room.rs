@@ -1,14 +1,15 @@
-//! The room a road has beside the lines that run along it, by which the natural and the model look
-//! of the viewer draw it. The plain look draws a road as wide as the file states it, but a point is
-//! joined in every look or in none, and the cuts on the ground are those of all the looks.
+//! The room a road has beside the lines that run along it, by which every look of the viewer draws it.
 //!
-//! The width a segment states is often that of the whole street or bridge: each of two one-way
+//! The width a segment states on the ground is often that of the whole street: each of two one-way
 //! carriageways states it, and drawn that wide each covers the other, the rails between them and the
-//! walks beside them. Here a carriageway ends where the line beside it begins. On a bridge it also
-//! reaches over a narrow gap to its neighbour, a little way in under a walk or rails, so that the
-//! lines of one bridge make one deck.
+//! walks beside them. Here a carriageway ends where the line beside it begins. On a bridge the file has
+//! the carriageway's own width, and it also reaches over the gap to its neighbour, a little way in under
+//! a walk or rails, so that the lines of one bridge make one deck. A walk of such a deck stands on the
+//! ground its road stands on.
 use crate::{
-    Cancel, in_order,
+    Cancel,
+    drape::Ground,
+    in_order,
     net::{Line, Net, P, State, half_width, hypot, round, states},
     rules::span,
 };
@@ -21,12 +22,16 @@ const CELL_M: f64 = 60.;
 const ALONG: f64 = 0.97;
 /// The most the heights of one deck differ, in metres.
 const LEVEL_M: f64 = 1.5;
+/// The same for a walk, which has its road's height in the file.
+const WALK_LEVEL_M: f64 = 0.5;
 /// Of its stated half width, what a deck must have free beside a neighbour's stated one.
 const LOOSE: f64 = 0.75;
 /// Less than so many metres apart one deck cannot lie over another.
 const APART_M: f64 = 4.5;
-/// The widest gap to a walk or rails a deck is drawn across.
+/// The widest gap to rails a deck is drawn across.
 const BRIDGE_GAP_M: f64 = 3.5;
+/// The same to a walk: the file gives one the road's height up to as far (`[bridges] gap_m`).
+const WALK_GAP_M: f64 = 6.;
 /// The same between two carriageways: wider apart they are two decks.
 const TWIN_GAP_M: f64 = 0.3;
 /// Metres between the points of a long edge of a deck.
@@ -58,7 +63,7 @@ pub fn with_points(net: &Net) -> (Net, Vec<Vec<usize>>) {
         zs: Vec::with_capacity(net.units.len()),
         heights: Vec::with_capacity(net.units.len()),
         edges: Vec::with_capacity(net.units.len()),
-        before: net.before.clone(),
+        carried: HashMap::new(),
         unit: net.unit,
     };
     let mut added = vec![vec![]; net.lines.len()];
@@ -127,6 +132,24 @@ fn pieces(net: &Net, v: usize) -> Option<f64> {
     Some(round(hypot(b[0] - a[0], b[1] - a[1]) * net.unit / POINTS_M))
 }
 
+/// What a line is to the road beside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Road,
+    Walk,
+    Rails,
+}
+impl Kind {
+    /// The widest gap to it that a deck is drawn across.
+    fn gap(self) -> f64 {
+        match self {
+            Kind::Road => TWIN_GAP_M,
+            Kind::Walk => WALK_GAP_M,
+            Kind::Rails => BRIDGE_GAP_M,
+        }
+    }
+}
+
 /// An edge of a line nothing hides.
 struct Edge {
     line: usize,
@@ -137,16 +160,23 @@ struct Edge {
     /// Half its width, and half the widest it may be.
     half: f64,
     wide: f64,
-    /// A walk or rails.
-    up: bool,
-    height: f64,
+    kind: Kind,
+    /// At its two ends.
+    heights: [f64; 2],
+    /// Its first vertex, of a deck.
+    deck: Option<usize>,
+}
+impl Edge {
+    fn height(&self, t: f64) -> f64 {
+        self.heights[0] + t * (self.heights[1] - self.heights[0])
+    }
 }
 
-/// The free way to one side and to the other: how far, and whether a walk or rails end it.
+/// The free way to one side and to the other: how far, and what ends it.
 #[derive(Clone, Copy)]
 struct Free {
     far: [f64; 2],
-    up: [bool; 2],
+    by: [Kind; 2],
     /// The least way to any deck that is not clear above or below.
     tight: f64,
 }
@@ -171,6 +201,11 @@ impl Beside {
         };
         for (number, line) in net.lines.iter().enumerate() {
             let own = own_half(line);
+            let kind = match (line.way.light, line.rail()) {
+                (true, _) => Kind::Walk,
+                (_, true) => Kind::Rails,
+                _ => Kind::Road,
+            };
             for part in &net.parts[line.parts.clone()] {
                 for v in part.vertices.start..part.vertices.end.saturating_sub(1) {
                     let state = &net.edges[v];
@@ -180,10 +215,10 @@ impl Beside {
                         continue;
                     }
                     // a stated width narrower than the class is believed, a wider one may be the
-                    // street's
+                    // street's but on a bridge
                     let half = match state.width / 2. {
                         half if half <= 0. => own,
-                        half if line.way.light => half,
+                        half if line.way.light || state.bridge => half,
                         half => half.min(own),
                     };
                     let square = |k: usize| {
@@ -204,8 +239,9 @@ impl Beside {
                         long,
                         half,
                         wide: half.max(state.width / 2.),
-                        up: line.way.light || line.rail(),
-                        height: (net.heights[v] + net.heights[v + 1]) / 2.,
+                        kind,
+                        heights: [net.heights[v], net.heights[v + 1]],
+                        deck: state.bridge.then_some(v),
                     });
                 }
             }
@@ -213,11 +249,20 @@ impl Beside {
         out
     }
 
-    /// The free way from a place to the left and to the right of a direction, up to `reach`.
-    fn free(&self, line: usize, [x, y]: P, [dx, dy]: P, height: f64, reach: f64) -> Free {
+    /// The free way from a place to the left and to the right of a direction, up to `reach`. On a bridge
+    /// (`own` over 0, half the width of the deck itself) two carriageways that would lie over one another
+    /// meet between their lines.
+    fn free(
+        &self,
+        line: usize,
+        [x, y]: P,
+        [dx, dy]: P,
+        height: f64,
+        (reach, own): (f64, f64),
+    ) -> Free {
         let mut out = Free {
             far: [f64::INFINITY; 2],
-            up: [false; 2],
+            by: [Kind::Road; 2],
             tight: f64::INFINITY,
         };
         let cells = |v: f64| {
@@ -228,9 +273,8 @@ impl Beside {
             for j in cells(y) {
                 for &k in self.squares.get(&[i, j]).map_or(&[][..], Vec::as_slice) {
                     let by = &self.edges[k as usize];
-                    let apart = (by.height - height).abs();
                     let cosine = by.to[0] * dx + by.to[1] * dy;
-                    if by.line == line || apart > APART_M || cosine.abs() < ALONG {
+                    if by.line == line || cosine.abs() < ALONG {
                         continue;
                     }
                     // where the line across from the place meets this one
@@ -239,24 +283,94 @@ impl Beside {
                     if along < 0. || along > by.long {
                         continue;
                     }
+                    let higher = (by.height(along / by.long) - height).abs();
+                    if higher > APART_M {
+                        continue;
+                    }
                     let across =
                         (ax + along * by.to[0] - x) * -dy + (ay + along * by.to[1] - y) * dx;
                     if across.abs() < 1. {
                         continue;
                     }
                     let side = usize::from(across <= 0.);
-                    let way = (across.abs() - by.half).max(0.);
+                    let apart = across.abs();
+                    let way = if own > 0. && by.kind == Kind::Road && apart < own + by.half {
+                        apart * own / (own + by.half)
+                    } else {
+                        (apart - by.half).max(0.)
+                    };
+                    let one = higher
+                        <= if by.kind == Kind::Walk && own > 0. {
+                            WALK_LEVEL_M
+                        } else {
+                            LEVEL_M
+                        };
                     // a neighbour that keeps the width it states must not reach this one either
-                    let stated = (across.abs() - by.wide).max(0.) / LOOSE;
-                    out.tight = out.tight.min(way).min(stated);
-                    if apart <= LEVEL_M && way < out.far[side] {
+                    if own == 0. || !one {
+                        let stated = (apart - by.wide).max(0.) / LOOSE;
+                        out.tight = out.tight.min(way).min(stated);
+                    }
+                    if one && way < out.far[side] {
                         out.far[side] = way;
-                        out.up[side] = by.up;
+                        out.by[side] = by.kind;
                     }
                 }
             }
         }
         out
+    }
+
+    /// The nearest road on whose deck a walk of half the width `half` lies at a place: the edge, how far
+    /// along it, 0 to 1, and the bits of the side.
+    fn under(
+        &self,
+        line: usize,
+        [x, y]: P,
+        [dx, dy]: P,
+        height: f64,
+        half: f64,
+    ) -> Option<(&Edge, f64, u8)> {
+        let reach = WALK_GAP_M + 12.;
+        let cells = |v: f64| {
+            let at = |v: f64| (v / CELL_M).floor() as i64;
+            at(v - reach)..=at(v + reach)
+        };
+        let mut best = None;
+        let mut least = f64::INFINITY;
+        for i in cells(x) {
+            for j in cells(y) {
+                for &k in self.squares.get(&[i, j]).map_or(&[][..], Vec::as_slice) {
+                    let by = &self.edges[k as usize];
+                    let cosine = by.to[0] * dx + by.to[1] * dy;
+                    if by.line == line
+                        || by.kind != Kind::Road
+                        || by.deck.is_none()
+                        || cosine.abs() < ALONG
+                    {
+                        continue;
+                    }
+                    let [ax, ay] = [x - by.from[0], y - by.from[1]];
+                    let along = ax * by.to[0] + ay * by.to[1];
+                    // a little beyond its end the walk still goes by it
+                    if along < -3. || along > by.long + 3. {
+                        continue;
+                    }
+                    let across = ax * -by.to[1] + ay * by.to[0];
+                    let gap = across.abs() - by.half - half;
+                    let t = (along / by.long).clamp(0., 1.);
+                    if gap > WALK_GAP_M + 1.5
+                        || gap >= least
+                        || (by.height(t) - height).abs() > WALK_LEVEL_M
+                    {
+                        continue;
+                    }
+                    least = gap;
+                    let side = usize::from(across * cosine > 0.);
+                    best = Some((by, t, JOINED[side][0]));
+                }
+            }
+        }
+        best
     }
 }
 
@@ -294,15 +408,19 @@ struct Row<'a> {
     edge: usize,
     room: &'a [Room],
     half: [f64; 2],
-    up: [bool; 2],
+    by: [Kind; 2],
     joined: u8,
 }
 impl Row<'_> {
+    /// Whether a walk or rails end the room on a side.
+    fn up(&self, side: usize) -> bool {
+        self.by[side] != Kind::Road
+    }
     /// Joins a side to what lies beside it, if the gap is no wider than `gap`.
     fn join(&mut self, side: usize, half: f64, gap: f64) {
         let joins = |way: f64| way < half + gap;
         let usual = middle(self.room, |free| free.far[side]);
-        let bit = JOINED[side][usize::from(self.up[side])];
+        let bit = JOINED[side][usize::from(self.up(side))];
         if self.joined & bit != 0 || !joins(usual) {
             return;
         }
@@ -312,7 +430,7 @@ impl Row<'_> {
         let most = ways
             .filter(|way| joins(*way))
             .fold(f64::NEG_INFINITY, f64::max);
-        let far = if self.up[side] {
+        let far = if self.up(side) {
             (usual + 1.5).min(most) + UNDER_M
         } else {
             usual
@@ -367,7 +485,7 @@ fn fit(net: &Net, beside: &Beside, number: usize) -> Option<Fitted> {
                 changed = true;
                 continue;
             }
-            // a stated width that runs over a neighbour is not this carriageway's own
+            // a stated width that runs over what lies a little higher or lower is not this carriageway's own
             let half = if middle(&room, |free| free.tight) < stated {
                 stated.min(own)
             } else {
@@ -419,11 +537,9 @@ fn measured(
         if long < 0.2 {
             continue;
         }
-        let parts = if net.edges[v].bridge {
-            (long / SAMPLE_M).ceil()
-        } else {
-            1.
-        };
+        let bridge = net.edges[v].bridge;
+        let parts = if bridge { (long / SAMPLE_M).ceil() } else { 1. };
+        let own = if bridge { stated } else { 0. };
         let (low, high) = (net.heights[v], net.heights[v + 1]);
         for i in 0..parts as usize {
             let t = (i as f64 + 0.5) / parts;
@@ -433,7 +549,7 @@ fn measured(
             out.push(Room {
                 edge: v,
                 long: long / parts,
-                free: beside.free(line, at, to, height, stated + BRIDGE_GAP_M + 3.),
+                free: beside.free(line, at, to, height, (stated + WALK_GAP_M + 3., own)),
             });
         }
     }
@@ -448,25 +564,29 @@ fn rows(room: &[Room], half: f64) -> Vec<Row<'_>> {
             edge: room[0].edge,
             room,
             half: [half; 2],
-            up: [0, 1].map(|k| 2 * room.iter().filter(|r| r.free.up[k]).count() > room.len()),
+            by: [0, 1].map(|k| {
+                let over = room.iter().map(|r| r.free.by[k]);
+                let over: Vec<Kind> = over.filter(|by| *by != Kind::Road).collect();
+                if 2 * over.len() > room.len() {
+                    over[over.len() / 2]
+                } else {
+                    Kind::Road
+                }
+            }),
             joined: 0,
         })
         .collect();
     let count = rows.len();
     for (side, bits) in JOINED.iter().enumerate() {
         for row in &mut rows {
-            let gap = if row.up[side] {
-                BRIDGE_GAP_M
-            } else {
-                TWIN_GAP_M
-            };
-            row.join(side, half, gap);
+            row.join(side, half, row.by[side].gap());
         }
         // a deck once joined goes on where the gap grows a little
         let mut spread = |to: usize, from: usize| {
             let from = &rows[from];
-            if from.up[side] && rows[to].up[side] && from.joined & bits[0] != 0 {
-                rows[to].join(side, half, BRIDGE_GAP_M + 1.5);
+            if from.up(side) && rows[to].up(side) && from.joined & bits[0] != 0 {
+                let gap = rows[to].by[side].gap() + 1.5;
+                rows[to].join(side, half, gap);
             }
         };
         (1..count).for_each(|i| spread(i, i - 1));
@@ -496,14 +616,20 @@ fn shift(net: &Net, vertices: std::ops::RangeInclusive<usize>, by: f64, out: &mu
     }
 }
 
-/// On which sides of a walk of a bridge a deck goes on: the edge they share has no parapet.
-fn walk(net: &Net, beside: &Beside, number: usize) -> Option<Vec<u8>> {
+/// Of a vertex of a walk on the deck of a road the place there: the line, its vertex before the place and
+/// how far on to the next, 0 to 1.
+pub type Ride = (usize, (usize, usize, f64));
+
+/// On which sides of a walk of a bridge the deck of its road goes on, where no parapet stands, and what its
+/// vertices ride on.
+fn walk(net: &Net, beside: &Beside, number: usize) -> Option<(Vec<u8>, Vec<Ride>)> {
     let line = &net.lines[number];
     if !line.way.light {
         return None;
     }
     let first = line.vertices.start;
     let mut out = vec![0; line.vertices.len().saturating_sub(1)];
+    let mut rides: Vec<Ride> = vec![];
     for part in &net.parts[line.parts.clone()] {
         for v in part.vertices.start..part.vertices.end.saturating_sub(1) {
             let state = &net.edges[v];
@@ -517,18 +643,25 @@ fn walk(net: &Net, beside: &Beside, number: usize) -> Option<Vec<u8>> {
                 continue;
             }
             let half = half_width(line.way.width, state, false);
-            let at = [(ax + bx) / 2. * net.unit, (ay + by) / 2. * net.unit];
-            let height = (net.heights[v] + net.heights[v + 1]) / 2.;
             let to = [dx / long, dy / long];
-            let free = beside.free(number, at, to, height, half + BRIDGE_GAP_M + 8.);
-            for (far, bits) in free.far.iter().zip(JOINED) {
-                if *far < half + BRIDGE_GAP_M + 1.5 {
-                    out[v - first] |= bits[0];
+            let (low, high) = (net.heights[v], net.heights[v + 1]);
+            let at = |t: f64| {
+                let place = [ax * net.unit + dx * t, ay * net.unit + dy * t];
+                beside.under(number, place, to, low + (high - low) * t, half)
+            };
+            out[v - first] = at(0.5).map_or(0, |road| road.2);
+            for (end, t) in [(v, 0.), (v + 1, 1.)] {
+                if net.heights[end] <= 0. || rides.iter().any(|ride| ride.0 == end) {
+                    continue;
+                }
+                if let Some((road, on, _)) = at(t) {
+                    rides.extend(road.deck.map(|before| (end, (road.line, before, on))));
                 }
             }
         }
     }
-    out.iter().any(|bits| *bits != 0).then_some(out)
+    let some = !rides.is_empty() || out.iter().any(|bits| *bits != 0);
+    some.then_some((out, rides))
 }
 
 /// The spans of a line with the widths of the edges that have a new one.
@@ -561,8 +694,8 @@ fn with_widths(spans: &[i32], widths: &[f64]) -> Vec<i32> {
 }
 
 /// The net, whose decks got their points, with every road as wide as it has room and the lines of
-/// bridge carriageways moved to the middle of their room.
-pub fn fitted(net: Net, threads: usize, cancel: &Cancel) -> Result<Net> {
+/// bridge carriageways moved to the middle of their room; and what the vertices of walks ride on.
+pub fn fitted(net: Net, threads: usize, cancel: &Cancel) -> Result<(Net, Vec<Ride>)> {
     let beside = Beside::new(&net);
     // without a stated width or a bridge a line is as wide as its class
     let spanned: Vec<usize> = (0..net.lines.len())
@@ -575,10 +708,14 @@ pub fn fitted(net: Net, threads: usize, cancel: &Cancel) -> Result<Net> {
     })?;
     drop(beside);
     let mut out = net;
+    let mut rides = vec![];
     for (number, fitted, walk) in found.into_iter().flatten() {
         let vertices = out.lines[number].vertices.clone();
         let edges = vertices.start..vertices.end.saturating_sub(1);
-        let mut joined = walk;
+        let mut joined = walk.map(|(bits, own)| {
+            rides.extend(own);
+            bits
+        });
         if let Some(Fitted {
             widths,
             joined: bits,
@@ -586,8 +723,6 @@ pub fn fitted(net: Net, threads: usize, cancel: &Cancel) -> Result<Net> {
         }) = fitted
         {
             let line = &mut out.lines[number];
-            let before = out.edges[edges.clone()].to_vec();
-            out.before.edges.insert(number, before);
             line.spans = with_widths(&line.spans, &widths);
             let own = states(&line.spans, vertices.len());
             out.edges[edges.clone()].copy_from_slice(&own);
@@ -595,7 +730,6 @@ pub fn fitted(net: Net, threads: usize, cancel: &Cancel) -> Result<Net> {
             let moved: HashMap<usize, P> = moved.into_iter().collect();
             for (v, at) in moved {
                 if at != out.units[v] {
-                    out.before.units.insert(v, out.units[v]);
                     out.units[v] = at;
                     out.places[v] = at.map(|c| c * out.unit);
                 }
@@ -606,5 +740,43 @@ pub fn fitted(net: Net, threads: usize, cancel: &Cancel) -> Result<Net> {
             out.edges[edge].joined = bits;
         }
     }
-    Ok(out)
+    Ok((out, rides))
+}
+
+/// The ground under the vertices of walks that lie on the deck of a road is the road's. By itself a walk
+/// would stand on its own two ends, and off its bridge where the banks are not level.
+pub fn carry(net: &mut Net, rides: &[Ride], ground: &Ground) {
+    let mut roads = HashMap::new();
+    let mut carried = HashMap::with_capacity(rides.len());
+    for &(vertex, (line, before, on)) in rides {
+        let base = roads
+            .entry(line)
+            .or_insert_with(|| net.bases(line, ground, &[]));
+        let v = before - net.lines[line].vertices.start;
+        carried.insert(vertex, base[v] + on * (base[v + 1] - base[v]));
+    }
+    net.carry(carried);
+}
+
+/// What is known of the vertices of a net whose decks got their points, for the net before
+/// (`with_points` gives `added`).
+pub fn without_added(
+    known: &HashMap<usize, f64>,
+    before: &Net,
+    after: &Net,
+    added: &[Vec<usize>],
+) -> HashMap<usize, f64> {
+    let mut out = HashMap::new();
+    if known.is_empty() {
+        return out;
+    }
+    for ((line, own), places) in before.lines.iter().zip(&after.lines).zip(added) {
+        for (k, v) in line.vertices.clone().enumerate() {
+            let at = own.vertices.start + places.get(k).copied().unwrap_or(k);
+            if let Some(h) = known.get(&at) {
+                out.insert(v, *h);
+            }
+        }
+    }
+    out
 }

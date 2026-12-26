@@ -48,16 +48,17 @@ picture of the map differs, which a file cannot carry:
 
 Roads, walks, decks and ramps that share a point are joined as the viewer joins them, by the same rules
 ([viewer-drawing.md](viewer-drawing.md#where-lines-meet)): the meeting points (`meets.rs`), who goes on
-(`goes_on.rs`), the cuts (`joints.rs`), what is given up again (`breaks.rs`, `judge.rs`) and the room of the natural look's
-roads, which some of those decisions read (`road_room.rs`). A change of the rules in the viewer has to be made here too;
+(`goes_on.rs`), the cuts (`joints.rs`), what is given up again (`breaks.rs`, `judge.rs`) and the room that every
+road has and the lines of one bridge share (`road_room.rs`). So are the piers (`piers.rs`, with the water of `water.rs`), the
+surfaces of the junctions (`junctions.rs`) and the walls that are the parapet of a bridge (`parapets` of `walls.rs`). A change of the rules in the viewer has to be made here too;
 the crate's tests hold both to one another.
 
 What it holds:
 
 - **The files it was made from**, the city file and the terrain file as they are, in the first views of its binary
   part, which `asset.extras.terrabake.source` numbers. The project's viewer draws the map from them, in all its
-  looks; other programs pass over them. They add 4 to 5 % to a city of 10 x 10 km (Tokyo 8.0 MB to 177.2, Osaka 7.9 to 168.5,
-  Bangkok 5.9 to 138.8, Boston 5.4 to 105.7) and 29 % to the mountains of Kamikochi (4.3 MB to 15.0). `--shapes-only`
+  looks; other programs pass over them. They add 4 to 5 % to a city of 10 x 10 km (Tokyo 8.0 MB to 186.9, Osaka 7.9 to 181.2,
+  Bangkok 5.9 to 145.0, Boston 5.4 to 129.3) and 29 % to the mountains of Kamikochi (4.3 MB to 15.0). `--shapes-only`
   leaves them out.
 - **Place and size.** Metres, y up, x to the east, z to the south. The origin is the middle of the
   map, rounded down to 10 m. `asset.extras.terrabake` holds the map's coordinate system, the
@@ -82,21 +83,21 @@ What it holds:
 
 ## Size
 
-A GLB is much larger than the files it is made from, since it holds every triangle: 13 to 25 times for
+A GLB is much larger than the files it is made from, since it holds every triangle: 15 to 25 times for
 a city, 4 to 5 times for the mountains of Kamikōchi. Joined files of 10 x 10 km, with the mapped trees
 and without the template trees; the time is that of the program with 24 threads, the memory its peak:
 
 | Area | | City and terrain file | GLB | gzipped | `--small` | gzipped | Time | Memory |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| Tokyo | on terrain | 8.0 MB | 185.2 MB | 107.2 MB | 149.8 MB | 90.5 MB | 1.97 s | 721 MB |
-| | flat | 6.0 MB | 100.9 MB | 46.2 MB | 82.0 MB | 42.6 MB | 0.95 s | 351 MB |
-| Osaka | on terrain | 7.9 MB | 176.4 MB | 94.7 MB | 143.4 MB | 82.0 MB | 1.66 s | 589 MB |
-| | flat | 6.5 MB | 114.1 MB | 50.9 MB | 93.0 MB | 47.4 MB | 0.99 s | 387 MB |
-| Bangkok | on terrain | 5.9 MB | 144.6 MB | 83.7 MB | 117.2 MB | 70.5 MB | 1.65 s | 579 MB |
-| | flat | 4.6 MB | 75.6 MB | 34.4 MB | 61.8 MB | 31.7 MB | 0.72 s | 274 MB |
-| Boston | on terrain | 5.4 MB | 111.0 MB | 69.0 MB | 89.9 MB | 57.0 MB | 1.60 s | 597 MB |
-| | flat | 3.6 MB | 47.2 MB | 22.8 MB | 38.5 MB | 20.7 MB | 0.67 s | 188 MB |
-| Kamikōchi | on terrain | 4.3 MB | 19.4 MB | 13.4 MB | 16.7 MB | 12.1 MB | 0.41 s | 127 MB |
+| Tokyo | on terrain | 8.0 MB | 194.9 MB | 114.0 MB | 156.6 MB | 95.4 MB | 2.46 s | 831 MB |
+| | flat | 6.0 MB | 106.5 MB | 49.6 MB | 86.1 MB | 45.5 MB | 1.37 s | 402 MB |
+| Osaka | on terrain | 7.9 MB | 189.1 MB | 103.1 MB | 152.2 MB | 88.0 MB | 2.32 s | 781 MB |
+| | flat | 6.5 MB | 121.8 MB | 55.6 MB | 98.6 MB | 51.3 MB | 1.46 s | 496 MB |
+| Bangkok | on terrain | 5.9 MB | 150.9 MB | 88.1 MB | 121.6 MB | 73.7 MB | 1.86 s | 645 MB |
+| | flat | 4.6 MB | 79.4 MB | 36.6 MB | 64.5 MB | 33.6 MB | 0.98 s | 308 MB |
+| Boston | on terrain | 5.4 MB | 134.7 MB | 85.3 MB | 108.1 MB | 69.3 MB | 1.93 s | 720 MB |
+| | flat | 3.6 MB | 54.0 MB | 27.0 MB | 43.5 MB | 24.3 MB | 0.86 s | 304 MB |
+| Kamikōchi | on terrain | 4.3 MB | 19.4 MB | 13.4 MB | 16.7 MB | 12.1 MB | 0.42 s | 131 MB |
 | | flat | 0.4 MB | 1.8 MB | 0.9 MB | 1.5 MB | 0.8 MB | 0.05 s | 18 MB |
 
 Measured on a Windows computer with 24 processors, release build, MB = 10^6 bytes. Every mapped tree

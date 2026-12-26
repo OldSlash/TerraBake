@@ -3,18 +3,111 @@ use crate::{
     Cancel, City, Layer,
     drape::Ground,
     ground::Area,
-    lines::{miters, outline},
+    lines::{length, miters, outline},
     mesh::{Mesh, Paint, Patch, Square, square_of},
+    net::{Net, P, midway},
     rules,
+    water::Water,
 };
 use anyhow::Result;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use terrabake_reader::{Q, Row};
 
 const LAYER: &str = "walls";
 
+/// So near the edge of a deck a wall runs along it, and with so much of its length.
+const BESIDE_M: f64 = 1.5;
+const OF_LENGTH: f64 = 0.7;
+/// The least cosine between a wall and the deck it runs along.
+const ALONG: f64 = 0.97;
+/// Between the places of a wall that are looked at, and over so much water no wall stands on the ground.
+const STEP_M: f64 = 4.;
+
+/// The walls that are the parapet of a bridge, which its deck has already: they run along a deck, at its edge
+/// or on it, over most of their length, and over water, where no wall stands on the ground.
+pub fn parapets(city: &City, net: &Net) -> BTreeSet<usize> {
+    let mut out = BTreeSet::new();
+    let Some(water) = Water::new(city) else {
+        return out;
+    };
+    // the edges of the decks: both ends and half the width, by squares
+    let mut decks = vec![];
+    for line in &net.lines {
+        for part in &net.parts[line.parts.clone()] {
+            for v in part.vertices.start..part.vertices.end.saturating_sub(1) {
+                let state = &net.edges[v];
+                if state.bridge && !state.hidden() {
+                    decks.push((
+                        net.places[v],
+                        net.places[v + 1],
+                        line.half(state) + BESIDE_M,
+                    ));
+                }
+            }
+        }
+    }
+    let square = |v: f64| (v / 50.).floor() as i64;
+    let mut squares: HashMap<[i64; 2], Vec<usize>> = HashMap::new();
+    for (k, (a, b, half)) in decks.iter().enumerate() {
+        for x in square(a[0].min(b[0]) - half)..=square(a[0].max(b[0]) + half) {
+            for y in square(a[1].min(b[1]) - half)..=square(a[1].max(b[1]) + half) {
+                squares.entry([x, y]).or_default().push(k);
+            }
+        }
+    }
+    let along = |p: P, way: P| {
+        let near = squares.get(&p.map(square)).into_iter().flatten();
+        near.map(|&k| &decks[k]).any(|(a, b, half)| {
+            let e = [b[0] - a[0], b[1] - a[1]];
+            let long = length(e);
+            let v = [p[0] - a[0], p[1] - a[1]];
+            let s = (v[0] * e[0] + v[1] * e[1]) / if long == 0. { 1. } else { long };
+            (e[0] * way[0] + e[1] * way[1]).abs() > ALONG * long
+                && (-BESIDE_M..=long + BESIDE_M).contains(&s)
+                && (v[0] * e[1] - v[1] * e[0]).abs() < half * long
+        })
+    };
+    for (n, row) in city.layer(LAYER).enumerate() {
+        if row.kind == rules::CLIFF_KIND {
+            continue;
+        }
+        let (mut whole, mut on, mut wet) = (0., 0., 0.);
+        for part in &row.parts {
+            let places: Vec<P> = part.pts.iter().map(|q| city.at(*q)).collect();
+            for ends in places.windows(2) {
+                let way = [ends[1][0] - ends[0][0], ends[1][1] - ends[0][1]];
+                let long = length(way);
+                if long == 0. {
+                    continue;
+                }
+                let count = (long / STEP_M + 0.5).floor().max(1.);
+                for i in 0..count as usize {
+                    let p = midway(ends[0], ends[1], (i as f64 + 0.5) / count);
+                    whole += long / count;
+                    if along(p, way.map(|v| v / long)) {
+                        on += long / count;
+                        if water.holds(p) {
+                            wet += long / count;
+                        }
+                    }
+                }
+            }
+        }
+        if on > OF_LENGTH * whole && wet > STEP_M {
+            out.insert(n);
+        }
+    }
+    out
+}
+
 /// The walls, a body of its own for every part of a line. The cliffs count here too.
-pub fn layer(city: &City, ground: &Ground, cancel: &Cancel) -> Result<Layer> {
+/// `parapets`: those that are not drawn, by their number (`parapets`).
+pub fn layer(
+    city: &City,
+    parapets: &BTreeSet<usize>,
+    ground: &Ground,
+    cancel: &Cancel,
+) -> Result<Layer> {
     let mut patches = Patches::default();
     let mut layer = Layer {
         name: LAYER,
@@ -25,6 +118,10 @@ pub fn layer(city: &City, ground: &Ground, cancel: &Cancel) -> Result<Layer> {
             cancel.check()?;
         }
         let cliff = row.kind == rules::CLIFF_KIND;
+        if parapets.contains(&n) {
+            *layer.left_out.entry("the parapet of a bridge").or_default() += 1;
+            continue;
+        }
         if !cliff && row.height == 0 {
             *layer.left_out.entry("without a height").or_default() += 1;
             continue;

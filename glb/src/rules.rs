@@ -247,6 +247,8 @@ pub mod span {
 /// How far the corner of a ribbon may reach over its half width.
 pub const MITER_LIMIT: f64 = 2.5;
 pub const PARAPET_M: f64 = 1.0;
+/// Where a deck goes on beyond the edge.
+pub const KERB_M: f64 = 0.2;
 /// So far a carriageway lies below the walks and rails beside it on one deck, in the looks that draw it as
 /// wide as it has room.
 pub const SUNK_M: f64 = 0.12;
@@ -258,8 +260,6 @@ pub const PIER_SPACING_LIGHT_M: f64 = 15.0;
 /// A pier along the deck; across, it is so much of the deck's half width, and at least the least.
 pub const PIER_ALONG_ROAD_M: f64 = 1.5;
 pub const PIER_ALONG_RAIL_M: f64 = 1.2;
-pub const PIER_ACROSS_OF_HALF: f64 = 0.8;
-pub const PIER_ACROSS_MIN_M: f64 = 2.0;
 /// Of decks, where the file's header does not say.
 pub const DECK_THICKNESS_M: f64 = 1.5;
 pub const LIGHT_DECK_THICKNESS_M: f64 = 0.6;

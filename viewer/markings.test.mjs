@@ -2,6 +2,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { laneCount, lineOffsets, markedStretches, markingGeometry, dashes, lineLengths, runningLength, MARKING_STYLE } from './markings.js'
+import { Joints, STATED, withChosen } from './joints.js'
+import { meetingPoints } from './meets.js'
 import { mergeLayers } from './tiles.js'
 import { Ground, cutToGround, levelLine, LEVEL, FACE_COLOUR } from './drape.js'
 import { segmentGeometry } from './segments.js'
@@ -266,4 +268,19 @@ test('Dashes across a tile border', () => {
   const a = markingGeometry(whole, null, 0.1).ground
   const b = markingGeometry(joined, null, 0.1).ground
   assert.deepEqual(Array.from(b.positions), Array.from(a.positions))
+})
+
+test('the lines of a road stop at the surface of a junction, and go on behind it', () => {
+  const across = [{ cls: PRIMARY, line: [[-100, 0], [0, 0], [100, 0]] }, { cls: TERTIARY, line: [[0, 0], [0, 100]] }]
+  const layer = roads(across)
+  const table = meetingPoints(layer, 0.1)
+  const joints = new Joints(layer, 0.1, withChosen(layer, 0.1, table), STATED)
+  const middle = data => { let n = 0; for (let i = 0; i < data.positions.length; i += 3) if (Math.hypot(data.positions[i], data.positions[i + 2]) < 6) n++; return n }
+  assert.ok(middle(markingGeometry(layer, null, 0.1).ground) > 0)
+  const { ground, counts } = markingGeometry(layer, null, 0.1, null, null, joints)
+  assert.equal(middle(ground), 0)
+  // as many lines as without it, and on both sides
+  assert.equal(counts.lines, markingGeometry(layer, null, 0.1).counts.lines)
+  const xs = Array.from({ length: ground.positions.length / 3 }, (_, k) => ground.positions[3 * k])
+  assert.ok(Math.min(...xs) < -90 && Math.max(...xs) > 90)
 })

@@ -1,0 +1,173 @@
+// Tests of viewer/junctions.js: node --test "viewer/**/*.test.mjs"
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { junctionKey, junctionsOf, laySurface, rampStarts, withStreets } from './junctions.js'
+import { withChosen } from './joints.js'
+import { meetingPoints, tablesOfParts } from './meets.js'
+import { cutPacked, packLayer, unpackLayer } from './prepare.js'
+import { newBuffer, segmentStyle } from './segments.js'
+import { Grow } from './grow.js'
+
+const UNIT = 0.1
+const [PRIMARY, RESIDENTIAL, SERVICE, FOOTWAY] = ['primary', 'residential', 'service', 'footway'].map(name => Array.from({ length: 20 }, (_, code) => code).find(code => segmentStyle(1, code).name === name))
+// every road 10 m wide in two looks, 6 m in the third
+const looks = [5, 5, 3].map(half => ({ half: () => half }))
+
+// lines of points [x, y, z] in metres: { points, code, spans }
+function layerOf (lines) {
+  const layer = { featureCount: lines.length, kind: [], block: [], roles: [], partOffsets: [0], vertexOffsets: [0], x: [], y: [], columns: { class: [], subclass: [], spans: [], zs: [], oneway: [] } }
+  for (const { points, code = RESIDENTIAL, spans = [] } of lines) {
+    layer.kind.push(1)
+    layer.block.push(0)
+    layer.roles.push(0)
+    for (const [x, y] of points) { layer.x.push(Math.round(x * 10)); layer.y.push(Math.round(y * 10)) }
+    layer.vertexOffsets.push(layer.x.length)
+    layer.partOffsets.push(layer.vertexOffsets.length - 1)
+    layer.columns.class.push(code)
+    layer.columns.subclass.push(0)
+    layer.columns.spans.push(spans)
+    layer.columns.zs.push(points.some(p => p[2]) ? points.map(p => Math.round((p[2] ?? 0) * 10)) : [])
+    layer.columns.oneway.push(false)
+  }
+  return layer
+}
+function surfacesOf (lines, counts = {}) {
+  const layer = layerOf(lines)
+  const table = meetingPoints(layer, UNIT)
+  return junctionsOf(layer, UNIT, withStreets(layer, table, UNIT), looks, counts)
+}
+// the way round a surface in a look, as [x, y]
+const roundOf = (surface, look = 0) => Array.from({ length: surface.points[look].length / 4 }, (_, i) => surface.points[look].slice(4 * i, 4 * i + 2))
+const areaOf = ring => ring.reduce((sum, [x, y], i) => { const [u, v] = ring[(i + 1) % ring.length]; return sum + (x * v - u * y) / 2 }, 0)
+const holds = (ring, [x, y]) => ring.reduce((inside, [ax, ay], i) => { const [bx, by] = ring[(i + 1) % ring.length]; return (ay > y) !== (by > y) && x < ax + (y - ay) / (by - ay) * (bx - ax) ? !inside : inside }, false)
+// the fan of triangles from the middle has no face that turns over
+const sound = surface => looks.forEach((_, look) => {
+  const ring = roundOf(surface, look)
+  ring.forEach(([x, y], i) => {
+    const [u, v] = ring[(i + 1) % ring.length]
+    assert.ok((x - surface.x) * (v - surface.y) - (u - surface.x) * (y - surface.y) > -0.05, `look ${look}, corner ${i}`)
+  })
+})
+const way = (angle, long = 60) => { const a = angle * Math.PI / 180; return [long * Math.cos(a), long * Math.sin(a)] }
+const star = angles => angles.map(angle => ({ points: [[0, 0], way(angle)] }))
+
+test('a side street comes into a road in one surface with two rounded corners', () => {
+  const lines = [{ points: [[-60, 0], [0, 0], [60, 0]], code: PRIMARY }, { points: [[0, 0], [0, -60]] }]
+  const [surface, ...rest] = surfacesOf(lines)
+  assert.equal(rest.length, 0)
+  assert.equal(surface.style.name, 'primary')
+  assert.equal(surface.arms.length, 3)
+  sound(surface)
+  const ring = roundOf(surface)
+  // the whole crossing, and beyond its corners no more than the curve
+  for (const p of [[0, 0], [-6, 0], [6, 0], [0, -6], [5.5, -5.5]]) assert.ok(holds(ring, p), `${p}`)
+  for (const p of [[0, 6], [9, -9], [-9, -9], [20, 0], [0, -20]]) assert.ok(!holds(ring, p), `${p}`)
+})
+
+test('crossings of every angle are sound, and the same whatever the order of the lines', () => {
+  for (const angles of [[0, 90, 180, 270], [0, 35, 200], [0, 60, 180, 240], [10, 100, 170, 300], [0, 45, 90, 135, 180, 270]]) {
+    const [surface] = surfacesOf(star(angles))
+    assert.equal(surface.arms.length, angles.length)
+    sound(surface)
+    assert.ok(areaOf(roundOf(surface)) > 80, `${angles}: ${areaOf(roundOf(surface))}`)
+    const [other] = surfacesOf(star([...angles].reverse()))
+    assert.ok(Math.abs(areaOf(roundOf(surface)) - areaOf(roundOf(other))) < 1e-6)
+    // the third look has narrower roads and as many points
+    assert.equal(surface.points[2].length, surface.points[0].length)
+    assert.ok(areaOf(roundOf(surface, 2)) < areaOf(roundOf(surface)))
+  }
+})
+
+test('at a fork the surface is short, so that the lines of the road go on', () => {
+  const [surface] = surfacesOf(star([0, 20, 180]))
+  assert.equal(surface.arms.length, 3)
+  for (const arm of surface.arms) assert.ok(arm.ends[0] < 3, `${arm.ends[0]}`)
+  // of two that part by more it reaches past their corner
+  const [other] = surfacesOf(star([0, 40, 180]))
+  assert.ok(Math.max(...other.arms.map(arm => arm.ends[0])) > 12)
+})
+
+test('two junctions near one another meet, two far apart do not', () => {
+  const pair = apart => {
+    const counts = {}
+    const surfaces = surfacesOf([
+      { points: [[-60, 0], [0, 0], [apart, 0], [apart + 60, 0]], code: PRIMARY },
+      { points: [[0, 0], [0, 60]] },
+      { points: [[apart, 0], [apart, -60]] }
+    ], counts)
+    return [surfaces.sort((p, q) => p.x - q.x).map(s => roundOf(s)), counts]
+  }
+  const [near, counts] = pair(18)
+  assert.deepEqual(counts, { cluster: 2 })
+  // no road is left between them
+  assert.ok(Math.max(...near[0].map(p => p[0])) >= 17.9 && Math.min(...near[1].map(p => p[0])) <= 0.1)
+  const [far, others] = pair(80)
+  assert.deepEqual(others, { plain: 2 })
+  assert.ok(Math.max(...far[0].map(p => p[0])) < 30)
+})
+
+test('drives, walks, bends and what lies off the ground make no junction', () => {
+  assert.equal(surfacesOf([{ points: [[-60, 0], [0, 0], [60, 0]] }, { points: [[0, 0], [0, 60]], code: SERVICE }]).length, 0)
+  assert.equal(surfacesOf([{ points: [[-60, 0], [0, 0], [60, 0]] }, { points: [[0, 0], [0, 60]], code: FOOTWAY }]).length, 0)
+  assert.equal(surfacesOf(star([0, 180])).length, 0)
+  assert.equal(surfacesOf([{ points: [[-60, 0, 6], [0, 0, 6], [60, 0, 6]] }, { points: [[0, 0, 6], [0, 60, 6]] }]).length, 0)
+  assert.equal(surfacesOf([{ points: [[-60, 0], [0, 0], [60, 0]], spans: [2, 1, 0, 2] }, { points: [[0, 0], [0, 60]] }]).length, 0)
+})
+
+test('a ramp that begins at a junction is an arm of it, and its start is drawn over it', () => {
+  const lines = [{ points: [[-60, 0], [0, 0], [60, 0]] }, { points: [[0, 0], [0, 60, 3]] }]
+  const [surface] = surfacesOf(lines)
+  const layer = layerOf(lines)
+  const starts = rampStarts(surface, 0, v => [layer.x[v] * UNIT, layer.y[v] * UNIT], (f, v) => (v === 4 ? 3 : 0))
+  assert.equal(starts.length, 1)
+  const [{ f, corners }] = starts
+  assert.equal(f, 1)
+  assert.equal(corners.length, 4)
+  const [low, high] = [corners[0], corners[2]]
+  assert.ok(low[2] < 0.1 && high[2] > 0.3, `${low[2]} ${high[2]}`)
+  assert.ok(Math.abs(high[2] - 0.05 - 3 * high[1] / 60) < 0.01)
+  // too steep a one is no ramp
+  assert.equal(surfacesOf([lines[0], { points: [[0, 0], [0, 20, 6]] }]).length, 0)
+})
+
+test('a surface lies in the buffer over the roads, and no triangle of it has both sides of a ribbon', () => {
+  const [surface] = surfacesOf(star([0, 90, 180, 270]))
+  const buffer = Object.assign(newBuffer(), { asides: new Grow(Int16Array, 64), pulls: new Grow(Float32Array, 64), cells: new Grow(Uint32Array, 64) })
+  const step = m => Math.round(m * 256)
+  laySurface(buffer, surface, 7, 3, step, { surfaceAt: x => x / 10, groundAt: x => x / 10 + (x > 5 ? 0.4 : 0), margin: 0.1, cellAt: () => 9 })
+  const count = surface.points[0].length / 4
+  assert.equal(buffer.next, 2 * (count + 1))
+  assert.equal(buffer.index.length, 3 * count)
+  const index = buffer.index.take()
+  assert.ok([...index].every(v => v % 2 === 0))
+  // over the ground as drawn everywhere
+  const pulls = buffer.pulls.take()
+  assert.ok([...pulls].every(p => p >= 0.5 - 1e-6))
+  assert.ok(junctionKey({ order: 0 }) > segmentStyle(1, PRIMARY).rank && junctionKey({ order: 0 }) < 1000)
+})
+
+test('a part of the roads draws the surfaces of the whole map, each once', () => {
+  // two avenues of two carriageways each that cross, the four junctions 14 m apart, and streets farther on; the data
+  // ends its lines where streets meet
+  const lines = []
+  const run = (stops, place, code) => { for (let i = 1; i < stops.length; i++) lines.push({ points: [place(stops[i - 1]), place(stops[i])], code }) }
+  for (const at of [0, 14]) {
+    run([-200, ...(at ? [] : [-100]), 0, 14, 90, 200], x => [x, at], PRIMARY)
+    run([-200, 0, 14, 200], y => [at, y], RESIDENTIAL)
+  }
+  lines.push({ points: [[90, 0], [90, -80]] }, { points: [[90, 14], [90, 80]] }, { points: [[-100, 0], [-100, 60]] })
+  const layer = unpackLayer(packLayer({ ...layerOf(lines), code: 2, name: 'segments', added: new Map(), joined: new Map() }))
+  const table = withStreets(layer, withChosen(layer, UNIT, meetingPoints(layer, UNIT)), UNIT)
+  const told = list => list.map(s => [s.x, s.y, ...s.points[0]].map(v => Math.round(100 * v)).join()).sort()
+  const whole = told(junctionsOf(layer, UNIT, table, looks))
+  assert.ok(whole.length >= 7, `${whole.length}`)
+  const packed = packLayer(layer)
+  for (const count of [2, 5]) {
+    const bounds = Array.from({ length: count + 1 }, (_, k) => Math.floor(layer.featureCount * k / count))
+    const parts = tablesOfParts(table, layer, bounds).flatMap(({ list, ...own }, k) => {
+      const part = unpackLayer(cutPacked(packed, bounds[k], bounds[k + 1], list.subarray(bounds[k + 1] - bounds[k])))
+      return junctionsOf(part, UNIT, own, looks)
+    })
+    assert.deepEqual(told(parts), whole, `${count} parts`)
+  }
+})

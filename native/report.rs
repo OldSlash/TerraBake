@@ -244,6 +244,8 @@ pub struct Chunk {
     /// of roads, rail and walks, the metres in the chunk's tiles of the stretches with a level
     /// above 0 and no flag: on the ground, and above it
     pub levels: [[f64; 2]; 3],
+    /// the bridge rows in the chunk's tiles whose lanes are no whole number above 0
+    pub lanes_no_number: usize,
     /// with the road graph: the connectors joined because a line holds them on one vertex
     pub joined: Option<usize>,
 }
@@ -629,6 +631,7 @@ impl Set {
         {
             *sum += m;
         }
+        self.roads.lanes_no_number += chunk.lanes_no_number;
         for seg in chunk.segments {
             let entry = self.inputs[2]
                 .entry(key(&seg.id))
@@ -1064,6 +1067,9 @@ pub struct SegmentFacts {
     pub spans_no_length: usize,
     pub malformed: usize,
     pub rules_no_length: usize,
+    /// the metres on bridges: with a width from lanes, with a stated width that stays, with one
+    /// that lanes replaced, and without known lanes
+    pub bridge_m: [f64; 4],
     pub outside_table: bool,
     pub subclass_from: &'static str,
 }
@@ -1155,6 +1161,8 @@ struct Segments {
     subclass_from: BTreeMap<&'static str, usize>,
     graph: SegmentGraph,
     levels: [[f64; 2]; 3],
+    bridge_m: [Vec<f64>; 4],
+    lanes_no_number: usize,
 }
 impl Segments {
     fn record(&mut self, f: &mut Value, seg: Segment) {
@@ -1175,6 +1183,11 @@ impl Segments {
         self.spans_no_length += facts.spans_no_length;
         self.malformed += facts.malformed;
         self.rules_no_length += facts.rules_no_length;
+        for (sum, &m) in self.bridge_m.iter_mut().zip(&facts.bridge_m) {
+            if m > 0. {
+                sum.push(m);
+            }
+        }
         self.several_parts += usize::from(seg.parts > 1);
         self.outside_table += usize::from(facts.outside_table);
         *self.subclass_from.entry(facts.subclass_from).or_default() += 1;
@@ -1223,6 +1236,17 @@ impl Segments {
         f["spans_dropped"] = json!({"no length": self.spans_no_length, "lost with a part": 0});
         f["rules_not_used"] =
             json!({"malformed": self.malformed, "no length": self.rules_no_length});
+        // named only where the segments lie on bridges or a row's lanes are no number
+        if self.lanes_no_number > 0 || self.bridge_m.iter().any(|m| !m.is_empty()) {
+            let [lanes, kept, replaced, unknown] = self.bridge_m.map(|m| round(fsum(m), 1));
+            f["bridge_road_width_m"] = json!({
+                "from_lanes": lanes,
+                "stated_and_kept": kept,
+                "stated_and_replaced_by_lanes": replaced,
+                "lanes_not_known": unknown,
+            });
+            f["bridge_rows_without_a_number_of_lanes"] = json!(self.lanes_no_number);
+        }
         f["with_several_parts"] = json!(self.several_parts);
         f["class_outside_table"] = json!(self.outside_table);
         f["subclass_from"] = json!(self.subclass_from);

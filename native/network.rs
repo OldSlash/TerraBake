@@ -5,6 +5,7 @@ use settings::Heights;
 use std::cmp::Ordering as Cmp;
 use std::collections::BinaryHeap;
 
+pub mod bridges;
 mod levels;
 
 #[derive(Clone, Copy, Default)]
@@ -107,6 +108,8 @@ pub struct Attributes<'a> {
     pub widths: &'a str,
     pub connectors: &'a str,
     pub access: &'a str,
+    /// the lanes of the bridges it lies on
+    pub lanes: Vec<bridges::Lanes>,
 }
 
 type SpanRule = (i32, i32, f64, f64);
@@ -428,11 +431,19 @@ pub fn parse(
     if link {
         road.subclass = 1;
     }
-    let rules = span_rules(&flags, &levels, &widths);
+    let mut rules = span_rules(&flags, &levels, &widths);
     let raw = dense(raw);
     if raw.len() < 2 {
         return None;
     }
+    // footways, steps, paths and cycleways
+    let class_light = !rail && matches!(c, 11..=13 | 15);
+    let bridge_m = if rail || class_light {
+        [0.; 4]
+    } else {
+        let length = raw.windows(2).map(|w| distance(w[0], w[1])).sum();
+        bridges::widen(&mut rules, &fields.lanes, length, &s.bridges)
+    };
     let mut pts = raw.iter().map(|&p| g.forward(p)).collect::<Vec<_>>();
 
     let (inserted, placed, no_length) = place_spans(&raw, &mut pts, g.unit, rules, &mut road);
@@ -447,6 +458,7 @@ pub fn parse(
         spans_no_length: no_length,
         malformed,
         rules_no_length,
+        bridge_m,
         outside_table: c == 0 && !fields.class.is_empty() && fields.class != class_name,
         subclass_from: if !fields.subclass.is_empty() {
             let known = CLASSES["subclass"]
@@ -473,7 +485,6 @@ pub fn parse(
     let h = &s.heights;
     let edges = road_edges(&road, h, pts.len() - 1);
     let steps = !rail && c == 12;
-    let class_light = !rail && matches!(c, 11..=13 | 15);
     let thickness = if class_light {
         h.light_deck_thickness_m
     } else {
@@ -589,6 +600,8 @@ struct Node {
     /// only walks meet, and nothing below the ground draws them down
     rises: bool,
     peak: f64,
+    /// of a walk with the height of the road whose bridge it lies on, or that goes on from one
+    shared: bool,
 }
 fn pins(lines: &[Segment], nodes: &mut [Node], portal_depth_m: f64) {
     for (j, l) in lines.iter().enumerate() {
@@ -707,8 +720,9 @@ impl Ord for Step {
     }
 }
 /// For every node the highest bound (with `sign` −1 the lowest, negated) and the allowance its
-/// path used of `limit`; a path that starts at or comes to a stretch with only a level has used
-/// at least `toll`.
+/// path used of `limit`; a path that starts at or comes to a stretch with only a level, or once the
+/// decks are settled (not `heavy`) one that starts at a walk on a road's bridge, has used at least
+/// `toll`.
 fn bound(
     nodes: &[Node],
     lines: &[Segment],
@@ -717,7 +731,13 @@ fn bound(
     heavy: bool,
     sign: f64,
 ) -> Vec<(f64, f64)> {
-    let least = |n: &Node| if n.alone { toll } else { 0. };
+    let least = |n: &Node| {
+        if if heavy { n.alone } else { n.shared } {
+            toll
+        } else {
+            0.
+        }
+    };
     let above = |n: &Node, v: f64| n.rises && sign < 0. && v > 0.;
     let mut best = vec![(f64::NEG_INFINITY, 0.); nodes.len()];
     let mut heap = BinaryHeap::new();
@@ -887,6 +907,7 @@ fn clashes(nodes: &[Node], lines: &[Segment], limit: f64) -> usize {
 
 pub fn bake(
     mut lines: Vec<Segment>,
+    bridges: &bridges::Bridges,
     g: &Grid,
     s: &settings::Bake,
     tiles: &mut Tiles,
@@ -904,6 +925,7 @@ pub fn bake(
         stats.joined = s.segments.graph().then_some(0);
         return Ok(());
     }
+    bridges::one_deck(&mut lines, &bridges.outlines, &s.bridges);
     let mut count = connect(&mut lines);
     let held = s.heights.held_m;
     if crossings(&mut lines, count, held, &mut counts, &mut found)? {
@@ -918,12 +940,19 @@ pub fn bake(
     // less, so that with the second bound and the target all lies within twice the reach and
     // `held_m`, and the bounds of all other lines stay as they are.
     let toll = (levels::look(held) - held) * s.heights.lowest_grade();
-    let clash = clashes(&nodes, &lines, limit);
+    // The same for a walk on the bridge of a road, whose height is the road's.
+    let toll_shared = bridges::LOOK_M * s.heights.lowest_grade();
+    let mut shared = bridges::Shared::new();
+    let mut clash = 0;
     for heavy in [true, false] {
+        if !heavy {
+            shared = bridges::share(&mut lines, &mut nodes, &bridges.outlines, &s.bridges);
+            clash = clashes(&nodes, &lines, limit);
+        }
         if heavy && !nodes.iter().any(|n| n.deck) {
             continue;
         }
-        let toll = if heavy { toll } else { 0. };
+        let toll = if heavy { toll } else { toll_shared };
         let lo = bound(&nodes, &lines, limit, toll, heavy, 1.);
         let hi = bound(&nodes, &lines, limit, toll, heavy, -1.);
         for (i, n) in nodes.iter_mut().enumerate() {
@@ -984,7 +1013,8 @@ pub fn bake(
     // every line's heights with the ends of its ramps inserted
     let profiles: Vec<(Vec<P>, Vec<f64>, Vec<usize>)> = lines
         .iter()
-        .map(|l| {
+        .enumerate()
+        .map(|(k, l)| {
             let mut z = vec![];
             for (i, &id) in l.ids.iter().enumerate() {
                 let n = &nodes[id];
@@ -1008,7 +1038,14 @@ pub fn bake(
                 let d = at[i + 1] - at[i];
                 let left = (z[i] - e.target).abs() / l.grade;
                 let right = (z[i + 1] - e.target).abs() / l.grade;
-                if moving && e.cat != TUNNEL && left + right < d - 0.05 {
+                if let Some(points) = shared.get(&(k, i)) {
+                    for &(x, h) in points {
+                        if x > 0.05 && d - x > 0.05 {
+                            pts.push(lerp(a, b, x / d));
+                            heights.push(h);
+                        }
+                    }
+                } else if moving && e.cat != TUNNEL && left + right < d - 0.05 {
                     // Knees at distances along the line rounded to six decimals.
                     for x in [at[i] + left, at[i + 1] - right].map(round6) {
                         if x - at[i] > 0.05 && at[i + 1] - x > 0.05 {
@@ -1287,6 +1324,12 @@ fn crossings(
             equal += 1;
         }
     }
+    // before a line gets vertices its nodes do not know
+    let over = meetings.iter().map(|m| m.upper).collect();
+    let lowered = bridges::lower_what_only_joins(lines, nodes, &over);
+    if lowered > 0 {
+        counts.insert("stretches whose level only orders the drawing", lowered);
+    }
     // what a level alone comes to; from here on a stretch on the ground is ground
     let (parted, flat) = levels::settle(lines, nodes, &mut meetings, &mut level, held_m);
     for mut m in level {
@@ -1462,6 +1505,7 @@ mod tests {
             widths: of("widths"),
             connectors: of("connectors"),
             access: of("access"),
+            lanes: vec![],
         };
         let line = [0., 50., 100.].map(|x| g.inverse([x, 0.]));
         let l = parse(Row::default(), &line, &g, &s, &fields).context("no segment")?;

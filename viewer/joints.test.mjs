@@ -228,7 +228,7 @@ test('the end of a strip is right for every look, on terrain and off it', () => 
     { points: [[80, 160], [120, 190]], kind: 2, code: 1 }
   ])
   const fitted = fitRoads(layer, UNIT)
-  const own = { natural: ribbonLook(false).half, model: style => modelRoadWidth(style, false), unfitted: { ...fitted.unfitted, layer: fitted }, unit: UNIT }
+  const own = { natural: ribbonLook(false).half, model: style => modelRoadWidth(style, false) }
   const joints = new Joints(fitted, UNIT, withAdded(meetingPoints(layer, UNIT), fitted), looksOf(own), { only: 'lying' })
   const ground = new Ground({ header: { cell_m: 20, height_unit_m: 0.1, first_point: [0, 0] }, pointsX: 11, pointsY: 11, heights: Int32Array.from({ length: 121 }, (_, k) => 8 * (k % 11) + 5 * Math.floor(k / 11)) }, 20)
   for (const terrain of [false, true]) {
@@ -778,8 +778,7 @@ test('no parapet is open beside a deck that does not reach there', () => {
   // the third comes in from ahead, almost straight on: its outer edge would meet the first one's only far behind the point
   const deck = (points, width) => bridge(points, { code: 1, spans: [BRIDGE, 0, 0, 1, ...wide(width)] })
   const layer = layerOf([deck([[-53, -84.8], [0, 0]], 10), deck([[0, 0], [55.9, 82.9]], 16), deck([[78.8, 61.6], [0, 0]], 10.6)])
-  // its end stands four metres aside, as the natural look moves the lines of bridges
-  const joints = new Joints(layer, UNIT, meetingPoints(layer, UNIT), [{ ...STATED[0], at: v => (v === 5 ? [2.5, -3.2] : null) }])
+  const joints = new Joints(layer, UNIT, meetingPoints(layer, UNIT), STATED)
   const { left, right } = joints.mouths(0, 0, 1)
   const back = Math.max(0, ...[...left, ...right].map(([from, to]) => to - from))
   const { positions: P, colours: C } = segmentPart(layer, [2], UNIT, { only: 'standing', joints, colour: () => [1, 0, 0], body: () => [2, 0, 0] }).bodies
@@ -870,10 +869,10 @@ test('decks are not joined where that would break an outer edge as it is drawn',
   const k = new Joints(layer, UNIT, table, STATED).pointAt(1)
   assert.deepEqual([table.joined[k], Array.from(table.raised)], [1, [k]])
   assert.equal(withoutBreaks(layer, UNIT, table, STATED).joined[k], 1)
-  // a look that moves the end of the third: its edge has left the first one's far behind the point
-  const moved = withoutBreaks(layer, UNIT, table, [{ ...STATED[0], at: v => (v === 5 ? [2.5, -3.2] : null) }])
-  assert.deepEqual([moved.joined[k], moved.raised.length, table.joined[k]], [0, 0, 1])
-  for (let f = 0; f < 3; f++) asBefore(layer, f, moved)
+  // a look that draws the first narrow and the third wide: their edges have left one another far behind the point
+  const other = withoutBreaks(layer, UNIT, table, [STATED[0], { half: (style, state, oneway, f) => [3, 5, 7][f] }])
+  assert.deepEqual([other.joined[k], other.raised.length, table.joined[k]], [0, 0, 1])
+  for (let f = 0; f < 3; f++) asBefore(layer, f, other)
 })
 
 test('no line climbs more than a little to be joined, and no walk is drawn up into a roadway', () => {
@@ -904,7 +903,7 @@ test('a road on terrain is as wide as ever between a hairpin and an end that is 
   const layer = layerOf([{ points: [[100, 60], [20, 60], [100, 72]], code: RESIDENTIAL }, { points: [[100, 72], [140, 90]], code: RESIDENTIAL }])
   const ground = new Ground({ header: { cell_m: 20, height_unit_m: 0.1, first_point: [0, 0] }, pointsX: 11, pointsY: 11, heights: Int32Array.from({ length: 121 }, (_, k) => 30 * (k % 2) + 5 * Math.floor(k / 11)) }, 20)
   const fitted = fitRoads(layer, UNIT)
-  const own = { natural: ribbonLook(false).half, model: style => modelRoadWidth(style, false), unfitted: { ...fitted.unfitted, layer: fitted }, unit: UNIT }
+  const own = { natural: ribbonLook(false).half, model: style => modelRoadWidth(style, false) }
   const partOf = joints => segmentPart(fitted, all(fitted), UNIT, { only: 'lying', joints, kind: () => 1, faceKind: 2, widths: widthsOf({ ...own, flat: false }), level: { line: (xs, ys, half, rests) => levelLine(xs, ys, ground, half, rests), groundAt: (x, y) => ground.heightAt(x, y), face: 99, faceColour: [2, 0, 0] } }).level
   const [joined, alone] = [partOf(new Joints(fitted, UNIT, withAdded(meetingPoints(layer, UNIT), fitted), looksOf(own), { only: 'lying' })), partOf(null)].map(part => triangles(part, 1, 0, part.asides))
   for (const [x, y] of about(66, 67, 28)) if (x < 92 && [-0.2, 0.2].every(by => covers(alone, x, y + by))) assert.ok(covers(joined, x, y) > 0, `${x.toFixed(1)}, ${y.toFixed(1)}`)
@@ -991,7 +990,7 @@ test('a line that rises from the ground covers an end there only as far as it li
   // a lane that ends at a flat angle on a road: along one that lies on the ground it is cut far along, along a ramp only near its foot
   const cutBeside = rise => {
     const layer = layerOf([{ points: [[-40, 0], [0, 0], [3, 0], [90, 0, rise]], spans: wide(14, 3) }, { points: [[0, 0], [60, 14]], spans: wide(5) }])
-    const looks = [STATED[0], STATED[0], { ...STATED[0], own: () => false, at: () => null }]
+    const looks = [STATED[0], STATED[0], STATED[0]]
     const [numbers, joints] = [new GroundCuts(new Joints(layer, UNIT, chosenOf(layer), looks, { only: 'lying' })), new Joints(layer, UNIT, chosenOf(layer), looks, { only: 'lying' })]
     const [one, other] = [numbers.cut(4, 1), joints.cut(4, 1)]
     assert.ok(Math.abs((one?.clear ?? 0) - (other?.clear ?? 0)) < 0.01, `${one?.clear} and ${other?.clear}`)
@@ -1077,7 +1076,7 @@ function town (seed) {
   }
   const given = layerOf(lines)
   const layer = fitRoads(given, UNIT)
-  const looks = looksOf({ natural: ribbonLook(false).half, model: style => modelRoadWidth(style, false), unfitted: { ...layer.unfitted, layer }, unit: UNIT })
+  const looks = looksOf({ natural: ribbonLook(false).half, model: style => modelRoadWidth(style, false) })
   return { layer, looks, table: withoutBreaks(layer, UNIT, withAdded(chosenOf(given), layer), looks.slice(0, 2)) }
 }
 // a cut as plain numbers, a few digits short of what the machine has
@@ -1119,7 +1118,7 @@ test('a part of a layer has the cuts of the whole, and holds no more than the li
     assert.deepEqual([...list.subarray(0, to - from)], Array.from({ length: to - from }, (_, n) => from + n))
     const part = unpackLayer(cutPacked(packed, from, to, list.subarray(to - from)))
     assert.equal(part.featureCount, list.length)
-    const looksHere = looksOf({ natural: ribbonLook(false).half, model: style => modelRoadWidth(style, false), unfitted: { ...part.unfitted, layer: part }, unit: UNIT })
+    const looksHere = looksOf({ natural: ribbonLook(false).half, model: style => modelRoadWidth(style, false) })
     for (const only of ['lying', 'standing']) {
       const n = only === 'lying' ? 3 : 2
       const [here, whole] = [new Joints(part, UNIT, own, looksHere.slice(0, n), { only }), new Joints(layer, UNIT, table, looks.slice(0, n), { only })]

@@ -2136,6 +2136,13 @@
             "inserted": 0,
             "on_vertex": 0
           },
+          "bridge_road_width_m": {
+            "from_lanes": 0.0,
+            "lanes_not_known": 600.0,
+            "stated_and_kept": 0.0,
+            "stated_and_replaced_by_lanes": 0.0
+          },
+          "bridge_rows_without_a_number_of_lanes": 0,
           "by_kind_and_class": {
             "rail": {},
             "road": {

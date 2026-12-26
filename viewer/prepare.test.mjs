@@ -531,3 +531,15 @@ test('what is laid aside is given back but for what another map of the same file
     delete globalThis.Worker
   }
 })
+
+test('what the scene asks for by name when the markings are on is there in every look', async () => {
+  const buffer = golden('full')
+  const held = new Pool({ here: true }).open(taskOf(buffer, 1), { 'city:0': buffer })
+  const scene = readFileSync(new URL('scene.js', import.meta.url), 'utf8')
+  const asked = [...scene.matchAll(/get\('([^']*markings)'\)/g)].map(found => found[1])
+  assert.ok(asked.length > 0)
+  for (const style of [null, 'natural', 'model']) {
+    const names = lookNeeds(held.plan, { style, markings: true })
+    for (const name of asked) assert.ok(names.includes(name), `${name} in ${style}`)
+  }
+})

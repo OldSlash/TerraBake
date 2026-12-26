@@ -27,6 +27,7 @@ pub struct Bake {
     pub segments: Segments,
     pub green: Green,
     pub heights: Heights,
+    pub bridges: Bridges,
     pub walls: Walls,
     pub infrastructure: Infrastructure,
     pub tool: Tool,
@@ -128,6 +129,16 @@ pub struct Heights {
     pub grade_steps: f64,
     pub held_m: f64,
     pub reach_m: f64,
+}
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bridges {
+    pub lane_m: f64,
+    pub shoulder_m: f64,
+    pub widest_lane_m: f64,
+    pub gap_m: f64,
+    pub turn_deg: f64,
+    pub beside: f64,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -294,6 +305,7 @@ pub fn bake(file: Value) -> Result<Bake> {
         segments: table("segments", d, f, m)?,
         green: table("green", d, f, m)?,
         heights: table("heights", d, f, m)?,
+        bridges: table("bridges", d, f, m)?,
         walls: table("walls", d, f, m)?,
         infrastructure: table("infrastructure", d, f, m)?,
         tool: table("tool", d, f, m)?,
@@ -384,6 +396,16 @@ impl Bake {
         for (key, value) in numbers(&self.tolerance_m) {
             let key = format!("tolerance_m.{key}");
             ensure!(value >= 0., bad(&key, "negative tolerance"));
+        }
+        for (key, value) in numbers(&self.bridges) {
+            let ok = match key.as_str() {
+                "shoulder_m" | "gap_m" => value >= 0.,
+                "turn_deg" => value > 0. && value <= 45.,
+                "beside" => value > 0. && value <= 1.,
+                _ => value > 0.,
+            };
+            let key = format!("bridges.{key}");
+            ensure!(ok, bad(&key, &format!("invalid {key}")));
         }
         for (key, value) in numbers(&self.walls) {
             let least = key == "tolerance_m" && value == 0.;

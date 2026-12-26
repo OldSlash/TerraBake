@@ -1,38 +1,25 @@
 // The roads and rails on the ground as one geometry for all the looks. The looks draw the same
-// lines and differ in how wide: the plain one by what the file states, the others by the room a
-// road has beside its neighbours (road-room.js), with a wider bed under the rails. A vertex
+// lines, as wide as each has room beside its neighbours (road-room.js), and differ in how wide they
+// have a class, with a wider bed under the rails in two of them. A vertex
 // stands where the natural look has it and carries how far the other two have it from there; the
 // vertex shader moves it (paints.js `painted`). A face under an edge that lies elsewhere in
 // another look is there once for each, and drawn by the looks it names.
 
 import { free } from './free.js'
-import { Recent } from './grow.js'
-import { edgeStates, halfWidth, mitersInto, newMiters } from './segments.js'
+import { halfWidth, mitersInto, newMiters } from './segments.js'
 
 /** The looks by their bit in a vertex's second byte: 1, 2, 4. */
 export const LOOKS = ['natural', 'model', 'plain']
 const ALL = 7
-/** The bits of the two that draw the fitted roads. */
+/** The bits of the two that share their bridges. */
 export const FITTED = 3
 /** Metres in a step of the two ways a vertex carries, east and scene z. */
 export const ASIDE_M = 1 / 256
 const step = m => Math.max(-32767, Math.min(32767, Math.round(m / ASIDE_M)))
-
-/** What the plain look has of a feature that road-room.js changed: its edges as they were, or null. */
-export function edgesBefore (unfitted) {
-  const known = new Recent()
-  return f => {
-    const spans = unfitted.spans.get(f)
-    if (!spans) return null
-    let was = known.get(f)
-    if (!was) known.set(f, was = edgeStates(unfitted.layer, f, spans, null))
-    return was
-  }
-}
+export { step as asideStep }
 
 /** The looks as joints.js takes them, with the same arguments. */
-export function looksOf ({ natural, model, unfitted, unit }) {
-  const before = edgesBefore(unfitted)
+export function looksOf ({ natural, model }) {
   const wide = new WeakMap() // the styles of the model look by those of the classes
   const styled = style => {
     let own = wide.get(style)
@@ -42,63 +29,33 @@ export function looksOf ({ natural, model, unfitted, unit }) {
   return [
     { half: (style, state, oneway) => natural(style, halfWidth(style, state, oneway)) },
     { half: (style, state, oneway) => halfWidth(styled(style), state, oneway) },
-    { half: (style, state, oneway, f, e) => halfWidth(style, before(f)?.[e] ?? state, oneway), at: v => unfitted.at.get(v)?.map(c => c * unit), own: f => unfitted.spans.has(f) }
+    { half: (style, state, oneway) => halfWidth(style, state, oneway) }
   ]
 }
 
 /**
- * How wide and where every look has a stretch: a function of { f, style, oneway, edges, heights,
- * first, v0, from, to, end } (segments.js `segmentPart`: the vertices `from` to `to`, both
- * included, of a part of `end` vertices whose first is `first` of the feature's) giving three
- * lines { half, shift, before, after } in the order of LOOKS, the same object where they are the
- * same. `natural` and `model` take a style and a half width or a style and give the look's half
- * width or width; `unfitted`: what road-room.js changed, for the plain look; `flat`: a map without
- * a ground.
+ * How wide every look has a stretch: a function of { style, oneway, edges, first, v0, from, to, end }
+ * (segments.js `segmentPart`: the vertices `from` to `to`, both included, of a part of `end` vertices
+ * whose first is `first` of the feature's) giving three lines { half, before, after } in the order of
+ * LOOKS, the same object where they are the same. `natural` and `model` take a style and a half width
+ * or a style and give the look's half width or width; `layer` and `unit`: of a map without a ground,
+ * whose ribbons turn at the ends of a stretch as if they went on.
  */
-export function widthsOf ({ natural, model, unfitted, unit, flat = false }) {
-  const before = edgesBefore(unfitted)
+export function widthsOf ({ natural, model, layer = null, unit = 1 }) {
   const wide = new WeakMap() // the styles of the model look by those of the classes
   const styled = style => {
     let own = wide.get(style)
     if (!own) wide.set(style, own = { ...style, width: model(style) })
     return own
   }
-  return ({ f, style, oneway, edges, heights, first, v0, from, to, end }) => {
-    const was = before(f)
+  const next = (goes, v) => (layer && goes ? [layer.x[v] * unit, layer.y[v] * unit] : null)
+  return ({ style, oneway, edges, first, v0, from, to, end }) => {
     const state = edges[from]
-    if (!was && !flat) {
-      // as most are: one line, as wide as each look has it
-      const stated = halfWidth(style, state, oneway)
-      const own = { half: natural(style, stated), shift: null, before: null, after: null }
-      const half = halfWidth(styled(style), state, oneway)
-      const other = Math.abs(half - own.half) < ASIDE_M ? own : { half, shift: null, before: null, after: null }
-      const plain = Math.abs(own.half - stated) < ASIDE_M ? own : Math.abs(other.half - stated) < ASIDE_M ? other : { half: stated, shift: null, before: null, after: null }
-      return [own, other, plain]
+    const stated = halfWidth(style, state, oneway)
+    const lines = []
+    for (const half of [natural(style, stated), halfWidth(styled(style), state, oneway), stated]) {
+      lines.push(lines.find(line => Math.abs(line.half - half) < ASIDE_M) ?? { half, before: next(from > first, v0 + from - 1), after: next(to < end - 1, v0 + to + 1) })
     }
-    // a flat map's ribbons turn at the ends of a stretch as if they went on
-    const { x, y } = unfitted.layer
-    const next = (goes, v) => (flat && goes ? [x[v0 + v] * unit, y[v0 + v] * unit] : null)
-    const line = half => ({ half, shift: null, before: next(from > first, from - 1), after: next(to < end - 1, to + 1) })
-    const own = line(natural(style, halfWidth(style, state, oneway)))
-    const other = halfWidth(styled(style), state, oneway)
-    const lines = [own, Math.abs(other - own.half) < ASIDE_M ? own : line(other)]
-    const plain = line(halfWidth(style, was ? was[from] : state, oneway))
-    if (was) {
-      // where the plain look goes on past an end with the same width, it turns there as it did
-      const same = e => ['tunnel', 'bridge', 'enclosed', 'width', 'order'].every(key => was[e][key] === was[from][key])
-      const at = v => (unfitted.at.get(v0 + v) ?? [x[v0 + v], y[v0 + v]]).map(c => c * unit)
-      const lies = e => !heights[e] && !heights[e + 1]
-      if (from > first && (flat || (same(from - 1) && lies(from - 1)))) plain.before = at(from - 1)
-      if (to < end - 1 && (flat || (same(to) && lies(to)))) plain.after = at(to + 1)
-      for (let v = from; v <= to; v++) {
-        const place = unfitted.at.get(v0 + v)
-        if (!place) continue
-        plain.shift ??= Array.from({ length: to - from + 1 }, () => [0, 0])
-        plain.shift[v - from] = [(place[0] - x[v0 + v]) * unit, (place[1] - y[v0 + v]) * unit]
-      }
-    }
-    const like = lines.find(l => Math.abs(l.half - plain.half) < ASIDE_M)
-    lines.push(like && !plain.shift && (!was || flat || (!plain.before && !plain.after)) ? like : plain)
     return lines
   }
 }

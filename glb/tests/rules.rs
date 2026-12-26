@@ -135,14 +135,9 @@ fn ours() -> Map<String, Value> {
             rules::PORTAL
         ]),
     );
-    let across = |half: f64| (rules::PIER_ACROSS_OF_HALF * half).max(rules::PIER_ACROSS_MIN_M);
     put(
-        "pier of a narrow road, a wide one, a wide rail",
-        json!([
-            [rules::PIER_ALONG_ROAD_M, across(1.)],
-            [rules::PIER_ALONG_ROAD_M, across(10.)],
-            [rules::PIER_ALONG_RAIL_M, across(10.)]
-        ]),
+        "pier of a road and of rails along the deck",
+        json!([rules::PIER_ALONG_ROAD_M, rules::PIER_ALONG_RAIL_M]),
     );
     assert_eq!(rules::PIER_COLOUR, [rules::PIER_COLOUR[0]; 3]);
     put("colour of a pier", json!(rules::PIER_COLOUR[0]));

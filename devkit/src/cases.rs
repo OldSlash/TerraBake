@@ -718,6 +718,128 @@ fn levels_alone() -> Def {
     paired("levels", rows(vec![("segment", segments)]), vec![], "")
 }
 
+/// Bridges as the data give them: a road of five lanes with its walks, whose infrastructure row
+/// names the record of the stretch on the bridge, in an outline; stairs drawn a level over it; a
+/// street that states the width of the whole street; and a row whose lanes are no number.
+fn bridges() -> Def {
+    let p = Place::new(TOKYO);
+    let on = |record: &str, from: f64, to: f64| {
+        let mut entry = src(record)[0].clone();
+        entry["between"] = json!([from, to]);
+        entry
+    };
+    let bridge = |f: Feature, v: i64| {
+        f.with("road_flags", flags(&["is_bridge"], None))
+            .with("level_rules", level(v))
+    };
+    let deck = p.line(&[
+        (-400.0, 0.0),
+        (-150.0, 0.0),
+        (0.0, 0.0),
+        (150.0, 0.0),
+        (400.0, 0.0),
+    ]);
+    let middle = Some([0.3125, 0.6875]);
+    let segments = vec![
+        road("s-deck", deck, "primary", &[("w", 0.3125), ("e", 0.6875)])
+            .with("road_flags", flags(&["is_bridge"], middle))
+            .with("level_rules", json!([{"value": 1, "between": middle}]))
+            .with(
+                "sources",
+                json!([
+                    on("w1@1", 0.0, 0.3125),
+                    on("w2@1", 0.3125, 0.6875),
+                    on("w1@1", 0.6875, 1.0)
+                ]),
+            ),
+        bridge(
+            road(
+                "s-walk",
+                p.line(&[(-149.0, 12.0), (0.0, 12.0), (149.0, 12.0)]),
+                "footway",
+                &[("top", 0.5)],
+            ),
+            1,
+        ),
+        bridge(
+            road(
+                "s-stairs",
+                p.line(&[(0.0, 12.0), (0.0, 20.0)]),
+                "steps",
+                &[("top", 0.0), ("foot", 1.0)],
+            ),
+            2,
+        ),
+        road(
+            "s-path",
+            p.line(&[(-90.0, 20.0), (0.0, 20.0), (90.0, 20.0)]),
+            "footway",
+            &[("foot", 0.5)],
+        ),
+        // streets at both ends of the bridge, to which it comes down
+        road(
+            "s-west",
+            p.line(&[(-150.0, -100.0), (-150.0, 0.0), (-150.0, 100.0)]),
+            "residential",
+            &[("w", 0.5)],
+        ),
+        road(
+            "s-east",
+            p.line(&[(150.0, -100.0), (150.0, 0.0), (150.0, 100.0)]),
+            "residential",
+            &[("e", 0.5)],
+        ),
+        // two lanes, and the 30.5 m from house to house
+        bridge(
+            road(
+                "s-street",
+                p.line(&[(-400.0, 400.0), (400.0, 400.0)]),
+                "primary",
+                &[],
+            ),
+            1,
+        )
+        .with("width_rules", json!([{"value": 30.5, "between": null}])),
+        bridge(
+            road(
+                "s-odd",
+                p.line(&[(-400.0, 700.0), (400.0, 700.0)]),
+                "primary",
+                &[],
+            ),
+            1,
+        ),
+    ];
+    let row = |id: &str, record: &str, line: &[(f64, f64)], lanes: &str| {
+        let tags = json!({"bridge": "yes", "highway": "primary", "lanes": lanes});
+        feature(
+            id,
+            p.line(line),
+            json!({"subtype": "bridge", "class": "bridge", "sources": src(record), "source_tags": tags}),
+        )
+    };
+    let infrastructure = vec![
+        row("i-deck", "w2@1", &[(-150.0, 0.0), (150.0, 0.0)], "5"),
+        row(
+            "i-street",
+            "s-street",
+            &[(-400.0, 400.0), (400.0, 400.0)],
+            "2",
+        ),
+        row("i-odd", "s-odd", &[(-400.0, 700.0), (400.0, 700.0)], "2;3"),
+        feature(
+            "i-outline",
+            p.rect(-152.0, -14.0, 152.0, 15.0),
+            json!({"subtype": "bridge", "class": "bridge", "sources": src("i-outline")}),
+        ),
+    ];
+    let r = rows(vec![
+        ("segment", segments),
+        ("infrastructure", infrastructure),
+    ]);
+    paired("bridges", r, vec![], "")
+}
+
 fn small_loop() -> Def {
     let p = Place::new(TOKYO);
     let ring = [
@@ -1544,6 +1666,7 @@ pub fn all() -> Result<Vec<Def>> {
         links(),
         long_hump(),
         levels_alone(),
+        bridges(),
         small_loop(),
         crossing_markings(),
         first_dataset(),

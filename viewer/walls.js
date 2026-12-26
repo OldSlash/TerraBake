@@ -6,6 +6,7 @@
 // they are tested under Node.
 
 import { CONCRETE, lineRibbon, miters, newBuffer, pack, vertex } from './segments.js'
+import { Buckets } from './grow.js'
 import { WALL_KINDS } from './reader.js'
 
 export const STONE = [168, 160, 144]
@@ -64,6 +65,60 @@ function body (buffer, xs, ys, half, height, colour, ends = [true, true]) {
     const d = vertex(buffer, right[i][0], height, -right[i][1], colour)
     quad(buffer, a, b, c, d)
   }
+}
+
+/**
+ * The walls that are the parapet of a bridge, which its deck has already: they run along a deck, at its edge or on it,
+ * over most of their length, and over water, where no wall stands on the ground. `decks`: the edges of the decks,
+ * [x1, y1, x2, y2, half width] one after another in the layer's units (segments.js `ribbonNumbers`); `isWet` (x, y in
+ * metres).
+ */
+export function parapetWalls (layer, unit, decks, isWet) {
+  const out = new Set()
+  const cell = 50 / unit
+  const beside = 1.5 / unit
+  const grid = new Buckets(take => {
+    for (let k = 0; k < decks.length; k += 5) {
+      const more = decks[k + 4] + beside
+      const gx1 = Math.floor((Math.max(decks[k], decks[k + 2]) + more) / cell)
+      const gy0 = Math.floor((Math.min(decks[k + 1], decks[k + 3]) - more) / cell)
+      const gy1 = Math.floor((Math.max(decks[k + 1], decks[k + 3]) + more) / cell)
+      for (let gx = Math.floor((Math.min(decks[k], decks[k + 2]) - more) / cell); gx <= gx1; gx++) for (let gy = gy0; gy <= gy1; gy++) take(gx * 1000003 + gy, k)
+    }
+  })
+  const along = (x, y, dx, dy) => {
+    if (!grid.at(Math.floor(x / cell) * 1000003 + Math.floor(y / cell))) return false
+    for (let i = grid.from; i < grid.to; i++) {
+      const k = grid.values[i]
+      const [ex, ey] = [decks[k + 2] - decks[k], decks[k + 3] - decks[k + 1]]
+      const long = Math.hypot(ex, ey)
+      const s = ((x - decks[k]) * ex + (y - decks[k + 1]) * ey) / (long || 1)
+      if (Math.abs(ex * dx + ey * dy) > 0.97 * long && s >= -beside && s <= long + beside && Math.abs((x - decks[k]) * ey - (y - decks[k + 1]) * ex) < (decks[k + 4] + beside) * long) return true
+    }
+    return false
+  }
+  for (let f = 0; f < layer.featureCount; f++) {
+    if (isCliff(layer, f)) continue
+    let [whole, on, wet] = [0, 0, 0]
+    for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
+      for (let v = layer.vertexOffsets[p]; v + 1 < layer.vertexOffsets[p + 1]; v++) {
+        const [dx, dy] = [layer.x[v + 1] - layer.x[v], layer.y[v + 1] - layer.y[v]]
+        const long = Math.hypot(dx, dy)
+        if (!long) continue
+        const n = Math.max(1, Math.round(long * unit / 4))
+        for (let i = 0; i < n; i++) {
+          const t = (i + 0.5) / n
+          const [x, y] = [layer.x[v] + t * dx, layer.y[v] + t * dy]
+          whole += long / n
+          if (!along(x, y, dx / long, dy / long)) continue
+          on += long / n
+          if (isWet(x * unit, y * unit)) wet += long / n
+        }
+      }
+    }
+    if (on > 0.7 * whole && wet * unit > 4) out.add(f)
+  }
+  return out
 }
 
 const isCliff = (layer, f) => WALL_KINDS[layer.kind[f]] === 'cliff'

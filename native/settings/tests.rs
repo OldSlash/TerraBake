@@ -65,6 +65,13 @@ grade_light = 1
 grade_steps = 0.6
 held_m = 0
 reach_m = 2000
+[bridges]
+lane_m = 3
+shoulder_m = 0
+widest_lane_m = 6
+gap_m = 4
+turn_deg = 15
+beside = 0.5
 [walls]
 tolerance_m = 0
 wall_m = 3
@@ -419,6 +426,9 @@ fn bake_settings_refused_with_their_message() {
                 set(json!(-1)),
                 "invalid height setting held_m",
             ),
+            ("bridges.lane_m", set(json!(0)), "invalid bridges.lane_m"),
+            ("bridges.gap_m", set(json!(-1)), "invalid bridges.gap_m"),
+            ("bridges.beside", set(json!(1.1)), "invalid bridges.beside"),
             (
                 "walls.tolerance_m",
                 set(json!(-1)),

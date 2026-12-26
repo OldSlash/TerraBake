@@ -72,11 +72,10 @@ for (const [kind, group, classes] of [[1, 'road', reader.ROAD_CLASSES], [2, 'rai
     out[`${group} ${code}`] = [classes[code], name, width, colour, rank, light, segments.bridgeTint(colour)]
   })
 }
-// the piers under a deck along x of a half width, and their size
-const pier = (half, rail) => {
+// how far a pier reaches along a deck along x
+const pier = rail => {
   const points = [0, 30].map(x => ({ x, y: 20 }))
-  const [{ along, across }] = segments.placePiers([{ points, xs: [0, 30], ys: [0, 0], deckThickness: 1, half, cls: 0, spacing: 10, rail }], [], 1)
-  return [along, across]
+  return segments.placePiers([{ points, xs: [0, 30], ys: [0, 0], deckThickness: 1, half: 5, cls: 0, spacing: 10, rail }], [], 1)[0].along
 }
 Object.assign(out, {
   'limit of a mitre': segments.MITER_LIMIT,
@@ -85,7 +84,7 @@ Object.assign(out, {
   'spacing of piers: road, rail, light': [segments.PIER_SPACING_M.road, segments.PIER_SPACING_M.rail, segments.PIER_SPACING_M.light],
   'thickness of decks': [segments.DECK_THICKNESS_M, segments.LIGHT_DECK_THICKNESS_M],
   'concrete, parapet, trench, portal': [segments.CONCRETE, segments.PARAPET, segments.TRENCH, segments.PORTAL],
-  'pier of a narrow road, a wide one, a wide rail': [pier(1, false), pier(10, false), pier(10, true)],
+  'pier of a road and of rails along the deck': [pier(false), pier(true)],
   // the page's own module needs a page: what it says of the piers is read from its text
   'colour of a pier': Math.round(Number(/const concrete = .* : \[([\d.]+), \1, \1\]/.exec(readFileSync(join(folder, 'scene.js'), 'utf8'))?.[1]))
 })

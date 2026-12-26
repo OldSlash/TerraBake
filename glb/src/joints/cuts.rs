@@ -127,10 +127,9 @@ impl Joints<'_> {
         }
         for n in 1..self.looks.len() {
             let look = self.looks[n];
-            let other = arms.iter().any(|arm| {
-                look.own(self.net, arm.line)
-                    || (look.half(self.net, arm.line, arm.edge) - arm.half).abs() > 1e-6
-            });
+            let other = arms
+                .iter()
+                .any(|arm| (look.half(self.net, arm.line, arm.edge) - arm.half).abs() > 1e-6);
             if other {
                 out.of[n] = out.own.len();
                 out.own.push(of(self, look)?);
@@ -146,8 +145,8 @@ impl Joints<'_> {
         let light = |arm: &Arm| net.lines[arm.line].way.light;
         let flares = light(a) == light(b) && (a.half - b.half).abs() <= DROP_M;
         let turns = self.each_look(&[a, b], |own, look| {
-            let (p, from, _) = own.heading(a, look);
-            let (q, to, _) = own.heading(b, look);
+            let (p, from, _) = own.heading(a);
+            let (q, to, _) = own.heading(b);
             let at = [(p[0] + q[0]) / 2., (p[1] + q[1]) / 2.];
             let from = from.map(|v| -v);
             let half = [a, b].map(|arm| look.half(net, arm.line, arm.edge));
@@ -231,7 +230,7 @@ impl Joints<'_> {
                 0.
             };
             if clear > arm.long && arm.mode == Mode::Ground {
-                let way = self.walk(arm, self.looks[0], clear);
+                let way = self.walk(arm, clear);
                 let least = if slant {
                     clear.min(farthest + GUARD_M)
                 } else {
@@ -275,8 +274,9 @@ impl Joints<'_> {
         let mut out = vec![];
         for n in 1..way.len().saturating_sub(1) {
             let (before, after) = (way[n - 1].edge, way[n].edge);
-            let alike = !look.own(net, arm.line) && net.edges[before] == net.edges[after];
-            if before == after || alike || net.edges[before].bridge != net.edges[after].bridge {
+            if net.edges[before] == net.edges[after]
+                || net.edges[before].bridge != net.edges[after].bridge
+            {
                 continue;
             }
             let more = half(&look, before) - half(&look, after);
@@ -394,11 +394,10 @@ impl Joints<'_> {
         high: bool,
         out: &mut Vec<Quad>,
     ) {
-        let first = self.looks[0];
-        let mut way = self.walk(arm, first, reach);
+        let mut way = self.walk(arm, reach);
         let sure = self.sure(arm, &way, reach);
-        if sure != reach || look != first {
-            way = self.walk(arm, look, sure);
+        if sure != reach {
+            way = self.walk(arm, sure);
         }
         if way.0.len() < 2 {
             return;
@@ -764,12 +763,6 @@ impl Joints<'_> {
         {
             let mut wide = a.half;
             if n > 0 {
-                if [arm, *a, *b]
-                    .iter()
-                    .any(|arm| look.moved(net, arm.v).is_some())
-                {
-                    return None;
-                }
                 halves.push(look.half(net, arm.line, arm.edge));
                 wide = look.half(net, a.line, a.edge);
                 if (wide - look.half(net, b.line, b.edge)).abs() > LEAST_M {
@@ -850,7 +843,7 @@ impl Joints<'_> {
             let other = (main.len() == 2).then(|| main[1 - n].to);
             self.quads(by, look, reach, other, !lies, &mut quads);
         }
-        let mut way = self.walk(arm, look, room.min(reach));
+        let mut way = self.walk(arm, room.min(reach));
         if way.0.len() < 2 || quads.is_empty() {
             return None;
         }

@@ -7,7 +7,8 @@
 - `licences.toml`: the allowed licences and the library files the package holds beside the
   crates.
 - `bake.toml`: the bake settings, written into every city file's header except `[tiles]`,
-  `[output]`, `[run]`, `[extras]` and `[tool]`: `[heights]` (the rules of the segment heights, `held_m` and `reach_m`), `[format]`
+  `[output]`, `[run]`, `[extras]` and `[tool]`: `[heights]` (the rules of the segment heights, `held_m` and `reach_m`), `[bridges]` (the width of a road on a
+  bridge from its lanes, and which walk lies on the bridge of a road), `[format]`
   (unit 0.1 m, block edge 2 km, zstd level 1 to 19, 19 by default), `[tolerance_m]` per
   layer (`buildings`, `segments`, `water` and `green` required, `land_use` may be left out,
   2 m), `[buildings]` (minimum area and hole area, floor height, fallback height,
@@ -31,7 +32,7 @@
   bridge flag, three times that where nothing on the ground meets it, and the most from a
   crossing or a railway to a street on the ground that brings it down
   ([bake-layers.md](bake-layers.md), "Heights"). The header names `segments.graph` only when it is on,
-  `[infrastructure]` only when a type is chosen and `heights.held_m` only when it is not 200, so
+  `[infrastructure]` only when a type is chosen, `[bridges]` only when it is not as shipped and `heights.held_m` only when it is not 200, so
   a bake without them keeps its bytes;
   classes left out are written as `"all"`. `[tiles]`: `mode`
   (`point`, tiles counted from the area's anchor, or `grid`, tiles of the world's strips

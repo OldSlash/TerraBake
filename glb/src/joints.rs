@@ -98,14 +98,12 @@ fn corners(at: P, m: P, w: f64) -> [P; 2] {
 /// How wide the viewer's looks draw a line, and where. A point is joined in all of them or in none.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Look {
-    /// The lines as the file states them.
+    /// The plain look: the lines as wide as the net has them.
     Stated,
     /// The natural look, whose beds of rails are wider.
     Natural,
     /// The model look, which draws the trails of a mountain wider.
     Model { mountain: bool },
-    /// In a net of `road_room` the plain look: the lines as they were before.
-    Plain,
 }
 impl Look {
     /// Half the width of an edge of a line.
@@ -124,25 +122,7 @@ impl Look {
                 };
                 half_width(width, state, own.oneway)
             }
-            Look::Plain => {
-                let before = net.before.edges.get(&line);
-                own.half(before.map_or(state, |edges| &edges[edge - own.vertices.start]))
-            }
         }
-    }
-    /// Where a vertex lies, if the look has it elsewhere than the net.
-    fn moved(self, net: &Net, v: usize) -> Option<P> {
-        match self {
-            Look::Plain => net.before.units.get(&v).map(|at| at.map(|c| c * net.unit)),
-            _ => None,
-        }
-    }
-    pub(crate) fn place(self, net: &Net, v: usize) -> P {
-        self.moved(net, v).unwrap_or(net.places[v])
-    }
-    /// Whether it has a line elsewhere or of another width than the net.
-    fn own(self, net: &Net, line: usize) -> bool {
-        self == Look::Plain && net.before.edges.contains_key(&line)
     }
 }
 
@@ -635,8 +615,8 @@ impl<'a> Joints<'a> {
         if clear < lean - LEAST_M {
             return None;
         }
-        let ends = self.looks.iter().zip(&pairs).map(|(look, [own, other])| {
-            let mut at = [v - 1, v, v + 1].map(|v| look.place(net, v));
+        let ends = pairs.iter().map(|[own, other]| {
+            let mut at = [v - 1, v, v + 1].map(|v| net.places[v]);
             if back {
                 at.reverse();
             }
@@ -833,7 +813,7 @@ impl<'a> Joints<'a> {
             if v == last {
                 break;
             }
-            let [a, b] = [v, v + 1].map(|v| self.looks[0].place(net, v));
+            let [a, b] = [v, v + 1].map(|v| net.places[v]);
             let long = hypot(b[0] - a[0], b[1] - a[1]);
             for m in self.members_on(v) {
                 let along = f64::from(self.member(m).along);
@@ -996,9 +976,9 @@ impl<'a> Joints<'a> {
         let mode = net.mode(edge);
         let line = &net.lines[member.line];
         let half = self.looks[0].half(net, member.line, edge);
-        let same = self.looks[1..].iter().all(|look| {
-            !look.own(net, member.line) && (look.half(net, member.line, edge) - half).abs() < 1e-6
-        });
+        let same = self.looks[1..]
+            .iter()
+            .all(|look| (look.half(net, member.line, edge) - half).abs() < 1e-6);
         let mut arm = Arm {
             out,
             line: member.line,
@@ -1018,14 +998,14 @@ impl<'a> Joints<'a> {
             same,
             cut: None,
         };
-        (arm.from, arm.to, arm.long) = self.heading(&arm, self.looks[0]);
+        (arm.from, arm.to, arm.long) = self.heading(&arm);
         arm
     }
 
-    /// Where an arm begins in a look, the direction it leaves in, and how far it goes on in it.
-    fn heading(&self, arm: &Arm, look: Look) -> (P, P, f64) {
+    /// Where an arm begins, the direction it leaves in, and how far it goes on in it.
+    fn heading(&self, arm: &Arm) -> (P, P, f64) {
         let net = self.net;
-        let place = |v| look.place(net, v);
+        let place = |v: usize| net.places[v];
         let mut from = place(arm.v);
         if arm.inside() {
             from = midway(from, place(arm.v + 1), arm.t);
@@ -1064,8 +1044,8 @@ impl<'a> Joints<'a> {
         Some(Group { arms, main })
     }
 
-    /// An arm followed in a look as far as `reach`, and as its line is drawn.
-    fn walk(&self, arm: &Arm, look: Look, reach: f64) -> Way {
+    /// An arm followed as far as `reach`, and as its line is drawn.
+    fn walk(&self, arm: &Arm, reach: f64) -> Way {
         let net = self.net;
         let on = |edge: usize| {
             if arm.back {
@@ -1074,9 +1054,9 @@ impl<'a> Joints<'a> {
                 edge + 1
             }
         };
-        let mut at = look.place(net, arm.v);
+        let mut at = net.places[arm.v];
         if arm.inside() {
-            at = midway(at, look.place(net, arm.v + 1), arm.t);
+            at = midway(at, net.places[arm.v + 1], arm.t);
         }
         let mut way = Way::default();
         way.push(at, 0., if arm.inside() { NONE } else { arm.v }, arm.edge);
@@ -1085,7 +1065,7 @@ impl<'a> Joints<'a> {
             if s > reach || (edge != arm.edge && net.edges[edge].hidden()) {
                 break;
             }
-            let to = look.place(net, v);
+            let to = net.places[v];
             let long = hypot(to[0] - at[0], to[1] - at[1]);
             if long > 0. {
                 s += long;
@@ -1109,7 +1089,7 @@ impl<'a> Joints<'a> {
             net.mode(edge) == arm.mode && (whole || alike(state) == alike(&arm.state))
         };
         let reach = if whole { FAR_DECK_M } else { FAR_GROUND_M };
-        let way = self.walk(arm, self.looks[0], reach).0;
+        let way = self.walk(arm, reach).0;
         let mut k = 1;
         while k + 1 < way.len() && same(way[k].edge) && !(whole && self.broken_at(way[k].vertex)) {
             k += 1;
@@ -1326,7 +1306,10 @@ impl<'a> Joints<'a> {
         let Member {
             line, vertex: v, ..
         } = *self.member(m);
-        !net.before.edges.contains_key(&line)
+        // a deck that was joined to what lies beside it has another width than the file's
+        let vertices = net.lines[line].vertices.clone();
+        let joined = net.edges[vertices].iter().any(|state| state.joined != 0);
+        !joined
             && [v.wrapping_sub(1), v].iter().all(|&edge| {
                 net.edge(line, edge).is_none_or(|state| {
                     let stated = net.lines[line].half(state);

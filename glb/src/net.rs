@@ -170,16 +170,9 @@ pub struct Net {
     pub heights: Vec<f64>,
     /// Of every edge; after the last vertex of a line there is none, and nothing holds of it.
     pub edges: Vec<State>,
-    /// What `road_room` changed.
-    pub(crate) before: Before,
-}
-
-/// What of the net was otherwise before every road got the width it has room for: of a line the
-/// states of its edges, of a vertex its place in units.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Before {
-    pub edges: HashMap<usize, Vec<State>>,
-    pub units: HashMap<usize, P>,
+    /// The height of the ground under the vertices of walks that lie on the deck of a road, which is what
+    /// that stands on (`road_room`).
+    pub(crate) carried: HashMap<usize, f64>,
 }
 
 impl Net {
@@ -194,7 +187,7 @@ impl Net {
             zs: vec![],
             heights: vec![],
             edges: vec![],
-            before: Before::default(),
+            carried: HashMap::new(),
         };
         for line in lines::lines(city) {
             let first = net.units.len();
@@ -243,12 +236,12 @@ impl Net {
         (start..end - 1).contains(&edge).then(|| &self.edges[edge])
     }
 
-    /// The vertices that were moved to the middle of the room their road has, in order, and where they
-    /// lay before, in units.
-    pub fn moved(&self) -> Vec<(usize, P)> {
-        let mut out: Vec<_> = self.before.units.iter().map(|(v, at)| (*v, *at)).collect();
-        out.sort_by_key(|(v, _)| *v);
-        out
+    /// What is known of the ground under the walks on the decks of roads.
+    pub fn carried(&self) -> &HashMap<usize, f64> {
+        &self.carried
+    }
+    pub fn carry(&mut self, carried: HashMap<usize, f64>) {
+        self.carried = carried;
     }
 
     /// How an edge lies.
@@ -268,9 +261,23 @@ impl Net {
     /// ground where its height is 0, at the mouths of tunnels and at its ends, and between two such
     /// places it goes straight from the one height to the other. At an end cut off the ground the
     /// place beyond the cut counts, which the file names. `held`: vertices whose height is known,
-    /// since they lie on another line.
+    /// since they lie on another line; so is that of a walk's on the deck of a road.
     pub fn bases(&self, line: usize, ground: &Ground, held: &[(usize, f64)]) -> Vec<f64> {
         let own = &self.lines[line];
+        let mut all = vec![];
+        if !self.carried.is_empty() && !own.flat {
+            let of = |v: usize| held.iter().find(|h| h.0 == v).map(|h| h.1);
+            let carried = own.vertices.clone().filter_map(|v| {
+                let h = self.carried.get(&v)?;
+                Some((v, of(v).unwrap_or(*h)))
+            });
+            all.extend(carried);
+        }
+        if !all.is_empty() {
+            let others = held.iter().filter(|h| !self.carried.contains_key(&h.0));
+            all.extend(others);
+        }
+        let held = if all.is_empty() { held } else { &all };
         let mut out = Vec::with_capacity(own.vertices.len());
         for part in &self.parts[own.parts.clone()] {
             self.part_bases(own, part, ground, held, &mut out);

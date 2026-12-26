@@ -43,6 +43,7 @@ impl Town {
             widths: "",
             connectors: &json!(connectors).to_string(),
             access: "",
+            lanes: vec![],
         };
         let line: Vec<P> = pts.iter().map(|&p| g.inverse(p)).collect();
         let row = Row {
@@ -72,7 +73,8 @@ impl Town {
         let mut tiles = Tiles::from([([0, 0], vec![])]);
         let mut stats = report::Chunk::default();
         let s = settings::shipped().unwrap();
-        bake(self.lines, &grid(), &s, &mut tiles, &mut stats).unwrap();
+        let bridges = bridges::Bridges::default();
+        bake(self.lines, &bridges, &grid(), &s, &mut tiles, &mut stats).unwrap();
         let mut lines = HashMap::new();
         for r in &tiles[&[0, 0]] {
             let pts: Vec<P> = r.parts[0]

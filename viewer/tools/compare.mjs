@@ -16,7 +16,9 @@
 // place of `name`, `query` more of the address, `crops` parts of the picture shown enlarged beneath it,
 // before beside after, [x, y, width, height] in its pixels, `section` a heading over the views that share
 // it, `verdict` better, same or worse, `always` true for one that is shown whatever look is chosen. `notes`, `verdicts` and `cropsOf` hold a note, a verdict and parts for
-// one look, by its name. Of the list as a whole: `lang` and `words`, the page's own words in another
+// one look, by its name. `photos` [{ "file", "credit", "link" }], pictures of the real place shown beneath the
+// pair, the file beside the list; `features`, what is looked for in them, each a text or { "text", "before",
+// "after" } with how far either drawing has it, and `likeness` { "before", "after" }, the judgement of the two. Of the list as a whole: `lang` and `words`, the page's own words in another
 // language (WORDS), `head`, a file of HTML put above the views, a report for one, and `first`, the look the
 // page opens with (all of them without it). A link `#<name>-<look>` in the report leads to its picture.
 // --before and --after: a page of the viewer under the server, which is opened for every view, or a
@@ -28,14 +30,14 @@
 // view fails to load.
 
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { findBrowser, killTree, openPage, startBrowser } from './cdp.mjs'
 import { preparePage, shootOnce } from './shoot.mjs'
 
 export const LOOKS = ['natural', 'model', 'plain']
 export const VERDICTS = ['better', 'same', 'worse']
-const TYPES = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' }
+const TYPES = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' }
 
 export function parseArgs (argv) {
   const args = { list: null, before: null, after: null, out: null, base: 'http://localhost:8000', looks: null, areas: null, title: null, size: '1280x800', quality: 82, timeout: 60, tries: 3, browser: null }
@@ -78,6 +80,9 @@ export const WORDS = {
   shown: 'pictures shown',
   hint: 'Left of the curtain the picture before, right of it the picture after. Draw it with the mouse or a finger, or with the arrow keys once a picture is chosen.',
   slider: 'how much of the picture before is shown',
+  photos: 'The real place',
+  features: 'What the pictures show',
+  source: 'source',
   looks: {},
   areas: {},
   verdicts: {}
@@ -89,9 +94,24 @@ const text = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': 
 // in the page once.
 const crop = (of, [x, y, w, h], size, word) => `<div class="crop" style="aspect-ratio: ${w} / ${h}"><img data-of="${of}" alt="${text(word)}" style="width: ${100 * size.width / w}%; left: ${-100 * x / w}%; top: ${-100 * y / h}%"><i class="left">${text(word)}</i></div>`
 
+// What stands beneath a pair of a place that is held against pictures of reality. A photograph is in the page once,
+// however many views show it: `at` gives its number, by which the script finds it.
+function real (row, say, at) {
+  const { photos = [], features = [], likeness } = row
+  if (!photos.length && !features.length && !likeness) return ''
+  const told = features.map(feature => (typeof feature === 'string' ? { text: feature } : feature))
+  const answers = told.some(feature => feature.before || feature.after) || likeness
+  const cells = ({ before, after }) => (answers ? `<td>${text(before)}</td><td>${text(after)}</td>` : '')
+  const table = `<table>${answers ? `<tr><th>${text(say.features)}</th><th>${text(say.before)}</th><th>${text(say.after)}</th></tr>` : `<tr><th>${text(say.features)}</th></tr>`}${told.map(feature => `<tr><td>${text(feature.text)}</td>${cells(feature)}</tr>`).join('')}${likeness ? `<tr class="likeness"><td>${text(say.verdict)}</td>${cells(likeness)}</tr>` : ''}</table>`
+  const picture = photo => `<div class="photo"><img data-photo="${at(photo.image)}" alt="${text(say.photos)}" loading="lazy"><small>${text(photo.credit)}${photo.link ? ` <a href="${text(photo.link)}">${text(say.source)}</a>` : ''}</small></div>`
+  return `<div class="real"><h3>${text(say.photos)}</h3>${photos.length ? `<div class="photos">${photos.map(picture).join('')}</div>` : ''}${told.length || likeness ? table : ''}</div>
+`
+}
+
 /**
  * The page: `rows`, one a view and look, { name, label, look, area, kind, note, crops, section, verdict,
- * always, before, after }, the last two addresses of pictures, and `size` in pixels; `words`, `lang`, `head` and
+ * always, photos, features, likeness, before, after }, the last two addresses of pictures and `photos` [{ image,
+ * credit, link }] with one each, and `size` in pixels; `words`, `lang`, `head` and
  * `first` as in the list. The curtain is a range input over the picture, so that mouse, finger and keyboard
  * move it alike.
  */
@@ -104,11 +124,13 @@ export function pageOf ({ title, rows, size, lang = 'en', words = {}, head = '',
   const verdicts = VERDICTS.filter(verdict => rows.some(row => row.verdict === verdict))
   const verdictOf = verdict => say.verdicts[verdict] ?? verdict
   const choice = (name, values, wordOf, chosen = 'all') => `<fieldset><legend>${text(say[name])}</legend>${['all', ...values].map((v, k) => `<label><input type="radio" name="${name}" value="${text(v)}"${v === chosen ? ' checked' : ''}>${text(k ? wordOf(v) : say.all)}</label>`).join('')}</fieldset>`
+  const photos = []
+  const at = image => (photos.includes(image) ? photos.indexOf(image) : photos.push(image) - 1)
   const figures = rows.map((row, k) => `${row.section && row.section !== rows[k - 1]?.section ? `<h2 class="section">${text(row.section)}</h2>\n` : ''}<figure data-look="${text(row.look)}" data-area="${text(row.area)}"${row.verdict ? ` data-verdict="${text(row.verdict)}"` : ''}${row.always ? ' data-always' : ''} id="${text(`${row.name}-${row.look}`)}">
 <figcaption>${row.verdict ? `<em class="${text(row.verdict)}">${text(verdictOf(row.verdict))}</em> ` : ''}<b>${text(row.label ?? row.name)}</b> <span>${text(areaOf(row.area))} · ${text(lookOf(row.look))}${row.kind ? ' · ' + text(row.kind) : ''}</span>${row.note ? `<small>${text(row.note)}</small>` : ''}</figcaption>
 <div class="pair"><img alt="${text(say.after)}" src="${text(row.after)}" loading="lazy" decoding="async"><img alt="${text(say.before)}" class="before" src="${text(row.before)}" loading="lazy" decoding="async"><i class="left">${text(say.before)}</i><i class="right">${text(say.after)}</i><b class="edge"></b><input type="range" min="0" max="100" step="1" value="50" aria-label="${text(`${row.label ?? row.name}, ${lookOf(row.look)}: ${say.slider}`)}"></div>
 ${row.crops?.length ? `<div class="crops">${row.crops.map(part => crop('before', part, size, say.before) + crop('after', part, size, say.after)).join('')}</div>
-` : ''}</figure>`).join('\n')
+` : ''}${real(row, say, at)}</figure>`).join('\n')
   return `<!doctype html>
 <html lang="${text(lang)}">
 <head>
@@ -150,6 +172,14 @@ ${row.crops?.length ? `<div class="crops">${row.crops.map(part => crop('before',
   .crop { position: relative; overflow: hidden; border-radius: 6px; background: var(--line); }
   .crop img { position: absolute; max-width: none; }
   .crop i { position: absolute; bottom: 6px; padding: 1px 7px; border-radius: 4px; background: #000a; color: #fff; font: 600 11px/1.4 "Segoe UI", system-ui, sans-serif; }
+  .real { margin-top: 10px; }
+  .real h3 { margin: 0 0 6px; font-size: 14px; }
+  .photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+  .photo img { display: block; width: 100%; max-height: 360px; object-fit: contain; background: var(--line); border-radius: 6px; }
+  .photo small { color: var(--soft); font-size: 12px; } .photo a { color: var(--mark); }
+  .real table { border-collapse: collapse; margin-top: 8px; font-size: 14px; }
+  .real th, .real td { border-bottom: 1px solid var(--line); padding: 3px 14px 3px 0; text-align: left; vertical-align: top; }
+  .real .likeness td { font-weight: 600; }
   .report { margin: 14px 0; }
   .report h2 { font-size: 18px; margin: 20px 0 6px; }
   .report table { border-collapse: collapse; width: 100%; margin: 6px 0 12px; font-size: 14px; }
@@ -176,7 +206,9 @@ ${head}
 <main>
 ${figures}
 </main>
-<script>
+<script>${photos.length ? `
+  const photos = ${JSON.stringify(photos)}
+  for (const img of document.querySelectorAll('.photo img')) img.src = photos[img.dataset.photo]` : ''}
   for (const part of document.querySelectorAll('.crop img')) part.src = part.closest('figure').querySelector(part.dataset.of === 'before' ? '.pair .before' : '.pair img').src
   for (const input of document.querySelectorAll('.pair input')) input.addEventListener('input', () => input.parentElement.style.setProperty('--at', input.value + '%'))
   const inputsOf = name => [...document.querySelectorAll('nav input[name=' + name + ']')]
@@ -218,6 +250,22 @@ export function within (promise, ms, what) {
   return Promise.race([promise, new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error(`${what}: no answer in ${ms / 1000} s`)), ms) })]).finally(() => clearTimeout(timer))
 }
 
+/** The pictures of the real place of a view as data URLs, their files beside the list in `folder`: each once, by its
+ * path in `known`. A file that is no picture or cannot be read is an error that names the place. */
+export function photosOf (view, folder, known = new Map()) {
+  return (view.photos ?? []).map(({ file, credit, link }) => {
+    const path = resolve(folder, file ?? '')
+    if (!known.has(path)) {
+      const type = TYPES[extname(path).slice(1).toLowerCase()]
+      let bytes = null
+      try { bytes = type && readFileSync(path) } catch { /* told below */ }
+      if (!bytes?.length) throw new Error(`${view.name}: the picture ${file} cannot be read (${path})`)
+      known.set(path, dataUrl(bytes, type))
+    }
+    return { image: known.get(path), credit, link }
+  })
+}
+
 /** A picture from a folder as a data URL. */
 export function pictureIn (folder, name) {
   for (const [tail, type] of Object.entries(TYPES)) {
@@ -232,8 +280,11 @@ async function main () {
   const list = JSON.parse(readFileSync(args.list, 'utf8'))
   const jobs = plan(list.views, args)
   if (!jobs.length) throw new Error('no view to show')
+  // before any view is shot, so that a missing picture ends the run at once
+  const known = new Map()
+  const photos = new Map(jobs.map(({ view }) => [view, photosOf(view, dirname(args.list), known)]))
   const isFolder = where => existsSync(where) && statSync(where).isDirectory()
-  const rows = jobs.map(({ view, look }) => ({ name: view.name, label: view.label, area: view.area, look, kind: view.kind, note: view.notes?.[look] ?? view.note, crops: view.cropsOf?.[look] ?? view.crops, section: view.section, verdict: view.verdicts?.[look] ?? view.verdict, always: view.always }))
+  const rows = jobs.map(({ view, look }) => ({ name: view.name, label: view.label, area: view.area, look, kind: view.kind, note: view.notes?.[look] ?? view.note, crops: view.cropsOf?.[look] ?? view.crops, section: view.section, verdict: view.verdicts?.[look] ?? view.verdict, always: view.always, photos: photos.get(view), features: view.featuresOf?.[look] ?? view.features, likeness: view.likenesses?.[look] ?? view.likeness }))
   let failed = 0
   let browser = null
   // a browser that has stopped answering is ended from outside
