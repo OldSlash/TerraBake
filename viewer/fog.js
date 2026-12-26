@@ -1,55 +1,38 @@
-// How far one sees: up to a distance from the camera, the same however near it stands to what it looks
-// at. From half of it on fog sets in, at the end of it the fog is whole and has the colour of what lies
-// behind the map, and nothing farther off is drawn. Pure but for the materials, which are only edited.
+// How far one sees. The fog begins behind what the camera looks at and is whole some way farther on; there
+// it has the colour of what lies behind the map, and nothing beyond is drawn. By hand it can be put farther
+// off or away, never nearer. Pure but for the materials, which are only edited.
 
-/** How far one sees when nothing is said, in metres (?fog=); 0 is no fog, and all is drawn. */
-export const DEFAULT_FOG_M = 1500
-/** The part of that distance that is clear. */
+/** All the fog there may be, in percent (?fog=); 0 is none. */
+export const FULL = 100
+/** How far from the camera the fog is whole at the nearest, in metres: near the ground. */
+export const NEAREST_M = 1500
+/** The part of the way to whole fog that is clear. */
 export const CLEAR = 0.5
-// What the camera looks at is never lost in the fog: from afar one sees so many times as far as to its
-// target, and as the camera stands over the ground
-const OF_DISTANCE = 2
-const OF_HEIGHT = 3
+// from afar one sees so many times as far as to the target, and as the camera stands over the ground
+const OF_DISTANCE = 4
+const OF_HEIGHT = 5
 // no fog: it begins farther off than anything is
 const NEVER = { near: 1e9, far: 2e9 }
 
 /**
- * The fog { near, far } in metres from the camera, `far` where it is whole: `chosen` of ?fog=, for a camera
- * `distance` from its target and `height` over the ground.
+ * The fog { near, far } in metres from the camera, `far` where it is whole, for a camera `distance` from its
+ * target and `height` over the ground. `percent` of the fog there may be: at 100 it lies at the nearest, at 50
+ * twice as far off, at 0 there is none; so it counts alike from every distance.
  */
-export function fogOf (chosen, distance, height = 0) {
-  if (!chosen) return NEVER
-  const far = Math.max(chosen, OF_DISTANCE * distance, OF_HEIGHT * height)
+export function fogOf (percent, distance, height = 0) {
+  if (!percent) return NEVER
+  // the height counts too: the target may hang in the air close by
+  const far = Math.max(NEAREST_M, OF_DISTANCE * distance, OF_HEIGHT * height) * FULL / percent
   return { near: CLEAR * far, far }
 }
 
-/** Whether there is any. */
-export const isFog = fog => fog.far < NEVER.far
+/** The far plane of the camera: where the fog is whole, or beyond the map if that is nearer. */
+export const farPlane = (fog, distance) => Math.min(fog.far, Math.max(50000, distance * 20))
 
-/** The far plane of the camera: where the fog is whole, or else beyond the map. */
-export const farPlane = (fog, distance) => (isFog(fog) ? fog.far : Math.max(50000, distance * 20))
-
-// ------------------------------------------------------------------ the slider
-
-/** The distances of the slider, in metres; each step to the right is a part more. */
-export const LEAST_M = 500
-export const MOST_M = 20000
-/** The slider goes from 0 to this; from OFF_FROM on there is no fog. */
-export const SLIDER = 100
-const OFF_FROM = 96
-
-/** The distance the slider stands for, to a round number; 0 at its right end: no fog. */
-export function fogAt (place) {
-  if (place >= OFF_FROM) return 0
-  const m = LEAST_M * (MOST_M / LEAST_M) ** (Math.max(0, place) / OFF_FROM)
-  const step = m < 1000 ? 50 : m < 5000 ? 100 : 500
+/** A distance in metres as it is told: to two figures or so. */
+export function roundly (m) {
+  const step = m < 10000 ? 100 : 1000
   return Math.round(m / step) * step
-}
-
-/** Where the slider stands for a distance. */
-export function placeOf (m) {
-  if (!m) return SLIDER
-  return Math.min(OFF_FROM - 0.1, Math.max(0, OFF_FROM * Math.log(m / LEAST_M) / Math.log(MOST_M / LEAST_M)))
 }
 
 // ------------------------------------------------------------------ the materials

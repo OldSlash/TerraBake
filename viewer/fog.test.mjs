@@ -1,43 +1,45 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from './vendor/three/three.module.js'
-import { DEFAULT_FOG_M, LEAST_M, MOST_M, SLIDER, farPlane, fogAt, fogOf, inFog, isFog, placeOf, plainFog } from './fog.js'
+import { FULL, farPlane, fogOf, inFog, plainFog, roundly } from './fog.js'
 import { HeldView, viewPoints } from './visibility.js'
 
 test('the fog stays where it is while the camera comes nearer to what it looks at', () => {
-  for (const distance of [5, 50, 300, 750]) assert.deepEqual(fogOf(1500, distance, 100), { near: 750, far: 1500 })
+  for (const distance of [5, 50, 200, 375]) assert.deepEqual(fogOf(FULL, distance, 100), { near: 750, far: 1500 })
 })
 
-test('from afar and from high up the fog begins no nearer than the target and the ground', () => {
-  for (const [distance, height] of [[2000, 400], [17000, 12000], [40, 3000]]) {
-    const { near, far } = fogOf(1500, distance, height)
-    assert.ok(near >= distance && near >= height && far > near)
+test('from afar and from high up the fog begins well behind the target and the ground', () => {
+  for (const [distance, height] of [[1250, 680], [2000, 400], [17000, 12000], [40, 3000]]) {
+    const { near, far } = fogOf(FULL, distance, height)
+    assert.ok(near >= 2 * distance && near >= 2.5 * height && far > near)
+  }
+})
+
+test('less fog lies farther off, alike from every distance, and never nearer than all of it', () => {
+  for (const [distance, height] of [[5, 2], [400, 100], [1250, 680], [9000, 6000], [40, 3000]]) {
+    const { far } = fogOf(FULL, distance, height)
+    assert.equal(fogOf(50, distance, height).far, 2 * far)
+    let last = 0
+    for (let percent = FULL; percent > 0; percent--) {
+      const now = fogOf(percent, distance, height).far
+      assert.ok(now > last && now >= far)
+      last = now
+    }
   }
 })
 
 test('nothing is drawn beyond whole fog; without fog all is', () => {
-  const fog = fogOf(1500, 200, 50)
-  assert.ok(isFog(fog))
-  assert.equal(farPlane(fog, 200), 1500)
+  assert.equal(farPlane(fogOf(FULL, 200, 50), 200), 1500)
   const none = fogOf(0, 200, 50)
-  assert.ok(!isFog(none) && none.near > 1e6)
+  assert.ok(none.near > 1e6)
   assert.equal(farPlane(none, 200), 50000)
   assert.equal(farPlane(none, 10000), 200000)
+  // a trace of fog does not put it farther off than without
+  assert.equal(farPlane(fogOf(1, 200, 50), 200), 50000)
 })
 
-test('the slider goes from the least distance by round numbers to no fog', () => {
-  assert.equal(fogAt(0), LEAST_M)
-  assert.equal(fogAt(SLIDER), 0)
-  assert.equal(placeOf(0), SLIDER)
-  let last = 0
-  for (let place = 0; place < 96; place += 0.5) {
-    const m = fogAt(place)
-    assert.ok(m >= last && m % 50 === 0 && m <= MOST_M, `${place}: ${m}`)
-    last = m
-  }
-  for (const m of [LEAST_M, DEFAULT_FOG_M, 3000, 8000, MOST_M]) assert.equal(fogAt(placeOf(m)), m)
-  // from the address may come any other
-  for (const m of [100, 90000]) assert.ok(fogAt(placeOf(m)) > 0)
+test('a distance is told to two figures or so', () => {
+  assert.deepEqual([1500, 1537, 4980, 12400].map(roundly), [1500, 1500, 5000, 12000])
 })
 
 test('a material takes the fog of a look once, after its own edits', () => {

@@ -34,9 +34,9 @@
 //                                          (default: by itself, from the terrain)
 //   ?flow=1                                with a style: moving water, 1 a current, 2 drawn
 //                                          streaks (default: still water)
-//   ?fog=3000                              metres from the camera at which the fog is whole; nothing
-//                                          beyond is drawn (default: 1500, with ?asis=1 none);
-//                                          0 for no fog
+//   ?fog=50                                how much fog, in percent: 100 as near as it comes, 50 twice as
+//                                          far off, 0 none (default: 100, with ?asis=1 0); where it is
+//                                          whole nothing more is drawn
 //   ?shadows=1                             enable shadows, including in still captures
 //   ?relief=1                              colour terrain by slope and altitude
 //   ?water=1                               add ripple highlights to water
@@ -69,7 +69,7 @@ import { folderLink } from './folders.js'
 import { Told, say, withLanguage } from './language.js'
 import { isSetLink, DEFAULT_WINDOW_M } from './tiles.js'
 import { MOST_M } from './snow-line.js'
-import { DEFAULT_FOG_M } from './fog.js'
+import { FULL } from './fog.js'
 
 export class ParamError extends Told {}
 const refuse = (what, values) => { throw new ParamError(say(`address.${what}`, values)) }
@@ -218,7 +218,7 @@ export function parseParams (search) {
     style,
     flow: 0,
     snow: null,
-    fog: params.get('asis') === '1' ? 0 : DEFAULT_FOG_M,
+    fog: params.get('asis') === '1' ? 0 : FULL,
     shadows: tool('shadows'),
     relief: tool('relief'),
     water: tool('water'),
@@ -287,7 +287,11 @@ export function parseParams (search) {
     result.snow = value
   }
   const fog = params.get('fog')
-  if (fog) result.fog = fog === '0' ? 0 : metres('fog', fog)
+  if (fog) {
+    const percent = Number(fog)
+    if (!(percent >= 0 && percent <= FULL)) refuse('one_of', { name: 'fog', list: `0 … ${FULL}`, given: fog })
+    result.fog = percent
+  }
   const treeStep = params.get('treestep')
   if (treeStep !== null) result.treeStep = metres('treestep', treeStep)
   const cam = params.get('cam')
