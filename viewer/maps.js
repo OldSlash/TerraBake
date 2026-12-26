@@ -6,7 +6,7 @@ import { areaCards, backFolder, defaultFolder, entryLink, listAddress, listEntri
 import { bakeServerInfo } from './panel.js'
 import { inverseOf } from './projection.js'
 import { openCity } from './reader.js'
-import { FIRST_LOOK, rememberLook, rememberedLook, topBar } from './shell.js'
+import { FIRST_LOOK, rememberLook, rememberedLook, settingsText, topBar } from './shell.js'
 import { readSet } from './tiles.js'
 
 export { rememberLook, rememberedLook }
@@ -28,10 +28,7 @@ function el (tag, attrs = {}, ...children) {
 /** The default folder from settings.json beside this module; without the file, the built-in
  * one. */
 export async function loadDefaultFolder () {
-  const response = await fetch(new URL('./settings.json', import.meta.url))
-  if (response.status === 404) return defaultFolder(null)
-  if (!response.ok) throw new Error(`cannot load viewer/settings.json: HTTP ${response.status}`)
-  return defaultFolder(await response.text())
+  return defaultFolder(await settingsText())
 }
 
 // ------------------------------------------------------------------ the page

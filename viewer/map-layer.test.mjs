@@ -29,24 +29,82 @@ test('overscan covers small pans and never substitutes a different scale or devi
   assert.ok(coversView({ view: square }, world))
 })
 
-test('an obsolete worker result is released and does not displace the last useful frame', async () => {
-  let refresh = 0
-  let closed = 0
-  const layer = new MapLayer(() => refresh++, assert.fail)
-  const { promise, resolve } = Promise.withResolvers()
-  layer.engine = { run: () => promise }
-  const previous = { image: {} }
-  layer.detail = previous
+// A layer whose drawings take `ms` of a clock that the test moves.
+function drawn (t, ms = 40) {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const world = { now: 0, runs: [], closed: 0, most: 0 }
+  let running = 0
+  const layer = new MapLayer(() => {}, assert.fail, '', () => world.now)
+  layer.engine = {
+    worker: {},
+    run: task => new Promise(resolve => {
+      world.most = Math.max(world.most, ++running)
+      world.runs.push(task)
+      setTimeout(() => { running--; resolve({ ...task, counts: {}, image: { close: () => world.closed++ } }) }, ms)
+    })
+  }
+  const image = { close: assert.fail }
+  layer.world = { view: worldView(1000, 800), scale: '50m', dpr: 1, counts: {}, image }
+  const pass = async time => {
+    for (let k = 0; k < time; k += 4) {
+      world.now += 4
+      t.mock.timers.tick(4)
+      for (let turn = 0; turn < 4; turn++) await Promise.resolve()
+    }
+  }
+  return { layer, world, pass, ctx: { fillRect () {}, drawImage () {} } }
+}
+
+test('a wheel that turns without a rest has the map drawn again and again, the last view at the end', async t => {
+  const { layer, world, pass, ctx } = drawn(t)
+  let view = makeView(0.888, 0.39, 40000, 800, 600)
+  const nearer = []
+  for (let ms = 0; ms < 3000; ms += 16) {
+    view = zoomAt(view, 200, 250, 1.02)
+    layer.draw(ctx, view, '10m', 1)
+    await pass(16)
+    if (layer.detail) nearer.push(view.scale / layer.detail.view.scale)
+  }
+  assert.ok(layer.renders >= 5, `${layer.renders} drawings`)
+  // what is on the screen is never far behind
+  assert.ok(Math.max(...nearer) < 1.5, String(Math.max(...nearer)))
+  assert.equal(world.most, 1)
+  await pass(400)
+  assert.ok(layer.draw(ctx, view, '10m', 1).settled)
+  assert.equal(layer.detail.view.scale, view.scale)
+  assert.equal(world.closed, layer.renders - 1)
+  const { renders } = layer
+  await pass(1000)
+  assert.equal(layer.renders, renders)
+})
+
+test('the page is left time of its own where it draws the map itself', async t => {
+  const { layer, pass, ctx } = drawn(t, 100)
+  layer.engine.worker = undefined
+  let view = makeView(0.888, 0.39, 40000, 800, 600)
+  for (let ms = 0; ms < 3000; ms += 16) {
+    view = zoomAt(view, 200, 250, 1.02)
+    layer.draw(ctx, view, '10m', 1)
+    await pass(16)
+  }
+  assert.ok(layer.renders >= 5 && layer.renders <= 10, `${layer.renders} drawings`)
+})
+
+test('a drawing that comes too late does not take the place of a better one', () => {
+  const layer = new MapLayer(() => {}, assert.fail)
   const view = makeView(0.5, 0.5, 4000, 800, 600)
-  layer.current = { view, scale: '50m', dpr: 1 }
-  const pending = layer.render()
-  layer.request(zoomAt(view, 0, 0, 20), '10m', 1)
-  resolve({ view, scale: '50m', dpr: 1, image: { close: () => closed++ } })
-  await pending
-  assert.equal(closed, 1)
-  assert.equal(refresh, 1)
-  assert.equal(layer.busy, false)
-  assert.equal(layer.detail, previous)
+  const frame = (from, pad = 200) => ({ view: { ...from, width: from.width + pad, height: from.height + pad } })
+  layer.current = { view }
+  layer.detail = frame(view)
+  // farther off in scale, or beside the view
+  assert.ok(!layer.isBetter(frame(zoomAt(view, 0, 0, 0.5))))
+  assert.ok(!layer.isBetter(frame(panBy(view, 700, 0))))
+  // the same again, as when a tile has come
+  assert.ok(layer.isBetter(frame(view)))
+  layer.detail = frame(zoomAt(view, 400, 300, 0.25))
+  assert.ok(layer.isBetter(frame(zoomAt(view, 400, 300, 0.5))))
+  layer.detail = frame(panBy(view, 700, 0))
+  assert.ok(layer.isBetter(frame(zoomAt(view, 400, 300, 0.5))))
 })
 
 test('repeated selection updates do not schedule any geographic work', () => {

@@ -164,7 +164,8 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
   `data/raw/<area>/` is absent.
 - The viewer's modules are tested under Node without a browser (`viewer/*.test.mjs`: the
   reader, projection, tile merge, mesh building, terrain and its draping, segments,
-  markings, water, green, walls, land use, infrastructure, the area, the base map, the
+  markings, water, green, walls, land use, infrastructure, the area, the base map, its
+  detail from vector tiles that `viewer/tools/encode-tile.mjs` makes up and a service that is made up too, the
   form, folders, files of this computer, points, address parsing and what a GLB says of itself), the memory tool's options and what it reads and
   tells, and the options and image checks of the screenshot tool, the flight recorder and the page
   before and after (`viewer/tools/*.test.mjs`); the image checks decode small PNG files that
@@ -301,6 +302,23 @@ node viewer/tools/memory.mjs --area tokyo --light --gpu high --rounds 3
 `viewer/tools/made.mjs` lists the pictures and buffers a change of the look makes on the graphics card, by the
 line of code that makes them; `viewer/tools/made.test.mjs` fails when a change makes more than what is on its
 list, and is skipped where no browser is found.
+
+## The panel's map
+
+`viewer/tools/shoot-panel.mjs` opens the bake panel, zooms its 2D map with the wheel alone from the whole
+world to an area at given widths, waits until it has settled and takes a picture of each, with the page's
+own account of its tiles in `shots.json`. It needs `terrabake serve` and, for the detail, the network:
+
+```powershell
+node viewer/tools/shoot-panel.mjs
+node viewer/tools/shoot-panel.mjs --areas tokyo,boston --widths 200,20,5 --ratio 1.5
+node viewer/tools/shoot-panel.mjs --areas tokyo --widths 20,5 --with point
+node viewer/tools/shoot-panel.mjs --check
+```
+
+`--with point` chooses an area, `--with grid` switches the world grid on. `--check` takes no pictures: it
+tries what the `bake-panel` spec says of the detail (when the service is asked and what it is told, a click,
+a steady wheel, no network and its return, the setting) and exits with 1 when something fails.
 
 ## Before and after
 

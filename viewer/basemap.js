@@ -178,13 +178,14 @@ function overlaps (a, b) {
 }
 
 /** The labels kept at a view: places by rank and then population, each a box right of its
- * point; a label left out where it would cover one kept already. `measure(text)` gives a
+ * point; a label left out where it would cover one kept already. Places of a tile (`detail`) are
+ * chosen for its zoom already, so the view's width leaves none of them out. `measure(text)` gives a
  * text's width in pixels. */
 export function keptLabels (places, view, measure = text => text.length * 7) {
   const limit = rankLimit(view)
   const rect = viewRect(view)
   const order = places
-    .filter(p => p.rank <= limit && p.name && p.x >= rect[0] && p.x <= rect[2] && p.y >= rect[1] && p.y <= rect[3])
+    .filter(p => (p.detail || p.rank <= limit) && p.name && p.x >= rect[0] && p.x <= rect[2] && p.y >= rect[1] && p.y <= rect[3])
     .sort((a, b) => a.rank - b.rank || b.pop - a.pop || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
   const kept = []
   for (const p of order) {
@@ -207,6 +208,24 @@ export const COLOURS = {
   lake: '#cfe0ea',
   river: '#8fb5cc',
   border: '#a98fa0',
+  // of the tiles only, by what they draw (map-tiles.js)
+  water: '#cfe0ea',
+  park: '#ebf0de',
+  grass: '#e1ebd2',
+  wood: '#d9e7c9',
+  ice: '#fafcfc',
+  stream: '#8fb5cc',
+  building: '#e2ded1',
+  casing: '#d9d4c5',
+  path: '#bfae8c',
+  service: '#ffffff',
+  minor: '#ffffff',
+  tertiary: '#ffffff',
+  secondary: '#f3e2ac',
+  major: '#ecd08a',
+  motorway: '#e3aa86',
+  rail: '#aaa4b5',
+  halo: 'rgba(255, 255, 255, 0.85)',
   place: '#333333',
   label: '#222222',
   outline: '#d0342c',
@@ -314,6 +333,13 @@ export function drawOverlay (ctx, view, places, overlay, measure) {
   const labels = keptLabels(places || [], view, measure)
   ctx.textBaseline = 'middle'
   for (const label of labels) {
+    if (label.place.detail) {
+      // streets run under it
+      ctx.strokeStyle = COLOURS.halo
+      ctx.lineWidth = 3
+      ctx.lineJoin = 'round'
+      ctx.strokeText(label.place.name, label.x + 5, label.y)
+    }
     ctx.fillStyle = COLOURS.place
     ctx.fillRect(label.x - 2, label.y - 2, 4, 4)
     ctx.fillStyle = COLOURS.label

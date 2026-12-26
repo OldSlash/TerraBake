@@ -243,7 +243,12 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
   listed when neither `?file=` nor `?dir=` is given, `../data/baked/` as shipped (beside
   `viewer/`, where `terrabake bake` writes, under any host, port or path); a missing file
   or key means the same, a value that is not a non-empty string fails the page naming the
-  file.
+  file. `detail_tiles` is the link of the TileJSON of
+  the vector tiles that the bake panel's 2D map takes its detail from
+  ([viewer-panel.md](viewer-panel.md#panel-behaviour)), `https://tiles.openfreemap.org/planet` as
+  shipped and without the key or the file; the tiles must be of the OpenMapTiles schema. An empty text
+  turns the detail off, and with it every request of the panel to another site; any other value that is
+  no `http` or `https` link fails the panel naming the file and the key.
 
 - The ready mark: `document.documentElement.dataset.state` (and `window.viewerState`)
   is `loading` until the file is read, the meshes are built and the first frame with

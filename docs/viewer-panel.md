@@ -67,7 +67,7 @@ tiles. Use **Point** for the five-step city and terrain workflow.
     `ll=`), `geo:`. A bare pair whose first number cannot be a latitude is refused, never
     swapped; letters on both numbers decide which is which in any order. The point is shown
     back with hemisphere letters (`35.68500° N, 139.75300° E`) and a link that opens it on
-    openstreetmap.org in a new tab; the page sends nothing to another site. The area file
+    openstreetmap.org in a new tab; the point itself is sent to no other site. The area file
     takes it as `anchor = [longitude, latitude]`.
   - `area.js`: the area of the panel and its file: a rectangle around the point (10 000 ×
     10 000 m by default), a box, or a polygon pasted as GeoJSON or clicked point by point,
@@ -93,7 +93,7 @@ tiles. Use **Point** for the five-step city and terrain workflow.
     test of the native panel keeps equal to it (`native/panel/config.rs`).
   - `basemap.js`: the base map (see [bake-server.md](bake-server.md#base-map)) on a 2D
     canvas in Web Mercator, drawn from Natural Earth's GeoJSON that the command line
-    fetched once (`terrabake fetch-basemap`): no map service sees the places looked at,
+    fetched once (`terrabake fetch-basemap`): it needs no network and no map service,
     GeoJSON needs no reader, and the 3D scene stays as it is. Every feature is projected
     once when loaded (`prepareKind`), each polygon or line part with its box; the files of
     1:50 million while the view is 2 000 km across or wider, those of 1:10 million below it,
@@ -107,17 +107,48 @@ tiles. Use **Point** for the five-step city and terrain workflow.
     them in degrees (asked 300 ms after the last change of the area or the settings, so the
     page never computes tiles), the boxes of the other areas, and the point. three.js is
     not used for it.
+  - `map-tiles.js`: the detail. Below 1 000 km across (`DETAIL_BELOW_M`) vector tiles of
+    OpenStreetMap data are drawn over the base map: roads, railways, water, woods and parks,
+    borders, place names, and near the ground minor streets and houses. The view alone
+    decides which: the largest zoom at which a tile is at least 512 pixels wide, 14 at most;
+    a point, a click or the world grid changes nothing. A square whose tile is not there
+    shows part of a wider tile, or the narrower ones in it, or the base map. A square with a
+    tile is drawn whole on pixels of the screen, so that no seam shows and no second
+    coast of the base map. Houses are filled 200 at a time (`AT_ONCE`): the 69 000 of a view of
+    Tokyo take 2.5 s at once and 0.06 s so. Names are written in Latin letters where a tile
+    has them, and those of the base map only where no tile is drawn.
+  - `tile-service.js` asks the service for the tiles of the view with its margin, each
+    once, and gives up those on their way that the view no longer takes. The page asks the
+    service itself, without cookies, and tells it the numbers of the squares and, as any
+    request does, the address of its own server; so **the service can tell which places are
+    looked at**. The browser keeps the tiles as their headers say; 48 read ones are held, 9 to
+    15 MB. The service is the TileJSON link `detail_tiles` of [`settings.json`](viewer.md), as
+    shipped OpenFreeMap's; empty turns the detail off. It answers 200 without a byte for a
+    tile it does not have, also when a whole edition is gone: when a view gets no tile at
+    all, its TileJSON is asked for once more. Without the network there is only the base
+    map, without a word about it; the next request is made after 10 s and a move of the map.
+  - `vector-tile.js` reads the layers and attributes of a vector tile that are drawn. A
+    tile cut off or pointing outside itself is refused as a whole.
+  - The line at the bottom gives the width, the source and the use of the mouse. The
+    source is Natural Earth, or while tiles are drawn the credit from the service's
+    TileJSON, of which only text and web links reach the page. The desktop client opens no
+    link to another site.
   - `map-layer.js` keeps an overview and a padded image for the current
     scale. The panel transforms those images into the live Mercator view
     during movement. Labels and hit testing stay at the current camera.
-    Zooming can temporarily soften geographic detail. A new render restores
-    native resolution when movement settles. A late result is used only if
-    it still covers the requested extent at the right resolution.
+    While the view goes on changing, a new image is begun 150 ms after the
+    one before it was begun, or when that is done (`BEAT_MS`): some 19 in 3 s from
+    1 000 km to 5 km across. A finished image takes the place of the old one
+    when it covers the view and the old one does not, or is as near or nearer
+    in scale. One more follows the last change and each tile that arrives.
   - `map-worker.js` decodes, projects and draws geography off the input
     thread using `map-raster.js`. The same renderer works on a regular canvas
     without a worker. Inspect `window.viewerState.panel.basemap.engine` to see
-    which path is active. The current view records completed raster counts
-    and whether it is settled. Geometry counts include the image margin.
+    which path is active. The current view records completed raster counts,
+    whether it is settled, its source and its tiles (wanted, there, failed,
+    held, asked for since the start). Geometry counts include the image margin.
+    `tools/shoot-panel.mjs` takes pictures of the map at given widths and
+    checks it against its spec ([testing.md](testing.md)).
   - World selection is a separate layer. Grid drawing and brush sampling
     share the projected tile corners. As the brush moves, only the rectangle
     containing the changed tiles and their edges needs repainting.

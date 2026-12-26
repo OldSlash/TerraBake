@@ -47,7 +47,8 @@ foreach ($item in $manifest.files) {
 $manifestOut = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath("$map/manifest.json")
 [IO.File]::WriteAllText($manifestOut, ($manifest | ConvertTo-Json -Depth 30) + [Environment]::NewLine)
 foreach ($asset in "world.js", "regions.js", "world-land.bin", "panel.css", "mark.svg",
-        "basemap.js", "map-worker.js", "map-layer.js", "map-raster.js", "vendor/three/three.module.js") {
+        "basemap.js", "map-worker.js", "map-layer.js", "map-raster.js", "map-tiles.js",
+        "tile-service.js", "vector-tile.js", "vendor/three/three.module.js") {
     if (!(Test-Path -LiteralPath "$app/viewer/$asset")) { throw "Missing viewer asset: $asset" }
 }
 if ((Get-Item -LiteralPath "$app/viewer/world-land.bin").Length -ne 129600) { throw "Invalid land preset" }
