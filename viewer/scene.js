@@ -164,8 +164,8 @@ export function keep (held, kept, name, renderer) {
   if (kept.has(name)) return true
   lean(renderer.getContext())
   const data = shape(kept, name, held.get(name))
-  const geometries = data.walls?.isBufferGeometry ? [data.walls, ...data.roofs.map(roof => roof.geometry)] : shapesOf(data).map(part => part?.geometry).filter(Boolean)
-  for (const { value } of Object.values(data.walls?.isBufferGeometry ? { ...data.uniforms, ...data.known } : {})) if (value.isTexture) renderer.initTexture(value)
+  const geometries = data?.walls?.isBufferGeometry ? [data.walls, ...data.roofs.map(roof => roof.geometry)] : shapesOf(data).map(part => part?.geometry).filter(Boolean)
+  for (const { value } of Object.values(data?.walls?.isBufferGeometry ? { ...data.uniforms, ...data.known } : {})) if (value.isTexture) renderer.initTexture(value)
   if (data?.cut) renderer.initTexture(data.cut.map)
   if (!geometries.length) return true
   send(renderer, geometries.map(geometry => new THREE.Mesh(geometry)))
