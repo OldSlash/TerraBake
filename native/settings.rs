@@ -126,6 +126,7 @@ pub struct Heights {
     pub grade_rail: f64,
     pub grade_light: f64,
     pub grade_steps: f64,
+    pub held_m: f64,
     pub reach_m: f64,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -344,9 +345,17 @@ impl Bake {
         for value in self.buildings.class_height_m.values() {
             ensure!(*value >= 0., "negative class height");
         }
+        // what a height depends on (`network`); how far `network::levels` looks beyond
+        // `held_m` comes out of the reach
+        let (margin, reach, held) = (
+            self.tiles.margin_m,
+            self.heights.reach_m,
+            self.heights.held_m,
+        );
         ensure!(
-            self.tiles.margin_m >= 2. * self.heights.reach_m,
-            "tiles.margin_m must cover twice heights.reach_m"
+            margin >= 2. * reach + held,
+            "tiles.margin_m ({margin} m) must cover twice heights.reach_m and heights.held_m \
+             (2 x {reach} m + {held} m)"
         );
         ensure!(self.tiles.chunk > 0, "invalid chunk");
         ensure!(workers_in_range(self.run.workers), WORKERS);

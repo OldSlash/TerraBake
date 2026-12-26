@@ -429,7 +429,8 @@ geometry is not one line is dropped, and so is a rule whose `between` is not a
 pair of numbers; a segment is a link where its subclass is not given and any
 road flag entry lists `is_link`; the distance of an added knee or hump is
 rounded to six decimals before its vertex is placed. The bake cases `light`,
-`lowbridge`, `parts`, `stretch`, `links`, `hump` and `loop` bake each of them.
+`lowbridge`, `parts`, `stretch`, `links`, `hump` and `loop` bake each of them, and `levels`
+a tram in a street, a viaduct and a railway on a bank with only a level.
 The other layers follow these rules: of a crossing's
 `crossing:markings`, `crossing` and `crossing_ref`, the first with a value
 decides, an unlisted value included (`crossing:markings` maps exact values, a
@@ -557,6 +558,8 @@ synthetic Natural Earth outline. The tests:
   `Covers`, `Buffer` and `Simplify`.
 - the unit tests of `native/ordered`: the order of the fetched rows that the browser build
   makes in Rust against DuckDB's, on synthetic files of the ten types.
+- the unit tests of `native/network/levels`: what a level without a bridge flag comes to on
+  made-up lines, the heights and the metres of the report.
 - `names`: no former name of the project in a tracked file.
 - `stops`, `network`, `process`, `runs`, `numbers`, `conformance`, `tools`, `expected`:
   refusals with their whole messages, fetches against a local HTTP server, runs killed while

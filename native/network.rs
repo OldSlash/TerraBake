@@ -5,11 +5,25 @@ use settings::Heights;
 use std::cmp::Ordering as Cmp;
 use std::collections::BinaryHeap;
 
-#[derive(Clone, Copy, Default, PartialEq)]
+mod levels;
+
+#[derive(Clone, Copy, Default)]
 struct Edge {
     cat: u8,
+    /// a level above 0 and no flag: a deck where it is held up, else ground (`levels`)
+    alone: bool,
     level: i32,
     target: f64,
+}
+impl Edge {
+    /// Whether a hump on one goes on over the other.
+    fn runs_with(&self, e: &Self) -> bool {
+        (self.cat, self.level, self.target) == (e.cat, e.level, e.target)
+    }
+    /// With only a level and not held up.
+    fn laid(&self) -> bool {
+        self.alone && self.cat == GROUND
+    }
 }
 const GROUND: u8 = 0;
 const OPEN: u8 = 1;
@@ -358,6 +372,7 @@ fn road_edges(road: &Road, h: &Heights, count: usize) -> Vec<Edge> {
     }
     for e in &mut edges {
         let l = e.level as f64;
+        e.alone = l > 0. && e.cat == 0;
         (e.cat, e.target) = if l < 0. && e.cat & 2 != 0 {
             (TUNNEL, l * h.tunnel_depth_per_level_m)
         } else if e.cat & 1 != 0 || l > 0. {
@@ -564,6 +579,16 @@ struct Node {
     deck: bool,
     z: f64,
     raise: f64,
+    /// whether a stretch with only a level meets here, on the ground or held up
+    alone: bool,
+    /// of those on the ground: whether there are any, a walk that is no steps, one that runs on
+    /// through, and the height over a crossing
+    laid: bool,
+    walk: bool,
+    laid_through: bool,
+    /// only walks meet, and nothing below the ground draws them down
+    rises: bool,
+    peak: f64,
 }
 fn pins(lines: &[Segment], nodes: &mut [Node], portal_depth_m: f64) {
     for (j, l) in lines.iter().enumerate() {
@@ -572,7 +597,9 @@ fn pins(lines: &[Segment], nodes: &mut [Node], portal_depth_m: f64) {
             nodes[a].edges.push((b, j, i));
             nodes[b].edges.push((a, j, i));
             if i > 0 && e.cat == l.edges[i - 1].cat {
-                nodes[a].ground |= e.cat == GROUND;
+                let laid = e.alone && l.edges[i - 1].alone;
+                nodes[a].ground |= e.cat == GROUND && !laid;
+                nodes[a].laid_through |= e.cat == GROUND && laid;
                 if e.cat == DECK && !l.steps {
                     nodes[a].through = true;
                     nodes[a].heavy |= !l.light;
@@ -582,12 +609,20 @@ fn pins(lines: &[Segment], nodes: &mut [Node], portal_depth_m: f64) {
         for &(i, h) in &l.humps {
             let v = &mut nodes[l.ids[i]];
             v.raise = v.raise.max(h);
+            if l.edges[i.saturating_sub(1)..(i + 1).min(l.edges.len())]
+                .iter()
+                .any(Edge::laid)
+            {
+                v.peak = v.peak.max(h);
+            }
         }
     }
     for n in nodes {
         let mut cats = [0; 4];
         let mut light = 0;
         let mut hg = 0;
+        // roads and railways on the ground by their own level, and walks but no steps
+        let (mut streets, mut paths) = (0, 0);
         let mut heavy = false;
         let (mut top, mut deck, mut low) = (0f64, 0f64, f64::INFINITY);
         for &(_, j, i) in &n.edges {
@@ -615,17 +650,35 @@ fn pins(lines: &[Segment], nodes: &mut [Node], portal_depth_m: f64) {
             if cat <= OPEN && !l.light {
                 hg += 1;
             }
+            n.alone |= e.alone;
+            if e.laid() {
+                n.laid = true;
+                n.walk |= l.light && !l.steps;
+            } else if e.cat <= OPEN {
+                streets += usize::from(!l.light);
+                paths += usize::from(l.light && !l.steps);
+            }
         }
         let [g, o, d, t] = cats;
         let degree = g + o + d + t;
         let lands = !n.through
-            && (((d == 1 && light == 0 || t > 0 && d == 0) && hg >= 2)
+            && (d == 1 && light == 0 && streets >= 2
+                || t > 0 && d == 0 && hg >= 2
                 || light > 0 && light == d && hg >= 1
                 || n.ground && (d > 0 || t > 0));
         let portal = t > 0 && degree > t && !lands && !n.through && light == 0;
-        let zero = lands || o > 0 && g > 0 && d + t == 0 || degree >= 3 && g == degree;
-        n.pinned =
-            portal || zero || d > 0 && light > 0 && !n.heavy || !heavy && n.decks == 0 && t == 0;
+        // stretches with only a level hold nothing down where they meet: a street does
+        let zero = lands
+            || o > 0 && g > 0 && d + t == 0
+            || degree >= 3 && g == degree && (!n.laid || streets > 0);
+        let peak = n.peak > 0. && d == 0 && !zero && !portal;
+        let still = !n.laid || !n.walk && paths > 0;
+        n.pinned = portal
+            || zero
+            || peak
+            || d > 0 && light > 0 && !n.heavy
+            || !heavy && n.decks == 0 && t == 0 && still;
+        n.rises = !heavy && !n.pinned && n.laid && g == degree;
         n.deck = d > 0 && !n.pinned;
         n.z = if zero {
             0.
@@ -633,6 +686,8 @@ fn pins(lines: &[Segment], nodes: &mut [Node], portal_depth_m: f64) {
             -portal_depth_m
         } else if d > 0 {
             n.raise.max(if n.heavy { deck } else { top })
+        } else if peak {
+            n.peak
         } else {
             low
         };
@@ -651,12 +706,24 @@ impl Ord for Step {
         self.0.total_cmp(&b.0).then_with(|| b.1.cmp(&self.1))
     }
 }
-fn bound(nodes: &[Node], lines: &[Segment], limit: f64, heavy: bool, sign: f64) -> Vec<(f64, f64)> {
+/// For every node the highest bound (with `sign` −1 the lowest, negated) and the allowance its
+/// path used of `limit`; a path that starts at or comes to a stretch with only a level has used
+/// at least `toll`.
+fn bound(
+    nodes: &[Node],
+    lines: &[Segment],
+    limit: f64,
+    toll: f64,
+    heavy: bool,
+    sign: f64,
+) -> Vec<(f64, f64)> {
+    let least = |n: &Node| if n.alone { toll } else { 0. };
+    let above = |n: &Node, v: f64| n.rises && sign < 0. && v > 0.;
     let mut best = vec![(f64::NEG_INFINITY, 0.); nodes.len()];
     let mut heap = BinaryHeap::new();
     for (i, n) in nodes.iter().enumerate() {
         if (n.pinned || n.deck && sign > 0.) && n.edges.iter().any(|&(j, _, _)| !nodes[j].pinned) {
-            best[i] = (n.z * sign, 0.);
+            best[i] = (n.z * sign, least(n));
             heap.push(Step(n.z * sign, i));
         }
     }
@@ -669,14 +736,16 @@ fn bound(nodes: &[Node], lines: &[Segment], limit: f64, heavy: bool, sign: f64) 
             if nodes[j].pinned
                 || heavy
                     && (l.light
-                        || l.edges[e].cat != DECK && (nodes[i].decks >= 2 || nodes[j].decks >= 2))
+                        || l.edges[e].cat != DECK
+                            && !l.edges[e].alone
+                            && (nodes[i].decks >= 2 || nodes[j].decks >= 2))
             {
                 continue;
             }
             let cost = l.grade * len(l.pts[e], l.pts[e + 1]);
             let used = best[i].1 + cost;
-            if used <= limit && v - cost > best[j].0 {
-                best[j] = (v - cost, used);
+            if used <= limit && v - cost > best[j].0 && !above(&nodes[j], v - cost) {
+                best[j] = (v - cost, used.max(least(&nodes[j])));
                 heap.push(Step(v - cost, j));
             }
         }
@@ -696,7 +765,9 @@ fn clashes(nodes: &[Node], lines: &[Segment], limit: f64) -> usize {
     let keep = |i: usize, j: usize, k: usize, e: usize, heavy: bool| {
         !heavy
             || !(lines[k].light
-                || lines[k].edges[e].cat != DECK && (nodes[i].decks >= 2 || nodes[j].decks >= 2))
+                || lines[k].edges[e].cat != DECK
+                    && !lines[k].edges[e].alone
+                    && (nodes[i].decks >= 2 || nodes[j].decks >= 2))
     };
     // the nodes a height other than 0 reaches within the budget it gives
     let active = |pinned: &[bool], value: &[f64], heavy: bool| -> Vec<bool> {
@@ -834,20 +905,27 @@ pub fn bake(
         return Ok(());
     }
     let mut count = connect(&mut lines);
-    if crossings(&mut lines, &mut counts, &mut found)? {
+    let held = s.heights.held_m;
+    if crossings(&mut lines, count, held, &mut counts, &mut found)? {
         count = connect(&mut lines);
     }
     let mut nodes: Vec<_> = (0..count).map(|_| Node::default()).collect();
     pins(&lines, &mut nodes, s.heights.portal_depth_m);
     let reach = s.heights.reach_m;
     let limit = reach * s.heights.lowest_grade();
+    // A target set by `levels` depends on the network within the distance it looks. A bound of the
+    // decks that starts at such a stretch or passes one travels what that is more than `held_m`
+    // less, so that with the second bound and the target all lies within twice the reach and
+    // `held_m`, and the bounds of all other lines stay as they are.
+    let toll = (levels::look(held) - held) * s.heights.lowest_grade();
     let clash = clashes(&nodes, &lines, limit);
     for heavy in [true, false] {
         if heavy && !nodes.iter().any(|n| n.deck) {
             continue;
         }
-        let lo = bound(&nodes, &lines, limit, heavy, 1.);
-        let hi = bound(&nodes, &lines, limit, heavy, -1.);
+        let toll = if heavy { toll } else { 0. };
+        let lo = bound(&nodes, &lines, limit, toll, heavy, 1.);
+        let hi = bound(&nodes, &lines, limit, toll, heavy, -1.);
         for (i, n) in nodes.iter_mut().enumerate() {
             if n.pinned || heavy && !n.deck {
                 continue;
@@ -910,11 +988,13 @@ pub fn bake(
             let mut z = vec![];
             for (i, &id) in l.ids.iter().enumerate() {
                 let n = &nodes[id];
+                let ground = |e: &Edge| e.cat == GROUND && !e.alone;
                 let flat = l.light
                     && !l.steps
-                    && (i == 0 || l.edges[i - 1].cat == GROUND)
-                    && (i == l.edges.len() || l.edges[i].cat == GROUND)
-                    && (n.decks == 0 || i > 0 && i < l.edges.len() && n.through);
+                    && (i == 0 || ground(&l.edges[i - 1]))
+                    && (i == l.edges.len() || ground(&l.edges[i]))
+                    && (n.decks == 0 && !n.walk
+                        || i > 0 && i < l.edges.len() && (n.through || n.laid_through));
                 z.push(if flat { 0. } else { n.z });
             }
             let moving = z.iter().any(|v| v.abs() > 1e-9);
@@ -974,6 +1054,14 @@ pub fn bake(
         .count();
     counts.insert("clearances short", short);
     stats.heights = Some(counts);
+    for (l, profile) in lines.iter().zip(&profiles) {
+        if l.edges.iter().any(|e| e.alone) {
+            let found = levels::lengths(l, profile, g.size, tiles);
+            for (sum, m) in stats.levels[levels::kind(l)].iter_mut().zip(found) {
+                *sum += m;
+            }
+        }
+    }
     let [min, max] = bounds(tiles.keys().copied());
     let ext = g.extent(min, max, 1.);
     let mut borders = HashMap::new();
@@ -1071,6 +1159,8 @@ struct Crossing {
 
 fn crossings(
     lines: &mut [Segment],
+    nodes: usize,
+    held_m: f64,
     counts: &mut BTreeMap<&'static str, usize>,
     found: &mut Vec<Crossing>,
 ) -> Result<bool> {
@@ -1157,41 +1247,89 @@ fn crossings(
         }
         None
     };
+    // The place where two edges meet: where they run along one line, the end of their shared
+    // stretch first along the deck.
+    let place = |upper: (usize, usize), lower: (usize, usize)| {
+        let ends = |(k, m): (usize, usize)| [lines[k].pts[m], lines[k].pts[m + 1]];
+        let ([a, b], [p, q]) = (ends(upper), ends(lower));
+        meet(a, b, p, q)?;
+        first_shared(a, b, p, q)
+    };
+    let mut meetings: Vec<levels::Meeting> = pairs
+        .into_iter()
+        .filter_map(|(level, k, m, i, j)| {
+            Some(levels::Meeting {
+                order: (level, false),
+                upper: (k, m),
+                lower: (i, j),
+                point: place((k, m), (i, j))?,
+            })
+        })
+        .collect();
+    // decks of one level that meet, and those of which one has only a level
     let mut equal = 0;
-    for ((k, m), (i, j)) in level_pairs {
-        let (u, l) = (&lines[k], &lines[i]);
-        if meet(u.pts[m], u.pts[m + 1], l.pts[j], l.pts[j + 1]).is_some() {
+    let mut level = vec![];
+    for (a, b) in level_pairs {
+        let ends = |(k, m): (usize, usize)| (lines[k].pts[m], lines[k].pts[m + 1]);
+        let ((p, q), (v, w)) = (ends(a), ends(b));
+        if meet(p, q, v, w).is_none() {
+            continue;
+        }
+        let alone = [a, b].iter().any(|&(k, m)| lines[k].edges[m].alone);
+        if let Some(point) = alone.then(|| place(a, b)).flatten() {
+            level.push(levels::Meeting {
+                order: (lines[a.0].edges[a.1].level, true),
+                upper: a,
+                lower: b,
+                point,
+            });
+        } else {
             equal += 1;
         }
     }
+    // what a level alone comes to; from here on a stretch on the ground is ground
+    let (parted, flat) = levels::settle(lines, nodes, &mut meetings, &mut level, held_m);
+    for mut m in level {
+        let laid = |(k, m): (usize, usize)| lines[k].edges[m].laid();
+        match (laid(m.upper), laid(m.lower)) {
+            (false, false) => equal += 1,
+            (true, true) => {}
+            (upper, _) => {
+                // the deck passes over the stretch on the ground
+                if upper {
+                    (m.upper, m.lower) = (m.lower, m.upper);
+                }
+                meetings.push(m);
+            }
+        }
+    }
+    meetings.sort_by_key(|m| (m.order, m.upper, m.lower));
     if equal > 0 {
         *counts
             .entry("crossings of decks at equal levels")
             .or_default() += equal;
+    }
+    if flat > 0 {
+        counts.insert("crossings on the ground between two streets", flat);
     }
     let mut humps = BTreeMap::<usize, Vec<(usize, f64, f64)>>::new();
     let mut stretches = BTreeSet::new();
     let mut checked = 0;
     // positions along the lines as the height graph gives them
     let along = graph_along(lines);
-    for (_, k, m, i, j) in pairs {
+    let mut over = 0;
+    for m in meetings {
+        let levels::Meeting {
+            upper: (k, m),
+            lower: (i, j),
+            point,
+            ..
+        } = m;
         let u = &lines[k];
         let l = &lines[i];
-        let a = u.pts[m];
-        let b = u.pts[m + 1];
-        let p = l.pts[j];
-        let q = l.pts[j + 1];
-        if meet(a, b, p, q).is_none() {
-            continue;
-        }
-        // the point: where the edges meet, the end of their shared stretch first along the
-        // deck where they run along one line
-        let Some(point) = first_shared(a, b, p, q) else {
-            continue;
-        };
         checked += 1;
-        let upper_s = along[k][m] + len(a, point);
-        let lower_s = along[i][j] + len(p, point);
+        let upper_s = along[k][m] + len(u.pts[m], point);
+        let lower_s = along[i][j] + len(l.pts[j], point);
         found.push(Crossing {
             upper: k,
             lower: i,
@@ -1204,7 +1342,7 @@ fn crossings(
             for &(edge, pos, h) in raised {
                 if l.edges[edge.min(j)..=edge.max(j)]
                     .iter()
-                    .all(|e| *e == l.edges[j])
+                    .all(|e| e.runs_with(&l.edges[j]))
                 {
                     below = below.max(h - l.grade * (lower_s - pos).abs());
                 }
@@ -1213,13 +1351,14 @@ fn crossings(
         let need = below + u.thickness + l.clearance;
         if need > u.edges[m].target + 1e-9 {
             humps.entry(k).or_default().push((m, upper_s, need));
-            // the deck stretch raised: its run of deck edges of one target and level
             let e = u.edges[m];
+            if e.laid() {
+                over += 1;
+                continue;
+            }
+            // the deck stretch raised: its run of deck edges of one target and level
             let mut first = m;
-            while first > 0 && {
-                let x = u.edges[first - 1];
-                x.cat == DECK && x.target == e.target && x.level == e.level
-            } {
+            while first > 0 && u.edges[first - 1].runs_with(&e) {
                 first -= 1;
             }
             stretches.insert((k, first));
@@ -1227,8 +1366,11 @@ fn crossings(
     }
     *counts.entry("crossings checked").or_default() += checked;
     *counts.entry("decks raised").or_default() += stretches.len();
+    if over > 0 {
+        counts.insert("crossings a level alone rises over", over);
+    }
     if humps.is_empty() {
-        return Ok(false);
+        return Ok(parted);
     }
     // every hump's point made a vertex of its line
     let mut placed = vec![];
@@ -1244,10 +1386,15 @@ fn crossings(
             let vertex = nearest(&at, pos);
             let mut a = m;
             let mut b = m;
-            while a > 0 && l.edges[a - 1] == l.edges[m] {
+            if l.edges[m].laid() {
+                // it comes down over the lines it goes on to as well: a height of the graph
+                l.humps.push((vertex, h));
+                continue;
+            }
+            while a > 0 && l.edges[a - 1].runs_with(&l.edges[m]) {
                 a -= 1
             }
-            while b + 1 < l.edges.len() && l.edges[b + 1] == l.edges[m] {
+            while b + 1 < l.edges.len() && l.edges[b + 1].runs_with(&l.edges[m]) {
                 b += 1
             }
             placed.push((i, vertex, h, ids[a], ids[b + 1], l.edges[m].target));

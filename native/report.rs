@@ -241,6 +241,9 @@ pub struct Chunk {
     /// chunk baked segments
     pub network_segments: usize,
     pub heights: Option<BTreeMap<&'static str, usize>>,
+    /// of roads, rail and walks, the metres in the chunk's tiles of the stretches with a level
+    /// above 0 and no flag: on the ground, and above it
+    pub levels: [[f64; 2]; 3],
     /// with the road graph: the connectors joined because a line holds them on one vertex
     pub joined: Option<usize>,
 }
@@ -620,6 +623,11 @@ impl Set {
                 v.0 = reason
             }
             v.1 = v.1.max(before)
+        }
+        for (sum, m) in
+            (self.roads.levels.as_flattened_mut().iter_mut()).zip(chunk.levels.as_flattened())
+        {
+            *sum += m;
         }
         for seg in chunk.segments {
             let entry = self.inputs[2]
@@ -1146,6 +1154,7 @@ struct Segments {
     outside_table: usize,
     subclass_from: BTreeMap<&'static str, usize>,
     graph: SegmentGraph,
+    levels: [[f64; 2]; 3],
 }
 impl Segments {
     fn record(&mut self, f: &mut Value, seg: Segment) {
@@ -1258,6 +1267,13 @@ impl Segments {
             let p95 = g + (v[p.ceil() as usize] - g) * p.fract();
             h["grades_by_class"][label] =
                 json!({"edges":v.len(),"max":round(*v.last().unwrap(),4),"p95":round(p95,4)})
+        }
+        // named only where the tiles hold such a stretch
+        if self.levels.as_flattened().iter().any(|&m| m > 0.) {
+            for (label, [ground, held]) in ["roads", "rail", "walks"].into_iter().zip(self.levels) {
+                h["level_without_bridge_m"][label] =
+                    json!({"on_the_ground": round(ground, 1), "held_up": round(held, 1)});
+            }
         }
         h["ramps_steeper_than_allowed"] = json!(self.forced.len());
         // listed items sorted by id, then by the entry's repr

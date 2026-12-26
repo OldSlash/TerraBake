@@ -108,13 +108,54 @@ network a chunk read (its tiles widened by the margin), before any cut, in metre
 anchor. The bake computes them and stores them per vertex rather than leaving them to each
 reader, so that every reader draws the same decks, ramps and tunnels.
 
-- **Targets** per edge (`road_edges`): a bridge or a level above 0 at `height_per_level_m`
-  (6.5 m) per level (a bridge without a level at `low_bridge_m`, 3.0 m); a tunnel, indoor or
-  covered edge below level 0, `tunnel_depth_per_level_m` (8.0 m) down per level; an open edge
-  below level 0 `open_depth_per_level_m` (6.5 m) down per level; else 0. Of overlapping
-  levels the one farthest from 0 counts. A tunnel without a level below 0 is a passage at
-  grade (through a building or a gate) and takes its level's target: drawn as tunnels,
-  entrances and gates got trenches.
+- **Targets** per edge (`road_edges`): a bridge at `height_per_level_m` (6.5 m) per level (a
+  bridge without a level at `low_bridge_m`, 3.0 m), and so a tunnel, indoor or covered edge
+  above level 0; a level above 0 without any of these flags, 0 or the same 6.5 m per level (the
+  next point); a tunnel, indoor or covered edge below level 0, `tunnel_depth_per_level_m`
+  (8.0 m) down per level; an open edge below level 0 `open_depth_per_level_m` (6.5 m) down per
+  level; else 0. Of overlapping levels the one farthest from 0 counts. A tunnel without a level
+  below 0 is a passage at grade (through a building or a gate) and takes its level's target:
+  drawn as tunnels, entrances and gates got trenches.
+- **A level without a bridge flag** (`settle` of `native/network/levels.rs`): the data's level
+  says what is drawn over what, it is no height. Such a stretch lies on the ground (height 0),
+  as a tram in a street, unless it is held up, 6.5 m per level.
+  - Between two places: each a crossing over a lower line outside tunnels without a shared
+    connector, or a joint with a bridge. They hold it up at most `held_m` (200 m) apart along the
+    line, through connectors from segment to segment, roads, rail and walks each for themselves,
+    with no street on the ground between: a viaduct whose flag is missing. At most three times `held_m` apart they do so as
+    well where nothing on the ground meets the stretch, so that it has none to come down to: the
+    lower ring of a car park. There an end that nothing meets counts as one of the two places: a
+    pier, a walk over a lake.
+  - A crossing that stands alone raises the line to what it needs there, and the line comes down
+    on both sides at its grade over the segments it goes on to.
+  - A railway stands at its level, whatever crosses under it, on a bank as well
+    (`native/network/levels/railway.rs`). Where a road on the ground meets it, it comes down, over
+    the way a track takes for that (187 m for 6.5 m, `held_m` at the most). The railway is judged,
+    not each track: tracks of one level within 10 m of one another at an angle of at most 15
+    degrees are one railway, from track to track, five times at the most (50 m across), and all of
+    them come down to a road that meets one of them, but not beside a track with a bridge flag.
+    94 % of the raised track of Tokyo and Osaka has its neighbour within 10 m. A tram runs in
+    streets: its tracks are judged so only where they lie side by side, a single one is a line
+    like a road.
+  - A street on the ground is a road or railway of level 0 at a connector through which the
+    stretch goes on. Walks do not count: they climb to platforms by stairs the data does not
+    hold. The height there is 0, and a crossing between two of them, both within `held_m` of it
+    and one closer than the line needs to climb, is a level crossing whose connector is missing:
+    0 as well.
+  - A bridge keeps its height where such a stretch goes on from its end, unless two streets on
+    the ground meet there. Walks of level 0 slope only on their edge next to a raised stretch,
+    and stairs from below do not draw a walk down into the ground.
+  - From here on a stretch on the ground is ground for every rule below; a deck of the same level
+    that crosses it clears it.
+  - A target depends on the network within 850 m of it (`look`): 600 m along the line to the place
+    that holds it up, and for that place 200 m along the tracks and 50 m across them. The bounds of
+    the decks (below) that start at or pass such a stretch travel 650 m less for it, so that every
+    height still depends on the network within twice the reach and `held_m` only; the bounds of all
+    other lines travel as far as before.
+  - The report gives the metres in the area's tiles for roads, rail and walks, on the ground and
+    held up, the ramps among the latter (`level_without_bridge_m` of the segments' heights), and
+    per chunk the crossings on the ground between two streets and those a lone stretch rises
+    over; none of them where the area holds no such stretch.
 - **Nodes** (`connect`): vertices are joined into nodes through the JSON copy of
   `connectors` (`connectors`), not by matching coordinates, which see neither a side road
   joining in the middle of a segment nor ends moved by clipping. Each connector goes to the
@@ -133,16 +174,18 @@ reader, so that every reader draws the same decks, ramps and tunnels.
   vertex of the upper line (an existing vertex within 5 cm taking it) and
   holds the height the crossing needs, a hump from which the deck comes back to its target
   at its grade along the run of deck edges of one target and level (a footway
-  deck takes the hump along its own line), and the lower line's height there counts its own
-  humps that reach it. Only the hump is raised: raising the whole deck stretch would let a
+  deck takes the hump along its own line; a stretch with only a level that lies on the ground
+  comes down from it as from the end of a deck, over other lines as well), and the lower
+  line's height there counts its own humps that reach it. Only the hump is raised: raising the whole deck stretch would let a
   crossing 4 km away move a deck's height at a chunk border (by 0.5 to 2 m on Bangkok's
   100 km set). Crossings of two decks at equal levels are counted, not raised. After the
   heights are set, each crossing is checked again and counted as "clearances short" where it
   misses its clearance by more than 5 cm.
 - **Pins** (`pins`): a deck that runs on through a node keeps its height there (a road or
   rail deck its own, over a footway deck). Portals (a tunnel meeting anything else but a
-  footway deck) at −`portal_depth_m` (−6.5 m); junctions of three or more ground edges,
-  nodes between open and ground edges, the end of a road or rail deck or of a tunnel where
+  footway deck) at −`portal_depth_m` (−6.5 m); junctions of three or more ground edges (a road
+  or railway of level 0 among them, where stretches with only a level meet), nodes between
+  open and ground edges, the end of a road or rail deck or of a tunnel where
   two or more roads or railways on the ground meet, and the end of any deck or tunnel inside
   a line on the ground, at 0; footway decks at their height, also where they meet a tunnel
   (their stairs and lifts are not in the data, and ramps inside short footbridges drew them
@@ -158,7 +201,7 @@ reader, so that every reader draws the same decks, ramps and tunnels.
   times the lowest grade: 49 m. Two Dijkstra searches over a heap give the bounds (`bound`:
   a lower bound is a source's height less the path's allowance, an upper bound a source's
   height plus it; paths pass no pin, and a path ends where its allowance would pass the
-  limit), so a height depends only on the network within twice the reach. The nodes where a
+  limit), so a height depends only on the network within twice the reach and `held_m`. The nodes where a
   ramp did not fit (below) are counted (`clashes`) over the nodes a height other than 0
   reaches: from every node with a target or pin other than 0, a budget of its height plus
   1 m, at most the allowance, spent along the edges; a pin at 0 is reached but not passed. Decks give way to a portal, a higher deck or a junction within
@@ -187,9 +230,11 @@ reader, so that every reader draws the same decks, ramps and tunnels.
   otherwise). A vertex the rules insert takes the position of the vertex before it plus its
   distance from it. The JSON copies of a segment are parsed row by row, each text once
   (`Rules` of `native/network.rs`), for all rules that read it.
-- Measured on Tokyo (release `2026-11-18.0`): 302 ramps of roads other than footways and 40
+- Measured on Tokyo (release `2026-11-18.0`): 254 ramps of roads other than footways and 49
   of rail left steeper than their grade, where a portal or deck lies a few metres from a
-  junction; 949 nodes where a ramp did not fit.
+  junction; 2 024 nodes where a ramp did not fit, on the area's network with its margin. Of the
+  stretches with only a level 4.2 km of rail, 2.6 km of roads and 2.7 km of walks lie on the
+  ground, 60.2, 3.0 and 12.8 km are held up.
 
 ## Water, green and trees
 

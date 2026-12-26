@@ -32,7 +32,7 @@
     "along/tiles/0_-2.city.parquet": "6ad56b4985f0b5eee47bc374afef7849a04de2fe8ca4cdccdd23fc939af7c0b8",
     "along/tiles/0_-2.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
     "along/tiles/0_-2.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "along/tiles/0_0.city.parquet": "95e620f1dda144265cb660745fee0c91c7ff73481ec6e6b0063e12e153aa0725",
+    "along/tiles/0_0.city.parquet": "60882061bdfa90282776fd28594cab7112e43a8f4962e02e3bab1967e3ba4e0d",
     "along/tiles/0_0.ids.tsv": "da76a368cd6079b2f934eef347436d01ef0c40154bec3c1902d0d3d9a7fa1f7c",
     "along/tiles/0_0.sources.parquet": "98bffccc25332ce911f6b5550c2aaae4363189fe4ae5f36d22d547152ac38bf4",
     "along/tiles/0_1.city.parquet": "9c7faa3ca13383fdeb5c84dbbb87180ac455a59b6398b8bdc51d4407fa93fc17",
@@ -272,10 +272,24 @@
                 "p95": 0.0599
               }
             },
+            "level_without_bridge_m": {
+              "rail": {
+                "held_up": 0.0,
+                "on_the_ground": 0.0
+              },
+              "roads": {
+                "held_up": 200.0,
+                "on_the_ground": 200.0
+              },
+              "walks": {
+                "held_up": 0.0,
+                "on_the_ground": 0.0
+              }
+            },
             "one_way": {},
             "ramps_steeper_than_allowed": 0,
             "segments_with_heights": {
-              "road/primary": 2
+              "road/primary": 1
             },
             "steeper_ramps": []
           },
@@ -793,12 +807,12 @@
                 "stored": 46
               },
               "zs": {
-                "raw": 50,
+                "raw": 42,
                 "stored": 51
               }
             },
             "features": 4,
-            "raw": 728,
+            "raw": 720,
             "stored": 738,
             "vertices": 9
           }

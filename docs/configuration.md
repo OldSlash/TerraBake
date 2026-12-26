@@ -7,7 +7,7 @@
 - `licences.toml`: the allowed licences and the library files the package holds beside the
   crates.
 - `bake.toml`: the bake settings, written into every city file's header except `[tiles]`,
-  `[output]`, `[run]`, `[extras]` and `[tool]`: `[heights]` (the rules of the segment heights and `reach_m`), `[format]`
+  `[output]`, `[run]`, `[extras]` and `[tool]`: `[heights]` (the rules of the segment heights, `held_m` and `reach_m`), `[format]`
   (unit 0.1 m, block edge 2 km, zstd level 1 to 19, 19 by default), `[tolerance_m]` per
   layer (`buildings`, `segments`, `water` and `green` required, `land_use` may be left out,
   2 m), `[buildings]` (minimum area and hole area, floor height, fallback height,
@@ -25,9 +25,14 @@
   `native/settings.rs`): a key left out takes its default; an unknown section, an unknown key
   or a value of the wrong type stops the command, naming the key; a class or type name
   outside the format's tables is refused; `[tiles] margin_m`
-  must be at least twice `[heights] reach_m`, since a vertex's height depends on the network
-  within twice the reach. The header names `segments.graph` only when it is on and
-  `[infrastructure]` only when a type is chosen, so a bake without them keeps its bytes;
+  must be at least twice `[heights] reach_m` and `held_m`, since a vertex's height depends on the
+  network within that distance, and the message names the three values. `held_m` (200 m) is the
+  most between two crossings or bridges that hold up a stretch with a level above 0 and no
+  bridge flag, three times that where nothing on the ground meets it, and the most from a
+  crossing or a railway to a street on the ground that brings it down
+  ([bake-layers.md](bake-layers.md), "Heights"). The header names `segments.graph` only when it is on,
+  `[infrastructure]` only when a type is chosen and `heights.held_m` only when it is not 200, so
+  a bake without them keeps its bytes;
   classes left out are written as `"all"`. `[tiles]`: `mode`
   (`point`, tiles counted from the area's anchor, or `grid`, tiles of the world's strips
   of 1°; default `point`), `size_m` (the tile edge, a whole number of coordinate units,
