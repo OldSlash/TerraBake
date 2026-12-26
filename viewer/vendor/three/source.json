@@ -6,5 +6,5 @@
   "integrity": "sha512-Qiu7R+Cmh8CstZsY1uJOSWnVlfo7ZtNLV7mF8Jltk3LB3AtDu9cRZlcnRKkAk8Y4z6KKw35z7Y7Urd7jWY8etA==",
   "files": "package/build/three.module.js, package/build/three.core.js, package/examples/jsm/controls/MapControls.js and OrbitControls.js (as controls/), package/examples/jsm/loaders/GLTFLoader.js (as loaders/), package/examples/jsm/utils/BufferGeometryUtils.js and SkeletonUtils.js (as utils/), package/LICENSE",
   "copied": "2026-11-23",
-  "changes": "none; earcut.js is the part of three.core.js that divides polygons, word for word, with an export"
+  "changes": "none; earcut.js is the part of three.core.js that divides polygons, word for word, with an export; LICENSE-earcut is the licence of mapbox/earcut 3.0.2"
 }

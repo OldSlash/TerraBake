@@ -62,3 +62,4 @@ Copied into `viewer/vendor/`, each folder with the library's own licence file an
 | hyparquet | 1.33.1 | MIT | reading the city file (Parquet) in the browser and under Node |
 | fzstd | 0.1.1 | MIT | zstd pages of the city file |
 | three | 0.187.0 | MIT | drawing the city in the browser, its map controls, and opening a GLB |
+| earcut, inside three | 3.0.2 | ISC (`viewer/vendor/three/LICENSE-earcut`) | dividing polygons into triangles |

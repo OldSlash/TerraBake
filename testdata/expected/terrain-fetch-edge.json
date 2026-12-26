@@ -1,9 +1,9 @@
 {
   "files": {
     "wide-edge.terrain-fetch.json": "9900a77217f2bcbaa093aae204098cee74e716bb63aff806ad886896d89df792",
-    "wide-edge/NOTICE.txt": "bf404629076628093a3c9658956ab30d2a81f63a7e00bceb6b1e1283786eaea7",
+    "wide-edge/NOTICE.txt": "75d0b23be23f6ad528ca69a0865dab56c1b80937133c3840061abd5bb6b39ddb",
     "wide-edge/set.json": "97b7528c1a6ac8b535a88278f2bed9a8cb3766af9da1529d4583d56416bc4cfe",
-    "wide-edge/terrain.NOTICE.txt": "82c0bfe3de36e3adee38a30f7b0dbdb1c10435453d0c2e4d183a26d2c3c2c421",
+    "wide-edge/terrain.NOTICE.txt": "801774961c54518bf31d51764d0ee6498d6d47f72d6c484f54ab5d9d5f5ce99a",
     "wide-edge/tiles/-10_-1.city.parquet": "c57532fbb6050a551a0584f08921b51d4c0993d0b0dcc5e4b762873a931c39b6",
     "wide-edge/tiles/-10_-1.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
     "wide-edge/tiles/-10_-1.terrain.parquet": "67252546bb61310ea653e031189f0b0f61825835605337106fbfc39f1207599e",

@@ -147,7 +147,7 @@ city_wall_m = 6.0
 
 [tool]
 # Where the tool's source can be found; written into every notice file.
-source = "not published yet"
+source = "https://github.com/OldSlash/TerraBake"
 
 # Optional fields in per-tile .extras.parquet files. Plain joins contain only city data.
 [extras]
