@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mapOf } from './files.js'
 import { readWithin } from './source.js'
+import './tools/words.mjs'
 
 const files = (...names) => names.map(name => ({ name }))
 const named = map => [map.file.name, map.terrain && map.terrain.name]
@@ -26,7 +27,7 @@ test('what cannot be opened is told', () => {
   assert.throws(() => mapOf(files('set.json')), /opened by its link/)
   assert.throws(() => mapOf(files('boston.terrain.parquet')), /its \.city\.parquet file with it/)
   assert.throws(() => mapOf(files('boston.glb', 'osaka.city.parquet')), /one map is opened at a time, and these are 2: boston\.glb, osaka\.city\.parquet/)
-  assert.throws(() => mapOf(files('a.txt', 'b.txt')), /none of these files is a map/)
+  assert.throws(() => mapOf(files('a.txt', 'b.txt')), /None of these files is a map/)
 })
 
 // a GLB as the export writes it: the files it was made from lie before all shapes

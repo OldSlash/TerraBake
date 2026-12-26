@@ -32,8 +32,8 @@
 #panel .modes button[aria-pressed=true] { background: white; color: var(--accent); box-shadow: 0 1px 5px #20394920 }
 #panel .tools button[aria-pressed=true] { background: #ddf3ee; border-color: var(--accent); color: #07544a }
 #panel .tools button { padding: 7px 5px }
-#panel .fills { display: grid; grid-template-columns: auto auto 1fr 1fr; gap: 4px }
-#panel .fills button { padding: 6px; font-size: 12px }
+#panel .fills { display: flex; flex-wrap: wrap; gap: 4px }
+#panel .fills button { flex: 1 1 auto; padding: 6px; font-size: 12px; white-space: nowrap }
 #panel #world-land { color: #07574f; background: #eef9f6 }
 #panel .fills + p { margin: 6px 0 14px; font-size: 12px }
 #panel .world-options {
@@ -73,19 +73,21 @@
 #panel .row input[type=text] { flex: 1 1 100px; min-width: 75px }
 #panel .row .unit, #panel .note, #panel .help, #panel .rule { font-size: 13px; color: var(--sub) }
 #panel .row .unit { flex-basis: 100% }
+#panel #save-key, #panel #save-name { flex-basis: 200px }
 #panel .error-line, #panel .warning-line { font-size: 13px; margin-top: 8px }
 #panel .error-line { color: #ab2938 }
 #panel .small { font-size: 12px; padding: 3px 7px }
 #panel details.group { padding: 0; margin: 5px 0; border-color: var(--line); border-radius: 6px }
-#panel details.group > summary { padding: 9px; font-weight: 500 }
+#panel details.group > summary { flex-wrap: wrap; padding: 9px; font-weight: 500; overflow-wrap: normal }
+#panel #changed-list .mark { margin-left: 6px }
 #panel .field { padding: 10px; border-top: 1px solid var(--line) }
 #panel .table-row { flex-wrap: wrap }
 #panel .field-head { margin-bottom: 6px }
 #panel .help { margin-top: 6px }
 #panel #run-view { padding: 12px 20px; border-top: 1px solid var(--line); background: #f6fafb; margin: 0 }
-#panel #run-view .steps { width: 100%; table-layout: fixed; overflow-wrap: anywhere }
-#panel #run-view .steps th:nth-child(2) { width: 30% }
-#panel #run-view .steps th:last-child { width: 10% }
+/* a word stays whole; the key of an area alone may be broken anywhere */
+#panel #run-view .steps { width: 100%; overflow-wrap: normal }
+#panel #run-view .steps td:nth-child(2) { overflow-wrap: anywhere }
 #panel .steps-wrap { max-height: 155px; overflow: auto }
 #panel #run-log { max-height: 130px; background: #183345; color: #f0f9ff; padding: 10px; border-radius: 6px }
 #panel #runs-list { font-size: 13px }
@@ -98,7 +100,7 @@
 #panel #basemap-hint { bottom: 14px; left: 16px; right: auto; max-width: calc(100% - 32px); pointer-events: none }
 #panel #basemap-hint a { color: inherit; pointer-events: auto }
 #panel .map-zoom { position: absolute; right: 16px; top: 16px; display: grid; box-shadow: 0 2px 8px #163d5326; border-radius: 9px; overflow: hidden }
-#panel .map-zoom button { width: 40px; height: 40px; padding: 0; border: none; border-radius: 0; font-size: 21px }
+#panel .map-zoom button { width: 40px; height: 40px; padding: 0; border: none; border-radius: 0; font: 21px "Segoe UI", "Segoe UI Symbol", system-ui, sans-serif }
 #panel .map-zoom button + button { border-top: 1px solid var(--line) }
 @media (max-width: 720px) {
   #panel { flex-direction: column-reverse }

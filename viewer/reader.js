@@ -104,6 +104,7 @@ export class CityFileError extends Error {
     super(where ? `${where}: ${message}` : message)
     this.name = 'CityFileError'
     this.where = where || null
+    this.damaged = true // how a page tells it (language.js)
   }
 }
 

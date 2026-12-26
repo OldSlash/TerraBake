@@ -73,6 +73,8 @@ on the GLB export.
     around anchors and the joined file),
     `world` and `world/regions` (world plans and their runs by pieces), `publish` (a
     published snapshot of a selection);
+  - `refusal` (why a request or a setting is refused: a cause with its values for the API, a sentence for
+    the command line);
   - front ends: `panel` (the local server, the static files and the bake API: `config`
     for the settings description and presets, `jobs` for the runs, `preview` for the check
     of a run, `world_grid` for the world selection), `ffi` (the C interface of the plugin,

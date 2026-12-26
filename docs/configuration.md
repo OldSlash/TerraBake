@@ -99,6 +99,8 @@
   stays as the shipped file has it, given or left out. A preset is checked when it is saved
   and again when a run uses it. Names are lower-case letters, digits and hyphens. Presets
   are under `data/` and never committed.
+- `data/viewer.json`: the language chosen in the viewer on this computer (`{"language": "ko"}`), written by the bake server
+  when one is chosen ([viewer.md](viewer.md#the-page)). Without it the browser's language counts. It is never committed.
 - `resources/attribution.toml`: the credit of every source dataset of Overture data
   ([reports.md](reports.md)); `resources/terrain_sources.toml`: the credit of every
   elevation source ([terrain.md](terrain.md)). Both are compiled into the baker and are not

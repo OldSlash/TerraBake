@@ -21,18 +21,27 @@ pub fn prepare(api: &Api, v: &Value, preview: bool) -> Result<Prepared> {
     )?;
     let mut steps = vec![];
     if let Some(a) = v.get("steps") {
-        for k in a.as_array().context("expected steps")? {
+        for k in a.as_array().with_context(|| odd("expected steps"))? {
             let k = string(k)?;
-            ensure!(STEPS.contains(&k) || k == BASE, "unknown step {k}");
+            ensure!(
+                STEPS.contains(&k) || k == BASE,
+                odd(format!("unknown step {k}"))
+            );
             steps.push(k.to_owned())
         }
     }
     if steps.is_empty() {
-        ensure!(preview, "a run needs at least one step");
+        ensure!(
+            preview,
+            refusal(Cause::NoStep {}, "a run needs at least one step")
+        );
         steps = STEPS.map(str::to_owned).to_vec()
     }
     let base = steps.iter().any(|s| s == BASE);
-    ensure!(!base || steps.len() == 1, "fetch-basemap must run alone");
+    ensure!(
+        !base || steps.len() == 1,
+        odd("fetch-basemap must run alone")
+    );
     if base {
         read_toml(Path::new("basemap.toml"))?;
     }
@@ -53,7 +62,7 @@ pub fn prepare(api: &Api, v: &Value, preview: bool) -> Result<Prepared> {
     let mut entries = vec![];
     let mut keys = BTreeSet::new();
     if let Some(a) = v.get("areas") {
-        for r in a.as_array().context("areas must be a list")? {
+        for r in a.as_array().with_context(|| odd("areas must be a list"))? {
             let folder = r["folder"].as_str().unwrap_or("");
             let inline = !r["inline"].is_null();
             let key = r["key"]
@@ -61,14 +70,14 @@ pub fn prepare(api: &Api, v: &Value, preview: bool) -> Result<Prepared> {
                 .filter(|s| !s.is_empty())
                 .unwrap_or(if inline { "new-area" } else { "" });
             valid(key)?;
-            ensure!(keys.insert(key), "duplicate area {key}");
+            ensure!(keys.insert(key), odd(format!("duplicate area {key}")));
             let area = if inline {
-                ensure!(preview, "inline areas are only allowed for checks");
+                ensure!(preview, odd("inline areas are only allowed for checks"));
                 areas::normalize(&r["inline"])?
             } else {
                 ensure!(
                     api.folders.iter().any(|p| posix(p) == folder),
-                    "unknown area folder"
+                    refusal(Cause::AreaFolder {}, "unknown area folder")
                 );
                 areas::load(&under(
                     Path::new(folder),
@@ -77,14 +86,17 @@ pub fn prepare(api: &Api, v: &Value, preview: bool) -> Result<Prepared> {
             };
             ensure!(
                 asked.bake.tiles.mode == settings::Mode::Grid || area["anchor"].is_array(),
-                "point mode needs an anchor"
+                refusal(Cause::AnchorMissing {}, "point mode needs an anchor")
             );
             entries.push((folder.to_owned(), key.to_owned(), area));
         }
     }
     ensure!(
         base == entries.is_empty(),
-        "fetch-basemap takes no area and other steps require areas"
+        refusal(
+            Cause::NoArea {},
+            "fetch-basemap takes no area and other steps require areas"
+        )
     );
     Ok(Prepared {
         asked,
@@ -208,13 +220,8 @@ pub fn check_run(api: &Api, body: &Value) -> Result<Value> {
         let expected = estimate::Bake::of(a, s)?;
         entry["tiles"] = json!(expected.tiles);
         entry["chunks"] = json!(expected.chunks);
-        if has("bake")
-            && let Some(message) = pipeline::extras_warning(s)
-        {
-            entry["extras_warning"] = json!(message);
-        }
-        let km2 = num(&entry["km2"])?;
-        entry["warning"] = json!(expected.warning(key, km2, s.format.unit_m, workers));
+        entry["extras_lost"] = json!(has("bake") && pipeline::extras_warning(s).is_some());
+        entry["expected"] = expected.figures(s.format.unit_m, workers);
         entry["grids"] = Value::Array(shapes);
         entry["fetch_region"] = json!({"box":bbox,"parts":parts});
         let root = api.data.join("raw").join(key);
@@ -224,7 +231,7 @@ pub fn check_run(api: &Api, body: &Value) -> Result<Value> {
             Value::Null
         };
         entry["terrain_fetch"] = if let Ok((path, m)) = raw::latest(&root.join("terrain")) {
-            terrain(&m, &plan.asked, a, &path).unwrap_or_else(|e| json!({"error":e.to_string()}))
+            terrain(&m, &plan.asked, a, &path).unwrap_or_else(|e| json!({"error":told(&e)}))
         } else {
             Value::Null
         };

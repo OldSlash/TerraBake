@@ -3,15 +3,18 @@
 // prepare.js. A GLB is only told from a city file here, and opened by glb.js.
 import { openCityInParts } from './footer.js'
 import { free } from './free.js'
+import { Told, say } from './language.js'
 import { openTerrain, terrainTileMismatch } from './terrain.js'
 import { OWN_TERRAIN, terrainMismatch, terrainStepOf } from './params.js'
 import { discoverTiles } from './folders.js'
 import { SetError, borderLines, chooseTiles, fileOrigin, gridTiles, loadedWhole, readSet, sceneOrigin, setArea, setCredit, terrainCredit, tileError, tileFolder, tileProblem, tileRange } from './tiles.js'
 
 /** The bytes of a link. */
-export const fetchBuffer = async (link, what = '') => (await answerTo(link, what)).arrayBuffer()
+export const fetchBuffer = async link => (await answerTo(link)).arrayBuffer()
 
-async function answerTo (link, what = '') {
+const loadError = (file, status) => new Told(status ? say('load.status', { file, status }) : say('load.refused', { file }))
+
+async function answerTo (link) {
   let response
   try {
     // asked for already by index.html, once
@@ -19,17 +22,18 @@ async function answerTo (link, what = '') {
     if (early) delete globalThis.early[link]
     response = await (early || fetch(link, /\.glb$/i.test(link) ? { headers: { Range: `bytes=0-${2 ** 20 - 1}` } } : {}))
   } catch {
-    throw new Error(`cannot load ${what}${link}: the server refused the read or could not be reached`)
+    throw loadError(link)
   }
-  if (!response.ok) throw new Error(`cannot load ${what}${link}: HTTP ${response.status}`)
+  if (!response.ok) throw loadError(link, response.status)
   return response
 }
 
+// what the reader finds wrong is the reason, in its own words, why the file is told to be damaged
 const opened = (link, buffer, open) => {
   try {
     return { buffer, ...open(buffer) }
   } catch (error) {
-    throw link ? new Error(`${link}: ${error.message}`) : error
+    throw link ? Object.assign(new Error(`${link}: ${error.message}`), { damaged: true }) : error
   }
 }
 
@@ -56,14 +60,15 @@ export function markOf (buffer) {
 }
 
 /** A file is not what it was when the map was opened. `dropped`: it has no address to open it by again. */
-export class ChangedError extends Error {
+export class ChangedError extends Told {
   constructor (name, dropped) {
-    super(`${name} has changed since the map was opened${dropped ? '; drop it onto the page again' : ''}`)
+    super(say(dropped ? 'file.changed_dropped' : 'file.changed', { file: name }))
     this.dropped = dropped
   }
 }
 
-const ANCHORS = 'bake the terrain again with `terrabake bake-terrain`'
+// what a thread tells when the terrain does not fit the roads; it puts in which place (prepare.js)
+const anchorProblem = file => `${say('file.old_terrain', { file })} (%s)`
 
 /** One city file, with the terrain file under it when the address asks for one. */
 class FileSource {
@@ -113,8 +118,8 @@ class FileSource {
 
   // of the terrain file an address names, or of the one that was dropped
   #groundBytes (link) {
-    if (link !== OWN_TERRAIN) return fetchBuffer(link, 'the terrain file ')
-    if (!this.terrainFile) return Promise.reject(new Error(`${this.name} came without its .terrain.parquet file: drop or choose both together`))
+    if (link !== OWN_TERRAIN) return fetchBuffer(link)
+    if (!this.terrainFile) return Promise.reject(new Told(say('file.no_terrain', { file: this.name })))
     return this.terrainFile.arrayBuffer().catch(() => { throw new ChangedError(this.terrainFile.name, true) })
   }
 
@@ -155,8 +160,8 @@ class FileSource {
     const { terrain } = this.held
     const name = link === OWN_TERRAIN ? this.terrainFile.name : link
     const field = terrainMismatch(this.header, terrain.header)
-    if (field) throw new Error(`the terrain file ${name} does not belong to this city file: ${field} differs`)
-    return { ...terrain, label: null, anchorProblem: `the terrain file ${name} does not answer its city file's anchors (%s); ${ANCHORS}` }
+    if (field) throw new Told(say('file.other_terrain', { file: name, field }))
+    return { ...terrain, label: null, anchorProblem: anchorProblem(name) }
   }
 }
 
@@ -194,15 +199,15 @@ class SetSource {
   // against its city tile (`system` and the five `tile` fields)
   async #terrain (chosen, cities) {
     const { set } = this
-    if (!set.hasTerrain) throw new SetError(`terrain: the set ${set.link} has no terrain tiles; bake them with \`terrabake bake-terrain\``)
+    if (!set.hasTerrain) throw new SetError(say('set.no_terrain', { file: set.link }))
     return Promise.all(chosen.map(async (entry, n) => {
       const key = `${entry.i},${entry.j}`
       if (!this.terrains.has(key)) {
         const link = set.folder + entry.terrainFile
         const terrain = opened(link, await fetchBuffer(link), openTerrain)
         const field = terrainTileMismatch(terrain.header, cities[n].city.header)
-        if (field) throw new SetError(`the terrain tile ${link} does not belong to its city tile: ${field} differs`)
-        this.terrains.set(key, { ...terrain, label: link, anchorProblem: `the terrain tile ${link} does not answer the anchors of its city tile (%s); ${ANCHORS}` })
+        if (field) throw new SetError(say('file.other_terrain', { file: link, field }))
+        this.terrains.set(key, { ...terrain, label: link, anchorProblem: anchorProblem(link) })
       }
       return this.terrains.get(key)
     }))
@@ -254,8 +259,8 @@ async function openSet (link, buffer, params) {
   let json
   try {
     json = JSON.parse(new TextDecoder().decode(buffer))
-  } catch (error) {
-    throw new SetError(`${link} is not valid JSON: ${error.message}`)
+  } catch {
+    throw new SetError(say('settings.not_json', { file: link }))
   }
   const set = { ...readSet(json, link, params.strip), link }
   set.folder = tileFolder(link, set)
@@ -342,7 +347,7 @@ async function readGlb (link, shapes) {
   if (!length) return readWithin((await fetch(link)).body, shapes)
   const more = async (from, to) => {
     const next = await fetch(link, { headers: { Range: `bytes=${from}-${to - 1}` } })
-    if (next.status !== 206) throw new Error(`cannot load ${link}: HTTP ${next.status}`)
+    if (next.status !== 206) throw loadError(link, next.status)
     return next.body
   }
   return readWithin(answer.body, shapes, more, length)
@@ -359,7 +364,7 @@ export async function openSource (params, dropped = null) {
   if (dropped && isGlb(dropped.buffer)) return { glb: true, name: dropped.name, bytes: dropped.buffer }
   if (dropped) return Object.assign(new FileSource(dropped.name, dropped.buffer, dropped.file, dropped.terrain), { bytes: dropped.buffer })
   // a terrain file is on its way beside the city file
-  const early = params.terrain && params.terrain !== OWN_TERRAIN && !params.set ? { link: params.terrain, buffer: fetchBuffer(params.terrain, 'the terrain file ') } : null
+  const early = params.terrain && params.terrain !== OWN_TERRAIN && !params.set ? { link: params.terrain, buffer: fetchBuffer(params.terrain) } : null
   early?.buffer.catch(() => {}) // told where it is waited for
   let buffer
   if (/\.glb$/i.test(params.file)) {

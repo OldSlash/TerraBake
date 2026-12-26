@@ -48,9 +48,9 @@ tiles. Use **Point** for the five-step city and terrain workflow.
 - The bake panel (`?bake=1`), a page mode of its own like the folder list, drawn only when
   `GET /api/info` of the page's own server answers as `terrabake serve` does; under another
   server `?bake=1` shows a message naming `terrabake serve`, and with `?still=1` nothing of
-  it is drawn. Under the bake server the folder list shows "Bake an area…" and a shown map
-  the button "New area here" in its bottom-left corner (clear of the back button, the
-  counters and the switches), which opens the panel with the camera's target as the point:
+  it is drawn. Under the bake server the folder list shows "Bake a new area" and a shown map
+  the button "New area here" in its top-right corner, beside the button of the languages
+  ([viewer.md](viewer.md#the-page)), which opens the panel with the camera's target as the point:
   the target in the file's metres goes back to degrees through `projection.js`'s inverse.
   Neither is drawn with `?still=1` or under another server, so screenshots do not change.
   The panel's address is `?bake=1` with `&area=<folder>/<key>` (an area chosen),
@@ -85,9 +85,11 @@ tiles. Use **Point** for the five-step city and terrain workflow.
     preset's changes with the own ones on top). A table of numbers by name changes row by
     row (`bake.buildings.class_height_m.tower`), so rows nobody changed stay as the layer
     below has them; "every class" is the class list left out. Every field comes from the
-    server's description, so no setting is named in the viewer's code; the providers are
-    edited as the TOML text of `terrain.toml` (a reader and writer of that subset). A
-    refusal of the server goes on the field of each path it names, a row's on its table, and
+    server's description, so no setting is named in the viewer's code; its line of help is the
+    page's own text for the path (`help.<path>` in `words/`), the server's where there is none. The
+    providers are edited as the TOML text of `terrain.toml` (a reader and writer of that subset). A
+    refusal of the server is a code with values, worded by the page (`refusalText`,
+    `refusal.<code>`); it goes on the field of each path it names, a row's on its table, and
     each rule is shown beside the fields it ties. The Node tests run on
     `testdata/viewer/settings.json`, the server's answer for the shipped files, which a
     test of the native panel keeps equal to it (`native/panel/config.rs`).
@@ -154,7 +156,7 @@ tiles. Use **Point** for the five-step city and terrain workflow.
     containing the changed tiles and their edges needs repainting.
   The panel holds the area (choose, point, outline, save or copy), the run (the steps, all
   five by default and in the server's order, the output folder, the check: tiles, chunks,
-  the size warning, whether the newest fetch and terrain fetch cover the area with `force`
+  the size warning, worded by the page from the figures of the check, whether the newest fetch and terrain fetch cover the area with `force`
   offered beside the step, and the outputs a run would replace, which must be confirmed
   before the start; then the run's steps with their state, seconds and exit code, its log
   from the offset of the last answer once a second, a stop after a confirmation, the step a

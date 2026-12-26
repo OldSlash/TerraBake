@@ -42,19 +42,25 @@ impl Mask {
         let mut omit = BTreeSet::new();
         for field in ["world", "omit"] {
             let tiles: Vec<Tile> = serde_json::from_value(body[field].clone())?;
-            ensure!(tiles.len() <= 20000, "too many individual overrides");
+            ensure!(
+                tiles.len() <= 20000,
+                refusal(
+                    Cause::TileEdits { most: 20000 },
+                    "too many individual overrides"
+                )
+            );
             for t @ [k, i, j] in tiles {
                 ensure!(seen.insert(t), "duplicate or conflicting tile override");
                 let g = grid(k, s)?;
                 ensure!(
                     i.unsigned_abs() as f64 * g.size <= 56000. + g.size
                         && j.unsigned_abs() as f64 * g.size <= 9500000. + g.size,
-                    "invalid tile address"
+                    refusal(Cause::TileOutside {}, "invalid tile address")
                 );
                 let [w, b, e, n] = g.bbox(g.extent([i, j], [i, j], 0.));
                 ensure!(
                     w < k as f64 + 1. && e > k as f64 && b < 85.052 && n > -85.052,
-                    "tile outside strip"
+                    refusal(Cause::TileOutside {}, "tile outside strip")
                 );
                 if field == "omit" {
                     omit.insert(t);
@@ -64,7 +70,10 @@ impl Mask {
                 }
             }
         }
-        ensure!(!bands.is_empty(), "select a region before baking");
+        ensure!(
+            !bands.is_empty(),
+            refusal(Cause::NoRegion {}, "select a region before baking")
+        );
         Ok(Self { bands, omit })
     }
 

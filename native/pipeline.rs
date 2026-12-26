@@ -191,14 +191,25 @@ pub fn prior(path: &Path, g: &Grid) -> Result<Value> {
         if g.strip.is_some() && path.is_dir() {
             ensure!(
                 !fs::read_dir(path)?.flatten().any(|e| e.path().is_dir()),
-                "grid without set.json"
+                refusal(
+                    Cause::GridWithoutSet {
+                        folder: path.display().to_string()
+                    },
+                    "grid without set.json"
+                )
             );
         }
         return Ok(common);
     }
     let held = read_json(&p)?;
     for (k, v) in common.as_object().unwrap() {
-        ensure!(held[k] == *v, "{} differs for {k}", p.display());
+        let file = p.display().to_string();
+        let said = format!("{file} differs for {k}");
+        let field = k.clone();
+        ensure!(
+            held[k] == *v,
+            refusal(Cause::GridDiffers { file, field }, said)
+        );
     }
     Ok(held)
 }

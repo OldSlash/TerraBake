@@ -6,6 +6,7 @@
 // server's root, or full. Every link written is the folder link with a name appended, so
 // the viewer adds no host, port or path of its own.
 
+import { Told, number, say, withLanguage } from './language.js'
 import { isSetLink, tilesOfListing } from './tiles.js'
 
 /** The tiles of a set's or a strip's folder, from the folder's listing: the city files it
@@ -15,9 +16,9 @@ export async function discoverTiles (folder, request) {
   try {
     answer = await request(folder)
   } catch {
-    throw new Error(`cannot read the folder ${folder}: the server refused the read or could not be reached`)
+    throw new FolderError(say('folder.refused', { folder }))
   }
-  if (!answer.ok) throw new Error(`cannot read the folder ${folder}: HTTP ${answer.status}`)
+  if (!answer.ok) throw new FolderError(say('folder.status', { folder, status: answer.status }))
   return tilesOfListing(readListing(await answer.text()), folder)
 }
 
@@ -29,7 +30,7 @@ const CITY = '.city.parquet'
 const TERRAIN = '.terrain.parquet'
 const GLB = '.glb'
 
-export class FolderError extends Error {}
+export class FolderError extends Told {}
 
 // the scheme and host of a full link (`https://host/`) or of a protocol-relative one
 const ORIGIN = /^(?:[a-z][a-z0-9+.-]*:)?\/\/[^/?#]*\//i
@@ -37,7 +38,7 @@ const ORIGIN = /^(?:[a-z][a-z0-9+.-]*:)?\/\/[^/?#]*\//i
 /** A folder link with its trailing `/`; the rest kept as given. */
 export function folderLink (link) {
   const text = String(link).trim()
-  if (!text) throw new FolderError('a folder link must not be empty')
+  if (!text) throw new FolderError(say('folder.empty_link'))
   return text.endsWith('/') ? text : `${text}/`
 }
 
@@ -47,11 +48,11 @@ function readSettings (text) {
   let settings
   try {
     settings = JSON.parse(text)
-  } catch (error) {
-    throw new FolderError(`${SETTINGS_FILE} is not valid JSON: ${error.message}`)
+  } catch {
+    throw new FolderError(say('settings.not_json', { file: SETTINGS_FILE }))
   }
   if (settings === null || typeof settings !== 'object' || Array.isArray(settings)) {
-    throw new FolderError(`${SETTINGS_FILE} must hold a JSON object`)
+    throw new FolderError(say('settings.not_object', { file: SETTINGS_FILE }))
   }
   return settings
 }
@@ -62,7 +63,7 @@ export function defaultFolder (text) {
   if (!Object.hasOwn(settings, 'default_dir')) return BUILT_IN_DIR
   const value = settings.default_dir
   if (typeof value !== 'string' || !value.trim()) {
-    throw new FolderError(`default_dir in ${SETTINGS_FILE} must be a folder link, a string that is not empty (got ${JSON.stringify(value)})`)
+    throw new FolderError(say('settings.default_dir', { file: SETTINGS_FILE, given: JSON.stringify(value) }))
   }
   return folderLink(value)
 }
@@ -74,7 +75,7 @@ export function detailTiles (text) {
   const value = settings.detail_tiles
   if (value === '') return ''
   if (typeof value !== 'string' || !/^https?:\/\//i.test(value) || !URL.canParse(value)) {
-    throw new FolderError(`detail_tiles in ${SETTINGS_FILE} must be the http or https link of a TileJSON, or empty for none (got ${JSON.stringify(value)})`)
+    throw new FolderError(say('settings.detail_tiles', { file: SETTINGS_FILE, given: JSON.stringify(value) }))
   }
   return value
 }
@@ -228,13 +229,13 @@ function queryValue (text) {
 
 /** The viewer page's address (its query, relative to the page) that lists a folder. */
 export function listAddress (folder) {
-  return `?dir=${queryValue(folder)}`
+  return withLanguage(`?dir=${queryValue(folder)}`)
 }
 
 /** The viewer page's address that opens a city file or a set's set.json (a strip of the
  * grid with `strip`), with its terrain and in a look (`style`) on request. */
 export function mapAddress (file, terrain = false, strip = null, style = null) {
-  return `?file=${queryValue(file)}${strip !== null && strip !== undefined ? `&strip=${encodeURIComponent(strip)}` : ''}${terrain ? '&terrain=1' : ''}${style ? `&style=${style}` : ''}`
+  return withLanguage(`?file=${queryValue(file)}${strip !== null && strip !== undefined ? `&strip=${encodeURIComponent(strip)}` : ''}${terrain ? '&terrain=1' : ''}${style ? `&style=${style}` : ''}`)
 }
 
 /** The maps of a list (`listEntries`) as cards, one per area: a tile set and a GLB beside the joined
@@ -253,12 +254,12 @@ export function areaCards (maps) {
 /** A map's title from its file or folder name: `old-town` is Old town. A strip of the grid
  * is named by its number. */
 export function titleOf ({ name, strip = null }) {
-  if (strip !== null) return `Strip ${name}`
+  if (strip !== null) return say('maps.strip', { name })
   const words = name.replace(/[-_]+/g, ' ').trim()
   return words ? words[0].toUpperCase() + words.slice(1) : name
 }
 
 /** A file's size in MiB with one decimal. */
 export function sizeText (bytes) {
-  return `${(bytes / 2 ** 20).toFixed(1)} MiB`
+  return say('unit.mib', { n: number(bytes / 2 ** 20, { digits: 1 }) })
 }

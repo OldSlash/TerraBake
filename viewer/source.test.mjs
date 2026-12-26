@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { ChangedError, markOf, openSource } from './source.js'
+import './tools/words.mjs'
 
 const bytesOf = name => {
   const b = readFileSync(new URL(`../testdata/golden/${name}`, import.meta.url))

@@ -74,6 +74,7 @@ mod panel;
 mod pipeline;
 #[cfg(not(target_arch = "wasm32"))]
 mod publish;
+mod refusal;
 mod settings;
 mod terrain;
 mod verify;
@@ -81,6 +82,7 @@ mod web;
 #[cfg(not(target_arch = "wasm32"))]
 mod world;
 use clap::{CommandFactory, FromArgMatches, Parser, error::ErrorKind, parser::ValueSource};
+use refusal::{Cause, Refusal, bad_setting, refusal};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use panel::DesktopPanel;
@@ -503,8 +505,24 @@ fn pool(n: usize) -> Result<rayon::ThreadPool> {
 #[cfg(target_arch = "wasm32")]
 use browser::pool;
 fn read_toml(path: &Path) -> Result<Value> {
-    toml::from_str(&fs::read_to_string(path).with_context(|| path.display().to_string())?)
-        .with_context(|| path.display().to_string())
+    let file = path.display().to_string();
+    let refused = |reason: String| {
+        refusal(
+            Cause::File {
+                file: file.clone(),
+                reason,
+            },
+            &*file,
+        )
+    };
+    let text = fs::read_to_string(path).map_err(|e| {
+        let refused = refused(e.to_string());
+        anyhow::Error::new(e).context(refused)
+    })?;
+    toml::from_str(&text).map_err(|e| {
+        let refused = refused(e.to_string());
+        anyhow::Error::new(e).context(refused)
+    })
 }
 fn settings(args: &Args) -> Result<settings::Bake> {
     let path = if matches!(

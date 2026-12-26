@@ -749,7 +749,7 @@ export function planSteps (task) {
         }
       })
       const problem = task.sizeM ? terrainBorderProblem(tiles) : null
-      if (problem) throw new SetError(problem)
+      if (problem) throw Object.assign(new Error(problem), { damaged: true })
       const ground = new Ground(task.sizeM ? mergeTerrainTiles(tiles, task.sizeM) : tiles[0].terrain, task.terrainStep, origin.map(v => v * unit))
       const { heights, ...grid } = ground.grid
       const high = ground.h.some(h => h > HIGH_M)

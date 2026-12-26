@@ -5,6 +5,7 @@ import { isGlb, openSource } from './source.js'
 import { Ground } from './drape.js'
 import { parseParams } from './params.js'
 import * as THREE from './vendor/three/three.module.js'
+import './tools/words.mjs'
 
 // the page's import map
 registerHooks({ resolve: (name, context, next) => next(name === 'three' ? new URL('./vendor/three/three.module.js', import.meta.url).href : name, context) })
@@ -98,7 +99,7 @@ test('the camera is that of the named view, of the address, of the overview, or 
   assert.equal(cameraOf(entry, parseParams(''), views).distance, 9000)
   const whole = cameraOf({ ...entry, area: null }, parseParams(''), views)
   assert.deepEqual([whole.x, whole.y], [0, 0])
-  assert.throws(() => cameraOf(entry, parseParams('?view=nowhere'), views), /"nowhere" not found/)
+  assert.throws(() => cameraOf(entry, parseParams('?view=nowhere'), views), /"nowhere" was not found/)
 })
 
 test('a layer that stands is taken away, one of the ground is painted as bare ground', async () => {

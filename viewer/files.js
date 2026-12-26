@@ -2,6 +2,7 @@
 // which its terrain. A map that is open already is left for them: the page is loaded anew, so that all it held
 // goes, and finds them where they were laid meanwhile. No browser API is used before a file comes (tested under Node).
 
+import { Told, say } from './language.js'
 import { store } from './maps.js'
 import { readWithin } from './source.js'
 
@@ -19,10 +20,10 @@ export function mapOf (files) {
   const maps = others.filter(file => ends(file, '.city.parquet') || ends(file, '.glb'))
   // one file of another name is opened too: what it is, its first bytes tell
   const found = maps.length || others.length !== 1 ? maps : others
-  if (found[0]?.name === 'set.json') throw new Error('a tile set is opened by its link (?file=\u2026/set.json), not dropped onto the page: its tiles are fetched from beside its set.json')
-  if (found.length > 1) throw new Error(`one map is opened at a time, and these are ${found.length}: ${found.map(file => file.name).join(', ')}`)
-  if (!found.length && terrains.length) throw new Error(`${terrains[0].name} is the ground of a map: drop or choose its .city.parquet file with it`)
-  if (!found.length) throw new Error('none of these files is a map: a map ends in .city.parquet or .glb')
+  if (found[0]?.name === 'set.json') throw new Told(say('file.is_set'))
+  if (found.length > 1) throw new Told(say('file.too_many', { count: found.length, names: found.map(file => file.name).join(', ') }))
+  if (!found.length && terrains.length) throw new Told(say('file.only_terrain', { file: terrains[0].name }))
+  if (!found.length) throw new Told(say('file.no_map'))
   const [file] = found
   if (ends(file, '.glb')) return { file, terrain: null } // it has its ground in it
   const own = terrains.find(ground => ground.name.replace(/\.terrain\.parquet$/i, '') === file.name.replace(/\.city\.parquet$/i, ''))

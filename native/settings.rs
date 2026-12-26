@@ -210,32 +210,45 @@ fn numbers(table: &impl Serialize) -> Vec<(String, f64)> {
 const WORKERS: &str = "run.workers must be in 1..64";
 fn bake_message(table: &str, fault: Fault) -> anyhow::Error {
     let (key, value) = match fault {
-        Fault::NoTable => return anyhow!("bad [{table}]"),
-        Fault::UnknownKey(key) => return anyhow!("unknown {table}.{key}"),
+        Fault::NoTable => {
+            return bad_setting(format!("bake.{table}"), format!("bad [{table}]")).into();
+        }
+        Fault::UnknownKey(key) => {
+            return unknown(
+                format!("bake.{table}.{key}"),
+                format!("unknown {table}.{key}"),
+            );
+        }
         Fault::Type(key, value) => (key, value),
     };
-    match (table, key) {
-        ("format", "zstd_level") => anyhow!("invalid zstd_level"),
-        ("tiles", "mode") => anyhow!("invalid tile mode"),
-        ("tiles", "chunk") => anyhow!("invalid chunk"),
-        ("run", _) => anyhow!(WORKERS),
-        ("green", _) => anyhow!("invalid green settings"),
-        ("output" | "extras" | "tool", _) | ("segments", "graph") => {
-            anyhow!("invalid {table}.{key}")
-        }
+    let named = || format!("invalid {table}.{key}");
+    let said = match (table, key) {
+        ("format", "zstd_level") => "invalid zstd_level".into(),
+        ("tiles", "mode") => "invalid tile mode".into(),
+        ("tiles", "chunk") => "invalid chunk".into(),
+        ("run", _) => WORKERS.into(),
+        ("green", _) => "invalid green settings".into(),
+        ("output" | "extras" | "tool", _) | ("segments", "graph") => named(),
         ("segments", _) => match value.as_array() {
             Some(list) => {
                 let class = list.iter().find(|c| !c.is_string());
-                anyhow!("unknown {key} class {}", class.unwrap_or(&Value::Null))
+                format!("unknown {key} class {}", class.unwrap_or(&Value::Null))
             }
-            None => anyhow!("expected class list"),
+            None => "expected class list".into(),
         },
-        ("infrastructure", "types") if value.is_array() => anyhow!("invalid infrastructure type"),
-        ("infrastructure", "types") => anyhow!("invalid infrastructure types"),
-        ("buildings", "class_height_m") if value.is_object() => anyhow!("expected a number"),
-        ("buildings", "class_height_m") => anyhow!("invalid building classes"),
-        _ => anyhow!("expected a number").context(format!("invalid {table}.{key}")),
-    }
+        ("infrastructure", "types") if value.is_array() => "invalid infrastructure type".into(),
+        ("infrastructure", "types") => "invalid infrastructure types".into(),
+        ("buildings", "class_height_m") if value.is_object() => "expected a number".into(),
+        ("buildings", "class_height_m") => "invalid building classes".into(),
+        _ => {
+            let refused = bad_setting(format!("bake.{table}.{key}"), named());
+            return anyhow!("expected a number").context(refused);
+        }
+    };
+    bad_setting(format!("bake.{table}.{key}"), said).into()
+}
+fn unknown(setting: String, said: String) -> anyhow::Error {
+    refusal(Cause::SettingUnknown { setting }, said).into()
 }
 
 /// The settings of `bake.toml`. Everything but four tolerances may be left out.
@@ -252,12 +265,23 @@ pub fn bake(file: Value) -> Result<Bake> {
     let tolerance = file
         .get("tolerance_m")
         .and_then(Value::as_object)
-        .context("missing tolerance_m")?;
+        .context(bad_setting("bake.tolerance_m", "missing tolerance_m"))?;
     for k in ["buildings", "segments", "green", "water"] {
-        ensure!(tolerance.contains_key(k), "missing tolerance_m.{k}");
+        ensure!(
+            tolerance.contains_key(k),
+            bad_setting(
+                format!("bake.tolerance_m.{k}"),
+                format!("missing tolerance_m.{k}")
+            )
+        );
     }
     for name in file.keys() {
-        ensure!(defaults.get(name).is_some(), "unknown section {name}");
+        if defaults.get(name).is_none() {
+            return Err(unknown(
+                format!("bake.{name}"),
+                format!("unknown section {name}"),
+            ));
+        }
     }
     let (d, f, m) = (&defaults, &mut file, bake_message);
     let s = Bake {
@@ -292,7 +316,11 @@ impl Bake {
             block_m,
             zstd_level,
         } = self.format;
-        ensure!(block_m > 0. && unit_m > 0., "invalid format dimensions");
+        let bad = |key: &str, said: &str| bad_setting(format!("bake.{key}"), said);
+        for (key, value) in [("block_m", block_m), ("unit_m", unit_m)] {
+            let key = format!("format.{key}");
+            ensure!(value > 0., bad(&key, "invalid format dimensions"));
+        }
         // a joined file's blocks hold whole tiles, so that they line up with the tiles
         if self.output.join {
             let size = self.tiles.size_m;
@@ -301,8 +329,17 @@ impl Bake {
             let (edge, block) = (units(size), units(block_m));
             ensure!(
                 whole(edge) && whole(block) && block % edge == 0.,
-                "bake settings: with output.join, format.block_m ({block_m} m) must be a whole \
-                 number of tile edges, tiles.size_m ({size} m)"
+                refusal(
+                    Cause::JoinBlock {
+                        block: block_m,
+                        edge: size
+                    },
+                    format!(
+                        "bake settings: with output.join, format.block_m ({block_m} m) must be a \
+                         whole number of tile edges, tiles.size_m ({size} m)"
+                    )
+                )
+                .on(&["bake.format.block_m", "bake.tiles.size_m"])
             );
         }
         for (key, group, classes) in [
@@ -313,13 +350,19 @@ impl Bake {
                 let class = json!(class);
                 ensure!(
                     CLASSES[group].as_array().unwrap().contains(&class),
-                    "unknown {key} class {class}"
+                    bad(
+                        &format!("segments.{key}"),
+                        &format!("unknown {key} class {class}")
+                    )
                 );
             }
         }
         ensure!(
             self.infrastructure.tolerance_m >= 0.,
-            "negative infrastructure tolerance"
+            bad(
+                "infrastructure.tolerance_m",
+                "negative infrastructure tolerance"
+            )
         );
         for name in &self.infrastructure.types {
             ensure!(
@@ -328,22 +371,34 @@ impl Bake {
                     .unwrap()
                     .keys()
                     .any(|k| k.split('/').next() == Some(name)),
-                "unknown infrastructure type {name}"
+                bad(
+                    "infrastructure.types",
+                    &format!("unknown infrastructure type {name}")
+                )
             );
         }
-        ensure!(self.green.land_cover_level >= 0, "invalid green settings");
-        for (_, value) in numbers(&self.tolerance_m) {
-            ensure!(value >= 0., "negative tolerance");
+        ensure!(
+            self.green.land_cover_level >= 0,
+            bad("green.land_cover_level", "invalid green settings")
+        );
+        for (key, value) in numbers(&self.tolerance_m) {
+            let key = format!("tolerance_m.{key}");
+            ensure!(value >= 0., bad(&key, "negative tolerance"));
         }
         for (key, value) in numbers(&self.walls) {
             let least = key == "tolerance_m" && value == 0.;
-            ensure!(value > 0. || least, "invalid walls.{key}");
+            let key = format!("walls.{key}");
+            ensure!(value > 0. || least, bad(&key, &format!("invalid {key}")));
         }
         for (key, value) in numbers(&self.buildings) {
-            ensure!(value >= 0., "negative buildings.{key}");
+            let key = format!("buildings.{key}");
+            ensure!(value >= 0., bad(&key, &format!("negative {key}")));
         }
         for value in self.buildings.class_height_m.values() {
-            ensure!(*value >= 0., "negative class height");
+            ensure!(
+                *value >= 0.,
+                bad("buildings.class_height_m", "negative class height")
+            );
         }
         // what a height depends on (`network`); how far `network::levels` looks beyond
         // `held_m` comes out of the reach
@@ -354,18 +409,41 @@ impl Bake {
         );
         ensure!(
             margin >= 2. * reach + held,
-            "tiles.margin_m ({margin} m) must cover twice heights.reach_m and heights.held_m \
-             (2 x {reach} m + {held} m)"
+            refusal(
+                Cause::Margin {
+                    margin,
+                    reach,
+                    held
+                },
+                format!(
+                    "tiles.margin_m ({margin} m) must cover twice heights.reach_m and \
+                     heights.held_m (2 x {reach} m + {held} m)"
+                )
+            )
+            .on(&[
+                "bake.tiles.margin_m",
+                "bake.heights.reach_m",
+                "bake.heights.held_m"
+            ])
         );
-        ensure!(self.tiles.chunk > 0, "invalid chunk");
-        ensure!(workers_in_range(self.run.workers), WORKERS);
-        ensure!((1..=19).contains(&zstd_level), "invalid zstd_level");
+        ensure!(self.tiles.chunk > 0, bad("tiles.chunk", "invalid chunk"));
+        ensure!(
+            workers_in_range(self.run.workers),
+            bad("run.workers", WORKERS)
+        );
+        ensure!(
+            (1..=19).contains(&zstd_level),
+            bad("format.zstd_level", "invalid zstd_level")
+        );
         for (key, value) in numbers(&self.heights) {
             // the grades and the reach must be above 0, the other heights 0 or more
             let above = key.starts_with("grade_") || key == "reach_m";
             ensure!(
                 value > 0. || !above && value == 0.,
-                "invalid height setting {key}"
+                bad(
+                    &format!("heights.{key}"),
+                    &format!("invalid height setting {key}")
+                )
             );
         }
         Ok(())
@@ -539,17 +617,33 @@ pub fn terrain(file: Value) -> Result<Terrain> {
     let (grid, requests) = (&file["grid"], &file["requests"]);
     web::keys(requests, &["at_a_time", "timeout_s"])?;
     web::keys(grid, &["cell_m", "height_unit_m", "block_m", "zstd_level"])?;
+    let written = |table: &Value, name: &str, key: &str| -> Result<AsWritten> {
+        AsWritten::try_from(&table[key])
+            .map_err(|e| bad_setting(format!("terrain.{name}.{key}"), e.to_string()).into())
+    };
     let requests = Requests {
         at_a_time: requests["at_a_time"]
             .as_u64()
             .filter(|n| (1..=32).contains(n))
-            .context("invalid terrain.requests")? as usize,
-        timeout_s: (&requests["timeout_s"]).try_into()?,
+            .context(bad_setting(
+                "terrain.requests.at_a_time",
+                "invalid terrain.requests",
+            ))? as usize,
+        timeout_s: written(requests, "requests", "timeout_s")?,
     };
-    ensure!(requests.timeout_s.get() > 0., "invalid terrain.requests");
+    ensure!(
+        requests.timeout_s.get() > 0.,
+        bad_setting("terrain.requests.timeout_s", "invalid terrain.requests")
+    );
     let measure = |key: &str| -> Result<AsWritten> {
-        let value = AsWritten::try_from(&grid[key])?;
-        ensure!(value.get() > 0., "invalid terrain.grid: bad terrain {key}");
+        let value = written(grid, "grid", key)?;
+        ensure!(
+            value.get() > 0.,
+            bad_setting(
+                format!("terrain.grid.{key}"),
+                format!("invalid terrain.grid: bad terrain {key}")
+            )
+        );
         Ok(value)
     };
     let grid = TerrainGrid {
@@ -559,19 +653,30 @@ pub fn terrain(file: Value) -> Result<Terrain> {
         zstd_level: grid["zstd_level"]
             .as_u64()
             .filter(|z| (1..=19).contains(z))
-            .context("invalid terrain.grid: invalid zstd level")? as i32,
+            .context(bad_setting(
+                "terrain.grid.zstd_level",
+                "invalid terrain.grid: invalid zstd level",
+            ))? as i32,
     };
     let (cell, block) = (grid.cell_m.get(), grid.block_m.get());
     ensure!(
         block >= cell && ((block / cell).round() * cell - block).abs() <= 1e-9 * block,
-        "invalid terrain.grid"
+        refusal(Cause::TerrainBlock { block, cell }, "invalid terrain.grid")
+            .on(&["terrain.grid.block_m", "terrain.grid.cell_m"])
     );
     let providers = file["providers"]
         .as_array()
         .filter(|p| !p.is_empty())
-        .context("terrain.providers")?
+        .context(bad_setting(PROVIDERS, "terrain.providers"))?
         .iter()
-        .map(provider)
+        .map(|p| {
+            provider(p).map_err(|e| match e.downcast::<Refusal>() {
+                Ok(refused) => refused.on(&[PROVIDERS]).into(),
+                Err(e) => refusal(Cause::ProviderKeys {}, e.to_string())
+                    .on(&[PROVIDERS])
+                    .into(),
+            })
+        })
         .collect::<Result<_>>()?;
     Ok(Terrain {
         grid,
@@ -579,34 +684,44 @@ pub fn terrain(file: Value) -> Result<Terrain> {
         providers,
     })
 }
+const PROVIDERS: &str = "terrain.providers";
+/// One of the providers; what is refused without a cause of its own is a key that is missing, too
+/// many or of the wrong kind.
 fn provider(p: &Value) -> Result<Provider> {
     let url = text(&p["url"])?;
+    let lacks = |parts: &str, said: &str| {
+        let parts = parts.to_owned();
+        refusal(Cause::ProviderUrl { parts }, said)
+    };
     ensure!(
         ["{x}", "{y}", "{z}"].iter().all(|k| url.contains(*k)),
-        "bad tile url"
+        lacks("{x}, {y}, {z}", "bad tile url")
     );
     let mut boxes = vec![];
     for b in p["boxes"]
         .as_array()
         .filter(|a| !a.is_empty())
-        .context("provider boxes")?
+        .context(refusal(Cause::ProviderBoxes {}, "provider boxes"))?
     {
         let [w, s, e, n]: Box4 = serde_json::from_value(b.clone())?;
         ensure!(
             -180. <= w && w < e && e <= 180. && -90. <= s && s < n && n <= 90.,
-            "bad provider box"
+            refusal(Cause::ProviderBoxes {}, "bad provider box")
         );
         boxes.push(serde_json::from_value(b.clone())?);
     }
     let service = match web::string(&p["name"])? {
         "gsi" => {
             web::keys(p, &["name", "url", "boxes", "levels"])?;
-            ensure!(url.contains("{layer}"), "missing layer in url");
+            ensure!(
+                url.contains("{layer}"),
+                lacks("{layer}", "missing layer in url")
+            );
             let mut levels = vec![];
             for l in p["levels"]
                 .as_array()
                 .filter(|a| !a.is_empty())
-                .context("GSI levels")?
+                .context(refusal(Cause::ProviderLevels {}, "GSI levels"))?
             {
                 web::keys(l, &["layer", "source", "zoom"])?;
                 let layer = text(&l["layer"])?;
@@ -631,14 +746,23 @@ fn provider(p: &Value) -> Result<Provider> {
             let coverage_index = text(&p["coverage_index"])?;
             let version = text(&p["version"])?;
             let min_zoom = zoom(&p["min_zoom"])?;
-            ensure!(min_zoom >= 12, "min_zoom must be at least 12");
+            ensure!(
+                min_zoom >= 12,
+                refusal(
+                    Cause::ProviderZoom { least: 12 },
+                    "min_zoom must be at least 12"
+                )
+            );
             let mut finest = |key: &'static str| -> Result<Option<u32>> {
                 if p[key].is_null() {
                     return Ok(None);
                 }
                 fields.push(key);
                 let z = zoom(&p[key])?;
-                ensure!(z >= min_zoom, "bad zoom");
+                ensure!(
+                    z >= min_zoom,
+                    refusal(Cause::ProviderZoom { least: min_zoom }, "bad zoom")
+                );
                 Ok(Some(z))
             };
             let (zoom, max_zoom) = (finest("zoom")?, finest("max_zoom")?);
@@ -655,7 +779,7 @@ fn provider(p: &Value) -> Result<Provider> {
                 max_zoom,
             })
         }
-        _ => bail!("unknown terrain provider"),
+        _ => bail!(refusal(Cause::ProviderName {}, "unknown terrain provider")),
     };
     Ok(Provider {
         url,
@@ -713,32 +837,46 @@ const DOWNLOAD: [(&str, u64, Option<u64>); 5] = [
 ];
 fn fetch_message(table: &str, fault: Fault) -> anyhow::Error {
     let (key, value) = match fault {
-        Fault::NoTable => return anyhow!("invalid fetch section"),
-        Fault::UnknownKey(key) => return anyhow!("unknown fetch setting {key}"),
+        Fault::NoTable => {
+            return bad_setting(format!("fetch.{table}"), "invalid fetch section").into();
+        }
+        Fault::UnknownKey(key) => {
+            return unknown(
+                format!("fetch.{table}.{key}"),
+                format!("unknown fetch setting {key}"),
+            );
+        }
         Fault::Type(key, value) => (key, value),
     };
-    match (table, key) {
+    let said = match (table, key) {
         ("types", _) => match value.as_array() {
             Some(list) => {
                 let ty = list.iter().find(|t| !t.is_string());
-                unknown_type(ty.unwrap_or(&Value::Null))
+                return unknown_type(ty.unwrap_or(&Value::Null));
             }
-            None => anyhow!("types.extra must be a list of type names"),
+            None => "types.extra must be a list of type names".into(),
         },
-        ("download", "region") => bad_region(value),
-        ("download", _) => out_of_range(key, value),
-        ("retries", "pauses_s") if value.is_array() => anyhow!("expected a number"),
-        ("retries", "pauses_s") => anyhow!("missing pauses"),
-        ("retries", _) => anyhow!("invalid retries.{key}"),
-        _ => anyhow!("expected a number"),
-    }
+        ("download", "region") => return bad_region(value),
+        ("download", _) => return out_of_range(key, value),
+        ("retries", "pauses_s") if !value.is_array() => return pauses_missing(),
+        ("retries", key) if key != "pauses_s" => format!("invalid retries.{key}"),
+        _ => "expected a number".into(),
+    };
+    bad_setting(format!("fetch.{table}.{key}"), said).into()
+}
+fn pauses_missing() -> anyhow::Error {
+    refusal(Cause::PausesMissing {}, "missing pauses")
+        .on(&["fetch.retries.pauses_s"])
+        .into()
 }
 fn unknown_type(v: &Value) -> anyhow::Error {
     let known = acquire::OPTIONAL.join(", ");
-    anyhow!("types.extra: unknown type {v}, it takes {known}")
+    let said = format!("types.extra: unknown type {v}, it takes {known}");
+    bad_setting("fetch.types.extra", said).into()
 }
 fn bad_region(v: &Value) -> anyhow::Error {
-    anyhow!("download.region must be lower-case letters, digits and hyphens, not {v}")
+    let said = format!("download.region must be lower-case letters, digits and hyphens, not {v}");
+    bad_setting("fetch.download.region", said).into()
 }
 fn out_of_range(key: &str, v: &Value) -> anyhow::Error {
     let bounds = DOWNLOAD.iter().find(|b| b.0 == key);
@@ -746,7 +884,8 @@ fn out_of_range(key: &str, v: &Value) -> anyhow::Error {
     let range = most.map_or(format!("of {least} or more"), |most| {
         format!("from {least} to {most}")
     });
-    anyhow!("download.{key} must be a whole number {range}, not {v}")
+    let said = format!("download.{key} must be a whole number {range}, not {v}");
+    bad_setting(format!("fetch.download.{key}"), said).into()
 }
 
 /// The settings of `fetch.toml`. Every key may be left out.
@@ -756,7 +895,12 @@ pub fn fetch(file: Value) -> Result<Fetch> {
         bail!("invalid fetch settings")
     };
     for name in file.keys() {
-        ensure!(defaults.get(name).is_some(), "unknown section {name}");
+        if defaults.get(name).is_none() {
+            return Err(unknown(
+                format!("fetch.{name}"),
+                format!("unknown section {name}"),
+            ));
+        }
     }
     let (d, f, m) = (&defaults, &mut file, fetch_message);
     let s = Fetch {
@@ -771,20 +915,26 @@ pub fn fetch(file: Value) -> Result<Fetch> {
 impl Fetch {
     fn check(&self) -> Result<()> {
         let r = &self.retries;
-        ensure!(r.client_attempts >= 1, "invalid retries.client_attempts");
         ensure!(
-            !r.pauses_s.is_empty() || r.type_retries == 0 && r.catalog_retries == 0,
-            "missing pauses"
+            r.client_attempts >= 1,
+            bad_setting(
+                "fetch.retries.client_attempts",
+                "invalid retries.client_attempts"
+            )
         );
+        if r.pauses_s.is_empty() && (r.type_retries != 0 || r.catalog_retries != 0) {
+            return Err(pauses_missing());
+        }
         let t = &self.timeouts;
-        for v in r
-            .pauses_s
-            .iter()
-            .chain([&t.catalog_s, &t.s3_connect_s, &t.s3_request_s])
-        {
+        let pauses = r.pauses_s.iter().map(|v| ("retries.pauses_s", v));
+        for (key, v) in pauses.chain([
+            ("timeouts.catalog_s", &t.catalog_s),
+            ("timeouts.s3_connect_s", &t.s3_connect_s),
+            ("timeouts.s3_request_s", &t.s3_request_s),
+        ]) {
             ensure!(
                 Duration::try_from_secs_f64(v.get()).is_ok(),
-                "invalid timeout"
+                bad_setting(format!("fetch.{key}"), "invalid timeout")
             )
         }
         let d = &self.download;
@@ -795,11 +945,20 @@ impl Fetch {
                 return Err(out_of_range(key, &values[key]));
             }
         }
+        let (retry, first) = (d.sort_memory_retry_mb, d.sort_memory_mb);
         ensure!(
-            d.sort_memory_retry_mb >= d.sort_memory_mb,
-            "download.sort_memory_retry_mb ({}) must not be below sort_memory_mb ({})",
-            d.sort_memory_retry_mb,
-            d.sort_memory_mb
+            retry >= first,
+            refusal(
+                Cause::RetryMemory { retry, first },
+                format!(
+                    "download.sort_memory_retry_mb ({retry}) must not be below sort_memory_mb \
+                     ({first})"
+                )
+            )
+            .on(&[
+                "fetch.download.sort_memory_retry_mb",
+                "fetch.download.sort_memory_mb"
+            ])
         );
         let known = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-';
         if d.region.is_empty() || !d.region.bytes().all(known) {

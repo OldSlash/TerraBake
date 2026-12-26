@@ -13,7 +13,7 @@ fn edge(body: &Value) -> Result<f64> {
     let n = num(v)?;
     ensure!(
         n == default || EDGES.iter().any(|&e| e as f64 == n),
-        "unsupported world tile size"
+        refusal(Cause::TileSize { size: n }, "unsupported world tile size")
     );
     Ok(n)
 }
@@ -34,7 +34,14 @@ fn layout(file: &mut Value, edge: f64) -> Result<settings::Bake> {
     file["output"]["join"] = json!(false);
     let s = settings::bake(file.clone())?;
     // Grid coordinates are stored as signed 32-bit integers.
-    ensure!(s.format.unit_m >= 0.005, "unit too small for world grid");
+    ensure!(
+        s.format.unit_m >= 0.005,
+        refusal(
+            Cause::UnitSmall { least: 0.005 },
+            "unit too small for world grid"
+        )
+        .on(&["bake.format.unit_m"])
+    );
     Ok(s)
 }
 
@@ -82,7 +89,7 @@ pub fn viewport(api: &Api, body: &Value) -> Result<Value> {
     let [w, s, e, n]: [f64; 4] = serde_json::from_value(body["box"].clone())?;
     ensure!(
         -180. <= w && w < e && e <= 180. && -85.052 <= s && s < n && n <= 85.052,
-        "invalid viewport"
+        refusal(Cause::Request {}, "invalid viewport")
     );
     let edge = edge(body)?;
     let mut file = read_toml(Path::new("bake.toml"))?;
@@ -138,7 +145,10 @@ pub fn prepare(api: &Api, body: &Value) -> Result<preview::Prepared> {
         ],
     )?;
     let edge = edge(body)?;
-    ensure!(num(&body["size_m"])? == edge, "missing world tile size");
+    ensure!(
+        body["size_m"].as_f64() == Some(edge),
+        refusal(Cause::Request {}, "missing world tile size")
+    );
     let mut asked = config::resolve(&api.data, body, false)?;
     asked.bake = layout(&mut asked.files["bake"], edge)?;
     let s = &asked.bake;
@@ -152,7 +162,11 @@ pub fn prepare(api: &Api, body: &Value) -> Result<preview::Prepared> {
         }
         ensure!(
             body["replace"] == true,
-            "409 confirm regional bake and replacement of outdated tiles"
+            refusal(
+                Cause::ReplaceRegion {},
+                "confirm regional bake and replacement of outdated tiles"
+            )
+            .at(409)
         );
         let key = format!(
             "region-{}",
@@ -167,12 +181,15 @@ pub fn prepare(api: &Api, body: &Value) -> Result<preview::Prepared> {
     }
     ensure!(
         body.get("omit").is_none() && body.get("again").is_none(),
-        "expected regional mask"
+        refusal(Cause::Request {}, "expected regional mask")
     );
     let tiles: Vec<Tile> = serde_json::from_value(body["world"].clone())?;
     ensure!(
         (1..=MAX_TILES).contains(&tiles.len()),
-        "select 1–{MAX_TILES} tiles"
+        refusal(
+            Cause::TileCount { most: MAX_TILES },
+            format!("select 1–{MAX_TILES} tiles")
+        )
     );
     let set: BTreeSet<_> = tiles.iter().copied().collect();
     let hash = Sha256::digest(serde_json::to_vec(&(edge, &set))?);
@@ -188,26 +205,33 @@ pub fn prepare(api: &Api, body: &Value) -> Result<preview::Prepared> {
             ensure!(
                 i.unsigned_abs() as f64 * edge <= 56000. + edge
                     && j.unsigned_abs() as f64 * edge <= 9500000. + edge,
-                "invalid tile address"
+                refusal(Cause::TileOutside {}, "invalid tile address")
             );
             let [w, s, e, n] = g.bbox(g.extent(t, t, 0.));
             ensure!(
                 w < k as f64 + 1. && e > k as f64 && s < 85.052 && n > -85.052,
-                "tile outside strip"
+                refusal(Cause::TileOutside {}, "tile outside strip")
             );
             min = [min[0].min(w), min[1].min(s)];
             max = [max[0].max(e), max[1].max(n)];
             let path = under(&api.data, &city(&baked, [k, i, j]))?;
             ensure!(
                 body["replace"] == true || !path.exists(),
-                "409 confirm replacement of published tiles"
+                refusal(
+                    Cause::ReplaceTiles {},
+                    "confirm replacement of published tiles"
+                )
+                .at(409)
             );
         }
     }
     let span = (max[0] - min[0]) * 0f64.clamp(min[1], max[1]).to_radians().cos();
     ensure!(
         span.max(max[1] - min[1]) <= 1.,
-        "selection spans over 110 km, bake smaller groups"
+        refusal(
+            Cause::SelectionWide { km: 110 },
+            "selection spans over 110 km, bake smaller groups"
+        )
     );
     Ok(preview::Prepared {
         asked,

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { cellAt, centre, coverage, paint, progress, worldRequest, viewport } from './world.js'
 import { fitBox, screenOf, worldView } from './basemap.js'
 import { newArea, quickArea } from './area.js'
+import './tools/words.mjs'
 
 test('one-click defaults and edits produce a fresh area, named areas are reused', () => {
   const folders = [{ writable: false }, { path: 'data/extra', index: 1, writable: true }]

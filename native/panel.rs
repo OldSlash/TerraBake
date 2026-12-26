@@ -24,42 +24,59 @@ fn valid(s: &str) -> Result<()> {
             && !s.starts_with('-')
             && s.chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'),
-        "invalid name"
+        refusal(Cause::Name {}, "invalid name")
     );
     Ok(())
 }
+/// The refusal of a request no page of the project makes.
+fn odd(said: impl Into<String>) -> Refusal {
+    refusal(Cause::Request {}, said)
+}
 fn only(v: &Value, keys: &[&str]) -> Result<()> {
-    for k in v.as_object().context("expected JSON object")?.keys() {
-        ensure!(keys.contains(&k.as_str()), "unknown field {k}")
+    for k in v
+        .as_object()
+        .with_context(|| odd("expected JSON object"))?
+        .keys()
+    {
+        ensure!(
+            keys.contains(&k.as_str()),
+            odd(format!("unknown field {k}"))
+        )
     }
     Ok(())
+}
+/// What an answer holds in the place of an area, a preset or a fetch that cannot be used.
+fn told(e: &anyhow::Error) -> Value {
+    refusal::answer(e).1
 }
 fn posix(p: &Path) -> String {
     p.to_string_lossy().replace('\\', "/")
 }
 fn under(base: &Path, p: &Path) -> Result<PathBuf> {
+    let folder = posix(base);
+    let said = format!("path must lie under {folder}");
     ensure!(
         p.starts_with(base) && p != base && !p.is_absolute(),
-        "403 path must lie under {}",
-        base.display()
+        refusal(Cause::FolderOutside { folder }, said).at(403)
     );
+    let bad = |said: &str| refusal(Cause::Path {}, said).at(403);
     let mut out = PathBuf::new();
     for c in p.components() {
         let std::path::Component::Normal(k) = c else {
-            bail!("403 invalid path")
+            bail!(bad("invalid path"))
         };
         let part = k.to_string_lossy();
         ensure!(
             !part.contains(':') && !part.ends_with(['.', ' ']),
-            "403 invalid path"
+            bad("invalid path")
         );
         out.push(k);
-        ensure!(!out.is_symlink(), "403 symlinks forbidden");
+        ensure!(!out.is_symlink(), bad("symlinks forbidden"));
         if out.exists() {
             let path = out.canonicalize()?;
             ensure!(
                 path.starts_with(Path::new(".").canonicalize()?),
-                "403 outside served root"
+                bad("outside served root")
             )
         }
     }
@@ -105,7 +122,7 @@ impl Api {
         let mut out = json!({"basemap":null,"settings":null});
         match read_toml(Path::new("basemap.toml")) {
             Ok(s) => out["settings"] = s,
-            Err(e) => out["settings_error"] = json!(e.to_string()),
+            Err(e) => out["settings_error"] = told(&e),
         }
         let mut latest = String::new();
         for dir in paths(&self.data.join("basemap")) {
@@ -152,19 +169,27 @@ impl Api {
         Ok(out)
     }
     fn area(&self, i: usize, key: &str, method: &str, body: &Value) -> Result<Value> {
-        let folder = self.folders.get(i).context("404 unknown area folder")?;
+        let unknown = || refusal(Cause::AreaFolder {}, "unknown area folder").at(404);
+        let folder = self.folders.get(i).with_context(unknown)?;
         valid(key)?;
         let writable = under(&self.data, folder).is_ok();
         let path = under(folder, &folder.join(format!("{key}.toml")))?;
         if method != "GET" {
-            ensure!(writable, "403 area folder is read only");
+            ensure!(
+                writable,
+                refusal(Cause::AreaReadOnly {}, "area folder is read only").at(403)
+            );
         }
         if method == "PUT" {
             only(body, &["name", "box", "anchor", "size_m", "polygon"])?;
             areas::normalize(body)?;
             atomic(&path, toml::to_string(body)?.as_bytes())?;
         }
-        ensure!(path.is_file(), "404 unknown area {key}");
+        let area = key.to_owned();
+        ensure!(
+            path.is_file(),
+            refusal(Cause::AreaMissing { area }, format!("unknown area {key}")).at(404)
+        );
         if method == "DELETE" {
             fs::remove_file(&path)?;
             return Ok(json!({"removed":posix(&path)}));
@@ -180,9 +205,32 @@ impl Api {
             Ok(())
         })();
         if let Err(e) = result {
-            out["error"] = json!(format!("{e:#}"))
+            out["error"] = told(&e)
         }
         Ok(out)
+    }
+    /// What the viewer keeps on this computer, its language: with `body` written first. A file that
+    /// cannot be read, or holds something else, keeps nothing.
+    fn viewer(&self, body: Option<&Value>) -> Result<Value> {
+        let path = under(&self.data, &self.data.join("viewer.json"))?;
+        let code = |v: &Value| {
+            v["language"]
+                .as_str()
+                .filter(|s| {
+                    (2..=16).contains(&s.len())
+                        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                })
+                .map(str::to_owned)
+        };
+        if let Some(body) = body {
+            only(body, &["language"])?;
+            let language = code(body)
+                .with_context(|| refusal(Cause::ViewerLanguage {}, "invalid language code"))?;
+            let kept = json!({"language":language});
+            atomic(&path, format!("{kept:#}\n").as_bytes())?;
+        }
+        let kept = pipeline::read_json(&path).unwrap_or_default();
+        Ok(json!({"language":code(&kept)}))
     }
     fn route(&self, method: &str, url: &str, body: &Value) -> Result<Value> {
         let (path, query) = url.split_once('?').unwrap_or((url, ""));
@@ -193,6 +241,8 @@ impl Api {
             .collect::<Vec<_>>();
         match (method, parts.as_slice()) {
             ("GET", ["info"]) => Ok(self.info()),
+            ("GET", ["viewer"]) => self.viewer(None),
+            ("PUT", ["viewer"]) => self.viewer(Some(body)),
             ("GET", ["settings"]) => config::describe(),
             ("GET", ["basemap"]) => self.basemap(),
             ("GET", ["areas"]) => {
@@ -210,7 +260,7 @@ impl Api {
                 Ok(json!({"folders":self.folders(),"areas":entries}))
             }
             ("GET" | "PUT" | "DELETE", ["areas", i, key]) => {
-                self.area(i.parse().context("404 invalid folder")?, key, method, body)
+                self.area(i.parse().unwrap_or(usize::MAX), key, method, body)
             }
             ("GET", ["presets"]) => {
                 let mut presets = vec![];
@@ -221,7 +271,7 @@ impl Api {
                     {
                         presets.push(
                             config::preset(&self.data, k)
-                                .unwrap_or_else(|e| json!({"name":k,"error":e.to_string()})),
+                                .unwrap_or_else(|e| json!({"name":k,"error":told(&e)})),
                         )
                     }
                 }
@@ -231,7 +281,7 @@ impl Api {
             ("PUT", ["presets", k]) => config::put_preset(&self.data, k, body),
             ("DELETE", ["presets", k]) => {
                 let p = config::preset_path(&self.data, k)?;
-                ensure!(p.is_file(), "404 unknown preset");
+                ensure!(p.is_file(), config::no_preset(k));
                 fs::remove_file(p)?;
                 Ok(json!({"removed":k}))
             }
@@ -248,7 +298,7 @@ impl Api {
                     .unwrap_or(0),
             ),
             ("POST", ["runs", name, "stop"]) => self.jobs.stop(name),
-            _ => bail!("404 unknown API"),
+            _ => bail!(missing("unknown API")),
         }
     }
     fn http(&self, r: &mut Request, port: u16) -> Result<Answer> {
@@ -265,7 +315,11 @@ impl Api {
                 .iter()
                 .any(|h| s == format!("{h}:{port}") || port == 80 && s == *h)
         };
-        ensure!(allowed(&header("Host").to_lowercase()), "403 invalid Host");
+        let forbidden = |said: &str| refusal(Cause::Forbidden {}, said).at(403);
+        ensure!(
+            allowed(&header("Host").to_lowercase()),
+            forbidden("invalid Host")
+        );
         if !get {
             ensure!(
                 header("Origin")
@@ -277,15 +331,12 @@ impl Api {
                         .unwrap()
                         .trim()
                         .eq_ignore_ascii_case("application/json"),
-                "403 expected same-origin JSON"
+                forbidden("expected same-origin JSON")
             )
         }
         let url = r.url().to_owned();
         let method = r.method().as_str().to_owned();
-        ensure!(
-            r.body_length().unwrap_or(0) <= LIMIT,
-            "413 request too large"
-        );
+        ensure!(r.body_length().unwrap_or(0) <= LIMIT, too_large());
         let mut b = vec![];
         if !get {
             r.as_reader().take((LIMIT + 1) as u64).read_to_end(&mut b)?;
@@ -294,24 +345,28 @@ impl Api {
     }
     fn respond(&self, method: &str, url: &str, b: &[u8]) -> Result<Answer> {
         let get = matches!(method, "GET" | "HEAD");
-        ensure!(b.len() <= LIMIT, "413 request too large");
+        ensure!(b.len() <= LIMIT, too_large());
         let path = url.split('?').next().unwrap();
         if path == "/api" || path.starts_with("/api/") {
             let body = if b.is_empty() {
                 json!({})
             } else {
-                serde_json::from_slice(b)?
+                serde_json::from_slice(b).with_context(|| odd("expected JSON"))?
             };
-            let result = self.route(if get { "GET" } else { method }, url, &body)?;
-            return Ok(Answer::Json(result));
+            let result = self.route(if get { "GET" } else { method }, url, &body);
+            // the page gets a code: what is wrong in words stands in the console alone
+            if let Err(e) = &result {
+                eprintln!("terrabake serve: {method} {path}: {e:#}");
+            }
+            return Ok(Answer::Json(result?));
         }
-        ensure!(get, "404 unknown route");
+        ensure!(get, missing("unknown route"));
         let name = if matches!(path, "/" | "/viewer" | "/viewer/") {
             "viewer/index.html".into()
         } else {
             url::form_urlencoded::parse(path.trim_start_matches('/').as_bytes())
                 .next()
-                .context("404 file")?
+                .with_context(|| missing("file"))?
                 .0
                 .into_owned()
         };
@@ -329,7 +384,7 @@ impl Api {
                         | "DATA-LICENSE.md"
                         | "THIRD-PARTY-NOTICES.md"
                 ),
-            "404 outside served content"
+            missing("outside served content")
         );
         if p.is_dir() && p.starts_with(&self.data) {
             let mut listing = String::new();
@@ -350,7 +405,7 @@ impl Api {
             }
             return Ok(Answer::Listing(listing));
         }
-        ensure!(p.is_file(), "404 no file");
+        ensure!(p.is_file(), missing("no file"));
         let mime = match p.extension().and_then(|s| s.to_str()).unwrap_or("") {
             "js" | "mjs" => "text/javascript",
             "wasm" => "application/wasm",
@@ -392,7 +447,7 @@ fn reply(req: Request, result: Result<Answer>) {
             );
             return;
         }
-        Err(e) => error_response(e),
+        Err(e) => refusal::answer(&e),
     };
     let _ = req.respond(
         Response::from_data(v.to_string())
@@ -445,7 +500,7 @@ pub fn serve(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
                 let response = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     api.http(&mut req, addr.port())
                 }))
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("500 request failed")));
+                .unwrap_or_else(|_| Err(broken()));
                 reply(req, response);
             }
         }
@@ -459,26 +514,18 @@ pub fn serve(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
     Ok(vec![])
 }
 
-fn error_response(e: anyhow::Error) -> (u16, Value) {
-    let msg = format!("{e:#}");
-    let (status, err) = msg
-        .split_once(' ')
-        .and_then(|(a, b)| {
-            a.parse::<u16>()
-                .ok()
-                .filter(|n| matches!(n, 400 | 403 | 404 | 409 | 413 | 500))
-                .map(|n| (n, b))
-        })
-        .unwrap_or((400, msg.as_str()));
-    let paths = config::SCHEMA["files"]
-        .as_object()
-        .unwrap()
-        .values()
-        .flat_map(|a| a.as_array().unwrap())
-        .filter_map(|f| f["path"].as_str())
-        .filter(|p| err.contains(p) || err.contains(p.split_once('.').unwrap().1))
-        .collect::<Vec<_>>();
-    (status, json!({"error":err,"paths":paths}))
+fn missing(said: &str) -> Refusal {
+    refusal(Cause::Missing {}, said).at(404)
+}
+fn too_large() -> Refusal {
+    refusal(Cause::TooLarge {}, "request too large").at(413)
+}
+/// The answer to a request that ended the code that worked on it.
+fn broken() -> anyhow::Error {
+    let reason = "request failed".to_owned();
+    refusal(Cause::Internal { reason }, "request failed")
+        .at(500)
+        .into()
 }
 
 /// Direct adapter for the desktop webview. No listening socket or browser process.
@@ -520,7 +567,7 @@ impl DesktopPanel {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.api.as_ref().unwrap().respond(method, url, body)
         }))
-        .unwrap_or_else(|_| Err(anyhow::anyhow!("500 request failed")));
+        .unwrap_or_else(|_| Err(broken()));
         let (code, value) = match result {
             Ok(Answer::Json(value)) => (200, value),
             Ok(Answer::Listing(s)) => {
@@ -533,10 +580,10 @@ impl DesktopPanel {
                 match read_part(f, range) {
                     Ok((bytes, None)) => return (200, mime, bytes, None),
                     Ok((bytes, part)) => return (206, mime, bytes, part),
-                    Err(e) => error_response(e.into()),
+                    Err(e) => refusal::answer(&e.into()),
                 }
             }
-            Err(e) => error_response(e),
+            Err(e) => refusal::answer(&e),
         };
         (
             code,

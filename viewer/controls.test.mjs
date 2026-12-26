@@ -1,7 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { offers, roadName } from './controls.js'
+import { hasWords, say } from './language.js'
+import { RAIL_CLASSES, ROAD_CLASSES } from './reader.js'
 import { SNOW_FROM_M } from './snow-line.js'
+import './tools/words.mjs'
 
 const road = name => ({ group: 'road', name })
 const rail = name => ({ group: 'rail', name })
@@ -24,9 +27,9 @@ test('a current is offered where a river, a stream or a canal runs', () => {
 
 test('roads and rail are named and offered as the map has them', () => {
   const only = offers({ classes: [road('path'), road('footway')] }).roads
-  assert.deepEqual([only.title, only.groups.length, only.markings, only.tunnels], ['Roads', 1, false, false])
+  assert.deepEqual([say(only.hint), only.groups.length, only.markings, only.tunnels], ['Roads: which are drawn', 1, false, false])
   const both = offers({ classes: [road('primary'), rail('subway')], tunnels: 3 }).roads
-  assert.deepEqual([both.title, both.groups.map(g => g.name), both.markings, both.tunnels], ['Roads & Rail', ['road', 'rail'], true, true])
+  assert.deepEqual([say(both.hint), both.groups.map(g => g.name), both.markings, both.tunnels], ['Roads & rail: which are drawn',['road', 'rail'], true, true])
   assert.equal(offers({ classes: [] }).roads, null)
 })
 
@@ -40,6 +43,7 @@ test('nothing is offered that a map does not have', () => {
   assert.equal(offers({ style: 'model', heights: Float32Array.of(1) }).relief, true)
 })
 
-test('road classes have names to read', () => {
+test('road classes have names to read, each of the reader\'s its own', () => {
+  for (const name of [...Object.values(ROAD_CLASSES), ...Object.values(RAIL_CLASSES)]) assert.ok(hasWords(`road.${name}`), name)
   assert.deepEqual(['motorway', 'living_street', 'standard_gauge'].map(roadName), ['Motorway', 'Living street', 'Railway'])
 })

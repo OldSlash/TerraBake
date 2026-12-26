@@ -27,12 +27,14 @@ import { CityLighting, dropMaps } from './lighting.js'
 import { ViewMotion } from './motion.js'
 import { landscapeSky } from './landscape.js'
 import { selectView } from './visibility.js'
-import { Controls, LOOKS, offers } from './controls.js'
-import { OWN_TERRAIN, STYLES, layerDrawn, parseParams, findView, cameraPose, toolDefault } from './params.js'
+import { Controls, lookName, offers } from './controls.js'
+import { Told, hasWords, languageButton, loadLanguage, number, say, toldBy, withLanguage, worded } from './language.js'
+import { OWN_TERRAIN, STYLES, layerDrawn, panelSearch, parseParams, findView, cameraPose, toolDefault } from './params.js'
 import { forwardOf, inverseOf } from './projection.js'
 import { bakeServerInfo, showPanel } from './panel.js'
 import { layFor, mapOf, readMap, takeDrops, waiting } from './files.js'
-import { lookVeil, mapBackdrop, rememberLook, showBack, showMaps } from './maps.js'
+import { sizeText } from './folders.js'
+import { lookVeil, mapBackdrop, nameBack, rememberLook, showBack, showMaps } from './maps.js'
 import { rememberedLook, topBar } from './shell.js'
 import { SetError, sceneCamera, windowMoved } from './tiles.js'
 import { ChangedError, openSource } from './source.js'
@@ -54,6 +56,8 @@ window.viewerState = state
 root.dataset.state = 'loading'
 
 const $ = id => document.getElementById(id)
+
+const words = loadLanguage() // kept once those of the page's language are there
 
 // Lets the page answer what has come in the meantime.
 const breath = () => new Promise(resolve => {
@@ -98,9 +102,9 @@ function takePlace () {
 }
 
 function fail (error) {
-  const message = error && error.message ? error.message : String(error)
+  const message = worded(error && error.message ? error.message : String(error))
   console.error(message)
-  $('error').textContent = message
+  $('error').textContent = toldBy(error)
   $('error').hidden = false
   state.state = 'failed'
   state.error = message
@@ -174,10 +178,33 @@ function showLegend () {
     const swatch = document.createElement('span')
     swatch.className = 'swatch'
     swatch.style.background = `rgb(${SOURCE_COLOURS[code].join(',')})`
-    row.append(swatch, document.createTextNode(` ${code} ${name}`))
+    row.append(swatch, document.createTextNode(` ${code} ${hasWords(`height.${code}`) ? say(`height.${code}`) : name}`))
     legend.append(row)
   }
   legend.hidden = false
+}
+
+// What is done over a map when another language is chosen: the map itself stays as it is.
+const renamed = []
+const onLanguage = act => { renamed.push(act) }
+
+// The words of what stands in index.html, and the button of the languages over a map.
+function nameCorner () {
+  Object.assign($('new-area'), { textContent: say('page.new_area'), title: say('page.new_area.hint') })
+  if (!$('counters').textContent) $('counters').textContent = say('page.loading')
+}
+function offerLanguages () {
+  nameCorner()
+  const button = languageButton({
+    changed () {
+      nameCorner()
+      nameBack()
+      if (!$('legend').hidden) showLegend()
+      for (const act of renamed) act()
+    },
+    failed: error => tellBriefly(toldBy(error))
+  })
+  if (button) $('language').replaceChildren(button)
 }
 
 // W, A, S and D fly over the map, E and Q up and down. `ground()`: the drawn ground, or null on a
@@ -260,12 +287,12 @@ function keyboardFlight (camera, controls, ground, invalidate) {
 // The bake panel (?bake=1), drawn only under `terrabake serve` and never with ?still=1.
 async function bakePanel (params) {
   $('counters').hidden = true
-  if (params.still) throw new Error('the bake panel is not drawn with still=1')
-  // the bar stands in the first frame, and leads back also where the server does not answer
+  if (params.still) throw new Told(say('address.still_bake'))
+  // the bar stands there before all else, and leads back also where the server does not answer
   $('panel').replaceChildren(topBar('bake'))
   $('panel').hidden = false
   const info = await bakeServerInfo()
-  if (!info) throw new Error('Baking from the page needs the bake server: run `terrabake serve` at the repository root and open the address it prints. This server only serves files.')
+  if (!info) throw new Told(say('page.no_server'))
   state.bakeServer = true
   await showPanel($('panel'), info, params, state)
   state.state = 'panel'
@@ -273,8 +300,8 @@ async function bakePanel (params) {
 }
 
 // "New area here" on a shown map under the bake server: the panel with the camera's target
-// as the point, in degrees through the inverse of the file's system. Bottom-left, clear of
-// the back button, the counters and the switches; never drawn with ?still=1.
+// as the point, in degrees through the inverse of the file's system. In the upper right corner,
+// beside the languages; never drawn with ?still=1.
 async function showNewArea (params, targetOf, system) {
   if (params.still) return
   const info = await bakeServerInfo()
@@ -287,7 +314,7 @@ async function showNewArea (params, targetOf, system) {
     const [x, y] = targetOf()
     const [lon, lat] = inverse(x, y)
     const r = v => Math.round(v * 1e7) / 1e7
-    window.location.assign(`${window.location.pathname}?bake=1&anchor=${r(lon)},${r(lat)}`)
+    window.location.assign(window.location.pathname + panelSearch({ anchor: { lon: r(lon), lat: r(lat) } }))
   })
 }
 
@@ -296,9 +323,9 @@ async function showNewArea (params, targetOf, system) {
 let takeFiles = async files => {
   try {
     await layFor(mapOf(files))
-    window.location.assign(window.location.pathname)
+    window.location.assign(withLanguage(window.location.pathname))
   } catch (error) {
-    tellBriefly(error.message)
+    tellBriefly(toldBy(error))
   }
 }
 
@@ -333,7 +360,7 @@ function fromList (params, rest) {
         resolve({ dropped: await readMap(map) })
       } catch (error) {
         if (taken) fail(error)
-        else tellBriefly(error.message)
+        else tellBriefly(toldBy(error))
       }
     }
     const open = href => {
@@ -354,7 +381,7 @@ function fromList (params, rest) {
         resolve({ backdrop })
       }
     }
-    showMaps(params, state, { rest, open, files: files => takeFiles(files) }).catch(fail)
+    showMaps(params, state, { rest, open, files: files => takeFiles(files), tell: tellBriefly }).catch(fail)
   })
 }
 
@@ -468,7 +495,7 @@ async function begin (search, { params, light, pool, viewsRead, dropped = null }
   const targetOf = c => (c.x !== undefined ? [c.x, c.y] : forward(c.lon, c.lat))
 
   const part = await source.choose(cam && targetOf(cam), params)
-  if (!part) throw new SetError(`no tile of the set ${params.file} lies within the window around the camera's target`)
+  if (!part) throw new SetError(say('set.nothing_near', { file: params.file }))
   const now = openPart(source, part, { params, search, light, pool })
   workOut(now, params, 1).catch(() => {}) // told where it is waited for
   return { source, forward, cam, now }
@@ -568,7 +595,10 @@ class Look {
 
 async function main () {
   let params = parseParams(window.location.search)
-  if (params.bake) return bakePanel(params)
+  if (params.bake) {
+    await words
+    return bakePanel(params)
+  }
   takeDrops(files => takeFiles(files))
   const light = params.light ?? byTouch()
   let level = false // the map came without a terrain file of its own
@@ -583,6 +613,15 @@ async function main () {
   let pool = params.file ? new Pool(threads) : null
   const viewsRead = loadViews()
   viewsRead.catch(() => {})
+  // The map does not wait for the words: `terrabake serve` answers one request after another, and sends
+  // nothing more while the file of the map, asked for by index.html, is not read.
+  const named = words.then(() => {
+    if (loading) {
+      loading.words()
+      if (!params.still) nameBack()
+      offerLanguages()
+    }
+  })
   let dropped = null
   let ahead = null // a map begun before it is asked for: { href, begun, end () }
   if (!params.file) {
@@ -606,6 +645,7 @@ async function main () {
       }, AHEAD_MS)
       ahead = { href, begun, end, keep: () => clearTimeout(timer) }
     }
+    await named
     const laid = await waiting()
     const chosen = laid ? { dropped: await readMap(laid) } : await fromList(params, rest)
     dropped = chosen.dropped
@@ -619,11 +659,12 @@ async function main () {
     }
     params = read(window.location.search)
     loading = chosen.backdrop || mapBackdrop(params, dropped?.name)
+    offerLanguages() // the page of maps had a button of its own
   }
   ahead?.keep()
   if (ahead && ahead.href !== window.location.href) ahead.end()
   pool ??= new Pool(threads)
-  const { source, forward, cam, now: first } = await (ahead?.begun ?? begin(window.location.search, { params, light, pool, viewsRead, dropped }))
+  const [{ source, forward, cam, now: first }] = await Promise.all([ahead?.begun ?? begin(window.location.search, { params, light, pool, viewsRead, dropped }), named])
   state.file = source.name
   const hashed = sha256(source.bytes).then(hash => { state.sha256 = hash })
   if (source.glb) {
@@ -631,7 +672,7 @@ async function main () {
     const { showGlb } = await import('./glb.js')
     // the city file's page with the camera where it stands here
     const carryPlace = (address, place) => sessionStorage.setItem(PLACE, JSON.stringify({ address, place }))
-    return showGlb(source, { carryPlace, params, light, views: await viewsRead, state, root, loading, hashed, makeRenderer, keyboardFlight })
+    return showGlb(source, { carryPlace, params, light, views: await viewsRead, state, root, loading, hashed, makeRenderer, keyboardFlight, onLanguage })
   }
   level = !source.terrainFile
   if (level && params.terrain === OWN_TERRAIN) params.terrain = null
@@ -827,7 +868,7 @@ async function main () {
   // what the shaders need comes before all else: the driver builds them while the threads still work, and
   // the first frame waits for whichever of the two is there last
   tryOut(now, params, 3).catch(() => {}) // the map is built without it
-  shown = await makeLook(now, params, 2, { tell: share => loading.progress(share, 'Building the map\u2026') })
+  shown = await makeLook(now, params, 2, { tell: share => loading.progress(share, say('page.building')) })
   if (now.terrain) source.matched = params.terrain // the terrain that is known to belong to the city file
   // What stands on the graphics card is let go of here; the layers stay, for another look, and
   // what a set's tiles are assembled from.
@@ -1052,7 +1093,7 @@ async function main () {
     params = next
     // another look takes a moment: the map goes out of focus until it is there
     const other = next.style !== shown.style
-    if (other) veil.show(LOOKS.find(([value]) => value === (next.style || ''))[1])
+    if (other) veil.show(lookName(next.style))
     const waiting = other ? null : setTimeout(() => $('controls').setAttribute('aria-busy', 'true'), 150)
     try {
       const look = await makeLook(now, next, 2, { valid: () => turn === turns, tell: other ? share => veil.progress(share) : null })
@@ -1270,6 +1311,13 @@ async function main () {
     })
   }
   syncControls()
+  onLanguage(() => {
+    motion.stop() // it writes on its button
+    const reopen = controls3d.rename()
+    syncControls()
+    reopen()
+    nameCounters()
+  })
   if (controls3d && !terrainThere) {
     source.hasTerrain(params).then(there => {
       terrainThere = there
@@ -1371,7 +1419,11 @@ async function main () {
   let toldAt = 0
   let resting = null
   const counters = $('counters')
-  counters.title = `Frames a second while the map moves; at rest none is drawn and the last number stands.\n${state.renderer}`
+  function nameCounters () {
+    $('counters').title = `${say('counters.hint')}\n${state.renderer}`
+    if (state.counters.drawCalls !== undefined) tell()
+  }
+  nameCounters()
   function frame (time) {
     pending = false
     if (gone) return
@@ -1412,10 +1464,10 @@ async function main () {
     toldAt = performance.now()
     const { fps, drawCalls, triangles, geometryBytes } = state.counters
     const text = [
-      ...(params.still || fps === null ? [] : [`${fps} fps`]),
-      `draw calls ${drawCalls}`,
-      `triangles ${triangles.toLocaleString('en-US')}`,
-      `geometry ${(geometryBytes / 2 ** 20).toFixed(1)} MiB`
+      ...(params.still || fps === null ? [] : [say('counters.fps', { count: fps })]),
+      say('counters.calls', { count: drawCalls }),
+      say('counters.triangles', { count: number(triangles, { grouped: true }) }),
+      say('counters.geometry', { size: sizeText(geometryBytes) })
     ].join('  ·  ')
     if (counters.textContent !== text) counters.textContent = text
   }
@@ -1443,4 +1495,10 @@ async function main () {
 window.addEventListener('popstate', () => window.location.reload())
 window.addEventListener('error', e => fail(e.error || e.message))
 window.addEventListener('unhandledrejection', e => fail(e.reason))
-main().catch(fail)
+main().catch(async error => {
+  // It is told in the language of the page, once its words are there: a file of the map that nobody reads now
+  // may keep the server from sending them.
+  for (const [link, asked] of Object.entries(window.early)) if (!link.startsWith('./words/')) asked.then(answer => answer.body?.cancel()).catch(() => {})
+  await words
+  fail(error)
+})

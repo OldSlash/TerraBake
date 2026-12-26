@@ -59,12 +59,16 @@
 //   &anchor=139.753,35.685                 a point not yet saved, longitude first as in an
 //                                          area file
 //   &run=20261127-153012-1                 a run shown
+//   ?lang=de                               the language of the page (language.js), on every page of the
+//                                          viewer; the page then offers no other
 
 import { folderLink } from './folders.js'
+import { Told, say, withLanguage } from './language.js'
 import { isSetLink, DEFAULT_WINDOW_M } from './tiles.js'
 import { MOST_M } from './snow-line.js'
 
-export class ParamError extends Error {}
+export class ParamError extends Told {}
+const refuse = (what, values) => { throw new ParamError(say(`address.${what}`, values)) }
 
 export const FLOWS = [1, 2]
 export const COLOURS = ['default', 'height-source']
@@ -89,14 +93,14 @@ export function toolDefault (style, tool) {
 export function treeGrid (step, header) {
   const unit = header.unit_m
   const units = Math.round(step / unit)
-  if (units < 1 || Math.abs(units * unit - step) > 1e-9 * step) throw new ParamError(`treestep ${step} m is not a whole number of the file's unit ${unit} m`)
+  if (units < 1 || Math.abs(units * unit - step) > 1e-9 * step) refuse('tree_step', { step, unit })
   return units
 }
 
 /** The ground mesh's step checked against the terrain file's spacing: a whole multiple. */
 export function checkTerrainStep (step, cell) {
   const k = Math.round(step / cell)
-  if (k < 1 || Math.abs(k * cell - step) > 1e-9 * step) throw new ParamError(`terrainstep ${step} m is not a whole multiple of the terrain file's spacing ${cell} m`)
+  if (k < 1 || Math.abs(k * cell - step) > 1e-9 * step) refuse('terrain_step', { step, cell })
   return step
 }
 
@@ -120,7 +124,7 @@ export function terrainStepOf ({ terrainStep, light }, cell, tileM = 0) {
  * that the meshes of two neighbouring tiles share their border nodes. */
 export function checkTileStep (step, sizeM) {
   const per = Math.round(sizeM / step)
-  if (per < 1 || Math.abs(per * step - sizeM) > 1e-9 * sizeM) throw new ParamError(`terrainstep ${step} m does not divide the tile edge ${sizeM} m`)
+  if (per < 1 || Math.abs(per * step - sizeM) > 1e-9 * sizeM) refuse('tile_step', { step, edge: sizeM })
 }
 
 /** The fields by which a terrain file belongs to a city file, `system` and `extent_m`: the
@@ -141,12 +145,10 @@ export function layerDrawn (wanted, name) {
 
 export function parseCamera (text) {
   const parts = text.split(',').map(s => s.trim())
-  if (parts.length !== 5 || parts.some(p => p === '' || !Number.isFinite(Number(p)))) {
-    throw new ParamError(`cam needs five numbers: lon,lat,distance,heading,tilt (got "${text}")`)
-  }
+  if (parts.length !== 5 || parts.some(p => p === '' || !Number.isFinite(Number(p)))) refuse('cam', { given: text })
   const [lon, lat, distance, heading, tilt] = parts.map(Number)
-  if (distance <= 0) throw new ParamError('cam distance must be above 0')
-  if (tilt < 0 || tilt > 89) throw new ParamError('cam tilt must lie between 0 and 89 degrees')
+  if (distance <= 0) refuse('cam_distance')
+  if (tilt < 0 || tilt > 89) refuse('cam_tilt')
   return { lon, lat, distance, heading, tilt }
 }
 
@@ -159,7 +161,7 @@ export function parseAreaRef (text) {
   const cut = text.lastIndexOf('/')
   const folder = text.slice(0, cut)
   const key = text.slice(cut + 1)
-  if (cut <= 0 || !KEY.test(key) || folder.split('/').some(p => p === '' || p === '.' || p === '..')) throw new ParamError(`area must be <folder>/<key>, the key lower-case letters, digits and hyphens (got "${text}")`)
+  if (cut <= 0 || !KEY.test(key) || folder.split('/').some(p => p === '' || p === '.' || p === '..')) refuse('area', { given: text })
   return { folder, key }
 }
 
@@ -167,9 +169,9 @@ export function parseAreaRef (text) {
 export function parseAnchor (text) {
   const parts = text.split(',')
   const numbers = parts.map(p => p.trim() === '' ? NaN : Number(p))
-  if (parts.length !== 2 || !numbers.every(Number.isFinite)) throw new ParamError(`anchor must be <longitude>,<latitude> (got "${text}")`)
+  if (parts.length !== 2 || !numbers.every(Number.isFinite)) refuse('anchor', { given: text })
   const [lon, lat] = numbers
-  if (lon < -180 || lon > 180 || lat < -90 || lat > 90) throw new ParamError(`anchor ${text}: the longitude comes first, from \u2212180 to 180, then the latitude, from \u221290 to 90`)
+  if (lon < -180 || lon > 180 || lat < -90 || lat > 90) refuse('anchor_range', { given: text })
   return { lon, lat }
 }
 
@@ -184,14 +186,19 @@ export function panelSearch ({ area = null, anchor = null, run = null } = {}) {
   if (area) out += `&area=${keep(`${area.folder}/${area.key}`)}`
   if (anchor) out += `&anchor=${keep(`${anchor.lon},${anchor.lat}`)}`
   if (run) out += `&run=${keep(run)}`
-  return out
+  return withLanguage(out)
 }
 
 export function parseParams (search) {
   const params = new URLSearchParams(search)
   const dir = params.get('dir')
   const style = params.get('style') || null
-  if (style && !Object.hasOwn(STYLES, style)) throw new ParamError(`style must be one of ${Object.keys(STYLES).join(', ')} (got "${style}")`)
+  if (style && !Object.hasOwn(STYLES, style)) refuse('one_of', { name: 'style', list: Object.keys(STYLES).join(', '), given: style })
+  const metres = (name, text) => {
+    const value = Number(text)
+    if (text.trim() === '' || !Number.isFinite(value) || value <= 0) refuse('metres', { name, given: text })
+    return value
+  }
   const tool = name => (params.has(name) && params.get(name) !== '' ? params.get(name) === '1' : toolDefault(style, name))
   const result = {
     file: params.get('file') || null,
@@ -233,61 +240,49 @@ export function parseParams (search) {
   if (anchor !== null) result.anchor = parseAnchor(anchor)
   const run = params.get('run')
   if (run !== null) {
-    if (!RUN.test(run)) throw new ParamError(`run must name a run as <date>-<time>-<n> (got "${run}")`)
+    if (!RUN.test(run)) refuse('run', { given: run })
     result.run = run
   }
-  if ((result.area || result.anchor || result.run) && !result.bake) throw new ParamError('area, anchor and run are addresses of the bake panel: give bake=1')
-  if (result.bake && result.file) throw new ParamError('give bake=1 or file, not both')
+  if ((result.area || result.anchor || result.run) && !result.bake) refuse('needs_bake')
+  if (result.bake && result.file) refuse('bake_or_file')
   result.set = Boolean(result.file && isSetLink(result.file))
   const strip = params.get('strip')
   if (strip !== null) {
-    if (!/^-?\d+$/.test(strip.trim())) throw new ParamError(`strip must be the number of a strip of the grid (got "${strip}")`)
-    if (!result.set) throw new ParamError('strip names a strip of the grid: give ?file= naming the grid\'s set.json')
+    if (!/^-?\d+$/.test(strip.trim())) refuse('strip', { given: strip })
+    if (!result.set) refuse('strip_set')
     result.strip = strip.trim()
   }
   const windowText = params.get('window')
-  if (windowText !== null) {
-    const value = Number(windowText)
-    if (windowText.trim() === '' || !Number.isFinite(value) || value <= 0) throw new ParamError(`window must be a number of metres above 0 (got "${windowText}")`)
-    result.window = value
-  }
+  if (windowText !== null) result.window = metres('window', windowText)
   const packed = /\.glb$/i.test(result.file ?? '')
   const terrain = params.get('terrain') || (packed ? '1' : null)
   if (terrain !== null && terrain !== '' && terrain !== '0' && result.set) {
     // a set's terrain is its terrain tiles, beside its city tiles
-    if (terrain !== '1') throw new ParamError('terrain: a tile set takes ?terrain=1 (the terrain tiles beside its city tiles), not a path')
+    if (terrain !== '1') refuse('set_terrain')
     result.terrain = 'tiles'
   } else if (terrain !== null && terrain !== '' && terrain !== '0') {
     if (terrain === '1') {
-      if (result.file && !packed && !/\.city\.parquet$/.test(result.file)) throw new ParamError('terrain=1 needs ?file= naming a .city.parquet file; give ?terrain=<path> instead')
+      if (result.file && !packed && !/\.city\.parquet$/.test(result.file)) refuse('terrain_file')
       result.terrain = result.file && !packed ? result.file.replace(/\.city\.parquet$/, '.terrain.parquet') : OWN_TERRAIN
     } else {
       result.terrain = terrain
     }
   }
   const step = params.get('terrainstep')
-  if (step !== null) {
-    const value = Number(step)
-    if (!Number.isFinite(value) || value <= 0) throw new ParamError(`terrainstep must be a number of metres above 0 (got "${step}")`)
-    result.terrainStep = value
-  }
+  if (step !== null) result.terrainStep = metres('terrainstep', step)
   const flow = params.get('flow')
   if (style && flow && flow !== '0') {
-    if (!FLOWS.includes(Number(flow))) throw new ParamError(`flow must be one of ${FLOWS.join(', ')} (got "${flow}")`)
+    if (!FLOWS.includes(Number(flow))) refuse('one_of', { name: 'flow', list: FLOWS.join(', '), given: flow })
     result.flow = Number(flow)
   }
   const snow = params.get('snow')
   if (style && snow) {
     const value = Number(snow)
-    if (!Number.isFinite(value) || value < 0 || value > MOST_M) throw new ParamError(`snow must be a height in metres from 0 to ${MOST_M} (got "${snow}")`)
+    if (!Number.isFinite(value) || value < 0 || value > MOST_M) refuse('snow', { most: MOST_M, given: snow })
     result.snow = value
   }
   const treeStep = params.get('treestep')
-  if (treeStep !== null) {
-    const value = Number(treeStep)
-    if (treeStep.trim() === '' || !Number.isFinite(value) || value <= 0) throw new ParamError(`treestep must be a number of metres above 0 (got "${treeStep}")`)
-    result.treeStep = value
-  }
+  if (treeStep !== null) result.treeStep = metres('treestep', treeStep)
   const cam = params.get('cam')
   if (cam) result.cam = parseCamera(cam)
   const layers = params.get('layers')
@@ -296,19 +291,19 @@ export function parseParams (search) {
   if (hide !== null) result.hide = hide.split(',').map(s => s.trim()).filter(Boolean)
   const colour = params.get('colour')
   if (colour !== null) {
-    if (!COLOURS.includes(colour)) throw new ParamError(`colour must be one of ${COLOURS.join(', ')} (got "${colour}")`)
+    if (!COLOURS.includes(colour)) refuse('one_of', { name: 'colour', list: COLOURS.join(', '), given: colour })
     result.colour = colour
   }
-  if (result.view && result.cam) throw new ParamError('give view or cam, not both')
+  if (result.view && result.cam) refuse('view_or_cam')
   return result
 }
 
 // The named view of an area, or an error naming the views that exist.
 export function findView (views, area, name) {
   const entry = views[area]
-  if (!entry) throw new ParamError(`no views for area "${area}"`)
+  if (!entry) refuse('no_views', { area })
   const view = entry.views[name]
-  if (!view) throw new ParamError(`view "${name}" not found; views of ${area}: ${Object.keys(entry.views).join(', ')}`)
+  if (!view) refuse('no_view', { view: name, area, list: Object.keys(entry.views).join(', ') })
   return view
 }
 

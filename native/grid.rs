@@ -131,7 +131,11 @@ impl Grid {
         let n = size * unit.recip();
         ensure!(
             size > 0. && unit > 0. && (1.0..=100000000.).contains(&n) && n.fract() == 0.,
-            "invalid tile edge or unit"
+            refusal(
+                Cause::EdgeUnit { edge: size, unit },
+                "invalid tile edge or unit"
+            )
+            .on(&["bake.tiles.size_m", "bake.format.unit_m"])
         );
         Ok(Self {
             anchor,
@@ -210,7 +214,10 @@ pub fn pair(v: &Value) -> Result<P> {
 }
 /// A polygon of one ring of at least three points, closed.
 pub fn outline(mut a: Vec<P>) -> Result<planar::Polygon> {
-    ensure!(a.len() >= 3, "empty outline");
+    ensure!(
+        a.len() >= 3,
+        refusal(Cause::AreaPolygon {}, "empty outline")
+    );
     if a.first() != a.last() {
         a.push(a[0]);
     }

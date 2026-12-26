@@ -147,7 +147,7 @@ export class Pool {
     return map
   }
 
-  #answer (seat, { map: id, step, results, error, ms }) {
+  #answer (seat, { map: id, step, results, error, kind, ms }) {
     seat.steps.delete(step)
     seat.did.add(step)
     if (seat.relief && !seat.steps.size) {
@@ -163,7 +163,7 @@ export class Pool {
     seat.keeps.delete(`${id} ${step}`)
     if (map) {
       // a step sent before what it reads was there fails with the one that was to make that
-      if (error) map.error || map.fail(new Error(error, { cause: step }))
+      if (error) map.error || map.fail(Object.assign(new Error(error, { cause: step }), kind))
       else {
         // unless the step that follows had it for itself
         for (const name of keep ?? []) if (!map.early.has(name) && map.readers(name).length) seat.knows.get(id)?.add(name)

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { bakeConfirmation } from './area.js'
+import './tools/words.mjs'
 
 test('discarding extras requires confirmation even after agreeing to replace files', () => {
-  const area = { extras_warning: 'Keep tiles to retain optional fields.', replaces: ['demo/'] }
-  assert.match(bakeConfirmation(area, false), /Keep tiles.*\nContinue without extras\?\n\nReplace these outputs\?\ndemo\//)
-  assert.equal(bakeConfirmation(area, true), area.extras_warning + '\nContinue without extras?')
+  const area = { extras_lost: true, replaces: ['demo/'] }
+  assert.match(bakeConfirmation(area, false), /omits extras.*\nContinue without extras\?\n\nReplace these outputs\?\ndemo\//)
+  assert.match(bakeConfirmation(area, true), /omits extras.*\nContinue without extras\?$/)
   assert.equal(bakeConfirmation({ ...area, replaces: [] }, false), bakeConfirmation(area, true))
 })
 

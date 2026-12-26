@@ -320,6 +320,24 @@ node viewer/tools/shoot-panel.mjs --check
 tries what the `bake-panel` spec says of the detail (when the service is asked and what it is told, a click,
 a steady wheel, no network and its return, the setting) and exits with 1 when something fails.
 
+## The words in their places
+
+`viewer/tools/check-words.mjs` looks whether the words of every language fit. It opens the list of maps, a map
+with terrain and a tile set with each of their sheets, and the bake panel with every fold and setting open, a
+run shown, each kind of outline and the world grid, in windows 375, 768, 800 × 540, 1280 and 1920 pixels wide, and finds
+texts that are cut off, broken inside a word, reach out of their button or lie over another, hints longer than
+their field, and controls outside the window (`viewer/tools/fits.js`). It needs `terrabake serve`, and the baked
+Kamikōchi and Boston; the language kept on the computer stays as it is.
+
+```powershell
+node viewer/tools/check-words.mjs
+node viewer/tools/check-words.mjs --languages de,fi --widths 375 --pages map
+node viewer/tools/check-words.mjs --pictures de,ja
+```
+
+It prints each fault with its languages, writes them into `data/screens/<run>/faults.json`, with `--pictures` a
+picture of every page, and exits with 1 when there is one.
+
 ## Before and after
 
 `viewer/tools/compare.mjs` makes one HTML page of pictures of the same places in two states of the viewer,

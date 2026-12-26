@@ -47,7 +47,7 @@ fn dispatch(panel: &DesktopPanel, request: Request<Vec<u8>>, reply: RequestAsync
         (
             403,
             "application/json",
-            br#"{"error":"Expected application JSON"}"#.to_vec(),
+            br#"{"code":"forbidden","values":{},"paths":[]}"#.to_vec(),
             None,
         )
     } else {

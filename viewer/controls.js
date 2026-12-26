@@ -1,17 +1,19 @@
 // The controls over a map: the look, what is drawn of the map, and the settings that open
 // above the bar (snow, water, roads). Only what the map at hand has is offered (`offers`),
 // and nothing moves under the hand: every value has a place of a fixed width.
+import { hasWords, number, say } from './language.js'
 import { MARKED_CLASSES } from './markings.js'
 import { SNOW_FROM_M, STEP_M, snowRange } from './snow-line.js'
 
-const ROAD_NAMES = { living_street: 'Living street', unclassified: 'Minor road', standard_gauge: 'Railway', narrow_gauge: 'Narrow gauge', light_rail: 'Light rail', unknown: 'Other' }
 const FLOWING = new Set([1, 2, 3]) // reader.js WATER_LINE_KINDS: river, stream, canal
 
-export const roadName = name => ROAD_NAMES[name] || (name[0].toUpperCase() + name.slice(1)).replaceAll('_', ' ')
+/** The name of a road or rail class; one there are no words for by its own name. */
+export const roadName = name => (hasWords(`road.${name}`) ? say(`road.${name}`) : (name[0].toUpperCase() + name.slice(1)).replaceAll('_', ' '))
+const metres = value => say('unit.m', { n: number(value) })
 
 /**
  * What the bar offers for a map in a look: { terrain, relief, trees, shadows, water, flow, snow,
- * roads: null | { title, groups, tunnels, markings }, assemble }.
+ * roads: null | { hint, groups, tunnels, markings }, assemble }.
  *
  * style: the look or null; heights: of the drawn ground, or null; terrain: whether the map
  * can be drawn with and without one; trees: whether the look has trees to draw; solids:
@@ -31,7 +33,7 @@ export function offers ({ style = null, heights = null, terrain = false, trees =
     snow: Boolean(style && heights) && heights.some(h => h >= SNOW_FROM_M),
     roads: groups.length
       ? {
-          title: groups.map(g => (g.name === 'road' ? 'Roads' : 'Rail')).join(' & '),
+          hint: `tool.roads.hint.${groups.length > 1 ? 'both' : groups[0].name}`,
           groups,
           tunnels: tunnels > 0,
           markings: classes.some(c => MARKED_CLASSES.has(c.name))
@@ -57,14 +59,16 @@ const ICONS = {
 const picture = (sky, hill, land, water, walls, roofs) => `<svg viewBox="0 0 56 32" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
 <path fill="${sky}" d="M0 0h56v32H0z"/><path fill="${hill}" d="M0 17 11 7l7 6 9-9 13 13 6-4 10 6v13H0z"/><path fill="${land}" d="M0 20q26-6 56 0v12H0z"/><path fill="${water}" d="M56 23q-19 0-26 9h26z"/>
 <path fill="${walls[0]}" d="M10 13h6v12h-6zM18 17h7v9h-7zM28 11h5v12h-5z"/><path fill="${walls[1]}" d="M16 13l3 2v2h-1v8h-2zM25 17l3 2v7h-3zM33 11l3 2v10h-3z"/><path fill="${roofs}" d="m10 13 3-1.6 6 1.6v2l-3-2zM28 11l3-1.6 5 1.6v2l-3-2z"/></svg>`
-export const LOOKS = [
-  ['natural', 'Natural', picture('#bcd6ea', '#6f8166', '#46682f', '#2d6f92', ['#cbbfae', '#8f8a84'], '#8a5a48')],
-  ['model', 'Model', picture('#ece7da', '#c9c19f', '#9ec07a', '#57b3ba', ['#fbf4e6', '#d9c7a6'], '#fffaf0')],
-  ['', 'Plain', picture('#e6eff2', '#cfe3da', '#9dd8b6', '#52adc0', ['#e9eaea', '#b4babd'], '#f6f7f7')]
+const LOOKS = [
+  ['natural', picture('#bcd6ea', '#6f8166', '#46682f', '#2d6f92', ['#cbbfae', '#8f8a84'], '#8a5a48')],
+  ['model', picture('#ece7da', '#c9c19f', '#9ec07a', '#57b3ba', ['#fbf4e6', '#d9c7a6'], '#fffaf0')],
+  ['', picture('#e6eff2', '#cfe3da', '#9dd8b6', '#52adc0', ['#e9eaea', '#b4babd'], '#f6f7f7')]
 ]
+/** The name of a look (`natural`, `model`, or null for the plain one). */
+export const lookName = style => say(`look.${style || 'plain'}`)
 // what is done with the map, not a switch of what is drawn: buttons of their own beside the bar
 const ACTIONS = ['assemble', 'flyover']
-const FLOWS = [['', 'Still', 'The water stands still'], ['1', 'Current', 'The water moves downstream'], ['2', 'Streaks', 'The current is drawn as moving streaks']]
+const FLOWS = [['', 'still'], ['1', 'current'], ['2', 'streaks']]
 
 function el (tag, attrs = {}, ...children) {
   const node = document.createElement(tag)
@@ -86,26 +90,7 @@ export class Controls {
     this.root = root
     this.act = act
     this.open = null
-    this.looks = LOOKS.map(([value, name, html]) => el('button', { type: 'button', class: 'look', 'data-look': value, onpointerenter: () => act.near?.(value || null), onclick: () => act.look(value || null) }, el('span', { class: 'look-picture', html }), name))
-    const tool = (id, name, title, onclick, attrs = {}) => el('button', { type: 'button', id, class: 'tool', title, onclick, ...attrs }, el('span', { class: 'icon', html: ICONS[id] }), el('span', { class: 'name' }, name))
-    const toggle = (id, name, title) => tool(id, name, title, () => act.tool(id, this.state.on[id] !== true))
-    const sheet = (id, name, title) => tool(id, name, title, () => this.show(this.open === id ? null : id), { 'aria-expanded': 'false', 'aria-controls': 'sheet' })
-    this.tools = {
-      terrain: toggle('terrain', 'Terrain', 'The ground with its hills and mountains, or flat'),
-      relief: toggle('relief', 'Relief', 'Light and shade on the slopes'),
-      trees: toggle('trees', 'Trees', 'Trees'),
-      shadows: toggle('shadows', 'Shadows', 'Shadows of what stands'),
-      water: tool('water', 'Water', 'Water', () => (this.state.offer.flow ? this.show(this.open === 'water' ? null : 'water') : act.tool('water', !this.state.on.water)), { 'aria-controls': 'sheet' }),
-      snow: sheet('snow', 'Snow', 'How far down the snow lies'),
-      roads: sheet('roads', 'Roads', 'Which roads and railways are drawn'),
-      flyover: tool('flyover', 'Fly over', 'A slow flight over the map', () => act.fly(), { 'aria-pressed': 'false' }),
-      assemble: tool('assemble', 'Assemble', 'The tiles of the map come together', () => act.assemble(), { 'aria-pressed': 'false' })
-    }
-    this.sheet = el('div', { id: 'sheet', role: 'region', hidden: true })
-    this.sheets = { water: this.#water(), snow: this.#snow(), roads: el('div', { class: 'roads' }) }
-    this.bar = el('div', { class: 'bar' }, el('div', { class: 'looks', role: 'group', 'aria-label': 'Look' }, ...this.looks), el('div', { class: 'tools', role: 'group', 'aria-label': 'What is drawn' }, ...Object.values(this.tools).filter(b => !ACTIONS.includes(b.id))))
-    this.actions = el('div', { class: 'actions', role: 'group', 'aria-label': 'Motion' }, ...ACTIONS.map(id => this.tools[id]))
-    root.replaceChildren(this.sheet, el('div', { class: 'foot' }, this.bar, this.actions))
+    this.#build()
     // Escape closes what is open before it leads back to the maps
     window.addEventListener('keydown', event => {
       if (event.key !== 'Escape' || !this.open) return
@@ -116,22 +101,59 @@ export class Controls {
     }, true)
   }
 
+  // Everything on the bar, in the language of the page.
+  #build () {
+    const { act } = this
+    this.looks = LOOKS.map(([value, html]) => el('button', { type: 'button', class: 'look', 'data-look': value, onpointerenter: () => act.near?.(value || null), onclick: () => act.look(value || null) }, el('span', { class: 'look-picture', html }), el('span', { class: 'look-name' }, lookName(value))))
+    const tool = (id, onclick, attrs = {}) => el('button', { type: 'button', id, class: 'tool', title: hasWords(`tool.${id}.hint`) ? say(`tool.${id}.hint`) : '', onclick, ...attrs }, el('span', { class: 'icon', html: ICONS[id] }), el('span', { class: 'name' }, say(`tool.${id}`)))
+    const toggle = id => tool(id, () => act.tool(id, this.state.on[id] !== true))
+    const sheet = id => tool(id, () => this.show(this.open === id ? null : id), { 'aria-expanded': 'false', 'aria-controls': 'sheet' })
+    this.tools = {
+      terrain: toggle('terrain'),
+      relief: toggle('relief'),
+      trees: toggle('trees'),
+      shadows: toggle('shadows'),
+      water: tool('water', () => (this.state.offer.flow ? this.show(this.open === 'water' ? null : 'water') : act.tool('water', !this.state.on.water)), { 'aria-controls': 'sheet' }),
+      snow: sheet('snow'),
+      roads: sheet('roads'),
+      flyover: tool('flyover', () => act.fly(), { 'aria-pressed': 'false' }),
+      assemble: tool('assemble', () => act.assemble(), { 'aria-pressed': 'false' })
+    }
+    this.sheet = el('div', { id: 'sheet', role: 'region', hidden: true })
+    this.sheets = { water: this.#water(), snow: this.#snow(), roads: el('div', { class: 'roads' }) }
+    this.roadsKey = null
+    this.bar = el('div', { class: 'bar' }, el('div', { class: 'looks', role: 'group', 'aria-label': say('look') }, ...this.looks), el('div', { class: 'tools', role: 'group', 'aria-label': say('tools.drawn') }, ...Object.values(this.tools).filter(b => !ACTIONS.includes(b.id))))
+    this.actions = el('div', { class: 'actions', role: 'group', 'aria-label': say('tools.motion') }, ...ACTIONS.map(id => this.tools[id]))
+    this.root.setAttribute('aria-label', say('page.map'))
+    this.root.replaceChildren(this.sheet, el('div', { class: 'foot' }, this.bar, this.actions))
+  }
+
+  /** The bar anew, after another language was chosen: with the same sheet open, all closed values
+   * unknown until the next `update`, which has to follow at once. */
+  rename () {
+    const { open } = this
+    this.state = null
+    this.open = null
+    this.#build()
+    return () => { if (open && !this.tools[open].hidden) this.show(open) }
+  }
+
   #water () {
-    this.flows = FLOWS.map(([value, name, title]) => el('button', { type: 'button', title, 'data-flow': value, onclick: () => this.act.flow(value || null) }, name))
-    this.detail = this.#switch('Ripples and depth', on => this.act.tool('water', on))
-    return el('div', {}, el('div', { class: 'segments', role: 'group', 'aria-label': 'Moving water' }, ...this.flows), this.detail)
+    this.flows = FLOWS.map(([value, name]) => el('button', { type: 'button', title: say(`water.${name}.hint`), 'data-flow': value, onclick: () => this.act.flow(value || null) }, say(`water.${name}`)))
+    this.detail = this.#switch(say('water.detail'), on => this.act.tool('water', on))
+    return el('div', {}, el('div', { class: 'segments', role: 'group', 'aria-label': say('water.moving') }, ...this.flows), this.detail)
   }
 
   #snow () {
-    this.slider = el('input', { type: 'range', id: 'snow-line', 'aria-label': 'Height of the snow line in metres' })
+    this.slider = el('input', { type: 'range', id: 'snow-line', 'aria-label': say('snow.slider') })
     this.metres = el('output', { id: 'snow-value', for: 'snow-line' })
-    this.auto = el('button', { type: 'button', id: 'snow-auto', class: 'pill', title: 'The summer snow line of these mountains', onclick: () => this.#moveSnow(null, true) }, 'Auto')
+    this.auto = el('button', { type: 'button', id: 'snow-auto', class: 'pill', title: say('snow.auto.hint'), onclick: () => this.#moveSnow(null, true) }, say('snow.auto'))
     const moved = done => () => this.#moveSnow(Math.round(Number(this.slider.value) / STEP_M) * STEP_M, done)
     // the thumb is where the hand is; only the number is rounded
     this.slider.addEventListener('input', moved(false))
     this.slider.addEventListener('change', () => { if (this.state.snow.value !== null) moved(true)() })
     this.ends = [el('span'), el('span')]
-    return el('div', {}, el('div', { class: 'sheet-row' }, el('strong', {}, 'Snow above'), this.metres, this.auto), this.slider, el('div', { class: 'ends' }, ...this.ends))
+    return el('div', {}, el('div', { class: 'sheet-row' }, el('strong', {}, say('snow.above')), this.metres, this.auto), this.slider, el('div', { class: 'ends' }, ...this.ends))
   }
 
   #moveSnow (value, done) {
@@ -151,7 +173,7 @@ export class Controls {
 
   #tellSnow () {
     const { value, line } = this.state.snow
-    this.metres.textContent = `${value ?? line} m`
+    this.metres.textContent = metres(value ?? line)
     press(this.auto, value === null)
     const { min, max } = this.slider
     this.slider.style.setProperty('--at', (this.slider.value - min) / (max - min))
@@ -184,10 +206,10 @@ export class Controls {
         this.pills.set(`${name}/${c.name}`, { pill, name: c.name, group: name })
         return pill
       })
-      return el('section', {}, el('div', { class: 'sheet-row' }, el('strong', {}, name === 'road' ? 'Roads' : 'Rail'), names.length > 1 ? all : ''), el('div', { class: 'pills' }, ...pills))
+      return el('section', {}, el('div', { class: 'sheet-row' }, el('strong', {}, say(`roads.${name}`)), names.length > 1 ? all : ''), el('div', { class: 'pills' }, ...pills))
     })
-    this.tunnels = this.#switch('Tunnels, seen through the ground', on => this.act.tunnels(on))
-    this.markings = this.#switch('Road markings', on => this.act.tool('markings', on))
+    this.tunnels = this.#switch(say('roads.tunnels'), on => this.act.tunnels(on))
+    this.markings = this.#switch(say('roads.markings'), on => this.act.tool('markings', on))
     this.sheets.roads.replaceChildren(...parts, ...(markings ? [this.markings] : []), ...(tunnels ? [this.tunnels] : []))
   }
 
@@ -236,18 +258,18 @@ export class Controls {
       if (before?.heights !== snow.heights || before?.value !== snow.value || this.slider.min !== String(range.min)) {
         Object.assign(this.slider, { min: range.min, max: Math.max(range.max, snow.value ?? 0), step: 'any' })
         this.slider.value = this.#place(snow.value)
-        this.ends[0].textContent = `${range.min} m`
-        this.ends[1].textContent = `${this.slider.max} m`
+        this.ends[0].textContent = metres(range.min)
+        this.ends[1].textContent = metres(Number(this.slider.max))
       }
       this.#tellSnow()
       press(this.tools.snow, snow.value !== null)
     }
     if (offer.roads) {
-      this.tools.roads.title = `${offer.roads.title}: which are drawn`
+      this.tools.roads.title = say(offer.roads.hint)
       this.#roads(offer.roads)
       for (const { pill, all, name, names, group } of this.pills.values()) {
         if (pill) press(pill, !this.state.hidden(name, group))
-        else all.textContent = names.some(n => !this.state.hidden(n, group)) ? 'Hide all' : 'Show all'
+        else all.textContent = say(names.some(n => !this.state.hidden(n, group)) ? 'roads.hide_all' : 'roads.show_all')
       }
       this.tunnels.querySelector('input').checked = tunnels
       this.markings.querySelector('input').checked = on.markings
