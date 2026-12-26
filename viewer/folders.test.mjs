@@ -1,7 +1,8 @@
 // Tests of viewer/folders.js: node --test "viewer/**/*.test.mjs"
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { BUILT_IN_DIR, FolderError, defaultFolder, entryLink, folderLink, folderOf, listAddress, mapAddress, parentLink, readListing, sizeText } from './folders.js'
+import { readFileSync } from 'node:fs'
+import { BUILT_IN_DIR, BUILT_IN_TILES, FolderError, defaultFolder, detailTiles, entryLink, folderLink, folderOf, listAddress, mapAddress, parentLink, readListing, sizeText } from './folders.js'
 
 // The page a static file server writes for a folder without an index.html, in the form of
 // Python 3.14's http.server, a common one: one <li><a> per entry, the link URL-quoted, a
@@ -226,4 +227,16 @@ test('a GLB goes with the card of its city file, or has one of its own', async (
   assert.deepEqual(maps.map(m => [m.name, m.kind]), [['tokyo', 'file'], ['tokyo', 'set'], ['tokyo', 'glb'], ['tokyo-flat', 'glb']])
   const [tokyo, flat, ...more] = areaCards(maps)
   assert.deepEqual([tokyo.kind, tokyo.tiles.file, tokyo.glb.file, flat.kind, flat.file, more.length], ['file', 'tokyo/set.json', 'tokyo.glb', 'glb', 'tokyo-flat.glb', 0])
+})
+
+test('the service of the detailed tiles from the settings: named, left out, turned off, wrong', () => {
+  const shipped = readFileSync(new URL('./settings.json', import.meta.url), 'utf8')
+  assert.equal(detailTiles(shipped), BUILT_IN_TILES)
+  assert.equal(defaultFolder(shipped), BUILT_IN_DIR)
+  for (const text of [null, '{}', '{"default_dir": "x"}']) assert.equal(detailTiles(text), BUILT_IN_TILES)
+  assert.equal(detailTiles('{"detail_tiles": ""}'), '')
+  assert.equal(detailTiles('{"detail_tiles": "http://localhost:9000/tiles.json"}'), 'http://localhost:9000/tiles.json')
+  for (const value of ['5', 'null', 'false', '" "', '"tiles"', '"/tiles.json"', '"ftp://a.example/t"', '"https://"', '["https://a.example"]']) {
+    assert.throws(() => detailTiles(`{"detail_tiles": ${value}}`), e => e instanceof FolderError && e.message.includes('viewer/settings.json') && e.message.includes('detail_tiles'), value)
+  }
 })

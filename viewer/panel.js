@@ -13,7 +13,8 @@ import { quickArea, newArea, areaFromEntry, areaFile, polygonFromGeoJSON, runOut
 import { panelSearch } from './params.js'
 import * as bm from './basemap.js'
 import { MapLayer, screenRect } from './map-layer.js'
-import { rememberedLook, topBar } from './shell.js'
+import { rememberedLook, settingsText, topBar } from './shell.js'
+import { detailTiles } from './folders.js'
 
 const CHECK_DELAY_MS = 300
 const POLL_MS = 1000
@@ -100,12 +101,13 @@ function timeText (iso) {
  * map are drawn. */
 export async function showPanel (container, info, params, state) {
   const started = performance.now()
-  const [settings, areas, presets, runs, basemap] = await Promise.all([
+  const [settings, areas, presets, runs, basemap, detail] = await Promise.all([
     api('GET', 'settings'),
     api('GET', 'areas'),
     api('GET', 'presets'),
     api('GET', 'runs'),
-    api('GET', 'basemap')
+    api('GET', 'basemap'),
+    settingsText().then(detailTiles)
   ])
   const P = {
     info,
@@ -144,7 +146,8 @@ export async function showPanel (container, info, params, state) {
   const mapBox = el('div', { id: 'panel-map' })
   const canvas = el('canvas', { id: 'basemap' })
   const mapStatus = el('div', { id: 'basemap-status' })
-  const mapHint = el('div', { id: 'basemap-hint' })
+  const [mapWidth, mapSource, mapUse] = [el('span'), el('span', { id: 'basemap-source' }), el('span')]
+  const mapHint = el('div', { id: 'basemap-hint' }, mapWidth, mapSource, mapUse)
   mapBox.append(canvas, mapStatus, mapHint)
   container.replaceChildren(topBar('bake'), side, mapBox)
   container.hidden = false
@@ -1176,7 +1179,20 @@ export async function showPanel (container, info, params, state) {
 
   // ---------------------------------------------------------------- the base map
   const ctx = canvas.getContext('2d', { alpha: false })
-  const geography = new MapLayer(drawMap, fail)
+  const geography = new MapLayer(drawMap, fail, detail)
+  const labelWidths = new Map()
+  const labelWidth = text => {
+    if (!labelWidths.has(text)) labelWidths.set(text, ctx.measureText(text).width)
+    return labelWidths.get(text)
+  }
+  const say = (node, text) => { if (node.textContent !== text) node.textContent = text }
+  // the source of what is drawn: the base map's, or the credit of the tiles over it
+  let shownCredit
+  function showSource (credit) {
+    if (credit === shownCredit) return
+    shownCredit = credit
+    replace(mapSource, credit?.length ? credit.map(({ text, href }) => (href ? el('a', { href, target: '_blank', rel: 'noopener noreferrer', text }) : text)) : 'Natural Earth')
+  }
   const layers = { '50m': null, '10m': null }
   let loadingFine = null
   let view = null
@@ -1265,8 +1281,8 @@ export async function showPanel (container, info, params, state) {
         others: P.areas.filter(e => e.box && !(e.folder === P.area.folder && e.key === P.area.key)).map(e => e.box),
         point: P.area.point
       }
-      const { counts, settled } = geography.draw(ctx, view, shown, window.devicePixelRatio || 1)
-      counts.labels = bm.drawOverlay(ctx, view, layers[shown].places, overlay, text => ctx.measureText(text).width)
+      const { counts, settled, places, credit } = geography.draw(ctx, view, shown, window.devicePixelRatio || 1)
+      counts.labels = bm.drawOverlay(ctx, view, places, overlay, labelWidth)
       if (grid.enabled) {
         requestGrid()
         const sameGrid = P.run?.request?.size_m === grid.edge && (P.run.request.baked_dir || '') === P.bakedDir.trim()
@@ -1294,9 +1310,10 @@ export async function showPanel (container, info, params, state) {
         }
       }
       const km = bm.viewWidthMetres(view) / 1000
-      const hint = `${km >= 100 ? Math.round(km) : km.toFixed(1)} km across  ·  Natural Earth  ·  ${grid.enabled ? 'Wheel to zoom' : 'Drag to pan, wheel to zoom'}`
-      if (mapHint.textContent !== hint) mapHint.textContent = hint
-      state.panel.basemap.view = { ...view, scale_files: shown, counts, settled, renders: geography.renders }
+      say(mapWidth, `${km >= 100 ? Math.round(km) : km.toFixed(1)} km across  ·  `)
+      showSource(credit)
+      say(mapUse, `  ·  ${grid.enabled ? 'Wheel to zoom' : 'Drag to pan, wheel to zoom'}`)
+      state.panel.basemap.view = { ...view, scale_files: shown, counts, settled, renders: geography.renders, source: credit ? 'tiles' : 'base map', tiles: geography.tiles.count(view) }
       if (!drawn) {
         drawn = true
         container.dataset.basemap = 'drawn'

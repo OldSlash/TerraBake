@@ -1,5 +1,5 @@
 // The viewer's folder list: a server's folder listing read into folders and maps, the
-// links of its entries, and the default folder from viewer/settings.json. No browser API
+// links of its entries, and what viewer/settings.json sets. No browser API
 // is used, so the same code is tested under Node.
 //
 // A folder link is kept in the form it was given: relative to the viewer page, from the
@@ -22,6 +22,8 @@ export async function discoverTiles (folder, request) {
 }
 
 export const BUILT_IN_DIR = '../data/baked/'
+// The TileJSON of the service that the bake panel's map takes its detail from.
+export const BUILT_IN_TILES = 'https://tiles.openfreemap.org/planet'
 export const SETTINGS_FILE = 'viewer/settings.json'
 const CITY = '.city.parquet'
 const TERRAIN = '.terrain.parquet'
@@ -39,9 +41,9 @@ export function folderLink (link) {
   return text.endsWith('/') ? text : `${text}/`
 }
 
-/** The default folder from the text of viewer/settings.json (null: there is no such file). */
-export function defaultFolder (text) {
-  if (text === null || text === undefined) return BUILT_IN_DIR
+// The settings from the text of viewer/settings.json (null: there is no such file).
+function readSettings (text) {
+  if (text === null || text === undefined) return {}
   let settings
   try {
     settings = JSON.parse(text)
@@ -51,12 +53,30 @@ export function defaultFolder (text) {
   if (settings === null || typeof settings !== 'object' || Array.isArray(settings)) {
     throw new FolderError(`${SETTINGS_FILE} must hold a JSON object`)
   }
+  return settings
+}
+
+/** The default folder from the text of viewer/settings.json (null: there is no such file). */
+export function defaultFolder (text) {
+  const settings = readSettings(text)
   if (!Object.hasOwn(settings, 'default_dir')) return BUILT_IN_DIR
   const value = settings.default_dir
   if (typeof value !== 'string' || !value.trim()) {
     throw new FolderError(`default_dir in ${SETTINGS_FILE} must be a folder link, a string that is not empty (got ${JSON.stringify(value)})`)
   }
   return folderLink(value)
+}
+
+/** The link of the detailed tiles' service from the same text, empty where they are turned off. */
+export function detailTiles (text) {
+  const settings = readSettings(text)
+  if (!Object.hasOwn(settings, 'detail_tiles')) return BUILT_IN_TILES
+  const value = settings.detail_tiles
+  if (value === '') return ''
+  if (typeof value !== 'string' || !/^https?:\/\//i.test(value) || !URL.canParse(value)) {
+    throw new FolderError(`detail_tiles in ${SETTINGS_FILE} must be the http or https link of a TileJSON, or empty for none (got ${JSON.stringify(value)})`)
+  }
+  return value
 }
 
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }

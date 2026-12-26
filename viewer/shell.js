@@ -1,5 +1,5 @@
 // What the pages around a map share: the bar that leads between the maps and the bake panel,
-// and the look a map was last seen in, which every link to a map carries.
+// the look a map was last seen in, which every link to a map carries, and the settings file.
 
 import { STYLES } from './params.js'
 
@@ -21,6 +21,14 @@ export function rememberLook (style, storage = globalThis.localStorage) {
   try {
     storage.setItem(LOOK, style || 'plain')
   } catch { /* not kept */ }
+}
+
+/** The text of settings.json beside this module, null without the file. */
+export async function settingsText () {
+  const response = await fetch(new URL('./settings.json', import.meta.url))
+  if (response.status === 404) return null
+  if (!response.ok) throw new Error(`cannot load viewer/settings.json: HTTP ${response.status}`)
+  return response.text()
 }
 
 /** The bar at the top of a page: the name, and the ways between "Maps" and "Bake". `active`

@@ -117,7 +117,9 @@ other read only. The data folder must lie in the repository root.
 
 A coarse map of the whole world, kept on this machine, on which the bake panel of the viewer
 shows where an area lies and takes a point by a click, without any map service on the
-network. It is never baked, never in a city or terrain file and never in a screenshot of a
+network. Zoomed in, the page draws [detail from such a service](viewer-panel.md#panel-behaviour)
+over it, without the server; this map is what is left without the network or with the detail
+turned off. It is never baked, never in a city or terrain file and never in a screenshot of a
 map.
 
 - **Source**: Natural Earth's vector map in GeoJSON, from its repository at the tag of the

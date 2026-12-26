@@ -1,3 +1,4 @@
 {
-  "default_dir": "../data/baked/"
+  "default_dir": "../data/baked/",
+  "detail_tiles": "https://tiles.openfreemap.org/planet"
 }

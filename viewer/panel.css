@@ -96,6 +96,7 @@
 #panel .map-top button { pointer-events: auto }
 #panel .map-top span:not(:empty), #panel #basemap-hint { color: var(--ink); font-size: 12px; background: #ffffffef; padding: 6px 10px; border-radius: 7px; font-variant-numeric: tabular-nums }
 #panel #basemap-hint { bottom: 14px; left: 16px; right: auto; max-width: calc(100% - 32px); pointer-events: none }
+#panel #basemap-hint a { color: inherit; pointer-events: auto }
 #panel .map-zoom { position: absolute; right: 16px; top: 16px; display: grid; box-shadow: 0 2px 8px #163d5326; border-radius: 9px; overflow: hidden }
 #panel .map-zoom button { width: 40px; height: 40px; padding: 0; border: none; border-radius: 0; font-size: 21px }
 #panel .map-zoom button + button { border-top: 1px solid var(--line) }
