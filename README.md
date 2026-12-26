@@ -1,5 +1,10 @@
 # TerraBake
 
+**[terrabake.app](https://terrabake.app/)**: create and explore 3D maps of real places,
+directly in your browser.
+
+[![The start page of terrabake.app with a 3D map of Lake Bled](docs/terrabake-app.jpg)](https://terrabake.app/)
+
 ## What this is
 
 Real-world map data baked into compact 3D files for games.
