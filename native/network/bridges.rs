@@ -7,6 +7,8 @@ use settings::Bridges as Rules;
 pub struct Bridges {
     /// The number of lanes of a source record.
     pub lanes: HashMap<Box<str>, u32>,
+    /// What the bridge of a source record is built as, a code of the format.
+    pub structures: HashMap<Box<str>, i32>,
     pub outlines: Vec<Outline>,
     /// The rows in the tiles whose lanes are no whole number above 0.
     pub no_number: usize,
@@ -15,9 +17,11 @@ pub struct Bridges {
 pub struct Outline {
     rings: Vec<Vec<P>>,
     bounds: [P; 2],
+    /// what it is built as, 0 where the data do not say
+    structure: i32,
 }
 impl Outline {
-    pub fn new(rings: Vec<Vec<P>>) -> Option<Self> {
+    pub fn new(rings: Vec<Vec<P>>, structure: i32) -> Option<Self> {
         let outer = rings.first().filter(|r| r.len() > 3)?;
         let side =
             |k: usize, pick: fn(f64, f64) -> f64, from| outer.iter().map(|p| p[k]).fold(from, pick);
@@ -26,6 +30,7 @@ impl Outline {
         Some(Self {
             bounds: [low, high],
             rings,
+            structure,
         })
     }
     fn holds(&self, p: P) -> bool {
@@ -53,6 +58,7 @@ pub type Lanes = (f64, f64, u32);
 
 const BRIDGE: i32 = 1;
 const WIDTH: i32 = 4;
+pub(super) const STRUCTURE: i32 = 7;
 /// A stretch shorter than this, in metres, takes the width of the one before it.
 const LEAST_M: f64 = 0.5;
 /// So many metres beyond a bridge its road is as wide as on it, so that it does not change at the
@@ -214,6 +220,46 @@ pub(super) fn one_deck(lines: &mut [Segment], outlines: &[Outline], rules: &Rule
     }
 }
 
+/// Says of the bridge edges whose own rows say nothing what the outline around their middle is built as.
+pub(super) fn built_as(lines: &mut [Segment], outlines: &[Outline]) {
+    let outlines: Vec<_> = outlines.iter().filter(|o| o.structure > 0).collect();
+    if outlines.is_empty() {
+        return;
+    }
+    for l in lines {
+        let Some(road) = l.row.road.as_mut() else {
+            continue;
+        };
+        let mut found = vec![0; l.edges.len()];
+        let mut own = vec![];
+        for s in road.spans.as_chunks::<4>().0 {
+            match s[0] {
+                BRIDGE => {
+                    let edges = found.iter_mut().enumerate().take(s[3] as usize);
+                    for (e, found) in edges.skip(s[2] as usize) {
+                        let middle = lerp(l.pts[e], l.pts[e + 1], 0.5);
+                        let around = outlines.iter().find(|o| o.holds(middle));
+                        *found = around.map_or(0, |o| o.structure);
+                    }
+                }
+                STRUCTURE => own.push(s[2] as usize..s[3] as usize),
+                _ => (),
+            }
+        }
+        for edges in own {
+            found[edges].fill(0);
+        }
+        let mut from = 0;
+        for run in found.chunk_by(|a, b| a == b) {
+            let to = from + run.len() as i32;
+            if run[0] != 0 {
+                road.spans.extend([STRUCTURE, run[0], from, to]);
+            }
+            from = to;
+        }
+    }
+}
+
 /// The edges of roads on decks that run in one outline beside another road over half their length,
 /// with the gap to it in metres. Their levels may differ by one, which then only says in what order
 /// they are drawn.
@@ -349,6 +395,8 @@ const CLASS_WIDTH_M: [f64; 17] = [
     5., 20., 16., 14., 12., 10., 7., 6., 7., 5., 4., 2., 2., 1.5, 3., 2., 1.5,
 ];
 const MOTORWAY: u8 = 1;
+/// How wide the tracks of a tram are.
+const TRACK_M: f64 = 3.;
 /// How far the height of a walk looks beyond the road's height it takes.
 pub(super) const LOOK_M: f64 = 2. * WINDOW_M + FARTHER_M + ACROSS_M + ROAD_LINK_M;
 
@@ -607,19 +655,28 @@ pub(super) fn share(
             if levels::kind(l) != 2 * usize::from(walks) || l.steps {
                 continue;
             }
-            let mut from = 0;
-            while from < l.edges.len() {
-                let to = (from..l.edges.len())
-                    .find(|&i| l.edges[i].cat != DECK)
-                    .unwrap_or(l.edges.len());
-                if to > from {
-                    along((lines, nodes), k, from..to, &decks, &mut shared, &mut seeds);
-                }
-                from = to + 1;
+            for run in runs_of(&l.edges, |e| e.cat == DECK) {
+                along((lines, nodes), k, run, &decks, &mut shared, &mut seeds);
             }
         }
         if !seeds.is_empty() {
             settle(lines, nodes, &seeds, walks);
+        }
+    }
+    // the tracks of a tram lie on the road of its bridge
+    if lines.iter().any(levels::is_tram) {
+        let decks = Decks::of(lines, nodes, outlines, rules, &shared);
+        let mut seeds = vec![];
+        for k in (0..lines.len()).filter(|&k| levels::is_tram(&lines[k])) {
+            let edges = &lines[k].edges;
+            for run in runs_of(edges, |e| e.cat == DECK) {
+                along((lines, nodes), k, run, &decks, &mut shared, &mut seeds);
+            }
+        }
+        for (id, z, way) in seeds {
+            if way < STEP_M {
+                (nodes[id].z, nodes[id].pinned, nodes[id].shared) = (z, true, true);
+            }
         }
     }
     // a stair on a bridge ends where it leads to
@@ -642,7 +699,17 @@ pub(super) fn share(
     shared
 }
 
-/// The part of a walk or of a road on decks, the edges `run` of the line `k`.
+/// The edges one after another of which all are such.
+fn runs_of(edges: &[Edge], such: impl Fn(&Edge) -> bool) -> Vec<std::ops::Range<usize>> {
+    let mut from = 0;
+    let runs = edges.chunk_by(|a, b| such(a) == such(b)).map(|run| {
+        from += run.len();
+        (from - run.len()..from, such(&run[0]))
+    });
+    runs.filter(|r| r.1).map(|r| r.0).collect()
+}
+
+/// The part of a walk, of the tracks of a tram or of a road on decks, the edges `run` of the line `k`.
 fn along(
     (lines, nodes): (&[Segment], &[Node]),
     k: usize,
@@ -653,7 +720,11 @@ fn along(
 ) {
     let l = &lines[k];
     let class = l.row.road.as_ref().map_or(0, |r| r.class as usize);
-    let half = CLASS_WIDTH_M.get(class).unwrap_or(&2.) / 2.;
+    let half = if levels::kind(l) == 1 {
+        TRACK_M / 2.
+    } else {
+        CLASS_WIDTH_M.get(class).unwrap_or(&2.) / 2.
+    };
     let own: HashMap<usize, &Deck> = if l.light {
         HashMap::new()
     } else {

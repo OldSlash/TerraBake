@@ -349,6 +349,8 @@ fn classify(raw: Raw, s: &Bake, layers: &[i8]) -> ((i8, i16), Vec<(i8, report::L
             // infrastructure layer takes it
             _ if parking && (!line && !point || !infra) => (8, 11),
             ("bridge", _) if line && c != "bridge_support" => (0, 0),
+            // what a bridge stands on, a place each
+            ("bridge", "bridge_support") if !infra => (9, 4),
             _ if infra => {
                 let k = code("infra", &format!("{sub}/{c}"));
                 (
@@ -512,10 +514,11 @@ impl<'a> Feature<'a> {
     /// `bridges`: with the lanes by source record.
     fn attributes(self, bridges: &Bridges) -> network::Attributes<'a> {
         let subtype = self.text("subtype");
-        let mut lanes = vec![];
-        if !bridges.lanes.is_empty() {
+        let (mut lanes, mut structures) = (vec![], vec![]);
+        if !bridges.lanes.is_empty() || !bridges.structures.is_empty() {
             for (record, [a, b]) in bridges::records(self.batch, self.index) {
                 lanes.extend(bridges.lanes.get(record).map(|&n| (a, b, n)));
+                structures.extend(bridges.structures.get(record).map(|&n| (a, b, n)));
             }
         }
         network::Attributes {
@@ -532,6 +535,7 @@ impl<'a> Feature<'a> {
             connectors: self.text("connectors_json"),
             access: self.text("access_restrictions_json"),
             lanes,
+            structures,
         }
     }
     fn set_height(self, r: &mut Row, s: &Bake) {
@@ -600,10 +604,21 @@ impl Chunk<'_> {
             }
             return Ok(());
         }
-        let shape = planar::from_wkb(a.value(i))?;
-        let ty_g = planar::kind(&shape);
+        let mut shape = planar::from_wkb(a.value(i))?;
+        let mut ty_g = planar::kind(&shape);
         raw.geometry = Some(ty_g);
-        let (layer, kind) = self.class(raw, id);
+        let (layer, mut kind) = self.class(raw, id);
+        if (layer, kind) == (9, 4) {
+            match bridges::tag(b, i, "bridge:support") {
+                // the bank carries a bridge there, not a pier
+                Some("abutment") => return Ok(()),
+                Some("pylon") => kind = 5,
+                _ => (),
+            }
+            if let Some(middle) = planar::middle(&shape) {
+                (shape, ty_g) = (middle, G::Point);
+            }
+        }
 
         self.excluded_layers(ty, sub, layer, id);
         if !self.layers.contains(&layer) {

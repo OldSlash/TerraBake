@@ -98,8 +98,16 @@ deck: a support is moved beside it, made narrower, split into two columns or lef
   spans of at most 90 m (road), 60 m (railway) or 45 m (walk); over water wider than 300 m, of 45 m.
 - On land every 30, 12 or 15 m along the line.
 
-The kind of structure is tagged on some outlines only and is no more than a hint: Tenjinbashi is tagged `humpback` and stands on
-arches. Arches, trusses, pylons and cables are not drawn.
+**Where the data name the kind of a bridge** (`bridge:structure` on its line or its outline) **or map its supports**, these decide:
+
+- **Mapped supports:** the piers stand there and none between them; where a gap is over 2.2 times the usual one, some were not mapped.
+- **Arch, humpback:** a body with arches of 2.5 times the height of the deck; of stone or from before 1860 at most 30 m. No arch over
+  60 m: side walls and thick piers. Else ribs with posts, from bank to bank where one arch reaches over the river.
+- **Beam:** on land a pier every 2.75 heights, at least the usual step.
+- **Suspension, cable-stayed:** none in the water.
+- **Truss, or nothing named:** as above. A tag may be wrong: Westminster Bridge is tagged `beam` and stands on seven arches.
+
+Trusses, pylons and cables are not drawn.
 
 ## 4. Junctions on the ground
 

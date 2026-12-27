@@ -6,6 +6,7 @@
 // road, walk or railway beneath, on the ground or on a lower deck: it comes to stand beside it, narrower or as
 // two columns, or is left out. Nothing here knows the loaded tiles or the look but by the decks themselves.
 
+import { bridgesOf, stepOf } from './arches.js'
 import { Buckets, Grow } from './grow.js'
 import { PIER_MIN_M, PIER_SPACING_M, ribbonClearance } from './segments.js'
 
@@ -23,6 +24,7 @@ const TOUCH = 0.8 // m, two decks nearer than this are one body
 const LEVEL = 0.6 // m, the most their tops differ
 const ALONG = 0.97 // the least cosine between lines that run side by side
 const CLEAR = 0.8 // m, a pier keeps from the edge of a road beneath
+const STOREY = 4 // m beside a deck where columns of the storey above still stand on it
 const CELL = 40 // m, of the grid of the decks,
 const ACROSS_ALL = 16 // and how far from its edge a line of the same whole deck is found
 const [WET_STEP, FAR_STEP, FARTHEST] = [2.5, 5, 1500] // m, steps along a deck and to the shore, and the farthest one looks for it
@@ -33,12 +35,13 @@ const [AX, AY, BX, BY, TA, TB, HALF, THICK, DECK, FIELDS] = [0, 1, 2, 3, 4, 5, 6
  * The piers under decks { points: [{ y, b }], xs, ys, deckThickness, half, cls, spacing, rail, bare } in metres.
  * `pieces`: gives the ribbons on the ground as `ribbonClearance` takes them; `groundAt` (x, y) -> metres; `isWet` (x, y):
  * whether water lies there; `stand` is called for each pier: x, y, angle, height, bottom, 0 under rails or 1, how
- * far it reaches across, and the number of its class.
+ * far it reaches across, and the number of its class. `more`: what the data say of the bridges, `supports` ([x, y, kind]
+ * in metres), `inHouse` (x, y) whether a building stands there, and the `buffer` the bodies of the arches go into.
  */
-export function placeAll (decks, pieces, unit, groundAt, isWet, stand) {
+export function placeAll (decks, pieces, unit, groundAt, isWet, stand, { supports = [], inHouse = null, buffer = null } = {}) {
   const edges = new Grow(Float64Array)
   const kinds = []
-  for (const { points, xs, ys, deckThickness, half, cls, spacing, rail, bare } of decks) {
+  for (const { points, xs, ys, deckThickness, half, cls, spacing, rail, bare, structure = 0, tone } of decks) {
     const from = edges.length
     for (let i = 0; i + 1 < xs.length; i++) {
       if (Math.hypot(xs[i + 1] - xs[i], ys[i + 1] - ys[i]) < 1e-6) continue
@@ -54,7 +57,7 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand) {
       list[at + 7] = deckThickness
       list[at + 8] = kinds.length
     }
-    kinds.push({ from, to: edges.length, cls, spacing, rail, light: spacing === PIER_SPACING_M.light, bare: bare ?? [0, 0] })
+    kinds.push({ from, to: edges.length, cls, spacing, rail, light: spacing === PIER_SPACING_M.light, bare: bare ?? [0, 0], structure, tone, thick: deckThickness })
   }
   const all = edges.take()
   if (!all.length) return
@@ -77,7 +80,7 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand) {
   }
   // The whole deck at (x, y) of one of its lines, that goes [dx, dy]: how far it reaches to the left and the right,
   // or null where another of its lines places the piers.
-  const whole = (k, x, y, dx, dy, top) => {
+  const whole = (k, x, y, dx, dy, top, leads = true) => {
     let [left, right] = [all[k + HALF], -all[k + HALF]]
     const others = []
     for (const o of lines) {
@@ -101,7 +104,7 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand) {
         const [c, h] = other
         if (h < 0 || c - h > left + TOUCH || c + h < right - TOUCH) continue
         // the widest line leads, of two alike the one to the left as one looks east
-        if (h > half + 0.05 || (h > half - 0.05 && c * sign > 0)) return null
+        if (leads) if (h > half + 0.05 || (h > half - 0.05 && c * sign > 0)) return null
         left = Math.max(left, c + h)
         right = Math.min(right, c - h)
         other[1] = -1
@@ -120,9 +123,23 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand) {
     }
     return false
   }
+  // Whether nothing lies or stands at a place under a deck.
+  const freeAt = (px, py, under, bottom) => {
+    if (onRibbon(px, py) || inHouse?.(px, py)) return false
+    nearby(px, py)
+    return !lines.some(o => {
+      if (Math.min(all[o + TA], all[o + TB]) > under - 0.3) return false
+      const [ox, oy] = [all[o + BX] - all[o], all[o + BY] - all[o + AY]]
+      const s = Math.max(0, Math.min(1, ((px - all[o]) * ox + (py - all[o + AY]) * oy) / (ox * ox + oy * oy)))
+      const high = all[o + TA] + s * (all[o + TB] - all[o + TA])
+      return high < under - 0.3 && high > bottom + 0.3 && Math.hypot(all[o] + s * ox - px, all[o + AY] + s * oy - py) < all[o + HALF] + CLEAR
+    })
+  }
+  let held = null // where a bridge has its supports already
   // Puts what fits under the whole deck at a place of an edge: a pier in the middle, one beside what lies there, two
   // columns, or nothing.
-  const put = (k, t, wet, least = 0) => {
+  // (true where none is wanted there or one was put).
+  const put = (k, t, wet, least = 0, leads = true) => {
     const [ex, ey] = [all[k + BX] - all[k], all[k + BY] - all[k + AY]]
     const long = Math.hypot(ex, ey)
     const [dx, dy] = [ex / long, ey / long]
@@ -130,24 +147,13 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand) {
     const top = all[k + TA] + t * (all[k + TB] - all[k + TA])
     const under = top - all[k + THICK]
     const bottom = groundAt ? groundAt(x, y) : 0
-    if (!(under - bottom > PIER_MIN_M)) return
+    if (!(under - bottom > PIER_MIN_M) || held?.(x, y, top)) return true
     nearby(x, y)
-    const deck = whole(k, x, y, dx, dy, top)
-    if (!deck) return
+    const deck = whole(k, x, y, dx, dy, top, leads)
+    if (!deck) return true
     const [right, left] = deck
-    if (least && beside(x, y, dx, dy, top, least, left - right)) return
-    const free = c => {
-      const [px, py] = [x - dy * c, y + dx * c]
-      if (onRibbon(px, py)) return false
-      nearby(px, py)
-      return !lines.some(o => {
-        if (Math.min(all[o + TA], all[o + TB]) > under - 0.3) return false
-        const [ox, oy] = [all[o + BX] - all[o], all[o + BY] - all[o + AY]]
-        const s = Math.max(0, Math.min(1, ((px - all[o]) * ox + (py - all[o + AY]) * oy) / (ox * ox + oy * oy)))
-        const high = all[o + TA] + s * (all[o + TB] - all[o + TA])
-        return high < under - 0.3 && high > bottom + 0.3 && Math.hypot(all[o] + s * ox - px, all[o + AY] + s * oy - py) < all[o + HALF] + CLEAR
-      })
-    }
+    if (least && beside(x, y, dx, dy, top, least, left - right)) return true
+    const free = c => freeAt(x - dy * c, y + dx * c, under, bottom)
     // the free stretches across
     const width = left - right
     const count = Math.max(2, Math.round((width - 0.6) / 0.5))
@@ -172,7 +178,7 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand) {
       if (i > last0) {
         stood(middle, want)
         stands()
-        return
+        return true
       }
     }
     const runs = []
@@ -189,8 +195,9 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand) {
       // a column on either side of what lies in the middle
       stood(Math.min((first[0] + first[1]) / 2, first[0] + 1), Math.min(LEAST, first[1] - first[0]))
       stood(Math.max((last[0] + last[1]) / 2, last[1] - 1), Math.min(LEAST, last[1] - last[0]))
-    } else return
+    } else return false
     stands()
+    return true
   }
   // how far it is from a place to the shore, straight on, or Infinity
   const toShore = (x, y, dx, dy) => {
@@ -225,10 +232,37 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand) {
       before = wet
     }
   }
+  if (buffer && groundAt) {
+    held = bridgesOf(kinds, all, FIELDS, {
+      supports,
+      groundAt,
+      isWet: isWet ?? (() => false),
+      across: (k, x, y, dx, dy, top) => { nearby(x, y); return whole(k, x, y, dx, dy, top, false) },
+      free: freeAt,
+      lower: (x, y, dx, dy, under) => {
+        nearby(x, y)
+        let high
+        for (const o of lines) {
+          const [ex, ey] = [all[o + BX] - all[o], all[o + BY] - all[o + AY]]
+          const long = Math.hypot(ex, ey)
+          const t = ((x - all[o]) * ex + (y - all[o + AY]) * ey) / long / long
+          if (Math.abs(ex * dx + ey * dy) < ALONG * long || t < 0 || t > 1 || Math.abs((x - all[o]) * ey - (y - all[o + AY]) * ex) > (all[o + HALF] + STOREY) * long) continue
+          const h = all[o + TA] + t * (all[o + TB] - all[o + TA])
+          if (h < under - 1 && !(h <= high)) high = h
+        }
+        return high
+      },
+      put: (k, t, wet) => put(k, t, wet, 3, false),
+      buffer
+    })
+  }
   if (isWet) for (let k = 0; k < all.length; k += FIELDS) overWater(k, kinds[all[k + DECK]])
   let on = null // where the stretch before ends, and how far beyond it the next pier is due
-  for (const { from, to, spacing, bare: [least, last] } of kinds) {
+  for (const { from, to, spacing: usual, structure, thick, bare: [least, last] } of kinds) {
     if (from === to) continue
+    let clear = 0
+    if (structure && groundAt) for (let k = from; k < to; k += FIELDS) clear = Math.max(clear, (all[k + TA] + all[k + TB]) / 2 - thick - groundAt((all[k] + all[k + BX]) / 2, (all[k + AY] + all[k + BY]) / 2))
+    const spacing = stepOf(structure, usual, clear)
     // the steps go on where a line does
     let next = on && Math.hypot(all[from] - on.x, all[from + AY] - on.y) < 0.01 ? on.next : spacing
     // where another deck lies in the place of an end that is cut, that one has its own piers
@@ -242,7 +276,9 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand) {
         if ((least && next <= least + 1) || next >= most - 1) continue
         const t = (next - walked) / length
         if (isWet?.(all[k] + t * (all[k + BX] - all[k]), all[k + AY] + t * (all[k + BY] - all[k + AY]))) continue
-        put(k, t, false, spacing / 2)
+        // a high beam bridge has few of them: each is looked for a little farther on too
+        const farther = structure && spacing > usual ? [0, 4, -4, 8, -8, 12, -12] : [0]
+        farther.map(more => t + more / length).some(t => t >= 0 && t <= 1 && put(k, t, false, spacing / 2))
       }
       walked += length
     }

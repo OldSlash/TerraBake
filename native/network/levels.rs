@@ -55,7 +55,7 @@ pub(super) fn kind(l: &Segment) -> usize {
 
 /// The class `tram` of `classes.json`.
 const TRAM: u8 = 6;
-fn is_tram(l: &Segment) -> bool {
+pub(super) fn is_tram(l: &Segment) -> bool {
     kind(l) == 1 && l.row.road.as_ref().is_some_and(|r| r.class == TRAM)
 }
 

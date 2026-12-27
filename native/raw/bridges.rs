@@ -74,8 +74,18 @@ fn row(b: &RecordBatch, i: usize, g: &Grid, tiles: &Tiles, out: &mut Bridges) ->
         return Ok(());
     }
     let shape = planar::from_wkb(wkb.value(i))?;
+    let structure = match tag(b, i, "bridge:structure").map_or(0, structure) {
+        1 if of_stone(b, i) => 7,
+        code => code,
+    };
     match planar::kind(&shape) {
         G::LineString | G::MultiLineString => {
+            if structure > 0 {
+                for (record, _) in records(b, i) {
+                    let known = out.structures.entry(record.into()).or_insert(structure);
+                    *known = structure.min(*known);
+                }
+            }
             let Some(lanes) = tag(b, i, "lanes") else {
                 return Ok(());
             };
@@ -103,7 +113,8 @@ fn row(b: &RecordBatch, i: usize, g: &Grid, tiles: &Tiles, out: &mut Bridges) ->
             for p in planar::polygons(&shape) {
                 let rings = planar::rings(p).into_iter();
                 let rings = rings.map(|r| r.into_iter().map(|p| g.forward(p)).collect());
-                out.outlines.extend(Outline::new(rings.collect()));
+                out.outlines
+                    .extend(Outline::new(rings.collect(), structure));
             }
         }
         _ => {}
@@ -111,8 +122,46 @@ fn row(b: &RecordBatch, i: usize, g: &Grid, tiles: &Tiles, out: &mut Bridges) ->
     Ok(())
 }
 
+/// Whether an arch bridge is of stone or brick, or from before iron was common.
+fn of_stone(b: &RecordBatch, i: usize) -> bool {
+    let material = tag(b, i, "material").unwrap_or("");
+    let year = tag(b, i, "start_date").unwrap_or("");
+    let digits = year.trim_start_matches(['-', '~']);
+    let digits = digits
+        .split(|c: char| !c.is_ascii_digit())
+        .next()
+        .unwrap_or("");
+    let old = digits.len() <= 4
+        && digits
+            .parse::<u32>()
+            .is_ok_and(|y| year.starts_with('-') || y < 1860);
+    old || [
+        "stone",
+        "brick",
+        "sandstone",
+        "masonry",
+        "granite",
+        "limestone",
+    ]
+    .contains(&material)
+}
+
+/// The code of what a bridge is built as in the format, 0 for a value it does not name; of several the
+/// first counts.
+fn structure(value: &str) -> i32 {
+    match value.split(';').next().unwrap_or("").trim() {
+        "arch" => 1,
+        "humpback" => 2,
+        "beam" | "girder" => 3,
+        "truss" => 4,
+        "suspension" | "simple-suspension" => 5,
+        "cable-stayed" => 6,
+        _ => 0,
+    }
+}
+
 /// The value of a tag of a row; the last entry of a key counts.
-fn tag<'a>(b: &'a RecordBatch, i: usize, key: &str) -> Option<&'a str> {
+pub(super) fn tag<'a>(b: &'a RecordBatch, i: usize, key: &str) -> Option<&'a str> {
     let map = array::<MapArray>(b, "source_tags")?;
     let o = map.value_offsets();
     let mut entries = (o[i] as usize..o[i + 1] as usize).rev();

@@ -67,7 +67,7 @@
   9 playground, 10 plaza, 11 parking, 12 construction, 13 garden, 14 transport,
   15 military, 16 entertainment, 17 agriculture, 18 shrub, 19 sand, 20 wetland, 21 rock,
   22 scree, 23 glacier),
-  9 `road_points` (one vertex each; kinds 1 crossing, 2 stop, 3 give way; column
+  9 `road_points` (one vertex each; kinds 1 crossing, 2 stop, 3 give way, 4 what a bridge stands on, 5 a pylon of a bridge; column
   `marking`: 0 unknown, 1 none, 2 marked without a stated kind, 3 zebra, 4 ladder,
   5 lines, 6 dashes, 7 dots, 8 surface, 9 other), 10 `terrain_points` (one vertex each;
   kinds 0 other, 1 peak, 2 saddle, 3 volcano, 4 hill, 5 cliff, 6 cave entrance, 7 rock;
@@ -99,7 +99,9 @@
   points' `zs`); the dump prints a list as its values in order, an empty one as the
   column's name alone. `zs` means a height above the ground per vertex in the segment
   layer and an elevation above sea level, one value or none, in the terrain point layer. Segments carry, besides class, subclass and
-  spans (kinds 1 bridge, 2 tunnel, 3 order, 4 width, 5 indoor, 6 covered), the height of
+  spans (kinds 1 bridge, 2 tunnel, 3 order, 4 width, 5 indoor, 6 covered, 7 what a bridge
+  is built as: 1 arch, 2 humpback, 3 beam, 4 truss, 5 suspension, 6 cable-stayed, 7 an arch of stone or from before 1860; a file
+  without it says nothing of its bridges), the height of
   every vertex in decimetres (`zs`, empty when every height is 0) and a one-way flag
   (`oneway`). With the road graph they also carry `node_vertex` and `node` (lists of
   integers, both or neither): the vertex of each node of the row, counted over its vertices

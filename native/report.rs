@@ -366,7 +366,14 @@ pub const LAND_USE_KINDS: [&str; 24] = [
     "scree",
     "glacier",
 ];
-const ROAD_POINT_KINDS: [&str; 4] = ["unknown", "crossing", "stop", "give_way"];
+const ROAD_POINT_KINDS: [&str; 6] = [
+    "unknown",
+    "crossing",
+    "stop",
+    "give_way",
+    "bridge_support",
+    "bridge_pylon",
+];
 const MARKINGS: [&str; 10] = [
     "unknown", "none", "marked", "zebra", "ladder", "lines", "dashes", "dots", "surface", "other",
 ];
@@ -991,7 +998,7 @@ impl Set {
                     );
                 }
                 9 => {
-                    zeros(&mut f["written_by_kind"], &ROAD_POINT_KINDS[1..]);
+                    zeros(&mut f["written_by_kind"], &ROAD_POINT_KINDS[1..4]);
                     zeros(&mut f["crossings_by_marking"], &MARKINGS);
                     empty(&mut f["crossing_markings_values_as_other"]);
                 }
@@ -1063,7 +1070,7 @@ impl Set {
 /// table and where the subclass came from.
 #[derive(Default, Clone)]
 pub struct SegmentFacts {
-    pub span_kinds: [u32; 6],
+    pub span_kinds: [u32; 7],
     pub spans_no_length: usize,
     pub malformed: usize,
     pub rules_no_length: usize,
@@ -1148,7 +1155,7 @@ struct Segments {
     grades: BTreeMap<String, Vec<f64>>,
     // per ramp: its sort key (the id and the entry as Python's `repr` writes it)
     forced: Vec<(String, String, Value)>,
-    spans: [u64; 6],
+    spans: [u64; 7],
     placed: usize,
     inserted: usize,
     references: usize,
@@ -1231,6 +1238,10 @@ impl Segments {
             .zip(self.spans)
         {
             f["spans"][label] = json!(n)
+        }
+        // named only where the data say what a bridge is built as
+        if self.spans[6] > 0 {
+            f["spans"]["structure"] = json!(self.spans[6]);
         }
         // every span placed is kept: a span's ends are kept through the simplification
         f["spans_dropped"] = json!({"no length": self.spans_no_length, "lost with a part": 0});

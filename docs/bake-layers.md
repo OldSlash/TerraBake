@@ -256,6 +256,12 @@ one bridge one height, so that a reader can draw one deck. What is told apart, a
   beside them, each by the height of the road at the nearest place. A walk and a road are of one bridge when they run within
   `turn_deg` (10 degrees) of one another with at most `gap_m` (6 m) between their edges along `beside` (70 %) of the
   walk's way within 50 m of a place. What goes on from there comes to that height at its grade.
+- **What a bridge is built as** (a span of kind 7): the `bridge:structure` tag of the bridge's own row, by its source record as
+  the lanes, else of the outline around the middle of an edge (`built_as`). An arch is one of stone where the `material` says so or
+  the `start_date` lies before 1860 (`of_stone`).
+- **The tracks of a tram** on a deck take the height of the road beside or beneath them, as walks do.
+- **A walk that runs through on a bridge and a street that runs through on the ground are not joined**, whatever connector the data have
+  there (`mistaken` of `native/network.rs`): else the street would climb to the bridge.
 - **A level that only orders the drawing** (`lower_what_only_joins`): a stretch on a bridge shorter than 30 m whose
   neighbours all lie lower, a deck among them, takes their level, unless it crosses another line.
 - **Same bytes for every cut.** All of it looks no farther than 690 m (`LOOK_M`), which is taken off the way a bound of
@@ -344,6 +350,8 @@ one bridge one height, so that a reader can draw one deck. What is told apart, a
 
 ## Points
 
+- **Supports of bridges** (kinds 4 and 5 of the road points): rows of class `bridge_support`, whatever their geometry, as the middle of
+  their box; `bridge:support` = `pylon` is kind 5, an `abutment` is left out. With the infrastructure type `bridge` baked they stay in that layer.
 - **Road points** (layer code 9, reading `infrastructure`):
   points of subtype transportation and class crossing, stop or give_way (kinds 1, 2, 3), one
   vertex each; other rows are skipped and not counted, other geometries dropped as "not a

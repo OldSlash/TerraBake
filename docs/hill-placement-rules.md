@@ -96,6 +96,7 @@ lies between. The terrain file stays as it is.
 - **What the height counts from:** a height that is known counts from the foot. One that the file only assumes (the class of
   the building or nothing says how high it is) counts from the middle between the lowest and the highest ground, once
   that rises by more than 2 m: nobody measured it, and the fronts then show about the storeys the photographs show.
+- **A bridge is no hill:** ground within 8 m of a deck does not count as the highest, for an elevation model may have kept the bridge as a ridge.
 - **Rows of houses** need nothing more: each outline has its own foot, so they climb in steps.
 - A lifted house has windows over its whole height. Its kind of front and of roof is that of the height in the file.
 

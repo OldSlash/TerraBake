@@ -24,6 +24,7 @@ const WALK_LEVEL = 0.5 // m, the same for a walk, which has its road's height in
 const LOOSE = 0.75 // of its stated half width, what a deck must have free beside a neighbour's stated one
 const APART = 4.5 // m, less than this one deck cannot lie over another
 const BRIDGE_GAP = 3.5 // m, the widest gap to rails a deck is drawn across
+const DECK_GAP = 10 // m, the widest between two ways of a bridge the data say the kind of: they stand on one ground
 const WALK_GAP = 6 // m, the same to a walk: the file gives one the road's height up to as far (`[bridges] gap_m`)
 const TWIN_GAP = 0.3 // m, the same between two carriageways: wider apart they are two decks
 const POINTS = 30 // m between the points of a long edge of a deck
@@ -50,10 +51,10 @@ export function fitRoads (given, unit) {
   const layer = withPoints(given, unit)
   const count = layer.featureCount
   // the lines nothing is hidden of, edge by edge: its feature, x and y of its beginning, its direction and
-  // length, half its width and half the widest it may be, whether it is a walk or rails, its heights at both ends and, on a bridge, its first vertex
+  // length, half its width and half the widest it may be, whether it is a walk or rails, its heights at both ends, on a bridge its first vertex, and what that is built as
   const lines = new Grow(Float64Array)
   const ends = new Grow(Float64Array)
-  const [F, AX, AY, DX, DY, LENGTH, HALF, WIDE, UP, H, H1, V, FIELDS] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+  const [F, AX, AY, DX, DY, LENGTH, HALF, WIDE, UP, H, H1, V, BUILT, FIELDS] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
   const [WALK, RAILS] = [1, 2] // what `UP` says, 0 a road
   // what is known of a feature, worked out again when it is asked for
   const about = f => {
@@ -76,6 +77,9 @@ export function fitRoads (given, unit) {
     }
     return known[code]
   }
+  // One number for the ways that may be of one bridge of a known kind: built alike, at one level, and railways by themselves, which
+  // often have a storey of their own; 0 for any other.
+  const builtOf = (style, s) => (s.bridge && s.structure ? 1000 * (style.group === 'rail' && style.name !== 'tram') + 100 * s.structure + 50 + s.order : 0)
   // (Calls for each feature and each line here and below: a loop that long in one function is slow for long before the browser has
   // compiled it.)
   const linesOf = f => {
@@ -110,6 +114,7 @@ export function fitRoads (given, unit) {
         list[at + 9] = plain ? 0 : heights[v - v0]
         list[at + 10] = plain ? 0 : heights[v - v0 + 1]
         list[at + 11] = s.bridge ? v : -1
+        list[at + 12] = builtOf(style, s)
         // where it ends, for the squares it lies in
         ends.push2(bx, by)
       }
@@ -290,10 +295,14 @@ export function fitRoads (given, unit) {
     counts.turns++
   }
   for (let f = 0; f < count; f++) turn(f)
-  // the nearest road on whose deck a walk of half the width `half` lies at (x, y): its line, the side and the place along it
-  const under = (f, x, y, dx, dy, h, half) => {
+  // how far a feature runs on bridges of a known kind: the longest of a bridge has the fewest ends, each of which it would stand on
+  const runs = new Float64Array(count)
+  for (let k = 0; k < all.length; k += FIELDS) if (all[k + BUILT]) runs[all[k + F]] += all[k + LENGTH]
+  // The nearest road on whose deck a walk of half the width `half` lies at (x, y): its line, the side and the place along it.
+  // `built`: of a road or the tracks of a tram on a bridge of that kind, the longest way beside it on the same bridge, where that is another.
+  const under = (f, x, y, dx, dy, h, half, built = 0) => {
     let [best, side, at] = [-1, 0, 0]
-    let least = Infinity
+    let least = built ? -runs[f] : Infinity
     const reach = WALK_GAP + 12
     for (let gx = Math.floor((x - reach) / CELL); gx <= Math.floor((x + reach) / CELL); gx++) {
       for (let gy = Math.floor((y - reach) / CELL); gy <= Math.floor((y + reach) / CELL); gy++) {
@@ -301,7 +310,7 @@ export function fitRoads (given, unit) {
         for (let i = grid.from; i < grid.to; i++) {
           const k = grid.values[i]
           const [ldx, ldy, length] = [all[k + DX], all[k + DY], all[k + LENGTH]]
-          if (all[k + F] === f || all[k + UP] || all[k + V] < 0 || Math.abs(ldx * dx + ldy * dy) < ALONG) continue
+          if (all[k + F] === f || (built ? all[k + UP] === WALK || all[k + BUILT] !== built : all[k + UP]) || all[k + V] < 0 || Math.abs(ldx * dx + ldy * dy) < ALONG) continue
           const [ax, ay] = [x - all[k + AX], y - all[k + AY]]
           const along = ax * ldx + ay * ldy
           // a little beyond its end the walk still goes by it
@@ -309,8 +318,9 @@ export function fitRoads (given, unit) {
           const across = ax * -ldy + ay * ldx
           const gap = Math.abs(across) - all[k + HALF] - half
           const t = Math.max(0, Math.min(1, along / length))
-          if (gap > WALK_GAP + 1.5 || gap >= least || Math.abs(heightAt(k, t) - h) > WALK_LEVEL) continue
-          least = gap
+          const by = built ? -runs[all[k + F]] : gap
+          if (gap > (built ? DECK_GAP : WALK_GAP + 1.5) || by > least || (by === least && (!built || all[k + F] > f)) || Math.abs(heightAt(k, t) - h) > WALK_LEVEL) continue
+          least = by
           best = k
           at = t
           side = across * (ldx * dx + ldy * dy) > 0 ? JOINED.right : JOINED.left
@@ -323,18 +333,20 @@ export function fitRoads (given, unit) {
   // walks beside a carriageway of a deck: the edge they share has no parapet, and they stand on what it stands on
   const walk = f => {
     const { style, edges, heights, v0 } = about(f)
-    if (!style.light || !edges.some(s => s.bridge)) return
+    // Other ways take the ground of the longest one of their bridge, else each of two carriageways would stand on that of its own
+    // ends, metres apart. They part no parapet from it.
+    if (!(style.light ? edges.some(s => s.bridge) : edges.some(s => s.bridge && s.structure))) return
     const bits = new Uint8Array(edges.length)
     for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
       for (let v = layer.vertexOffsets[p]; v < layer.vertexOffsets[p + 1] - 1; v++) {
         const k = v - v0
         const s = edges[k]
-        if (!s.bridge || s.tunnel || s.enclosed) continue
+        if (!s.bridge || s.tunnel || s.enclosed || !(style.light || s.structure)) continue
         const dx = (layer.x[v + 1] - layer.x[v]) * unit; const dy = (layer.y[v + 1] - layer.y[v]) * unit
         const length = Math.hypot(dx, dy)
         if (length < 0.2) continue
         const half = halfWidth(style, s, false)
-        const at = t => under(f, (layer.x[v] * unit) + dx * t, (layer.y[v] * unit) + dy * t, dx / length, dy / length, heights[k] + (heights[k + 1] - heights[k]) * t, half)
+        const at = t => under(f, (layer.x[v] * unit) + dx * t, (layer.y[v] * unit) + dy * t, dx / length, dy / length, heights[k] + (heights[k + 1] - heights[k]) * t, half, style.light ? 0 : builtOf(style, s))
         bits[k] = at(0.5)?.side ?? 0
         for (const end of [0, 1]) {
           const road = heights[k + end] > 0 && !rides.has(v + end) && at(end)
@@ -342,7 +354,7 @@ export function fitRoads (given, unit) {
         }
       }
     }
-    if (bits.some(Boolean)) joined.set(f, bits)
+    if (style.light && bits.some(Boolean)) joined.set(f, bits)
   }
   for (let f = 0; f < count; f++) if (spanned(f)) walk(f)
   // the points as `withPoints` left them, and the lines by their squares
