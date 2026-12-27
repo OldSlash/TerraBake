@@ -624,6 +624,7 @@ fn open_to(a: &Section, b: &Section, ground: &Ground) -> f64 {
     let Some((step, corner, _)) = ground.grid() else {
         return level;
     };
+    let step = step / ground.parts() as f64;
     let over = |t: f64| {
         [0, 1].map(|k| {
             let at = midway(a.at[k], b.at[k], t);

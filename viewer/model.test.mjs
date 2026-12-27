@@ -383,8 +383,9 @@ test('a roof of many corners: its corners are points of the shapes, each as far 
   const large = [small[0].map(p => p.map(v => 3 * v)), small[1].map(p => p.map(v => 3 * v))]
   for (const [rings, area] of [[small, 491], [large, 9 * 491]]) {
     const layer = block(rings, { height_dm: [80] })
-    const city = buildingGeometry(layer, [0], 0.1, [50])
-    const roofs = modelRoofs(layer, [0], 0.1, [50])
+    const stands = { bases: [50], lifts: [7] }
+    const city = buildingGeometry(layer, [0], 0.1, stands)
+    const roofs = modelRoofs(layer, [0], 0.1, stands)
     const data = corners(city, roofs)
     assert.equal(data.triangles, city.triangles)
     assert.equal(roofs.count, city.points.length)
@@ -392,7 +393,7 @@ test('a roof of many corners: its corners are points of the shapes, each as far 
     const all = Array.from({ length: index.length / 3 }, (_, k) => triangle(data, index, k))
     assert.ok(Math.abs(all.reduce((sum, t) => sum + areaOf(t), 0) - area) < 0.01)
     // every corner lies at the height of the roof
-    for (const v of index) assert.ok(Math.abs(data.positions[3 * v + 1] - 58) < 1e-4)
+    for (const v of index) assert.ok(Math.abs(data.positions[3 * v + 1] - 58.7) < 1e-4)
     // the ways from the lines of the outline's edges, inwards
     const edges = rings.flatMap(ring => ring.map((p, i) => [p, ring[(i + 1) % ring.length]].map(q => q.map(v => v / 10))))
     const away = ([[ax, ay], [bx, by]], [x, y]) => ((bx - ax) * (y - ay) - (by - ay) * (x - ax)) / Math.hypot(bx - ax, by - ay)

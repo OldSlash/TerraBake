@@ -211,3 +211,17 @@ test('faces that follow one another share their vertices, and a road under the g
   assert.ok(full.counts.faces > 4 && count(full) < 4 * full.counts.faces)
   assert.ok(high.counts.faces > 0 && high.counts.faces < full.counts.faces)
 })
+
+test('beside a path only the plain look draws a low face', () => {
+  const FOOTWAY = 11
+  const RESIDENTIAL = 6
+  const looksOf = code => {
+    const layer = layerOf([{ points: [[20, 60], [180, 60]], code, oneway: false }])
+    const { level: { colours } } = segmentPart(layer, all(layer), UNIT, { level: { ...level, pathFace: 1e9 }, only: 'lying', kind: roadKind, faceKind: FACE_KIND, classes: segmentClasses(layer, all(layer)), widths: widthsOf({ natural: ribbonLook(false).half, model: style => modelRoadWidth(style, false) }) })
+    let looks = 0
+    for (let k = 0; k < colours.length; k += 3) if (colours[k] === FACE_KIND) looks |= colours[k + 1]
+    return LOOKS.filter((_, k) => looks & (1 << k))
+  }
+  assert.deepEqual(looksOf(RESIDENTIAL), LOOKS)
+  assert.deepEqual(looksOf(FOOTWAY), ['plain'])
+})

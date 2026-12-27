@@ -213,8 +213,8 @@ test('no two buildings that touch have the same rank', () => {
 })
 
 test('the skyline of houses is as high as their roofs over their ground', () => {
-  const skyline = Skyline.of(housesSkyline(boxLayer([[0, 0, 100, 100], [4000, 0, 4100, 100]], [100, 300]), [0, 1], 0.1, [5, 0], 20))
+  const skyline = Skyline.of(housesSkyline(boxLayer([[0, 0, 100, 100], [4000, 0, 4100, 100]], [100, 300]), [0, 1], 0.1, { bases: [5, 0], lifts: [0, 10] }, 20))
   assert.equal(skyline.nearest({ x: 5, y: 115, z: -5 }), 100)
-  assert.ok(Math.abs(skyline.nearest({ x: 405, y: 130, z: -5 }) - 100) < 1e-3)
+  assert.ok(Math.abs(skyline.nearest({ x: 405, y: 131, z: -5 }) - 100) < 1e-3)
   assert.equal(housesSkyline(boxLayer([]), [], 0.1, null, 20), null)
 })

@@ -30,10 +30,10 @@ const outlinesOf = (x, y, k) => [square(x, y), [[x, y], [x + 100, y], [x + 140, 
 
 test('parts put together are the whole, however many buildings and however far', () => {
   const layer = layerOf(Array.from({ length: 300 }, (_, k) => outlinesOf(k * 977 - 150000, k * 131 % 9000 - 90000, k)), { height_dm: Array.from({ length: 300 }, (_, k) => 50 + k), min_height_dm: Array.from({ length: 300 }, (_, k) => k % 40) })
-  const bases = Array.from({ length: 300 }, (_, k) => 1500 + k / 7)
+  const stands = { bases: Array.from({ length: 300 }, (_, k) => 1500 + k / 7), lifts: Array.from({ length: 300 }, (_, k) => k % 30) }
   const cuts = [[0, 70], [70, 71], [71, 71], [71, 300]].map(([a, b]) => all(layer).slice(a, b))
-  const city = list => buildingGeometry(layer, list, 0.1, bases, { origin: [12345, -678] })
-  const roofs = list => modelRoofs(layer, list, 0.1, bases)
+  const city = list => buildingGeometry(layer, list, 0.1, stands, { origin: [12345, -678] })
+  const roofs = list => modelRoofs(layer, list, 0.1, stands)
   const joined = joinBlocks(cuts.map(city), 0.1)
   const whole = city(all(layer))
   assert.deepEqual([joined.triangles, joined.squares.length], [whole.triangles, 6 * 100])

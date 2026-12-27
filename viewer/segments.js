@@ -171,11 +171,55 @@ export function vertexHeights (layer, f) {
   return out
 }
 
+const STREET_RANK = 8 // of a pedestrian street: what ranks lower is a track, a path or a flight of stairs
+
 /** Half the width of a stretch in metres: its width span, else its class's width, halved
  * again for a one-way road (the class widths are of both directions). */
 export function halfWidth (style, state, oneway) {
   if (state.width > 0) return state.width / 2
   return (oneway ? style.width / 2 : style.width) / 2
+}
+
+/**
+ * How wide a road may be that runs back beside itself, as in the turns of a mountain pass (m): what its nearest stretch leaves
+ * it with a metre for a wall on both sides, or Infinity where it never does. Two stretches count from 60 m of road between them on,
+ * where they run against one another; `lies(v)`: whether the edge from vertex `v` on lies on the ground. The whole road is as wide.
+ */
+export function roomInTurns ({ x, y, partOffsets, vertexOffsets }, f, unit, lies) {
+  let least = Infinity
+  for (let p = partOffsets[f]; p < partOffsets[f + 1]; p++) {
+    const [from, end] = [vertexOffsets[p], vertexOffsets[p + 1] - 1]
+    if (end - from < 3) continue
+    // most ways never turn so far from where they began
+    let turned = false
+    const [ox, oy] = [x[from + 1] - x[from], y[from + 1] - y[from]]
+    for (let v = from + 1; v < end && !turned; v++) {
+      const [dx, dy] = [x[v + 1] - x[v], y[v + 1] - y[v]]
+      turned = ox * dx + oy * dy < 0.25 * Math.sqrt((ox * ox + oy * oy) * (dx * dx + dy * dy))
+    }
+    if (turned) least = Math.min(least, nearestBack(x, y, from, end, unit, lies))
+  }
+  return least - 2
+}
+function nearestBack (x, y, from, end, unit, lies) {
+  const edges = [] // their beginnings, directions and lengths, and how far along the road they begin
+  let along = 0
+  for (let v = from; v < end; v++) {
+    const [dx, dy] = [(x[v + 1] - x[v]) * unit, (y[v + 1] - y[v]) * unit]
+    const length = Math.hypot(dx, dy)
+    if (length > 0.5 && lies(v)) edges.push([x[v] * unit, y[v] * unit, dx / length, dy / length, length, along])
+    along += length
+  }
+  let least = Infinity
+  for (const [ax, ay, adx, ady, long, at] of edges) {
+    const [mx, my] = [ax + adx * long / 2, ay + ady * long / 2]
+    for (const [bx, by, bdx, bdy, length, from] of edges) {
+      if (adx * bdx + ady * bdy > -0.9) continue
+      const t = (mx - bx) * bdx + (my - by) * bdy
+      if (t >= 0 && t <= length && Math.abs(at + long / 2 - from - t) >= 60) least = Math.min(least, Math.abs((my - by) * bdx - (mx - bx) * bdy))
+    }
+  }
+  return least
 }
 
 /** The miter of every vertex of one part (x, y in metres, y north): unit direction to the left
@@ -983,7 +1027,7 @@ export function segmentPart (layer, features, unit, options = {}) {
       xs[v - from] = layer.x[v0 + v] * unit
       ys[v - from] = layer.y[v0 + v] * unit
     }
-    return { key: keys.list[k], cls: classId.get(style.name), kind: options.kind(style), looks: options.widths({ ...here, first, from, to, end }), cuts: groundCuts(p, first, from, to, end, xs, ys), xs, ys, start: 0, end: to - from }
+    return { key: keys.list[k], cls: classId.get(style.name), kind: options.kind(style), looks: options.widths({ ...here, first, from, to, end }), cuts: groundCuts(p, first, from, to, end, xs, ys), xs, ys, start: 0, end: to - from, narrow: style.rank < STREET_RANK }
   }
   const plain = lying && options.joints?.table.roles && options.joints.looks.length === 3 ? new GroundCuts(options.joints) : options.joints
   // how such a stretch is cut at its two ends (as `cutsOf`)
@@ -1028,7 +1072,7 @@ export function segmentPart (layer, features, unit, options = {}) {
       const { xs, ys, looks, rests } = cutLine(...given, lying ? g.looks : [{ half: g.half }], g.cuts, lying ? 0 : look)
       if (lying) {
         const line = options.level ? options.level.line(xs, ys, Math.max(...looks.map(look => look.half)), rests) : { xs, ys, vertexAt: xs.map((_, i) => i) }
-        counts.faces = (counts.faces || 0) + sharedRibbon(buffer, line, looks, g.kind, options.faceKind, g.cls, options.level)
+        counts.faces = (counts.faces || 0) + sharedRibbon(buffer, line, looks, g.kind, options.faceKind, g.cls, options.level, g.narrow)
         run.vertices[1] = buffer.next
         run.triangles[1] = buffer.cls.length
         continue

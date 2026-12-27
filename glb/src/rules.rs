@@ -24,7 +24,57 @@ pub const SUN: [f64; 3] = [-0.5, -0.35, 1.0];
 /// Roads and rail that lie level across on the terrain.
 pub const LEVEL_SPACING_M: f64 = 5.0;
 pub const LEVEL_BEND_M: f64 = 0.1;
-pub const LEVEL_FACE_M: f64 = 0.2;
+pub const LEVEL_FACE_M: f64 = 0.5;
+
+/// The ground shaped for what lies on it (`shape`), in metres.
+pub mod shape {
+    /// Where 96 of 100 heights of a square of this size lie within `FLAT_M`, only the water is
+    /// shaped.
+    pub const SQUARE_M: f64 = 2000.0;
+    pub const FLAT_M: f64 = 16.0;
+    /// A water whose levels differ by less is level.
+    pub const STILL_M: f64 = 2.0;
+    /// Each way over which the height of a street is evened out.
+    pub const EVEN_M: f64 = 20.0;
+    /// Where the ground differs by less from a street's height on both sides, it is left as it is.
+    pub const LIES_M: f64 = 0.15;
+    /// Beside a street that lie at its height too, and farther out over which the ground goes back
+    /// to its own.
+    pub const BESIDE_M: f64 = 2.5;
+    pub const BLEND_M: f64 = 6.0;
+    /// At most between the places of a street or a shore.
+    pub const STEP_M: f64 = 10.0;
+    /// What the mesh may leave a street by, and how high a bank may stand above its water, before
+    /// its squares are cut finer.
+    pub const OFF_M: f64 = 0.3;
+    pub const BANK_M: f64 = 1.0;
+    /// From the water on over which a bank lies at its level, and farther out over which it rises.
+    pub const SHORE_M: f64 = 5.0;
+    pub const SLOPE_M: f64 = 10.0;
+    /// Between the points of a finer square.
+    pub const FINE_M: f64 = 10.0;
+    /// Squares of the mesh each way of the blocks in which the viewer draws the ground, along
+    /// whose borders the sides of finer squares are straight.
+    pub const BLOCK: usize = 32;
+}
+
+/// How a house stands on a slope (`buildings`), in decimetres.
+pub mod house {
+    /// How much of it shows above the highest ground along its outline at least.
+    pub const STOREY_DM: f64 = 25.0;
+    /// Ground that rises by less under it is level.
+    pub const LEVEL_DM: f64 = 20.0;
+    /// At most between the places of an outline where the ground is looked at, in metres.
+    pub const STEP_M: f64 = 10.0;
+    /// Where the ground rises by more, a house less than half as high climbs in steps: about how
+    /// much each climbs, how many there are at most, and their least depth in metres.
+    pub const STEEP_DM: f64 = 120.0;
+    pub const EACH_DM: f64 = 60.0;
+    pub const STEPS: f64 = 5.0;
+    pub const DEEP_M: f64 = 6.0;
+    /// From this number on the source of a height says that nobody knows it.
+    pub const ASSUMED: u8 = 3;
+}
 
 /// What the plain look multiplies the colours of a flat layer with, as linear light.
 pub const PALETTE_GROUND: [f64; 3] = [0.7529422167708612, 0.775822218312646, 0.7379104087672317];

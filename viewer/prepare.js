@@ -21,8 +21,10 @@ import { FITTED, besideBodies, looksOf, packSpots, spotGrid, widthsOf } from './
 import { Joints, STATED, whoGoesOn, withChosen, withoutBreaks } from './joints.js'
 import { withStreets } from './junctions.js'
 import { meetingPoints, tablesOfParts, withAdded, withoutAdded } from './meets.js'
-import { Ground, LEVEL, FACE_COLOUR, buildingBases, carriedBases, cutGrid, cutToGround, levelLine, liftToGround, mergeTerrainTiles, segmentBases, terrainBorderProblem } from './drape.js'
+import { Ground, LEVEL, FACE_COLOUR, carriedBases, cutGrid, cutToGround, levelLine, liftToGround, mergeTerrainTiles, segmentBases, terrainBorderProblem } from './drape.js'
 import { boxesOf, buildingGeometry, featuresBySquare, housesSkyline, ranksOf } from './mesh.js'
+import { gridOf, groundOf, streetGround, streetsOf, watersOf } from './shape.js'
+import { buildingStands, inSteps } from './houses.js'
 import { Skyline } from './skyline.js'
 import { wideByte, withBesides } from './thin.js'
 import { joinBlocks, roofTable, selectBlocks } from './blocks.js'
@@ -47,6 +49,8 @@ import { SMALL_M, blockCounts, blockGrid, cellAt } from './detail.js'
 const HIGH_M = 160
 // The kind of a line layer's rails (reader.js SEGMENT_KINDS).
 const RAIL = 2
+// The number of the road and rail layer (reader.js LAYER_NAMES).
+const SEGMENTS = 2
 /** What the results of the simpler level of the ground and what lies on it are named after. */
 export const FAR = '~far'
 // How many times wider the simpler ground's squares are.
@@ -447,6 +451,7 @@ const levelOption = (surface, light, faceColour = FACE_COLOUR) => ({
   surfaceAt: (x, y) => surface.surfaceAt(x, y),
   margin: LEVEL.margin,
   face: light === 'far' ? LEVEL.farFace : light ? LEVEL.lightFace : LEVEL.face,
+  pathFace: light === 'far' ? LEVEL.farFace : LEVEL.pathFace,
   ...(light === true && { cut: LEVEL.lightCut }),
   faceColour,
   ...(surface.blocks && { cellAt: (x, y) => cellAt(surface.blocks, x, y) })
@@ -514,7 +519,7 @@ export function withSkirts (mesh, surface, full, far = null) {
     return Math.abs(at((p[0] + q[0]) / 2, (p[1] + q[1]) / 2) - (at(...p) + at(...q)) / 2)
   }
   const nodeColour = (i, j) => 3 * (j * nx + i)
-  const whole = mesh.positions.length === 3 * nx * ny
+  const whole = !surface.tiles // the nodes come first
   const side = (i, j, di, dj, inX, inY) => {
     const [xa, ya, xb, yb] = [x0 + i * step, y0 + j * step, x0 + (i + di) * step, y0 + (j + dj) * step]
     const gap = apart(xa, ya, xb, yb)
@@ -699,10 +704,10 @@ export function planSteps (task) {
         const segments = make(get, context)
         const given = unpackLayer(segments)
         if (!given) return { 'layer:segments': segments, ...nothing(['fitted', 'meets']) }
-        // nobody else reads the pieces, which would lie beside all that follows
+        // the pieces would lie beside all that follows; with terrain the ground reads them too
         const pieces = (from || []).flat().map(get)
         pieces.forEach(repacked)
-        freeBut(segments, pieces)
+        if (!terrain) freeBut(segments, pieces)
         const table = meetingPoints(given, unit)
         const meets = { table, who: whoGoesOn(given, unit, table) }
         const layer = (await lookCode.roads()).fitRoads(given, unit)
@@ -735,7 +740,20 @@ export function planSteps (task) {
         }, { cost: 900 / n, once: true }))
       }
     })
-    add('ground', [...parts, ...task.files.map((_, k) => `terrain:${k}`)], (get, context) => {
+    // The roads the ground is shaped for (shape.js) are read from the pieces of the files: the layer of them comes with
+    // all that is made of it, for which nothing that lies on the ground is to wait.
+    const lines = pieces.get(SEGMENTS) ?? []
+    if (lines.flat().length) {
+      add('streets', task.fitted ? ['layer:segments'] : lines.flat(), get => {
+        const roads = task.fitted ? unpackLayer(get('layer:segments'))
+          : mergeLayers(lines.map(names => ({ header: { unit_m: unit }, layers: names.length ? [joinLayers(names.map(name => unpackLayer(get(name))))] : [] })), origin)[0]
+        const out = roads ? streetsOf(roads, unit) : null
+        if (!task.fitted) lines.flat().map(get).forEach(repacked)
+        return out
+      }, { cost: 100, once: true })
+    }
+    // the grid of the whole, and what is known of it before it is shaped: whether it is high ground, and its snow
+    add('terrain', [...parts, ...task.files.map((_, k) => `terrain:${k}`)], (get, context) => {
       let at = 0
       const tiles = task.files.map((file, k) => {
         const own = []
@@ -748,21 +766,40 @@ export function planSteps (task) {
       })
       const problem = task.sizeM ? terrainBorderProblem(tiles) : null
       if (problem) throw Object.assign(new Error(problem), { damaged: true })
-      const ground = new Ground(task.sizeM ? mergeTerrainTiles(tiles, task.sizeM) : tiles[0].terrain, task.terrainStep, origin.map(v => v * unit))
+      const { sources, ...whole } = task.sizeM ? mergeTerrainTiles(tiles, task.sizeM) : tiles[0].terrain
+      const { h } = new Ground(whole, task.terrainStep, origin.map(v => v * unit))
+      const high = h.some(h => h > HIGH_M)
+      const line = high ? task.ownSnow ?? autoSnowLine(h) : null
+      const out = { terrain: whole, high: { high, ownSnow: line, climb: high ? line - LOWEST_M : 0 } }
+      freeBut(out, tiles.map(({ terrain }) => [terrain.heights, terrain.sources]), sources)
+      return out
+    }, { cost: 60, gives: ['terrain', 'high'], once: /^terrain$/ })
+    // shaped for its water and for its streets side by side, and the mesh laid through both
+    const metres = origin.map(v => v * unit)
+    add('waters', ['terrain', ...needs('water_areas', 'water_lines')], get => {
+      const layer = name => (has(name) && unpackLayer(get(`layer:${name}`))) || null
+      return watersOf(gridOf(get('terrain'), metres), layer('water_areas'), layer('water_lines'), unit)
+    }, { cost: 150, once: true })
+    add('ways', ['terrain', giver.has('streets') && 'streets'], get => {
+      const { heights, ...rest } = get('terrain')
+      return { ...streetGround(gridOf(get('terrain'), metres), giver.has('streets') ? get('streets') : null), terrain: rest }
+    }, { cost: 200, once: true, follows: 'terrain' })
+    add('ground', ['high', 'ways', 'waters'], get => {
+      const ground = groundOf(get('ways').terrain, task.terrainStep, metres, get('ways'), get('waters'), light ? 0 : undefined)
       const { heights, ...grid } = ground.grid
-      const high = ground.h.some(h => h > HIGH_M)
-      const line = high ? task.ownSnow ?? autoSnowLine(ground.h) : null
-      const surface = { ...ground, grid, high, ownSnow: line, climb: high ? line - LOWEST_M : 0 }
-      const done = out => {
-        freeBut(out, tiles.map(({ terrain }) => [terrain.heights, terrain.sources]), heights)
-        return out
-      }
-      if (!task.far) return done({ surface, heights: packHeights(heights) })
-      // the simpler ground, and by blocks how far most of the full one lies from it
-      surface.blocks = blockGrid(ground)
-      const coarse = new Ground(task.sizeM ? mergeTerrainTiles(tiles, task.sizeM) : tiles[0].terrain, FAR_STEP * task.terrainStep, origin.map(v => v * unit))
-      return done({ surface, heights: packHeights(heights), ['surface' + FAR]: { ...surface, ...coarse, grid, measure: measureBlocks(ground, coarse, surface.blocks) } })
-    }, { cost: 60, gives: ['surface', 'heights', ...(task.far ? ['surface' + FAR] : [])] })
+      const out = { surface: { ...ground, grid, ...get('high'), ...(task.far && { blocks: blockGrid(ground) }) }, heights: packHeights(heights) }
+      freeBut(out, heights)
+      return out
+    }, { cost: 200, gives: ['surface', 'heights'], follows: 'ways' })
+    // the simpler ground, and by blocks how far most of the full one lies from it
+    if (task.far) {
+      add('surface' + FAR, ['surface'], get => {
+        const surface = get('surface')
+        const ground = Ground.of(surface)
+        const coarse = ground.coarser(FAR_STEP)
+        return { ...surface, ...coarse, measure: measureBlocks(ground, coarse, surface.blocks) }
+      }, { cost: 30 })
+    }
   }
   // the ground as the drape takes it; `exact` with the terrain file's own grid, which only
   // what lies level on it reads; `plain` without the shade of its slopes
@@ -894,7 +931,8 @@ export function planSteps (task) {
   const carriedOn = (get, layer) => {
     if (!layer) return null
     const { carried } = get('joints') ?? {}
-    if (carried) layer.carried ??= carriedOf(carried)
+    // always those of the result: what the thread that cut the roads has beside the layer is sent away with them
+    if (carried) layer.carried = carriedOf(carried)
     return layer
   }
   // the k-th of n parts of a layer of roads and what it is laid by, cut already or cut here
@@ -1157,22 +1195,36 @@ export function planSteps (task) {
       const reads = k => (whole ? ['layer:buildings', 'houses/order'] : [`houses/${size}:${k}`])
       const parts = Array.from({ length: n }, (_, k) => add(`${name}${tail}:${k}`, [...reads(k), ...after], get => {
         const own = get(reads(k)[0])
-        if (!own) return { triangles: 0 }
+        if (!own) return []
         return whole ? make(get, unpackLayer(own), slice(get('houses/order')[size], k, n)) : make(get, unpackLayer(own.layer), every(own.layer), own.ranks)
       }, { cost: cost * share / n, once: true, follows: name === 'city/buildings' && !tail && !k && !task.fitted ? 'layer:buildings' : null }))
       add(name + tail, parts, get => join(parts.map(get)), { cost: 20 * share })
     }
   }
-  const basesOf = (get, layer, features) => (terrain ? buildingBases(layer, unit, surfaceOf(get), features) : null)
+  // the houses of a part and how they stand on the ground, and those that climb it in steps as a part of their own
+  // behind it: make (layer, features, stands, ranks) -> a part. `inTurn`: the parts of all, those of the steps last,
+  // so that they lie the same whatever the parts were cut into
+  const inTurn = parts => [0, 1].flatMap(k => parts.map(part => part[k])).filter(Boolean)
+  const onSlope = (get, layer, features, ranks, make) => {
+    if (!terrain) return [make(layer, features, null, ranks)]
+    const surface = surfaceOf(get)
+    const stands = buildingStands(layer, unit, surface, features)
+    const { features: others, steps } = inSteps(layer, unit, surface, features, stands)
+    return [make(layer, others, stands, ranks), ...(steps ? [make(steps, every(steps), buildingStands(steps, unit, surface), ranks && steps.whole.map(f => ranks[f]))] : [])]
+  }
   // their shapes and what is known of them, from which every look is drawn; and of the model look the
   // roofs that have not four corners
   batch('city/buildings', [ground.surface, ...needs('water_areas')], 1100, (get, layer, features, ranks) => {
     const water = has('water_areas') && unpackLayer(get('layer:water_areas'))
-    const bases = basesOf(get, layer, features)
-    const shapes = selectBlocks(buildingGeometry(layer, features, unit, bases, { origin, isWet: water ? waterTest(water, unit) : null, ranks }), unit)
-    return { ...shapes, skyline: housesSkyline(layer, features, unit, bases, Skyline.cellOf(extent)) }
-  }, parts => joinBlocks(parts, unit))
-  batch('model/roofs', [ground.surface], 400, async (get, layer, features) => (await lookCode.model()).modelRoofs(layer, features, unit, basesOf(get, layer, features)), parts => roofTable(parts, true), true)
+    return onSlope(get, layer, features, ranks, (layer, features, stands, ranks) => ({
+      ...selectBlocks(buildingGeometry(layer, features, unit, stands, { origin, isWet: water ? waterTest(water, unit) : null, ranks }), unit),
+      skyline: housesSkyline(layer, features, unit, stands, Skyline.cellOf(extent))
+    }))
+  }, parts => joinBlocks(inTurn(parts), unit))
+  batch('model/roofs', [ground.surface], 400, async (get, layer, features) => {
+    const { modelRoofs } = await lookCode.model()
+    return onSlope(get, layer, features, null, (layer, features, stands) => modelRoofs(layer, features, unit, stands))
+  }, parts => roofTable(inTurn(parts), true), true)
   if (has('green_areas')) {
     // the template trees of the plain look: their grid is the viewer's (?treestep=), counted
     // from the system's origin whatever the scene origin
@@ -1230,7 +1282,7 @@ export function planSteps (task) {
       ways: metres(layerDrawn(params.layers, 'segments') ? ribbons(get, 'fitted', ['rail', ...Object.values(ROAD_CLASSES).filter(name => !PAVED.has(name))]) : [])
     }
   }, { cost: 80 })
-  add('natural/site', [has('segments') && 'fitted', ...needs('green_areas', 'land_use', 'water_areas', 'water_lines', 'buildings', 'trees'), ground.surface], async get => {
+  add('natural/site', [has('segments') && 'fitted', ...needs('green_areas', 'land_use', 'water_areas', 'water_lines', 'buildings', 'trees'), terrain && 'high'], async get => {
     const { siteWoods, Raster, CELL_M } = await lookCode.natural()
     const trees = drawnLayer(get, 'trees')
     const mapped = trees && Array.from(every(trees), f => [trees.x[f] * unit, trees.y[f] * unit])
@@ -1264,7 +1316,7 @@ export function planSteps (task) {
       }
     }
     // the soft edge of the woods, only where the forest climbs to a tree line
-    const inside = terrain && get('surface').climb ? cells.blur(wood, 26) : null
+    const inside = terrain && get('high').climb ? cells.blur(wood, 26) : null
     free(wood)
     return { forest, squares, inside, mapped }
   }, { cost: 400 })
@@ -1274,16 +1326,17 @@ export function planSteps (task) {
   add('natural/canopy', [], async () => { const pixels = (await lookCode.natural()).canopyPixels(); return light ? halved(pixels, 512) : pixels }, { cost: 40 })
   add('natural/leaves', [], async () => { const { boughPixels, sprayPixels } = await lookCode.natural(); return [boughPixels(), sprayPixels()] }, { cost: 60 })
   const TILES = 6 // the most layers a set of tiled materials has
-  const tiles = Array.from({ length: TILES }, (_, k) => add(`natural/material:${k}`, [ground.surface], async get => {
+  const isHigh = get => terrain && get('high').high
+  const tiles = Array.from({ length: TILES }, (_, k) => add(`natural/material:${k}`, [terrain && 'high'], async get => {
     const { materialLayer, materialLayers } = await lookCode.natural()
-    return k < materialLayers(highOf(get)) ? materialLayer(highOf(get), k) : null
+    return k < materialLayers(isHigh(get)) ? materialLayer(isHigh(get), k) : null
   }, { cost: 300, once: true }))
-  add('natural/material', [...tiles, ground.surface], async get => {
+  add('natural/material', [...tiles, terrain && 'high'], async get => {
     const { SIZE, laidTogether } = await lookCode.natural()
     const layers = tiles.map(get).filter(Boolean)
     const out = new Uint8Array(layers.reduce((n, l) => n + l.length, 0))
     layers.reduce((at, l) => { out.set(l, at); return at + l.length }, 0)
-    const { count, pixels, ...kind } = laidTogether(out, Boolean(highOf(get)))
+    const { count, pixels, ...kind } = laidTogether(out, Boolean(isHigh(get)))
     const levels = withLevels(pixels, SIZE, count)
     return light ? { ...kind, count, size: SIZE / 2, pixels: levels.slice(pixels.length) } : { ...kind, count, size: SIZE, pixels: levels }
   }, { cost: 15 })

@@ -248,8 +248,11 @@ function grown (list) {
   return more
 }
 
+/** The height of a building's roof in metres: `stands` as `buildingStands` of houses.js gives them, or null. */
+export const roofOf = (layer, f, stands) => (stands ? stands.bases[f] + stands.lifts[f] / 10 : 0) + heightsOf(layer, f)[1] / 10
+
 /** How high the given buildings reach (skyline.js), in squares of `cell` metres. */
-export function housesSkyline (layer, features, unit, bases, cell) {
+export function housesSkyline (layer, features, unit, stands, cell) {
   if (!features.length) return null
   const boxes = new Float64Array(4 * features.length)
   const all = [Infinity, Infinity, -Infinity, -Infinity]
@@ -258,21 +261,22 @@ export function housesSkyline (layer, features, unit, bases, cell) {
     for (let q = 0; q < 4; q++) all[q] = Math[q < 2 ? 'min' : 'max'](all[q], boxes[4 * k + q])
   })
   const skyline = new Skyline(all.map(v => v * unit), cell)
-  features.forEach((f, k) => skyline.raise(boxes[4 * k] * unit, -boxes[4 * k + 3] * unit, boxes[4 * k + 2] * unit, -boxes[4 * k + 1] * unit, (bases ? bases[f] : 0) + heightsOf(layer, f)[1] / 10))
+  features.forEach((f, k) => skyline.raise(boxes[4 * k] * unit, -boxes[4 * k + 3] * unit, boxes[4 * k + 2] * unit, -boxes[4 * k + 1] * unit, roofOf(layer, f, stands)))
   return { ...skyline }
 }
 
-/** The shapes of the given features as a part for blocks.js `joinBlocks`; `bases`: per feature the
- * ground it stands on in metres, or null; `origin` in units and `isWet` as `factsOf` takes them;
- * `ranks`: of `ranksOf`. */
-export function buildingGeometry (layer, features, unit, bases = null, { origin = [0, 0], isWet = null, ranks = null } = {}) {
+/** The shapes of the given features as a part for blocks.js `joinBlocks`; `stands`: how they stand on the
+ * ground (houses.js `buildingStands`), or null; `origin` in units and `isWet` as `factsOf` takes them;
+ * `ranks`: of `ranksOf`. The steps of a house (houses.js `inSteps`) look as the house does. */
+export function buildingGeometry (layer, features, unit, stands = null, { origin = [0, 0], isWet = null, ranks = null } = {}) {
   const shapes = new Shapes(layer, features)
   const [index, squares] = [new Grow(Uint32Array), new Grow(Uint32Array)]
   for (const f of features) {
-    // with terrain, a building stands at its base: the lowest ground under its vertices
-    const facts = factsOf(layer, f, unit, origin, isWet)
+    // on a slope its walls are higher than the file says, and it looks as what it is on level ground
+    const facts = layer.of ? factsOf(layer.of, layer.whole[f], unit, origin, isWet) : factsOf(layer, f, unit, origin, isWet)
     if (ranks) facts[3] |= ranks[f] << FACTS.rank
-    shapes.building(layer, f, bases ? bases[f] : 0, ...heightsOf(layer, f), facts)
+    const [foot, top] = heightsOf(layer, f)
+    shapes.building(layer, f, stands ? stands.bases[f] : 0, foot, top + (stands ? stands.lifts[f] : 0), facts)
     for (const polygon of polygonsOf(layer, f)) {
       let box = null
       let square = false

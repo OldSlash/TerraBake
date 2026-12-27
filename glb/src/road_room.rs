@@ -5,12 +5,13 @@
 //! walks beside them. Here a carriageway ends where the line beside it begins. On a bridge the file has
 //! the carriageway's own width, and it also reaches over the gap to its neighbour, a little way in under
 //! a walk or rails, so that the lines of one bridge make one deck. A walk of such a deck stands on the
-//! ground its road stands on.
+//! ground its road stands on. A road that runs back beside itself in tight turns is as narrow as they
+//! leave it room.
 use crate::{
     Cancel,
     drape::Ground,
     in_order,
-    net::{Line, Net, P, State, half_width, hypot, round, states},
+    net::{Line, Net, P, State, half_width, hypot, room_in_turns, round, states},
     rules::span,
 };
 use anyhow::Result;
@@ -519,6 +520,33 @@ fn fit(net: &Net, beside: &Beside, number: usize) -> Option<Fitted> {
             changed = true;
         }
     }
+    // the roads of a mountain pass, whose turns lie closer to one another than they are wide
+    let lies: Vec<bool> = line
+        .vertices
+        .clone()
+        .map(|v| {
+            let state = &net.edges[v];
+            let level = net.heights[v] == 0. && net.heights.get(v + 1).is_none_or(|h| *h == 0.);
+            !state.bridge && !state.hidden() && level
+        })
+        .collect();
+    let parts = net.parts[line.parts.clone()].iter().map(|part| {
+        let own = part.first() - first..part.vertices.end - first;
+        (&net.places[part.vertices.clone()], &lies[own])
+    });
+    let room = room_in_turns(parts);
+    if room.is_finite() {
+        // half as wide as its class at least
+        let most = room.max(half_width(line.way.width, &State::default(), line.oneway));
+        for (k, width) in out.widths.iter_mut().enumerate().filter(|(k, _)| lies[*k]) {
+            let stated = 2. * line.half(&net.edges[first + k]);
+            let wide = if *width > 0. { *width } else { stated };
+            if most < wide {
+                *width = most;
+                changed = true;
+            }
+        }
+    }
     changed.then_some(out)
 }
 
@@ -697,9 +725,12 @@ fn with_widths(spans: &[i32], widths: &[f64]) -> Vec<i32> {
 /// bridge carriageways moved to the middle of their room; and what the vertices of walks ride on.
 pub fn fitted(net: Net, threads: usize, cancel: &Cancel) -> Result<(Net, Vec<Ride>)> {
     let beside = Beside::new(&net);
-    // without a stated width or a bridge a line is as wide as its class
+    // without a stated width or a bridge a line is as wide as its class, but for a road in its turns
     let spanned: Vec<usize> = (0..net.lines.len())
-        .filter(|&n| !net.lines[n].spans.is_empty())
+        .filter(|&n| {
+            let line = &net.lines[n];
+            !line.spans.is_empty() || !(line.way.light || line.rail())
+        })
         .collect();
     let shares: Vec<&[usize]> = spanned.chunks(256).collect();
     let found = in_order(&shares, threads, cancel, |share| {

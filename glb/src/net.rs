@@ -109,6 +109,57 @@ pub fn half_width(width: f64, state: &State, oneway: bool) -> f64 {
     (if oneway { width / 2. } else { width }) / 2.
 }
 
+/// How wide a road may be that runs back beside itself, as in the turns of a mountain pass, in
+/// metres: what its nearest stretch leaves it with a metre for a wall on both sides, or infinity
+/// where it never does. Two stretches count from 60 m of road between them on, where they run
+/// against one another. `parts` gives the points of each part of the road and whether the edge
+/// after each lies on the ground.
+pub(crate) fn room_in_turns<'a>(parts: impl Iterator<Item = (&'a [P], &'a [bool])>) -> f64 {
+    let mut least = f64::INFINITY;
+    for (points, lies) in parts.filter(|(points, _)| points.len() > 3) {
+        // most ways never turn so far from where they began
+        let way = |k: usize| [0, 1].map(|axis| points[k + 1][axis] - points[k][axis]);
+        let [ox, oy] = way(0);
+        let turned = (1..points.len() - 1).map(way).any(|[dx, dy]| {
+            ox * dx + oy * dy < 0.25 * ((ox * ox + oy * oy) * (dx * dx + dy * dy)).sqrt()
+        });
+        if turned {
+            least = least.min(nearest_back(points, lies));
+        }
+    }
+    least - 2.
+}
+
+fn nearest_back(points: &[P], lies: &[bool]) -> f64 {
+    // the beginnings, the directions and the lengths of the edges, and how far along the road they begin
+    let mut edges: Vec<(P, P, f64, f64)> = vec![];
+    let mut along = 0.;
+    for (ends, lies) in points.windows(2).zip(lies) {
+        let [a, b] = [ends[0], ends[1]];
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let long = hypot(dx, dy);
+        if long > 0.5 && *lies {
+            edges.push((a, [dx / long, dy / long], long, along));
+        }
+        along += long;
+    }
+    let mut least = f64::INFINITY;
+    for (a, to, long, at) in &edges {
+        let middle = [0, 1].map(|k| a[k] + to[k] * long / 2.);
+        for (b, way, length, from) in &edges {
+            if to[0] * way[0] + to[1] * way[1] > -0.9 {
+                continue;
+            }
+            let off = [middle[0] - b[0], middle[1] - b[1]];
+            let t = off[0] * way[0] + off[1] * way[1];
+            if t >= 0. && t <= *length && (at + long / 2. - from - t).abs() >= 60. {
+                least = least.min((off[1] * way[0] - off[0] * way[1]).abs());
+            }
+        }
+    }
+    least
+}
+
 /// A road or rail line of the net.
 #[derive(Clone, Debug)]
 pub struct Line {
@@ -392,5 +443,23 @@ mod tests {
         assert_eq!(hypot(0., 0.), 0.);
         assert_eq!(hypot(3.1, 0.7), 3.1780497164141406);
         assert_eq!([2.5, -2.5, 0.4, -0.6].map(round), [3., -2., 0., -1.]);
+    }
+
+    #[test]
+    fn a_road_beside_itself() {
+        let turns = |apart: f64| {
+            let points = [
+                [0., 0.],
+                [100., 0.],
+                [100. + apart / 2., apart / 2.],
+                [100., apart],
+                [0., apart],
+            ];
+            room_in_turns([(&points[..], &[true; 5][..])].into_iter())
+        };
+        assert!((turns(10.) - 8.).abs() < 1e-9);
+        let straight = [[0., 0.], [50., 1.], [100., 0.], [150., 3.]];
+        let room = room_in_turns([(&straight[..], &[true; 4][..])].into_iter());
+        assert_eq!(room, f64::INFINITY);
     }
 }

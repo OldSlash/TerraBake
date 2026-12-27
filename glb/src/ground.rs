@@ -437,12 +437,14 @@ fn lay(
         .grid()
         .map(|(step, first, _)| (millimetres([step, 0.])[0], millimetres(first)));
     let squares = lying.squares();
+    let finer = finer(ground);
     let cuts = in_order(&squares, threads, cancel, |square| {
         let lines = mesh.map(|(step, first)| Lines {
             first: [0, 1].map(|k| (first[k] - i64::from(square[k]) * SIZE).rem_euclid(step) as i32),
             step: step as i32,
         });
-        Ok(Cut::new(&lying.within(*square), lines, SIZE as i32))
+        let more = finer.get(square).map_or(&[][..], Vec::as_slice);
+        Ok(Cut::new(&lying.within(*square), lines, more, SIZE as i32))
     })?;
     let rims: BTreeMap<Square, Vec<P>> = squares
         .iter()
@@ -478,6 +480,61 @@ fn lay(
         }
     }
     Ok(layers)
+}
+
+/// The lines by which some squares of the ground's mesh are cut finer, by the squares of the map
+/// they lie in, as places in these.
+fn finer(ground: &Ground) -> BTreeMap<Square, Vec<[P; 2]>> {
+    let mut out: BTreeMap<Square, Vec<[P; 2]>> = BTreeMap::new();
+    let Some((step, first, _)) = ground.grid() else {
+        return out;
+    };
+    let parts = ground.parts();
+    let (step, first) = (millimetres([step, 0.])[0], millimetres(first));
+    let part = step / parts as i64;
+    for square in ground.finer() {
+        let [x, y] = [0, 1].map(|k| first[k] + square[k] as i64 * step);
+        let inside = (1..parts as i64).flat_map(|n| {
+            let far = step - n * part;
+            [
+                [[n * part, 0], [n * part, step]],
+                [[0, n * part], [step, n * part]],
+                [[n * part, 0], [step, far]],
+                [[0, n * part], [far, step]],
+            ]
+        });
+        for ends in inside {
+            let [a, b] = ends.map(|[u, v]| [x + u, y + v]);
+            let [from, to] = [a, b].map(|p| p.map(|v| v.div_euclid(SIZE)));
+            for j in from[1]..=to[1] {
+                for i in from[0]..=to[0] {
+                    if let Some(ends) = held([a, b], [i * SIZE, j * SIZE]) {
+                        out.entry([i as i32, j as i32]).or_default().push(ends);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The part of a line of the mesh, level, upright or a diagonal, that lies in the square of the
+/// map from `corner` on, as places in it.
+fn held([a, b]: [[i64; 2]; 2], corner: [i64; 2]) -> Option<[P; 2]> {
+    let way = [0, 1].map(|k| i64::from(b[k] > a[k]));
+    let length = (b[0] - a[0]).max(b[1] - a[1]);
+    let (mut from, mut to) = (0, length);
+    for k in 0..2 {
+        let at = a[k] - corner[k];
+        if way[k] == 1 {
+            from = from.max(-at);
+            to = to.min(SIZE - at);
+        } else if !(0..=SIZE).contains(&at) {
+            return None;
+        }
+    }
+    let at = |t: i64| [0, 1].map(|k| (a[k] - corner[k] + way[k] * t) as i32);
+    (from < to).then(|| [at(from), at(to)])
 }
 
 /// The steps between two squares: where what lies on both sides of an edge of their common rim

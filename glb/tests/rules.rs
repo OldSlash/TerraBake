@@ -30,6 +30,37 @@ fn ours() -> Map<String, Value> {
             rules::LEVEL_FACE_M
         ]),
     );
+    use rules::{house, shape};
+    put(
+        "the shaped ground",
+        json!([
+            shape::SQUARE_M,
+            shape::FLAT_M,
+            shape::STILL_M,
+            shape::EVEN_M,
+            shape::LIES_M,
+            shape::BESIDE_M,
+            shape::BLEND_M,
+            shape::STEP_M,
+            shape::OFF_M,
+            shape::BANK_M,
+            shape::SHORE_M,
+            shape::SLOPE_M,
+            shape::FINE_M,
+        ]),
+    );
+    put(
+        "houses on a slope",
+        json!([
+            house::STOREY_DM,
+            house::LEVEL_DM,
+            house::STEP_M,
+            house::STEEP_DM,
+            house::EACH_DM,
+            house::STEPS,
+            house::DEEP_M,
+        ]),
+    );
     for [east, north] in [
         [0., 0.],
         [0.5, 0.],

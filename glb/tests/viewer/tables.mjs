@@ -6,9 +6,9 @@ import { pathToFileURL } from 'node:url'
 
 const folder = resolve(process.argv[2])
 const load = name => import(pathToFileURL(join(folder, name)))
-const [THREE, segments, roads, landuse, green, water, walls, works, mesh, drape, { ORDER }, reader, params, lighting, prepare] = await Promise.all([
+const [THREE, segments, roads, landuse, green, water, walls, works, mesh, drape, { SHAPE }, { HOUSE }, { ORDER }, reader, params, lighting, prepare] = await Promise.all([
   'vendor/three/three.module.js', 'segments.js', 'roads.js', 'landuse.js', 'green.js', 'water.js', 'walls.js', 'infrastructure.js', 'mesh.js',
-  'drape.js', 'order.js', 'reader.js', 'params.js', 'lighting.js', 'prepare.js'
+  'drape.js', 'shape.js', 'houses.js', 'order.js', 'reader.js', 'params.js', 'lighting.js', 'prepare.js'
 ].map(load))
 
 const out = {}
@@ -21,7 +21,9 @@ Object.assign(out, {
   'colour of the ground': drape.GROUND_COLOUR,
   'colour of cut and fill faces': drape.FACE_COLOUR,
   'bounds of the shade': [drape.SHADE_MIN, drape.SHADE_MAX],
-  'level roads: spacing, bend, face': [LEVEL.spacing, LEVEL.bend, LEVEL.face]
+  'level roads: spacing, bend, face': [LEVEL.spacing, LEVEL.bend, LEVEL.face],
+  'the shaped ground': Object.values(SHAPE),
+  'houses on a slope': Object.values(HOUSE)
 })
 // the shade in the middle of slopes that rise so much a metre to the east and to the north
 for (const [east, north] of [[0, 0], [0.5, 0], [0, 0.5], [-0.2, 0.1], [3, 3], [-1, -1]]) {

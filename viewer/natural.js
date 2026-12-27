@@ -49,10 +49,10 @@ export const NATURAL_RAIL = [106, 99, 92]
 export const NATURAL_FACE = [132, 129, 122]
 
 // What the shader draws on a surface, in the two low bits of its blue: nothing, the lines of
-// a larger road, the rails of a track, or the pavements and yards of a built-up plot. A
+// a larger road, the rails of a track, the treads of stairs, or the pavements and yards of a built-up plot. A
 // vertex's side of a ribbon is its number's parity. On land use the first two stand for the
 // bays of a parking ground and the slabs of a paved place.
-export const MARKS = { none: 0, road: 1, rail: 2, plot: 3, bays: 1, slabs: 2 }
+export const MARKS = { none: 0, road: 1, rail: 2, stairs: 3, plot: 3, bays: 1, slabs: 2 }
 const MARKED = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary'])
 export const marked = ([r, g, b], mark) => [r, g, (b & 252) | mark]
 
@@ -61,7 +61,7 @@ export function ribbonLook (high) {
   return {
     colour: style => style.group === 'rail'
       ? marked(NATURAL_RAIL, MARKS.rail)
-      : marked((high && TRAILS[style.name]) || NATURAL_ROADS[style.name] || NATURAL_ROADS.unknown, MARKED.has(style.name) ? MARKS.road : MARKS.none),
+      : marked((high && TRAILS[style.name]) || NATURAL_ROADS[style.name] || NATURAL_ROADS.unknown, MARKED.has(style.name) ? MARKS.road : style.name === 'steps' ? MARKS.stairs : MARKS.none),
     // the ballast of tracks side by side meets; the rails of a track 4 m away stay clear
     half: (style, half) => (style.group === 'rail' ? half + 0.9 : half),
     // the sides of raised tracks are of the ballast's tone, so that a yard reads as one

@@ -8,12 +8,12 @@
 // its neighbour, a little way in under a walk or rails, so that the lines of one bridge make one
 // deck, and the edge they share is marked: a kerb stands there and no parapet. A walk of such a deck
 // stands on the ground its road stands on (`rides`). Nothing is added: where the file has no walk,
-// none is drawn.
+// none is drawn. A road that runs back beside itself in tight turns is as narrow as they leave it room.
 
 import { free as letGo } from './free.js'
 import { Buckets, Grow } from './grow.js'
 import { lengthOf, listOf, ownLists, setList } from './lists.js'
-import { edgeStates, halfWidth, segmentStyle, vertexHeights } from './segments.js'
+import { edgeStates, halfWidth, roomInTurns, segmentStyle, vertexHeights } from './segments.js'
 import { SPAN_FIELDS } from './reader.js'
 
 const WIDTH = 4 // the span kind of a width, in decimetres
@@ -164,7 +164,7 @@ export function fitRoads (given, unit) {
     }
     return out
   }
-  const counts = { narrowed: 0, decks: 0, edges: 0 }
+  const counts = { narrowed: 0, decks: 0, edges: 0, turns: 0 }
   const joined = new Map()
   const x = Float64Array.from(layer.x)
   const y = Float64Array.from(layer.y)
@@ -268,6 +268,28 @@ export function fitRoads (given, unit) {
   }
   // without a stated width or a bridge a line is as wide as its class
   for (let f = 0; f < count; f++) if (spanned(f)) fit(f)
+  // but for the roads of a mountain pass, whose turns lie closer to one another
+  const turn = f => {
+    const { light, group } = segmentStyle(layer.kind[f], layer.columns.class ? layer.columns.class[f] : 0)
+    if (light || group === 'rail') return
+    let own = null
+    const seen = () => (own ??= about(f))
+    const lies = v => {
+      const { edges, heights, v0 } = seen()
+      const s = edges[v - v0]
+      return !s.bridge && !s.tunnel && !s.enclosed && !heights[v - v0] && !heights[v - v0 + 1]
+    }
+    const room = roomInTurns(layer, f, unit, lies)
+    if (room === Infinity) return
+    const { style, oneway, v0 } = seen()
+    const most = Math.max(room, halfWidth(style, NO_SPAN, oneway)) // half as wide as its class at least
+    const edges = edgeStates({ ...layer, columns: { ...layer.columns, spans } }, f)
+    const widths = Float64Array.from(edges, (s, k) => (most < 2 * halfWidth(style, s, oneway) && lies(v0 + k) ? most : 0))
+    if (!widths.some(Boolean)) return
+    setList(spans, f, withWidths(listOf(spans, f), widths))
+    counts.turns++
+  }
+  for (let f = 0; f < count; f++) turn(f)
   // the nearest road on whose deck a walk of half the width `half` lies at (x, y): its line, the side and the place along it
   const under = (f, x, y, dx, dy, h, half) => {
     let [best, side, at] = [-1, 0, 0]

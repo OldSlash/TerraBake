@@ -1,6 +1,9 @@
 //! The houses of the golden files, corner by corner.
 use serde_json::json;
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 use terrabake_glb::outline::{NO_AREA, NOT_WHOLE};
 use terrabake_glb::write::{self, Form, LIMIT};
 use terrabake_glb::{Cancel, City, Layer, buildings, city::Terrain, drape::Ground, rules};
@@ -8,13 +11,14 @@ use terrabake_glb::{Cancel, City, Layer, buildings, city::Terrain, drape::Ground
 use terrabake_reader::{Part, Row};
 
 mod common;
+mod viewer;
 
 /// A place and its colour.
 type Corner = ([f64; 3], [u8; 3]);
 
 const MILLIMETRE: f64 = 1e-3;
 
-/// Every golden city file by its name: flat, and on a slope with steps in it.
+/// Every golden city file by its name, flat.
 fn cities() -> Vec<(String, City)> {
     let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../testdata/golden");
     let mut names: Vec<String> = std::fs::read_dir(&folder)
@@ -28,32 +32,20 @@ fn cities() -> Vec<(String, City)> {
             std::fs::read(folder.join(format!("{name}.city.parquet"))).expect("a golden file");
         City::read(&bytes, None).unwrap_or_else(|e| panic!("{name}: {e:#}"))
     };
-    let flat = names.iter().map(|name| (name.clone(), read(name)));
-    let steep = names.iter().map(|name| {
-        let mut city = read(name);
-        city.terrain = Some(slope(&city));
-        (format!("{name} on a slope"), city)
-    });
-    flat.chain(steep).collect()
+    names
+        .iter()
+        .map(|name| (name.clone(), read(name)))
+        .collect()
 }
 
-/// Ground that rises to the east and to the north, with a step at every fourth point.
-fn slope(city: &City) -> Terrain {
-    let cell = 10.;
-    let origin = city.origin_m();
-    let low = [0, 1].map(|k| ((city.extent[k] + origin[k]) / cell).floor() as i64 - 1);
-    let high = [0, 1].map(|k| ((city.extent[k + 2] + origin[k]) / cell).ceil() as i64 + 1);
-    let points = [0, 1].map(|k| (high[k] - low[k] + 1) as usize);
-    let height = |n: usize| {
-        let (i, j) = (n % points[0], n / points[0]);
-        (100 + 13 * i + 7 * j + if (i + j) % 4 == 0 { 40 } else { 0 }) as i32
-    };
+/// Ground that rises to the east by half a metre a metre, over 200 m.
+fn slope() -> Terrain {
     Terrain {
-        cell,
+        cell: 5.,
         unit: 0.1,
-        first: low,
-        points,
-        heights: (0..points[0] * points[1]).map(height).collect(),
+        first: [0, 0],
+        points: [41, 41],
+        heights: (0..41 * 41).map(|n| n % 41 * 25).collect(),
         anchors: BTreeMap::new(),
     }
 }
@@ -102,7 +94,6 @@ fn look_at_corners(small: bool, high: f64) {
         let rows: Vec<_> = city.layer("buildings").collect();
         assert_eq!(layer.drawn, rows.len(), "{name}: {:?}", layer.left_out);
         assert_eq!(layer.name, "buildings");
-        let ground = Ground::new(&city);
         let origin = city.origin_m();
         let mut open: BTreeMap<[i64; 2], Vec<Corner>> = BTreeMap::new();
         for corner in corners(&city, &layer, small) {
@@ -113,10 +104,6 @@ fn look_at_corners(small: bool, high: f64) {
         }
         for row in rows {
             let height = |v: u16| f64::from(v) / 10.;
-            let base = row
-                .points()
-                .map(|q| ground.height_at(city.at(q)))
-                .fold(f64::INFINITY, f64::min);
             let [walls, roof] = rules::house(row.height);
             let foot = height(row.min.min(row.height));
             for q in row.points() {
@@ -131,7 +118,7 @@ fn look_at_corners(small: bool, high: f64) {
                         let [x, y, z] = c.0;
                         c.1 == colour
                             && (x + origin[0] - place[0]).abs() < MILLIMETRE
-                            && (y - base - up).abs() < high
+                            && (y - up).abs() < high
                             && (origin[1] - z - place[1]).abs() < MILLIMETRE
                     };
                     let mut found = false;
@@ -148,7 +135,7 @@ fn look_at_corners(small: bool, high: f64) {
                             break;
                         }
                     }
-                    assert!(found, "{name}: no corner at {place:?}, {up} m over {base}");
+                    assert!(found, "{name}: no corner at {place:?}, {up} m high");
                     seen += 1;
                 }
             }
@@ -252,4 +239,177 @@ fn a_house_that_cannot_be_filled_is_left_out_and_counted() {
     // four walls and a roof of two triangles; eight walls and a roof of eight
     let triangles: usize = layer.patches.iter().map(|p| p.mesh.triangles.len()).sum();
     assert_eq!(triangles, 8 + 2 + 16 + 8);
+}
+
+/// A house of a rectangle in metres, its height in metres and where that comes from.
+fn block([w, s, e, n]: [i32; 4], height: u16, source: u8) -> Row {
+    let pts = [[w, s], [e, s], [e, n], [w, n]].map(|p| p.map(|v| 10 * v));
+    Row {
+        layer: 1,
+        height: 10 * height,
+        source,
+        parts: vec![Part {
+            role: 0,
+            pts: pts.to_vec(),
+        }],
+        ..Row::default()
+    }
+}
+
+/// The feet and the roofs of one house on the slope: their heights with the west and the east end
+/// of each, from west to east.
+fn stands(row: Row) -> Vec<[f64; 4]> {
+    let header = json!({"unit_m": 0.1, "extent_m": [0, 0, 200, 200]});
+    let city = City::of_rows(header, vec![row], Some(slope())).expect("a map");
+    let [ox, _] = city.origin_m();
+    let layer = houses(&city);
+    assert_eq!(layer.drawn, 1);
+    let mut out: Vec<[f64; 4]> = vec![];
+    for mesh in layer.patches.iter().map(|p| &p.mesh) {
+        // the walls, each of two triangles
+        let upright = |t: &&[u32; 3]| {
+            let [a, b, c] = t.map(|k| mesh.places[k as usize][1]);
+            a != b || b != c
+        };
+        let walls: Vec<_> = mesh.triangles.iter().filter(upright).collect();
+        for t in walls.as_chunks::<2>().0 {
+            let corners = t.iter().flat_map(|t| t.iter());
+            let p = corners.map(|k| mesh.places[*k as usize]);
+            let far =
+                |k: usize, f: fn(f64, f64) -> f64, from: f64| p.clone().map(|p| p[k]).fold(from, f);
+            let wall = [
+                far(1, f64::min, f64::INFINITY),
+                far(1, f64::max, f64::NEG_INFINITY),
+                far(0, f64::min, f64::INFINITY) + ox,
+                far(0, f64::max, f64::NEG_INFINITY) + ox,
+            ];
+            if wall[3] - wall[2] < 0.01 {
+                continue; // it runs north
+            }
+            let near = |own: &[f64; 4]| (0..4).all(|k| (own[k] - wall[k]).abs() < 0.01);
+            if !out.iter().any(near) {
+                out.push(wall);
+            }
+        }
+    }
+    out.sort_by(|a, b| a[2].total_cmp(&b[2]));
+    out
+}
+
+#[test]
+fn a_house_on_a_slope_shows_a_storey_above_it() {
+    let near = |found: &[[f64; 4]], wanted: &[[f64; 4]]| {
+        let same = |(a, b): (&[f64; 4], &[f64; 4])| (0..4).all(|k| (a[k] - b[k]).abs() < 0.011);
+        assert!(
+            found.len() == wanted.len() && found.iter().zip(wanted).all(same),
+            "{found:.2?} and not {wanted:.2?}"
+        );
+    };
+    // the ground rises from 20 to 25 m under it: a known height counts from the lowest ground,
+    // an assumed one from the middle
+    near(
+        &stands(block([40, 40, 50, 50], 9, 0)),
+        &[[20., 29., 40., 50.]],
+    );
+    near(
+        &stands(block([40, 40, 50, 50], 9, 3)),
+        &[[20., 31.5, 40., 50.]],
+    );
+    // a storey of a low one, and all of one lower than a storey
+    near(
+        &stands(block([40, 40, 50, 50], 4, 0)),
+        &[[20., 27.5, 40., 50.]],
+    );
+    near(
+        &stands(block([40, 40, 50, 50], 2, 0)),
+        &[[20., 27., 40., 50.]],
+    );
+    // where the ground rises by 20 m under a low one, it climbs that in steps of some 6 m
+    let steps = stands(block([40, 40, 80, 50], 6, 0));
+    near(
+        &steps,
+        &[
+            [20., 29.2, 40., 53.3],
+            [26.65, 35.85, 53.3, 66.7],
+            [33.35, 42.55, 66.7, 80.],
+        ],
+    );
+    // and a high one does not
+    near(
+        &stands(block([40, 40, 80, 50], 30, 0)),
+        &[[20., 50., 40., 80.]],
+    );
+}
+
+/// On the city files that `TERRABAKE_MAPS` lists as a PATH lists folders, with the terrain files
+/// beside them.
+#[test]
+#[ignore = "needs maps, named by TERRABAKE_MAPS"]
+fn houses_of_maps_stand_as_the_viewers() {
+    let maps = std::env::var_os("TERRABAKE_MAPS").expect("TERRABAKE_MAPS");
+    std::thread::scope(|scope| {
+        for city in std::env::split_paths(&maps) {
+            let terrain = city.to_string_lossy().replace(".city.", ".terrain.");
+            scope.spawn(move || stand_as_the_viewers(&city, Path::new(&terrain)));
+        }
+    });
+}
+
+/// Holds the corners of the houses of a map, at the foot and at the roof, to the viewer's.
+fn stand_as_the_viewers(path: &Path, terrain: &Path) {
+    let Some(made) = viewer::run("houses.mjs", &[path, terrain]) else {
+        return;
+    };
+    let end = made.iter().position(|b| *b == b'\n').expect("a first line");
+    let head: serde_json::Value = serde_json::from_slice(&made[..end]).expect("JSON");
+    let theirs: [f64; 2] = serde_json::from_value(head["origin"].clone()).expect("an origin");
+    let numbers: Vec<f64> = made[end + 1..]
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|b| f64::from_le_bytes(*b))
+        .collect();
+    let read = |path: &Path| std::fs::read(path).expect("a file");
+    let city = City::read(&read(path), Some(&read(terrain))).expect("a city");
+    let own = city.origin_m();
+    let layer = houses(&city);
+    // by the place in units of the file, the heights in centimetres
+    let mut open: BTreeMap<[i64; 2], Vec<i64>> = BTreeMap::new();
+    let whole = |v: f64, of: f64| (v / of).round() as i64;
+    for [x, y, z] in layer.patches.iter().flat_map(|p| &p.mesh.places) {
+        let at = [whole(*x, city.unit), whole(-z, city.unit)];
+        open.entry(at).or_default().push(whole(*y, 0.01));
+    }
+    let corners = numbers.as_chunks::<4>().0;
+    let mut off = vec![];
+    for [x, y, foot, top] in corners {
+        let p = [x + theirs[0] - own[0], y + theirs[1] - own[1]];
+        let at = p.map(|v| whole(v, city.unit));
+        for height in [foot, top] {
+            // a place that a cut falls on between two units may lie at either
+            let near = |h: &i64| (h - whole(*height, 0.01)).abs() <= 1;
+            let places = [0, -1, 1].map(|i| [0, -1, 1].map(|j| [at[0] + i, at[1] + j]));
+            let found = places.as_flattened().iter().any(|place| {
+                open.get_mut(place).is_some_and(|there| {
+                    let k = there.iter().position(near);
+                    k.map(|k| there.swap_remove(k)).is_some()
+                })
+            });
+            if !found {
+                off.push((p, *height));
+            }
+        }
+    }
+    println!(
+        "{}: {} corners of houses, {} not the viewer's",
+        path.display(),
+        corners.len(),
+        off.len()
+    );
+    assert!(
+        off.is_empty(),
+        "{}: {:.2?}",
+        path.display(),
+        &off[..off.len().min(5)]
+    );
 }

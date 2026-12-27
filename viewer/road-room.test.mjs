@@ -117,3 +117,26 @@ test('where decks join stands a kerb or nothing, on the open side a parapet; the
   assert.ok(under[0] < kerb[0])
   assert.ok(Math.abs(under[1] - kerb[1]) < 1e-4)
 })
+
+// a road of the class trunk, both ways, up a slope in turns whose stretches lie `apart` metres from one another
+const turns = apart => {
+  const layer = layerOf([{ y: 0, bridge: false, high: 0, oneway: false }])
+  const points = [[0, 0], [100, 0], [100 + apart / 2, apart / 2], [100, apart], [0, apart], [-60, 60 + apart]]
+  Object.assign(layer, { x: points.map(p => 10 * p[0]), y: points.map(p => 10 * p[1]), vertexOffsets: [0, points.length] })
+  layer.columns.zs = [points.map(() => 0)]
+  return layer
+}
+
+test('a road that runs back beside itself in tight turns is as narrow as they leave it room, all of it', () => {
+  const wide = 2 * halfWidth(segmentStyle(1, TRUNK), { width: 0 }, false)
+  const widths = layer => edgeStates(fitRoads(layer, UNIT), 0).map(s => s.width)
+  assert.deepEqual(widths(turns(wide - 3)), new Array(5).fill(wide - 5))
+  // but never narrower than half its class, and as wide as ever where it has room
+  assert.deepEqual(widths(turns(4)), new Array(5).fill(wide / 2))
+  assert.deepEqual(widths(turns(wide + 3)), new Array(5).fill(0))
+  // stretches of a bridge lie above one another
+  const bridge = turns(wide - 3)
+  bridge.columns.spans[0] = [BRIDGE, 1, 0, 5]
+  bridge.columns.zs = [[65, 65, 65, 65, 65, 65]]
+  assert.ok(widths(bridge).every(width => width === 0 || width >= wide))
+})

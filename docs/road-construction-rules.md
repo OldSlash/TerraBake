@@ -53,7 +53,8 @@ else the deck would end in a step.
 ### On the ground: in the drawing
 
 There are no lanes. A stated width counts as far as there is room up to the next line beside it, in every look:
-two carriageways that both state the width of the whole street share it.
+two carriageways that both state the width of the whole street share it. A road that turns back beside itself is as
+narrow as its turns leave it room ([hill-placement-rules.md](hill-placement-rules.md), H3).
 
 ## 3. Bridges
 

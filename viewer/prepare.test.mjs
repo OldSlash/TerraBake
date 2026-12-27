@@ -83,8 +83,16 @@ test('the small houses are apart and none is lost, and every wall is there once'
   const city = await readCity(buffer)
   const layer = city.layers.find(l => l.name === 'buildings')
   const { buildingGeometry } = await import('./mesh.js')
-  const all = buildingGeometry(layer, Array.from({ length: layer.featureCount }, (_, f) => f), city.header.unit_m)
-  assert.equal(names.reduce((n, name) => n + held.get(name).triangles, 0), all.triangles)
+  const { buildingStands, inSteps } = await import('./houses.js')
+  const { Ground } = await import('./drape.js')
+  // a house on the steepest ground is drawn as the steps it climbs in
+  const unit = city.header.unit_m
+  await held.want(['surface'])
+  const surface = Ground.of(held.get('surface'))
+  const { features, steps } = inSteps(layer, unit, surface, Array.from({ length: layer.featureCount }, (_, f) => f), buildingStands(layer, unit, surface))
+  const count = (layer, features) => buildingGeometry(layer, features, unit).triangles
+  assert.ok(steps.featureCount > 1 && features.length === layer.featureCount - new Set(steps.whole).size)
+  assert.equal(names.reduce((n, name) => n + held.get(name).triangles, 0), count(layer, features) + count(steps, steps.whole.map((_, f) => f)))
 })
 
 test('the simpler level holds less and says how far it lies from the full one', async () => {
