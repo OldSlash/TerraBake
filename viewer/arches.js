@@ -5,21 +5,23 @@
 
 import { vertex } from './segments.js'
 
-const [ARCH, HUMPBACK, BEAM, , SUSPENSION, CABLE, MASONRY] = [1, 2, 3, 4, 5, 6, 7] // the codes of the format
+const [ARCH, HUMPBACK, BEAM, , SUSPENSION, CABLE, MASONRY, STEEL] = [1, 2, 3, 4, 5, 6, 7, 8] // the codes of the format
 /** Starting values, in metres where nothing else is said. */
 export const ARCHES = {
   span: 2.5, // of the height of the deck: how long an arch is where no supports are mapped
+  steel: 5, // the same of steel or concrete
   least: 6, // and at least
   low: 1.5, // with less room beneath a deck there is no arch
   masonry: 30, // the longest of old stone
   open: 60, // a bridge with an arch longer than this has ribs with posts, any other side walls
+  high: 20, // a bridge higher than this over water wider than an arch is of steel, whatever the data say
   beam: 2.75, // of its height: the step between the piers of a beam bridge on land
   storey: 8 // between the columns of a deck that stands on another of the same bridge
 }
 const STEP = 2.5 // between the places along a bridge that are looked at
 const CELL = 40
 const BESIDE = 3 // from the edge of a deck a mapped support is still its own
-const isArch = structure => structure === ARCH || structure === HUMPBACK || structure === MASONRY
+const isArch = structure => structure === ARCH || structure === HUMPBACK || structure === MASONRY || structure === STEEL
 const clamp = (v, low, high) => Math.max(low, Math.min(high, v))
 
 /** The step between the piers of a deck on land: a high beam bridge has them farther apart. */
@@ -30,9 +32,9 @@ export const stepOf = (structure, step, clear) => (structure === BEAM ? Math.max
  * (`size` numbers each: x, y of both ends and the height of the deck at both); `supports`: [x, y, kind] in metres;
  * `across` (edge, x, y, dx, dy, top) -> how far the whole deck reaches to the right and the left; `groundAt`, `isWet`;
  * `free` (x, y, under, bottom): whether a pier may stand there; `put` (edge, share of it, wet) puts a pier under a
- * plain deck; `lower` (x, y, dx, dy, under) the height of a deck that runs beneath, or undefined. The bodies of the arches go into `buffer`. Returns `held` (x, y, top): whether the bridge there has its supports.
+ * plain deck; `storey` (x, y, dx, dy, low, high) the height of the highest deck that runs along there between two heights, or undefined. The bodies of the arches go into `buffer`. Returns `held` (x, y, top): whether the bridge there has its supports.
  */
-export function bridgesOf (decks, all, size, { supports, across, groundAt, isWet, free, put, lower, buffer }) {
+export function bridgesOf (decks, all, size, { supports, across, groundAt, isWet, free, put, storey, buffer }) {
   const bodies = new Map() // by squares: the places along the bridges that are done
   const keyOf = (x, y) => Math.floor(x / CELL) * 1000003 + Math.floor(y / CELL)
   const held = (x, y, top, more = 0.3) => {
@@ -63,11 +65,14 @@ export function bridgesOf (decks, all, size, { supports, across, groundAt, isWet
     const { structure, cls, tone } = chain[0].deck
     const places = placesOf(chain, all, size)
     for (const p of places) {
-      [p.right, p.left] = across(p.edge, p.x, p.y, p.dx, p.dy, p.top)
+      // and how thick the lines at the two edges are, on whose undersides the sides of a body end
+      [p.right, p.left, p.liftRight, p.liftLeft] = across(p.edge, p.x, p.y, p.dx, p.dy, p.top)
+      p.liftRight = p.top - p.liftRight - p.under
+      p.liftLeft = p.top - p.liftLeft - p.under
       p.ground = Math.min(...[p.right, 0, p.left].map(c => groundAt(p.x - p.dy * c, p.y + p.dx * c)))
       // what runs close beside a body is a part of that bridge
       p.done = held(p.x, p.y, p.top, BESIDE)
-      p.on = lower(p.x, p.y, p.dx, p.dy, p.under)
+      p.on = storey(p.x, p.y, p.dx, p.dy, -Infinity, p.under - 1)
     }
     narrowest(places)
     // the supports of this bridge, by the way along it
@@ -76,6 +81,9 @@ export function bridgesOf (decks, all, size, { supports, across, groundAt, isWet
     if (isArch(structure)) {
       places.filter(p => p.done).forEach(hold)
       const tools = pen(buffer, cls, tone)
+      // nobody set a second storey on arches of stone; it is looked for over the whole deck and close beside it
+      const over = p => [0, p.left, (p.left + p.right) / 2, p.right].some(c => storey(p.x - p.dy * c, p.y + p.dx * c, p.dx, p.dy, p.top + 2, p.top + 20) !== undefined)
+      const carries = run => structure !== MASONRY && 2 * run.filter(over).length > run.length
       for (const run of runsOf(places, p => !p.done && p.on !== undefined)) {
         let next = run[0].s
         for (const p of run) {
@@ -87,7 +95,7 @@ export function bridgesOf (decks, all, size, { supports, across, groundAt, isWet
       }
       for (const run of runsOf(places, p => !p.done && p.on === undefined && p.under - p.ground > ARCHES.low)) {
         if (run.at(-1).s - run[0].s < ARCHES.least) continue
-        arches(tools, run, at.filter(s => s > run[0].s + 4 && s < run.at(-1).s - 4), { free, isWet, most: structure === MASONRY ? ARCHES.masonry : Infinity })
+        arches(tools, run, at.filter(s => s > run[0].s + 4 && s < run.at(-1).s - 4), { free, isWet, most: structure === MASONRY ? ARCHES.masonry : Infinity, steel: structure === STEEL || carries(run) })
         run.forEach(hold)
       }
       continue
@@ -229,7 +237,7 @@ function pen (buffer, cls, tone) {
   }
   // Between two lines of heights along the way, `low` and `high` of { p, low, high }: two sides, the face below, and `above`.
   const band = (list, part, above = false) => {
-    const rows = list.map(({ p, low, high }) => [p.left * part, p.right * part].flatMap(c => [corner(p, c, low), corner(p, c, high)]))
+    const rows = list.map(({ p, low, high }) => [[p.left, p.liftLeft], [p.right, p.liftRight]].flatMap(([c, lift]) => [corner(p, c * part, low), corner(p, c * part, part === 1 ? high + lift : high)]))
     for (let i = 1; i < rows.length; i++) {
       const [a, b] = [rows[i - 1], rows[i]]
       quad(a[0], a[1], b[0], b[1])
@@ -241,16 +249,16 @@ function pen (buffer, cls, tone) {
   }
   // Two square columns at a place, one beneath either side of the deck.
   const columns = (p, low, high) => {
-    const at = (along, by) => ({ ...p, x: p.x + p.dx * along - p.dy * by, y: p.y + p.dy * along + p.dx * by, left: 0.4, right: -0.4 })
+    const at = (along, by) => ({ ...p, x: p.x + p.dx * along - p.dy * by, y: p.y + p.dy * along + p.dx * by, left: 0.4, right: -0.4, liftLeft: 0, liftRight: 0 })
     for (const by of [0.7 * p.left, 0.7 * p.right]) band([-0.4, 0.4].map(along => ({ p: at(along, by), low, high })), 1)
   }
   return { corner, corners3, quad, band, columns }
 }
 
 // The arches of a run of places, with piers at the mapped supports `at` and between them where the way is long.
-function arches ({ corner, quad, corners3, band, columns }, run, at, { free, isWet, most }) {
+function arches ({ corner, quad, corners3, band, columns }, run, at, { free, isWet, most, steel }) {
   const [first, last] = [run[0].s, run.at(-1).s]
-  const numbers = ['x', 'y', 'dx', 'dy', 'under', 'ground', 'left', 'right']
+  const numbers = ['x', 'y', 'dx', 'dy', 'under', 'ground', 'left', 'right', 'liftLeft', 'liftRight']
   const on = s => {
     let i = run.findIndex(p => p.s >= s)
     i = i < 0 ? run.length - 1 : Math.max(1, i)
@@ -263,11 +271,13 @@ function arches ({ corner, quad, corners3, band, columns }, run, at, { free, isW
     const all = run.filter(p => p.s >= a && p.s <= b).map(p => p.under - p.ground).sort((p, q) => p - q)
     return all[Math.floor(0.85 * all.length)] ?? 0
   }
-  const spanOf = (a, b) => clamp(ARCHES.span * high(a, b), ARCHES.least, most)
+  const wet = runsOf(run, p => isWet(p.x, p.y))
+  const river = Math.max(0, ...wet.map(w => w.at(-1).s - w[0].s))
+  if (most === Infinity && high(first, last) > ARCHES.high && river > 1.5 * ARCHES.span * high(first, last)) steel = true
+  const spanOf = (a, b) => clamp((steel ? ARCHES.steel : ARCHES.span) * high(a, b), ARCHES.least, most)
   const mapped = at
   // a high bridge crosses a river of about the length of its arch from bank to bank
   if (!at.length && spanOf(first, last) > ARCHES.open) {
-    const wet = runsOf(run, p => isWet(p.x, p.y))
     if (wet.length === 1 && wet[0].at(-1).s - wet[0][0].s < 1.5 * spanOf(first, last)) at = [wet[0][0].s - 2, wet[0].at(-1).s + 2].filter(s => s > first + 8 && s < last - 8)
   }
   const gaps = mapped.slice(1).map((s, i) => s - mapped[i]).sort((p, q) => p - q)
@@ -291,7 +301,7 @@ function arches ({ corner, quad, corners3, band, columns }, run, at, { free, isW
   }
   const slab = (s, along, part, low, high) => band([s - along / 2, s + along / 2].map(s => ({ p: on(s), low, high })), part)
   const spans = piers.slice(1).map((s, i) => s - piers[i])
-  const open = spans.map(() => spans.some(w => w > ARCHES.open))
+  const open = spans.map(() => steel || spans.some(w => w > ARCHES.open))
   // half the thickness of a pier, by the shorter arch beside it
   const thick = piers.map((s, i) => {
     const w = Math.min(spans[i - 1] ?? Infinity, spans[i] ?? Infinity)
@@ -317,19 +327,30 @@ function arches ({ corner, quad, corners3, band, columns }, run, at, { free, isW
     const middle = on((a + b) / 2)
     const clear = middle.under - Math.min(on(a).ground, on(b).ground, middle.ground)
     const n = open[i] ? 24 : 14
+    // no opening goes below the water, not even at the lower end of a deck that climbs
+    const above = (rise, thick, wayOf, shareOf) => {
+      for (let k = 0; k <= n; k++) {
+        const u = wayOf(k)
+        const q = on(a + w * (u + 1) / 2)
+        if (shareOf(u) > 0 && isWet(q.x, q.y)) rise = Math.min(rise, Math.max(0, q.under - thick - q.ground) / shareOf(u))
+      }
+      return rise
+    }
     if (!open[i]) {
       const crown = clamp(0.03 * w, 0.3, 1.2)
-      const rise = Math.min(w / 2, 0.9 * (clear - crown))
+      const wayOf = k => -Math.cos(Math.PI * k / n)
+      const shareOf = u => 1 - Math.sqrt(1 - u * u)
+      const rise = above(Math.min(w / 2, 0.9 * (clear - crown)), crown, wayOf, shareOf)
       for (let k = 0; k <= n; k++) {
-        const u = -Math.cos(Math.PI * k / n)
+        const u = wayOf(k)
         const q = on(a + w * (u + 1) / 2)
-        wall.push({ p: q, low: q.under - crown - rise * (1 - Math.sqrt(1 - u * u)), high: q.under })
+        wall.push({ p: q, low: q.under - crown - rise * shareOf(u), high: q.under })
       }
       return
     }
     close()
     const rib = clamp(0.025 * w, 0.8, 3)
-    const rise = Math.min(w / 2, clear - rib - 1)
+    const rise = above(Math.min(w / 2, clear - rib - 1), rib, k => 2 * k / n - 1, u => u * u)
     const lowAt = (q, u) => q.under - rib - rise * u * u
     band(Array.from({ length: n + 1 }, (_, k) => {
       const u = 2 * k / n - 1

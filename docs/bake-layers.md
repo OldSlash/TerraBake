@@ -257,8 +257,9 @@ one bridge one height, so that a reader can draw one deck. What is told apart, a
   `turn_deg` (10 degrees) of one another with at most `gap_m` (6 m) between their edges along `beside` (70 %) of the
   walk's way within 50 m of a place. What goes on from there comes to that height at its grade.
 - **What a bridge is built as** (a span of kind 7): the `bridge:structure` tag of the bridge's own row, by its source record as
-  the lanes, else of the outline around the middle of an edge (`built_as`). An arch is one of stone where the `material` says so or
-  the `start_date` lies before 1860 (`of_stone`).
+  the lanes, else of the outline around the middle of an edge (`built_as`). An arch is one of stone or of steel by what
+  `material` or `bridge:material` say (concrete counts as steel), else by its `start_date`: stone before 1860, steel from 1920
+  on (`arch`). Between the two, and where nothing is said, it is a plain arch.
 - **The tracks of a tram** on a deck take the height of the road beside or beneath them, as walks do.
 - **A walk that runs through on a bridge and a street that runs through on the ground are not joined**, whatever connector the data have
   there (`mistaken` of `native/network.rs`): else the street would climb to the bridge.

@@ -153,6 +153,15 @@ fn ours() -> Map<String, Value> {
             rules::PIER_SPACING_LIGHT_M
         ]),
     );
+    {
+        use rules::arches::*;
+        put(
+            "arches: span, steel, least, low, old stone, open, high, beam, storey",
+            json!([
+                SPAN, STEEL, LEAST_M, LOW_M, MASONRY_M, OPEN_M, HIGH_M, BEAM, STOREY_M
+            ]),
+        );
+    }
     put(
         "thickness of decks",
         json!([rules::DECK_THICKNESS_M, rules::LIGHT_DECK_THICKNESS_M]),

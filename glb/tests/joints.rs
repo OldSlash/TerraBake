@@ -204,7 +204,7 @@ fn ours(city: &City) -> Vec<Ours> {
         ),
         list(
             "states",
-            6,
+            7,
             room.lines.iter().flat_map(|line| {
                 let last = line.vertices.end - 1;
                 room.edges[line.vertices.start..last].iter().flat_map(|s| {
@@ -216,6 +216,7 @@ fn ours(city: &City) -> Vec<Ours> {
                         s.order.into(),
                         s.width,
                         s.joined.into(),
+                        s.structure.into(),
                     ]
                 })
             }),
@@ -361,38 +362,21 @@ fn shapes(city: &City, files: [Option<&Path>; 2]) -> Option<Result<String, Strin
             );
         }
     }
-    // a pier is four sides of two triangles; of each its middle from its foot to its top, as one triangle
-    let pier = |x: f64, z: f64, foot: f64, top: f64| viewer::Triangle {
-        corners: [[x, foot, z], [x, top, z], [x + 1., foot, z]],
-        colour: rules::PIER_COLOUR,
-    };
-    let of_mesh = |mesh: &terrabake_glb::mesh::Mesh| -> Vec<viewer::Triangle> {
-        let sides = mesh.triangles.as_chunks::<8>().0.iter();
-        let one = |sides: &[[u32; 3]; 8]| {
-            let places = || {
-                sides
-                    .as_flattened()
-                    .iter()
-                    .map(|i| mesh.places[*i as usize])
-            };
-            let [low, high] = [f64::min as fn(f64, f64) -> f64, f64::max]
-                .map(|by| [0, 1, 2].map(|k| places().map(|p| p[k]).reduce(by).unwrap_or(0.)));
-            let middle = |k: usize| (low[k] + high[k]) / 2.;
-            pier(middle(0), middle(2), low[1], high[1])
-        };
-        sides.map(one).collect()
-    };
-    let own = patches.iter().filter(|patch| !own(patch));
-    let own: Vec<_> = own.flat_map(|patch| of_mesh(&patch.mesh)).collect();
+    let own = viewer::piers_of(patches);
     let other = theirs[2].as_chunks::<6>().0.iter();
     let other: Vec<_> = other
-        .map(|[x, y, foot, height, ..]| pier(*x, -y, *foot, foot + height))
+        .map(|[x, y, foot, height, ..]| viewer::pier([*x, *foot, -y], *height))
         .collect();
     let found = viewer::compare(&own, &other, 1e-3);
     said.push(format!("piers {}", found.same));
     if own.len() != found.same || other.len() != found.same {
         let (own, other) = (own.len(), other.len());
-        wrong += &format!("\n piers: {} of {own} and {other} are the same", found.same);
+        wrong += &format!(
+            "\n piers: {} of {own} and {other} are the same; here {:.4?}, in the viewer {:.4?}",
+            found.same,
+            &found.only_ours[..found.only_ours.len().min(4)],
+            &found.only_theirs[..found.only_theirs.len().min(4)]
+        );
     }
     Some(if wrong.is_empty() {
         Ok(said.join(", "))
@@ -582,6 +566,63 @@ fn town(seed: u64) -> Vec<Row> {
     rows
 }
 
+/// What a town has beside its ways: houses, a river across it, what its bridges are built as, and the places of
+/// some of their supports. Its ways stay as `town` gives them.
+fn bridges(seed: u64, ways: &mut [Row]) -> (Vec<Row>, Vec<Row>) {
+    let mut chance = Chance(seed + 100);
+    let area = |layer: i8, height: u16, [x, y, w, h]: [i32; 4]| Row {
+        layer,
+        height,
+        parts: vec![Part {
+            role: 0,
+            pts: vec![[x, y], [x + w, y], [x + w, y + h], [x, y + h]],
+        }],
+        ..Row::default()
+    };
+    let houses = (0..40)
+        .map(|_| {
+            let [x, y, w, h] = [0.; 4].map(|_| chance.next());
+            let at = [x, y].map(|v| (v * 4000.) as i32);
+            area(
+                1,
+                80,
+                [at[0], at[1], 60 + (w * 200.) as i32, 60 + (h * 200.) as i32],
+            )
+        })
+        .collect();
+    let mut after = vec![area(
+        3,
+        0,
+        [-500, 1300 + (chance.next() * 600.) as i32, 5000, 900],
+    )];
+    for row in ways {
+        let edges = row.parts[0].pts.len() as i32 - 1;
+        let road = row.road.as_mut().expect("a road");
+        if road.spans.first() != Some(&span::BRIDGE) || chance.next() < 0.2 {
+            continue;
+        }
+        let kind = chance.pick(&[1, 1, 1, 2, 3, 4, 5, 6, 7, 8]);
+        road.spans.extend([span::STRUCTURE, kind, 0, edges]);
+        if chance.next() < 0.3 {
+            // at some shares of its first edge
+            let [a, b] = [row.parts[0].pts[0], row.parts[0].pts[1]];
+            for k in 1..=1 + chance.below(3) as i32 {
+                let at = [0, 1].map(|c| a[c] + (b[c] - a[c]) * k / 5 + 3);
+                after.push(Row {
+                    layer: 9,
+                    kind: rules::SUPPORT_KIND,
+                    parts: vec![Part {
+                        role: 0,
+                        pts: vec![at],
+                    }],
+                    ..Row::default()
+                });
+            }
+        }
+    }
+    (houses, after)
+}
+
 /// Hills under a town, in points 5 m apart; under every other one so high that the model look draws a mountain.
 fn hills(seed: u64) -> Terrain {
     let mut chance = Chance(seed + 1);
@@ -623,7 +664,11 @@ fn made_up_towns_are_joined_as_the_viewer_joins_them() {
         for seed in 1..=6 {
             for on_terrain in [false, true] {
                 scope.spawn(move || {
-                    let rows = town(seed);
+                    let mut ways = town(seed);
+                    let (houses, after) = bridges(seed, &mut ways);
+                    let rows: Vec<Row> = houses.into_iter().chain(ways).chain(after).collect();
+                    let of = |layer: i8| rows.iter().filter(move |row| row.layer == layer);
+                    let rings = |layer: i8| of(layer).map(|row| &row.parts[0].pts).collect::<Vec<_>>();
                     let terrain = on_terrain.then(|| hills(seed));
                     let line = |row: &Row| {
                         let road = row.road.as_ref().expect("a road");
@@ -640,7 +685,10 @@ fn made_up_towns_are_joined_as_the_viewer_joins_them() {
                     };
                     let map = json!({
                         "unit": 0.1,
-                        "lines": rows.iter().map(line).collect::<Vec<_>>(),
+                        "lines": of(2).map(line).collect::<Vec<_>>(),
+                        "houses": rings(1),
+                        "water": rings(3),
+                        "supports": of(9).map(|row| row.parts[0].pts[0]).collect::<Vec<_>>(),
                         "terrain": terrain.as_ref().map(grid),
                     });
                     let name = format!("town-{seed}-{on_terrain}.json");

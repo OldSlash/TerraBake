@@ -76,7 +76,7 @@ export const RAIL_CLASSES = { 0: 'unknown', 1: 'standard_gauge', 2: 'narrow_gaug
 export const SUBCLASSES = { 0: 'none', 1: 'link', 2: 'sidewalk', 3: 'crosswalk', 4: 'parking_aisle', 5: 'driveway', 6: 'alley', 7: 'cycle_crossing' }
 export const SPAN_KINDS = { 1: 'bridge', 2: 'tunnel', 3: 'order', 4: 'width', 5: 'indoor', 6: 'covered', 7: 'structure' }
 /** What a bridge is built as: the values of a span of kind 7. */
-export const STRUCTURES = { 1: 'arch', 2: 'humpback', 3: 'beam', 4: 'truss', 5: 'suspension', 6: 'cable-stayed', 7: 'masonry arch' }
+export const STRUCTURES = { 1: 'arch', 2: 'humpback', 3: 'beam', 4: 'truss', 5: 'suspension', 6: 'cable-stayed', 7: 'masonry arch', 8: 'steel arch' }
 export const GREEN_KINDS = { 0: 'unknown', 1: 'park', 2: 'grass', 3: 'forest' }
 export const LAND_USE_KINDS = {
   0: 'other', 1: 'residential', 2: 'commercial', 3: 'industrial', 4: 'education', 5: 'medical', 6: 'religious', 7: 'cemetery', 8: 'sport', 9: 'playground', 10: 'plaza', 11: 'parking', 12: 'construction', 13: 'garden', 14: 'transport', 15: 'military', 16: 'entertainment', 17: 'agriculture', 18: 'shrub', 19: 'sand', 20: 'wetland', 21: 'rock', 22: 'scree', 23: 'glacier'

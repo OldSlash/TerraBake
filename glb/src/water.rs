@@ -1,10 +1,15 @@
-//! Whether a place lies in the water.
+//! Whether a place lies in one of many areas: in the water, or in a house.
 use crate::City;
+use std::collections::{HashMap, HashSet};
 use terrabake_reader::Row;
 
-/// The areas of water of a map.
-pub struct Water {
+/// Metres of the squares the areas are looked up by.
+const SQUARE_M: f64 = 200.;
+
+/// The areas of a layer.
+pub struct Areas {
     areas: Vec<Area>,
+    squares: HashMap<[i64; 2], Vec<usize>>,
     unit: f64,
 }
 
@@ -61,19 +66,56 @@ impl Area {
     }
 }
 
-impl Water {
+/// The squares a box from `low` to `high` lies in.
+fn squares(low: [f64; 2], high: [f64; 2], size: f64) -> impl Iterator<Item = [i64; 2]> {
+    let [from, to] = [low, high].map(|p| p.map(|v| (v / size).floor() as i64));
+    (from[0]..=to[0]).flat_map(move |x| (from[1]..=to[1]).map(move |y| [x, y]))
+}
+
+impl Areas {
     /// The areas of water of a map; none where it has none.
-    pub fn new(city: &City) -> Option<Self> {
-        let areas = city.layer("water_areas");
-        let areas: Vec<Area> = areas.filter_map(|row| Area::new(city, row)).collect();
+    pub fn water(city: &City) -> Option<Self> {
+        Self::of(city, city.layer("water_areas"))
+    }
+    /// The houses near some boxes, each its lowest and its highest corner in metres; none where there are none.
+    pub fn houses(city: &City, near: impl Iterator<Item = [[f64; 2]; 2]>) -> Option<Self> {
+        let near: HashSet<[i64; 2]> = near
+            .flat_map(|[low, high]| squares(low, high, SQUARE_M))
+            .collect();
+        let size = SQUARE_M / city.unit;
+        let rows = city.layer("buildings").filter(|row| {
+            let mut points = row.points().map(|q| city.units(q));
+            points.next().is_some_and(|first| {
+                let (low, high) = points.fold((first, first), |(low, high), p| {
+                    (
+                        [0, 1].map(|k| low[k].min(p[k])),
+                        [0, 1].map(|k| high[k].max(p[k])),
+                    )
+                });
+                squares(low, high, size).any(|own| near.contains(&own))
+            })
+        });
+        Self::of(city, rows)
+    }
+    fn of<'a>(city: &City, rows: impl Iterator<Item = &'a Row>) -> Option<Self> {
+        let areas: Vec<Area> = rows.filter_map(|row| Area::new(city, row)).collect();
+        let mut by: HashMap<[i64; 2], Vec<usize>> = HashMap::new();
+        for (k, area) in areas.iter().enumerate() {
+            for own in squares(area.low, area.high, SQUARE_M / city.unit) {
+                by.entry(own).or_default().push(k);
+            }
+        }
         (!areas.is_empty()).then_some(Self {
             areas,
+            squares: by,
             unit: city.unit,
         })
     }
-    /// A place in metres.
+    /// Whether one holds a place in metres.
     pub fn holds(&self, p: [f64; 2]) -> bool {
         let p = p.map(|v| v / self.unit);
-        self.areas.iter().any(|area| area.holds(p))
+        let own = p.map(|v| (v / (SQUARE_M / self.unit)).floor() as i64);
+        let near = self.squares.get(&own).into_iter().flatten();
+        near.into_iter().any(|&k| self.areas[k].holds(p))
     }
 }

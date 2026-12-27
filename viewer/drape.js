@@ -560,8 +560,8 @@ function edgePoints (x0, y0, x1, y1, ground) {
     for (let k = a + 1; k < b; k++) {
       const u = (k - a) / (b - a)
       const off = Math.max(Math.abs(s[k] - s[a] - u * ds), Math.abs(g[k] - g[a] - u * dg))
-      // one of two as far off, by what the last bits say, is no farther
-      if (off > worst + 1e-4) { worst = off; at = k }
+      // one of two as far off, by what the last bits say, is no farther: heights and places are in round numbers, and so is no such difference
+      if (off > worst + 1.37e-5) { worst = off; at = k }
     }
     if (at) {
       kept[at] = 1

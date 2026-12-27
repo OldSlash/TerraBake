@@ -100,7 +100,8 @@
   column's name alone. `zs` means a height above the ground per vertex in the segment
   layer and an elevation above sea level, one value or none, in the terrain point layer. Segments carry, besides class, subclass and
   spans (kinds 1 bridge, 2 tunnel, 3 order, 4 width, 5 indoor, 6 covered, 7 what a bridge
-  is built as: 1 arch, 2 humpback, 3 beam, 4 truss, 5 suspension, 6 cable-stayed, 7 an arch of stone or from before 1860; a file
+  is built as: 1 arch, 2 humpback, 3 beam, 4 truss, 5 suspension, 6 cable-stayed, 7 an arch of stone or from before 1860, 8 an arch of
+  steel or concrete or from after 1920; a file
   without it says nothing of its bridges), the height of
   every vertex in decimetres (`zs`, empty when every height is 0) and a one-way flag
   (`oneway`). With the road graph they also carry `node_vertex` and `node` (lists of

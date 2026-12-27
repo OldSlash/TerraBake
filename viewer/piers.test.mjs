@@ -58,6 +58,10 @@ test('over a river the piers stand at the banks, over a wide one at equal parts 
   assert.ok(Math.max(...spans) - Math.min(...spans) < 6, spans.join())
 })
 
+test('a path narrower than the rims of a pier has none', () => {
+  assert.equal(piersOf([deck({ half: 0.25, light: true })]).length, 0)
+})
+
 test('the same piers whatever the order of the decks', () => {
   const decks = [deck({}), deck({ y: 9, half: 1, light: true }), deck({ y: 40, half: 4 })]
   const text = list => JSON.stringify(list.map(p => [p.x, p.y, p.height, p.across].map(v => Math.round(100 * v))))

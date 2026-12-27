@@ -6,7 +6,9 @@ use std::{
 };
 use terrabake_glb::outline::{NO_AREA, NOT_WHOLE};
 use terrabake_glb::write::{self, Form, LIMIT};
-use terrabake_glb::{Cancel, City, Layer, buildings, city::Terrain, drape::Ground, rules};
+use terrabake_glb::{
+    Cancel, City, Layer, buildings, city::Terrain, drape::Ground, roads::Roads, rules,
+};
 
 use terrabake_reader::{Part, Row};
 
@@ -51,7 +53,9 @@ fn slope() -> Terrain {
 }
 
 fn houses(city: &City) -> Layer {
-    buildings::layer(city, &Ground::new(city), &Cancel::new()).expect("houses")
+    let (ground, cancel) = (Ground::new(city), Cancel::new());
+    let roads = Roads::new(city, &ground, &cancel).expect("roads");
+    buildings::layer(city, &roads.decks, &ground, &cancel).expect("houses")
 }
 
 /// The corners a GLB of the layer holds, read back out of its bytes, with their colours.
@@ -387,11 +391,13 @@ fn stand_as_the_viewers(path: &Path, terrain: &Path) {
         let at = p.map(|v| whole(v, city.unit));
         for height in [foot, top] {
             // a place that a cut falls on between two units may lie at either
-            let near = |h: &i64| (h - whole(*height, 0.01)).abs() <= 1;
+            let off_by = |h: &i64| (h - whole(*height, 0.01)).abs();
             let places = [0, -1, 1].map(|i| [0, -1, 1].map(|j| [at[0] + i, at[1] + j]));
             let found = places.as_flattened().iter().any(|place| {
                 open.get_mut(place).is_some_and(|there| {
-                    let k = there.iter().position(near);
+                    // the nearest: houses side by side may stand a centimetre apart
+                    let near = there.iter().enumerate().filter(|(_, h)| off_by(h) <= 1);
+                    let k = near.min_by_key(|(_, h)| off_by(h)).map(|(k, _)| k);
                     k.map(|k| there.swap_remove(k)).is_some()
                 })
             });

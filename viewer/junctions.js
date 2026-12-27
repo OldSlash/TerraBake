@@ -100,17 +100,21 @@ export function withStreets (layer, table, unit) {
   const ahead = new Float32Array(2 * vertices.length)
   on.sort((a, b) => parts[a] - parts[b] || vertices[a] - vertices[b] || along[a] - along[b])
   const edge = v => Math.hypot(x[v + 1] - x[v], y[v + 1] - y[v]) * unit
-  // from one to the next that does not lie in the same place
-  for (let i = 0; i < on.length; i++) {
+  const between = (a, b) => {
     let way = 0
-    for (let j = i + 1; j < on.length && parts[on[j]] === parts[on[i]]; j++) {
-      const [a, b] = [on[j - 1], on[j]]
-      for (let v = vertices[a]; v < vertices[b]; v++) way += edge(v)
-      way += (along[b] ? along[b] * edge(vertices[b]) : 0) - (along[a] ? along[a] * edge(vertices[a]) : 0)
-      if (way <= 0.05) continue
-      ahead[2 * on[i]] = way
-      if (!ahead[2 * b + 1]) ahead[2 * b + 1] = way
-      break
+    for (let v = vertices[a]; v < vertices[b]; v++) way += edge(v)
+    return way + (along[b] ? along[b] * edge(vertices[b]) : 0) - (along[a] ? along[a] * edge(vertices[a]) : 0)
+  }
+  // from one to the next that does not lie in the same place, along the line and against it
+  for (let i = 0; i < on.length; i++) {
+    for (const to of [1, -1]) {
+      let way = 0
+      for (let j = i + to; parts[on[j]] === parts[on[i]] && j >= 0 && j < on.length; j += to) {
+        way += to > 0 ? between(on[j - 1], on[j]) : between(on[j], on[j + 1])
+        if (way <= 0.05) continue
+        ahead[2 * on[i] + (to > 0 ? 0 : 1)] = way
+        break
+      }
     }
   }
   return { ...table, streets, ahead }

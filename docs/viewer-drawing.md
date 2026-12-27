@@ -62,7 +62,10 @@ tables are starting values, judged from pictures.
   ribs with posts, whose piers stand at the banks when one arch reaches over the river. Piers in the water have pointed ends. An upper
   storey stands on columns on the deck beneath. Plain decks have their piers at mapped supports and, between these, no others; under
   cables none stands in the water; those of a tagged beam bridge on land stand 2.75 heights apart. All ways of a bridge of a known kind stand on
-  the ground of its longest one (`rides`). Values: `ARCHES`. The GLB export has none of this.
+  the ground of its longest one (`rides`). Values: `ARCHES`. Arches of steel are longer and
+  always on ribs; a bridge that carries a second storey, or stands high over wide water, is taken for one unless it is of stone. The
+  rise of an arch ends above the water at every point of its opening. The walks of a bridge of a known kind have the colour of the
+  bridge. The GLB export draws the same (`arches.rs`).
 - Junctions on the ground (`junctions.js`): where three or more arms of streets meet, a surface of their own lies over the
   ends of the ribbons: a fan of triangles from the middle through the ends of the arms and the rounded corners between
   them (3 to 7 m), in the colour of the road of the highest class. An arm whose next junction leaves less than 3 m of road

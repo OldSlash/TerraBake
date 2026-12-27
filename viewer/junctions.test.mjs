@@ -106,6 +106,16 @@ test('two junctions near one another meet, two far apart do not', () => {
   assert.ok(Math.max(...far[0].map(p => p[0])) < 30)
 })
 
+test('of two junctions in almost one place the nearer is the next, from either side', () => {
+  // the streets of the middle meet the road 3 cm apart
+  const [fine, more] = [0.01, UNIT / 0.01]
+  const line = points => points.map(p => p.map(v => v * more))
+  const layer = layerOf([{ points: line([[-60, 0], [-20, 0], [0, 0], [0.03, 0], [20, 0], [60, 0]]), code: PRIMARY }, ...[-20, 0, 0.03, 20].map(x => ({ points: line([[x, 0], [x, 60]]) }))])
+  const { ahead, vertices, parts } = withStreets(layer, meetingPoints(layer, fine), fine)
+  const at = v => [...vertices.keys()].find(m => parts[m] === 0 && vertices[m] === v)
+  assert.ok(Math.abs(ahead[2 * at(1)] - 20) < 1e-3 && Math.abs(ahead[2 * at(4) + 1] - 19.97) < 1e-3, `${ahead[2 * at(1)]} ${ahead[2 * at(4) + 1]}`)
+})
+
 test('drives, walks, bends and what lies off the ground make no junction', () => {
   assert.equal(surfacesOf([{ points: [[-60, 0], [0, 0], [60, 0]] }, { points: [[0, 0], [0, 60]], code: SERVICE }]).length, 0)
   assert.equal(surfacesOf([{ points: [[-60, 0], [0, 0], [60, 0]] }, { points: [[0, 0], [0, 60]], code: FOOTWAY }]).length, 0)

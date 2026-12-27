@@ -67,6 +67,9 @@ function body (buffer, xs, ys, half, height, colour, ends = [true, true]) {
   }
 }
 
+// of its length a wall lies over water that is no wall; three of five places are so much, whatever the last bits say
+const OVER_WATER = 0.6 - 1e-6
+
 /**
  * The walls that are the parapet of a bridge, which its deck has already: they run along a deck, at its edge or on it,
  * over most of their length, and over water, where no wall stands on the ground. One that lies over water for most of its
@@ -120,7 +123,7 @@ export function parapetWalls (layer, unit, decks, isWet) {
         }
       }
     }
-    if ((on > 0.7 * whole && wet * unit > 4) || over > 0.6 * whole) out.add(f)
+    if ((on > 0.7 * whole && wet * unit > 4) || over > OVER_WATER * whole) out.add(f)
   }
   return out
 }

@@ -4,13 +4,15 @@
 //! widest line places them, in the middle of the whole. Over water they stand at the banks and on islands,
 //! and where the way between two of these is longer than the longest span at equal parts of it; on land at a
 //! fixed step. None stands on a road, walk or railway beneath, on the ground or on a lower deck: it comes to
-//! stand beside it, narrower or as two columns, or is left out.
+//! stand beside it, narrower or as two columns, or is left out. What the data say of a bridge goes before all
+//! this (`arches`).
 use crate::{
+    arches::{self, Face, Held},
     drape::Ground,
     lines::{Clearance, length},
     net::{P, between, midway},
     rules,
-    water::Water,
+    water::Areas,
 };
 use std::collections::HashMap;
 
@@ -34,8 +36,10 @@ const ALONG: f64 = 0.97;
 /// A pier keeps so far from the edge of a road beneath.
 pub(crate) const CLEAR_M: f64 = 0.8;
 /// The squares of the grid of the decks, and how far from its edge a line of the same whole deck is found.
-const CELL_M: f64 = 40.;
+pub(crate) const CELL_M: f64 = 40.;
 const ACROSS_ALL_M: f64 = 16.;
+/// Beside a deck columns of the storey above still stand on it.
+const STOREY_M: f64 = 4.;
 /// The steps along a deck and to the shore, and the farthest one looks for it.
 const WET_STEP_M: f64 = 2.5;
 const FAR_STEP_M: f64 = 5.;
@@ -52,6 +56,8 @@ pub struct Deck {
     pub light: bool,
     /// How far from either end another deck lies in its place, which has its own piers.
     pub bare: [f64; 2],
+    /// What it is built as, a code of the format.
+    pub structure: i32,
 }
 impl Deck {
     fn spacing(&self) -> f64 {
@@ -82,13 +88,13 @@ pub struct Pier {
 }
 
 /// An edge of a deck.
-struct Edge {
-    ends: [P; 2],
-    tops: [f64; 2],
+pub(crate) struct Edge {
+    pub ends: [P; 2],
+    pub tops: [f64; 2],
     deck: usize,
 }
 impl Edge {
-    fn way(&self) -> P {
+    pub fn way(&self) -> P {
         let [a, b] = self.ends;
         [b[0] - a[0], b[1] - a[1]]
     }
@@ -97,30 +103,46 @@ impl Edge {
     }
 }
 
-fn square(p: P) -> [i64; 2] {
+pub(crate) fn square(p: P) -> [i64; 2] {
     p.map(|v| (v / CELL_M).floor() as i64)
 }
-fn dot(a: P, b: P) -> f64 {
+pub(crate) fn dot(a: P, b: P) -> f64 {
     a[0] * b[0] + a[1] * b[1]
 }
 
-struct Placer<'a> {
-    decks: &'a [Deck],
-    edges: Vec<Edge>,
+pub(crate) struct Placer<'a> {
+    pub decks: &'a [Deck],
+    pub edges: Vec<Edge>,
     squares: HashMap<[i64; 2], Vec<usize>>,
-    ground: &'a Ground,
+    pub ground: &'a Ground,
     ways: &'a Clearance,
+    houses: Option<&'a Areas>,
+    /// Where a bridge has its supports already.
+    held: Option<Held>,
     placed: HashMap<[i64; 2], Vec<(P, f64)>>,
     out: Vec<Pier>,
 }
 
-/// The piers under the decks. `ways`: what lies on the ground, wider by `CLEAR_M`.
-pub fn piers(
-    decks: &[Deck],
-    ways: &Clearance,
-    ground: &Ground,
-    water: Option<&Water>,
-) -> Vec<Pier> {
+/// What stands on a map beside its ways.
+pub(crate) struct Around<'a> {
+    /// What lies on the ground, wider by `CLEAR_M`.
+    pub ways: &'a Clearance,
+    pub ground: &'a Ground,
+    pub water: Option<&'a Areas>,
+    pub houses: Option<&'a Areas>,
+    /// The mapped supports of bridges.
+    pub supports: &'a [P],
+}
+
+/// The piers under the decks, and the bodies of the bridges of arches.
+pub(crate) fn piers(decks: &[Deck], around: &Around) -> (Vec<Pier>, Vec<Face>) {
+    let &Around {
+        ways,
+        ground,
+        water,
+        houses,
+        supports,
+    } = around;
     let mut edges = vec![];
     let mut runs = vec![];
     for (deck, own) in decks.iter().enumerate() {
@@ -155,9 +177,17 @@ pub fn piers(
         squares,
         ground,
         ways,
+        houses,
+        held: None,
         placed: HashMap::new(),
         out: vec![],
     };
+    let mut bodies = vec![];
+    if !ground.flat() {
+        let (held, faces) = arches::bridges(&mut placer, &runs, supports, water);
+        placer.held = Some(held);
+        bodies = faces;
+    }
     if let Some(water) = water {
         for k in 0..placer.edges.len() {
             placer.over_water(k, water);
@@ -175,10 +205,10 @@ pub fn piers(
         );
         // the steps go on where a line does
         let goes = on.filter(|(end, _)| length([from[0] - end[0], from[1] - end[1]]) < 0.01);
-        let next = goes.map_or(deck.spacing(), |on| on.1);
+        let next = goes.map(|on| on.1);
         on = Some((to, placer.at_steps(deck, run, water, next)));
     }
-    placer.out
+    (placer.out, bodies)
 }
 
 impl Placer<'_> {
@@ -187,8 +217,16 @@ impl Placer<'_> {
     }
 
     /// The whole deck at a place of one of its lines, that goes `way`: how far it reaches to the right and the
-    /// left, or none where another of its lines places the piers.
-    fn whole(&self, k: usize, at: P, [dx, dy]: P, top: f64) -> Option<[f64; 2]> {
+    /// left and how thick the lines at these edges are, or none where another of its lines places the piers.
+    /// `leads`: that is asked.
+    fn whole(
+        &self,
+        k: usize,
+        at: P,
+        [dx, dy]: P,
+        top: f64,
+        leads: bool,
+    ) -> Option<([f64; 2], [f64; 2])> {
         let own = self.edges[k].deck;
         let half = self.decks[own].half;
         let mut others = vec![];
@@ -213,7 +251,8 @@ impl Placer<'_> {
             if !(1e-3..=0.999).contains(&t) && across.abs() < 0.1 {
                 continue;
             }
-            others.push((across, self.decks[edge.deck].half));
+            let beside = &self.decks[edge.deck];
+            others.push((across, beside.half, beside.thick));
         }
         others.sort_by(|a, b| a.0.abs().total_cmp(&b.0.abs()).then(a.0.total_cmp(&b.0)));
         let east = if dx > 1e-6 || (dx > -1e-6 && dy > 0.) {
@@ -222,28 +261,64 @@ impl Placer<'_> {
             -1.
         };
         let [mut right, mut left] = [-half, half];
+        let mut thick = [self.decks[own].thick; 2];
         loop {
             let mut more = false;
             let mut rest = vec![];
             for other in std::mem::take(&mut others) {
-                let (c, h) = other;
+                let (c, h, own) = other;
                 if c - h > left + TOUCH_M || c + h < right - TOUCH_M {
                     rest.push(other);
                     continue;
                 }
                 // the widest line leads, of two alike the one to the left as one looks east
-                if h > half + 0.05 || (h > half - 0.05 && c * east > 0.) {
+                if leads && (h > half + 0.05 || (h > half - 0.05 && c * east > 0.)) {
                     return None;
                 }
-                left = left.max(c + h);
-                right = right.min(c - h);
+                if c + h > left {
+                    (left, thick[1]) = (c + h, own);
+                }
+                if c - h < right {
+                    (right, thick[0]) = (c - h, own);
+                }
                 more = true;
             }
             others = rest;
             if !more {
-                return Some([right, left]);
+                return Some(([right, left], thick));
             }
         }
+    }
+
+    /// How far the whole deck reaches to the right and the left at a place of any of its lines, and how thick the
+    /// lines at these edges are.
+    pub fn across(&self, k: usize, at: P, way: P, top: f64) -> ([f64; 2], [f64; 2]) {
+        let own = &self.decks[self.edges[k].deck];
+        let whole = self.whole(k, at, way, top, false);
+        whole.unwrap_or(([-own.half, own.half], [own.thick; 2]))
+    }
+
+    /// The height of the highest deck that runs along at a place between two heights, if there is one.
+    pub fn storey(&self, at: P, along: P, [low, most]: [f64; 2]) -> Option<f64> {
+        let mut high: Option<f64> = None;
+        for edge in self.near(at).iter().map(|&o| &self.edges[o]) {
+            let (way, from) = (edge.way(), edge.ends[0]);
+            let long = length(way);
+            let off = [at[0] - from[0], at[1] - from[1]];
+            let t = dot(off, way) / long / long;
+            let across = (off[0] * way[1] - off[1] * way[0]).abs();
+            if dot(way, along).abs() < ALONG * long
+                || !(0. ..=1.).contains(&t)
+                || across > (self.decks[edge.deck].half + STOREY_M) * long
+            {
+                continue;
+            }
+            let top = edge.top(t);
+            if top > low && top < most && high.is_none_or(|high| top > high) {
+                high = Some(top);
+            }
+        }
+        high
     }
 
     /// Whether a pier of the same deck stands less than `reach` along it.
@@ -266,8 +341,9 @@ impl Placer<'_> {
     }
 
     /// Whether nothing lies at a place between the ground and the underside of a deck.
-    fn free(&self, p: P, bottom: f64, under: f64) -> bool {
+    pub fn free(&self, p: P, bottom: f64, under: f64) -> bool {
         !self.ways.covers(p)
+            && !self.houses.is_some_and(|houses| houses.holds(p))
             && !self.near(p).iter().any(|&o| {
                 let edge = &self.edges[o];
                 if edge.tops[0].min(edge.tops[1]) > under - 0.3 {
@@ -284,8 +360,9 @@ impl Placer<'_> {
     }
 
     /// Puts what fits under the whole deck at a place of an edge: a pier in the middle, one beside what lies
-    /// there, two columns, or nothing.
-    fn put(&mut self, k: usize, t: f64, wet: bool, least: f64) {
+    /// there, two columns, or nothing. True where none is wanted there or one was put. `leads`: only where that
+    /// line places the piers of its deck.
+    pub fn put(&mut self, k: usize, t: f64, wet: bool, least: f64, leads: bool) -> bool {
         let edge = &self.edges[k];
         let way = edge.way();
         let long = length(way);
@@ -295,15 +372,17 @@ impl Placer<'_> {
         let own = &self.decks[edge.deck];
         let under = top - own.thick;
         let bottom = self.ground.height_at(at);
-        if under - bottom <= rules::PIER_MIN_M {
-            return;
+        let held = self.held.as_ref();
+        if under - bottom <= rules::PIER_MIN_M || held.is_some_and(|held| held.holds(at, top, 0.3))
+        {
+            return true;
         }
-        let Some([right, left]) = self.whole(k, at, way, top) else {
-            return;
+        let Some(([right, left], _)) = self.whole(k, at, way, top, leads) else {
+            return true;
         };
         let width = left - right;
         if self.beside(at, way, top, least, width) {
-            return;
+            return true;
         }
         // the free stretches across
         let place = |c: f64| [at[0] - way[1] * c, at[1] + way[0] * c];
@@ -345,7 +424,7 @@ impl Placer<'_> {
                     LEAST_M.min(last.1 - last.0),
                 ),
             ],
-            _ => return,
+            _ => return false,
         };
         let along = if own.rail {
             rules::PIER_ALONG_RAIL_M
@@ -360,10 +439,11 @@ impl Placer<'_> {
             top: under,
         }));
         self.placed.entry(square(at)).or_default().push((at, top));
+        true
     }
 
     /// The piers at the banks of the water an edge lies over, and between them where that is far.
-    fn over_water(&mut self, k: usize, water: &Water) {
+    fn over_water(&mut self, k: usize, water: &Areas) {
         let edge = &self.edges[k];
         let (way, from) = (edge.way(), edge.ends[0]);
         let long = length(way);
@@ -390,10 +470,10 @@ impl Placer<'_> {
             let here = i <= count && wet[i];
             let before = i > 0 && wet[i - 1];
             if before && !here && i <= count {
-                self.put(k, share(i), false, 6.);
+                self.put(k, share(i), false, 6., true);
             }
             if i > 0 && !before && here {
-                self.put(k, share(i - 1), false, 6.);
+                self.put(k, share(i - 1), false, 6., true);
             }
             if here && !before {
                 start = i;
@@ -417,23 +497,43 @@ impl Placer<'_> {
             let mut n = ((begun + 1e-6) / span).ceil();
             while n * span < end {
                 if n > 0. {
-                    self.put(k, (a + n * span - begun) / long, true, 6.);
+                    self.put(k, (a + n * span - begun) / long, true, 6., true);
                 }
                 n += 1.;
             }
         }
     }
 
-    /// The piers of a deck at the multiples of its step on land, the first `next` metres along it; how far beyond
+    /// The piers of a deck at the multiples of its step on land, the first `next` metres along it or else its step; how far beyond
     /// its end the next one is due.
     fn at_steps(
         &mut self,
         deck: &Deck,
         run: std::ops::Range<usize>,
-        water: Option<&Water>,
-        mut next: f64,
+        water: Option<&Areas>,
+        next: Option<f64>,
     ) -> f64 {
-        let spacing = deck.spacing();
+        let usual = deck.spacing();
+        // a high beam bridge has them farther apart, and each is looked for a little farther on too
+        let clear = |k: usize| {
+            let Edge {
+                ends: [a, b], tops, ..
+            } = &self.edges[k];
+            let middle = [(a[0] + b[0]) / 2., (a[1] + b[1]) / 2.];
+            (tops[0] + tops[1]) / 2. - deck.thick - self.ground.height_at(middle)
+        };
+        let spacing = if deck.structure == arches::BEAM && !self.ground.flat() {
+            let high = run.clone().map(clear).fold(0., f64::max);
+            usual.max(rules::arches::BEAM * high)
+        } else {
+            usual
+        };
+        let mut next = next.unwrap_or(spacing);
+        let farther: &[f64] = if spacing > usual {
+            &[0., 4., -4., 8., -8., 12., -12.]
+        } else {
+            &[0.]
+        };
         let [least, last] = deck.bare;
         // where another deck lies in the place of an end that is cut, that one has its own piers
         let whole = || run.clone().map(|k| length(self.edges[k].way()));
@@ -456,7 +556,12 @@ impl Placer<'_> {
                 if water.is_some_and(|water| water.holds(midway(a, b, t))) {
                     continue;
                 }
-                self.put(k, t, false, spacing / 2.);
+                for more in farther {
+                    let t = t + more / long;
+                    if (0. ..=1.).contains(&t) && self.put(k, t, false, spacing / 2., true) {
+                        break;
+                    }
+                }
             }
             walked += long;
         }

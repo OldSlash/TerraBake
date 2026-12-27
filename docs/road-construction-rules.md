@@ -103,6 +103,11 @@ deck: a support is moved beside it, made narrower, split into two columns or lef
 - **Mapped supports:** the piers stand there and none between them; where a gap is over 2.2 times the usual one, some were not mapped.
 - **Arch, humpback:** a body with arches of 2.5 times the height of the deck; of stone or from before 1860 at most 30 m. No arch over
   60 m: side walls and thick piers. Else ribs with posts, from bank to bank where one arch reaches over the river.
+- **Arches of steel or concrete:** 5 times the height of the deck, always ribs with posts. An arch bridge is of steel where its
+  `material` says so or it is from 1920 or later, where another deck runs 2 to 20 m over it, and where it stands higher than 20 m
+  over water wider than one and a half arches; none of the last two where the data say stone.
+- **Room for an arch:** where the deck stands no more than 1.5 m over the ground or the water there is no arch, but the slab with
+  its piers. No opening goes below the water, not even at the lower end of a deck that climbs.
 - **Beam:** on land a pier every 2.75 heights, at least the usual step.
 - **Suspension, cable-stayed:** none in the water.
 - **Truss, or nothing named:** as above. A tag may be wrong: Westminster Bridge is tagged `beam` and stands on seven arches.

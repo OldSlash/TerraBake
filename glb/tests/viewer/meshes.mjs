@@ -3,10 +3,10 @@
 //   node meshes.mjs <viewer folder> <city file> <terrain file or -> <part>...
 //
 // A part is a result of a step, or `<result>:<field>` of it: `city/walls`, `city/structures:lines`,
-// `city/structures:towers`, `plain/standing:bodies`, `plain/trees`. The output is a line of JSON, the
+// `city/structures:towers`, `plain/standing:bodies`, `plain/standing:piers`, `plain/trees`. The output is a line of JSON, the
 // origin of the places in metres and how many numbers each part has, and then the numbers as 32-bit
 // floats: twelve for a triangle, the three places of its corners and the three bytes of its colour,
-// or four for a tree, its place and its size.
+// or four for a tree, its place and its size, and for a pier, its place, its foot and its height.
 import { readFileSync, writeSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -47,6 +47,8 @@ const lists = parts.map(part => {
   const [name, field] = part.split(':')
   const whole = results.includes(name) ? held.get(name) : null
   const data = field ? whole?.[field] : whole
+  // of a pier the file's axes: east, up, south, its height
+  if (field === 'piers' && data) return data.places.map((_, k) => (n => k % 4 === 0 ? n[0] : k % 4 === 1 ? n[3] : k % 4 === 2 ? -n[1] : n[2])(data.places.subarray(k - k % 4, k - k % 4 + 4)))
   if (data?.places) return data.places.slice(0, 4 * data.count)
   if (!data?.triangles) return new Float32Array(0)
   const { index, positions, colours } = data

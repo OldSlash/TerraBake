@@ -53,6 +53,8 @@ pub struct State {
     /// On which sides the deck goes on beyond the edge (`road_room`): 1 on the left, 2 on the
     /// right, and 4 or 8 more where a walk or rails lie there, a step above the carriageway.
     pub joined: u8,
+    /// What a bridge is built as, a code of the format; 0 where the file does not say.
+    pub structure: i32,
 }
 impl State {
     /// Whether the plain look leaves it out: tunnels, and what is indoors or covered.
@@ -93,6 +95,7 @@ pub(crate) fn states(spans: &[i32], count: usize) -> Vec<State> {
                 span::ORDER if value.abs() > edge.order.abs() => edge.order = value,
                 span::WIDTH => edge.width = f64::from(value) / 10.,
                 span::INDOOR | span::COVERED => edge.enclosed = true,
+                span::STRUCTURE => edge.structure = value,
                 _ => {}
             }
         }

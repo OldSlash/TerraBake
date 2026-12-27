@@ -9,10 +9,10 @@ use crate::{
     lines::{self, Clearance, Stretch, along_line, measured, miters, stations, stretches},
     mesh::{Mesh, Paint, Patch, Square, square_of},
     net::{Line, Mode, Net, P, State, between, midway},
-    piers::{self, Pier},
+    piers::{self, Around, Pier},
     roads::Roads,
     rules,
-    water::Water,
+    water::Areas,
 };
 use anyhow::Result;
 use std::{
@@ -73,6 +73,15 @@ impl Sheets {
         } else {
             [b, a, c]
         };
+        self.face(square, colour, corners);
+    }
+
+    /// A triangle seen from the side that `out` points to: east, north, up.
+    fn seen(&mut self, square: Square, colour: [u8; 3], [a, b, c]: [Place; 3], out: Place) {
+        let [u, v] = [b, c].map(|p| [0, 1, 2].map(|k| p[k] - a[k]));
+        let normal = [(1, 2), (2, 0), (0, 1)].map(|(p, q)| u[p] * v[q] - u[q] * v[p]);
+        let toward = (0..3).map(|k| normal[k] * out[k]).sum::<f64>();
+        let corners = if toward < 0. { [b, a, c] } else { [a, b, c] };
         self.face(square, colour, corners);
     }
 
@@ -655,8 +664,51 @@ fn open_to(a: &Section, b: &Section, ground: &Ground) -> f64 {
     1.
 }
 
+/// The parts of the way between two cross-sections where the floor is lower than the drawn ground at either edge: a
+/// line that is under its own level may still pass high over a bank that falls away. The whole way on a flat map.
+fn under_ground(a: &Section, b: &Section, ground: &Ground) -> Vec<[f64; 2]> {
+    let Some((step, corner, _)) = ground.grid() else {
+        return vec![[0., 1.]];
+    };
+    let step = step / ground.parts() as f64;
+    let over = |k: usize, t: f64| {
+        let floor = between(a.up[k] + a.base, b.up[k] + b.base, t);
+        floor - ground.height_at(midway(a.at[k], b.at[k], t))
+    };
+    let mut cuts = vec![];
+    for k in 0..2 {
+        let bends = over_ground(a.at[k], b.at[k], (step, corner));
+        for pair in bends.windows(2) {
+            let [from, to] = [pair[0], pair[1]].map(|t| over(k, t));
+            if (from < 0.) != (to < 0.) {
+                cuts.push(pair[0] + (pair[1] - pair[0]) * (from / (from - to)));
+            }
+        }
+        cuts.extend(bends);
+    }
+    cuts.sort_by(f64::total_cmp);
+    let mut out: Vec<[f64; 2]> = vec![];
+    for pair in cuts.windows(2).filter(|pair| pair[1] - pair[0] > 1e-6) {
+        let middle = (pair[0] + pair[1]) / 2.;
+        if (0..2).all(|k| over(k, middle) > -1e-6) {
+            continue;
+        }
+        match out.last_mut() {
+            Some(last) if pair[0] - last[1] < 1e-6 => last[1] = pair[1],
+            _ => out.push([pair[0], pair[1]]),
+        }
+    }
+    if let Some(last) = out.last_mut().filter(|last| last[1] > 1. - 1e-6) {
+        last[1] = 1.;
+    }
+    if let Some(first) = out.first_mut().filter(|first| first[0] < 1e-6) {
+        first[0] = 0.;
+    }
+    out
+}
+
 /// The openings of a trench in the ground, a piece between two cross-sections, on terrain with the heights of
-/// the upper rim and of the floor. Where the floor comes up over the ground, that goes on under it.
+/// the upper rim and of the floor. Where the floor is over the ground, that goes on under it.
 fn open(strip: &Strip, ground: &Ground, out: &mut Openings) {
     let n = strip.sections.len();
     let mut put = |(ring, heights): (Vec<P>, Vec<[f64; 2]>)| {
@@ -684,10 +736,14 @@ fn open(strip: &Strip, ground: &Ground, out: &mut Openings) {
         } else if a.level() > 0. {
             a = b.toward(&a, open_to(&b, &a, ground));
         }
-        let side = |k: usize| [corner(&a, k), corner(&b, k)];
-        lines::between(side(0), side(1))
-            .into_iter()
-            .for_each(&mut put);
+        for [from, to] in under_ground(&a, &b, ground) {
+            let from = if from > 0. { a.toward(&b, from) } else { a };
+            let to = if to < 1. { a.toward(&b, to) } else { b };
+            let side = |k: usize| [corner(&from, k), corner(&to, k)];
+            lines::between(side(0), side(1))
+                .into_iter()
+                .for_each(&mut put);
+        }
     }
     // the wedges and what lies between an end and the edge it meets
     for (corners, _) in strip.facets().into_iter().skip(2 * (n - 1)) {
@@ -763,7 +819,7 @@ impl Drawer<'_> {
                 }
             }
             if stretch.mode == Mode::Raised {
-                self.raised(own, stretch, &strip, &cuts, (&none, &gaps));
+                self.raised(own, stretch, &strip, &cuts, (&none, &gaps), bases.is_some());
                 if stretch.state.bridge {
                     self.pier_deck(own, stretch, bases, &cuts);
                 }
@@ -785,6 +841,7 @@ impl Drawer<'_> {
         strip: &Strip,
         cuts: &Ends,
         (none, gaps): (&Gaps, &Gaps),
+        on_ground: bool,
     ) {
         let bridge = stretch.state.bridge;
         let mut body = Body {
@@ -801,7 +858,12 @@ impl Drawer<'_> {
         // light way is a thin deck, open below
         let slab = bridge || line.way.light;
         let thick = self.thickness.of(line);
-        let bottom = |up: f64| if slab { (up - thick).max(0.) } else { 0. };
+        // over the ground of a terrain a deck has its slab wherever it hangs, and in the ground nobody sees it
+        let bottom = |up: f64| match (slab, bridge && on_ground) {
+            (true, true) => up - thick,
+            (true, false) => (up - thick).max(0.),
+            _ => 0.,
+        };
         for (side, none) in none.iter().enumerate() {
             body.wall(rules::CONCRETE, side, false, |up| [bottom(up), up], none);
         }
@@ -967,6 +1029,7 @@ impl Drawer<'_> {
             rail: line.rail(),
             light: line.way.light,
             bare,
+            structure: stretch.state.structure,
         });
     }
 }
@@ -1036,8 +1099,34 @@ pub fn layers(
     } = drawer;
     if !decks.is_empty() {
         let ways = Clearance::new(lines::pieces(net, piers::CLEAR_M), 50.);
-        for pier in piers::piers(&decks, &ways, ground, Water::new(city).as_ref()) {
+        let boxes = decks.iter().flat_map(|deck| {
+            deck.places.windows(2).map(|ends| {
+                [f64::min as fn(f64, f64) -> f64, f64::max]
+                    .map(|f| [0, 1].map(|k| f(ends[0][k], ends[1][k])))
+            })
+        });
+        let supports = city
+            .layer("road_points")
+            .filter(|row| row.kind >= rules::SUPPORT_KIND);
+        let supports: Vec<P> = supports
+            .flat_map(|row| row.points().next())
+            .map(|q| city.at(q))
+            .collect();
+        let (piers, bodies) = piers::piers(
+            &decks,
+            &Around {
+                ways: &ways,
+                ground,
+                water: Areas::water(city).as_ref(),
+                houses: Areas::houses(city, boxes).as_ref(),
+                supports: &supports,
+            },
+        );
+        for pier in piers {
             stand(&pier, &mut sheets);
+        }
+        for face in bodies {
+            sheets.seen(square_of(face.at), rules::CONCRETE, face.corners, face.out);
         }
     }
     layer.patches = sheets.patches();

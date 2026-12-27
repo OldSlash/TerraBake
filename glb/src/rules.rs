@@ -284,6 +284,8 @@ pub fn bridge_tint(colour: Colour) -> Colour {
 
 /// The kinds of spans.
 pub mod span {
+    /// What a bridge is built as.
+    pub const STRUCTURE: i32 = 7;
     pub const BRIDGE: i32 = 1;
     pub const TUNNEL: i32 = 2;
     pub const ORDER: i32 = 3;
@@ -292,6 +294,30 @@ pub mod span {
     pub const COVERED: i32 = 6;
     /// Numbers of a span: kind, value, first vertex, last vertex.
     pub const FIELDS: usize = 4;
+}
+
+/// The first kind of road points that are what a bridge stands on.
+pub const SUPPORT_KIND: i16 = 4;
+
+/// The bodies of bridges of arches, in metres where nothing else is said.
+pub mod arches {
+    /// Of the height of the deck: how long an arch is where no supports are mapped, and at least.
+    pub const SPAN: f64 = 2.5;
+    /// The same of steel or concrete.
+    pub const STEEL: f64 = 5.;
+    pub const LEAST_M: f64 = 6.;
+    /// With less room beneath a deck there is no arch.
+    pub const LOW_M: f64 = 1.5;
+    /// The longest of old stone.
+    pub const MASONRY_M: f64 = 30.;
+    /// A bridge with an arch longer than this has ribs with posts, any other side walls.
+    pub const OPEN_M: f64 = 60.;
+    /// A bridge higher than this over water wider than an arch is of steel, whatever the data say.
+    pub const HIGH_M: f64 = 20.;
+    /// Of its height: the step between the piers of a beam bridge on land.
+    pub const BEAM: f64 = 2.75;
+    /// Between the columns of a deck that stands on another of the same bridge.
+    pub const STOREY_M: f64 = 8.;
 }
 
 /// How far the corner of a ribbon may reach over its half width.

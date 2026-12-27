@@ -31,6 +31,10 @@ const LOOSE: f64 = 0.75;
 const APART_M: f64 = 4.5;
 /// The widest gap to rails a deck is drawn across.
 const BRIDGE_GAP_M: f64 = 3.5;
+/// The widest between two ways of a bridge the file says the kind of: they stand on one ground.
+const DECK_GAP_M: f64 = 10.;
+/// Ways of a bridge whose own grounds lie farther apart are two storeys of it.
+const STOREYS_M: f64 = 15.;
 /// The same to a walk: the file gives one the road's height up to as far (`[bridges] gap_m`).
 const WALK_GAP_M: f64 = 6.;
 /// The same between two carriageways: wider apart they are two decks.
@@ -166,6 +170,8 @@ struct Edge {
     heights: [f64; 2],
     /// Its first vertex, of a deck.
     deck: Option<usize>,
+    /// Of a deck, `built_of`.
+    built: i32,
 }
 impl Edge {
     fn height(&self, t: f64) -> f64 {
@@ -182,9 +188,21 @@ struct Free {
     tight: f64,
 }
 
+/// One number for the ways that may be of one bridge of a known kind: built alike, at one level, and
+/// railways by themselves, which often have a storey of their own; 0 for any other.
+fn built_of(line: &Line, state: &State) -> i32 {
+    if !state.bridge || state.structure == 0 {
+        return 0;
+    }
+    let rails = line.rail() && line.way.name != "tram";
+    1000 * i32::from(rails) + 100 * state.structure + 50 + state.order
+}
+
 /// The edges of a net by the squares of a grid they lie in.
 struct Beside {
     edges: Vec<Edge>,
+    /// How far each line runs on bridges of a known kind.
+    runs: Vec<f64>,
     squares: HashMap<[i64; 2], Vec<u32>>,
 }
 
@@ -198,6 +216,7 @@ impl Beside {
     fn new(net: &Net) -> Beside {
         let mut out = Beside {
             edges: Vec::with_capacity(net.units.len()),
+            runs: vec![0.; net.lines.len()],
             squares: HashMap::new(),
         };
         for (number, line) in net.lines.iter().enumerate() {
@@ -233,6 +252,10 @@ impl Beside {
                             own.push(out.edges.len() as u32);
                         }
                     }
+                    let built = built_of(line, state);
+                    if built != 0 {
+                        out.runs[number] += long;
+                    }
                     out.edges.push(Edge {
                         line: number,
                         from: a,
@@ -243,6 +266,7 @@ impl Beside {
                         kind,
                         heights: [net.heights[v], net.heights[v + 1]],
                         deck: state.bridge.then_some(v),
+                        built,
                     });
                 }
             }
@@ -322,7 +346,9 @@ impl Beside {
     }
 
     /// The nearest road on whose deck a walk of half the width `half` lies at a place: the edge, how far
-    /// along it, 0 to 1, and the bits of the side.
+    /// along it, 0 to 1, and the bits of the side. `built`: of another way on a bridge of that kind, the
+    /// longest way beside it on the same bridge, where that is another: it has the fewest ends, each of
+    /// which it would stand on.
     fn under(
         &self,
         line: usize,
@@ -330,6 +356,7 @@ impl Beside {
         [dx, dy]: P,
         height: f64,
         half: f64,
+        built: i32,
     ) -> Option<(&Edge, f64, u8)> {
         let reach = WALK_GAP_M + 12.;
         let cells = |v: f64| {
@@ -337,17 +364,22 @@ impl Beside {
             at(v - reach)..=at(v + reach)
         };
         let mut best = None;
-        let mut least = f64::INFINITY;
+        let (mut least, most) = if built != 0 {
+            (-self.runs[line], DECK_GAP_M)
+        } else {
+            (f64::INFINITY, WALK_GAP_M + 1.5)
+        };
         for i in cells(x) {
             for j in cells(y) {
                 for &k in self.squares.get(&[i, j]).map_or(&[][..], Vec::as_slice) {
                     let by = &self.edges[k as usize];
                     let cosine = by.to[0] * dx + by.to[1] * dy;
-                    if by.line == line
-                        || by.kind != Kind::Road
-                        || by.deck.is_none()
-                        || cosine.abs() < ALONG
-                    {
+                    let other = if built != 0 {
+                        by.kind == Kind::Walk || by.built != built
+                    } else {
+                        by.kind != Kind::Road
+                    };
+                    if by.line == line || other || by.deck.is_none() || cosine.abs() < ALONG {
                         continue;
                     }
                     let [ax, ay] = [x - by.from[0], y - by.from[1]];
@@ -359,13 +391,15 @@ impl Beside {
                     let across = ax * -by.to[1] + ay * by.to[0];
                     let gap = across.abs() - by.half - half;
                     let t = (along / by.long).clamp(0., 1.);
-                    if gap > WALK_GAP_M + 1.5
-                        || gap >= least
+                    let order = if built != 0 { -self.runs[by.line] } else { gap };
+                    if gap > most
+                        || order > least
+                        || (order == least && (built == 0 || by.line > line))
                         || (by.height(t) - height).abs() > WALK_LEVEL_M
                     {
                         continue;
                     }
-                    least = gap;
+                    least = order;
                     let side = usize::from(across * cosine > 0.);
                     best = Some((by, t, JOINED[side][0]));
                 }
@@ -644,26 +678,26 @@ fn shift(net: &Net, vertices: std::ops::RangeInclusive<usize>, by: f64, out: &mu
     }
 }
 
-/// Of a vertex of a walk on the deck of a road the place there: the line, its vertex before the place and
+/// Of a vertex of a walk on the deck of a road, or of a way on a bridge of a known kind, the place there: the line, its vertex before the place and
 /// how far on to the next, 0 to 1.
 pub type Ride = (usize, (usize, usize, f64));
 
 /// On which sides of a walk of a bridge the deck of its road goes on, where no parapet stands, and what its
-/// vertices ride on.
+/// vertices ride on. Other ways take the ground of the longest one of their bridge, else each of two
+/// carriageways would stand on that of its own ends, metres apart; they part no parapet from it.
 fn walk(net: &Net, beside: &Beside, number: usize) -> Option<(Vec<u8>, Vec<Ride>)> {
     let line = &net.lines[number];
-    if !line.way.light {
-        return None;
-    }
+    let light = line.way.light;
     let first = line.vertices.start;
     let mut out = vec![0; line.vertices.len().saturating_sub(1)];
     let mut rides: Vec<Ride> = vec![];
     for part in &net.parts[line.parts.clone()] {
         for v in part.vertices.start..part.vertices.end.saturating_sub(1) {
             let state = &net.edges[v];
-            if !state.bridge || state.hidden() {
+            if !state.bridge || state.hidden() || !(light || state.structure != 0) {
                 continue;
             }
+            let built = if light { 0 } else { built_of(line, state) };
             let ([ax, ay], [bx, by]) = (net.units[v], net.units[v + 1]);
             let (dx, dy) = ((bx - ax) * net.unit, (by - ay) * net.unit);
             let long = hypot(dx, dy);
@@ -675,9 +709,11 @@ fn walk(net: &Net, beside: &Beside, number: usize) -> Option<(Vec<u8>, Vec<Ride>
             let (low, high) = (net.heights[v], net.heights[v + 1]);
             let at = |t: f64| {
                 let place = [ax * net.unit + dx * t, ay * net.unit + dy * t];
-                beside.under(number, place, to, low + (high - low) * t, half)
+                beside.under(number, place, to, low + (high - low) * t, half, built)
             };
-            out[v - first] = at(0.5).map_or(0, |road| road.2);
+            if light {
+                out[v - first] = at(0.5).map_or(0, |road| road.2);
+            }
             for (end, t) in [(v, 0.), (v + 1, 1.)] {
                 if net.heights[end] <= 0. || rides.iter().any(|ride| ride.0 == end) {
                     continue;
@@ -774,17 +810,50 @@ pub fn fitted(net: Net, threads: usize, cancel: &Cancel) -> Result<(Net, Vec<Rid
     Ok((out, rides))
 }
 
-/// The ground under the vertices of walks that lie on the deck of a road is the road's. By itself a walk
-/// would stand on its own two ends, and off its bridge where the banks are not level.
+/// The ground under the vertices of walks that lie on the deck of a road, and of the ways of a bridge that go
+/// by its longest, is that one's. By itself a walk would stand on its own two ends, and off its bridge where
+/// the banks are not level.
 pub fn carry(net: &mut Net, rides: &[Ride], ground: &Ground) {
-    let mut roads = HashMap::new();
-    let mut carried = HashMap::with_capacity(rides.len());
-    for &(vertex, (line, before, on)) in rides {
+    /// The ground under a place of a line, whose own is worked out once.
+    fn base_at(
+        net: &Net,
+        ground: &Ground,
+        roads: &mut HashMap<usize, Vec<f64>>,
+        (line, before, on): (usize, usize, f64),
+    ) -> f64 {
         let base = roads
             .entry(line)
             .or_insert_with(|| net.bases(line, ground, &[]));
         let v = before - net.lines[line].vertices.start;
-        carried.insert(vertex, base[v] + on * (base[v + 1] - base[v]));
+        if on == 0. {
+            return base[v];
+        }
+        base[v] + on * (base[v + 1] - base[v])
+    }
+    // first the ways that go by another way of their bridge, by which the walks then go
+    let mut roads = HashMap::new();
+    let mut ways = HashMap::new();
+    for &(vertex, ride) in rides {
+        let line = net
+            .lines
+            .partition_point(|line| line.vertices.end <= vertex);
+        if net.lines[line].way.light {
+            continue;
+        }
+        let own = base_at(net, ground, &mut roads, (line, vertex, 0.));
+        let other = base_at(net, ground, &mut roads, ride);
+        let one = (own - other).abs() <= STOREYS_M;
+        ways.insert(vertex, if one { other } else { own });
+    }
+    if !ways.is_empty() {
+        roads.clear();
+        net.carry(ways.clone());
+    }
+    let mut carried = HashMap::with_capacity(rides.len());
+    for &(vertex, ride) in rides {
+        let known = ways.get(&vertex).copied();
+        let base = known.unwrap_or_else(|| base_at(net, ground, &mut roads, ride));
+        carried.insert(vertex, base);
     }
     net.carry(carried);
 }

@@ -741,6 +741,9 @@ export function segmentPart (layer, features, unit, options = {}) {
     const colour = ranked(options.colour ? options.colour(style) : style.colour)
     const [concrete, parapet, trench] = [CONCRETE, PARAPET, TRENCH].map(c => ranked(options.body ? options.body(c, style) : c))
     const side = options.side ? ranked(options.side(style)) : concrete
+    // the walks of a bridge of a known kind are of what the bridge is of
+    let bridge = null
+    const ofBridge = () => (bridge ??= (heavy => [...[CONCRETE, PARAPET].map(c => ranked(options.body ? options.body(c, heavy) : c)), options.side ? ranked(options.side(heavy)) : null])({ ...style, light: false }))
     if (options.width) style.width = options.width(style)
     const oneway = Boolean(layer.columns.oneway && layer.columns.oneway[f])
     const deckThickness = style.light ? lightThickness : thickness
@@ -919,22 +922,23 @@ export function segmentPart (layer, features, unit, options = {}) {
           const slab = s.bridge || style.light
           // over the ground of a terrain a deck has its slab wherever it hangs, and in the ground nobody sees it
           const bottom = slab ? s.bridge && options.base ? y => y - deckThickness : y => Math.max(y - deckThickness, 0) : () => 0
-          wall(bodies, points, 1, bottom, y => y, side, cls, none.left)
-          wall(bodies, points, -1, bottom, y => y, side, cls, none.right)
-          if (slab) strip(bodies, points, concrete, cls, bottom)
+          const [own, rail, flank] = s.structure && style.light ? ofBridge() : [concrete, parapet, side]
+          wall(bodies, points, 1, bottom, y => y, flank ?? own, cls, none.left)
+          wall(bodies, points, -1, bottom, y => y, flank ?? own, cls, none.right)
+          if (slab) strip(bodies, points, own, cls, bottom)
           const railed = s.bridge && style.group !== 'rail'
           if (joints) {
-            if (cuts[0] && !cuts[0].begun) closeEnd(cuts[0], points[0], 'l', 'r', bottom, railed, side, parapet, cls)
-            if (cuts[1] && !cuts[1].begun) closeEnd(cuts[1], points[points.length - 1], 'r', 'l', bottom, railed, side, parapet, cls)
+            if (cuts[0] && !cuts[0].begun) closeEnd(cuts[0], points[0], 'l', 'r', bottom, railed, flank ?? own, rail, cls)
+            if (cuts[1] && !cuts[1].begun) closeEnd(cuts[1], points[points.length - 1], 'r', 'l', bottom, railed, flank ?? own, rail, cls)
           }
           // tracks of a viaduct are separate lines side by side: no parapet between them
           if (railed) {
             for (const [to, bit, name] of [[1, 1, 'left'], [-1, 2, 'right']]) {
-              if (!(s.joined & 4 * bit)) wall(bodies, points, to, y => y, y => y + (s.joined & bit ? KERB_M : PARAPET_M), parapet, cls, gaps[name])
+              if (!(s.joined & 4 * bit)) wall(bodies, points, to, y => y, y => y + (s.joined & bit ? KERB_M : PARAPET_M), rail, cls, gaps[name])
             }
           }
           if (s.bridge) {
-            const deck = { points: heights.slice(e, last + 2).map((h, k) => ({ y: h - sunk, b: bases ? bases[e + k] : 0 })), xs: xs.slice(e - a, last + 2 - a), ys: ys.slice(e - a, last + 2 - a), deckThickness, half, cls, spacing, rail: style.group === 'rail', structure: s.structure ?? 0, tone: concrete, bare: cuts.map(cut => (cut?.keep ? Math.max(0, (cut.looks[0].sl + cut.looks[0].sr) / 2) : 0)) }
+            const deck = { points: heights.slice(e, last + 2).map((h, k) => ({ y: h - sunk, b: bases ? bases[e + k] : 0 })), xs: xs.slice(e - a, last + 2 - a), ys: ys.slice(e - a, last + 2 - a), deckThickness, half, cls, spacing, rail: style.group === 'rail', structure: s.structure ?? 0, tone: own, bare: cuts.map(cut => (cut?.keep ? Math.max(0, (cut.looks[0].sl + cut.looks[0].sr) / 2) : 0)) }
             if (options.only === 'standing') packDeck(candidates, deck)
             else candidates.push(deck)
           }
