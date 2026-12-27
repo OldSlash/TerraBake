@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { parseArgs } from './shoot-panel.mjs'
 
 test('the arguments: all areas by default, widths from wide to narrow, wrong ones refused', () => {
+  assert.deepEqual([parseArgs([]).towns, parseArgs(['--towns']).towns], [false, true])
   const { areas, widths, ratio, check } = parseArgs([])
   assert.deepEqual([areas.length, widths[0], widths.at(-1), ratio, check], [5, 1500, 2.5, 1, false])
   const args = parseArgs(['--areas', 'tokyo,boston', '--widths', '5,200,20', '--ratio', '1.5', '--with', 'grid', '--check'])

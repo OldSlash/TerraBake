@@ -241,6 +241,13 @@
   "point.two_longitudes": "Oba broja imaju slovo E ili W; jedan je širina (N ili S), a drugi dužina (E ili W).",
   "point.order": "{given} nije širina: u paru širina dolazi prva, kako je kopiraju stranice s kartama (širina, dužina); dužinu upišite kao drugu.",
 
+  "towns.find": "Pronađi mjesto",
+  "towns.found": "Pronađena mjesta: {count}",
+  "towns.searching": "Traženje…",
+  "towns.none": "Nijedno mjesto ne počinje s „{text}”. Kliknite kartu ili unesite koordinate ili poveznicu karte.",
+  "towns.missing": "Popis mjesta još nije na ovom računalu. Preuzima se jednom s GeoNamesa, oko 14 MB.",
+  "towns.fetch": "Preuzmi popis mjesta",
+
   "area.new": "Novo područje",
   "area.new.choice": "— novo područje —",
   "area.new.name": "Novo područje",

@@ -95,6 +95,14 @@ file, and of its terrain file when one is given, in another form.
   its notices.
 - Whoever puts a GLB into another file or a scene of a game keeps these duties for the data in it.
 
+## The list of towns
+
+The bake panel finds a town by its name in a list of [GeoNames](https://www.geonames.org), which
+`terrabake fetch-towns` or the panel's button downloads. It is under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), and the panel names both under the towns it
+offers. Nothing of it enters a city file, a terrain file or an area's name: a town chosen gives a
+position alone. No package holds the list; whoever hands it on names GeoNames and the licence.
+
 ## Commercial use
 
 The files may go into a commercial product, under the duties above. The tool ships every

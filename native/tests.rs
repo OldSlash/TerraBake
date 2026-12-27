@@ -670,6 +670,7 @@ fn all_native_commands_and_invalid_area_inputs() -> Result<()> {
     for key in [
         "fetch",
         "fetch-basemap",
+        "fetch-towns",
         "fetch-terrain",
         "bake",
         "bake-terrain",

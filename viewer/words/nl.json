@@ -241,6 +241,13 @@
   "point.two_longitudes": "Beide getallen hebben de letter E of W; het ene is de breedtegraad (N of S), het andere de lengtegraad (E of W).",
   "point.order": "{given} is geen breedtegraad: in een paar komt de breedtegraad eerst, zoals kaartsites het kopiëren (breedtegraad, lengtegraad); typ de lengtegraad als tweede.",
 
+  "towns.find": "Plaats zoeken",
+  "towns.found": "Gevonden plaatsen: {count}",
+  "towns.searching": "Zoeken…",
+  "towns.none": "Geen plaats begint met \"{text}\". Klik op de kaart of voer coördinaten of een kaartlink in.",
+  "towns.missing": "De plaatsenlijst staat nog niet op deze computer. Die wordt één keer gedownload van GeoNames, ongeveer 14 MB.",
+  "towns.fetch": "Plaatsenlijst downloaden",
+
   "area.new": "Een nieuw gebied",
   "area.new.choice": "— een nieuw gebied —",
   "area.new.name": "Nieuw gebied",

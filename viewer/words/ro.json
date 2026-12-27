@@ -241,6 +241,13 @@
   "point.two_longitudes": "Ambele numere au litera E sau W; unul este latitudinea (N sau S), celălalt longitudinea (E sau W).",
   "point.order": "{given} nu este o latitudine: într-o pereche latitudinea vine prima, așa cum o copiază site-urile de hărți (latitudine, longitudine); scrieți longitudinea a doua.",
 
+  "towns.find": "Caută o localitate",
+  "towns.found": "Localități găsite: {count}",
+  "towns.searching": "Se caută…",
+  "towns.none": "Nicio localitate nu începe cu „{text}”. Dă clic pe hartă sau introdu coordonate ori un link de hartă.",
+  "towns.missing": "Lista localităților nu este încă pe acest computer. Se descarcă o singură dată de la GeoNames, circa 14 MB.",
+  "towns.fetch": "Descarcă lista localităților",
+
   "area.new": "O zonă nouă",
   "area.new.choice": "— o zonă nouă —",
   "area.new.name": "Zonă nouă",

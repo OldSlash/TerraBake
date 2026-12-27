@@ -61,6 +61,26 @@
 #panel #start { width: 100%; font-size: 15px; padding: 11px 12px; border: 0; color: white; background: var(--accent) }
 #panel #start:hover:not(:disabled) { background: #065a51 }
 #panel #start:disabled { color: #49645e; background: #d8e9e5 }
+#panel #town-field { margin-top: 14px }
+#panel .town-box { position: relative }
+#panel #town { width: 100%; padding: 10px 12px; font-size: 15px }
+#panel #town:disabled { background: #edf2f4 }
+#panel #town-open {
+  position: absolute; inset: calc(100% + 4px) 0 auto; z-index: 5; background: white;
+  border: 1px solid #c8d6dd; border-radius: 9px; box-shadow: 0 8px 24px #18394e2e; overflow: hidden;
+}
+#panel #town-list { list-style: none; margin: 0; padding: 4px; max-height: 330px; overflow-y: auto }
+#panel #town-list li { padding: 7px 9px; border-radius: 6px; cursor: pointer; line-height: 1.35 }
+#panel #town-list li:hover { background: #f1f6f8 }
+#panel #town-list li[aria-selected=true] { background: #ddf3ee }
+#panel .town-name { font-weight: 600 }
+#panel .town-where { color: var(--sub); font-size: 13px }
+#panel #town-credit { padding: 6px 13px; font-size: 12px; color: var(--sub); border-top: 1px solid var(--line) }
+#panel #town-status { margin-top: 6px }
+#panel #town-status:empty { display: none }
+#panel #no-towns { margin-top: 8px; font-size: 13px; color: var(--sub) }
+#panel #no-towns button { display: block; margin-top: 7px }
+#panel .heard { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
 #panel .fold { border-top: 1px solid var(--line) }
 #panel #options { border-bottom: 1px solid var(--line) }
 #panel .fold > summary { padding: 15px 22px; font-weight: 600; cursor: pointer; list-style: none }
@@ -110,5 +130,6 @@
   #panel #selection { margin: 8px 0; padding: 8px 10px }
   #panel .map-top span { display: none }
   #panel p { margin-bottom: 8px }
+  #panel #town-list { max-height: 26vh }
   #panel #basemap-hint { font-size: 11px; bottom: 5px; left: 5px }
 }

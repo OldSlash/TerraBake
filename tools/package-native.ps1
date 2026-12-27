@@ -34,7 +34,7 @@ $product = if ($Desktop) {
         "native/terrabake.h", "native/unity/Baker.cs", "native/USAGE.md")
 }
 foreach ($file in @($product) + @("bake.toml", "terrain.toml",
-    "fetch.toml", "basemap.toml", "world.toml", ".tools/duckdb/duckdb.dll",
+    "fetch.toml", "basemap.toml", "towns.toml", "world.toml", ".tools/duckdb/duckdb.dll",
     "LICENSE", "THIRD-PARTY-NOTICES.md", "DATA-LICENSE.md")) {
     Copy-Item -LiteralPath $file -Destination $Output
 }

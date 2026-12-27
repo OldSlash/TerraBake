@@ -25,7 +25,7 @@ the server when all jobs have finished.
 ```
 
 See `areas` and the TOML files for settings. Run `fetch-basemap` for
-the global overview. Use `--help` for the CLI options. Inspect
+the global overview and `fetch-towns` for the list in which `serve` finds a town by name. Use `--help` for the CLI options. Inspect
 `data/baked/kamikochi/set.json` and retain the data notices when
 distributing maps.
 

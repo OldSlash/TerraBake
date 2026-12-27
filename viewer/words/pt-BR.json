@@ -241,6 +241,13 @@
   "point.two_longitudes": "Os dois números têm a letra E ou W; um é a latitude (N ou S), o outro a longitude (E ou W).",
   "point.order": "{given} não é uma latitude: em um par, a latitude vem primeiro, como os sites de mapas copiam (latitude, longitude); digite a longitude em segundo lugar.",
 
+  "towns.find": "Buscar uma cidade",
+  "towns.found": "Cidades encontradas: {count}",
+  "towns.searching": "Buscando…",
+  "towns.none": "Nenhuma cidade começa com \"{text}\". Clique no mapa ou digite coordenadas ou um link de mapa.",
+  "towns.missing": "A lista de cidades ainda não está neste computador. Ela é baixada uma única vez do GeoNames, cerca de 14 MB.",
+  "towns.fetch": "Baixar a lista de cidades",
+
   "area.new": "Uma nova área",
   "area.new.choice": "— uma nova área —",
   "area.new.name": "Nova área",

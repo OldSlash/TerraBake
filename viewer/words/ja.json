@@ -241,6 +241,13 @@
   "point.two_longitudes": "どちらの数にもEかWが付いています。一方は緯度（NかS）、もう一方は経度（EかW）です。",
   "point.order": "{given} は緯度ではありません。地図サイトからのコピーと同じく、緯度が先です（緯度, 経度）。経度は2番目に入力してください。",
 
+  "towns.find": "都市を検索",
+  "towns.found": "見つかった都市: {count}",
+  "towns.searching": "検索中…",
+  "towns.none": "「{text}」で始まる都市はありません。地図をクリックするか、座標または地図のリンクを入力してください。",
+  "towns.missing": "都市の一覧はまだこのコンピューターにありません。GeoNames から一度だけダウンロードします（約14 MB）。",
+  "towns.fetch": "都市の一覧をダウンロード",
+
   "area.new": "新しい範囲",
   "area.new.choice": "— 新しい範囲 —",
   "area.new.name": "新しい範囲",

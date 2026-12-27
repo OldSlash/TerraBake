@@ -77,6 +77,8 @@ mod publish;
 mod refusal;
 mod settings;
 mod terrain;
+#[cfg(not(target_arch = "wasm32"))]
+mod towns;
 mod verify;
 mod web;
 mod workers;
@@ -132,7 +134,7 @@ pub mod dev {
     after_help = after_help()
 )]
 pub struct Args {
-    #[arg(value_parser=["bake","bake-terrain","join","load","fetch","fetch-terrain","fetch-basemap","inspect","dump","stats","world","publish","serve"])]
+    #[arg(value_parser=["bake","bake-terrain","join","load","fetch","fetch-terrain","fetch-basemap","fetch-towns","inspect","dump","stats","world","publish","serve"])]
     command: String,
     #[arg(conflicts_with = "all")]
     areas: Vec<String>,
@@ -220,7 +222,7 @@ pub struct Args {
 /// What each command reads of its arguments: `NAME`, what stands after the command, and the
 /// flags. `Args::read` refuses the others. The first name after `world` chooses the row, and
 /// `world` alone is a region the panel bakes. `--debug` goes with every command.
-const READS: [(&str, &[&str]); 15] = [
+const READS: [(&str, &[&str]); 16] = [
     (
         "fetch",
         &[
@@ -254,6 +256,10 @@ const READS: [(&str, &[&str]); 15] = [
     ),
     (
         "fetch-basemap",
+        &["--data-dir", "--settings", "--fetch-settings", "--force"],
+    ),
+    (
+        "fetch-towns",
         &["--data-dir", "--settings", "--fetch-settings", "--force"],
     ),
     (
@@ -569,6 +575,7 @@ pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
         "serve" => return panel::serve(args, cancel),
         "stats" | "dump" => return analysis::file(args, cancel),
         "fetch-basemap" => return web::basemap(args, cancel).and_then(output),
+        "fetch-towns" => return web::towns(args, cancel).and_then(output),
         "world" => return world::run(args, cancel).and_then(output),
         _ => {}
     }

@@ -241,6 +241,13 @@
   "point.two_longitudes": "Mindkét szám mellett E vagy W betű áll; az egyik a szélesség (N vagy S), a másik a hosszúság (E vagy W).",
   "point.order": "Ez nem szélesség: {given}. A számpárban a szélesség áll elöl, ahogy a térképoldalak másolják (szélesség, hosszúság); a hosszúságot írja másodiknak.",
 
+  "towns.find": "Település keresése",
+  "towns.found": "Találatok: {count}",
+  "towns.searching": "Keresés…",
+  "towns.none": "Egyetlen település sem kezdődik így: „{text}”. Kattints a térképre, vagy adj meg koordinátákat vagy térképhivatkozást.",
+  "towns.missing": "A települések listája még nincs ezen a számítógépen. Egyszer kell letölteni a GeoNamesről, kb. 14 MB.",
+  "towns.fetch": "Települések listájának letöltése",
+
   "area.new": "Új terület",
   "area.new.choice": "— új terület —",
   "area.new.name": "Új terület",

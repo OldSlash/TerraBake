@@ -241,6 +241,13 @@
   "point.two_longitudes": "Obie liczby mają literę E lub W; jedna jest szerokością (N lub S), druga długością (E lub W).",
   "point.order": "{given} nie jest szerokością: w parze szerokość jest pierwsza, tak jak kopiują ją serwisy z mapami (szerokość, długość); długość wpisz jako drugą.",
 
+  "towns.find": "Znajdź miejscowość",
+  "towns.found": "Znalezione miejscowości: {count}",
+  "towns.searching": "Wyszukiwanie…",
+  "towns.none": "Żadna miejscowość nie zaczyna się od „{text}”. Kliknij mapę albo podaj współrzędne lub link do mapy.",
+  "towns.missing": "Listy miejscowości nie ma jeszcze na tym komputerze. Pobiera się ją raz z GeoNames, około 14 MB.",
+  "towns.fetch": "Pobierz listę miejscowości",
+
   "area.new": "Nowy obszar",
   "area.new.choice": "— nowy obszar —",
   "area.new.name": "Nowy obszar",

@@ -14,7 +14,9 @@ mod basemap;
 #[cfg_attr(target_arch = "wasm32", path = "web/page.rs")]
 mod request;
 #[cfg(not(target_arch = "wasm32"))]
-pub use basemap::basemap;
+mod towns;
+#[cfg(not(target_arch = "wasm32"))]
+pub use {basemap::basemap, towns::towns};
 
 /// Canonicalize international domain names using the Windows system tables.
 /// Leave the path, query and fragment to the URL parser.

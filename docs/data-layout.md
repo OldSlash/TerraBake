@@ -114,6 +114,8 @@
   kilobytes per tile (an estimate).
 
 - Baked files: `data/baked/` (ignored by git).
+- The towns the bake panel finds by name: `data/towns/<source>/` (ignored by git), the source's two files and
+  `manifest.json` ([bake-server.md](bake-server.md#towns)).
 - The world: `data/world/` (ignored by git): `natural-earth-<version>/` (the outline that
   chooses cells, with a manifest), `footers/<release>/<type>-<hash>.json` (the scan of a
   type's footers in a release, `hash` the first 16 hexadecimal digits of the SHA-256 of

@@ -549,6 +549,7 @@ fn panel(c: &Case) -> Result<Panel> {
         "terrain.toml",
         "fetch.toml",
         "basemap.toml",
+        "towns.toml",
         "world.toml",
     ] {
         fs::create_dir_all(&root)?;
@@ -707,6 +708,97 @@ fn size_warning_first_and_with_the_figures_of_the_panel() -> Result<()> {
     let lines = said_by(&p, &[&bake[..], &["--workers", "3"]].concat(), &said)?;
     assert!(lines[0].contains(" 4 chunks, 3 workers;"), "{}", lines[0]);
     holds(&lines[0], &three);
+    Ok(())
+}
+
+/// The list of towns through the panel: none at first, then fetched by a run of the single step, searched
+/// without a new start of the server, and none again once a file of it is damaged.
+#[test]
+fn town_list_fetched_and_searched() -> Result<()> {
+    use terrabake_devkit::server::{Reply, Request, Server};
+    let c = Case::new()?;
+    let p = panel(&c)?;
+    let archive = terrabake_devkit::towns::archive()?;
+    let server = Server::start(move |r: &Request| {
+        if r.path.ends_with(".zip") {
+            Reply::ok(archive.clone())
+        } else {
+            Reply::ok(terrabake_devkit::towns::REGIONS.into())
+        }
+    })?;
+    terrabake_devkit::towns::settings(&server.base, &p.root.join("towns.toml"))?;
+    let none = json!({"list": null, "towns": []});
+    assert_eq!(p.get("towns")?, none);
+    assert_eq!(p.get("towns?name=boston")?, none);
+    let step = p.get("info")?["towns_step"].clone();
+    assert_eq!(step, "fetch-towns");
+    let area = json!([{"key": "tokyo", "folder": "areas"}]);
+    for (steps, areas) in [
+        (json!([step, "bake"]), json!([])),
+        (json!([step, "fetch-basemap"]), json!([])),
+        (json!([step]), area),
+    ] {
+        let body = json!({"steps": steps, "areas": areas});
+        p.call("runs", Some(body), "POST", 400)?;
+    }
+    let run = p.post("runs", json!({"steps": [step], "options": {}}))?;
+    let done = p.wait(run["run"].as_str().context("run")?)?;
+    assert_eq!(done["state"], "done", "{done}");
+    assert_eq!(done["steps"][0]["outputs"], json!(["data/towns/geonames"]));
+    assert!(!done["settings_files"]["towns"].is_null());
+    assert!(done["settings_files"]["basemap"].is_null());
+
+    let list = p.get("towns")?;
+    assert_eq!(list["list"]["source"], "geonames");
+    assert_eq!(list["towns"], json!([]));
+    let found = p.get("towns?name=boston")?;
+    let boston = json!({"name": "Boston", "region": "Massachusetts", "country": "US",
+        "lat": 42.35843, "lon": -71.05977, "people": 653_833});
+    assert_eq!(found["towns"][0], boston);
+    assert_eq!(found["towns"].as_array().map(Vec::len), Some(2));
+    let there = p.get("towns?name=boston&countries=GB,UA")?["towns"].clone();
+    assert_eq!(
+        (&there[0]["country"], &there[1]),
+        (&json!("GB"), &Value::Null)
+    );
+    // "банк"
+    let cyrillic = p.get("towns?name=%D0%B1%D0%B0%D0%BD%D0%BA")?["towns"].clone();
+    assert_eq!(cyrillic[0]["name"], "Bangkok");
+    // the same size, another content
+    let regions = p.root.join("data/towns/geonames/admin1CodesASCII.txt");
+    let text = fs::read_to_string(&regions)?;
+    fs::write(&regions, text.replace("Massachusetts", "massachusetts"))?;
+    assert_eq!(p.get("towns?name=boston")?, none);
+    fs::remove_file(&regions)?;
+    assert_eq!(p.get("towns")?, none);
+    Ok(())
+}
+
+/// The world grid of the configured edge beside a grid baked with another: it takes a folder of its own where
+/// none is named, and is refused where the other's is.
+#[test]
+fn world_grid_beside_a_grid_of_another_edge() -> Result<()> {
+    let c = Case::new()?;
+    let p = panel(&c)?;
+    let view = json!({"box": [139.60, 35.60, 139.88, 35.82]});
+    let of = |edge: f64| -> Result<Value> {
+        let held = p.root.join("data/baked/grid/set.json");
+        fs::create_dir_all(held.parent().unwrap())?;
+        let set = json!({"mode": "grid", "size_m": edge, "unit_m": 0.1});
+        fs::write(held, set.to_string())?;
+        p.post("world/grid", view.clone())
+    };
+    for (edge, folder) in [(1000.0, "data/baked/world-4000m"), (4000.0, "data/baked")] {
+        let answer = of(edge)?;
+        assert_eq!(answer["size_m"], 4000.0);
+        assert_eq!(answer["baked_dir"], folder);
+        assert!(answer["cells"].as_array().is_some_and(|c| !c.is_empty()));
+    }
+    of(1000.0)?;
+    let mut named = view.clone();
+    named["baked_dir"] = json!("data/baked");
+    let refused = p.call("world/grid", Some(named), "POST", 400)?;
+    assert_eq!(refused["code"], "grid_differs", "{refused}");
     Ok(())
 }
 

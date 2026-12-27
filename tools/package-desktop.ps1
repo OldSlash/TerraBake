@@ -48,7 +48,7 @@ $manifestOut = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFrom
 [IO.File]::WriteAllText($manifestOut, ($manifest | ConvertTo-Json -Depth 30) + [Environment]::NewLine)
 foreach ($asset in "world.js", "regions.js", "world-land.bin", "panel.css", "mark.svg",
         "basemap.js", "map-worker.js", "map-layer.js", "map-raster.js", "map-tiles.js",
-        "tile-service.js", "vector-tile.js", "vendor/three/three.module.js") {
+        "tile-service.js", "vector-tile.js", "towns.js", "vendor/three/three.module.js") {
     if (!(Test-Path -LiteralPath "$app/viewer/$asset")) { throw "Missing viewer asset: $asset" }
 }
 # The words of every language the viewer offers.

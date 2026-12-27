@@ -241,6 +241,13 @@
   "point.two_longitudes": "Beide Zahlen tragen den Buchstaben E oder W; eine ist die Breite (N oder S), die andere die Länge (E oder W).",
   "point.order": "{given} ist keine Breite: In einem Paar steht die Breite zuerst, wie Kartenseiten sie kopieren (Breite, Länge); gib die Länge an zweiter Stelle ein.",
 
+  "towns.find": "Ort suchen",
+  "towns.found": "Gefundene Orte: {count}",
+  "towns.searching": "Suche läuft…",
+  "towns.none": "Kein Ort beginnt mit „{text}“. Klicke auf die Karte oder gib Koordinaten oder einen Kartenlink ein.",
+  "towns.missing": "Die Ortsliste ist noch nicht auf diesem Computer. Sie wird einmal von GeoNames heruntergeladen, etwa 14 MB.",
+  "towns.fetch": "Ortsliste herunterladen",
+
   "area.new": "Ein neues Gebiet",
   "area.new.choice": "— ein neues Gebiet —",
   "area.new.name": "Neues Gebiet",

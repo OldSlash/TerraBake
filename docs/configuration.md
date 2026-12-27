@@ -121,6 +121,9 @@
   `{file}`), `[requests]` (timeout) and `[scales.50m]` and `[scales.10m]`, each naming the
   file of the kinds land, lakes, rivers, borders and places. Every key is required, an
   unknown key or scale stops the command before any network access, naming it.
+- `towns.toml`: `[source]` (name, licence, address template with `{file}`), `[files]` (the archive of the
+  towns, the file of the regions' names) and `[requests]` (timeout). Every key is required, an unknown key
+  stops `terrabake fetch-towns` before any network access.
 - `world.toml` (`terrabake world plan`, another file with `--world`; the plan keeps it for
   `world run`): `[tiles]`
   (the grid's tile edge), `[cells]` (cell edge in degrees, coast margin), `[land]` (the
