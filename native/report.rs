@@ -262,6 +262,16 @@ impl Chunk {
     pub fn whole(&mut self, layer: i8, id: &str, w: Whole) {
         self.wholes.push((layer, key(id), w));
     }
+    /// Add what a later run of rows, lines or polygons gave of single features; the figures of
+    /// the whole chunk stay.
+    pub fn append(&mut self, run: Self) {
+        self.events.extend(run.events);
+        self.input_areas.extend(run.input_areas);
+        self.segments.extend(run.segments);
+        self.labels.extend(run.labels);
+        self.wholes.extend(run.wholes);
+        self.network_segments += run.network_segments;
+    }
 }
 
 /// The sum of floats as Python's `math.fsum` gives it: exact, rounded once.
@@ -516,7 +526,7 @@ pub struct Set {
     infrastructure_types: BTreeSet<Box<str>>,
     records: Vec<Value>,
     estimate: estimate::Bake,
-    /// How many chunks the bake takes at once.
+    /// The threads inside a chunk.
     pub workers: usize,
     /// The largest distance in units by which a building, and an infrastructure feature
     /// when the bake has that layer, reaches past its tile.

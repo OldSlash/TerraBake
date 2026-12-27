@@ -79,6 +79,7 @@ mod settings;
 mod terrain;
 mod verify;
 mod web;
+mod workers;
 #[cfg(not(target_arch = "wasm32"))]
 mod world;
 use clap::{CommandFactory, FromArgMatches, Parser, error::ErrorKind, parser::ValueSource};
@@ -163,8 +164,10 @@ pub struct Args {
     ids: bool,
     #[arg(long, value_delimiter = ',')]
     layers: Vec<String>,
-    /// Worker limit (1..64). Defaults to `[run] workers` of the bake settings for the bakes of
-    /// bake and world run, to 4 for publish and to 1 otherwise.
+    /// Threads of the command (1..64), of a bake those that share the work inside a chunk.
+    /// Defaults to `[run] workers` of the bake settings for the bakes of bake and world run, to
+    /// 6 for bake-terrain (the last two at most one per processor), to 4 for publish and to 1
+    /// otherwise.
     #[arg(long)]
     workers: Option<usize>,
     #[arg(long)]
@@ -457,8 +460,11 @@ impl Args {
     }
     /// The threads of a command but for its city bakes, which take `bake_workers`.
     fn threads(&self) -> usize {
-        let default = if self.command == "publish" { 4 } else { 1 };
-        self.workers.unwrap_or(default)
+        self.workers.unwrap_or(match self.command.as_str() {
+            "publish" => 4,
+            "bake-terrain" => at_most_processors(TERRAIN_WORKERS),
+            _ => 1,
+        })
     }
     fn layers(&self, s: &settings::Bake) -> Result<Vec<i8>> {
         let infra = !s.infrastructure.types.is_empty();
@@ -485,17 +491,21 @@ impl Args {
 fn workers_in_range(n: usize) -> bool {
     (1..=64).contains(&n)
 }
-/// How many chunks a bake takes at once: the flag as given, else `[run] workers` of the
-/// settings, at most one per processor the system reports. The browser build has one thread:
-/// more chunks would take more memory and no less time.
+/// The workers of a terrain bake without `--workers`: as many as keep its peak memory within
+/// 120 % of what one worker with a chunk's points in memory took (`docs/terrain.md`).
+const TERRAIN_WORKERS: usize = 6;
+/// `n` workers, but no more than the processors the system reports, and one in the browser
+/// build, which has one thread.
+fn at_most_processors(n: usize) -> usize {
+    if cfg!(target_arch = "wasm32") {
+        return 1;
+    }
+    std::thread::available_parallelism().map_or(n, |have| n.min(have.get()))
+}
+/// The threads that share the work inside a chunk of a city bake: the flag as given, else
+/// `[run] workers` of the settings, at most one per processor the system reports.
 fn bake_workers(flag: Option<usize>, s: &settings::Bake) -> usize {
-    flag.unwrap_or_else(|| {
-        if cfg!(target_arch = "wasm32") {
-            return 1;
-        }
-        let set = s.run.workers;
-        std::thread::available_parallelism().map_or(set, |n| set.min(n.get()))
-    })
+    flag.unwrap_or_else(|| at_most_processors(s.run.workers))
 }
 /// `n` threads for one step's work.
 #[cfg(not(target_arch = "wasm32"))]

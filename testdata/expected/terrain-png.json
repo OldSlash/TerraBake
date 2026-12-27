@@ -210,8 +210,8 @@
             0
           ],
           "estimate": {
-            "memory_bytes": 29612400,
-            "seconds": 0.5
+            "memory_bytes": 23086000,
+            "seconds": 0.4
           },
           "network": {
             "segments": {
@@ -286,15 +286,15 @@
       ],
       "estimate": {
         "chunk": 8,
-        "chunk_bytes": 29612400.0,
+        "chunk_bytes": 23086000.0,
         "chunks": 1,
         "distortion_cm_per_km": 0.000012318413951973608,
         "farthest_m": 100.0,
         "key": "tiny-tokyo",
         "km2": 0.018,
         "margin_m": 3000.0,
-        "peak_bytes": 149612400.0,
-        "seconds": 0.467808,
+        "peak_bytes": 169086000.0,
+        "seconds": 0.379992,
         "size_m": 100.0,
         "source": "the size warning",
         "tiles": 4,

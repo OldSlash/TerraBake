@@ -373,7 +373,7 @@ mod tests {
         let own = settings::bake(own)?.run.workers;
         let (f, _) = field("bake.run.workers")?;
         assert_eq!(f["when_left_out"], own);
-        assert_eq!(own, 4);
+        assert_eq!(own, 8);
         assert_eq!(
             (&f["may_be_left_out"], &f["in_header"]),
             (&json!(true), &json!(false))

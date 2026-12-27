@@ -227,14 +227,14 @@ percentiles SHALL be taken over the whole set.
 ### Requirement: Estimates against measurements
 
 The report of a set SHALL give the size warning's figures (km², tiles, chunks, workers,
-estimated memory per chunk, peak and time, distortion) beside the measured largest chunk peak
-and total time.
+estimated memory of the largest chunk, peak and time, distortion) beside the measured largest
+chunk peak and total time.
 
 #### Scenario: Estimate checked
 
-- **WHEN** the report of Tokyo's set, baked with 4 workers, is read
-- **THEN** it gives the estimate of about 0.10 GB per chunk, 0.53 GB at the peak and 5 s beside
-  the measured peak and time
+- **WHEN** the report of Tokyo's set, baked with 8 workers, is read
+- **THEN** it gives 8 workers, the memory of one chunk, and the peak and the time the size
+  warning printed, beside the measured peak and time
 
 ### Requirement: Graph figures
 

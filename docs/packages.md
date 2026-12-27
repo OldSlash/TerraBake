@@ -46,7 +46,8 @@ on the GLB export.
     their transverse Mercator, the cut of coordinates into tiles, the tiles of an outline),
     `settings` (the values and checks of `bake.toml`, `terrain.toml` and `fetch.toml`),
     `areas` (area files and their outlines), `notice` (credit lines and notice files),
-    `arrow_writer` (the Parquet writer, on the `parquet` crate's `ArrowWriter`), `planar` (shapes read from WKB and
+    `workers` (a step's work shared among threads, its results and its first error in the order
+    of the items), `arrow_writer` (the Parquet writer, on the `parquet` crate's `ArrowWriter`), `planar` (shapes read from WKB and
     GeoJSON, their validity, repair, and the overlays: in integers on the unit grid, in
     floating point elsewhere);
   - fetch and inspection: `acquire` (the Overture catalogue, the choice of source files by
@@ -61,7 +62,7 @@ on the GLB export.
     polygons repaired and merged), `network` (spans, heights of road and rail vertices, the
     road graph), `lines` (lines cut at tile borders, line pieces, ground anchors and seams),
     `extras` (the optional fields joined to the written rows), `pipeline` (the bake of an
-    area by chunks: the partial folder, the tiles' headers, `set.json`, the strip folders),
+    area chunk after chunk: the partial folder, the tiles' headers, `set.json`, the strip folders),
     `estimate` (the size warning: the memory and the time of a bake by its chunks and
     workers), `verify` (the check of the written tiles at a chosen depth, for a bake and a
     publication), `report` (the figures of a set and its report);
@@ -122,9 +123,9 @@ on the GLB export.
     shared by every area of a strip and nothing lists which area a tile belongs to. `--verify`
     (default `full`) is the depth of the check of the written tiles
     ([interim-release.md](interim-release.md)). With
-    `--trace-memory` the report also gives the process's peak working set. Up to N chunks
-    are baked at once ([bake.md](bake.md)), N being `--workers`, else `[run] workers` of the
-    settings, else 4, the last two at most one per processor; no file but the report's run
+    `--trace-memory` the report also gives the process's peak working set. One chunk is
+    baked at a time, its work shared among N threads ([bake.md](bake.md)), N being `--workers`, else
+    `[run] workers` of the settings, else 8, the last two at most one per processor; no file but the report's run
     figures depends on N. The size warning goes to standard error first
     ([reports.md](reports.md)).
   - `terrabake join <area>... | --all [--ids] [--settings bake.toml] [--terrain-settings
@@ -172,8 +173,8 @@ on the GLB export.
     ([terrain.md](terrain.md)).
   - `terrabake bake-terrain <area>... | --all [--settings terrain.toml] [--bake-settings
     bake.toml] [--workers N] [--baked-dir DIR] [--areas-dir DIR] [--data-dir DIR]`: the
-    area's terrain tiles beside its city tiles, their elevation tiles read on `--workers`
-    threads (default 1), with the terrain notice and report and the terrain part of `set.json`; with `[output] join` also the joined
+    area's terrain tiles beside its city tiles, sampled, encoded and written on `--workers`
+    threads (default 6, at most one per processor), with the terrain notice and report and the terrain part of `set.json`; with `[output] join` also the joined
     terrain file ([terrain.md](terrain.md)). `terrabake join` joins an area's terrain tiles
     too when its `set.json` has a terrain part (`--terrain-settings terrain.toml` for the
     joined file's blocks).

@@ -5,6 +5,16 @@ use settings::Mode;
 pub type P = [f64; 2];
 pub type Q = [i32; 2];
 pub type Tiles = BTreeMap<Q, Vec<Row>>;
+/// The same tiles without rows.
+pub fn empty(tiles: &Tiles) -> Tiles {
+    tiles.keys().map(|&t| (t, vec![])).collect()
+}
+/// Add rows of the same tiles after those a set holds.
+pub fn append(tiles: &mut Tiles, more: Tiles) {
+    for (t, mut rows) in more {
+        tiles.entry(t).or_default().append(&mut rows);
+    }
+}
 
 /// |x| and |y| below this keep every product of the cut in 64 bits.
 pub const COORDINATE_LIMIT: i64 = 1 << 29;

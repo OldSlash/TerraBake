@@ -144,8 +144,20 @@ name the sources and write the tiles. The crates
   only part of such a tile the coarse part is not named). The warning never stops the bake
   and changes no file but the report.
 - **Chunks** (`chunks` of `native/pipeline.rs`): the tiles go in the city bake's chunks
-  (`[tiles] chunk`, 8 × 8 by default), and in each chunk tile by tile, every grid point of
-  a tile's square sampled on its own (`Fetch::sample`).
+  (`[tiles] chunk`, 8 × 8 by default), one after the other, every grid point of a tile's
+  square sampled on its own (`Reader::sample` of `native/terrain/sources.rs`).
+- **Workers** (`TileWork` of `native/terrain/bake.rs`): `--workers` threads, 6 without the
+  flag and at most one per processor, share the tiles of a chunk. First the anchor cells of
+  all its tiles are sampled, and those the fetch does not cover answered from the strip's
+  tiles one after another in the order of the tiles, for the sources they add are listed in
+  that order; then each worker takes a tile at a time, samples it, encodes it with these
+  answers and writes it. A worker holds one tile's points and one compressor. The results are
+  joined in the order of the tiles, so that no byte of a tile, a notice or `set.json` and no
+  figure of the report but its times and its memory depends on the workers, and a stop names
+  the same elevation tile. Six and not more, for each adds a compressor and the tiles it is
+  reading. Measured on this machine, 10 × 10 km at 5 m, median of three: Bangkok 57 MB and
+  2.1 s with six workers against 25 MB and 9.0 s with one (one run), Tokyo 83 MB and 2.7 s
+  against 50 MB and 13.1 s.
 - **Sampling** (`native/terrain/sample.rs`): a point goes back to longitude and
   latitude by the inverse transverse Mercator of the system, then to global Web Mercator
   pixels at a level's zoom by gx = (λ + 180) / 360 · 2^z · size − ½ and
@@ -155,8 +167,9 @@ name the sources and write the tiles. The crates
   level covers gets height 0 and source 0. Heights are rounded to the unit
   (`[grid] height_unit_m`, 0.1 m), halves away from zero. Per level only the elevation tiles
   the points read are decoded, when a point first reads them, and the last 32 decoded are
-  kept, across chunks (`Level`, `Level::needed`), so the elevation tiles held at once do not
-  grow with the area. A tile the fetch neither stored nor
+  kept, across chunks, in one store for all workers (`Store`), so the elevation tiles held at
+  once grow neither with the area nor with the workers but for the few a worker is reading
+  (`Near`). A tile that several workers ask for at once is decoded once. A tile the fetch neither stored nor
   recorded as absent stops the bake before any write (`NotCovered`), naming the level, the
   first such tile in (x, y) order among those the chunk's open points read, and
   `terrabake fetch-terrain <area> --force`, at a level the fetch asks over its whole region:
@@ -164,7 +177,7 @@ name the sources and write the tiles. The crates
   asks only under and beside an absent tile, such a tile holds no data and the next level
   answers the point. The native baker applies the same levels (`strict` levels of
   `native/terrain/sample.rs`).
-- **Anchor points** (`Fetch::cell`): per chunk the four grid points of every
+- **Anchor points** (`Reader::cell`): per chunk the four grid points of every
   anchor of its city tiles are sampled once, from their whole indices, as grid points are
   (the same function of the same point, so an anchor's points equal those of the terrain
   tile holding them), and written into the terrain tile beside the city tile in the order
@@ -255,7 +268,9 @@ name the sources and write the tiles. The crates
   and held at most at once, bytes of the tiles, borders compared, step times, settings) is
   in the set folder in point mode and in the strip folder in grid mode; in grid mode its
   point counts cover the area's own tiles. A point is counted once by the first present
-  tile holding it, taking tiles by i, then j, highest first.
+  tile holding it, taking tiles by i, then j, highest first. The points per level and the elevation
+  tiles decoded are counted chunk by chunk over the chunk's rectangle: tile by tile, and the
+  points of the rectangle that no tile holds sampled for these figures alone (`Counts`).
 - **Grid**: the terrain tiles of every strip are shared by every area baked into them, and
   one `terrain.NOTICE.txt` in `data/baked/grid/` serves them all. It lists every source of
   the terrain part of the grid's `set.json` with its licence, credit, kind and datum, the

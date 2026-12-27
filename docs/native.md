@@ -465,10 +465,12 @@ Before cutting, a coordinate at or beyond 2^29 units from the system's origin
 stops the bake, and no tile is written. The class
 codes have one table, `native/classes.json`.
 
-A bake keeps as many chunks in memory as it has workers: `[run] workers` of `bake.toml`, 4
-as shipped, or `--workers` ([bake.md](bake.md)). Completed chunks are encoded immediately. The seam pass retains elevated line
+A bake keeps one chunk in memory, whatever its workers: these, `[run] workers` of `bake.toml`, 8
+as shipped, or `--workers`, share the work inside the chunk ([bake.md](bake.md)), and a chunk is
+encoded before the next one is read. The seam pass retains elevated line
 pieces and updates metadata without re-encoding the data pages. Elevation
-decoding retains up to 32 raster tiles per level and evicts the oldest first.
+decoding retains up to 32 raster tiles per level, in one store for all workers of a terrain bake, and
+evicts the oldest first.
 City join assembles decoded rows in memory. Terrain join reads every tile's
 header first (its sources and anchors), then builds the joined raster one row
 of blocks at a time from the tiles that touch it, five bytes per point of that

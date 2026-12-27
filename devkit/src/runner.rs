@@ -1,13 +1,15 @@
 //! The runner of the bake cases: write a case's inputs into a folder of its own, serve its
 //! elevation tiles, run its steps with the native baker in this process with one worker, check
 //! `baked/` against the expected outputs, then run the steps again with four workers into
-//! `baked4/` and find the same files. Both give the workers as a flag to the steps that take
+//! `baked4/` and find the same files and the same reports but for the run's own figures. Both give the workers as a flag to the steps that take
 //! it, so that no report depends on the machine's processors.
 use crate::{
     case::{Case, native},
     cases::{Def, Replay, Step, fill},
     edits, expected,
+    files::hashes,
     server::Server,
+    tools::compare::without_run_figures,
 };
 use anyhow::{Context, Result, bail};
 use std::{fs, path::Path};
@@ -83,6 +85,19 @@ pub fn run(def: &Def) -> Result<Case> {
     }
     if let Some(p) = expected::same_files(&root.join("baked"), &root.join("baked4"))? {
         bail!("case {}: four workers wrote another {p} than one", def.name);
+    }
+    // the reports as well, but for the run's own figures
+    let read = |folder: &str, file: &str| -> Result<serde_json::Value> {
+        let report = fs::read(root.join(folder).join(file))?;
+        Ok(without_run_figures(&serde_json::from_slice(&report)?))
+    };
+    for file in hashes(&root.join("baked"))?.keys() {
+        if expected::is_report(file) && read("baked", file)? != read("baked4", file)? {
+            bail!(
+                "case {}: four workers gave another {file} than one",
+                def.name
+            );
+        }
     }
     Ok(case)
 }

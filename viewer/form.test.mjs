@@ -28,16 +28,16 @@ test('an untouched form asks for no change at all', () => {
   assert.deepEqual(form.request(), { preset: null, changes: {}, unset: [], options: {} })
 })
 
-test('the workers of a bake: 4 from the settings, the option empty until it is given', () => {
+test('the workers of a bake: 8 from the settings, the option empty until it is given', () => {
   const form = model()
-  assert.equal(form.view('bake.run.workers').value, 4)
+  assert.equal(form.view('bake.run.workers').value, 8)
   assert.deepEqual(form.optionView('bake', 'workers'), { value: null, source: 'shipped', mark: null })
   form.set('bake.run.workers', 2)
   form.setOption('bake', 'workers', 1)
   assert.deepEqual(form.request(), { preset: null, changes: { 'bake.run.workers': 2 }, unset: [], options: { bake: { workers: 1 } } })
   form.resetOption('bake', 'workers')
   form.leaveOut('bake.run.workers')
-  assert.equal(form.view('bake.run.workers').value, 4)
+  assert.equal(form.view('bake.run.workers').value, 8)
   assert.deepEqual(form.request(), { preset: null, changes: {}, unset: ['bake.run.workers'], options: {} })
 })
 
@@ -280,7 +280,7 @@ test('what the server tells by codes and figures is worded here', () => {
 })
 
 test('the size warning holds the numbers of the line the commands print', () => {
-  // "4 workers; the bake takes about 0.53 GB of memory at its peak and about 5 s, ... distortion 0.03 cm per km at 5.0 km ..."
+  // of a line such as "4 workers; the bake takes about 0.53 GB of memory at its peak and about 5 s, ... distortion 0.03 cm per km at 5.0 km ..."
   const tokyo = expectedText({ workers: 4, peak_bytes: 526.4e6, seconds: 4.8, distortion_cm_per_km: 0.0308, farthest_m: 5000, half_unit_cm: 5 })
   assert.match(tokyo[0], /0\.53 GB.* 5 s.*4 workers/)
   assert.match(tokyo[1], /0\.03 cm per km at 5\.0 km from the central meridian\.$/)

@@ -51,18 +51,31 @@ tiles cut and place features in [tiles.md](tiles.md).
   100 km² of network, as four chunks counted from the origin 256 km²). The baking order of
   the chunks: strips from west to east, rows of chunks from south to north, each row from
   west to east.
-- **Chunks in parallel**: the chunks are taken N at a time in baking order, each read and
-  transformed on a thread of its own; their results are taken in baking order, and their
-  tiles encoded in parallel and written, so the report, `set.json` and notice are those of
-  one bake. A failure in a chunk stops the bake, names the chunk and leaves the set as it
-  was. No file but the report's run figures depends on N.
+- **One chunk at a time** (`write_grid` of `native/pipeline.rs`): the chunks are taken in
+  baking order, each read, transformed, encoded and written before the next one is read, so
+  the rows and the network of two chunks are never held at once. A failure in a chunk stops
+  the bake, names the chunk by its first and last tile and leaves the set as it was.
+- **The work inside a chunk is shared** among N workers, the threads of one pool. Every part
+  gives its results in the order of its items, and of several items that fail the first one's
+  error (`in_order` of `native/workers.rs`), so no file but the report's run figures depends
+  on N, nor does a message:
+  - the rows (`Chunk::batch` of `native/raw.rs`): a batch is read in runs of 128 rows, each
+    into tiles, polygons, segments and figures of its own, joined in the order of the rows.
+    The next batch is decoded meanwhile; no more than two batches are held;
+  - the network (`bake` of `native/network.rs`): the lower and the upper bounds of a pass side
+    by side, the search for the edges near a deck, the heights of each line, and the finishing and
+    cutting of the lines in runs of 256. What joins the lines, settles the crossings and sets
+    the nodes reads what the step before it wrote and stays on one thread;
+  - the polygons (`Areas::finish` of `native/geometry.rs`), merged tile by tile and layer by
+    layer;
+  - the order of the rows of each tile, and the encoding of the tiles, beside which the
+    chunk's figures are taken.
 - **The workers N** (`bake_workers` of `native/lib.rs`): `--workers`, 1 to 64, taken as
-  given; without the flag `[run] workers` of the bake settings, and 4 when the settings leave
+  given; without the flag `[run] workers` of the bake settings, and 8 when the settings leave
   it out, either of them at most the number of processors the system reports. The bakes of a
-  world run take theirs the same way, from the plan's settings ([world.md](world.md)). Each
-  chunk in work holds its memory, so the process holds N chunks over what it needs without
-  them; the size warning gives the peak and the time to expect, and `[run] workers = 1` or
-  `--workers 1` takes the least memory.
+  world run take theirs the same way, from the plan's settings ([world.md](world.md)). A
+  worker adds what it works on and a compressor, not a chunk; the size warning gives the peak
+  and the time to expect.
 - **Memory figures**: the report gives the process's memory as the operating system counts
   it, under `memory` for each chunk and for the set: `process_resident`,
   `process_peak_resident`, `process_peak_private` and `arrow_pool_peak`, always null

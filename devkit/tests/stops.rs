@@ -145,7 +145,7 @@ fn large_text() -> Result<()> {
     assert_eq!(
         e,
         format!(
-            "large: @/data/raw/large/{RELEASE}/building.parquet: column class has the type LargeUtf8, which the bake does not read"
+            "large: chunk of the tiles [-2, -2] to [1, 1]: @/data/raw/large/{RELEASE}/building.parquet: column class has the type LargeUtf8, which the bake does not read"
         )
     );
     nothing_written(&c.path("baked"))
@@ -182,7 +182,7 @@ fn coordinate_range() -> Result<()> {
     assert_eq!(
         e,
         format!(
-            "far: @/data/raw/far/{RELEASE}/building.parquet feature b-far: coordinates must lie within +-536870912 units to be cut"
+            "far: chunk of the tiles [0, 5207] to [0, 5207]: @/data/raw/far/{RELEASE}/building.parquet feature b-far: coordinates must lie within +-536870912 units to be cut"
         )
     );
     nothing_written(&c.path("baked"))
@@ -559,6 +559,89 @@ fn terrain() -> Result<()> {
         "tiny-tokyo: fetch @/data/raw/tiny-tokyo/terrain first: The system cannot find the path specified. (os error 3)"
     );
     assert_eq!(hashes(&c.path("baked"))?, before);
+    Ok(())
+}
+
+/// The bake of the terrain at step `n` of a case, with one worker and with six, each into a
+/// copy of the folder it bakes into: what each says when it stops, and the two folders.
+fn one_and_six(c: &Case, def: &cases::Def, n: usize) -> Result<[(Option<String>, PathBuf); 2]> {
+    let baked = c.s("baked");
+    let copy = |workers: &str| -> Result<(Option<String>, PathBuf)> {
+        let to = c.path(&format!("baked-{workers}"));
+        for file in hashes(&c.path("baked"))?.keys() {
+            let new = to.join(file);
+            fs::create_dir_all(new.parent().unwrap())?;
+            fs::copy(c.path("baked").join(file), new)?;
+        }
+        let mut args = filled(c, def, n);
+        for a in &mut args {
+            *a = a.replace("\\", "/").replace(
+                &baked.replace('\\', "/"),
+                &to.to_string_lossy().replace('\\', "/"),
+            );
+        }
+        args.extend(s(&["--workers", workers]));
+        let said = terrabake_devkit::case::native(&args).err();
+        Ok((said.map(|e| e.to_string()), to))
+    };
+    Ok([copy("1")?, copy("6")?])
+}
+
+/// Terrain baked with one and with six workers: the same tiles and the same report, also in a
+/// strip whose anchors take their points and sources from another area's terrain.
+#[test]
+fn terrain_with_one_and_six_workers() -> Result<()> {
+    for name in [
+        "terrain-webp",
+        "terrain-edge",
+        "terrain-grid",
+        "terrain-anchors-far-tokyo",
+        "terrain-anchors-tiny-tokyo",
+    ] {
+        let def = cases::named(name)?;
+        let bakes = |s: &cases::Step| matches!(s, cases::Step::Run(a) if a[0] == "bake-terrain");
+        let n = def.steps.iter().rposition(bakes).unwrap();
+        let (c, _server, def) = steps(name, n)?;
+        let [(one, a), (six, b)] = one_and_six(&c, &def, n)?;
+        assert_eq!((one, six), (None, None), "{name}");
+        let found = terrabake_devkit::tools::compare::compare(&a, &b)?;
+        assert_eq!(found, Vec::<String>::new(), "{name}");
+    }
+    Ok(())
+}
+
+/// Elevation tiles the fetch did not ask for: one and six workers name the same one and leave
+/// the set as it was.
+#[test]
+fn elevation_tile_not_fetched() -> Result<()> {
+    let (c, _server, def) = steps("terrain-png", 4)?;
+    let before = hashes(&c.path("baked"))?;
+    let manifest = hashes(&c.path("data"))?
+        .into_keys()
+        .find(|f| f.contains("/terrain/") && f.ends_with("manifest.json"))
+        .unwrap();
+    let manifest = c.path("data").join(manifest);
+    let mut m: Value = serde_json::from_str(&fs::read_to_string(&manifest)?)?;
+    let finest = |t: &Value| t["zoom"] == 17;
+    let mut taken = 0;
+    for list in ["tiles", "absent"] {
+        if let Some(tiles) = m[list].as_array_mut() {
+            let all = tiles.len();
+            tiles.retain(|t| !finest(t) || t["x"].as_i64().unwrap() % 2 == 0);
+            taken += all - tiles.len();
+        }
+    }
+    assert!(taken > 0);
+    fs::write(&manifest, serde_json::to_vec(&m)?)?;
+    let [(one, a), (six, b)] = one_and_six(&c, &def, 4)?;
+    let one = one.unwrap();
+    assert!(
+        one.contains("which the fetch did not ask for); run `terrabake fetch-terrain"),
+        "{one}"
+    );
+    assert_eq!(Some(one), six);
+    assert_eq!(hashes(&a)?, before);
+    assert_eq!(hashes(&b)?, before);
     Ok(())
 }
 

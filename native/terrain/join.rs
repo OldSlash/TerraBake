@@ -318,7 +318,7 @@ fn joined_index(sources: &mut Vec<Value>, entry: &Value) -> Result<i8> {
 
 /// The terrain bake's own sampling of anchor cells no terrain tile holds, for its join.
 pub(crate) struct Sampler<'a> {
-    pub(super) fetch: &'a mut Fetch,
+    pub(super) fetch: &'a Fetch,
     pub(super) held: Option<Held>,
     pub(super) grid: &'a Grid,
     pub(super) cell: f64,
@@ -329,7 +329,11 @@ impl Sampler<'_> {
     /// else from the strip's terrain tile that holds them, else as not baked.
     fn points(&mut self, c: Q, sources: &mut Vec<Value>) -> Result<[Sample; 4]> {
         let mut v = [(0, -1); 4];
-        if let Some(found) = self.fetch.cell(self.grid, c, self.cell, self.unit)? {
+        let found = self
+            .fetch
+            .reader()
+            .cell(self.grid, c, self.cell, self.unit)?;
+        if let Some(found) = found.points {
             for (z, (height, src)) in v.iter_mut().zip(found) {
                 *z = (
                     height,

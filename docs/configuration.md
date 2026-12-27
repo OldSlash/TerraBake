@@ -44,7 +44,7 @@
   false; it matters only with `join = true`, since without the join the tiles are the
   bake's only output); with `join`, `[format] block_m` must be a whole number of tile
   edges. Both tables may be left out. `[run]`, which may be left out too: `workers` (how many
-  chunks a bake takes at once, 1 to 64, default 4; at most one per processor is taken from
+  threads share the work inside a chunk, 1 to 64, default 8; at most one per processor is taken from
   here, and `--workers` goes before it, [bake.md](bake.md)). It goes into no file: the report
   gives the workers a bake took, and another number never makes a tile count as baked with
   other settings. The margin, the chunk size and the output choice go into

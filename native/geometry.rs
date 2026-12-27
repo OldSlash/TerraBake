@@ -473,6 +473,14 @@ impl Areas {
         }
         Ok(whole)
     }
+    /// Add the pieces of a later run of rows.
+    pub fn append(&mut self, run: Self) {
+        for (at, mut pieces) in run.0 {
+            self.0.entry(at).or_default().append(&mut pieces);
+        }
+    }
+    /// Merge the pieces by tile, layer and kind into the rows of the tiles. No tile and layer
+    /// touches another, so the workers share them.
     pub fn finish(
         self,
         tiles: &mut Tiles,
@@ -480,134 +488,159 @@ impl Areas {
         tolerance: &settings::Tolerance,
         stats: &mut report::Chunk,
     ) -> Result<()> {
-        // the polygon figures of one tile and layer, counted when the layer has a polygon
-        // in the tile
-        let mut here: Option<((Q, i8), report::PolygonTiles, bool)> = None;
-        let settle = |here: &mut Option<((Q, i8), report::PolygonTiles, bool)>,
-                      stats: &mut report::Chunk| {
-            if let Some(((_, layer), found, emitted)) = here.take()
-                && emitted
-            {
-                let total = &mut stats.polygon_tiles[layer as usize];
-                total.into_merge += found.into_merge;
-                total.fallbacks += found.fallbacks;
-                total.dropped += found.dropped;
-                total.unmerged += found.unmerged;
-            }
-        };
-        for ((t, layer, kind), mut pieces) in self.0 {
-            if here.as_ref().is_none_or(|h| h.0 != (t, layer)) {
-                settle(&mut here, stats);
-                here = Some(((t, layer), report::PolygonTiles::default(), false));
-            }
-            let (_, counts, emitted) = here.as_mut().unwrap();
-            pieces.sort_by(|a, b| a.3.cmp(&b.3).then_with(|| a.1.cmp(&b.1)));
-            let tol = match layer {
-                3 => tolerance.water,
-                5 => tolerance.green,
-                _ => tolerance.land_use,
-            } / g.unit;
-            let mut shapes = vec![];
-            let mut ids = vec![];
-            let mut points = vec![];
-            // Union a feature's own clipped parts before merging by kind.
-            let mut pieces = pieces.into_iter().peekable();
-            while let Some((p, id, src, rank)) = pieces.next() {
-                let mut polygons = vec![p];
-                while pieces.peek().is_some_and(|v| v.1 == id && v.3 == rank) {
-                    polygons.push(pieces.next().unwrap().0);
-                }
-                let shape = if polygons.len() == 1 {
-                    polygons.pop().unwrap()
-                } else {
-                    union(polygons.into_iter().flatten().collect())
-                };
-                for part in &shape {
-                    let part = planar::ipolygon(part);
-                    let at = part
-                        .interior_point()
-                        .unwrap_or_else(|| planar::Point(part.exterior().0[0]));
-                    points.push((at, ids.len(), part));
-                }
-                ids.push((id, src));
-                shapes.push(shape);
-            }
-            let mut separate = false;
-            let merged = if shapes.len() == 1 {
-                shapes.pop().unwrap()
-            } else {
-                let all: Vec<IPoly> = shapes.into_iter().flatten().collect();
-                let o = t.map(|i| i * g.n);
-                let v = union(all.clone());
-                if runs(&all, o, g.n) == runs(&v, o, g.n) {
-                    v
-                } else {
-                    separate = true;
-                    all
-                }
-            };
-            counts.unmerged += u64::from(separate);
-            for (idx, p) in merged.iter().enumerate() {
-                if planar::twice_iarea_of(std::slice::from_ref(p)) <= 0 {
-                    continue;
-                }
-                let p = planar::ipolygon(p);
-                let mut owners = BTreeSet::new();
-                if separate {
-                    owners.insert(points[idx].1);
-                } else {
-                    for (pt, j, _) in &points {
-                        if points.len() == 1 || p.intersects(pt) {
-                            owners.insert(*j);
-                        }
-                    }
-                    if owners.is_empty() {
-                        let mut nearest = (f64::INFINITY, 0);
-                        for (_, j, part) in &points {
-                            let d = Euclidean.distance(&p, part);
-                            if d < nearest.0 {
-                                nearest = (d, *j);
-                            }
-                        }
-                        owners.insert(nearest.1);
-                    }
-                }
-                let standing = *owners.iter().min_by_key(|&&j| &ids[j].0).unwrap();
-                let id = ids[standing].0.clone();
-                let (named, no_first_dataset) = &ids[standing].1;
-                let mut sources = named.to_vec();
-                for &j in &owners {
-                    for d in &*ids[j].1.0 {
-                        if !sources.contains(d) {
-                            sources.push(d.clone());
-                        }
-                    }
-                }
-                let (parts, fell_back) =
-                    rings_fallback(&p, 1., tol, Some((t.map(|i| i * g.n), g.n)));
-                if parts.is_empty() {
-                    counts.dropped += 1;
-                } else {
-                    counts.fallbacks += u64::from(fell_back);
-                    counts.into_merge += owners.len() as u64;
-                    *emitted = true;
-                    for j in owners {
-                        stats.input(layer, &ids[j].0, "", 0);
-                    }
-                    tiles.get_mut(&t).unwrap().push(Row {
-                        layer,
-                        kind,
-                        id,
-                        sources: sources.into(),
-                        no_first_dataset: *no_first_dataset,
-                        parts,
-                        ..Row::default()
-                    });
-                }
+        /// A tile and layer with its pieces by kind.
+        type Group = ((Q, i8), Vec<(i16, Vec<Piece>)>);
+        let mut groups: Vec<Group> = vec![];
+        for ((t, layer, kind), pieces) in self.0 {
+            match groups.last_mut() {
+                Some((at, kinds)) if *at == (t, layer) => kinds.push((kind, pieces)),
+                _ => groups.push(((t, layer), vec![(kind, pieces)])),
             }
         }
-        settle(&mut here, stats);
+        let merged = workers::in_order(groups, |(at, kinds)| {
+            let mut out = Merged::default();
+            for (kind, pieces) in kinds {
+                out.kind(at, kind, pieces, g, tolerance);
+            }
+            Ok((at, out))
+        })?;
+        for ((t, layer), out) in merged {
+            // the polygon figures of a tile and layer count when the layer has a polygon there
+            if !out.rows.is_empty() {
+                let total = &mut stats.polygon_tiles[layer as usize];
+                total.into_merge += out.counts.into_merge;
+                total.fallbacks += out.counts.fallbacks;
+                total.dropped += out.counts.dropped;
+                total.unmerged += out.counts.unmerged;
+            }
+            stats.append(out.stats);
+            tiles
+                .get_mut(&t)
+                .context("polygons of another tile")?
+                .extend(out.rows);
+        }
         Ok(())
+    }
+}
+/// The polygons of one layer in one tile.
+#[derive(Default)]
+struct Merged {
+    rows: Vec<Row>,
+    counts: report::PolygonTiles,
+    stats: report::Chunk,
+}
+impl Merged {
+    /// Merge the pieces of one kind.
+    fn kind(
+        &mut self,
+        (t, layer): (Q, i8),
+        kind: i16,
+        mut pieces: Vec<Piece>,
+        g: &Grid,
+        tolerance: &settings::Tolerance,
+    ) {
+        pieces.sort_by(|a, b| a.3.cmp(&b.3).then_with(|| a.1.cmp(&b.1)));
+        let tol = match layer {
+            3 => tolerance.water,
+            5 => tolerance.green,
+            _ => tolerance.land_use,
+        } / g.unit;
+        let mut shapes = vec![];
+        let mut ids = vec![];
+        let mut points = vec![];
+        // Union a feature's own clipped parts before merging by kind.
+        let mut pieces = pieces.into_iter().peekable();
+        while let Some((p, id, src, rank)) = pieces.next() {
+            let mut polygons = vec![p];
+            while pieces.peek().is_some_and(|v| v.1 == id && v.3 == rank) {
+                polygons.push(pieces.next().unwrap().0);
+            }
+            let shape = if polygons.len() == 1 {
+                polygons.pop().unwrap()
+            } else {
+                union(polygons.into_iter().flatten().collect())
+            };
+            for part in &shape {
+                let part = planar::ipolygon(part);
+                let at = part
+                    .interior_point()
+                    .unwrap_or_else(|| planar::Point(part.exterior().0[0]));
+                points.push((at, ids.len(), part));
+            }
+            ids.push((id, src));
+            shapes.push(shape);
+        }
+        let mut separate = false;
+        let merged = if shapes.len() == 1 {
+            shapes.pop().unwrap()
+        } else {
+            let all: Vec<IPoly> = shapes.into_iter().flatten().collect();
+            let o = t.map(|i| i * g.n);
+            let v = union(all.clone());
+            if runs(&all, o, g.n) == runs(&v, o, g.n) {
+                v
+            } else {
+                separate = true;
+                all
+            }
+        };
+        self.counts.unmerged += u64::from(separate);
+        for (idx, p) in merged.iter().enumerate() {
+            if planar::twice_iarea_of(std::slice::from_ref(p)) <= 0 {
+                continue;
+            }
+            let p = planar::ipolygon(p);
+            let mut owners = BTreeSet::new();
+            if separate {
+                owners.insert(points[idx].1);
+            } else {
+                for (pt, j, _) in &points {
+                    if points.len() == 1 || p.intersects(pt) {
+                        owners.insert(*j);
+                    }
+                }
+                if owners.is_empty() {
+                    let mut nearest = (f64::INFINITY, 0);
+                    for (_, j, part) in &points {
+                        let d = Euclidean.distance(&p, part);
+                        if d < nearest.0 {
+                            nearest = (d, *j);
+                        }
+                    }
+                    owners.insert(nearest.1);
+                }
+            }
+            let standing = *owners.iter().min_by_key(|&&j| &ids[j].0).unwrap();
+            let id = ids[standing].0.clone();
+            let (named, no_first_dataset) = &ids[standing].1;
+            let mut sources = named.to_vec();
+            for &j in &owners {
+                for d in &*ids[j].1.0 {
+                    if !sources.contains(d) {
+                        sources.push(d.clone());
+                    }
+                }
+            }
+            let (parts, fell_back) = rings_fallback(&p, 1., tol, Some((t.map(|i| i * g.n), g.n)));
+            if parts.is_empty() {
+                self.counts.dropped += 1;
+            } else {
+                self.counts.fallbacks += u64::from(fell_back);
+                self.counts.into_merge += owners.len() as u64;
+                for j in owners {
+                    self.stats.input(layer, &ids[j].0, "", 0);
+                }
+                self.rows.push(Row {
+                    layer,
+                    kind,
+                    id,
+                    sources: sources.into(),
+                    no_first_dataset: *no_first_dataset,
+                    parts,
+                    ..Row::default()
+                });
+            }
+        }
     }
 }
 

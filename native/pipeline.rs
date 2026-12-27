@@ -342,7 +342,7 @@ struct AreaBake<'a> {
     verified: f64,
     args: &'a Args,
     config: &'a Bake,
-    /// The chunks taken at once.
+    /// The threads inside a chunk.
     workers: usize,
     extras: extras::Extras,
     settings: Value,
@@ -373,9 +373,9 @@ impl AreaBake<'_> {
             self.layers,
             self.cancel,
         )?;
-        for (&t, rows) in &mut tiles {
-            sort(rows, t.map(|v| v * g.n));
-        }
+        tiles
+            .par_iter_mut()
+            .for_each(|(t, rows)| sort(rows, t.map(|v| v * g.n)));
         Ok((tiles, stats, clock.elapsed().as_secs_f64()))
     }
 
@@ -468,23 +468,20 @@ impl AreaBake<'_> {
         fs::create_dir_all(&path)?;
         let mut chains = lines::SeamRows::new();
         let parts = chunks(ts, s.tiles.chunk);
-        for batch in parts.chunks(self.workers) {
+        // one chunk after the other: the rows and the network of two are never held at once
+        for ts in parts {
             let timer = Instant::now();
-            let mut tiles = Tiles::new();
-            let processed = batch
-                .par_iter()
-                .map(|ts| self.transform(g, ts))
-                .collect::<Result<Vec<_>>>()?;
-            for (mut chunk, stats, elapsed) in processed {
-                result.accounting.chunk(stats, &chunk, g, s, elapsed)?;
-                if graph {
-                    for rows in chunk.values_mut() {
-                        number_nodes(rows)
-                    }
+            let named = || {
+                let [lo, hi] = bounds(ts.iter().copied());
+                format!("chunk of the tiles {lo:?} to {hi:?}")
+            };
+            let (mut tiles, stats, elapsed) = self.transform(g, &ts).with_context(named)?;
+            if graph {
+                for rows in tiles.values_mut() {
+                    number_nodes(rows)
                 }
-                sizes.empty += chunk.values().filter(|r| r.is_empty()).count();
-                tiles.extend(chunk);
             }
+            sizes.empty += tiles.values().filter(|r| r.is_empty()).count();
             result.transform += timer.elapsed().as_secs_f64();
             let timer = Instant::now();
             result.count += tiles.len();
@@ -495,11 +492,14 @@ impl AreaBake<'_> {
                     result.credits.add(r);
                 }
             }
-            let written = tiles
-                .par_iter()
-                .map(|(&t, rows)| self.encode(g, t, rows, &path))
-                .collect::<Result<Vec<_>>>()?;
-            for (t, bytes, other, stats) in written {
+            let all: Vec<_> = tiles.iter().collect();
+            // the figures of the chunk are taken from the rows while these are encoded
+            let (counted, written) = rayon::join(
+                || result.accounting.chunk(stats, &tiles, g, s, elapsed),
+                || workers::in_order(all, |(&t, rows)| self.encode(g, t, rows, &path)),
+            );
+            counted.with_context(named)?;
+            for (t, bytes, other, stats) in written.with_context(named)? {
                 sizes.total += bytes;
                 sizes.side += other;
                 sizes.lengths.insert((g.strip, t), bytes);
@@ -510,7 +510,7 @@ impl AreaBake<'_> {
             }
             result.encoded += timer.elapsed().as_secs_f64();
             #[cfg(target_arch = "wasm32")]
-            batch.iter().for_each(|_| browser::part_done());
+            browser::part_done();
         }
         let timer = Instant::now();
 
