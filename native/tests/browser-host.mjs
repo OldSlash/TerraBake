@@ -1,6 +1,9 @@
 // A host of the browser build for the tests: the files in memory, the network a function of the
 // test, the clock the test's own. docs/browser-bake.md describes what a page has to give; this is
-// that without storage and without speed.
+// that without storage and without speed. This file is also the helper of a module with threads,
+// when it runs as a worker.
+import { writeSync } from 'node:fs'
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads'
 
 const ERRNO = { BADF: 8, EXIST: 20, INVAL: 28, ISDIR: 31, NOENT: 44, NOTDIR: 54, NOTEMPTY: 55 }
 const encoder = new TextEncoder()
@@ -143,7 +146,8 @@ function functions (files, args, page, result) {
       view().setUint32(written, 1, true)
       return 0
     },
-    random_get (at, length) { crypto.getRandomValues(bytes(at, length)); return 0 },
+    // a view of shared memory takes no random bytes itself
+    random_get (at, length) { bytes(at, length).set(crypto.getRandomValues(new Uint8Array(length))); return 0 },
     sched_yield: () => 0,
     proc_exit (code) { throw new Exit(code) },
     fd_prestat_get (fd, at) {
@@ -297,24 +301,124 @@ function functions (files, args, page, result) {
   return { imports: { wasi_snapshot_preview1: wasi, terrabake }, bind (m) { memory = m } }
 }
 
+/** The memory of a module with threads in pages of 64 KB: what it starts with and at most, 4 GB. */
+const PAGES = { initial: 320, maximum: 65536 }
+// the states of a helper, the first of its three numbers; the others are its thread's id and the
+// address the module gives it
+const [STARTING, READY, CALLED] = [0, 1, 2]
+
+/**
+ * The helpers of one command, each with an instance of the module over the shared memory, all
+ * ready before the command starts: the thread that starts one waits and could not make it.
+ */
+async function helpers (module, memory, count, clock) {
+  const all = []
+  await Promise.all(Array.from({ length: count }, () => new Promise((resolve, reject) => {
+    const call = new Int32Array(new SharedArrayBuffer(12))
+    const worker = new Worker(new URL(import.meta.url), { workerData: { module, memory, call, clock } })
+    worker.once('message', resolve)
+    worker.on('error', reject)
+    all.push({ worker, call })
+  })))
+  return {
+    /** Give a waiting helper the thread to run: its id, or a negative number when none waits. */
+    spawn (start) {
+      const id = all.findIndex(h => Atomics.load(h.call, 0) === READY) + 1
+      if (!id) return -1
+      const { call } = all[id - 1]
+      call[1] = id
+      call[2] = start
+      Atomics.store(call, 0, CALLED)
+      Atomics.notify(call, 0)
+      return id
+    },
+    started: () => all.filter(h => Atomics.load(h.call, 0) === CALLED).length,
+    end: () => Promise.all(all.map(h => h.worker.terminate()))
+  }
+}
+
+/** A helper: it only computes, so whatever else it asks of the page is a fault. */
+async function help ({ module, memory, call, clock }) {
+  const view = () => new DataView(memory.buffer)
+  const bytes = (at, length) => new Uint8Array(memory.buffer, at, length)
+  const given = {
+    clock_time_get (_id, _precision, at) {
+      view().setBigUint64(at, BigInt(Math.round((clock + performance.now()) * 1e6)), true)
+      return 0
+    },
+    random_get (at, length) {
+      bytes(at, length).set(crypto.getRandomValues(new Uint8Array(length)))
+      return 0
+    },
+    sched_yield: () => 0,
+    // what a thread that fails says before it stops
+    fd_write (fd, buffers, count, at) {
+      let n = 0
+      for (let i = 0; i < count; i++) {
+        const length = view().getUint32(buffers + 8 * i + 4, true)
+        writeSync(2, bytes(view().getUint32(buffers + 8 * i, true), length).slice())
+        n += length
+      }
+      view().setUint32(at, n, true)
+      return 0
+    }
+  }
+  const imports = { env: { memory } }
+  for (const { module: from, name, kind } of WebAssembly.Module.imports(module)) {
+    if (kind !== 'function') continue
+    imports[from] ??= {}
+    imports[from][name] = given[name] ?? (() => { throw new Error(`a helper called ${name}`) })
+  }
+  const { exports } = await WebAssembly.instantiate(module, imports)
+  Atomics.store(call, 0, READY)
+  parentPort.postMessage('ready')
+  Atomics.wait(call, 0, READY)
+  try {
+    exports.wasi_thread_start(call[1], call[2])
+  } catch (e) {
+    // the command waits for this thread for ever: a page ends it, here the whole run ends
+    writeSync(2, `a helper failed: ${e.stack}\n`)
+    process.kill(process.pid)
+  }
+}
+if (!isMainThread && workerData?.call) await help(workerData)
+
 /**
  * Run one command of the module over `files`. `page` gives `answer({ url, range })`: an object
  * with `status`, `headers` (names in lower case) and `body`, or null for no answer; and `clock`,
- * whose `ms` is the time. The result has the exit code, both outputs, the requests, the progress
- * and the bytes of the module's memory.
+ * whose `ms` is the time; for a module with threads `helpers`, how many wait for a thread (4). The
+ * result has the exit code, both outputs, the requests, the progress, the bytes of the module's
+ * memory and the threads it started.
  */
 export async function run (module, files, args, page = {}) {
   const result = { code: 0, in: '', out: '', err: '', requests: [], progress: [], memory: 0 }
   const given = { answer: () => null, clock: { ms: Date.now() }, ...page }
   const { imports, bind } = functions(files, ['terrabake', ...args], given, result)
+  const shared = WebAssembly.Module.imports(module).find(i => i.kind === 'memory')
+  let threads
+  if (shared) {
+    const memory = new WebAssembly.Memory({ ...PAGES, shared: true })
+    imports.env = { memory }
+    imports.wasi = { 'thread-spawn': start => threads.spawn(start) }
+  }
+  // the first instance over a shared memory gets the place in it that its first thread needs,
+  // so the helpers' come after it
   const instance = await WebAssembly.instantiate(module, imports)
   bind(instance.exports.memory)
+  if (shared) threads = await helpers(module, imports.env.memory, page.helpers ?? 4, given.clock.ms)
   try {
-    instance.exports._start()
-  } catch (e) {
-    if (!(e instanceof Exit)) throw e
-    result.code = e.code
+    try {
+      instance.exports._start()
+    } catch (e) {
+      // a module that fails says why before it stops
+      if (e instanceof WebAssembly.RuntimeError) throw new Error(result.err, { cause: e })
+      if (!(e instanceof Exit)) throw e
+      result.code = e.code
+    }
+    result.memory = instance.exports.memory.buffer.byteLength
+    result.threads = threads?.started() ?? 0
+  } finally {
+    await threads?.end()
   }
-  result.memory = instance.exports.memory.buffer.byteLength
   return result
 }

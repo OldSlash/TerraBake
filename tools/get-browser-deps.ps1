@@ -1,18 +1,18 @@
-# The tools of the browser build, for Windows x64: the Rust standard library for wasm32-wasip1,
-# and Zig, which compiles the C sources of zstd; with them the licences of the C library that
-# comes with the Rust target. Digests from static.rust-lang.org (the .sha256 beside the archive)
+# The tools of the browser build, for Windows x64: the Rust standard libraries for
+# wasm32-wasip1 and wasm32-wasip1-threads, and Zig, which compiles the C sources of zstd; with them
+# the licences of the C library that comes with both targets. Digests from static.rust-lang.org (the .sha256 beside the archive)
 # and from ziglang.org/download/index.json. Nothing outside the tools folder is changed, and
 # neither tool is needed for the native program.
 param([string]$Tools = '.tools')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-# The standard library belongs to one version of Rust: with a new one, the version and the
-# digest below change together.
+# The standard libraries belong to one version of Rust: with a new one, the version and their
+# digests below change together.
 $rust = '1.99.1'
 $installed = (rustc -vV | Select-String '^release: (.+)$').Matches[0].Groups[1].Value
 if ($installed -ne $rust) {
-    throw "The installed Rust is $installed; this script holds the digest of the standard library of Rust $rust. Set both in tools/get-browser-deps.ps1."
+    throw "The installed Rust is $installed; this script holds the digests of the standard libraries of Rust $rust. Set them in tools/get-browser-deps.ps1."
 }
 
 $dir = "$Tools/browser"
@@ -20,6 +20,7 @@ New-Item -ItemType Directory -Force $dir | Out-Null
 $archives = @(
     # The folder it is unpacked into, the address, SHA-256
     @("rust-std-$rust", "https://static.rust-lang.org/dist/rust-std-$rust-wasm32-wasip1.tar.xz", 'd498fbff3fd032f2f5fabc299e5cbf7bc9d64abac6e389fc1a315b69821b48c4'),
+    @("rust-std-$rust-threads", "https://static.rust-lang.org/dist/rust-std-$rust-wasm32-wasip1-threads.tar.xz", '5d44556bbae559fd029f207c8c2140b63ed70f0aa29f08be1bf42bed1bf7f716'),
     @('zig-0.17.1', 'https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip', 'b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e')
 )
 foreach ($item in $archives) {

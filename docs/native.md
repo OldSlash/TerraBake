@@ -145,9 +145,9 @@ author, and the Apache-2.0 text, one of the two licences they offer, for `i_over
 `tools/get-native-deps.ps1` from DuckDB's source at tag `v2.0.1`, each checked by SHA-256,
 and staged into `licenses/duckdb/`, one folder per component; `licences.toml` names them.
 
-The same crate also builds for a browser, as one WebAssembly module, with
+The same crate also builds for a browser, as two WebAssembly modules, with
 `tools/get-browser-deps.ps1` and `tools/build-browser.ps1` ([browser-bake.md](browser-bake.md)).
-Nothing of it is needed for the builds above, and what serves only the module is chosen by its
+Nothing of it is needed for the builds above, and what serves only the modules is chosen by their
 target and not compiled into them.
 
 The environment script puts Cargo, MSVC (with `dumpbin`) and the native libraries on the

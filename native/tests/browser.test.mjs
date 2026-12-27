@@ -1,6 +1,7 @@
 // The browser build (docs/browser-bake.md) against the native program: the same commands over
 // the same synthetic release and elevation tiles, the module in the host of browser-host.mjs.
-// Without a built module the tests pass with a note, as those without real data do.
+// The module with threads takes the same way and is compared at every number of workers.
+// Without the built modules the tests pass with a note, as those without real data do.
 import assert from 'node:assert/strict'
 import { execFile, execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -17,6 +18,7 @@ import { Files, run } from './browser-host.mjs'
 const exe = resolve(process.env.TERRABAKE_EXE ?? 'target/release/terrabake.exe')
 const dev = resolve(process.env.TERRABAKE_DEV ?? 'target/release/terrabake-dev.exe')
 const built = resolve(process.env.TERRABAKE_WASM ?? 'dist/browser/terrabake.wasm')
+const builtThreads = resolve(process.env.TERRABAKE_WASM_THREADS ?? 'dist/browser/terrabake-threads.wasm')
 const RELEASE = '2099-01-01.0'
 const SETTINGS = ['bake.toml', 'terrain.toml', 'fetch.toml']
 const exec = promisify(execFile)
@@ -71,12 +73,13 @@ function answer ({ url, range }) {
   return ok(readFileSync(file).subarray(+from, +to + 1), 206, { etag: '"one"' })
 }
 
-let fixture, module, server, base
+let fixture, module, threads, server, base
 before(async () => {
-  if (!existsSync(built)) return
+  if (!existsSync(built) || !existsSync(builtThreads)) return
   fixture = mkdtempSync(join(tmpdir(), 'terrabake-browser-'))
   execFileSync(dev, ['fixture-demo', fixture], { windowsHide: true })
   module = await WebAssembly.compile(readFileSync(built))
+  threads = await WebAssembly.compile(readFileSync(builtThreads))
   server = createServer((request, response) => {
     const { status, headers, body } = answer({ url: base + request.url, range: request.headers.range ?? '' })
     response.writeHead(status, headers).end(body)
@@ -90,9 +93,9 @@ after(async () => {
   rmSync(fixture, { recursive: true, force: true, maxRetries: 5 })
 })
 
-/** A test of the module, or a note where none is built. */
+/** A test of the modules, or a note where one is not built. */
 const browser = (name, body) => test(name, async t => {
-  if (!module) return t.diagnostic(`no module at ${built}: build it with tools/build-browser.ps1`)
+  if (!module) return t.diagnostic(`no module at ${built} or ${builtThreads}: build both with tools/build-browser.ps1`)
   await body(t)
 })
 
@@ -146,7 +149,7 @@ function manifest (bytes) {
  * The five commands by both programs with the same settings; every file either leaves is one of
  * the other's: the same bytes, or for a raw file the same rows, for a manifest the same entries.
  */
-async function wholeWay (t, texts) {
+async function wholeWay (t, texts, module) {
   const dir = mkdtempSync('target/browser-')
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
   const files = prepared(texts)
@@ -164,6 +167,8 @@ async function wholeWay (t, texts) {
     const own = await exec(exe, [...step, '--areas-dir', join(fixture, 'areas')], { windowsHide: true, cwd: dir })
     const found = await run(module, files, step, { answer, clock })
     assert.equal(found.code, 0, `${step[0]}: ${found.err}`)
+    // only a bake shares its work
+    assert.equal(found.threads, module === threads && step[0].startsWith('bake') ? 4 : 0, step[0])
     assert.ok(found.requests.every(r => r.url.startsWith(`${base}/`)), step[0])
     if (step.includes('--size-only')) {
       assert.deepEqual(JSON.parse(found.out), JSON.parse(own.stdout))
@@ -204,17 +209,61 @@ async function wholeWay (t, texts) {
 }
 
 browser('the whole way of an area with the shipped settings', async t => {
-  const { files, seen } = await wholeWay(t, settings())
-  assert.ok(files.find('data/baked/demo.city.parquet') && files.find('data/baked/demo.terrain.parquet'))
-  assert.ok(seen.bytes > 20 && seen.rows > 20 && seen.manifests === 2, JSON.stringify(seen))
+  for (const one of [module, threads]) {
+    const { files, seen } = await wholeWay(t, settings(), one)
+    assert.ok(files.find('data/baked/demo.city.parquet') && files.find('data/baked/demo.terrain.parquet'))
+    assert.ok(seen.bytes > 20 && seen.rows > 20 && seen.manifests === 2, JSON.stringify(seen))
+  }
 })
 
 browser('the whole way with every field of [extras] on', async t => {
   const on = text => text.replace(/(\[extras\][\s\S]*)/, part => part.replace(/= false/g, '= true'))
-  const { files } = await wholeWay(t, settings({ 'bake.toml': on }))
-  const companions = files.list('data/baked/demo/tiles').filter(f => f.endsWith('.extras.parquet'))
-  assert.equal(companions.length, 4)
-  assert.ok(files.find(`data/raw/demo/${RELEASE}/place.parquet`))
+  for (const one of [module, threads]) {
+    const { files } = await wholeWay(t, settings({ 'bake.toml': on }), one)
+    const companions = files.list('data/baked/demo/tiles').filter(f => f.endsWith('.extras.parquet'))
+    assert.equal(companions.length, 4)
+    assert.ok(files.find(`data/raw/demo/${RELEASE}/place.parquet`))
+  }
+})
+
+/** The files the module with threads bakes from, in chunks of one tile. */
+async function fetched () {
+  const files = prepared(settings({ 'bake.toml': text => text.replace(/^chunk = .*$/m, 'chunk = 1') }))
+  for (const step of [['fetch', 'demo', ...place()], ['fetch-terrain', 'demo', '--bake-settings', 'bake.toml']]) {
+    const found = await run(threads, files, step, { answer })
+    assert.equal(found.code, 0, found.err)
+  }
+  return files
+}
+
+browser('one to four threads bake the same files, and more than four are not started', async () => {
+  const files = await fetched()
+  let first
+  for (const [workers, started] of [[1, 0], [2, 2], [3, 3], [4, 4], [8, 4]]) {
+    for (const step of [['bake', 'demo', '--ids'], ['bake-terrain', 'demo']]) {
+      const found = await run(threads, files, [...step, '--workers', String(workers)], { helpers: 5 })
+      assert.equal(found.code, 0, found.err)
+      assert.equal(found.threads, started)
+      // told by the one thread that has the page's functions, in order
+      assert.deepEqual(found.progress, [[1, 4], [2, 4], [3, 4], [4, 4]])
+    }
+    const baked = files.list('data/baked').filter(f => !f.endsWith('report.json'))
+      .map(f => [f, Buffer.from(files.read(f)).toString('base64')])
+    assert.ok(baked.length > 12, `${baked.length} files`)
+    first ??= baked
+    assert.deepEqual(baked, first, `${workers} workers`)
+  }
+})
+
+browser('a bake ends when the page has too few threads for it, and leaves the map as it was', async () => {
+  const files = await fetched()
+  const found = await run(threads, files, ['bake', 'demo', '--workers', '3'], { helpers: 2 })
+  assert.equal(found.code, 1)
+  assert.match(found.err, /the page did not start 3 threads/)
+  assert.ok(!files.find('data/baked/demo'))
+  // one worker asks for none
+  const alone = await run(threads, files, ['bake', 'demo', '--workers', '1'], { helpers: 0 })
+  assert.equal(alone.code, 0, alone.err)
 })
 
 browser('a lost answer is asked for again and named in the manifest', async () => {
@@ -290,11 +339,20 @@ browser('the progress of an area of four chunks', async () => {
   assert.deepEqual(baked.progress, [[1, 4], [2, 4], [3, 4], [4, 4]])
 })
 
-browser('the functions the module takes are those the document lists', () => {
-  const section = readFileSync('docs/browser-bake.md', 'utf8').match(/^## What the page gives$([\s\S]*?)^## /m)[1]
-  const listed = [...section.matchAll(/^\| `(\w+)[(`]/gm)].map(m => m[1])
-  const taken = WebAssembly.Module.imports(module)
-  assert.deepEqual([...new Set(taken.map(i => i.module))].sort(), ['terrabake', 'wasi_snapshot_preview1'])
-  assert.deepEqual(taken.map(i => i.name).filter(name => !listed.includes(name)), [], 'not in the document')
-  assert.deepEqual(listed.filter(name => !taken.some(i => i.name === name)), [], 'in the document alone')
+browser('the functions the modules take are those the document lists', () => {
+  const text = readFileSync('docs/browser-bake.md', 'utf8')
+  const listed = heading => {
+    const section = text.match(new RegExp(`^## ${heading}$([\\s\\S]*?)^## `, 'm'))[1]
+    return [...section.matchAll(/^\| `([\w-]+)[(`]/gm)].map(m => m[1])
+  }
+  const [both, more] = [listed('What the page gives'), listed('Several threads')]
+  for (const [one, names, from] of [
+    [module, both, ['terrabake', 'wasi_snapshot_preview1']],
+    [threads, [...both, ...more], ['env', 'terrabake', 'wasi', 'wasi_snapshot_preview1']]
+  ]) {
+    const taken = WebAssembly.Module.imports(one)
+    assert.deepEqual([...new Set(taken.map(i => i.module))].sort(), from)
+    assert.deepEqual(taken.map(i => i.name).filter(name => !names.includes(name)), [], 'not in the document')
+    assert.deepEqual(names.filter(name => !taken.some(i => i.name === name)), [], 'in the document alone')
+  }
 })

@@ -122,13 +122,13 @@ duties = "None."
 texts = "none"
 reason = "No licence applies; read in the header of src/common/crypto/md5.cpp of DuckDB's source."
 
-# The module of the browser build (dist/browser/, docs/browser-bake.md): what is compiled into it
+# The modules of the browser build (dist/browser/, docs/browser-bake.md): what is compiled into them
 # beside the crates. Its texts are staged by tools/build-browser.ps1.
 
 [[bundled]]
 package = "browser build"
 component = """Zstandard 1.6.0 (the C sources in the crate zstd-sys 2.2.0+zstd.1.6.0, offered under
-BSD or GPLv2, taken under BSD), compiled into terrabake.wasm"""
+BSD or GPLv2, taken under BSD), compiled into both modules"""
 licence = "BSD-3-Clause"
 duties = """A binary copy reproduces the copyright notice, the conditions and the disclaimer; the
 holders' names are not used to promote the product."""
@@ -137,8 +137,8 @@ reason = "An allowed licence; read in zstd/LICENSE of the crate."
 
 [[bundled]]
 package = "browser build"
-component = """wasi-libc, the C library that comes with Rust's target wasm32-wasip1 (of the WASI SDK
-33, revision 161b3195fc2558d2b1ba3eb9ffae3b2b47407623; offered under Apache-2.0 with the LLVM
+component = """wasi-libc, the C library that comes with Rust's targets wasm32-wasip1 and
+wasm32-wasip1-threads (of the WASI SDK 33, revision 161b3195fc2558d2b1ba3eb9ffae3b2b47407623; offered under Apache-2.0 with the LLVM
 exception, Apache-2.0 or MIT, taken under MIT), with the code of musl in it"""
 licence = "MIT"
 duties = "Keep each copyright and permission notice with every copy."

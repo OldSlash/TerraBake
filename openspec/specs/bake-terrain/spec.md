@@ -545,8 +545,8 @@ terrain bake SHALL rewrite only that part, and SHALL stop, writing nothing, when
 
 `terrabake bake-terrain` SHALL share the tiles of a chunk among up to N workers, N being the
 value of `--workers`, else 6 and at most the number of processors the system reports. The
-browser build SHALL use one worker. The number of workers SHALL NOT change any byte of a terrain
-tile, a joined terrain file, a notice or `set.json`, nor any figure of the terrain report but
+browser build SHALL use one worker, or with threads at most 4. The number of workers SHALL NOT
+change any byte of a terrain tile, a joined terrain file, a notice or `set.json`, nor any figure of the terrain report but
 its step times and memory figures.
 
 #### Scenario: Same terrain with six workers

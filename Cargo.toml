@@ -65,5 +65,9 @@ arrow-select = "60.2.0"
 [dev-dependencies]
 arrow-select = "60.2.0"
 
+# Set by tools/build-browser.ps1 for the module with threads.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(terrabake_threads)"] }
+
 [profile.release]
 debug = "line-tables-only"

@@ -9,15 +9,16 @@ built as a WebAssembly module, giving the same files as the native program.
 
 ### Requirement: Browser build of the baker
 
-The repository SHALL build the baker as one WebAssembly module with one documented script. The
-module SHALL run the commands `fetch`, `fetch-terrain`, `bake`, `bake-terrain` and `join` with the
+The repository SHALL build the baker as WebAssembly modules with one documented script: one of one
+thread and one with threads. Each module SHALL run the commands `fetch`, `fetch-terrain`, `bake`, `bake-terrain` and `join` with the
 arguments, settings files, folders, messages and exit codes of the native program. Any other
 command SHALL stop with exit code 1 and a message saying that it is not in the browser build.
 
 #### Scenario: Module built
 
 - **WHEN** the build script is run after the script that fetches its tools
-- **THEN** it writes the module and its licence files into one folder and prints the module's size
+- **THEN** it writes both modules and their licence files into one folder and prints each module's
+  size
 
 #### Scenario: Whole way of an area
 
@@ -43,6 +44,29 @@ files, `set.json`, notices and joined files that the native program writes, byte
 
 - **WHEN** an area is baked by both programs with every field of `[extras]` on
 - **THEN** the companion files have the same SHA-256
+
+### Requirement: Bakes on several threads
+
+The module with threads SHALL share the work of `bake` and `bake-terrain` among N threads, N being
+the value of `--workers`, else that of the settings or the command, and at most 4. The number of
+threads SHALL NOT change any byte of a map file. Only the thread the command was started on SHALL
+use the files, the network and the progress of the page; the others SHALL only compute. The module
+of one thread SHALL need no shared memory, so that a page without it bakes on one thread.
+
+#### Scenario: Same files on one to four threads
+
+- **WHEN** an area is baked and given terrain with `--workers` 1, 2, 3, 4 and 8
+- **THEN** every file but the reports has the same SHA-256, and at most 4 threads are started
+
+#### Scenario: Files on one thread
+
+- **WHEN** a thread other than the command's own asks the page for a file, the network or progress
+- **THEN** the test's page fails the run
+
+#### Scenario: Too few threads
+
+- **WHEN** the page starts fewer threads than the bake asks for
+- **THEN** the command exits with code 1, says so, and the map files are as they were
 
 ### Requirement: Same fetched rows as the native program
 
@@ -110,12 +134,13 @@ many there are: the chunks of a city bake and the tiles of a terrain bake.
 
 ### Requirement: What the page provides is documented
 
-A tracked document SHALL list every function the module takes from its page, with its arguments and
-its answers, and how a page starts and stops a command. The module SHALL take no other function.
+A tracked document SHALL list every function each module takes from its page, with its arguments and
+its answers, how a page starts and stops a command, and what a site changes to bake on several
+threads. A module SHALL take no other function.
 
 #### Scenario: Function not in the document
 
-- **WHEN** the module is built with a function of the page that the document does not list
+- **WHEN** a module is built with a function of the page that the document does not list
 - **THEN** a test fails and names the function
 
 ### Requirement: Native builds apart from the browser build
