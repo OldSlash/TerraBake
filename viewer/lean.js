@@ -14,6 +14,7 @@
 
 import { THREE } from './three-of-page.js'
 import { free } from './free.js'
+import { Grow } from './grow.js'
 
 const LEAST = 2 ** 14 // bytes; what is smaller is not worth the calls
 const LARGE = 2 ** 22 // bytes; what is larger may be sent in pieces, into a buffer that is first filled with zeros
@@ -115,6 +116,33 @@ function shorten (attribute) {
   free(array)
   attribute.array = out
   attribute.stretches = stretches
+}
+
+const BEHIND = MOST / 2 // points
+
+/** A mesh { positions, colours, index } with its points in the order its index names them, which it changes: every
+ * stretch of an index is a draw of its own, and points that lie far apart in the buffers though side by side on the
+ * map would cut it into thousands. A point named again from more than BEHIND points on is there once more. */
+export function inUse (mesh) {
+  const { positions, colours, index } = mesh
+  const places = new Int32Array(positions.length / 3).fill(-1)
+  const points = new Grow(Uint32Array, places.length)
+  for (let i = 0; i < index.length; i++) {
+    const p = index[i]
+    if (places[p] < 0 || points.length - places[p] > BEHIND) {
+      places[p] = points.length
+      points.push(p)
+    }
+    index[i] = places[p]
+  }
+  const order = points.take()
+  const moved = from => {
+    const to = new from.constructor(3 * order.length)
+    for (let k = 0, n = 0; k < order.length; k++) for (let i = 3 * order[k], end = i + 3; i < end;) to[n++] = from[i++]
+    free(from)
+    return to
+  }
+  return { ...mesh, positions: moved(positions), colours: moved(colours) }
 }
 
 // The ranges of a list (visibility.js `Parts`), cut where a stretch ends: of every stretch that is drawn

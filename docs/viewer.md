@@ -150,6 +150,7 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
     no jolt. All goes by the time that has passed, a long frame in steps of a 120th of a second, so
     the way is the same at any frame rate. The run-out asks for its own frames, then none is drawn.
     A window that loses the keyboard, or is not seen any more, lets the keys go.
+    The wheel (`Glide`) goes by the time from frame to frame as well, the drawing included.
   - No credit: the page draws no credit line, licence link or file hash, in any mode,
     because the viewer and its screenshots stay on this machine, where ODbL owes no notice;
     the credit is in every file's header and its notice, and the hash in

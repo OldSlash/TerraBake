@@ -41,6 +41,7 @@ import { LOWEST_M, autoSnowLine } from './snow-line.js'
 import { placesOf, prepareInstances, prepareMesh } from './visibility.js'
 import { blocksOf, free, freeBut } from './free.js'
 import { Grow, kept } from './grow.js'
+import { inUse } from './lean.js'
 import { halved, withLevels } from './levels.js'
 import { SMALL_M, blockCounts, blockGrid, cellAt } from './detail.js'
 
@@ -832,7 +833,8 @@ export function planSteps (task) {
       const mesh = lies(ranges ? joinParts(ranges.map(range => surface.mesh(GROUND_KIND, range, true))) : surface.mesh(GROUND_KIND, null, true))
       const whole = surface.blocks ? withSkirts(mesh, surface, get('surface'), level && get('surface' + level)) : mesh
       freeBut(whole, mesh)
-      return dressed(whole, false, surface.blocks)
+      // the points of the finer squares come after all others, but are drawn between them
+      return inUse(dressed(whole, false, surface.blocks))
     }, { cost: 60 })
   }
 

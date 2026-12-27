@@ -1437,7 +1437,7 @@ async function main () {
   // more than a quarter of the window
   let windowAt = set && !source.whole ? targetNow() : null
   const rate = new FrameRate()
-  let lastDraw = 0
+  let lastFrame = 0
   let goesOn = false // the last frame asked for another
   let toldAt = 0
   let resting = null
@@ -1450,7 +1450,9 @@ async function main () {
   function frame (time) {
     pending = false
     if (gone) return
-    const since = goesOn ? performance.now() - lastDraw : 1000 / 60
+    // from frame to frame, the drawing included: else the wheel moves the slower the longer a frame takes
+    const since = goesOn ? time - lastFrame : 1000 / 60
+    lastFrame = time
     fly(time)
     slide(since)
     motion.step(time, now.at.surface)
@@ -1461,7 +1463,6 @@ async function main () {
     const { map, lighting } = shown
     const drawnAt = performance.now()
     const fps = rate.frame(drawnAt, goesOn)
-    lastDraw = drawnAt
     goesOn = pending
     state.counters = {
       fps,
