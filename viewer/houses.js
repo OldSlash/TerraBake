@@ -49,9 +49,10 @@ function holds ({ x, y, partOffsets, vertexOffsets }, f, px, py) {
  * is. A house lower than the slope beneath it would sink into the hill: `lifts` (dm) is what its roof stands higher than
  * the file says, so that a storey of it shows above the highest ground along the outline and inside it too, or all of it
  * where it is lower than that. A height that the file only assumes counts from the middle between the lowest and the highest ground,
- * one that is known from the lowest. On level ground none is lifted.
+ * one that is known from the lowest. On level ground none is lifted. `beneath` (x, y in units): whether a bridge lies there;
+ * an elevation model may have kept it as a ridge, which is no hill of the house.
  */
-export function buildingStands (layer, unit, ground, features = Array.from({ length: layer.featureCount }, (_, f) => f)) {
+export function buildingStands (layer, unit, ground, beneath = null, features = Array.from({ length: layer.featureCount }, (_, f) => f)) {
   const bases = new Float64Array(layer.featureCount)
   const lifts = new Float64Array(layer.featureCount)
   const rises = new Float64Array(layer.featureCount)
@@ -66,20 +67,21 @@ export function buildingStands (layer, unit, ground, features = Array.from({ len
     if (y > box[3]) box[3] = y
     const h = ground.heightAt(x * unit, y * unit)
     if (h < low) low = h
-    if (h > high) high = h
+    if (h > high && !beneath?.(x, y)) high = h
   }
   for (const f of features) {
     low = box[0] = box[1] = Infinity
     high = box[2] = box[3] = -Infinity
     along(layer, f, unit, see)
-    if (!(low <= high)) continue
+    if (low === Infinity) continue
+    high = Math.max(high, low)
     bases[f] = low
     const rise = rises[f] = Math.ceil(10 * (high - low) - NEAR)
     const top = heights ? heights[f] : 100
     // a hill of its own that would come near its roof: the ground is highest at a point of its mesh or along the outline
     const roof = Math.max(high, low + (top - Math.min(HOUSE.storey, top)) / 10)
     ground.points(box[0] * unit, box[1] * unit, box[2] * unit, box[3] * unit, (x, y, h) => {
-      if (h > roof && h > high && holds(layer, f, x / unit, y / unit)) high = h
+      if (h > roof && h > high && !beneath?.(x / unit, y / unit) && holds(layer, f, x / unit, y / unit)) high = h
     })
     const most = Math.ceil(10 * (high - low) - NEAR)
     const middle = rise > HOUSE.level && sources?.[f] >= ASSUMED ? rise / 2 : 0

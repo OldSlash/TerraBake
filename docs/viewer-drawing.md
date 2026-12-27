@@ -54,6 +54,15 @@ tables are starting values, judged from pictures.
   two columns, or is left out. One instanced box, as tall as the underside, 1.5 m along the deck (1.2 m on rail) and 40 % of
   the deck wide on land, 70 % in water, at least 2 m. The rule uses the file alone, so every load places the same piers; it
   stays in the viewer and is not stored, since a game builds its own structures from the heights and widths.
+  It stands in no building either (`inHouse`).
+- Bridges the data say something of (`bridgesOf` of `arches.js`, the span kind `structure` and the road points `bridge_support`): the decks
+  that go on from one another are one chain, and what lies beside it at its height is a part of it. A bridge of arches gets one body,
+  as wide as its whole deck, in the buffer of the decks: piers at the mapped supports, else every 2.5 heights of the deck (old stone
+  30 m at most), off roads, tracks and houses; between them side walls down to a half ellipse, or, where an arch is longer than 60 m,
+  ribs with posts, whose piers stand at the banks when one arch reaches over the river. Piers in the water have pointed ends. An upper
+  storey stands on columns on the deck beneath. Plain decks have their piers at mapped supports and, between these, no others; under
+  cables none stands in the water; those of a tagged beam bridge on land stand 2.75 heights apart. All ways of a bridge of a known kind stand on
+  the ground of its longest one (`rides`). Values: `ARCHES`. The GLB export has none of this.
 - Junctions on the ground (`junctions.js`): where three or more arms of streets meet, a surface of their own lies over the
   ends of the ribbons: a fan of triangles from the middle through the ends of the arms and the rounded corners between
   them (3 to 7 m), in the colour of the road of the highest class. An arm whose next junction leaves less than 3 m of road
@@ -219,7 +228,7 @@ that it looks joined; everywhere else they stay as they are.
   (`wallGeometry`): a top at the wall's height, two sides to the ground, end faces on an
   open line, and a miter at every vertex (a closed line joins its last edge to its
   first). A wall without a height above 0 is not drawn, nor one that runs along the edge of a deck over most of its length and
-  over water: that is the parapet of the bridge, which the deck has already (`parapetWalls`). As wide as the kind's width in a
+  over water: that is the parapet of the bridge, which the deck has already (`parapetWalls`), up to 8 m from it where 60 % of the wall lies over water. As wide as the kind's width in a
   table of the viewer (wall 0.4 m, retaining wall 0.8 m, city wall 2.5 m); stone for city
   walls, concrete otherwise; flat-shaded like the buildings, all in one draw. A cliff is no
   body (`cliffGeometry`): it is a dark rock-coloured band 2 m wide lying on the ground

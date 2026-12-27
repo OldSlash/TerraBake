@@ -306,7 +306,7 @@ infrastructure/bridge/elsewhere: dfa53d42 bcf453ee 58aa1975 58aa1975 b0450ef5 b0
 infrastructure/bridge/aqueduct: e579aeba 1cde3050 58aa1975 58aa1975 0c5e518c 0c5e518c 1cde3050 14593c72
 infrastructure/bridge/boardwalk: 7b382aac 8da4ef72 58aa1975 58aa1975 c67c4df1 c67c4df1 8da4ef72 14593c72
 infrastructure/bridge/bridge: 22e8f039 21d7637c 58aa1975 58aa1975 8094190d 8094190d 21d7637c 14593c72
-infrastructure/bridge/bridge_support: 9c793cdd af17464b 085d9579 085d9579 27dc5b27 27dc5b27 af17464b 14593c72
+infrastructure/bridge/bridge_support: ebc7fd21 4fea1413 f808bd5c f808bd5c 15e4b9e0 15e4b9e0 4fea1413 92f6cefe
 infrastructure/bridge/cantilever: cdb5f49b db9010bd 58aa1975 58aa1975 93c8e936 93c8e936 db9010bd 14593c72
 infrastructure/bridge/covered: a0f2929e abf77b56 58aa1975 58aa1975 032594ff 032594ff abf77b56 14593c72
 infrastructure/bridge/movable: 233e332a daf9b228 58aa1975 58aa1975 912b928a 912b928a daf9b228 14593c72

@@ -44,6 +44,7 @@ impl Town {
             connectors: &json!(connectors).to_string(),
             access: "",
             lanes: vec![],
+            structures: vec![],
         };
         let line: Vec<P> = pts.iter().map(|&p| g.inverse(p)).collect();
         let row = Row {

@@ -110,6 +110,8 @@ pub struct Attributes<'a> {
     pub access: &'a str,
     /// the lanes of the bridges it lies on
     pub lanes: Vec<bridges::Lanes>,
+    /// and what these are built as
+    pub structures: Vec<(f64, f64, i32)>,
 }
 
 type SpanRule = (i32, i32, f64, f64);
@@ -432,6 +434,8 @@ pub fn parse(
         road.subclass = 1;
     }
     let mut rules = span_rules(&flags, &levels, &widths);
+    let built = fields.structures.iter();
+    rules.extend(built.map(|&(a, b, code)| (bridges::STRUCTURE, code, a, b)));
     let raw = dense(raw);
     if raw.len() < 2 {
         return None;
@@ -448,7 +452,7 @@ pub fn parse(
 
     let (inserted, placed, no_length) = place_spans(&raw, &mut pts, g.unit, rules, &mut road);
     let (malformed, rules_no_length) = rule_counts(&flags, &levels, &widths);
-    let mut span_kinds = [0u32; 6];
+    let mut span_kinds = [0u32; 7];
     for sp in road.spans.as_chunks::<4>().0 {
         span_kinds[sp[0] as usize - 1] += 1;
     }
@@ -546,7 +550,31 @@ fn root(parent: &mut [usize], mut i: usize) -> usize {
     }
     i
 }
+/// The connectors that join a walk on a bridge with a street that runs through beneath it: the data hold such
+/// ones where the two only cross, and the street would climb to the bridge there.
+fn mistaken(lines: &[Segment]) -> std::collections::HashSet<u64> {
+    let mut found = [(); 2].map(|_| std::collections::HashSet::new());
+    for l in lines.iter().filter(|l| levels::kind(l) != 1) {
+        for &(i, key) in &l.connectors {
+            let street = !l.light && inside(l, i, |e| e.cat == GROUND && !e.alone);
+            if street || l.light && over(l, i) {
+                found[usize::from(street)].insert(key);
+            }
+        }
+    }
+    let [walks, streets] = found;
+    walks.intersection(&streets).copied().collect()
+}
+/// Whether a line runs through one of its vertices on such edges.
+fn inside(l: &Segment, i: usize, such: impl Fn(&Edge) -> bool) -> bool {
+    i > 0 && i < l.edges.len() && l.edges[i - 1..=i].iter().all(such)
+}
+fn over(l: &Segment, i: usize) -> bool {
+    !l.steps && inside(l, i, |e| e.cat == DECK && !e.alone && e.level > 0)
+}
+
 fn connect(lines: &mut [Segment]) -> usize {
+    let mistaken = mistaken(lines);
     let n = lines.iter().map(|l| l.pts.len()).sum::<usize>();
     let mut parent: Vec<_> = (0..n).collect();
     let mut map = HashMap::new();
@@ -554,7 +582,8 @@ fn connect(lines: &mut [Segment]) -> usize {
     for l in lines.iter_mut() {
         l.ids = (offset..offset + l.pts.len()).collect();
         for &(i, key) in &l.connectors {
-            if let Some(j) = map.insert(key, i + offset) {
+            let apart = l.light && mistaken.contains(&key) && over(l, i);
+            if let Some(j) = map.insert((key, apart), i + offset) {
                 let a = root(&mut parent, i + offset);
                 let b = root(&mut parent, j);
                 parent[a.max(b)] = a.min(b);
@@ -926,6 +955,7 @@ pub fn bake(
         return Ok(());
     }
     bridges::one_deck(&mut lines, &bridges.outlines, &s.bridges);
+    bridges::built_as(&mut lines, &bridges.outlines);
     let mut count = connect(&mut lines);
     let held = s.heights.held_m;
     if crossings(&mut lines, count, held, &mut counts, &mut found)? {
@@ -1506,6 +1536,7 @@ mod tests {
             connectors: of("connectors"),
             access: of("access"),
             lanes: vec![],
+            structures: vec![],
         };
         let line = [0., 50., 100.].map(|x| g.inverse([x, 0.]));
         let l = parse(Row::default(), &line, &g, &s, &fields).context("no segment")?;

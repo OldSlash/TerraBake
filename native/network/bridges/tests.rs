@@ -48,6 +48,7 @@ impl Town {
             connectors: &json!(joins).to_string(),
             access: "",
             lanes: lanes.to_vec(),
+            structures: vec![],
         };
         let line: Vec<P> = pts.iter().map(|&p| g.inverse(p)).collect();
         let row = Row {
@@ -74,7 +75,7 @@ impl Town {
     /// The outline of a bridge: a box.
     fn outline(&mut self, [x0, y0, x1, y1]: [f64; 4]) {
         let ring = vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]];
-        self.bridges.outlines.extend(Outline::new(vec![ring]));
+        self.bridges.outlines.extend(Outline::new(vec![ring], 1));
     }
     fn bake(self) -> HashMap<String, Line> {
         let mut tiles = Tiles::from([([0, 0], vec![])]);
@@ -204,6 +205,30 @@ fn an_outline_holds_a_walk_farther_off_or_a_level_lower() {
     assert_eq!(at(&lines["walk"], 150.), at(&lines["lower"], 150.));
 }
 
+#[test]
+fn the_edges_in_an_outline_say_what_it_is_built_as() {
+    let spans = |outline: bool| {
+        let mut town = Town::default();
+        town.river(1);
+        if outline {
+            town.outline([-5., 960., 305., 1040.]);
+        }
+        let deck = &town.bake()["deck"];
+        let spans = deck.2.as_chunks::<4>().0.iter();
+        spans.filter(|s| s[0] == STRUCTURE).count()
+    };
+    assert_eq!((spans(false), spans(true)), (0, 1));
+}
+#[test]
+fn a_walk_on_a_bridge_does_not_hold_the_street_beneath() {
+    let mut town = Town::default();
+    let walk = [[0., 1000.], [50., 1000.], [100., 1000.]];
+    town.line("walk", "footway", &walk, 1, &[("c", 50.)]);
+    let street = [[50., 900.], [50., 1000.], [50., 1100.]];
+    town.line("street", "residential", &street, 0, &[("c", 100.)]);
+    let baked = town.bake();
+    assert!(baked["street"].1.iter().all(|&z| z == 0));
+}
 #[test]
 fn two_carriageways_are_one_deck_by_an_outline_alone() {
     let town = |outline: bool, y: f64| {

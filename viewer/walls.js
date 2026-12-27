@@ -69,24 +69,25 @@ function body (buffer, xs, ys, half, height, colour, ends = [true, true]) {
 
 /**
  * The walls that are the parapet of a bridge, which its deck has already: they run along a deck, at its edge or on it,
- * over most of their length, and over water, where no wall stands on the ground. `decks`: the edges of the decks,
+ * over most of their length, and over water, where no wall stands on the ground. One that lies over water for most of its
+ * length may be farther from the deck, which is often drawn narrower than its bridge. `decks`: the edges of the decks,
  * [x1, y1, x2, y2, half width] one after another in the layer's units (segments.js `ribbonNumbers`); `isWet` (x, y in
  * metres).
  */
 export function parapetWalls (layer, unit, decks, isWet) {
   const out = new Set()
   const cell = 50 / unit
-  const beside = 1.5 / unit
+  const [near, far] = [1.5 / unit, 8 / unit]
   const grid = new Buckets(take => {
     for (let k = 0; k < decks.length; k += 5) {
-      const more = decks[k + 4] + beside
+      const more = decks[k + 4] + far
       const gx1 = Math.floor((Math.max(decks[k], decks[k + 2]) + more) / cell)
       const gy0 = Math.floor((Math.min(decks[k + 1], decks[k + 3]) - more) / cell)
       const gy1 = Math.floor((Math.max(decks[k + 1], decks[k + 3]) + more) / cell)
       for (let gx = Math.floor((Math.min(decks[k], decks[k + 2]) - more) / cell); gx <= gx1; gx++) for (let gy = gy0; gy <= gy1; gy++) take(gx * 1000003 + gy, k)
     }
   })
-  const along = (x, y, dx, dy) => {
+  const along = (x, y, dx, dy, beside) => {
     if (!grid.at(Math.floor(x / cell) * 1000003 + Math.floor(y / cell))) return false
     for (let i = grid.from; i < grid.to; i++) {
       const k = grid.values[i]
@@ -99,7 +100,7 @@ export function parapetWalls (layer, unit, decks, isWet) {
   }
   for (let f = 0; f < layer.featureCount; f++) {
     if (isCliff(layer, f)) continue
-    let [whole, on, wet] = [0, 0, 0]
+    let [whole, on, wet, over] = [0, 0, 0, 0]
     for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
       for (let v = layer.vertexOffsets[p]; v + 1 < layer.vertexOffsets[p + 1]; v++) {
         const [dx, dy] = [layer.x[v + 1] - layer.x[v], layer.y[v + 1] - layer.y[v]]
@@ -110,13 +111,16 @@ export function parapetWalls (layer, unit, decks, isWet) {
           const t = (i + 0.5) / n
           const [x, y] = [layer.x[v] + t * dx, layer.y[v] + t * dy]
           whole += long / n
-          if (!along(x, y, dx / long, dy / long)) continue
+          if (!along(x, y, dx / long, dy / long, far)) continue
+          const inWater = isWet(x * unit, y * unit)
+          if (inWater) over += long / n
+          if (!along(x, y, dx / long, dy / long, near)) continue
           on += long / n
-          if (isWet(x * unit, y * unit)) wet += long / n
+          if (inWater) wet += long / n
         }
       }
     }
-    if (on > 0.7 * whole && wet * unit > 4) out.add(f)
+    if ((on > 0.7 * whole && wet * unit > 4) || over > 0.6 * whole) out.add(f)
   }
   return out
 }

@@ -14,7 +14,7 @@
 import { lengthOf, listOf } from './lists.js'
 import { weld } from './weld.js'
 import { Grow, Kept } from './grow.js'
-import { edgeStates, mitersInto, newMiters } from './segments.js'
+import { edgeStates, mitersInto, newMiters, segmentStyle } from './segments.js'
 import { anchorPoints } from './terrain.js'
 
 export class Ground {
@@ -966,23 +966,45 @@ export function groundAnchors (count, height, tunnel) {
   return count > 1 ? [0, count - 1] : [0]
 }
 
+const STOREYS_M = 15 // m, ways of a bridge whose own grounds lie farther apart are two storeys of it
 /**
- * The bases (m) of the vertices of walks that lie on the deck of a road (`rides` of road-room.js), whose
- * ground is the road's: { vertices, bases }, the vertices in their order. By itself a walk would
+ * The bases (m) of the vertices of walks that lie on the deck of a road, and of the ways of a bridge that go by its longest
+ * (`rides` of road-room.js), whose ground is that one's: { vertices, bases }, the vertices in their order. By itself a walk would
  * stand on its own two ends, and off its bridge where the banks are not level.
  */
 export function carriedBases (layer, unit, ground) {
   const vertices = new Uint32Array(layer.rides?.size ?? 0)
   const bases = new Float64Array(vertices.length)
-  const roads = new Map()
-  let n = 0
-  for (const [vertex, [f, before, on]] of layer.rides ?? []) {
-    if (!roads.has(f)) roads.set(f, segmentBases(layer, f, unit, ground))
+  let known = { ...layer, carried: null }
+  let roads = new Map()
+  const baseAt = (f, before, on) => {
+    if (!roads.has(f)) roads.set(f, segmentBases(known, f, unit, ground))
     const base = roads.get(f)
     const v = before - layer.vertexOffsets[layer.partOffsets[f]]
-    vertices[n] = vertex
-    bases[n++] = base[v] + on * (base[v + 1] - base[v])
+    return on ? base[v] + on * (base[v + 1] - base[v]) : base[v]
   }
+  // first the ways that ride another way of their bridge, on which the walks then ride
+  const isWalk = f => segmentStyle(layer.kind[f], layer.columns.class?.[f]).light
+  const owners = [...(layer.rides ?? [])]
+  const carried = new Map()
+  let f = 0
+  const ownerOf = vertex => {
+    while (layer.vertexOffsets[layer.partOffsets[f + 1]] <= vertex) f++
+    return f
+  }
+  const walks = owners.map(([vertex]) => isWalk(ownerOf(vertex)))
+  f = 0
+  owners.forEach(([vertex, ride], k) => {
+    if (walks[k]) return
+    const [own, other] = [baseAt(ownerOf(vertex), vertex, 0), baseAt(...ride)]
+    // farther apart they are two storeys of a bridge
+    carried.set(vertex, Math.abs(own - other) > STOREYS_M ? own : other)
+  })
+  if (carried.size) [known, roads] = [{ ...layer, carried }, new Map()]
+  owners.forEach(([vertex, ride], k) => {
+    vertices[k] = vertex
+    bases[k] = carried.get(vertex) ?? baseAt(...ride)
+  })
   return { vertices, bases }
 }
 

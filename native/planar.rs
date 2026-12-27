@@ -44,6 +44,12 @@ impl Kind {
         }
     }
 }
+/// The middle of the box around a shape, as a point.
+pub fn middle(shape: &Shape) -> Option<Shape> {
+    let around = geo::BoundingRect::bounding_rect(shape)?;
+    Some(Shape::Point(around.center().into()))
+}
+
 pub fn kind(s: &Shape) -> Kind {
     match s {
         Shape::Point(_) => Kind::Point,

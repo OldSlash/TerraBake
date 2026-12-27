@@ -28,7 +28,7 @@ import { buildingStands, inSteps } from './houses.js'
 import { Skyline } from './skyline.js'
 import { wideByte, withBesides } from './thin.js'
 import { joinBlocks, roofTable, selectBlocks } from './blocks.js'
-import { CONCRETE, DECK_THICKNESS_M, LIGHT_DECK_THICKNESS_M, ghostStrips, joinPacked, joinRibbons, joinSegmentParts, ribbonNumbers, segmentClasses, segmentGeometry, segmentPart } from './segments.js'
+import { CONCRETE, DECK_THICKNESS_M, LIGHT_DECK_THICKNESS_M, ghostStrips, joinPacked, joinRibbons, joinSegmentParts, ribbonClearance, ribbonNumbers, segmentClasses, segmentGeometry, segmentPart } from './segments.js'
 import { Standing, TREE_COLOUR, TREE_HEIGHT_M, TRUNK_COLOUR, greenGeometry, treesOf } from './green.js'
 import { WATER_LINE_WIDTH, waterAreaGeometry, waterLineGeometry, waterTest, waterTriangles } from './water.js'
 import { cliffGeometry, parapetWalls, wallGeometry } from './walls.js'
@@ -49,6 +49,8 @@ import { SMALL_M, blockCounts, blockGrid, cellAt } from './detail.js'
 const HIGH_M = 160
 // The kind of a line layer's rails (reader.js SEGMENT_KINDS).
 const RAIL = 2
+const BENEATH_M = 8 // m beside a deck over which its ridge falls
+const SUPPORT = 4 // the first kind of road points that are what a bridge stands on
 // The number of the road and rail layer (reader.js LAYER_NAMES).
 const SEGMENTS = 2
 /** What the results of the simpler level of the ground and what lies on it are named after. */
@@ -957,12 +959,19 @@ export function planSteps (task) {
     part.pieces = pieces
     return part
   }
-  // the piers of a bridge stand at the banks
-  const banks = needs('water_areas')
+  // the piers of a bridge stand at the banks, where supports are mapped, and in no house
+  const banks = needs('water_areas', 'road_points', 'buildings')
+  const knownBridges = get => {
+    const points = has('road_points') && unpackLayer(get('layer:road_points'))
+    const supports = []
+    if (points) for (let f = 0; f < points.featureCount; f++) if (points.kind[f] >= SUPPORT) supports.push([points.x[f] * unit, points.y[f] * unit, points.kind[f]])
+    let test = null
+    return { supports, inHouse: has('buildings') ? (x, y) => (test ??= waterTest(unpackLayer(get('layer:buildings')), unit))(x, y) : null }
+  }
   const joinStanding = (get, all, given = null) => {
     const surface = surfaceOf(get)
     const water = has('water_areas') && unpackLayer(get('layer:water_areas'))
-    const { ground: flat, level, bodies, openings, ...rest } = joinSegmentParts(all, unit, surface ? (x, y) => surface.heightAt(x, y) : null, true, water ? waterTest(water, unit) : null, given)
+    const { ground: flat, level, bodies, openings, ...rest } = joinSegmentParts(all, unit, surface ? (x, y) => surface.heightAt(x, y) : null, true, water ? waterTest(water, unit) : null, given, given ? null : knownBridges(get))
     return { ...rest, bodies, openings: dressed(openings, true) }
   }
   if (has('segments')) {
@@ -1208,20 +1217,30 @@ export function planSteps (task) {
   const onSlope = (get, layer, features, ranks, make) => {
     if (!terrain) return [make(layer, features, null, ranks)]
     const surface = surfaceOf(get)
-    const stands = buildingStands(layer, unit, surface, features)
+    const decks = has('segments') && get('decks')
+    const beneath = decks?.length ? ribbonClearance(decks, 500, BENEATH_M / unit) : null
+    const stands = buildingStands(layer, unit, surface, beneath, features)
     const { features: others, steps } = inSteps(layer, unit, surface, features, stands)
-    return [make(layer, others, stands, ranks), ...(steps ? [make(steps, every(steps), buildingStands(steps, unit, surface), ranks && steps.whole.map(f => ranks[f]))] : [])]
+    return [make(layer, others, stands, ranks), ...(steps ? [make(steps, every(steps), buildingStands(steps, unit, surface, beneath), ranks && steps.whole.map(f => ranks[f]))] : [])]
   }
   // their shapes and what is known of them, from which every look is drawn; and of the model look the
   // roofs that have not four corners
-  batch('city/buildings', [ground.surface, ...needs('water_areas')], 1100, (get, layer, features, ranks) => {
+  // the decks of the bridges, whose ridge in the ground is no hill of a house
+  if (has('segments')) {
+    add('decks', ['layer:segments'], get => {
+      const layer = unpackLayer(get('layer:segments'))
+      return layer && ribbonNumbers(layer, every(layer), unit, new Set(), false, (layer, f) => lengthOf(layer.columns.spans, f) > 0, true)
+    }, { cost: 20 })
+  }
+  const decks = has('segments') ? ['decks'] : []
+  batch('city/buildings', [ground.surface, ...needs('water_areas'), ...decks], 1100, (get, layer, features, ranks) => {
     const water = has('water_areas') && unpackLayer(get('layer:water_areas'))
     return onSlope(get, layer, features, ranks, (layer, features, stands, ranks) => ({
       ...selectBlocks(buildingGeometry(layer, features, unit, stands, { origin, isWet: water ? waterTest(water, unit) : null, ranks }), unit),
       skyline: housesSkyline(layer, features, unit, stands, Skyline.cellOf(extent))
     }))
   }, parts => joinBlocks(inTurn(parts), unit))
-  batch('model/roofs', [ground.surface], 400, async (get, layer, features) => {
+  batch('model/roofs', [ground.surface, ...decks], 400, async (get, layer, features) => {
     const { modelRoofs } = await lookCode.model()
     return onSlope(get, layer, features, null, (layer, features, stands) => modelRoofs(layer, features, unit, stands))
   }, parts => roofTable(inTurn(parts), true), true)

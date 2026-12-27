@@ -44,6 +44,7 @@ const ORDER = 3
 const WIDTH = 4
 const INDOOR = 5
 const COVERED = 6
+const STRUCTURE = 7
 const LIGHT = new Set(['footway', 'path', 'cycleway', 'steps'])
 
 // Width in metres (of a road in both directions), colour and drawing rank (minor first):
@@ -101,7 +102,7 @@ function spansOf (layer, f) {
 /**
  * Per edge of a feature (edge e runs from vertex e to e + 1, counted over the feature's
  * vertices): tunnel, bridge, enclosed (indoor or covered), order (signed, the one farthest
- * from 0) and width in metres (0 when the class width applies); in a layer of road-room.js
+ * from 0), width in metres (0 when the class width applies) and what a bridge is built as (STRUCTURES of reader.js, 0 unknown); in a layer of road-room.js
  * also `joined`, the bits of the sides where the deck goes on: 1 and 2 left and right, 4 and
  * 8 the same where what lies there is raised itself. `list`, `joined`: other spans and bits in place of the layer's.
  */
@@ -110,30 +111,31 @@ export function edgeStates (layer, f, list = layer.columns.spans ? listOf(layer.
   // most edges have no span: they share one state, and so do all that are alike (`stateOf`)
   const edges = new Array(Math.max(n - 1, 0)).fill(NO_SPAN)
   if (!list.length && !joined) return edges
-  if (STATE.length < 3 * edges.length) STATE = new Float64Array(6 * edges.length)
-  STATE.fill(0, 0, 3 * edges.length)
+  if (STATE.length < 4 * edges.length) STATE = new Float64Array(8 * edges.length)
+  STATE.fill(0, 0, 4 * edges.length)
   for (let i = 0; i + SPAN_FIELDS <= list.length; i += SPAN_FIELDS) {
     const kind = list[i]
     const value = list[i + 1]
     for (let e = list[i + 2]; e < list[i + 3] && e < edges.length; e++) {
-      const k = 3 * e
+      const k = 4 * e
       // 8: an edge with a span, whatever it says
       STATE[k] |= kind === TUNNEL ? 9 : kind === BRIDGE ? 10 : kind === INDOOR || kind === COVERED ? 12 : 8
       if (kind === ORDER) { if (Math.abs(value) > Math.abs(STATE[k + 1])) STATE[k + 1] = value } else if (kind === WIDTH) STATE[k + 2] = value / 10
+      else if (kind === STRUCTURE) STATE[k + 3] = value
     }
   }
-  for (let e = 0; e < edges.length; e++) if (joined || STATE[3 * e]) edges[e] = stateOf(STATE[3 * e], STATE[3 * e + 1], STATE[3 * e + 2], joined?.[e])
+  for (let e = 0; e < edges.length; e++) if (joined || STATE[4 * e]) edges[e] = stateOf(STATE[4 * e], STATE[4 * e + 1], STATE[4 * e + 2], joined?.[e], STATE[4 * e + 3])
   return edges
 }
-let STATE = new Float64Array(96) // flags, order and width of every edge of the feature at hand
+let STATE = new Float64Array(96) // flags, order, width and structure of every edge of the feature at hand
 const states = new Map() // width -> order -> by flags and joined bits: the state, one for all edges that are alike; nobody writes into it
-function stateOf (flags, order, width, joined) {
+function stateOf (flags, order, width, joined, structure = 0) {
   let orders = states.get(width)
   if (!orders) states.set(width, orders = new Map())
   let own = orders.get(order)
   if (!own) orders.set(order, own = [])
-  const k = 8 * (joined === undefined ? 0 : joined + 1) + (flags & 7)
-  return (own[k] ??= { tunnel: (flags & 1) > 0, bridge: (flags & 2) > 0, enclosed: (flags & 4) > 0, order, width, ...(joined !== undefined && { joined }) })
+  const k = 8 * (17 * structure + (joined === undefined ? 0 : joined + 1)) + (flags & 7)
+  return (own[k] ??= { tunnel: (flags & 1) > 0, bridge: (flags & 2) > 0, enclosed: (flags & 4) > 0, order, width, ...(structure > 0 && { structure }), ...(joined !== undefined && { joined }) })
 }
 /** Which edges of a feature lie in a tunnel or are enclosed (`edgeStates`), a 1 for each, in `out` or a longer list. */
 export function hiddenEdges (layer, f, out) {
@@ -583,23 +585,28 @@ export function joinRibbons (parts, name, pulled = name === 'level', spent = fal
  * with the `classes` of the whole layer), without the ghosts: the same buffers as from one
  * part. The ribbons on the ground are put in one drawing order again, by the runs of equal
  * order each part lists. `isWet` (x, y in metres): whether water lies there, for the piers; `given`: those of
- * another look, whose decks are the same but for the beds of the rails.
+ * another look, whose decks are the same but for the beds of the rails; `known`: what the data say of the bridges
+ * (`supports` and `inHouse` of piers.js `placeAll`), whose arches then stand among the bodies.
  */
-export function joinSegmentParts (parts, unit, groundAt = null, spent = false, isWet = null, given = null) {
+export function joinSegmentParts (parts, unit, groundAt = null, spent = false, isWet = null, given = null, known = null) {
   const ribbons = name => joinRibbons(parts, name)
   const counts = { ...parts[0].counts }
   for (const part of parts.slice(1)) for (const [key, n] of Object.entries(part.counts)) counts[key] = (counts[key] || 0) + n
   const level = parts.some(p => p.leveled)
   const decks = function * () { for (const p of parts) yield * p.candidates instanceof Float64Array ? candidatesOf(p.candidates) : p.candidates }
   const lists = spent && !given ? new PierLists() : null
-  const stood = given ?? standPiers(decks(), () => piecesOf(parts.map(p => p.pieces)), unit, groundAt, lists, isWet)
+  const buffer = known && !given ? newBuffer() : null
+  const stood = given ?? standPiers(decks(), () => piecesOf(parts.map(p => p.pieces)), unit, groundAt, lists, isWet, { ...known, buffer })
+  const arches = buffer?.next ? [pack(buffer)] : []
+  // the same in every look
+  if (parts[0].bodies.asides) for (const a of arches) a.asides = new Int16Array(a.positions.length / 3 * 4)
   const piers = lists ? lists.take() : stood
   counts.piers = piers.length
   return {
     classes: parts[0].classes,
     ground: level ? joinPacked([]) : ribbons('ground'),
     level: level ? ribbons('level') : joinPacked([], true),
-    bodies: joinPacked(parts.map(p => p.bodies), undefined, spent && 'beside'),
+    bodies: joinPacked([...parts.map(p => p.bodies), ...arches], undefined, spent && 'beside'),
     openings: joinPacked(parts.map(p => p.openings), undefined, spent),
     piers,
     counts
@@ -837,7 +844,7 @@ export function segmentPart (layer, features, unit, options = {}) {
         }
         return points
       }
-      const same = (e, s, md) => (edges[e] === s || (edges[e].tunnel === s.tunnel && edges[e].enclosed === s.enclosed && edges[e].width === s.width && edges[e].bridge === s.bridge && edges[e].joined === s.joined)) && mode(e) === md
+      const same = (e, s, md) => (edges[e] === s || (edges[e].tunnel === s.tunnel && edges[e].enclosed === s.enclosed && edges[e].width === s.width && edges[e].bridge === s.bridge && edges[e].structure === s.structure && edges[e].joined === s.joined)) && mode(e) === md
       let mouths = null
       let e = a
       while (e < b - 1) {
@@ -910,7 +917,8 @@ export function segmentPart (layer, features, unit, options = {}) {
           // a deck has an underside; a road or rail ramp stands on sides down to the
           // ground; footways and steps are always thin decks, open below
           const slab = s.bridge || style.light
-          const bottom = slab ? y => Math.max(y - deckThickness, 0) : () => 0
+          // over the ground of a terrain a deck has its slab wherever it hangs, and in the ground nobody sees it
+          const bottom = slab ? s.bridge && options.base ? y => y - deckThickness : y => Math.max(y - deckThickness, 0) : () => 0
           wall(bodies, points, 1, bottom, y => y, side, cls, none.left)
           wall(bodies, points, -1, bottom, y => y, side, cls, none.right)
           if (slab) strip(bodies, points, concrete, cls, bottom)
@@ -926,7 +934,7 @@ export function segmentPart (layer, features, unit, options = {}) {
             }
           }
           if (s.bridge) {
-            const deck = { points: heights.slice(e, last + 2).map((h, k) => ({ y: h - sunk, b: bases ? bases[e + k] : 0 })), xs: xs.slice(e - a, last + 2 - a), ys: ys.slice(e - a, last + 2 - a), deckThickness, half, cls, spacing, rail: style.group === 'rail', bare: cuts.map(cut => (cut?.keep ? Math.max(0, (cut.looks[0].sl + cut.looks[0].sr) / 2) : 0)) }
+            const deck = { points: heights.slice(e, last + 2).map((h, k) => ({ y: h - sunk, b: bases ? bases[e + k] : 0 })), xs: xs.slice(e - a, last + 2 - a), ys: ys.slice(e - a, last + 2 - a), deckThickness, half, cls, spacing, rail: style.group === 'rail', structure: s.structure ?? 0, tone: concrete, bare: cuts.map(cut => (cut?.keep ? Math.max(0, (cut.looks[0].sl + cut.looks[0].sr) / 2) : 0)) }
             if (options.only === 'standing') packDeck(candidates, deck)
             else candidates.push(deck)
           }
@@ -1180,10 +1188,11 @@ export function placePiers (candidates, groundStretches, unit, groundAt = null, 
 }
 
 // A deck piers may stand under, as numbers one after another; `candidatesOf` gives such decks again.
-function packDeck (out, { points, xs, ys, deckThickness, half, cls, spacing, rail, bare }) {
+function packDeck (out, { points, xs, ys, deckThickness, half, cls, spacing, rail, bare, structure, tone }) {
   out.push3(xs.length, deckThickness, half)
   out.push3(cls, spacing, Number(rail))
-  out.push2(bare[0], bare[1])
+  out.push3(bare[0], bare[1], structure)
+  out.push3(...tone)
   points.forEach(({ y, b }, i) => {
     out.push2(xs[i], ys[i])
     out.push2(y, b || 0)
@@ -1191,8 +1200,8 @@ function packDeck (out, { points, xs, ys, deckThickness, half, cls, spacing, rai
 }
 function * candidatesOf (packed) {
   for (let k = 0; k < packed.length;) {
-    const [n, deckThickness, half, cls, spacing, rail, ...bare] = packed.subarray(k, k += 8)
-    const c = { points: [], xs: [], ys: [], deckThickness, half, cls, spacing, rail: rail === 1, bare }
+    const [n, deckThickness, half, cls, spacing, rail, b0, b1, structure, ...tone] = packed.subarray(k, k += 12)
+    const c = { points: [], xs: [], ys: [], deckThickness, half, cls, spacing, rail: rail === 1, bare: [b0, b1], structure, tone }
     for (let i = 0; i < n; i++, k += 4) {
       c.xs.push(packed[k])
       c.ys.push(packed[k + 1])
@@ -1240,9 +1249,9 @@ export function * piersOf ({ length, places, turns, kinds }) {
 }
 
 // `lists`: they are put there and not given as objects.
-function standPiers (candidates, pieces, unit, groundAt, lists = null, isWet = null) {
+function standPiers (candidates, pieces, unit, groundAt, lists = null, isWet = null, more = undefined) {
   const out = []
-  placeAll(candidates, pieces, unit, groundAt, isWet, lists ? (...pier) => lists.stand(...pier) : (x, y, angle, height, bottom, way, across, cls) => out.push({ x, y, angle, height, bottom, along: PIER_ALONG[way], across, cls }))
+  placeAll(candidates, pieces, unit, groundAt, isWet, lists ? (...pier) => lists.stand(...pier) : (x, y, angle, height, bottom, way, across, cls) => out.push({ x, y, angle, height, bottom, along: PIER_ALONG[way], across, cls }), more)
   return out
 }
 
