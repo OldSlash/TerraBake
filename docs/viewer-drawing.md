@@ -476,7 +476,9 @@ One opened map keeps the page's process and the browser's graphics process small
   written to a buffer in every frame: a mesh is drawn by ranges out of one still index
   (`visibility.js`), by one call
   (`WEBGL_multi_draw`) where there is one, and the page keeps no copy of an index. An index takes two
-  bytes where its points lie close together.
+  bytes where its points lie close together: it is cut into stretches of at most 65 534 points, and each is a
+  draw of its own, which the page's counter of draw calls does not count. So the points of the ground lie in the order
+  its index names them (`inUse`), those of the finer squares between the others.
 - **Points once.** The pieces a flat layer is cut into along the ground share their corners
   (`weld.js`).
 - **Pictures from above** are drawn one after another, and what is worked out in between lies in strips of
