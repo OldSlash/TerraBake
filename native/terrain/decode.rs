@@ -2,7 +2,7 @@
 use super::*;
 
 pub(super) fn decode(path: &Path, gsi: bool) -> Result<Vec<f32>> {
-    let data = fs::read(path)?;
+    let data = workers::read(path)?;
     let (pixels, size) = if data.starts_with(b"\x89PNG") {
         let mut dec = png::Decoder::new(Cursor::new(data));
         dec.set_transformations(png::Transformations::normalize_to_color8());

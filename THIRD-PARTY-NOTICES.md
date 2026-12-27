@@ -27,12 +27,13 @@ copyleft licence.
 
 ## Browser package
 
-The module `terrabake.wasm` ([docs/browser-bake.md](docs/browser-bake.md)) is built from the same
-`Cargo.lock`; it holds no DuckDB. `tools/build-browser.ps1` stages beside it
-`licenses/crates.json` and the licence files of its crates, and the texts of the two libraries
-compiled into it beside them: Zstandard in `licenses/zstd/` and wasi-libc, the C library of
-Rust's target `wasm32-wasip1`, in `licenses/wasi-libc/`. The compiler that built Zstandard, Zig,
-leaves nothing of its own in the module.
+The modules `terrabake.wasm` and `terrabake-threads.wasm`
+([docs/browser-bake.md](docs/browser-bake.md)) are built from the same `Cargo.lock` and the same
+sources, one without and one with threads; they hold no DuckDB. `tools/build-browser.ps1` stages
+beside them `licenses/crates.json` and the licence files of their crates, and the texts of the two
+libraries compiled into them beside these: Zstandard in `licenses/zstd/` and wasi-libc, the C
+library of Rust's targets `wasm32-wasip1` and `wasm32-wasip1-threads`, in `licenses/wasi-libc/`.
+The compiler that built Zstandard, Zig, leaves nothing of its own in a module.
 
 ## Library files beside the crates
 
@@ -47,10 +48,10 @@ leaves nothing of its own in the module.
 | `duckdb.dll` | ska_sort | BSL-1.0; no duty for a binary |
 | `duckdb.dll` | Unicode data of the `icu` extension (CLDR 48, UCD 17.0.0, time zone dataset) and of utf8proc | Unicode-3.0; the Unicode notice goes with every copy |
 | `duckdb.dll` | MD5 (Colin Plumb), IANA time zone data | public domain |
-| `terrabake.wasm` | Zstandard 1.6.0 (offered under BSD or GPLv2) | BSD-3-Clause; as above |
-| `terrabake.wasm` | wasi-libc (offered under Apache-2.0 with the LLVM exception, Apache-2.0 or MIT), musl | MIT; keep each notice with every copy |
-| `terrabake.wasm` | cloudlibc in wasi-libc | BSD-2-Clause; a binary copy reproduces the notice, the conditions and the disclaimer |
-| `terrabake.wasm` | dlmalloc in wasi-libc | CC0-1.0; no duty |
+| both modules | Zstandard 1.6.0 (offered under BSD or GPLv2) | BSD-3-Clause; as above |
+| both modules | wasi-libc (offered under Apache-2.0 with the LLVM exception, Apache-2.0 or MIT), musl | MIT; keep each notice with every copy |
+| both modules | cloudlibc in wasi-libc | BSD-2-Clause; a binary copy reproduces the notice, the conditions and the disclaimer |
+| both modules | dlmalloc in wasi-libc | CC0-1.0; no duty |
 
 ## Viewer libraries
 

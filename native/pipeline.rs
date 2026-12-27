@@ -82,6 +82,10 @@ pub fn read_json(p: &Path) -> Result<Value> {
     )?)
 }
 pub fn ids(p: &Path, rows: &[Row]) -> Result<()> {
+    // a helper of the browser build with threads writes a file at once
+    #[cfg(terrabake_threads)]
+    let mut f = vec![];
+    #[cfg(not(terrabake_threads))]
     let mut f = std::io::BufWriter::new(fs::File::create(p)?);
     writeln!(f, "layer\tindex\tid")?;
     let mut counts = [0; 12];
@@ -91,6 +95,8 @@ pub fn ids(p: &Path, rows: &[Row]) -> Result<()> {
         *n += 1;
     }
     f.flush()?;
+    #[cfg(terrabake_threads)]
+    workers::write(p, f)?;
     Ok(())
 }
 pub fn common(g: &Grid) -> Value {
@@ -373,9 +379,11 @@ impl AreaBake<'_> {
             self.layers,
             self.cancel,
         )?;
-        tiles
-            .par_iter_mut()
-            .for_each(|(t, rows)| sort(rows, t.map(|v| v * g.n)));
+        workers::compute(|| {
+            tiles
+                .par_iter_mut()
+                .for_each(|(t, rows)| sort(rows, t.map(|v| v * g.n)))
+        });
         Ok((tiles, stats, clock.elapsed().as_secs_f64()))
     }
 
@@ -395,7 +403,7 @@ impl AreaBake<'_> {
         });
         let bytes = codec::city(rows, h, graph, level)?;
         let p = path.join(stem(t));
-        fs::write(p.with_extension("city.parquet"), &bytes)?;
+        workers::write(p.with_extension("city.parquet"), &bytes)?;
         // the side files of a tile as the report counts them: sources and extras, not ids
         let mut other = codec::write_sources(rows, &p.with_extension("sources.parquet"))?;
         other += self.extras.write(
@@ -494,10 +502,12 @@ impl AreaBake<'_> {
             }
             let all: Vec<_> = tiles.iter().collect();
             // the figures of the chunk are taken from the rows while these are encoded
-            let (counted, written) = rayon::join(
-                || result.accounting.chunk(stats, &tiles, g, s, elapsed),
-                || workers::in_order(all, |(&t, rows)| self.encode(g, t, rows, &path)),
-            );
+            let (counted, written) = workers::compute(|| {
+                rayon::join(
+                    || result.accounting.chunk(stats, &tiles, g, s, elapsed),
+                    || workers::in_order(all, |(&t, rows)| self.encode(g, t, rows, &path)),
+                )
+            });
             counted.with_context(named)?;
             for (t, bytes, other, stats) in written.with_context(named)? {
                 sizes.total += bytes;

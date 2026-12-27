@@ -383,7 +383,7 @@ impl Extras {
             header["notices"] = credits(places, h["release"].as_str().context("release")?)?;
         }
         w.finish(Some(("cityextras", &canonical::header(&header)?)), |data| {
-            fs::write(path, data)?;
+            workers::write(path, data)?;
             Ok(data.len() as u64)
         })
     }

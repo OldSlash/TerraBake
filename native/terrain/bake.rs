@@ -447,7 +447,7 @@ impl TileWork<'_> {
         let bytes = raster.encode(h, sources, self.zstd_level, extra, listed)?;
         done.bytes = bytes.len();
         let path = self.out.join(stem(t)).with_extension("terrain.parquet");
-        fs::write(path, bytes)?;
+        workers::write(path, bytes)?;
         #[cfg(target_arch = "wasm32")]
         browser::part_done();
         Ok(done)

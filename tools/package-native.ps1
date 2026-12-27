@@ -1,5 +1,5 @@
 # Stage the Windows x64 plugin with its DuckDB library, the reader or the GLB export alone, or the
-# module of the browser build (called by tools/build-browser.ps1).
+# modules of the browser build (called by tools/build-browser.ps1).
 param([string]$Output = "dist/terrabake", [switch]$Desktop, [switch]$Reader, [switch]$Glb, [switch]$Browser, [string]$Tools = ".tools")
 $ErrorActionPreference = "Stop"
 if (@($Reader, $Glb, $Desktop, $Browser | Where-Object { $_ }).Count -gt 1) {throw "Choose one package"}
@@ -22,6 +22,8 @@ if ($Reader) {
 } elseif ($Browser) {
     $files=@("$Tools/browser/target/$target/release/terrabake.wasm","LICENSE","DATA-LICENSE.md","THIRD-PARTY-NOTICES.md")
     Copy-Item -LiteralPath $files -Destination $Output
+    # The module with threads holds the same crates and C libraries.
+    Copy-Item -LiteralPath "$Tools/browser/target/$target-threads/release/terrabake.wasm" -Destination "$Output/terrabake-threads.wasm"
     # The C sources of zstd and the C library of the target, which no crate's folder holds.
     New-Item -Force -ItemType Directory "$Output/licenses/zstd" | Out-Null
     Copy-Item -Path "$Tools/browser/zstd-sys-*/LICENSE" -Destination "$Output/licenses/zstd"

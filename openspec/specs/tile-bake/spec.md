@@ -333,8 +333,8 @@ SHALL give after each chunk the raw rows and whole features kept waiting.
 `terrabake bake` SHALL bake one chunk at a time, in baking order, and SHALL share the work
 inside the chunk among up to N workers, N being the value of `--workers`, else `[run] workers`
 of the bake settings, else 8; without the flag N SHALL NOT exceed the number of processors the
-system reports. The browser build SHALL use one worker. The number of workers SHALL NOT change
-any byte of any file the bake writes but the report's run figures.
+system reports. The browser build SHALL use one worker, or with threads at most 4. The number of
+workers SHALL NOT change any byte of any file the bake writes but the report's run figures.
 
 #### Scenario: Same set with four workers
 

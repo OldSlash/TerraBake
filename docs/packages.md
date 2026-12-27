@@ -83,7 +83,8 @@ on the GLB export.
     [terrabake.h](../native/terrabake.h));
   - the browser build ([browser-bake.md](browser-bake.md)): `browser` (the page's functions, the
     commands offered, a file read through one handle, the caller's thread in the place of a
-    pool), `web/page` (a request through the page, in the place of `web/request`) and `ordered`
+    pool; in the module with threads `browser::threads`, the helpers and the files read and written for
+    them, and `browser/memory`, the allocator), `web/page` (a request through the page, in the place of `web/request`) and `ordered`
     (`Statements` without DuckDB, also compiled for the tests, which compare both). It has no
     `db`, `figures`, `panel`, `world`, `publish`, `ffi`, base map, towns or inspection.
 - Public functions: `Args` (the command line, parsed with `clap`) and

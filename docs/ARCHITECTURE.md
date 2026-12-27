@@ -94,8 +94,9 @@ DuckDB; the geometry runs on the Rust crates `geo` and `i_overlay`, and the Parq
 written with the Rust crate `parquet`. The Rust code links the C runtime statically.
 The Rust build embeds the project SQL and attribution data from
 `resources/`.
-The same crate builds as one WebAssembly module with which a page fetches, bakes and joins an
-area on its visitor's computer, to the same baked files. There the page answers the network
+The same crate builds as a WebAssembly module, of one thread or with up to four for the bakes, with
+which a page fetches, bakes and joins an area on its visitor's computer, to the same baked files.
+There the page answers the network
 calls and holds the files, the fetch orders its rows in Rust instead of DuckDB, and the
 server, the inspection, the world plans and the publication are left out. What serves only
 that build is not compiled into the program or the plugin. [browser-bake.md](browser-bake.md).

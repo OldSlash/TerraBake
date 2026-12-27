@@ -3,30 +3,55 @@ use super::*;
 use rayon::prelude::*;
 use std::sync::atomic::AtomicUsize;
 
+/// How the shared work reaches the threads and the files. A command runs on its pool, and each
+/// thread may use the files.
+#[cfg(not(terrabake_threads))]
+mod place {
+    pub use std::fs::{read, write};
+    /// `work`, which uses no file but by `read` and `write`, on the pool.
+    pub fn compute<R: Send>(work: impl FnOnce() -> R + Send) -> R {
+        work()
+    }
+    /// `compute` with `own` at the same time, which may use the files. One thread does `work`
+    /// first.
+    pub fn beside<A: Send, B: Send>(
+        work: impl FnOnce() -> A + Send,
+        own: impl FnOnce() -> B + Send,
+    ) -> (A, B) {
+        rayon::join(work, own)
+    }
+}
+/// In the browser build with threads the command stays on the one thread that has the files.
+#[cfg(terrabake_threads)]
+use browser::threads as place;
+pub use place::{beside, compute, read, write};
+
 /// `work` done on every item by the workers, the results in the order of the items. Of several
 /// items that fail, the error of the first in that order is returned, whatever the workers;
 /// the items after a failed one are left out.
 pub fn in_order<I, R>(items: I, work: impl Fn(I::Item) -> Result<R> + Sync) -> Result<Vec<R>>
 where
-    I: IntoParallelIterator<Iter: IndexedParallelIterator>,
+    I: IntoParallelIterator<Iter: IndexedParallelIterator> + Send,
     R: Send,
 {
     let failed = AtomicUsize::new(usize::MAX);
-    let done: Vec<Option<Result<R>>> = items
-        .into_par_iter()
-        .enumerate()
-        .with_max_len(1)
-        .map(|(i, item)| {
-            if i > failed.load(Ordering::Relaxed) {
-                return None;
-            }
-            let result = work(item);
-            if result.is_err() {
-                failed.fetch_min(i, Ordering::Relaxed);
-            }
-            Some(result)
-        })
-        .collect();
+    let done: Vec<Option<Result<R>>> = compute(|| {
+        items
+            .into_par_iter()
+            .enumerate()
+            .with_max_len(1)
+            .map(|(i, item)| {
+                if i > failed.load(Ordering::Relaxed) {
+                    return None;
+                }
+                let result = work(item);
+                if result.is_err() {
+                    failed.fetch_min(i, Ordering::Relaxed);
+                }
+                Some(result)
+            })
+            .collect()
+    });
     // no item before the first failed one is left out
     done.into_iter().flatten().collect()
 }

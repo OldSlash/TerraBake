@@ -1278,20 +1278,22 @@ pub fn run(
                 drop(b);
                 read
             };
-            let (read, decoded) = rayon::join(read, &mut next);
+            let (read, decoded) = workers::beside(read, &mut next);
             read?;
             batch = decoded?;
         }
         chunk.stats.read[*ty] = json!({"rows":rows,"row_groups":total,"row_groups_read":scanned,"rows_in_groups_read":seen});
         if *ty == "segment" {
-            network::bake(
-                std::mem::take(&mut chunk.roads),
-                &std::mem::take(&mut bridges),
-                g,
-                s,
-                &mut chunk.tiles,
-                &mut chunk.stats,
-            )?;
+            workers::compute(|| {
+                network::bake(
+                    std::mem::take(&mut chunk.roads),
+                    &std::mem::take(&mut bridges),
+                    g,
+                    s,
+                    &mut chunk.tiles,
+                    &mut chunk.stats,
+                )
+            })?;
         }
     }
     chunk

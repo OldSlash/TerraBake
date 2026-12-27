@@ -500,17 +500,20 @@ fn workers_in_range(n: usize) -> bool {
 /// The workers of a terrain bake without `--workers`: as many as keep its peak memory within
 /// 120 % of what one worker with a chunk's points in memory took (`docs/terrain.md`).
 const TERRAIN_WORKERS: usize = 6;
-/// `n` workers, but no more than the processors the system reports, and one in the browser
-/// build, which has one thread.
+/// `n` workers, but no more than the processors the system reports. A browser reports none: its
+/// build with threads takes at most `browser::MOST_WORKERS`, the other has one thread.
 fn at_most_processors(n: usize) -> usize {
-    if cfg!(target_arch = "wasm32") {
-        return 1;
-    }
-    std::thread::available_parallelism().map_or(n, |have| n.min(have.get()))
+    #[cfg(not(target_arch = "wasm32"))]
+    let most = std::thread::available_parallelism().map_or(n, |have| have.get());
+    #[cfg(target_arch = "wasm32")]
+    let most = browser::MOST_WORKERS;
+    n.min(most)
 }
 /// The threads that share the work inside a chunk of a city bake: the flag as given, else
 /// `[run] workers` of the settings, at most one per processor the system reports.
 fn bake_workers(flag: Option<usize>, s: &settings::Bake) -> usize {
+    #[cfg(terrabake_threads)]
+    let flag = flag.map(at_most_processors);
     flag.unwrap_or_else(|| at_most_processors(s.run.workers))
 }
 /// `n` threads for one step's work.
@@ -568,6 +571,8 @@ pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
     check(cancel)?;
     #[cfg(target_arch = "wasm32")]
     browser::offered(&args.command)?;
+    #[cfg(terrabake_threads)]
+    browser::threads::stay()?;
     #[cfg(not(target_arch = "wasm32"))]
     match args.command.as_str() {
         "publish" => return publish::run(args, cancel).and_then(output),
@@ -622,6 +627,10 @@ pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
     } else {
         args.threads()
     };
+    #[cfg(terrabake_threads)]
+    if args.command.starts_with("bake") {
+        browser::threads::start(at_most_processors(workers))?;
+    }
     let pool = pool(workers)?;
     let mut reports = vec![];
     for name in areas {

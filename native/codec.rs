@@ -187,7 +187,7 @@ pub fn write_sources(rows: &[Row], path: &Path) -> Result<u64> {
     let mut writer = Writer::new(b.schema(), None)?;
     writer.push(b)?;
     writer.finish(None, |data| {
-        fs::write(path, data)?;
+        workers::write(path, data)?;
         Ok(data.len() as u64)
     })
 }
