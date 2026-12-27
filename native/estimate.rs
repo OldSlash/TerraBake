@@ -5,18 +5,20 @@ use super::*;
 use std::io::Write;
 
 /// The bake the figures were measured on, as the warning names it.
-const BASIS: &str = "Osaka, 100 km², four chunks, 2026-12-22, release build on the owner's machine";
+const BASIS: &str = "Osaka, 100 km², four chunks, 2026-12-27, release build on the owner's machine";
 /// Of a chunk with one worker: per km² of its tiles, every layer but the segments; per km² of
 /// the tiles widened by the margin, the network the segments read.
-const TILES_SECONDS: f64 = 0.0671;
-const NETWORK_SECONDS: f64 = 0.0121;
+const TILES_SECONDS: f64 = 0.082;
+const NETWORK_SECONDS: f64 = 0.0098;
 /// The memory of a chunk by the same two areas, fitted on its peak, which its network sets.
-const TILES_BYTES: f64 = 0.34e6;
-const NETWORK_BYTES: f64 = 0.77e6;
-/// The memory of the process beside its chunks.
-const PROCESS_BYTES: f64 = 120e6;
+const TILES_BYTES: f64 = 0.55e6;
+const NETWORK_BYTES: f64 = 0.60e6;
+/// The memory of the process beside the chunk it holds.
+const PROCESS_BYTES: f64 = 146e6;
+/// What each worker after the first adds to the peak.
+const WORKER_BYTES: f64 = 3e6;
 /// The part of the time that more workers do not shorten.
-const SERIAL: f64 = 0.18;
+const SERIAL: f64 = 0.30;
 const EARTH_RADIUS_M: f64 = 6_371_000.;
 
 /// What one chunk takes: its memory, and its time with one worker.
@@ -71,17 +73,14 @@ impl Bake {
         chunk
     }
 
-    /// The chunks in work at once: no more than the bake has.
-    fn at_once(&self, workers: usize) -> f64 {
-        workers.min(self.chunks).max(1) as f64
-    }
-
+    /// The workers share the work inside one chunk at a time.
     pub fn seconds(&self, workers: usize) -> f64 {
-        self.one_worker_seconds * (SERIAL + (1. - SERIAL) / self.at_once(workers))
+        self.one_worker_seconds * (SERIAL + (1. - SERIAL) / workers.max(1) as f64)
     }
 
+    /// One chunk is held whatever the workers.
     pub fn peak_bytes(&self, workers: usize) -> f64 {
-        PROCESS_BYTES + self.at_once(workers) * self.chunk_bytes
+        PROCESS_BYTES + self.chunk_bytes + workers.saturating_sub(1) as f64 * WORKER_BYTES
     }
 
     /// The scale distortion at the farthest tile corner, in centimetres per kilometre.
@@ -188,9 +187,9 @@ mod tests {
         let g = Grid::new([139.7528, 35.6852], None, 1000., 0.1)?;
         let mut bake = Bake::default();
         let chunk = bake.add(&g, [[0, 0], [7, 7]], 64, 3000.);
-        near(chunk.bytes, 0.34e6 * 64. + 0.77e6 * 196.);
-        assert_eq!(format!("{:.2}", chunk.bytes / 1e9), "0.17");
-        near(chunk.seconds, 0.0671 * 64. + 0.0121 * 196.);
+        near(chunk.bytes, 0.55e6 * 64. + 0.60e6 * 196.);
+        assert_eq!(format!("{:.2}", chunk.bytes / 1e9), "0.15");
+        near(chunk.seconds, 0.082 * 64. + 0.0098 * 196.);
         Ok(())
     }
 
@@ -199,21 +198,30 @@ mod tests {
         let (area, s) = square(10000.)?;
         let bake = Bake::of(&area, &s)?;
         assert_eq!((bake.tiles, bake.chunks), (100, 4));
-        near(bake.seconds(4) / bake.seconds(1), 0.385);
-        near(
-            bake.peak_bytes(4) - bake.peak_bytes(1),
-            3. * bake.chunk_bytes,
-        );
-        // the design's table: 12.6, 7.4 and 4.8 s; 221, 323 and 526 MB
-        let table = [1, 2, 4].map(|w| {
+        near(bake.seconds(8) / bake.seconds(1), 0.3 + 0.7 / 8.);
+        near(bake.peak_bytes(8) - bake.peak_bytes(1), 7. * 3e6);
+        let table = [1, 2, 4, 8].map(|w| {
             let (t, m) = (bake.seconds(w), bake.peak_bytes(w));
             (format!("{t:.1}"), (m / 1e6).floor())
         });
-        let want = [("12.6", 221.), ("7.4", 323.), ("4.8", 526.)];
+        let want = [("12.9", 232.), ("8.4", 235.), ("6.1", 241.), ("5.0", 253.)];
         assert_eq!(table, want.map(|(t, m)| (t.to_owned(), m)));
-        // more workers than chunks change nothing
-        near(bake.seconds(8), bake.seconds(4));
-        near(bake.peak_bytes(8), bake.peak_bytes(4));
+        Ok(())
+    }
+
+    #[test]
+    fn more_chunks_of_the_same_size_take_the_same_memory() -> Result<()> {
+        let of = |size: f64| -> Result<Bake> {
+            let (area, s) = square(size)?;
+            Bake::of(&area, &s)
+        };
+        let (few, many) = (of(16_000.)?, of(100_000.)?);
+        assert_eq!((few.chunks, many.chunks), (4, 169));
+        near(few.chunk_bytes, many.chunk_bytes);
+        for workers in [1, 8] {
+            near(few.peak_bytes(workers), many.peak_bytes(workers));
+        }
+        assert!(many.seconds(8) > 30. * few.seconds(8));
         Ok(())
     }
 
@@ -223,12 +231,12 @@ mod tests {
             let (area, s) = square(size)?;
             Ok(Bake::of(&area, &s)?.warning("a", km2, 0.1, workers))
         };
-        let tokyo = line(10000., 100., 4)?;
+        let tokyo = line(10000., 100., 8)?;
         assert!(tokyo.starts_with("terrabake: warning: area a: "));
         for part in [
-            "100.0 km², 100 tiles in 4 chunks, 4 workers;",
-            "about 0.53 GB of memory at its peak and about 5 s, both estimates",
-            "Osaka, 100 km², four chunks, 2026-12-22",
+            "100.0 km², 100 tiles in 4 chunks, 8 workers;",
+            "about 0.25 GB of memory at its peak and about 5 s, both estimates",
+            "Osaka, 100 km², four chunks, 2026-12-27",
             "0.03 cm per km at 5.0 km from the central meridian",
         ] {
             assert!(tokyo.contains(part), "{part}: {tokyo}");

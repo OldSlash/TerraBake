@@ -1,6 +1,7 @@
 //! Solve heights on uncut segments. Graph node identity comes from connectors.
 use super::*;
 use geometry::{dense, distance};
+use rayon::prelude::*;
 use settings::Heights;
 use std::cmp::Ordering as Cmp;
 use std::collections::BinaryHeap;
@@ -26,6 +27,11 @@ impl Edge {
         self.alone && self.cat == GROUND
     }
 }
+/// A line as it is drawn: its vertices, their heights and, per vertex of the segment, its
+/// index among them.
+type Profile = (Vec<P>, Vec<f64>, Vec<usize>);
+/// How many lines a worker finishes and cuts at a time.
+const RUN: usize = 256;
 const GROUND: u8 = 0;
 const OPEN: u8 = 1;
 const DECK: u8 = 2;
@@ -918,8 +924,11 @@ fn clashes(nodes: &[Node], lines: &[Segment], limit: f64) -> usize {
     let deck: Vec<bool> = nodes.iter().map(|v| v.deck).collect();
     let mut value: Vec<f64> = nodes.iter().map(|v| v.z).collect();
     let source: Vec<bool> = (0..n).map(|i| pinned[i] || deck[i]).collect();
-    let low = bound(&pinned, &value, &source, true, 1.);
-    let high = bound(&pinned, &value, &source, true, -1.);
+    let both = |pinned: &[bool], value: &[f64], source: &[bool], heavy| {
+        let one = |sign| bound(pinned, value, source, heavy, sign);
+        rayon::join(|| one(1.), || one(-1.))
+    };
+    let (low, high) = both(&pinned, &value, &source, true);
     for i in 0..n {
         if deck[i] {
             value[i] = high_of(high[i]).min(value[i].max(low_of(low[i])));
@@ -927,8 +936,7 @@ fn clashes(nodes: &[Node], lines: &[Segment], limit: f64) -> usize {
     }
     // the second pass, the decks pinned
     let pinned = source;
-    let low = bound(&pinned, &value, &pinned, false, 1.);
-    let high = bound(&pinned, &value, &pinned, false, -1.);
+    let (low, high) = both(&pinned, &value, &pinned, false);
     (0..n)
         .filter(|&i| !pinned[i] && low_of(low[i]) > high_of(high[i]))
         .count()
@@ -977,14 +985,18 @@ pub fn bake(
     for heavy in [true, false] {
         if !heavy {
             shared = bridges::share(&mut lines, &mut nodes, &bridges.outlines, &s.bridges);
-            clash = clashes(&nodes, &lines, limit);
         }
         if heavy && !nodes.iter().any(|n| n.deck) {
             continue;
         }
         let toll = if heavy { toll } else { toll_shared };
-        let lo = bound(&nodes, &lines, limit, toll, heavy, 1.);
-        let hi = bound(&nodes, &lines, limit, toll, heavy, -1.);
+        let one = |sign| bound(&nodes, &lines, limit, toll, heavy, sign);
+        // all three read the nodes as the step before left them
+        let ((lo, hi), found) = rayon::join(
+            || rayon::join(|| one(1.), || one(-1.)),
+            || (!heavy).then(|| clashes(&nodes, &lines, limit)),
+        );
+        clash = found.unwrap_or(clash);
         for (i, n) in nodes.iter_mut().enumerate() {
             if n.pinned || heavy && !n.deck {
                 continue;
@@ -1041,8 +1053,8 @@ pub fn bake(
     }
     counts.insert("nodes where a ramp did not fit", clash);
     // every line's heights with the ends of its ramps inserted
-    let profiles: Vec<(Vec<P>, Vec<f64>, Vec<usize>)> = lines
-        .iter()
+    let profiles: Vec<Profile> = lines
+        .par_iter()
         .enumerate()
         .map(|(k, l)| {
             let mut z = vec![];
@@ -1091,6 +1103,8 @@ pub fn bake(
             (pts, heights, ids)
         })
         .collect();
+    // the heights are in the profiles now
+    drop((nodes, shared));
     let ramps: usize = lines
         .iter()
         .zip(&profiles)
@@ -1131,16 +1145,13 @@ pub fn bake(
     }
     let [min, max] = bounds(tiles.keys().copied());
     let ext = g.extent(min, max, 1.);
-    let mut borders = HashMap::new();
-    for (mut l, (pts, heights, ids)) in lines.into_iter().zip(profiles) {
-        if (0..2)
+    let away = |l: &Segment| {
+        (0..2)
             .any(|k| l.pts.iter().all(|p| p[k] < ext[k]) || l.pts.iter().all(|p| p[k] > ext[k + 2]))
-        {
-            continue;
-        }
-        let mut shared = 0;
-        if graph {
-            let road = l.row.road.as_mut().unwrap();
+    };
+    if graph {
+        let mut borders = HashMap::new();
+        for l in lines.iter().filter(|l| !away(l)) {
             for &(i, _) in &l.connectors {
                 let k = keys[&l.ids[i]];
                 let p = quant(l.pts[i], g.unit.recip());
@@ -1150,7 +1161,15 @@ pub fn bake(
                         "two connectors on tile boundary {p:?}"
                     );
                 }
-                road.nodes.push((ids[i], k));
+            }
+        }
+    }
+    let finish = |l: Segment, profile: Profile, tiles: &mut Tiles, stats: &mut report::Chunk| {
+        let (mut l, (pts, heights, ids)) = (l, profile);
+        let mut shared = 0;
+        if graph && let Some(road) = l.row.road.as_mut() {
+            for &(i, _) in &l.connectors {
+                road.nodes.push((ids[i], keys[&l.ids[i]]));
             }
             road.nodes.sort_unstable();
             // a node reference dropped because another node holds its vertex
@@ -1169,24 +1188,40 @@ pub fn bake(
             0
         };
         let (along, kept) = lines::finish(&mut l.row, &pts, &heights, g, tolerance, reach);
-        if !along.is_empty() {
-            let mut summary = report::Segment::measure(&l.row, &kept, &heights, g.unit, l.grade);
-            summary.inserted = l.inserted;
-            summary.placed = l.placed;
-            summary.facts = std::mem::take(&mut l.facts);
-            if graph {
-                summary.graph = Some(report::SegmentGraph {
-                    added,
-                    shared,
-                    offsets: std::mem::take(&mut l.offsets),
-                });
-            }
-            if lines::cut(tiles, g, l.row, &along) {
-                stats.segments.push(summary);
-            }
-        } else {
+        if along.is_empty() {
             stats.input(2, &l.row.id, "no length after rounding", 0);
+            return;
         }
+        let mut summary = report::Segment::measure(&l.row, &kept, &heights, g.unit, l.grade);
+        summary.inserted = l.inserted;
+        summary.placed = l.placed;
+        summary.facts = l.facts;
+        if graph {
+            summary.graph = Some(report::SegmentGraph {
+                added,
+                shared,
+                offsets: l.offsets,
+            });
+        }
+        if lines::cut(tiles, g, l.row, &along) {
+            stats.segments.push(summary);
+        }
+    };
+    // the lines finished and cut in runs, the pieces of the runs joined in the order of the lines
+    let of_none = empty(tiles);
+    let runs = lines.into_par_iter().zip(profiles).chunks(RUN);
+    let runs = workers::in_order(runs, |run| {
+        let (mut tiles, mut stats) = (of_none.clone(), report::Chunk::default());
+        for (l, profile) in run {
+            if !away(&l) {
+                finish(l, profile, &mut tiles, &mut stats);
+            }
+        }
+        Ok((tiles, stats))
+    })?;
+    for (pieces, found) in runs {
+        append(tiles, pieces);
+        stats.append(found);
     }
     Ok(())
 }
@@ -1253,11 +1288,16 @@ fn crossings(
     if index.is_empty() {
         return Ok(false);
     }
-    let mut pairs = BTreeSet::new();
-    // decks of one level crossing one another, each pair once
-    let mut level_pairs = BTreeSet::new();
-    for (i, l) in lines.iter().enumerate() {
-        for (j, e) in l.edges.iter().enumerate() {
+    // the edges that share a cell with a deck above them, and the decks of one level that share
+    // one, each pair once: found in runs of lines, then put in order
+    type Pairs = (Vec<(i32, usize, usize, usize, usize)>, Vec<(Ref, Ref)>);
+    let near = |first: usize, run: &[Segment]| {
+        let (mut pairs, mut level_pairs): Pairs = Default::default();
+        let run = run.iter().enumerate().map(|(n, l)| (first + n, l));
+        for (i, j, l, e) in run.flat_map(|(i, l)| {
+            let edges = l.edges.iter().enumerate();
+            edges.map(move |(j, e)| (i, j, l, e))
+        }) {
             if e.cat == TUNNEL {
                 continue;
             }
@@ -1275,15 +1315,33 @@ fn crossings(
                             .any(|n| l.ids[j..=j + 1].contains(n))
                     {
                         if level > e.level {
-                            pairs.insert((level, k, m, i, j));
+                            pairs.push((level, k, m, i, j));
                         } else if e.cat == DECK {
-                            level_pairs.insert(((k, m).min((i, j)), (k, m).max((i, j))));
+                            level_pairs.push(((k, m).min((i, j)), (k, m).max((i, j))));
                         }
                     }
                 }
             }
         }
+        pairs.sort_unstable();
+        pairs.dedup();
+        level_pairs.sort_unstable();
+        level_pairs.dedup();
+        (pairs, level_pairs)
+    };
+    let runs: Vec<Pairs> = lines
+        .par_chunks(RUN)
+        .enumerate()
+        .map(|(n, run)| near(n * RUN, run))
+        .collect();
+    let (mut pairs, mut level_pairs): Pairs = Default::default();
+    for (mut a, mut b) in runs {
+        pairs.append(&mut a);
+        level_pairs.append(&mut b);
     }
+    pairs.sort_unstable();
+    level_pairs.sort_unstable();
+    level_pairs.dedup();
     let sub = |a: P, b: P| [a[0] - b[0], a[1] - b[1]];
     let cross = |a: P, b: P| a[0] * b[1] - a[1] * b[0];
     // where the edges a-b and p-q meet: the fractions along each, the point and whether
@@ -1323,7 +1381,7 @@ fn crossings(
         first_shared(a, b, p, q)
     };
     let mut meetings: Vec<levels::Meeting> = pairs
-        .into_iter()
+        .into_par_iter()
         .filter_map(|(level, k, m, i, j)| {
             Some(levels::Meeting {
                 order: (level, false),

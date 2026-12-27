@@ -8,7 +8,11 @@ use arrow_array::{
 };
 use arrow_schema::{DataType as D, Field};
 use pipeline::*;
-use std::{collections::VecDeque, io::Cursor, sync::Arc};
+use std::{
+    collections::VecDeque,
+    io::Cursor,
+    sync::{Arc, Mutex},
+};
 
 mod bake;
 mod decode;
@@ -28,8 +32,10 @@ use join::{anchors, merge_samples};
 use notice::TerrainNotice;
 pub(crate) use notice::sources_after_headers;
 use raster::{Raster, band_rows, grid_fields, read_tile};
-use sample::{Level, MAX_LATITUDE, NONE, NotCovered, Sampling, UNKNOWN};
-use sources::{Fetch, credits, entry_without_points, ordered, source, source_table, table_entry};
+use sample::{Counts, Level, MAX_LATITUDE, NONE, Near, NotCovered, Sampling, Store, UNKNOWN};
+use sources::{
+    Cell, Fetch, credits, entry_without_points, ordered, source, source_table, table_entry,
+};
 
 const SOURCES: &str = include_str!("../resources/terrain_sources.toml");
 type Sample = (i32, i8);

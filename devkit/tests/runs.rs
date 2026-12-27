@@ -273,7 +273,7 @@ fn world_resume() -> Result<()> {
     run(&[])?;
     let grid = c.path("data/world/baked/grid");
     // without the flag its bakes take the workers of the plan's settings
-    let workers = 4.min(std::thread::available_parallelism()?.get());
+    let workers = 8.min(std::thread::available_parallelism()?.get());
     let reports = edits::files_ending(&grid, ".report.json")?;
     assert!(!reports.is_empty());
     for report in reports {

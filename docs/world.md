@@ -128,7 +128,7 @@ and the [regional API](native.md#interactive-world-api).
   beside a run go into another `--data-dir`.
 - **Options.** `--pieces N` stops after N pieces with work; `--workers N` is the bake's, and
   the threads of each piece's fetch. Without it the bakes take `[run] workers` of the plan's
-  copy of the bake settings, 4 when it is left out, at most one per processor, and the fetch
+  copy of the bake settings, 8 when it is left out, at most one per processor, and the fetch
   one thread; another number changes no byte of a tile and makes no tile count as baked with
   other settings. The run prints no size warning ([reports.md](reports.md));
   `--baked-dir` is the grid's folder, `data/world/baked/` by default (the grid there takes

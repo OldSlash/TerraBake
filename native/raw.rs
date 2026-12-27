@@ -469,15 +469,17 @@ fn classify(raw: Raw, s: &Bake, layers: &[i8]) -> ((i8, i16), Vec<(i8, report::L
     }
     ((layer, kind), found)
 }
+/// How many rows of a batch a worker reads at a time: many small runs keep the workers evenly
+/// busy, and what they hold beside the chunk is the runs of one batch.
+const RUN: usize = 128;
+/// What the rows of a chunk give: of all rows read, or of one run of them.
 struct Chunk<'a> {
     g: &'a Grid,
     s: &'a Bake,
-    tiles: &'a mut Tiles,
+    tiles: Tiles,
     layers: &'a [i8],
     areas: Areas,
     roads: Vec<network::Segment>,
-    /// what the infrastructure says of the bridges of the network
-    bridges: Bridges,
     stats: report::Chunk,
     /// the infrastructure row being read: its type and, where the class table lacks its
     /// class, its type and class
@@ -573,8 +575,54 @@ impl<'a> Feature<'a> {
     }
 }
 
-impl Chunk<'_> {
-    fn row(&mut self, ty: &str, b: &RecordBatch, i: usize) -> Result<()> {
+impl<'a> Chunk<'a> {
+    fn new(g: &'a Grid, s: &'a Bake, tiles: Tiles, layers: &'a [i8]) -> Self {
+        Self {
+            g,
+            s,
+            tiles,
+            layers,
+            areas: Areas::default(),
+            roads: vec![],
+            stats: report::Chunk::default(),
+            infra: None,
+        }
+    }
+
+    /// Read the rows of a batch in runs shared among the workers, their results joined in the
+    /// order of the rows.
+    fn batch(
+        &mut self,
+        ty: &str,
+        b: &RecordBatch,
+        bridges: &Bridges,
+        path: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        let n = b.num_rows();
+        let (g, s, layers) = (self.g, self.s, self.layers);
+        let tiles = &self.tiles;
+        let runs = workers::in_order(0..n.div_ceil(RUN), |k| {
+            check(cancel)?;
+            let mut run = Chunk::new(g, s, empty(tiles), layers);
+            for i in k * RUN..((k + 1) * RUN).min(n) {
+                run.row(ty, b, i, bridges).with_context(|| {
+                    let id = b.column_by_name("id").map_or("", |a| string(a, i));
+                    format!("{} feature {id}", path.display())
+                })?;
+            }
+            Ok(run)
+        })?;
+        for run in runs {
+            append(&mut self.tiles, run.tiles);
+            self.areas.append(run.areas);
+            self.roads.extend(run.roads);
+            self.stats.append(run.stats);
+        }
+        Ok(())
+    }
+
+    fn row(&mut self, ty: &str, b: &RecordBatch, i: usize, bridges: &Bridges) -> Result<()> {
         let feature = Feature { batch: b, index: i };
         let id = feature.text("id");
         if ty == "building" && feature.flag("is_underground") {
@@ -663,7 +711,7 @@ impl Chunk<'_> {
         };
 
         if layer == 2 {
-            let fields = feature.attributes(&self.bridges);
+            let fields = feature.attributes(bridges);
             return self.segments(r, &shape, &fields, reason);
         }
         feature.set_height(&mut r, self.s);
@@ -813,7 +861,7 @@ impl Chunk<'_> {
         if layer == 11 {
             self.infra_whole(&r, 0);
         }
-        r.store(self.tiles, g.n);
+        r.store(&mut self.tiles, g.n);
 
         Ok(())
     }
@@ -882,9 +930,9 @@ impl Chunk<'_> {
             if !r.parts.is_empty() {
                 self.infra_whole(&r, 1);
             }
-            r.store(self.tiles, g.n);
+            r.store(&mut self.tiles, g.n);
         } else {
-            lines::cut(self.tiles, g, r, &along);
+            lines::cut(&mut self.tiles, g, r, &along);
         }
 
         Ok(())
@@ -982,7 +1030,7 @@ impl Chunk<'_> {
                 };
                 self.stats.whole(1, &r.id, w);
             }
-            r.store(self.tiles, g.n);
+            r.store(&mut self.tiles, g.n);
         } else {
             let mut whole = 0;
             if !polys.is_empty() {
@@ -994,7 +1042,7 @@ impl Chunk<'_> {
                 self.stats.whole(layer, &r.id, w);
             }
             for p in polys {
-                whole += self.areas.add(self.tiles, g, &r, p, ty)?;
+                whole += self.areas.add(&self.tiles, g, &r, p, ty)?;
             }
             self.stats.input_areas.insert((layer, key(&r.id)), whole);
         }
@@ -1113,17 +1161,9 @@ pub fn run(
     cancel: &AtomicBool,
 ) -> Result<report::Chunk> {
     let [lo, hi] = bounds(tiles.keys().copied());
-    let mut chunk = Chunk {
-        g,
-        s,
-        tiles,
-        layers,
-        areas: Areas::default(),
-        roads: vec![],
-        bridges: Bridges::default(),
-        stats: report::Chunk::default(),
-        infra: None,
-    };
+    let mut chunk = Chunk::new(g, s, std::mem::take(tiles), layers);
+    // what the infrastructure says of the bridges of the network
+    let mut bridges = Bridges::default();
     // The segments first: their network, of the tiles and the margin, is the most a chunk
     // holds, and it is gone before the rows of the other types come.
     let mut files: Vec<_> = files.iter().collect();
@@ -1138,8 +1178,8 @@ pub fn run(
         && let Some((_, path)) = files.iter().find(|(ty, _)| *ty == "infrastructure")
     {
         let region = region(s.tiles.margin_m);
-        chunk.bridges = bridges::read(path, g, region, chunk.tiles, cancel)?;
-        chunk.stats.lanes_no_number = chunk.bridges.no_number;
+        bridges = bridges::read(path, g, region, &chunk.tiles, cancel)?;
+        chunk.stats.lanes_no_number = bridges.no_number;
     }
     for (ty, path) in files {
         check(cancel)?;
@@ -1202,44 +1242,62 @@ pub fn run(
         );
         // One reader per row group: a reader tests the boxes of all its rows when it is built,
         // and a cancelled bake stops between two groups.
-        for group in groups {
-            check(cancel)?;
-            let batches = Reader::new_with_metadata(file.try_clone()?, reader.clone())
-                .with_projection(mask.clone())
-                .with_batch_size(4096)
-                .with_row_groups(vec![group])
-                .with_row_filter(RowFilter::new(vec![box_predicate(
-                    reader.parquet_schema(),
-                    region,
-                )]))
-                .build()?;
-            for b in batches {
+        let mut groups = groups.into_iter();
+        let mut batches = None;
+        let mut next = || -> Result<Option<RecordBatch>> {
+            loop {
                 check(cancel)?;
-                let b = b?;
-                rows += b.num_rows();
-                for i in 0..b.num_rows() {
-                    chunk.row(ty, &b, i).with_context(|| {
-                        let id = b.column_by_name("id").map_or("", |a| string(a, i));
-                        format!("{} feature {id}", path.display())
-                    })?;
+                if let Some(b) = batches.as_mut().and_then(Iterator::next) {
+                    return Ok(Some(b?));
                 }
+                // the last group's reader is gone before the next one is built
+                batches = None;
+                let Some(group) = groups.next() else {
+                    return Ok(None);
+                };
+                batches = Some(
+                    Reader::new_with_metadata(file.try_clone()?, reader.clone())
+                        .with_projection(mask.clone())
+                        .with_batch_size(4096)
+                        .with_row_groups(vec![group])
+                        .with_row_filter(RowFilter::new(vec![box_predicate(
+                            reader.parquet_schema(),
+                            region,
+                        )]))
+                        .build()?,
+                );
             }
+        };
+        // While the rows of a batch are read the next batch is decoded; one worker lets a batch
+        // go before it decodes the next.
+        let mut batch = next()?;
+        while let Some(b) = batch {
+            rows += b.num_rows();
+            let read = || {
+                let read = chunk.batch(ty, &b, &bridges, path, cancel);
+                drop(b);
+                read
+            };
+            let (read, decoded) = rayon::join(read, &mut next);
+            read?;
+            batch = decoded?;
         }
         chunk.stats.read[*ty] = json!({"rows":rows,"row_groups":total,"row_groups_read":scanned,"rows_in_groups_read":seen});
         if *ty == "segment" {
             network::bake(
                 std::mem::take(&mut chunk.roads),
-                &std::mem::take(&mut chunk.bridges),
+                &std::mem::take(&mut bridges),
                 g,
                 s,
-                chunk.tiles,
+                &mut chunk.tiles,
                 &mut chunk.stats,
             )?;
         }
     }
     chunk
         .areas
-        .finish(chunk.tiles, g, &s.tolerance_m, &mut chunk.stats)?;
+        .finish(&mut chunk.tiles, g, &s.tolerance_m, &mut chunk.stats)?;
+    *tiles = chunk.tiles;
     Ok(chunk.stats)
 }
 #[cfg(test)]

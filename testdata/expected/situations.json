@@ -580,7 +580,7 @@
             1
           ],
           "estimate": {
-            "memory_bytes": 82440000,
+            "memory_bytes": 68800000,
             "seconds": 2.3
           },
           "network": {
@@ -665,15 +665,15 @@
       ],
       "estimate": {
         "chunk": 8,
-        "chunk_bytes": 82440000.0,
+        "chunk_bytes": 68800000.0,
         "chunks": 1,
         "distortion_cm_per_km": 0.004927365580789444,
         "farthest_m": 2000.0,
         "key": "s-heights",
         "km2": 16.0,
         "margin_m": 3000.0,
-        "peak_bytes": 202440000.0,
-        "seconds": 2.2836,
+        "peak_bytes": 214800000.0,
+        "seconds": 2.292,
         "size_m": 1000.0,
         "source": "the size warning",
         "tiles": 16,
@@ -2829,7 +2829,7 @@
             1
           ],
           "estimate": {
-            "memory_bytes": 82440000,
+            "memory_bytes": 68800000,
             "seconds": 2.3
           },
           "network": {
@@ -2913,15 +2913,15 @@
       ],
       "estimate": {
         "chunk": 8,
-        "chunk_bytes": 82440000.0,
+        "chunk_bytes": 68800000.0,
         "chunks": 1,
         "distortion_cm_per_km": 0.004927365580789444,
         "farthest_m": 2000.0,
         "key": "s-layers",
         "km2": 16.0,
         "margin_m": 3000.0,
-        "peak_bytes": 202440000.0,
-        "seconds": 2.2836,
+        "peak_bytes": 214800000.0,
+        "seconds": 2.292,
         "size_m": 1000.0,
         "source": "the size warning",
         "tiles": 16,
@@ -5030,8 +5030,8 @@
             -1
           ],
           "estimate": {
-            "memory_bytes": 78000000,
-            "seconds": 2.0
+            "memory_bytes": 64200000,
+            "seconds": 1.9
           },
           "network": {
             "segments": {
@@ -5118,8 +5118,8 @@
             5
           ],
           "estimate": {
-            "memory_bytes": 78000000,
-            "seconds": 2.0
+            "memory_bytes": 64200000,
+            "seconds": 1.9
           },
           "network": {
             "segments": {
@@ -5203,15 +5203,15 @@
       ],
       "estimate": {
         "chunk": 8,
-        "chunk_bytes": 78000000.0,
+        "chunk_bytes": 64200000.0,
         "chunks": 2,
         "distortion_cm_per_km": 0.044346290227104984,
         "farthest_m": 6000.0,
         "key": "s-long",
         "km2": 24.0,
         "margin_m": 3000.0,
-        "peak_bytes": 198000000.0,
-        "seconds": 3.9336,
+        "peak_bytes": 210200000.0,
+        "seconds": 3.8495999999999997,
         "size_m": 1000.0,
         "source": "the size warning",
         "tiles": 24,
@@ -6689,7 +6689,7 @@
             1
           ],
           "estimate": {
-            "memory_bytes": 82440000,
+            "memory_bytes": 68800000,
             "seconds": 2.3
           },
           "network": {
@@ -6772,15 +6772,15 @@
       ],
       "estimate": {
         "chunk": 8,
-        "chunk_bytes": 82440000.0,
+        "chunk_bytes": 68800000.0,
         "chunks": 1,
         "distortion_cm_per_km": 0.004927365580789444,
         "farthest_m": 2000.0,
         "key": "s-points",
         "km2": 16.0,
         "margin_m": 3000.0,
-        "peak_bytes": 202440000.0,
-        "seconds": 2.2836,
+        "peak_bytes": 214800000.0,
+        "seconds": 2.292,
         "size_m": 1000.0,
         "source": "the size warning",
         "tiles": 16,
@@ -8791,7 +8791,7 @@
             1
           ],
           "estimate": {
-            "memory_bytes": 82440000,
+            "memory_bytes": 68800000,
             "seconds": 2.3
           },
           "network": {
@@ -8875,15 +8875,15 @@
       ],
       "estimate": {
         "chunk": 8,
-        "chunk_bytes": 82440000.0,
+        "chunk_bytes": 68800000.0,
         "chunks": 1,
         "distortion_cm_per_km": 0.004927365580789444,
         "farthest_m": 2000.0,
         "key": "s-tiles",
         "km2": 16.0,
         "margin_m": 3000.0,
-        "peak_bytes": 202440000.0,
-        "seconds": 2.2836,
+        "peak_bytes": 214800000.0,
+        "seconds": 2.292,
         "size_m": 1000.0,
         "source": "the size warning",
         "tiles": 16,

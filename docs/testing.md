@@ -109,7 +109,7 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
 
 - `devkit/tests/bake_cases.rs`: each bake case baked (and joined) from its generated input,
   its files checked against `testdata/expected/<case>.json`, then baked again with four
-  workers to the same files.
+  workers to the same files and, but for the run's own figures, the same reports.
 - `devkit/tests/conformance.rs`: the baker's reader and the browser's (`viewer/tools/dump.mjs`
   under Node) dump every golden file alike and refuse every damaged one; the viewer's merge
   of a baked set gives the lines, buildings and points of its joined file; every library in
@@ -138,7 +138,8 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
   rechecked, publications and their refusals, the size warning said before a fetch's first
   request and a bake's first raw row, and the panel's requests.
 - `devkit/tests/stops.rs`: stops and refusals, each with its whole message and no map file
-  written.
+  written; terrain baked, and stopped by an elevation tile the fetch lacks, with one worker and
+  with six.
 - `devkit/tests/tools.rs`: the seams check on two generated tiles holding a bridge cut at
   their border, the comparison of two baked folders, and one area baked with the workers of
   the settings and of the flag.

@@ -332,6 +332,163 @@ impl Finer {
         out
     }
 }
+/// What the workers need to bake the terrain tiles of a chunk.
+struct TileWork<'a> {
+    fetch: &'a Fetch,
+    grid: &'a Grid,
+    /// The spacings of a tile's edge, and the spacing in coordinate units and in metres.
+    k: i32,
+    spacing: i32,
+    cell: f64,
+    /// Of the heights, in metres.
+    unit: f64,
+    zstd_level: i32,
+    provider: &'a Value,
+    /// The folder of the city tiles, and that of the new terrain tiles.
+    city: &'a Path,
+    out: &'a Path,
+    /// The area's tiles.
+    present: &'a BTreeSet<Q>,
+    cancel: &'a AtomicBool,
+}
+/// A terrain tile written.
+struct TileDone {
+    bytes: usize,
+    /// Per source (0 for none) the points, each counted by the tile that owns it.
+    samples: Vec<usize>,
+    /// Per source the levels a grid point of it came from (a bit per level).
+    found: Vec<u64>,
+    /// The sources its points and its header name (a bit each).
+    active: u128,
+    low: i32,
+    high: i32,
+    counts: Counts,
+}
+/// Whether the point `[i, j]` of tile `t`, in spacings from its corner, is counted there: a
+/// point several tiles of `tiles` hold belongs to the greatest `[x, y]` of them.
+fn owned(tiles: &BTreeSet<Q>, [x, y]: Q, k: i32) -> impl Fn(i32, i32) -> bool {
+    let has = |t: Q| tiles.contains(&t);
+    let (east, north) = (has([x + 1, y]), has([x, y + 1]));
+    let (ne, se) = (has([x + 1, y + 1]), has([x + 1, y - 1]));
+    move |i, j| !(j == k && north || i == k && (east || j == k && ne || j == 0 && se))
+}
+impl TileWork<'_> {
+    /// The anchor cells of a tile's city file, their points as the fetch gives them.
+    fn anchors(&self, t: Q) -> Result<Vec<(Q, Cell)>> {
+        check(self.cancel)?;
+        let path = self.city.join(stem(t)).with_extension("city.parquet");
+        let mut reader = self.fetch.reader();
+        anchors(&path, self.spacing)?
+            .into_iter()
+            .map(|c| Ok((c, reader.cell(self.grid, c, self.cell, self.unit)?)))
+            .collect()
+    }
+    /// Sample, encode and write one tile. `chunk`: the tiles of its chunk; `extra`: the
+    /// answers to its anchors; `listed`: the sources these name.
+    fn tile(
+        &self,
+        t: Q,
+        chunk: &BTreeSet<Q>,
+        extra: &[(Q, [Sample; 4])],
+        listed: u128,
+        sources: &[Value],
+    ) -> Result<TileDone> {
+        let (g, k, levels) = (self.grid, self.k, self.fetch.levels.len());
+        let origin = t.map(|i| i * k);
+        let w = k as usize + 1;
+        let (in_area, in_chunk) = (owned(self.present, t, k), owned(chunk, t, k));
+        let mut raster = Raster {
+            origin,
+            w,
+            h: w,
+            heights: Vec::with_capacity(w * w),
+            sources: Vec::with_capacity(w * w),
+        };
+        let mut done = TileDone {
+            bytes: 0,
+            samples: vec![0; self.fetch.sources.len() + 1],
+            found: vec![0; self.fetch.sources.len() + 1],
+            active: listed,
+            low: i32::MAX,
+            high: i32::MIN,
+            counts: Counts::new(levels),
+        };
+        let mut listed = listed;
+        let mut reader = self.fetch.reader();
+        for j in 0..=k {
+            check(self.cancel)?;
+            for i in 0..=k {
+                let frac = Fetch::frac(g, [origin[0] + i, origin[1] + j], self.cell);
+                let point = reader.sample(frac, self.unit)?;
+                let (height, source) = point.sample;
+                if let Some(level) = point.level {
+                    if source > 0 {
+                        done.found[source as usize] |= 1 << level;
+                    }
+                    done.counts.by_level[level] += usize::from(in_chunk(i, j));
+                }
+                done.samples[source as usize] += usize::from(in_area(i, j));
+                done.active |= 1 << source;
+                done.low = done.low.min(height);
+                done.high = done.high.max(height);
+                listed |= point.listed;
+                raster.heights.push(height);
+                raster.sources.push(source);
+            }
+        }
+        done.active |= listed;
+        done.counts.read = reader.near.into_iter().map(|n| n.read).collect();
+        let ext = g.extent(t, t, 0.);
+        let mut tile = g.tile(t);
+        tile.as_object_mut()
+            .context("tile without fields")?
+            .remove("corner");
+        let h = json!({"system":g.system(),"tile":tile,"extent_m":ext,"box":g.bbox(ext),"cell_m":self.cell,"height_unit_m":self.unit,"block_m":g.size,"provider":self.provider,"tool":producer(),"settings":{"cell_m":self.cell,"height_unit_m":self.unit}});
+        let bytes = raster.encode(h, sources, self.zstd_level, extra, listed)?;
+        done.bytes = bytes.len();
+        let path = self.out.join(stem(t)).with_extension("terrain.parquet");
+        fs::write(path, bytes)?;
+        #[cfg(target_arch = "wasm32")]
+        browser::part_done();
+        Ok(done)
+    }
+    /// The figures of the grid points of the square `t` in the rectangle of a chunk whose last
+    /// square is `last`, where the area has no tile: of those no tile of the chunk holds.
+    fn gap(&self, t: Q, last: Q, chunk: &BTreeSet<Q>) -> Result<Counts> {
+        check(self.cancel)?;
+        let k = self.k;
+        let mut counts = Counts::new(self.fetch.levels.len());
+        let mut near: Vec<Near> = counts.read.iter().map(|_| Near::default()).collect();
+        let end = [0, 1].map(|a| if t[a] == last[a] { k } else { k - 1 });
+        for j in 0..=end[1] {
+            for i in 0..=end[0] {
+                let held = (-1..=1).any(|x| {
+                    let beside = |at: i32, d: i32| d == 0 || at == if d < 0 { 0 } else { k };
+                    beside(i, x)
+                        && (-1..=1).any(|y| beside(j, y) && chunk.contains(&[t[0] + x, t[1] + y]))
+                });
+                if held {
+                    continue;
+                }
+                let frac = Fetch::frac(self.grid, [t[0] * k + i, t[1] * k + j], self.cell);
+                for (n, (l, near)) in self.fetch.levels.iter().zip(&mut near).enumerate() {
+                    match l.sample(frac, near) {
+                        Ok(None) => {}
+                        Ok(Some(_)) => {
+                            counts.by_level[n] += 1;
+                            break;
+                        }
+                        // the tile the level lacks is among those read, which ends the count
+                        Err(e) if e.is::<NotCovered>() => break,
+                        Err(e) => return Err(e),
+                    }
+                }
+            }
+        }
+        counts.read = near.into_iter().map(|n| n.read).collect();
+        Ok(counts)
+    }
+}
 pub fn bake(args: &Args, s: &settings::Bake, name: &str, cancel: &AtomicBool) -> Result<Value> {
     let clock = std::time::Instant::now();
     let terrain_settings = terrain_file(args)?;
@@ -344,7 +501,7 @@ pub fn bake(args: &Args, s: &settings::Bake, name: &str, cancel: &AtomicBool) ->
         city_files(&root, name, &grids(&area(args, name, &Value::Null)?, s)?)?;
     }
     let (folder_raw, m) = raw::latest(&args.data_dir.join("raw").join(name).join("terrain"))?;
-    let mut fetch = Fetch::open(&folder_raw, &m, cancel)?;
+    let fetch = Fetch::open(&folder_raw, &m, cancel)?;
     let definition = area(args, name, &m)?;
     let grids = grids(&definition, s)?;
     city_files(&root, name, &grids)?;
@@ -444,91 +601,44 @@ pub fn bake(args: &Args, s: &settings::Bake, name: &str, cancel: &AtomicBool) ->
                     + usize::from(present.contains(&[t[0], t[1] + 1]))
             })
             .sum();
+        let work = TileWork {
+            fetch: &fetch,
+            grid: g,
+            k,
+            spacing,
+            cell,
+            unit,
+            zstd_level: terrain_settings.grid.zstd_level,
+            provider: &provider,
+            city: &strip_dir,
+            out: &dir,
+            present: &present,
+            cancel,
+        };
         for mut piece in pipeline::chunks(ts, chunk) {
             // the chunks and their tiles by row, then column
             piece.sort_by_key(|t| (t[1], t[0]));
-            figures.chunks += 1;
-            let mut chunk_cells = vec![];
-            // the four points of every anchor cell of the chunk, as the tiles sampled them
-            let mut anchor_points: Vec<(P, u8)> = vec![];
-            // the chunk's grid of points, sampled whole: per point its
-            // position and the level that gave it a height, as the tiles' sampling finds them
-            let [lo, hi] = bounds(piece.iter().copied());
-            let nx = ((hi[0] - lo[0] + 1) * k + 1) as usize;
-            let ny = ((hi[1] - lo[1] + 1) * k + 1) as usize;
-            let mut points = vec![([0., 0.], UNKNOWN); nx * ny];
+            // the anchors first and on one thread: read by all workers at once their city files
+            // raise the peak and save no time
+            let anchored = piece
+                .iter()
+                .map(|&t| work.anchors(t))
+                .collect::<Result<Vec<_>>>()?;
             // the sources the fetch lacks that points copied from other terrain tiles name, in
             // the order the chunk's anchors name them: a tile lists those its anchors name in
             // that order
             let mut copied: Vec<Value> = vec![];
-            for &t in &piece {
-                check(cancel)?;
-                // Shared points belong to the greatest (i,j) tile that contains them.
-                let [x, y] = t;
-                let east = present.contains(&[x + 1, y]);
-                let north = present.contains(&[x, y + 1]);
-                let ne = present.contains(&[x + 1, y + 1]);
-                let se = present.contains(&[x + 1, y - 1]);
-                let o = t.map(|i| i * k);
-                let w = k as usize + 1;
-                fetch.listed = 0;
-                let mut raster = Raster {
-                    origin: o,
-                    w,
-                    h: w,
-                    heights: Vec::with_capacity(w * w),
-                    sources: Vec::with_capacity(w * w),
-                };
-                for j in 0..=k {
-                    check(cancel)?;
-                    for i in 0..=k {
-                        let v = match fetch.sample(g, [o[0] + i, o[1] + j], cell, unit) {
-                            Ok(v) => v,
-                            Err(e) => {
-                                let Some(here) = e.downcast_ref::<NotCovered>() else {
-                                    return Err(e);
-                                };
-                                // the tile the stop names: of the whole chunk's points
-                                let first = fetch.first_uncovered(g, &piece, k, cell)?;
-                                return Err(reach(first.as_ref().unwrap_or(here), &folder_raw));
-                            }
-                        };
-                        let (frac, at) = fetch.found;
-                        let row = (o[1] + j - lo[1] * k) as usize;
-                        points[row * nx + (o[0] + i - lo[0] * k) as usize] =
-                            (frac, at.map_or(NONE, |n| n as u8));
-                        if v.1 > 0 {
-                            found[v.1 as usize] |= 1u64 << fetch.last;
-                        }
-                        active |= 1u128 << v.1;
-                        min = min.min(v.0);
-                        max = max.max(v.0);
-                        if !(j == k && north || i == k && (east || j == k && ne || j == 0 && se)) {
-                            samples[v.1 as usize] += 1;
-                        }
-                        raster.heights.push(v.0);
-                        raster.sources.push(v.1);
-                    }
-                }
-                let cells = anchors(
-                    &dest
-                        .join(g.folder())
-                        .join(stem(t))
-                        .with_extension("city.parquet"),
-                    spacing,
-                )?;
-                chunk_cells.extend(cells.iter().copied());
-                let mut extra = vec![];
-                for pos in cells {
-                    let sampled = fetch.cell(g, pos, cell, unit)?;
-                    anchor_points.extend(fetch.corners.iter().copied());
-                    let v = if let Some(v) = sampled {
+            let mut answers = Vec::with_capacity(piece.len());
+            for tile in &anchored {
+                let mut extra = Vec::with_capacity(tile.len());
+                for (pos, found) in tile {
+                    let v = if let Some(v) = found.points {
                         for z in v {
                             active |= 1u128 << z.1;
                         }
                         v
                     } else if let Some(points) =
-                        held.as_mut().map(|h| h.points(pos)).transpose()?.flatten()
+                        held.as_mut().map(|h| h.points(*pos)).transpose()?.flatten()
                     {
                         // past the fetch: the points of the strip's terrain tile that holds them
                         let mut v = [(0, -1); 4];
@@ -556,58 +666,74 @@ pub fn bake(args: &Args, s: &settings::Bake, name: &str, cancel: &AtomicBool) ->
                         }
                         v
                     } else {
-                        without.insert(pos);
+                        without.insert(*pos);
                         missing += 1;
                         [(0, -1); 4]
                     };
                     anchors_count += 1;
-                    extra.push((pos, v));
+                    extra.push((*pos, v));
                 }
-                let ext = g.extent(t, t, 0.);
-                let mut tile = g.tile(t);
-                tile.as_object_mut().unwrap().remove("corner");
-                let h = json!({"system":g.system(),"tile":tile,"extent_m":ext,"box":g.bbox(ext),"cell_m":cell,"height_unit_m":unit,"block_m":g.size,"provider":provider,"tool":producer(),"settings":{"cell_m":cell,"height_unit_m":unit}});
-                let mut listing = fetch.sources.clone();
-                for e in &copied {
-                    listing.push(e.clone());
-                    if !copied_all.iter().any(|c: &Value| c["key"] == e["key"]) {
-                        copied_all.push(e.clone());
-                    }
-                }
-                let bytes = raster.encode(
-                    h,
-                    &listing,
-                    terrain_settings.grid.zstd_level,
-                    &extra,
-                    fetch.listed,
-                )?;
-                active |= fetch.listed;
-                lengths.push(bytes.len());
-                fs::write(dir.join(stem(t)).with_extension("terrain.parquet"), bytes)?;
-                #[cfg(target_arch = "wasm32")]
-                browser::part_done();
+                let listed = tile.iter().fold(0, |m, (_, found)| m | found.listed);
+                answers.push((extra, listed));
             }
-            // the chunk's grid points and its anchors' points;
-            // a point of the chunk's rectangle no tile of the area holds sampled here
-            for (n, p) in points.iter_mut().enumerate() {
-                if p.1 == UNKNOWN {
-                    let (i, j) = ((n % nx) as i32, (n / nx) as i32);
-                    p.0 = Fetch::frac(g, [lo[0] * k + i, lo[1] * k + j], cell);
+            for e in &copied {
+                if !copied_all.iter().any(|c: &Value| c["key"] == e["key"]) {
+                    copied_all.push(e.clone());
                 }
             }
-            let held_now = figures
-                .sample(&mut fetch.levels, points, true)?
-                .unwrap_or(0);
-            figures.held = figures.held.max(held_now);
-            if !chunk_cells.is_empty() {
-                figures.around += 4 * chunk_cells.len();
-                if figures
-                    .sample(&mut fetch.levels, anchor_points.clone(), false)?
-                    .is_none()
-                {
+            let mut listing = fetch.sources.clone();
+            listing.extend(copied);
+            // then the tiles, each sampled, encoded and written by one worker
+            let squares: BTreeSet<Q> = piece.iter().copied().collect();
+            let jobs: Vec<_> = piece.iter().zip(&answers).collect();
+            let written = workers::in_order(jobs, |(&t, (extra, listed))| {
+                work.tile(t, &squares, extra, *listed, &listing)
+            })
+            .map_err(|e| {
+                let Some(here) = e.downcast_ref::<NotCovered>() else {
+                    return e;
+                };
+                // the tile the stop names: of the whole chunk's points
+                match fetch.first_uncovered(g, &piece, k, cell) {
+                    Ok(first) => reach(first.as_ref().unwrap_or(here), &folder_raw),
+                    Err(e) => e,
+                }
+            })?;
+            let mut counts = Counts::new(fetch.levels.len());
+            for tile in written {
+                for (sum, n) in samples.iter_mut().zip(tile.samples) {
+                    *sum += n;
+                }
+                for (sum, levels) in found.iter_mut().zip(tile.found) {
+                    *sum |= levels;
+                }
+                counts.add(tile.counts);
+                active |= tile.active;
+                min = min.min(tile.low);
+                max = max.max(tile.high);
+                lengths.push(tile.bytes);
+            }
+            // the points of the chunk's rectangle no tile of the area holds
+            let [lo, hi] = bounds(piece.iter().copied());
+            let gaps: Vec<Q> = (lo[1]..=hi[1])
+                .flat_map(|j| (lo[0]..=hi[0]).map(move |i| [i, j]))
+                .filter(|t| !squares.contains(t))
+                .collect();
+            for part in workers::in_order(gaps, |t| work.gap(t, hi, &squares))? {
+                counts.add(part);
+            }
+            figures.chunk(&fetch.levels, &counts);
+            let anchor_points: Vec<_> = anchored
+                .iter()
+                .flatten()
+                .flat_map(|(_, found)| found.corners)
+                .collect();
+            if !anchor_points.is_empty() {
+                figures.around += anchor_points.len();
+                if !figures.anchors(&fetch.levels, anchor_points.clone())? {
                     // sampled cell by cell when the fetch misses one
                     for cell_points in anchor_points.chunks(4) {
-                        figures.sample(&mut fetch.levels, cell_points.to_vec(), false)?;
+                        figures.anchors(&fetch.levels, cell_points.to_vec())?;
                     }
                 }
             }
@@ -760,7 +886,7 @@ pub fn bake(args: &Args, s: &settings::Bake, name: &str, cancel: &AtomicBool) ->
         // the joined file's anchors no tile holds: sampled from the fetch, else from the
         // strip's terrain tile that holds them
         let sampler = Sampler {
-            fetch: &mut fetch,
+            fetch: &fetch,
             held: g
                 .strip
                 .is_some()

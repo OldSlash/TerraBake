@@ -62,8 +62,13 @@ fn read_box_reaches_the_north_edge_of_a_wide_chunk() -> Result<()> {
 type BoxedRow = (String, Option<[Option<f64>; 4]>);
 
 /// A raw file of the type `ty` with the columns the bake reads, one row group per entry of
-/// `groups`. Segments are the line `line`; the other types have no geometry.
-fn raw_file(path: &Path, ty: &str, groups: &[Vec<BoxedRow>], line: &[u8]) -> Result<()> {
+/// `groups`. Segments are the line `line` gives for their id; the other types have no geometry.
+fn raw_file<'a>(
+    path: &Path,
+    ty: &str,
+    groups: &[Vec<BoxedRow>],
+    line: impl Fn(&str) -> &'a [u8],
+) -> Result<()> {
     use arrow_array::*;
     use arrow_schema::{DataType as D, Field, Schema};
     use std::sync::Arc;
@@ -132,10 +137,12 @@ fn raw_file(path: &Path, ty: &str, groups: &[Vec<BoxedRow>], line: &[u8]) -> Res
                 Arc::new(Float64Array::from_iter(side)) as ArrayRef
             })
             .collect();
-        let geometry = (ty == "segment").then_some(line);
+        let geometry = rows
+            .iter()
+            .map(|(id, _)| (ty == "segment").then(|| line(id)));
         let mut arrays: Vec<ArrayRef> = vec![
             Arc::new(StringArray::from_iter_values(rows.iter().map(|(id, _)| id))),
-            Arc::new(BinaryArray::from_iter(std::iter::repeat_n(geometry, n))),
+            Arc::new(BinaryArray::from_iter(geometry)),
             Arc::new(StructArray::try_new(
                 corners.to_vec().into(),
                 sides,
@@ -215,7 +222,7 @@ fn rows_are_taken_by_their_box() -> Result<()> {
             })
             .collect();
         let path = tmp.0.join(format!("{ty}.parquet"));
-        raw_file(&path, ty, &[edges, east, sides, nulls, many], &line)?;
+        raw_file(&path, ty, &[edges, east, sides, nulls, many], |_| &line)?;
         let mut tiles = Tiles::from([([0, 0], vec![])]);
         let cancel = AtomicBool::new(false);
         let found = raw::run(&[(ty, path)], &mut tiles, &g, &s, layers, &cancel)?;
@@ -255,6 +262,67 @@ fn rows_are_taken_by_their_box() -> Result<()> {
             assert_eq!(keys, expected, "{ty}");
         }
     }
+    Ok(())
+}
+
+/// Two rows that cannot be read, in one batch and in two: with one worker and with eight the
+/// first in the reading order is named, and so are the rows of a file without a fault in it.
+#[test]
+fn the_first_bad_row_is_named_whatever_the_workers() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let s = settings_fixture();
+    let g = Grid::new([137.64, 36.26], None, 1000., 0.1)?;
+    let mut line = vec![1, 2, 0, 0, 0, 2, 0, 0, 0];
+    for x in [400., 600.] {
+        line.extend(g.inverse([x, 500.]).into_iter().flat_map(f64::to_le_bytes));
+    }
+    let [x, y] = g.inverse([500., 500.]);
+    let rows: Vec<BoxedRow> = (0..9000)
+        .map(|i| (format!("row {i}"), Some([x, y, x, y].map(Some))))
+        .collect();
+    let read = |path: &Path, workers: usize| {
+        pool(workers)?.install(|| {
+            let mut tiles = Tiles::from([([0, 0], vec![])]);
+            let files = [("segment", path.to_owned())];
+            raw::run(&files, &mut tiles, &g, &s, &[2], &AtomicBool::new(false))?;
+            Ok::<_, anyhow::Error>(tiles[&[0, 0]].iter().map(|r| r.id.clone()).collect())
+        })
+    };
+    let path = tmp.path().join("good.parquet");
+    raw_file(&path, "segment", std::slice::from_ref(&rows), |_| &line)?;
+    let one: Vec<_> = read(&path, 1)?;
+    assert_eq!(one.len(), rows.len());
+    assert_eq!(one, read(&path, 8)?);
+    for bad in [["row 300", "row 4000"], ["row 4000", "row 4100"]] {
+        let path = tmp.path().join("bad.parquet");
+        raw_file(&path, "segment", std::slice::from_ref(&rows), |id| {
+            if bad.contains(&id) { &[1] } else { &line }
+        })?;
+        let said = |workers| {
+            read(&path, workers)
+                .map(|_| ())
+                .map_err(|e| format!("{e:#}"))
+        };
+        let one = said(1).unwrap_err();
+        assert!(one.contains(&format!("feature {}: ", bad[0])), "{one}");
+        for _ in 0..20 {
+            assert_eq!(said(8).unwrap_err(), one);
+        }
+    }
+    Ok(())
+}
+
+/// The threads of a terrain bake: the flag as given, else 6, at most one per processor.
+#[test]
+fn workers_of_a_terrain_bake() -> Result<()> {
+    let processors = std::thread::available_parallelism()?.get();
+    let threads = |flag: &[&str]| -> Result<usize> {
+        let argv = ["terrabake", "bake-terrain", "a"].iter().chain(flag);
+        Ok(Args::read(argv)?.threads())
+    };
+    assert_eq!(threads(&[])?, 6.min(processors));
+    assert_eq!(threads(&["--workers", "1"])?, 1);
+    assert_eq!(threads(&["--workers", "64"])?, 64);
     Ok(())
 }
 
@@ -459,7 +527,7 @@ fn a_flag_a_command_does_not_read_is_refused() -> Result<()> {
     Ok(())
 }
 
-/// The workers of a bake: the flag as given, then `[run] workers`, then the built-in 4, the
+/// The workers of a bake: the flag as given, then `[run] workers`, then the built-in 8, the
 /// last two at most one per processor; out of range they are refused.
 #[test]
 fn workers_from_the_flag_the_settings_and_the_built_in_value() -> Result<()> {
@@ -477,8 +545,8 @@ fn workers_from_the_flag_the_settings_and_the_built_in_value() -> Result<()> {
     assert_eq!(bake_workers(None, &most), 64.min(processors));
     for left_out in [Value::Null, json!({})] {
         let s = settings(left_out)?;
-        assert_eq!(s.run.workers, 4);
-        assert_eq!(bake_workers(None, &s), 4.min(processors));
+        assert_eq!(s.run.workers, 8);
+        assert_eq!(bake_workers(None, &s), 8.min(processors));
         assert_eq!(bake_workers(Some(1), &s), 1);
     }
     for bad in [
@@ -575,12 +643,12 @@ fn set_report_tracks_features_across_chunks() -> Result<()> {
     set.finish(&mut r, &[2], &g, &s, 3.);
     assert!(r["estimate"]["key"].is_null());
     assert_eq!(r["estimate"]["tiles"], 3);
-    // three chunks of one tile, 49 km² with the margin, two at once
+    // three chunks of one tile, 49 km² with the margin, two workers
     assert_eq!(r["estimate"]["workers"], 2);
-    let chunk = 0.34e6 + 49. * 0.77e6;
+    let chunk = 0.55e6 + 49. * 0.60e6;
     assert_eq!(r["estimate"]["chunk_bytes"], chunk);
-    assert_eq!(r["estimate"]["peak_bytes"], 120e6 + 2. * chunk);
-    let seconds = 3. * (0.0671 + 49. * 0.0121) * (0.18 + 0.82 / 2.);
+    assert_eq!(r["estimate"]["peak_bytes"], 146e6 + chunk + 3e6);
+    let seconds = 3. * (0.082 + 49. * 0.0098) * (0.3 + 0.7 / 2.);
     assert!((r["estimate"]["seconds"].as_f64().unwrap() - seconds).abs() < 1e-9);
     let roads = &r["layers"]["segments"];
     assert_eq!(roads["read"], 2);

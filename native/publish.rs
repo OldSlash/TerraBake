@@ -346,7 +346,7 @@ mod tests {
         let serial = Args::try_parse_from(["cb", "publish", "--workers", "1"])?;
         assert_eq!(serial.threads(), 1);
         assert_eq!(serial.verify.unwrap_or_default(), Verify::Full);
-        for command in ["fetch", "fetch-terrain", "bake-terrain", "join", "inspect"] {
+        for command in ["fetch", "fetch-terrain", "join", "inspect"] {
             let threads = |flags: &[&str]| -> Result<usize> {
                 let argv = ["cb", command, "demo"].into_iter().chain(flags.to_vec());
                 Ok(Args::try_parse_from(argv)?.threads())

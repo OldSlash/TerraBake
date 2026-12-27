@@ -129,7 +129,7 @@
   as they were and removes the partial folder.
 - The report of a set (the **Report** above, written by the bake, [bake.md](bake.md))
   gives the size warning's figures under `estimate`: `km2`, `tiles`, `chunks`, `workers`
-  (the chunks taken at once), `chunk_bytes` (the memory of the largest chunk), `peak_bytes`
+  (the threads inside a chunk), `chunk_bytes` (the memory of the largest chunk), `peak_bytes`
   (the peak of the process), `seconds`, `farthest_m` and `distortion_cm_per_km`, with their
   `source`; beside them `measured`: the process's peak working set (`process_peak_resident`)
   and the total time; and every chunk's estimate, with one worker, beside its own time and
@@ -149,16 +149,19 @@
     corner farthest east or west of its grid's central meridian, with a note when it exceeds
     half the coordinate unit per kilometre (5 cm at 0.1 m).
 - **The estimate** (`Bake` of `native/estimate.rs`, for the line and the report). A chunk's
-  time with one worker is 0.0671 s per km² of its tiles plus 0.0121 s per km² of those tiles
-  widened by `[tiles] margin_m`, the network its segments read; its memory 0.34 MB and
-  0.77 MB per km² of the same two areas. With W workers and C chunks, W' the smaller of both,
-  the bake takes the time of all its chunks times 0.18 + 0.82 / W', and the process 120 MB
-  plus W' times the largest chunk. The figures are fitted on bakes of Osaka (100 km², four
-  chunks, release `2026-11-18.0`, on this machine, an Intel Core Ultra 9 275HX with 24
-  processors and 31.4 GB). Computed at the shipped settings: Tokyo, 100 tiles in 4 chunks,
-  about 0.53 GB and 5 s with 4 workers, 0.03 cm per km at 5.0 km; an area of 100 × 100 km,
-  10 000 tiles in 169 chunks, about 0.81 GB and 7 minutes with 4 workers, 3.1 cm per km at
-  50.0 km. The estimate can be too low or too high (measured on the same machine, 4 workers):
-  Tokyo, whose network is denser, peaks at 0.63 GB; Osaka with the infrastructure layer, the
-  road graph and every extra at 0.73 GB, where the estimate knows nothing of those and says
-  0.53 GB; 100 × 100 km around Bangkok at 0.95 GB, in 92 s with another bake beside it.
+  time with one worker is 0.082 s per km² of its tiles plus 0.0098 s per km² of those tiles
+  widened by `[tiles] margin_m`, the network its segments read; its memory 0.55 MB and
+  0.60 MB per km² of the same two areas. One chunk is held at a time, so with W workers the
+  bake takes the time of all its chunks times 0.30 + 0.70 / W, and the process 146 MB plus the
+  largest chunk plus 3 MB for each worker after the first. The figures are fitted on bakes of
+  Osaka (100 km², release `2026-11-18.0`, on this machine, an Intel Core Ultra 9 275HX with 24
+  processors and 31.4 GB): with one worker as 16 chunks (200 MB, 19.5 s), as the four of the
+  shipped settings (233 MB, 12.6 to 14.7 s) and as one (356 MB, 10.7 s), and the four with 2, 4
+  and 8 workers (236, 244 and 253 MB; 7.9, 5.9 and 5.0 to 5.9 s). Computed at the shipped
+  settings: Tokyo, 100 tiles in 4 chunks, about 0.25 GB and 5 s with 8 workers, 0.03 cm per km
+  at 5.0 km; an area of 100 × 100 km, 10 000 tiles in 169 chunks, about 0.32 GB and 7 minutes,
+  3.1 cm per km at 50.0 km. The estimate can be too low or too high (measured on the same
+  machine, 8 workers): Tokyo, whose network is denser, peaks at 0.30 GB; Osaka with the
+  infrastructure layer, the road graph and the extras that need no places at 0.34 GB, where the
+  estimate knows nothing of those; 100 × 100 km around Bangkok at 0.78 GB, for the pieces kept
+  for the seams and the figures grow with the area, in 91 s, for most of it is thinly built.

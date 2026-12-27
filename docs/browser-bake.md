@@ -46,8 +46,8 @@ gives it, except the reports, which hold times and memory. What differs:
   type whose rows take more than `sort_memory_mb` of `fetch.toml` is sorted in parts, written
   into the fetch's partial folder and merged. `sort_memory_retry_mb` has no effect, and the
   manifest's `duckdb` is null.
-- **One thread.** A bake takes one chunk at a time whatever `[run] workers` says; `--workers`
-  would hold more chunks in memory and gain no time. Requests go out one after another whatever
+- **One thread.** A city or terrain bake does its work on the page's one thread, whatever `[run]
+  workers` or `--workers` says. Requests go out one after another whatever
   `[download]` and `[requests]` allow at a time.
 - **The time limits of a request are the page's**: `[timeouts]` and `timeout_s` have no effect. The
   repeats and the pauses of `[retries]` hold.

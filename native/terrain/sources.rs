@@ -6,15 +6,30 @@ pub(super) struct Fetch {
     pub(super) sources: Vec<Value>,
     // Finest source and all entries to credit in each zoom-12 cell.
     coverage: HashMap<Q, (i8, u128)>,
+}
+/// One worker's reading of a fetch, whose decoded elevation tiles all workers share.
+pub(super) struct Reader<'a> {
+    fetch: &'a Fetch,
+    /// per level what it has at hand
+    pub(super) near: Vec<Near>,
+}
+/// What the sampling of a grid point found.
+pub(super) struct Point {
+    pub(super) sample: Sample,
+    /// The level that gave it a height, with a source or without, None where none did.
+    pub(super) level: Option<usize>,
+    /// The sources its zoom-12 tile lists (a bit per position plus one).
     pub(super) listed: u128,
-    /// The level the last point sampled with a source took its height from.
-    pub(super) last: usize,
-    /// The last point sampled: its position in the tiles' frame and the level that gave
-    /// it a height, with a source or without, None where none did.
-    pub(super) found: (P, Option<usize>),
-    /// The four points of the last anchor cell sampled, each with the level that gave it
-    /// a height (`UNKNOWN` where the cell's sampling stopped before it).
-    pub(super) corners: Vec<(P, u8)>,
+}
+/// What the sampling of an anchor cell found.
+pub(super) struct Cell {
+    /// Its four points, None when the fetch does not cover one of them.
+    pub(super) points: Option<[Sample; 4]>,
+    /// Per point its position in the tiles' frame and the level that gave it a height
+    /// (`UNKNOWN` where the cell's sampling stopped before it).
+    pub(super) corners: [(P, u8); 4],
+    /// The sources the zoom-12 tiles of the four points list.
+    pub(super) listed: u128,
 }
 pub(super) fn table_entry<'a>(key: &str, table: &'a Value) -> Option<(&'a String, &'a Value)> {
     table["sources"]
@@ -172,8 +187,7 @@ impl Fetch {
                 px: if gsi { 256 } else { 512 },
                 strict: gsi || levels.is_empty(),
                 files,
-                cache: HashMap::new(),
-                order: VecDeque::new(),
+                store: Store::default(),
             });
         }
         if !gsi {
@@ -211,17 +225,13 @@ impl Fetch {
             levels,
             sources,
             coverage,
-            listed: 0,
-            last: 0,
-            found: ([0., 0.], None),
-            corners: Vec::with_capacity(4),
         })
     }
     /// The tile the stop names when the grid points of a chunk's tiles reach past the
     /// fetch: level by level, finest first, of the tiles the points still without a height
     /// read, the first in (x, y) order that a level asked over the whole region lacks.
     pub(super) fn first_uncovered(
-        &mut self,
+        &self,
         g: &Grid,
         piece: &[Q],
         k: i32,
@@ -234,7 +244,7 @@ impl Fetch {
                 open.push(Self::frac(g, [i, j], cell));
             }
         }
-        for l in &mut self.levels {
+        for l in &self.levels {
             if open.is_empty() {
                 break;
             }
@@ -244,16 +254,13 @@ impl Fetch {
                     l.needed(frac, &mut needed);
                 }
                 if let Some(&tile) = needed.iter().find(|t| !l.files.contains_key(*t)) {
-                    return Ok(Some(NotCovered {
-                        name: l.name.clone(),
-                        zoom: l.zoom,
-                        tile,
-                    }));
+                    return Ok(Some(l.not_covered(tile)));
                 }
             }
+            let mut near = Near::default();
             let mut left = vec![];
             for frac in open {
-                if l.sample(frac)?.is_none() {
+                if l.sample(frac, &mut near)?.is_none() {
                     left.push(frac);
                 }
             }
@@ -270,64 +277,64 @@ impl Fetch {
             (1. - math::asinh(sin / cos) / std::f64::consts::PI) * 0.5,
         ]
     }
-    /// Name the sources the zoom-12 tile of a point lists; its finest source, or 0.
-    fn list(&mut self, frac: P) -> i8 {
-        if !self.coverage.is_empty()
-            && let Some(&(source, mask)) =
-                self.coverage.get(&frac.map(|v| (v * 4096.).floor() as i32))
-        {
-            self.listed |= mask;
-            return source;
-        }
-        0
+    /// The finest source the zoom-12 tile of a point lists, or 0, and every source it lists.
+    fn list(&self, frac: P) -> (i8, u128) {
+        let cell = frac.map(|v| (v * 4096.).floor() as i32);
+        self.coverage.get(&cell).copied().unwrap_or_default()
     }
-    /// The four points of an anchor cell sampled from the fetch, every point's zoom-12 tile
-    /// named first; None when the fetch does not cover one of them.
-    pub(super) fn cell(
-        &mut self,
-        g: &Grid,
-        c: Q,
-        cell: f64,
-        unit: f64,
-    ) -> Result<Option<[Sample; 4]>> {
-        let corners: [Q; 4] =
-            std::array::from_fn(|i| [c[0] + (i % 2) as i32, c[1] + (i / 2) as i32]);
-        for p in corners {
-            self.list(Self::frac(g, p, cell));
+    pub(super) fn reader(&self) -> Reader<'_> {
+        Reader {
+            fetch: self,
+            near: self.levels.iter().map(|_| Near::default()).collect(),
         }
-        let mut v = [(0, -1); 4];
-        // the corners as the report's figures take them: sampled here, else to sample
-        self.corners.clear();
-        for p in corners {
-            self.corners.push((Self::frac(g, p, cell), UNKNOWN));
-        }
-        for (n, (z, p)) in v.iter_mut().zip(corners).enumerate() {
-            match self.sample(g, p, cell, unit) {
-                Ok(sample) => *z = sample,
-                Err(e) if e.is::<NotCovered>() => return Ok(None),
+    }
+}
+impl Reader<'_> {
+    /// The four points of an anchor cell sampled from the fetch.
+    pub(super) fn cell(&mut self, g: &Grid, c: Q, cell: f64, unit: f64) -> Result<Cell> {
+        let at: [P; 4] = std::array::from_fn(|i| {
+            let p = [c[0] + (i % 2) as i32, c[1] + (i / 2) as i32];
+            Fetch::frac(g, p, cell)
+        });
+        let mut found = Cell {
+            points: None,
+            corners: at.map(|frac| (frac, UNKNOWN)),
+            listed: at.iter().fold(0, |m, &f| m | self.fetch.list(f).1),
+        };
+        let mut points = [(0, -1); 4];
+        for (n, frac) in at.into_iter().enumerate() {
+            let point = match self.sample(frac, unit) {
+                Ok(point) => point,
+                Err(e) if e.is::<NotCovered>() => return Ok(found),
                 Err(e) => return Err(e),
-            }
-            self.corners[n].1 = self.found.1.map_or(NONE, |n| n as u8);
+            };
+            points[n] = point.sample;
+            found.corners[n].1 = point.level.map_or(NONE, |n| n as u8);
         }
-        Ok(Some(v))
+        found.points = Some(points);
+        Ok(found)
     }
-    pub(super) fn sample(&mut self, g: &Grid, p: Q, cell: f64, unit: f64) -> Result<Sample> {
-        let frac = Self::frac(g, p, cell);
-        self.found = (frac, None);
-        let finest = self.list(frac);
-        for (n, l) in self.levels.iter_mut().enumerate() {
-            if let Some(h) = l.sample(frac)? {
-                self.found.1 = Some(n);
+    /// A point by its position in the tiles' frame (`Fetch::frac`), its height in units of
+    /// `unit` metres.
+    pub(super) fn sample(&mut self, frac: P, unit: f64) -> Result<Point> {
+        let (finest, listed) = self.fetch.list(frac);
+        let mut found = Point {
+            sample: (0, 0),
+            level: None,
+            listed,
+        };
+        for (n, (l, near)) in self.fetch.levels.iter().zip(&mut self.near).enumerate() {
+            if let Some(h) = l.sample(frac, near)? {
+                found.level = Some(n);
                 let src = if l.source == 0 { finest } else { l.source };
                 if src > 0 {
                     ensure!((h / unit).abs() < (1 << 30) as f64, "height overflow");
-                    self.last = n;
-                    return Ok(((h / unit).round() as i32, src));
+                    found.sample = ((h / unit).round() as i32, src);
                 }
                 break;
             }
         }
-        Ok((0, 0))
+        Ok(found)
     }
 }
 pub(super) fn credits(entries: &[Value]) -> String {

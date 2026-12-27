@@ -67,8 +67,9 @@ of help. The defaults SHALL be the commands' own.
 #### Scenario: Workers among the settings
 
 - **WHEN** the description of `bake.toml` is read
-- **THEN** `bake.run.workers` is a whole number of 1 to 64 that may be left out, is 4 when left
-  out, and is marked as not written into a city file's header
+- **THEN** `bake.run.workers` is a whole number of 1 to 64 that may be left out, is 8 when left
+  out, is described as the threads inside a chunk, and is marked as not written into a city
+  file's header
 
 ### Requirement: Values given with the description
 
