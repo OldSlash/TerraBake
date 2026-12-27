@@ -486,7 +486,8 @@ fn an_end_takes_the_height_of_the_road_it_lies_under() {
 }
 
 #[test]
-fn a_line_has_no_wider_beginning_where_it_turns_sharply_or_a_deck_begins() {
+fn a_line_goes_round_a_sharp_turn_as_wide_as_before_and_has_no_wider_beginning_where_a_deck_begins()
+{
     let taper = |points: &[[f64; 2]], high: bool, bridges: bool, [x, y]: [f64; 2]| {
         let mut own = if high { bridge(points) } else { street(points) };
         if bridges {
@@ -504,12 +505,14 @@ fn a_line_has_no_wider_beginning_where_it_turns_sharply_or_a_deck_begins() {
     // beside the narrower stretch, a little behind where it begins
     let straight = [[0., 0.], [50., 0.], [100., 0.]];
     assert!(taper(&straight, false, false, [52., 6.]));
-    assert!(!taper(
-        &[[0., 0.], [50., 0.], [50., 60.]],
-        false,
-        false,
-        [55.5, 3.]
-    ));
+    let turn = [[0., 0.], [50., 0.], [50., 60.]];
+    assert!(taper(&turn, false, false, [56.5, 1.]));
+    // round it, so without the outer corner, and as narrow as ever farther on
+    assert!(!taper(&turn, false, false, [57., -7.]));
+    assert!(!taper(&turn, false, false, [55., 30.]));
+    // two that lie side by side stay as they are
+    let hairpin = [[0., 0.], [50., 0.], [5., 12.]];
+    assert!(!taper(&hairpin, false, false, [51., 6.]));
     assert!(taper(&straight, true, false, [52., 6.]));
     assert!(!taper(&straight, true, true, [52., 6.]));
 }

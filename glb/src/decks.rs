@@ -572,7 +572,8 @@ fn cuts(
             let reaches = cut.filter(|cut| cut.keep).and_then(|cut| shifted(&cut, by));
             let before = &net.edges[if back { v } else { v - 1 }];
             reaches.or_else(|| {
-                let inner = (!before.hidden()).then(|| joints.inner(line, v, back, 0.45 * long));
+                let inner =
+                    (!before.hidden()).then(|| joints.inner(line, v, back, 0.45 * long, true));
                 inner.flatten().map(Rc::new)
             })
         };

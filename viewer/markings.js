@@ -8,16 +8,17 @@
 import { listOf } from './lists.js'
 import { Grow } from './grow.js'
 import { STATED, alongLine, stationsOf } from './joints.js'
-import { junctionsOf, withStreets } from './junctions.js'
+import { withStreets } from './junctions.js'
+import { LANE_M, Lanes, runsOf } from './lanes.js'
 import { segmentStyle, edgeStates, vertexHeights, halfWidth, miters } from './segments.js'
 
 // Starting values, revisited from the pictures.
 export const MARKING_STYLE = {
   laneWidth: 3.25, // m, the width one lane takes
-  centreMin: 5.5, // m, the narrowest two-way road with a centre line
+  centreMin: LANE_M.two, // m, the narrowest two-way road with a centre line
   line: 0.15, // m, width of a line along the road
-  dash: 5, // m, dash and gap of a dashed line
-  gap: 5,
+  dash: LANE_M.period / 2, // m, dash and gap of a dashed line
+  gap: LANE_M.period / 2,
   edgeInset: 0.25, // m, from the road's edge to the middle of its edge line
   crosswalk: 4, // m, along the road
   stripe: 0.45, // m, a crosswalk stripe and the gap between stripes
@@ -269,38 +270,26 @@ function cutStretch (s) {
   s.start += start?.from ?? 0
 }
 
-/** Where the lines of a road stop because a junction has a surface of its own there (junctions.js): of a feature
- * [from, to] in metres from its first vertex. */
-function gapsOf (layer, unit, { table }) {
-  const out = new Map()
-  const along = new Map()
-  for (const { arms } of junctionsOf(layer, unit, withStreets(layer, table, unit), STATED)) {
-    for (const { m, dir, ends: [end] } of arms) {
-      const f = table.features[m]
-      if (!along.has(f)) along.set(f, lineLengths(layer, f, unit))
-      const own = along.get(f)
-      const v = table.vertices[m] - layer.vertexOffsets[layer.partOffsets[f]]
-      const at = own[v] + (table.along[m] ? table.along[m] * (own[v + 1] - own[v]) : 0)
-      if (!out.has(f)) out.set(f, [])
-      out.get(f).push(dir > 0 ? [at, at + end] : [at - end, at])
-    }
+/** Where the lines of a road run (lanes.js), as a function of a feature: between the junctions that have a surface of their own, in
+ * metres from its first vertex; null of one that has none, whose lines are counted from there. */
+function lanesOf (layer, unit, { table }) {
+  const lanes = new Lanes(layer, unit, withStreets(layer, table, unit), STATED)
+  return f => {
+    const along = lineLengths(layer, f, unit)
+    const gaps = lanes.gaps(f, along)
+    return gaps.length ? runsOf(gaps, along[along.length - 1]) : null
   }
-  for (const list of out.values()) list.sort((a, b) => a[0] - b[0])
-  return out
 }
 
-// The parts of a line, whose points lie `along` metres from its first vertex, that lie in none of the gaps.
-function outside (line, along, gaps) {
-  if (!gaps?.length) return [{ line, along }]
+// The parts of a line, whose points lie `along` metres from its first vertex, on which it is drawn: `along` then as its dashes are
+// counted, a dash from 0 on.
+function drawn (line, along, runs) {
+  if (!runs) return [{ line, along }]
   const end = along[along.length - 1]
-  const ranges = []
-  let from = along[0]
-  for (const [a, b] of gaps) {
-    if (a > from) ranges.push([from, Math.min(a, end)])
-    from = Math.max(from, b)
-  }
-  ranges.push([from, end])
-  return ranges.filter(([a, b]) => b - a > 0.5).map(([a, b]) => {
+  const { dash, gap } = MARKING_STYLE
+  return runs.filter(run => run.middle !== null).map(run => [Math.max(run.from, along[0]), Math.min(run.to, end), run.middle]).filter(([a, b]) => b - a > 0.5).map(([a, b, middle]) => {
+    // so that a dash has its middle there
+    const by = dash / 2 - middle + (dash + gap) * Math.ceil((middle - dash / 2) / (dash + gap))
     const at = s => {
       const next = along.findIndex(v => v > s)
       const k = next < 0 ? along.length - 2 : Math.max(0, next - 1)
@@ -308,13 +297,14 @@ function outside (line, along, gaps) {
       return Object.fromEntries(Object.keys(line[k]).map(key => [key, between(line[k][key], line[k + 1][key], t)]))
     }
     const inner = along.map((s, k) => k).filter(k => along[k] > a + 1e-6 && along[k] < b - 1e-6)
-    return { line: [at(a), ...inner.map(k => line[k]), at(b)], along: [a, ...inner.map(k => along[k]), b] }
+    return { line: [at(a), ...inner.map(k => line[k]), at(b)], along: [a, ...inner.map(k => along[k]), b].map(s => s + by) }
   })
 }
 
-/** The lines along every marked stretch, into the ground or deck buffer, but in `gaps`. */
-function linesAlong (stretches, ground, decks, gaps = null) {
+/** The lines along every marked stretch, into the ground or deck buffer; `lanes` (feature): the runs of its lines. */
+function linesAlong (stretches, ground, decks, lanes = null) {
   let lines = 0
+  let runs = null
   for (const s of stretches) {
     const buffer = s.ground ? ground : decks
     // on the ground at 0 (cut to the terrain later), on a level road at its height, on a
@@ -323,9 +313,10 @@ function linesAlong (stretches, ground, decks, gaps = null) {
     // dashes counted along the centre line from the line's first vertex, the same places
     // on every line beside it
     const along = runningLength(points, s.start || 0)
+    if (lanes && s.ground && runs?.f !== s.f) runs = { f: s.f, list: lanes(s.f) }
     for (const { offset, dashed } of lineOffsets(s.name, 2 * s.half, s.oneway)) {
       const whole = offsetLine(points, offset, s.before, s.after)
-      for (const part of outside(whole, along, s.ground && gaps?.get(s.f))) {
+      for (const part of drawn(whole, along, s.ground && runs ? runs.list : null)) {
         const pieces = dashed ? dashes(part.line, MARKING_STYLE.dash, MARKING_STYLE.gap, part.along) : [part.line]
         for (const piece of pieces) band(buffer, piece, MARKING_STYLE.line, s.colour)
       }
@@ -457,7 +448,7 @@ export function markingGeometry (segments, points, unit, base = null, level = nu
   const stretches = markedStretches(segments, unit, base, level, joints)
   const ground = newBuffer(Boolean(level))
   const decks = newBuffer()
-  const lines = linesAlong(stretches, ground, decks, joints?.table ? gapsOf(segments, unit, joints) : null)
+  const lines = linesAlong(stretches, ground, decks, joints?.table ? lanesOf(segments, unit, joints) : null)
   const counts = atPoints(points, unit, stretchFinder(stretches), ground, decks)
   return { ground: pack(ground), decks: pack(decks), counts: { stretches: stretches.length, lines, ...counts } }
 }

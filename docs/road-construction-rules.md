@@ -1,8 +1,8 @@
 # Building roads, junctions and bridges: rules by case
 
 One algorithm does not fit every road. This document says how the cases are told apart, which construction
-each case gets, and what stays as the lines of the data give it. The rules were judged at 24 places in Osaka,
-Boston and Bangkok beside photographs, aerial images and the source data (sections 6 and 7).
+each case gets, and what stays as the lines of the data give it. The rules were judged at 36 places in Osaka,
+Boston, Bangkok, Tokyo, Kobe and Kamikōchi beside photographs, aerial images and the source data (sections 6 and 7).
 
 How the heights are made is in [bake-layers.md](bake-layers.md), how things are drawn in
 [viewer-drawing.md](viewer-drawing.md). Shares of the data were counted on the fetched files of Overture
@@ -56,6 +56,10 @@ There are no lanes. A stated width counts as far as there is room up to the next
 two carriageways that both state the width of the whole street share it. A road that turns back beside itself is as
 narrow as its turns leave it room ([hill-placement-rules.md](hill-placement-rules.md), H3).
 
+**Special case, the ramp of an expressway.** The lanes are known on its bridge alone, and on the ground its class would
+be twice as wide. A one-way line of the classes motorway and trunk keeps the width of its nearest bridge where that is
+narrower: 42 lines in Boston, 61 in Tokyo, 67 in Osaka, 15 in Bangkok.
+
 ## 3. Bridges
 
 ### Which lines share a deck
@@ -98,11 +102,14 @@ deck: a support is moved beside it, made narrower, split into two columns or lef
   spans of at most 90 m (road), 60 m (railway) or 45 m (walk); over water wider than 300 m, of 45 m.
 - On land every 30, 12 or 15 m along the line.
 
-**Where the data name the kind of a bridge** (`bridge:structure` on its line or its outline) **or map its supports**, these decide:
+**Where the data name the kind of a bridge** (`bridge:structure` on its line or its outline) **or map its supports**,
+these decide:
 
-- **Mapped supports:** the piers stand there and none between them; where a gap is over 2.2 times the usual one, some were not mapped.
-- **Arch, humpback:** a body with arches of 2.5 times the height of the deck; of stone or from before 1860 at most 30 m. No arch over
-  60 m: side walls and thick piers. Else ribs with posts, from bank to bank where one arch reaches over the river.
+- **Mapped supports:** the piers stand there and none between them; where a gap is over 2.2 times the usual one, some
+  were not mapped.
+- **Arch, humpback:** a body with arches of 2.5 times the height of the deck; of stone or from before 1860 at most 30 m.
+  No arch over 60 m: side walls and thick piers. Else ribs with posts, from bank to bank where one arch reaches over the
+  river.
 - **Arches of steel or concrete:** 5 times the height of the deck, always ribs with posts. An arch bridge is of steel where its
   `material` says so or it is from 1920 or later, where another deck runs 2 to 20 m over it, and where it stands higher than 20 m
   over water wider than one and a half arches; none of the last two where the data say stone.
@@ -122,23 +129,45 @@ Counted on 61 319 junctions of streets in four areas: 98 % get a surface.
 
 Three or more arms of streets that share a connector on the ground. Drives, tracks and walks do not count.
 
-- The arms are sorted by direction. Between two neighbours, where their edges meet, the corner is rounded with a radius of 3 to 7 m;
-  arms that part by more than 165 degrees have no corner between them, and two that part by less than 30 are a fork: the
-  surface is short there and the lane lines go on.
+- The arms are sorted by direction. Between two neighbours, where their edges meet, the corner is rounded with a radius
+  of 3 to 7 m; arms that part by more than 165 degrees have no corner between them, and two that part by less than 30
+  are a fork: the surface is short there and the lane lines go on.
 - The surface ends square on every arm just beyond its corners, at most 32 m from the middle.
 - It lies over the ends of the roads, in the colour of the road of the highest class, and has no line on it.
 - A ramp may begin at a junction: the surface climbs with it.
+- **Beside a bridge** that begins within 20 m the surface goes on to its deck, and the corner leaves from the edge of
+  the deck: 4 arms in Boston, 19 in Tokyo, 10 in Osaka, 22 in Bangkok.
+
+### Where two streets part
+
+The ground between two that leave a point at a narrow angle is a needle, tens of metres long and under a metre wide. In
+photographs it is paved or painted, and the island begins where it is about 1.5 m wide. So the needle is paved up to
+there. Two carriageways that run on beside one another keep the strip between them, however narrow, for that is a
+median.
+
+### Bends and corners
+
+- A sharp turn is round on its outside, as wide as the street; its inside stays a corner. A bend whose corner stands out
+  by less than half a metre stays as it is.
+- Two streets that meet at a corner are one street round it when all else that leaves there is of a lower class. Of
+  three alike the two that go straight on are.
+
+### Lane lines
+
+- They end at the edge of the junction with a whole dash or a whole gap, never with a stub.
+- The way between two carriageways and a road of one lane have none.
 
 ### Clusters
 
-An arm whose next junction is so near that the two surfaces would leave less than 3 m of road between them is laid out as
-far as that. So the crossing of two divided roads becomes one surface. Whatever lies between the roads stays as it is mapped: green,
-buildings, platforms and islands.
+An arm whose next junction is so near that the two surfaces would leave less than 3 m of road between them is laid out
+as far as that. So the crossing of two divided roads becomes one surface. Whatever lies between the roads stays as it is
+mapped: green, buildings, platforms and islands.
 
 ### Roundabouts and wide streets
 
-Neither has a construction of its own. A ring is a road whose junctions with its arms are rounded like others, which is enough for it to look
-like one, and its middle stays what is mapped there. The carriageways of a wide street share their room (section 2), and a median stays where the data has a gap.
+Neither has a construction of its own. A ring is a road whose junctions with its arms are rounded like others, which is
+enough for it to look like one, and its middle stays what is mapped there. The carriageways of a wide street share their
+room (section 2), and a median stays where the data has a gap.
 
 ### What keeps the lines alone
 
@@ -148,8 +177,8 @@ like one, and its middle stays what is mapped there. The carriageways of a wide 
 
 ## 5. What was tried and left out
 
-- **A street over an underpass, laid flat with the road beneath lowered.** Where the crossing exists the elevation data has the cut
-  already, and the lower roads lie in it; lowering them again would double it.
+- **A street over an underpass, laid flat with the road beneath lowered.** Where the crossing exists the elevation data
+  has the cut already, and the lower roads lie in it; lowering them again would double it.
 - **Forks on viaducts, stacked decks and networks of footbridges as cases of their own.** With the right widths and heights the
   joints of the decks serve them.
 
@@ -184,13 +213,25 @@ And what the data cannot tell:
 | Massachusetts Avenue, Boston | 42.3503, −71.0893 | aerial | like | crosswalks only with the markings switched on |
 | Commonwealth Avenue underpass, Boston | 42.3491, −71.0887 | photo | like | the upper street rises by a metre |
 | Kenmore Square, Boston | 42.3488, −71.0955 | photo, aerial | like | lines of some lanes run on through the square |
-| Victory Monument, Bangkok | 13.7649, 100.5383 | photo | partly like | the ring is narrower: its lanes are not known |
+| Victory Monument, Bangkok | 13.7649, 100.5383 | photo | like | the ring is narrower: its lanes are not known |
 | Democracy Monument, Bangkok | 13.7567, 100.5018 | photo | like | |
 | 22 July Circle, Bangkok | 13.7422, 100.5141 | photo | like | |
 | Rama VIII Bridge, Bangkok | 13.7692, 100.4967 | photo | partly like | supports in the river; no pylon and cables |
 | Memorial and Phra Pok Klao Bridges, Bangkok | 13.7391, 100.4980 | photo | like | no truss |
 | Taksin Bridge, Bangkok | 13.7187, 100.5130 | photo | like | |
 | Asok, Bangkok | 13.7370, 100.5612 | photo | partly like | two narrow carriageways in place of one wide street |
+| Cambridge Street, Boston | 42.3587, −71.1239 | aerial | like | one dash has a kink where two lines meet |
+| Chelsea Street, Boston | 42.3874, −71.0239 | aerial | partly like | an island cut square instead of round; the loop goes round in straight pieces |
+| Corner in Dorchester, Boston | 42.3199, −71.0699 | aerial | like | a wall beside a drive |
+| Bend in Allston, Boston | 42.3631, −71.1229 | aerial | like | two short straight pieces for the round |
+| Yotsuya 4-chome, Tokyo | 35.6877, 139.7158 | photo, aerial | like | half a dash between the two carriageways |
+| Shokuan-dori at the railway, Tokyo | 35.6981, 139.7004 | aerial | like | low walls between the carriageways beneath the railway |
+| Shibuya crossing, Tokyo | 35.6595, 139.7005 | photo, aerial | like | crosswalks only with the markings switched on |
+| Funatsubashi, Osaka | 34.6894, 135.4852 | photo, aerial | partly like | a metre of water between a walk and the bank; dashes cut at the end of the bridge |
+| Chuo-odori at Awaza, Osaka | 34.6818, 135.4967 | photo, aerial | like | the darker end of a ramp shows square on the street |
+| Minatogawa Park crossing, Kobe | 34.6789, 135.1667 | photo, aerial | partly like | the elevation data has a pit under the crossing |
+| Kama Tunnel junction, Kamikōchi | 36.2238, 137.6130 | photo | like | |
+| Monument Avenue, Boston | 42.3757, −71.0614 | photo, aerial | like | |
 
 ## 7. Photographs
 
@@ -215,4 +256,11 @@ seamless photo of the Geospatial Information Authority of Japan; MassGIS orthoph
 | Rama VIII Bridge | `Rama VIII Bridge spanning the Chao Phraya River in Bangkok.jpg` (CC BY-SA 2.0) |
 | Memorial Bridge | `สะพานพระพุทธยอดฟ้า Phra Phuttha Yodfa Bridge (Memorial Bridge) - panoramio.jpg` (CC BY 3.0) |
 | Asok | `Thanon Asok Montri at Thanon Sukhumvit crossing.jpg` (CC BY-SA 3.0) |
+| Yotsuya | `Yotsuya 4-chome intersection -01.jpg` (CC BY-SA 3.0) |
+| Shibuya | `Scramble from above, SHIBUYA SKY (49367161357).jpg` (CC BY-SA 2.0), `Shibuya Crossing, Aerial.jpg` (CC BY 4.0) |
+| Funatsubashi | `Funatsubashi Bridge Osaka JPN 001.jpg` (CC BY-SA 3.0) |
+| Chuo-odori | `1 Chome Nishihonmachi, Nishi-ku, Ōsaka-shi, Ōsaka-fu 550-0005, Japan - panoramio.jpg` (CC BY-SA 3.0) |
+| Minatogawa Park | `Minatogawa Park - panoramio (13).jpg`, `Minatogawa Park - panoramio (4).jpg` (CC BY 3.0) |
+| Kama Tunnel | `20171028 KamikochiHwy 1326 (37980041545).jpg` (CC BY-SA 2.0), `Kama-Tunnel in Kamikouchi.JPG` (CC BY-SA 3.0) |
+| Monument Avenue | `Breeds Hill from Bunker Hill Monument, June 2017.JPG` (CC BY-SA 3.0) |
 | Pathum Wan | `Siam Piwat Tower.jpg`, `National Stadium BTS Station (2021).jpg` (CC BY-SA 4.0) |

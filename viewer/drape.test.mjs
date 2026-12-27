@@ -678,3 +678,19 @@ test('a flat layer cut in pieces takes the shade of the whole: the ground\'s own
   // at a node of the ground the shade is the node's own
   assert.equal(ground.meshShadeAt(60, 60), ground.shadeAt(60, 60))
 })
+
+test('the corners of an end lie as high as told and lean back over fifteen metres a metre, a street too short for that keeps its height', () => {
+  const flat = new Ground({ header: { cell_m: 5, height_unit_m: 0.1, first_point: [0, 0] }, heights: Int32Array.from({ length: 41 * 41 }, (_, i) => (i % 41 < 1 ? [0, 10][Math.floor(i / 41) % 2] : 0)), pointsX: 41, pointsY: 41 }, 5)
+  // places on the west side: every other row is a metre high
+  const rests = [{ at: [20, 100], whole: false, sides: [[0, 105], [0, 100]] }, null]
+  const line = levelLine([20, 100], [100, 100], flat, 4, rests)
+  assert.ok(Math.abs(line.left[0] - 1) < 1e-6 && Math.abs(line.right[0]) < 1e-6)
+  const at = line.xs.findIndex(x => x >= 20 + LEVEL.leanFor)
+  for (const list of [line.left, line.right]) for (const h of list.slice(at)) assert.equal(h, 0)
+  // four metres of room for a metre
+  assert.equal(levelLine([20, 29], [100, 100], flat, 4, rests).left, undefined)
+  // under the other for ten metres it has its height up to there, by a point of its own
+  const under = levelLine([20, 100], [100, 100], flat, 4, [{ ...rests[0], hold: 10 }, null])
+  const out = under.xs.indexOf(30)
+  assert.ok(out > 0 && Math.abs(under.left[out] - 1) < 1e-6 && Math.abs(under.left[0] - 1) < 1e-6)
+})

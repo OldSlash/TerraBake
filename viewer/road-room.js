@@ -33,6 +33,7 @@ const UNDER = 0.25 // m, a carriageway reaches in under what lies above it
 const LEAST = 0.8 // of the class's half width, the least a road keeps on the ground
 const STEP = 0.4 // m, a deck's room may change by without a new stretch
 const RAIL_BED = 1.15 // a bed is drawn a little wider than its class
+const RAMPS = new Set(['motorway', 'trunk'])
 
 /** The bits of `joined`: the deck goes on beyond the left, the right edge; `up`: with a walk or
  * rails, which lie a step above the carriageway. */
@@ -48,7 +49,7 @@ export const JOINED = { left: 1, right: 2, up: 4 }
  * what changed; `added` as `withPoints` gives it. The given layer stays as it is.
  */
 export function fitRoads (given, unit) {
-  const layer = withPoints(given, unit)
+  const layer = withPoints(withRamps(given), unit)
   const count = layer.featureCount
   // the lines nothing is hidden of, edge by edge: its feature, x and y of its beginning, its direction and
   // length, half its width and half the widest it may be, whether it is a walk or rails, its heights at both ends, on a bridge its first vertex, and what that is built as
@@ -360,6 +361,38 @@ export function fitRoads (given, unit) {
   // the points as `withPoints` left them, and the lines by their squares
   letGo(layer.x, layer.y, all, to, grid.values, grid.ends)
   return { ...layer, x, y, columns: { ...layer.columns, spans }, joined, rides, counts }
+}
+
+/**
+ * The layer with every ramp as wide as its bridge: of a one-way line of an expressway the lanes are known on its bridges alone, and
+ * the way from there down to the junction, for which the file states nothing, has that many too. Only where its class is wider.
+ */
+export function withRamps (layer) {
+  if (!layer.columns.spans) return layer
+  let spans = null
+  for (let f = 0; f < layer.featureCount; f++) {
+    if (!(layer.columns.oneway && layer.columns.oneway[f]) || !lengthOf(layer.columns.spans, f)) continue
+    const style = segmentStyle(layer.kind[f], layer.columns.class ? layer.columns.class[f] : 0)
+    if (!RAMPS.has(style.name)) continue
+    const edges = edgeStates(layer, f)
+    if (!edges.some(s => s.bridge && s.width > 0)) continue
+    const own = 2 * halfWidth(style, NO_SPAN, true)
+    // the width of the nearest bridge before every edge, and that of the one behind it where that is nearer
+    const widths = new Float64Array(edges.length)
+    const from = new Int32Array(edges.length).fill(-1)
+    for (let e = 0, last = -1; e < edges.length; e++) { if (edges[e].bridge && edges[e].width > 0) last = e; from[e] = last }
+    for (let e = edges.length - 1, next = -1; e >= 0; e--) {
+      if (edges[e].bridge && edges[e].width > 0) next = e
+      const { tunnel, bridge, width } = edges[e]
+      if (tunnel || bridge || width > 0) continue
+      const near = from[e] < 0 || (next >= 0 && next - e < e - from[e]) ? next : from[e]
+      if (edges[near].width < own - STEP) widths[e] = edges[near].width
+    }
+    if (!widths.some(Boolean)) continue
+    spans ??= ownLists(layer.columns.spans)
+    setList(spans, f, withWidths(listOf(spans, f), widths))
+  }
+  return spans ? { ...layer, columns: { ...layer.columns, spans } } : layer
 }
 
 /**

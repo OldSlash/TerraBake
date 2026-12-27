@@ -1,13 +1,14 @@
 // Tests of viewer/road-room.js: node --test "viewer/**/*.test.mjs"
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { JOINED, fitRoads, withPoints } from './road-room.js'
+import { JOINED, fitRoads, withPoints, withRamps } from './road-room.js'
 import { KERB_M, PARAPET_M, SUNK_M, edgeStates, segmentGeometry, segmentStyle, halfWidth } from './segments.js'
 
 const UNIT = 0.1
 const BRIDGE = 1
 const WIDTH = 4
 const TRUNK = 2 // codes of the class table in reader.js
+const PRIMARY = 3
 const FOOTWAY = 11
 
 // lines along x at `y` metres: { y, code, kind, width, high, bridge, oneway, length }
@@ -139,4 +140,24 @@ test('a road that runs back beside itself in tight turns is as narrow as they le
   bridge.columns.spans[0] = [BRIDGE, 1, 0, 5]
   bridge.columns.zs = [[65, 65, 65, 65, 65, 65]]
   assert.ok(widths(bridge).every(width => width === 0 || width >= wide))
+})
+
+test('a ramp of an expressway is as wide down to the junction as on its bridge, no other road is', () => {
+  // 100 m on a bridge of 5 m, then 100 m on the ground without a stated width
+  const ramp = more => {
+    const layer = layerOf([{ y: 0, high: 0, bridge: false, ...more }])
+    Object.assign(layer, { x: [0, 1000, 2000], y: [0, 0, 0], vertexOffsets: [0, 3] })
+    layer.columns.spans[0] = [BRIDGE, 1, 0, 1, WIDTH, 50, 0, 1]
+    layer.columns.zs[0] = [65, 0, 0]
+    return layer
+  }
+  const widths = layer => edgeStates(withRamps(layer), 0).map(state => state.width)
+  assert.deepEqual(widths(ramp({})), [5, 5])
+  // a road in two directions, and one of a lesser class
+  assert.deepEqual(widths(ramp({ oneway: false })), [5, 0])
+  assert.deepEqual(widths(ramp({ code: PRIMARY })), [5, 0])
+  // the bridge that is wider than the class tells nothing of the way on the ground
+  const wide = ramp({})
+  wide.columns.spans[0][5] = 300
+  assert.deepEqual(widths(wide), [30, 0])
 })

@@ -5,7 +5,7 @@ use crate::{
     drape::Ground,
     ground::Area,
     in_order,
-    joints::{Corners, Cut, Joints, LEAST_M, Look, Only},
+    joints::{Corners, Cut, Joints, LEAST_M, Look, Only, is_round, way::round_end},
     junctions,
     mesh::Paint,
     net::{Mode, Net, P, State, half_width, hypot, midway, states},
@@ -464,11 +464,12 @@ fn laid(roads: &Roads, line: usize, part: usize, stretch: &Stretch, flat: bool) 
 }
 
 /// A place whose ground an end takes, and whether the piece beside it gets no points of its own, so that its
-/// edges run straight from its corners.
+/// edges run straight from its corners; and the places its left and its right corner lie by, for so many metres.
 #[derive(Clone, Copy, Default)]
 struct Rest {
     at: Option<P>,
     whole: bool,
+    sides: Option<([P; 2], f64)>,
 }
 
 /// A line on the ground with its ends cut.
@@ -477,13 +478,30 @@ struct CutLine {
     rests: [Rest; 2],
 }
 
-fn cut_line(places: Vec<P>, cuts: [Option<&Cut>; 2]) -> CutLine {
+fn cut_line(places: Vec<P>, cuts: [Option<&Cut>; 2], leans: [Option<([P; 2], f64)>; 2]) -> CutLine {
+    let mut out = cut_ends(places, cuts, leans);
+    // an end that goes round a turn has a second cross-section in the same place
+    let round = |cut: Option<&Cut>| cut.is_some_and(|cut| cut.looks[0].turn.is_some());
+    if round(cuts[0]) {
+        out.places.insert(0, out.places[0]);
+    }
+    if round(cuts[1]) {
+        out.places.push(out.places[out.places.len() - 1]);
+    }
+    out
+}
+
+fn cut_ends(places: Vec<P>, cuts: [Option<&Cut>; 2], leans: [Option<([P; 2], f64)>; 2]) -> CutLine {
     let [start, end] = cuts;
-    let rests = cuts.map(|cut| {
-        cut.map_or(Rest::default(), |cut| Rest {
-            at: cut.rest,
-            whole: cut.guard,
-        })
+    let rests = [0, 1].map(|k| {
+        let own = cuts[k].and_then(|cut| cut.sides).map(|sides| (sides, 0.));
+        // as one looks along the line
+        let seen = |([l, r], hold): ([P; 2], f64)| (if k == 1 { [r, l] } else { [l, r] }, hold);
+        Rest {
+            at: cuts[k].and_then(|cut| cut.rest),
+            whole: cuts[k].is_some_and(|cut| cut.guard),
+            sides: own.or(leans[k]).map(seen),
+        }
     });
     if start.is_none() && end.is_none() {
         return CutLine { places, rests };
@@ -559,8 +577,146 @@ fn bends(a: P, b: P, whole: bool, ground: &Ground) -> Vec<(P, f64)> {
         .collect()
 }
 
-/// A ribbon on the ground, level across: its left and its right edge at every cross-section, and the height
-/// there; and where an end begins as wide as the way before, the corners of that width.
+/// A line on the ground with each of its sharp turns there three times, for the three cross-sections with which
+/// a strip goes round it, and the numbers of the first of them.
+fn with_rounds(places: Vec<P>, half: f64) -> (Vec<P>, Vec<usize>) {
+    let mut out: Vec<P> = Vec::with_capacity(places.len());
+    let mut rounds = vec![];
+    for (i, &at) in places.iter().enumerate() {
+        out.push(at);
+        if i == 0 || i + 1 == places.len() {
+            continue;
+        }
+        let (a, b) = (way(places[i - 1], at), way(at, places[i + 1]));
+        let long = length(a) * length(b);
+        if long == 0. {
+            continue;
+        }
+        let cosine = (a[0] * b[0] + a[1] * b[1]) / long;
+        if is_round(1. / f64::midpoint(1., cosine).max(1e-6).sqrt(), half) {
+            rounds.push(out.len() - 1);
+            out.extend([at, at]);
+        }
+    }
+    (out, rounds)
+}
+
+/// The edges of a line that has a turn three times from the place `i` on: the inner corner stays, the outer one
+/// goes in a circle.
+fn go_round(places: &[P], half: f64, i: usize, edges: &mut [Vec<P>; 2]) {
+    let at = places[i];
+    let before = places[..i].iter().rev().find(|p| **p != at);
+    let after = places[i + 3..].iter().find(|p| **p != at);
+    let (Some(&before), Some(&after)) = (before, after) else {
+        return;
+    };
+    let unit = |a: P, b: P| {
+        let (own, long) = (way(a, b), length(way(a, b)));
+        own.map(|v| v / long)
+    };
+    let (seam, on) = round_end(at, unit(before, at), unit(at, after), half);
+    let (_, [l, r]) = round_end(at, unit(after, at), unit(at, before), half);
+    for (k, [left, right]) in [(i, [r, l]), (i + 1, seam), (i + 2, on)] {
+        edges[0][k] = left;
+        edges[1][k] = right;
+    }
+}
+
+/// A level line whose ends may lean: its points, their own heights, those of its two edges, and where its vertices
+/// are among them.
+struct Leaning<'a> {
+    all: &'a mut Vec<P>,
+    own: &'a mut Vec<f64>,
+    both: &'a mut [Vec<f64>; 2],
+    at: &'a mut [usize],
+}
+impl Leaning<'_> {
+    fn reverse(&mut self) {
+        self.all.reverse();
+        self.own.reverse();
+        self.both.iter_mut().for_each(|heights| heights.reverse());
+        let last = self.all.len() - 1;
+        self.at.iter_mut().for_each(|v| *v = last - *v);
+    }
+
+    /// The same from its other end.
+    fn turned(mut self, lean: impl FnOnce(Leaning)) {
+        self.reverse();
+        lean(Leaning {
+            all: self.all,
+            own: self.own,
+            both: self.both,
+            at: self.at,
+        });
+        self.reverse();
+    }
+
+    /// The two corners of its first end lie as high as what it meets, `sides`, and so does the way that lies under
+    /// that, `hold` metres, which has a cross-section where it comes out; from there on it goes over to its own
+    /// height, level across. Where that would be steep only the end itself leans, or nothing.
+    fn lean_to(mut self, sides: [f64; 2], hold: f64) {
+        if !self.leans(sides, hold) && hold > 0. {
+            self.leans(sides, 0.);
+        }
+    }
+
+    /// Whether it had room for that.
+    fn leans(&mut self, sides: [f64; 2], hold: f64) -> bool {
+        let Leaning { all, own, both, at } = self;
+        let along = measured(all);
+        let long = along[along.len() - 1];
+        if hold > 0.45 * long {
+            return false;
+        }
+        // its own height where it comes out
+        let mut i = 0;
+        while hold > 0. && along[i + 1] < hold {
+            i += 1;
+        }
+        let edge = along[i + 1] - along[i];
+        let t = if hold > 0. {
+            (hold - along[i]) / if edge == 0. { 1. } else { edge }
+        } else {
+            0.
+        };
+        let height = own[i]
+            + if t == 0. {
+                0.
+            } else {
+                t * (own[i + 1] - own[i])
+            };
+        let most = (sides[0] - height).abs().max((sides[1] - height).abs());
+        if most < rules::LEVEL_LEAN_M {
+            return true;
+        }
+        if rules::LEVEL_STEEP * most > 0.45 * long - hold {
+            return false;
+        }
+        if hold - along[i] > 0.5 && along[i + 1] - hold > 0.5 {
+            all.insert(i + 1, midway(all[i], all[i + 1], t));
+            for heights in both.iter_mut().chain([&mut **own]) {
+                heights.insert(i + 1, height);
+            }
+            for v in at.iter_mut().filter(|v| **v > i) {
+                *v += 1;
+            }
+        }
+        let reach = (rules::LEVEL_LEAN_FOR * most).min(0.45 * long - hold);
+        for (k, s) in measured(all).into_iter().enumerate() {
+            if s >= hold + reach {
+                break;
+            }
+            let share = ((hold + reach - s) / reach).min(1.);
+            for (heights, side) in both.iter_mut().zip(sides) {
+                heights[k] += share * (side - own[k]);
+            }
+        }
+        true
+    }
+}
+
+/// A ribbon on the ground, level across: its left and its right edge at every cross-section, and the heights
+/// of both there; and where an end begins as wide as the way before, the corners of that width.
 #[derive(Clone, Debug)]
 pub struct Ribbon {
     /// In the viewer's drawing order (`rules::order`).
@@ -568,7 +724,7 @@ pub struct Ribbon {
     pub colour: rules::Colour,
     pub left: Vec<P>,
     pub right: Vec<P>,
-    pub heights: Vec<f64>,
+    pub heights: [Vec<f64>; 2],
     pub wide: [Option<[P; 2]>; 2],
 }
 
@@ -578,9 +734,10 @@ impl Ribbon {
         let n = self.left.len();
         let mut out = vec![];
         for (wide, narrow, next) in [(self.wide[0], 0, 1), (self.wide[1], n - 1, n - 2)] {
-            for (corner, edge) in wide.into_iter().flatten().zip([&self.left, &self.right]) {
-                let at = |k: usize| (edge[k], self.heights[k]);
-                out.push([(corner, self.heights[narrow]), at(narrow), at(next)]);
+            let edges = [&self.left, &self.right].into_iter().zip(&self.heights);
+            for (corner, (edge, heights)) in wide.into_iter().flatten().zip(edges) {
+                let at = |k: usize| (edge[k], heights[k]);
+                out.push([(corner, heights[narrow]), at(narrow), at(next)]);
             }
         }
         out
@@ -588,10 +745,9 @@ impl Ribbon {
 
     /// Its triangles: places and heights.
     pub fn triangles(&self) -> Vec<[(P, f64); 3]> {
-        let at = |edge: &[P], k: usize| (edge[k], self.heights[k]);
         let strip = (0..self.left.len() - 1).flat_map(|k| {
-            let [l0, l1] = [k, k + 1].map(|k| at(&self.left, k));
-            let [r0, r1] = [k, k + 1].map(|k| at(&self.right, k));
+            let [l0, l1] = [k, k + 1].map(|k| (self.left[k], self.heights[0][k]));
+            let [r0, r1] = [k, k + 1].map(|k| (self.right[k], self.heights[1][k]));
             [[l0, r0, l1], [r0, r1, l1]]
         });
         strip.chain(self.wedges()).collect()
@@ -616,12 +772,11 @@ impl Ribbon {
             let strip = rings.into_iter().map(|ring| (ring, vec![]));
             return strip.chain(wedges).map(area).collect();
         }
-        let at = |edge: &[P], k: usize| (edge[k], self.heights[k]);
         let strip = (0..self.left.len() - 1).flat_map(|k| {
             let ends = [k, k + 1];
             between(
-                ends.map(|k| at(&self.left, k)),
-                ends.map(|k| at(&self.right, k)),
+                ends.map(|k| (self.left[k], self.heights[0][k])),
+                ends.map(|k| (self.right[k], self.heights[1][k])),
             )
         });
         strip.chain(wedges).map(area).collect()
@@ -646,9 +801,11 @@ fn straighten(
     let by = if to > i { 1. } else { -1. };
     let [nx, ny] = [-by * along[1] / long, by * along[0] / long];
     let [mut a, mut b] = [edges[0][to], edges[1][to]];
-    let m = [(a[0] + b[0]) / 2., (a[1] + b[1]) / 2.];
+    let m = places[to];
     if (a[0] - m[0]) * nx + (a[1] - m[1]) * ny < half - 0.01 {
         a = [m[0] + half * nx, m[1] + half * ny];
+    }
+    if (m[0] - b[0]) * nx + (m[1] - b[1]) * ny < half - 0.01 {
         b = [m[0] - half * nx, m[1] - half * ny];
     }
     let between: Vec<usize> = if to > i {
@@ -685,8 +842,19 @@ fn ribbon(
     } else {
         ground_cuts(net, joints, line, part, stretch)
     };
+    // on terrain a square end leans all the same
+    let ends = [
+        (stretch.from, net.parts[part].first()),
+        (stretch.to, net.parts[part].last()),
+    ];
+    let leans = [0, 1].map(|k| {
+        let own = !flat && !own.rail() && cuts[k].is_none() && ends[k].0 == ends[k].1;
+        let own = own && !net.parts[part].cut(k);
+        own.then(|| joints.leans_on(ends[k].0, k == 1)).flatten()
+    });
     let places = net.places[stretch.from..=stretch.to].to_vec();
-    let CutLine { places, rests } = cut_line(places, [0, 1].map(|k| cuts[k].as_deref()));
+    let CutLine { places, rests } = cut_line(places, [0, 1].map(|k| cuts[k].as_deref()), leans);
+    let (places, rounds) = with_rounds(places, half);
 
     // level across, with the points the ground asks for; `at`: where the vertices are among them
     let (mut all, mut heights, mut at) = (vec![places[0]], vec![0.; places.len()], vec![0]);
@@ -710,6 +878,26 @@ fn ribbon(
             }
         }
     }
+    let mut both = [heights.clone(), heights.clone()];
+    if !flat {
+        for (end, rest) in rests.into_iter().enumerate() {
+            let Some((sides, hold)) = rest.sides else {
+                continue;
+            };
+            let sides = sides.map(|p| ground.surface_at(p));
+            let line = Leaning {
+                all: &mut all,
+                own: &mut heights,
+                both: &mut both,
+                at: &mut at,
+            };
+            if end == 0 {
+                line.lean_to(sides, hold);
+            } else {
+                line.turned(|line| line.lean_to(sides, hold));
+            }
+        }
+    }
     let lead = usize::from(before.is_some());
     let turns: Vec<P> = before
         .into_iter()
@@ -727,8 +915,19 @@ fn ribbon(
     let last = all.len() - 1;
     let nexts = [(0, at[1]), (last, at[at.len() - 2])];
     let ends: [Option<&Corners>; 2] = [0, 1].map(|k| cuts[k].as_ref().map(|cut| cut.look(look)));
+    for &k in &rounds {
+        go_round(&all, half, at[k], &mut edges);
+    }
     for k in 0..2 {
         if let Some(own) = ends[k] {
+            if let Some(turn) = own.turn {
+                let next = if k == 0 {
+                    (1, at[2])
+                } else {
+                    (last - 1, at[at.len() - 3])
+                };
+                straighten(&all, half, seen(turn, k), next, &mut edges);
+            }
             straighten(&all, half, seen(own.at, k), nexts[k], &mut edges);
         }
     }
@@ -749,7 +948,7 @@ fn ribbon(
         colour: own.way.colour,
         left,
         right,
-        heights,
+        heights: both,
         wide,
     }
 }
@@ -782,7 +981,7 @@ fn ground_cuts(
                 return None;
             }
             joints
-                .inner(line, v, back, 0.45 * long)
+                .inner(line, v, back, 0.45 * long, false)
                 .map(std::rc::Rc::new)
         })
         .collect::<Vec<_>>()

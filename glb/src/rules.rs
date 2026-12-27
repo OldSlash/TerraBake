@@ -25,6 +25,13 @@ pub const SUN: [f64; 3] = [-0.5, -0.35, 1.0];
 pub const LEVEL_SPACING_M: f64 = 5.0;
 pub const LEVEL_BEND_M: f64 = 0.1;
 pub const LEVEL_FACE_M: f64 = 0.5;
+/// The least step at a corner of a mouth that is closed, no multiple of the unit of the heights, at which a last bit
+/// would decide, and for every metre of it so many metres until the street
+/// has its own height again.
+pub const LEVEL_LEAN_M: f64 = 0.08;
+pub const LEVEL_LEAN_FOR: f64 = 15.;
+/// The least of that: a shorter street keeps its own height.
+pub const LEVEL_STEEP: f64 = 5.;
 
 /// The ground shaped for what lies on it (`shape`), in metres.
 pub mod shape {

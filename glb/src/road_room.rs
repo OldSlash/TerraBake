@@ -757,9 +757,51 @@ fn with_widths(spans: &[i32], widths: &[f64]) -> Vec<i32> {
     out
 }
 
+/// Every ramp as wide as its bridge: of a one-way line of an expressway the lanes are known on its bridges alone,
+/// and the way from there down to the junction, for which the file states nothing, has that many too. Only
+/// where its class is wider.
+fn ramps(net: &mut Net) {
+    for line in &mut net.lines {
+        if !line.oneway || line.rail() || !matches!(line.way.name, "motorway" | "trunk") {
+            continue;
+        }
+        let edges = line.vertices.start..line.vertices.end.saturating_sub(1);
+        let own = &net.edges[edges.clone()];
+        let known: Vec<usize> = (0..own.len())
+            .filter(|&e| own[e].bridge && own[e].width > 0.)
+            .collect();
+        if known.is_empty() {
+            continue;
+        }
+        let class = 2. * half_width(line.way.width, &State::default(), true);
+        let mut widths = vec![0.; own.len()];
+        for (e, width) in widths.iter_mut().enumerate() {
+            if own[e].tunnel || own[e].bridge || own[e].width > 0. {
+                continue;
+            }
+            let next = known.partition_point(|&k| k < e);
+            let near = match (next.checked_sub(1).map(|k| known[k]), known.get(next)) {
+                (Some(before), Some(&after)) if after - e < e - before => after,
+                (Some(before), _) => before,
+                (None, Some(&after)) => after,
+                (None, None) => continue,
+            };
+            if own[near].width < class - STEP_M {
+                *width = own[near].width;
+            }
+        }
+        if widths.iter().any(|width| *width > 0.) {
+            line.spans = with_widths(&line.spans, &widths);
+            let own = states(&line.spans, line.vertices.len());
+            net.edges[edges].copy_from_slice(&own);
+        }
+    }
+}
+
 /// The net, whose decks got their points, with every road as wide as it has room and the lines of
 /// bridge carriageways moved to the middle of their room; and what the vertices of walks ride on.
-pub fn fitted(net: Net, threads: usize, cancel: &Cancel) -> Result<(Net, Vec<Ride>)> {
+pub fn fitted(mut net: Net, threads: usize, cancel: &Cancel) -> Result<(Net, Vec<Ride>)> {
+    ramps(&mut net);
     let beside = Beside::new(&net);
     // without a stated width or a bridge a line is as wide as its class, but for a road in its turns
     let spanned: Vec<usize> = (0..net.lines.len())
