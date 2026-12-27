@@ -5,6 +5,7 @@ use crate::{
     drape::Ground,
     goes_on::goes_on,
     joints::{Look, Table},
+    lines::Clearance,
     meets,
     net::Net,
     road_room, rules,
@@ -19,6 +20,9 @@ pub struct Roads {
     pub table: Table,
     /// The looks that share the ribbons on the ground, the plain one last.
     pub looks: [Look; 3],
+    /// Where the bridges lie as the file has them, in units and wider by as much as the ridge of one falls
+    /// over, which an elevation model may have kept in the ground.
+    pub decks: Clearance,
 }
 
 impl Roads {
@@ -30,6 +34,7 @@ impl Roads {
     pub fn new(city: &City, ground: &Ground, cancel: &Cancel) -> Result<Roads> {
         let on = (!ground.flat()).then_some(ground);
         let mut net = Net::new(city);
+        let decks = decks(&net);
         let points = meets::points(&net);
         cancel.check()?;
         let goes = goes_on(&net, &points);
@@ -59,6 +64,26 @@ impl Roads {
             net: room,
             table,
             looks,
+            decks,
         })
     }
+}
+
+/// So far beside a deck its ridge falls.
+const BENEATH_M: f64 = 8.;
+
+fn decks(net: &Net) -> Clearance {
+    let mut out = vec![];
+    for line in &net.lines {
+        for part in &net.parts[line.parts.clone()] {
+            for v in part.vertices.start..part.vertices.end.saturating_sub(1) {
+                let state = &net.edges[v];
+                if state.bridge && !state.hidden() {
+                    let half = line.half(state) / net.unit + BENEATH_M / net.unit;
+                    out.push((net.units[v], net.units[v + 1], half));
+                }
+            }
+        }
+    }
+    Clearance::new(out, 500.)
 }

@@ -6,6 +6,7 @@ use crate::{
     Cancel, City, Layer,
     drape::Ground,
     in_order,
+    lines::Clearance,
     mesh::{Mesh, Paint, Patch, Square, square_of},
     net::{P, round},
     outline::{self, Failed},
@@ -23,8 +24,9 @@ const PAINT: Paint = Paint {
 const DECIMETRES: f64 = 10.;
 
 /// Every house of the map, by the squares that hold the middles of their boxes. A house with an
-/// outline that cannot be filled is left out whole.
-pub fn layer(city: &City, ground: &Ground, cancel: &Cancel) -> Result<Layer> {
+/// outline that cannot be filled is left out whole. `decks`: where bridges lie, in units (`Roads`); an
+/// elevation model may have kept one as a ridge, which is no hill of a house.
+pub fn layer(city: &City, decks: &Clearance, ground: &Ground, cancel: &Cancel) -> Result<Layer> {
     let mut squares: BTreeMap<[i32; 2], Vec<&Row>> = BTreeMap::new();
     let mut out = Layer {
         name: "buildings",
@@ -46,7 +48,7 @@ pub fn layer(city: &City, ground: &Ground, cancel: &Cancel) -> Result<Layer> {
         let mut houses = Houses::default();
         let mut left_out: Vec<Failed> = vec![];
         for row in rows {
-            left_out.extend(houses.add(city, ground, row).err());
+            left_out.extend(houses.add(city, (ground, decks), row).err());
         }
         let patch = Patch {
             square: *square,
@@ -105,6 +107,9 @@ impl Polygon {
     }
 }
 
+/// The ground under houses and where bridges lie over it.
+type Under<'a> = (&'a Ground, &'a Clearance);
+
 /// How a house stands on the ground.
 struct Stands {
     /// The lowest ground along its outline, in metres.
@@ -147,7 +152,7 @@ fn holds<'a>(rings: impl Iterator<Item = &'a Vec<P>>, p: P) -> bool {
 }
 
 impl Stands {
-    fn new(row: &Row, polygons: &[Polygon], ground: &Ground) -> Stands {
+    fn new(row: &Row, polygons: &[Polygon], (ground, decks): Under, unit: f64) -> Stands {
         let rings = || polygons.iter().flat_map(|polygon| &polygon.rings);
         let level = Stands {
             base: 0.,
@@ -158,12 +163,17 @@ impl Stands {
             return level;
         }
         let none = (f64::INFINITY, f64::NEG_INFINITY);
-        let (low, high) = along(rings())
-            .map(|p| ground.height_at(p))
-            .fold(none, |(low, high), h| (low.min(h), high.max(h)));
-        if low > high {
+        let beneath = |p: P| !decks.is_empty() && decks.covers(p.map(|v| v / unit));
+        let (low, high) = along(rings()).fold(none, |(low, high), p| {
+            let h = ground.height_at(p);
+            // asked only for what would count
+            let hill = h > high && !beneath(p);
+            (low.min(h), if hill { h } else { high })
+        });
+        if low == f64::INFINITY {
             return level;
         }
+        let high = high.max(low);
         // the last bits of a height hang on the order the streets were laid in
         let up = |m: f64| (DECIMETRES * m - 1e-3).ceil();
         let rise = up(high - low);
@@ -181,7 +191,16 @@ impl Stands {
                 .fold([first; 2], |m, p| [0, 1].map(|k| f(m[k], p[k])))
         });
         let roof = high.max(low + (top - storey) / DECIMETRES);
-        let hill = ground.highest_in(reach, roof, |p| holds(rings(), p));
+        // in units of the file, in which a place on the outline lies on the same side of it as in the viewer
+        let units = |p: P| p.map(|v| v / unit);
+        let outline = std::cell::OnceCell::new();
+        let hill = ground.highest_in(reach, roof, |p| {
+            let outline: &Vec<Vec<P>> = outline.get_or_init(|| {
+                let ring = |ring: &Vec<P>| ring.iter().map(|p| units(*p).map(round)).collect();
+                rings().map(ring).collect()
+            });
+            !beneath(p) && holds(outline.iter(), units(p))
+        });
         let most = up(if hill > roof { hill } else { high } - low);
         let assumed = row.source >= rule::ASSUMED && rise > rule::LEVEL_DM;
         let middle = if assumed { round(rise / 2.) } else { 0. };
@@ -320,7 +339,7 @@ impl Houses {
     }
 
     /// The walls and the roof of a house, or nothing when one of its outlines cannot be filled.
-    fn add(&mut self, city: &City, ground: &Ground, row: &Row) -> Result<(), Failed> {
+    fn add(&mut self, city: &City, under: Under, row: &Row) -> Result<(), Failed> {
         let mut polygons = vec![];
         for parts in outline::polygons(&row.parts) {
             let rings: Vec<Vec<P>> = row.parts[parts]
@@ -334,13 +353,13 @@ impl Houses {
                 roof,
             });
         }
-        let stands = Stands::new(row, &polygons, ground);
+        let stands = Stands::new(row, &polygons, under, city.unit);
         if stands.rise > rule::STEEP_DM
             && 2. * f64::from(row.height) <= stands.rise
-            && let Some(steps) = steps(city, &polygons, ground, stands.rise)
+            && let Some(steps) = steps(city, &polygons, under.0, stands.rise)
         {
             for step in steps {
-                let stands = Stands::new(row, &step, ground);
+                let stands = Stands::new(row, &step, under, city.unit);
                 self.solid(row, stands, step);
             }
             return Ok(());

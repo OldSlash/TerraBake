@@ -11,6 +11,7 @@ use std::{
 };
 
 mod abi;
+mod arches;
 pub mod breaks;
 pub mod buildings;
 pub mod city;
@@ -164,10 +165,10 @@ fn layers(city: &City, options: &Options, cancel: &Cancel) -> Result<Vec<Layer>>
     areas.extend(structures::flat(city, &ground).context("infrastructure")?);
     let (raised, openings) = decks::layers(city, &roads, &ground, cancel).context("segments")?;
     let parapets = walls::parapets(city, &roads.net);
-    drop(roads);
+    let decks = roads.decks;
     let mut parts = ground::ground(city, &ground, areas, openings, cancel).context("the ground")?;
     parts.extend(raised);
-    parts.push(buildings::layer(city, &ground, cancel).context("buildings")?);
+    parts.push(buildings::layer(city, &decks, &ground, cancel).context("buildings")?);
     parts.push(walls::layer(city, &parapets, &ground, cancel).context("walls")?);
     parts.push(structures::layer(city, &ground, cancel).context("infrastructure")?);
     parts.push(trees::mapped(city, &ground, cancel).context("trees")?);

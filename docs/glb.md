@@ -49,12 +49,18 @@ picture of the map differs, which a file cannot carry:
 Roads, walks, decks and ramps that share a point are joined as the viewer joins them, by the same rules
 ([viewer-drawing.md](viewer-drawing.md#where-lines-meet)): the meeting points (`meets.rs`), who goes on
 (`goes_on.rs`), the cuts (`joints.rs`), what is given up again (`breaks.rs`, `judge.rs`) and the room that every
-road has and the lines of one bridge share (`road_room.rs`). So are the piers (`piers.rs`, with the water of `water.rs`), the
-surfaces of the junctions (`junctions.rs`) and the walls that are the parapet of a bridge (`parapets` of `walls.rs`).
+road has and the lines of one bridge share (`road_room.rs`). So are the piers (`piers.rs`, with the water and the houses of
+`water.rs`), the bodies of the bridges the file calls arches, with the piers at mapped supports (`arches.rs`; as in the viewer
+only on terrain), the surfaces of the junctions (`junctions.rs`) and the walls that are the parapet of a bridge (`parapets` of `walls.rs`).
+
+The ground is open over a trench only where its floor lies under the drawn ground (`under_ground` of `decks.rs`): a line that is
+below its own level may run high over a bank that falls away. The viewer draws the upright faces beside roads without depth, so
+that what is drawn later shows through them; in the export they hide what is behind.
 
 On terrain everything stands on the ground the viewer shapes for streets, houses and water
 ([viewer-drawing.md](viewer-drawing.md#the-shaped-ground)): `shape.rs` and `shape/water.rs` do what `shape.js` does, with
-the same squares cut finer, and `buildings.rs` gives a house the foot, the roof and the steps of `houses.js`. The heights are
+the same squares cut finer, and `buildings.rs` gives a house the foot, the roof and the steps of `houses.js`, for which a bridge
+over it is no hill. The heights are
 the viewer's to the millimetre. A change of the rules in the viewer has to be made here too;
 the crate's tests hold both to one another.
 
@@ -107,6 +113,8 @@ and without the template trees; the time is that of the program with 24 threads,
 
 Measured on a Windows computer with 24 processors, release build, MB = 10^6 bytes. Every mapped tree
 is a node of its own, which a program without instancing draws one by one: 12 807 in Boston.
+The bodies of the arches of a file that names the kinds of its bridges add up to 0.5 % to the GLB (Bern 0.48, Prague 0.47, Paris
+0.41, Boston 0.26, Tokyo 0.11, Osaka 0.06 %) and no time that could be measured.
 
 ## The library
 

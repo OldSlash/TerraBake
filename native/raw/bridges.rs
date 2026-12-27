@@ -74,8 +74,13 @@ fn row(b: &RecordBatch, i: usize, g: &Grid, tiles: &Tiles, out: &mut Bridges) ->
         return Ok(());
     }
     let shape = planar::from_wkb(wkb.value(i))?;
-    let structure = match tag(b, i, "bridge:structure").map_or(0, structure) {
-        1 if of_stone(b, i) => 7,
+    let said = |key| tag(b, i, key).unwrap_or("");
+    let structure = match structure(said("bridge:structure")) {
+        plain @ (1 | 2) => arch(
+            plain,
+            [said("material"), said("bridge:material")],
+            said("start_date"),
+        ),
         code => code,
     };
     match planar::kind(&shape) {
@@ -122,28 +127,40 @@ fn row(b: &RecordBatch, i: usize, g: &Grid, tiles: &Tiles, out: &mut Bridges) ->
     Ok(())
 }
 
-/// Whether an arch bridge is of stone or brick, or from before iron was common.
-fn of_stone(b: &RecordBatch, i: usize) -> bool {
-    let material = tag(b, i, "material").unwrap_or("");
-    let year = tag(b, i, "start_date").unwrap_or("");
-    let digits = year.trim_start_matches(['-', '~']);
-    let digits = digits
-        .split(|c: char| !c.is_ascii_digit())
-        .next()
-        .unwrap_or("");
-    let old = digits.len() <= 4
-        && digits
-            .parse::<u32>()
-            .is_ok_and(|y| year.starts_with('-') || y < 1860);
-    old || [
-        "stone",
-        "brick",
-        "sandstone",
-        "masonry",
-        "granite",
-        "limestone",
-    ]
-    .contains(&material)
+const STONE: [&str; 6] = [
+    "stone",
+    "brick",
+    "sandstone",
+    "masonry",
+    "granite",
+    "limestone",
+];
+const METAL: [&str; 7] = [
+    "steel",
+    "iron",
+    "cast_iron",
+    "wrought_iron",
+    "metal",
+    "concrete",
+    "reinforced_concrete",
+];
+
+/// The code of an arch bridge, `plain` where neither its materials nor its date tell more: 7 of stone, or from
+/// before iron was common; 8 of steel or concrete, or from after 1920, whose arches are longer and flatter. What it
+/// says it is of counts before its date.
+fn arch(plain: i32, materials: [&str; 2], date: &str) -> i32 {
+    let said = |known: &[&str]| materials.iter().any(|own| known.contains(own));
+    let digits = date.trim_start_matches(['-', '~']);
+    let digits = digits.split(|c: char| !c.is_ascii_digit()).next();
+    let year = digits.filter(|y| y.len() <= 4).and_then(|y| y.parse().ok());
+    let year = year.map(|y: i32| if date.starts_with('-') { -y } else { y });
+    match (said(&METAL), said(&STONE), year) {
+        (true, ..) => 8,
+        (_, true, _) => 7,
+        (.., Some(y)) if y < 1860 => 7,
+        (.., Some(y)) if y >= 1920 => 8,
+        _ => plain,
+    }
 }
 
 /// The code of what a bridge is built as in the format, 0 for a value it does not name; of several the
@@ -201,4 +218,29 @@ pub(super) fn records(b: &RecordBatch, i: usize) -> Vec<(&str, [f64; 2])> {
                 .then_some((record, stretch))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::arch;
+
+    #[test]
+    fn arches_by_material_and_date() {
+        for (material, date, code) in [
+            ("", "", 1),
+            ("stone", "1402", 7),
+            ("", "-23", 7),
+            ("", "1831", 7),
+            ("brick", "1935", 7),
+            ("", "1901-05-25", 1),
+            ("steel", "", 8),
+            ("iron", "1779", 8),
+            ("", "1949-05", 8),
+            ("", "C18", 1),
+        ] {
+            assert_eq!(arch(1, [material, ""], date), code, "{material} {date}");
+        }
+        assert_eq!(arch(1, ["", "brick"], "1901"), 7);
+        assert_eq!(arch(2, ["", ""], ""), 2);
+    }
 }

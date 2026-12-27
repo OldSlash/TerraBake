@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url'
 
 const [viewer, cityFile, terrainFile] = process.argv.slice(2)
 const load = name => import(pathToFileURL(join(resolve(viewer), name)))
-const [{ readCity }, { readTerrain }, { shapedGround, streetsOf }, { fileOrigin, mergeLayers }, { buildingStands, inSteps }, params] = await Promise.all(['reader.js', 'terrain.js', 'shape.js', 'tiles.js', 'houses.js', 'params.js'].map(load))
+const [{ readCity }, { readTerrain }, { shapedGround, streetsOf }, { fileOrigin, mergeLayers }, { buildingStands, inSteps }, params, { ribbonClearance, ribbonNumbers }] = await Promise.all(['reader.js', 'terrain.js', 'shape.js', 'tiles.js', 'houses.js', 'params.js', 'segments.js'].map(load))
 const bytes = path => {
   const data = readFileSync(path)
   return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)
@@ -37,10 +37,13 @@ const put = (layer, features, stands) => {
 }
 if (buildings) {
   const every = layer => Array.from({ length: layer.featureCount }, (_, f) => f)
-  const stands = buildingStands(buildings, unit, ground)
+  // as prepare.js: the ridge of a bridge, 8 m wider than its deck, is no hill
+  const decks = streets ? ribbonNumbers(streets, every(streets), unit, new Set(), false, null, true) : []
+  const beneath = decks.length ? ribbonClearance(decks, 500, 8 / unit) : null
+  const stands = buildingStands(buildings, unit, ground, beneath)
   const { features, steps } = inSteps(buildings, unit, ground, every(buildings), stands)
   put(buildings, features, stands)
-  if (steps) put(steps, every(steps), buildingStands(steps, unit, ground))
+  if (steps) put(steps, every(steps), buildingStands(steps, unit, ground, beneath))
 }
 const write = data => { for (let at = 0; at < data.length;) at += writeSync(1, data, at) }
 write(Buffer.from(JSON.stringify({ origin: from }) + '\n'))

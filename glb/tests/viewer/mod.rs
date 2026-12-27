@@ -9,7 +9,11 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-use terrabake_glb::{City, mesh::Patch};
+use terrabake_glb::{
+    City,
+    mesh::{Mesh, Patch},
+    rules,
+};
 
 fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -138,6 +142,37 @@ pub fn of_patches<'a>(patches: impl IntoIterator<Item = &'a Patch>) -> Vec<Trian
             })
         })
         .collect()
+}
+
+/// A pier as a triangle: of its middle from its foot to its top.
+pub fn pier([x, foot, z]: [f64; 3], height: f64) -> Triangle {
+    Triangle {
+        corners: [[x, foot, z], [x, foot + height, z], [x + 1., foot, z]],
+        colour: rules::PIER_COLOUR,
+    }
+}
+
+/// The piers of patches, each of which is four sides of two triangles.
+pub fn piers_of(patches: &[Patch]) -> Vec<Triangle> {
+    let own = patches
+        .iter()
+        .filter(|patch| patch.paint.colour == rules::PIER_COLOUR);
+    let of_mesh = |mesh: &Mesh| -> Vec<Triangle> {
+        let one = |sides: &[[u32; 3]; 8]| {
+            let places = || {
+                sides
+                    .as_flattened()
+                    .iter()
+                    .map(|i| mesh.places[*i as usize])
+            };
+            let [low, high] = [f64::min as fn(f64, f64) -> f64, f64::max]
+                .map(|by| [0, 1, 2].map(|k| places().map(|p| p[k]).reduce(by).unwrap_or(0.)));
+            let middle = |k: usize| (low[k] + high[k]) / 2.;
+            pier([middle(0), low[1], middle(2)], high[1] - low[1])
+        };
+        mesh.triangles.as_chunks::<8>().0.iter().map(one).collect()
+    };
+    own.flat_map(|patch| of_mesh(&patch.mesh)).collect()
 }
 
 /// What two sets of triangles have in common and what not.

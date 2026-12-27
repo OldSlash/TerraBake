@@ -82,6 +82,7 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand, { support
   // or null where another of its lines places the piers.
   const whole = (k, x, y, dx, dy, top, leads = true) => {
     let [left, right] = [all[k + HALF], -all[k + HALF]]
+    let [thickRight, thickLeft] = [all[k + THICK], all[k + THICK]] // of the lines at the edges
     const others = []
     for (const o of lines) {
       if (all[o + DECK] === all[k + DECK]) continue
@@ -94,7 +95,7 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand, { support
       const c = (all[o] + t * ex - x) * -dy + (all[o + AY] + t * ey - y) * dx
       // what begins or ends right there is the same line before or after
       if ((t < 1e-3 || t > 0.999) && Math.abs(c) < 0.1) continue
-      others.push([c, all[o + HALF]])
+      others.push([c, all[o + HALF], all[o + THICK]])
     }
     others.sort((a, b) => Math.abs(a[0]) - Math.abs(b[0]) || a[0] - b[0])
     const [half, sign] = [all[k + HALF], dx > 1e-6 || (dx > -1e-6 && dy > 0) ? 1 : -1]
@@ -105,13 +106,13 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand, { support
         if (h < 0 || c - h > left + TOUCH || c + h < right - TOUCH) continue
         // the widest line leads, of two alike the one to the left as one looks east
         if (leads) if (h > half + 0.05 || (h > half - 0.05 && c * sign > 0)) return null
-        left = Math.max(left, c + h)
-        right = Math.min(right, c - h)
+        if (c + h > left) [left, thickLeft] = [c + h, other[2]]
+        if (c - h < right) [right, thickRight] = [c - h, other[2]]
         other[1] = -1
         more = true
       }
     }
-    return [right, left]
+    return [right, left, thickRight, thickLeft]
   }
   const placed = new Map() // by squares of the grid: [x, y, top]
   const beside = (x, y, dx, dy, top, way, wide) => {
@@ -172,7 +173,8 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand, { support
     // mostly nothing lies where it is to stand, and the rest need not be looked at
     const step = (width - 0.6) / count
     const [first0, last0] = [Math.floor((middle - want / 2 - right - 0.3) / step), Math.ceil((middle + want / 2 - right - 0.3) / step)]
-    if (first0 >= 0 && last0 <= count) {
+    // (a deck narrower than its two rims has no room for one)
+    if (step > 0 && first0 >= 0 && last0 <= count) {
       let i = first0
       while (i <= last0 && free(at(i))) i++
       if (i > last0) {
@@ -239,7 +241,7 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand, { support
       isWet: isWet ?? (() => false),
       across: (k, x, y, dx, dy, top) => { nearby(x, y); return whole(k, x, y, dx, dy, top, false) },
       free: freeAt,
-      lower: (x, y, dx, dy, under) => {
+      storey: (x, y, dx, dy, low, most) => {
         nearby(x, y)
         let high
         for (const o of lines) {
@@ -248,7 +250,7 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand, { support
           const t = ((x - all[o]) * ex + (y - all[o + AY]) * ey) / long / long
           if (Math.abs(ex * dx + ey * dy) < ALONG * long || t < 0 || t > 1 || Math.abs((x - all[o]) * ey - (y - all[o + AY]) * ex) > (all[o + HALF] + STOREY) * long) continue
           const h = all[o + TA] + t * (all[o + TB] - all[o + TA])
-          if (h < under - 1 && !(h <= high)) high = h
+          if (h > low && h < most && !(h <= high)) high = h
         }
         return high
       },

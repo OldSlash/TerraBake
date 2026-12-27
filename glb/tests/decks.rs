@@ -317,6 +317,77 @@ fn tunnel_beyond_a_cut_end() {
     assert_eq!(portals([0, 2], &[]), 1);
 }
 
+/// A bridge of a kind 300 m long over a valley that is 40 m deep, or 10 m, as wide as `deck` states.
+fn over_a_valley(kind: i32, deep: bool) -> Layer {
+    let spans = [
+        [rules::span::BRIDGE, 0, 0, 3],
+        [rules::span::WIDTH, 100, 0, 3],
+        [rules::span::STRUCTURE, kind, 0, 3],
+    ];
+    let deck = row(
+        1,
+        PRIMARY,
+        &along(&[-150, -140, 140, 150]),
+        spans.as_flattened(),
+        &[0, 5, 5, 0],
+    );
+    let valley = |x: f64, deep: f64| 100. - deep * ((150. - x.abs()) / 30.).clamp(0., 1.);
+    let slope: fn(f64, f64) -> f64 = if deep {
+        |x, _| 100. - 40. * ((150. - x.abs()) / 30.).clamp(0., 1.)
+    } else {
+        |x, _| 100. - 10. * ((150. - x.abs()) / 30.).clamp(0., 1.)
+    };
+    assert!((slope(20., 0.) - valley(20., if deep { 40. } else { 10. })).abs() < 1e-9);
+    decks(&city(vec![deck], Some(slope))).0
+}
+
+#[test]
+fn arches_are_bodies_seen_from_outside() {
+    for (kind, deep) in [(1, false), (1, true), (7, true), (8, false)] {
+        let layer = over_a_valley(kind, deep);
+        assert!(
+            faces(&layer, rules::PIER_COLOUR).is_empty(),
+            "piers beside the arches"
+        );
+        // what hangs beneath the slab in the middle of the valley
+        let body: Vec<_> = faces(&layer, rules::CONCRETE)
+            .into_iter()
+            .filter(|(at, ..)| {
+                at.iter().all(|p| p[0].abs() < 100.) && at.iter().any(|p| p[1] < 98.)
+            })
+            .collect();
+        assert!(body.len() > 100, "{} faces", body.len());
+        let outer = body
+            .iter()
+            .flat_map(|(at, ..)| at)
+            .fold(0f64, |most, p| most.max(p[2].abs()));
+        // the sides at the edge look away from the bridge
+        let sides = || {
+            body.iter().filter(|(at, ..)| {
+                at.iter()
+                    .all(|p| near(p[2].abs(), outer) && near(p[2], at[0][2]))
+            })
+        };
+        assert!(sides().count() >= 4);
+        assert!(sides().all(|(at, out, _)| at[0][2] * out[2] > 0.));
+        // and what is no side looks down or along the bridge, but for the backs of the ribs
+        let ribs = body.iter().any(|(_, out, _)| out[1] > 1e-3);
+        assert_eq!(ribs, (kind, deep) == (1, true) || kind == 8);
+    }
+}
+
+#[test]
+fn a_high_beam_bridge_has_fewer_piers() {
+    let count =
+        |kind: i32, deep: bool| faces(&over_a_valley(kind, deep), rules::PIER_COLOUR).len() / 8;
+    assert!(count(3, true) < count(0, true));
+    assert!(
+        faces(&over_a_valley(3, true), rules::CONCRETE)
+            .iter()
+            .all(|(at, ..)| at[0][1] > 98.)
+    );
+}
+
 #[test]
 fn piers_keep_off_the_street_below() {
     let deck = row(
@@ -400,6 +471,34 @@ fn opening_has_the_rim_of_its_trench() {
         .map(|p| p[1] - p[0] / 10.)
         .fold(0., f64::max);
     assert!(near(highest, 100.));
+}
+
+#[test]
+fn no_opening_where_the_floor_is_over_the_ground() {
+    // 3 m under its own level all the way, across a hollow 20 m deep from 50 to 70 m
+    let line = row(
+        1,
+        PRIMARY,
+        &along(&[0, 40, 80, 120]),
+        &[],
+        &[-30, -30, -30, -30],
+    );
+    let hollow = |east: f64, _: f64| 100. - 20. * ((10. - (east - 60.).abs()) / 5.).clamp(0., 1.);
+    let city = city(vec![line], Some(hollow));
+    let (_, openings) = decks(&city);
+    let ground = Ground::new(&city);
+    let mut open = 0.;
+    for opening in &openings {
+        open += area(&opening.ring);
+        let middle = [0, 1].map(|k| {
+            let all = opening.ring.iter().map(|p| p[k]);
+            all.sum::<f64>() / opening.ring.len() as f64
+        });
+        let floor = opening.floors.iter().sum::<f64>() / opening.floors.len() as f64;
+        assert!(floor < ground.height_at(middle), "{middle:?} {floor}");
+    }
+    // the drawn ground has squares of 20 m: it falls from 40 to 60 m, and from 43 to 77 m the floor is in the air
+    assert!((open - 86. * 14.).abs() < 0.1, "{open}");
 }
 
 #[test]
@@ -492,10 +591,12 @@ fn golden_file() -> Result<()> {
 fn beside_the_viewer(file: &Path, terrain: Option<&Path>) -> Result<Option<usize>> {
     let grid = terrain.map(std::fs::read).transpose()?;
     let city = City::read(&std::fs::read(file)?, grid.as_deref())?;
-    let Some(theirs) = viewer::triangles(&city, [Some(file), terrain], &["plain/standing:bodies"])
-    else {
+    let names = ["plain/standing:bodies", "plain/standing:piers"];
+    let Some(parts) = viewer::parts(&city, [Some(file), terrain], &names) else {
         return Ok(None);
     };
+    let theirs = parts.triangles(0);
+    let piers = parts.trees(1);
     let (layer, _) = decks(&city);
     // the piers are a list of their own in the viewer, the rims of trenches none at all
     let own =
@@ -509,7 +610,7 @@ fn beside_the_viewer(file: &Path, terrain: Option<&Path>) -> Result<Option<usize
         list.into_iter().filter(|t| area(t) > least).collect()
     };
     let ours = large(viewer::of_patches(layer.patches.iter().filter(own)), 1e-3);
-    let theirs = large(theirs.into_iter().flatten().collect(), 1e-3);
+    let theirs = large(theirs, 1e-3);
     let found = viewer::compare(&ours, &theirs, 0.001);
     // slivers may be larger than the least on one side alone, which holds its places in 32 bits; and the
     // viewer leaves the end of a trench open where nothing goes on
@@ -525,11 +626,26 @@ fn beside_the_viewer(file: &Path, terrain: Option<&Path>) -> Result<Option<usize
         missing.len(),
         missing.first()
     );
+    let own = viewer::piers_of(&layer.patches);
+    let other: Vec<_> = piers
+        .iter()
+        .map(|(at, high)| viewer::pier(*at, *high))
+        .collect();
+    let stood = viewer::compare(&own, &other, 2e-3);
+    assert!(
+        stood.only_ours.is_empty() && stood.only_theirs.is_empty(),
+        "{name} {terrain:?}: piers: {} only here {:?}, {} only in the viewer {:?}",
+        stood.only_ours.len(),
+        stood.only_ours.first(),
+        stood.only_theirs.len(),
+        stood.only_theirs.first()
+    );
     println!(
-        "{name}, terrain {}: {} triangles, at most {:.6} m off",
+        "{name}, terrain {}: {} triangles, at most {:.6} m off, {} piers",
         terrain.is_some(),
         found.same,
-        found.farthest
+        found.farthest,
+        stood.same
     );
     Ok(Some(found.same))
 }

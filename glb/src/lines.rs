@@ -203,7 +203,16 @@ pub fn stretches(net: &Net, part: usize, broken: impl Fn(usize) -> bool) -> Vec<
     for edge in start..end.saturating_sub(1) {
         let (state, mode) = (net.edges[edge], net.mode(edge));
         if let Some(last) = out.last_mut() {
-            let alike = |s: &State| (s.tunnel, s.enclosed, s.bridge, s.width, s.joined);
+            let alike = |s: &State| {
+                (
+                    s.tunnel,
+                    s.enclosed,
+                    s.bridge,
+                    s.width,
+                    s.structure,
+                    s.joined,
+                )
+            };
             let same = last.mode == mode && alike(&last.state) == alike(&state);
             if same && (mode == Mode::Ground || !broken(edge)) {
                 last.to = edge + 1;
@@ -531,8 +540,9 @@ fn bends(a: P, b: P, whole: bool, ground: &Ground) -> Vec<(P, f64)> {
                     .abs()
             };
             let off = off(0).max(off(1));
-            // one of two as far off, by what the last bits say, is no farther
-            if off > worst + 1e-4 {
+            // one of two as far off, by what the last bits say, is no farther: heights and places are in
+            // round numbers, and so is no such difference
+            if off > worst + 1.37e-5 {
                 (worst, found) = (off, k);
             }
         }
@@ -873,6 +883,10 @@ impl Clearance {
             pieces,
             cells,
         }
+    }
+    /// Whether there is no ribbon at all.
+    pub fn is_empty(&self) -> bool {
+        self.pieces.is_empty()
     }
     /// Whether the place lies within half a ribbon's width of its middle line.
     pub fn covers(&self, p: [f64; 2]) -> bool {

@@ -6,9 +6,9 @@ import { pathToFileURL } from 'node:url'
 
 const folder = resolve(process.argv[2])
 const load = name => import(pathToFileURL(join(folder, name)))
-const [THREE, segments, roads, landuse, green, water, walls, works, mesh, drape, { SHAPE }, { HOUSE }, { ORDER }, reader, params, lighting, prepare] = await Promise.all([
+const [THREE, segments, roads, landuse, green, water, walls, works, mesh, drape, { SHAPE }, { HOUSE }, { ORDER }, reader, params, lighting, prepare, { ARCHES }] = await Promise.all([
   'vendor/three/three.module.js', 'segments.js', 'roads.js', 'landuse.js', 'green.js', 'water.js', 'walls.js', 'infrastructure.js', 'mesh.js',
-  'drape.js', 'shape.js', 'houses.js', 'order.js', 'reader.js', 'params.js', 'lighting.js', 'prepare.js'
+  'drape.js', 'shape.js', 'houses.js', 'order.js', 'reader.js', 'params.js', 'lighting.js', 'prepare.js', 'arches.js'
 ].map(load))
 
 const out = {}
@@ -84,6 +84,7 @@ Object.assign(out, {
   'height of a parapet': segments.PARAPET_M,
   'lowest underside with piers': segments.PIER_MIN_M,
   'spacing of piers: road, rail, light': [segments.PIER_SPACING_M.road, segments.PIER_SPACING_M.rail, segments.PIER_SPACING_M.light],
+  'arches: span, steel, least, low, old stone, open, high, beam, storey': [ARCHES.span, ARCHES.steel, ARCHES.least, ARCHES.low, ARCHES.masonry, ARCHES.open, ARCHES.high, ARCHES.beam, ARCHES.storey],
   'thickness of decks': [segments.DECK_THICKNESS_M, segments.LIGHT_DECK_THICKNESS_M],
   'concrete, parapet, trench, portal': [segments.CONCRETE, segments.PARAPET, segments.TRENCH, segments.PORTAL],
   'pier of a road and of rails along the deck': [pier(false), pier(true)],

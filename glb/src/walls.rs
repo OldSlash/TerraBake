@@ -7,7 +7,7 @@ use crate::{
     mesh::{Mesh, Paint, Patch, Square, square_of},
     net::{Net, P, midway},
     rules,
-    water::Water,
+    water::Areas,
 };
 use anyhow::Result;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -18,6 +18,10 @@ const LAYER: &str = "walls";
 /// So near the edge of a deck a wall runs along it, and with so much of its length.
 const BESIDE_M: f64 = 1.5;
 const OF_LENGTH: f64 = 0.7;
+/// One that lies over water for so much of its length may be farther from the deck, which is often drawn
+/// narrower than its bridge. Three of five places are so much, whatever the last bits say.
+const FAR_M: f64 = 8.;
+const OVER_WATER: f64 = 0.6 - 1e-6;
 /// The least cosine between a wall and the deck it runs along.
 const ALONG: f64 = 0.97;
 /// Between the places of a wall that are looked at, and over so much water no wall stands on the ground.
@@ -27,7 +31,7 @@ const STEP_M: f64 = 4.;
 /// or on it, over most of their length, and over water, where no wall stands on the ground.
 pub fn parapets(city: &City, net: &Net) -> BTreeSet<usize> {
     let mut out = BTreeSet::new();
-    let Some(water) = Water::new(city) else {
+    let Some(water) = Areas::water(city) else {
         return out;
     };
     // the edges of the decks: both ends and half the width, by squares
@@ -37,11 +41,7 @@ pub fn parapets(city: &City, net: &Net) -> BTreeSet<usize> {
             for v in part.vertices.start..part.vertices.end.saturating_sub(1) {
                 let state = &net.edges[v];
                 if state.bridge && !state.hidden() {
-                    decks.push((
-                        net.places[v],
-                        net.places[v + 1],
-                        line.half(state) + BESIDE_M,
-                    ));
+                    decks.push((net.places[v], net.places[v + 1], line.half(state)));
                 }
             }
         }
@@ -49,13 +49,14 @@ pub fn parapets(city: &City, net: &Net) -> BTreeSet<usize> {
     let square = |v: f64| (v / 50.).floor() as i64;
     let mut squares: HashMap<[i64; 2], Vec<usize>> = HashMap::new();
     for (k, (a, b, half)) in decks.iter().enumerate() {
-        for x in square(a[0].min(b[0]) - half)..=square(a[0].max(b[0]) + half) {
-            for y in square(a[1].min(b[1]) - half)..=square(a[1].max(b[1]) + half) {
+        let more = half + FAR_M;
+        for x in square(a[0].min(b[0]) - more)..=square(a[0].max(b[0]) + more) {
+            for y in square(a[1].min(b[1]) - more)..=square(a[1].max(b[1]) + more) {
                 squares.entry([x, y]).or_default().push(k);
             }
         }
     }
-    let along = |p: P, way: P| {
+    let along = |p: P, way: P, beside: f64| {
         let near = squares.get(&p.map(square)).into_iter().flatten();
         near.map(|&k| &decks[k]).any(|(a, b, half)| {
             let e = [b[0] - a[0], b[1] - a[1]];
@@ -63,15 +64,15 @@ pub fn parapets(city: &City, net: &Net) -> BTreeSet<usize> {
             let v = [p[0] - a[0], p[1] - a[1]];
             let s = (v[0] * e[0] + v[1] * e[1]) / if long == 0. { 1. } else { long };
             (e[0] * way[0] + e[1] * way[1]).abs() > ALONG * long
-                && (-BESIDE_M..=long + BESIDE_M).contains(&s)
-                && (v[0] * e[1] - v[1] * e[0]).abs() < half * long
+                && (-beside..=long + beside).contains(&s)
+                && (v[0] * e[1] - v[1] * e[0]).abs() < (half + beside) * long
         })
     };
     for (n, row) in city.layer(LAYER).enumerate() {
         if row.kind == rules::CLIFF_KIND {
             continue;
         }
-        let (mut whole, mut on, mut wet) = (0., 0., 0.);
+        let (mut whole, mut on, mut wet, mut over) = (0., 0., 0., 0.);
         for part in &row.parts {
             let places: Vec<P> = part.pts.iter().map(|q| city.at(*q)).collect();
             for ends in places.windows(2) {
@@ -84,16 +85,24 @@ pub fn parapets(city: &City, net: &Net) -> BTreeSet<usize> {
                 for i in 0..count as usize {
                     let p = midway(ends[0], ends[1], (i as f64 + 0.5) / count);
                     whole += long / count;
-                    if along(p, way.map(|v| v / long)) {
+                    let way = way.map(|v| v / long);
+                    if !along(p, way, FAR_M) {
+                        continue;
+                    }
+                    let in_water = water.holds(p);
+                    if in_water {
+                        over += long / count;
+                    }
+                    if along(p, way, BESIDE_M) {
                         on += long / count;
-                        if water.holds(p) {
+                        if in_water {
                             wet += long / count;
                         }
                     }
                 }
             }
         }
-        if on > OF_LENGTH * whole && wet > STEP_M {
+        if on > OF_LENGTH * whole && wet > STEP_M || over > OVER_WATER * whole {
             out.insert(n);
         }
     }
