@@ -14,7 +14,7 @@ import { pathToFileURL } from 'node:url'
 
 const [viewer, cityFile, terrainFile, side] = process.argv.slice(2)
 const load = name => import(pathToFileURL(join(resolve(viewer), name)))
-const [{ Pool }, { openCity }, { readTerrain }, { Ground }, { fileOrigin }, { KINDS }, params, { palette }, { ASIDE_M, LOOKS }, THREE] = await Promise.all(['pool.js', 'reader.js', 'terrain.js', 'drape.js', 'tiles.js', 'paints.js', 'params.js', 'lighting.js', 'roads.js', 'vendor/three/three.module.js'].map(load))
+const [{ Pool }, { openCity, readCity }, { readTerrain }, { shapedGround, streetsOf }, { fileOrigin, mergeLayers }, { KINDS }, params, { palette }, { ASIDE_M, LOOKS }, THREE] = await Promise.all(['pool.js', 'reader.js', 'terrain.js', 'shape.js', 'tiles.js', 'paints.js', 'params.js', 'lighting.js', 'roads.js', 'vendor/three/three.module.js'].map(load))
 const bytes = path => {
   const data = readFileSync(path)
   return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)
@@ -68,7 +68,11 @@ for (const [name, layer, tone] of parts) {
   layers.push([layer, (out.length - before) / 7])
 }
 if (terrainFile !== '-') {
-  const ground = new Ground(await readTerrain(bytes(terrainFile)), params.DEFAULT_TERRAIN_STEP_M, origin.map(v => v * unit))
+  // shaped for what lies on it
+  const all = mergeLayers([await readCity(bytes(cityFile))], origin)
+  const [roads, water, lines] = [2, 3, 4].map(code => all.find(l => l.code === code) ?? null) // the codes of the layers
+  const layers = { water, lines, streets: roads && streetsOf(roads, unit) }
+  const ground = shapedGround(await readTerrain(bytes(terrainFile)), params.DEFAULT_TERRAIN_STEP_M, origin.map(v => v * unit), unit, layers)
   const [west, south, east, north] = extent
   const n = Number(side)
   for (let j = 0; j < n; j++) {

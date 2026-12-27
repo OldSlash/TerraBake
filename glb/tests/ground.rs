@@ -2,9 +2,11 @@
 //! what shows on top at every place. Runs the viewer's modules under Node.
 mod viewer;
 
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 use terrabake_glb::{
-    Cancel, City, Layer, decks,
+    Cancel, City, Layer,
+    city::Terrain,
+    decks,
     drape::Ground,
     ground::ground,
     lines,
@@ -12,6 +14,8 @@ use terrabake_glb::{
     rules::{self, shown},
     structures, walls,
 };
+
+use terrabake_reader::{Part, Row};
 
 const PLACES: usize = 1500;
 
@@ -39,15 +43,6 @@ fn theirs(city: &Path, terrain: Option<&Path>, side: usize) -> Option<Theirs> {
             .map(number)
             .collect(),
     })
-}
-
-fn read(name: &str, terrain: bool) -> City {
-    let file = |kind: &str| {
-        let path = viewer::golden(&format!("{name}.{kind}.parquet"));
-        std::fs::read(path).expect("a golden file")
-    };
-    let heights = terrain.then(|| file("terrain"));
-    City::read(&file("city"), heights.as_deref()).expect("a golden city")
 }
 
 fn cut(city: &City) -> Vec<Layer> {
@@ -224,28 +219,129 @@ fn shows_on_top(path: &Path) {
 }
 
 #[test]
+fn water_is_level_under_a_bridge_and_falls_along_a_river() {
+    // a slope of 800 m that rises to the north, a river down it with a bridge the model kept, 20 m
+    // high, and a pond beside it with a mound in it
+    let area = |[w, s, e, n]: [i32; 4], layer: i8| Row {
+        layer,
+        kind: 1,
+        parts: vec![Part {
+            role: 0,
+            pts: [[w, s], [e, s], [e, n], [w, n]]
+                .map(|p| p.map(|v| 10 * v))
+                .to_vec(),
+        }],
+        ..Row::default()
+    };
+    let course = Row {
+        layer: 4,
+        kind: 1,
+        parts: vec![Part {
+            role: 0,
+            pts: vec![[3500, 7900], [3500, 100]],
+        }],
+        ..Row::default()
+    };
+    let height = |x: i64, y: i64| {
+        let bridge = (300..=400).contains(&x) && (395..=405).contains(&y);
+        let mound = (550..=560).contains(&x) && (550..=560).contains(&y);
+        y as f64 / 100. + if bridge { 20. } else { 0. } + if mound { 5. } else { 0. }
+    };
+    let terrain = Terrain {
+        cell: 5.,
+        unit: 0.1,
+        first: [0, 0],
+        points: [161, 161],
+        heights: (0..161 * 161)
+            .map(|n| (10. * height(n % 161 * 5, n / 161 * 5)).round() as i32)
+            .collect(),
+        anchors: BTreeMap::new(),
+    };
+    let header = serde_json::json!({"unit_m": 0.1, "extent_m": [0, 0, 800, 800]});
+    let rows = vec![
+        area([300, 0, 400, 800], 3),
+        area([500, 500, 600, 600], 3),
+        course,
+    ];
+    let city = City::of_rows(header, rows, Some(terrain)).expect("a map");
+    let ground = Ground::new(&city);
+    let at = |x: f64, y: f64| {
+        let [ox, oy] = city.origin_m();
+        ground.height_at([x - ox, y - oy])
+    };
+    let mut before = f64::NEG_INFINITY;
+    for y in (20..=780).step_by(20) {
+        let y = f64::from(y);
+        let level = at(350., y);
+        assert!(level >= before && level < y / 100. + 1., "{level} m at {y}");
+        assert!((at(320., y) - at(380., y)).abs() < 0.5);
+        before = level;
+    }
+    let pond = at(520., 520.);
+    for x in (505..=575).step_by(10) {
+        for y in (505..=575).step_by(10) {
+            assert!(
+                (at(f64::from(x), f64::from(y)) - pond).abs() < 1e-3,
+                "{x} {y}"
+            );
+        }
+    }
+}
+
+#[test]
 fn the_ground_is_the_viewers() {
-    let name = "tile_anchors";
     let [city, terrain] =
-        ["city", "terrain"].map(|kind| viewer::golden(&format!("{name}.{kind}.parquet")));
-    let Some(theirs) = theirs(&city, Some(&terrain), 200) else {
+        ["city", "terrain"].map(|kind| viewer::golden(&format!("tile_anchors.{kind}.parquet")));
+    lies_as_the_viewers(&city, &terrain, 200, 1e-9);
+}
+
+/// The same of the city files that `TERRABAKE_MAPS` lists as a PATH lists folders, with the terrain
+/// files beside them.
+#[test]
+#[ignore = "needs maps, named by TERRABAKE_MAPS"]
+fn the_ground_of_maps_is_the_viewers() {
+    let maps = std::env::var_os("TERRABAKE_MAPS").expect("TERRABAKE_MAPS");
+    std::thread::scope(|scope| {
+        for city in std::env::split_paths(&maps) {
+            let terrain = city.to_string_lossy().replace(".city.", ".terrain.");
+            scope.spawn(move || lies_as_the_viewers(&city, Path::new(&terrain), 1000, HIGH_M));
+        }
+    });
+}
+
+/// How far apart two heights may lie, in metres: the mesh is laid through the streets of a whole map in
+/// sums of 32 bits, whose last ones hang on the order of the streets.
+const HIGH_M: f64 = 1e-3;
+
+/// Holds the drawn ground, the surface under the streets and the shade to the viewer's at `side`
+/// times as many places over a map, within `room` metres.
+fn lies_as_the_viewers(path: &Path, terrain: &Path, side: usize, room: f64) {
+    let Some(theirs) = theirs(path, Some(terrain), side) else {
         return;
     };
-    let city = read(name, true);
+    let read = |path: &Path| std::fs::read(path).expect("a file");
+    let city = City::read(&read(path), Some(&read(terrain))).expect("a city");
     let own = city.origin_m();
     let on = Ground::new(&city);
     let triangles: usize = theirs.layers.iter().map(|l| l.1).sum();
     let places = theirs.numbers[7 * triangles..].as_chunks::<5>().0;
-    assert_eq!(places.len(), 200 * 200);
+    assert_eq!(places.len(), side * side);
     assert!(
         places.iter().any(|p| p[4] != 1.),
         "a level terrain shows nothing"
     );
+    let mut farthest = 0f64;
     for [x, y, height, surface, shade] in places {
         let p = [x + theirs.origin[0] - own[0], y + theirs.origin[1] - own[1]];
         let found = [on.height_at(p), on.surface_at(p), on.shade_at(p)];
         for (found, wanted) in found.into_iter().zip([height, surface, shade]) {
-            assert!((found - wanted).abs() < 1e-9, "at {p:?}: {found}, {wanted}");
+            assert!(
+                (found - wanted).abs() < room,
+                "{}: at {p:?}: {found}, {wanted}",
+                path.display()
+            );
+            farthest = farthest.max((found - wanted).abs());
         }
     }
+    println!("{}: the ground within {farthest:.1e} m", path.display());
 }

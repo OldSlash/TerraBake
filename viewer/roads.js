@@ -11,6 +11,7 @@ import { halfWidth, mitersInto, newMiters } from './segments.js'
 /** The looks by their bit in a vertex's second byte: 1, 2, 4. */
 export const LOOKS = ['natural', 'model', 'plain']
 const ALL = 7
+const PLAIN = 4
 /** The bits of the two that share their bridges. */
 export const FITTED = 3
 /** Metres in a step of the two ways a vertex carries, east and scene z. */
@@ -188,9 +189,10 @@ const EDGES = [new Edges(), new Edges(), new Edges()]
  * A ribbon on the ground for all the looks: as segments.js `strip` or, with `level`, as its
  * `levelRibbon`. `line`: { xs, ys, vertexAt, hs, pulls }, the last two with `level`; `looks`:
  * three lines of `widthsOf`; `kind` and `face`: kinds of paints.js. `level.cut`: the least gap of a face up
- * to the ground, where it is another than `level.face`. Returns the number of faces.
+ * to the ground, where it is another than `level.face`; `narrow`: a path, beside which only the plain look, which is that
+ * of the GLB, draws faces under `level.pathFace`. Returns the number of faces.
  */
-export function sharedRibbon (buffer, line, looks, kind, face, cls, level = null) {
+export function sharedRibbon (buffer, line, looks, kind, face, cls, level = null, narrow = false) {
   const { xs, ys, hs, pulls, vertexAt } = line
   const n = xs.length
   const edges = [edgesOf(looks[0], line, EDGES[0]), null, null]
@@ -289,16 +291,17 @@ export function sharedRibbon (buffer, line, looks, kind, face, cls, level = null
   if (!level) return 0
   let faces = 0
   const { face: over, cut: under = over } = level
+  const least = narrow ? level.pathFace ?? 0 : 0
   // the looks whose edges are the same draw one face
   for (let k = 0; k < 3; k++) {
     const edge = edges[k]
     if (edges.indexOf(edge) < k) continue
-    const bits = (1 << k) | (k < 2 && edges[2] === edge ? 4 : 0) | (k < 1 && edges[1] === edge ? 2 : 0)
+    const all = (1 << k) | (k < 2 && edges[2] === edge ? PLAIN : 0) | (k < 1 && edges[1] === edge ? 2 : 0)
     for (let side = 0; side < 2; side++) {
       const ex = side ? edge.rx : edge.lx
       const ey = side ? edge.ry : edge.ly
       // the two vertices of a face at a point, on the road and on the ground; the next face goes on from them
-      const post = (i, ground) => {
+      const post = (i, ground, bits) => {
         const q = buffer.next
         buffer.next += 2
         buffer.positions.push3(ex[i], hs[i], -ey[i])
@@ -309,13 +312,17 @@ export function sharedRibbon (buffer, line, looks, kind, face, cls, level = null
         return q
       }
       let ground = level.groundAt(ex[0], ey[0])
-      let last = -1 // the post the face before ends at
+      let last = -1 // the post the face before ends at, and the looks that draw that
+      let before = 0
       for (let i = 1; i < n; i++) {
         const to = level.groundAt(ex[i], ey[i])
-        if (Math.max(hs[i - 1] - ground, hs[i] - to) <= over && Math.max(ground - hs[i - 1], to - hs[i]) <= under) last = -1
+        const [above, below] = [Math.max(hs[i - 1] - ground, hs[i] - to), Math.max(ground - hs[i - 1], to - hs[i])]
+        const bits = above <= over && below <= under ? 0 : Math.max(above, below) < least ? all & PLAIN : all
+        if (!bits) last = -1
         else {
-          const from = last < 0 ? post(i - 1, ground) : last
-          last = post(i, to)
+          const from = last < 0 || bits !== before ? post(i - 1, ground, bits) : last
+          last = post(i, to, bits)
+          before = bits
           buffer.index.push3(from, from + 1, last + 1)
           buffer.index.push3(from, last + 1, last)
           buffer.cls.push2(cls, cls)

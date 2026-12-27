@@ -15,7 +15,8 @@ tables are starting values, judged from pictures.
   1.5 m, rail 3 to 4 m), half that width where the segment is one-way (`halfWidth`),
   because two carriageways are two one-way segments, which overlapped at full width (336
   of Tokyo's 339 motorway segments are one-way). In every look a road is as wide as it has room
-  (`road-room.js`): on the ground two lines beside one another share it, on a bridge the file's width holds. Joins are mitred (`miters`, the mitre
+  (`road-room.js`): on the ground two lines beside one another share it, on a bridge the file's width holds, and a road that
+  turns back beside itself is as narrow as its turns leave it room (`roomInTurns` of `segments.js`). Joins are mitred (`miters`, the mitre
   limited to 2.5 half widths). How lines are cut where they meet is below, under
   [Where lines meet](#where-lines-meet).
 - Stretches: the edges of a part are grouped into stretches of the same state (tunnel,
@@ -245,7 +246,8 @@ column is missing): two triangles per ring edge for the walls (holes get inner w
 a flat roof triangulated with its holes left open. No normals are stored: the material
 shades each face flat. In the plain look walls and roofs are of a grey that brightens with
 height up to 150 m, or with `?colour=height-source` one colour per height source (roofs
-lighter), with a legend. The buildings are triangulated in groups by the 2 000 m
+lighter), with a legend. On terrain a house reaches from the lowest ground along its outline to
+a level roof a storey above the highest ([On a slope](#houses-on-a-slope)). The buildings are triangulated in groups by the 2 000 m
 square of the system's origin that holds their box centre (`featuresBySquare`, see
 [viewer.md](viewer.md#reader-and-tile-sets)). Roofs of four corners are drawn apart from the others.
 
@@ -288,7 +290,7 @@ calculation. The two variants have separate program cache keys.
   and a half on a screen with more than one pixel to a unit), by the distance of the camera and
   the height of the picture in pixels.
 - On terrain, the ground, the flat layers and the road ribbons have a second level (`~far` in
-  `prepare.js`): squares twice as wide, road points within 1 m, no road faces under 2 m. Every
+  `prepare.js`): squares twice as wide and none cut finer, road points within 1 m, no road faces under 2 m. Every
   block of 32 by 32 squares is drawn in one of the two (`Levels`) by its own error, what 99 % of
   its full ground lies within, at least 1 m. Both levels part along the same lines: triangles by
   their middle, road pieces by the middle of their edge. Narrow walls hang from the borders of
@@ -503,10 +505,15 @@ One opened map keeps the page's process and the browser's graphics process small
 
 - The ground (`Ground`) is a mesh of points every `?terrainstep=` metres (20 by default,
   a whole multiple of the file's spacing; 501 × 501 points for a 10 km box), starting at
-  the terrain grid's first point, at heights sampled bilinearly from the file, each
+  the terrain grid's first point, at the heights of the shaped ground (below), each
   square split along its south-west to north-east diagonal; `heightAt` gives that
   surface's height anywhere, `distanceAlong` how far a line of sight goes until it meets it,
-  `surfaceAt` the file's own surface (bilinear in its grid, clamped at its edges).
+  `surfaceAt` the height of the grid under the streets, the file's with what the streets change of
+  it (bilinear, clamped at its edges).
+- Some squares hold finer ones of 10 m (`fine` of `Ground`: into how many `parts` each way, by the
+  square where its points begin in `h`), split and cut along in the same way. A side of such a square
+  is straight where the square beyond holds none and along the borders of the blocks of 32 by 32
+  squares, so nothing opens there.
 - Flat layers (land use, green, water, cliff bands, flat structures, trench openings,
   ghost tunnels) are cut along the squares and diagonals (`cutToGround`, each triangle
   clipped to every square it meets and then to each half of it) and every vertex takes
@@ -524,20 +531,40 @@ One opened map keeps the page's process and the browser's graphics process small
   triangle, so a polygon cut in pieces is shaded as the whole polygon and as the ground
   under it.
 
+### The shaped ground
+
+`shape.js` works one ground out of the heights of the terrain file when a map is opened, on which streets,
+houses and water agree; the file stays as it is. The rules, their numbers and the places they were judged
+at are in [hill-placement-rules.md](hill-placement-rules.md). Pure functions over arrays, in steps of
+`prepare.js`:
+
+- `streets` (`streetsOf`): the ways on the ground that shape it, streets and rails but no stairs, paths or
+  trails, as places 10 m apart at most. They are read from the pieces of the file, before the layer of the
+  roads is made.
+- `ways` (`streetGround`, `layStreets`): the grid with the heights of the streets, evened out along and level
+  across. The sums are in 64 bits and a height between two units goes up, so that the order of the streets
+  changes nothing: a joined file and its tile set give one ground.
+- `waters` (`layWater`, `shoresOf`): the level of the water at every point of the grid, and how far the points
+  beside it lie from its outline. Only the drawn mesh takes it: roads and the anchors of bridges read the grid of
+  the streets.
+- `ground` (`fitMesh`): the mesh laid through the streets, with the finer squares.
+- Flat country (`flatGround`) keeps its ground but for the water. A map drawn light has no finer squares.
+- A tile opened alone is shaped by its own streets and water: beside its edge its ground may differ from that of
+  the set.
+- It takes 0.1 s of one thread's time in Porto, 0.4 s in Kobe and Boston, on the way the first picture waits for
+  (measured on this machine).
+
 ### Level roads
 
 Road and rail stretches on the ground are not cut: `levelLine` makes each level across at
-the terrain file's surface height under its centre line, because on mountain roads the
-draped mesh leans far more than the road: on Kobe's mountain roads the 1 m data leans 3.5
-to 3.7 % across the road and the 20 m mesh 34 to 54 %; the file's surface is 3 to 5 cm
-off the 1 m data at the centre line, the mesh about 1 m; and a 5 m mesh drew 37.6 million
-triangles at 1 frame per second (measured on this machine).
+the height of the shaped grid under its centre line, because on steep ground the
+drawn mesh leans more than the road; and a 5 m mesh drew 37.6 million
+triangles at 1 frame per second (Kobe, measured on this machine).
 
 - Points: `levelLine` looks at the surface and the mesh every 5 m along an edge
   (`LEVEL.spacing`) and adds as few points as keep both within 0.1 m (`LEVEL.bend`) of the
   straight line between two neighbouring ones (decided per edge, so ribbons and markings
-  share the points). In Tokyo that is 1.25 million triangles; a point every 5 m wherever an
-  edge bends at all was 2.6 million.
+  share the points). Of two places as far off the first is taken, whatever their last bits say.
 - Pull: each vertex carries a pull, the most the mesh rises above the road across its
   section (left edge, centre, right edge) and along the way to the neighbouring points,
   plus 0.3 m (`LEVEL.margin`). The vertex shader (`pulledMaterial` in `scene.js`) moves it toward the
@@ -548,14 +575,26 @@ triangles at 1 frame per second (measured on this machine).
   depth, so nothing else is affected. Roads are pulled rather than carved into the ground,
   since carving needs the ground clipped by every road outline, for which the viewer has
   no polygon clipping, while a pull keeps every pixel and changes only the depth test.
-- Faces: where a ribbon's edge lies more than 0.2 m above or below the mesh, a cut or
-  fill face reaches to it, in the ground's colour darkened by 0.8 (`LEVEL.face`,
-  `LEVEL.faceShade`).
+- Faces: where a ribbon's edge lies 0.5 m or more above or below the mesh (`LEVEL.face`), an upright
+  face reaches to it, in the ground's colour darkened by 0.8 (`LEVEL.faceShade`); in the natural look it
+  is a wall of light grey stone in courses. Beside paths, stairs and tracks the natural and the model look draw
+  one from 3 m on only (`LEVEL.pathFace`); the plain look, which the GLB repeats, has them all.
+
+### Houses on a slope
+
+`houses.js`, for all looks:
+
+- `buildingStands` gives each house its foot, the lowest ground along its outline (looked at every 10 m and at
+  every corner), and by how much its roof is lifted: until a storey shows above the highest ground along the outline
+  and inside it. An assumed height counts from the middle of the slope.
+- `inSteps` cuts a low building on ground that rises by more than 12 m into two to five houses across the slope. They are
+  a layer of their own with the looks of the building they are of (`of`, `whole`), drawn behind the others.
+- The shapes, the skyline and the roofs of the model look take the same stands. The kind of a front and of a roof is that of
+  the height in the file, the windows fill the wall as it is drawn.
 
 ### Standing things and anchors
 
-- A building stands at the lowest ground height under its vertices (`buildingBases`);
-  walls, power lines, towers and trees stand on the ground at each vertex and position
+- A building stands as said above; walls, power lines, towers and trees stand on the ground at each vertex and position
   (`liftToGround`). Piers reach from a deck's underside to the ground mesh under them.
   Ground markings lie on the level roads with their pulls. View targets lie on the
   ground. The terrain's credit is in the terrain file and its notice, not on the page.

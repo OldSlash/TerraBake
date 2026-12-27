@@ -531,7 +531,8 @@ fn bends(a: P, b: P, whole: bool, ground: &Ground) -> Vec<(P, f64)> {
                     .abs()
             };
             let off = off(0).max(off(1));
-            if off > worst {
+            // one of two as far off, by what the last bits say, is no farther
+            if off > worst + 1e-4 {
                 (worst, found) = (off, k);
             }
         }

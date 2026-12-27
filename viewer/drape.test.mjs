@@ -4,9 +4,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { Ground, cutToGround, liftToGround, buildingBases, segmentBases, levelLine, mergeTerrainTiles, terrainBorderProblem, groundAnchors, LEVEL, FACE_COLOUR } from './drape.js'
+import { Ground, cutToGround, liftToGround, segmentBases, levelLine, mergeTerrainTiles, terrainBorderProblem, groundAnchors, LEVEL, FACE_COLOUR } from './drape.js'
 import { segmentGeometry, edgeStates } from './segments.js'
 import { buildingGeometry } from './mesh.js'
+import { buildingStands } from './houses.js'
 import { corners } from './blocks-corners.mjs'
 
 // lines with their ground anchors, which the bake's tests read too
@@ -143,6 +144,43 @@ test('river on a slope: every cut triangle lies in the plane of one ground trian
   }
 })
 
+// a ground of which some squares hold finer ones, on a hill that a mesh of 20 m cannot follow
+function finer () {
+  const bumpy = (x, y) => 10 * Math.sin(x / 13) + 8 * Math.cos(y / 11)
+  const ground = new Ground(terrain(bumpy), 20)
+  const [wide, parts] = [ground.nx - 1, 2]
+  const at = new Int32Array(wide * (ground.ny - 1)).fill(-1)
+  const cut = [[3, 3], [4, 3], [4, 4], [0, 0]]
+  const h = new Float32Array(9 * cut.length)
+  cut.forEach(([i, j], n) => {
+    at[j * wide + i] = 9 * n
+    for (let v = 0; v <= 2; v++) for (let u = 0; u <= 2; u++) h[9 * n + 3 * v + u] = ground.heightAt(20 * i + 10 * u, 20 * j + 10 * v) + (u === 1 && v === 1 ? 3 : 0)
+  })
+  ground.fine = { parts, at, h }
+  return ground
+}
+
+test('a square that holds finer ones: the mesh, the heights and what lies on it are one surface', () => {
+  const ground = finer()
+  const mesh = ground.mesh()
+  assert.equal(mesh.triangles, 2 * 100 + 4 * 6)
+  assert.equal(mesh.positions.length / 3, 121 + 4 * 9)
+  assert.ok(Math.abs(area(mesh) - 200 * 200) < 1e-3)
+  for (let v = 0; v < mesh.positions.length; v += 3) assert.ok(Math.abs(mesh.positions[v + 1] - ground.heightAt(mesh.positions[v], -mesh.positions[v + 2])) < 1e-4)
+  // a hill in the middle of a finer square
+  assert.ok(Math.abs(ground.heightAt(70, 70) - new Ground(terrain((x, y) => 10 * Math.sin(x / 13) + 8 * Math.cos(y / 11)), 20).heightAt(70, 70) - 3) < 1e-4)
+  const out = cutToGround(packed([[[5, 5], [130, 20], [60, 140]], [[60, 60], [100, 60], [100, 100]]]), ground)
+  assert.ok(Math.abs(area(out) - 0.5 * Math.abs(125 * 135 - 55 * 15) - 800) < 1e-2)
+  for (let t = 0; t < out.index.length / 3; t++) {
+    const [x, y, z] = [0, 1, 2].map(k => [0, 1, 2].reduce((s, n) => s + out.positions[3 * out.index[3 * t + n] + k], 0) / 3)
+    assert.ok(Math.abs(y - ground.heightAt(x, -z)) < 1e-3, `triangle ${t} leaves the ground`)
+  }
+  // the simpler level takes every second point and no finer square
+  const coarse = ground.coarser(2)
+  assert.deepEqual([coarse.nx, coarse.ny, coarse.step, coarse.fine], [6, 6, 40, null])
+  assert.equal(coarse.heightAt(40, 80), ground.node(2, 4))
+})
+
 test('walls lifted onto the ground', () => {
   const ground = new Ground(terrain(valley), 20)
   const wall = { positions: new Float32Array([0, 0, 0, 0, 2, 0]), colours: new Uint8Array(6), index: new Uint32Array([]) }
@@ -176,13 +214,13 @@ function layerOf (rings, columns = {}) {
 test('building on a slope stands at the lowest ground under it', () => {
   const ground = new Ground(terrain(valley), 20)
   const layer = layerOf([[[110, 50], [130, 50], [130, 70], [110, 70]]], { height_dm: [100] })
-  const bases = buildingBases(layer, 0.1, ground)
-  assert.ok(Math.abs(bases[0] - 5) < 1e-4) // ground at x = 110 is 5 m, at x = 130 15 m
-  const mesh = corners(buildingGeometry(layer, [0], 0.1, bases))
+  const stands = buildingStands(layer, 0.1, ground)
+  assert.ok(Math.abs(stands.bases[0] - 5) < 1e-4) // ground at x = 110 is 5 m, at x = 130 15 m
+  const mesh = corners(buildingGeometry(layer, [0], 0.1, stands))
   const ups = []
   for (let v = 1; v < mesh.positions.length; v += 3) ups.push(mesh.positions[v])
   assert.ok(Math.abs(Math.min(...ups) - 5) < 1e-4)
-  assert.ok(Math.abs(Math.max(...ups) - 15) < 1e-4)
+  assert.ok(Math.abs(Math.max(...ups) - 17.5) < 1e-4) // and a storey of it above the 15 m
 })
 
 test('bridge over a valley runs straight between its ends', () => {
@@ -568,7 +606,7 @@ test('Building reaching downhill into the next tile: it stands at the lowest gro
   const step = (x) => (x > 100 ? 7 : 10)
   const merged = new Ground(mergeTerrainTiles(tilesOf(step), 100), 5)
   const layer = layerOf([[[60, 20], [120, 20], [120, 40], [60, 40]]], { height_dm: [100] })
-  const bases = buildingBases(layer, 0.1, merged)
+  const { bases } = buildingStands(layer, 0.1, merged)
   assert.ok(Math.abs(bases[0] - 7) < 1e-4, `base ${bases[0]}`)
 })
 

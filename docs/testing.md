@@ -163,7 +163,8 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
 - Tests that read fetched map data pass with a printed note naming the data they need when
   `data/raw/<area>/` is absent.
 - The viewer's modules are tested under Node without a browser (`viewer/*.test.mjs`: the
-  reader, projection, tile merge, mesh building, terrain and its draping, segments,
+  reader, projection, tile merge, mesh building, terrain and its draping, the ground shaped for streets and
+  water, houses on a slope, segments,
   markings, water, green, walls, land use, infrastructure, the area, the base map, its
   detail from vector tiles that `viewer/tools/encode-tile.mjs` makes up and a service that is made up too, the
   form, folders, files of this computer, points, address parsing and what a GLB says of itself), the memory tool's options and what it reads and
@@ -204,13 +205,13 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
   with the features left out equal to the city file's; the place, the credits and the notices; the
   same bytes with one and with eight threads; a result that would be too large.
 - `tests/program.rs`: the program, what it takes, what it writes beside the GLB, how it ends.
-- `tests/buildings.rs`: every corner of a building within 1 mm of the city file, flat and on a
-  slope, walls that face outward.
+- `tests/buildings.rs`: every corner of a building within 1 mm of the city file, walls that face
+  outward, the foot, the roof and the steps of a house on a slope.
 - `tests/decks.rs` and `tests/standing.rs`: ribbons, decks, piers, trenches and portals; walls,
   lines, towers and trees, each body seen from outside; the golden files' meshes against those the
   viewer's modules build.
-- `tests/ground.rs`: the height of the ground, and what shows on top at each place, against the
-  viewer's modules.
+- `tests/ground.rs`: the height of the shaped ground, and what shows on top at each place, against the
+  viewer's modules; water that is level under a bridge and falls along a river.
 - `tests/rules.rs`: every width, height and colour of the crate equal to the viewer's, read from
   its modules. A change of the plain look fails here until the export follows it.
 - In the modules: the outlines cut into triangles (courts, repeated points, outlines that touch or
@@ -218,13 +219,13 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
   covers another), the height of the ground, the C interface (`src/abi.rs`).
 
 The comparisons with the viewer need Node 24 on the `PATH`; without it they print `SKIPPED` and
-pass. `TERRABAKE_VIEWER` names another folder than `viewer/` for them. One test that no check runs
-compares the walls, lines, towers, trees and flat structures of real maps with the viewer's, on the
-city files that `TERRABAKE_MAPS` lists as a `PATH` does, flat and on the terrain file beside each:
+pass. `TERRABAKE_VIEWER` names another folder than `viewer/` for them. The ignored tests compare real
+maps with the viewer's: the ground, the houses, the joints of the roads, decks, walls, lines, towers, trees and
+flat structures, on the city files that `TERRABAKE_MAPS` lists as a `PATH` does, with the terrain file beside each:
 
 ```powershell
 $env:TERRABAKE_MAPS = "$PWD/data/baked/boston.city.parquet;$PWD/data/baked/kamikochi.city.parquet"
-cargo test --locked --release --manifest-path glb/Cargo.toml --test standing -- --ignored --nocapture
+cargo test --locked --release --manifest-path glb/Cargo.toml -- --include-ignored --nocapture
 ```
 
 ## Flights

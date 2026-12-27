@@ -255,9 +255,11 @@ fn key(p: P) -> u64 {
 
 impl Cut {
     /// Divide the square of `size` among the shapes, a later one over an earlier. All points lie
-    /// in the square. With `lines` every piece is cut along the mesh as well.
-    pub fn new(shapes: &[Shape], lines: Option<Lines>, size: i32) -> Cut {
-        let sides = sides(shapes);
+    /// in the square. With `lines` every piece is cut along the mesh as well, and along `more`
+    /// lines of it, each from its western or southern end.
+    pub fn new(shapes: &[Shape], lines: Option<Lines>, more: &[[P; 2]], size: i32) -> Cut {
+        let mut sides = sides(shapes);
+        sides.extend(more.iter().map(|&ends| Side { ends, turn: MESH }));
         let cells = Cells::new(
             lines.unwrap_or(Lines {
                 first: [0, 0],
@@ -592,7 +594,12 @@ fn pieces(
             if from < to {
                 out.push((from, to, side.turn));
             } else {
-                out.push((to, from, side.turn ^ BACK));
+                let back = if side.turn == MESH {
+                    MESH
+                } else {
+                    side.turn ^ BACK
+                };
+                out.push((to, from, back));
             }
         }
     }

@@ -427,11 +427,12 @@ fn ground_closes_where_the_floor_comes_up() {
 
 #[test]
 fn ribbon_lies_level_across_on_terrain() -> Result<()> {
-    // over ground that rises by a tenth to the north and bends at the crest of a hill
+    // over ground that rises by a tenth to the north and falls from the crest of a hill
     let hill: fn(f64, f64) -> f64 = |east, north| 100. + north / 10. - (east - 60.).abs() / 5.;
     let line = row(1, PRIMARY, &along(&[0, 120]), &[], &[]);
     let city = city(vec![line], Some(hill));
     let areas = ribbons(&city)?;
+    let ground = Ground::new(&city);
     assert!(areas.len() > 1);
     let mut covered = 0.;
     for piece in &areas {
@@ -439,8 +440,10 @@ fn ribbon_lies_level_across_on_terrain() -> Result<()> {
         assert_eq!(ring.len(), piece.heights.len());
         covered += area(ring);
         for (p, height) in ring.iter().zip(&piece.heights) {
-            // both edges as high as the ground under the middle line
-            assert!((height - hill(p[0], 0.)).abs() < 0.011, "{p:?} {height}");
+            // both edges as high as the ground under the middle line, which is even over the crest
+            let under = ground.surface_at([p[0], 0.]);
+            assert!((height - under).abs() < 0.011, "{p:?} {height}");
+            assert!((under - hill(p[0], 0.)).abs() < 2.5, "{p:?} {under}");
         }
     }
     assert!(near(covered, 120. * 14.));

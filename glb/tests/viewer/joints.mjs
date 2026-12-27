@@ -35,7 +35,7 @@ import { pathToFileURL } from 'node:url'
 
 const [viewer, cityFile, terrainFile, east, north, ...lists] = process.argv.slice(2)
 const load = name => import(pathToFileURL(join(resolve(viewer), name)))
-const [{ Pool }, { openCity }, { openTerrain }, params, { packLayer, unpackLayer }, { mergeLayers }, meets, joints, { fitRoads }, segments, { looksOf, widthsOf }, { ribbonLook }, { isMountain, modelRoadWidth }, { Ground, LEVEL, carriedBases, levelLine, segmentBases }, { readTerrain }, { waterTest }, { junctionsOf, withStreets }] = await Promise.all(['pool.js', 'reader.js', 'terrain.js', 'params.js', 'prepare.js', 'tiles.js', 'meets.js', 'joints.js', 'road-room.js', 'segments.js', 'roads.js', 'natural.js', 'model-fields.js', 'drape.js', 'terrain.js', 'water.js', 'junctions.js'].map(load))
+const [{ Pool }, { openCity, readCity }, { openTerrain }, params, { packLayer, unpackLayer }, { mergeLayers }, meets, joints, { fitRoads }, segments, { looksOf, widthsOf }, { ribbonLook }, { isMountain, modelRoadWidth }, { LEVEL, carriedBases, levelLine, segmentBases }, { shapedGround, streetsOf }, { readTerrain }, { waterTest }, { junctionsOf, withStreets }] = await Promise.all(['pool.js', 'reader.js', 'terrain.js', 'params.js', 'prepare.js', 'tiles.js', 'meets.js', 'joints.js', 'road-room.js', 'segments.js', 'roads.js', 'natural.js', 'model-fields.js', 'drape.js', 'shape.js', 'terrain.js', 'water.js', 'junctions.js'].map(load))
 
 const bytes = path => {
   const data = readFileSync(path)
@@ -67,7 +67,9 @@ async function layerOfFile () {
   }, { 'city:0': city, ...(terrain && { 'terrain:0': terrain }) })
   const wet = groups.some(g => g.layer === 3) // the code of the areas of water
   await held.want(['layer:segments', ...(wet ? ['layer:water_areas'] : [])])
-  return { water: wet && unpackLayer(held.get('layer:water_areas')), unit, layer: unpackLayer(held.get('layer:segments')), surface: terrain && new Ground(await readTerrain(terrain), terrainStep, origin.map(v => v * unit)), heights: settings?.heights ?? {} }
+  const all = terrain && mergeLayers([await readCity(city)], origin)
+  const [streets, water, lines] = [2, 3, 4].map(code => all?.find(l => l.code === code) ?? null)
+  return { water: wet && unpackLayer(held.get('layer:water_areas')), unit, layer: unpackLayer(held.get('layer:segments')), surface: terrain && shapedGround(await readTerrain(terrain), terrainStep, origin.map(v => v * unit), unit, { water, lines, streets: streetsOf(streets, unit) }), heights: settings?.heights ?? {} }
 }
 // the same of a made-up map
 function layerOfLines () {
@@ -80,7 +82,8 @@ function layerOfLines () {
     layer.vertexOffsets.push(layer.x.length)
     layer.partOffsets.push(layer.vertexOffsets.length - 1)
   }
-  return { unit, layer: mergeLayers([{ header: { unit_m: unit }, layers: [layer] }], origin)[0], surface: terrain && new Ground(terrain, params.DEFAULT_TERRAIN_STEP_M, origin.map(v => v * unit)), heights: {} }
+  const [merged] = mergeLayers([{ header: { unit_m: unit }, layers: [layer] }], origin)
+  return { unit, layer: merged, surface: terrain && shapedGround({ ...terrain, heights: Int32Array.from(terrain.heights) }, params.DEFAULT_TERRAIN_STEP_M, origin.map(v => v * unit), unit, { streets: streetsOf(merged, unit) }), heights: {} }
 }
 const { unit, layer, surface, heights, water = null } = cityFile.endsWith('.json') ? layerOfLines() : await layerOfFile()
 

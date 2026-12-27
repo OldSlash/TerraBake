@@ -32,6 +32,7 @@ mod piers;
 pub mod road_room;
 pub mod roads;
 pub mod rules;
+mod shape;
 pub mod structures;
 pub mod trees;
 pub mod walls;

@@ -3,7 +3,8 @@
 // The ground is a mesh of points every `step` metres, at heights sampled bilinearly from the
 // terrain file's grid; each square of it is split into two triangles along the diagonal
 // from its south-west to its north-east corner. `heightAt` gives the height of that surface
-// at any point, so that whatever is placed with it lies exactly on the drawn ground.
+// at any point, so that whatever is placed with it lies exactly on the drawn ground. Where the
+// ground is shaped for streets on a slope (shape.js), some squares hold finer ones.
 // Flat layers are cut along the squares and diagonals; standing things are lifted.
 // Coordinates: x east and y north in metres from the origin of the files' coordinate
 // system; the meshes use three.js's (x, up, -y). The terrain file's grid starts at its
@@ -39,6 +40,9 @@ export class Ground {
     this.grid = { heights: terrain.heights, pointsX: terrain.pointsX, pointsY: terrain.pointsY }
     // a grid merged from the terrain tiles of a set: the tiles it was built from
     this.tiles = terrain.tiles || null
+    // finer squares: { parts, at, h }, how many of them one of the mesh is cut into each way, by its square where its
+    // points begin in `h`, or -1, and their heights, (parts + 1)^2 for each, south row first (shape.js)
+    this.fine = null
     const extentX = (terrain.pointsX - 1) * cell
     const extentY = (terrain.pointsY - 1) * cell
     this.nx = Math.ceil(extentX / step - 1e-9) + 1
@@ -72,6 +76,14 @@ export class Ground {
     return this.h[j * this.nx + i]
   }
 
+  /** The ground with only every `by`-th of its points each way, and no finer squares. */
+  coarser (by) {
+    const [nx, ny] = [this.nx, this.ny].map(n => Math.floor((n - 1) / by) + 1)
+    const h = new Float32Array(nx * ny)
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) h[j * nx + i] = this.node(i * by, j * by)
+    return Ground.of({ ...this, step: by * this.step, nx, ny, h, fine: null })
+  }
+
   /** The square (i, j) holding a point, clamped to the mesh, and the point's fractions in
    * it (not clamped beyond the mesh's edges, so that the edge planes extend outward). */
   square (x, y) {
@@ -93,11 +105,52 @@ export class Ground {
     const j = Math.max(0, Math.min(ny - 2, Math.floor(gy)))
     const fx = gx - i
     const fy = gy - j
+    if (this.fine) {
+      const from = this.fine.at[j * (nx - 1) + i]
+      if (from >= 0) return this.finely(from, fx, fy)
+    }
     const n = j * nx + i
     const h00 = h[n]
     const h11 = h[n + nx + 1]
     if (fx >= fy) return h00 + fx * (h[n + 1] - h00) + fy * (h11 - h[n + 1])
     return h00 + fx * (h11 - h[n + nx]) + fy * (h[n + nx] - h00)
+  }
+
+  // The same in a square that holds finer ones, whose points begin at `from`.
+  finely (from, fx, fy) {
+    const { parts, h } = this.fine
+    const i = Math.max(0, Math.min(parts - 1, Math.floor(fx * parts)))
+    const j = Math.max(0, Math.min(parts - 1, Math.floor(fy * parts)))
+    const u = fx * parts - i
+    const v = fy * parts - j
+    const n = from + j * (parts + 1) + i
+    const h00 = h[n]
+    const h11 = h[n + parts + 2]
+    if (u >= v) return h00 + u * (h[n + 1] - h00) + v * (h11 - h[n + 1])
+    return h00 + u * (h11 - h[n + parts + 1]) + v * (h[n + parts + 1] - h00)
+  }
+
+  /** visit (x, y, height) for every point of the mesh inside a rectangle, those of its finer squares too. */
+  points (west, south, east, north, visit) {
+    const { x0, y0, nx, ny, step, h, fine } = this
+    const i1 = Math.min(nx - 1, Math.floor((east - x0) / step))
+    const j1 = Math.min(ny - 1, Math.floor((north - y0) / step))
+    for (let j = Math.max(0, Math.ceil((south - y0) / step)); j <= j1; j++) for (let i = Math.max(0, Math.ceil((west - x0) / step)); i <= i1; i++) visit(x0 + i * step, y0 + j * step, h[j * nx + i])
+    if (!fine) return
+    const { parts } = fine
+    for (let j = Math.max(0, Math.floor((south - y0) / step)); j <= Math.min(ny - 2, j1); j++) {
+      for (let i = Math.max(0, Math.floor((west - x0) / step)); i <= Math.min(nx - 2, i1); i++) {
+        const from = fine.at[j * (nx - 1) + i]
+        if (from < 0) continue
+        for (let v = 0; v <= parts; v++) {
+          for (let u = 0; u <= parts; u++) {
+            const x = x0 + (i + u / parts) * step
+            const y = y0 + (j + v / parts) * step
+            if (x >= west && x <= east && y >= south && y <= north) visit(x, y, fine.h[from + v * (parts + 1) + u])
+          }
+        }
+      }
+    }
   }
 
   /** How far a line of sight goes until it meets the ground mesh: from `eye` along `ray`, a
@@ -242,14 +295,26 @@ export class Ground {
   /** The ground mesh: { positions, colours, index, triangles }, coloured `colour`
    * (r, g, b, 0 to 255) times the shade; with `range` ({ i0, i1, j0, j1 }, node indices,
    * both ends included) only those nodes, each where the whole mesh has it, so that two
-   * meshes of neighbouring ranges share their border nodes bit for bit; with `kinds` `colour`
-   * is a kind (paints.js), and the shade stands beside it. */
+   * meshes of neighbouring ranges share their border nodes bit for bit; the points of the finer
+   * squares come after the nodes; with `kinds` `colour` is a kind (paints.js), and the shade
+   * stands beside it. */
   mesh (colour = GROUND_COLOUR, range = null, kinds = false) {
     const { i0, i1, j0, j1 } = range || { i0: 0, i1: this.nx - 1, j0: 0, j1: this.ny - 1 }
     const nx = i1 - i0 + 1
     const ny = j1 - j0 + 1
-    const positions = new Float32Array(nx * ny * 3)
-    const colours = new Uint8Array(nx * ny * 3)
+    const { parts, at, h } = this.fine ?? { parts: 0 }
+    const fineAt = (i, j) => (parts ? at[(j0 + j) * (this.nx - 1) + i0 + i] : -1)
+    let cut = 0
+    if (parts) for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) if (fineAt(i, j) >= 0) cut++
+    const points = nx * ny + cut * (parts + 1) ** 2
+    const positions = new Float32Array(points * 3)
+    const colours = new Uint8Array(points * 3)
+    const paint = (k, shade) => {
+      if (kinds) {
+        colours[k] = colour[0]
+        colours[k + 1] = shadeByte(shade)
+      } else for (let c = 0; c < 3; c++) colours[k + c] = Math.min(255, Math.round(colour[c] * shade))
+    }
     for (let j = 0; j < ny; j++) {
       for (let i = 0; i < nx; i++) {
         const k = 3 * (j * nx + i)
@@ -258,27 +323,42 @@ export class Ground {
         positions[k] = x
         positions[k + 1] = this.node(i0 + i, j0 + j)
         positions[k + 2] = -y
-        const shade = this.shadeAt(x, y)
-        if (kinds) {
-          colours[k] = colour[0]
-          colours[k + 1] = shadeByte(shade)
-        } else for (let c = 0; c < 3; c++) colours[k + c] = Math.min(255, Math.round(colour[c] * shade))
+        paint(k, this.shadeAt(x, y))
       }
     }
-    const index = new Uint32Array((nx - 1) * (ny - 1) * 6)
+    const index = new Uint32Array(((nx - 1) * (ny - 1) + cut * (parts * parts - 1)) * 6)
     let n = 0
+    // the square whose south-west corner is the point a, with `row` points to a row
+    const square = (a, row) => {
+      index[n++] = a
+      index[n++] = a + 1
+      index[n++] = a + row + 1
+      index[n++] = a
+      index[n++] = a + row + 1
+      index[n++] = a + row
+    }
+    let next = nx * ny
     for (let j = 0; j < ny - 1; j++) {
       for (let i = 0; i < nx - 1; i++) {
-        const a = j * nx + i
-        const b = a + 1
-        const c = a + nx + 1
-        const d = a + nx
-        index[n++] = a
-        index[n++] = b
-        index[n++] = c
-        index[n++] = a
-        index[n++] = c
-        index[n++] = d
+        const from = fineAt(i, j)
+        if (from < 0) {
+          square(j * nx + i, nx)
+          continue
+        }
+        for (let v = 0; v <= parts; v++) {
+          for (let u = 0; u <= parts; u++) {
+            const k = 3 * (next + v * (parts + 1) + u)
+            const x = this.x0 + (i0 + i + u / parts) * this.step
+            const y = this.y0 + (j0 + j + v / parts) * this.step
+            positions[k] = x
+            positions[k + 1] = h[from + v * (parts + 1) + u]
+            positions[k + 2] = -y
+            // as the layers on it take theirs
+            paint(k, this.meshShadeAt(x, y))
+          }
+        }
+        for (let v = 0; v < parts; v++) for (let u = 0; u < parts; u++) square(next + v * (parts + 1) + u, parts + 1)
+        next += (parts + 1) ** 2
       }
     }
     return { positions, colours, index, triangles: n / 3 }
@@ -428,7 +508,8 @@ export const LEVEL = {
   spacing: 5, // m, at most between the places along an edge where the ground is looked at
   bend: 0.1, // m, how far the surface or the drawn ground may leave an edge's straight line
   margin: 0.3, // m, added to the drawn ground's rise over a road for its pull
-  face: 0.2, // m, the least gap between a road's edge and the drawn ground that gets a face
+  face: 0.5, // m, the least gap between a road's edge and the drawn ground that gets a face
+  pathFace: 3, // m, the same for paths, stairs and tracks in the natural and the model look: nobody builds a wall beside them
   // the same for a map drawn light, whose ground is coarser and where a metre is few pixels; the ground goes on
   // under a road, so that no face leaves a hole
   lightBend: 0.5, // m
@@ -479,7 +560,8 @@ function edgePoints (x0, y0, x1, y1, ground) {
     for (let k = a + 1; k < b; k++) {
       const u = (k - a) / (b - a)
       const off = Math.max(Math.abs(s[k] - s[a] - u * ds), Math.abs(g[k] - g[a] - u * dg))
-      if (off > worst) { worst = off; at = k }
+      // one of two as far off, by what the last bits say, is no farther
+      if (off > worst + 1e-4) { worst = off; at = k }
     }
     if (at) {
       kept[at] = 1
@@ -617,10 +699,11 @@ export function cutToGround (packed, ground, shaded = true, from = 0, to = packe
   const index = new Grow(Uint32Array, 1024)
   const cls = new Grow(Uint16Array)
   const s = ground.step
-  const { x0, y0, nx } = ground
+  const { x0, y0, nx, ny } = ground
   const lastI = nx - 2
-  const lastJ = ground.ny - 2
-  const whole = s * s // twice the area of a ground triangle
+  const lastJ = ny - 2
+  const { parts, at } = ground.fine ?? { parts: 1, at: null }
+  const fine = s / parts
   let klass = 0
   let [red, green, blue] = [0, 0, 0]
   const vertex = (x, y) => {
@@ -643,9 +726,10 @@ export function cutToGround (packed, ground, shaded = true, from = 0, to = packe
   const covered = new Kept() // ground triangle -> how much of it is covered; DRAWN: drawn whole
   const DRAWN = -1
   const nodes = new Kept(-1) // node of the ground -> its vertex
-  const node = (i, j) => {
-    const n = nodes.at(j * nx + i)
-    if (nodes.values[n] < 0) nodes.values[n] = vertex(x0 + i * s, y0 + j * s)
+  // node (u, v) of the finer ones of a square, or with `from` below 0 of the mesh itself
+  const node = (i, j, from, u, v) => {
+    const n = nodes.at(from < 0 ? (j + v) * nx + i + u : nx * ny + from + v * (parts + 1) + u)
+    if (nodes.values[n] < 0) nodes.values[n] = from < 0 ? vertex(x0 + (i + u) * s, y0 + (j + v) * s) : vertex(x0 + (i + u / parts) * s, y0 + (j + v / parts) * s)
     return nodes.values[n]
   }
   // the pieces of a triangle one after another: the piece itself and a spare
@@ -653,6 +737,7 @@ export function cutToGround (packed, ground, shaded = true, from = 0, to = packe
   let spare = new Float64Array(64)
   const corners = new Float64Array(6)
   const half = new Float64Array(64)
+  const [parted, parting] = [new Float64Array(64), new Float64Array(64)]
   const cut = (n, a, b, c) => {
     n = clip(piece, n, spare, a, b, c)
     const kept = spare
@@ -687,26 +772,62 @@ export function cutToGround (packed, ground, shaded = true, from = 0, to = packe
         if (j > 0 && !(yLow - south >= 0)) n = cut(n, 0, 1, -south)
         if (j < lastJ && !(-yHigh + (south + s) >= 0)) n = cut(n, 0, -1, south + s)
         if (n < 3) continue
-        // the diagonal x - west = y - south splits the square into its two ground triangles
-        for (let sign = 1; sign >= -1; sign -= 2) {
-          const m = clip(piece, n, half, sign, -sign, sign * (south - west))
-          const area = m < 3 ? 0 : Math.abs(area2(half, m))
-          if (area < 1e-9) continue
-          const place = covered.at(2 * (j * nx + i) + (sign < 0 ? 1 : 0))
-          if (write) writePiece(i, j, sign, m, place)
-          else covered.values[place] += area
+        const from = at ? at[j * (nx - 1) + i] : -1
+        if (from < 0) {
+          inSquare(n, piece, i, j, -1, 0, 0, west, south, 2 * (j * nx + i), s * s, write)
+          continue
+        }
+        // the finer squares of this one that the piece meets, each cut out of it
+        let [low, high, left, right] = [Infinity, -Infinity, Infinity, -Infinity]
+        for (let k = 0; k < n; k++) {
+          left = Math.min(left, piece[2 * k])
+          right = Math.max(right, piece[2 * k])
+          low = Math.min(low, piece[2 * k + 1])
+          high = Math.max(high, piece[2 * k + 1])
+        }
+        const within = v => Math.max(0, Math.min(parts - 1, Math.floor(v / fine)))
+        const [u0, u1, v0, v1] = [within(left - west), within(right - west), within(low - south), within(high - south)]
+        for (let v = v0; v <= v1; v++) {
+          for (let u = u0; u <= u1; u++) {
+            let m = n
+            const [w, o] = [west + u * fine, south + v * fine]
+            let [part, other] = [piece, parted]
+            const cutPart = (a, b, c) => {
+              m = clip(part, m, other, a, b, c)
+              ;[part, other] = [other, part === piece ? parting : part]
+            }
+            if (u > u0) cutPart(1, 0, -w)
+            if (u < u1) cutPart(-1, 0, w + fine)
+            if (v > v0) cutPart(0, 1, -o)
+            if (v < v1) cutPart(0, -1, o + fine)
+            if (m < 3) continue
+            // counted after the squares of the mesh
+            inSquare(m, part, i, j, from, u, v, w, o, 2 * (nx * ny + from + v * (parts + 1) + u), fine * fine, write)
+          }
         }
       }
     }
   }
-  const writePiece = (i, j, sign, m, place) => {
+  // What a piece covers of the two ground triangles of a square, which its diagonal x - west = y - south parts. `key`: the number
+  // of the first of them, `whole`: twice the area of one.
+  const inSquare = (n, piece, i, j, from, u, v, west, south, key, whole, write) => {
+    for (let sign = 1; sign >= -1; sign -= 2) {
+      const m = clip(piece, n, half, sign, -sign, sign * (south - west))
+      const area = m < 3 ? 0 : Math.abs(area2(half, m))
+      if (area < 1e-9) continue
+      const place = covered.at(key + (sign < 0 ? 1 : 0))
+      if (write) writePiece(i, j, from, u, v, sign, m, place, whole)
+      else covered.values[place] += area
+    }
+  }
+  const writePiece = (i, j, from, u, v, sign, m, place, whole) => {
     const much = covered.values[place]
     if (much === DRAWN) return
     if (Math.abs(much - whole) <= 1e-7 * whole) {
       covered.values[place] = DRAWN
-      const a = node(i, j)
-      const b = sign < 0 ? node(i + 1, j + 1) : node(i + 1, j)
-      index.push3(a, b, sign < 0 ? node(i, j + 1) : node(i + 1, j + 1))
+      const a = node(i, j, from, u, v)
+      const b = sign < 0 ? node(i, j, from, u + 1, v + 1) : node(i, j, from, u + 1, v)
+      index.push3(a, b, sign < 0 ? node(i, j, from, u, v + 1) : node(i, j, from, u + 1, v + 1))
       cls.push(klass)
       return
     }
@@ -812,19 +933,6 @@ export function liftToGround (packed, ground) {
     positions[v + 1] += ground.heightAt(positions[v], -positions[v + 2])
   }
   return { ...packed, positions }
-}
-
-/** Per feature of a building layer, the lowest ground height under its vertices (m). */
-export function buildingBases (layer, unit, ground, features = Array.from({ length: layer.featureCount }, (_, f) => f)) {
-  const out = new Float64Array(layer.featureCount)
-  for (const f of features) {
-    let low = Infinity
-    for (let v = layer.vertexOffsets[layer.partOffsets[f]]; v < layer.vertexOffsets[layer.partOffsets[f + 1]]; v++) {
-      low = Math.min(low, ground.heightAt(layer.x[v] * unit, layer.y[v] * unit))
-    }
-    out[f] = Number.isFinite(low) ? low : 0
-  }
-  return out
 }
 
 /**

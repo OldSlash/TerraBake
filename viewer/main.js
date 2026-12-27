@@ -514,7 +514,7 @@ const copiesOf = held => ({
 })
 
 // What is worked out from the ground of a map, and stays right for as long as the map is asked for alike.
-const ON_GROUND = new RegExp(`^(surface(${FAR})?|heights|model/(terrain|rock|covers|crowns))$`)
+const ON_GROUND = new RegExp(`^(surface(${FAR})?|heights|high|model/(terrain|rock|covers|crowns))$`)
 
 /** One look on the page: its scene, its light and, once built, the map in it. */
 class Look {

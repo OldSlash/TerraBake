@@ -8,7 +8,7 @@
 import { free } from './free.js'
 import { trianglesOf } from './triangles.js'
 import { Grow } from './grow.js'
-import { heightsOf, isSquare, outlines, polygonsOf } from './mesh.js'
+import { isSquare, outlines, polygonsOf, roofOf as levelOf } from './mesh.js'
 import { EDGE_STEPS, Numbers, REACH, ROOF_REACH_M, ringStart, selectRoofs } from './blocks.js'
 
 /**
@@ -37,13 +37,13 @@ const FAR = 65535
 
 /**
  * The roofs of the given buildings that have not four corners, a part for blocks.js `joinRoofs`.
- * `bases`, with terrain, the height each feature stands at. `corners` holds the point of each corner,
+ * `stands`, with terrain, how they stand on it (houses.js `buildingStands`). `corners` holds the point of each corner,
  * `rises` four distances from the edges around, `edges` how the shader works them out itself: two
  * numbers a triangle (blocks.js `cutRoofs`), the first with these bits: 0, it cannot; 1, a large roof;
  * from 2 on two, which corner begins its ring, counted from 1; from 4 on four times four, an edge from its
  * point to the next: that of a corner (1 to 3) or the one before it (4 to 6), 7 whether from afar any do; from 20 on the length of that ring.
  */
-export function modelRoofs (layer, features, unit, bases) {
+export function modelRoofs (layer, features, unit, stands) {
   const numbers = new Numbers()
   const [corners, index, places] = [new Grow(Uint32Array), new Grow(Uint32Array), new Grow(Float64Array)]
   const rises = new Grow(Uint16Array)
@@ -57,10 +57,10 @@ export function modelRoofs (layer, features, unit, bases) {
     return corners.length - 1
   }
   for (const f of features) {
-    const [, top] = heightsOf(layer, f)
-    level = top / 10 + (bases ? bases[f] : 0)
+    level = levelOf(layer, f, stands)
     numbers.begin(layer, f)
-    let large = null // told of the first outline, as the shader is (mesh.js `factsOf`)
+    // told of the first outline, as the shader is (mesh.js `factsOf`), of a step that of its house
+    let large = layer.of ? isLarge(outlines(layer.of, { outer: layer.of.partOffsets[layer.whole[f]], holes: [] }, unit, () => []).shape[0]) : null
     for (const polygon of polygonsOf(layer, f)) {
       const { shape, numbers: points } = outlines(layer, polygon, unit, (first, n, ring) => numbers.ring(layer.x, layer.y, first, n, ringStart(ring)))
       large ??= isLarge(shape[0])

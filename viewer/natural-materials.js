@@ -506,6 +506,13 @@ vec3 laid(vec3 tint, float grit) {
   #else
   vec2 way = vec2(-across.y, across.x) / slope;
   #endif
+  if (vMark > 2.5) {
+    // stairs: treads across the way, each with the shade of its riser, until they are smaller than a pixel
+    float tread = dot(mod(vWorld.xz + uOrigin, 128.), way) / .6;
+    float wide = max(length(vec2(dot(vec2(dx.x, dz.x), way), dot(vec2(dx.y, dz.y), way))) / .6, .01);
+    float riser = clamp((.2 - abs(fract(tread) - .5)) / wide + .5, 0., 1.);
+    return tint * (1. + .16 * band(x, half_, .4, w)) * mix(1.06 - .4 * riser, .9, smoothstep(.3, .8, wide));
+  }
   if (vMark > 1.5) {
     // A track: sleepers on ballast and two rails. Far off a rail is drawn as wide as a third of
     // a pixel, then the pair as one line, and both sink into the ballast slowly.
@@ -556,6 +563,24 @@ uniform float uSnow;
 ${marks}
 void main() {
   vec2 p = vWorld.xz + uOrigin;
+  // beside a street that lies higher or lower than the ground stands a wall of stone, in courses
+  vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
+  if (abs(n.y) < .3) {
+    if (dot(n, cameraPosition - vWorld) < 0.) n = -n;
+    vec2 q = vec2(dot(p, normalize(vec2(-n.z, n.x))), vWorld.y);
+    float course = floor(q.y / .5);
+    vec2 stone = vec2(q.x / 1.1 + .37 * course, q.y / .5);
+    vec2 w = fwidth(stone);
+    vec2 near = 1. - smoothstep(.25, .6, w);
+    float each_ = mix(.5, textureLod(uNoise, (floor(stone) + .5) / 61., 0.).r, min(near.x, near.y));
+    vec2 joint = smoothstep(vec2(.5) - vec2(.05, .1) - w, vec2(.5), abs(fract(stone) - .5)) * near;
+    vec3 tint = mix(vTint, vec3(dot(vTint, vec3(.333))), .85) * (.62 + .3 * each_ + .1 * texture2D(uNoise, q / 9.).g) * (1. - .28 * max(joint.x, joint.y));
+    // rough stone takes less of the sun's colour than a smooth front
+    vec3 light = daylight(n, .6);
+    light = mix(light, vec3(dot(light, vec3(.333))), .8) * 1.3 + .1;
+    gl_FragColor = vec4(finish(tint * light), 1.);
+    return;
+  }
   #ifdef HIGH
   float wear = texture2D(uNoise, p / 64.).r;
   float grit = texture2D(uNoise, p / 9.).g;

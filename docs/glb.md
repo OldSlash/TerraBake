@@ -50,15 +50,20 @@ Roads, walks, decks and ramps that share a point are joined as the viewer joins 
 ([viewer-drawing.md](viewer-drawing.md#where-lines-meet)): the meeting points (`meets.rs`), who goes on
 (`goes_on.rs`), the cuts (`joints.rs`), what is given up again (`breaks.rs`, `judge.rs`) and the room that every
 road has and the lines of one bridge share (`road_room.rs`). So are the piers (`piers.rs`, with the water of `water.rs`), the
-surfaces of the junctions (`junctions.rs`) and the walls that are the parapet of a bridge (`parapets` of `walls.rs`). A change of the rules in the viewer has to be made here too;
+surfaces of the junctions (`junctions.rs`) and the walls that are the parapet of a bridge (`parapets` of `walls.rs`).
+
+On terrain everything stands on the ground the viewer shapes for streets, houses and water
+([viewer-drawing.md](viewer-drawing.md#the-shaped-ground)): `shape.rs` and `shape/water.rs` do what `shape.js` does, with
+the same squares cut finer, and `buildings.rs` gives a house the foot, the roof and the steps of `houses.js`. The heights are
+the viewer's to the millimetre. A change of the rules in the viewer has to be made here too;
 the crate's tests hold both to one another.
 
 What it holds:
 
 - **The files it was made from**, the city file and the terrain file as they are, in the first views of its binary
   part, which `asset.extras.terrabake.source` numbers. The project's viewer draws the map from them, in all its
-  looks; other programs pass over them. They add 4 to 5 % to a city of 10 x 10 km (Tokyo 8.0 MB to 186.9, Osaka 7.9 to 181.2,
-  Bangkok 5.9 to 145.0, Boston 5.4 to 129.3) and 29 % to the mountains of Kamikochi (4.3 MB to 15.0). `--shapes-only`
+  looks; other programs pass over them. They add 4 to 5 % to a city of 10 x 10 km (Tokyo 8.0 MB to 179.0, Osaka 7.9 to 177.7,
+  Bangkok 5.9 to 134.9, Boston 5.4 to 121.7) and 30 % to the mountains of Kamikochi (4.3 MB to 14.5). `--shapes-only`
   leaves them out.
 - **Place and size.** Metres, y up, x to the east, z to the south. The origin is the middle of the
   map, rounded down to 10 m. `asset.extras.terrabake` holds the map's coordinate system, the
@@ -71,7 +76,7 @@ What it holds:
 - **One ground.** What lies on the ground does not lie over anything: a park ends at the edge of
   the road that crosses it. The ground is open where a road or a rail line runs in a trench. On
   terrain a road lies level across, as in the plain look, and upright faces close the step beside
-  it. So nothing flickers in a program that knows only a depth buffer.
+  it, in a colour of their own from 0.5 m on. So nothing flickers in a program that knows only a depth buffer.
 - **Outlines.** Their triangles cover the outline and leave its holes open. An outline that cannot
   be cut into triangles is left out and counted, never filled roughly.
 - **Colours.** Materials, and a colour per vertex for the shade of slopes. What lies on the ground
@@ -89,15 +94,15 @@ and without the template trees; the time is that of the program with 24 threads,
 
 | Area | | City and terrain file | GLB | gzipped | `--small` | gzipped | Time | Memory |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| Tokyo | on terrain | 8.0 MB | 194.9 MB | 114.0 MB | 156.6 MB | 95.4 MB | 2.46 s | 831 MB |
+| Tokyo | on terrain | 8.0 MB | 187.0 MB | 108.0 MB | 150.9 MB | 91.3 MB | 2.79 s | 803 MB |
 | | flat | 6.0 MB | 106.5 MB | 49.6 MB | 86.1 MB | 45.5 MB | 1.37 s | 402 MB |
-| Osaka | on terrain | 7.9 MB | 189.1 MB | 103.1 MB | 152.2 MB | 88.0 MB | 2.32 s | 781 MB |
+| Osaka | on terrain | 7.9 MB | 185.6 MB | 100.5 MB | 149.6 MB | 86.2 MB | 2.43 s | 778 MB |
 | | flat | 6.5 MB | 121.8 MB | 55.6 MB | 98.6 MB | 51.3 MB | 1.46 s | 496 MB |
-| Bangkok | on terrain | 5.9 MB | 150.9 MB | 88.1 MB | 121.6 MB | 73.7 MB | 1.86 s | 645 MB |
+| Bangkok | on terrain | 5.9 MB | 140.9 MB | 80.7 MB | 114.1 MB | 68.5 MB | 1.90 s | 599 MB |
 | | flat | 4.6 MB | 79.4 MB | 36.6 MB | 64.5 MB | 33.6 MB | 0.98 s | 308 MB |
-| Boston | on terrain | 5.4 MB | 134.7 MB | 85.3 MB | 108.1 MB | 69.3 MB | 1.93 s | 720 MB |
+| Boston | on terrain | 5.4 MB | 127.1 MB | 79.4 MB | 102.6 MB | 65.4 MB | 2.06 s | 700 MB |
 | | flat | 3.6 MB | 54.0 MB | 27.0 MB | 43.5 MB | 24.3 MB | 0.86 s | 304 MB |
-| Kamikōchi | on terrain | 4.3 MB | 19.4 MB | 13.4 MB | 16.7 MB | 12.1 MB | 0.42 s | 131 MB |
+| Kamikōchi | on terrain | 4.3 MB | 18.8 MB | 13.0 MB | 16.3 MB | 11.9 MB | 0.44 s | 114 MB |
 | | flat | 0.4 MB | 1.8 MB | 0.9 MB | 1.5 MB | 0.8 MB | 0.05 s | 18 MB |
 
 Measured on a Windows computer with 24 processors, release build, MB = 10^6 bytes. Every mapped tree
