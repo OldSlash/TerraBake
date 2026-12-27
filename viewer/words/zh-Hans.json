@@ -241,6 +241,13 @@
   "point.two_longitudes": "两个数字都带有 E 或 W；其中一个应是纬度（N 或 S），另一个应是经度（E 或 W）。",
   "point.order": "{given} 不是纬度：两个数字中纬度在前，与地图网站复制的顺序相同（纬度, 经度）；请把经度写在第二个。",
 
+  "towns.find": "查找城市",
+  "towns.found": "找到的城市：{count}",
+  "towns.searching": "正在搜索…",
+  "towns.none": "没有以“{text}”开头的城市。请点击地图，或输入坐标或地图链接。",
+  "towns.missing": "这台电脑上还没有城市列表。只需从 GeoNames 下载一次，约 14 MB。",
+  "towns.fetch": "下载城市列表",
+
   "area.new": "新区域",
   "area.new.choice": "— 新区域 —",
   "area.new.name": "新区域",

@@ -5,6 +5,8 @@
 //   node viewer/tools/shoot-panel.mjs --areas tokyo,boston --widths 200,20,5
 //   node viewer/tools/shoot-panel.mjs --ratio 1.5 --with point   (or grid: the world grid switched on)
 //   node viewer/tools/shoot-panel.mjs --check                    (what the bake-panel spec says of the detail)
+//   node viewer/tools/shoot-panel.mjs --towns                    (what the town-search spec says of the field, and its pictures;
+//                                                                 fetches the list of towns by the button where it is missing)
 //   options: --base http://localhost:8000  --browser <path>  --run <name>
 //
 // Serve the repository with `terrabake serve` first. The detail comes from the service that
@@ -22,11 +24,11 @@ const WIDTHS = [1500, 500, 200, 60, 20, 5, 2.5]
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 export function parseArgs (argv) {
-  const args = { areas: AREAS, widths: WIDTHS, ratio: 1, with: null, check: false, base: 'http://localhost:8000', browser: null, run: null }
+  const args = { areas: AREAS, widths: WIDTHS, ratio: 1, with: null, check: false, towns: false, base: 'http://localhost:8000', browser: null, run: null }
   for (let i = 0; i < argv.length; i++) {
     const name = argv[i].replace(/^--/, '')
     if (name === argv[i] || !Object.hasOwn(args, name)) throw new Error(`unknown option ${argv[i]}`)
-    if (name === 'check') { args.check = true; continue }
+    if (name === 'check' || name === 'towns') { args[name] = true; continue }
     if (i + 1 >= argv.length) throw new Error(`${argv[i]} needs a value`)
     const value = argv[++i]
     args[name] = name === 'areas' ? value.split(',') : name === 'widths' ? value.split(',').map(Number) : name === 'ratio' ? Number(value) : value
@@ -40,11 +42,11 @@ export function parseArgs (argv) {
 /** The panel in a browser of its own, driven as a hand would. A browser draws no frame of a page that
  * stands behind another. */
 class Panel {
-  static async open (args, { settings = null } = {}) {
+  static async open (args, { settings = null, size = [1600, 1000], address = '&lang=en' } = {}) {
     const panel = new Panel()
     panel.browser = await startBrowser(findBrowser(args.browser), { gpu: 'high' })
     try {
-      await panel.#open(args, settings)
+      await panel.#open(args, settings, size, address)
     } catch (error) {
       await panel.close()
       throw error
@@ -52,7 +54,7 @@ class Panel {
     return panel
   }
 
-  async #open (args, settings) {
+  async #open (args, settings, [width, height], address) {
     const panel = this
     const page = panel.page = await openPage(panel.browser.port)
     panel.requests = []
@@ -64,9 +66,9 @@ class Panel {
       page.on('Fetch.requestPaused', p => page.send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: 200, body: Buffer.from(settings).toString('base64') }))
       await page.send('Fetch.enable', { patterns: [{ urlPattern: '*/viewer/settings.json*' }] })
     }
-    await page.send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: args.ratio, mobile: false })
+    await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: args.ratio, mobile: false })
     panel.base = args.base
-    await page.send('Page.navigate', { url: `${args.base}/viewer/index.html?bake=1&lang=en` })
+    await page.send('Page.navigate', { url: `${args.base}/viewer/index.html?bake=1${address}` })
     await panel.until('viewerState?.panel?.ready && viewerState.panel.basemap.view?.settled || viewerState?.error', 'the panel')
   }
 
@@ -275,6 +277,159 @@ const CHECKS = {
   }
 }
 
+// ------------------------------------------------------------------ the towns
+
+const KEYS = { ArrowDown: 40, ArrowUp: 38, Enter: 13, Escape: 27 }
+const OFF = '{"detail_tiles": ""}'
+
+/** The town field as a hand uses it. */
+class Field {
+  constructor (panel) { this.panel = panel }
+
+  async key (key) {
+    for (const type of ['rawKeyDown', 'keyUp']) await this.panel.page.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: KEYS[key] })
+  }
+
+  /** Types a text into the empty field, sign by sign, and waits for what is shown of it. */
+  async type (text) {
+    await this.panel.evaluate('(() => { const f = document.getElementById("town"); f.focus(); f.select() })()')
+    for (const sign of text) {
+      if (/[a-z ,]/.test(sign)) for (const type of ['keyDown', 'keyUp']) await this.panel.page.send('Input.dispatchKeyEvent', { type, key: sign, text: type === 'keyDown' ? sign : undefined })
+      else await this.panel.page.send('Input.insertText', { text: sign })
+    }
+    await sleep(250) // past the pause it waits, so that the lines are those of the whole text
+    await this.panel.until('!document.getElementById("town-open").hidden || !["", "Searching…"].includes(document.getElementById("town-status").textContent)', `the towns for ${text}`)
+    return this.now()
+  }
+
+  async now () {
+    return JSON.parse(await this.panel.evaluate(`JSON.stringify({
+      text: document.getElementById('town').value, off: document.getElementById('town').disabled,
+      open: !document.getElementById('town-open').hidden, lines: [...document.querySelectorAll('#town-list li')].map(li => li.textContent),
+      status: document.getElementById('town-status').textContent, missing: !document.getElementById('no-towns').hidden,
+      links: [...document.querySelectorAll('#town-credit a')].map(a => a.href), focus: document.activeElement?.id,
+      point: viewerState.panel.area?.point ?? null, address: location.search })`))
+  }
+
+  async press (selector) {
+    const at = JSON.parse(await this.panel.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return JSON.stringify([r.left + r.width / 2, r.top + r.height / 2]) })()`))
+    await this.panel.click(at)
+  }
+
+  /** The middle of the map and its width in kilometres. */
+  async map () {
+    await this.panel.settled()
+    return JSON.parse(await this.panel.evaluate(`import('/viewer/basemap.js').then(bm => { const { view } = viewerState.panel.basemap; const [lon, lat] = bm.pointAt(view, view.width / 2, view.height / 2); return JSON.stringify({ lon, lat, km: bm.viewWidthMetres(view) / 1000 }) })`))
+  }
+
+  /** The combobox and the line marked in it, as a screen reader is told. */
+  async read () {
+    const { nodes } = await this.panel.page.send('Accessibility.getFullAXTree')
+    const box = nodes.find(n => n.role?.value === 'combobox' && !n.ignored)
+    const property = name => box?.properties.find(p => p.name === name)?.value
+    const id = property('activedescendant')?.relatedNodes?.[0]?.backendDOMNodeId
+    const line = nodes.find(n => n.backendDOMNodeId === id && id !== undefined)
+    return { name: box?.name?.value, expanded: property('expanded')?.value, role: line?.role?.value, line: line?.name?.value }
+  }
+}
+
+const near = (a, b, most = 0.02) => Boolean(a && b) && Math.abs(a.lat - b.lat) < most && Math.abs(a.lon - b.lon) < most
+const BANGKOK = { lat: 13.754, lon: 100.501 }
+const BOSTON = { lat: 42.358, lon: -71.06 }
+
+async function checkTowns (args, folder, used) {
+  const results = []
+  const say = (name, ok, told) => {
+    results.push({ name, ok: Boolean(ok), told })
+    console.log(`${ok ? 'ok    ' : 'FAILED'} ${name}: ${told}`)
+  }
+  // on the base map alone, so that every request to another site is one too many
+  await used({ settings: OFF }, async panel => {
+    const field = new Field(panel)
+    const first = await field.now()
+    if (first.missing) {
+      await panel.shoot(join(folder, 'towns-missing.png'))
+      const begun = Date.now()
+      await field.press('#fetch-towns')
+      await panel.until('!document.getElementById("town").disabled', 'the list of towns', 120000)
+      const after = await field.now()
+      say('a list that is missing is fetched by its button, without a new start', first.off && !after.missing, `${((Date.now() - begun) / 1000).toFixed(1)} s`)
+    }
+    const begins = { bang: 'Bangkok', банг: 'Bangkok', バンコ: 'Bangkok', 방콕: 'Bangkok', munch: 'Munich', bled: 'Bled', lodz: 'Łódź', 'san fr': 'San Francisco', 'stoke on trent': 'Stoke-on-Trent' }
+    for (const [text, town] of Object.entries(begins)) {
+      const { lines } = await field.type(text)
+      const at = lines.findIndex(line => line.startsWith(town + ' '))
+      say(`"${text}" offers ${town}`, text === 'банг' ? at >= 0 : at === 0, lines.slice(0, 3).join(' | '))
+    }
+    const shown = await field.type('bang')
+    say('at most eight lines, with the source and its licence', shown.lines.length <= 8 && shown.links.some(l => l.includes('geonames.org')) && shown.links.some(l => l.includes('creativecommons.org/licenses/by/4.0')), `${shown.lines.length} lines, ${shown.links.join(' ')}`)
+    await field.key('ArrowDown')
+    await field.key('ArrowDown')
+    const read = await field.read()
+    say('a screen reader is told the marked line, the focus stays', read.role === 'option' && read.line === shown.lines[1] && read.expanded === true && (await field.now()).focus === 'town', JSON.stringify(read))
+    await field.key('Enter')
+    const second = await field.now()
+    say('two arrows and Enter take the second town', second.point && second.text.startsWith(shown.lines[1].split(' ')[0]) && !second.open, `${second.text}: ${JSON.stringify(second.point)}`)
+
+    await field.type('boston')
+    await field.press('#town-0')
+    await panel.until('viewerState.panel.check', 'the check of the area')
+    await sleep(300)
+    const boston = await field.now()
+    const map = await field.map()
+    const typed = JSON.parse(await panel.evaluate('JSON.stringify({ lat: Number(document.getElementById("point-lat").value), lon: Number(document.getElementById("point-lon").value) })'))
+    say('a town pressed sets the point, the address and the map', near(boston.point, BOSTON) && near(typed, BOSTON) && near(map, BOSTON, 0.05) && map.km < 60 && /anchor=-71\.0\d+(,|%2C)42\.3/.test(boston.address), `${boston.address}, the map ${map.km.toFixed(0)} km at ${map.lat.toFixed(3)}, ${map.lon.toFixed(3)}`)
+
+    await field.type('bangk')
+    await field.key('Enter')
+    await panel.until('Math.round(viewerState.panel.area.point.lat) === 14', 'Bangkok')
+    say('Enter with nothing marked takes the first town', near((await field.now()).point, BANGKOK), (await field.now()).text)
+    await field.type('boston')
+    await field.key('Escape')
+    const escaped = await field.now()
+    say('Escape closes the list and leaves the text', !escaped.open && escaped.text === 'boston' && near(escaped.point, BANGKOK), escaped.text)
+    const nothing = await field.type('zzqqzz')
+    say('nothing found is said', !nothing.open && nothing.status.includes('zzqqzz'), nothing.status)
+    const british = await field.type('boston, united k')
+    say('a country after a comma', british.lines.length && british.lines.every(l => l.includes('United Kingdom')), british.lines.join(' | '))
+    const many = await field.type('springfield')
+    say('no two lines read the same', many.lines.length === 8 && new Set(many.lines).size === 8, many.lines.join(' | '))
+    await panel.shoot(join(folder, 'towns-springfield.png'))
+
+    await field.key('Escape')
+    await panel.evaluate('document.querySelector(".modes button:last-child").click(); document.getElementById("world-land").click()')
+    const selection = () => panel.evaluate('(({ region, selected, omitted }) => JSON.stringify({ region, selected, omitted }))(viewerState.panel.world)')
+    const before = await selection()
+    await field.type('boston')
+    await field.key('ArrowDown')
+    await field.key('Enter')
+    await sleep(500)
+    const world = await field.map()
+    const kept = await selection()
+    say('in World grid the map alone goes there', near(world, BOSTON, 0.05) && near((await field.now()).point, BANGKOK) && kept === before && JSON.parse(kept).region > 0, `${world.km.toFixed(0)} km at ${world.lat.toFixed(3)}, ${world.lon.toFixed(3)}, selected ${kept}`)
+    say('no request to another site', panel.outside().length === 0 && !panel.errors.length, panel.errors.join('; ') || 'none')
+  })
+  await used({ settings: OFF, address: '&lang=en&area=areas%2Ftokyo' }, async panel => {
+    const field = new Field(panel)
+    const before = await field.now()
+    await field.type('boston')
+    await field.press('#town-0')
+    await sleep(500)
+    const after = await field.now()
+    const map = await field.map()
+    say('for an area that is read only the map alone goes there', near(map, BOSTON, 0.05) && JSON.stringify(after.point) === JSON.stringify(before.point) && after.address === before.address, `${map.km.toFixed(0)} km, ${after.address}`)
+  })
+  const pictures = [['en', 'bang'], ['de', 'münch'], ['ja', '東京'], ['bg', 'бост']].flatMap(([lang, text]) => [[1280, 800], [375, 812]].map(size => ({ lang, text, size })))
+  const failed = await inTurns(pictures.map(({ lang, text, size }) => () => used({ size, address: `&lang=${lang}` }, async panel => {
+    await new Field(panel).type(text)
+    await sleep(300)
+    await panel.shoot(join(folder, `towns-${lang}-${size[0]}.png`))
+  })), 3)
+  failed.forEach((result, k) => { if (result?.error) say(`picture in ${pictures[k].lang} at ${pictures[k].size[0]}`, false, result.error.message) })
+  writeFileSync(join(folder, 'towns.json'), JSON.stringify(results, null, 1) + '\n')
+  return results.filter(r => !r.ok).length
+}
+
 // So many at a time, in their order: what each gives, or its error.
 async function inTurns (jobs, atOnce) {
   const results = []
@@ -293,7 +448,9 @@ async function main () {
     try { return await act(panel) } finally { await panel.close() }
   }
   let failed = 0
-  if (args.check) {
+  if (args.towns) {
+    failed = await checkTowns(args, folder, used)
+  } else if (args.check) {
     const run = ([name, { options, check }]) => async () => {
       const [ok, told] = await used(options, check).catch(error => [false, error.message])
       if (!ok) failed++

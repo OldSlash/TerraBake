@@ -54,7 +54,8 @@ on the GLB export.
     its boxes and the ten types a fetch can take, with the SQL of `resources/sql/`), `db` (the DuckDB adapter, and
     `Statements`, which runs a type's SQL over the work file), `web` (HTTP retries
     and the publication of a complete download folder, with the request itself in
-    `web/request` and the base map in `web/basemap`), `analysis` (the
+    `web/request`, the base map in `web/basemap` and the list of towns in `web/towns`), `towns` (that
+    list checked, read and searched), `analysis` (the
     inspection, the canonical dump and the size figures), `figures` (the inspection's
     measures);
   - bake: `raw` (the fetched rows a chunk reads, and each layer's rules of what it takes
@@ -84,7 +85,7 @@ on the GLB export.
     commands offered, a file read through one handle, the caller's thread in the place of a
     pool), `web/page` (a request through the page, in the place of `web/request`) and `ordered`
     (`Statements` without DuckDB, also compiled for the tests, which compare both). It has no
-    `db`, `figures`, `panel`, `world`, `publish`, `ffi`, base map or inspection.
+    `db`, `figures`, `panel`, `world`, `publish`, `ffi`, base map, towns or inspection.
 - Public functions: `Args` (the command line, parsed with `clap`) and
   `run(args, cancel) -> Result<Vec<u8>>` (one command run in the calling process, its
   standard output returned); `read_city(bytes)` (the header and the rows of a city file);
@@ -181,6 +182,9 @@ on the GLB export.
   - `terrabake fetch-basemap [--force] [--settings basemap.toml] [--fetch-settings
     fetch.toml] [--data-dir DIR]`: the coarse map of the world for the bake panel into
     `data/basemap/<source>-<version>/` ([bake-server.md](bake-server.md)).
+  - `terrabake fetch-towns [--force] [--settings towns.toml] [--fetch-settings fetch.toml]
+    [--data-dir DIR]`: the list in which the bake panel finds a town by its name into
+    `data/towns/<source>/` ([bake-server.md](bake-server.md#towns)).
   - `terrabake world plan <name> [--box W,S,E,N]... [--country CODE]... [--cells FILE]
     [--tiles FILE] [--skip-tiles FILE] [--release ID] [--source PATH_OR_URL] [--catalog URL]
     [--world world.toml] [--settings bake.toml] [--fetch-settings fetch.toml] [--force]
@@ -208,7 +212,7 @@ on the GLB export.
   world outlines, the committed fixtures of `testdata/`), the bake cases and their recorded
   outputs, the integration tests, and the developer program `terrabake-dev`; never packaged.
 - Modules: `release` (synthetic Overture releases), `elevation` (synthetic elevation tiles
-  and their server), `world` (the synthetic Natural Earth outline), `golden`, `handmade`,
+  and their server), `world` (the synthetic Natural Earth outline), `towns` (a list of three towns), `golden`, `handmade`,
   `citymap` and `files` (the committed fixtures), `cases`, `case`, `edits`, `runner`,
   `expected` and `situations` (the bake cases, their steps and recorded outputs), `server`
   (a local HTTP server for the fetch tests), `ordered`, and `tools` (`seams`, `compare`,

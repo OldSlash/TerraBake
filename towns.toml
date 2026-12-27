@@ -1,0 +1,24 @@
+# Settings of `terrabake fetch-towns` (another file with `--settings`): the list of the world's towns
+# in which the bake panel of the viewer finds a place by its name. It is fetched once into
+# data/towns/<source>/ with a manifest, and is never baked or committed; the source makes it anew every
+# day under the same address, and `--force` fetches it again. Network retries follow `[retries]` of
+# fetch.toml. Every key is required; a wrong value or an unknown key stops the command before any
+# network access.
+
+[source]
+# Name of the source, lower-case letters, digits and hyphens; it names the folder of the list.
+name = "geonames"
+# The licence of the files. GeoNames (https://www.geonames.org) asks to be named with it.
+licence = "CC-BY-4.0"
+# Address of each file: {file} is replaced.
+url = "https://download.geonames.org/export/dump/{file}"
+
+[files]
+# A ZIP archive with one file: every town of more than 500 people and the seats of districts, 14 MB.
+towns = "cities500.zip"
+# The names of the regions the towns lie in.
+regions = "admin1CodesASCII.txt"
+
+[requests]
+# Seconds before a request without an answer counts as a network error.
+timeout_s = 120

@@ -3,10 +3,11 @@
 // clicked on the base map, or from an open map; a rectangle, a box or a polygon), every
 // setting set in a form built from the server's description, a run checked, started,
 // followed, stopped and its outputs opened. Plain DOM; the logic lives in the pure modules
-// (point.js, form.js, area.js, basemap.js), tested under Node.
+// (point.js, towns.js, form.js, area.js, basemap.js), tested under Node.
 
 import { FormModel, FormError, expectedText, helpText, parseValue, providersText, refusalText, spacingAdvice, finerAreas, zoomNote } from './form.js'
 import { parsePoint, parseLatitude, parseLongitude, formatPoint, checkLink, PointError } from './point.js'
+import { townField } from './towns.js'
 import { Region, regional, selected, strokeRegion, toggleTile } from './regions.js'
 import { cellAt, centre, coverage, drawGrid, paint, progress, viewport, worldRequest } from './world.js'
 import { quickArea, newArea, areaFromEntry, areaFile, polygonFromGeoJSON, runOutputs, endedIn, runCommands, bakeConfirmation, AreaError } from './area.js'
@@ -259,7 +260,17 @@ export async function showPanel (container, info, params, state) {
   const settingsFold = fold(say('bake.advanced'), settingsSection)
   const history = fold(say('bake.history'), runsSection)
   const options = el('div', { id: 'options' }, areaSection, checks, settingsFold, history)
-  const intro = el('section', { id: 'intro' }, tabs, title, description, worldBox, summary, primary, alert)
+  const town = townField({
+    el,
+    api,
+    chosen: ({ lat, lon }) => {
+      const point = { lat, lon }
+      if (grid.enabled || (P.area.folder && !P.area.writable && !P.area.edited)) showPlace(point)
+      else setPoint(point, 'push')
+    },
+    fetchList: () => runAlone(P.info.towns_step)
+  })
+  const intro = el('section', { id: 'intro' }, tabs, town.node, title, description, worldBox, summary, primary, alert)
   side.append(intro, result, options)
   const zoom = factor => {
     if (!view) return
@@ -936,7 +947,7 @@ export async function showPanel (container, info, params, state) {
         el('span', { text: [dimensions, ready ? say('check.tiles', { count: ready.tiles }) : '', say('bake.steps', { count: orderedSteps().length })].filter(Boolean).join('  ·  ') }))
     }
     const refusal = !world && !P.stale && !P.checking && (area.point || area.outline.kind === 'box') && P.checkError
-    alert.textContent = P.problem || grid.error && world || (refusal && refusal.message) || (errors.size || !world && !orderedSteps().length ? go.why : '')
+    alert.textContent = P.problem || (world && grid.error) || (refusal && refusal.message) || (errors.size || !world && !orderedSteps().length ? go.why : '')
     for (const button of tools.children) button.setAttribute('aria-pressed', String(button.dataset.tool === grid.tool))
     canvas.style.cursor = world && grid.tool === 'Pan' ? 'grab' : 'crosshair'
   }
@@ -1049,7 +1060,7 @@ export async function showPanel (container, info, params, state) {
 
   function renderRun () {
     const steps = P.info.steps.map(s => el('label', { class: 'choice' }, el('input', { type: 'checkbox', checked: P.steps.has(s), onchange: e => { if (e.target.checked) P.steps.add(s); else P.steps.delete(s); P.confirmed = false; renderRun(); scheduleCheck() } }), ` ${s}`))
-    const output = grid.enabled && grid.edge !== info.world_size_m ? `${P.info.baked_dir}/world-${grid.edge}m` : P.info.baked_dir
+    const output = grid.enabled && grid.folder?.edge === grid.edge ? grid.folder.dir : grid.enabled && grid.edge !== info.world_size_m ? `${P.info.baked_dir}/world-${grid.edge}m` : P.info.baked_dir
     const baked = el('input', { id: 'baked-dir', type: 'text', size: 18, value: P.bakedDir, placeholder: output, spellcheck: 'false' })
     baked.addEventListener('change', () => { P.bakedDir = baked.value; P.confirmed = false; scheduleCheck() })
     refreshAction()
@@ -1132,6 +1143,7 @@ export async function showPanel (container, info, params, state) {
         P.basemap = (await api('GET', 'basemap')).basemap
         await loadBasemap()
       }
+      if (run.steps.some(s => s.step === P.info.towns_step)) await town.look()
       // a fetch may now cover the area: its check again, when there is an area to check
       if (!grid.enabled && run.steps.some(s => s.step === 'fetch' || s.step === 'fetch-terrain') && (P.area.point || P.area.outline.kind === 'box')) scheduleCheck()
     }
@@ -1237,6 +1249,20 @@ export async function showPanel (container, info, params, state) {
     drawMap()
   }
 
+  // the map alone goes to a place, some 30 km of it
+  function showPlace ({ lat, lon }) {
+    if (!view) return
+    const [up, aside] = [0.135, 0.135 / Math.max(0.1, Math.cos(lat * Math.PI / 180))]
+    view = bm.fitBox([lon - aside, lat - up, lon + aside, lat + up], view.width, view.height, 0)
+    drawMap()
+  }
+
+  /** Starts a run of a step that takes no area, and shows it. */
+  async function runAlone (step) {
+    const run = await api('POST', 'runs', { steps: [step], options: {} })
+    await showRun(run.run, run)
+  }
+
   async function loadBasemap () {
     if (!P.basemap) {
       replace(mapStatus, el('div', { id: 'no-basemap' },
@@ -1244,8 +1270,7 @@ export async function showPanel (container, info, params, state) {
         `${say('map.none.about')} `,
         el('button', { type: 'button', id: 'fetch-basemap', onclick: async () => {
           try {
-            const run = await api('POST', 'runs', { steps: [P.info.basemap_step], options: {} })
-            await showRun(run.run, run)
+            await runAlone(P.info.basemap_step)
           } catch (e) {
             if (!(e instanceof ApiError)) throw e
             replace(mapStatus, el('div', { class: 'error-line', text: e.message }))
@@ -1398,6 +1423,12 @@ export async function showPanel (container, info, params, state) {
         grid.preview = null
         grid.message = ''
         grid.limit = answer.limit
+        // the folder the server takes where none is named
+        if (!P.bakedDir.trim()) {
+          grid.folder = { edge: grid.edge, dir: answer.baked_dir }
+          const field = document.getElementById('baked-dir')
+          if (field) field.placeholder = answer.baked_dir
+        }
         for (const cell of answer.cells) {
           const key = cell.id.join()
           grid.cells.set(key, cell)
@@ -1535,7 +1566,7 @@ export async function showPanel (container, info, params, state) {
   renderArea()
   mode(false)
   renderRuns()
-  await loadBasemap()
+  await Promise.all([loadBasemap(), town.look()])
   if (params.run) await showRun(params.run)
   if (!grid.enabled && (P.area.point || P.area.outline.kind === 'box')) {
     clearTimeout(P.timer)

@@ -132,7 +132,7 @@ The modules of each crate and their public functions are in [packages.md](packag
 | Fetch and inspection of raw data | [fetch.md](fetch.md) |
 | The world plan and run: tiles of the world in pieces, the seams check | [world.md](world.md) |
 | Elevation fetch, terrain bake, terrain tiles | [terrain.md](terrain.md) |
-| Runs, the bake server, the base map | [bake-server.md](bake-server.md) |
+| Runs, the bake server, the base map, the towns | [bake-server.md](bake-server.md) |
 | Settings files and the platform | [configuration.md](configuration.md) |
 | The viewer: page, reader, tile sets, address parameters, screenshots | [viewer.md](viewer.md) |
 | The viewer: meshes, terrain draping, markings, drawing order | [viewer-drawing.md](viewer-drawing.md) |

@@ -241,6 +241,13 @@
   "point.two_longitudes": "Obe čísla majú písmeno E alebo W; jedno je šírka (N alebo S), druhé dĺžka (E alebo W).",
   "point.order": "{given} nie je šírka: v dvojici je prvá šírka, tak ako ju kopírujú mapové weby (šírka, dĺžka); dĺžku píšte ako druhú.",
 
+  "towns.find": "Nájsť mesto",
+  "towns.found": "Nájdené mestá: {count}",
+  "towns.searching": "Hľadá sa…",
+  "towns.none": "Žiadne mesto sa nezačína na „{text}“. Kliknite do mapy alebo zadajte súradnice či odkaz na mapu.",
+  "towns.missing": "Zoznam miest v tomto počítači zatiaľ nie je. Stiahne sa raz z GeoNames, asi 14 MB.",
+  "towns.fetch": "Stiahnuť zoznam miest",
+
   "area.new": "Nová oblasť",
   "area.new.choice": "— nová oblasť —",
   "area.new.name": "Nová oblasť",

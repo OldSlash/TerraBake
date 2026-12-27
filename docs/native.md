@@ -261,6 +261,7 @@ Mapterhorn elsewhere with the providers and resolutions in `terrain.toml`.
 
 ```powershell
 & $exe fetch-basemap
+& $exe fetch-towns
 & $exe world plan valley --box "137.63,36.25,137.65,36.27"
 & $exe world run valley --pieces 1 --keep-raw
 & $exe world run valley
@@ -340,7 +341,7 @@ is copied during `tb_start`. A zero handle indicates unavailable capacity,
 an invalid input buffer or a request over 1 MiB. A DLL instance admits four
 concurrent jobs, one writer at a time, and up to 32 unreleased handles. A writer
 is a command that writes map files or fetches: `bake`, `bake-terrain`, `join`,
-`fetch`, `fetch-terrain`, `fetch-basemap`, `world` and `publish`, and any request
+`fetch`, `fetch-terrain`, `fetch-basemap`, `fetch-towns`, `world` and `publish`, and any request
 whose first string is not a command name. `load`, `dump`, `stats`, `inspect` and
 `serve` write nothing and start beside a running writer, within the four jobs;
 a second writer is refused with a zero handle while the first runs.
@@ -488,7 +489,7 @@ the same folder: a fetch `data/raw/<area>/.<release>.partial`, a terrain fetch
 bake `.<area>.terrain.partial` and a join `.<area>.join.partial` in the output
 folder, a publication `<root>/.<dataset>.partial`, a world plan
 `data/world/plans/.<plan>.partial`, the base map
-`data/basemap/.<source>-<version>.partial`, a panel run `data/runs/.<run>.partial`
+`data/basemap/.<source>-<version>.partial`, the towns `data/towns/.<source>.partial`, a panel run `data/runs/.<run>.partial`
 and an inspection's DuckDB work folder `data/duckdb/.<area>.partial`. A world run's step areas go into
 `data/world/.<plan>.run.partial`, under `data/world/run.lock` as well. The
 operating system drops a lock when its process ends, however it ends. Before
@@ -612,8 +613,9 @@ the files already in the output folder, skipping matching work. Set `again: true
 rebake. Selecting a new release can invalidate prior tiles.
 
 Default output is `data/baked/grid` for the configured edge and
-`data/baked/world-<size_m>m/grid` for other edges. Incompatible output
-folders are rejected. Desktop paths are relative to `runtime`. Both
+`data/baked/world-<size_m>m/grid` for other edges, and for the configured one
+too where `data/baked/grid` was baked with another edge. An incompatible output
+folder that is named in the request is rejected. Desktop paths are relative to `runtime`. Both
 world paths bake city data. Point workflows retain terrain and joins.
 
 The native static server lists directories under the configured data folder

@@ -241,6 +241,13 @@
   "point.two_longitudes": "Båda talen har bokstaven E eller W; det ena är latituden (N eller S), det andra longituden (E eller W).",
   "point.order": "{given} är ingen latitud: i ett par kommer latituden först, så som kartsidor kopierar den (latitud, longitud); skriv longituden som nummer två.",
 
+  "towns.find": "Sök en ort",
+  "towns.found": "Hittade orter: {count}",
+  "towns.searching": "Söker…",
+  "towns.none": "Ingen ort börjar med \"{text}\". Klicka på kartan eller ange koordinater eller en kartlänk.",
+  "towns.missing": "Listan över orter finns inte på den här datorn än. Den hämtas en gång från GeoNames, ca 14 MB.",
+  "towns.fetch": "Hämta listan över orter",
+
   "area.new": "Ett nytt område",
   "area.new.choice": "— ett nytt område —",
   "area.new.name": "Nytt område",

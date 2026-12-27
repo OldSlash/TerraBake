@@ -7,7 +7,8 @@ The page mode `?bake=1` that drives the bake server (see [bake-server.md](bake-s
 Pick a point and press **Bake area**. The panel checks the current selection,
 generates a new key and a coordinate label, saves the outline to a writable
 area folder, then queues the selected steps. A new point starts with a
-10 × 10 km rectangle, the shipped settings and all five steps. Existing
+10 × 10 km rectangle, the shipped settings and all five steps. The field above
+finds a town by its name and sets the point there. Existing
 unchanged areas reuse their key. Edits get a fresh key unless saved manually.
 Confirm replacement when the check finds existing output. Expand the rows
 below the main action to enter coordinates, change dimensions, choose steps
@@ -69,6 +70,17 @@ tiles. Use **Point** for the five-step city and terrain workflow.
     back with hemisphere letters (`35.68500° N, 139.75300° E`) and a link that opens it on
     openstreetmap.org in a new tab; the point itself is sent to no other site. The area file
     takes it as `anchor = [longitude, latitude]`.
+  - `towns.js`: the field that finds a town by its name, in Point and in World grid, and its list of
+    suggestions. The server searches ([bake-server.md](bake-server.md#towns)); the page asks 120 ms after the
+    last letter, from the second letter on or the first sign of Chinese, Japanese or Korean, and drops an
+    answer to an older text (`Search`). A line shows the name the source puts first, the region and the
+    country, named by the browser in the language of the page (`Intl.DisplayNames`), and the position too
+    where two lines would read the same (`told`). After a comma the beginning of a country's name, in English
+    or in that language, limits the towns to it (`asked`). The field is a combobox: the focus stays in it, the
+    arrows mark a line (`aria-activedescendant`), Enter takes it, or the first where none is marked, Escape
+    closes the list. A choice sets the point as a typed one does; in World grid and for an area that is read
+    only the map alone goes there, some 30 km of it. Without a list the field is off and offers a run of
+    `fetch-towns`. The last line names GeoNames and CC BY 4.0 with their links.
   - `area.js`: the area of the panel and its file: a rectangle around the point (10 000 ×
     10 000 m by default), a box, or a polygon pasted as GeoJSON or clicked point by point,
     the point its anchor; an area of a read-only folder (`areas/`) is shown read only and
@@ -150,7 +162,7 @@ tiles. Use **Point** for the five-step city and terrain workflow.
     whether it is settled, its source and its tiles (wanted, there, failed,
     held, asked for since the start). Geometry counts include the image margin.
     `tools/shoot-panel.mjs` takes pictures of the map at given widths and
-    checks it against its spec ([testing.md](testing.md)).
+    checks it and the town field against their specs ([testing.md](testing.md)).
   - World selection is a separate layer. Grid drawing and brush sampling
     share the projected tile corners. As the brush moves, only the rectangle
     containing the changed tiles and their edges needs repainting.

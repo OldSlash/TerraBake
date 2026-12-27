@@ -241,6 +241,13 @@
   "point.two_longitudes": "Both numbers carry a letter of E or W; one is the latitude (N or S), the other the longitude (E or W).",
   "point.order": "{given} is not a latitude: in a pair the latitude comes first, as map sites copy it (latitude, longitude); type the longitude second.",
 
+  "towns.find": "Find a town",
+  "towns.found": "Towns found: {count}",
+  "towns.searching": "Searching…",
+  "towns.none": "No town begins with \"{text}\". Click the map, or enter coordinates or a map link.",
+  "towns.missing": "The list of towns is not on this computer yet. It is downloaded once from GeoNames, about 14 MB.",
+  "towns.fetch": "Download the list of towns",
+
   "area.new": "A new area",
   "area.new.choice": "— a new area —",
   "area.new.name": "New area",

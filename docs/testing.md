@@ -130,7 +130,7 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
   `former_tool`; a failure names the file and the line. It needs `git` on the path.
 - `devkit/tests/network.rs`: fetches against a local HTTP server (an S3-like bucket of a
   generated release, the catalogue and the files its boxes leave out, the types by need, the
-  base map, a broken or cancelled fetch continued, stalls cancelled through the C ABI; the
+  base map, the list of towns, a broken or cancelled fetch continued, stalls cancelled through the C ABI; the
   size `--size-only` gives against the ranges the fetch after it asks for).
 - `devkit/tests/process.rs`: a run killed while it writes leaves nothing once it is run
   again (a fetch killed with types finished takes them over), and a second run started meanwhile stops naming what is being written.
@@ -168,7 +168,7 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
   water, houses on a slope, segments,
   markings, water, green, walls, land use, infrastructure, the area, the base map, its
   detail from vector tiles that `viewer/tools/encode-tile.mjs` makes up and a service that is made up too, the
-  form, folders, files of this computer, points, address parsing and what a GLB says of itself), the memory tool's options and what it reads and
+  form, folders, files of this computer, points, the field that finds a town, address parsing and what a GLB says of itself), the memory tool's options and what it reads and
   tells, and the options and image checks of the screenshot tool, the flight recorder and the page
   before and after (`viewer/tools/*.test.mjs`); the image checks decode small PNG files that
   `viewer/tools/testdata/make-pngs.mjs` builds in memory (one of them written with all five
@@ -316,7 +316,12 @@ node viewer/tools/shoot-panel.mjs
 node viewer/tools/shoot-panel.mjs --areas tokyo,boston --widths 200,20,5 --ratio 1.5
 node viewer/tools/shoot-panel.mjs --areas tokyo --widths 20,5 --with point
 node viewer/tools/shoot-panel.mjs --check
+node viewer/tools/shoot-panel.mjs --towns
 ```
+
+`--towns` tries what the `town-search` spec says of the field that finds a town, with real keys and presses on
+the base map alone, and takes pictures of its list in four languages at two widths; where the list of towns is
+missing it fetches it by the button, which needs the network.
 
 `--with point` chooses an area, `--with grid` switches the world grid on. `--check` takes no pictures: it
 tries what the `bake-panel` spec says of the detail (when the service is asked and what it is told, a click,

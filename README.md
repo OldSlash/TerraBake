@@ -126,7 +126,8 @@ the viewer (`.\target\release\terrabake.exe --help` lists every command):
 Then open `http://localhost:8000/viewer/index.html`: the page lists the folder of baked
 files, and `?file=/data/baked/tokyo.city.parquet` opens one. For terrain, run `fetch-terrain tokyo`
 before the bake and `bake-terrain tokyo` after it, both before the join, and add
-`&terrain=1`. To bake from the browser instead, open `?bake=1`. Settings are in `bake.toml`, `fetch.toml`, `terrain.toml`, `basemap.toml` and
-`world.toml`.
+`&terrain=1`. To bake from the browser instead, open `?bake=1`. Settings are in `bake.toml`, `fetch.toml`, `terrain.toml`, `basemap.toml`,
+`towns.toml` and `world.toml`. The page finds a town by its name once its list of towns (GeoNames, CC BY 4.0, 14 MB)
+is there: press its button, or run `fetch-towns`.
 
 Third-party licences are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

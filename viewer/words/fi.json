@@ -241,6 +241,13 @@
   "point.two_longitudes": "Molemmissa luvuissa on kirjain E tai W; toinen on leveysaste (N tai S), toinen pituusaste (E tai W).",
   "point.order": "{given} ei ole leveysaste: parissa leveysaste tulee ensin, kuten karttasivustot sen kopioivat (leveysaste, pituusaste); kirjoita pituusaste toiseksi.",
 
+  "towns.find": "Etsi paikkakunta",
+  "towns.found": "Löytyneitä paikkakuntia: {count}",
+  "towns.searching": "Haetaan…",
+  "towns.none": "Mikään paikkakunta ei ala tekstillä \"{text}\". Napsauta karttaa tai anna koordinaatit tai karttalinkki.",
+  "towns.missing": "Paikkakuntaluettelo ei ole vielä tällä tietokoneella. Se ladataan kerran GeoNamesista, noin 14 Mt.",
+  "towns.fetch": "Lataa paikkakuntaluettelo",
+
   "area.new": "Uusi alue",
   "area.new.choice": "— uusi alue —",
   "area.new.name": "Uusi alue",

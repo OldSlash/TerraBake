@@ -15,6 +15,7 @@ pub mod runner;
 pub mod server;
 pub mod situations;
 pub mod tools;
+pub mod towns;
 pub mod world;
 
 use std::path::{Path, PathBuf};

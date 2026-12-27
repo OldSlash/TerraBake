@@ -192,12 +192,10 @@ impl Queue {
         let stage = web::staging(&dir)?;
         let root = stage.path();
         let mut files = json!({});
-        for file in ["bake", "terrain", "fetch", "basemap"] {
+        let single = alone(&p.steps[0]);
+        for file in ["bake", "terrain", "fetch"].into_iter().chain(single) {
             let path = format!("{file}.toml");
-            if file == "basemap" {
-                if p.steps[0] != BASE {
-                    continue;
-                }
+            if single == Some(file) {
                 fs::copy(&path, root.join(&path))?;
             } else {
                 fs::write(root.join(&path), toml::to_string(&p.asked.files[file])?)?
@@ -229,7 +227,7 @@ impl Queue {
         }
         for step in STEPS
             .into_iter()
-            .chain([BASE])
+            .chain(ALONE)
             .filter(|k| p.steps.iter().any(|s| s == k))
         {
             let mut refs = vec![];
@@ -245,7 +243,7 @@ impl Queue {
                     )?;
                     refs.push((folder, key.as_str(), Some(tile)));
                 }
-            } else if step == BASE {
+            } else if alone(step).is_some() {
                 refs.push((String::new(), "", None))
             } else {
                 refs.extend(
@@ -334,7 +332,7 @@ fn step_args(
     folder: &str,
 ) -> Vec<String> {
     let mut argv = vec![step.to_owned()];
-    if step != BASE {
+    if alone(step).is_none() {
         argv.extend([
             key.to_owned(),
             "--areas-dir".into(),
@@ -349,14 +347,13 @@ fn step_args(
         match step {
             "fetch" => "fetch",
             "fetch-terrain" | "bake-terrain" => "terrain",
-            BASE => "basemap",
-            _ => "bake",
+            _ => alone(step).unwrap_or("bake"),
         },
     );
     if matches!(step, "fetch" | "fetch-terrain" | "bake-terrain") {
         file("--bake-settings", "bake")
     }
-    if matches!(step, "fetch-terrain" | BASE) {
+    if step == "fetch-terrain" || alone(step).is_some() {
         file("--fetch-settings", "fetch")
     }
     if step == "join" {
@@ -480,9 +477,9 @@ fn collect(data: &Path, dir: &Path, baked: &Path, r: &mut Value, start: SystemTi
     let mut files = vec![];
     if step.starts_with("fetch") {
         let root = match step {
-            BASE => data.join("basemap"),
             "fetch" => data.join("raw").join(key),
-            _ => data.join("raw").join(key).join("terrain"),
+            "fetch-terrain" => data.join("raw").join(key).join("terrain"),
+            _ => data.join(alone(step).context("unknown fetch")?),
         };
         files.extend(paths(&root).iter().map(|p| p.join("manifest.json")))
     } else {
@@ -542,7 +539,7 @@ fn collect(data: &Path, dir: &Path, baked: &Path, r: &mut Value, start: SystemTi
 #[test]
 fn no_step_is_refused_for_a_flag() -> Result<()> {
     let described = config::SCHEMA["options"].as_object().unwrap();
-    let mut options = json!({BASE: {"force": true}});
+    let mut options = json!({ALONE[0]: {"force": true}, ALONE[1]: {"force": true}});
     for (step, fields) in described {
         for f in fields.as_array().unwrap() {
             let value = match string(&f["kind"])? {
@@ -575,6 +572,10 @@ fn no_step_is_refused_for_a_flag() -> Result<()> {
     for step in STEPS {
         read(step_args(&p, dir, data, step, "demo", "areas"), &[step])?;
     }
-    read(step_args(&p, dir, data, BASE, "", ""), &[])?;
+    for step in ALONE {
+        let argv = step_args(&p, dir, data, step, "", "");
+        assert_eq!(argv.last().map(String::as_str), Some("--force"));
+        read(argv, &[])?;
+    }
     read(region_args(&p, dir, data, true), &["fetch", "bake"])
 }

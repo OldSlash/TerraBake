@@ -66,12 +66,15 @@ fn published(path: &Path, g: &Grid, t: Q) -> bool {
         && join::read_sources(&path.with_extension("").with_extension(""), &h, None).is_ok()
 }
 
+/// The output folder of a request. Where it names none: that of every bake for the configured edge, and a
+/// folder of its own for any other edge, and for the configured one too where the grid there has another.
 fn destination(api: &Api, body: &Value) -> Result<PathBuf> {
     let dir = match body["baked_dir"].as_str() {
         None | Some("") => {
             let dir = api.data.join("baked");
             let n = edge(body)?;
-            if n == size()? {
+            let held = pipeline::read_json(&dir.join("grid/set.json")).unwrap_or_default();
+            if n == size()? && held["size_m"].as_f64().is_none_or(|edge| edge == n) {
                 dir
             } else {
                 dir.join(format!("world-{n}m"))

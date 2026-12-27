@@ -506,6 +506,38 @@ fn killed_runs_leave_nothing() -> Result<()> {
         &slow,
     )?;
     drop(basemap_server);
+    // a fetch of the towns from a slow server
+    let s4 = slow.clone();
+    let archive = terrabake_devkit::towns::archive()?;
+    let towns_server = Server::start(move |r: &Request| {
+        if s4.load(Ordering::SeqCst) {
+            std::thread::sleep(DELAY);
+        }
+        if r.path.ends_with(".zip") {
+            Reply::ok(archive.clone())
+        } else {
+            Reply::ok(terrabake_devkit::towns::REGIONS.into())
+        }
+    })?;
+    let towns = terrabake_devkit::towns::settings(&towns_server.base, &c.path("towns.toml"))?;
+    check(
+        "fetch-towns",
+        &[
+            "fetch-towns",
+            "--data-dir",
+            "@",
+            "--settings",
+            &towns.to_string_lossy(),
+        ],
+        "towns/.geonames.lock",
+        "another process is writing",
+        &c.path("n1"),
+        &c.path("n2"),
+        ".",
+        Ready::Lock,
+        &slow,
+    )?;
+    drop(towns_server);
     // a bake, a publication, a terrain bake and a join of Kamikochi from its fetch
     let data = repo.join("data");
     if !data.join("raw/kamikochi").is_dir() {

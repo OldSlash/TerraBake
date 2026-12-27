@@ -241,6 +241,13 @@
   "point.two_longitudes": "두 숫자 모두 E 또는 W가 붙어 있습니다. 하나는 위도(N 또는 S), 다른 하나는 경도(E 또는 W)입니다.",
   "point.order": "{given}은(는) 위도가 아닙니다. 지도 사이트에서 복사한 것처럼 위도가 먼저입니다(위도, 경도). 경도는 두 번째에 입력하세요.",
 
+  "towns.find": "도시 찾기",
+  "towns.found": "찾은 도시: {count}",
+  "towns.searching": "검색 중…",
+  "towns.none": "\"{text}\"(으)로 시작하는 도시가 없습니다. 지도를 클릭하거나 좌표 또는 지도 링크를 입력하세요.",
+  "towns.missing": "도시 목록이 아직 이 컴퓨터에 없습니다. GeoNames에서 한 번만 내려받습니다(약 14MB).",
+  "towns.fetch": "도시 목록 내려받기",
+
   "area.new": "새 구역",
   "area.new.choice": "— 새 구역 —",
   "area.new.name": "새 구역",

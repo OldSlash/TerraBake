@@ -1,7 +1,7 @@
 //! Fetches against a local HTTP server: an S3-like bucket of a generated release with range
 //! reads, ETags, a failed range and a dropped connection; the footer cache; a fetch's damaged
 //! files; the catalog; the source files its boxes leave out, and the cases in which every
-//! footer is read; the types by need; the base map; two fetches of one release; a broken or
+//! footer is read; the types by need; the base map; the list of towns; two fetches of one release; a broken or
 //! cancelled fetch continued; stalls cancelled through the C ABI; the inspection.
 use anyhow::Result;
 use serde_json::Value;
@@ -1120,6 +1120,81 @@ fn basemap() -> Result<()> {
         Some(10)
     );
     assert_eq!(native_json(args)?, out);
+    Ok(())
+}
+
+/// The list of towns from a local server: fetched once, kept without a request, fetched again by force;
+/// a fetch that fails leaves no new folder and the old one as it was.
+#[test]
+fn towns() -> Result<()> {
+    let c = Case::new()?;
+    let asked = Arc::new(AtomicUsize::new(0));
+    // what the server gives for the regions and the towns: 0 the files, 1 no regions, 2 a page
+    let state = Arc::new(AtomicUsize::new(0));
+    let (count, now) = (asked.clone(), state.clone());
+    let archive = terrabake_devkit::towns::archive()?;
+    let server = Server::start(move |r: &Request| {
+        count.fetch_add(1, Ordering::SeqCst);
+        let towns = r.path.ends_with("/cities500.zip");
+        match (towns, now.load(Ordering::SeqCst)) {
+            (true, 2) => Reply::ok(b"<html>not today</html>".to_vec()),
+            (true, 3) => Reply::ok(archive[..archive.len() / 2].to_vec()),
+            (true, _) => Reply::ok(archive.clone()).with_header("ETag", "\"one\""),
+            (false, 1) => Reply::status(404, b"no regions"),
+            (false, _) => Reply::ok(terrabake_devkit::towns::REGIONS.into()),
+        }
+    })?;
+    let cfg = terrabake_devkit::towns::settings(&server.base, &c.path("towns.toml"))?;
+    let (data, cfg_text) = (c.s("data"), cfg.to_string_lossy().into_owned());
+    let args = ["fetch-towns", "--data-dir", &data, "--settings", &cfg_text];
+    let force = [&args[..], &["--force"]].concat();
+    let folder = c.path("data/towns");
+    let left = || -> Vec<String> {
+        let names = fs::read_dir(&folder).into_iter().flatten().flatten();
+        names
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect()
+    };
+    for (bad, said) in [(1, "404"), (2, "cities500.zip"), (3, "cities500.zip")] {
+        state.store(bad, Ordering::SeqCst);
+        let told = native_error(args)?;
+        assert!(told.contains(said), "{told}");
+        assert_eq!(left(), [""; 0], "{told}");
+    }
+    state.store(0, Ordering::SeqCst);
+    asked.store(0, Ordering::SeqCst);
+    let first = native_json(args)?;
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
+    assert_eq!(left(), ["geonames"]);
+    assert_eq!(first["licence"], "CC-BY-4.0");
+    for (file, rows) in first["files"].as_array().unwrap().iter().zip([3, 2]) {
+        let path = folder.join("geonames").join(file["name"].as_str().unwrap());
+        assert_eq!(file["bytes"], fs::metadata(path)?.len());
+        assert_eq!(file["rows"], rows);
+    }
+    assert_eq!(first["files"][0]["etag"], "\"one\"");
+    assert_eq!(native_json(args)?, first);
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        2,
+        "a request for a list that is there"
+    );
+    let before = hashes(&folder)?;
+    state.store(1, Ordering::SeqCst);
+    native_error(&force)?;
+    assert_eq!(hashes(&folder)?, before, "a renewal that failed");
+    state.store(0, Ordering::SeqCst);
+    asked.store(0, Ordering::SeqCst);
+    native_json(&force)?;
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
+    fs::write(&cfg, format!("more = 1\n{}", fs::read_to_string(&cfg)?))?;
+    let told = native_error(&force)?;
+    assert!(told.contains("expected settings"), "{told}");
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        2,
+        "a request with bad settings"
+    );
     Ok(())
 }
 

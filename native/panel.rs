@@ -11,12 +11,18 @@ mod jobs;
 mod preview;
 mod world_grid;
 pub const STEPS: [&str; 5] = ["fetch", "fetch-terrain", "bake", "bake-terrain", "join"];
-const BASE: &str = "fetch-basemap";
+/// The steps that run alone and take no area. What follows `fetch-` names the settings file of each and
+/// its folder under the data folder.
+const ALONE: [&str; 2] = ["fetch-basemap", "fetch-towns"];
+fn alone(step: &str) -> Option<&str> {
+    ALONE.contains(&step).then(|| &step["fetch-".len()..])
+}
 const LIMIT: usize = 2_000_000;
 struct Api {
     data: PathBuf,
     folders: Vec<PathBuf>,
     jobs: jobs::Queue,
+    towns: towns::Kept,
 }
 fn valid(s: &str) -> Result<()> {
     ensure!(
@@ -116,7 +122,7 @@ impl Api {
         json!(self.folders.iter().enumerate().map(|(i,p)|json!({"index":i,"path":posix(p),"writable":under(&self.data,p).is_ok()})).collect::<Vec<_>>())
     }
     fn info(&self) -> Value {
-        json!({"tool":"terrabake","version":env!("CARGO_PKG_VERSION"),"server":"terrabake serve","data_dir":posix(&self.data),"baked_dir":posix(&self.data.join("baked")),"area_folders":self.folders(),"settings_files":{"bake":"bake.toml","fetch":"fetch.toml","terrain":"terrain.toml","basemap":"basemap.toml"},"steps":STEPS,"basemap_step":BASE,"world_size_m":world_grid::size().ok(),"world_edges":world_grid::EDGES})
+        json!({"tool":"terrabake","version":env!("CARGO_PKG_VERSION"),"server":"terrabake serve","data_dir":posix(&self.data),"baked_dir":posix(&self.data.join("baked")),"area_folders":self.folders(),"settings_files":{"bake":"bake.toml","fetch":"fetch.toml","terrain":"terrain.toml","basemap":"basemap.toml","towns":"towns.toml"},"steps":STEPS,"basemap_step":ALONE[0],"towns_step":ALONE[1],"world_size_m":world_grid::size().ok(),"world_edges":world_grid::EDGES})
     }
     fn basemap(&self) -> Result<Value> {
         let mut out = json!({"basemap":null,"settings":null});
@@ -245,6 +251,17 @@ impl Api {
             ("PUT", ["viewer"]) => self.viewer(Some(body)),
             ("GET", ["settings"]) => config::describe(),
             ("GET", ["basemap"]) => self.basemap(),
+            ("GET", ["towns"]) => {
+                let asked =
+                    url::form_urlencoded::parse(query.as_bytes()).collect::<HashMap<_, _>>();
+                let countries = asked
+                    .get("countries")
+                    .map(|c| c.split(',').collect::<Vec<_>>());
+                let name = asked.get("name").map(AsRef::as_ref);
+                Ok(self
+                    .towns
+                    .answer(&self.data, name, &countries.unwrap_or_default()))
+            }
             ("GET", ["areas"]) => {
                 let mut entries = vec![];
                 for (i, folder) in self.folders.iter().enumerate() {
@@ -381,6 +398,7 @@ impl Api {
                         | "terrain.toml"
                         | "fetch.toml"
                         | "basemap.toml"
+                        | "towns.toml"
                         | "DATA-LICENSE.md"
                         | "THIRD-PARTY-NOTICES.md"
                 ),
@@ -491,6 +509,7 @@ pub fn serve(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
         data,
         folders,
         jobs,
+        towns: Default::default(),
     };
     let result = (|| -> Result<()> {
         println!("terrabake serve: http://{addr}/viewer/index.html");
@@ -545,6 +564,7 @@ impl DesktopPanel {
                 data,
                 folders,
                 jobs,
+                towns: Default::default(),
             }),
             worker: Some(worker),
         })

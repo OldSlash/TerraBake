@@ -1,4 +1,4 @@
-# Runs, the bake server and the base map
+# Runs, the bake server, the base map and the towns
 
 ## Runs
 
@@ -11,7 +11,8 @@
   options; and an output folder under the data folder (`data/baked/` by default). The
   base map's fetch is a run of its own: the single step `fetch-basemap` with no area, its
   record holding the shipped `basemap.toml` beside the three settings files and its
-  output the base map's folder; any other step or an area beside it is refused.
+  output the base map's folder; any other step or an area beside it is refused. So is the fetch
+  of the towns, `fetch-towns` with `towns.toml` (`ALONE` of `native/panel.rs`).
 - **Checked as a whole first** (`prepare` of `native/panel/preview.rs`): steps, areas (the area checks, in the
   tile mode of the run's settings; no area named twice), the merged settings (the
   libraries' checks, and with a terrain step the rule that the terrain spacing divides the
@@ -88,8 +89,9 @@ other read only. The data folder must lie in the repository root.
 
   | Method and path | What it does |
   |---|---|
-  | `GET /api/info` | tool and version, data folder, area folders and which are writable, shipped settings files (`basemap.toml` among them), the five steps and the base map's step |
+  | `GET /api/info` | tool and version, data folder, area folders and which are writable, shipped settings files (`basemap.toml` and `towns.toml` among them), the five steps and the two that run alone |
   | `GET /api/basemap` | the newest complete base map and the file of each kind at each scale, coarse first, or `null`; the shipped base map settings |
+  | `GET /api/towns`, `?name=<text>&countries=<GB,US>` | whether there is a list of [towns](#towns), its source, licence and time; with a name up to eight towns, in all countries or in those given |
   | `GET /api/settings` | every key of the three files with its description, value and whether the file gives it; the rules; the command options |
   | `GET`/`PUT /api/viewer` | what the viewer keeps on this computer, `{"language": "ko"}` in `viewer.json` of the data folder; `null` while nothing is kept or the file cannot be read; a short code of letters, digits and hyphens is taken, whether the viewer has the language or not |
   | `GET /api/areas`, `GET`/`PUT`/`DELETE /api/areas/<folder>/<key>` | area files (`<folder>` the folder's place in the list); a written area is checked by the area checks and read back to the same area |
@@ -159,3 +161,32 @@ map.
   (`Api::basemap` of `native/panel.rs`), and per scale (coarse first) the file of each kind, or `null`; a run of
   the single step `fetch-basemap`, with no area, runs the command with the shipped
   `basemap.toml` copied into the run's record (see [Runs](#runs)).
+
+## Towns
+
+The list in which the bake panel finds a town by its name, kept on this computer like the base map and
+searched by the server, so that no other site is told what is looked for. Never baked: a town chosen gives a
+latitude and a longitude and nothing else.
+
+- **Source**: GeoNames, under CC BY 4.0: `cities500.zip`, every town of more than 500 people and the seats
+  of districts, and `admin1CodesASCII.txt`, the names of their regions. In the edition of 2026-12-27 that is
+  237 961 towns lived in, in 246 countries and territories. No list says which countries count. The source
+  makes the files anew every day under the same address and gives them no version.
+- **`terrabake fetch-towns [--force] [--settings towns.toml] [--fetch-settings fetch.toml] [--data-dir DIR]`**
+  (`native/web/towns.rs`): both files into `data/towns/<source>/` with a `manifest.json` (source, licence,
+  addresses, time, and per file its bytes, SHA-256, `ETag`, `Last-Modified` and rows), staged, retried and
+  replaced as the base map is. A list that is whole is kept without a request; `--force` fetches the newest
+  edition, and the one before stays when that fails. 14.1 MB, 4 s on this machine.
+- **Checked** (`native/towns.rs`): the ZIP archive holds one deflated file with the size and CRC-32 it states
+  (read with `flate2` and some lines of our own), every town has 19 columns, a name, a country of two
+  letters, a position in range and a number of people, every region a code and a name.
+- **The search** (`List`): names are folded alike in the list and in the text typed. Small letters, letters
+  without their marks (`PLAIN`: Latin, Greek, Cyrillic), nothing between them, and Korean syllables taken
+  apart into their letters, so that one half typed finds its town. Codes of airports (three or four capitals)
+  and transcriptions made by machine (beginning small) are left out; every alphabet of the source is there.
+  All names are gone through for each text; the number of people puts the towns in order, ten times it for a
+  name typed whole and a fifth of it for a name other than the one shown.
+- **Kept in memory** (`Kept`) from the first search on, and read again when the files of the folder are others,
+  so that nothing is started anew after a fetch. A file whose SHA-256 is not the manifest's counts as no list.
+  Measured on this machine over HTTP: 0.8 s for the first search, 15 to 26 ms for the next ones, 36 MB of
+  memory kept and 113 MB at the peak while the list is read.

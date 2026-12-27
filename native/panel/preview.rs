@@ -24,7 +24,7 @@ pub fn prepare(api: &Api, v: &Value, preview: bool) -> Result<Prepared> {
         for k in a.as_array().with_context(|| odd("expected steps"))? {
             let k = string(k)?;
             ensure!(
-                STEPS.contains(&k) || k == BASE,
+                STEPS.contains(&k) || alone(k).is_some(),
                 odd(format!("unknown step {k}"))
             );
             steps.push(k.to_owned())
@@ -37,13 +37,13 @@ pub fn prepare(api: &Api, v: &Value, preview: bool) -> Result<Prepared> {
         );
         steps = STEPS.map(str::to_owned).to_vec()
     }
-    let base = steps.iter().any(|s| s == BASE);
+    let single = steps.iter().find_map(|s| alone(s));
     ensure!(
-        !base || steps.len() == 1,
-        odd("fetch-basemap must run alone")
+        single.is_none() || steps.len() == 1,
+        odd(format!("{} must run alone", ALONE.join(" and ")))
     );
-    if base {
-        read_toml(Path::new("basemap.toml"))?;
+    if let Some(kind) = single {
+        read_toml(Path::new(&format!("{kind}.toml")))?;
     }
     let asked = config::resolve(
         &api.data,
@@ -92,10 +92,10 @@ pub fn prepare(api: &Api, v: &Value, preview: bool) -> Result<Prepared> {
         }
     }
     ensure!(
-        base == entries.is_empty(),
+        single.is_some() == entries.is_empty(),
         refusal(
             Cause::NoArea {},
-            "fetch-basemap takes no area and other steps require areas"
+            "a step that runs alone takes no area and the others require areas"
         )
     );
     Ok(Prepared {

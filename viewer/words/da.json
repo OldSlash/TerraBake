@@ -241,6 +241,13 @@
   "point.two_longitudes": "Begge tal har bogstavet E eller W; det ene er breddegraden (N eller S), det andet længdegraden (E eller W).",
   "point.order": "{given} er ikke en breddegrad: I et par kommer breddegraden først, sådan som kortsider kopierer det (breddegrad, længdegrad); skriv længdegraden som nummer to.",
 
+  "towns.find": "Find en by",
+  "towns.found": "Fundne byer: {count}",
+  "towns.searching": "Søger…",
+  "towns.none": "Ingen by begynder med \"{text}\". Klik på kortet, eller angiv koordinater eller et kortlink.",
+  "towns.missing": "Listen over byer er endnu ikke på denne computer. Den hentes én gang fra GeoNames, ca. 14 MB.",
+  "towns.fetch": "Hent listen over byer",
+
   "area.new": "Et nyt område",
   "area.new.choice": "— et nyt område —",
   "area.new.name": "Nyt område",

@@ -146,7 +146,7 @@ fn apply(m: &mut Value, options: &mut Value, v: &Value) -> Result<()> {
     if !v["options"].is_null() {
         for (step, fields) in v["options"].as_object().with_context(|| odd("options"))? {
             ensure!(
-                STEPS.contains(&step.as_str()) || step == BASE,
+                STEPS.contains(&step.as_str()) || alone(step).is_some(),
                 odd(format!("unknown step {step}"))
             );
             for (k, val) in fields
@@ -157,10 +157,10 @@ fn apply(m: &mut Value, options: &mut Value, v: &Value) -> Result<()> {
                     let option = format!("{step}.{k}");
                     refusal(Cause::OptionValue { option }, said)
                 };
-                if step == BASE {
+                if alone(step).is_some() {
                     ensure!(
                         k == "force" && val.is_boolean(),
-                        odd("invalid basemap option")
+                        odd(format!("invalid option {step}.{k}"))
                     )
                 } else {
                     let f = SCHEMA["options"][step]
@@ -230,7 +230,7 @@ pub fn resolve(data: &Path, body: &Value, terrain: bool) -> Result<Resolved> {
 }
 pub fn option_args(options: &Value, step: &str) -> Vec<String> {
     let mut a = vec![];
-    if step == BASE {
+    if alone(step).is_some() {
         if options[step]["force"] == true {
             a.push("--force".into())
         }

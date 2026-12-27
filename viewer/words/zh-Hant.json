@@ -241,6 +241,13 @@
   "point.two_longitudes": "兩個數字都帶有 E 或 W；其中一個應是緯度（N 或 S），另一個應是經度（E 或 W）。",
   "point.order": "{given} 不是緯度：兩個數字中緯度在前，和地圖網站複製的順序相同（緯度, 經度）；請把經度寫在第二個。",
 
+  "towns.find": "尋找城市",
+  "towns.found": "找到的城市：{count}",
+  "towns.searching": "正在搜尋…",
+  "towns.none": "沒有以「{text}」開頭的城市。請點一下地圖，或輸入座標或地圖連結。",
+  "towns.missing": "這台電腦上還沒有城市清單。只需從 GeoNames 下載一次，約 14 MB。",
+  "towns.fetch": "下載城市清單",
+
   "area.new": "新區域",
   "area.new.choice": "— 新區域 —",
   "area.new.name": "新區域",

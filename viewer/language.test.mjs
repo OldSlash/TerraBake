@@ -106,7 +106,7 @@ test('every refusal of the server has a text with its values', () => {
 // ------------------------------------------------------------------ no words in the code
 
 // the modules that write on the page; the reasons of the file readers and of the console are no words of it
-const WRITING = ['main.js', 'maps.js', 'shell.js', 'panel.js', 'controls.js', 'glb.js', 'motion.js', 'form.js', 'point.js', 'area.js', 'files.js', 'folders.js', 'params.js', 'tiles.js', 'source.js', 'map-layer.js']
+const WRITING = ['main.js', 'maps.js', 'shell.js', 'panel.js', 'controls.js', 'glb.js', 'motion.js', 'form.js', 'point.js', 'towns.js', 'area.js', 'files.js', 'folders.js', 'params.js', 'tiles.js', 'source.js', 'map-layer.js']
 
 /** The texts in a module that look like words for the page: two words, or one with a capital, given to a
  * text, a hint or an error that is told. */
