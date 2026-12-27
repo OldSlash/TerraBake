@@ -161,8 +161,8 @@ const stood = once('stood', () => {
 const ribbons = () => {
   const l = fitted()
   const own = lying()
-  const plain = cut => cut && { ...cut, looks: [2, 2, 2].map(n => cut.looks[n]) }
-  const numbers = new joints.GroundCuts(own)
+  const plain = cut => cut?.looks ? { ...cut, looks: [2, 2, 2].map(n => cut.looks[n]) } : cut
+  const numbers = new joints.GroundCuts(own, Boolean(surface))
   const alone = Object.assign(Object.create(own), { looks: [], cut: (v, dir) => plain(numbers.cut(v, dir)), inner: (...given) => plain(own.inner(...given)) })
   const widths = widthsOf({ natural: ribbonLook(false).half, model: style => modelRoadWidth(style, isMountain(surface)), ...(!surface && { layer: l, unit }) })
   const styles = []
@@ -198,12 +198,18 @@ const make = {
   bases: () => (surface ? each(layer.featureCount, f => Array.from(standing().base(f))) : []),
   junctions: () => {
     const out = []
-    for (const { x, y, f, arms, points: [own] } of junctionsOf(fitted(), unit, withStreets(fitted(), joined(), unit), joints.STATED)) {
+    for (const { x, y, f, arms, points: [own], noses } of junctionsOf(fitted(), unit, withStreets(fitted(), joined(), unit), joints.STATED)) {
       const { colour } = segments.segmentStyle(1, fitted().columns.class[f])
       const heights = arms.map(arm => (surface ? levelAt(arm.x, arm.y) + arm.up : 0))
       const at = i => { const [px, py, arm, share] = own.slice(4 * i, 4 * i + 4); return [px, surface ? heights[arm] + share * (heights[(arm + 1) % arms.length] - heights[arm]) : 0, -py] }
       const count = own.length / 4
       for (let i = 0; i < count; i++) out.push(x, surface ? levelAt(x, y) : 0, -y, ...at(i), ...at((i + 1) % count), ...colour)
+      for (const { points: [nose], middles } of noses) {
+        const heights = middles.map((_, i) => (surface && i % 2 === 0 ? levelAt(middles[i], middles[i + 1]) : 0)).filter((_, i) => i % 2 === 0)
+        if (heights.some((h, i) => i % 2 && Math.abs(h - heights[i - 1]) > LEVEL.face)) continue
+        const on = i => [nose[2 * i], surface ? levelAt(middles[2 * i], middles[2 * i + 1]) : 0, -nose[2 * i + 1]]
+        for (let i = 0; 2 * i + 4 < nose.length; i++) out.push(...[i, i + 1, i + 2].flatMap(on), ...colour)
+      }
     }
     return out
   },

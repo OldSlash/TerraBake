@@ -22,6 +22,7 @@ Object.assign(out, {
   'colour of cut and fill faces': drape.FACE_COLOUR,
   'bounds of the shade': [drape.SHADE_MIN, drape.SHADE_MAX],
   'level roads: spacing, bend, face': [LEVEL.spacing, LEVEL.bend, LEVEL.face],
+  'mouths: lean, lean for, steep': [LEVEL.lean, LEVEL.leanFor, LEVEL.steep],
   'the shaped ground': Object.values(SHAPE),
   'houses on a slope': Object.values(HOUSE)
 })

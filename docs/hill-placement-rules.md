@@ -96,7 +96,8 @@ lies between. The terrain file stays as it is.
 - **What the height counts from:** a height that is known counts from the foot. One that the file only assumes (the class of
   the building or nothing says how high it is) counts from the middle between the lowest and the highest ground, once
   that rises by more than 2 m: nobody measured it, and the fronts then show about the storeys the photographs show.
-- **A bridge is no hill:** ground within 8 m of a deck does not count as the highest, for an elevation model may have kept the bridge as a ridge.
+- **A bridge is no hill:** ground within 8 m of a deck does not count as the highest, for an elevation model may have
+  kept the bridge as a ridge.
 - **Rows of houses** need nothing more: each outline has its own foot, so they climb in steps.
 - A lifted house has windows over its whole height. Its kind of front and of roof is that of the height in the file.
 
@@ -111,7 +112,9 @@ nine in Positano, one in a hundred in Porto, one in Boston and none in Osaka.
 - **Even along:** its height is that of the terrain, evened out over 20 m to each side, so that small bumps of the elevation
   model do not show. A real crest stays, a little rounder.
 - **Its walks belong to it:** they lie on the ground it has shaped.
-- **Where streets meet** they have one height.
+- **Where streets meet** they have one height. A side street comes into one that climbs with both its corners at the
+  height the road has there, one higher than the other, and is level across again some metres farther on. A street too
+  short for that keeps its own height.
 - **Stairs, paths and trails shape nothing.** They climb by themselves, whatever the ground does.
 
 **Special case, a road that turns back beside itself.** In the turns of a mountain pass two stretches of one road lie nearer to
@@ -123,6 +126,7 @@ at Stelvio 6.9 m for 12 m. Two stretches count when 60 m of road or more lie bet
 ### H4. Between a street and the ground
 
 - **Mostly nothing:** the ground itself is the slope, over the 6 m of H1.
+- **No wall stands in a mouth**, where another street, a drive or a walk comes in.
 - **A step of 0.5 m or more** that is left beside a street is closed by an upright wall. In the natural look it is of light grey
   stone in courses.
 - **Beside a path, a flight of stairs or a track** the natural and the model look draw a wall from 3 m on only: nobody builds
@@ -138,8 +142,8 @@ at Stelvio 6.9 m for 12 m. Two stretches count when 60 m of road or more lie bet
   one farther up. If all of them lie within 2 m, the water is level as a whole. One level for a connected water is wrong: in
   Tokyo the bay and a river that rises by some 15 m are one.
 - **None lies below** the height that 5 of 100 of its points lie below, for a dock pumped dry pulls no harbour down.
-- **The banks** lie at the level of the water for 5 m and rise to their own height over 10 m more; what an elevation model has kept
-  of a bridge goes with that.
+- **The banks** lie at the level of the water for 5 m and rise to their own height over 10 m more; what an elevation
+  model has kept of a bridge goes with that.
 - **Streams that are lines** lie on the ground as it is, and some climb a little. Most of their rises are culverts that pass
   under a hill, where ground lowered to the stream would be a trench of up to 89 m.
 - **Streets and bridges do not read the level of the water**, so that the ends of a bridge stay where they are.

@@ -3,7 +3,8 @@
 use super::{
     APART_M, Arm, BEHIND, Climb, Corners, Cover, Cut, DROP_M, FAR_DECK_M, FAR_GROUND_M, GUARD_M,
     Joints, LEAST_M, Look, Looked, Mouth, NO_DECK, Only, PARTS, SLANT, SLANTS, STEP_M, Turn,
-    UNDER_M, across, beyond, corners, covered, cross, dot, even, sunk, taper, thick, unequal,
+    UNDER_M, across, beyond, corners, covered, cross, dot, even, goes_round, rounded, sunk, taper,
+    thick, unequal,
     way::{Quad, Sides, Way, bend_in, miter, vertex},
 };
 use crate::{
@@ -143,6 +144,27 @@ impl Joints<'_> {
     pub(super) fn halved(&mut self, a: &Arm, b: &Arm) -> [Cut; 2] {
         let net = self.net;
         let light = |arm: &Arm| net.lines[arm.line].way.light;
+        if a.mode == Mode::Ground && b.mode == Mode::Ground && light(a) == light(b) {
+            let half = |look: &Look| [a, b].map(|arm| look.half(net, arm.line, arm.edge));
+            let halves: Vec<P> = self.looks.iter().map(half).collect();
+            if goes_round(a.to.map(|v| -v), b.to, &halves) {
+                let at = [0, 1].map(|k| f64::midpoint(a.from[k], b.from[k]));
+                let end = |arm: &Arm, by: &Arm, pairs: &[P]| {
+                    rounded(at, by.to.map(|v| -v), arm.to, pairs, |long| {
+                        let clear = long.min(self.room(arm, false));
+                        if clear > arm.long {
+                            clear.min(bend_in(&self.walk(arm, clear), [0.; 2], clear))
+                        } else {
+                            clear
+                        }
+                    })
+                };
+                let turned: Vec<P> = halves.iter().map(|[a, b]| [*b, *a]).collect();
+                if let (Some(first), Some(second)) = (end(a, b, &halves), end(b, a, &turned)) {
+                    return [first, second];
+                }
+            }
+        }
         let flares = light(a) == light(b) && (a.half - b.half).abs() <= DROP_M;
         let turns = self.each_look(&[a, b], |own, look| {
             let (p, from, _) = own.heading(a);
@@ -657,6 +679,7 @@ impl Joints<'_> {
         };
         if let (Some(p), Some(q)) = (l.rest.or(r.rest), r.rest.or(l.rest)) {
             cut.rest = Some([(p[0] + q[0]) / 2., (p[1] + q[1]) / 2.]);
+            cut.sides = Some([p, q]);
             let slab = main.iter().find(|by| thick(net, by) == Some(Cover::Slab));
             cut.cover = thick(net, slab.unwrap_or(&main[0]));
         }
@@ -754,7 +777,7 @@ impl Joints<'_> {
         let same = arm.same && a.same && b.same;
         let mut halves = vec![arm.half];
         let mut reach = [f64::INFINITY; 2]; // of either edge, in the look where it is least
-        let mut rest = [0.; 2];
+        let mut sides = [[0.; 2]; 2];
         for (n, look) in self
             .looks
             .iter()
@@ -787,7 +810,7 @@ impl Joints<'_> {
                 }
                 *reach = reach.min(room - 2. * GUARD_M).min(s - UNDER_M / sine);
                 if n == 0 {
-                    rest = [0, 1].map(|c| rest[c] + (by.from[c] + u * by.to[c]) / 2.);
+                    sides[k] = [0, 1].map(|c| by.from[c] + u * by.to[c]);
                 }
             }
         }
@@ -816,7 +839,8 @@ impl Joints<'_> {
             clear,
             guard: slant && clear > from + 0.05,
             slant,
-            rest: Some(rest),
+            rest: Some([0, 1].map(|c| (sides[0][c] + sides[1][c]) / 2.)),
+            sides: Some(sides),
             ..Cut::default()
         })
     }

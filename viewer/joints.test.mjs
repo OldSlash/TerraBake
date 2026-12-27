@@ -162,11 +162,17 @@ const strip = ([[ax, ay], [bx, by]], half) => (x, y) => {
   return s > 0.02 && s < long - 0.02 && Math.abs((x - ax) * dy - (y - ay) * dx) < half - 0.02
 }
 
+// the same as the page lays them, for all its looks in one
+const laidOf = layer => {
+  const looks = [STATED[0], STATED[0], STATED[0]]
+  return segmentPart(layer, all(layer), UNIT, { only: 'lying', joints: new Joints(layer, UNIT, chosenOf(layer), looks, { only: 'lying' }), kind: () => 1, faceKind: 2, widths: widthsOf({ natural: (_, half) => half, model: style => style.width, layer, unit: UNIT }) }).ground
+}
+
 test('a bend between two ends has no notch', () => {
   const layer = layerOf([{ points: [[0, 0], [50, 0]] }, { points: [[50, 0], [80, 40]] }])
-  const list = triangles(stripsOf(layer))
+  const list = triangles(laidOf(layer))
   // the outer corner lies on the line that halves the angle, as inside one line
-  const one = triangles(stripsOf(layerOf([{ points: [[0, 0], [50, 0], [80, 40]] }])))
+  const one = triangles(laidOf(layerOf([{ points: [[0, 0], [50, 0], [80, 40]] }])))
   for (const [x, y] of about(50, 0, 14)) assert.equal(covers(list, x, y), covers(one, x, y), `${x}, ${y}`)
   // without the joint there is one
   const before = triangles(segmentPart(layer, all(layer), UNIT).ground)
@@ -906,6 +912,7 @@ test('a road on terrain is as wide as ever between a hairpin and an end that is 
   const own = { natural: ribbonLook(false).half, model: style => modelRoadWidth(style, false) }
   const partOf = joints => segmentPart(fitted, all(fitted), UNIT, { only: 'lying', joints, kind: () => 1, faceKind: 2, widths: widthsOf({ ...own, flat: false }), level: { line: (xs, ys, half, rests) => levelLine(xs, ys, ground, half, rests), groundAt: (x, y) => ground.heightAt(x, y), face: 99, faceColour: [2, 0, 0] } }).level
   const [joined, alone] = [partOf(new Joints(fitted, UNIT, withAdded(meetingPoints(layer, UNIT), fitted), looksOf(own), { only: 'lying' })), partOf(null)].map(part => triangles(part, 1, 0, part.asides))
+  // (but for the outer corner where the two ends meet, which is round)
   for (const [x, y] of about(66, 67, 28)) if (x < 92 && [-0.2, 0.2].every(by => covers(alone, x, y + by))) assert.ok(covers(joined, x, y) > 0, `${x.toFixed(1)}, ${y.toFixed(1)}`)
 })
 
@@ -915,14 +922,74 @@ test('a wide road that goes on into a narrow one loses no corner', () => {
   for (const [x, y] of about(0, 0, 18)) if (covers(alone, x, y)) assert.ok(covers(joined, x, y) > 0, `${x.toFixed(1)}, ${y.toFixed(1)}`)
 })
 
-test('a line that gets narrower where it turns sharply, or where a deck begins, has no wider beginning there', () => {
+test('a street goes round a corner at which a lane leaves it, not where another street does', () => {
+  const corner = code => {
+    const layer = layerOf([{ points: [[0, 0], [60, 0]], code: RESIDENTIAL }, { points: [[60, 0], [60, 60]], code: RESIDENTIAL }, { points: [[60, 0], [120, 0]], code }])
+    return { layer, list: triangles(laidOf(layer)) }
+  }
+  const half = segmentStyle(1, RESIDENTIAL).width / 2
+  const SERVICE = Array.from({ length: 20 }, (_, code) => code).find(code => segmentStyle(1, code).name === 'service')
+  // the outer corner on the far side of the turn lies on the circle: none beyond it, and no notch within
+  const round = corner(FOOTWAY).list
+  for (const [x, y] of about(60, 0, half + 3)) {
+    const away = Math.hypot(x - 60, y)
+    if (x > 60.05 && y < -0.05 && away > half + 0.05) assert.equal(covers(round, x, y), y > -1.05 ? covers(round, x, y) : 0, `${x}, ${y}`)
+    if (x > 60 && y < 0 && away < 0.85 * half) assert.ok(covers(round, x, y) > 0, `${x}, ${y}`)
+  }
+  const chosen = code => { const { layer } = corner(code); const table = chosenOf(layer); return [0, 1].map(k => table.features[table.chosen[k] >> 1]).sort() }
+  assert.deepEqual(chosen(FOOTWAY), [0, 1])
+  assert.deepEqual(chosen(SERVICE), [0, 1])
+  // of three alike the two that go straight on do
+  assert.deepEqual(chosen(RESIDENTIAL), [0, 2])
+})
+
+test('inside a line a sharp turn is round, a slight bend keeps its corner', () => {
+  const at = turn => triangles(laidOf(layerOf([{ points: [[0, 0], [60, 0], turn], code: PRIMARY }])))
+  const half = segmentStyle(1, PRIMARY).width / 2
+  // the outer corner of a right angle, half as far again as the edge
+  const sharp = at([60, 60])
+  assert.equal(covers(sharp, 60 + 0.9 * half, -0.9 * half), 0)
+  for (const [x, y] of about(60, 0, half)) if (Math.hypot(x - 60, y) < 0.9 * half) assert.equal(covers(sharp, x, y), 1, `${x}, ${y}`)
+  const slight = at([120, 15])
+  assert.ok(covers(slight, 60 + 0.1 * half, -0.98 * half) > 0)
+})
+
+test('where a road climbs both corners of a side street lie as high as its edge, and farther on it is level across', () => {
+  // the ground climbs a metre in ten to the east
+  const heights = Int32Array.from({ length: 41 * 41 }, (_, i) => Math.round((i % 41) * 50))
+  const ground = new Ground({ header: { cell_m: 5, height_unit_m: 0.1, first_point: [-20, -20] }, heights: heights.map(h => h / 10), pointsX: 41, pointsY: 41 }, 5)
+  const lay = lines => {
+    const layer = layerOf(lines)
+    const own = [STATED[0], STATED[0], STATED[0]]
+    const joints = new Joints(layer, UNIT, chosenOf(layer), own, { only: 'lying' })
+    return segmentPart(layer, all(layer), UNIT, { only: 'lying', joints, kind: style => (style.name === 'residential' ? 1 : 3), faceKind: 2, lined: () => false, widths: widthsOf({ natural: (_, half) => half, model: style => style.width, flat: false }), level: { line: (xs, ys, half, rests) => levelLine(xs, ys, ground, half, rests), groundAt: (x, y) => ground.heightAt(x, y), surfaceAt: (x, y) => ground.surfaceAt(x, y), face: 0.5 } }).level
+  }
+  const part = lay([{ points: [[-80, 0], [0, 0], [80, 0]] }, { points: [[0, 0], [0, -80]], code: RESIDENTIAL }])
+  const side = []
+  for (let v = 0; v < part.positions.length / 3; v++) if (part.colours[3 * v] === 1) side.push([part.positions[3 * v], -part.positions[3 * v + 2], part.positions[3 * v + 1]])
+  const mouth = Math.max(...side.map(p => p[1]))
+  const near = side.filter(p => p[1] > mouth - 0.1)
+  assert.ok(near.length >= 2)
+  for (const [x,, h] of near) assert.ok(Math.abs(h - ground.surfaceAt(x, 0)) < 0.05, `${x}: ${h}`)
+  const [low, high] = [Math.min, Math.max].map(of => of(...near.map(p => p[2])))
+  assert.ok(high - low > 0.5, `${low} ${high}`)
+  for (const [,, h] of side.filter(p => p[1] < -40)) assert.ok(Math.abs(h - ground.surfaceAt(0, 0)) < 0.05, `${h}`)
+})
+
+test('a line that gets narrower where it turns sharply goes round the turn as wide as before, and has no wider beginning where a deck begins', () => {
   const taperOf = (points, spans) => {
     const layer = layerOf([{ points, spans }])
     return new Joints(layer, UNIT, meetingPoints(layer, UNIT), STATED).inner(0, 1, 1, 30)
   }
   const widths = [WIDTH, 160, 0, 1, WIDTH, 80, 1, 2]
   assert.ok(taperOf([[0, 0], [50, 0], [100, 10]], widths))
-  assert.equal(taperOf([[0, 0], [50, 0], [50, 60]], widths), null)
+  const [{ l, r, ol, or }] = taperOf([[0, 0], [50, 0], [50, 60]], widths).looks
+  // to the left: its inner corner is that of the miter, the outer one lies on a circle of 8 m
+  assert.deepEqual([l, ol], [[42, 8], [42, 8]])
+  for (const [x, y] of [r, or]) assert.ok(Math.abs(Math.hypot(x - 50, y) - 8) < 1e-6)
+  assert.deepEqual(or, [58, 0])
+  // two arms that lie side by side stay as they are
+  assert.equal(taperOf([[0, 0], [50, 0], [5, 12]], widths), null)
   const high = [[0, 0, 6], [50, 0, 6], [100, 0, 6]]
   assert.ok(taperOf(high, [BRIDGE, 0, 0, 2, ...widths]))
   assert.equal(taperOf(high, [BRIDGE, 0, 1, 2, ...widths]), null)

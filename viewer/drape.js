@@ -509,6 +509,9 @@ export const LEVEL = {
   bend: 0.1, // m, how far the surface or the drawn ground may leave an edge's straight line
   margin: 0.3, // m, added to the drawn ground's rise over a road for its pull
   face: 0.5, // m, the least gap between a road's edge and the drawn ground that gets a face
+  lean: 0.08, // m, the least step at a corner of a mouth that is closed; no multiple of the unit of the heights, at which a last bit would decide
+  leanFor: 15, // m, for every metre of it, until the street has its own height again
+  steep: 5, // m, the least of that: a shorter street keeps its own height
   pathFace: 3, // m, the same for paths, stairs and tracks in the natural and the model look: nobody builds a wall beside them
   // the same for a map drawn light, whose ground is coarser and where a metre is few pixels; the ground goes on
   // under a road, so that no face leaves a hole
@@ -582,8 +585,10 @@ function edgePoints (x0, y0, x1, y1, ground) {
  * road across its section (left edge, centre, right edge at `half` metres) there and as far
  * as the neighbouring points, plus the margin; vertexAt, the index of every input point. `rests`: for the
  * first and the last end null or { at, whole }: `at`, the place [x, y] whose surface height it takes, or
- * null: where a road is cut at the edge of another, it lies as high as that one does; `whole`: the
- * piece beside it gets no points, so that its edges run straight from its corners. `turns`: the miters
+ * null: where a road is cut at the edge of another, it lies as high as that one does; `sides`, the places of its
+ * left and its right corner, null for the same: where the other climbs, each corner lies as high as that does there, and the
+ * road, but for the first `hold` metres that lie under the other, comes to lie level across within some metres; its points then have the heights `left` and `right` too; `whole`: the
+ * piece beside it gets no points, so that its edges run straight from its corners; `corners`: where these lie, if farther out than square to the line. `turns`: the miters
  * (segments.js `mitersInto`), until the next line is laid.
  */
 export function levelLine (xs, ys, ground, half, rests = null) {
@@ -623,6 +628,8 @@ export function levelLine (xs, ys, ground, half, rests = null) {
   const count = px.length
   const rise = new Array(count)
   for (let i = 0; i < count; i++) rise[i] = over(px[i], py[i], gs[i], hs[i], turns.x[i] * half, turns.y[i] * half)
+  // the corners of an end that goes round a turn lie farther out
+  for (const end of [0, 1]) for (const [x, y] of rests?.[end]?.corners ?? []) rise[end * (count - 1)] = Math.max(rise[end * (count - 1)], ground.heightAt(x, y) - hs[end * (count - 1)])
   // of a piece: the most at its ends and between them
   const places = PLACES.list
   const pulls = new Array(count)
@@ -639,7 +646,52 @@ export function levelLine (xs, ys, ground, half, rests = null) {
     pulls[i] = Math.max(rise[i], before, along) + LEVEL.margin
     before = along
   }
-  return { xs: px, ys: py, hs, pulls, vertexAt, turns }
+  const line = { xs: px, ys: py, hs, pulls, vertexAt, turns }
+  if (rests) for (const end of [0, 1]) if (rests[end]?.sides) leanTo(line, end, rests[end].sides.map(at => ground.surfaceAt(...at)), rests[end].hold)
+  return line
+}
+
+// The two corners of an end lie as high as what it meets, `sides`, and so does the way that lies under that, `hold` metres, which has a
+// cross-section where it comes out; from there on it goes over to its own height, level across. Where that would be steep only
+// the end itself leans, or nothing.
+function leanTo (line, end, sides, hold = 0) {
+  const { xs, ys, hs, pulls } = line
+  const n = xs.length
+  const step = end ? -1 : 1
+  const at = end ? n - 1 : 0
+  const edge = i => Math.hypot(xs[i + step] - xs[i], ys[i + step] - ys[i])
+  let long = 0
+  for (let i = at; i + step >= 0 && i + step < n; i += step) long += edge(i)
+  const under = hold > 0 ? () => leanTo(line, end, sides) : () => {}
+  if (hold > 0.45 * long) return under()
+  // its own height where it comes out
+  let [i, s] = [at, 0]
+  while (hold > 0 && s + edge(i) < hold) {
+    s += edge(i)
+    i += step
+  }
+  const t = hold > 0 ? (hold - s) / (edge(i) || 1) : 0
+  const own = hs[i] + (t ? t * (hs[i + step] - hs[i]) : 0)
+  const most = Math.max(...sides.map(h => Math.abs(h - own)))
+  if (most < LEVEL.lean) return
+  if (LEVEL.steep * most > 0.45 * long - hold) return under()
+  if (hold - s > 0.5 && s + edge(i) - hold > 0.5) {
+    const k = end ? i : i + 1 // the number of the new point
+    const [x, y, pull] = [xs[i] + t * (xs[i + step] - xs[i]), ys[i] + t * (ys[i + step] - ys[i]), Math.max(pulls[i], pulls[i + step])]
+    for (const [list, value] of [[xs, x], [ys, y], [hs, own], [pulls, pull], ...(line.left ? [[line.left, own], [line.right, own]] : [])]) list.splice(k, 0, value)
+    line.vertexAt = line.vertexAt.map(v => (v >= k ? v + 1 : v))
+    line.turns = null
+  }
+  line.left ??= hs.slice()
+  line.right ??= hs.slice()
+  const reach = Math.min(LEVEL.leanFor * most, 0.45 * long - hold)
+  for (let i = end ? xs.length - 1 : 0, s = 0; i >= 0 && i < xs.length && s < hold + reach; i += step) {
+    const share = Math.min(1, (hold + reach - s) / reach)
+    line.left[i] += share * (sides[0] - hs[i])
+    line.right[i] += share * (sides[1] - hs[i])
+    pulls[i] += share * Math.max(...sides.map(h => Math.abs(h - hs[i])))
+    if (xs[i + step] !== undefined) s += edge(i)
+  }
 }
 const TURNS = newMiters()
 const PLACES = new Grow(Float64Array, 1024)

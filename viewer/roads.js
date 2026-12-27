@@ -6,7 +6,7 @@
 // another look is there once for each, and drawn by the looks it names.
 
 import { free } from './free.js'
-import { halfWidth, mitersInto, newMiters } from './segments.js'
+import { MITER_LIMIT, halfWidth, mitersInto, newMiters } from './segments.js'
 
 /** The looks by their bit in a vertex's second byte: 1, 2, 4. */
 export const LOOKS = ['natural', 'model', 'plain']
@@ -80,8 +80,9 @@ export class Edges {
     const by = to > i ? 1 : -1
     let [ax, ay, bx, by1] = [lx[to], ly[to], rx[to], ry[to]]
     const [nx, ny] = [-by * (ys[to] - ys[i]) / long, by * (xs[to] - xs[i]) / long]
-    const [mx, my] = [(ax + bx) / 2, (ay + by1) / 2]
-    if ((ax - mx) * nx + (ay - my) * ny < half - 0.01) [ax, ay, bx, by1] = [mx + half * nx, my + half * ny, mx - half * nx, my - half * ny]
+    const [mx, my] = [xs[to], ys[to]]
+    if ((ax - mx) * nx + (ay - my) * ny < half - 0.01) [ax, ay] = [mx + half * nx, my + half * ny]
+    if ((mx - bx) * nx + (my - by1) * ny < half - 0.01) [bx, by1] = [mx - half * nx, my - half * ny]
     for (let k = i; k !== to; k += by) {
       const t = Math.hypot(xs[k] - xs[i], ys[k] - ys[i]) / long
       lx[k] = l[0] + t * (ax - l[0])
@@ -89,6 +90,24 @@ export class Edges {
       rx[k] = r[0] + t * (bx - r[0])
       ry[k] = r[1] + t * (by1 - r[1])
     }
+  }
+
+  // Round a turn that the line has three times from the point `i` on: the inner corner stays, the outer one goes in a circle.
+  round (px, py, half, i) {
+    const { lx, ly, rx, ry } = this
+    const [x, y] = [px[i], py[i]]
+    // the points beside the turn, which may be there twice themselves
+    let [a, b] = [i - 1, i + 3]
+    while (a > 0 && px[a] === x && py[a] === y) a--
+    while (b < this.n - 1 && px[b] === x && py[b] === y) b++
+    const [from, to] = [Math.hypot(x - px[a], y - py[a]) || 1, Math.hypot(px[b] - x, py[b] - y) || 1]
+    const { l, r, ol, or } = roundEnd(x, y, (x - px[a]) / from, (y - py[a]) / from, (px[b] - x) / to, (py[b] - y) / to, half)
+    const back = roundEnd(x, y, (x - px[b]) / to, (y - py[b]) / to, (px[a] - x) / from, (py[a] - y) / from, half)
+    for (const [k, left, right] of [[i, back.or, back.ol], [i + 1, l, r], [i + 2, ol, or]]) {
+      ;[lx[k], ly[k], rx[k], ry[k]] = [...left, ...right]
+    }
+    // what lies there more than three times (lanes) is as its last cross-section
+    for (let k = i + 3; k < b; k++) [lx[k], ly[k], rx[k], ry[k]] = [...ol, ...or]
   }
 
   // The corners of an end's own width in the place of the wider ones it begins with, or these again.
@@ -101,6 +120,22 @@ export class Edges {
     this.cores[end] = [[lx[i], ly[i]], [rx[i], ry[i]]]
     ;[lx[i], ly[i], rx[i], ry[i]] = [...l, ...r]
   }
+}
+
+/**
+ * How a strip leaves a sharp turn at (x, y), where the way (px, py) turns into (qx, qy), both one metre long: { l, r } its corners on the line
+ * that halves the turn, { ol, or } those beside it, as one goes on. The inner corner is that of the miter, the outer ones lie on a circle.
+ */
+export function roundEnd (x, y, px, py, qx, qy, half) {
+  const left = px * qy - py * qx > 0 // it turns to the left, where the inner corner is then
+  const [mx, my] = [-(py + qy), px + qx]
+  const long = Math.hypot(mx, my) || 1
+  const scale = Math.min(long / Math.max(my * px - mx * py, 1e-6), MITER_LIMIT)
+  const w = left ? half : -half
+  const inner = [x + w * scale * mx / long, y + w * scale * my / long]
+  const outer = [x - w * mx / long, y - w * my / long]
+  const beside = [x + w * qy, y - w * qx]
+  return left ? { l: inner, r: outer, ol: inner, or: beside } : { l: outer, r: inner, ol: beside, or: inner }
 }
 
 /** Fills `out` for a look of a line. `start` and `end`: { l, r, slant }, the corners of an end that is cut (joints.js),
@@ -139,8 +174,22 @@ export function edgesOf ({ half, shift = null, before = null, after = null, star
     rx[i] = px[i] - ox
     ry[i] = py[i] - oy
   }
-  if (start) out.straighten(line, half, start, 0, vertexAt[1])
-  if (end) out.straighten(line, half, end, n - 1, vertexAt[vertexAt.length - 2])
+  // of a point that is there twice both have the corners of the bend there
+  if (line.doubled) {
+    for (let i = n - 2; i >= 0; i--) {
+      if (px[i] !== px[i + 1] || py[i] !== py[i + 1]) continue
+      for (const list of [lx, ly, rx, ry]) list[i] = list[i + 1]
+    }
+  }
+  for (const k of line.rounds ?? []) out.round(px, py, half, vertexAt[k])
+  if (start) {
+    if (start.ol) out.straighten(line, half, { l: start.ol, r: start.or }, 1, vertexAt[2])
+    out.straighten(line, half, start, 0, vertexAt[1])
+  }
+  if (end) {
+    if (end.ol) out.straighten(line, half, { l: end.ol, r: end.or }, n - 2, vertexAt[vertexAt.length - 3])
+    out.straighten(line, half, end, n - 1, vertexAt[vertexAt.length - 2])
+  }
   out.slanted = Boolean(end?.slant)
   out.cores = start?.nl || end?.nl ? [start, end].map(cut => (cut?.nl ? [cut.nl, cut.nr] : null)) : null
   return out
@@ -190,10 +239,12 @@ const EDGES = [new Edges(), new Edges(), new Edges()]
  * `levelRibbon`. `line`: { xs, ys, vertexAt, hs, pulls }, the last two with `level`; `looks`:
  * three lines of `widthsOf`; `kind` and `face`: kinds of paints.js. `level.cut`: the least gap of a face up
  * to the ground, where it is another than `level.face`; `narrow`: a path, beside which only the plain look, which is that
- * of the GLB, draws faces under `level.pathFace`. Returns the number of faces.
+ * of the GLB, draws faces under `level.pathFace`. `lanes`: of every point the code of lanes.js, the third byte of its
+ * colour; `opens` (0 for the left side or 1, the number of a point, the metres to the ground): whether another street comes in there, on the piece before that
+ * point, where no face stands. Returns the number of faces.
  */
-export function sharedRibbon (buffer, line, looks, kind, face, cls, level = null, narrow = false) {
-  const { xs, ys, hs, pulls, vertexAt } = line
+export function sharedRibbon (buffer, line, looks, kind, face, cls, level = null, narrow = false, lanes = null, opens = null) {
+  const { xs, ys, hs, pulls, vertexAt, left = hs, right = hs } = line
   const n = xs.length
   const edges = [edgesOf(looks[0], line, EDGES[0]), null, null]
   edges[1] = looks[1] === looks[0] ? edges[0] : edgesOf(looks[1], line, EDGES[1])
@@ -207,10 +258,9 @@ export function sharedRibbon (buffer, line, looks, kind, face, cls, level = null
   const swap = k => edges.forEach((edge, n) => { if (edges.indexOf(edge) === n) edge.swapCore(k) })
   // the two vertices of one point, as the edges are then
   const pair = i => {
-    const y = level ? hs[i] : 0
     buffer.next += 2
-    buffer.positions.push3(own.lx[i], y, -own.ly[i])
-    buffer.positions.push3(own.rx[i], y, -own.ry[i])
+    buffer.positions.push3(own.lx[i], level ? left[i] : 0, -own.ly[i])
+    buffer.positions.push3(own.rx[i], level ? right[i] : 0, -own.ry[i])
     for (let k = 0; k < 2; k++) buffer.colours.push3(kind, ALL, 0)
     const at = buffer.asides.more(8)
     const asides = buffer.asides.list
@@ -235,13 +285,17 @@ export function sharedRibbon (buffer, line, looks, kind, face, cls, level = null
     positions[at + 2] = -own.ly[i]
     positions[at + 3] = own.rx[i]
     positions[at + 5] = -own.ry[i]
-    if (level) positions[at + 1] = positions[at + 4] = hs[i]
+    if (level) {
+      positions[at + 1] = left[i]
+      positions[at + 4] = right[i]
+    }
   }
   at = buffer.colours.more(6 * n)
   const colours = buffer.colours.list
   for (let i = 0; i < 2 * n; i++, at += 3) {
     colours[at] = kind
     colours[at + 1] = ALL
+    if (lanes) colours[at + 2] = lanes[i >> 1]
   }
   // the ways to where the two others have it, 0 where they have it in the same place
   at = buffer.asides.more(8 * n)
@@ -300,11 +354,12 @@ export function sharedRibbon (buffer, line, looks, kind, face, cls, level = null
     for (let side = 0; side < 2; side++) {
       const ex = side ? edge.rx : edge.lx
       const ey = side ? edge.ry : edge.ly
+      const high = side ? right : left
       // the two vertices of a face at a point, on the road and on the ground; the next face goes on from them
       const post = (i, ground, bits) => {
         const q = buffer.next
         buffer.next += 2
-        buffer.positions.push3(ex[i], hs[i], -ey[i])
+        buffer.positions.push3(ex[i], high[i], -ey[i])
         buffer.positions.push3(ex[i], ground, -ey[i])
         for (let k = 0; k < 2; k++) buffer.colours.push3(face, bits, 0)
         buffer.asides.more(8) // it lies where these looks have it
@@ -316,8 +371,8 @@ export function sharedRibbon (buffer, line, looks, kind, face, cls, level = null
       let before = 0
       for (let i = 1; i < n; i++) {
         const to = level.groundAt(ex[i], ey[i])
-        const [above, below] = [Math.max(hs[i - 1] - ground, hs[i] - to), Math.max(ground - hs[i - 1], to - hs[i])]
-        const bits = above <= over && below <= under ? 0 : Math.max(above, below) < least ? all & PLAIN : all
+        const [above, below] = [Math.max(high[i - 1] - ground, high[i] - to), Math.max(ground - high[i - 1], to - high[i])]
+        const bits = (above <= over && below <= under) || opens?.(side, i, Math.max(above, below)) ? 0 : Math.max(above, below) < least ? all & PLAIN : all
         if (!bits) last = -1
         else {
           const from = last < 0 || bits !== before ? post(i - 1, ground, bits) : last

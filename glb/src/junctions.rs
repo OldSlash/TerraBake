@@ -1,13 +1,17 @@
 //! The junctions of streets on the ground as one surface each, over the ends of the roads: as wide as every arm,
 //! with rounded corners between them. Arms whose next junction is as near are laid out as far as it, so that the
-//! junctions of divided roads become one surface. What lies between the arms stays as it is.
+//! junctions of divided roads become one surface. What lies between the arms stays as it is, but for the needle of
+//! ground between two streets that part at a narrow angle, which is paved as far as it is narrow.
 use crate::{
     drape::Ground,
     ground::Area,
-    joints::Look,
+    joints::{
+        Look,
+        way::{Way, miter},
+    },
     lines::length,
     mesh::Paint,
-    net::{Net, P, State},
+    net::{Net, P, State, midway},
     roads::Roads,
     rules,
 };
@@ -22,6 +26,15 @@ const NARROW: f64 = 30. * PI / 180.;
 /// The points of a corner, and its radius: at least, for every metre of half the narrower arm's width, at most.
 const ARC: usize = 3;
 const CORNER_M: [f64; 3] = [3., 0.6, 7.];
+/// A deck that begins so near a junction meets its surface.
+const DECK_M: f64 = 20.;
+/// So wide the ground between two streets that part is where it begins, no farther from the point than this; two
+/// that leave by more than an angle have none. The places along a needle, and how far it lies over the streets.
+const NOSE_M: f64 = 1.5;
+const NOSE_FAR_M: f64 = 100.;
+const NOSE_TURN: f64 = PI / 2.;
+const NOSE_ACROSS: usize = 4;
+const NOSE_LAP_M: f64 = 0.05;
 /// Less road than this between two junctions is none.
 const LEFT_M: f64 = 3.;
 /// An arm that climbs more is no part of a surface.
@@ -46,6 +59,14 @@ struct Arm {
     /// How far it goes straight on, and whether another junction ends that.
     way: f64,
     joins: bool,
+    to: P,
+    deck: Option<Deck>,
+}
+
+/// The deck an arm runs into: its two corners there, right and left, and the way it goes.
+#[derive(Clone, Copy)]
+struct Deck {
+    corners: [P; 2],
     to: P,
 }
 
@@ -133,6 +154,7 @@ fn arms(roads: &Roads, point: usize) -> Option<Vec<Arm>> {
                 way: 0.,
                 joins: false,
                 to: [0.; 2],
+                deck: None,
             });
         }
     }
@@ -213,6 +235,157 @@ impl Junctions<'_> {
         }
     }
 
+    /// The deck an arm runs into before the next junction, on the ground: how far along the arm it begins, and half its
+    /// width there.
+    fn deck(&self, arm: &Arm, point: usize) -> Option<(f64, Deck, f64)> {
+        let net = &self.roads.net;
+        let points = &self.roads.table.points;
+        let vertices = net.parts[arm.part].vertices.clone();
+        let mut p = arm.at.map(|v| v * net.unit);
+        let (mut s, mut v) = (0., arm.next);
+        loop {
+            let next = if arm.back { v.checked_sub(1)? } else { v + 1 };
+            if !vertices.contains(&next) || net.heights[v] != 0. {
+                return None;
+            }
+            let at = net.places[v];
+            let to = [at[0] - p[0], at[1] - p[1]];
+            // another junction before it
+            let edge = if arm.back { v } else { v - 1 };
+            let before = |near: usize| {
+                self.on[near].iter().any(|&q| {
+                    let own = &points.members[q];
+                    let here = if own.along == 0. {
+                        near == v
+                    } else {
+                        near == edge
+                    };
+                    let other = points.point_of(q) != point && own.line == arm.line && here;
+                    let mut there = net.places[near];
+                    if own.along != 0. {
+                        there = midway(there, net.places[near + 1], f64::from(own.along));
+                    }
+                    other
+                        && (there[0] - p[0]) * to[0] + (there[1] - p[1]) * to[1] > 0.05 * length(to)
+                })
+            };
+            if before(v) || before(edge) {
+                return None;
+            }
+            s += length(to);
+            if s >= DECK_M {
+                return None;
+            }
+            let on = if arm.back { next } else { v };
+            let state = &net.edges[on];
+            if state.hidden() {
+                return None;
+            }
+            if state.bridge {
+                let unit = |d: P| {
+                    let long = length(d);
+                    (long > 0.).then(|| d.map(|v| v / long))
+                };
+                let q = net.places[next];
+                let after = unit([q[0] - at[0], q[1] - at[1]]).unwrap_or([1., 0.]);
+                let [mx, my] = miter(unit(to).unwrap_or(after), after);
+                let half = self.look.half(net, arm.line, on);
+                let [dx, dy] = after;
+                // where it turns there, its outer corner lies square to it
+                let turn = to[0] * dy - to[1] * dx;
+                let right = if turn > 0. { [dy, -dx] } else { [-mx, -my] };
+                let left = if turn < 0. { [-dy, dx] } else { [mx, my] };
+                let corners = [right, left].map(|m| [0, 1].map(|k| at[k] + half * m[k]));
+                return Some((s, Deck { corners, to: after }, half));
+            }
+            p = at;
+            v = next;
+        }
+    }
+
+    /// An arm as its street goes on, bends and side streets and all: to its end, to where it leaves the ground, or as far
+    /// as a nose may reach.
+    fn way(&self, arm: &Arm) -> Option<Way> {
+        let net = &self.roads.net;
+        let vertices = net.parts[arm.part].vertices.clone();
+        let own = &net.edges[arm.edge];
+        let mut p = arm.at.map(|v| v * net.unit);
+        let mut way = Way::default();
+        way.push(p, 0., 0, 0);
+        let (mut s, mut v) = (0., arm.next);
+        while vertices.contains(&v) && s < NOSE_FAR_M {
+            let edge = &net.edges[if arm.back { v } else { v - 1 }];
+            let other = edge.bridge || edge.hidden() || edge.width != own.width;
+            if other || net.heights[v] != 0. {
+                break;
+            }
+            let at = net.places[v];
+            let long = length([at[0] - p[0], at[1] - p[1]]);
+            if long > 0.05 {
+                s += long;
+                way.push(at, s, 0, 0);
+            }
+            p = at;
+            if arm.back && v == 0 {
+                break;
+            }
+            v = if arm.back { v - 1 } else { v + 1 };
+        }
+        (way.0.len() > 1).then(|| {
+            way.offsets(None);
+            way
+        })
+    }
+
+    /// The needle of ground between two arms that part, the second to the left of the first: places on the edge of the
+    /// one and of the other in turns from its tip on, each with the middle of its street there; none where they
+    /// part at once, or run on beside one another with a strip between them.
+    fn nose(&self, arm: &Arm, other: &Arm) -> Option<Vec<(P, P)>> {
+        let (a, b) = (self.way(arm)?, self.way(other)?);
+        let (w, u) = (arm.half, other.half);
+        let gap = |s: f64| b.foot(a.edge(w, s)).1 - u;
+        // the place between two where it grows to so much
+        let place = |mut from: f64, mut to: f64, wide: f64| {
+            for _ in 0..12 {
+                let s = f64::midpoint(from, to);
+                if gap(s) < wide {
+                    from = s;
+                } else {
+                    to = s;
+                }
+            }
+            to
+        };
+        let long = a.long().min(NOSE_FAR_M);
+        let mut tip: Option<f64> = None;
+        let mut s = 0.;
+        while s <= long {
+            let wide = gap(s);
+            if wide <= 0. {
+                tip = Some(s);
+            }
+            if wide >= NOSE_M {
+                let tip = tip?;
+                let from = place(tip, s, 0.);
+                let to = place(tip.max(s - 1.), s, NOSE_M);
+                if b.foot(a.edge(w, to)).0 > b.long() {
+                    return None;
+                }
+                let places = (0..=NOSE_ACROSS).flat_map(|n| {
+                    let at = from + n as f64 / NOSE_ACROSS as f64 * (to - from);
+                    let beside = b.foot(a.edge(w, at)).0.max(0.);
+                    [
+                        (a.edge(w - NOSE_LAP_M, at), a.edge(0., at)),
+                        (b.edge(NOSE_LAP_M - u, beside), b.edge(0., beside)),
+                    ]
+                });
+                return Some(places.collect());
+            }
+            s += 1.;
+        }
+        None
+    }
+
     /// The surface of a junction.
     fn surface(&self, point: usize, ground: &Ground) -> Option<Vec<Area>> {
         let net = &self.roads.net;
@@ -229,6 +402,12 @@ impl Junctions<'_> {
             self.follow(arm, point);
             if arm.way <= 0.5 || arm.climb > STEEP * arm.way {
                 return None;
+            }
+            arm.climb /= arm.way;
+            if let Some((s, deck, half)) = self.deck(arm, point) {
+                // up to a deck the arm is as wide as it
+                (arm.way, arm.deck) = (s, Some(deck));
+                arm.half = arm.half.max(half);
             }
         }
         let order = arms.iter().map(|arm| net.edges[arm.edge].order).max()?;
@@ -253,6 +432,18 @@ impl Junctions<'_> {
             let (arm, other) = (&arms[i], &arms[j]);
             let (w, u) = (arm.half, other.half);
             let sin = angle.sin();
+            if arm.deck.is_some() || other.deck.is_some() {
+                if let Some((s, t, bend)) = beside(arm, other, middle) {
+                    if arm.deck.is_none() {
+                        ends[i] = ends[i].max(s);
+                    }
+                    if other.deck.is_none() {
+                        ends[j] = ends[j].max(t);
+                    }
+                    corners[i] = Some((s, t, bend));
+                }
+                continue;
+            }
             let s = (u + w * angle.cos()) / sin;
             let t = (w + u * angle.cos()) / sin;
             let free = (arm.way - s).min(other.way - t).min(FARTHEST_M - s.max(t));
@@ -275,32 +466,42 @@ impl Junctions<'_> {
             let across = others.fold(0., f64::max);
             let end = ends[i].max(across).min(FARTHEST_M);
             let arm = &arms[i];
-            ends[i] = if arm.joins && arm.way < 2. * end + LEFT_M {
+            // or to a deck, whose corners its end then has
+            ends[i] = if arm.deck.is_some() || (arm.joins && arm.way < 2. * end + LEFT_M) {
                 arm.way
             } else {
                 end.min(arm.way)
             };
         }
+        // a place on an arm or on one of its edges, there of one that runs into a deck the corner of that
+        let edge = |i: usize, s: f64, side: usize| {
+            let w = if side == 1 {
+                arms[i].half
+            } else {
+                -arms[i].half
+            };
+            let [dx, dy] = arms[i].to;
+            let own = [middle[0] + dx * s - dy * w, middle[1] + dy * s + dx * w];
+            arms[i].deck.map_or(own, |deck| deck.corners[side])
+        };
         let place = |i: usize, s: f64, w: f64| {
             let [dx, dy] = arms[i].to;
             [middle[0] + dx * s - dy * w, middle[1] + dy * s + dx * w]
         };
         let heights: Vec<f64> = (0..n)
-            .map(|i| {
-                ground.surface_at(place(i, ends[i], 0.)) + arms[i].climb / arms[i].way * ends[i]
-            })
+            .map(|i| ground.surface_at(place(i, ends[i], 0.)) + arms[i].climb * ends[i])
             .collect();
         let mut round: Vec<(P, f64)> = vec![];
         for i in 0..n {
-            let (w, j) = (arms[i].half, (i + 1) % n);
-            round.push((place(i, ends[i], -w), heights[i]));
-            round.push((place(i, ends[i], w), heights[i]));
+            let j = (i + 1) % n;
+            round.push((edge(i, ends[i], 0), heights[i]));
+            round.push((edge(i, ends[i], 1), heights[i]));
             if angles[i] > STRAIGHT {
                 continue;
             }
             let corner = corners[i];
-            let from = place(i, corner.map_or(ends[i], |c| c.0), w);
-            let to = place(j, corner.map_or(ends[j], |c| c.1), -arms[j].half);
+            let from = edge(i, corner.map_or(ends[i], |c| c.0), 1);
+            let to = edge(j, corner.map_or(ends[j], |c| c.1), 0);
             for a in 0..=ARC {
                 let h = a as f64 / ARC as f64;
                 // the curve that leaves either edge along it: near enough to a circle
@@ -332,12 +533,39 @@ impl Junctions<'_> {
             parts.push(k..=to);
             k = to;
         }
-        let areas = parts.into_iter().map(|part| {
-            let points = &round[part];
-            let ring: Vec<P> = std::iter::once(middle)
-                .chain(points.iter().map(|p| p.0))
-                .collect();
-            let heights = std::iter::once(height).chain(points.iter().map(|p| p.1));
+        let fan = parts.into_iter().map(|part| {
+            let points = std::iter::once((middle, height)).chain(round[part].iter().copied());
+            points.collect::<Vec<(P, f64)>>()
+        });
+        let noses = (0..n)
+            .filter(|&i| angles[i] < NOSE_TURN && corners[i].is_none())
+            .filter_map(|i| self.nose(&arms[i], &arms[(i + 1) % n]))
+            // where one street lies so much higher that a wall stands between them there is none
+            .filter(|places| {
+                let height = |k: usize| ground.surface_at(places[k].1);
+                (0..=NOSE_ACROSS)
+                    .all(|n| (height(2 * n) - height(2 * n + 1)).abs() <= rules::LEVEL_FACE_M)
+            })
+            .flat_map(|places| {
+                let at = |k: usize| (places[k].0, ground.surface_at(places[k].1));
+                let pieces = (0..NOSE_ACROSS).map(|n| [2 * n + 2, 2 * n + 3, 2 * n + 1, 2 * n]);
+                pieces
+                    .map(|piece| piece.map(at).to_vec())
+                    .collect::<Vec<_>>()
+            });
+        let areas = fan.chain(noses.collect::<Vec<_>>()).map(|points| {
+            let (mut ring, mut heights): (Vec<P>, Vec<f64>) = points.into_iter().unzip();
+            let turns: f64 = (0..ring.len())
+                .map(|k| {
+                    let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+                    a[0] * b[1] - b[0] * a[1]
+                })
+                .sum();
+            // a nose between two arms turns as its edges do
+            if turns < 0. {
+                ring[1..].reverse();
+                heights[1..].reverse();
+            }
             Area {
                 layer: "segments",
                 order: rules::order::ribbon(order, RANK) - 1,
@@ -346,15 +574,45 @@ impl Junctions<'_> {
                     unlit: true,
                 },
                 rings: vec![ring],
-                heights: if ground.flat() {
-                    vec![]
-                } else {
-                    heights.collect()
-                },
+                heights: if ground.flat() { vec![] } else { heights },
             }
         });
         Some(areas.collect())
     }
+}
+
+/// The corner between two arms of which one or both run into a deck, whose own edge it leaves from: how far along
+/// either it ends, and the place where the two edges meet, from the `middle`; none where they do not meet between
+/// them.
+fn beside(arm: &Arm, other: &Arm, middle: P) -> Option<(f64, f64, P)> {
+    let to = |arm: &Arm| arm.deck.map_or(arm.to, |deck| deck.to);
+    let (a, b) = (to(arm), to(other));
+    let sine = a[0] * b[1] - a[1] * b[0];
+    let angle = sine.atan2(a[0] * b[0] + a[1] * b[1]);
+    if !(NARROW..=STRAIGHT).contains(&angle) {
+        return None;
+    }
+    let edge = |arm: &Arm, side: usize| {
+        let w = if side == 1 { arm.half } else { -arm.half };
+        let own = [middle[0] - arm.to[1] * w, middle[1] + arm.to[0] * w];
+        arm.deck.map_or(own, |deck| deck.corners[side])
+    };
+    // from the corner of a deck back to where the two edges meet, or from the point of an arm on
+    let (p, q) = (edge(arm, 1), edge(other, 0));
+    let gap = [q[0] - p[0], q[1] - p[1]];
+    let s = (gap[0] * b[1] - gap[1] * b[0]) / sine;
+    let t = (gap[0] * a[1] - gap[1] * a[0]) / sine;
+    let wanted = CORNER_M[2].min(CORNER_M[0].max(CORNER_M[1] * arm.half.min(other.half) + 1.5));
+    let reach = wanted / (angle / 2.).tan();
+    let [on, onto] = [(arm, s), (other, t)].map(|(own, at)| {
+        if own.deck.is_some() {
+            -at
+        } else {
+            reach.min(own.way - at).min(FARTHEST_M - at)
+        }
+    });
+    let bend = [0, 1].map(|k| p[k] + s * a[k] - middle[k]);
+    (on >= 0.2 && onto >= 0.2).then_some((s + on, t + onto, bend))
 }
 
 /// The surfaces of the junctions of a map as the plain look has them.

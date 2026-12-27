@@ -212,6 +212,7 @@ fn main(ways: &[Way]) -> ([usize; 2], usize) {
         }
     }
     let widest = ways.iter().fold(1e-6, |most, way| way.half.max(most));
+    let lies = ways.iter().all(|way| way.mode == Mode::Ground);
     let mut best = f64::NEG_INFINITY;
     let mut found = None;
     for (i, &a) in turns.iter().enumerate() {
@@ -229,7 +230,12 @@ fn main(ways: &[Way]) -> ([usize; 2], usize) {
             // one; a raised line that has no vertex here cannot be cut, and what is steep goes on
             // into what is level: stairs begin at the edge of a landing, they do not go on over it
             // into one another; nor are two narrow ones chosen before the widest, which would be cut
-            // to a point along them
+            // to a point along them; two that turn sharply go on into one another only where all else is
+            // of a lower class, as a street goes round a corner at which a lane leaves it
+            let least = p.rank.min(q.rank);
+            let lower = |(i, way): (usize, &Way)| i == a || i == b || way.rank < least;
+            let corner =
+                !on && straight < -STRAIGHT && !(lies && ways.iter().enumerate().all(lower));
             let steep = |way: &Way| f64::from(u8::from(way.climbs > STEEP));
             let steep = if n > 2 && !on {
                 steep(p) + steep(q)
@@ -242,11 +248,7 @@ fn main(ways: &[Way]) -> ([usize; 2], usize) {
                 + 4. * straight
                 + 2. * p.half.min(q.half) / p.half.max(q.half).max(1e-6)
                 + if on { 6. } else { 0. }
-                - if !on && straight < -STRAIGHT {
-                    1000.
-                } else {
-                    0.
-                }
+                - if corner { 1000. } else { 0. }
                 + if raised { 5000. } else { 0. }
                 - 2000. * steep;
             if score > best {

@@ -8,6 +8,7 @@
 import * as THREE from './vendor/three/three.module.js'
 import { freeWhenSent } from './free.js'
 import { TRIAL, WHOLE, atMost, giveMap, takeMap, toTexels, volumeOf, wholeOf } from './lighting.js'
+import { LANE_M, NO_LANE } from './lanes.js'
 import { WAY } from './natural.js'
 import { FLOW_GLSL } from './water-flow.js'
 import { LOWEST_M, autoSnowLine } from './snow-line.js'
@@ -153,6 +154,9 @@ varying vec3 vTint;
 varying float vSide; // across the ribbon, -1 to 1: the parity of a vertex's number
 varying float vMark; // natural.js MARKS, from the low bits of the colour
 #endif
+#ifdef LANES
+flat varying vec2 vLane; // from one dash to the next where the way along the ribbon is 0, and whether it has lines (lanes.js)
+#endif
 #ifdef LAND
 varying vec2 vAlong; // the way a land use area lies (natural.js landTurn)
 #endif
@@ -172,6 +176,10 @@ void main() {
   #ifdef MARKED
   vSide = float(gl_VertexID & 1) * 2. - 1.;
   vMark = mod(floor(color.b * 255. + .5), 4.);
+  #endif
+  #ifdef LANES
+  // counted from the corner that says how the ribbon goes (thin.js)
+  vLane = vec2(laneCode() / ${NO_LANE.toFixed(1)} - dot(vWorld.xz, vRibbon.yz) / ${LANE_M.period.toFixed(1)}, step(laneCode(), ${(NO_LANE - 0.5).toFixed(1)}));
   #endif
   #ifdef LAND
   vec2 low = mod(floor(color.rg * 255. + .5), 4.);
@@ -482,6 +490,9 @@ void main() {
 // What is painted or laid on a ribbon, worked out in metres from its centre line, every
 // line as the exact share of the pixel it covers: far off they melt into the road.
 const marks = `
+#ifdef LANES
+flat varying vec2 vLane;
+#endif
 #ifdef MARKED
 varying float vSide;
 varying float vMark;
@@ -526,9 +537,21 @@ vec3 laid(vec3 tint, float grit) {
   }
   // the kerb's shade, and on larger roads the lines
   tint *= 1. + .16 * band(x, half_, .4, w);
-  if (vMark > .5) {
+  // none on a road of one lane
+  #ifdef THIN
+  bool lined = vMark > .5 && vRibbon.x > ${(LANE_M.two / 2).toFixed(2)};
+  #else
+  bool lined = vMark > .5;
+  #endif
+  #ifdef LANES
+  if (lined && vLane.y > .5) {
+    // dashes, counted from the middle between two openings
+    float along = dot(vWorld.xz, way) / ${LANE_M.period.toFixed(1)} + vLane.x;
+  #else
+  if (lined) {
     // dashes, along the ribbon's own direction
     float along = dot(mod(vWorld.xz + uOrigin, 128.), way) / 10.;
+  #endif
     float long_ = max(length(vec2(dot(vec2(dx.x, dz.x), way), dot(vec2(dx.y, dz.y), way))) / 10., .01);
     float dash = mix(clamp((.26 - abs(fract(along) - .5)) / long_ + .5, 0., 1.), .52, smoothstep(.2, .6, long_));
     // a wide road is parted by a whole line and its lanes by dashes, a narrow one by dashes; asked
@@ -1190,7 +1213,7 @@ export class NaturalLook {
   /** Roads and what is laid flat; `marked`: ribbons of segments.js, with lines and rails. */
   road (site, pulled = false, marked = false, options = {}) {
     return this.make(site, 'road', {
-      vertexShader: flatVertex, fragmentShader: roadFragment, defines: { ...(pulled ? { PULLED: 1 } : {}), ...(marked ? { MARKED: 1 } : {}), ...(site.high ? { HIGH: 1 } : {}) }, vertexColors: true, depthWrite: false, side: THREE.DoubleSide, ...options
+      vertexShader: flatVertex, fragmentShader: roadFragment, defines: { ...(pulled ? { PULLED: 1 } : {}), ...(marked ? { MARKED: 1, LANES: 1 } : {}), ...(site.high ? { HIGH: 1 } : {}) }, vertexColors: true, depthWrite: false, side: THREE.DoubleSide, ...options
     })
   }
 

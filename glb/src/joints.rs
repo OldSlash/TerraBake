@@ -10,14 +10,14 @@
 //! arithmetic: a decision at a limit falls as it does there.
 use crate::{
     drape::Ground,
-    goes_on::{BROKEN, NONE, NOTCH_M, Out, heading, onward},
+    goes_on::{BROKEN, HAIRPIN, NONE, NOTCH_M, Out, heading, onward},
     judge::{Judged, Laying, judge},
     meets::{Does, Member, Points},
     net::{Mode, Net, P, State, between, half_width, hypot, midway},
     rules,
 };
 use std::{collections::HashMap, rc::Rc};
-use way::{Quad, Way, miter, vertex};
+use way::{Quad, Way, miter, round_end, vertex};
 
 mod cuts;
 pub(crate) mod way;
@@ -28,8 +28,8 @@ const SEEN_M: f64 = 0.15;
 const CLIMB: f64 = 0.04;
 /// And at once, where it leaves the edge of the other.
 const RISE_M: f64 = 0.3;
-/// Two ends between which a turn opens no wider gap at their edges need no cut.
-const EVEN_M: f64 = 0.01;
+/// Two ends between which a turn opens no wider gap at their edges need no cut: a centimetre shows.
+const EVEN_M: f64 = 0.001;
 /// So far a strip on the ground reaches in under the one it ends on.
 const UNDER_M: f64 = 0.5;
 /// Metres in which a wider way comes down by one metre on either side, and the most it takes: farther
@@ -62,6 +62,14 @@ const FAR_DECK_M: f64 = 160.;
 const SLANT: f64 = 1.1;
 /// From a slanted end to the first cross-section that is square to the way.
 const GUARD_M: f64 = 0.3;
+/// And from the inner corner of an end that goes round a turn, which has the height of the middle of the
+/// turn: on a slope a cross-section right beside it would stand like a wall.
+const ROUND_GUARD_M: f64 = 2.5;
+/// Where the outer corner of a turn would stand out beyond half the width of a strip by more, the strip goes
+/// round it.
+const ROUND_M: f64 = 0.5;
+/// The least sine between a street and the road it meets, by which the way under that is reckoned.
+const HOLD_SINE: f64 = 0.35;
 /// The parts of an end that are looked at between its corners.
 const PARTS: [f64; 4] = [0.1, 0.25, 0.5, 0.75];
 
@@ -85,6 +93,22 @@ fn dot(a: P, b: P) -> f64 {
 /// More than 0 where `b` turns to the left of `a`.
 fn cross(a: P, b: P) -> f64 {
     a[0] * b[1] - a[1] * b[0]
+}
+
+/// Whether a strip goes round a turn whose miter is `scale` half widths long.
+pub(crate) fn is_round(scale: f64, half: f64) -> bool {
+    half * (scale - 1.) > ROUND_M
+}
+
+/// Whether two ends on the ground that go on into one another from the direction `p` to `q` go round the
+/// turn, as wide as the wider one; `halves`: half the width of either in the looks.
+fn goes_round(p: P, q: P, halves: &[P]) -> bool {
+    let cosine = dot(p, q);
+    let scale = 1. / f64::midpoint(1., cosine).max(1e-6).sqrt();
+    cosine < std::f64::consts::FRAC_1_SQRT_2
+        && cosine > -HAIRPIN
+        && halves.iter().any(|[a, b]| is_round(scale, a.max(*b)))
+        && halves.iter().all(|[a, b]| (a - b).abs() <= DROP_M)
 }
 
 /// The two corners `w` metres from a place along `m`.
@@ -162,6 +186,8 @@ pub struct Corners {
     pub at: [P; 2],
     /// Those of the way's own width where it begins as wide as the one before.
     pub own: Option<[P; 2]>,
+    /// Those of the second cross-section in the same place where it goes round a sharp turn.
+    pub turn: Option<[P; 2]>,
     /// Those of the narrow way that goes on from a wide deck.
     pub narrow: Option<[P; 2]>,
     /// How far along the line the corners of an end cut by others lie, and its edges leave them.
@@ -207,8 +233,9 @@ pub struct Cut {
     pub slant: bool,
     /// The heights of a deck's end, with its base.
     pub heights: Option<[f64; 2]>,
-    /// The place whose ground the end of a strip takes.
+    /// The place whose ground the end of a strip takes, and those of its two corners.
     pub rest: Option<P>,
+    pub sides: Option<[P; 2]>,
     /// What lies under the way it meets.
     pub cover: Option<Cover>,
     /// It ends over the other as if alone.
@@ -502,6 +529,57 @@ fn across(arm: &Arm, by: &Arm, side: f64, wide: f64) -> Option<(f64, f64, f64)> 
     Some((s, u, sine.abs()))
 }
 
+/// An end that goes round a turn at a place, where the direction `p` turns into its own `q`; `pairs`: half its own
+/// width and that of the other end in the looks; `room`: how much of so long a way it may take to come to its
+/// own width.
+fn rounded(at: P, p: P, q: P, pairs: &[P], room: impl Fn(f64) -> f64) -> Option<Cut> {
+    let m = miter(p, q);
+    let most = pairs.iter().flatten().fold(0f64, |a, b| a.max(*b));
+    let lean = most * (m[0] * m[0] + m[1] * m[1] - 1.).max(0.).sqrt();
+    let more = pairs.iter().map(|[own, other]| other - own);
+    let more = more.fold(f64::NEG_INFINITY, f64::max);
+    let down = if more > LEAST_M { taper(more) } else { 0. };
+    let clear = room(lean + down.max(ROUND_GUARD_M));
+    if clear < lean + GUARD_M - LEAST_M {
+        return None;
+    }
+    let looks = pairs.iter().map(|[own, other]| {
+        let (corners, beside) = round_end(at, p, q, own.max(*other));
+        Corners {
+            at: corners,
+            turn: Some(beside),
+            ..Corners::default()
+        }
+    });
+    Some(Cut {
+        looks: looks.collect(),
+        of: (0..pairs.len()).collect(),
+        clear,
+        guard: true,
+        slant: true,
+        ..Cut::default()
+    })
+}
+
+/// An end on the ground where the stretch before is as wide or narrower: along the line that halves the turn,
+/// as the other one has it, or a slit opens on its outer side; none where it hardly turns.
+fn seam(at: P, p: P, q: P, pairs: &[P]) -> Option<Cut> {
+    let most = pairs.iter().fold(0f64, |most, [own, _]| most.max(*own));
+    if most * cross(p, q).abs() < EVEN_M {
+        return None;
+    }
+    let m = miter(p, q);
+    let looks = pairs.iter().map(|[own, _]| Corners {
+        at: corners(at, m, *own),
+        ..Corners::default()
+    });
+    Some(Cut {
+        looks: looks.collect(),
+        of: (0..pairs.len()).collect(),
+        ..Cut::default()
+    })
+}
+
 impl<'a> Joints<'a> {
     pub fn new(
         net: &'a Net,
@@ -575,9 +653,41 @@ impl<'a> Joints<'a> {
         self.ends.get(&(2 * m + usize::from(back))).cloned()
     }
 
+    /// Of an end that begins square under the ways that go on, on terrain: the places on these that its two
+    /// corners lie by, as those of a cut end, and how far along it these reach; none of one that goes on
+    /// itself.
+    pub fn leans_on(&self, v: usize, back: bool) -> Option<([P; 2], f64)> {
+        let m = self.member_at(v)?;
+        let out = 2 * m + usize::from(back);
+        let group = self.group(self.point_of(m))?;
+        let main = group.mains();
+        let arm = group.arms.iter().find(|arm| arm.out == out)?;
+        let first = main.first()?;
+        let ground = |arm: &&Arm| arm.mode == Mode::Ground;
+        if !arm.ends || !ground(&arm) || !main.iter().all(ground) {
+            return None;
+        }
+        if main.iter().any(|by| by.out == out) {
+            return None;
+        }
+        let stated = |arm: &Arm| Look::Stated.half(self.net, arm.line, arm.edge);
+        let w = stated(arm);
+        let sides = [w, -w].map(|side| {
+            let off = [-side * arm.to[1], side * arm.to[0]];
+            let on = main.iter().find(|by| dot(off, by.to) > 0.);
+            on.map_or(arm.from, |by| {
+                let s = dot(off, by.to).min(by.long);
+                [0, 1].map(|k| arm.from[k] + s * by.to[k])
+            })
+        });
+        let sine = cross(arm.to, first.to).abs().max(HOLD_SINE);
+        Some((sides, (stated(first) / sine).min(FLARE_M)))
+    }
+
     /// The end of a stretch at a vertex of its own line, `back` as one goes from there into it, where the
-    /// stretch before is wider: it begins as wide, within `room` metres. None where it is not.
-    pub fn inner(&self, line: usize, v: usize, back: bool, room: f64) -> Option<Cut> {
+    /// stretch before is wider: it begins as wide, within `room` metres. None where it is not. `raised`: of a
+    /// deck.
+    pub fn inner(&self, line: usize, v: usize, back: bool, room: f64, raised: bool) -> Option<Cut> {
         let net = self.net;
         // where a deck begins a parapet does, which would stand slanted there, a stub that nothing goes
         // on from
@@ -598,8 +708,30 @@ impl<'a> Joints<'a> {
             .iter()
             .map(|[w, other]| other - w)
             .fold(f64::NEG_INFINITY, f64::max);
-        if more <= LEAST_M || more > DROP_M || self.turns(v) {
-            return None;
+        let mut at = [v - 1, v, v + 1].map(|v| net.places[v]);
+        if back {
+            at.reverse();
+        }
+        let [a, b, c] = at;
+        let way = |a: P, b: P| {
+            let way = [b[0] - a[0], b[1] - a[1]];
+            let long = match hypot(way[0], way[1]) {
+                0. => 1.,
+                long => long,
+            };
+            way.map(|v| v / long)
+        };
+        let (p, q) = (way(a, b), way(b, c));
+        if self.turns(v) {
+            // on the ground both go round the turn as wide as the wider one
+            if raised || more.abs() > DROP_M || !goes_round(p, q, &pairs) {
+                return None;
+            }
+            let room = |long: f64| self.straight(line, v, back, long.min(room));
+            return rounded(b, p, q, &pairs, room);
+        }
+        if more <= LEAST_M || more > DROP_M {
+            return if raised { None } else { seam(b, p, q, &pairs) };
         }
         let beside = self.beside(line, v, back);
         if beside == [true; 2] {
@@ -616,20 +748,7 @@ impl<'a> Joints<'a> {
             return None;
         }
         let ends = pairs.iter().map(|[own, other]| {
-            let mut at = [v - 1, v, v + 1].map(|v| net.places[v]);
-            if back {
-                at.reverse();
-            }
-            let [a, b, c] = at;
-            let way = |a: P, b: P| {
-                let way = [b[0] - a[0], b[1] - a[1]];
-                let long = match hypot(way[0], way[1]) {
-                    0. => 1.,
-                    long => long,
-                };
-                way.map(|v| v / long)
-            };
-            let m = miter(way(a, b), way(b, c));
+            let m = miter(p, q);
             let (wide, own) = (corners(b, m, own.max(*other)), corners(b, m, *own));
             Corners {
                 at: [0, 1].map(|k| if beside[k] { own[k] } else { wide[k] }),

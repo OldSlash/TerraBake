@@ -20,6 +20,28 @@ pub(crate) fn miter(a: P, b: P) -> P {
     [x * scale, y * scale]
 }
 
+/// How a strip leaves a sharp turn at a place, where the direction `p` turns into `q`: its corners on the line that
+/// halves the turn, and those beside it, as one goes on. The inner corner is that of the miter, the outer
+/// ones lie on a circle.
+pub(crate) fn round_end(at: P, p: P, q: P, half: f64) -> ([P; 2], [P; 2]) {
+    let left = p[0] * q[1] - p[1] * q[0] > 0.; // it turns to the left, where the inner corner is then
+    let m = [-(p[1] + q[1]), p[0] + q[0]];
+    let long = match hypot(m[0], m[1]) {
+        0. => 1.,
+        long => long,
+    };
+    let scale = (long / (m[1] * p[0] - m[0] * p[1]).max(1e-6)).min(rules::MITER_LIMIT);
+    let w = if left { half } else { -half };
+    let inner = [0, 1].map(|k| at[k] + w * scale * m[k] / long);
+    let outer = [0, 1].map(|k| at[k] - w * m[k] / long);
+    let beside = [at[0] + w * q[1], at[1] - w * q[0]];
+    if left {
+        ([inner, outer], [inner, beside])
+    } else {
+        ([outer, inner], [beside, inner])
+    }
+}
+
 /// A place of a way.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Station {

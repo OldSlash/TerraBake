@@ -30,6 +30,14 @@ fn ours() -> Map<String, Value> {
             rules::LEVEL_FACE_M
         ]),
     );
+    put(
+        "mouths: lean, lean for, steep",
+        json!([
+            rules::LEVEL_LEAN_M,
+            rules::LEVEL_LEAN_FOR,
+            rules::LEVEL_STEEP
+        ]),
+    );
     use rules::{house, shape};
     put(
         "the shaped ground",

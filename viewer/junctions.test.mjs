@@ -87,6 +87,71 @@ test('at a fork the surface is short, so that the lines of the road go on', () =
   assert.ok(Math.max(...other.arms.map(arm => arm.ends[0])) > 12)
 })
 
+test('the needle of ground where a street leaves another at a narrow angle is paved as far as it is narrow', () => {
+  // both 10 m wide and 8 degrees apart: their edges part after some 70 m less a little, and bend away from there
+  const lines = [{ points: [[-60, 0], [0, 0], [120, 0]], code: PRIMARY }, { points: [[0, 0], [30, 10], [90, 16]] }]
+  const [surface] = surfacesOf(lines)
+  assert.equal(surface.noses.length, 1)
+  const [nose] = surface.noses
+  assert.equal(nose.points.length, looks.length)
+  // place by place the two edges lie farther from one another, and no farther than the limit
+  const across = Array.from({ length: nose.points[0].length / 4 }, (_, i) => Math.hypot(nose.points[0][4 * i] - nose.points[0][4 * i + 2], nose.points[0][4 * i + 1] - nose.points[0][4 * i + 3]))
+  across.forEach((wide, i) => assert.ok(wide <= 1.8 && (!i || wide > across[i - 1] - 1e-6), `${across}`))
+  assert.ok(across.at(-1) > 1)
+  // it begins on the edge of the road and lies between the two streets
+  for (let i = 0; i < nose.points[0].length; i += 4) assert.ok(Math.abs(nose.points[0][i + 1] - 4.95) < 0.1, `${nose.points[0]}`)
+  // the look with narrower roads has as many places, on its own edges
+  assert.equal(nose.points[2].length, nose.points[0].length)
+  assert.ok(Math.abs(nose.points[2][1] - 2.95) < 0.1)
+  // laid in the buffer no triangle has both sides of a ribbon
+  const buffer = newBuffer()
+  buffer.asides = new Grow(Int16Array)
+  laySurface(buffer, surface, 3, 0, v => Math.round(256 * v))
+  const { index } = buffer
+  for (let t = 0; t < index.length; t += 3) assert.equal(new Set([0, 1, 2].map(k => index.list[t + k] % 2)).size, 1)
+  // on terrain it lies there too, but not between two streets with a wall between them
+  const laid = climb => {
+    const own = newBuffer()
+    own.asides = new Grow(Int16Array)
+    own.pulls = new Grow(Float32Array)
+    const heightAt = (x, y) => (y > 5 ? climb * (y - 5) : 0)
+    laySurface(own, surface, 3, 0, v => Math.round(256 * v), { surfaceAt: heightAt, groundAt: heightAt, margin: 0.3, face: 0.5 })
+    return own.cls.length
+  }
+  assert.equal(laid(0), buffer.cls.length)
+  assert.equal(laid(0.5), buffer.cls.length - 8)
+})
+
+test('two carriageways that run on side by side keep the strip between them, and so does a corner that is round', () => {
+  // they part to a strip of 1 m and stay so for as far as one looks
+  const beside = [{ points: [[-60, 0], [0, 0], [200, 0]], code: PRIMARY }, { points: [[0, 0], [30, 11], [200, 11]] }]
+  assert.equal(surfacesOf(beside)[0].noses.length, 0)
+  // a corner of more than 30 degrees has its curve
+  assert.equal(surfacesOf([{ points: [[-60, 0], [0, 0], [60, 0]], code: PRIMARY }, { points: [[0, 0], way(60)] }])[0].noses.length, 0)
+})
+
+test('an arm that runs into a bridge has a surface up to the corners of the deck, one whose bridge begins farther on has not', () => {
+  const BRIDGE = 1
+  const at = bridge => surfacesOf([{ points: [[-60, 0], [0, 0]], code: PRIMARY }, { points: [[0, -60], [0, 0], [0, 60]], code: PRIMARY }, { points: [[0, 0], [bridge, 0], [bridge + 80, 0]], code: PRIMARY, spans: [BRIDGE, 0, 1, 2] }])[0]
+  const near = at(12)
+  const arm = near.arms.findIndex(arm => arm.x > 5)
+  assert.equal(near.arms[arm].ends[0], 12)
+  const ring = roundOf(near)
+  for (const y of [-5, 5]) assert.ok(ring.some(p => Math.hypot(p[0] - 12, p[1] - y) < 1e-6), `${ring}`)
+  sound(near)
+  const far = at(40)
+  assert.ok(Math.max(...far.arms.map(arm => arm.ends[0])) < 15)
+})
+
+test('the corner beside a bridge that turns off is that of the deck', () => {
+  const BRIDGE = 1
+  // the way to the bridge goes on to the north-east and turns to the east on it
+  const [surface] = surfacesOf([{ points: [[0, -60], [0, 0], [-60, 0]], code: PRIMARY }, { points: [[0, 0], [8, 8], [90, 8]], code: PRIMARY, spans: [BRIDGE, 0, 1, 2] }, { points: [[0, 0], [0, 60]], code: PRIMARY }])
+  const ring = roundOf(surface)
+  // its outer corner, on the north, lies square to it
+  assert.ok(ring.some(p => Math.hypot(p[0] - 8, p[1] - 13) < 1e-6) !== ring.some(p => Math.hypot(p[0] - 8, p[1] - 3) < 1e-6), `${ring}`)
+})
+
 test('two junctions near one another meet, two far apart do not', () => {
   const pair = apart => {
     const counts = {}

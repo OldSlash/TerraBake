@@ -1153,7 +1153,7 @@ export function rehearse (found, params, look, flow, light = false, packs = ligh
     'model/roofs': () => ({ corners: Uint32Array.of(0, 1, 2), rises: new Uint16Array(12), edges: Uint32Array.of(1, 0), ...selectRoofs(Uint32Array.of(0, 1, 2), place) }),
     'model/crowns': () => ({ trees: new Float32Array(4), cells: [] }),
     'model/tracks': () => ({ ...ribbons, bodies: flatPiece({ cls: new Uint8Array(1) }), flat: flatPiece({ ...pull, cls: new Uint8Array(1) }) }),
-    'city/segments': () => beside(flatPiece({ ...pull, cls: new Uint8Array(1), asides: new Int16Array(12), paint: 'ribbon' })),
+    'city/segments': () => beside(flatPiece({ ...pull, cls: new Uint8Array(1), asides: new Int16Array(12), paint: 'lanes' })),
     'city/walls': () => withBesides(flatPiece({ paint: 'standing' })),
     'city/structures': () => ({ counts: {}, lines: withBesides(flatPiece({ paint: 'standing' })), towers: flatPiece({ paint: 'standing' }) }),
     'plain/trees': () => ({ count: 1, places: Float32Array.of(0, 0, 0, 1), prepared: null })

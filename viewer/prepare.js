@@ -1061,6 +1061,7 @@ export function planSteps (task) {
       only: 'lying',
       kind: roadKind,
       faceKind: FACE_KIND,
+      lined: natural.hasLanes,
       widths: widthsOf({ natural: natural.ribbonLook(false).half, model: style => model.modelRoadWidth(style, mountain), ...(!surface && { layer, unit }) })
     })
     joints.letGo()
@@ -1074,7 +1075,7 @@ export function planSteps (task) {
     })
     add('city/segments' + level, [...parts, ground.surface], get => {
       const all = parts.map(get)
-      return all[0] ? ofRibbons(get, dressed({ ...joinRibbons(all, 'ribbons', terrain, 'beside'), paint: 'ribbon' }, true, terrain && get('surface').blocks)) : null
+      return all[0] ? ofRibbons(get, dressed({ ...joinRibbons(all, 'ribbons', terrain, 'beside'), paint: 'lanes' }, true, terrain && get('surface').blocks)) : null
     }, { cost: 100 })
   }
   for (const level of has('segments') ? levels : []) {

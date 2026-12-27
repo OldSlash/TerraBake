@@ -22,6 +22,7 @@ import { free } from './free.js'
 import { Buckets, Grow } from './grow.js'
 import { GroundCuts, alongLine, shifted, stationsOf } from './joints.js'
 import { junctionPlan, junctionsOf, laySurface, rampStarts } from './junctions.js'
+import { Lanes, NO_LANE, laneAt, runsOf } from './lanes.js'
 import { PIER_ALONG, placeAll } from './piers.js'
 import { asideStep, edgesOf, piece, sharedRibbon, wedges } from './roads.js'
 import { ROAD_CLASSES, RAIL_CLASSES, SPAN_FIELDS } from './reader.js'
@@ -171,6 +172,36 @@ export function vertexHeights (layer, f) {
   const out = new Array(n)
   for (let v = 0; v < n; v++) out[v] = Number(zs[v]) / 10
   return out
+}
+
+/** Where the outer corner of a turn would stand out beyond half the width of a strip by more than so many metres, the strip goes
+ * round it, in a circle as wide. */
+export const ROUND_M = 0.5
+/** Whether it does, at a turn whose miter is `scale` half widths long. */
+export const isRound = (scale, half) => half * (scale - 1) > ROUND_M
+
+/**
+ * A line on the ground with each of its sharp turns there three times, for the three cross-sections with which a strip goes
+ * round it (roads.js `edgesOf`): { xs, ys, rounds }, `rounds` the numbers of the first of them; `half`: of the line as its file states it, for all the looks.
+ */
+function withRounds ({ xs, ys }, half) {
+  const rounds = []
+  let [outX, outY] = [xs, ys]
+  for (let i = 1; i + 1 < xs.length; i++) {
+    const [ax, ay, bx, by] = [xs[i] - xs[i - 1], ys[i] - ys[i - 1], xs[i + 1] - xs[i], ys[i + 1] - ys[i]]
+    // most turn too little for any width
+    const on = ax * bx + ay * by
+    if (on > 0 && Math.abs(ax * by - ay * bx) < 0.3 * on) continue
+    const long = Math.hypot(ax, ay) * Math.hypot(bx, by)
+    const scale = long && 1 / Math.sqrt(Math.max(1e-6, (1 + (ax * bx + ay * by) / long) / 2))
+    if (!isRound(scale, half)) continue
+    if (!rounds.length) [outX, outY] = [xs.slice(), ys.slice()]
+    const at = i + 2 * rounds.length
+    rounds.push(at)
+    outX.splice(at, 0, xs[i], xs[i])
+    outY.splice(at, 0, ys[i], ys[i])
+  }
+  return { xs: outX, ys: outY, rounds: rounds.length ? rounds : null }
 }
 
 const STREET_RANK = 8 // of a pedestrian street: what ranks lower is a track, a path or a flight of stairs
@@ -660,7 +691,8 @@ export function joinPacked (parts, pulled = parts.some(p => p.pulls), spent = fa
 /** The geometry of some features of a layer, to be joined with the parts before and after
  * them (`joinSegmentParts`). `options.classes`: the classes of the whole layer; `options.only`:
  * 'standing', all but the ribbons on the ground, or 'lying', these alone and for all the looks
- * (roads.js), with `widths` (`widthsOf`), `kind` (style -> a kind of paints.js) and `faceKind`. */
+ * (roads.js), with `widths` (`widthsOf`), `kind` (style -> a kind of paints.js), `faceKind` and `lined` (style ->
+ * whether a look paints lane lines on it). */
 export function segmentPart (layer, features, unit, options = {}) {
   const lying = options.only === 'lying'
   const showIndoor = Boolean(options.showIndoor)
@@ -1039,9 +1071,82 @@ export function segmentPart (layer, features, unit, options = {}) {
       xs[v - from] = layer.x[v0 + v] * unit
       ys[v - from] = layer.y[v0 + v] * unit
     }
-    return { key: keys.list[k], cls: classId.get(style.name), kind: options.kind(style), looks: options.widths({ ...here, first, from, to, end }), cuts: groundCuts(p, first, from, to, end, xs, ys), xs, ys, start: 0, end: to - from, narrow: style.rank < STREET_RANK }
+    return { key: keys.list[k], cls: classId.get(style.name), kind: options.kind(style), looks: options.widths({ ...here, first, from, to, end }), cuts: groundCuts(p, first, from, to, end, xs, ys), xs, ys, start: 0, end: to - from, narrow: style.rank < STREET_RANK, f, from, lanes: lanes && options.lined?.(style) ? { f, from, to } : null }
   }
-  const plain = lying && options.joints?.table.roles && options.joints.looks.length === 3 ? new GroundCuts(options.joints) : options.joints
+  // Where other streets come in beside a stretch on terrain, which has no wall there: as `sharedRibbon` asks for it, null where it has no
+  // junction.
+  const opensOf = ({ f, from, cuts: [start], looks: [{ half }] }, { xs, ys }) => {
+    if (!lanes || !options.level || lanes.first[f] === lanes.first[f + 1]) return null
+    let [at, gaps, mouths] = [null, null, null]
+    return (side, i, tall) => {
+      if (!at) {
+        const along = lanes.along(f)
+        gaps = lanes.gaps(f, along).filter(gap => gap[2] || gap[3])
+        mouths = lanes.mouths(f, along, half)
+        at = [along[from] + (start?.looks ? start.from ?? 0 : 0)]
+        for (let i = 1; i < xs.length; i++) at.push(at[i - 1] + Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1]))
+      }
+      const middle = (at[i - 1] + at[i]) / 2
+      return gaps.some(([a, b, left, right, point]) => middle > a && middle < b && ((side ? right : left) & (middle < point ? 1 : 2)) > 0) || mouths.some(([a, b, left, right, most]) => (side ? right : left) && middle > a && middle < b && tall < most)
+    }
+  }
+  // Where the lane lines of a stretch run (lanes.js): its line, and for each of its points how far it is from one dash to the next.
+  // What is the same all over a triangle the graphics card takes from its first or from its last corner (main.js), so both
+  // ends of a piece must tell the same: where the dashes are counted anew the line has its point twice.
+  const lanes = lying && options.lined && options.joints?.table.streets ? new Lanes(layer, unit, options.joints.table, options.joints.looks) : null
+  let drawn = null // the runs of the feature at hand
+  const withLanes = (line, { lanes: { f, from, to }, cuts: [start, end] }) => {
+    if (drawn?.f !== f) {
+      const along = lanes.along(f)
+      const gaps = lanes.gaps(f, along)
+      const long = along[along.length - 1]
+      // a street that is cut at another begins where that ends
+      const [first, last] = [gaps[0]?.[0] <= 0.05 ? gaps[0] : null, gaps.at(-1)?.[1] >= long - 0.05 ? gaps.at(-1) : null]
+      if (first && from === 0 && start?.clear) first[1] = Math.max(first[1], start.clear)
+      if (last && to === along.length - 1 && end?.clear) last[0] = Math.min(last[0], long - end.clear)
+      const list = runsOf(gaps, long)
+      // one run goes on to the next in the middle of the opening between them
+      drawn = { f, along, list, bounds: list.slice(1).map((run, i) => (list[i].to + run.from) / 2) }
+    }
+    const { along, list, bounds } = drawn
+    if (!list.length) return { line, codes: null }
+    const { xs, ys } = line
+    // the places of its points along the road, and more points where one run goes on to the next inside an edge
+    const at = [along[from] + (start?.looks ? start.from ?? 0 : 0)]
+    for (let i = 1; i < xs.length; i++) at.push(at[i - 1] + Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1]))
+    const points = []
+    let n = 0
+    for (let i = 0; i < at.length; i++) {
+      while (n < bounds.length && i && bounds[n] < at[i] - 0.3) {
+        // the piece beside an end that begins wider is one, as on terrain (drape.js `levelLine`)
+        const whole = (i === 1 && start?.guard) || (i === at.length - 1 && end?.guard)
+        if (bounds[n] > at[i - 1] + 0.3 && !whole) points.push([i - 1, (bounds[n] - at[i - 1]) / (at[i] - at[i - 1]), bounds[n]])
+        n++
+      }
+      points.push([i, 0, at[i]])
+    }
+    // the run of every piece, none of one that lies in an opening
+    const pieces = points.slice(1).map(([,, b], i) => {
+      const a = points[i][2]
+      const run = list[bounds.filter(at => at < (a + b) / 2).length]
+      return run.middle === null || Math.min(b, run.to) - Math.max(a, run.from) < 0.3 ? null : run
+    })
+    const codes = []
+    const made = { ...line, turns: null, vertexAt: [], doubled: true }
+    const keys = ['xs', 'ys', 'hs', 'pulls', 'left', 'right'].filter(key => line[key])
+    for (const key of keys) made[key] = []
+    const own = new Set(line.vertexAt)
+    points.forEach(([k, t, place], i) => {
+      if (!t && own.has(k)) made.vertexAt.push(codes.length)
+      const runs = i && i < pieces.length && pieces[i - 1] !== pieces[i] ? [pieces[i - 1], pieces[i]] : [pieces[Math.max(0, i - 1)]]
+      for (const run of runs) {
+        for (const key of keys) made[key].push(t ? key === 'pulls' ? Math.max(line[key][k], line[key][k + 1]) : line[key][k] + t * (line[key][k + 1] - line[key][k]) : line[key][k])
+        codes.push(run ? Math.round(laneAt(place, run.middle) * NO_LANE) % NO_LANE : NO_LANE)
+      }
+    })
+    return { line: codes.length === xs.length ? line : made, codes }
+  }
+  const plain = lying && options.joints?.table.roles && options.joints.looks.length === 3 ? new GroundCuts(options.joints, Boolean(options.level)) : options.joints
   // how such a stretch is cut at its two ends (as `cutsOf`)
   const groundCuts = (p, first, from, to, end, xs, ys) => {
     const { joints } = options
@@ -1081,15 +1186,19 @@ export function segmentPart (layer, features, unit, options = {}) {
     if (options.level || lying) {
       const whole = g.start === 0 && g.end === g.xs.length - 1
       const given = whole ? [g.xs, g.ys] : [g.xs.slice(g.start, g.end + 1), g.ys.slice(g.start, g.end + 1)]
-      const { xs, ys, looks, rests } = cutLine(...given, lying ? g.looks : [{ half: g.half }], g.cuts, lying ? 0 : look)
+      const { looks, rests, ...cut } = cutLine(...given, lying ? g.looks : [{ half: g.half }], g.cuts, lying ? 0 : look)
+      const { xs, ys, rounds } = withRounds(cut, looks.at(-1).half)
       if (lying) {
-        const line = options.level ? options.level.line(xs, ys, Math.max(...looks.map(look => look.half)), rests) : { xs, ys, vertexAt: xs.map((_, i) => i) }
-        counts.faces = (counts.faces || 0) + sharedRibbon(buffer, line, looks, g.kind, options.faceKind, g.cls, options.level, g.narrow)
+        const laid = options.level ? options.level.line(xs, ys, Math.max(...looks.map(look => look.half)), rests) : { xs, ys, vertexAt: xs.map((_, i) => i) }
+        laid.rounds = rounds
+        const { line, codes } = g.lanes ? withLanes(laid, g) : { line: laid, codes: null }
+        counts.faces = (counts.faces || 0) + sharedRibbon(buffer, line, looks, g.kind, options.faceKind, g.cls, options.level, g.narrow, codes, opensOf(g, line))
         run.vertices[1] = buffer.next
         run.triangles[1] = buffer.cls.length
         continue
       }
       const line = options.level.line(xs, ys, g.half, rests)
+      line.rounds = rounds
       counts.faces = (counts.faces || 0) + levelRibbon(level, line, looks[0], g.colour, g.cls, options.level)
     } else strip(ground, g.points(), g.colour, g.cls, () => 0)
     run.vertices[1] = buffer.next
@@ -1121,14 +1230,20 @@ function piecesOf (parts) {
   return out
 }
 
+// What drape.js is told of the ground beside an end.
+const besideOf = ({ guard, round, looks: [{ l, r }] }) => ({ whole: guard, corners: round ? [l, r] : null })
+
 // A line on the ground with its ends cut (joints.js): { xs, ys, looks, rests }, the looks of roads.js with
 // the corners of their ends, and the places whose ground these take.
 function cutLine (xs, ys, looks, [start, end], first) {
+  // an end that is not cut may lean all the same
+  const leans = (cut, order) => cut?.rests && { at: cut.rest, whole: cut.guard, sides: order.map(k => cut.rests[k]), hold: cut.hold ?? 0 }
+  const lean = [leans(start, [0, 1]), leans(end, [1, 0])]
   start = start?.looks ? start : null
   end = end?.looks ? end : null
-  if (!start && !end) return { xs, ys, looks, rests: null }
+  if (!start && !end) return { xs, ys, looks, rests: lean[0] || lean[1] ? lean : null }
   const n = xs.length - 1
-  const rests = start?.rest || start?.guard || end?.rest || end?.guard ? [start && { at: start.rest, whole: start.guard }, end && { at: end.rest, whole: end.guard }] : null
+  const rests = lean[0] || lean[1] || start?.guard || end?.guard ? [lean[0] ?? (start && besideOf(start)), lean[1] ?? (end && besideOf(end))] : null
   const far = Math.hypot(xs[1] - xs[0], ys[1] - ys[0])
   const near = Math.hypot(xs[n] - xs[n - 1], ys[n] - ys[n - 1])
   let shifts = shift => shift
@@ -1156,6 +1271,15 @@ function cutLine (xs, ys, looks, [start, end], first) {
     xs = ends(xs)
     ys = ends(ys)
   }
+  // an end that goes round a turn has a second cross-section in the same place
+  if (start?.round) {
+    xs = [xs[0], ...xs]
+    ys = [ys[0], ...ys]
+  }
+  if (end?.round) {
+    xs = [...xs, xs.at(-1)]
+    ys = [...ys, ys.at(-1)]
+  }
   const out = []
   for (let k = 0; k < looks.length; k++) {
     // the looks that were one line stay one where their ends are the same
@@ -1168,7 +1292,7 @@ function cutLine (xs, ys, looks, [start, end], first) {
     }
     const { half, shift, before, after } = looks[k]
     // the end as one looks along the line
-    out.push({ half, shift: shift && shifts(shift), before, after, start: s, end: e && { l: e.r, r: e.l, slant: end.slant, nl: e.nr, nr: e.nl } })
+    out.push({ half, shift: shift && shifts(shift), before, after, start: s, end: e && { l: e.r, r: e.l, slant: end.slant, nl: e.nr, nr: e.nl, ol: e.or, or: e.ol } })
   }
   return { xs, ys, looks: out, rests }
 }

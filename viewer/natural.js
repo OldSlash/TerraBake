@@ -55,6 +55,8 @@ export const NATURAL_FACE = [132, 129, 122]
 export const MARKS = { none: 0, road: 1, rail: 2, stairs: 3, plot: 3, bays: 1, slabs: 2 }
 const MARKED = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary'])
 export const marked = ([r, g, b], mark) => [r, g, (b & 252) | mark]
+/** Whether the lane lines of a road are painted. */
+export const hasLanes = ({ name, group }) => group === 'road' && MARKED.has(name)
 
 /** The options of segments.js for the look; `high`: a map of mountains. */
 export function ribbonLook (high) {

@@ -47,11 +47,16 @@ picture of the map differs, which a file cannot carry:
   stands in front of them. In a GLB the near bank hides them.
 
 Roads, walks, decks and ramps that share a point are joined as the viewer joins them, by the same rules
-([viewer-drawing.md](viewer-drawing.md#where-lines-meet)): the meeting points (`meets.rs`), who goes on
-(`goes_on.rs`), the cuts (`joints.rs`), what is given up again (`breaks.rs`, `judge.rs`) and the room that every
-road has and the lines of one bridge share (`road_room.rs`). So are the piers (`piers.rs`, with the water and the houses of
-`water.rs`), the bodies of the bridges the file calls arches, with the piers at mapped supports (`arches.rs`; as in the viewer
-only on terrain), the surfaces of the junctions (`junctions.rs`) and the walls that are the parapet of a bridge (`parapets` of `walls.rs`).
+([viewer-drawing.md](viewer-drawing.md#where-lines-meet)): the meeting points (`meets.rs`), who goes on (`goes_on.rs`),
+the cuts (`joints.rs`), what is given up again (`breaks.rs`, `judge.rs`) and the room that every road has and the lines
+of one bridge share (`road_room.rs`). So are the piers (`piers.rs`, with the water and the houses of `water.rs`), the
+bodies of the bridges the file calls arches, with the piers at mapped supports (`arches.rs`; as in the viewer only on
+terrain), the surfaces of the junctions with the paved needles between streets that part (`junctions.rs`) and the walls
+that are the parapet of a bridge (`parapets` of `walls.rs`).
+
+Turns are round and the mouths of streets on a slope lean as in the viewer (`lines.rs`). An upright face stands wherever
+a road lies higher or lower than what is beside it, so where a street comes in only for what is left of the step. Lane
+lines are paint of the natural look, which the export has not.
 
 The ground is open over a trench only where its floor lies under the drawn ground (`under_ground` of `decks.rs`): a line that is
 below its own level may run high over a bank that falls away. The viewer draws the upright faces beside roads without depth, so

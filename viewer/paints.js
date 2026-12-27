@@ -118,14 +118,16 @@ export const plainPaints = () => paintsOf(({ colour }) => colour)
 /**
  * A material that reads kinds in place of colours. `look`: 'plain', 'natural' or 'model';
  * `paints`: its table; `paint`, what the geometry says of itself: 'lying' (with the shade of the
- * slope, which the plain look draws), 'standing' or 'ribbon' (a road, as wide as the look has it);
+ * slope, which the plain look draws), 'standing', 'ribbon' (a road off the ground, as wide as the look has it) or 'lanes' (one
+ * on the ground, whose third byte says where its lane lines are, lanes.js, and no rank);
  * `beside`: its vertices know those beside them (thin.js); `grid`: that of vertices that are packed
  * (roads.js `packSpots`), or null.
  */
 export function painted (material, look, paints, paint, beside = false, grid = null) {
   const before = material.onBeforeCompile
   const key = material.customProgramCacheKey
-  const ribbon = paint === 'ribbon'
+  const lanes = paint === 'lanes'
+  const ribbon = lanes || paint === 'ribbon'
   const shaded = look === 'plain' && paint === 'lying'
   const bit = 1 << LOOKS.indexOf(look)
   const aside = { model: 'aside.xy', plain: 'aside.zw' }[look]
@@ -151,7 +153,7 @@ vec3 placeOf () {
   if (${isOther}) return vec3(0.);
   return ${from('')};
 }
-` : ''}
+` : ''}${lanes ? `float laneCode () { return ${code}.z; }` : ''}
 #endif
 `
   material.onBeforeCompile = (shader, renderer) => {
@@ -165,7 +167,7 @@ vec3 placeOf () {
     if (ribbon) text = text.replace('void main() {', 'void paintMain() {') + `
 void main() {
   paintMain();
-  ${inFront(`${code}.b`, DECKS.part)}
+  ${lanes ? '' : inFront(`${code}.b`, DECKS.part)}
 }
 `
     shader.vertexShader = text
@@ -174,7 +176,7 @@ void main() {
     shader.vertexShader = head + shader.vertexShader
   }
   if (beside) material.blending = THREE.CustomBlending
-  material.customProgramCacheKey = () => `${look[0]}${beside ? 'b' : ''}${grid ? 'p' : ribbon ? 'r' : shaded ? 's' : 'k'}|${key.call(material)}`
+  material.customProgramCacheKey = () => `${look[0]}${beside ? 'b' : ''}${lanes ? 'l' : ''}${grid ? 'p' : ribbon ? 'r' : shaded ? 's' : 'k'}|${key.call(material)}`
   material.userData.paint = paint
   return material
 }
