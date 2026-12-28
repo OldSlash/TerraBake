@@ -19,8 +19,10 @@ import { SetError, mergeLayers } from './tiles.js'
 import { FACE_KIND, GROUND_KIND, bodyKinds, kindOf, roadKind, toKinds } from './paints.js'
 import { FITTED, besideBodies, looksOf, packSpots, spotGrid, widthsOf } from './roads.js'
 import { Joints, STATED, whoGoesOn, withChosen, withoutBreaks } from './joints.js'
-import { withStreets } from './junctions.js'
-import { meetingPoints, tablesOfParts, withAdded, withoutAdded } from './meets.js'
+import { decksOf, withDecks, withStreets } from './junctions.js'
+import { deckFloors, floorsOf } from './deck-floor.js'
+import { deckGround } from './deck-ground.js'
+import { meetingPoints, onAdded, tablesOfParts, withAdded, withoutAdded } from './meets.js'
 import { Ground, LEVEL, FACE_COLOUR, carriedBases, cutGrid, cutToGround, levelLine, liftToGround, mergeTerrainTiles, segmentBases, terrainBorderProblem } from './drape.js'
 import { boxesOf, buildingGeometry, featuresBySquare, housesSkyline, ranksOf } from './mesh.js'
 import { gridOf, groundOf, streetGround, streetsOf, watersOf } from './shape.js'
@@ -767,7 +769,7 @@ export function planSteps (task) {
         const out = roads ? streetsOf(roads, unit) : null
         if (!task.fitted) lines.flat().map(get).forEach(repacked)
         return out
-      }, { cost: 100, once: true })
+      }, { cost: 100 })
     }
     // the grid of the whole, and what is known of it before it is shaped: whether it is high ground, and its snow
     add('terrain', [...parts, ...task.files.map((_, k) => `terrain:${k}`)], (get, context) => {
@@ -793,9 +795,9 @@ export function planSteps (task) {
     }, { cost: 60, gives: ['terrain', 'high'], once: /^terrain$/ })
     // shaped for its water and for its streets side by side, and the mesh laid through both
     const metres = origin.map(v => v * unit)
-    add('waters', ['terrain', ...needs('water_areas', 'water_lines')], get => {
+    add('waters', ['terrain', ...needs('water_areas', 'water_lines'), giver.has('streets') && 'streets'], get => {
       const layer = name => (has(name) && unpackLayer(get(`layer:${name}`))) || null
-      return watersOf(gridOf(get('terrain'), metres), layer('water_areas'), layer('water_lines'), unit)
+      return watersOf(gridOf(get('terrain'), metres), layer('water_areas'), layer('water_lines'), unit, giver.has('streets') ? get('streets').lows : null)
     }, { cost: 150, once: true })
     add('ways', ['terrain', giver.has('streets') && 'streets'], get => {
       const { heights, ...rest } = get('terrain')
@@ -862,17 +864,22 @@ export function planSteps (task) {
     const all = every(layer)
     const classes = segmentClasses(layer, all)
     if (carried) layer.carried = carriedOf(carried)
-    const table = withoutBreaks(layer, unit, withAdded(meets, layer), (await fittedLooks(layer, surface)).slice(0, 2), groundUnder(layer, surface))
+    const [looks, under] = [(await fittedLooks(layer, surface)).slice(0, 2), groundUnder(layer, surface)]
+    const table = withoutBreaks(layer, unit, withAdded(meets, layer), looks, under)
     // what each way does at a point is that of the fitted roads, which every look draws
     const out = { joints: { ...meets, roles: table.roles, square: table.square, joined: table.joined, raised: null, carried } }
     const bounds = Array.from({ length: lanes + 1 }, (_, part) => Math.floor(all.length * part / lanes)) // as `slice`
     const whole = withStreets(layer, table, unit)
+    out.joints.onDecks = decksOf(whole)
+    // the two looks that share their bridges have one floor, the plain one its own (`plain/floors`)
+    const floors = deckFloors(layer, unit, whole, looks.slice(0, 1), under.baseOf)
     if (planted) out['fitted/streets'] = { streets: whole.streets, ahead: whole.ahead }
     const tables = tablesOfParts(whole, layer, bounds)
     cuts.forEach((name, k) => {
       const [from, to] = [bounds[k], bounds[k + 1]]
       const { list, ...own } = tables[k]
       const cut = cutPacked({ ...packed, carried }, from, to, list.subarray(to - from))
+      own.floors = floorsOf(floors, layer, from, to)
       out[name] = { layer: cut, own: to - from, table: own, classes, grid: surface && cutGrid(surface, unpackLayer(cut), unit) }
     })
     freeBut([out, meets], table)
@@ -898,7 +905,7 @@ export function planSteps (task) {
       const { table, who } = get('meets')
       const layer = unpackLayer(packed)
       const surface = surfaceOf(get, { exact: true })
-      const carried = surface && carriedBases(layer, unit, surface)
+      const carried = surface && carriedBases(layer, unit, surface, onAdded(deckGround(given, unit, surface, table), given, layer))
       // what is chosen before the roads are fitted knows the walks on decks by the same ground
       const seen = surface ? { ...given, carried: withoutAdded(carriedOf(carried), given, layer) } : given
       const meets = withChosen(seen, unit, table, groundUnder(seen, surface), who)
@@ -955,17 +962,19 @@ export function planSteps (task) {
     return layer
   }
   // the k-th of n parts of a layer of roads and what it is laid by, cut already or cut here
-  const partOf = (get, source, k, n) => {
+  // (`floors`: with those of the plain look, which what stands of it is laid by)
+  const partOf = (get, source, k, n, floors = false) => {
     const held = get(source)
     if (held?.classes) return { layer: unpackLayer(held.layer), features: new Uint32Array(held.own).map((_, f) => f), table: held.table, classes: held.classes, exact: held.grid ?? true, leads: true }
     const layer = carriedOn(get, unpackLayer(held))
     if (!layer) return null
     const all = every(layer)
-    return { layer, features: slice(all, k, n), table: withAdded(get('joints'), layer), classes: segmentClasses(layer, all), exact: true }
+    const { onDecks, ...joints } = get('joints')
+    return { layer, features: slice(all, k, n), table: { ...withAdded(joints, layer), ...(floors && { floors: get('plain/floors') }) }, classes: segmentClasses(layer, all), exact: true }
   }
   // What stands of a look's roads: decks, ramps, trenches and piers. `more`: options in place of the look's.
   const standing = async (style, get, k, n, source, more = {}) => {
-    const of = partOf(get, source, k, n)
+    const of = partOf(get, source, k, n, true)
     if (!of) return null
     const { layer, features, table, classes, exact } = of
     const surface = surfaceOf(get, { exact, plain: style === 'model' })
@@ -1015,7 +1024,13 @@ export function planSteps (task) {
   if (has('segments')) {
     const n = standingParts
     // the plain look has its bridges in colours of its own, without the wider beds of the rails
-    const own = Array.from({ length: n }, (_, k) => add(`plain/standing:${k}`, ['fitted', 'joints', ground.surface, ground.heights], async get => {
+    add('plain/floors', ['fitted', 'joints', ground.surface, ground.heights], get => {
+      const layer = carriedOn(get, unpackLayer(get('fitted')))
+      if (!layer) return null
+      const { onDecks, ...joints } = get('joints')
+      return deckFloors(layer, unit, withDecks(withAdded(joints, layer), onDecks), STATED, groundUnder(layer, surfaceOf(get, { exact: true })).baseOf)
+    }, { cost: 40 })
+    const own = Array.from({ length: n }, (_, k) => add(`plain/standing:${k}`, ['fitted', 'joints', 'plain/floors', ground.surface, ground.heights], async get => {
       const own = {}
       const part = await standing('plain', get, k, n, 'fitted', own)
       own.joints?.letGo()

@@ -32,7 +32,7 @@
     "light/tiles/0_-2.city.parquet": "960b6972debb6ba06fb392c651cb3fcaaac1717817f39884151243ce623a709e",
     "light/tiles/0_-2.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
     "light/tiles/0_-2.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "light/tiles/0_0.city.parquet": "25ff0785eab70a67596f9291ddc9c612027dcaad782c76fec1223f8d5eebe8ea",
+    "light/tiles/0_0.city.parquet": "42e4efd0c1cfbac832596efc00810a725f4f58f11664af92da3bf7acac90a3be",
     "light/tiles/0_0.ids.tsv": "1444c23cfbfc103d566dbf4931a4d22b2883ae127dacfbb1f5e660a36279b02a",
     "light/tiles/0_0.sources.parquet": "eae597c4a6bafa9948aac48c0a9f8785dbe259e39087a1967f2b41f4876a6715",
     "light/tiles/0_1.city.parquet": "13a477672c851b33e6975ef737265ad74ff5c0eadb39cb8cccadd44339257c19",
@@ -68,7 +68,7 @@
             "segments": {
               "heights": {
                 "clearances short": 0,
-                "crossing vertices inserted": 1,
+                "crossing vertices inserted": 2,
                 "crossings checked": 1,
                 "decks raised": 1,
                 "nodes where a ramp did not fit": 0,
@@ -305,9 +305,9 @@
             "none": 2
           },
           "vertices_per_segment": {
-            "mean": 5.5,
-            "median": 5.5,
-            "p95": 8.649999999999999
+            "mean": 6.0,
+            "median": 6.0,
+            "p95": 8.7
           },
           "with_several_parts": 0
         },
@@ -718,9 +718,9 @@
       "sizes": {
         "bytes_per_building": null,
         "bytes_per_building_vertex": null,
-        "bytes_per_km2": 3735.0,
-        "bytes_per_line_vertex": 68.0,
-        "file_bytes": 59760,
+        "bytes_per_km2": 3735.2,
+        "bytes_per_line_vertex": 62.667,
+        "file_bytes": 59764,
         "header_bytes": 59012,
         "layers": {
           "segments": {
@@ -782,7 +782,7 @@
                 "stored": 34
               },
               "xs": {
-                "raw": 74,
+                "raw": 78,
                 "stored": 76
               },
               "y0": {
@@ -790,8 +790,8 @@
                 "stored": 34
               },
               "ys": {
-                "raw": 74,
-                "stored": 52
+                "raw": 78,
+                "stored": 56
               },
               "zs": {
                 "raw": 69,
@@ -799,15 +799,15 @@
               }
             },
             "features": 2,
-            "raw": 675,
-            "stored": 748,
-            "vertices": 11
+            "raw": 683,
+            "stored": 752,
+            "vertices": 12
           }
         },
         "side_files_bytes": 11412,
         "tiles": {
           "count": 16,
-          "largest_bytes": 6778,
+          "largest_bytes": 6782,
           "median_bytes": 3534.0,
           "smallest_bytes": 3519,
           "without_features": 15

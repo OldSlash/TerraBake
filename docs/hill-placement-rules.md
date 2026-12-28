@@ -132,11 +132,23 @@ nine in Positano, one in a hundred in Porto, one in Boston and none in Osaka.
 **Special case, humps and pits at a bridge.** An elevation model may have kept a part of a bridge, and the street or the tracks
 beneath climb into its underside; or it has the cutting beneath a road that the map does not call a bridge, and the
 road drops into it. Within 150 m of the place where a deck begins, and beneath one, a hump or a pit is taken out when both its
-sides are steeper than 1 in 5, it is at least 1.5 m high or deep and at most 90 m wide: from one rim to the other the way goes
+sides are steeper than 1 in 5, it is at least 1.5 m high or deep and at most 160 m wide, as is that of a crossing on a wide bridge: from one rim to the other the way goes
 straight on. No street is built so, while a real crest or an underpass has longer sides. Where another way runs over the hump
-evenly it stays: a railway on its bank would else drop into the street that passes beneath, for the map has both on the
-ground there. That is 15 places in Boston, 13 in Tokyo, 17 in Osaka, one in Bangkok and none in Kamikōchi. The bridge
+evenly, at 30 degrees to it or more, it stays: a railway on its bank would else drop into the street that passes beneath, for the map has both on the
+ground there. A track beside another, whose line begins on the same hump, does not hold it. The bridge
 stays where it stands: its ends keep their height.
+
+**Special case, the bank before a bridge.** The end of a bridge is seldom mapped to the metre, and elevation data have no
+walls but slopes: the last metres of the street before a bridge then lie on the slope of the cut, and tied to the
+ground there the deck would hang down at that end. So a way that falls by more than 1 in 10 within the last 25 m before a
+deck, by a metre or more, and does not fall so before, goes on at the height at which it began to: the ground beneath it is
+raised as an abutment is. This holds for streets, rails and walks. Not where another street lies more than a metre lower beside it
+there, which the bank would cover; and a way that falls for longer is a slope. Beneath the last 25 m of a street before a deck the
+bank beside a water stands at the height of the street (H5 lowers it elsewhere), and the ground is drawn through the street there
+in flat country too: else the shadow of the deck would fall on the low ground and be painted across the road.
+
+**Special case, a bridge over a cut.** Where the elevation data have the cut that a bridge crosses, the bridge does not climb over it a
+second time: it lies as level as its streets, and only as much higher as the room beneath asks for where the cut is not deep enough.
 
 **Special case, a road that turns back beside itself.** In the turns of a mountain pass two stretches of one road lie nearer to
 one another than its class is wide, and the wall of the upper one would stand on the lower one. Such a road is as narrow as
@@ -163,6 +175,11 @@ at Stelvio 6.9 m for 12 m. Two stretches count when 60 m of road or more lie bet
   one farther up. If all of them lie within 2 m, the water is level as a whole. One level for a connected water is wrong: in
   Tokyo the bay and a river that rises by some 15 m are one.
 - **None lies below** the height that 5 of 100 of its points lie below, for a dock pumped dry pulls no harbour down.
+- **No water stands over a bridge** that lies as low as its road. Such a bridge runs from bank to bank, so that the water
+  is lower than both: where it would lie higher than the deck it lies 0.3 m beneath it, and with it all that is farther down.
+  Elevation models keep the trees and the islands of a garden pond and the walls of a moat, some 2 to 7 m above the water.
+  Nor does the ground beneath such a bridge stand over it.
+- **The last metres of a ramp**, up to 1.5 m high, show: the drawn ground is laid through them as through a street.
 - **The banks** lie at the level of the water for 5 m and rise to their own height over 10 m more; what an elevation
   model has kept of a bridge goes with that.
 - **Streams that are lines** lie on the ground as it is, and some climb a little. Most of their rises are culverts that pass

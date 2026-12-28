@@ -52,8 +52,9 @@ the cuts (`joints.rs`), what is given up again (`breaks.rs`, `judge.rs`) and the
 of one bridge share (`road_room.rs`). So are the piers with their heads and the rows of frames (`piers.rs`,
 `piers/seams.rs` and `piers/rows.rs`, with the water and the houses of `water.rs`; a head is closed from beneath, a beam
 from above too), the bodies of the bridges the file calls arches, with the piers at mapped supports (`arches.rs`; as in
-the viewer only on terrain), the surfaces of the junctions with the paved needles between streets that part
-(`junctions.rs`) and the walls that are the parapet of a bridge (`parapets` of `walls.rs`).
+the viewer only on terrain), the surfaces of the junctions, on the ground and on decks, with the paved needles between
+streets that part (`junctions.rs`), the one surface of a crossing on decks in place of its roads and the floor between its
+walks (`deck_plate.rs`, `deck_floor.rs`), and the walls that are the parapet of a bridge (`parapets` of `walls.rs`).
 
 Turns are round and the mouths of streets on a slope lean as in the viewer (`lines.rs`). An upright face stands wherever
 a road lies higher or lower than what is beside it, so where a street comes in only for what is left of the step. Lane
@@ -64,8 +65,8 @@ below its own level may run high over a bank that falls away. The viewer draws t
 that what is drawn later shows through them; in the export they hide what is behind.
 
 On terrain everything stands on the ground the viewer shapes for streets, houses and water
-([viewer-drawing.md](viewer-drawing.md#the-shaped-ground)): `shape.rs`, `shape/humps.rs` and `shape/water.rs` do what
-`shape.js` does, with the same squares cut finer, and `buildings.rs` gives a house the foot, the roof and the steps of
+([viewer-drawing.md](viewer-drawing.md#the-shaped-ground)): `shape.rs`, `shape/humps.rs`, `shape/brinks.rs` and `shape/water.rs` do what
+`shape.js` does, with the same squares cut finer, `deck_ground.rs` gives the decks over a cut one ground as `deck-ground.js` does, and `buildings.rs` gives a house the foot, the roof and the steps of
 `houses.js`, for which a bridge over it is no hill; `sections.rs` cuts the steps. `openings.rs` finds the roofs and stations that stand over
 a street, the shops that end under a deck and the mouths of passages, as `openings.js` does; the undersides of the first two lie in the node of
 the buildings. The base of a house on a slope is only a

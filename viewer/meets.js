@@ -459,6 +459,18 @@ export function withAdded (table, { featureCount, partOffsets, vertexOffsets, ad
   return { ...table, vertices, along }
 }
 
+/** What is known of some vertices of a layer, { vertices, bases }, for the vertices it has with points added: a map from a
+ * vertex. */
+export function onAdded ({ vertices, bases }, before, { partOffsets, vertexOffsets, added }) {
+  const out = new Map()
+  for (let n = 0, f = 0; n < vertices.length; n++) {
+    while (before.vertexOffsets[before.partOffsets[f + 1]] <= vertices[n]) f++
+    const k = vertices[n] - before.vertexOffsets[before.partOffsets[f]]
+    out.set(vertexOffsets[partOffsets[f]] + (added?.get(f)?.[k] ?? k), bases[n])
+  }
+  return out
+}
+
 /** What is known of some vertices of a layer with points added (`fitRoads`), for the vertices of the layer before: a map
  * from a vertex. */
 export function withoutAdded (known, before, { partOffsets, vertexOffsets, added }) {

@@ -85,21 +85,66 @@ Read off by eye, to about a tenth.
 | Kaigan-dori | 1.2 | 1.9 | 15 | 8 |
 | Community College, lower beam | 1.9 | 2.0 | 17 | 8 |
 
-() => '
+## Base and baseline
 
-() => '
-
-() => '
-
-() => '## Base and baseline
-
-| | |'
+| | |
 |---|---|
 | Branch | `change/104-median-piers` from `experiment/96-100`, tip 0d634da (given in place of `main`); `git status` listed the folder of change 104 alone |
-| Folder | a second working folder, by the owner's leave for this change alone; the other change under way (102) touches some of the same files and is merged later |
+| Folder | a second working folder, by the owner's leave for this change alone; the other change of that time (crossing heights, 102) touches some of the same files; it is merged since, see the next part |
 | Before | the viewer of the base, on the baked files as they are |
 | Baked files | not changed by this change; `git diff` shows nothing in `native/`, `reader/` or `bake.toml` |
 | Views | 39 places from beneath and from the side at 1280 x 800, before and now from the same cameras: the 18 judged below, the other clusters of frames in Bangkok, and ten places with frames in the other cities |
+
+## After the merge with the crossing heights
+
+The tables below up to here were taken before change 102 was merged; what follows holds for both together on the maps baked by it. **On the left** the state
+of this change alone on the maps of before, **in the middle** the viewer of 102 on its maps, **on the right** both together on these.
+
+| | Bangkok | Tokyo | Osaka | Boston | Kamikōchi |
+|---|---|---|---|---|---|
+| Columns | 6 149 / 6 000 / 6 184 | 5 840 / 5 374 / 5 669 | 8 173 / 7 769 / 8 080 | 1 875 / 1 583 / 1 771 | 17 / 11 / 11 |
+| Heads | 4 559 / 0 / 4 672 | 4 617 / 0 / 4 549 | 6 914 / 0 / 6 924 | 1 461 / 0 / 1 390 | 3 / 0 / 0 |
+| Frames | 15 / 62 / 15 | 0 / 84 / 0 | 0 / 38 / 0 | 0 / 15 / 0 | 0 |
+| – with a column on one side alone | 0 / 31 / 0 | 0 / 45 / 0 | 0 / 19 / 0 | 0 / 9 / 0 | 0 |
+| Beams inside a deck | 0 / 62 / 0 | 0 / 84 / 0 | 0 / 38 / 0 | 0 / 15 / 0 | 0 |
+| Heads inside a deck, columns on a track | 0 | 0 | 0 | 0 | 0 |
+| Columns more than 1.6 m within lanes | 2 / 7 / 1 | 7 / 10 / 5 | 2 / 4 / 2 | 3 / 1 / 2 | 0 |
+| Columns at the edge of lanes | 71 / 1 / 58 | 42 / 6 / 39 | 5 / 1 / 5 | 20 / 17 / 24 | 0 |
+| Columns within 2 m of a house | 73 / 78 / 75 | 301 / 295 / 299 | 303 / 278 / 303 | 37 / 33 / 34 | 0 |
+| Metres of rail farther than 45 m from a support | 5 906 / 12 771 / 6 948 | 4 106 / 4 636 / 3 872 | 16 604 / 18 770 / 16 681 | 223 / 334 / 136 | – |
+| Metres of road deck farther than 45 m | 1 043 / 1 637 / 740 | 2 411 / 6 532 / 2 978 | 1 324 / 4 663 / 1 462 | 3 421 / 4 407 / 2 557 | 72 / 0 / 0 |
+| Hangs over 40 m and 15 m longer than with the viewer of 102 | 120 m | 315 m | 281 m | 0 | 0 |
+
+- **Frames** stand at Tha Phra and at Sirindhorn alone, the same fifteen at the same places.
+- **Bangkok has 5 km more of railway** high enough for supports (78 → 83 km), so its bare metres grew with it. The bridges of Kamikōchi lie as low as their road now and need none.
+- **Hang longer than with 102 alone**, besides the places named under "Counts": Tokyo 35.64704, 139.75121 (115 m, 34.6 → 82.5) and 35.65438, 139.75694 (32 m), where a monorail and a
+  railway pass over eight tracks and stood on gallows with one column; 35.72793, 139.77126 (66 m, 29.1 → 51.6, houses) and 35.69954, 139.77371 (4 m); Bangkok 13.74363, 100.54760
+  (51 m, 37.4 → 53.6), one span over a railway and a crossing. The first two and the last were looked at.
+
+**Where the two meet**
+
+| Question | Answer |
+|---|---|
+| The surfaces of crossings on decks (84 on the five maps) | 21 of them have supports beneath them, 15 with the viewer of 102; the others are short or lie over lanes and tracks. Two heads end 0.2 m below their surface, all others touch it, none comes out through it from beneath, and none is seen to reach beyond it. One head of a deck beside a surface (Bangkok 13.71440, 100.52029) has 1 % of its length in that slab |
+| Do supports of decks above keep off them? | not at first: the surface fills the round corners and slits between its lines, and two columns at Ichinohashi, Tokyo (35.65547, 139.73753) stood 10 cm in its railing. **Repaired:** the outline of a surface keeps columns off as a lower deck does, in the viewer and in the export |
+| Heights of the surface for its own supports | tried and taken out again: it moved gaps of 0.1 to 0.3 m about and closed none that shows |
+| Export and viewer | the same supports on all five maps, flat and on terrain |
+
+**A road at the height of the eye became a sheet.** What is thinner than 1.5 pixels is drawn wider, up to a hundred times, and a deck seen from its very edge so became a sheet of a
+kilometre that covered the sky, the shadows and what lies behind it: the "pale band" of the first record. The new heights brought more roads to the eye of these cameras; at 13.7759, 100.4841 the railway
+lost its deck behind one, at Bang Plad a third of the picture was grey. **Repaired** (`thin.js`): nothing grows farther than a twentieth of its distance to either side. In the 52 named views that changes at
+most 43 pixels of a million.
+
+**The 18 places and 21 others** were shot again; 69 of 78 pictures differ from those before the merge by more than 300 pixels, and each was opened. No verdict is worse. Bang Plad gained: its streets lie on the ground now and the
+railway stands on one row of single columns, so its first fact is "yes". Beneath Community College a wall of earth beside the camera is gone. The four places of 102 (Charlesgate, Commonwealth Avenue,
+Boston 42.34713, −71.07982, Osaka 34.69016, 135.50990) look as with its own viewer; at the last the motorway above, which hung there, has a pier beside the corner of the crossing.
+
+**Seen there and not of the supports**, all the same with the viewer of 102 alone:
+
+- Tokyo 35.6458, 139.7908: a hump of ground covers the ramp, and there are dark pits in the grass beside it; another hump rises over the road at 35.7030, 139.7452.
+- Bangkok 13.7145, 100.5202: a walk lies across the carriageway of the motorway at the interchange.
+- Beneath Commonwealth Avenue, Boston: the rounded underside of a surface hangs under the bridge.
+- Osaka 34.6901, 135.5102: a sliver of railing stands off the end of the surface.
 
 ## Photographs
 
@@ -282,14 +327,14 @@ The first reader's, which is the one who wrote the rules. A second reader who do
 | Asok, Bangkok | 1 partly; 2 no → yes; 3 partly; 4 yes | partly like | **partly like** | The tracks hang for 95 m where the crossing is 40 m wide: beside it stairs and raised walks take the strip. |
 | Ratchadamri Road, Bangkok | 1 yes; 2 no; 3 yes | partly like | **partly like** | The heights of the tracks in the data differ by a metre or two, not by a storey, so they lie side by side on heads. Where the side street opens the strip, two columns stand 6 m apart. |
 | Ratchaprasong, Bangkok | 1 yes; 2 no → partly; 3 yes; 4 yes | partly like | **like** | None is bent. |
-| Charan Sanitwong Road at Bang Plad, Bangkok | 1 no → partly; 2 no → yes; 3 yes; 4 no → yes | not like | **like** | Where a third track parts from the two a second row begins; beyond it one column every 30 m, 36 m on the photograph. |
+| Charan Sanitwong Road at Bang Plad, Bangkok | 1 no → yes; 2 no → yes; 3 yes; 4 no → yes | not like | **like** | One column every 30 m, 36 m on the photograph; one gap of 64 m over the canal; two rows for some spans where a third track parts. |
 | Victory Monument, Bangkok | 1 no → partly; 2 partly; 3 yes | partly like | **partly like** | In places two columns stand on either side of the raised walk; that walk stands on columns of its own and not on those of the railway. The columns stand 30 m apart on one part of the bend and 12 m on the other. |
 | Hinode, Tokyo | 1 yes; 2 no → yes; 3 partly | not like | **not like** | The columns and heads are as in the photograph, but one carriageway lies 6.5 m lower, as the file has it; in the photograph the street is level. |
 | Minatomachi, Osaka | 1 partly; 2 partly; 3 yes | partly like | **partly like** | The decks are drawn one carriageway wide each and not as one, so the heads are short. The photograph does not say from which corner it was taken. |
 | McCarthy Overpass at Washington Street, Somerville | 1 no → partly; 2 partly; 3 yes | partly like | **partly like** | One broad column under the beam in place of four. |
 | McCarthy Overpass beside its ramp, Somerville | 1 no; 2 yes; 3 no | not like | **not like** | As before: the file gives one line of the street a width of 46 m, so there is no kerb to stand behind. |
 
-Of 18 places **5 are like, 11 partly like, 2 not like**; before 0, 13 and 5. No place and no single fact is worse.
+Of 18 places **5 are like, 11 partly like, 2 not like**; before 0, 13 and 5. This holds after the merge too. No place and no single fact is worse.
 
 The 18 places were shot again after the step was widened, and every picture that changed was opened at full size: Chit Lom and Nana no longer read as a wall, no fact and
 no verdict moved.
@@ -321,40 +366,63 @@ heads stand beside the lanes, none is worse.
 
 ## Named views
 
-52 views, natural look on terrain, from the same cameras before and now. The full round is taken after the merge with the other change;
-here only which of them show another support, and whether one is worse. Each was opened where it differs most. The rule for islands came
-after that and changed ten of them by 0.007 % of the pixels at most; those were not opened again. **All of this was taken before the step of rails above a street
-was widened**, so views of Bangkok with a railway above a street show fewer columns now; they are part of the full round.
+52 views, natural look on terrain, on the maps of 102, against the viewer of 102 on the same maps. Counted are pixels that differ by more than 16 of 255, of 1 024 000. Every view that differs was opened
+where it differs most. None is worse.
 
 | View | Pixels that differ | What changed | Worse |
 |---|---|---|---|
-| tokyo-seam-expressway | 0.176 % | heads on the piers beside the river | no |
-| osaka-yodogawa-portal | 0.168 % | a half frame at the ramp gone, more columns under the ramps | no |
-| osaka-minatomachi | 0.110 % | heads; one more column under the ramp | no |
-| osaka-seam-river | 0.105 % | one more column on the bank under the ramp | no |
-| osaka-dotonbori | 0.103 % | heads under the crossing decks | no |
-| tokyo-viaduct-edge | 0.101 % | heads under the monorail | no |
-| tokyo-hama-rikyu-expressway | 0.070 % | two half frames over the canal side gone, a column between the trench and the ramp | no |
-| bangkok-canals | 0.064 % | more columns along the railway | no |
-| tokyo-shuto-expressway | 0.063 % | heads, a frame gone | no |
-| boston-financial-district | 0.061 % | half frames in the interchange gone | no |
-| bangkok-viaduct-edge | 0.050 % | columns between the carriageways where the railway hung bare | no |
-| osaka-nakanoshima | 0.043 % | more columns under the expressway | no |
-| tokyo-marunouchi-towers | 0.041 % | a half frame beside the tracks gone | no |
-| bangkok-elevated-rail | 0.038 % | three more columns, seen by their shadows | no |
-| tokyo-palace-moats | 0.035 % | more columns under the expressway | no |
-| tokyo-palace-walls | 0.036 % | heads under the crossing decks | no |
-| bangkok-rama8-bridge | 0.032 % | heads and more columns under the approach | no |
-| tokyo-markings | 0.032 % | heads and more columns between the viaducts | no |
-| bangkok-old-town | 0.031 % | far off, heads | no |
-| osaka-castle-moats | 0.029 % | a frame gone | no |
-| osaka-west-waterfront | 0.028 % | far off, heads | no |
-| bangkok-expressway | 0.021 % | one more column at the interchange | no |
-| osaka-viaduct-edge | 0.021 % | heads under the railway | no |
-| tokyo-dense-houses | 0.021 % | heads | no |
-| boston-boston-common | 0.016 % | far off, one support | no |
-
-A few pixels far off (0.013 % at most): osaka-nakanoshima-line, tokyo-tokyo-station, boston-charles-river, bangkok-markings, tokyo-aoyama, osaka-overview, tokyo-overview, boston-back-bay, bangkok-overview, boston-seam-river, osaka-castle-walls, bangkok-river-bridges, bangkok-seam-river, boston-hill-corner, boston-overview, boston-seam-harbour. No pixel over 0.0005 %: boston-markings, kamikochi-forest-trails, kamikochi-kappa-bridge, kamikochi-overview, kamikochi-seam-switchback, kamikochi-slope-corner, kamikochi-slope-road, kamikochi-streams, kamikochi-taisho-pond, osaka-markings, tokyo-chidorigafuchi-portal.
+| bangkok-viaduct-edge | 0.334 % | single columns every 30 m in place of every 12 m | no |
+| bangkok-markings | 0.261 % | fewer columns, seen by their shadows | no |
+| tokyo-hama-rikyu-expressway | 0.233 % | two half frames gone, one broad column on the island under the bend | no |
+| tokyo-seam-expressway | 0.223 % | heads, columns where the expressway hung | no |
+| osaka-yodogawa-portal | 0.178 % | half frames at the ramps gone, more columns under them | no |
+| bangkok-canals | 0.164 % | fewer columns along the railway above the street, heads | no |
+| bangkok-elevated-rail | 0.153 % | columns every 30 m in place of every 12 m, seen by their shadows too | no |
+| osaka-seam-river | 0.126 % | one more column on the bank under the ramp | no |
+| osaka-west-waterfront | 0.125 % | heads, fewer columns where the railway runs above a street | no |
+| osaka-dotonbori | 0.117 % | heads, a half frame gone | no |
+| osaka-minatomachi | 0.116 % | heads, one more column under the ramp | no |
+| tokyo-viaduct-edge | 0.114 % | heads under the monorail, a half frame beside the tracks gone | no |
+| bangkok-old-town | 0.085 % | far off, heads and columns at the interchange | no |
+| tokyo-shuto-expressway | 0.080 % | heads, a frame gone | no |
+| bangkok-expressway | 0.074 % | heads, fewer columns under the railway | no |
+| boston-financial-district | 0.069 % | half frames in the interchange gone | no |
+| osaka-nakanoshima | 0.052 % | more columns under the expressway | no |
+| tokyo-marunouchi-towers | 0.039 % | a half frame beside the tracks gone | no |
+| bangkok-rama8-bridge | 0.038 % | heads and more columns under the approach | no |
+| tokyo-palace-walls | 0.035 % | heads under the crossing decks | no |
+| osaka-viaduct-edge | 0.035 % | heads, a column at the edge of the map | no |
+| tokyo-palace-moats | 0.031 % | more columns under the expressway | no |
+| osaka-castle-moats | 0.030 % | a half frame at the ramp gone | no |
+| tokyo-dense-houses | 0.023 % | heads | no |
+| boston-boston-common | 0.014 % | far off, supports of the expressway | no |
+| osaka-overview | 0.013 % | far off | no |
+| tokyo-tokyo-station | 0.013 % | far off | no |
+| bangkok-overview | 0.012 % | far off | no |
+| osaka-nakanoshima-line | 0.011 % | heads under the ramp | no |
+| tokyo-aoyama | 0.011 % | far off | no |
+| tokyo-markings | 0.010 % | heads | no |
+| boston-charles-river | 99 | far off | no |
+| osaka-castle-walls | 80 | some pixels at a bridge | no |
+| tokyo-overview | 73 | far off | no |
+| boston-back-bay | 37 | far off | no |
+| boston-seam-river | 23 | nothing to be seen | no |
+| bangkok-seam-river | 17 | nothing to be seen | no |
+| boston-overview | 7 | nothing to be seen | no |
+| boston-hill-corner | 7 | nothing to be seen | no |
+| boston-seam-harbour | 6 | nothing to be seen | no |
+| bangkok-river-bridges | 3 | nothing to be seen | no |
+| tokyo-chidorigafuchi-portal | 0 | nothing to be seen | no |
+| kamikochi-streams | 0 | nothing to be seen | no |
+| osaka-markings | 0 | nothing to be seen | no |
+| kamikochi-seam-switchback | 0 | nothing to be seen | no |
+| kamikochi-slope-road | 0 | nothing to be seen | no |
+| boston-markings | 0 | the same picture | no |
+| kamikochi-forest-trails | 0 | the same picture | no |
+| kamikochi-kappa-bridge | 0 | the same picture | no |
+| kamikochi-overview | 0 | the same picture | no |
+| kamikochi-slope-corner | 0 | the same picture | no |
+| kamikochi-taisho-pond | 0 | the same picture | no |
 
 ## Looks, terrain, tiles and GLB
 
@@ -416,7 +484,10 @@ rule below.
 | The export | `glb/tests/decks.rs`: "rails_above_a_street_with_a_trench_stand_on_frames", "piers_keep_off_the_street_below" with the head | yes |
 | Export and viewer alike | the comparison of every support with the viewer's, on the golden files and on whole maps | no, it compares the two sides of one state |
 
-Checks of the finished code, all passed: `cargo fmt --check` and `cargo clippy --all-targets -D warnings` of `glb/`, its 118 tests (of the five
+After the merge: the 1 082 tests of `viewer/` and the 125 of `glb/` with all that are ignored, on the five new maps, `cargo fmt` and `cargo clippy`. New: "no pier of a deck above stands in a crossing on
+a bridge, in its round corners neither" and "a road at the height of the eye, seen from its edge, does not grow into a sheet"; both fail on the merged code without the repairs.
+
+Checks of the code before the merge, all passed: `cargo fmt --check` and `cargo clippy --all-targets -D warnings` of `glb/`, its 118 tests (of the five
 ignored ones the comparison of whole maps, on the five areas flat and on terrain), the 1 056 tests of `viewer/`. `native/`, `reader/` and `devkit/` are not touched and were not built.
 
 ## Still wrong
@@ -431,13 +502,11 @@ ignored ones the comparison of whole maps, on the five areas flat and on terrain
   them in and beside houses.
 - **Asked for by photographs and not drawn:** the beams from the kerb to the strip at Kaigan-dori, arms on two storeys at Ratchadamri, columns
   bent to one side at Ratchaprasong, two columns under one beam at Tanimachi and Community College, four at the McCarthy Overpass.
-- **Seen in passing, not of this change:** a pale band at the height of the horizon lies over near columns in some views from beneath
-  (Bang Plad, Victory Monument), before and now.
 - **Streets without a photograph:** the eastern side of the crossing at Sirindhorn (see above).
 
 ## Not checked
 
-- The verdict of a second reader; opening time, frame times and memory; the full round of the named views in all states: after the merge.
+- The verdict of a second reader; opening time, frame times and memory; the named views in the model and the plain look, without terrain and tiled after the merge; draws and vertices after it.
 - Firefox, Safari and telephones; Linux, which is postponed.
 - Towns outside the five test areas.
 - Fai Chai, Charan 13 and Bang Khun Non lie outside the baked area, so what is drawn there was not seen.

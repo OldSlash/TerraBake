@@ -535,19 +535,25 @@ fn decks_that_share_a_point_are_one_surface_with_one_outline() {
         let roads: Vec<Road> = lines.iter().map(|points| bridge(points)).collect();
         let map = map(&roads);
         assert!(map.joined(40., 0.) || n == 3, "case {n}");
+        // where there are corners one surface lies in place of the decks, which end a little within it
         let tops = map.tops(&[PRIMARY]);
+        let surface = n == 1 || n == 2;
+        assert_eq!(tops.len() > 100, surface, "case {n}");
+        assert!(!surface || covers(&tops, 41.3, 1.1) == 1);
+        // (its corners are those of a grid)
+        let half = if surface { 6.9 } else { 7. };
         let places = about(40., 0., 26.);
         let mut twice = 0;
         for &[x, y] in &places {
             let on = lines
                 .iter()
-                .any(|points| points.windows(2).any(|p| within(p[0], p[1], 7., x, y)));
+                .any(|points| points.windows(2).any(|p| within(p[0], p[1], half, x, y)));
             let count = covers(&tops, x, y);
             assert!(!on || count > 0, "case {n}: a gap at {x}, {y}");
             twice += usize::from(count > 1);
         }
         assert!(
-            500 * twice <= places.len(),
+            if surface { 60 } else { 500 } * twice <= places.len(),
             "case {n}: {twice} places lie twice"
         );
         // a parapet has a deck on one side of it alone
@@ -563,7 +569,9 @@ fn decks_that_share_a_point_are_one_surface_with_one_outline() {
                 continue;
             }
             let (x, y) = ((a[0] + b[0]) / 2., (a[1] + b[1]) / 2.);
-            let (nx, ny) = (dy / long * 0.06, -dx / long * 0.06);
+            // (the outline of a surface cuts its corners, by less than its grid is wide)
+            let by = if surface { 0.47 } else { 0.06 };
+            let (nx, ny) = (dy / long * by, -dx / long * by);
             let sides = [covers(&tops, x + nx, y + ny), covers(&tops, x - nx, y - ny)];
             assert_eq!(
                 sides.iter().filter(|n| **n > 0).count(),
@@ -846,4 +854,49 @@ fn the_ends_of_moved_carriageways_come_together_where_they_are_joined() {
     }
     let across = (0..9).map(|k| 4.2 + 0.31 * f64::from(k));
     assert!(across.into_iter().all(|y| covers(&all, 30.013, y) > 0));
+}
+
+#[test]
+fn a_crossing_on_a_bridge_has_a_floor_and_walks_lie_beneath_its_lanes() {
+    // two roads that cross, and a walk around one corner that goes on over the lanes of the one
+    let map = map(&[
+        bridge(&[[-80., 0.], [0., 0.], [16., 0.], [80., 0.]]),
+        bridge(&[[0., -80.], [0., 0.], [0., 16.], [0., 80.]]),
+        bridge(&[[16., -30.], [16., 0.], [16., 16.], [0., 16.]]).class(FOOTWAY),
+    ]);
+    let walk = map.tops(&[FOOTWAY]);
+    let lanes = map.tops(&[PRIMARY]);
+    // the corner is closed, beside the round corner of the roads in the colour of the walk; what lies outside it is open
+    assert!(covers(&walk, 13.1, 13.2) > 0 && covers(&lanes, 8.1, 8.2) > 0);
+    // where the roads meet there is one surface alone
+    assert!(covers(&lanes, 0.1, 0.2) == 1 && covers(&lanes, 5.1, -4.2) == 1);
+    assert!(covers(&walk, 20.1, 20.2) == 0 && covers(&lanes, 20.1, 20.2) == 0);
+    // over the lanes there is no walk
+    for y in [-6., -3.1, 0.2, 3.1, 6.] {
+        assert!(
+            covers(&walk, 16.1, y) == 0 && covers(&lanes, 16.1, y) > 0,
+            "{y}"
+        );
+    }
+    assert!(covers(&walk, 16.1, -10.) > 0);
+    // no railing within it, and one along the outer edge of the walk
+    let rails = map.bodies(rules::PARAPET);
+    let near_to = |x: f64, y: f64| {
+        rails.iter().any(|t| {
+            let [low, high] = [0, 1].map(|end| {
+                [0, 1].map(|k| {
+                    let all = t.map(|p| p[k]);
+                    if end == 0 {
+                        all[0].min(all[1]).min(all[2])
+                    } else {
+                        all[0].max(all[1]).max(all[2])
+                    }
+                })
+            });
+            let at = [x, y];
+            (0..2).all(|k| low[k] - 0.05 <= at[k] && at[k] <= high[k] + 0.05)
+        })
+    };
+    assert!(!near_to(15., 11.) && !near_to(7., 11.) && !near_to(11., 15.));
+    assert!(near_to(17., 11.) && near_to(11., 17.));
 }

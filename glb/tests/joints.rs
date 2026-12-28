@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use terrabake_glb::{
     Cancel, City, breaks,
     city::Terrain,
-    decks,
+    deck_ground, decks,
     drape::Ground,
     goes_on::{self, NONE},
     joints::{self, Cover, Look},
@@ -156,7 +156,9 @@ fn ours(city: &City) -> Vec<Ours> {
         .expect("the room of roads");
     let mut net = net;
     if on.is_some() {
-        road_room::carry(&mut room, &rides, &ground);
+        let one = deck_ground::bases(&net, &ground, &points);
+        let one = road_room::on_added(&one, &net, &room, &places);
+        road_room::carry(&mut room, &rides, &ground, &one);
         net.carry(road_room::without_added(
             room.carried(),
             &net,

@@ -659,18 +659,36 @@ pub(super) fn share(
                 along((lines, nodes), k, run, &decks, &mut shared, &mut seeds);
             }
         }
-        if !seeds.is_empty() {
-            settle(lines, nodes, &seeds, walks);
+        let joints = if walks { joints(lines, nodes) } else { vec![] };
+        if !joints.is_empty() {
+            let level = between(lines, nodes, &joints);
+            // such a walk goes by these two roads and by no other beside it
+            let own = |id: usize| {
+                level.contains(&id) || joints.binary_search_by_key(&id, |j| j.0).is_ok()
+            };
+            shared.retain(|&(k, i), _| {
+                let l: &Segment = &lines[k];
+                !l.light || !l.ids[i..=i + 1].iter().all(|&id| own(id))
+            });
+            seeds.retain(|s| !level.contains(&s.0));
+        }
+        if !seeds.is_empty() || !joints.is_empty() {
+            settle(lines, nodes, &seeds, &joints, walks);
         }
     }
-    // the tracks of a tram lie on the road of its bridge
-    if lines.iter().any(levels::is_tram) {
+    // the tracks of a tram or a light railway lie on the road of its bridge
+    if lines.iter().any(levels::in_street) {
         let decks = Decks::of(lines, nodes, outlines, rules, &shared);
         let mut seeds = vec![];
-        for k in (0..lines.len()).filter(|&k| levels::is_tram(&lines[k])) {
+        for k in (0..lines.len()).filter(|&k| levels::in_street(&lines[k])) {
             let edges = &lines[k].edges;
             for run in runs_of(edges, |e| e.cat == DECK) {
-                along((lines, nodes), k, run, &decks, &mut shared, &mut seeds);
+                // a light railway has viaducts of its own: it lies in a street where one meets it there
+                let met =
+                    |id: &usize| (nodes[*id].edges.iter()).any(|e| levels::kind(&lines[e.1]) != 1);
+                if levels::is_tram(&lines[k]) || lines[k].ids[run.start..=run.end].iter().any(met) {
+                    along((lines, nodes), k, run, &decks, &mut shared, &mut seeds);
+                }
             }
         }
         for (id, z, way) in seeds {
@@ -886,10 +904,63 @@ fn keeps(lines: &[Segment], n: &Node, walks: bool) -> bool {
     }
 }
 
+/// The nodes at which a walk on a bridge comes to a road or a railway on a bridge of its level: the two
+/// lie in one surface, and the walk goes on from its height. With that height.
+fn joints(lines: &[Segment], nodes: &[Node]) -> Vec<(usize, f64)> {
+    let mut found = vec![];
+    for (i, n) in nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.heavy && n.decks >= 2)
+    {
+        let of = |light: bool| {
+            let mine = n
+                .edges
+                .iter()
+                .map(|&(_, k, e)| (&lines[k], &lines[k].edges[e]));
+            let mine = mine
+                .filter(move |(l, e)| l.light == light && !l.steps && e.bridge && e.cat == DECK);
+            mine.map(|(_, e)| e.level).collect::<BTreeSet<i32>>()
+        };
+        if !of(true).is_disjoint(&of(false)) {
+            found.push((i, n.z));
+        }
+    }
+    found
+}
+
+/// Sets the nodes of walks on decks that lie between two such places, each at most `SHORT_M` along the
+/// walk: they go evenly from the one to the other, whatever they cross over with them. Gives them.
+fn between(lines: &[Segment], nodes: &mut [Node], joints: &[(usize, f64)]) -> BTreeSet<usize> {
+    let fixed = |n: &Node| keeps(lines, n, true);
+    let near = hanging(lines, nodes, &[], joints, &fixed);
+    let mut found = BTreeSet::new();
+    for (i, near) in near {
+        if let [a, b] = near[..]
+            && !fixed(&nodes[i])
+        {
+            let [x, y] = [a.way as f64, b.way as f64];
+            let n = &mut nodes[i];
+            n.z = (a.z * y + b.z * x) / (x + y);
+            (n.pinned, n.shared) = (true, true);
+            found.insert(i);
+        }
+    }
+    found
+}
+
 /// Sets the nodes of the walks, or of the roads, that lie on the bridge of another road, and brings
-/// the decks that go on from them within what their grade allows from there.
-fn settle(lines: &[Segment], nodes: &mut [Node], seeds: &[(usize, f64, f64)], walks: bool) {
-    let fixed = |n: &Node| keeps(lines, n, walks);
+/// the decks that go on from them, and from the `joints` with one, within what their grade allows from
+/// there.
+fn settle(
+    lines: &[Segment],
+    nodes: &mut [Node],
+    seeds: &[(usize, f64, f64)],
+    joints: &[(usize, f64)],
+    walks: bool,
+) {
+    // what lies between two joints has its height already
+    let fixed = |n: &Node| keeps(lines, n, walks) || walks && n.pinned && n.shared;
     let link = if walks { LINK_M } else { ROAD_LINK_M };
     let goes_on = |l: &Segment, e: usize| {
         l.light == walks && !l.steps && levels::kind(l) != 1 && l.edges[e].cat == DECK
@@ -898,8 +969,7 @@ fn settle(lines: &[Segment], nodes: &mut [Node], seeds: &[(usize, f64, f64)], wa
     let mut bands: Vec<Option<[f64; 2]>> = vec![None; nodes.len()];
     let grade = |j: usize| lines[j].grade;
     let millimetres = |m: f64| (m * 1000.).round() as u64;
-    // the nearest place on a bridge to the nodes that hang on it, and its height
-    let mut nearest = HashMap::<usize, (u64, f64)>::new();
+    let mut nearest = HashMap::new();
     for sign in [1., -1.] {
         let mut best = HashMap::<usize, f64>::new();
         let mut heap = BinaryHeap::new();
@@ -909,8 +979,9 @@ fn settle(lines: &[Segment], nodes: &mut [Node], seeds: &[(usize, f64, f64)], wa
                 heap.push((Step(sign * z - way * grade(j), id), millimetres(way)));
             }
         }
+        heap.extend((joints.iter()).map(|&(id, z)| (Step(sign * z, id), 0)));
         if sign < 0. && walks {
-            hanging(lines, nodes, seeds, &fixed, &mut nearest);
+            nearest = hanging(lines, nodes, seeds, joints, &fixed);
         }
         while let Some((Step(v, i), way)) = heap.pop() {
             if best.get(&i).is_some_and(|&b| b >= v) {
@@ -926,7 +997,7 @@ fn settle(lines: &[Segment], nodes: &mut [Node], seeds: &[(usize, f64, f64)], wa
                 }
             }
         }
-        for (i, v) in best {
+        for (i, v) in best.into_iter().filter(|&(i, _)| !fixed(&nodes[i])) {
             let band = bands[i].get_or_insert([f64::NEG_INFINITY, f64::INFINITY]);
             band[if sign > 0. { 0 } else { 1 }] = sign * v;
         }
@@ -934,9 +1005,9 @@ fn settle(lines: &[Segment], nodes: &mut [Node], seeds: &[(usize, f64, f64)], wa
     for (i, (n, band)) in nodes.iter_mut().zip(bands).enumerate() {
         if let Some([low, high]) = band {
             let level = nearest.get(&i).filter(|_| n.raise == 0.);
-            n.z = if let Some(&(_, z)) = level {
+            n.z = if let Some(near) = level {
                 // a link to a stair is level with its bridge
-                z
+                near[0].z
             } else if low > high {
                 (low + high) / 2.
             } else {
@@ -948,33 +1019,96 @@ fn settle(lines: &[Segment], nodes: &mut [Node], seeds: &[(usize, f64, f64)], wa
     }
 }
 
-/// The nodes at most `SHORT_M` along walks on decks from a place on a road's bridge, each with the
-/// way to the nearest in millimetres and its height; of several as near the lowest.
+/// A place on a road's bridge from which a walk is reached: the way to it in millimetres, its height,
+/// and its number.
+#[derive(Clone, Copy)]
+struct Near {
+    way: u64,
+    z: f64,
+    from: usize,
+}
+
+/// The nodes at most `SHORT_M` along walks on decks from a place on a road's bridge, each with the two
+/// nearest such places, the nearest first; of several as near the lowest.
 fn hanging(
     lines: &[Segment],
     nodes: &[Node],
     seeds: &[(usize, f64, f64)],
+    joints: &[(usize, f64)],
     fixed: &dyn Fn(&Node) -> bool,
-    found: &mut HashMap<usize, (u64, f64)>,
-) {
+) -> HashMap<usize, Vec<Near>> {
     let millimetres = |m: f64| (m * 1000.).round() as u64;
-    let nearer = |a: (u64, f64), b: (u64, f64)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).is_lt();
-    let mut open: Vec<(usize, (u64, f64))> = seeds
-        .iter()
-        .map(|&(id, z, way)| (id, (millimetres(way), z)))
-        .collect();
-    while let Some((i, at)) = open.pop() {
-        if fixed(&nodes[i]) || found.get(&i).is_some_and(|&b| !nearer(at, b)) {
+    // the nearest first, of several as near the lowest
+    let order = |n: &Near| {
+        (
+            std::cmp::Reverse(n.way),
+            std::cmp::Reverse(Height(n.z)),
+            n.from,
+        )
+    };
+    let mut open = BinaryHeap::new();
+    let mut found = HashMap::<usize, Vec<Near>>::new();
+    let push = |open: &mut BinaryHeap<_>, i: usize, n: Near| open.push((order(&n), i));
+    for &(id, z, way) in seeds.iter().filter(|s| !fixed(&nodes[s.0])) {
+        push(
+            &mut open,
+            id,
+            Near {
+                way: millimetres(way),
+                z,
+                from: id,
+            },
+        );
+    }
+    for &(id, z) in joints {
+        push(
+            &mut open,
+            id,
+            Near {
+                way: 0,
+                z,
+                from: id,
+            },
+        );
+    }
+    while let Some(((way, z, from), i)) = open.pop() {
+        let at = Near {
+            way: way.0,
+            z: z.0.0,
+            from,
+        };
+        let start = at.way == 0 && at.from == i;
+        if !start && fixed(&nodes[i]) {
             continue;
         }
-        found.insert(i, at);
+        let near = found.entry(i).or_default();
+        // no way goes on through another such place
+        if near.len() == 2 || near.iter().any(|n| n.from == from || n.way == 0) {
+            continue;
+        }
+        near.push(at);
         for &(j, k, e) in &nodes[i].edges {
             let l = &lines[k];
-            let way = at.0 + millimetres(len(l.pts[e], l.pts[e + 1]));
+            let way = at.way + millimetres(len(l.pts[e], l.pts[e + 1]));
             if l.light && !l.steps && l.edges[e].cat == DECK && way <= millimetres(SHORT_M) {
-                open.push((j, (way, at.1)));
+                push(&mut open, j, Near { way, ..at });
             }
         }
+    }
+    found
+}
+/// A height in its order.
+#[derive(PartialEq)]
+struct Height(f64);
+impl Eq for Height {}
+impl PartialOrd for Height {
+    fn partial_cmp(&self, b: &Self) -> Option<Cmp> {
+        Some(self.cmp(b))
+    }
+}
+impl Ord for Height {
+    fn cmp(&self, b: &Self) -> Cmp {
+        self.0.total_cmp(&b.0)
     }
 }
 

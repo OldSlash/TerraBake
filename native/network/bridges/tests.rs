@@ -16,6 +16,10 @@ impl Town {
     fn line(&mut self, id: &str, class: &str, pts: &[P], level: i32, joins: &[(&str, f64)]) {
         self.wide(id, class, pts, level, joins, "", &[]);
     }
+    /// A railway, its class with "rail/" before it.
+    fn rail(&mut self, id: &str, class: &str, pts: &[P], level: i32, joins: &[(&str, f64)]) {
+        self.line(id, &format!("rail/{class}"), pts, level, joins);
+    }
     #[allow(clippy::too_many_arguments)]
     fn wide(
         &mut self,
@@ -34,9 +38,10 @@ impl Town {
             .iter()
             .map(|(id, at)| json!({"connector_id": id, "at": at / total}))
             .collect();
+        let rail = class.strip_prefix("rail/");
         let fields = Attributes {
-            subtype: "road",
-            class,
+            subtype: if rail.is_some() { "rail" } else { "road" },
+            class: rail.unwrap_or(class),
             subclass: "",
             flags: if level > 0 {
                 r#"[{"values":["is_bridge"]}]"#
@@ -230,6 +235,31 @@ fn a_walk_on_a_bridge_does_not_hold_the_street_beneath() {
     assert!(baked["street"].1.iter().all(|&z| z == 0));
 }
 #[test]
+fn a_railway_on_a_bridge_does_not_hold_the_streets_that_meet_beneath() {
+    let mut town = Town::default();
+    let street = |town: &mut Town, id: &str, to: P| {
+        town.line(id, "residential", &[[50., 1000.], to], 0, &[("c", 0.)]);
+    };
+    street(&mut town, "north", [50., 1100.]);
+    street(&mut town, "south", [50., 900.]);
+    town.rail(
+        "rail",
+        "standard_gauge",
+        &[[-300., 1000.], [50., 1000.], [400., 1000.]],
+        2,
+        &[("c", 350.)],
+    );
+    let baked = town.bake();
+    for id in ["north", "south"] {
+        assert!(
+            baked[id].1.iter().all(|&z| z == 0),
+            "{id}: {:?}",
+            baked[id].1
+        );
+    }
+    assert!(at(&baked["rail"], 50.) > 4.);
+}
+#[test]
 fn two_carriageways_are_one_deck_by_an_outline_alone() {
     let town = |outline: bool, y: f64| {
         let mut town = Town::default();
@@ -365,4 +395,133 @@ fn stairs_drawn_over_their_bridge_end_at_its_sidewalk() {
         "{:?}",
         lines["over"].1
     );
+}
+
+#[test]
+fn a_crossing_of_short_pieces_on_a_bridge_is_level() {
+    // two roads that meet on a bridge, and a walk that crosses one of them on it
+    let mut town = Town::default();
+    town.line(
+        "west",
+        "secondary",
+        &[[-60., 0.], [0., 0.]],
+        1,
+        &[("w", 0.), ("m", 60.)],
+    );
+    town.line(
+        "east",
+        "secondary",
+        &[[0., 0.], [14., 0.], [60., 0.]],
+        1,
+        &[("m", 0.), ("c", 14.), ("e", 60.)],
+    );
+    town.line(
+        "north",
+        "secondary",
+        &[[0., 0.], [0., 10.], [0., 60.]],
+        1,
+        &[("m", 0.), ("d", 10.), ("n", 60.)],
+    );
+    // from the one road over the corner to the other
+    town.line(
+        "walk",
+        "footway",
+        &[[14., 0.], [14., 5.], [12., 10.], [0., 10.]],
+        1,
+        &[("c", 0.), ("d", 22.)],
+    );
+    for (id, at) in [("w", [-60., 0.]), ("e", [60., 0.]), ("n", [0., 60.])] {
+        let [x, y] = at;
+        town.line(
+            &format!("street-{id}"),
+            "residential",
+            &[[x - 40., y - 1.], at, [x + 40., y + 1.]],
+            0,
+            &[(id, 40.01)],
+        );
+    }
+    let lines = town.bake();
+    let (_, zs, _) = &lines["walk"];
+    let ends = [zs[0], zs[zs.len() - 1]];
+    let [low, high] = [ends[0].min(ends[1]), ends[0].max(ends[1])];
+    assert!(high < 60, "the roads lie lower than a level there");
+    assert!(zs.iter().all(|z| (low..=high).contains(z)), "{zs:?}");
+}
+
+#[test]
+fn a_light_railway_on_its_own_viaduct_goes_by_no_road() {
+    // 5 m beside a road that comes down; once by itself, once with a walk that crosses its tracks on the bridge
+    for crossed in [false, true] {
+        let mut town = Town::default();
+        town.line(
+            "road",
+            "secondary",
+            &[[0., 0.], [60., 0.], [120., 0.]],
+            1,
+            &[("s", 0.), ("x", 60.)],
+        );
+        town.line(
+            "street",
+            "residential",
+            &[[0., -50.], [0., 0.], [0., 50.]],
+            0,
+            &[("s", 50.)],
+        );
+        town.rail(
+            "rail",
+            "light_rail",
+            &[[-400., 8.], [60., 8.], [500., 8.]],
+            1,
+            if crossed { &[("y", 460.)] } else { &[] },
+        );
+        if crossed {
+            town.line(
+                "walk",
+                "footway",
+                &[[60., 0.], [60., 8.]],
+                1,
+                &[("x", 0.), ("y", 8.)],
+            );
+        }
+        let lines = town.bake();
+        let z = at(&lines["rail"], 60.);
+        assert!(if crossed { z < 6. } else { z >= 6.5 }, "{crossed} {z}");
+    }
+}
+
+#[test]
+fn a_walk_beside_a_bridge_between_two_junctions_goes_from_bank_to_bank() {
+    // both lie on the ground at either end, where a street crosses them, and share one height
+    let mut town = Town::default();
+    town.line(
+        "west",
+        "primary",
+        &[[-100., 0.], [0., 0.]],
+        0,
+        &[("a", 100.)],
+    );
+    town.line(
+        "road",
+        "primary",
+        &[[0., 0.], [40., 0.]],
+        1,
+        &[("a", 0.), ("b", 40.)],
+    );
+    town.line("east", "primary", &[[40., 0.], [140., 0.]], 0, &[("b", 0.)]);
+    for (id, x, on, beside) in [("quay-w", 0., "a", "c"), ("quay-e", 40., "b", "d")] {
+        let quay = [[x, -60.], [x, 0.], [x, 8.], [x, 60.]];
+        town.line(id, "residential", &quay, 0, &[(on, 60.), (beside, 68.)]);
+    }
+    town.line(
+        "walk",
+        "footway",
+        &[[0., 8.], [40., 8.]],
+        1,
+        &[("c", 0.), ("d", 40.)],
+    );
+    let lines = town.bake();
+    for id in ["road", "walk"] {
+        let z = at(&lines[id], 20.);
+        assert!(z >= 0.1 - 1e-9, "{id}: {z}");
+    }
 }

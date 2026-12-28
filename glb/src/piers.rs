@@ -94,7 +94,8 @@ pub struct Deck {
     pub tops: Vec<f64>,
     pub thick: f64,
     pub half: f64,
-    /// Half the width its class has, or its own where that is less.
+    /// Half the width its class has, or its own where that is less; 0 for the outline of the surface of a crossing, which columns
+    /// keep off and no head ends at.
     pub lanes: f64,
     pub rail: bool,
     pub light: bool,
@@ -533,7 +534,7 @@ impl Placer<'_> {
             let deck = &self.decks[edge.deck];
             let (s, off) = edge.nearest(p);
             let high = edge.top(s);
-            if off >= deck.half {
+            if off >= deck.half || deck.lanes == 0. {
                 continue;
             }
             if high < most {

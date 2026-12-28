@@ -23,7 +23,7 @@ For each rule: a test that fails before and one for what must stay, then the pla
 
 - [x] 3.1 Compare natural, model and plain views with and without terrain, joined and tiled views at seams, and the plain view with the GLB export.
 - [x] 3.2 Run the checks of the project for the touched code and require all to pass.
-- [ ] 3.3 Shoot every named view on terrain, compare it with the baseline and open every picture that differs. Record one row per view in `acceptance.md`. (Done so far: the natural look on terrain, before and now, with a row for each view that shows another support. Left: the full round after the merge with the other change.)
+- [x] 3.3 Shoot every named view on terrain, compare it with the baseline and open every picture that differs. Record one row per view in `acceptance.md`. (The natural look on terrain, against the state with the crossing heights merged alone.)
 - [ ] 3.4 Judge all target and reserved places as the design says, first from the photograph. Have a reader who does not know the change confirm the verdicts. No place may be worse. (Done so far: the first verdict of all places. Left: the second reader.)
 - [ ] 3.5 Compare real draws, triangles, frame time, opening time and memory with the state before the change and with `main`. State the load of the machine. Nothing may be over 3 % worse beyond the spread. (Done so far: real draws, triangles, vertices and buffers. Left: frame time, opening time and memory after the merge.)
 - [ ] 3.6 Deliver the offline page `data/104-median-piers/before-after.html` with photographs, credits, the full lists and both verdicts, and test it by mouse, touch and arrow keys. (Done so far: the page with the first verdict, tested. Left: the second verdict.)

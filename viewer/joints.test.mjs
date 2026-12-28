@@ -461,7 +461,8 @@ test('a short way between two decks has the height of each at either end', () =>
   const at = [Infinity, -Infinity].map(() => 0)
   let [low, high] = [Infinity, -Infinity]
   for (let v = 0; 3 * v < P.length; v++) if (colours[3 * v] === 1) { const y = -P[3 * v + 2]; if (y < low) [low, at[0]] = [y, P[3 * v + 1]]; if (y > high) [high, at[1]] = [y, P[3 * v + 1]] }
-  assert.ok(Math.abs(at[0] - 6.5) < 0.01 && Math.abs(at[1] - 12) < 0.01, `${at}`)
+  // (a walk lies three centimetres over what it crosses)
+  assert.ok(Math.abs(at[0] - 6.53) < 0.01 && Math.abs(at[1] - 12.03) < 0.01, `${at}`)
 })
 
 // The farthest a drawn corner of the tops, or of the strips, lies from the line [[x, y], ...] of its own feature.

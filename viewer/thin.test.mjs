@@ -31,6 +31,19 @@ test('an end that runs out into a wedge fades at its tip alone', () => {
   assert.match(shader.vertexShader, /vThin = max\(wide \/ 1\.5000, \.01\)/)
 })
 
+test('a road at the height of the eye, seen from its edge, does not grow into a sheet', () => {
+  const shader = { uniforms: {}, vertexShader: 'void main() {\n vec4 p = vec4( position, 1.0 );\n}', fragmentShader: 'void main() {\n gl_FragColor = vec4(1.);\n}' }
+  thin(shader)
+  const text = shader.vertexShader.match(/float wider = (.*);/)[1].replaceAll('vRibbon.x', 'half').replaceAll('from.z', 'z')
+  const wider = new Function('wide', 'half', 'z', `const clamp = (v, a, b) => Math.min(b, Math.max(a, v)), max = Math.max; return ${text}`)
+  // 7 m wide, 300 m away and thinner than a thousandth of a pixel: 15 m to either side at most
+  assert.ok(Math.abs(3.5 * wider(0.0001, 3.5, -300) - 15) < 1e-9)
+  // from above it grows as it did, near and far
+  for (const [wide, z] of [[0.5, -2000], [0.1, -9000], [1.4, -700]]) assert.ok(Math.abs(wide * wider(wide, 3.5, z) - LEAST_PX) < 1e-9)
+  assert.equal(wider(40, 3.5, -20), 1)
+  assert.equal(wider(0.0001, 3.5, -2), 1, 'nor does it get narrower')
+})
+
 // the texts of a shader that are JavaScript as well
 const camera = new THREE.PerspectiveCamera(50, 16 / 9, 5, 50000)
 const projectionMatrix = [0, 1, 2, 3].map(c => camera.projectionMatrix.elements.slice(4 * c, 4 * c + 4))

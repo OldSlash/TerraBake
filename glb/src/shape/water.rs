@@ -1,5 +1,5 @@
 //! The level of the water on the points of a terrain's grid, and how far its banks lie from it.
-use super::{Flat, Grid, Sheet, beside, hypot, or_one, round, rule};
+use super::{Flat, Grid, Sheet, beside, brinks::Ways, hypot, or_one, round, rule};
 use crate::{City, net::P};
 use std::collections::VecDeque;
 
@@ -15,6 +15,9 @@ pub(super) struct Waters {
 /// Points each way of a square whose points in the water, where they lie together, are a pool.
 const POOL: usize = 8;
 
+/// Metres of air beneath a low bridge that the water would stand over.
+const AIR_M: f64 = 0.3;
+
 /// The water in pools, and which of them touch.
 struct Pools {
     wide: usize,
@@ -29,7 +32,8 @@ struct Pools {
 }
 
 impl Waters {
-    pub fn new(city: &City, grid: &Grid, flat: &Flat) -> Option<Waters> {
+    /// `lows`: the bridges that lie as low as their road.
+    pub fn new(city: &City, grid: &Grid, flat: &Flat, lows: &Ways) -> Option<Waters> {
         let rings: Vec<Vec<P>> = city
             .layer("water_areas")
             .flat_map(|row| &row.parts)
@@ -39,7 +43,7 @@ impl Waters {
             return None;
         }
         let pools = Pools::new(grid, &wet_points(grid, &rings));
-        let levels = pools.levels(city, grid);
+        let levels = pools.levels(city, grid, lows);
         let shores = shores(grid, &rings, &levels, flat);
         Some(Waters { levels, shores })
     }
@@ -221,13 +225,72 @@ impl Pools {
         out
     }
 
+    /// How high, in units of the grid, the lowest of the bridges that are as low as their road lies over every pool. A
+    /// bridge runs straight from bank to bank, a bank being the first dry ground beyond its end, up to `BRINK_M` away,
+    /// and on as far as it climbs steeply: an end is seldom mapped to the metre. One in the midst of the water tells
+    /// nothing.
+    fn beneath(&self, grid: &Grid, lows: &Ways) -> Vec<i32> {
+        let pool = |p: P| {
+            let [i, j] = [0, 1].map(|c| round((p[c] - grid.corner[c]) / grid.cell));
+            (i >= 0. && j >= 0.).then(|| self.at(grid.points, i as usize, j as usize))?
+        };
+        let bank = |from: P, back: P| {
+            let d = [from[0] - back[0], from[1] - back[1]];
+            let long = or_one(hypot(d[0], d[1]));
+            let (mut height, mut way) = (f64::NEG_INFINITY, 0.);
+            while way <= rule::BRINK_M {
+                let p = [0, 1].map(|c| from[c] + d[c] / long * way);
+                way += grid.cell;
+                if pool(p).is_some() {
+                    continue;
+                }
+                let h = grid.height_on(p);
+                if h - height < rule::RIM * grid.cell {
+                    break;
+                }
+                height = h;
+            }
+            Some(height).filter(|h| h.is_finite())
+        };
+        let mut out = vec![i32::MAX; self.squares.len()];
+        for own in lows.stretches() {
+            let line = &lows.places[own];
+            let last = line.len() - 1;
+            let banks = [bank(line[0], line[1]), bank(line[last], line[last - 1])];
+            let (Some(from), Some(to)) = (banks[0].or(banks[1]), banks[1].or(banks[0])) else {
+                continue;
+            };
+            let edge = |k: usize| hypot(line[k + 1][0] - line[k][0], line[k + 1][1] - line[k][1]);
+            let all = or_one((0..last).map(edge).sum());
+            let mut way = 0.;
+            for k in 0..last {
+                let long = edge(k);
+                let pieces = (long / grid.cell).ceil().max(1.);
+                for n in 0..=pieces as usize {
+                    let n = n as f64;
+                    let p = [0, 1].map(|c| line[k][c] + (line[k + 1][c] - line[k][c]) * n / pieces);
+                    if let Some(p) = pool(p) {
+                        let height = from + (to - from) * (way + long * n / pieces) / all;
+                        out[p] = out[p].min((height / grid.unit).floor() as i32);
+                    }
+                }
+                way += long;
+            }
+        }
+        out
+    }
+
     /// The level of every point in the water. Each connected water is looked at by itself: one
     /// that no water line runs in is level, at a height that a quarter of its points lie below.
     /// In any other the level is looked for front by front from its lowest pool on, a front being
     /// the pools that lie together and equally far from there: it is the lowest of theirs, and
     /// none lies above one farther up, so that the water falls along its course and never climbs.
-    fn levels(&self, city: &City, grid: &Grid) -> Vec<Option<i32>> {
+    /// Water that would stand over a bridge as low as its road lies `AIR_M` beneath it.
+    fn levels(&self, city: &City, grid: &Grid, lows: &Ways) -> Vec<Option<i32>> {
         let running = self.running(city, grid);
+        let bridges = self.beneath(grid, lows);
+        let air = round(AIR_M / grid.unit) as i32;
+        let under = |level: i32, bridge: i32| if level > bridge { bridge - air } else { level };
         let mut out = vec![None; grid.heights.len()];
         let mut seen = vec![false; self.squares.len()];
         for first in 0..seen.len() {
@@ -253,7 +316,11 @@ impl Pools {
             heights.sort_unstable();
             let part = |share: f64| heights[(share * heights.len() as f64).floor() as usize];
             let levels = if water.iter().any(|&p| running[p]) {
-                self.fronts(&water, part(0.05))
+                self.fronts(&water, |pools, lowest| {
+                    let bridge = pools.iter().map(|p| bridges[*p]).min();
+                    // a dock pumped dry lies lower than the water it opens to
+                    under(lowest.max(part(0.05)), bridge.unwrap_or(i32::MAX))
+                })
             } else {
                 vec![]
             };
@@ -261,7 +328,8 @@ impl Pools {
                 (low.min(*v), high.max(*v))
             });
             if levels.is_empty() || f64::from(high - low) * grid.unit <= rule::STILL_M {
-                let level = Some(part(0.25));
+                let bridge = water.iter().map(|p| bridges[*p]).min();
+                let level = Some(under(part(0.25), bridge.unwrap_or(i32::MAX)));
                 for &p in &water {
                     self.points(grid.points, p)
                         .for_each(|(k, _)| out[k] = level);
@@ -277,8 +345,8 @@ impl Pools {
         out
     }
 
-    /// The levels of the pools of one water, none below `least`.
-    fn fronts(&self, water: &[usize], least: i32) -> Vec<i32> {
+    /// The levels of the pools of one water. `level`: that of a front by itself, by its pools and the lowest of theirs.
+    fn fronts(&self, water: &[usize], level: impl Fn(&[usize], i32) -> i32) -> Vec<i32> {
         let start = water.iter().copied().reduce(|best, p| {
             if self.quarters[p] < self.quarters[best] {
                 p
@@ -324,8 +392,7 @@ impl Pools {
                 }
                 n += 1;
             }
-            // a dock pumped dry lies lower than the water it opens to
-            levels.push(lowest.max(least));
+            levels.push(level(&members, lowest));
         }
         for [up, down] in from.into_iter().rev() {
             levels[down] = levels[down].min(levels[up]);

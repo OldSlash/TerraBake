@@ -144,7 +144,8 @@ const [AX, AY, BX, BY, TA, TB, HALF, THICK, DECK, FIELDS] = [0, 1, 2, 3, 4, 5, 6
 
 /**
  * The piers under decks { points: [{ y, b }], xs, ys, deckThickness, half, cls, spacing, rail, bare } in metres; one with
- * the `spacing` 0 is a ramp or a trench, which has none of its own, and with a negative one the tunnel a trench goes on as. `pieces`: gives the ribbons on the ground, five numbers each: both ends and half the width in units; `groundAt` (x, y) -> metres; `isWet` (x, y):
+ * the `spacing` 0 is a ramp or a trench, which has none of its own, or with no `lanes` the outline of a surface (deck-plate.js), which
+ * columns keep off and no head ends at, and one with a negative one the tunnel a trench goes on as. `pieces`: gives the ribbons on the ground, five numbers each: both ends and half the width in units; `groundAt` (x, y) -> metres; `isWet` (x, y):
  * whether water lies there; `stand` is called for each pier, head and beam: x, y, angle, height, bottom, which of `PIER_ALONG`, how
  * far it reaches across, and the number of its class. `more`: what the data say of the bridges, `supports` ([x, y, kind]
  * in metres), `inHouse` (x, y) whether a building stands there, and the `buffer` the bodies of the arches go into.
@@ -171,7 +172,7 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand, { support
     }
     const ramp = !(spacing > 0)
     if (ramp && !rail && half > ROW.walk) sunken.push({ from, to: edges.length, covered: spacing < 0 })
-    kinds.push({ from, to: ramp ? from : edges.length, ramp, covered: spacing < 0, lanes, cls, spacing, rail, light: spacing === PIER_SPACING_M.light, bare: bare ?? [0, 0], structure, tone, thick: deckThickness })
+    kinds.push({ from, to: ramp ? from : edges.length, ramp, covered: spacing < 0, lanes, cls, spacing, rail, light: spacing === PIER_SPACING_M.light, outline: lanes === 0, bare: bare ?? [0, 0], structure, tone, thick: deckThickness })
   }
   const all = edges.take()
   if (!all.length) return
@@ -391,7 +392,7 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand, { support
       const h = all[o + TA] + s * (all[o + TB] - all[o + TA])
       const x = all[o] + s * ox - px
       const y = all[o + AY] + s * oy - py
-      if (x * x + y * y >= all[o + HALF] * all[o + HALF]) continue
+      if (x * x + y * y >= all[o + HALF] * all[o + HALF] || kinds[all[o + DECK]].outline) continue
       if (h < most) best = Math.max(best, h)
       else if (!kinds[all[o + DECK]].ramp) least = Math.min(least, h - all[o + THICK])
     }
@@ -603,6 +604,7 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand, { support
       const [ax, ay] = place(1 + (right + left) / 2)
       for (let i = 0; i < lines.length; i++) {
         const o = lines[i]
+        if (kinds[all[o + DECK]].outline) continue
         const least = Math.min(all[o + TA], all[o + TB])
         if (Math.max(all[o + TA], all[o + TB]) + HEAD.room <= room || least - all[o + THICK] >= under - 1e-6) continue
         const ox = all[o + BX] - all[o]

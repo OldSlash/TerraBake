@@ -58,6 +58,7 @@ const APART_M = 3 // an end drawn so far over or under what it should meet does 
 const STEP_M = 0.5 // two decks so far one over the other are two again
 const NEAR_M = 60 // so far from a point where two lines meet the deck of the one is looked for under the edge of the other
 const INSIDE_M = 0.3 // and an edge that lies in it by less runs beside it
+const STUB_M = 2 // a railing shorter than this between two stretches without one is none
 const FALL_M = 0.6 // a stair that falls by more along a slanted end is not cut so
 const FORK_M = 20 // so near a joint a line whose width changes is drawn up to what leaves it there
 const BEND_M = 0.15 // so far a bend may lie beside the straight side of an end that leaves it out
@@ -69,6 +70,18 @@ const ROUND_GUARD_M = 2.5 // and from the inner corner of an end that goes round
 
 const between = (a, b, t) => a + t * (b - a)
 const middle = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]
+
+// The stretches [from, to] of an edge, those that lie nearer to one another than STUB_M made one.
+export function withoutStubs (stretches) {
+  if (stretches.length < 2) return stretches
+  const out = []
+  for (const [a, b] of stretches.sort((p, q) => p[0] - q[0] || p[1] - q[1])) {
+    const last = out.at(-1)
+    if (last && a <= last[1] + STUB_M) last[1] = Math.max(last[1], b)
+    else out.push([a, b])
+  }
+  return out
+}
 
 /** How far along a way its first bend lies that is left out where its end is cut at `sl` and `sr` and goes straight on from there to its
  * first cross-section at `clear`; Infinity where none lies beside that by more than BEND_M. */
@@ -563,11 +576,11 @@ export class Joints {
   }
 
   /** Where the edges of a part, the vertices `from` to `to` of a feature, run within another line that meets it, at its height: as
-   * `mouths`. A parapet there would stand across the way or in the middle of one deck. Only near the point where the two meet: two
+   * `mouths`, and `under` where that is a road or a railway. A parapet there would stand across the way or in the middle of one deck. Only near the point where the two meet: two
    * decks that run on side by side farther out are two bridges, however close they lie. */
   within (f, from, to) {
     const { v0, heights, edges } = this.facts(f)
-    const out = { left: [], right: [] }
+    const out = { left: [], right: [], under: { left: [], right: [] } }
     const count = to - from
     const at = [0]
     const [xs, ys] = [[], []]
@@ -585,7 +598,7 @@ export class Joints {
       for (let m = starts[k]; m < starts[k + 1]; m++) {
         const g = features[m]
         // (two ends that are cut into one another lie nowhere twice)
-        if (g === f || this.layer.kind[g] === RAIL || (ends && does[m] && this.joined(k))) continue
+        if (g === f || (ends && does[m] && this.joined(k))) continue
         const other = this.facts(g)
         const bases = this.baseOf?.(g)
         const start = this.table.vertices[m] - other.v0
@@ -604,7 +617,7 @@ export class Joints {
             const [dx, dy] = [(bx - ax) / long, (by - ay) / long]
             const half = this.half(look, g, e) - INSIDE_M
             const [za, zb] = [high(other.heights, bases, e), high(other.heights, bases, e + 1)]
-            if (half > 0) this.over({ f, xs, ys, at, here, from, edges, look, own: own ??= { m: miters(xs, ys), bases: this.baseOf?.(f) }, heights }, { ax, ay, dx, dy, long, half, za, zb, low: step > 0 ? off : 0, high: step > 0 ? long : long - off }, out)
+            if (half > 0) this.over({ f, xs, ys, at, here, from, edges, look, own: own ??= { m: miters(xs, ys), bases: this.baseOf?.(f) }, heights }, { ax, ay, dx, dy, long, half, za, zb, low: step > 0 ? off : 0, high: step > 0 ? long : long - off, heavy: !other.style.light }, out)
           }
         }
       }
@@ -614,7 +627,8 @@ export class Joints {
       if (this.members[v]) beside(this.pointAt(v), at[i], !i || i === count)
       if (i < count) for (let m = this.onEdge(v); m; m = this.nextOn[m - 1]) beside(this.pointOf[m - 1], at[i] + this.table.along[m - 1] * (at[i + 1] - at[i]), false)
     }
-    return out
+    // no stub of a railing between two that go
+    return { left: withoutStubs(out.left), right: withoutStubs(out.right), under: { left: withoutStubs(out.under.left), right: withoutStubs(out.under.right) } }
   }
 
   // From where on a line that leaves the vertex v with (1) or against (-1) its own direction is drawn as wide as it is: 0 but at a cut end.
@@ -635,7 +649,7 @@ export class Joints {
   }
 
   // Puts into `out` where the edges of a line, near the place `here` along it, run over an edge of another one.
-  over ({ f, xs, ys, at, here, from, edges, look, own: { m, bases }, heights }, { ax, ay, dx, dy, long, half, za, zb, low, high }, out) {
+  over ({ f, xs, ys, at, here, from, edges, look, own: { m, bases }, heights }, { ax, ay, dx, dy, long, half, za, zb, low, high, heavy }, out) {
     for (let i = 0; i + 1 < xs.length; i++) {
       const length = at[i + 1] - at[i]
       if (at[i + 1] < here - NEAR_M || at[i] > here + NEAR_M || length < 0.05 || !edges[from + i].bridge) continue
@@ -660,6 +674,7 @@ export class Joints {
         const [ha, hb] = [i, i + 1].map(n => heights[from + n] + (bases ? bases[from + n] : 0))
         if (Math.abs(ha + t * (hb - ha) - za - (p[0] + t * (q[0] - p[0])) / long * (zb - za)) > STEP_M) continue
         out[name].push([at[i] + t0 * length, at[i] + t1 * length])
+        if (heavy) out.under[name].push([at[i] + t0 * length, at[i] + t1 * length])
       }
     }
   }
