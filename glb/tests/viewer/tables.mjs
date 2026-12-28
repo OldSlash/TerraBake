@@ -6,9 +6,9 @@ import { pathToFileURL } from 'node:url'
 
 const folder = resolve(process.argv[2])
 const load = name => import(pathToFileURL(join(folder, name)))
-const [THREE, segments, roads, landuse, green, water, walls, works, mesh, drape, { SHAPE }, { HOUSE }, { ORDER }, reader, params, lighting, prepare, { ARCHES }, { MOUTH, OVER, UNDER }] = await Promise.all([
+const [THREE, segments, roads, landuse, green, water, walls, works, mesh, drape, { SHAPE }, { HOUSE }, { ORDER }, reader, params, lighting, prepare, { ARCHES }, { MOUTH, OVER, UNDER }, trunks] = await Promise.all([
   'vendor/three/three.module.js', 'segments.js', 'roads.js', 'landuse.js', 'green.js', 'water.js', 'walls.js', 'infrastructure.js', 'mesh.js',
-  'drape.js', 'shape.js', 'houses.js', 'order.js', 'reader.js', 'params.js', 'lighting.js', 'prepare.js', 'arches.js', 'openings.js'
+  'drape.js', 'shape.js', 'houses.js', 'order.js', 'reader.js', 'params.js', 'lighting.js', 'prepare.js', 'arches.js', 'openings.js', 'trunks.js'
 ].map(load))
 
 const out = {}
@@ -128,6 +128,7 @@ Object.assign(out, { 'width of a tower': works.TOWER_WIDTH_M, 'colour of a tower
 
 // --- trees: the corners of the template and their colours, each once
 out['step of the template trees'] = params.DEFAULT_TREE_STEP_M
+out['room of a trunk'] = [trunks.TRUNK.half, trunks.TRUNK.beside, trunks.TRUNK.under]
 const template = prepare.treeTemplate()
 const { position, color } = template.attributes
 const corners = new Set()

@@ -16,6 +16,7 @@ use terrabake_glb::{
     road_room,
     roads::Roads,
     rules::{self, span},
+    trees,
 };
 use terrabake_reader::{Part, Q, Road, Row};
 
@@ -151,7 +152,8 @@ fn ours(city: &City) -> Vec<Ours> {
     let goes = goes_on::goes_on(&net, &points);
     let (room, places) = road_room::with_points(&net);
     let added = meets::with_added(&points, &net, &room, &places);
-    let (mut room, rides) = road_room::fitted(room, 1, &Cancel::new()).expect("the room of roads");
+    let (mut room, rides) = road_room::fitted(room, &trees::places(city), 1, &Cancel::new())
+        .expect("the room of roads");
     let mut net = net;
     if on.is_some() {
         road_room::carry(&mut room, &rides, &ground);
@@ -193,6 +195,10 @@ fn ours(city: &City) -> Vec<Ours> {
         row
     });
     let (stands, mouths) = (in_order(stands), in_order(mouths));
+    let roads = Roads::new(city, &ground, &cancel).expect("roads");
+    let planted =
+        trees::standing(city, &roads, &trees::Paved::new(&roads), &cancel).expect("trees");
+    let planted = in_order(planted.into_iter().flatten().map(|at| at.to_vec()));
     let (standing, bases) = joints::all_standing(&room, &drawn, on);
     let lying = joints::all_lying(&room, &drawn, &looks);
     let line = |line: &terrabake_glb::net::Line| {
@@ -277,6 +283,10 @@ fn ours(city: &City) -> Vec<Ours> {
         },
         cut_rows("standing", &drawn, &standing, 1),
         cut_rows("lying", &drawn, &lying, 3),
+        Ours {
+            room: 1e-6,
+            ..list("trees", 2, planted)
+        },
     ]
 }
 
@@ -636,11 +646,37 @@ fn bridges(seed: u64, ways: &mut [Row]) -> (Vec<Row>, Vec<Row>) {
             road.spans.extend([kind, 0, from, edges]);
         }
     }
+    // trees along some ways, as at a kerb, and some that stand alone
+    let mut planted = Chance(seed + 300);
+    let mut trees = vec![];
+    for row in ways.iter() {
+        let [a, b] = [row.parts[0].pts[0], row.parts[0].pts[1]].map(|q| q.map(f64::from));
+        let way = [b[0] - a[0], b[1] - a[1]];
+        let long = (way[0] * way[0] + way[1] * way[1]).sqrt();
+        let [aside, step] = [planted.next() * 180. - 90., 60. + planted.next() * 80.];
+        if planted.next() < 0.6 || long < 100. {
+            continue;
+        }
+        for k in 0..(long / step) as i32 {
+            let along = f64::from(k) * step / long;
+            let across = [-way[1], way[0]].map(|v| v / long * aside);
+            trees.push([0, 1].map(|c| (a[c] + along * way[c] + across[c]) as i32));
+        }
+    }
+    trees.extend((0..200).map(|_| [0; 2].map(|_: i32| (planted.next() * 4000.) as i32)));
     let mut after = vec![area(
         3,
         0,
         [-500, 1300 + (chance.next() * 600.) as i32, 5000, 900],
     )];
+    after.extend(trees.into_iter().map(|at| Row {
+        layer: 6,
+        parts: vec![Part {
+            role: 0,
+            pts: vec![at],
+        }],
+        ..Row::default()
+    }));
     for row in ways {
         let edges = row.parts[0].pts.len() as i32 - 1;
         let road = row.road.as_mut().expect("a road");
@@ -741,6 +777,7 @@ fn made_up_towns_are_joined_as_the_viewer_joins_them() {
                         "houses": of(1).map(house).collect::<Vec<_>>(),
                         "water": rings(3),
                         "supports": of(9).map(|row| row.parts[0].pts[0]).collect::<Vec<_>>(),
+                        "trees": of(6).map(|row| row.parts[0].pts[0]).collect::<Vec<_>>(),
                         "terrain": terrain.as_ref().map(grid),
                     });
                     let name = format!("town-{seed}-{on_terrain}.json");

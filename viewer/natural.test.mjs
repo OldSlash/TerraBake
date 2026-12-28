@@ -117,6 +117,7 @@ test('forest trees stand inside forest, off water, roads, houses and pitches', (
   assert.equal(at(350), 0) // another kind of green
   assert.deepEqual([at(255, 195), at(273, 195), at(290, 195)], [0, 0, 255]) // a house and the ground beside it
   assert.deepEqual([at(260, 320), at(260, 40)], [0, 255]) // a pitch, and a use that is none
+  assert.deepEqual([at(238.1, 320), at(233, 320)], [0, 255]) // the cell the pitch begins in, and the one beside it
   assert.ok(siteWoods(extent, 1, {}).forest.every(v => v === 0), 'no forest, no trees')
 })
 
@@ -176,11 +177,14 @@ test("a square's trees are the same every time, inside it, and stay when the ori
   moved.forEach(([x, y], k) => assert.ok(Math.hypot(x - CELL_M - at[k][0], y - at[k][1]) < 1e-3))
 })
 
-test('mapped trees stand where the file has them', () => {
-  const [conifers, broadleaf] = squareTrees(0, 0, { stands: null, heightAt: () => 0, mapped: [[10, 20], [30, 40]] })
+test('mapped trees stand where they are set, of the size and tone of their numbers', () => {
+  const treesOf = mapped => squareTrees(0, 0, { stands: null, heightAt: () => 0, mapped })
+  const [conifers, broadleaf] = treesOf([[10, 20, 7], [30, 40, 0x51ed270b]])
   const n = (conifers.places.length + broadleaf.places.length) / 4
   assert.equal(n, 2)
   assert.ok([...conifers.kinds, ...broadleaf.kinds].filter((_, i) => i % 4 === 3).every(v => v === 255))
+  const sizes = kinds => kinds.flatMap(({ places }) => [...places].filter((_, i) => i % 4 === 3))
+  assert.deepEqual(sizes(treesOf([[60, 70, 7]])), sizes(treesOf([[10, 20, 7]])))
 })
 
 test('the near shadow map is finer than the far one and both hold the target', () => {
@@ -443,7 +447,7 @@ test('the forest has room for the trees there are, and makes more when more are 
   const made = most => {
     const look = { foliage: { leaves: [new THREE.Texture(), new THREE.Texture()], sheet: { texture: new THREE.Texture() } } }
     const site = { look, uniforms: { uReach: { value: 0 } }, sun: null, high: false }
-    const trees = new NaturalTrees(site, { stands: () => 1, holds: () => true, heightAt: () => 0, offset: [0, 0], mapped: [[10, 10], [-900, 10]], extent, most })
+    const trees = new NaturalTrees(site, { stands: () => 1, holds: () => true, heightAt: () => 0, offset: [0, 0], mapped: { places: [10, 10, -900, 10], seeds: [1, 2] }, extent, most })
     trees.select(camera, all, null, 600)
     return trees
   }

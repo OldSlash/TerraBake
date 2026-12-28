@@ -95,7 +95,9 @@ What it holds:
 - **Colours.** Materials, and a colour per vertex for the shade of slopes. What lies on the ground
   is marked unlit (`KHR_materials_unlit`, which a program may ignore). There are no normals, so a
   program shades every face flat, as the plain look does. There are no textures.
-- **Trees.** The mapped trees, which the plain look leaves out, are one mesh that many nodes share.
+- **Trees.** The mapped trees, which the plain look leaves out, are one mesh that many nodes share. They stand
+  where the other looks have them, beside the ways and in no house (`trees.rs` does what `trunks.js` does), and
+  the report counts those without room.
   The template trees are in the file only with `--trees`, as the node `template_trees`; without it
   a forest is a green surface.
 

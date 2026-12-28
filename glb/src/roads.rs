@@ -48,7 +48,8 @@ impl Roads {
         cancel.check()?;
         let (room, added) = road_room::with_points(&net);
         let points_there = meets::with_added(&points, &net, &room, &added);
-        let (mut room, rides) = road_room::fitted(room, city.threads, cancel)?;
+        let (mut room, rides) =
+            road_room::fitted(room, &crate::trees::places(city), city.threads, cancel)?;
         if on.is_some() {
             road_room::carry(&mut room, &rides, ground);
             net.carry(road_room::without_added(

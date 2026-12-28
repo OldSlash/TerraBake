@@ -167,15 +167,17 @@ fn layers(city: &City, options: &Options, cancel: &Cancel) -> Result<Vec<Layer>>
     areas.extend(structures::flat(city, &ground).context("infrastructure")?);
     let (raised, openings) = decks::layers(city, &roads, &ground, cancel).context("segments")?;
     let parapets = walls::parapets(city, &roads.net);
+    let paved = trees::Paved::new(&roads);
+    let mapped = trees::mapped(city, &roads, &paved, &ground, cancel).context("trees")?;
     let (decks, open) = (roads.decks, roads.openings);
     let mut parts = ground::ground(city, &ground, areas, openings, cancel).context("the ground")?;
     parts.extend(raised);
     parts.push(buildings::layer(city, &decks, &open, &ground, cancel).context("buildings")?);
     parts.push(walls::layer(city, &parapets, &ground, cancel).context("walls")?);
     parts.push(structures::layer(city, &ground, cancel).context("infrastructure")?);
-    parts.push(trees::mapped(city, &ground, cancel).context("trees")?);
+    parts.push(mapped);
     if options.trees {
-        parts.push(trees::template(city, &ground, cancel).context("template trees")?);
+        parts.push(trees::template(city, &paved, &ground, cancel).context("template trees")?);
     }
     let mut out: Vec<Layer> = vec![];
     for part in parts {

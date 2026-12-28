@@ -215,6 +215,7 @@ pub fn readable(name: &str, t: &arrow_schema::DataType) -> bool {
         "height" | "num_floors" | "min_height" | "elevation" => {
             matches!(t, D::Float64 | D::Int32)
         }
+        "level" => *t == D::Int32,
         "has_parts" | "is_underground" => *t == D::Boolean,
         "sources" => matches!(t, D::List(f)
         if matches!(f.data_type(), D::Struct(s) if fields_are(s, &[("dataset", D::Utf8), ("record_id", D::Utf8)])
@@ -656,6 +657,12 @@ impl<'a> Chunk<'a> {
         let mut ty_g = planar::kind(&shape);
         raw.geometry = Some(ty_g);
         let (layer, mut kind) = self.class(raw, id);
+        // A car park below the ground gives way to the parks above it (`Areas::finish`). Of other areas
+        // the level says nothing: squares and parks that lie on the ground stand below 0, too.
+        let below = feature.number("level").is_some_and(|level| level < 0.);
+        if (layer, kind) == (8, PARKING) && below {
+            kind = SUNK;
+        }
         if (layer, kind) == (9, 4) {
             match bridges::tag(b, i, "bridge:support") {
                 // the bank carries a bridge there, not a pier
@@ -1035,7 +1042,7 @@ impl<'a> Chunk<'a> {
             let mut whole = 0;
             if !polys.is_empty() {
                 let w = report::Whole {
-                    kind: r.kind,
+                    kind: if r.kind == SUNK { PARKING } else { r.kind },
                     repaired,
                     ..report::Whole::default()
                 };
@@ -1141,6 +1148,9 @@ pub fn columns(ty: &str, layers: &[i8]) -> Vec<&'static str> {
         "infrastructure" => {
             if layers.contains(&7) || layers.contains(&11) {
                 names.push("height");
+            }
+            if layers.contains(&8) {
+                names.push("level");
             }
             if layers.contains(&9) || layers.contains(&2) {
                 names.push("source_tags");

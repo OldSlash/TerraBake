@@ -398,6 +398,10 @@ fn union(polys: Vec<IPoly>) -> Vec<IPoly> {
     let rings: Vec<_> = polys.into_iter().flatten().collect();
     planar::int_overlay(&rings, &[], OverlayRule::Subject, FillRule::NonZero)
 }
+/// The kind of the car parks among the areas of land use.
+pub const PARKING: i16 = 11;
+/// The kind their pieces have until `Areas::finish` where the source puts them below the ground.
+pub const SUNK: i16 = -1;
 #[derive(Default)]
 pub struct Areas(BTreeMap<(Q, i8, i16), Vec<Piece>>);
 impl Areas {
@@ -479,15 +483,42 @@ impl Areas {
             self.0.entry(at).or_default().append(&mut pieces);
         }
     }
+    /// A car park below the ground keeps only what lies beside the parks, the grass and the woods of
+    /// its tile: under them it is they that one sees, with their paths and ponds.
+    fn sink(&mut self, stats: &mut report::Chunk) {
+        let sunk: Vec<Q> = self.0.keys().filter(|k| k.2 == SUNK).map(|k| k.0).collect();
+        for t in sunk {
+            let green: Vec<Vec<_>> = self
+                .0
+                .range((t, 5, i16::MIN)..=(t, 5, i16::MAX))
+                .flat_map(|(_, pieces)| pieces.iter().flat_map(|piece| piece.0.iter().flatten()))
+                .cloned()
+                .collect();
+            for (mut shape, id, sources, rank) in self.0.remove(&(t, 8, SUNK)).unwrap_or_default() {
+                if !green.is_empty() {
+                    let rings: Vec<_> = shape.into_iter().flatten().collect();
+                    let (rule, fill) = (OverlayRule::Difference, FillRule::NonZero);
+                    shape = planar::int_overlay(&rings, &green, rule, fill);
+                }
+                if planar::twice_iarea_of(&shape) > 0 {
+                    let kept = self.0.entry((t, 8, PARKING)).or_default();
+                    kept.push((shape, id, sources, rank));
+                } else {
+                    stats.input(8, &id, "underground", 0);
+                }
+            }
+        }
+    }
     /// Merge the pieces by tile, layer and kind into the rows of the tiles. No tile and layer
     /// touches another, so the workers share them.
     pub fn finish(
-        self,
+        mut self,
         tiles: &mut Tiles,
         g: &Grid,
         tolerance: &settings::Tolerance,
         stats: &mut report::Chunk,
     ) -> Result<()> {
+        self.sink(stats);
         /// A tile and layer with its pieces by kind.
         type Group = ((Q, i8), Vec<(i16, Vec<Piece>)>);
         let mut groups: Vec<Group> = vec![];

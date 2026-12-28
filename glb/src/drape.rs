@@ -73,6 +73,11 @@ impl Drawn {
 }
 
 impl Ground {
+    /// The ground of a map without terrain.
+    pub(crate) fn level() -> Ground {
+        Ground { mesh: None }
+    }
+
     pub fn new(city: &City) -> Ground {
         Ground {
             mesh: city

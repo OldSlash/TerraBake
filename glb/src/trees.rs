@@ -3,39 +3,277 @@
 //! No file holds the template trees. The viewer places them by a rule in whole numbers, on a grid
 //! counted from the origin of the coordinate system, and this module follows it to the unit: cell
 //! (i, j) of the grid has one candidate at a place and of a size mixed from i and j. It becomes a
-//! tree where it lies in a forest and on no road, rail, water, building or paved area.
+//! tree where it lies in a forest and on no road, rail, water, building or paved area, a trunk's breadth beside
+//! the ways.
+//!
+//! A mapped tree is a real one, but the ways beside it are drawn as wide as their class: one trunk in six stood in
+//! a roadway, on a walk or on rails. It goes to the nearest place that is free of all that is paved on its own
+//! level, of houses and of water, as in the viewer's `trunks.js`; one without such a place near by is left out.
 use crate::{
     Cancel, City, Layer,
     drape::Ground,
     in_order,
+    joints::Look,
+    junctions,
     lines::{self, Clearance},
     mesh::{Copies, Mesh, Paint},
+    net::{P, hypot},
+    roads::Roads,
     rules,
 };
 use anyhow::{Result, ensure};
-use std::{collections::HashMap, sync::Arc};
+use std::{cell::Cell, collections::HashMap, sync::Arc};
 use terrabake_reader::{Q, Row};
 
 /// The mapped trees, all of one size; the file states none.
-pub fn mapped(city: &City, ground: &Ground, cancel: &Cancel) -> Result<Layer> {
-    cancel.check()?;
-    let places: Vec<_> = city
-        .layer("trees")
-        .filter_map(|row| row.points().next())
-        .map(|q| (stand(city, ground, q), 0., 1.))
-        .collect();
+pub fn mapped(
+    city: &City,
+    roads: &Roads,
+    paved: &Paved,
+    ground: &Ground,
+    cancel: &Cancel,
+) -> Result<Layer> {
+    let mut left_out = 0;
+    let mut places = vec![];
+    for place in standing(city, roads, paved, cancel)? {
+        match place {
+            Some([east, north]) => {
+                let foot = [east, ground.height_at([east, north]), -north];
+                places.push((foot, 0., 1.));
+            }
+            None => left_out += 1,
+        }
+    }
     let drawn = places.len();
-    Ok(Layer {
+    let mut layer = Layer {
         name: "trees",
         copies: copies(places),
         drawn,
         ..Layer::default()
-    })
+    };
+    if left_out > 0 {
+        layer
+            .left_out
+            .insert("no room beside what is paved", left_out);
+    }
+    Ok(layer)
 }
 
+/// Where the mapped trees are in the file, in metres.
+pub fn places(city: &City) -> Vec<P> {
+    let trees = city.layer("trees");
+    trees
+        .filter_map(|row| row.points().next())
+        .map(|q| city.at(q))
+        .collect()
+}
+
+/// The edge of the squares that the ways and the surfaces of the junctions are sorted into, in metres.
+const SQUARE_M: f64 = 16.;
+fn square(at: P) -> [i64; 2] {
+    at.map(|v| (v / SQUARE_M).floor() as i64)
+}
+/// The numbers of some things by the squares their boxes reach into.
+fn squares(boxes: impl Iterator<Item = [P; 2]>) -> HashMap<[i64; 2], Vec<u32>> {
+    let mut out: HashMap<_, Vec<u32>> = HashMap::new();
+    for (n, [low, high]) in boxes.enumerate() {
+        let (low, high) = (square(low), square(high));
+        for i in low[0]..=high[0] {
+            for j in low[1]..=high[1] {
+                out.entry([i, j]).or_default().push(n as u32);
+            }
+        }
+    }
+    out
+}
+
+/// The surfaces of the junctions, to ask by place.
+pub struct Paved {
+    rings: Vec<Vec<P>>,
+    squares: HashMap<[i64; 2], Vec<u32>>,
+}
+impl Paved {
+    pub fn new(roads: &Roads) -> Paved {
+        let rings = junctions::rings(roads);
+        let of = |ring: &Vec<P>, end: f64, more: fn(f64, f64) -> f64| {
+            [0, 1].map(|k| ring.iter().map(|p| p[k]).fold(end, more))
+        };
+        let boxes = rings.iter().map(|ring| {
+            [
+                of(ring, f64::INFINITY, f64::min),
+                of(ring, f64::NEG_INFINITY, f64::max),
+            ]
+        });
+        let squares = squares(boxes);
+        Paved { rings, squares }
+    }
+    fn holds(&self, [x, y]: P) -> bool {
+        let within = |ring: &[P]| {
+            let edges = (0..ring.len()).map(|k| (ring[k], ring[(k + ring.len() - 1) % ring.len()]));
+            let crossed = edges.filter(|(a, b)| {
+                (a[1] > y) != (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]
+            });
+            crossed.count() % 2 == 1
+        };
+        let near = self.squares.get(&square([x, y]));
+        near.is_some_and(|own| own.iter().any(|&n| within(&self.rings[n as usize])))
+    }
+}
+
+/// A way a trunk stands clear of: an edge of its middle line, half its width with that of the trunk, and how
+/// much of that it gives up where there is no other room, as beside a walk.
+struct Way {
+    from: P,
+    to: P,
+    half: f64,
+    gives: f64,
+}
+impl Way {
+    /// The place on its middle nearest to another, and the way it goes there.
+    fn foot(&self, [x, y]: P) -> (P, P) {
+        let [ax, ay] = self.from;
+        let [ex, ey] = [self.to[0] - ax, self.to[1] - ay];
+        let long = hypot(ex, ey);
+        if long == 0. {
+            return (self.from, [1., 0.]);
+        }
+        let t = (((x - ax) * ex + (y - ay) * ey) / (long * long)).clamp(0., 1.);
+        ([ax + t * ex, ay + t * ey], [ex / long, ey / long])
+    }
+}
+
+/// The ways of all looks, each as wide as the widest of them draws it, but for tunnels and decks so high that
+/// a tree has room beneath.
+fn ways(roads: &Roads) -> Vec<Way> {
+    let net = &roads.net;
+    let mut out = vec![];
+    for (number, line) in net.lines.iter().enumerate() {
+        for part in &net.parts[line.parts.clone()] {
+            for v in part.vertices.start..part.vertices.end.saturating_sub(1) {
+                let high = net.heights[v].min(net.heights[v + 1]) >= rules::TREE_UNDER_M;
+                if net.edges[v].hidden() || high {
+                    continue;
+                }
+                let half = |look: &Look| look.half(net, number, v);
+                let widest = roads.looks.iter().map(half).fold(0., f64::max);
+                out.push(Way {
+                    from: net.places[v],
+                    to: net.places[v + 1],
+                    half: rules::TRUNK_ROOM_M + widest,
+                    gives: if line.way.light {
+                        rules::TRUNK_ROOM_M
+                    } else {
+                        0.
+                    },
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Of every mapped tree, in the order of the file, the place where it stands in metres; none where there is no
+/// room for it.
+pub fn standing(
+    city: &City,
+    roads: &Roads,
+    paved: &Paved,
+    cancel: &Cancel,
+) -> Result<Vec<Option<P>>> {
+    let trees: Vec<_> = city
+        .layer("trees")
+        .filter_map(|row| row.points().next())
+        .collect();
+    if trees.is_empty() {
+        return Ok(vec![]);
+    }
+    let ways = ways(roads);
+    let near = squares(ways.iter().map(|way| {
+        let more = way.half + rules::TREE_BESIDE_M;
+        let ends = |end: fn(f64, f64) -> f64| [0, 1].map(|k| end(way.from[k], way.to[k]));
+        [
+            ends(f64::min).map(|v| v - more),
+            ends(f64::max).map(|v| v + more),
+        ]
+    }));
+    cancel.check()?;
+    let areas = city.layer("water_areas").chain(city.layer("buildings"));
+    let taken = Taken::new(
+        areas.map(|row| Outline::new(row, CELL)).collect(),
+        streams(city),
+    );
+    let one = |q: &Q| {
+        let own = near
+            .get(&square(city.at(*q)))
+            .map_or(&[][..], Vec::as_slice);
+        let own: Vec<&Way> = own.iter().map(|&n| &ways[n as usize]).collect();
+        Ok(beside(city, *q, &own, paved, &taken))
+    };
+    in_order(&trees, city.threads, cancel, one)
+}
+
+/// The place of one mapped tree among the ways near it.
+fn beside(city: &City, q: Q, ways: &[&Way], paved: &Paved, taken: &Taken) -> Option<P> {
+    let unit = city.unit;
+    let start = city.units(q).map(|v| v as i64);
+    let metres = |at: [i64; 2]| at.map(|v| v as f64 * unit);
+    let from = metres(start);
+    // where a kerb and a walk leave no room for the whole trunk it stands at the edge of the walk
+    [0., 1.].into_iter().find_map(|tight| {
+        let half = |way: &Way| way.half - tight * way.gives;
+        let stands = |at: [i64; 2]| {
+            let [x, y] = metres(at);
+            let on = |way: &&Way| {
+                let ([px, py], _) = way.foot([x, y]);
+                (x - px) * (x - px) + (y - py) * (y - py) < half(way) * half(way)
+            };
+            let file = [0, 1].map(|k| at[k] - start[k] + i64::from(q[k]));
+            !ways.iter().any(on) && !paved.holds([x, y]) && !taken.holds(file, CELL)
+        };
+        if stands(start) {
+            return Some(from);
+        }
+        // the nearest free place, of two alike the one farther west, then south
+        let most = (rules::TREE_BESIDE_M / unit) * (rules::TREE_BESIDE_M / unit);
+        let best: Cell<Option<(i64, [i64; 2])>> = Cell::new(None);
+        let ask = |to: P| {
+            let at = to.map(|v| (v / unit + 0.5).floor() as i64);
+            let way = [at[0] - start[0], at[1] - start[1]];
+            let far = way[0] * way[0] + way[1] * way[1];
+            let nearer = best.get().is_none_or(|own| (far, at) < own);
+            if far as f64 <= most && nearer && stands(at) {
+                best.set(Some((far, at)));
+            }
+        };
+        // out over either edge of the ways near by
+        for way in ways {
+            let ([px, py], [dx, dy]) = way.foot(from);
+            let out = half(way) + SPARE_M;
+            ask([px - dy * out, py + dx * out]);
+            ask([px + dy * out, py - dx * out]);
+        }
+        for ring in 1..=(rules::TREE_BESIDE_M / RINGS_M) as usize {
+            if best.get().is_some() {
+                break;
+            }
+            let radius = ring as f64 * RINGS_M;
+            for n in 0..RING {
+                let turn = n as f64 * 2. * std::f64::consts::PI / RING as f64;
+                ask([from[0] + radius * turn.cos(), from[1] + radius * turn.sin()]);
+            }
+        }
+        best.get().map(|(_, at)| metres(at))
+    })
+}
+/// So far beyond the edge a tree is set, for its place is one of the file's grid.
+const SPARE_M: f64 = 0.1;
+/// Where no edge near by leads out: places on circles so far apart, so many on each.
+const RINGS_M: f64 = 0.5;
+const RING: usize = 16;
+
 /// The template trees of the forests.
-pub fn template(city: &City, ground: &Ground, cancel: &Cancel) -> Result<Layer> {
-    let places: Vec<_> = place(city, cancel)?
+pub fn template(city: &City, paved: &Paved, ground: &Ground, cancel: &Cancel) -> Result<Layer> {
+    let places: Vec<_> = place(city, paved, cancel)?
         .into_iter()
         .map(|tree| (stand(city, ground, tree.at), 0., tree.size))
         .collect();
@@ -116,7 +354,7 @@ pub struct Tree {
 
 /// Every template tree of a map, in the order of the grid's cells: from south to north, then from
 /// west to east.
-pub fn place(city: &City, cancel: &Cancel) -> Result<Vec<Tree>> {
+pub fn place(city: &City, paved: &Paved, cancel: &Cancel) -> Result<Vec<Tree>> {
     let forests: Vec<&Row> = city
         .layer("green_areas")
         .filter(|row| row.kind == rules::FOREST_KIND)
@@ -132,11 +370,22 @@ pub fn place(city: &City, cancel: &Cancel) -> Result<Vec<Tree>> {
         city.unit
     );
     let step = step as i64;
-    let taken = Taken::new(city, step);
+    let surfaces = city
+        .layer("land_use")
+        .filter(|row| rules::is_surface(row.kind));
+    let areas = city.layer("water_areas").chain(city.layer("buildings"));
+    let taken = Taken::new(
+        areas
+            .chain(surfaces)
+            .map(|row| Outline::new(row, step))
+            .collect(),
+        ribbons(city),
+    );
     let found = in_order(&forests, city.threads, cancel, |row| {
         Ok(in_forest(row, step, &taken))
     })?;
     let mut trees: Vec<_> = found.into_iter().flatten().collect();
+    trees.retain(|(_, tree)| !paved.holds(city.at(tree.at)));
     trees.sort_by_key(|(cell, _)| *cell);
     Ok(trees.into_iter().map(|(_, tree)| tree).collect())
 }
@@ -259,16 +508,7 @@ const CELL: i64 = 2000;
 const RIBBON_CELL: f64 = 500.;
 
 impl Taken {
-    fn new(city: &City, step: i64) -> Taken {
-        let surfaces = city
-            .layer("land_use")
-            .filter(|row| rules::is_surface(row.kind));
-        let areas: Vec<_> = city
-            .layer("water_areas")
-            .chain(city.layer("buildings"))
-            .chain(surfaces)
-            .map(|row| Outline::new(row, step))
-            .collect();
+    fn new(areas: Vec<Outline>, ribbons: Vec<Piece>) -> Taken {
         let mut squares: HashMap<_, Vec<u32>> = HashMap::new();
         for (n, area) in areas.iter().enumerate() {
             let [x, y] =
@@ -282,7 +522,7 @@ impl Taken {
         Taken {
             areas,
             squares,
-            ribbons: Clearance::new(ribbons(city), RIBBON_CELL),
+            ribbons: Clearance::new(ribbons, RIBBON_CELL),
         }
     }
 
@@ -293,30 +533,38 @@ impl Taken {
     }
 }
 
-/// The middle lines of the drawn roads, rails and water lines, edge by edge: both ends and half
-/// the width, in the file's units.
-fn ribbons(city: &City) -> Vec<([f64; 2], [f64; 2], f64)> {
+/// An edge of a middle line: both ends and half the width, in the file's units.
+type Piece = ([f64; 2], [f64; 2], f64);
+
+/// Those of the drawn water lines.
+fn streams(city: &City) -> Vec<Piece> {
+    let place = |q: Q| q.map(f64::from);
+    let mut out = vec![];
+    for row in city.layer("water_lines") {
+        let half = rules::water_line_width(row.kind) / 2. / city.unit;
+        for part in &row.parts {
+            let edges = part.pts.windows(2);
+            out.extend(edges.map(|p| (place(p[0]), place(p[1]), half)));
+        }
+    }
+    out
+}
+
+/// Those of the drawn roads and rails with a trunk beside them, and of the water lines.
+fn ribbons(city: &City) -> Vec<Piece> {
     let place = |q: Q| q.map(f64::from);
     let mut out = vec![];
     for line in lines::lines(city) {
         for (part, track) in line.row.parts.iter().zip(&line.tracks) {
             for (edge, state) in part.pts.windows(2).zip(&track.states) {
                 if !state.tunnel && !state.enclosed {
-                    out.push((place(edge[0]), place(edge[1]), line.half(state) / city.unit));
+                    let half = line.half(state) / city.unit + rules::TRUNK_ROOM_M / city.unit;
+                    out.push((place(edge[0]), place(edge[1]), half));
                 }
             }
         }
     }
-    for row in city.layer("water_lines") {
-        let half = rules::water_line_width(row.kind) / 2. / city.unit;
-        for part in &row.parts {
-            out.extend(
-                part.pts
-                    .windows(2)
-                    .map(|p| (place(p[0]), place(p[1]), half)),
-            );
-        }
-    }
+    out.extend(streams(city));
     out
 }
 

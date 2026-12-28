@@ -62,6 +62,17 @@ There are no lanes. A stated width counts as far as there is room up to the next
 two carriageways that both state the width of the whole street share it. A road that turns back beside itself is as
 narrow as its turns leave it room ([hill-placement-rules.md](hill-placement-rules.md), H3).
 
+**A stated width ends at a row of trees.** In Boston 289 stretches, 29 km, state a width with a row of mapped trees inside it: on McGrath
+Highway 15 m on either side of the middle, the trees at 5 m. The trees stand at the kerb and in the median, so there the
+carriageway ends, and so does a walk whose stated width holds the trees along its kerb. Beside aerial images the medians of
+Memorial Drive, of Commonwealth Avenue at Boston University and of Fresh Pond Parkway come out as they are, with their rows. The
+other areas have hardly any such stretch. A width that is that of the class stays, and the trees go to its edge
+([viewer-drawing.md](viewer-drawing.md#water-green-and-template-trees)).
+Where only one side of a one-way carriageway has trees, the kerb of the other side lies neither as near nor as far out as the
+stated width. At six carriageways measured on aerial images it is missed by 1.5 m on average when both sides end alike, by 3 m, over
+walks, when the other side keeps its width, and by 0.9 m when it ends halfway between the two. So it does (70 stretches, 7.8 km, all
+in Boston), but not towards another carriageway: there the median would shrink.
+
 **Special case, the ramp of an expressway.** The lanes are known on its bridge alone, and on the ground its class would
 be twice as wide. A one-way line of the classes motorway and trunk keeps the width of its nearest bridge where that is
 narrower: 42 lines in Boston, 61 in Tokyo, 67 in Osaka, 15 in Bangkok.

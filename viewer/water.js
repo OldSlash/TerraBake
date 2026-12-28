@@ -56,8 +56,8 @@ export function waterLineGeometry (layer, features, unit, colourOf = () => WATER
   return pack(buffer)
 }
 
-/** A test for places in metres: whether one lies in the water, or in another area of such a layer but for those of the Set `but`.
- * `square`: how wide the squares are the areas are sorted into, in metres, narrower for many small ones. */
+/** A test for places in metres, or, with 1 for the `unit`, in units: whether one lies in the water, or in another area of such a
+ * layer but for those of the Set `but`. `square`: how wide the squares are the areas are sorted into, in metres, narrower for many small ones. */
 export function waterTest (areas, unit, square = SQUARE_M) {
   let known = tests.get(areas)
   if (!known) {
@@ -85,7 +85,7 @@ export function waterTest (areas, unit, square = SQUARE_M) {
     return false
   }
 }
-const SQUARE_M = 200
+export const SQUARE_M = 200
 const tests = new WeakMap() // the areas of a layer, whose edges are sorted once
 
 // One area of water from `y1` to `y2`: its edges by the bands of it from south to north they lie in, once a place in it is asked

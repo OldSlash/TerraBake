@@ -536,12 +536,12 @@ export function buildMap (held, { unit, origin, extent, surface, borders = [], l
 
   let site = shared?.site || null
   if (natural && !site) {
-    const { inside, mapped } = get('natural/site')
+    const { inside } = get('natural/site')
     const raster = new code.Raster(extent, siteCell(light))
     // the card draws the map from above, of which the shaders read what lies around a place
     const drawnAbove = kept?.get(ABOVE)
     const roofs = drawnAbove?.data ? [] : houses.flatMap(({ shapes }) => roofsFromAbove(pictures, shapes, 'vec4(1., float(1u + mix32(hash ^ 0x3c6ef372u) % 255u) / 255., min(.32 * tall / 255., 1.), min(tall / 1275., 1.))', false))
-    const trees = Float32Array.from((mapped || []).flat())
+    const trees = Float32Array.from((has('trees') && get('trees')?.places) || [])
     // it does so once: to draw them takes four times the memory they lie in while another look is shown
     const lines = drawnAbove?.data ? null : get('natural/lines')
     const above = drawnAbove?.data ? drawnAbove : sitePictures(pictures, { ...lines, trees, roofs }, raster, code.WAY, Boolean(kept) && !drawnAbove?.heights)
@@ -783,7 +783,8 @@ function skylineOf (held, kept, houses, group, style, code) {
       const [i, j] = square.split(',').map(Number)
       trees(i * code.CELL_M, -(j + 1) * code.CELL_M, (i + 1) * code.CELL_M, -j * code.CELL_M)
     }
-    for (const [x, y] of site.mapped || []) trees(x - 6, -y - 6, x + 6, -y + 6)
+    const { places = [] } = of('natural', 'trees') ?? {}
+    for (let k = 0; k < places.length; k += 2) trees(places[k] - 6, -places[k + 1] - 6, places[k] + 6, -places[k + 1] + 6)
   }
   for (const { box: [x0, , z0, x1, , z1] } of of('model', 'model/crowns')?.cells ?? []) trees(x0, z0, x1, z1)
   const plain = of('plain', 'plain/trees')
@@ -982,10 +983,12 @@ function mostTrees (forest, cell, spacing, squares, side) {
 
 // The trees of the natural look: the mapped ones, and forest trees around the camera.
 function naturalTrees (result, held, { code, extent, offset, surface, params, site, light }) {
-  const { forest: free, inside, squares, mapped } = held.get('natural/site')
+  const { forest: free, inside, squares } = held.get('natural/site')
+  const mapped = held.has('trees') ? held.get('trees') : null
+  const single = mapped?.seeds.length ?? 0
   const forest = layerDrawn(params.layers, 'green_areas') ? free : null
   if (!mapped && !forest) return
-  result.hasTrees = Boolean(mapped?.length || (forest && squares.size))
+  result.hasTrees = Boolean(single || (forest && squares.size))
   const cells = new code.Raster(extent, siteCell(light))
   const stands = (x, y) => {
     const v = cells.at(forest, x, y)
@@ -1016,14 +1019,14 @@ function naturalTrees (result, held, { code, extent, offset, surface, params, si
         // the plain look's default grid is too wide for a wood; one asked for is kept
         spacing: params.treeStep === DEFAULT_TREE_STEP_M ? code.SPACING_M : params.treeStep,
         offset,
-        mapped: mapped || [],
-        most: mostTrees(forest && squares.size ? forest : null, cells.cell, params.treeStep === DEFAULT_TREE_STEP_M ? code.SPACING_M : params.treeStep, squares.size, code.CELL_M) + (mapped || []).length,
+        mapped,
+        most: mostTrees(forest && squares.size ? forest : null, cells.cell, params.treeStep === DEFAULT_TREE_STEP_M ? code.SPACING_M : params.treeStep, squares.size, code.CELL_M) + single,
         extent
       })
       result.group.add(result.forest.group)
       result.geometryBytes += result.forest.bytes
     }
-    result.trees = result.forest ? (mapped || []).length : 0
+    result.trees = result.forest ? single : 0
     result.solids = [...shadowCasters(result.group), ...(result.forest ? result.forest.meshes : [])]
     result.treeMesh = result.forest
   }
@@ -1143,7 +1146,8 @@ export function rehearse (found, params, look, flow, light = false, packs = ligh
     'city/skyline': () => ({ ...new Skyline(extent) }),
     relief: () => null,
     'natural/lines': () => ({ triangles: Float32Array.of(0, 0, 9, 0, 0, 9), rivers: Float32Array.of(0, 0, 9, 0, 2), ways: Float32Array.of(0, 0, 9, 0, 2) }),
-    'natural/site': () => ({ forest: plane(1), inside: found?.climb ? plane(1) : null, squares: new Set(), mapped: [[1, 1]] }),
+    'natural/site': () => ({ forest: plane(1), inside: found?.climb ? plane(1) : null, squares: new Set() }),
+    trees: () => ({ places: Float64Array.of(1, 1), seeds: Uint32Array.of(1) }),
     'model/terrain': () => new Uint8Array(36),
     'model/rock': () => new Uint8Array(9),
     'model/kerb': () => Float32Array.of(0, 0, 9, 0, 2),
