@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { HOUSE, buildingStands, inSteps } from './houses.js'
 import { buildingGeometry, roofOf } from './mesh.js'
+import { FACTS } from './blocks.js'
 import { corners } from './blocks-corners.mjs'
 
 const ASSUMED = 4
@@ -84,6 +85,106 @@ test('Mound beneath a house: no ground shows on the roof or above it', () => {
   const stands = buildingStands(layer, 0.1, mound)
   assert.ok(roofOf(layer, 0, stands) >= 9 + 2)
   assert.equal(stands.bases[0], 0)
+})
+
+test('the shapes say how much a slope has added to a house, from which the looks work out its base', () => {
+  const layer = houses([box(0, 0, 10, 10), box(0, 0, 10, 10), box(0, 0, 10, 10)], [6, 6, 6], [ASSUMED, ASSUMED, KNOWN])
+  // half the rise is added where nobody knows the height: 1.3 m, 4.5 m; and nothing to a known height that clears the hill
+  const drawn = [0.26, 0.9, 0.26].map((steep, f) => {
+    const stands = buildingStands(layer, 0.1, on(x => steep * x))
+    return [stands.lifts[f], buildingGeometry(layer, [f], 0.1, stands).facts[3] >>> FACTS.lift]
+  })
+  assert.deepEqual(drawn, [[13, 13], [55, 55], [0, 0]])
+})
+
+test('on level ground a house is drawn as without any', () => {
+  const layer = houses([box(0, 0, 10, 10), box(20, 0, 3, 3), box(40, 0, 30, 30)], [12, 2, 6])
+  const level = buildingStands(layer, 0.1, on(() => 0))
+  assert.deepEqual(buildingGeometry(layer, [0, 1, 2], 0.1, level), buildingGeometry(layer, [0, 1, 2], 0.1))
+})
+
+// Building of rings in metres, the first its outline and the others holes.
+function building (rings, height) {
+  const layer = houses([rings.flat()], [height])
+  layer.partOffsets = [0, rings.length]
+  layer.vertexOffsets = rings.reduce((all, ring) => [...all, all[all.length - 1] + ring.length], [0])
+  layer.roles = rings.map((_, k) => Math.min(k, 1))
+  return layer
+}
+
+// The steps of a building as they are drawn: the walls, each { x0, y0, x1, y1, low, high } in metres, its steps, and what
+// roof lies over a place, or null.
+function drawnSteps (layer, slope) {
+  const { steps } = inSteps(layer, 0.1, slope, [0], buildingStands(layer, 0.1, slope))
+  const stands = buildingStands(steps, 0.1, slope)
+  const all = steps.whole.map((_, k) => k)
+  const { positions, walls } = corners(buildingGeometry(steps, all, 0.1, stands))
+  const at = k => [positions[3 * k], -positions[3 * k + 2], positions[3 * k + 1]].map(v => Math.round(100 * v) / 100)
+  const out = []
+  for (let k = 0; k < walls; k += 4) {
+    const [[x0, y0, low], [,, high], [x1, y1]] = [at(k), at(k + 1), at(k + 2)]
+    out.push({ x0, y0, x1, y1, low, high })
+  }
+  const inside = (f, x, y) => {
+    let odd = false
+    for (let p = steps.partOffsets[f]; p < steps.partOffsets[f + 1]; p++) {
+      for (let v = steps.vertexOffsets[p], end = steps.vertexOffsets[p + 1], w = end - 1; v < end; w = v++) {
+        const [ax, ay, bx, by] = [steps.x[w] / 10, steps.y[w] / 10, steps.x[v] / 10, steps.y[v] / 10]
+        if ((ay > y) !== (by > y) && x < ax + (y - ay) / (by - ay) * (bx - ax)) odd = !odd
+      }
+    }
+    return odd
+  }
+  const roof = (x, y) => { const f = all.find(f => inside(f, x, y)); return f === undefined ? null : roofOf(steps, f, stands) }
+  return { steps, stands, walls: out, roof }
+}
+
+// Every wall has the building on one side alone or stands at a step, once; the area is that of the building.
+function assertWhole ({ steps, walls, roof }, area) {
+  for (const { x0, y0, x1, y1, low, high } of walls) {
+    const long = Math.hypot(x1 - x0, y1 - y0)
+    const [ux, uy] = [(x1 - x0) / long, (y1 - y0) / long]
+    const [x, y] = [(x0 + x1) / 2, (y0 + y1) / 2]
+    const [left, right] = [roof(x - 0.2 * uy, y + 0.2 * ux), roof(x + 0.2 * uy, y - 0.2 * ux)]
+    assert.ok(left !== null || right !== null, `a wall stands in the open at ${x}, ${y}`)
+    const top = Math.max(left ?? -Infinity, right ?? -Infinity)
+    assert.ok(Math.abs(top - high) < 0.01, 'a wall reaches the higher roof')
+    if (left !== null && right !== null) assert.ok(left !== right && low <= Math.min(left, right) + 0.01, 'and at a step down to the lower one')
+  }
+  const lines = walls.map(({ x0, y0, x1, y1 }) => [[x0, y0], [x1, y1]].map(p => p.join(' ')).sort().join(' - '))
+  assert.equal(new Set(lines).size, lines.length, 'no wall is there twice')
+  let sum = 0
+  for (let p = 0; p < steps.roles.length; p++) for (let v = steps.vertexOffsets[p], end = steps.vertexOffsets[p + 1], w = end - 1; v < end; w = v++) sum += (steps.x[w] * steps.y[v] - steps.x[v] * steps.y[w]) / 200
+  assert.ok(Math.abs(sum - area) < 2, `the steps cover ${sum} of ${area} square metres`)
+}
+
+test('a building around an open yard climbs in steps without a wall across the yard', () => {
+  // open to the high side; the cuts run through both of its wings
+  const layer = building([[[0, 0], [60, 0], [60, 60], [45, 60], [45, 15], [15, 15], [15, 60], [0, 60]]], 6)
+  const drawn = drawnSteps(layer, on((x, y) => 0.3 * y))
+  assert.equal(drawn.steps.featureCount, 3)
+  assertWhole(drawn, 2250)
+})
+
+test('a courtyard stays open where the cuts run through it', () => {
+  const layer = building([box(0, 0, 60, 60), box(15, 10, 30, 40).reverse()], 6)
+  const slope = on((x, y) => 0.1 * x + 0.3 * y) // askew
+  assertWhole(drawnSteps(layer, slope), 2400)
+  // and one that lies between two cuts stays a hole
+  const small = drawnSteps(building([box(0, 0, 60, 60), box(25, 26, 8, 8).reverse()], 6), on((x, y) => 0.3 * y))
+  assertWhole(small, 3536)
+  assert.equal(small.steps.roles.filter(role => role === 1).length, 1)
+})
+
+test('a strip that a cut leaves goes with its neighbour, but a thin wall climbs all the same', () => {
+  // a porch reaches 0.6 m over the middle cut
+  const layer = building([[[0, 0], [40, 0], [40, 19], [55, 19], [55, 20.6], [40, 20.6], [40, 40], [0, 40]]], 6)
+  const drawn = drawnSteps(layer, on((x, y) => 0.32 * y))
+  assertWhole(drawn, 1624)
+  assert.equal(drawn.steps.partOffsets[drawn.steps.featureCount], drawn.steps.featureCount, 'every step is of one piece')
+  const wall = drawnSteps(building([box(0, 0, 0.8, 40)], 6), on((x, y) => 0.4 * y))
+  assert.equal(wall.steps.featureCount, 3)
+  assertWhole(wall, 32)
 })
 
 test('a low building on steep ground climbs it in steps of its own, a high one does not', () => {

@@ -89,6 +89,8 @@ pub mod house {
     pub const EACH_DM: f64 = 60.0;
     pub const STEPS: f64 = 5.0;
     pub const DEEP_M: f64 = 6.0;
+    /// A piece of a step less wide than that, in metres, goes with its neighbour.
+    pub const NARROW_M: f64 = 1.5;
     /// From this number on the source of a height says that nobody knows it.
     pub const ASSUMED: u8 = 3;
 }

@@ -301,6 +301,64 @@ fn stands(row: Row) -> Vec<[f64; 4]> {
 }
 
 #[test]
+fn a_house_around_a_yard_climbs_without_a_wall_across_it() {
+    // open to the high side, 60 m by 60 m, its wings 15 m wide; the ground rises by 0.5 m a metre
+    let ring = [
+        [0, 0],
+        [60, 0],
+        [60, 15],
+        [15, 15],
+        [15, 45],
+        [60, 45],
+        [60, 60],
+        [0, 60],
+    ];
+    let row = Row {
+        layer: 1,
+        height: 60,
+        parts: vec![Part {
+            role: 0,
+            pts: ring.map(|p| p.map(|v| 10 * (v + 40))).to_vec(),
+        }],
+        ..Row::default()
+    };
+    let header = json!({"unit_m": 0.1, "extent_m": [0, 0, 200, 200]});
+    let city = City::of_rows(header, vec![row], Some(slope())).expect("a map");
+    let [ox, oy] = city.origin_m();
+    let layer = houses(&city);
+    let (mut roof, mut steps, mut long) = (0., 0, 0.);
+    for mesh in layer.patches.iter().map(|p| &p.mesh) {
+        for t in &mesh.triangles {
+            let p = t.map(|k| mesh.places[k as usize]);
+            let [a, b, c] = p.map(|[x, _, z]| [x + ox - 40., oy - z - 40.]);
+            let twice = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+            if twice.abs() > 1e-6 {
+                roof += twice / 2.;
+                continue;
+            }
+            // half of a wall; one that runs north in the open or at a step
+            let far = |k: usize| [a, b, c].map(|q| q[k]);
+            let span =
+                |v: [f64; 3]| [f64::min, f64::max].map(|f| v.into_iter().reduce(f).expect("three"));
+            let ([west, east], [south, north]) = (span(far(0)), span(far(1)));
+            if east - west < 0.01 && west > 0.01 && west < 59.99 && (west - 15.).abs() > 0.01 {
+                let open = west > 15. && south < 44.99 && north > 15.01;
+                assert!(!open, "a wall across the yard, {west} m from the front");
+                steps += 1;
+                long += (north - south) / 2.;
+            }
+        }
+    }
+    assert!((roof - 2250.).abs() < 1., "{roof} square metres of roof");
+    // four cuts, the first through the front, the others through both wings: one wall at each, of two triangles
+    assert_eq!(steps, 2 * (1 + 3 * 2));
+    assert!(
+        (long - (60. + 3. * 2. * 15.)).abs() < 0.1,
+        "{long} m of walls at steps"
+    );
+}
+
+#[test]
 fn a_house_on_a_slope_shows_a_storey_above_it() {
     let near = |found: &[[f64; 4]], wanted: &[[f64; 4]]| {
         let same = |(a, b): (&[f64; 4], &[f64; 4])| (0..4).all(|k| (a[k] - b[k]).abs() < 0.011);
@@ -406,6 +464,20 @@ fn stand_as_the_viewers(path: &Path, terrain: &Path) {
             }
         }
     }
+    // where two steps of a house meet only the higher one has a wall
+    let upright = |mesh: &terrabake_glb::mesh::Mesh| {
+        let walls = mesh.triangles.iter().filter(|t| {
+            let [a, b, c] = t.map(|k| mesh.places[k as usize][1]);
+            a != b || b != c
+        });
+        walls.count() / 2
+    };
+    let walls: usize = layer.patches.iter().map(|p| upright(&p.mesh)).sum();
+    println!(
+        "{}: {walls} walls, {} the viewer's",
+        path.display(),
+        head["walls"]
+    );
     println!(
         "{}: {} corners of houses, {} not the viewer's",
         path.display(),

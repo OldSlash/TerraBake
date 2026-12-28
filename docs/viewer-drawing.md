@@ -637,10 +637,18 @@ triangles at 1 frame per second (Kobe, measured on this machine).
 - `buildingStands` gives each house its foot, the lowest ground along its outline (looked at every 10 m and at
   every corner), and by how much its roof is lifted: until a storey shows above the highest ground along the outline
   and inside it. An assumed height counts from the middle of the slope.
+- What it is lifted by goes with the facts of a house (`FACTS.lift`), and on the graphics card it lies in the place of the
+  height its foot has over the ground, which such a house has not (`packStands` of `blocks.js`). From it the shaders of the
+  natural and the model look work out the base, the wall without windows under the lowest whole storey.
 - `inSteps` cuts a low building on ground that rises by more than 12 m into two to five houses across the slope. They are
   a layer of their own with the looks of the building they are of (`of`, `whole`), drawn behind the others.
+- `sectionsOf` makes the cuts. Every ring gets a point where a cut crosses it; sorted along the cut, the points tell in
+  pairs where it runs inside the building. The rings are then followed again, and at such a pair back along the cut, which
+  gives the pieces with their yards. A thin piece gives up the cut to the neighbour it hangs on most. No cut runs within a
+  unit of a corner, for whole units could turn the outline over there. `beside` names for every edge the house behind it,
+  and `buildingGeometry` leaves out the wall of the one whose roof is not the higher.
 - The shapes, the skyline and the roofs of the model look take the same stands. The kind of a front and of a roof is
-  that of the height in the file, the windows fill the wall as it is drawn.
+  that of the height in the file.
 
 ### Standing things and anchors
 

@@ -73,6 +73,7 @@ fn ours() -> Map<String, Value> {
             house::EACH_DM,
             house::STEPS,
             house::DEEP_M,
+            house::NARROW_M,
         ]),
     );
     for [east, north] in [
