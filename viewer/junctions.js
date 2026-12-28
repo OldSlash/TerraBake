@@ -12,6 +12,7 @@
 //
 // The looks draw the same roads in other widths: a surface has the same points in all of them, in the same order.
 
+import { free } from './free.js'
 import { Way } from './joints.js'
 import { lengthOf, listOf } from './lists.js'
 import { edgeStates, miters, segmentStyle } from './segments.js'
@@ -36,9 +37,9 @@ const NOSE_TURN = Math.PI / 2 // two that leave by more have none
 const NOSE_ACROSS = 4 // places along a nose, each on either side
 const NOSE_LAP_M = 0.05 // so far it lies over the streets
 
-// The arms of streets at a point of a table: { m, f, dir, next, style, oneway, at, state }, the member and the way
-// it goes, the vertex it goes to, its place in the layer's units and the state of its edge; null where it is no
-// junction of three on the ground.
+// The arms of streets at a point of a table: { m, f, dir, next, style, oneway, atX, atY, state, climb, fact }, the member and the way
+// it goes, the vertex it goes to, its place in the layer's units, the state of its edge and what is known of its line; and room for
+// what `star` finds out. null where it is no junction of three on the ground.
 function armsOf (layer, { starts, vertices, along, does, features }) {
   const { x, y, columns } = layer
   const styles = []
@@ -53,14 +54,18 @@ function armsOf (layer, { starts, vertices, along, does, features }) {
     return streets[code]
   }
   let held = { f: -1 }
-  const facts = f => {
+  const plain = [] // the edges of lines without spans, by how many they are
+  const edgesOf = (f, v0) => {
+    if (lengthOf(columns.spans, f) || layer.joined?.has(f)) return edgeStates(layer, f)
+    return (plain[layer.vertexOffsets[layer.partOffsets[f + 1]] - v0] ??= edgeStates(layer, f))
+  }
+  const factOf = f => {
     if (held.f === f) return held
-    const street = isStreet(f)
-    held = { f, style: styles[codeOf(f)], street, v0: layer.vertexOffsets[layer.partOffsets[f]], oneway: Boolean(columns.oneway && columns.oneway[f]), edges: null, heights: lengthOf(columns.zs, f) ? listOf(columns.zs, f) : null }
+    const v0 = layer.vertexOffsets[layer.partOffsets[f]]
+    held = { f, style: styles[codeOf(f)], v0, oneway: Boolean(columns.oneway && columns.oneway[f]), edges: edgesOf(f, v0), heights: lengthOf(columns.zs, f) ? listOf(columns.zs, f) : null }
     return held
   }
-  const edgesOf = fact => (fact.edges ??= edgeStates(layer, fact.f))
-  const arms = k => {
+  return k => {
     let count = 0
     for (let m = starts[k]; m < starts[k + 1]; m++) if (isStreet(features[m])) count += does[m] === THROUGH ? 2 : 1
     if (count < 3) return null
@@ -68,25 +73,27 @@ function armsOf (layer, { starts, vertices, along, does, features }) {
     for (let m = starts[k]; m < starts[k + 1]; m++) {
       const f = features[m]
       if (!isStreet(f)) continue
-      const fact = facts(f)
-      const { style, oneway, v0, heights } = fact
+      const fact = factOf(f)
+      const { style, oneway, v0, heights, edges } = fact
       const v = vertices[m]
       const lies = v => !heights || Number(heights[v - v0]) === 0
       if (!lies(v) || (along[m] && !lies(v + 1))) return null
       // an arm may climb from here, as where a ramp begins, but not go down
       const climb = v => (heights ? Math.max(0, Number(heights[v - v0]) / 10) : 0)
       const down = v => heights && Number(heights[v - v0]) < 0
-      const at = along[m] ? [x[v] + along[m] * (x[v + 1] - x[v]), y[v] + along[m] * (y[v + 1] - y[v])] : [x[v], y[v]]
-      for (const dir of does[m] === THROUGH ? [1, -1] : [does[m] === START ? 1 : -1]) {
+      const atX = along[m] ? x[v] + along[m] * (x[v + 1] - x[v]) : x[v]
+      const atY = along[m] ? y[v] + along[m] * (y[v + 1] - y[v]) : y[v]
+      for (let dir = does[m] === THROUGH || does[m] === START ? 1 : -1; ; dir = -1) {
         const next = dir > 0 ? v + 1 : along[m] ? v : v - 1
-        const state = edgesOf(fact)[Math.min(next, next - dir) - v0]
+        const state = edges[Math.min(next, next - dir) - v0]
         if (!state || state.tunnel || state.enclosed || state.bridge || down(next)) return null
-        out.push({ m, f, dir, next, style, oneway, at, state, climb: climb(next) })
+        // (halves, for the engine keeps such numbers another way than whole ones)
+        out.push({ m, f, dir, next, style, oneway, atX, atY, state, climb: climb(next), fact, halves: null, x: 0.5, y: 0.5, way: 0.5, joins: false, dx: 0.5, dy: 0.5, turn: 0.5, rises: 0.5, deck: null })
+        if (does[m] !== THROUGH || dir < 0) break
       }
     }
     return out
   }
-  return Object.assign(arms, { facts: f => { const fact = facts(f); edgesOf(fact); return fact } })
 }
 
 /**
@@ -131,11 +138,18 @@ export function withStreets (layer, table, unit) {
 }
 
 /** The junctions a table is asked for, in the order they are laid in, and what makes the surface of one, or null: they are
- * made one by one, since all of a city's at once would be a hundred thousand little lists. */
-export function junctionPlan (layer, unit, table, looks, counts = {}) {
+ * made one by one, since all of a city's at once would be a hundred thousand little lists. `reached`: of `openingsOf`, which is told how
+ * far each surface reaches, so that nobody works that out again. */
+export function junctionPlan (layer, unit, table, looks, counts = {}, reached = null) {
   const { streets, mine } = table
-  const list = Uint32Array.from(streets.keys()).filter(k => streets[k] && (!mine || mine[k])).sort((a, b) => streets[a] - streets[b] || a - b)
-  return { list, keyOf: k => junctionKey({ order: streets[k] - 128 }), surfaceOf: surfacesOf(layer, unit, table, looks, counts).surface }
+  // counted by their levels, then put in
+  const at = new Uint32Array(257)
+  for (let k = 0; k < streets.length; k++) if (streets[k] && (!mine || mine[k])) at[streets[k] + 1]++
+  for (let level = 0; level < 256; level++) at[level + 1] += at[level]
+  const list = new Uint32Array(at[256])
+  for (let k = 0; k < streets.length; k++) if (streets[k] && (!mine || mine[k])) list[at[streets[k]]++] = k
+  const { surface } = surfacesOf(layer, unit, table, looks, counts)
+  return { list, keyOf: k => junctionKey({ order: streets[k] - 128 }), surfaceOf: k => surface(k, reached) }
 }
 
 /**
@@ -148,9 +162,12 @@ export function junctionPlan (layer, unit, table, looks, counts = {}) {
  */
 export function junctionsOf (layer, unit, table, looks, counts = {}, ramps = false) {
   const { surface: surfaceOf } = surfacesOf(layer, unit, table, looks, counts, ramps)
+  const { starts, features } = table
+  // most points have no line that leaves the ground anywhere
+  const climbs = k => { for (let m = starts[k]; m < starts[k + 1]; m++) if (lengthOf(layer.columns.zs, features[m])) return true; return false }
   const out = []
-  for (let k = 0; k + 1 < table.starts.length; k++) {
-    const surface = table.streets[k] && (!table.mine || table.mine[k]) ? surfaceOf(k) : null
+  for (let k = 0; k + 1 < starts.length; k++) {
+    const surface = table.streets[k] && (!table.mine || table.mine[k]) && (!ramps || climbs(k)) ? surfaceOf(k) : null
     if (surface) out.push(surface)
   }
   return out
@@ -160,44 +177,57 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false) {
   const { parts, ahead } = table
   const { x, y, vertexOffsets } = layer
   const armsAt = armsOf(layer, table)
-  const { facts } = armsAt
-  // How far an arm goes straight on, and how far it is to the next junction, if that comes before: [way, next, dx, dy]
+  // How far an arm goes straight on (`way`), and how far it is to the next junction, if that comes before (`joins`), and its direction.
   const follow = arm => {
-    const { m, f, dir, state } = arm
+    const { m, dir, state } = arm
     const next = ahead[2 * m + (dir > 0 ? 0 : 1)] || Infinity
-    const { edges, v0 } = facts(f)
+    const { edges, v0 } = arm.fact
     const p = parts[m]
-    const [first, last] = [vertexOffsets[p], vertexOffsets[p + 1] - 1]
-    let [px, py] = arm.at
-    let [dx, dy] = [0, 0]
+    const first = vertexOffsets[p]
+    const last = vertexOffsets[p + 1] - 1
+    let px = arm.atX
+    let py = arm.atY
+    let dx = 0
+    let dy = 0
     let way = 0
+    arm.joins = false
     for (let v = arm.next; v >= first && v <= last; v += dir) {
-      const [ex, ey] = [(x[v] - px) * unit, (y[v] - py) * unit]
+      const ex = (x[v] - px) * unit
+      const ey = (y[v] - py) * unit
       const long = Math.hypot(ex, ey)
       const e = (dir > 0 ? v - 1 : v) - v0
       if (edges[e] !== state && (edges[e].width !== state.width || edges[e].bridge || edges[e].tunnel)) break
       if (long > 0.05) {
-        if (!way) [dx, dy] = [ex / long, ey / long]
-        else if ((ex * dx + ey * dy) / long < BEND) break
+        if (!way) {
+          dx = ex / long
+          dy = ey / long
+        } else if ((ex * dx + ey * dy) / long < BEND) break
       }
       // a junction inside this edge or at its end
-      if (next <= way + long + 1e-3) return [next, true, dx, dy]
+      if (next <= way + long + 1e-3) {
+        way = next
+        arm.joins = true
+        break
+      }
       way += long
       // with a ramp only as far as it climbs evenly
       if (arm.climb) break
       if (way > FARTHEST_M) break
-      ;[px, py] = [x[v], y[v]]
+      px = x[v]
+      py = y[v]
     }
-    return [way, false, dx, dy]
+    arm.way = way
+    arm.dx = dx
+    arm.dy = dy
   }
   // The deck an arm runs into before the next junction, on the ground: { s, x, y, ox, oy, halves }, how far along the arm it begins, where,
   // the way to its left corner there for a half width of 1, and half its width in the looks; null where none is near.
-  const deckOf = ({ m, f, dir, at, next, style, oneway }) => {
+  const deckOf = ({ m, f, dir, atX, atY, next, style, oneway, fact }) => {
     if (!lengthOf(layer.columns.spans, f)) return null
-    const { edges, v0, heights } = facts(f)
+    const { edges, v0, heights } = fact
     const [first, last] = [vertexOffsets[parts[m]], vertexOffsets[parts[m] + 1] - 1]
     const end = Math.min(DECK_M, ahead[2 * m + (dir > 0 ? 0 : 1)] || Infinity)
-    let [px, py, s] = [at[0] * unit, at[1] * unit, 0]
+    let [px, py, s] = [atX * unit, atY * unit, 0]
     for (let v = next; v >= first && v <= last && v + dir >= first && v + dir <= last; v += dir) {
       if (heights && Number(heights[v - v0]) !== 0) return null
       const [vx, vy] = [x[v] * unit, y[v] * unit]
@@ -222,10 +252,10 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false) {
   }
   // An arm as its street goes on, bends and side streets and all: to its end, to where it leaves the ground, or as far as a nose may
   // reach.
-  const wayOf = ({ m, f, dir, at, next, state }, way) => {
-    const { edges, v0, heights } = facts(f)
+  const wayOf = ({ m, dir, atX, atY, next, state, fact }, way) => {
+    const { edges, v0, heights } = fact
     const [first, last] = [vertexOffsets[parts[m]], vertexOffsets[parts[m] + 1] - 1]
-    let [px, py, s] = [at[0] * unit, at[1] * unit, 0]
+    let [px, py, s] = [atX * unit, atY * unit, 0]
     way.length = 0
     way.push(px, py, 0, 0, 0)
     for (let v = next; v >= first && v <= last && s < NOSE_FAR_M; v += dir) {
@@ -294,25 +324,33 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false) {
     // the place of the point: that of the line of the highest class
     arms.sort((a, b) => b.style.rank - a.style.rank || a.m - b.m || b.dir - a.dir)
     const main = arms[0]
-    const [cx, cy] = [main.at[0] * unit, main.at[1] * unit]
+    const [cx, cy] = [main.atX * unit, main.atY * unit]
     for (const arm of arms) {
-      arm.halves = looks.map(look => look.half(arm.style, arm.state, arm.oneway))
-      const [way, next, dx, dy] = follow(arm)
+      const halves = arm.halves = []
+      for (let n = 0; n < looks.length; n++) halves.push(looks[n].half(arm.style, arm.state, arm.oneway))
+      follow(arm)
+      const { way } = arm
       if (!(way > 0.5)) { counts.short = (counts.short ?? 0) + 1; return null }
       if (arm.climb > STEEP * way) { counts.steep = (counts.steep ?? 0) + 1; return null }
       const deck = ramps ? null : deckOf(arm)
       // up to it the arm is as wide as it
       if (deck) arm.halves = arm.halves.map((half, look) => Math.max(half, deck.halves[look]))
-      Object.assign(arm, { x: cx, y: cy, way: deck ? deck.s : way, joins: next, dx, dy, turn: Math.atan2(dy, dx), rises: arm.climb / way, deck })
+      arm.x = cx
+      arm.y = cy
+      if (deck) arm.way = deck.s
+      arm.turn = Math.atan2(arm.dy, arm.dx)
+      arm.rises = arm.climb / way
+      arm.deck = deck
     }
     arms.sort((a, b) => a.turn - b.turn)
     const n = arms.length
     // the same way twice, as where a line is mapped twice: no way round
     for (let i = 0; i < n; i++) if (n > 1 && Math.abs(arms[(i + 1) % n].turn - arms[i].turn) < 0.02) { counts.twice = (counts.twice ?? 0) + 1; return null }
-    const gaps = arms.map((arm, i) => {
-      const other = arms[(i + 1) % n]
-      return { arm, other, angle: ((other.turn - arm.turn) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) }
-    })
+    const gaps = []
+    for (let i = 0; i < n; i++) {
+      const [arm, other] = [arms[i], arms[(i + 1) % n]]
+      gaps.push({ arm, other, angle: ((other.turn - arm.turn) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) })
+    }
     return { main, cx, cy, arms, gaps }
   }
   // The corner between two arms of which one or both run into a deck, whose own edge it leaves from: as `reaches` has it, null where
@@ -337,7 +375,7 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false) {
   const reaches = ({ arms, gaps }, look) => {
     const n = arms.length
     const ends = arms.map(() => 0)
-    const corners = gaps.map(({ arm, other, angle }, i) => {
+    const cornerOf = ({ arm, other, angle }, i) => {
       if (arm.deck || other.deck) return beside(arm, other, look, reach => { ends[(i + 1) % n] = Math.max(ends[(i + 1) % n], reach) }, reach => { ends[i] = Math.max(ends[i], reach) })
       if (angle > STRAIGHT || angle < NARROW) return null
       const [w, u] = [arm.halves[look], other.halves[look]]
@@ -352,14 +390,18 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false) {
       const j = (i + 1) % n
       ends[j] = Math.max(ends[j], t + reach)
       return { s: s + reach, t: t + reach, corner: [arm.dx * s - arm.dy * w, arm.dy * s + arm.dx * w] }
-    })
+    }
+    const corners = []
+    for (let i = 0; i < n; i++) corners.push(cornerOf(gaps[i], i))
     // an arm reaches at least past what crosses it, and all the way to a junction that is as near
-    arms.forEach((arm, i) => {
-      const across = Math.max(...arms.map((o, j) => (j === i ? 0 : o.halves[look] * Math.abs(Math.sin(o.turn - arm.turn)))))
+    for (let i = 0; i < n; i++) {
+      const arm = arms[i]
+      let across = 0
+      for (let j = 0; j < n; j++) if (j !== i) across = Math.max(across, arms[j].halves[look] * Math.abs(Math.sin(arms[j].turn - arm.turn)))
       const end = Math.min(Math.max(ends[i], across), FARTHEST_M)
       // or to a deck, whose corners its end then has
       ends[i] = arm.deck || (arm.joins && arm.way < 2 * end + LEFT_M) ? arm.way : Math.min(end, arm.way)
-    })
+    }
     return { ends, corners }
   }
   // A place on the right (-1) or the left edge (1) of an arm, so far along it; of one that runs into a deck the corner of that.
@@ -368,34 +410,42 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false) {
     const w = side * halves[look]
     return [x + dx * s - dy * w, y + dy * s + dx * w]
   }
-  const surface = k => {
+  const surface = (k, reached = null) => {
     const found = star(k)
-    if (!found) return null
+    if (!found) {
+      reached?.tell(k)
+      return null
+    }
     const { main, cx, cy, arms, gaps } = found
     const n = arms.length
     // most looks have a street as wide as the others
     const same = arms.every(arm => arm.halves.every(half => half === arm.halves[0]))
-    const points = (same ? [0] : looks).map((_, look) => {
+    const points = []
+    for (let look = 0; look < (same ? 1 : looks.length); look++) {
       const { ends, corners } = reaches(found, look)
       const list = []
-      arms.forEach((arm, i) => {
-        list.push(...edgeOf(arm, look, -1, ends[i]), i, 0, ...edgeOf(arm, look, 1, ends[i]), i, 0)
+      for (let i = 0; i < n; i++) {
+        const arm = arms[i]
+        const [p, q] = [edgeOf(arm, look, -1, ends[i]), edgeOf(arm, look, 1, ends[i])]
+        list.push(p[0], p[1], i, 0, q[0], q[1], i, 0)
         const { angle } = gaps[i]
-        if (angle > STRAIGHT) return
+        if (angle > STRAIGHT) continue
         const j = (i + 1) % n
-        const [s, t] = [corners[i]?.s ?? ends[i], corners[i]?.t ?? ends[j]]
-        const [ax, ay, bx, by] = [...edgeOf(arm, look, 1, s), ...edgeOf(arms[j], look, -1, t)]
-        const bend = corners[i]?.corner
+        const corner = corners[i]
+        const [ax, ay] = edgeOf(arm, look, 1, corner ? corner.s : ends[i])
+        const [bx, by] = edgeOf(arms[j], look, -1, corner ? corner.t : ends[j])
+        const bend = corner ? corner.corner : null
         for (let a = 0; a <= ARC; a++) {
           const h = a / ARC
           // the curve that leaves either edge along it: near enough to a circle
           if (bend) list.push((1 - h) * (1 - h) * ax + 2 * h * (1 - h) * (cx + bend[0]) + h * h * bx, (1 - h) * (1 - h) * ay + 2 * h * (1 - h) * (cy + bend[1]) + h * h * by, i, h)
           else list.push((1 - h) * ax + h * bx, (1 - h) * ay + h * by, i, h)
         }
-      })
-      return { list, ends, corners }
-    })
+      }
+      points.push({ list, ends, corners })
+    }
     while (points.length < looks.length) points.push(points[0])
+    reached?.tell(k, put => tellEnds(found, points[0].ends, put))
     const noses = ramps ? [] : gaps.map(({ arm, other, angle }, i) => (angle < NOSE_TURN && !points[0].corners[i] ? noseOf(arm, other) : null)).filter(Boolean)
     if (noses.length) counts.noses = (counts.noses ?? 0) + noses.length
     const joins = arms.filter((arm, i) => arm.joins && points[0].ends[i] === arm.way).length
@@ -412,18 +462,17 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false) {
       arms: arms.map((arm, i) => ({ x: cx + arm.dx * points[0].ends[i], y: cy + arm.dy * points[0].ends[i], up: arm.rises * points[0].ends[i], m: arm.m, dir: arm.dir, ends: points.map(({ ends }) => ends[i]), ...(arm.climb && { f: arm.f, style: arm.style, dx: arm.dx, dy: arm.dy, halves: arm.halves, vertices: [Math.min(arm.next, arm.next - arm.dir), Math.max(arm.next, arm.next - arm.dir)] }) }))
     }
   }
+  // how far each arm reaches, and whether another one leaves beside it, on its left and on its right
+  const tellEnds = ({ arms, gaps }, ends, put) => ends.forEach((end, i) => put(arms[i], end, gaps[i].angle <= STRAIGHT, gaps[(i || arms.length) - 1].angle <= STRAIGHT))
   return { surface, endsOf (k, put) {
     const found = star(k)
-    if (!found) return
-    const { arms, gaps } = found
-    // and whether another arm leaves beside it, on its left and on its right
-    reaches(found, 0).ends.forEach((end, i) => put(arms[i], end, gaps[i].angle <= STRAIGHT, gaps[(i || arms.length) - 1].angle <= STRAIGHT))
+    if (found) tellEnds(found, reaches(found, 0).ends, put)
   } }
 }
 
 /** How far the surfaces of the junctions reach along their arms, asked for one by one: (point, member, direction 1 or -1) -> metres
  * in the first of the `looks`, 0 where there is none; and `besideOf`, of the same whether other streets leave beside the arm: 1 on its left
- * and 2 on its right, as one leaves the point. */
+ * and 2 on its right, as one leaves the point. `tell` (point, each): what somebody else has worked out of one already. */
 export function openingsOf (layer, unit, table, looks) {
   const { endsOf } = surfacesOf(layer, unit, table, looks, {})
   // all the ways out of a point are worked out at once, and kept
@@ -442,7 +491,11 @@ export function openingsOf (layer, unit, table, looks) {
     }
     return reached[2 * m + (dir > 0 ? 0 : 1)]
   }
-  return Object.assign(endOf, { besideOf: (m, dir) => beside[2 * m + (dir > 0 ? 0 : 1)] })
+  const tell = (k, each = null) => {
+    asked[k] = 1
+    each?.(put)
+  }
+  return Object.assign(endOf, { besideOf: (m, dir) => beside[2 * m + (dir > 0 ? 0 : 1)], tell, letGo: () => free(reached, beside, asked) })
 }
 
 /**

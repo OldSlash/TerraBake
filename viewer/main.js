@@ -736,8 +736,8 @@ async function main () {
     shadersAhead({ code, renderer }, next)
     const early = [part.terrain && 'surface', ...(next.style === 'natural' ? ['natural/noise', 'natural/canopy', 'natural/leaves', 'natural/material'] : []), ...(next.flow ? ['flow/pattern'] : [])].filter(Boolean)
     // The page will stand still for these shaders: by then the threads are to have the longest ways to the picture in hand, and
-    // what they read is to be there of as many steps as may be.
-    if (!shown) held.hasten(name => name.startsWith('layer:'), urgent + 1)
+    // what they read is to be there of as many steps as may be: the layers, and the ground, for which these shaders wait too.
+    if (!shown) held.hasten(name => name.startsWith('layer:') || name === 'ground', urgent + 1)
     await held.want(early, urgent)
     const flow = await flowOf(held, next.flow)
     if (gone || trials.has(next.style) || looks.get(next.style)?.map) return

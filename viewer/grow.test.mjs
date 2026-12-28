@@ -76,3 +76,12 @@ test('values that come and go take the slots of those that went', () => {
   ends.set(5, 'again')
   assert.equal(ends.get(5), 'again')
 })
+
+test('no more than four kinds of lists share their code, for the engine writes to a fifth kind some twenty times as slowly', () => {
+  const kinds = [Float64Array, Float32Array, Int32Array, Int16Array, Uint32Array, Uint16Array, Uint8Array]
+  for (const method of ['push', 'push2', 'push3', 'more']) {
+    const shared = new Map()
+    for (const List of kinds) { const code = new Grow(List)[method].toString() + Object.getPrototypeOf(new Grow(List)).constructor.name; shared.set(code, (shared.get(code) ?? 0) + 1) }
+    assert.ok(Math.max(...shared.values()) <= 4, method)
+  }
+})

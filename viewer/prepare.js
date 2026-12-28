@@ -51,6 +51,10 @@ import { SMALL_M, blockCounts, blockGrid, cellAt } from './detail.js'
 const HIGH_M = 160
 // The kind of a line layer's rails (reader.js SEGMENT_KINDS).
 const RAIL = 2
+// What it costs to put the bridges together and to stand them on their piers: the last step before a picture, which one thread
+// does. So their parts come before the ribbons, at which the others work meanwhile.
+const PIERS_COST = 500
+const HOUSES_M = 40 // m, the squares the houses are sorted into to ask what stands at a place
 const BENEATH_M = 8 // m beside a deck over which its ridge falls
 const SUPPORT = 4 // the first kind of road points that are what a bridge stands on
 // The number of the road and rail layer (reader.js LAYER_NAMES).
@@ -719,7 +723,8 @@ export function planSteps (task) {
         const out = { 'layer:segments': segments, fitted, meets }
         freeBut(out, layer.x, layer.y, layer.vertexOffsets)
         return out
-      }, { cost: 480, gives: ['layer:segments', 'fitted', 'meets'], once: /^meets$/ })
+        // (more than all that makes the ground: it begins before that, for the roads are cut when both are there)
+      }, { cost: 640, gives: ['layer:segments', 'fitted', 'meets'], once: /^meets$/ })
     } else if (name === 'buildings' && !task.fitted) {
       // and the houses, whose parts are what the other threads work at until the roads are there
       add('layer:buildings', after, (get, context) => {
@@ -845,11 +850,9 @@ export function planSteps (task) {
   // Without the joints that would break an outer edge in a look as it is drawn; and what each part of the two
   // steps after it reads of the roads, so that not every thread holds all of them and the whole grid of the
   // terrain: its own lines first, and those they meet.
-  const cutRoads = async (get, layer, packed, meets) => {
+  const cutRoads = async (get, layer, packed, meets, surface, carried) => {
     const all = every(layer)
     const classes = segmentClasses(layer, all)
-    const surface = surfaceOf(get, { exact: true })
-    const carried = surface && carriedBases(layer, unit, surface)
     if (carried) layer.carried = carriedOf(carried)
     const table = withoutBreaks(layer, unit, withAdded(meets, layer), (await fittedLooks(layer, surface)).slice(0, 2), groundUnder(layer, surface))
     // what each way does at a point is that of the fitted roads, which every look draws
@@ -885,10 +888,11 @@ export function planSteps (task) {
       const { table, who } = get('meets')
       const layer = unpackLayer(packed)
       const surface = surfaceOf(get, { exact: true })
+      const carried = surface && carriedBases(layer, unit, surface)
       // what is chosen before the roads are fitted knows the walks on decks by the same ground
-      const seen = surface ? { ...given, carried: withoutAdded(carriedOf(carriedBases(layer, unit, surface)), given, layer) } : given
+      const seen = surface ? { ...given, carried: withoutAdded(carriedOf(carried), given, layer) } : given
       const meets = withChosen(seen, unit, table, groundUnder(seen, surface), who)
-      return cutRoads(get, layer, packed, meets)
+      return cutRoads(get, layer, packed, meets, surface, carried)
       // These two steps leave the most behind in their thread, whose heap would go on growing with the next and lie
       // there long after its end: drawn light another thread takes over.
     }, { cost: 190, gives: ['joints', ...cuts], once: /^fitted/, follows: 'layer:segments', last: light && !task.fitted })
@@ -986,7 +990,7 @@ export function planSteps (task) {
       portal,
       undersides: houses && undersidesOf(houses, unit, stands),
       slab: body?.(CONCRETE, { group: 'road', light: false }),
-      inHouse: (x, y) => (test ??= waterTest(unpackLayer(get('layer:buildings')), unit))(x, y, over)
+      inHouse: (x, y) => (test ??= waterTest(unpackLayer(get('layer:buildings')), unit, HOUSES_M))(x, y, over)
     }
   }
   const joinStanding = (get, all, given = null, kinds = undefined) => {
@@ -1009,7 +1013,7 @@ export function planSteps (task) {
       if (!all[0]) return null
       const { bodies, ...rest } = joinStanding(get, all)
       return { ...rest, bodies: withBesides(dressed(bodies, true)) }
-    }, { cost: 50 })
+    }, { cost: PIERS_COST })
     // the two others have the same but for their rails, whose beds are not as wide: one body for
     // both, of kinds in place of colours, whose vertices the shader moves; the openings in the ground
     // and the piers of each
@@ -1019,7 +1023,7 @@ export function planSteps (task) {
       const own = bodyKinds(FITTED)
       const natural = await standing('natural', get, k, lanes, cut, own)
       if (!natural) return null
-      const model = await standing('model', get, k, lanes, cut, { joints: own.joints, base: own.base, look: 1 })
+      const model = await standing('model', get, k, lanes, cut, { joints: own.joints, base: own.base, look: 1, piers: false })
       own.joints.letGo()
       const { bodies, ...other } = model
       const out = { natural: { ...natural, bodies: besideBodies(natural.bodies, bodies) }, model: { ...other, bodies: joinPacked([]) } }
@@ -1041,7 +1045,7 @@ export function planSteps (task) {
       const model = joinStanding(get, all.map(part => part.model), natural.piers)
       const { classes, counts, bodies } = natural
       return { classes, counts, bodies: ofRibbons(get, dressed({ ...bodies, paint: 'ribbon' }, true)), openings: { natural: natural.openings, model: model.openings }, piers: { natural: natural.piers, model: model.piers } }
-    }, { cost: 80 })
+    }, { cost: PIERS_COST })
   }
   for (const style of has('segments') ? ['plain', 'natural', 'model'] : []) {
     const source = 'fitted'

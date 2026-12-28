@@ -302,6 +302,8 @@ export class Joints {
     this.ends = new Ends(2 * vertices.length) // the cuts by the end: 2 m for a member along its line, 2 m + 1 against it
     this.members = new Int32Array(layer.x.length) // of a vertex the member that lies there, and one more
     this.edges = this.nextOn = null // the members on the edge after a vertex (`mouths`)
+    this.told = new Map() // of a part how its edges are open (`openOf`)
+    this.ramps = null // the junctions at which a ramp begins (segments.js)
     this.pointOf = new Uint32Array(vertices.length)
     for (let k = 0; k + 1 < starts.length; k++) {
       for (let m = starts[k]; m < starts[k + 1]; m++) {
@@ -312,7 +314,7 @@ export class Joints {
   }
 
   /** Gives back what it knows of the whole layer; it must not be used again. */
-  letGo () { this.judge = null; free(this.members, this.pointOf, this.done, this.edges, this.nextOn, this.ends.places) }
+  letGo () { this.judge = this.ramps = this.told = null; free(this.members, this.pointOf, this.done, this.edges, this.nextOn, this.ends.places) }
 
   // The number of the point a vertex lies at, or -1.
   pointAt (v) { return this.members[v] ? this.pointOf[this.members[v] - 1] : -1 }
@@ -552,6 +554,12 @@ export class Joints {
       at += long
     }
     return out
+  }
+
+  /** What `make` tells of the edges of a part, which every look asks for. */
+  openOf (p, make) {
+    if (!this.told.has(p)) this.told.set(p, make())
+    return this.told.get(p)
   }
 
   /** Where the edges of a part, the vertices `from` to `to` of a feature, run within another line that meets it, at its height: as
@@ -1756,6 +1764,9 @@ export class GroundCuts {
     this.turns = Array.from({ length: 3 }, () => ({ w: [0.5, 0.5], apart: 0.5, scale: 0.5, sharp: false, back: null, a: null, b: null, wide: null }))
   }
 
+  /** Gives back its lists, the numbers of all cuts among them; it must not be used again. */
+  letGo () { free(this.done, this.where, this.numbers.list) }
+
   /** As `Joints.cut`; it is asked for once. */
   cut (v, dir) {
     const { joints, table: { starts } } = this
@@ -1797,15 +1808,18 @@ export class GroundCuts {
     const [a, b, arm] = this.ways
     if (!this.read(arm, n) || !this.read(a, one) || (two >= 0 && !this.read(b, two))) return null
     const { x, y, dx, dy, w2: w } = arm
-    const rests = [w, -w].map(side => {
-      const [ox, oy] = [-side * dy, side * dx]
-      for (const by of two >= 0 ? [a, b] : [a]) {
-        const s = ox * by.dx + oy * by.dy
-        if (s > 0) return [x + Math.min(s, by.long) * by.dx, y + Math.min(s, by.long) * by.dy]
+    const beside = side => {
+      const ox = -side * dy
+      const oy = side * dx
+      let by = a
+      let s = ox * a.dx + oy * a.dy
+      if (!(s > 0) && two >= 0) {
+        by = b
+        s = ox * b.dx + oy * b.dy
       }
-      return [x, y]
-    })
-    return { rests, hold: Math.min(FLARE_M, a.w2 / Math.max(0.35, Math.abs(dx * a.dy - dy * a.dx))) }
+      return s > 0 ? [x + Math.min(s, by.long) * by.dx, y + Math.min(s, by.long) * by.dy] : [x, y]
+    }
+    return { rests: [beside(w), beside(-w)], hold: Math.min(FLARE_M, a.w2 / Math.max(0.35, Math.abs(dx * a.dy - dy * a.dx))) }
   }
 
   // A cut from its numbers: how it is made, from, clear, the places its two corners rest on, and the corners of each look.

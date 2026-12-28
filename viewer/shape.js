@@ -9,7 +9,7 @@
 // functions over arrays, without three.js, tested under Node.
 
 import { Ground } from './drape.js'
-import { Buckets, Grow } from './grow.js'
+import { Grow } from './grow.js'
 import { lengthOf } from './lists.js'
 import { edgeStates, halfWidth, roomInTurns, segmentStyle, vertexHeights } from './segments.js'
 
@@ -619,17 +619,20 @@ export function evenHumps (grid, { x, y, halves, ends, decks, starts }, flat) {
   const places = new Grow(Float64Array)
   const sheet = new Sheet(grid, 3, 0, Float64Array)
   const lay = laying(grid, sheet)
-  // where a deck is near
-  const cells = new Buckets(take => {
-    for (let k = 0; k < decks.length; k += 3) {
-      const [gx, gy, r] = [decks[k], decks[k + 1], decks[k + 2]]
-      for (let i = Math.floor((gx - r) / SHAPE.near); i <= Math.floor((gx + r) / SHAPE.near); i++) for (let j = Math.floor((gy - r) / SHAPE.near); j <= Math.floor((gy + r) / SHAPE.near); j++) take(i * 1000003 + j, k)
-    }
-  })
+  // where a deck is near: the decks by the squares of the grid they reach into, those beyond its edge by the square there
+  const squares = new Squares(grid, SHAPE.near)
+  const at0 = new Uint32Array(squares.count + 1)
+  const eachDeck = put => { for (let k = 0; k < decks.length; k += 3) squares.visit(decks[k], decks[k + 1], decks[k + 2], put, k) }
+  eachDeck(c => { at0[c + 1]++ })
+  for (let c = 0; c < squares.count; c++) at0[c + 1] += at0[c]
+  const here = new Uint32Array(at0[squares.count])
+  const next = at0.slice()
+  eachDeck((c, k) => { here[next[c]++] = k })
+  const maybe = (px, py) => { const c = squares.of(px, py); return at0[c + 1] > at0[c] }
   const near = (px, py) => {
-    if (!cells.at(Math.floor(px / SHAPE.near) * 1000003 + Math.floor(py / SHAPE.near))) return false
-    for (let n = cells.from; n < cells.to; n++) {
-      const k = cells.values[n]
+    const c = squares.of(px, py)
+    for (let n = at0[c]; n < at0[c + 1]; n++) {
+      const k = here[n]
       if (Math.hypot(decks[k] - px, decks[k + 1] - py) <= decks[k + 2]) return true
     }
     return false
@@ -639,13 +642,17 @@ export function evenHumps (grid, { x, y, halves, ends, decks, starts }, flat) {
   let [h, at] = [0, 1].map(() => new Float64Array(64))
   for (let s = 0, a = 0; s < ends.length; a = ends[s++]) {
     const n = ends[s] - a
+    // all between the two rims lies beside a deck, so also the place after a first steep step
+    let first = 1
+    while (first + 1 < n && !maybe(x[a + first], y[a + first])) first++
+    if (first + 1 >= n) continue
     if (h.length < n) [h, at] = [0, 1].map(() => new Float64Array(2 * n))
     for (let i = 0; i < n; i++) {
       h[i] = heightOn(grid, x[a + i], y[a + i])
       at[i] = i ? at[i - 1] + Math.hypot(x[a + i] - x[a + i - 1], y[a + i] - y[a + i - 1]) : 0
     }
-    for (let i = 0; i + 2 < n; i++) {
-      const found = humpFrom(h, at, i, n)
+    for (let i = first - 1; i + 2 < n; i++) {
+      const found = maybe(x[a + i + 1], y[a + i + 1]) ? humpFrom(h, at, i, n) : null
       if (!found) continue
       const [from, to] = found
       let beside = true
@@ -695,13 +702,37 @@ export function evenHumps (grid, { x, y, halves, ends, decks, starts }, flat) {
   return { places: places.take(), before: { points: points.take(), heights: was.take() } }
 }
 
+// The squares of so many metres over a grid, by their numbers; what lies beyond its edge is counted to the square there.
+class Squares {
+  constructor ({ pointsX, pointsY, cell, x0, y0 }, size) {
+    const [wide, high] = [pointsX, pointsY].map(n => Math.floor((n - 1) * cell / size) + 1)
+    Object.assign(this, { x0, y0, size, wide, high, count: wide * high })
+  }
+
+  column (x) { return Math.max(0, Math.min(this.wide - 1, Math.floor((x - this.x0) / this.size))) }
+
+  row (y) { return Math.max(0, Math.min(this.high - 1, Math.floor((y - this.y0) / this.size))) }
+
+  of (x, y) { return this.row(y) * this.wide + this.column(x) }
+
+  /** put (number, k) for every square that a circle's box touches. */
+  visit (x, y, r, put, k) {
+    const [i1, j1] = [this.column(x + r), this.row(y + r)]
+    for (let j = this.row(y - r); j <= j1; j++) for (let i = this.column(x - r); i <= i1; i++) put(j * this.wide + i, k)
+  }
+}
+
 // Those of the runs that another way crosses evenly on what they would move, by their numbers.
 function crossedEvenly (grid, { x, y, halves, ends }, runs, inRun) {
   const cell = 2 * SHAPE.step
   const cells = new Map()
+  // most places lie far from all of them
+  const squares = new Squares(grid, SHAPE.near)
+  const some = new Uint8Array(squares.count)
   runs.forEach(({ moved }, r) => {
     for (const k of moved) {
       const reach = halves[k] + SHAPE.beside
+      squares.visit(x[k], y[k], reach + cell, c => { some[c] = 1 })
       const span = (v, by) => Math.floor((v + by) / cell)
       for (let i = span(x[k], -reach); i <= span(x[k], reach); i++) {
         for (let j = span(y[k], -reach); j <= span(y[k], reach); j++) {
@@ -716,6 +747,7 @@ function crossedEvenly (grid, { x, y, halves, ends }, runs, inRun) {
   for (let s = 0, a = 0; s < ends.length; a = ends[s++]) {
     // a way that ends there comes in from the side
     for (let k = a + 2; k < ends[s] - 2; k++) {
+      if (!some[squares.of(x[k], y[k])]) continue
       const near = cells.get(Math.floor(x[k] / cell) * 1000003 + Math.floor(y[k] / cell))
       if (!near || inRun.has(k)) continue
       const height = heightOn(grid, x[k], y[k])

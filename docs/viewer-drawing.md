@@ -505,6 +505,9 @@ One opened map keeps the page's process and the browser's graphics process small
   polygons are divided by `triangles.js`. The code of a step is in small functions, since the browser translates a
   function that is used much as a whole and takes memory by its length, in every thread at the same moment: for
   one that drew every line of a layer it took 21 MB four times.
+- **A line of code that writes to arrays of many kinds** is slow for all of them: up to four kinds the browser has fast code,
+  from the fifth on the same line takes some twenty times as long in that thread, whoever calls it. So the growing lists
+  (`grow.js`) have their code twice, for three and for four kinds, and no other kind may join them.
 - **What a step works out on the way** it holds for a few lines, not for the whole layer (`Recent` and `Ends` of
   `grow.js`): what lives past two of the browser's young collections makes the heap of the thread grow a size
   further, and one thread does the roads. A Map whose oldest entry is taken out for every new one does not do:
@@ -528,11 +531,22 @@ One opened map keeps the page's process and the browser's graphics process small
   has that one in hand before its results are on the page (`#follow` of `pool.js`): the thread keeps what is read of them
   (`keep`), and begins at once, though the page may stand still by then. What nobody else reads is not kept by the page
   when it comes (`early`).
-- **The layers first.** The page stands still longest for the shaders of the first look, as soon as the small pictures
-  are there. So the layers of the city are read and made before those (`hasten`), and before it stands still every thread
+- **The layers and the ground first.** The page stands still longest for the shaders of the first look, as soon as the
+  small pictures and the ground are there. So the layers of the city and the ground, for which the roads are not cut
+  before, are made before those pictures (`hasten`), and before it stands still every thread
   is given steps for `STILL_MS` of `main.js`, counted in the costs of the steps, several times their real time.
 - **The city goes to the graphics card as it comes** (`keep` of `scene.js`, `offer` of `pool.js`), and
   the page lets go of it. What puts parts together is worked out before anything else (`JOINS`).
+- **The longest way to the picture** goes from the ground over the cuts of the roads to the ribbons and the bridges, in
+  four parts each. One thread alone joins the bridges and stands them on their piers, which takes nearly as long as a
+  part of the ribbons: so the parts of the bridges come before those of the ribbons (`PIERS_COST` of `prepare.js`),
+  at which the other threads work meanwhile.
+- **Worked out once.** In a part the surfaces of the junctions are made before its ribbons, whose lanes and edges ask how
+  far they reach (`tell` of `junctions.js`), and are laid where the drawing order says when the parts are joined
+  (`joinRibbons`). What is the same in the natural and in the model look is asked for once: where the edges of a deck
+  are open (`openOf` of `joints.js`), which ramps begin at a junction, and all that the piers read, which are those
+  of the natural look (`piers: false` of `segmentPart`). The buffers of a part are as large from the start as its
+  points mostly need, since one that is too small is laid out anew twice as large.
 - **Small pictures on the built-in graphics.** Its driver keeps pictures under some 1 MB in blocks that grow by 3, 6
   and 10 MB and then by 128 MB at once, and a picture lies there in tiles 32 rows high. So the tables of the houses are
   as wide as they are high (`blocks.js`), never one row of 4096, which takes 2 MB for 64 KB.

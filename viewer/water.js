@@ -4,7 +4,7 @@
 
 import { trianglesOf } from './triangles.js'
 import { Buckets } from './grow.js'
-import { polygonsOf } from './mesh.js'
+import { boxesOf, polygonsOf } from './mesh.js'
 import { lineRibbon, newBuffer, pack, vertex } from './segments.js'
 import { WATER_LINE_KINDS } from './reader.js'
 
@@ -56,28 +56,31 @@ export function waterLineGeometry (layer, features, unit, colourOf = () => WATER
   return pack(buffer)
 }
 
-/** A test for places in metres: whether one lies in the water, or in another area of such a layer but for those of the Set `but`. */
-export function waterTest (areas, unit) {
+/** A test for places in metres: whether one lies in the water, or in another area of such a layer but for those of the Set `but`.
+ * `square`: how wide the squares are the areas are sorted into, in metres, narrower for many small ones. */
+export function waterTest (areas, unit, square = SQUARE_M) {
   let known = tests.get(areas)
   if (!known) {
-    // the areas by the squares their boxes lie in: of the hundreds of a city a place asks for one or two
-    const list = Array.from({ length: areas.featureCount }, (_, f) => new WaterArea(areas, f))
-    const size = SQUARE_M / unit
+    // the areas by the squares their boxes lie in: of the hundreds of a city, or the ten thousands of its houses, a place
+    // asks for one or two, and only these are looked at closer
+    const boxes = boxesOf(areas)
+    const size = square / unit
     const squares = new Buckets(take => {
-      list.forEach(({ x1, y1, x2, y2 }, k) => {
-        for (let gx = Math.floor(x1 / size); gx <= Math.floor(x2 / size); gx++) for (let gy = Math.floor(y1 / size); gy <= Math.floor(y2 / size); gy++) take(gx * 1000003 + gy, k)
-      })
+      for (let f = 0; f < areas.featureCount; f++) {
+        const [gx1, gy1] = [Math.floor(boxes[4 * f + 2] / size), Math.floor(boxes[4 * f + 3] / size)]
+        for (let gx = Math.floor(boxes[4 * f] / size); gx <= gx1; gx++) for (let gy = Math.floor(boxes[4 * f + 1] / size); gy <= gy1; gy++) take(gx * 1000003 + gy, f)
+      }
     })
-    tests.set(areas, known = { list, squares, size })
+    tests.set(areas, known = { boxes, list: [], squares, size })
   }
-  const { list, squares, size } = known
+  const { boxes, list, squares, size } = known
   return (x, y, but = null) => {
     const u = x / unit
     const v = y / unit
     if (!squares.at(Math.floor(u / size) * 1000003 + Math.floor(v / size))) return false
     for (let i = squares.from; i < squares.to; i++) {
-      const area = list[squares.values[i]]
-      if (u >= area.x1 && u <= area.x2 && v >= area.y1 && v <= area.y2 && !but?.has(area.f) && area.holds(u, v)) return true
+      const f = squares.values[i]
+      if (u >= boxes[4 * f] && u <= boxes[4 * f + 2] && v >= boxes[4 * f + 1] && v <= boxes[4 * f + 3] && !but?.has(f) && (list[f] ??= new WaterArea(areas, f, boxes[4 * f + 1], boxes[4 * f + 3])).holds(u, v)) return true
     }
     return false
   }
@@ -85,17 +88,10 @@ export function waterTest (areas, unit) {
 const SQUARE_M = 200
 const tests = new WeakMap() // the areas of a layer, whose edges are sorted once
 
-// One area of water: its box, and its edges by the bands of it from south to north they lie in, once a place in it is asked
+// One area of water from `y1` to `y2`: its edges by the bands of it from south to north they lie in, once a place in it is asked
 // for: a bay has a hundred thousand edges, and a line across it meets a few.
 class WaterArea {
-  constructor (areas, f) {
-    let [x1, y1, x2, y2] = [Infinity, Infinity, -Infinity, -Infinity]
-    for (let v = areas.vertexOffsets[areas.partOffsets[f]]; v < areas.vertexOffsets[areas.partOffsets[f + 1]]; v++) {
-      x1 = Math.min(x1, areas.x[v]); x2 = Math.max(x2, areas.x[v])
-      y1 = Math.min(y1, areas.y[v]); y2 = Math.max(y2, areas.y[v])
-    }
-    Object.assign(this, { areas, f, x1, y1, x2, y2, bands: 0, starts: null, edges: null })
-  }
+  constructor (areas, f, y1, y2) { Object.assign(this, { areas, f, y1, y2, bands: 0, starts: null, edges: null }) }
 
   band (y) { return Math.max(0, Math.min(this.bands - 1, Math.floor((y - this.y1) / (this.y2 - this.y1) * this.bands))) }
 

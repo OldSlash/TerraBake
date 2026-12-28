@@ -55,7 +55,7 @@ export function widthsOf ({ natural, model, layer = null, unit = 1 }) {
     const stated = halfWidth(style, state, oneway)
     const lines = []
     for (const half of [natural(style, stated), halfWidth(styled(style), state, oneway), stated]) {
-      lines.push(lines.find(line => Math.abs(line.half - half) < ASIDE_M) ?? { half, before: next(from > first, v0 + from - 1), after: next(to < end - 1, v0 + to + 1) })
+      lines.push(lines.find(line => Math.abs(line.half - half) < ASIDE_M) ?? { half, shift: null, before: next(from > first, v0 + from - 1), after: next(to < end - 1, v0 + to + 1), start: null, end: null })
     }
     return lines
   }
@@ -178,10 +178,13 @@ export function edgesOf ({ half, shift = null, before = null, after = null, star
   if (line.doubled) {
     for (let i = n - 2; i >= 0; i--) {
       if (px[i] !== px[i + 1] || py[i] !== py[i + 1]) continue
-      for (const list of [lx, ly, rx, ry]) list[i] = list[i + 1]
+      lx[i] = lx[i + 1]
+      ly[i] = ly[i + 1]
+      rx[i] = rx[i + 1]
+      ry[i] = ry[i + 1]
     }
   }
-  for (const k of line.rounds ?? []) out.round(px, py, half, vertexAt[k])
+  if (line.rounds) for (const k of line.rounds) out.round(px, py, half, vertexAt[k])
   if (start) {
     if (start.ol) out.straighten(line, half, { l: start.ol, r: start.or }, 1, vertexAt[2])
     out.straighten(line, half, start, 0, vertexAt[1])
