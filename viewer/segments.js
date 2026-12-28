@@ -438,6 +438,17 @@ function upright (buffer, places, low, high, colour, cls) {
   faces(buffer, base, places.length, cls)
 }
 
+// What the stretches [from, to] of a line leave, before the first and after the last too.
+function outside (stretches) {
+  const out = []
+  let from = -Infinity
+  for (const [a, b] of [...stretches].sort((p, q) => p[0] - q[0])) {
+    if (a > from) out.push([from, a])
+    from = Math.max(from, b)
+  }
+  return [...out, [from, Infinity]]
+}
+
 // The faces between `n` pairs of vertices one over the other.
 function faces (buffer, base, n, cls) {
   for (let i = 0; i < n - 1; i++) {
@@ -909,6 +920,8 @@ export function segmentPart (layer, features, unit, options = {}) {
         const points = hidden(e) || (md === 'ground' && !s.enclosed) ? null : pointsOf(e, last + 1, half, sunk, cuts)
         // where its edges are open for others that come in
         const gaps = { left: null, right: null }
+        // and where a parapet would stand within a deck that meets this one
+        const inner = { left: [], right: [] }
         // and where they have not begun: at the same places in every look, whose vertices are carried from one to the
         // other by their number (roads.js `besideBodies`)
         const none = { left: [], right: [] }
@@ -920,9 +933,20 @@ export function segmentPart (layer, features, unit, options = {}) {
           })
         }
         if (joints && points && !s.enclosed && (md === 'sunken' || s.bridge)) {
-          mouths ??= joints.mouths(f, a, b - 1)
+          mouths ??= { ...joints.mouths(f, a, b - 1), within: style.group === 'rail' ? inner : joints.within(f, a, b - 1) }
           const at = length(a, e)
-          for (const side of ['left', 'right']) gaps[side] = [...none[side], ...mouths[side].map(([p, q]) => [p - at, q - at])]
+          const [from, to] = [at, at + length(e, last + 1)]
+          for (const side of ['left', 'right']) {
+            gaps[side] = [...none[side], ...mouths[side].map(([p, q]) => [p - at, q - at])]
+            if (s.bridge) inner[side] = mouths.within[side].filter(([p, q]) => q > from && p < to).map(([p, q]) => [p - at, q - at])
+          }
+        }
+        // The stretch as piers.js takes it: a deck that has piers every `step` metres, or with 0 a ramp or a trench, which has none
+        // and keeps those of others off.
+        const deckOf = (step, tone) => {
+          const deck = { points: heights.slice(e, last + 2).map((h, k) => ({ y: h - sunk, b: bases ? bases[e + k] : 0 })), xs: xs.slice(e - a, last + 2 - a), ys: ys.slice(e - a, last + 2 - a), deckThickness, half, cls, spacing: step, rail: style.group === 'rail', structure: s.structure ?? 0, tone, bare: cuts.map(cut => (cut?.keep ? Math.max(0, (cut.looks[0].sl + cut.looks[0].sr) / 2) : 0)), lanes: Math.min(half, halfWidth(style, NO_SPAN, oneway)) }
+          if (options.only === 'standing') packDeck(candidates, deck)
+          else candidates.push(deck)
         }
         if (hidden(e)) {
           counts.enclosed++
@@ -948,15 +972,19 @@ export function segmentPart (layer, features, unit, options = {}) {
         } else if (md === 'raised') {
           counts.stretches++
           counts.raised++
-          strip(bodies, points, s.bridge ? options.deck ? ranked(options.deck(style)) : options.colour ? colour : bridgeTint(colour) : colour, cls)
+          const lanes = s.bridge ? options.deck ? ranked(options.deck(style)) : options.colour ? colour : bridgeTint(colour) : colour
+          strip(bodies, points, lanes, cls)
           // a deck has an underside; a road or rail ramp stands on sides down to the
           // ground; footways and steps are always thin decks, open below
           const slab = s.bridge || style.light
           // over the ground of a terrain a deck has its slab wherever it hangs, and in the ground nobody sees it
           const bottom = slab ? s.bridge && options.base ? y => y - deckThickness : y => Math.max(y - deckThickness, 0) : () => 0
           const [own, rail, flank] = s.structure && style.light ? ofBridge() : [concrete, parapet, side]
-          wall(bodies, points, 1, bottom, y => y, flank ?? own, cls, none.left)
-          wall(bodies, points, -1, bottom, y => y, flank ?? own, cls, none.right)
+          for (const [to, name] of [[1, 'left'], [-1, 'right']]) {
+            wall(bodies, points, to, bottom, y => y, flank ?? own, cls, [...none[name], ...inner[name]])
+            // within another deck only a step of some centimetres shows of it: a line of concrete there would blink
+            if (inner[name].length) wall(bodies, points, to, bottom, y => y, lanes, cls, [...none[name], ...outside(inner[name])])
+          }
           if (slab) strip(bodies, points, own, cls, bottom)
           const railed = s.bridge && style.group !== 'rail'
           if (joints) {
@@ -966,14 +994,10 @@ export function segmentPart (layer, features, unit, options = {}) {
           // tracks of a viaduct are separate lines side by side: no parapet between them
           if (railed) {
             for (const [to, bit, name] of [[1, 1, 'left'], [-1, 2, 'right']]) {
-              if (!(s.joined & 4 * bit)) wall(bodies, points, to, y => y, y => y + (s.joined & bit ? KERB_M : PARAPET_M), rail, cls, gaps[name])
+              if (!(s.joined & 4 * bit)) wall(bodies, points, to, y => y, y => y + (s.joined & bit ? KERB_M : PARAPET_M), rail, cls, s.joined & bit ? gaps[name] : [...(gaps[name] ?? []), ...inner[name]])
             }
           }
-          if (s.bridge) {
-            const deck = { points: heights.slice(e, last + 2).map((h, k) => ({ y: h - sunk, b: bases ? bases[e + k] : 0 })), xs: xs.slice(e - a, last + 2 - a), ys: ys.slice(e - a, last + 2 - a), deckThickness, half, cls, spacing, rail: style.group === 'rail', structure: s.structure ?? 0, tone: own, bare: cuts.map(cut => (cut?.keep ? Math.max(0, (cut.looks[0].sl + cut.looks[0].sr) / 2) : 0)) }
-            if (options.only === 'standing') packDeck(candidates, deck)
-            else candidates.push(deck)
-          }
+          deckOf(s.bridge ? spacing : 0, own)
         } else {
           counts.stretches++
           counts.sunken++
@@ -981,6 +1005,8 @@ export function segmentPart (layer, features, unit, options = {}) {
           wall(bodies, points, 1, y => Math.min(y, 0), () => 0, trench, cls, gaps.left)
           wall(bodies, points, -1, y => Math.min(y, 0), () => 0, trench, cls, gaps.right)
           strip(openings, points, [0, 0, 0], cls, () => 0)
+          // no pier stands in it
+          deckOf(0, trench)
           // a portal where the trench meets a tunnel inside the part, or ends below the
           // ground at the part's end (where another line goes on as a tunnel); at a cut end
           // (the neighbouring piece not loaded) only where a span of that vertex alone says
@@ -1316,11 +1342,12 @@ export function placePiers (candidates, groundStretches, unit, groundAt = null, 
 }
 
 // A deck piers may stand under, as numbers one after another; `candidatesOf` gives such decks again.
-function packDeck (out, { points, xs, ys, deckThickness, half, cls, spacing, rail, bare, structure, tone }) {
+function packDeck (out, { points, xs, ys, deckThickness, half, cls, spacing, rail, bare, structure, tone, lanes }) {
   out.push3(xs.length, deckThickness, half)
   out.push3(cls, spacing, Number(rail))
   out.push3(bare[0], bare[1], structure)
   out.push3(...tone)
+  out.push(lanes)
   points.forEach(({ y, b }, i) => {
     out.push2(xs[i], ys[i])
     out.push2(y, b || 0)
@@ -1328,8 +1355,8 @@ function packDeck (out, { points, xs, ys, deckThickness, half, cls, spacing, rai
 }
 function * candidatesOf (packed) {
   for (let k = 0; k < packed.length;) {
-    const [n, deckThickness, half, cls, spacing, rail, b0, b1, structure, ...tone] = packed.subarray(k, k += 12)
-    const c = { points: [], xs: [], ys: [], deckThickness, half, cls, spacing, rail: rail === 1, bare: [b0, b1], structure, tone }
+    const [n, deckThickness, half, cls, spacing, rail, b0, b1, structure, t0, t1, t2, lanes] = packed.subarray(k, k += 13)
+    const c = { points: [], xs: [], ys: [], deckThickness, half, cls, spacing, rail: rail === 1, bare: [b0, b1], structure, tone: [t0, t1, t2], lanes }
     for (let i = 0; i < n; i++, k += 4) {
       c.xs.push(packed[k])
       c.ys.push(packed[k + 1])

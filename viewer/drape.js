@@ -43,6 +43,7 @@ export class Ground {
     // finer squares: { parts, at, h }, how many of them one of the mesh is cut into each way, by its square where its
     // points begin in `h`, or -1, and their heights, (parts + 1)^2 for each, south row first (shape.js)
     this.fine = null
+    this.before = null // { points, heights } of the grid that the streets have changed under decks (shape.js `evenHumps`)
     const extentX = (terrain.pointsX - 1) * cell
     const extentY = (terrain.pointsY - 1) * cell
     this.nx = Math.ceil(extentX / step - 1e-9) + 1
@@ -186,7 +187,13 @@ export class Ground {
 
   /** The height of the terrain file's surface at a point: bilinear in its grid, clamped
    * at its edges. Level roads take this height, not the drawn ground's. */
-  surfaceAt (x, y) {
+  surfaceAt (x, y) { return this.gridAt(x, y, null) }
+
+  /** The same for a deck that ends above the ground: with the humps and pits the streets do not have (shape.js `evenHumps`), so
+   * that it stands where it did. */
+  anchorAt (x, y) { return this.gridAt(x, y, this.before?.points.length ? this.before : null) }
+
+  gridAt (x, y, before) {
     // `low`: what is left out of every height, so that they fit into half the room (prepare.js `packInts`)
     // `squares`: of a grid cut to where it is read (`cutGrid`) where its squares begin
     const { heights, low = 0, pointsX, pointsY, squares = null, wide = 0 } = this.grid
@@ -200,6 +207,15 @@ export class Ground {
     const fy = gy - j0
     const { unit } = this
     let [sw, se, nw, ne] = [j0 * pointsX + i0, j0 * pointsX + i1, j1 * pointsX + i0, j1 * pointsX + i1]
+    if (before) {
+      const [a, b, c, d] = [sw, se, nw, ne].map(k => { const n = found(before.points, k); return n < 0 ? null : before.heights[n] * unit })
+      if (a !== null || b !== null || c !== null || d !== null) {
+        const own = (i, j) => (heights[squares ? placeIn(squares, wide, i, j) : j * pointsX + i] + low) * unit
+        const south = (a ?? own(i0, j0)) * (1 - fx) + (b ?? own(i1, j0)) * fx
+        const north = (c ?? own(i0, j1)) * (1 - fx) + (d ?? own(i1, j1)) * fx
+        return south * (1 - fy) + north * fy
+      }
+    }
     if (squares) {
       sw = placeIn(squares, wide, i0, j0)
       se = placeIn(squares, wide, i1, j0)
@@ -911,6 +927,17 @@ export function cutToGround (packed, ground, shaded = true, from = 0, to = packe
   return weld({ positions: positions.take(), colours: colours.take(), index: index.take(), cls: cls.take(), triangles })
 }
 
+// The place of a number in a sorted list, or -1.
+function found (list, k) {
+  let [low, high] = [0, list.length]
+  while (low < high) {
+    const middle = (low + high) >> 1
+    if (list[middle] < k) low = middle + 1
+    else high = middle
+  }
+  return list[low] === k ? low : -1
+}
+
 // Where a point of such a grid lies in its heights.
 function placeIn (squares, wide, i, j) {
   const at = squares[Math.floor(j / SQUARE) * wide + Math.floor(i / SQUARE)]
@@ -1104,7 +1131,9 @@ export function segmentBases (layer, f, unit, ground, held = null) {
     // a cut end off the ground is no anchor: the line goes on beyond it
     const cutStart = !flat && layer.cutStart && layer.cutStart[p] && Number(zs[a]) !== 0
     const cutEnd = !flat && layer.cutEnd && layer.cutEnd[p] && Number(zs[b - 1]) !== 0
-    const groundOf = v => ground.surfaceAt(layer.x[v0 + v] * unit, layer.y[v0 + v] * unit)
+    // where a way on the ground ends or begins it lies at the height of that, else above it at what the terrain has
+    const lies = e => e >= a && e < b - 1 && !tunnel(e) && (flat || (Number(zs[e]) === 0 && Number(zs[e + 1]) === 0))
+    const groundOf = v => (lies(v - 1) || lies(v) ? ground.surfaceAt : ground.anchorAt ?? ground.surfaceAt).call(ground, layer.x[v0 + v] * unit, layer.y[v0 + v] * unit)
     // anchors as { at: metres along the part, h: ground height }
     const anchors = []
     // the stored anchor beyond the start, at its distance (centimetres) before the cut point

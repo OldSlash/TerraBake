@@ -9,7 +9,7 @@
 // functions over arrays, without three.js, tested under Node.
 
 import { Ground } from './drape.js'
-import { Grow } from './grow.js'
+import { Buckets, Grow } from './grow.js'
 import { lengthOf } from './lists.js'
 import { edgeStates, halfWidth, roomInTurns, segmentStyle, vertexHeights } from './segments.js'
 
@@ -22,6 +22,12 @@ export const SHAPE = {
   lies: 0.15, // m: where the ground differs by less from the street's height on both sides, it is left as it is
   beside: 2.5, // m beside a street that lie at its height too, for its walks
   blend: 6, // m farther out over which the ground goes back to its own height
+  side: 0.2, // m in one: no street has a hump or a pit with both sides so steep,
+  deep: 1.5, // m so high or deep
+  far: 90, // m and as wide at most: near a bridge the elevation model has kept a part of it, or left a hole
+  rim: 0.1, // m in one: up to where the ground beside it is steeper than this the hump goes
+  near: 150, // m from where a deck begins
+  under: 10, // m beside a deck that lie beneath it too
   step: 10, // m at most between the places of a street or a shore
   off: 0.3, // m the mesh may leave a street by before its squares are cut finer
   bank: 1, // m a bank stands above its water where they are cut finer too
@@ -434,10 +440,13 @@ export function flatGround ({ heights, pointsX, pointsY, cell, unit, x0, y0, ori
  * The ways on the ground that shape it, streets and rails, as places SHAPE.step apart at most, whatever the ground is:
  * { x, y, halves, ends }, in metres, half the width of the way from a place to the next, and per stretch where its places
  * end. Walks along a street lie on the ground of that; stairs and paths shape nothing, nor does what lies off the ground.
+ * `decks`: x, y and how far around it a place counts as beside a deck, and `starts`, x, y of the places where a way leaves
+ * the ground.
  */
 export function streetsOf (roads, unit) {
   const [xs, ys, halves] = [0, 1, 2].map(() => new Grow(Float64Array))
   const ends = new Grow(Uint32Array)
+  const [decks, starts] = [0, 1].map(() => new Grow(Float64Array))
   let first = 0
   const stop = () => {
     if (xs.length > first) ends.push(first = xs.length)
@@ -449,15 +458,35 @@ export function streetsOf (roads, unit) {
   }
   const { x, y, columns, partOffsets, vertexOffsets } = roads
   const styles = new Map()
+  // where a line runs on a deck, and where it leaves the ground
+  const decksOf = (f, v0, zs, states, style, oneway) => {
+    for (let p = partOffsets[f]; p < partOffsets[f + 1]; p++) {
+      const [a, b] = [vertexOffsets[p], vertexOffsets[p + 1] - 1]
+      const lies = v => v >= a && v < b && !states[v - v0].tunnel && !zs[v - v0] && !zs[v + 1 - v0]
+      const high = v => v >= a && v < b && !states[v - v0].tunnel && (zs[v - v0] > 0 || zs[v + 1 - v0] > 0)
+      for (let v = a; v <= b; v++) {
+        // (where the line itself ends another one goes on along the ground)
+        if (!zs[v - v0] && ((v > a && !lies(v - 1)) || (v < b && !lies(v)))) starts.push2(x[v] * unit, y[v] * unit)
+        if (!style.light && !zs[v - v0] && (high(v - 1) || high(v))) decks.push3(x[v] * unit, y[v] * unit, SHAPE.near)
+        if (!high(v)) continue
+        const [dx, dy] = [(x[v + 1] - x[v]) * unit, (y[v + 1] - y[v]) * unit]
+        const pieces = Math.max(1, Math.ceil(Math.hypot(dx, dy) / SHAPE.step))
+        const wide = halfWidth(style, states[v - v0], oneway) + SHAPE.under
+        for (let k = 0; k <= pieces; k++) decks.push3(x[v] * unit + dx * k / pieces, y[v] * unit + dy * k / pieces, wide)
+      }
+    }
+  }
   for (let f = 0; f < roads.featureCount; f++) {
     const code = 256 * roads.kind[f] + (columns.class ? columns.class[f] : 0)
     if (!styles.has(code)) styles.set(code, segmentStyle(roads.kind[f], code & 255))
     const style = styles.get(code)
-    if (style.light) continue
     const v0 = vertexOffsets[partOffsets[f]]
-    const states = edgeStates(roads, f)
     const zs = columns.zs && lengthOf(columns.zs, f) ? vertexHeights(roads, f) : null
+    if (style.light && !zs) continue
+    const states = edgeStates(roads, f)
     const oneway = Boolean(columns.oneway && columns.oneway[f])
+    if (zs) decksOf(f, v0, zs, states, style, oneway)
+    if (style.light) continue
     const lies = v => { const s = states[v - v0]; return !s.bridge && !s.tunnel && !s.enclosed && !(zs && (zs[v - v0] || zs[v + 1 - v0])) }
     // as road-room.js draws it
     const most = Math.max(roomInTurns(roads, f, unit, lies), halfWidth(style, { width: 0 }, oneway)) / 2
@@ -481,7 +510,38 @@ export function streetsOf (roads, unit) {
       stop()
     }
   }
-  return { x: xs.take(), y: ys.take(), halves: halves.take(), ends: ends.take() }
+  return { x: xs.take(), y: ys.take(), halves: halves.take(), ends: ends.take(), decks: decks.take(), starts: starts.take() }
+}
+
+// Puts into a sheet the ground between two places of a street, each at its height.
+const laying = ({ pointsX, pointsY, cell, x0, y0 }, sheet) => (ax, ay, ha, bx, by, hb, half) => {
+  const inner = half + SHAPE.beside
+  const reach = inner + SHAPE.blend
+  const dx = bx - ax
+  const dy = by - ay
+  const length2 = dx * dx + dy * dy || 1
+  const i0 = Math.max(0, Math.ceil((Math.min(ax, bx) - reach - x0) / cell))
+  const i1 = Math.min(pointsX - 1, Math.floor((Math.max(ax, bx) + reach - x0) / cell))
+  const j1 = Math.min(pointsY - 1, Math.floor((Math.max(ay, by) + reach - y0) / cell))
+  for (let j = Math.max(0, Math.ceil((Math.min(ay, by) - reach - y0) / cell)); j <= j1; j++) {
+    const py = y0 + j * cell - ay
+    for (let i = i0; i <= i1; i++) {
+      const px = x0 + i * cell - ax
+      const t = Math.max(0, Math.min(1, (px * dx + py * dy) / length2))
+      const ox = px - t * dx
+      const oy = py - t * dy
+      const d2 = ox * ox + oy * oy
+      if (d2 >= reach * reach) continue
+      const share = d2 <= inner * inner ? 1 : (reach - Math.sqrt(d2)) / SHAPE.blend
+      const at = sheet.at(i, j)
+      const sums = sheet.list
+      // of two streets close above one another the nearer one counts
+      const weight = share * share / (1 + d2)
+      sums[at] += weight
+      sums[at + 1] += weight * (ha + t * (hb - ha))
+      if (share > sums[at + 2]) sums[at + 2] = share
+    }
+  }
 }
 
 /**
@@ -490,47 +550,22 @@ export function streetsOf (roads, unit) {
  * each: x, y and the way to the left edge, in metres.
  */
 export function layStreets (grid, { x, y, halves, ends }, flat) {
-  const { heights, pointsX, pointsY, cell, x0, y0 } = grid
   const places = new Grow(Float64Array)
   // for every point the weights and the weighted heights of the streets around, and how much of it is theirs; in 64 bits,
   // so that the order the streets come in changes nothing
   const sheet = new Sheet(grid, 3, 0, Float64Array)
-  // the ground between two places of a street
-  const lay = (ax, ay, ha, bx, by, hb, half) => {
-    const inner = half + SHAPE.beside
-    const reach = inner + SHAPE.blend
-    const dx = bx - ax
-    const dy = by - ay
-    const length2 = dx * dx + dy * dy || 1
-    const i0 = Math.max(0, Math.ceil((Math.min(ax, bx) - reach - x0) / cell))
-    const i1 = Math.min(pointsX - 1, Math.floor((Math.max(ax, bx) + reach - x0) / cell))
-    const j1 = Math.min(pointsY - 1, Math.floor((Math.max(ay, by) + reach - y0) / cell))
-    for (let j = Math.max(0, Math.ceil((Math.min(ay, by) - reach - y0) / cell)); j <= j1; j++) {
-      const py = y0 + j * cell - ay
-      for (let i = i0; i <= i1; i++) {
-        const px = x0 + i * cell - ax
-        const t = Math.max(0, Math.min(1, (px * dx + py * dy) / length2))
-        const ox = px - t * dx
-        const oy = py - t * dy
-        const d2 = ox * ox + oy * oy
-        if (d2 >= reach * reach) continue
-        const share = d2 <= inner * inner ? 1 : (reach - Math.sqrt(d2)) / SHAPE.blend
-        const at = sheet.at(i, j)
-        const sums = sheet.list
-        // of two streets close above one another the nearer one counts
-        const weight = share * share / (1 + d2)
-        sums[at] += weight
-        sums[at + 1] += weight * (ha + t * (hb - ha))
-        if (share > sums[at + 2]) sums[at + 2] = share
-      }
-    }
-  }
+  const lay = laying(grid, sheet)
   let h = new Float64Array(64)
   const most = Math.round(SHAPE.even / SHAPE.step)
   for (let s = 0, a = 0; s < ends.length; a = ends[s++]) {
     const n = ends[s] - a
+    // one that lies in flat country as a whole stays as it is
+    let level = 0
+    while (level < n && flat(x[a + level], y[a + level])) level++
+    if (level === n) continue
     if (h.length < n) h = new Float64Array(2 * n)
-    for (let i = 0; i < n; i++) h[i] = flat(x[a + i], y[a + i]) ? 0 : heightOn(grid, x[a + i], y[a + i])
+    // (of one that leaves it all heights count, or its first places on the hill would be evened out with none)
+    for (let i = 0; i < n; i++) h[i] = heightOn(grid, x[a + i], y[a + i])
     let before = true // whether the ground lies as the street does at the place before
     let last = 0 // and the height of the street there
     for (let i = 0; i < n; i++) {
@@ -558,13 +593,164 @@ export function layStreets (grid, { x, y, halves, ends }, flat) {
       last = e
     }
   }
+  settled(grid, sheet, (k, height) => { grid.heights[k] = height })
+  return places.take()
+}
+
+// set (point of the grid, height) for every point a street lies over.
+const settled = ({ heights, pointsX, unit }, sheet, set) => {
   const sums = sheet.list
   sheet.visit((i, j, at) => {
     if (!sums[at]) return
     const k = j * pointsX + i
-    heights[k] = Math.round(heights[k] + sums[at + 2] * (sums[at + 1] / sums[at] / grid.unit - heights[k]) + TIE)
+    set(k, Math.round(heights[k] + sums[at + 2] * (sums[at + 1] / sums[at] / unit - heights[k]) + TIE))
   })
-  return places.take()
+}
+
+/**
+ * Takes out of the ground beneath the streets the humps and pits beside and beneath the bridges, where the elevation model has
+ * kept a part of a bridge or of what was there before: both sides so steep as no street is, and within a short way of
+ * one another. From one rim to the other the street goes straight on. One that another way runs over evenly stays: where
+ * a railway crosses on its bank the file has both on the ground, and the tracks would drop into the street. Gives { places, before }: those of streets that
+ * had none in flat country, as `layStreets` gives them, and { points, heights } of the points that changed as they were, on which
+ * the decks that end above them go on standing (drape.js `anchorAt`).
+ */
+export function evenHumps (grid, { x, y, halves, ends, decks, starts }, flat) {
+  const places = new Grow(Float64Array)
+  const sheet = new Sheet(grid, 3, 0, Float64Array)
+  const lay = laying(grid, sheet)
+  // where a deck is near
+  const cells = new Buckets(take => {
+    for (let k = 0; k < decks.length; k += 3) {
+      const [gx, gy, r] = [decks[k], decks[k + 1], decks[k + 2]]
+      for (let i = Math.floor((gx - r) / SHAPE.near); i <= Math.floor((gx + r) / SHAPE.near); i++) for (let j = Math.floor((gy - r) / SHAPE.near); j <= Math.floor((gy + r) / SHAPE.near); j++) take(i * 1000003 + j, k)
+    }
+  })
+  const near = (px, py) => {
+    if (!cells.at(Math.floor(px / SHAPE.near) * 1000003 + Math.floor(py / SHAPE.near))) return false
+    for (let n = cells.from; n < cells.to; n++) {
+      const k = cells.values[n]
+      if (Math.hypot(decks[k] - px, decks[k + 1] - py) <= decks[k + 2]) return true
+    }
+    return false
+  }
+  const runs = [] // { from, to } in the places of all, their `heights` from one to the other, and the places they move
+  const inRun = new Set()
+  let [h, at] = [0, 1].map(() => new Float64Array(64))
+  for (let s = 0, a = 0; s < ends.length; a = ends[s++]) {
+    const n = ends[s] - a
+    if (h.length < n) [h, at] = [0, 1].map(() => new Float64Array(2 * n))
+    for (let i = 0; i < n; i++) {
+      h[i] = heightOn(grid, x[a + i], y[a + i])
+      at[i] = i ? at[i - 1] + Math.hypot(x[a + i] - x[a + i - 1], y[a + i] - y[a + i - 1]) : 0
+    }
+    for (let i = 0; i + 2 < n; i++) {
+      const found = humpFrom(h, at, i, n)
+      if (!found) continue
+      const [from, to] = found
+      let beside = true
+      for (let k = from + 1; k < to && beside; k++) beside = near(x[a + k], y[a + k])
+      if (!beside) continue
+      const run = { from: a + from, to: a + to, heights: [], moved: [] }
+      for (let k = from; k <= to; k++) {
+        const height = h[from] + (h[to] - h[from]) * (at[k] - at[from]) / (at[to] - at[from])
+        run.heights.push(height)
+        inRun.add(a + k)
+        if (Math.abs(height - h[k]) > 1) run.moved.push(a + k)
+      }
+      runs.push(run)
+      i = to - 1
+    }
+  }
+  const crossed = runs.length ? crossedEvenly(grid, { x, y, halves, ends }, runs, inRun) : null
+  runs.forEach(({ from, heights }, r) => {
+    if (crossed.has(r)) return
+    for (let n = 1; n < heights.length; n++) {
+      const k = from + n
+      lay(x[k - 1], y[k - 1], heights[n - 1], x[k], y[k], heights[n], halves[k - 1])
+      if (!flat(x[k], y[k])) continue
+      const [dx, dy] = [x[k] - x[k - 1], y[k] - y[k - 1]]
+      const by = halves[k - 1] / (Math.hypot(dx, dy) || 1)
+      places.push2(x[k], y[k])
+      places.push2(-dy * by, dx * by)
+    }
+  })
+  // where a way leaves the ground both keep its height
+  const kept = new Set()
+  if (sheet.made) {
+    for (let k = 0; k < starts.length; k += 2) {
+      const [i, j] = [Math.floor((starts[k] - grid.x0) / grid.cell), Math.floor((starts[k + 1] - grid.y0) / grid.cell)]
+      for (const v of [j, j + 1]) for (const u of [i, i + 1]) kept.add(v * grid.pointsX + u)
+    }
+  }
+  const [points, was] = [new Grow(Uint32Array), new Grow(Int32Array)]
+  const changed = []
+  settled(grid, sheet, (k, height) => { if (!kept.has(k) && height !== grid.heights[k]) changed.push([k, height]) })
+  changed.sort((p, q) => p[0] - q[0])
+  for (const [k, height] of changed) {
+    points.push(k)
+    was.push(grid.heights[k])
+    grid.heights[k] = height
+  }
+  return { places: places.take(), before: { points: points.take(), heights: was.take() } }
+}
+
+// Those of the runs that another way crosses evenly on what they would move, by their numbers.
+function crossedEvenly (grid, { x, y, halves, ends }, runs, inRun) {
+  const cell = 2 * SHAPE.step
+  const cells = new Map()
+  runs.forEach(({ moved }, r) => {
+    for (const k of moved) {
+      const reach = halves[k] + SHAPE.beside
+      const span = (v, by) => Math.floor((v + by) / cell)
+      for (let i = span(x[k], -reach); i <= span(x[k], reach); i++) {
+        for (let j = span(y[k], -reach); j <= span(y[k], reach); j++) {
+          const key = i * 1000003 + j
+          if (!cells.has(key)) cells.set(key, [])
+          cells.get(key).push([r, k, reach])
+        }
+      }
+    }
+  })
+  const out = new Set()
+  for (let s = 0, a = 0; s < ends.length; a = ends[s++]) {
+    // a way that ends there comes in from the side
+    for (let k = a + 2; k < ends[s] - 2; k++) {
+      const near = cells.get(Math.floor(x[k] / cell) * 1000003 + Math.floor(y[k] / cell))
+      if (!near || inRun.has(k)) continue
+      const height = heightOn(grid, x[k], y[k])
+      const even = n => Math.abs(heightOn(grid, x[n], y[n]) - height) <= SHAPE.rim * Math.hypot(x[n] - x[k], y[n] - y[k]) + 0.3
+      for (const [r, m, reach] of near) {
+        if (!out.has(r) && Math.hypot(x[m] - x[k], y[m] - y[k]) <= reach && even(k - 2) && even(k + 2)) out.add(r)
+      }
+    }
+  }
+  return out
+}
+
+// The rims [from, to] of a hump or a pit whose first steep step begins at the place i of a street, by its heights `h` and the ways
+// `at` to them, or null.
+function humpFrom (h, at, i, n) {
+  const grade = k => (h[k + 1] - h[k]) / (at[k + 1] - at[k] || 1)
+  const first = grade(i)
+  if (!(Math.abs(first) >= SHAPE.side)) return null
+  const sign = Math.sign(first)
+  let to = 0
+  for (let j = i + 2; j < n && at[j] - at[i] <= SHAPE.far && !to; j++) {
+    // back at the height of the street, and no farther down
+    if (sign * (h[j] - h[i]) <= SHAPE.rim * (at[j] - at[i]) + 0.5 && (j + 1 === n || -sign * grade(j) < SHAPE.side)) to = j
+  }
+  if (!to) return null
+  let from = i
+  while (from > 0 && sign * grade(from - 1) > SHAPE.rim) from--
+  while (to + 1 < n && -sign * grade(to) > SHAPE.rim) to++
+  if (Math.abs(h[to] - h[from]) > SHAPE.rim * (at[to] - at[from]) + 0.5) return null
+  let [deep, steep] = [0, 0]
+  for (let k = from + 1; k < to; k++) {
+    deep = Math.max(deep, sign * (h[k] - h[from] - (h[to] - h[from]) * (at[k] - at[from]) / (at[to] - at[from])))
+    steep = Math.max(steep, -sign * grade(k))
+  }
+  return deep >= SHAPE.deep && steep >= SHAPE.side ? [from, to] : null
 }
 
 const TIE = 1e-6 // what lies between two units to the last bit goes up, whatever the sums end in
@@ -769,12 +955,18 @@ export function watersOf (grid, water, lines, unit) {
   return { levels, shores: shoresOf(grid, water, levels, unit, flatGround(grid)) }
 }
 
-/** A grid with the heights its streets give it, `grid` itself staying as it is, and their places: { grid, places }. `streets`: of
- * `streetsOf`, or null. */
+/** A grid with the heights its streets give it, `grid` itself staying as it is, their places, and what `evenHumps` changed of it as it
+ * was: { grid, places, before }. `streets`: of `streetsOf`, or null. */
 export function streetGround (grid, streets) {
   if (!streets) return { grid, places: new Float64Array(0) }
   const own = { ...grid, heights: grid.heights.slice() }
-  return { grid: own, places: layStreets(own, streets, flatGround(grid)) }
+  const flat = flatGround(grid)
+  const places = layStreets(own, streets, flat)
+  const { places: more, before } = evenHumps(own, streets, flat)
+  const all = new Float64Array(places.length + more.length)
+  all.set(places)
+  all.set(more, places.length)
+  return { grid: own, places: all, before }
 }
 
 /**
@@ -782,8 +974,9 @@ export function streetGround (grid, streets) {
  * `grid`. `grid`, `places`: of `streetGround`, `waters`: of `watersOf`. `fine`: metres between the points of the finer squares,
  * 0 for none.
  */
-export function groundOf (terrain, step, origin, { grid, places }, waters, fine = SHAPE.fine) {
+export function groundOf (terrain, step, origin, { grid, places, before = null }, waters, fine = SHAPE.fine) {
   const ground = new Ground({ ...terrain, heights: grid.heights }, step, origin)
+  ground.before = before
   return fitMesh(ground, grid, places, waters?.levels ?? null, waters && sheetOf(waters.shores), { fine: fine || Infinity })
 }
 

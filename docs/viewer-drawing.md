@@ -52,11 +52,21 @@ tables are starting values, judged from pictures.
   the same. Over water they stand at the banks and on islands, and a longer way is divided into equal spans of at most
   90 m (roads), 60 m (rail) or 45 m (walks), over water wider than 300 m of 45 m (`PIER_SPAN_M`); on land every 30, 12
   or 15 m along the line, counted on where its width changes. None stands on a road, walk or rail beneath, on the ground
-  (`ribbonClearance`) or on a lower deck: the free places across the deck are looked for, and the pier stands beside
-  what is there, is narrower or becomes two columns, or is left out. One instanced box, as tall as the underside, 1.5 m
-  along the deck (1.2 m on rail) and 40 % of the deck wide on land, 70 % in water, at least 2 m. The rule uses the file
-  alone, so every load places the same piers; it stays in the viewer and is not stored, since a game builds its own
-  structures from the heights and widths. It stands in no building either (`inHouse`).
+  (`ribbonClearance`), on a lower deck, on a ramp or in a trench, over the full width of each and 0.8 m beyond it: the
+  free places across the deck are looked for, and the pier stands beside what is there, is narrower or becomes two
+  columns. Ramps and trenches come with the decks (`spacing` 0: no piers of their own), so that their heights count: one
+  that lies over the deck takes nothing away. Under a deck that runs along above a ramp or a trench a pier without room
+  is looked for up to 8 m farther along (4 m where the step is shorter), and where two in a row have none a frame stands
+  there (`FRAME`): a column on either side, at the nearest free place up to 14 m beyond the edge of the deck, or on one
+  side where the other has none, and a beam on them at the height of the slab, with 4 m of room below it; walks have
+  none. All other piers without room are left out, unless a road or rails would hang over 60 m from one support to the
+  next above a ramp or a trench (`hold`, along the deck and on where a line goes on). Then the width beneath is held in
+  doubt, for the file often gives a ramp that of the whole street: where a pier would stand if nothing ran beneath, a
+  frame is tried, a pier clear of the lanes of the class of the ramp alone, up to 8 m farther along too, and last that
+  pier itself. The place farthest from any support comes first, and no more of them than it takes. One instanced box, as
+  tall as the underside, 1.5 m along the deck (1.2 m on rail) and 40 % of the deck wide on land, 70 % in water, at least
+  2 m. The rule uses the file alone, so every load places the same piers; it stays in the viewer and is not stored,
+  since a game builds its own structures from the heights and widths. It stands in no building either (`inHouse`).
 - Bridges the data say something of (`bridgesOf` of `arches.js`, the span kind `structure` and the road points
   `bridge_support`): the decks that go on from one another are one chain, and what lies beside it at its height is a
   part of it. A bridge of arches gets one body, as wide as its whole deck, in the buffer of the decks: piers at the
@@ -176,10 +186,16 @@ that it looks joined; everywhere else they stay as they are.
   ground is always seen, since it is pulled toward the eye, but a raised surface only above the drawn ground
   (`groundAt`): the first metres of a ramp often lie under a bulge of it, and the square ends of the roads on the
   ground reach over them.
-- **Around decks.** Parapets, and the walls of trenches, are left out where another way comes in (`mouths`), and
-  a way has none along the edge it follows. The part of a joined end that the next one leaves open below has a
-  face, as a ramp under the first metre and a half of a bridge. A pier is left out where the end of its deck is
-  cut away.
+- **Around decks.** Parapets, and the walls of trenches, are left out where another way comes in (`mouths`), and a way
+  has none along the edge it follows. Where a point is not joined its decks lie over one another, and a parapet of the
+  one would stand across the lanes of the other: it is left out as far as it runs within the width of a line that meets
+  its own, by more than 0.3 m, no more than half a metre higher or lower, and within 60 m of the point where they meet
+  (`within`). Of an end that is cut only what is drawn as wide as its line counts. So the outer edge of the whole keeps
+  its parapet, and two spans side by side that do not meet, or meet farther off, keep all of theirs, however little lies
+  between them. Kerbs stay. The side of the deck has the colour of its lanes there, for all that shows of it is a step
+  of some centimetres, and a line of concrete so thin would blink. The part of a joined end that the next one leaves
+  open below has a face, as a ramp under the first metre and a half of a bridge. A pier is left out where the end of its
+  deck is cut away.
 - **On terrain** the ends at a point have one height, since each stands on the ground there, but a deck that
   goes on over the point has its base from its own ends. What begins on it takes its base there as an anchor
   (`heldOf`, `segmentBases`), unless it is too short to climb there: then both stay as they are, apart. From the
@@ -567,14 +583,16 @@ at are in [hill-placement-rules.md](hill-placement-rules.md). Pure functions ove
 - `streets` (`streetsOf`): the ways on the ground that shape it, streets and rails but no stairs, paths or
   trails, as places 10 m apart at most. They are read from the pieces of the file, before the layer of the
   roads is made.
-- `ways` (`streetGround`, `layStreets`): the grid with the heights of the streets, evened out along and level
-  across. The sums are in 64 bits and a height between two units goes up, so that the order of the streets
-  changes nothing: a joined file and its tile set give one ground.
+- `ways` (`streetGround`, `layStreets`): the grid with the heights of the streets, evened out along and level across.
+  After it `evenHumps` takes out the humps and pits beside and beneath bridges, but for those another way crosses
+  evenly; `before` keeps what the points it changed were, for the decks that end above them (`anchorAt`). The sums are
+  in 64 bits and a height between two units goes up, so that the order of the streets changes nothing: a joined file and
+  its tile set give one ground.
 - `waters` (`layWater`, `shoresOf`): the level of the water at every point of the grid, and how far the points
   beside it lie from its outline. Only the drawn mesh takes it: roads and the anchors of bridges read the grid of
   the streets.
 - `ground` (`fitMesh`): the mesh laid through the streets, with the finer squares.
-- Flat country (`flatGround`) keeps its ground but for the water. A map drawn light has no finer squares.
+- Flat country (`flatGround`) keeps its ground but for the water and such humps. A map drawn light has no finer squares.
 - A tile opened alone is shaped by its own streets and water: beside its edge its ground may differ from that of
   the set.
 - It takes 0.1 s of one thread's time in Porto, 0.4 s in Kobe and Boston, on the way the first picture waits for
@@ -621,8 +639,8 @@ triangles at 1 frame per second (Kobe, measured on this machine).
   and inside it. An assumed height counts from the middle of the slope.
 - `inSteps` cuts a low building on ground that rises by more than 12 m into two to five houses across the slope. They are
   a layer of their own with the looks of the building they are of (`of`, `whole`), drawn behind the others.
-- The shapes, the skyline and the roofs of the model look take the same stands. The kind of a front and of a roof is that of
-  the height in the file, the windows fill the wall as it is drawn.
+- The shapes, the skyline and the roofs of the model look take the same stands. The kind of a front and of a roof is
+  that of the height in the file, the windows fill the wall as it is drawn.
 
 ### Standing things and anchors
 
@@ -637,7 +655,9 @@ triangles at 1 frame per second (Kobe, measured on this machine).
   part's first and last vertex unless they lie inside a tunnel, because a line cut at the
   map's box inside a tunnel ends on the hill above it (Kobe's Shinkansen, tunnel to
   viaduct to tunnel, was drawn about 170 m above its station with that end as an anchor);
-  a part with no anchor keeps its two ends.
+  a part with no anchor keeps its two ends. An anchor at which nothing of its line lies on the ground takes the terrain
+  with the humps the streets beneath do not have (`anchorAt`): the ends of the lines of a bridge often lie in the middle
+  of it, above what the elevation model has kept of the bridge itself.
 - Cut ends: a cut end whose height is not 0 is no anchor: the line goes on beyond it, and
   the anchor the file holds beyond it (`cut_anchors`, handed to each row by `reader.js` as
   `anchorStart` and `anchorEnd`) counts as one at its distance in centimetres beyond the

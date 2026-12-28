@@ -67,3 +67,48 @@ test('the same piers whatever the order of the decks', () => {
   const text = list => JSON.stringify(list.map(p => [p.x, p.y, p.height, p.across].map(v => Math.round(100 * v))))
   assert.equal(text(piersOf(decks)), text(piersOf([...decks].reverse())))
 })
+test('where a ramp runs along beneath a deck the piers stand a little farther on, or a frame over it', () => {
+  const under = (half, y = 0, from = 0, to = 200) => ({ ...deck({ half, high: 0, y, from, to }), points: [{ y: 4, b: 0 }, { y: 4, b: 0 }], spacing: 0 })
+  const high = deck({ high: 14, half: 5 })
+  const [first] = piersOf([high])
+  // a short one, on which the first of them would stand
+  const beside = piersOf([high, { ...under(1.5), xs: [first.x, first.x], ys: [-30, 30] }])
+  assert.equal(beside.length, piersOf([high]).length)
+  assert.equal(Math.abs(beside[0].x - first.x), 4)
+  // one as wide as the deck all the way: every other place has two columns beside it and a beam on them
+  const frames = piersOf([high, under(6)])
+  const columns = frames.filter(p => p.bottom === 0)
+  const beams = frames.filter(p => p.bottom > 0)
+  assert.ok(beams.length >= 2 && columns.length === 2 * beams.length, JSON.stringify(frames))
+  for (const p of columns) assert.ok(Math.abs(p.y) - p.across / 2 > 6, `a column at ${p.y}`)
+  // room for what passes below, and the beam reaches from one column to the other
+  for (const p of beams) assert.ok(p.bottom > 8 && p.across >= 12 + 2 * 1.5, JSON.stringify(p))
+  // with a row of houses along one side there is a column on the other alone, and the beam goes on to the edge of the deck
+  const half = []
+  placeAll([high, under(6)], ribbons([]), UNIT, () => 0, null, (x, y, angle, height, bottom, kind, across) => half.push({ y, bottom, across }), { inHouse: (x, y) => y > 6 })
+  assert.ok(half.length >= 4 && half.filter(p => p.bottom === 0).length === half.length / 2)
+  for (const p of half) assert.ok(p.bottom ? Math.abs(p.y + p.across / 2 - 5) < 1e-6 : p.y + p.across / 2 < -6, JSON.stringify(p))
+  // none over a street on the ground, where the deck goes on as it did
+  assert.ok(piersOf([high], { roads: [[0, 0, 200, 0, 6]] }).length === 0)
+  // nor where the deck lies so low that nobody passes beneath a beam
+  assert.ok(piersOf([deck({ high: 7, half: 5 }), under(6)]).every(p => p.bottom === 0))
+})
+
+test('no road hangs long because the ramp beneath is as wide as a street: a pier stands beside its lanes, or where it would without it', () => {
+  const high = deck({ high: 14, half: 5 })
+  // a ramp the file gives the width of the whole street, so that no frame reaches over it
+  const ramp = more => ({ ...deck({ half: 30, high: 0, y: 9 }), points: [{ y: 4, b: 0 }, { y: 4, b: 0 }], spacing: 0, ...more })
+  const before = piersOf([high])
+  const spans = piers => [0, ...piers.map(p => p.x), 200].map((x, i, all) => (i ? x - all[i - 1] : 0))
+  const beside = piersOf([high, ramp({ lanes: 4 })])
+  assert.ok(beside.length && beside.length < before.length && Math.max(...spans(beside)) <= 60 + 8, JSON.stringify(beside))
+  for (const p of beside) assert.ok(p.y + p.across / 2 < 9 - 4, `a pier in the lanes, at ${p.y}, ${p.across} wide`)
+  // its lanes as wide as the street: some of those that stand there without it, no more than it takes
+  const kept = piersOf([high, ramp({})])
+  assert.ok(kept.length && kept.length < before.length && Math.max(...spans(kept)) <= 60 + 8, JSON.stringify(kept))
+  for (const p of kept) assert.ok(before.some(q => Math.abs(q.x - p.x) < 1e-6 && Math.abs(q.y - p.y) < 1e-6 && Math.abs(q.across - p.across) < 1e-6))
+  // a short bridge from bank to bank goes over it in one span, and a walk may hang
+  const short = { ...high, xs: [0, 10, 50, 60], ys: [0, 0, 0, 0], points: [1, 8, 8, 1].map(y => ({ y, b: 0 })) }
+  assert.ok(piersOf([short]).length === 1 && piersOf([short, ramp({ lanes: 4 })]).length === 0)
+  assert.equal(piersOf([deck({ high: 14, half: 1, light: true }), ramp({ lanes: 4 })]).length, 0)
+})

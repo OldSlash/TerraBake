@@ -49,6 +49,16 @@ pub mod shape {
     /// to its own.
     pub const BESIDE_M: f64 = 2.5;
     pub const BLEND_M: f64 = 6.0;
+    /// No street has a hump or a pit with both sides so steep, so high or deep and at most so wide: near a bridge the
+    /// elevation model has kept a part of it, or left a hole. Up to where the ground beside it is steeper than
+    /// `RIM` it goes.
+    pub const SIDE: f64 = 0.2;
+    pub const DEEP_M: f64 = 1.5;
+    pub const FAR_M: f64 = 90.0;
+    pub const RIM: f64 = 0.1;
+    /// From where a deck begins, and beside a deck, that are near it.
+    pub const NEAR_M: f64 = 150.0;
+    pub const UNDER_M: f64 = 10.0;
     /// At most between the places of a street or a shore.
     pub const STEP_M: f64 = 10.0;
     /// What the mesh may leave a street by, and how high a bank may stand above its water, before

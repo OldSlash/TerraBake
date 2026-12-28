@@ -31,7 +31,7 @@ import { Ends, Grow, Recent } from './grow.js'
 import { Judge, LEAST } from './judge.js'
 import { lengthOf } from './lists.js'
 import { roundEnd } from './roads.js'
-import { MITER_LIMIT, SUNK_M, isRound, edgeStates, halfWidth, modeOf, segmentStyle, vertexHeights } from './segments.js'
+import { MITER_LIMIT, SUNK_M, isRound, edgeStates, halfWidth, miters, modeOf, segmentStyle, vertexHeights } from './segments.js'
 import { END, LEVEL_M, START } from './meets.js'
 
 const STRAIGHT = Math.cos(3 * Math.PI / 4) // two ends that make a way of less than 45 degrees of turn
@@ -56,6 +56,8 @@ const LEAST_M = 0.05 // widths that differ by less are the same
 const STEEP = 0.2 // metres in one that a stair climbs and a ramp does not
 const APART_M = 3 // an end drawn so far over or under what it should meet does not meet it
 const STEP_M = 0.5 // two decks so far one over the other are two again
+const NEAR_M = 60 // so far from a point where two lines meet the deck of the one is looked for under the edge of the other
+const INSIDE_M = 0.3 // and an edge that lies in it by less runs beside it
 const FALL_M = 0.6 // a stair that falls by more along a slanted end is not cut so
 const FORK_M = 20 // so near a joint a line whose width changes is drawn up to what leaves it there
 const BEND_M = 0.15 // so far a bend may lie beside the straight side of an end that leaves it out
@@ -513,13 +515,10 @@ export class Joints {
     return k < 0 || !this.joined(k) || this.choice(k).groups.reduce((n, { arms }) => n + arms.length, 0) < 2
   }
 
-  /** Where the edges of a part, the vertices `from` to `to` of a feature, are open: { left, right }, each
-   * [from, to] in metres along it from its first vertex. */
-  mouths (f, from, to) {
-    const { v0 } = this.facts(f)
-    const { along, features, vertices } = this.table
+  // Of a vertex the first member on the edge after it, and one more, or 0; and of a member the next one there (`nextOn`).
+  onEdge (v) {
     if (!this.edges) {
-      // of a vertex the first member on the edge after it, and one more, and of a member the next one there
+      const { along, vertices } = this.table
       this.edges = new Int32Array(this.layer.x.length)
       this.nextOn = new Int32Array(along.length)
       for (let m = along.length - 1; m >= 0; m--) {
@@ -528,6 +527,14 @@ export class Joints {
         this.edges[vertices[m]] = m + 1
       }
     }
+    return this.edges[v]
+  }
+
+  /** Where the edges of a part, the vertices `from` to `to` of a feature, are open: { left, right }, each
+   * [from, to] in metres along it from its first vertex. */
+  mouths (f, from, to) {
+    const { v0 } = this.facts(f)
+    const { along, features } = this.table
     const out = { left: [], right: [] }
     const take = (k, at) => {
       this.cutAt(k)
@@ -541,10 +548,112 @@ export class Joints {
       if (v === v0 + to) break
       const [[ax, ay], [bx, by]] = [this.place(v), this.place(v + 1)]
       const long = Math.hypot(bx - ax, by - ay)
-      for (let m = this.edges[v]; m; m = this.nextOn[m - 1]) take(this.pointOf[m - 1], at + along[m - 1] * long)
+      for (let m = this.onEdge(v); m; m = this.nextOn[m - 1]) take(this.pointOf[m - 1], at + along[m - 1] * long)
       at += long
     }
     return out
+  }
+
+  /** Where the edges of a part, the vertices `from` to `to` of a feature, run within another line that meets it, at its height: as
+   * `mouths`. A parapet there would stand across the way or in the middle of one deck. Only near the point where the two meet: two
+   * decks that run on side by side farther out are two bridges, however close they lie. */
+  within (f, from, to) {
+    const { v0, heights, edges } = this.facts(f)
+    const out = { left: [], right: [] }
+    const count = to - from
+    const at = [0]
+    const [xs, ys] = [[], []]
+    for (let v = v0 + from; v <= v0 + to; v++) {
+      const [x, y] = this.place(v)
+      if (xs.length) at.push(at[at.length - 1] + Math.hypot(x - xs[xs.length - 1], y - ys[ys.length - 1]))
+      xs.push(x)
+      ys.push(y)
+    }
+    const look = this.looks[0]
+    let own = null
+    const high = (heights, bases, v) => heights[v] + (bases ? bases[v] : 0)
+    const beside = (k, here, ends) => {
+      const { starts, features, does } = this.table
+      for (let m = starts[k]; m < starts[k + 1]; m++) {
+        const g = features[m]
+        // (two ends that are cut into one another lie nowhere twice)
+        if (g === f || this.layer.kind[g] === RAIL || (ends && does[m] && this.joined(k))) continue
+        const other = this.facts(g)
+        const bases = this.baseOf?.(g)
+        const start = this.table.vertices[m] - other.v0
+        // the edges of the other line on both sides of the point, as far as it is looked at
+        for (const step of [1, -1]) {
+          let s = 0
+          // of an end that is cut only what is drawn as wide as the line is
+          const whole = this.table.along[m] ? 0 : this.wholeFrom(other.v0 + start, step)
+          for (let e = step > 0 ? start : this.table.along[m] ? start : start - 1; s < NEAR_M && other.edges[e] && !this.apart(g, e); e += step) {
+            const [ax, ay] = this.place(other.v0 + e)
+            const [bx, by] = this.place(other.v0 + e + 1)
+            const long = Math.hypot(bx - ax, by - ay)
+            const off = Math.max(0, whole - s)
+            s += long
+            if (long - off < 0.05 || other.edges[e].tunnel || other.edges[e].enclosed) continue
+            const [dx, dy] = [(bx - ax) / long, (by - ay) / long]
+            const half = this.half(look, g, e) - INSIDE_M
+            const [za, zb] = [high(other.heights, bases, e), high(other.heights, bases, e + 1)]
+            if (half > 0) this.over({ f, xs, ys, at, here, from, edges, look, own: own ??= { m: miters(xs, ys), bases: this.baseOf?.(f) }, heights }, { ax, ay, dx, dy, long, half, za, zb, low: step > 0 ? off : 0, high: step > 0 ? long : long - off }, out)
+          }
+        }
+      }
+    }
+    for (let i = 0; i <= count; i++) {
+      const v = v0 + from + i
+      if (this.members[v]) beside(this.pointAt(v), at[i], !i || i === count)
+      if (i < count) for (let m = this.onEdge(v); m; m = this.nextOn[m - 1]) beside(this.pointOf[m - 1], at[i] + this.table.along[m - 1] * (at[i + 1] - at[i]), false)
+    }
+    return out
+  }
+
+  // From where on a line that leaves the vertex v with (1) or against (-1) its own direction is drawn as wide as it is: 0 but at a cut end.
+  wholeFrom (v, dir) {
+    if (!this.members[v] || !this.joined(this.pointAt(v))) return 0
+    const cut = this.cut(v, dir)
+    if (!cut) return 0
+    const { sl = 0, sr = 0, leaves = [0, 0] } = cut.looks?.[0] ?? {}
+    return Math.max(cut.from ?? 0, cut.clear ?? 0, sl, sr, ...leaves)
+  }
+
+  // Whether the edges e and e + 1 of a feature belong to two parts of it.
+  apart (f, e) {
+    const { layer } = this
+    const v = this.facts(f).v0 + e + 1
+    for (let p = layer.partOffsets[f] + 1; p < layer.partOffsets[f + 1]; p++) if (layer.vertexOffsets[p] === v) return true
+    return false
+  }
+
+  // Puts into `out` where the edges of a line, near the place `here` along it, run over an edge of another one.
+  over ({ f, xs, ys, at, here, from, edges, look, own: { m, bases }, heights }, { ax, ay, dx, dy, long, half, za, zb, low, high }, out) {
+    for (let i = 0; i + 1 < xs.length; i++) {
+      const length = at[i + 1] - at[i]
+      if (at[i + 1] < here - NEAR_M || at[i] > here + NEAR_M || length < 0.05 || !edges[from + i].bridge) continue
+      const wide = this.half(look, f, from + i)
+      for (const [name, side] of [['left', wide], ['right', -wide]]) {
+        const [p, q] = [i, i + 1].map(n => {
+          const [x, y] = [xs[n] + m[n].x * m[n].scale * side - ax, ys[n] + m[n].y * m[n].scale * side - ay]
+          return [x * dx + y * dy, y * dx - x * dy]
+        })
+        // the part of it that lies between the ends and the edges of the other
+        let [t0, t1] = [0, 1]
+        for (const [a, b, least, most] of [[p[0], q[0], low, high], [p[1], q[1], -half, half]]) {
+          const d = b - a
+          if (Math.abs(d) < 1e-9) { if (a < least || a > most) t1 = -1; continue }
+          const [u, v] = [(least - a) / d, (most - a) / d]
+          t0 = Math.max(t0, Math.min(u, v))
+          t1 = Math.min(t1, Math.max(u, v))
+        }
+        if (t1 - t0 < 1e-6) continue
+        // and at its height there
+        const t = (t0 + t1) / 2
+        const [ha, hb] = [i, i + 1].map(n => heights[from + n] + (bases ? bases[from + n] : 0))
+        if (Math.abs(ha + t * (hb - ha) - za - (p[0] + t * (q[0] - p[0])) / long * (zb - za)) > STEP_M) continue
+        out[name].push([at[i] + t0 * length, at[i] + t1 * length])
+      }
+    }
   }
 
   /** The base of a feature's vertices that lie on another line off the ground, which goes on there and has

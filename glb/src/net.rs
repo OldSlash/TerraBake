@@ -365,7 +365,18 @@ impl Net {
             along[i] = along[i - 1] + hypot(way[0], way[1]);
         }
         let tunnel = |i: usize| i < last && self.edges[a + i].tunnel;
-        let tie = |i: usize| -> Tie { (along[i], ground.surface_at(self.places[a + i]), Some(i)) };
+        // where a way on the ground ends or begins it lies at the height of that, else above it at what the terrain has
+        let lies =
+            |i: usize| i < last && !tunnel(i) && self.zs[a + i] == 0. && self.zs[a + i + 1] == 0.;
+        let tie = |i: usize| -> Tie {
+            let p = self.places[a + i];
+            let height = if (i > 0 && lies(i - 1)) || lies(i) {
+                ground.surface_at(p)
+            } else {
+                ground.anchor_at(p)
+            };
+            (along[i], height, Some(i))
+        };
         let beyond = |side: usize| -> Option<Tie> {
             let (away, place) = part.ends[side].beyond.filter(|b| b.0 >= 0)?;
             let own = self.units[a + if side == 0 { 0 } else { last }];

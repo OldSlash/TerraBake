@@ -264,6 +264,31 @@ test('piers stand under a high deck at the spacing, not on a street below, the s
   assert.equal(segmentGeometry(low, all(low), 0.1).piers.length, 0)
 })
 
+test('no pier stands on a ramp or in a trench beneath, over its full width', () => {
+  const deck = [1, 3, [[0, 0], [2000, 0]], [1, 0, 0, 1], [140, 140]]
+  const piersWith = (...others) => { const layer = layerOf([deck, ...others]); return segmentGeometry(layer, all(layer), 0.1).piers }
+  const alone = piersWith()
+  assert.ok(alone.length >= 5)
+  const half = segmentStyle(1, 6).width / 2
+  for (let x = 400; x <= 1600; x += 70) {
+    // a ramp 3 to 5 m up and an underpass 4 m down, both across at an angle
+    for (const zs of [[30, 50], [-40, -40]]) {
+      const [a, b] = [[x - 300, -400], [x + 300, 400]]
+      const piers = piersWith([1, 6, [a, b], [], zs])
+      assert.ok(piers.length >= alone.length - 1, `${piers.length} piers of ${alone.length}`)
+      for (const p of piers) {
+        for (const [u, v] of [[-1, -1], [-1, 0], [-1, 1], [0, 0], [1, -1], [1, 0], [1, 1]]) {
+          const [x1, y1] = [p.x + u * p.along / 2, p.y + v * p.across / 2]
+          const off = Math.abs((x1 - x / 10) * 80 - y1 * 60) / 100
+          assert.ok(off > half, `a corner ${off.toFixed(1)} m from the middle of a way ${half} m to each side, at ${x1.toFixed(1)}, ${y1.toFixed(1)}`)
+        }
+      }
+    }
+  }
+  // one that lies over the deck takes nothing away
+  assert.equal(piersWith([1, 6, [[600, -400], [600, 400]], [], [250, 250]]).length, alone.length)
+})
+
 test('the golden file draws with its tunnel hidden, its rail deck raised, its indoor footway hidden', async () => {
   const layer = await golden()
   const result = segmentGeometry(layer, all(layer), 0.1)
