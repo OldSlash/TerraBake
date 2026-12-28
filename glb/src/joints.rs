@@ -56,6 +56,8 @@ const FALL_M: f64 = 0.6;
 /// edge that lies in it by less runs beside it.
 const NEAR_M: f64 = 60.;
 const INSIDE_M: f64 = 0.3;
+/// A railing shorter than this between two stretches without one is none.
+const STUB_M: f64 = 2.;
 /// So near a joint a line whose width changes is drawn up to what leaves it there.
 const FORK_M: f64 = 20.;
 /// So far a bend may lie beside the straight side of an end that leaves it out.
@@ -134,6 +136,19 @@ pub enum Look {
     /// The model look, which draws the trails of a mountain wider.
     Model { mountain: bool },
 }
+/// The stretches of an edge, those that lie nearer to one another than `STUB_M` made one.
+pub(crate) fn without_stubs(mut stretches: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
+    stretches.sort_by(|p, q| p[0].total_cmp(&q[0]).then(p[1].total_cmp(&q[1])));
+    let mut out: Vec<[f64; 2]> = vec![];
+    for [a, b] in stretches {
+        match out.last_mut() {
+            Some(last) if a <= last[1] + STUB_M => last[1] = last[1].max(b),
+            _ => out.push([a, b]),
+        }
+    }
+    out
+}
+
 impl Look {
     /// Half the width of an edge of a line.
     pub(crate) fn half(self, net: &Net, line: usize, edge: usize) -> f64 {
@@ -315,6 +330,12 @@ impl Deck {
         let high = tops[0] + t * (tops[1] - tops[0]);
         ((high - own).abs() <= STEP_M).then_some([t0, t1])
     }
+}
+
+/// Where the edges of a part, the left and the right one, run within others, and where these are roads or railways.
+pub struct Within {
+    pub edges: [Vec<[f64; 2]>; 2],
+    pub under: [Vec<[f64; 2]>; 2],
 }
 
 /// A way out of a point.
@@ -1009,10 +1030,10 @@ impl<'a> Joints<'a> {
         }
     }
 
-    /// Where the edges of a part run within another line that meets it, at its height: as `mouths`. A parapet there
+    /// Where the edges of a part run within another line that meets it, at its height: as `mouths`, no stub between two. A parapet there
     /// would stand across the way or in the middle of one deck. Only near the point where the two meet: two decks that
     /// run on side by side farther out are two bridges, however close they lie.
-    pub fn within(&mut self, line: usize, part: usize) -> [Vec<[f64; 2]>; 2] {
+    pub fn within(&mut self, line: usize, part: usize) -> Within {
         let net = self.net;
         let (first, last) = (net.parts[part].first(), net.parts[part].last());
         let mut at = vec![0.];
@@ -1035,15 +1056,14 @@ impl<'a> Joints<'a> {
             }
         }
         let mut out = [vec![], vec![]];
+        let mut under = [vec![], vec![]];
         let mut own = None;
         for (point, here, end) in meets {
             let members = self.table.points.of(point);
             for m in members {
                 let other = self.member(m);
                 // (two ends that are cut into one another lie nowhere twice)
-                if other.line == line
-                    || net.lines[other.line].rail()
-                    || (end && other.does != Does::Through && self.joined[point])
+                if other.line == line || (end && other.does != Does::Through && self.joined[point])
                 {
                     continue;
                 }
@@ -1078,14 +1098,21 @@ impl<'a> Joints<'a> {
                             let edges = [corner(i), corner(i + 1)];
                             if let Some([a, b]) = strip.over(edges, [high(edge), high(edge + 1)]) {
                                 let long = ends[1] - ends[0];
-                                out[side].push([ends[0] + a * long, ends[0] + b * long]);
+                                let stretch = [ends[0] + a * long, ends[0] + b * long];
+                                out[side].push(stretch);
+                                if !net.lines[other.line].way.light {
+                                    under[side].push(stretch);
+                                }
                             }
                         }
                     }
                 }
             }
         }
-        out
+        Within {
+            edges: out.map(without_stubs),
+            under: under.map(without_stubs),
+        }
     }
 
     /// The edges of a line on both sides of one of its meeting points as far as `NEAR_M`, less what of an end that is

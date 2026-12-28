@@ -7,7 +7,7 @@
 // All the code a step may need, asked for at once: one file after another by who names whom are ten rounds.
 const FILES = [
   'prepare.js', 'language.js', 'free.js', 'levels.js', 'lists.js', 'reader.js', 'columns.js', 'terrain.js', 'tiles.js', 'paints.js',
-  'drape.js', 'shape.js', 'weld.js', 'grow.js', 'segments.js', 'meets.js', 'joints.js', 'judge.js', 'junctions.js', 'trunks.js', 'lanes.js', 'piers.js', 'arches.js', 'roads.js', 'green.js', 'water.js', 'mesh.js', 'houses.js', 'openings.js',
+  'drape.js', 'deck-ground.js', 'deck-floor.js', 'deck-plate.js', 'shape.js', 'weld.js', 'grow.js', 'segments.js', 'meets.js', 'joints.js', 'judge.js', 'junctions.js', 'trunks.js', 'lanes.js', 'piers.js', 'arches.js', 'roads.js', 'green.js', 'water.js', 'mesh.js', 'houses.js', 'openings.js',
   'blocks.js', 'skyline.js', 'thin.js', 'visibility.js', 'detail.js', 'lean.js', 'infrastructure.js',
   'landuse.js', 'walls.js', 'markings.js', 'params.js', 'folders.js', 'snow-line.js', 'fog.js', 'landscape.js',
   'natural.js', 'raster.js', 'natural-textures.js', 'natural-pixels.js', 'model-fields.js',

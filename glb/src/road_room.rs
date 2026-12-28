@@ -983,9 +983,9 @@ pub fn fitted(
 }
 
 /// The ground under the vertices of walks that lie on the deck of a road, and of the ways of a bridge that go
-/// by its longest, is that one's. By itself a walk would stand on its own two ends, and off its bridge where
-/// the banks are not level.
-pub fn carry(net: &mut Net, rides: &[Ride], ground: &Ground) {
+/// by its longest, is that one's; and `one`, of decks that have one ground. By itself a walk would stand on its own
+/// two ends, and off its bridge where the banks are not level.
+pub fn carry(net: &mut Net, rides: &[Ride], ground: &Ground, one: &HashMap<usize, f64>) {
     /// The ground under a place of a line, whose own is worked out once.
     fn base_at(
         net: &Net,
@@ -1003,13 +1003,16 @@ pub fn carry(net: &mut Net, rides: &[Ride], ground: &Ground) {
         base[v] + on * (base[v + 1] - base[v])
     }
     // first the ways that go by another way of their bridge, by which the walks then go
+    net.carry(one.clone());
+    let light = |net: &Net, vertex: usize| {
+        let line = (net.lines).partition_point(|line| line.vertices.end <= vertex);
+        (line, net.lines[line].way.light)
+    };
     let mut roads = HashMap::new();
-    let mut ways = HashMap::new();
+    let mut ways = one.clone();
     for &(vertex, ride) in rides {
-        let line = net
-            .lines
-            .partition_point(|line| line.vertices.end <= vertex);
-        if net.lines[line].way.light {
+        let (line, walk) = light(net, vertex);
+        if walk || one.contains_key(&vertex) {
             continue;
         }
         let own = base_at(net, ground, &mut roads, (line, vertex, 0.));
@@ -1021,13 +1024,30 @@ pub fn carry(net: &mut Net, rides: &[Ride], ground: &Ground) {
         roads.clear();
         net.carry(ways.clone());
     }
-    let mut carried = HashMap::with_capacity(rides.len());
+    let mut carried = ways;
     for &(vertex, ride) in rides {
-        let known = ways.get(&vertex).copied();
-        let base = known.unwrap_or_else(|| base_at(net, ground, &mut roads, ride));
-        carried.insert(vertex, base);
+        // a walk goes with its road, also where both have one ground with others
+        if light(net, vertex).1 && (!one.contains_key(&vertex) || one.contains_key(&ride.1)) {
+            carried.insert(vertex, base_at(net, ground, &mut roads, ride));
+        }
     }
     net.carry(carried);
+}
+
+/// What is known of the vertices of a net, for those it has once its decks got their points.
+pub fn on_added(
+    known: &HashMap<usize, f64>,
+    before: &Net,
+    after: &Net,
+    added: &[Vec<usize>],
+) -> HashMap<usize, f64> {
+    let place = |(&v, &h): (&usize, &f64)| {
+        let line = (before.lines).partition_point(|line| line.vertices.end <= v);
+        let k = v - before.lines[line].vertices.start;
+        let k = added[line].get(k).copied().unwrap_or(k);
+        (after.lines[line].vertices.start + k, h)
+    };
+    known.iter().map(place).collect()
 }
 
 /// What is known of the vertices of a net whose decks got their points, for the net before

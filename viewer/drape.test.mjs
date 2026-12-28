@@ -223,6 +223,18 @@ test('building on a slope stands at the lowest ground under it', () => {
   assert.ok(Math.abs(Math.max(...ups) - 17.5) < 1e-4) // and a storey of it above the 15 m
 })
 
+test('a deck stays on the ground beside its foot up to where that falls away', () => {
+  // level at 20 m up to x = 100 and a bank of 15 m beyond; the bridge begins to climb at x = 50 and comes down at 150
+  const ground = new Ground(terrain(x => (x <= 100 ? 20 : x >= 130 ? 5 : 20 - (x - 100) / 2)), 10)
+  const layer = layerOf([[[50, 100], [70, 100], [90, 100], [130, 100], [150, 100]]], { zs: [[0, 10, 20, 20, 0]], class: [3], spans: [[1, 0, 0, 4]] })
+  layer.kind = [1]
+  const tops = Array.from(segmentBases(layer, 0, 0.1, ground), (base, v) => base + [0, 1, 2, 2, 0][v])
+  assert.deepEqual(tops.map(h => +h.toFixed(2)), [20, 20.1, 20.1, 10, 5])
+  // nothing of it without heights in the file, and not from the other end, where it lies over the land
+  layer.columns.zs = [[0, 0, 0, 0, 0]]
+  assert.ok(segmentBases(layer, 0, 0.1, ground).every((base, v) => Math.abs(base - [20, 20, 20, 5, 5][v]) < 1e-4))
+})
+
 test('bridge over a valley runs straight between its ends', () => {
   const ground = new Ground(terrain((x) => 20 - 20 * Math.max(0, 1 - Math.abs(x - 100) / 50)), 10)
   // a road on a bridge from x = 50 to 150 (ground 20 m at both ends, 0 m at the middle)

@@ -175,7 +175,8 @@ struct Run {
 }
 
 impl Streets {
-    /// Those of the runs that another way crosses evenly on what they would move, by their numbers.
+    /// Those of the runs that another way crosses evenly on what they would move, by their numbers. A track beside another,
+    /// whose line begins on the same hump, does not cross it.
     fn crossed_evenly(&self, grid: &Grid, runs: &[Run]) -> HashSet<usize> {
         let cell = 2. * rule::STEP_M;
         let square = |p: P| p.map(|v| (v / cell).floor() as i64);
@@ -212,8 +213,18 @@ impl Streets {
                     let off = (grid.height_on(self.places[n]) - height).abs();
                     off <= rule::RIM * apart(n, k) + 0.3
                 };
+                let way = |k: usize| {
+                    let [p, q] = [self.places[k - 1], self.places[k + 1]];
+                    [q[0] - p[0], q[1] - p[1]]
+                };
+                let own = way(k);
+                let across = |m: usize| {
+                    let to = way(m);
+                    (own[0] * to[1] - own[1] * to[0]).abs()
+                        >= rule::ACROSS * hypot(own[0], own[1]) * hypot(to[0], to[1])
+                };
                 let crosses = |(_, m, reach): &&(usize, usize, f64)| {
-                    apart(*m, k) <= *reach && even(k - 2) && even(k + 2)
+                    across(*m) && apart(*m, k) <= *reach && even(k - 2) && even(k + 2)
                 };
                 out.extend(near.iter().filter(crosses).map(|(r, ..)| *r));
             }
@@ -232,11 +243,13 @@ fn hump(h: &[f64], at: &[f64], i: usize) -> Option<[usize; 2]> {
         return None;
     }
     let sign = first.signum();
-    // back at the height of the street, and no farther down
+    // back at the height of the street, and no farther down; on the top of a wide one nothing has gone down yet
+    let mut fell = false;
     let mut to = (i + 2..n)
         .take_while(|j| at[*j] - at[i] <= rule::FAR_M)
         .find(|&j| {
-            sign * (h[j] - h[i]) <= rule::RIM * (at[j] - at[i]) + 0.5
+            fell |= -sign * grade(j - 1) >= rule::SIDE;
+            fell && sign * (h[j] - h[i]) <= rule::RIM * (at[j] - at[i]) + 0.5
                 && (j + 1 == n || -sign * grade(j) < rule::SIDE)
         })?;
     let mut from = i;

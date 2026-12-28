@@ -14,6 +14,7 @@ use crate::{
 use std::collections::BTreeMap;
 use water::Waters;
 
+mod brinks;
 mod humps;
 mod water;
 
@@ -198,6 +199,7 @@ struct Streets {
     halves: Vec<f64>,
     ends: Vec<usize>,
     decks: humps::Decks,
+    brinks: brinks::Brinks,
 }
 
 impl Streets {
@@ -231,6 +233,12 @@ impl Streets {
                         way.light,
                         half,
                     );
+                    out.brinks.line(
+                        &points[own.clone()],
+                        &zs[own.clone()],
+                        &states[own.start..own.end - 1],
+                        half,
+                    );
                 }
             }
             if way.light {
@@ -262,7 +270,7 @@ impl Streets {
             for part in &row.parts {
                 for (k, ends) in part.pts.windows(2).enumerate() {
                     let v = first + k;
-                    if states[v].hidden() || raised(v) || raised(v + 1) {
+                    if states[v].hidden() || !brinks::on_ground([z(v), z(v + 1)], &states[v]) {
                         out.stop();
                         continue;
                     }
@@ -288,6 +296,7 @@ impl Streets {
                 first += part.pts.len();
             }
         }
+        out.brinks.walks(city);
         out
     }
 
@@ -546,6 +555,8 @@ struct Fit<'a> {
     places: &'a [(P, P)],
     water: Option<&'a Waters>,
     mesh: Mesh,
+    /// The points of the grid beneath the streets that go onto a bridge.
+    held: &'a std::collections::HashSet<usize>,
     /// The points of the mesh that lie in water, which no street moves.
     wet: Vec<bool>,
     /// The squares that are cut finer.
@@ -711,7 +722,8 @@ impl Fit<'_> {
         })
     }
 
-    /// The height of a finer point: that of the water it lies in, or of the bank.
+    /// The height of a finer point: that of the water it lies in, or of the bank, which is high beneath a street that goes
+    /// onto a bridge.
     fn height_beside(&self, p: P) -> f64 {
         let own = self.grid.height_on(p);
         let Some(water) = self.water else { return own };
@@ -722,7 +734,9 @@ impl Fit<'_> {
         }
         let near = [i.min(grid.points[0] - 1), j.min(grid.points[1] - 1)];
         match water.shores.get(near[0], near[1]) {
-            Some([far, level]) if far.is_finite() => {
+            Some([far, level])
+                if far.is_finite() && !self.held.contains(&(j * grid.points[0] + i)) =>
+            {
                 let level = f64::from(*level) * grid.unit;
                 let up = (f64::from(*far) - rule::SHORE_M) / rule::SLOPE_M;
                 own.min(level + (own - level) * up.clamp(0., 1.))
@@ -813,10 +827,11 @@ pub(crate) fn shaped(city: Option<&City>, mut grid: Grid, step: f64) -> (Mesh, G
         return (Mesh::new(&grid, step), grid, Before::new());
     };
     let flat = Flat::new(&grid);
-    let water = Waters::new(city, &grid, &flat);
     let streets = Streets::new(city);
+    let water = Waters::new(city, &grid, &flat, &streets.brinks.lows);
     let mut places = streets.lay(&mut grid, &flat);
     let before = streets.even_humps(&mut grid, &flat, &mut places);
+    let held = streets.hold_brinks(&mut grid, &flat, &mut places);
     let mut mesh = Mesh::new(&grid, step);
     if mesh.points.iter().any(|n| *n < 2) {
         return (mesh, grid, before);
@@ -837,6 +852,7 @@ pub(crate) fn shaped(city: Option<&City>, mut grid: Grid, step: f64) -> (Mesh, G
         grid: &grid,
         places: &places,
         water: water.as_ref(),
+        held: &held,
         cut: vec![false; (mesh.points[0] - 1) * (mesh.points[1] - 1)],
         mesh,
         wet,

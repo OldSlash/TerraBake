@@ -43,14 +43,14 @@ const STEEP: f64 = 0.15;
 const RANK: u32 = 17;
 
 /// A way out of a junction.
-struct Arm {
-    member: usize,
-    line: usize,
+pub(crate) struct Arm {
+    pub(crate) member: usize,
+    pub(crate) line: usize,
     part: usize,
-    back: bool,
+    pub(crate) back: bool,
     /// The vertex it goes to, its first edge and where it begins, in units.
     next: usize,
-    edge: usize,
+    pub(crate) edge: usize,
     at: P,
     /// How high its first edge climbs.
     climb: f64,
@@ -70,9 +70,104 @@ struct Deck {
     to: P,
 }
 
+/// The arms of a junction as they lie round about it, how far its surface reaches along them, and its corners.
+pub(crate) struct Star {
+    /// The line of the highest class.
+    pub(crate) main: usize,
+    pub(crate) middle: P,
+    pub(crate) arms: Vec<Arm>,
+    /// To the next arm.
+    angles: Vec<f64>,
+    pub(crate) ends: Vec<f64>,
+    /// How far along either arm a corner goes, and where the edges meet, from the middle.
+    corners: Vec<Option<(f64, f64, P)>>,
+}
+impl Star {
+    /// A place on one of the edges of an arm, of one that runs into a deck the corner of that.
+    fn edge(&self, i: usize, s: f64, side: usize) -> P {
+        let arm = &self.arms[i];
+        let w = if side == 1 { arm.half } else { -arm.half };
+        arm.deck
+            .map_or(self.place(i, s, w), |deck| deck.corners[side])
+    }
+    fn place(&self, i: usize, s: f64, w: f64) -> P {
+        let [dx, dy] = self.arms[i].to;
+        let middle = self.middle;
+        [middle[0] + dx * s - dy * w, middle[1] + dy * s + dx * w]
+    }
+    /// The places round it from the right end of the first arm on: each with its arm, and how far on it lies to the next.
+    pub(crate) fn round(&self) -> Vec<(P, usize, f64)> {
+        let mut round = vec![];
+        for i in 0..self.arms.len() {
+            round.push((self.edge(i, self.ends[i], 0), i, 0.));
+            round.push((self.edge(i, self.ends[i], 1), i, 0.));
+            if self.angles[i] <= STRAIGHT {
+                round.extend(self.curve(i));
+            }
+        }
+        round
+    }
+    /// The places between an arm and the next.
+    pub(crate) fn curve(&self, i: usize) -> [(P, usize, f64); ARC + 1] {
+        let (j, corner) = ((i + 1) % self.arms.len(), self.corners[i]);
+        let from = self.edge(i, corner.map_or(self.ends[i], |c| c.0), 1);
+        let to = self.edge(j, corner.map_or(self.ends[j], |c| c.1), 0);
+        std::array::from_fn(|a| {
+            let h = a as f64 / ARC as f64;
+            // the curve that leaves either edge along it: near enough to a circle
+            let at = [0, 1].map(|k| match corner {
+                Some((.., bend)) => {
+                    let bend = self.middle[k] + bend[k];
+                    (1. - h) * (1. - h) * from[k] + 2. * h * (1. - h) * bend + h * h * to[k]
+                }
+                None => (1. - h) * from[k] + h * to[k],
+            });
+            (at, i, h)
+        })
+    }
+}
+
+/// The junctions of streets on decks. One without a corner, as where a ramp leaves an expressway, has no surface: the decks
+/// lie over one another there and their lines go on.
+pub(crate) struct Crossings {
+    pub(crate) stars: Vec<Star>,
+    /// Of each its number among the meeting points, a vertex of the net, and how far on the way to the next one it lies.
+    pub(crate) places: Vec<(usize, usize, f64)>,
+}
+impl Crossings {
+    pub(crate) fn new(roads: &Roads) -> Crossings {
+        let (_, decks) = streets(roads);
+        let junctions = Junctions {
+            high: true,
+            ..Junctions::new(roads)
+        };
+        let mut out = Crossings {
+            stars: vec![],
+            places: vec![],
+        };
+        for point in decks {
+            let Some(star) = junctions.star(point) else {
+                continue;
+            };
+            // (a ramp that leaves at a narrow angle has a wide one on its other side)
+            let mut angles = star.angles.iter();
+            if !angles.any(|angle| (NARROW..=PI - NARROW).contains(angle)) {
+                continue;
+            }
+            let member = &roads.table.points.members[roads.table.points.of(point).start];
+            out.places
+                .push((point, member.vertex, f64::from(member.along)));
+            out.stars.push(star);
+        }
+        out
+    }
+}
+
 struct Junctions<'a> {
     roads: &'a Roads,
     look: Look,
+    /// Whether those on decks are asked for.
+    high: bool,
     /// The members that lie at every vertex or on the edge behind it, of the points that are junctions.
     on: Vec<Vec<usize>>,
 }
@@ -94,8 +189,8 @@ fn street(net: &Net, line: usize) -> bool {
     !line.rail() && STREETS.contains(&line.way.name)
 }
 
-/// The arms of streets at a point; none where it is no junction of three on the ground.
-fn arms(roads: &Roads, point: usize) -> Option<Vec<Arm>> {
+/// The arms of streets at a point; none where it is no junction of three on the ground, or with `high` on decks.
+fn arms(roads: &Roads, point: usize, high: bool) -> Option<Vec<Arm>> {
     let net = &roads.net;
     let members = || roads.table.points.of(point);
     let count = members().filter(|&m| street(net, roads.table.points.members[m].line));
@@ -116,9 +211,21 @@ fn arms(roads: &Roads, point: usize) -> Option<Vec<Arm>> {
         }
         let (v, along) = (member.vertex, f64::from(member.along));
         let inside = along != 0.;
-        if net.heights[v] != 0. || (inside && net.heights[v + 1] != 0.) {
+        let lies = |v: usize| {
+            if high {
+                net.heights[v] > 0.
+            } else {
+                net.heights[v] == 0.
+            }
+        };
+        if !lies(v) || (inside && !lies(v + 1)) {
             return None;
         }
+        let here = if inside {
+            net.heights[v] + along * (net.heights[v + 1] - net.heights[v])
+        } else {
+            net.heights[v]
+        };
         let at = if inside {
             let [a, b] = [net.units[v], net.units[v + 1]];
             [0, 1].map(|k| a[k] + along * (b[k] - a[k]))
@@ -138,7 +245,7 @@ fn arms(roads: &Roads, point: usize) -> Option<Vec<Arm>> {
             };
             let edge = if back { next } else { next - 1 };
             let state = net.edge(member.line, edge)?;
-            if state.hidden() || state.bridge || net.heights[next] < 0. {
+            if state.hidden() || (state.bridge && !high) || net.heights[next] < 0. {
                 return None;
             }
             out.push(Arm {
@@ -149,7 +256,7 @@ fn arms(roads: &Roads, point: usize) -> Option<Vec<Arm>> {
                 next,
                 edge,
                 at,
-                climb: net.heights[next],
+                climb: net.heights[next] - here,
                 half: 0.,
                 way: 0.,
                 joins: false,
@@ -177,7 +284,7 @@ impl Junctions<'_> {
             let edge = if arm.back { v } else { v - 1 };
             let state: &State = &net.edges[edge];
             let other = state.width != own.width || state.bridge || state.tunnel;
-            if edge != arm.edge && other {
+            if *state != own && other {
                 break;
             }
             if long > 0.05 {
@@ -208,7 +315,8 @@ impl Junctions<'_> {
                     }
                     let s = ((there[0] - p[0]) * ex + (there[1] - p[1]) * ey) * net.unit
                         / if long == 0. { 1. } else { long };
-                    if s > 0.05 {
+                    // also where the line has a vertex twice there
+                    if arm.way + s > 0.05 {
                         near = near.min(s);
                     }
                 }
@@ -220,7 +328,7 @@ impl Junctions<'_> {
             }
             arm.way += long;
             // with a ramp only as far as it climbs evenly
-            if arm.climb > 0. || arm.way > FARTHEST_M {
+            if (arm.climb > 0. && !self.high) || arm.way > FARTHEST_M {
                 break;
             }
             p = net.units[v];
@@ -386,10 +494,11 @@ impl Junctions<'_> {
         None
     }
 
-    /// The surface of a junction.
-    fn surface(&self, point: usize, ground: &Ground) -> Option<Vec<Area>> {
+    /// The arms of a junction round about it, how far its surface reaches along them and its corners; none where no
+    /// surface is laid.
+    fn star(&self, point: usize) -> Option<Star> {
         let net = &self.roads.net;
-        let mut arms = arms(self.roads, point)?;
+        let mut arms = arms(self.roads, point, self.high)?;
         // the place of the point: that of the line of the highest class
         arms.sort_by_key(|arm| {
             let rank = std::cmp::Reverse(net.lines[arm.line].way.rank);
@@ -400,17 +509,16 @@ impl Junctions<'_> {
         for arm in &mut arms {
             arm.half = self.look.half(net, arm.line, arm.edge);
             self.follow(arm, point);
-            if arm.way <= 0.5 || arm.climb > STEEP * arm.way {
+            if arm.way <= 0.5 || arm.climb.abs() > STEEP * arm.way {
                 return None;
             }
             arm.climb /= arm.way;
-            if let Some((s, deck, half)) = self.deck(arm, point) {
+            if let Some((s, deck, half)) = self.deck(arm, point).filter(|_| !self.high) {
                 // up to a deck the arm is as wide as it
                 (arm.way, arm.deck) = (s, Some(deck));
                 arm.half = arm.half.max(half);
             }
         }
-        let order = arms.iter().map(|arm| net.edges[arm.edge].order).max()?;
         let turn = |arm: &Arm| arm.to[1].atan2(arm.to[0]);
         arms.sort_by(|a, b| turn(a).total_cmp(&turn(b)));
         let n = arms.len();
@@ -473,48 +581,36 @@ impl Junctions<'_> {
                 end.min(arm.way)
             };
         }
-        // a place on an arm or on one of its edges, there of one that runs into a deck the corner of that
-        let edge = |i: usize, s: f64, side: usize| {
-            let w = if side == 1 {
-                arms[i].half
-            } else {
-                -arms[i].half
-            };
-            let [dx, dy] = arms[i].to;
-            let own = [middle[0] + dx * s - dy * w, middle[1] + dy * s + dx * w];
-            arms[i].deck.map_or(own, |deck| deck.corners[side])
-        };
-        let place = |i: usize, s: f64, w: f64| {
-            let [dx, dy] = arms[i].to;
-            [middle[0] + dx * s - dy * w, middle[1] + dy * s + dx * w]
-        };
+        Some(Star {
+            main,
+            middle,
+            arms,
+            angles,
+            ends,
+            corners,
+        })
+    }
+
+    /// The surface of a junction.
+    fn surface(&self, point: usize, ground: &Ground) -> Option<Vec<Area>> {
+        let net = &self.roads.net;
+        let star = self.star(point)?;
+        let Star {
+            main,
+            middle,
+            arms,
+            angles,
+            ends,
+            corners,
+        } = &star;
+        let (main, middle, n) = (*main, *middle, arms.len());
+        let order = arms.iter().map(|arm| net.edges[arm.edge].order).max()?;
         let heights: Vec<f64> = (0..n)
-            .map(|i| ground.surface_at(place(i, ends[i], 0.)) + arms[i].climb * ends[i])
+            .map(|i| ground.surface_at(star.place(i, ends[i], 0.)) + arms[i].climb * ends[i])
             .collect();
-        let mut round: Vec<(P, f64)> = vec![];
-        for i in 0..n {
-            let j = (i + 1) % n;
-            round.push((edge(i, ends[i], 0), heights[i]));
-            round.push((edge(i, ends[i], 1), heights[i]));
-            if angles[i] > STRAIGHT {
-                continue;
-            }
-            let corner = corners[i];
-            let from = edge(i, corner.map_or(ends[i], |c| c.0), 1);
-            let to = edge(j, corner.map_or(ends[j], |c| c.1), 0);
-            for a in 0..=ARC {
-                let h = a as f64 / ARC as f64;
-                // the curve that leaves either edge along it: near enough to a circle
-                let at = [0, 1].map(|k| match corner {
-                    Some((.., bend)) => {
-                        let bend = middle[k] + bend[k];
-                        (1. - h) * (1. - h) * from[k] + 2. * h * (1. - h) * bend + h * h * to[k]
-                    }
-                    None => (1. - h) * from[k] + h * to[k],
-                });
-                round.push((at, heights[i] + h * (heights[j] - heights[i])));
-            }
-        }
+        let height =
+            |(p, i, h): (P, usize, f64)| (p, heights[i] + h * (heights[(i + 1) % n] - heights[i]));
+        let mut round: Vec<(P, f64)> = star.round().into_iter().map(height).collect();
         // an arm that ends where its corner begins has two points in one place
         round.dedup_by(|b, a| length([b.0[0] - a.0[0], b.0[1] - a.0[1]]) < 1e-3);
         round.push(round[0]);
@@ -621,23 +717,40 @@ pub fn rings(roads: &Roads) -> Vec<Vec<P>> {
     areas.flat_map(|area| area.rings).collect()
 }
 
-/// The surfaces of the junctions of a map as the plain look has them.
-pub fn areas(roads: &Roads, ground: &Ground) -> Vec<Area> {
-    let points = &roads.table.points;
-    let streets: Vec<usize> = (0..points.len())
-        .filter(|&point| arms(roads, point).is_some())
-        .collect();
-    let mut on = vec![vec![]; roads.net.units.len()];
-    for &point in &streets {
-        for m in points.of(point) {
-            on[points.members[m].vertex].push(m);
+/// The points that are junctions of streets on the ground, and those on decks.
+fn streets(roads: &Roads) -> (Vec<usize>, Vec<usize>) {
+    let points = || 0..roads.table.points.len();
+    let of = |high: bool| {
+        points()
+            .filter(|&point| arms(roads, point, high).is_some())
+            .collect()
+    };
+    (of(false), of(true))
+}
+
+impl<'a> Junctions<'a> {
+    fn new(roads: &'a Roads) -> Junctions<'a> {
+        let points = &roads.table.points;
+        let mut on = vec![vec![]; roads.net.units.len()];
+        let (streets, decks) = streets(roads);
+        for &point in streets.iter().chain(&decks) {
+            for m in points.of(point) {
+                on[points.members[m].vertex].push(m);
+            }
+        }
+        Junctions {
+            roads,
+            look: Look::Stated,
+            high: false,
+            on,
         }
     }
-    let junctions = Junctions {
-        roads,
-        look: Look::Stated,
-        on,
-    };
+}
+
+/// The surfaces of the junctions of a map as the plain look has them.
+pub fn areas(roads: &Roads, ground: &Ground) -> Vec<Area> {
+    let (streets, _) = streets(roads);
+    let junctions = Junctions::new(roads);
     let areas = streets
         .iter()
         .filter_map(|&point| junctions.surface(point, ground));

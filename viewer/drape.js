@@ -1060,16 +1060,16 @@ export function groundAnchors (count, height, tunnel) {
   return count > 1 ? [0, count - 1] : [0]
 }
 
+const FOOT_OVER_M = 0.1 // so high over the land lies a deck beside its foot at least, if the file has it that high
 const STOREYS_M = 15 // m, ways of a bridge whose own grounds lie farther apart are two storeys of it
 /**
  * The bases (m) of the vertices of walks that lie on the deck of a road, and of the ways of a bridge that go by its longest
- * (`rides` of road-room.js), whose ground is that one's: { vertices, bases }, the vertices in their order. By itself a walk would
- * stand on its own two ends, and off its bridge where the banks are not level.
+ * (`rides` of road-room.js), whose ground is that one's, and of the decks that have one ground (`decks`: vertex -> metres,
+ * deck-ground.js): { vertices, bases }, the vertices in their order. By itself a walk would stand on its own two ends, and
+ * off its bridge where the banks are not level.
  */
-export function carriedBases (layer, unit, ground) {
-  const vertices = new Uint32Array(layer.rides?.size ?? 0)
-  const bases = new Float64Array(vertices.length)
-  let known = { ...layer, carried: null }
+export function carriedBases (layer, unit, ground, decks = new Map()) {
+  let known = { ...layer, carried: decks }
   let roads = new Map()
   const baseAt = (f, before, on) => {
     if (!roads.has(f)) roads.set(f, segmentBases(known, f, unit, ground))
@@ -1080,7 +1080,7 @@ export function carriedBases (layer, unit, ground) {
   // first the ways that ride another way of their bridge, on which the walks then ride
   const isWalk = f => segmentStyle(layer.kind[f], layer.columns.class?.[f]).light
   const owners = [...(layer.rides ?? [])]
-  const carried = new Map()
+  const carried = new Map(decks)
   let f = 0
   const ownerOf = vertex => {
     while (layer.vertexOffsets[layer.partOffsets[f + 1]] <= vertex) f++
@@ -1089,17 +1089,19 @@ export function carriedBases (layer, unit, ground) {
   const walks = owners.map(([vertex]) => isWalk(ownerOf(vertex)))
   f = 0
   owners.forEach(([vertex, ride], k) => {
-    if (walks[k]) return
+    if (walks[k] || decks.has(vertex)) return
     const [own, other] = [baseAt(ownerOf(vertex), vertex, 0), baseAt(...ride)]
     // farther apart they are two storeys of a bridge
     carried.set(vertex, Math.abs(own - other) > STOREYS_M ? own : other)
   })
   if (carried.size) [known, roads] = [{ ...layer, carried }, new Map()]
+  const all = new Map(carried)
   owners.forEach(([vertex, ride], k) => {
-    vertices[k] = vertex
-    bases[k] = carried.get(vertex) ?? baseAt(...ride)
+    // a walk goes with its road, also where both have one ground with others
+    if (walks[k] && (!decks.has(vertex) || decks.has(ride[1]))) all.set(vertex, baseAt(...ride))
   })
-  return { vertices, bases }
+  const vertices = Uint32Array.from(all.keys()).sort()
+  return { vertices, bases: Float64Array.from(vertices, v => all.get(v)) }
 }
 
 /**
@@ -1116,7 +1118,7 @@ export function carriedBases (layer, unit, ground) {
  * anchored at its own ends. An anchor's height is the terrain file's surface height
  * (`surfaceAt`), the one level roads take. `held`: vertices of the feature whose base is known, vertex ->
  * metres, because they lie on another line off the ground (joints.js); they are anchors too, and so are those
- * of `layer.carried` (`carriedBases`).
+ * of `layer.carried` (`carriedBases`). From its foot on a line stays on the ground up to where that falls away.
  */
 export function segmentBases (layer, f, unit, ground, held = null) {
   const v0 = layer.vertexOffsets[layer.partOffsets[f]]
@@ -1196,6 +1198,20 @@ export function segmentBases (layer, f, unit, ground, held = null) {
           const t = length > 0 ? (s - from.at) / length : 0
           out[v] = from.h + t * (to.h - from.h)
         }
+      }
+    }
+    // What rises from the ground does not dip into it before that falls away: where the way to the next anchor leads down a
+    // bank, the street would end in the land on top of it.
+    if (flat) continue
+    for (const [from, dir] of [[a, 1], [b - 1, -1]]) {
+      let on = false
+      for (let v = from; v >= a && v < b; v += dir) {
+        const z = Number(zs[v]) / 10
+        if (z === 0) { on = true; continue }
+        if (!on) continue
+        const least = ground.surfaceAt(layer.x[v0 + v] * unit, layer.y[v0 + v] * unit) + Math.min(z, FOOT_OVER_M) - z
+        on = z > 0 && !tunnel(Math.min(v, v - dir)) && !held?.has(v) && least > out[v] + 0.05
+        if (on) out[v] = least
       }
     }
   }

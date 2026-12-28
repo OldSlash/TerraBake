@@ -68,6 +68,7 @@
             "segments": {
               "heights": {
                 "clearances short": 0,
+                "crossing vertices inserted": 0,
                 "crossings checked": 6,
                 "crossings on the ground between two streets": 1,
                 "decks raised": 0,

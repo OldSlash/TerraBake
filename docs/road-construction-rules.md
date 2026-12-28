@@ -102,6 +102,18 @@ narrower: 42 lines in Boston, 61 in Tokyo, 67 in Osaka, 15 in Bangkok.
   most 30 m to a stair is level with it.
 - **A level is an order, not a height.** A stretch on a bridge shorter than 30 m whose neighbours at both ends lie lower, a
   deck among them, takes their height, unless it crosses another line. Stairs rise no higher than what they lead to.
+- **A bridge that crosses nothing lies as low as its road,** up to 60 m: the bridge of a garden pond, of a brook, of a canal
+  between two streets. Photographs show such bridges level with the banks, and an arch at most.
+- **Two bridges of one level that cross have an order all the same.** The one that ends right beside the crossing passes over
+  something else and lies beneath; else the longer one goes over; of two alike a walk goes over a road and a road over a
+  railway. On aerial images the shadows and what hides what bore this out at 19 of 22 places whose order it turned round;
+  at one the lower road is hidden and at two nothing can be told.
+- **Beneath a deck no ramp begins.** The way up to the next bridge starts behind the one it passes beneath.
+- **A crossing of many short pieces up on a bridge is one slab.** Photographs of Commonwealth Avenue in Boston show one paved
+  surface, not the pieces of road the data have: the whole is drawn as one, its walks lie on it, tracks run through it, what it encloses is
+  paved, lane lines begin on the arms, and the railing stands along the outer edge alone.
+- **Beside the foot of a ramp the ground is no higher than the ramp,** as beside a street, and a deck does not dip into the ground
+  right behind the street it leaves.
 
 ### Edges
 
@@ -206,7 +218,7 @@ room (section 2), and a median stays where the data has a gap.
 
 ### What keeps the lines alone
 
-- junctions up on a bridge, where the decks are cut into one another as described in viewer-drawing.md;
+- forks up on a bridge whose ways part by less than 30 degrees, where the decks lie over one another as described in viewer-drawing.md;
 - junctions in a tunnel, and those where an arm goes down into a trench or climbs by more than 15 %;
 - points where the same way leaves twice or the next bend is nearer than half a metre.
 
@@ -222,8 +234,8 @@ room (section 2), and a median stays where the data has a gap.
 And what the data cannot tell:
 
 - **Lanes on the ground,** kerbs, refuges and the paint of turning lanes.
-- **Real heights.** The clearance and level rules only keep the order right. The Boston University Bridge ends as a wall 8 m
-  high above the avenue it comes from.
+- **Real heights.** The clearance and level rules only keep the order right.
+- **Railways that are only planned.** Some lie in the data as bridges of the class `unknown` and are drawn as viaducts, as two lines in Bangkok.
 - **Bridges the data do not call so.** A stretch off the ground that is no bridge is a ramp with sides down to the ground,
   also where it is a viaduct with a street beneath, as the expressway along Mystic Avenue in Boston.
 - **The type of structure** of most bridges, and with it where its supports stand.
@@ -272,8 +284,8 @@ And what the data cannot tell:
 | Minatogawa Park crossing, Kobe | 34.6789, 135.1667 | photo, aerial | partly like | the elevation data has a pit under the crossing |
 | Kama Tunnel junction, Kamikōchi | 36.2238, 137.6130 | photo | like | |
 | Monument Avenue, Boston | 42.3757, −71.0614 | photo, aerial | like | |
-| Commonwealth Avenue over the Turnpike, Boston | 42.3507, −71.1109 | aerial | partly like | the bridge over the river ends as a wall 8 m high; two short walls where walks cross at another height |
-| Charlesgate and Boylston Street, Boston | 42.3477, −71.0927 | photo, aerial | like | faint lines where ramps meet the bridge at slightly other heights |
+| Commonwealth Avenue over the Turnpike, Boston | 42.3507, −71.1109 | photo, aerial | partly like | one paved crossing over the motorway with the tracks in it, no step, slit or railing within; a walk between the lanes ends in the roadway, no crosswalks |
+| Charlesgate and Boylston Street, Boston | 42.3477, −71.0927 | photo, aerial | partly like | the motorway and the railway run through beneath, both roads come down to the junction; for some metres before it a tongue of ground lies over the outer lane of the main road, whose deck dips there |
 | Boylston Street over the Turnpike, Boston | 42.3476, −71.0866 | aerial | partly like | a short step at the mouth of the side street |
 | Northern Expressway over the tracks, Boston | 42.3782, −71.0757 | photo | like | square columns |
 | McCarthy Overpass, Boston | 42.3786, −71.0893 | photo, aerial | partly like | a ramp as wide as the whole street, so that the few columns beside its lane stand on its pavement |

@@ -1,7 +1,7 @@
 //! The roads and rails of a map with what is decided where they meet, cut as all the looks of the viewer need
 //! it.
 use crate::{
-    Cancel, City, breaks,
+    Cancel, City, breaks, deck_ground,
     decks::Thickness,
     drape::Ground,
     goes_on::goes_on,
@@ -51,7 +51,9 @@ impl Roads {
         let (mut room, rides) =
             road_room::fitted(room, &crate::trees::places(city), city.threads, cancel)?;
         if on.is_some() {
-            road_room::carry(&mut room, &rides, ground);
+            let one = deck_ground::bases(&net, ground, &points);
+            let one = road_room::on_added(&one, &net, &room, &added);
+            road_room::carry(&mut room, &rides, ground, &one);
             net.carry(road_room::without_added(
                 room.carried(),
                 &net,
