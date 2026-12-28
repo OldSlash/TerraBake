@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Ground, cutToGround, levelLine, mergeTerrainTiles } from './drape.js'
-import { DRY, SEA, SHAPE, gridOf, heightOn, layWater, shapedGround, streetsOf } from './shape.js'
+import { DRY, SEA, SHAPE, gridOf, heightOn, layWater, shapedGround, streetGround, streetsOf } from './shape.js'
 import { waterAreaGeometry } from './water.js'
 
 const UNIT = 0.1
@@ -54,6 +54,60 @@ test('Street and the land beside it: no bank and no ditch at either edge', () =>
   // so the road needs less of a pull
   const pull = ground => levelLine([20, 780], [402, 398], ground, 3.5).pulls.reduce((a, b, _, { length }) => a + b / length, 0)
   assert.ok(pull(ground) < 0.8 * pull(before), `${pull(ground)} m in place of ${pull(before)}`)
+})
+
+test('Street that comes down from a hill into flat country: no pit at the border of the two', () => {
+  // two squares of 2 km, the western one flat at 20 m, the eastern a hill
+  const land = (x, y) => 20 + (x > 2000 ? 0.03 * (x - 2000) : 0)
+  const grid = gridOf(terrain(land, 4000))
+  const line = [[1700, 1000], [2300, 1000]]
+  const { grid: laid } = streetGround(grid, streets(line))
+  const off = most(along(...line, 240), ([x, y]) => Math.abs(heightOn(laid, x, y) - land(x, y)))
+  assert.ok(off < 1, `${off.toFixed(1)} m off`)
+})
+
+// roads off the ground: lines of [x, y, z] in metres, all but those at 0 on a bridge
+const lifted = lines => layer(lines, {
+  columns: {
+    class: lines.map(() => RESIDENTIAL),
+    zs: lines.map(line => (line.some(p => p[2]) ? line.map(p => Math.round(10 * (p[2] ?? 0))) : [])),
+    spans: lines.map(line => (line.some(p => p[2]) ? [1, 0, 0, line.length - 1] : []))
+  }
+})
+
+test('Street beneath a bridge the elevation model has kept: it runs straight on, and the bridge stays where it stands', () => {
+  // a bridge 14 m wide along x = 400, at the height of its banks, over a street that runs along y = 400
+  const bank = (x, y) => (Math.abs(y - 400) > 40 ? 7 : 0)
+  const land = (x, y) => Math.max(bank(x, y), Math.abs(x - 400) < 9 ? 7 : 0)
+  const roads = lifted([[[60, 400], [740, 400]], [[400, 340], [400, 400, 0.1], [400, 460]]])
+  const found = streetsOf(roads, UNIT)
+  const grid = gridOf(terrain(land))
+  const { grid: laid, before } = streetGround(grid, found)
+  assert.ok(most(along([200, 400], [600, 400]), ([x, y]) => heightOn(grid, x, y)) > 6, 'the test has something to mend')
+  assert.ok(most(along([200, 400], [600, 400]), ([x, y]) => Math.abs(heightOn(laid, x, y))) < 0.7, 'the street has no hump')
+  assert.ok(before.points.length > 0)
+  // where the bridge begins the ground is what it was, and above the street too for a deck that ends there
+  const ground = shapedGround(terrain(land), 20, [0, 0], UNIT, { streets: found })
+  for (const y of [340, 460]) assert.equal(ground.surfaceAt(400, y), heightOn(grid, 400, y))
+  assert.equal(ground.anchorAt(400, 400), 7)
+  assert.ok(ground.surfaceAt(400, 400) < 0.7)
+})
+
+test('Street beside a bridge over a real hill, or into an underpass as one builds it: it stays as it is', () => {
+  const deck = [[400, 340], [400, 400, 6], [400, 460]]
+  // a hump of 1 in 7 on both sides, and a ramp down to 5 m and up again by 1 in 10
+  for (const land of [(x, y) => Math.max(0, 6 - Math.abs(x - 400) / 7), (x, y) => Math.min(0, -5 + Math.abs(x - 400) / 10)]) {
+    const grid = gridOf(terrain((x, y) => 0.03 * y + land(x, y)))
+    const streets = streetsOf(lifted([[[60, 400], [740, 400]], deck]), UNIT)
+    assert.equal(streetGround(grid, streets).before.points.length, 0)
+  }
+  // nor where a railway runs over the hump on its bank, and the file has both on the ground
+  const bank = (x, y) => (Math.abs(x - 400) < 12 ? 7 : 0)
+  const across = lifted([[[60, 400], [740, 400]], [[400, 60], [400, 740]], [[300, 340], [340, 400, 6], [300, 460]]])
+  assert.equal(streetGround(gridOf(terrain(bank)), streetsOf(across, UNIT)).before.points.length, 0)
+  // nor far from any bridge, where nothing says what the hump is
+  const grid = gridOf(terrain((x, y) => (Math.abs(x - 400) < 9 ? 7 : 0)))
+  assert.equal(streetGround(grid, streets([[60, 400], [740, 400]])).before.points.length, 0)
 })
 
 test('Street on a slope: level across, bumps of the model do not show, a crest it really has stays', () => {

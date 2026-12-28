@@ -117,6 +117,15 @@ nine in Positano, one in a hundred in Porto, one in Boston and none in Osaka.
   short for that keeps its own height.
 - **Stairs, paths and trails shape nothing.** They climb by themselves, whatever the ground does.
 
+**Special case, humps and pits at a bridge.** An elevation model may have kept a part of a bridge, and the street or the tracks
+beneath climb into its underside; or it has the cutting beneath a road that the map does not call a bridge, and the
+road drops into it. Within 150 m of the place where a deck begins, and beneath one, a hump or a pit is taken out when both its
+sides are steeper than 1 in 5, it is at least 1.5 m high or deep and at most 90 m wide: from one rim to the other the way goes
+straight on. No street is built so, while a real crest or an underpass has longer sides. Where another way runs over the hump
+evenly it stays: a railway on its bank would else drop into the street that passes beneath, for the map has both on the
+ground there. That is 15 places in Boston, 13 in Tokyo, 17 in Osaka, one in Bangkok and none in Kamikōchi. The bridge
+stays where it stands: its ends keep their height.
+
 **Special case, a road that turns back beside itself.** In the turns of a mountain pass two stretches of one road lie nearer to
 one another than its class is wide, and the wall of the upper one would stand on the lower one. Such a road is as narrow as
 its turns leave it room with a metre for a wall on both sides, over its whole length, but at least half as wide as its class:

@@ -588,6 +588,22 @@ fn cuts(
 /// Where the left and the right edge of a stretch are left out: from where to where in metres along it.
 type Gaps = [Vec<[f64; 2]>; 2];
 
+/// What the stretches of an edge leave of it, before the first and after the last too.
+fn outside(stretches: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    let mut stretches = stretches.to_vec();
+    stretches.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let mut from = f64::NEG_INFINITY;
+    let mut out = vec![];
+    for [a, b] in stretches {
+        if a > from {
+            out.push([from, a]);
+        }
+        from = from.max(b);
+    }
+    out.push([from, f64::INFINITY]);
+    out
+}
+
 /// Where the edges of a stretch have not begun, since its ends are cut along those of others: on the left and on
 /// the right, from where to where along it.
 fn unbegun(cuts: &Ends, long: f64) -> Gaps {
@@ -775,6 +791,7 @@ impl Drawer<'_> {
         let stretches = stretches(net, part, |v| !rail && joints.broken_at(v));
         let mut laid = None;
         let mut mouths = None;
+        let mut within = None;
         for (number, stretch) in stretches.iter().enumerate() {
             if stretch.state.hidden() || stretch.mode == Mode::Ground {
                 continue;
@@ -812,24 +829,40 @@ impl Drawer<'_> {
             let none = unbegun(&cuts, long);
             // where its edges are open for others that come in
             let mut gaps = none.clone();
+            // and where a parapet would stand within a deck that meets this one
+            let mut inner = Gaps::default();
             if !rail && (stretch.mode == Mode::Sunken || stretch.state.bridge) {
                 let mouths = mouths.get_or_insert_with(|| self.joints.mouths(line, part));
                 let at = net.length(vertices.start, stretch.from);
                 for (gaps, mouths) in gaps.iter_mut().zip(mouths) {
                     gaps.extend(mouths.iter().map(|mouth| mouth.map(|s| s - at)));
                 }
+                if stretch.state.bridge {
+                    let within = within.get_or_insert_with(|| self.joints.within(line, part));
+                    let to = at + long;
+                    for (inner, within) in inner.iter_mut().zip(within) {
+                        let own = within.iter().filter(|[p, q]| *q > at && *p < to);
+                        inner.extend(own.map(|gap| gap.map(|s| s - at)));
+                    }
+                }
             }
             if stretch.mode == Mode::Raised {
-                self.raised(own, stretch, &strip, &cuts, (&none, &gaps), bases.is_some());
-                if stretch.state.bridge {
-                    self.pier_deck(own, stretch, bases, &cuts);
-                }
+                self.raised(
+                    own,
+                    stretch,
+                    &strip,
+                    &cuts,
+                    (&none, &gaps, &inner),
+                    bases.is_some(),
+                );
+                self.pier_deck(own, stretch, bases, &cuts);
             } else {
                 let beside = [
                     number.checked_sub(1).map(|n| &stretches[n]),
                     stretches.get(number + 1),
                 ];
                 self.sunken(own, part, stretch, beside, &strip, &cuts, &gaps);
+                self.pier_deck(own, stretch, bases, &cuts);
             }
         }
     }
@@ -841,7 +874,7 @@ impl Drawer<'_> {
         stretch: &Stretch,
         strip: &Strip,
         cuts: &Ends,
-        (none, gaps): (&Gaps, &Gaps),
+        (none, gaps, inner): (&Gaps, &Gaps, &Gaps),
         on_ground: bool,
     ) {
         let bridge = stretch.state.bridge;
@@ -865,8 +898,15 @@ impl Drawer<'_> {
             (true, false) => (up - thick).max(0.),
             _ => 0.,
         };
-        for (side, none) in none.iter().enumerate() {
-            body.wall(rules::CONCRETE, side, false, |up| [bottom(up), up], none);
+        for (side, (none, inner)) in none.iter().zip(inner).enumerate() {
+            let flank = |up: f64| [bottom(up), up];
+            let gaps = [none.as_slice(), inner.as_slice()].concat();
+            body.wall(rules::CONCRETE, side, false, flank, &gaps);
+            // within another deck only a step of some centimetres shows of it: a line of concrete there would blink
+            if !inner.is_empty() {
+                let gaps = [none.as_slice(), &outside(inner)].concat();
+                body.wall(top, side, false, flank, &gaps);
+            }
         }
         if slab {
             body.floor(rules::CONCRETE, bottom, Seen::Below);
@@ -923,13 +963,14 @@ impl Drawer<'_> {
                 if stretch.state.joined & (4 * bit) != 0 {
                     continue;
                 }
-                let high = if stretch.state.joined & bit != 0 {
-                    rules::KERB_M
+                if stretch.state.joined & bit != 0 {
+                    let kerb = |up: f64| [up, up + rules::KERB_M];
+                    body.wall(rules::PARAPET, side, false, kerb, gaps);
                 } else {
-                    rules::PARAPET_M
-                };
-                let rail = |up: f64| [up, up + high];
-                body.wall(rules::PARAPET, side, false, rail, gaps);
+                    let rail = |up: f64| [up, up + rules::PARAPET_M];
+                    let gaps = [gaps.as_slice(), inner[side].as_slice()].concat();
+                    body.wall(rules::PARAPET, side, false, rail, &gaps);
+                }
             }
         }
     }
@@ -1012,7 +1053,7 @@ impl Drawer<'_> {
         }
     }
 
-    /// What the piers of a bridge deck are placed by.
+    /// What the piers of a bridge deck are placed by; what is no bridge has none and keeps those of others off.
     fn pier_deck(&mut self, line: &Line, stretch: &Stretch, bases: Option<&[f64]>, cuts: &Ends) {
         let net = self.net;
         let bare = cuts.each_ref().map(|cut| {
@@ -1023,10 +1064,12 @@ impl Drawer<'_> {
         let sunk = sunk(line, &stretch.state);
         let base = |v: usize| bases.map_or(0., |bases| bases[v - stretch.from]);
         self.decks.push(piers::Deck {
+            ramp: !(stretch.state.bridge && stretch.mode == Mode::Raised),
             places: net.places[vertices.clone()].to_vec(),
             tops: vertices.map(|v| net.heights[v] - sunk + base(v)).collect(),
             thick: self.thickness.of(line),
             half: line.half(&stretch.state),
+            lanes: line.half(&State::default()).min(line.half(&stretch.state)),
             rail: line.rail(),
             light: line.way.light,
             bare,

@@ -325,6 +325,57 @@ test('two decks that cross at one height leave their parapets out', () => {
   assert.ok(xs.some(([x, y]) => Math.abs(x - 39) < 0.01 && Math.abs(y - 1) < 0.01))
 })
 
+// how much of the parapets of a layer, or of what else stands upright, lies near a place, in metres, by whether deck lies on both
+// sides of it, on one or on none
+const parapetsOf = (layer, options, [px, py] = [0, 0], reach = Infinity, colour = PARAPET) => {
+  const packed = bodiesOf(layer, options)
+  const tops = triangles(packed, TOP)
+  const { positions, index, colours } = packed
+  const out = [0, 0, 0]
+  for (let t = 0; t < index.length; t += 6) {
+    if (colours[3 * index[t]] !== colour) continue
+    const [a, up, b] = [3 * index[t], 3 * index[t + 1], 3 * index[t + 2]]
+    if (positions[a] !== positions[up] || positions[a + 2] !== positions[up + 2]) continue
+    const [ax, ay, bx, by] = [positions[a], -positions[a + 2], positions[b], -positions[b + 2]]
+    const long = Math.hypot(bx - ax, by - ay)
+    for (let s = 0.25; s < long; s += 0.5) {
+      const [x, y] = [ax + s / long * (bx - ax), ay + s / long * (by - ay)]
+      if (Math.hypot(x - px, y - py) > reach) continue
+      const [nx, ny] = [(by - ay) / long * 0.1, (ax - bx) / long * 0.1]
+      out[Math.min(1, covers(tops, x + nx, y + ny)) + Math.min(1, covers(tops, x - nx, y - ny))] += 0.5
+    }
+  }
+  return { both: out[2], one: out[1] }
+}
+
+test('no parapet stands within a deck where two meet that are not cut into one another', () => {
+  // a junction up on decks whose joint is given up
+  const layer = layerOf([bridge([[-60, 0], [0, 0], [60, 0]]), bridge([[0, 0], [30, 60]], { code: RESIDENTIAL }), bridge([[0, 0], [-25, -60]], { code: RESIDENTIAL })])
+  const table = chosenOf(layer)
+  const given = { ...table, joined: Uint8Array.from(table.joined, () => 0) }
+  const joints = new Joints(layer, UNIT, given, STATED)
+  const alone = parapetsOf(layer, { joints: undefined }, [0, 0], 40)
+  const { both, one } = parapetsOf(layer, { joints }, [0, 0], 40)
+  assert.ok(alone.both > 40, `the test has something to mend: ${alone.both} m`)
+  // but for a hand's breadth where an edge goes in under another
+  assert.ok(both <= 4, `${both} m of parapet within the deck`)
+  // and the outer edges keep theirs
+  assert.ok(Math.abs(one - alone.one) <= 3, `${one} m along the edge in place of ${alone.one} m`)
+  // nor does the concrete of a side show there as a line: it has the colour of the lanes, and the outer sides keep theirs
+  const sides = parapetsOf(layer, { joints }, [0, 0], 40, WALL)
+  assert.ok(sides.both <= 4 && Math.abs(sides.one - alone.one) <= 3, JSON.stringify(sides))
+})
+
+test('decks that do not meet, or at another height, keep all their parapets', () => {
+  const drawn = lines => { const layer = layerOf(lines); return [bodiesOf(layer), bodiesOf(layer, { joints: new Joints(layer, UNIT, chosenOf(layer), STATED) })].map(({ positions }) => positions.length) }
+  // two spans side by side, whose widths lie half a metre over one another
+  const [alone, together] = drawn([bridge([[-60, 0], [60, 0]]), bridge([[-60, 13.5], [60, 13.5]])])
+  assert.equal(together, alone)
+  // two that cross, one far above the other
+  const [a, b] = drawn([bridge([[-60, 0], [0, 0], [60, 0]]), bridge([[0, -60, 13], [0, 0, 13], [0, 60, 13]])])
+  assert.equal(b, a)
+})
+
 test('an end is open where something goes on, and closed as far as that leaves it open', () => {
   // the walls that stand across the way at x
   const across = (layer, x) => {
@@ -878,7 +929,10 @@ test('decks are not joined where that would break an outer edge as it is drawn',
   // a look that draws the first narrow and the third wide: their edges have left one another far behind the point
   const other = withoutBreaks(layer, UNIT, table, [STATED[0], { half: (style, state, oneway, f) => [3, 5, 7][f] }])
   assert.deepEqual([other.joined[k], other.raised.length, table.joined[k]], [0, 0, 1])
-  for (let f = 0; f < 3; f++) asBefore(layer, f, other)
+  // and every deck is drawn as its line is, but for the parapets that would stand within another
+  const level = ([ax, ay, bx, by, cx, cy]) => Math.abs((bx - ax) * (cy - ay) - (cx - ax) * (by - ay)) > 1e-6
+  const tops = joints => triangles(bodiesOf(layer, { joints }), TOP).filter(level)
+  assert.deepEqual(tops(new Joints(layer, UNIT, other, STATED)), tops(undefined))
 })
 
 test('no line climbs more than a little to be joined, and no walk is drawn up into a roadway', () => {

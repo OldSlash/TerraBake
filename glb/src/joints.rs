@@ -12,6 +12,7 @@ use crate::{
     drape::Ground,
     goes_on::{BROKEN, HAIRPIN, NONE, NOTCH_M, Out, heading, onward},
     judge::{Judged, Laying, judge},
+    lines,
     meets::{Does, Member, Points},
     net::{Mode, Net, P, State, between, half_width, hypot, midway},
     rules,
@@ -51,6 +52,10 @@ const APART_M: f64 = 3.;
 const STEP_M: f64 = 0.5;
 /// A stair that falls by more along a slanted end is not cut so.
 const FALL_M: f64 = 0.6;
+/// So far from a point where two lines meet the deck of the one is looked for under the edge of the other, and an
+/// edge that lies in it by less runs beside it.
+const NEAR_M: f64 = 60.;
+const INSIDE_M: f64 = 0.3;
 /// So near a joint a line whose width changes is drawn up to what leaves it there.
 const FORK_M: f64 = 20.;
 /// So far a bend may lie beside the straight side of an end that leaves it out.
@@ -265,6 +270,51 @@ pub(crate) struct Mouth {
     pub side: usize,
     pub from: f64,
     pub to: f64,
+}
+
+/// An edge of a line as a strip under others: where it begins, its direction and length, half its width, the heights at its
+/// ends, and from where to where it is drawn.
+struct Deck {
+    from: P,
+    way: P,
+    long: f64,
+    half: f64,
+    tops: [f64; 2],
+    drawn: [f64; 2],
+}
+impl Deck {
+    /// From where to where, as shares of it, the edge of another line with these ends and heights lies over it and at its height.
+    fn over(&self, ends: [P; 2], tops: [f64; 2]) -> Option<[f64; 2]> {
+        let [dx, dy] = self.way;
+        let [p, q] = ends.map(|[x, y]| {
+            let [x, y] = [x - self.from[0], y - self.from[1]];
+            [x * dx + y * dy, y * dx - x * dy]
+        });
+        let [mut t0, mut t1] = [0f64, 1f64];
+        for (a, b, [least, most]) in [
+            (p[0], q[0], self.drawn),
+            (p[1], q[1], [-self.half, self.half]),
+        ] {
+            let d = b - a;
+            if d.abs() < 1e-9 {
+                if a < least || a > most {
+                    return None;
+                }
+                continue;
+            }
+            let [u, v] = [(least - a) / d, (most - a) / d];
+            t0 = t0.max(u.min(v));
+            t1 = t1.min(u.max(v));
+        }
+        if t1 - t0 < 1e-6 {
+            return None;
+        }
+        let t = (t0 + t1) / 2.;
+        let own =
+            self.tops[0] + (p[0] + t * (q[0] - p[0])) / self.long * (self.tops[1] - self.tops[0]);
+        let high = tops[0] + t * (tops[1] - tops[0]);
+        ((high - own).abs() <= STEP_M).then_some([t0, t1])
+    }
 }
 
 /// A way out of a point.
@@ -957,6 +1007,154 @@ impl<'a> Joints<'a> {
                 });
             }
         }
+    }
+
+    /// Where the edges of a part run within another line that meets it, at its height: as `mouths`. A parapet there
+    /// would stand across the way or in the middle of one deck. Only near the point where the two meet: two decks that
+    /// run on side by side farther out are two bridges, however close they lie.
+    pub fn within(&mut self, line: usize, part: usize) -> [Vec<[f64; 2]>; 2] {
+        let net = self.net;
+        let (first, last) = (net.parts[part].first(), net.parts[part].last());
+        let mut at = vec![0.];
+        for ends in net.places[first..=last].windows(2) {
+            let long = hypot(ends[1][0] - ends[0][0], ends[1][1] - ends[0][1]);
+            at.push(at[at.len() - 1] + long);
+        }
+        let mut meets = vec![];
+        for v in first..=last {
+            let here = at[v - first];
+            if let Some(point) = self.point_at(v) {
+                meets.push((point, here, v == first || v == last));
+            }
+            if v < last {
+                for m in self.members_on(v) {
+                    let along = f64::from(self.member(m).along);
+                    let here = here + along * (at[v - first + 1] - here);
+                    meets.push((self.point_of(m), here, false));
+                }
+            }
+        }
+        let mut out = [vec![], vec![]];
+        let mut own = None;
+        for (point, here, end) in meets {
+            let members = self.table.points.of(point);
+            for m in members {
+                let other = self.member(m);
+                // (two ends that are cut into one another lie nowhere twice)
+                if other.line == line
+                    || net.lines[other.line].rail()
+                    || (end && other.does != Does::Through && self.joined[point])
+                {
+                    continue;
+                }
+                let strips = self.strips_from(other);
+                if strips.is_empty() {
+                    continue;
+                }
+                let (miters, base) = own.get_or_insert_with(|| {
+                    let miters = lines::miters(&net.places[first..=last]);
+                    (miters, self.base(line))
+                });
+                let start = net.lines[line].vertices.start;
+                let high =
+                    |v: usize| net.heights[v] + base.as_ref().map_or(0., |base| base[v - start]);
+                for strip in &strips {
+                    for i in 0..last - first {
+                        let edge = first + i;
+                        let ends = [at[i], at[i + 1]];
+                        if ends[1] < here - NEAR_M
+                            || ends[0] > here + NEAR_M
+                            || ends[1] - ends[0] < 0.05
+                            || !net.edges[edge].bridge
+                        {
+                            continue;
+                        }
+                        let wide = self.looks[0].half(net, line, edge);
+                        for (side, by) in [wide, -wide].into_iter().enumerate() {
+                            let corner = |n: usize| {
+                                let (p, m) = (net.places[first + n], miters[n]);
+                                [p[0] + m[0] * by, p[1] + m[1] * by]
+                            };
+                            let edges = [corner(i), corner(i + 1)];
+                            if let Some([a, b]) = strip.over(edges, [high(edge), high(edge + 1)]) {
+                                let long = ends[1] - ends[0];
+                                out[side].push([ends[0] + a * long, ends[0] + b * long]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The edges of a line on both sides of one of its meeting points as far as `NEAR_M`, less what of an end that is
+    /// cut is not drawn as wide as the line is.
+    fn strips_from(&mut self, member: &Member) -> Vec<Deck> {
+        let net = self.net;
+        let line = member.line;
+        let (first, last) = (
+            net.parts[member.part].first(),
+            net.parts[member.part].last(),
+        );
+        let base = self.base(line);
+        let start = net.lines[line].vertices.start;
+        let high = |v: usize| net.heights[v] + base.as_ref().map_or(0., |base| base[v - start]);
+        let mut out = vec![];
+        for back in [false, true] {
+            let whole = if member.along == 0. {
+                self.whole_from(member.vertex, back)
+            } else {
+                0.
+            };
+            let mut s = 0.;
+            let mut edge = if back && member.along == 0. {
+                member.vertex.checked_sub(1)
+            } else {
+                Some(member.vertex)
+            };
+            while let Some(e) = edge.filter(|e| s < NEAR_M && (first..last).contains(e)) {
+                edge = if back { e.checked_sub(1) } else { Some(e + 1) };
+                let [a, b] = [net.places[e], net.places[e + 1]];
+                let long = hypot(b[0] - a[0], b[1] - a[1]);
+                let off = (whole - s).max(0.);
+                s += long;
+                let half = self.looks[0].half(net, line, e) - INSIDE_M;
+                if long - off < 0.05 || net.edges[e].hidden() || half <= 0. {
+                    continue;
+                }
+                out.push(Deck {
+                    from: a,
+                    way: [(b[0] - a[0]) / long, (b[1] - a[1]) / long],
+                    long,
+                    half,
+                    tops: [high(e), high(e + 1)],
+                    drawn: if back { [0., long - off] } else { [off, long] },
+                });
+            }
+        }
+        out
+    }
+
+    /// From where on a line that leaves a vertex with or against its own direction is drawn as wide as it is: 0 but at
+    /// a cut end.
+    fn whole_from(&mut self, v: usize, back: bool) -> f64 {
+        if !self.point_at(v).is_some_and(|point| self.joined[point]) {
+            return 0.;
+        }
+        let Some(cut) = self.cut(v, back) else {
+            return 0.;
+        };
+        let look = cut.look(0);
+        [
+            cut.clear,
+            look.s[0],
+            look.s[1],
+            look.leaves[0],
+            look.leaves[1],
+        ]
+        .into_iter()
+        .fold(cut.from.max(0.), f64::max)
     }
 
     /// The members on the edge after a vertex.

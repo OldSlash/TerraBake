@@ -90,13 +90,29 @@ narrower: 42 lines in Boston, 61 in Tokyo, 67 in Osaka, 15 in Bangkok.
 
 - A parapet stands on the outer edge of a deck. Where a deck goes on, a kerb stands or nothing, and the roadway lies
   0.12 m below its walks.
-- An edge is open where another surface joins it.
+- An edge is open where another surface joins it, and nothing stands within a surface: where decks that meet lie over one
+  another at one height, only the outline of the whole has a parapet. Two bridges side by side that do not meet there keep
+  theirs.
 - A wall mapped along the edge of a deck and over water is the bridge's parapet and not drawn on the ground.
 
 ### Supports
 
-One row for a whole deck, in the middle of its width, never on a road, walk or railway beneath, on the ground or on a lower
-deck: a support is moved beside it, made narrower, split into two columns or left out.
+One row for a whole deck, in the middle of its width, never on a road, walk or railway beneath, on the ground, in a trench,
+on a ramp or on a lower deck, nor in the edge of one: a support is moved beside it, made narrower, split into two columns
+or left out.
+
+- **Above a ramp or an underpass** that runs along beneath the deck many would go, so each is looked for a little farther on
+  too, and where two in a row find no room a frame stands: two columns beside what lies there and a beam across, or one
+  column where houses leave no place for the other. Photographs show such frames over the tracks in Boston, over the
+  crossing at Tha Phra and over Kaigan-dori.
+- **No long deck hangs bare.** Where all of this fails above a ramp or an underpass and a road or a railway would hang over
+  60 m between two supports, the width beneath is what to doubt: the file often gives a ramp the width of the whole
+  street. A support then stands inside that width but beside the lanes the class of the ramp has, as the photographs of
+  the McCarthy Overpass show it, or, where that has no room either, where it would stand without the ramp. No more of
+  them are placed than it takes.
+- **Above a street or a railway on the ground** a support without room is left out. Frames and a longer search were tried
+  there too and dropped: along streets with a railway above, as in Bangkok, the photographs show one column in the middle
+  strip, which the data do not have.
 
 - Over water they stand at the banks and on islands. A longer way between two of these is divided into equal
   spans of at most 90 m (road), 60 m (railway) or 45 m (walk); over water wider than 300 m, of 45 m.
@@ -177,6 +193,8 @@ room (section 2), and a median stays where the data has a gap.
 
 ## 5. What was tried and left out
 
+- **Ramps as wide as their bridge where the file states the width of the whole street.** Of five places beside aerial images
+  two got worse: where many lanes run side by side the ground showed between them.
 - **A street over an underpass, laid flat with the road beneath lowered.** Where the crossing exists the elevation data
   has the cut already, and the lower roads lie in it; lowering them again would double it.
 - **Forks on viaducts, stacked decks and networks of footbridges as cases of their own.** With the right widths and heights the
@@ -185,7 +203,10 @@ room (section 2), and a median stays where the data has a gap.
 And what the data cannot tell:
 
 - **Lanes on the ground,** kerbs, refuges and the paint of turning lanes.
-- **Real heights.** The clearance and level rules only keep the order right.
+- **Real heights.** The clearance and level rules only keep the order right. The Boston University Bridge ends as a wall 8 m
+  high above the avenue it comes from.
+- **Bridges the data do not call so.** A stretch off the ground that is no bridge is a ramp with sides down to the ground,
+  also where it is a viaduct with a street beneath, as the expressway along Mystic Avenue in Boston.
 - **The type of structure** of most bridges, and with it where its supports stand.
 - **Plazas on bridges.** An outline wider than its lines is not filled, since the city file does not hold outlines unless the
   infrastructure type `bridge` is baked (1.4 to 1.7 % of a joined city file).
@@ -232,6 +253,19 @@ And what the data cannot tell:
 | Minatogawa Park crossing, Kobe | 34.6789, 135.1667 | photo, aerial | partly like | the elevation data has a pit under the crossing |
 | Kama Tunnel junction, Kamikōchi | 36.2238, 137.6130 | photo | like | |
 | Monument Avenue, Boston | 42.3757, −71.0614 | photo, aerial | like | |
+| Commonwealth Avenue over the Turnpike, Boston | 42.3507, −71.1109 | aerial | partly like | the bridge over the river ends as a wall 8 m high; two short walls where walks cross at another height |
+| Charlesgate and Boylston Street, Boston | 42.3477, −71.0927 | photo, aerial | like | faint lines where ramps meet the bridge at slightly other heights |
+| Boylston Street over the Turnpike, Boston | 42.3476, −71.0866 | aerial | partly like | a short step at the mouth of the side street |
+| Northern Expressway over the tracks, Boston | 42.3782, −71.0757 | photo | like | square columns |
+| McCarthy Overpass, Boston | 42.3786, −71.0893 | photo, aerial | partly like | a ramp as wide as the whole street, so that the few columns beside its lane stand on its pavement |
+| Kneeland Street, Boston | 42.3488, −71.0595 | aerial | like | a small opening between the carriageways |
+| Charlestown Bridge, Boston | 42.3700, −71.0608 | photo, aerial | like | the carriageways part a little before the bank |
+| Columbia Road, Boston | 42.3215, −71.0524 | photo, aerial | like | a wedge of ground between two tracks at one abutment |
+| Soldiers Field Road, Boston | 42.3567, −71.1276 | photo, aerial | partly like | the passage beneath the road is not open |
+| Tha Phra, Bangkok | 13.7276, 100.4751 | photo | like | slimmer columns, some on one side alone |
+| Kaigan-dori, Tokyo | 35.6485, 139.7588 | photo, aerial | like | the street lies lower than the ground beside it |
+| Mejiro-dori, Tokyo | 35.7211, 139.7078 | photo, aerial | like | |
+| Hanshin Expressway at Minato, Osaka | 34.6577, 135.4695 | aerial | like | |
 
 ## 7. Photographs
 
@@ -263,4 +297,13 @@ seamless photo of the Geospatial Information Authority of Japan; MassGIS orthoph
 | Minatogawa Park | `Minatogawa Park - panoramio (13).jpg`, `Minatogawa Park - panoramio (4).jpg` (CC BY 3.0) |
 | Kama Tunnel | `20171028 KamikochiHwy 1326 (37980041545).jpg` (CC BY-SA 2.0), `Kama-Tunnel in Kamikouchi.JPG` (CC BY-SA 3.0) |
 | Monument Avenue | `Breeds Hill from Bunker Hill Monument, June 2017.JPG` (CC BY-SA 3.0) |
+| Charlesgate and Boylston Street | `View of Interstate 90 from Charlesgate in Boston.jpg` (CC BY-SA 4.0) |
+| Northern Expressway | `Community College station from under I-93, January 2013.jpg`, `Community College station from east of I-93, July 2019.JPG` (CC BY-SA 3.0), `Lower deck of Northern Expressway viaduct, circa 1970s.jpg` (CC BY 2.0) |
+| McCarthy Overpass | `McCarthy Overpass at Washington Street, December 2021.jpg`, `Closed Somerville Avenue off-ramp from McCarthy Overpass, July 2021.jpg`, `Closed entrance to McCarthy Overpass tunnel, July 2021.jpg` (CC BY-SA 4.0) |
+| Charlestown Bridge | `Charlestown Bridge MA 01.jpg` (public domain) |
+| Columbia Road | `Stairs from commuter rail platform at JFK UMass station to Columbia Road, April 2016.JPG` (CC BY-SA 3.0), `Outbound Red Line train approaching JFK UMass December 2025.jpg` (CC BY 4.0) |
+| Soldiers Field Road | `Old freight lead from Beacon Park Yard, September 2014.JPG` (CC BY 3.0) |
+| Tha Phra | `MRT Ta Phra station (View from Charansanitwong Rd.).jpg`, `Tha Phra intersection, seen on Charan Sanit Wong heading towards Ratchadaphisek road.jpg` (CC BY-SA 4.0) |
+| Kaigan-dori | `Tokyo Route 316 -02.jpg` (CC BY-SA 3.0) |
+| Mejiro-dori | `Kawamura High School01.jpg` (CC BY-SA 3.0) |
 | Pathum Wan | `Siam Piwat Tower.jpg`, `National Stadium BTS Station (2021).jpg` (CC BY-SA 4.0) |

@@ -233,7 +233,7 @@ pub(crate) fn bridges(
             let usual = gaps.get(gaps.len() >> 1).copied().unwrap_or(60.);
             for place in own.iter().map(|&k| &places[k]) {
                 if at.contains(&place.s) && !place.done {
-                    placer.put(place.edge, place.t, wet(place.spot.at), 3., false);
+                    placer.put(place.edge, place.t, wet(place.spot.at), 3., [false, true]);
                 }
             }
             for (has, Place { s: own, .. }) in has.iter_mut().zip(&places) {
