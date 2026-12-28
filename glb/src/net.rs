@@ -41,7 +41,7 @@ pub(crate) fn round(v: f64) -> f64 {
     if v - down >= 0.5 { down + 1. } else { down }
 }
 
-/// What holds of an edge: whether it lies in a tunnel, on a bridge, indoors or under a cover, its
+/// What holds of an edge: whether it lies in a tunnel, on a bridge, indoors or covered in the ground or a building, its
 /// level (the one farthest from 0) and its width in metres (0: that of its class).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct State {
@@ -82,9 +82,12 @@ pub fn mode_of(a: f64, b: f64) -> Mode {
     }
 }
 
-/// The states of the edges between `count` vertices by the spans of their line.
-pub(crate) fn states(spans: &[i32], count: usize) -> Vec<State> {
+/// The states of the edges between `count` vertices by the spans of their line; `z`: the height of one of them over the
+/// ground, of which the sign counts. What covers an edge hides it in the ground alone, and up in a building, where it is
+/// no bridge: under a roof or a deck a street is one like any other.
+pub(crate) fn states(spans: &[i32], count: usize, z: impl Fn(usize) -> f64) -> Vec<State> {
     let mut out = vec![State::default(); count.saturating_sub(1)];
+    let mut covered = vec![];
     for &[kind, value, first, last] in spans.as_chunks::<{ span::FIELDS }>().0 {
         let first = usize::try_from(first).unwrap_or(0);
         let last = usize::try_from(last).unwrap_or(0).min(out.len());
@@ -94,10 +97,20 @@ pub(crate) fn states(spans: &[i32], count: usize) -> Vec<State> {
                 span::TUNNEL => edge.tunnel = true,
                 span::ORDER if value.abs() > edge.order.abs() => edge.order = value,
                 span::WIDTH => edge.width = f64::from(value) / 10.,
-                span::INDOOR | span::COVERED => edge.enclosed = true,
+                span::INDOOR => edge.enclosed = true,
                 span::STRUCTURE => edge.structure = value,
                 _ => {}
             }
+        }
+        if kind == span::COVERED {
+            covered.push(first..last);
+        }
+    }
+    for e in covered.into_iter().flatten() {
+        let ends = [z(e), z(e + 1)];
+        let shut = |z: &f64| *z < 0. || (*z > 0. && !out[e].bridge);
+        if ends.iter().any(shut) {
+            out[e].enclosed = true;
         }
     }
     out
@@ -259,7 +272,8 @@ impl Net {
             }
             let road = line.row.road.as_ref();
             let spans = road.map_or_else(Vec::new, |road| road.spans.clone());
-            net.edges.extend(states(&spans, net.units.len() - first));
+            let own = states(&spans, net.units.len() - first, |v| net.zs[first + v]);
+            net.edges.extend(own);
             net.edges.resize(net.units.len(), State::default());
             net.lines.push(Line {
                 kind: line.row.kind,

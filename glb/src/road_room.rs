@@ -119,7 +119,7 @@ pub fn with_points(net: &Net) -> (Net, Vec<Vec<usize>>) {
             }
             *added = at;
         }
-        let own = states(&line.spans, line.vertices.len());
+        let own = states(&line.spans, line.vertices.len(), |v| out.zs[first + v]);
         out.edges.extend(own);
         out.edges.resize(out.units.len(), State::default());
         out.lines.push(line);
@@ -792,7 +792,8 @@ fn ramps(net: &mut Net) {
         }
         if widths.iter().any(|width| *width > 0.) {
             line.spans = with_widths(&line.spans, &widths);
-            let own = states(&line.spans, line.vertices.len());
+            let zs = &net.zs[line.vertices.clone()];
+            let own = states(&line.spans, line.vertices.len(), |v| zs[v]);
             net.edges[edges].copy_from_slice(&own);
         }
     }
@@ -833,7 +834,8 @@ pub fn fitted(mut net: Net, threads: usize, cancel: &Cancel) -> Result<(Net, Vec
         {
             let line = &mut out.lines[number];
             line.spans = with_widths(&line.spans, &widths);
-            let own = states(&line.spans, vertices.len());
+            let zs = &out.zs[vertices.clone()];
+            let own = states(&line.spans, vertices.len(), |v| zs[v]);
             out.edges[edges.clone()].copy_from_slice(&own);
             // of a vertex between two stretches the later one counts
             let moved: HashMap<usize, P> = moved.into_iter().collect();

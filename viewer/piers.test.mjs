@@ -11,9 +11,9 @@ const deck = ({ y = 0, from = 0, to = 200, high = 8, half = 8, light = false, ra
 })
 // what lies on the ground: [x1, y1, x2, y2, half] in metres
 const ribbons = list => () => Float64Array.from(list.flat(), v => v / UNIT)
-function piersOf (decks, { roads = [], isWet = null } = {}) {
+function piersOf (decks, { roads = [], isWet = null, inHouse = null } = {}) {
   const out = []
-  placeAll(decks, ribbons(roads), UNIT, () => 0, isWet, (x, y, angle, height, bottom, kind, across) => out.push({ x, y, height, bottom, across }))
+  placeAll(decks, ribbons(roads), UNIT, () => 0, isWet, (x, y, angle, height, bottom, kind, across) => out.push({ x, y, height, bottom, across }), { inHouse })
   return out.sort((p, q) => p.x - q.x || p.y - q.y)
 }
 
@@ -44,6 +44,14 @@ test('no pier stands on a road beneath', () => {
   }
   // nor on a lower deck
   for (const p of piersOf([deck({ high: 16 }), { ...deck({}), xs: [100, 100], ys: [-60, 60] }])) assert.ok(p.height < 8 || Math.abs(p.x - 100) >= 8, `a pier at ${p.x}, ${p.y}`)
+})
+
+test('no pier stands in a house beneath, nor touches its wall with a corner', () => {
+  for (let x = 20; x <= 60; x += 0.25) {
+    // a house across the whole deck
+    const inHouse = px => px > x && px < x + 12
+    for (const p of piersOf([deck({})], { inHouse })) assert.ok(p.x + 0.75 <= x + 1e-9 || p.x - 0.75 >= x + 12 - 1e-9, `a pier at ${p.x}, the house from ${x}`)
+  }
 })
 
 test('over a river the piers stand at the banks, over a wide one at equal parts too', () => {

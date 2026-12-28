@@ -40,6 +40,7 @@ import { reliefPixels } from './landscape.js'
 import { LOWEST_M, autoSnowLine } from './snow-line.js'
 import { placesOf, prepareInstances, prepareMesh } from './visibility.js'
 import { blocksOf, free, freeBut } from './free.js'
+import { openingsOf, undersidesOf, withFeet } from './openings.js'
 import { Grow, kept } from './grow.js'
 import { inUse } from './lean.js'
 import { halved, withLevels } from './levels.js'
@@ -961,19 +962,37 @@ export function planSteps (task) {
     part.pieces = pieces
     return part
   }
-  // the piers of a bridge stand at the banks, where supports are mapped, and in no house
-  const banks = needs('water_areas', 'road_points', 'buildings')
-  const knownBridges = get => {
+  // the piers of a bridge stand at the banks, where supports are mapped, and in no house, but in the street beneath one
+  const banks = [...needs('water_areas', 'road_points', 'buildings'), ...(has('segments') && has('buildings') ? ['openings', 'decks'] : [])]
+  // whether a bridge lies over a place, whose ridge in the ground is no hill of a house
+  const beneathOf = get => {
+    const decks = has('segments') && get('decks')
+    return decks?.length ? ribbonClearance(decks, 500, BENEATH_M / unit) : null
+  }
+  const knownBridges = (get, { portal, body } = {}) => {
     const points = has('road_points') && unpackLayer(get('layer:road_points'))
     const supports = []
     if (points) for (let f = 0; f < points.featureCount; f++) if (points.kind[f] >= SUPPORT) supports.push([points.x[f] * unit, points.y[f] * unit, points.kind[f]])
+    if (!has('buildings')) return { supports, inHouse: null }
     let test = null
-    return { supports, inHouse: has('buildings') ? (x, y) => (test ??= waterTest(unpackLayer(get('layer:buildings')), unit))(x, y) : null }
+    const open = get('openings')
+    const houses = open && withFeet(unpackLayer(get('layer:buildings')), open)
+    const surface = surfaceOf(get)
+    const stands = surface && houses?.over ? buildingStands(houses, unit, surface, beneathOf(get), [...houses.over.keys()]) : null
+    const over = new Set(open?.halls)
+    return {
+      supports,
+      mouths: open?.mouths,
+      portal,
+      undersides: houses && undersidesOf(houses, unit, stands),
+      slab: body?.(CONCRETE, { group: 'road', light: false }),
+      inHouse: (x, y) => (test ??= waterTest(unpackLayer(get('layer:buildings')), unit))(x, y, over)
+    }
   }
-  const joinStanding = (get, all, given = null) => {
+  const joinStanding = (get, all, given = null, kinds = undefined) => {
     const surface = surfaceOf(get)
     const water = has('water_areas') && unpackLayer(get('layer:water_areas'))
-    const { ground: flat, level, bodies, openings, ...rest } = joinSegmentParts(all, unit, surface ? (x, y) => surface.heightAt(x, y) : null, true, water ? waterTest(water, unit) : null, given, given ? null : knownBridges(get))
+    const { ground: flat, level, bodies, openings, ...rest } = joinSegmentParts(all, unit, surface ? (x, y) => surface.heightAt(x, y) : null, true, water ? waterTest(water, unit) : null, given, given ? null : knownBridges(get, kinds))
     return { ...rest, bodies, openings: dressed(openings, true) }
   }
   if (has('segments')) {
@@ -1018,7 +1037,7 @@ export function planSteps (task) {
     add('city/bridges', [...both, ground.surface, ...banks], get => {
       const all = both.map(get)
       if (!all[0]) return null
-      const natural = joinStanding(get, all.map(part => part.natural))
+      const natural = joinStanding(get, all.map(part => part.natural), null, bodyKinds(FITTED))
       const model = joinStanding(get, all.map(part => part.model), natural.piers)
       const { classes, counts, bodies } = natural
       return { classes, counts, bodies: ofRibbons(get, dressed({ ...bodies, paint: 'ribbon' }, true)), openings: { natural: natural.openings, model: model.openings }, piers: { natural: natural.piers, model: model.piers } }
@@ -1220,8 +1239,7 @@ export function planSteps (task) {
   const onSlope = (get, layer, features, ranks, make) => {
     if (!terrain) return [make(layer, features, null, ranks)]
     const surface = surfaceOf(get)
-    const decks = has('segments') && get('decks')
-    const beneath = decks?.length ? ribbonClearance(decks, 500, BENEATH_M / unit) : null
+    const beneath = beneathOf(get)
     const stands = buildingStands(layer, unit, surface, beneath, features)
     const { features: others, steps } = inSteps(layer, unit, surface, features, stands)
     return [make(layer, others, stands, ranks), ...(steps ? [make(steps, every(steps), buildingStands(steps, unit, surface, beneath), ranks && steps.whole.map(f => ranks[f]))] : [])]
@@ -1234,18 +1252,28 @@ export function planSteps (task) {
       const layer = unpackLayer(get('layer:segments'))
       return layer && ribbonNumbers(layer, every(layer), unit, new Set(), false, (layer, f) => lengthOf(layer.columns.spans, f) > 0, true)
     }, { cost: 20 })
+    // and what stays open under the buildings and through them
+    if (has('buildings')) {
+      add('openings', ['layer:segments', 'layer:buildings'], get => {
+        const [houses, roads] = [unpackLayer(get('layer:buildings')), unpackLayer(get('layer:segments'))]
+        const { deck_thickness_m: deck = DECK_THICKNESS_M, light_deck_thickness_m: light = LIGHT_DECK_THICKNESS_M } = header.settings?.heights ?? {}
+        return houses && roads && openingsOf(houses, roads, unit, [10 * deck, 10 * light])
+      }, { cost: 60 })
+    }
   }
+  const open = has('segments') && has('buildings') ? ['openings'] : []
+  const onFeet = (get, layer) => { const known = open.length && get('openings'); return known ? withFeet(layer, known) : layer }
   const decks = has('segments') ? ['decks'] : []
-  batch('city/buildings', [ground.surface, ...needs('water_areas'), ...decks], 1100, (get, layer, features, ranks) => {
+  batch('city/buildings', [ground.surface, ...needs('water_areas'), ...decks, ...open], 1100, (get, layer, features, ranks) => {
     const water = has('water_areas') && unpackLayer(get('layer:water_areas'))
-    return onSlope(get, layer, features, ranks, (layer, features, stands, ranks) => ({
+    return onSlope(get, onFeet(get, layer), features, ranks, (layer, features, stands, ranks) => ({
       ...selectBlocks(buildingGeometry(layer, features, unit, stands, { origin, isWet: water ? waterTest(water, unit) : null, ranks }), unit),
       skyline: housesSkyline(layer, features, unit, stands, Skyline.cellOf(extent))
     }))
   }, parts => joinBlocks(inTurn(parts), unit))
-  batch('model/roofs', [ground.surface, ...decks], 400, async (get, layer, features) => {
+  batch('model/roofs', [ground.surface, ...decks, ...open], 400, async (get, layer, features) => {
     const { modelRoofs } = await lookCode.model()
-    return onSlope(get, layer, features, null, (layer, features, stands) => modelRoofs(layer, features, unit, stands))
+    return onSlope(get, onFeet(get, layer), features, null, (layer, features, stands) => modelRoofs(layer, features, unit, stands))
   }, parts => roofTable(inTurn(parts), true), true)
   if (has('green_areas')) {
     // the template trees of the plain look: their grid is the viewer's (?treestep=), counted

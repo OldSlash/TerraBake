@@ -338,12 +338,12 @@ impl Body<'_> {
 }
 
 /// How thick decks are, of roads and rail and of light ways.
-struct Thickness {
-    deck: f64,
-    light: f64,
+pub(crate) struct Thickness {
+    pub deck: f64,
+    pub light: f64,
 }
 impl Thickness {
-    fn new(city: &City) -> Self {
+    pub fn new(city: &City) -> Self {
         let heights = &city.header["settings"]["heights"];
         let read = |key: &str, other: f64| heights[key].as_f64().unwrap_or(other);
         Self {
@@ -1162,7 +1162,7 @@ pub fn layers(
                 ways: &ways,
                 ground,
                 water: Areas::water(city).as_ref(),
-                houses: Areas::houses(city, boxes).as_ref(),
+                houses: Areas::houses(city, boxes, &roads.openings.halls).as_ref(),
                 supports: &supports,
             },
         );
@@ -1171,6 +1171,18 @@ pub fn layers(
         }
         for face in bodies {
             sheets.seen(square_of(face.at), rules::CONCRETE, face.corners, face.out);
+        }
+    }
+    for mouth in &roads.openings.mouths {
+        // from the lowest ground on, so that nothing shows beneath it
+        let ground = mouth.line.iter().map(|p| ground.height_at(*p));
+        let foot = mouth.foot + ground.fold(f64::INFINITY, f64::min);
+        let from = mouth.into.map(|v| -v);
+        for ends in mouth.line.windows(2) {
+            let ends = [ends[0], ends[1]];
+            let middle = midway(ends[0], ends[1], 0.5);
+            let ends = ends.map(|p| (p, [foot, foot + mouth.high]));
+            sheets.wall(square_of(middle), rules::PORTAL, ends, from);
         }
     }
     layer.patches = sheets.patches();

@@ -210,8 +210,9 @@ impl Streets {
             if way.light && (row.zs.is_empty() || row.zs.len() != count) {
                 continue;
             }
-            let states = net::states(road.map_or(&[][..], |r| &r.spans), count);
             let raised = |v: usize| row.zs.len() == count && row.zs[v] != 0;
+            let z = |v: usize| if raised(v) { f64::from(row.zs[v]) } else { 0. };
+            let states = net::states(road.map_or(&[][..], |r| &r.spans), count, z);
             let oneway = road.is_some_and(|r| r.oneway);
             // as `road_room` draws it
             let points: Vec<P> = row.points().map(|q| city.at(q)).collect();

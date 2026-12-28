@@ -140,9 +140,10 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand, { support
   // how wide a ramp or a trench is held to be: as it is drawn (0), as the lanes of its class are (1), or not at all (2)
   let doubt = 0
   let asks = false // whether `put` only tells if there is room
-  // Whether nothing lies or stands at a place under a deck.
-  const freeAt = (px, py, under, bottom) => {
-    if (onRibbon(px, py) || inHouse?.(px, py)) return false
+  // Whether nothing lies or stands at a place under a deck; [ax, ay]: how far what is to stand there reaches along the deck, for
+  // it touches no wall of a house with a corner either.
+  const freeAt = (px, py, under, bottom, ax = 0, ay = 0) => {
+    if (onRibbon(px, py) || inHouse?.(px, py) || ((ax || ay) && inHouse && (inHouse(px + ax, py + ay) || inHouse(px - ax, py - ay)))) return false
     nearby(px, py)
     return !lines.some(o => {
       if (Math.min(all[o + TA], all[o + TB]) > under - 0.3) return false
@@ -182,7 +183,8 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand, { support
     if (!deck) return led
     const [right, left] = deck
     if (least && beside(x, y, dx, dy, top, least, left - right)) return true
-    const free = c => freeAt(x - dy * c, y + dx * c, under, bottom)
+    const reach = PIER_ALONG[kinds[all[k + DECK]].rail ? 0 : 1] / 2
+    const free = c => freeAt(x - dy * c, y + dx * c, under, bottom, dx * reach, dy * reach)
     // the free stretches across
     const width = left - right
     const count = Math.max(2, Math.round((width - 0.6) / 0.5))
@@ -264,7 +266,7 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand, { support
         const at = place(c)
         const bottom = groundAt ? groundAt(...at) : 0
         if (low - bottom < PIER_MIN_M || isWet?.(...at)) continue
-        if ([-half, 0, half].every(more => freeAt(...place(c + more), under, bottom))) { feet.push([c, at, bottom]); break }
+        if ([-half, 0, half].every(more => freeAt(...place(c + more), under, bottom, dx * half, dy * half))) { feet.push([c, at, bottom]); break }
       }
     }
     if (!feet.length) return false

@@ -22,7 +22,7 @@
 //   ?hide=footway,path                     road and rail classes (or road, rail) not to draw
 //                                          (of a GLB: the names of layers)
 //   ?tunnels=1                             tunnels drawn as translucent ribbons on the map
-//   ?indoor=1                              indoor and covered stretches drawn
+//   ?indoor=1                              indoor stretches drawn, and those covered in a building
 //   ?still=1                               screenshots: no changing counters on screen and
 //                                          no switches; no credit, licence or hash is drawn
 //                                          in any mode (the hash is in viewerState.sha256)

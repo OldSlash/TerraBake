@@ -249,6 +249,22 @@ test('indoor stretches are hidden unless asked for', () => {
   assert.equal(shown.bodies.triangles, 2)
 })
 
+test('what covers a street hides it in the ground and in a building alone', () => {
+  const [INDOOR, COVERED, BRIDGE] = [5, 6, 1]
+  const drawn = (kinds, heights) => {
+    const layer = layerOf([[1, 11, [[0, 0], [1000, 0]], kinds.flatMap(kind => [kind, 0, 0, 1]), heights]])
+    const { ground, bodies } = segmentGeometry(layer, all(layer), 0.1)
+    assert.equal(edgeStates(layer, 0)[0].enclosed, ground.triangles + bodies.triangles === 0)
+    return ground.triangles + bodies.triangles > 0
+  }
+  // under a roof it is a street like any other, and so is a covered bridge
+  assert.ok(drawn([COVERED]))
+  assert.ok(drawn([COVERED, BRIDGE], [65, 65]) && drawn([BRIDGE, COVERED], [65, 65]))
+  // below the ground, and a storey up in a house
+  assert.ok(!drawn([COVERED], [-80, -80]) && !drawn([COVERED], [0, -20]) && !drawn([COVERED], [65, 65]))
+  assert.ok(!drawn([INDOOR]) && !drawn([INDOOR, COVERED]))
+})
+
 test('piers stand under a high deck at the spacing, not on a street below, the same every time', () => {
   // a road deck 10 m high over 100 m; a street crosses under it at 60 m
   const deck = [1, 3, [[0, 0], [1000, 0]], [1, 0, 0, 1], [100, 100]]

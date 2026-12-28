@@ -10,7 +10,7 @@ use terrabake_glb::{
     Cancel, City, Layer, buildings, city::Terrain, drape::Ground, roads::Roads, rules,
 };
 
-use terrabake_reader::{Part, Row};
+use terrabake_reader::{Part, Road, Row};
 
 mod common;
 mod viewer;
@@ -55,7 +55,7 @@ fn slope() -> Terrain {
 fn houses(city: &City) -> Layer {
     let (ground, cancel) = (Ground::new(city), Cancel::new());
     let roads = Roads::new(city, &ground, &cancel).expect("roads");
-    buildings::layer(city, &roads.decks, &ground, &cancel).expect("houses")
+    buildings::layer(city, &roads.decks, &roads.openings, &ground, &cancel).expect("houses")
 }
 
 /// The corners a GLB of the layer holds, read back out of its bytes, with their colours.
@@ -401,6 +401,73 @@ fn a_house_on_a_slope_shows_a_storey_above_it() {
         &stands(block([40, 40, 80, 50], 30, 0)),
         &[[20., 50., 40., 80.]],
     );
+}
+
+/// A way of a kind and a class through places in metres, all as high, with one span over its whole length.
+fn way(kind: i16, class: u8, points: [[i32; 2]; 2], high: i32, spans: Vec<i32>) -> Row {
+    let pts = points.map(|p| p.map(|v| 10 * v)).to_vec();
+    Row {
+        layer: 2,
+        kind,
+        zs: if high == 0 { vec![] } else { vec![high; 2] },
+        parts: vec![Part { role: 0, pts }],
+        road: Some(Box::new(Road {
+            class,
+            spans,
+            ..Road::default()
+        })),
+        ..Row::default()
+    }
+}
+
+/// The feet and the tops in decimetres of the houses that stand otherwise than the file says, by their numbers.
+fn stand_otherwise(rows: Vec<Row>) -> BTreeMap<usize, [u16; 2]> {
+    let header = json!({"unit_m": 0.1, "extent_m": [0, 0, 200, 200]});
+    let city = City::of_rows(header, rows, None).expect("a map");
+    let ground = Ground::new(&city);
+    let roads = Roads::new(&city, &ground, &Cancel::new()).expect("roads");
+    let houses = roads.openings.houses.iter();
+    houses.map(|(n, row)| (*n, [row.min, row.height])).collect()
+}
+
+#[test]
+fn a_roof_stands_above_its_street_and_shops_end_under_their_viaduct() {
+    const ROOF: i16 = 8;
+    let roof = |place, height, source| Row {
+        kind: ROOF,
+        ..block(place, height, source)
+    };
+    // for walking alone
+    let street = way(1, 8, [[0, 45], [200, 45]], 0, vec![]);
+    // the first two over the street, with an assumed and a known height, a shed beside it and a house on it
+    let rows = vec![
+        roof([10, 40, 60, 50], 3, 3),
+        roof([70, 40, 90, 50], 9, 1),
+        roof([10, 60, 15, 65], 3, 3),
+        block([100, 40, 120, 50], 6, 4),
+        street,
+    ];
+    assert_eq!(
+        stand_otherwise(rows),
+        BTreeMap::from([(0, [50, 80]), (1, [60, 90])])
+    );
+    // under rails 6.5 m up, on a deck 1.5 m thick: an assumed height gives way, a known one does not
+    let rails = |y| {
+        way(
+            2,
+            1,
+            [[0, y], [200, y]],
+            65,
+            vec![rules::span::BRIDGE, 0, 0, 1],
+        )
+    };
+    let rows = vec![
+        block([10, 100, 50, 110], 12, 3),
+        block([60, 100, 90, 110], 12, 1),
+        rails(102),
+        rails(106),
+    ];
+    assert_eq!(stand_otherwise(rows), BTreeMap::from([(0, [0, 48])]));
 }
 
 /// On the city files that `TERRABAKE_MAPS` lists as a PATH lists folders, with the terrain files

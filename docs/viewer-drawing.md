@@ -66,7 +66,9 @@ tables are starting values, judged from pictures.
   pier itself. The place farthest from any support comes first, and no more of them than it takes. One instanced box, as
   tall as the underside, 1.5 m along the deck (1.2 m on rail) and 40 % of the deck wide on land, 70 % in water, at least
   2 m. The rule uses the file alone, so every load places the same piers; it stays in the viewer and is not stored,
-  since a game builds its own structures from the heights and widths. It stands in no building either (`inHouse`).
+  since a game builds its own structures from the heights and widths. It stands in no building either and touches the
+  wall of none with a corner (`inHouse`, asked at its middle and at both ends of it along the deck), but it does in the
+  street beneath a station that stands above that ([Streets and buildings](#streets-and-buildings-in-one-place)).
 - Bridges the data say something of (`bridgesOf` of `arches.js`, the span kind `structure` and the road points
   `bridge_support`): the decks that go on from one another are one chain, and what lies beside it at its height is a
   part of it. A bridge of arches gets one body, as wide as its whole deck, in the buffer of the decks: piers at the
@@ -102,8 +104,11 @@ tables are starting values, judged from pictures.
   Only the first request for tunnels in a loaded window builds the ribbons, projects
   them onto terrain and creates a mesh. It honours the current class filters. Following
   toggles reuse that mesh until a new window replaces the map.
-  Indoor and covered stretches are left out unless `?indoor=1`, which draws them as a
-  strip at their height, never below the ground. Classes (and the groups road and rail)
+  Indoor stretches are left out unless `?indoor=1`, which draws them as a
+  strip at their height, never below the ground. A covered stretch is drawn as any other: what covers it, a roof, a
+  building or another deck, is drawn too or is not mapped, and a shopping street without its street would be a gap in the
+  map. It is left out (`enclosed` of `edgeStates`) only where the cover hides it: in the ground, and up in a building,
+  where it has no bridge span. Classes (and the groups road and rail)
   can be hidden with `?hide=` or the switches under **Roads** in the bar; a switch
   leaves the triangles of a class out of what is drawn, by a class id per triangle
   (`leaveOut` of `visibility.js`).
@@ -290,6 +295,41 @@ lowest ground along its outline to a level roof a storey above the highest ([On 
 buildings are triangulated in groups by the 2 000 m square of the system's origin that holds their box centre
 (`featuresBySquare`, see [viewer.md](viewer.md#reader-and-tile-sets)). Roofs of four corners are drawn apart from the
 others.
+
+### Streets and buildings in one place
+
+`openings.js` (`openingsOf`), for all looks and the export (`openings.rs`). An outline and a street or a deck often share a
+place in the plan and lie at different levels. The file seldom says so of a building, and of many it knows no height, so
+what runs through the outline tells. No building is left out and none gets another outline; a height the file knows
+(`height_source` 1 or 2) stays the height of the roof, and nothing is written into a file. A height is only changed where
+the file assumes it. The values are `OVER`, `UNDER` and `MOUTH`.
+
+- **A roof over a street.** An outbuilding (a roof, a shelter, a garage) of whose outline streets and walks on the ground
+  cover a tenth stands above them: 5 m are open over a street, 2.5 m over a walk, and an assumed height counts from there.
+  One of a known height keeps its top and is at most 3 m thick. Over a covered footbridge it stands above that. A garage or a
+  shed has no street through it. In the baked areas all that are found so are roofs, shelters and carports in the source.
+- **A station over a street.** A building of assumed height through which a railway runs 10 m and more high up, and of which
+  streets on the ground cover 0.3 and more, stands 5 m above the street and reaches up to the tracks it carries, whose piers go on
+  beneath it. Where a street only crosses under a viaduct the building stays as it is.
+- **Shops under a deck.** A building of assumed height of which decks cover 0.4 and more ends 0.2 m below them, below nearly
+  all, for a ramp beside them may be lower. It would swallow the railway above it otherwise. A building in which two
+  railways end is the hall of a terminus and stays over its tracks.
+- **A marked passage.** Where a way with a tunnel or a covered span goes through the wall of a building, at its own height, a
+  dark face lies 0.1 m before the wall, as wide as the way, 4.5 m high for a street, 3 m for a walk and 5.5 m for rails, at least
+  0.5 m below the roof. It follows slight bends of the wall and ends at its corners. A mark may begin up to 6 m inside. There is
+  none in a wall between two buildings, nor where a tunnel goes on beyond the wall. A way through a building without a mark
+  gets none: nothing is known of a passage there, and the way runs up to the wall.
+
+A street as wide as its class often reaches into the houses beside it, along a third of the residential streets of Osaka
+and Bangkok. It is drawn so: the houses hide what is too much, and in photographs such streets are paved from wall to
+wall.
+
+On a slope a roof over a street moves up as a whole, so that 2.5 m stay open at its upper end, and has no wall down to the
+ground; a station stays beneath its tracks (`over` of `withFeet`, `buildingStands`).
+
+A building has walls and a roof alone, and the model look draws both from outside only. So a face of concrete closes each roof
+and station over a street from beneath (`undersidesOf`). It lies among the bodies of the decks, and so do the mouths; in the
+export it lies with the buildings.
 
 ## Visible geometry
 
@@ -731,7 +771,7 @@ are in `MARKING_STYLE`.
 
 - Marked stretches (`markedStretches`): roads of the classes motorway, trunk, primary,
   secondary, tertiary, residential and unclassified (links included), outside tunnel,
-  indoor and covered stretches, on the ground or on decks and in trenches; a stretch
+  indoor stretches and those covered in the ground or in a building, on the ground or on decks and in trenches; a stretch
   holds the edges of one width and one place (on the ground or not).
 - Lines along the road (`laneCount`, `lineOffsets`): lanes per direction are the drawn
   half width (the whole width when one-way) over a lane width of 3.25 m, rounded down, at

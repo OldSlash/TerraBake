@@ -3,7 +3,7 @@
 //   node joints.mjs <viewer folder> <city file> <terrain file or -> <origin east> <origin north> <list>...
 //
 // In place of the city file may stand a map made up by a test, as JSON: { unit, lines: [{ kind, class, oneway,
-// spans, zs, points }], houses: [ring], water: [ring], supports: [place], terrain: null or { header, pointsX, pointsY, heights } }.
+// spans, zs, points }], houses: [{ kind, source, height, ring }], water: [ring], supports: [place], terrain: null or { header, pointsX, pointsY, heights } }.
 // The origin is that of the library, in units, so that both have the same places to the last bit. The output
 // is a line of JSON, how many numbers each list has, and then the numbers as 64-bit floats. The lists:
 //
@@ -28,6 +28,10 @@
 //            triangle the three places of its corners and the bytes of its colour
 //   bodies   the same of what stands or is sunk in, the bodies of the arches among it
 //   piers    of every pier its place, the height of its foot, its height, and its size along and across
+//   openings of every building that stands over a street or ends under a deck its first corner in units, its foot and its top in
+//            decimetres and whether piers stand beneath it, in order
+//   mouths   of every mouth of a passage through a building its foot over the ground, its height, how many points
+//            it has and the first and the last of them in metres, in order
 //   junctions the triangles of the surfaces of the junctions, as the plain look has them
 import { readFileSync, writeSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -35,7 +39,7 @@ import { pathToFileURL } from 'node:url'
 
 const [viewer, cityFile, terrainFile, east, north, ...lists] = process.argv.slice(2)
 const load = name => import(pathToFileURL(join(resolve(viewer), name)))
-const [{ Pool }, { openCity, readCity }, { openTerrain }, params, { packLayer, unpackLayer }, { mergeLayers }, meets, joints, { fitRoads }, segments, { looksOf, widthsOf }, { ribbonLook }, { isMountain, modelRoadWidth }, { LEVEL, carriedBases, levelLine, segmentBases }, { shapedGround, streetsOf }, { readTerrain }, { waterTest }, { junctionsOf, withStreets }] = await Promise.all(['pool.js', 'reader.js', 'terrain.js', 'params.js', 'prepare.js', 'tiles.js', 'meets.js', 'joints.js', 'road-room.js', 'segments.js', 'roads.js', 'natural.js', 'model-fields.js', 'drape.js', 'shape.js', 'terrain.js', 'water.js', 'junctions.js'].map(load))
+const [{ Pool }, { openCity, readCity }, { openTerrain }, params, { packLayer, unpackLayer }, { mergeLayers }, meets, joints, { fitRoads }, segments, { looksOf, widthsOf }, { ribbonLook }, { isMountain, modelRoadWidth }, { LEVEL, carriedBases, levelLine, segmentBases }, { shapedGround, streetsOf }, { readTerrain }, { waterTest }, { junctionsOf, withStreets }, { openingsOf }] = await Promise.all(['pool.js', 'reader.js', 'terrain.js', 'params.js', 'prepare.js', 'tiles.js', 'meets.js', 'joints.js', 'road-room.js', 'segments.js', 'roads.js', 'natural.js', 'model-fields.js', 'drape.js', 'shape.js', 'terrain.js', 'water.js', 'junctions.js', 'openings.js'].map(load))
 
 const bytes = path => {
   const data = readFileSync(path)
@@ -96,7 +100,9 @@ function layerOfLines () {
     layer.partOffsets.push(layer.vertexOffsets.length - 1)
   }
   const [merged] = mergeLayers([{ header: { unit_m: unit }, layers: [layer] }], origin)
-  return { unit, layer: merged, houses: areas(houses), water: river, supports: supports.map(p => p.map((v, k) => (v - origin[k]) * unit)), surface: terrain && shapedGround({ ...terrain, heights: Int32Array.from(terrain.heights) }, params.DEFAULT_TERRAIN_STEP_M, origin.map(v => v * unit), unit, { water: river, streets: streetsOf(merged, unit) }), heights: {} }
+  const built = areas(houses.map(house => house.ring))
+  if (built) Object.assign(built, { kind: houses.map(house => house.kind), columns: { height_dm: houses.map(house => house.height), height_source: houses.map(house => house.source), min_height_dm: houses.map(() => 0) } })
+  return { unit, layer: merged, houses: built, water: river, supports: supports.map(p => p.map((v, k) => (v - origin[k]) * unit)), surface: terrain && shapedGround({ ...terrain, heights: Int32Array.from(terrain.heights) }, params.DEFAULT_TERRAIN_STEP_M, origin.map(v => v * unit), unit, { water: river, streets: streetsOf(merged, unit) }), heights: {} }
 }
 const { unit, layer, surface, heights, water = null, houses = null, supports } = cityFile.endsWith('.json') ? layerOfLines() : await layerOfFile()
 
@@ -149,11 +155,13 @@ const faces = ({ index, positions, colours }, colourOf) => {
   return out
 }
 const every = l => Array.from({ length: l.featureCount }, (_, f) => f)
+const open = once('open', () => (houses ? openingsOf(houses, layer, unit, [10 * (heights.deck_thickness_m ?? segments.DECK_THICKNESS_M), 10 * (heights.light_deck_thickness_m ?? segments.LIGHT_DECK_THICKNESS_M)]) : { features: [], halls: [], mouths: [] }))
+const inOrder = rows => rows.sort((a, b) => { const k = a.findIndex((v, n) => v !== b[n]); return k < 0 ? 0 : a[k] - b[k] }).flat()
 const stood = once('stood', () => {
   const { own, base } = standing()
   const groundAt = surface && ((x, y) => surface.heightAt(x, y))
   const part = segments.segmentPart(fitted(), every(fitted()), unit, { thickness: heights.deck_thickness_m, lightThickness: heights.light_deck_thickness_m, ...(surface && { groundAt, base }), joints: own, only: 'standing', ghosts: false })
-  const { bodies, piers } = segments.joinSegmentParts([part], unit, groundAt, undefined, water ? waterTest(water, unit) : null, null, { supports, inHouse: houses ? waterTest(houses, unit) : null })
+  const { bodies, piers } = segments.joinSegmentParts([part], unit, groundAt, undefined, water ? waterTest(water, unit) : null, null, { supports, mouths: open().mouths, undersides: null, buffer: null, inHouse: houses ? (over => (x, y) => waterTest(houses, unit)(x, y, over))(new Set(open().halls)) : null })
   return { bodies, piers }
 })
 // The ribbons are of all the looks in one, and how far one lies from another is held in steps of 4 mm; here the
@@ -196,6 +204,8 @@ const make = {
   joined: () => Array.from(joined().joined),
   ends: () => { const { roles, square } = joined(); return each(roles.length, m => [roles[m], square[2 * m], square[2 * m + 1]]) },
   bases: () => (surface ? each(layer.featureCount, f => Array.from(standing().base(f))) : []),
+  openings: () => inOrder(open().features.map((h, k) => [...(v => [houses.x[v], houses.y[v]])(houses.vertexOffsets[houses.partOffsets[h]]), open().feet[k], open().tops[k], Number(open().halls.includes(h))])),
+  mouths: () => inOrder(open().mouths.map(({ xs, ys, z, high }) => [z, high, xs.length, xs[0], ys[0], xs.at(-1), ys.at(-1)])),
   junctions: () => {
     const out = []
     for (const { x, y, f, arms, points: [own], noses } of junctionsOf(fitted(), unit, withStreets(fitted(), joined(), unit), joints.STATED)) {
