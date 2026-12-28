@@ -272,8 +272,10 @@ test('piers stand under a high deck at the spacing, not on a street below, the s
   const layer = layerOf([deck, street])
   const first = segmentGeometry(layer, all(layer), 0.1).piers
   assert.equal(PIER_SPACING_M.road, 30)
-  assert.deepEqual(first.map(p => Math.round(p.x)), [30, 90]) // the one at 60 m stands on the street
-  assert.ok(first.every(p => near(p.height, 10 - DECK_THICKNESS_M)))
+  const [columns, heads] = [first.filter(p => p.bottom === 0), first.filter(p => p.bottom > 0)]
+  assert.deepEqual(columns.map(p => Math.round(p.x)), [30, 90]) // the one at 60 m stands on the street
+  assert.equal(heads.length, 2)
+  assert.ok(heads.every((p, k) => near(p.bottom + p.height, 10 - DECK_THICKNESS_M) && near(columns[k].height, p.bottom)))
   assert.deepEqual(segmentGeometry(layer, all(layer), 0.1).piers, first)
   // a deck whose underside is 3 m or lower gets no pier
   const low = layerOf([[1, 3, [[0, 0], [1000, 0]], [1, 0, 0, 1], [40, 40]]])
@@ -293,6 +295,7 @@ test('no pier stands on a ramp or in a trench beneath, over its full width', () 
       const piers = piersWith([1, 6, [a, b], [], zs])
       assert.ok(piers.length >= alone.length - 1, `${piers.length} piers of ${alone.length}`)
       for (const p of piers) {
+        if (p.bottom > 0) continue // a head
         for (const [u, v] of [[-1, -1], [-1, 0], [-1, 1], [0, 0], [1, -1], [1, 0], [1, 1]]) {
           const [x1, y1] = [p.x + u * p.along / 2, p.y + v * p.across / 2]
           const off = Math.abs((x1 - x / 10) * 80 - y1 * 60) / 100

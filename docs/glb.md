@@ -49,10 +49,11 @@ picture of the map differs, which a file cannot carry:
 Roads, walks, decks and ramps that share a point are joined as the viewer joins them, by the same rules
 ([viewer-drawing.md](viewer-drawing.md#where-lines-meet)): the meeting points (`meets.rs`), who goes on (`goes_on.rs`),
 the cuts (`joints.rs`), what is given up again (`breaks.rs`, `judge.rs`) and the room that every road has and the lines
-of one bridge share (`road_room.rs`). So are the piers (`piers.rs`, with the water and the houses of `water.rs`), the
-bodies of the bridges the file calls arches, with the piers at mapped supports (`arches.rs`; as in the viewer only on
-terrain), the surfaces of the junctions with the paved needles between streets that part (`junctions.rs`) and the walls
-that are the parapet of a bridge (`parapets` of `walls.rs`).
+of one bridge share (`road_room.rs`). So are the piers with their heads and the rows of frames (`piers.rs`,
+`piers/seams.rs` and `piers/rows.rs`, with the water and the houses of `water.rs`; a head is closed from beneath, a beam
+from above too), the bodies of the bridges the file calls arches, with the piers at mapped supports (`arches.rs`; as in
+the viewer only on terrain), the surfaces of the junctions with the paved needles between streets that part
+(`junctions.rs`) and the walls that are the parapet of a bridge (`parapets` of `walls.rs`).
 
 Turns are round and the mouths of streets on a slope lean as in the viewer (`lines.rs`). An upright face stands wherever
 a road lies higher or lower than what is beside it, so where a street comes in only for what is left of the step. Lane

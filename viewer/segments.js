@@ -952,6 +952,8 @@ export function segmentPart (layer, features, unit, options = {}) {
         if (s.tunnel) {
           // Keep the part's original miters at the joins with adjacent stretches.
           if (!lying && options.ghosts !== false) tunnels.push({ xs, ys, m: own(), start: e - a, end: last + 1 - a, half, colour, cls })
+          // (piers.js asks where the trench of a street goes on as one)
+          if (forPiers && options.only === 'standing' && !style.light && style.group !== 'rail') packDeck(candidates, { points: heights.slice(e, last + 2).map(y => ({ y })), xs: xs.slice(e - a, last + 2 - a), ys: ys.slice(e - a, last + 2 - a), deckThickness, half, cls, spacing: -1, rail: false, bare: [0, 0], structure: 0, tone: [0, 0, 0], lanes: half })
           counts.tunnels++
           e = last + 1
           continue
@@ -1506,7 +1508,7 @@ class PierLists {
     this.places.push2(x, y)
     this.places.push2(height, bottom)
     this.turns.push2(angle, across)
-    this.kinds.push(2 * cls + way)
+    this.kinds.push(4 * cls + way)
   }
 
   take () { return { length: this.kinds.length, places: this.places.take(), turns: this.turns.take(), kinds: this.kinds.take() } }
@@ -1522,8 +1524,8 @@ export function * piersOf ({ length, places, turns, kinds }) {
     pier.bottom = places[4 * k + 3]
     pier.angle = turns[2 * k]
     pier.across = turns[2 * k + 1]
-    pier.along = PIER_ALONG[kinds[k] & 1]
-    pier.cls = kinds[k] >> 1
+    pier.along = PIER_ALONG[kinds[k] & 3]
+    pier.cls = kinds[k] >> 2
     yield pier
   }
 }

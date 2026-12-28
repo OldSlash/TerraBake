@@ -403,14 +403,20 @@ fn piers_keep_off_the_street_below() {
     let street = row(1, RESIDENTIAL, &[[600, -300], [600, 300]], &[], &[]);
     let (layer, _) = decks(&city(vec![deck, street], None));
     let sides = faces(&layer, rules::PIER_COLOUR);
-    assert_eq!(sides.len(), 2 * 4 * 2); // at 30 m and at 90 m; the one at 60 m would stand on the street
+    // at 30 m and at 90 m, the one at 60 m would stand on the street: a column and a head on it, closed below
+    assert_eq!(sides.len(), 2 * (4 + 5) * 2);
+    let (under, head) = (10. - rules::DECK_THICKNESS_M, 1.2);
     for (at, out, _) in &sides {
         let middle = if at[0][0] < 60. { 30. } else { 90. };
         assert!((at[0][0] - middle) * out[0] >= 0. && at[0][2] * out[2] >= 0.);
-        assert!(
-            at.iter()
-                .all(|p| near(p[1], 0.) || near(p[1], 10. - rules::DECK_THICKNESS_M))
-        );
+        assert!(out[1] <= 0.);
+        let foot = at.iter().any(|p| near(p[1], 0.));
+        let across = at.iter().map(|p| p[2].abs()).fold(0., f64::max);
+        for p in at {
+            assert!(near(p[1], under - head) || near(p[1], if foot { 0. } else { under }));
+        }
+        // the head reaches to the edges of the deck, the column does not
+        assert!(near(across, if foot { 2.8 } else { 7. }), "{across}");
     }
     // none under a deck whose underside is no more than 3 m high
     let low = row(
@@ -421,6 +427,73 @@ fn piers_keep_off_the_street_below() {
         &[40, 40],
     );
     assert!(faces(&decks(&city(vec![low], None)).0, rules::PIER_COLOUR).is_empty());
+}
+
+#[test]
+fn rails_above_a_street_with_a_trench_stand_on_frames() {
+    let street = |z: i32| {
+        let side = |y: i32| {
+            let line = [[0, y], [2000, y]];
+            row(1, RESIDENTIAL, &line, &[], &[])
+        };
+        let trench = row(1, PRIMARY, &along(&[0, 200]), &[], &[z, z]);
+        let bridge = [rules::span::BRIDGE, 0, 0, 1];
+        let rails = row(2, STANDARD_GAUGE, &along(&[0, 200]), &bridge, &[200, 200]);
+        decks(&city(vec![rails, trench, side(140), side(-140)], None)).0
+    };
+    // the trench 7 m to either side, a gap, and a carriageway of 7 m behind it
+    let kerb = 14. + 3.5;
+    let under = 20. - rules::DECK_THICKNESS_M;
+    let layer = street(-60);
+    let of = faces(&layer, rules::PIER_COLOUR);
+    let beams: Vec<_> = of
+        .iter()
+        .filter(|(at, ..)| at.iter().all(|p| p[1] > 1.))
+        .collect();
+    // four sides, the underside and the top, for it reaches far beyond the deck; every 30 m
+    assert_eq!(beams.len(), 7 * 12);
+    for (at, ..) in &beams {
+        assert!(at.iter().all(|p| p[1] <= under + 1e-6));
+        assert!(at.iter().all(|p| p[2].abs() > kerb + 2.2));
+    }
+    // the columns behind the kerbs alone, none in the street
+    let columns = of
+        .iter()
+        .filter(|(at, ..)| at.iter().any(|p| near(p[1], 0.)));
+    assert_eq!(columns.clone().count(), 7 * 2 * 8);
+    for (at, ..) in columns {
+        assert!(at.iter().all(|p| (kerb..kerb + 3.3).contains(&p[2].abs())));
+    }
+    // over a street on the ground there is none
+    let level = street(0);
+    let wide = |(at, ..): &([[f64; 3]; 3], [f64; 3], bool)| at.iter().any(|p| p[2].abs() > 7.);
+    assert!(!faces(&level, rules::PIER_COLOUR).iter().any(wide));
+}
+
+#[test]
+fn rails_stand_farther_apart_above_a_street_than_on_their_own_ground() {
+    // how far along the columns stand under rails 300 m long, with a carriageway so far to either side
+    let columns = |sides: &[i32]| {
+        let side = |&y: &i32| row(1, RESIDENTIAL, &[[0, y], [3000, y]], &[], &[]);
+        let bridge = [rules::span::BRIDGE, 0, 0, 1];
+        let rails = row(2, STANDARD_GAUGE, &along(&[0, 300]), &bridge, &[140, 140]);
+        let rows = std::iter::once(rails).chain(sides.iter().map(side));
+        let (layer, _) = decks(&city(rows.collect(), None));
+        let mut at: Vec<_> = faces(&layer, rules::PIER_COLOUR)
+            .iter()
+            .filter(|(at, ..)| at.iter().any(|p| near(p[1], 0.)))
+            .map(|(at, ..)| (at.iter().map(|p| p[0]).sum::<f64>() / 3. / 3.).round() as i32)
+            .collect();
+        at.dedup();
+        at.sort_unstable();
+        at.dedup();
+        at
+    };
+    // the carriageways, 7 m wide, reach beneath the track or end beside it
+    let (above, beside) = (columns(&[50, -50]), columns(&[90, -90]));
+    assert_eq!(above.len(), 10, "{above:?}");
+    assert_eq!(beside, columns(&[]));
+    assert_eq!(beside.len(), 25, "{beside:?}");
 }
 
 #[test]

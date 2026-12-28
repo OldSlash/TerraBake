@@ -152,7 +152,7 @@ pub fn pier([x, foot, z]: [f64; 3], height: f64) -> Triangle {
     }
 }
 
-/// The piers of patches, each of which is four sides of two triangles.
+/// The piers of patches, each of which is four sides of two triangles; what hangs is closed below and above too.
 pub fn piers_of(patches: &[Patch]) -> Vec<Triangle> {
     let own = patches
         .iter()
@@ -170,7 +170,12 @@ pub fn piers_of(patches: &[Patch]) -> Vec<Triangle> {
             let middle = |k: usize| (low[k] + high[k]) / 2.;
             pier([middle(0), low[1], middle(2)], high[1] - low[1])
         };
-        mesh.triangles.as_chunks::<8>().0.iter().map(one).collect()
+        let upright = |t: &&[u32; 3]| {
+            let [a, b, c] = t.map(|i| mesh.places[i as usize][1]);
+            a != b || b != c
+        };
+        let sides: Vec<_> = mesh.triangles.iter().filter(upright).copied().collect();
+        sides.as_chunks::<8>().0.iter().map(one).collect()
     };
     own.flat_map(|patch| of_mesh(&patch.mesh)).collect()
 }

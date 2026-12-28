@@ -118,24 +118,43 @@ One row for a whole deck, in the middle of its width, never on a road, walk or r
 on a ramp or on a lower deck, nor in the edge of one: a support is moved beside it, made narrower, split into two columns
 or left out.
 
-- **Above a ramp or an underpass** that runs along beneath the deck many would go, so each is looked for a little farther on
-  too, and where two in a row find no room a frame stands: two columns beside what lies there and a beam across, or one
-  column where houses leave no place for the other. Photographs show such frames over the tracks in Boston, over the
-  crossing at Tha Phra and over Kaigan-dori.
-- **No long deck hangs bare.** Where all of this fails above a ramp or an underpass and a road or a railway would hang over
-  60 m between two supports, the width beneath is what to doubt: the file often gives a ramp the width of the whole
-  street. A support then stands inside that width but beside the lanes the class of the ramp has, as the photographs of
-  the McCarthy Overpass show it, or, where that has no room either, where it would stand without the ramp. No more of
-  them are placed than it takes.
-- **Houses.** No support stands in one, and none touches a wall with a corner. In the street beneath a station that stands above it
-  (viewer-drawing.md) the supports of the tracks go on.
-- **Above a street or a railway on the ground** a support without room is left out. Frames and a longer search were tried
-  there too and dropped: along streets with a railway above, as in Bangkok, the photographs show one column in the middle
-  strip, which the data do not have.
+- **Along a street the columns stand in its middle**, on the strip between the carriageways, and before and behind a
+  crossing on its islands. So it is at Chit Lom, Nana, Asok and Bang Plad in Bangkok, at Hinode in Tokyo, at Tanimachi
+  in Osaka and at the McCarthy Overpass in Boston; where no strip lies beneath, as at Minatomachi in Osaka and along the
+  Northern Expressway in Boston, they stand beside the road. Where the drawn edges of the two carriageways leave no
+  strip, the columns stand on the line between them and either gives way by some decimetres. A raised walk under the
+  tracks runs right beside them.
+- **A column carries a head** as wide as the deck, wholly beneath it; two columns carry one beam. Where a lane below
+  needs the room the head is lower, ends before it or is missing.
+- **Closed frames over the whole street are the exception**: under a railway that follows a street whose very middle is
+  an underpass, with a carriageway on both sides of it and room for a column right behind both kerbs. Either column
+  stands on the walk at the kerb, one thick beam lies over both and the girders on the beam, about every 30 m.
+  Photographs show it at Tha Phra and at Sirindhorn in Bangkok, and only there it takes effect on the five test areas.
+  No such frame stands under a road, at a ramp beside a deck or at a single crossing, and none has a column on one side
+  alone.
+- **No long deck hangs bare.** Where a road or a railway would hang over 60 m between two supports, one is looked for a
+  little farther along, then off the middle of the deck. An island in the middle of a crossing comes last: at Asok,
+  Tanimachi and Minatomachi the span passes over the whole crossing. Above a ramp or an underpass the width beneath is
+  what to doubt after that: the file often gives a ramp the width of the whole street. A support then stands inside that
+  width but beside the lanes the class of the ramp has, as the photographs of the McCarthy Overpass show it, else at the
+  edge of these lanes, and where that has no room either, where it would stand without the ramp. No more of them are
+  placed than it takes.
+- **Houses.** No support stands in one, and none touches a wall with a corner; one that is looked for as above keeps 2 m
+  off. In the street beneath a station that stands above it (viewer-drawing.md) the supports of the tracks go on.
+- **Tried and left out:** columns on the wall between the two lanes of an underpass, and no column on a walk at all: the
+  photographs of Tha Phra show the opposite of both. Frames above every ramp and trench, up to 14 m beside the deck and
+  with a column on one side alone where a house took the other place: they stood before houses in streets whose
+  photographs show columns in the middle. Frames for a single crossing, as before Fai Chai in Bangkok, and beams from
+  the kerb to the row of the deck beside, as at Kaigan-dori in Tokyo: one place each, and nothing in the data tells
+  them.
 
 - Over water they stand at the banks and on islands. A longer way between two of these is divided into equal
   spans of at most 90 m (road), 60 m (railway) or 45 m (walk); over water wider than 300 m, of 45 m.
-- On land every 30, 12 or 15 m along the line.
+- On land every 30 m (road), 12 m (railway) or 15 m (walk) along the line; a railway above a street every 30 m too. New
+  lines there stand on single columns far apart, on photographs 36 m at Bang Plad and 34 to 37 m at Charan 13 in Bangkok.
+  An older viaduct on its own ground stands on many: every 7 to 8 m at Mizumachi in Tokyo, in bays of a few metres at
+  Okachimachi. What tells them apart is a carriageway that reaches beneath the deck; the height does not, for the
+  levels of the data lift old viaducts as high.
 
 **Where the data name the kind of a bridge** (`bridge:structure` on its line or its outline) **or map its supports**,
 these decide:
@@ -281,7 +300,7 @@ And what the data cannot tell:
 | Charlestown Bridge, Boston | 42.3700, −71.0608 | photo, aerial | like | the carriageways part a little before the bank |
 | Columbia Road, Boston | 42.3215, −71.0524 | photo, aerial | like | a wedge of ground between two tracks at one abutment |
 | Soldiers Field Road, Boston | 42.3567, −71.1276 | photo, aerial | partly like | the passage beneath the road is not open |
-| Tha Phra, Bangkok | 13.7276, 100.4751 | photo | like | slimmer columns, some on one side alone |
+| Tha Phra, Bangkok | 13.7276, 100.4751 | photo | like | one track lies higher than the other, on blocks |
 | Kaigan-dori, Tokyo | 35.6485, 139.7588 | photo, aerial | like | the street lies lower than the ground beside it |
 | Mejiro-dori, Tokyo | 35.7211, 139.7078 | photo, aerial | like | |
 | Hanshin Expressway at Minato, Osaka | 34.6577, 135.4695 | aerial | like | |
@@ -322,7 +341,12 @@ seamless photo of the Geospatial Information Authority of Japan; MassGIS orthoph
 | Charlestown Bridge | `Charlestown Bridge MA 01.jpg` (public domain) |
 | Columbia Road | `Stairs from commuter rail platform at JFK UMass station to Columbia Road, April 2016.JPG` (CC BY-SA 3.0), `Outbound Red Line train approaching JFK UMass December 2025.jpg` (CC BY 4.0) |
 | Soldiers Field Road | `Old freight lead from Beacon Park Yard, September 2014.JPG` (CC BY 3.0) |
-| Tha Phra | `MRT Ta Phra station (View from Charansanitwong Rd.).jpg`, `Tha Phra intersection, seen on Charan Sanit Wong heading towards Ratchadaphisek road.jpg` (CC BY-SA 4.0) |
+| Tha Phra | `Tha Phra Intersection.jpg`, `Tha Phra Intersection2.jpg`, `Ratchada-Tha Phra.jpg`, `MRT Ta Phra station (View from Charansanitwong Rd.).jpg`, `Tha Phra intersection, seen on Charan Sanit Wong heading towards Ratchadaphisek road.jpg` (CC BY-SA 4.0) |
+| Sirindhorn | `MRT Sirindhorn – Station 1.jpg`, `MRT Sirindhorn – Station 2.jpg`, `MRT Sirindhorn - View from Bang Plad intersection.jpg` (CC BY-SA 4.0) |
+| Bang Plad, Bang Khun Non, Charan 13, Fai Chai | `MRT Bang Plad - Charansanitwong road.jpg`, `MRT Bang Khun Non – Charansanitwong road.jpg`, `MRT Charan 13 – Charansanitwong road.jpg`, `MRT Charan 13 – Phanitchayakan Thon Buri juction.jpg`, `Thanon Charan Sanit awong 2019-2-23.jpg` (CC BY-SA 4.0) |
+| Chit Lom, Nana, Ratchadamri | `Bangkok Skytrain BTS 1.jpg`, `Bangkok Skytrain BTS 2.jpg`, `Estación Nana del Skytrain BTS de Bangkok 03.jpg` (CC BY-SA 4.0), `BTS Viaduct.JPG` (CC BY 2.5) |
+| Mizumachi | `東京ミズマチ20250719-P1070500.jpg` (CC BY 4.0) |
+| Okachimachi | `JRE Okachimachi Station north exit.jpg` (CC BY-SA 3.0) |
 | Kaigan-dori | `Tokyo Route 316 -02.jpg` (CC BY-SA 3.0) |
 | Mejiro-dori | `Kawamura High School01.jpg` (CC BY-SA 3.0) |
 | Pathum Wan | `Siam Piwat Tower.jpg`, `National Stadium BTS Station (2021).jpg` (CC BY-SA 4.0) |

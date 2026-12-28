@@ -20,6 +20,7 @@ export const ARCHES = {
 }
 const STEP = 2.5 // between the places along a bridge that are looked at
 const CELL = 40
+const WIDE = 80 // m, of the wider squares that tell where there are none
 const BESIDE = 3 // from the edge of a deck a mapped support is still its own
 const isArch = structure => structure === ARCH || structure === HUMPBACK || structure === MASONRY || structure === STEEL
 const clamp = (v, low, high) => Math.max(low, Math.min(high, v))
@@ -49,7 +50,14 @@ export function bridgesOf (decks, all, size, { supports, across, groundAt, isWet
     }
     return false
   }
+  // Whether any of these places lies within so many metres of one, or not much farther.
+  const wide = new Set()
+  held.near = (x, y, reach) => {
+    if (wide.size) for (let gx = Math.floor((x - reach) / WIDE); gx <= (x + reach) / WIDE; gx++) for (let gy = Math.floor((y - reach) / WIDE); gy <= (y + reach) / WIDE; gy++) if (wide.has(gx * 1000003 + gy)) return true
+    return false
+  }
   const hold = p => {
+    wide.add(Math.floor(p.x / WIDE) * 1000003 + Math.floor(p.y / WIDE))
     const key = keyOf(p.x, p.y)
     if (!bodies.has(key)) bodies.set(key, [])
     bodies.get(key).push(p)
@@ -76,7 +84,9 @@ export function bridgesOf (decks, all, size, { supports, across, groundAt, isWet
     }
     narrowest(places)
     // the supports of this bridge, by the way along it
-    const own = supports.map(([x, y]) => placeOf(places, x, y)).filter(Boolean).sort((a, b) => a.s - b.s)
+    const [xs, ys, far] = [places.map(p => p.x), places.map(p => p.y), Math.max(...places.map(p => Math.max(p.left, -p.right))) + BESIDE + STEP + 1]
+    const [x0, y0, x1, y1] = [Math.min(...xs) - far, Math.min(...ys) - far, Math.max(...xs) + far, Math.max(...ys) + far]
+    const own = supports.filter(([x, y]) => x > x0 && x < x1 && y > y0 && y < y1).map(([x, y]) => placeOf(places, x, y)).filter(Boolean).sort((a, b) => a.s - b.s)
     const at = own.filter((p, i) => !i || p.s - own[i - 1].s > 4).map(p => p.s)
     if (isArch(structure)) {
       places.filter(p => p.done).forEach(hold)
@@ -258,13 +268,14 @@ function pen (buffer, cls, tone) {
 // The arches of a run of places, with piers at the mapped supports `at` and between them where the way is long.
 function arches ({ corner, quad, corners3, band, columns }, run, at, { free, isWet, most, steel }) {
   const [first, last] = [run[0].s, run.at(-1).s]
-  const numbers = ['x', 'y', 'dx', 'dy', 'under', 'ground', 'left', 'right', 'liftLeft', 'liftRight']
   const on = s => {
-    let i = run.findIndex(p => p.s >= s)
-    i = i < 0 ? run.length - 1 : Math.max(1, i)
+    // the first place as far along, which go on from one another
+    let [i, end] = [0, run.length]
+    while (i < end) { const half = (i + end) >> 1; if (run[half].s >= s) end = half; else i = half + 1 }
+    i = i === run.length ? i - 1 : Math.max(1, i)
     const [p, q] = [run[i - 1], run[i]]
     const t = clamp((s - p.s) / (q.s - p.s || 1), 0, 1)
-    return Object.fromEntries(numbers.map(n => [n, p[n] + t * (q[n] - p[n])]))
+    return { x: p.x + t * (q.x - p.x), y: p.y + t * (q.y - p.y), dx: p.dx + t * (q.dx - p.dx), dy: p.dy + t * (q.dy - p.dy), under: p.under + t * (q.under - p.under), ground: p.ground + t * (q.ground - p.ground), left: p.left + t * (q.left - p.left), right: p.right + t * (q.right - p.right), liftLeft: p.liftLeft + t * (q.liftLeft - p.liftLeft), liftRight: p.liftRight + t * (q.liftRight - p.liftRight) }
   }
   // how high the deck stands over most of a stretch
   const high = (a, b) => {
